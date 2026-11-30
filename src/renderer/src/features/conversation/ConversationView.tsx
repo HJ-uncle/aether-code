@@ -275,7 +275,7 @@ export function Conversation({
   // Scroll/follow state changes do not change a turn's timeline. Reusing its
   // segments lets memoized messages skip rendering the entire loaded history.
   const conversationEntries = useMemo(() => new Map(conversationGroups.map(group =>
-    [group.id, sessionConversationEntries(group)])), [conversationGroups])
+    [group.id, sessionConversationEntries(group, fileContext)])), [conversationGroups, fileContext])
   const followupReceipts = useRootFollowupReceipts(task.id, controller.messages)
   const turnTodos = useMemo(() => controller.assignTodos(conversationGroups.map(group => ({
     id: group.id, identity: group.identity,

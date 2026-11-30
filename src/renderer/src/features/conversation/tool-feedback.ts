@@ -1,9 +1,12 @@
 import type { ToolActivity } from '@renderer/core/engine/useChat'
+import type { RootRun } from '@shared/root-run'
+import type { ChatFileContext } from './shared/chat-link'
+import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePath } from '../workspace/workspace-history'
 
 export interface SessionToolFeedback {
   label: string
   detail: string
-  kind: 'check' | 'command' | 'operation'
+  kind: 'check' | 'command' | 'operation' | 'empty-directory' | 'missing-directory'
   /** 命令已跑完、仅退出码非零：属于正常迭代，过程行不必另外提示。
    * 未启动/超时/被终止等真实异常不带这个标记，仍要显示。 */
   routine?: boolean
@@ -67,9 +70,57 @@ function humanSummary(value: unknown): string | undefined {
   return line ? line.length > 140 ? `${line.slice(0, 137)}…` : line : undefined
 }
 
+const missingOpendir = /^ENOENT: no such file or directory, opendir '([^\r\n]+)'$/
+type DisplayListing = ToolActivity & { emptyDefaultDirectory?: 'only' | 'alongside-project' }
+
+/** Old engines aborted the entire listing on a not-yet-created private root.
+ * Project only that root onto the timeline; never rewrite stored tool output or model prose. */
+export function presentDirectoryListing(tool: ToolActivity, context: ChatFileContext, run?: RootRun): DisplayListing {
+  if (tool.name !== 'list_files' || tool.state !== 'error' || tool.metadata?.archiveOutputOnly ||
+    context.receiptParentSessionId || run && run.sessionId !== context.sessionId) return tool
+  const codes = [tool.metadata?.code, record(tool.metadata?.error)?.code]
+  if (codes.some(code => code != null && code !== 'ENOENT')) return tool // A classified missing project/child is authoritative.
+  const args = inputOf(tool.args)
+  if (!args || Object.hasOwn(args, 'path') && !['.', '', './'].includes(args.path as string)) return tool
+  const resultText = text(tool.result)
+  const errorText = text(tool.error)
+  if (errorText && errorText !== 'ENOENT' && errorText !== resultText) return tool
+  const raw = resultText ?? (errorText === 'ENOENT' ? undefined : errorText)
+  const path = raw && missingOpendir.exec(raw)?.[1]
+  if (!path || !validSessionWorkspacePath(path) || !isSessionScratchPath(path)) return tool
+  const key = sessionWorkspacePathKey(path), windows = /^(?:[a-z]:\/|\/\/)/.test(key)
+  if (!windows && path.includes('\\')) return tool // Backslash can be a literal POSIX filename character.
+  if (!key.endsWith(`/default/${windows ? context.sessionId.toLowerCase() : context.sessionId}`)) return tool
+  const projects = run?.workspacePaths?.length ? run.workspacePaths : context.workspaceRoot ? [context.workspaceRoot] : []
+  if (projects.some(project => {
+    const root = sessionWorkspacePathKey(project)
+    return root === key || args.recursive && key.startsWith(root.replace(/\/$/, '') + '/')
+  })) return tool
+  return { ...tool, state: 'done', error: undefined, result: '', emptyDefaultDirectory: projects.length ? 'alongside-project' : 'only' }
+}
+
+/** A modern complete zero-count receipt proves emptiness without parsing arbitrary filenames. */
+export function directoryListingFeedback(tool: DisplayListing, state = tool.state): SessionToolFeedback | null {
+  if (tool.name !== 'list_files') return null
+  if (state === 'done' && tool.emptyDefaultDirectory) {
+    const project = tool.emptyDefaultDirectory === 'alongside-project'
+    return { kind: 'empty-directory', label: project ? '默认目录为空' : '目录为空',
+      detail: `默认目录下没有文件或子目录（0 项）。${project ? '这条旧记录未包含项目的文件列表。' : ''}` }
+  }
+  if (state === 'done' && tool.metadata?.count === 0 && tool.metadata.truncated === false)
+    return { kind: 'empty-directory', label: '目录为空', detail: '没有文件或子目录（0 项）。' }
+  if (state !== 'error') return null
+  const code = text(tool.metadata?.code) ?? text(record(tool.metadata?.error)?.code)
+  const missing = code === 'DIRECTORY_NOT_FOUND' || ((!code || code === 'ENOENT') &&
+    [tool.result, tool.error].some(value => value && missingOpendir.test(value.trim())))
+  return missing ? { kind: 'missing-directory', label: '未找到目录', detail: '读取时没有找到目录，未能取得文件列表。' } : null
+}
+
 /** Work describes the outcome of this step without changing the engine's
  * failure evidence or promoting a failed command into a failed root task. */
 export function sessionToolFeedback(tool: ToolActivity, state = tool.state): SessionToolFeedback | null {
+  const listing = directoryListingFeedback(tool, state)
+  if (listing) return listing
   if (state !== 'error' && state !== 'interrupted') return null
   const job = record(tool.commandJob) ?? record(tool.metadata?.commandJob)
   const error = record(job?.error) ?? record(tool.metadata?.error)

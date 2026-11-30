@@ -7,6 +7,8 @@ import { isSessionStandaloneTool, sessionToolKind } from './tool-presentation'
 import { toolPresentation } from './shared/tool-presentation'
 import { batchFileSummary } from './shared/tool-file-args'
 import { subagentWaitSummary } from './shared/subagent-wait-summary'
+import { presentDirectoryListing } from './tool-feedback'
+import type { ChatFileContext } from './shared/chat-link'
 
 export type SessionMessageSegment =
   | { kind: 'followup'; key: string; message: ChatMessage }
@@ -138,7 +140,7 @@ export function sessionMessagePresentation(segments: SessionMessageSegment[], me
 }
 
 /** Preserve the engine's chronology; grouped receipts must never move ahead of earlier prose. */
-export function sessionMessageTimeline(message: ChatMessage): SessionMessageSegment[] {
+export function sessionMessageTimeline(message: ChatMessage, fileContext?: ChatFileContext): SessionMessageSegment[] {
   if (message.role === 'user') return message.content ? [{ kind: 'content', key: 'content', text: message.content }] : []
   const segments: SessionMessageSegment[] = []
   const tools = new Map(message.tools.filter(isVisibleToolActivity).map(tool => [tool.id, tool]))
@@ -146,6 +148,7 @@ export function sessionMessageTimeline(message: ChatMessage): SessionMessageSegm
   const appendTool = (tool: ToolActivity): void => {
     if (seen.has(tool.id)) return
     seen.add(tool.id)
+    if (fileContext) tool = presentDirectoryListing(tool, fileContext, message.run)
     const last = segments.at(-1)
     if (last?.kind === 'tools') last.tools.push(tool)
     else segments.push({ kind: 'tools', key: `tool:${tool.id}`, tools: [tool] })

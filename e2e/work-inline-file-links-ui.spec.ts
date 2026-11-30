@@ -6,6 +6,7 @@
  * and wraps long filenames without changing ordinary code rendering.
  * File-link menus preserve session ownership for copy/save/open operations,
  * stay lazy on right-click, and are also available from the keyboard.
+ * Archived text links and tree selections show the same session snapshot after rebinding.
  * Build first and run with the dedicated workers: 1 configuration. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
@@ -14,6 +15,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import PptxGenJS from 'pptxgenjs'
+import type { EngineFileChange } from '../src/shared/ipc'
 import type { RootRun } from '../src/shared/root-run'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
@@ -33,12 +35,22 @@ const runs = new Map<string, RootRun>([taskA, taskB].map(sessionId => [sessionId
   assistantMessageId: `${sessionId}-answer`, seq: 1, version: 2, status: 'succeeded', modelId,
   pending: [], workspacePaths: [roots.get(sessionId)!], createdAt: now, updatedAt: now, finishedAt: now
 }]))
+// The session owns these receipts even after the workspace is rebound. Neither
+// file exists in the fixture's current workspace; there are no disk fallbacks.
+const archivePath = 'D:/previous-workspace/web/.oxlintrc.json'
+const archiveMarker = 'react/rules-of-hooks'
+const archivedChanges: EngineFileChange[] = [archivePath, 'D:/previous-workspace/web/package.json'].map((path, i) => ({
+  id: `archived-write-${i}`, sessionId: taskA, turnId: runs.get(taskA)!.turnId, runId: runs.get(taskA)!.runId,
+  toolCallId: `archive-tool-${i}`, path, kind: 'write', oldContent: null,
+  newContent: i ? '{"private": true}' : `{"rules":{"${archiveMarker}":"error"}}`,
+  isNew: true, truncated: false, status: 'pending', createdAt: now - 5 + i
+}))
 const sourceMarkdown = new Map([taskA, taskB].map(id => [id, [
   ...names.map((name, index) => `**${['文档（Word）', '表格（Excel）', '演示（PPT）'][index]}** — \`${name}\`，打开后可在右侧预览。`), '',
   '| 文件 | 说明 |', '| --- | --- |',
   ...names.map((name, index) => `| \`${name}\` | ${['项目说明', '台账与测试矩阵', '项目汇报'][index]} |`), '',
   `显式链接：[\`${names[0]}\`](/api/v1/workspace/file/download?sessionId=${id}&path=${encodeURIComponent(`${directories.get(id)}/${names[0]}`)})。`, '',
-  `文本文件：\`${textName}\`。`, '',
+  `文本文件：\`${textName}\`。`, ...(id === taskA ? ['历史配置：`.oxlintrc.json`。'] : []), '',
   '[外部文件网页](https://example.com/report.docx)；' +
     `[无效会话文件](/api/v1/workspace/file/download?sessionId=foreign-session&path=outputs/report.docx)。`, '',
   '普通代码：`node --test`、`unknown.docx`、`report.docx`、`failed.docx`。', '',
@@ -105,7 +117,14 @@ function history(sessionId: string): EngineHistoryRow[] {
     { id: `result-${toolCallId}`, role: 'tool', toolCallId, content: call.success ? '文件检查完成' : '文件不存在', success: call.success,
       createdAt: now - 89 + index * 2, conversationId, metadata: { ...metadata, success: call.success } })
   }
-  // No finalResult metadata: successful file-tool arguments alone are the evidence.
+  if (sessionId === taskA) for (const change of archivedChanges) {
+    const toolCallId = change.toolCallId!
+    rows.push({ id: `call-${toolCallId}`, role: 'assistant', content: '', createdAt: change.createdAt - 1, conversationId, metadata,
+      toolCall: { id: toolCallId, name: 'write_file', args: { path: change.path, content: change.newContent } } },
+    { id: `result-${toolCallId}`, role: 'tool', content: '文件已写入', success: true, createdAt: change.createdAt, toolCallId,
+      conversationId, metadata: { ...metadata, success: true, change } })
+  }
+  // No finalResult manifest: inline paths come from the session's own tool history.
   rows.push({ id: run.assistantMessageId, role: 'assistant', content: sourceMarkdown.get(sessionId), createdAt: now, conversationId, metadata })
   return rows
 }
@@ -164,7 +183,8 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'a'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'inline-links-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '文件链接测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
-      history: rows, projection: [], run, runs: run ? [run] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
+      history: rows, projection: [], run, runs: run ? [run] : [], subagentRuns: [], todos: [], changes: id === taskA ? archivedChanges : [], commandJobs: [] }
+    : path === '/api/v1/changes' ? id === taskA ? archivedChanges : []
     : path === '/api/v1/chat/status' ? { running: false, finished: true, run, lastEventId: null }
     : path === '/api/v1/chat/runs' ? { runs: run ? [run] : [] }
     : path === '/api/v1/conversation/history' ? rows
@@ -558,4 +578,39 @@ test('正文文件右键菜单：另存为保存原字节，取消不下载', as
 test('正文文件右键菜单：打开文件沿用右侧成果预览', async () => {
   await selectMenuTask(taskB)
   await openDocument(taskB, 1, 'menu')
+})
+
+test('历史文件链接首次点击和成果树选择打开同一份改动，不读取旧工作区', async () => {
+  await selectMenuTask(taskA)
+  const link = answer().getByRole('link', { name: '.oxlintrc.json', exact: true })
+  await expect(link).toHaveAttribute('data-work-file-path', archivePath)
+  const before = contentReads.length, beforeDirectories = directoryReads.length
+  // Opening the panel may restore expanded folders of the current workspace.
+  previewAllowed = true
+  await link.click()
+  const review = work().getByRole('region', { name: '本会话成果与改动', exact: true })
+  const row = review.locator(`[role="treeitem"][data-path="${archivePath}"]`)
+  const diff = review.locator('.work-session-artifacts__diff')
+  await expect(row).toHaveAttribute('aria-selected', 'true')
+  // A highlight alone is not success: the actual preview/diff must contain the stored bytes.
+  await expect(review.locator('.work-session-artifacts__preview, .work-session-artifacts__diff')).toContainText(archiveMarker, { timeout: 8000 })
+  await expect(diff).toHaveAttribute('data-diff-scope', 'net')
+  await expect(diff).toHaveAttribute('data-change-id', archivedChanges[0].id)
+  await review.locator(`[role="treeitem"][data-path="${archivedChanges[1].path}"]`).click()
+  await expect(diff).toContainText('private')
+  await row.click()
+  await expect(diff).toHaveAttribute('data-diff-scope', 'net')
+  await expect(diff).toHaveAttribute('data-change-id', archivedChanges[0].id)
+  await expect(diff).toContainText(archiveMarker)
+
+  // Explicit live-file reads still respect the current binding. Clicking the
+  // same link again must reset that override, not keep showing its error.
+  await review.getByRole('button', { name: '差异范围', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^当前内容/ }).click()
+  await expect(review.getByRole('alert')).toContainText('文件不属于当前任务工作区')
+  await link.click()
+  await expect(diff).toContainText(archiveMarker)
+  await expect(review.getByRole('alert')).toHaveCount(0)
+  expect(contentReads.slice(before)).toEqual([])
+  expect(directoryReads.slice(beforeDirectories).every(read => read.sessionId === taskA && ['', '.', directories.get(taskA)].includes(read.path))).toBe(true)
 })

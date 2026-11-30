@@ -15,6 +15,7 @@ import { sessionActivityGroups } from './activity-groups'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { quietToolIcon } from './shared/quiet-tool-icon'
+import { presentDirectoryListing } from './tool-feedback'
 import './inline-activity.css'
 
 const pagePositions = new Map<string, number | null>()
@@ -31,7 +32,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenFile, onOpe
   active?: boolean
   readOnly?: boolean
 }): JSX.Element | null {
-  const tools = useMemo(() => receipts.filter(isVisibleToolActivity), [receipts])
+  const tools = useMemo(() => receipts.filter(isVisibleToolActivity).map(tool => presentDirectoryListing(tool, fileContext)), [receipts, fileContext])
   const [manual, setManual] = useCollapseMemory(`work-process:${fileContext.sessionId}:${tools[0]?.id}`)
   const pageKey = contained ? `${getEngineSource()}:${fileContext.sessionId}:${tools[0]?.id}:${turnRunning ? 'live' : 'settled'}` : ''
   const [pageSelection, setPageSelection] = useState(() => ({ key: pageKey, page: pagePositions.get(pageKey) ?? null }))

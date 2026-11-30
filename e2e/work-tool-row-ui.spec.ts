@@ -12,7 +12,7 @@ import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 import type { CommandJobSnapshot } from '../src/shared/command-job'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp', 'command-receipts')
-const token = 'tool-row-fixture-token', sessionId = 'work-tool-rows', modelId = 'tool-row-model'
+const token = 'tool-row-fixture-token', sessionId = 'work-home-6285aa5c-d34c-4b86-9341-c18f80778cb9', modelId = 'tool-row-model'
 const title = '读取范围与行交互核对', now = Date.now() - 10_000, remoteRoot = '/remote/tool-rows'
 const sourcePath = `${remoteRoot}/example.ts`, firstSource = '1 | const first = 1;\n2 | const second = 2;'
 const secondSource = '3 | const third = 3;\n4 | const fourth = 4;'
@@ -60,6 +60,19 @@ function receipt(startLine: number, endLine: number, numberedContent: string) {
     columnUnit: 'utf16', partialLine: false, hasMore, nextStartLine: hasMore ? endLine + 1 : null,
     nextStartColumn: hasMore ? 1 : null, rangeIsComplete: !hasMore, contentIsComplete: false, numberedContent }
 }
+// Include both current structured receipts and the plain Node error in older histories.
+const legacyMissing = "ENOENT: no such file or directory, opendir 'C:\\fixture\\default\\work-home-example'"
+const legacyHome = `ENOENT: no such file or directory, opendir 'C:\\fixture\\test01\\web-2048\\default\\${sessionId}'`
+const listingReceipts = [
+  { id: 'list-empty', output: 'Directory is empty', success: true, meta: { count: 0, truncated: false } },
+  { id: 'list-missing-legacy', output: legacyMissing, success: false, meta: {} },
+  { id: 'list-home-legacy', output: legacyHome, success: false, meta: {} },
+  { id: 'list-missing', output: 'fixture: missing directory', success: false, meta: { code: 'DIRECTORY_NOT_FOUND' } },
+  { id: 'list-denied', output: "EACCES: permission denied, opendir '/private'", success: false, meta: {} },
+  { id: 'list-named-empty', output: 'Directory is empty', success: true, meta: { count: 1, truncated: false } },
+  { id: 'list-truncated', output: '[Listing truncated: time; returned 0 entries.]', success: true, meta: { count: 0, truncated: true } },
+  { id: 'list-multi-empty', output: '/project:\nDirectory is empty\n\n/scratch:\nDirectory is empty', success: true, meta: { count: 0, truncated: false } }
+]
 function history(id: string): EngineHistoryRow[] {
   if (id !== sessionId) return []
   const rows: EngineHistoryRow[] = [{ id: run.userMessageId, role: 'user', content: title,
@@ -116,6 +129,11 @@ function history(id: string): EngineHistoryRow[] {
       toolCall: { id: 'command-business', name: 'execute_cmd', args: { command: 'node', args: ['report.js'] } } },
     { id: 'result-command-business', role: 'tool', toolCallId: 'command-business', content: JSON.stringify({ text: 'BUSINESS_JSON_BEGIN' + 'x'.repeat(64010) + 'BUSINESS_JSON_END', count: 19 }), success: true,
       createdAt: now + 20, conversationId: run.turnId, metadata: { ...metadata, success: true } })
+  for (const { id, output, success, meta } of listingReceipts) rows.splice(rows.length - 1, 0,
+    { id: `call-${id}`, role: 'assistant', content: '', createdAt: now + 20, conversationId: run.turnId, metadata,
+      toolCall: { id, name: 'list_files', args: { path: '.' } } },
+    { id: `result-${id}`, role: 'tool', toolCallId: id, content: output, success, createdAt: now + 20,
+      conversationId: run.turnId, metadata: { ...metadata, success, ...meta } })
   return rows
 }
 const server = createServer((request, response) => { void (async () => {
@@ -531,4 +549,49 @@ test('宽窄浅深主题中文件收据与其他过程行共用对齐列，悬�
   }
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 900))
   await page.locator('html').evaluate(element => element.setAttribute('data-appearance', 'light'))
+})
+
+test('列出文件区分空目录、找不到目录和其他错误，旧回执仍可查看原始诊断', async () => {
+  await collapseToolRows()
+  const row = (id: string): Locator => page.locator(`[data-work-tool-id="${id}"]`)
+  const empty = row('list-empty'), header = empty.locator('button.logline')
+  await expect(header).toHaveAccessibleName(/目录为空/)
+  await expect(header).toContainText('目录为空')
+  await expect(empty.locator('[data-tool-state]')).toHaveAttribute('data-tool-state', 'done')
+  await header.click()
+  await expect(empty.locator('.logline__detail')).toContainText('0 项')
+  await expect(empty).not.toContainText(/复制诊断|未完成|Directory is empty/)
+
+  for (const [id, raw] of [['list-missing-legacy', legacyMissing], ['list-missing', 'fixture: missing directory']]) {
+    const missing = row(id), toggle = missing.locator('button.logline')
+    await expect(toggle).toContainText('未找到目录')
+    await expect(missing.locator('[data-tool-state]')).toHaveAttribute('data-tool-state', 'error')
+    await toggle.click()
+    await expect(missing).not.toContainText(/这一步未完成|目录为空/)
+    await expect(missing.getByRole('button', { name: '复制诊断' })).toBeVisible()
+    const diagnostic = missing.getByText(raw, { exact: true })
+    await expect(diagnostic).toBeHidden()
+    await missing.getByText('诊断详情', { exact: true }).click()
+    await expect(diagnostic).toBeVisible()
+  }
+  const multi = row('list-multi-empty')
+  await multi.locator('button.logline').click()
+  await expect(multi.locator('.logline__detail')).toContainText('/project:')
+  await expect(multi.locator('.logline__detail')).toContainText('/scratch:')
+  for (const id of ['list-denied', 'list-named-empty', 'list-truncated']) {
+    const target = row(id), toggle = target.locator('button.logline')
+    await expect(toggle).not.toHaveAccessibleName(/目录为空|未找到目录/)
+    await toggle.click()
+    await expect(target.locator('.logline__detail')).toContainText(listingReceipts.find(r => r.id === id)!.output)
+  }
+})
+
+test('历史会话列出自己的默认目录是正常空目录，没有失败状态或诊断', async () => {
+  await collapseToolRows()
+  const row = page.locator('[data-work-tool-id="list-home-legacy"]'), toggle = row.locator('button.logline')
+  await expect(toggle).toHaveAccessibleName(/目录为空/)
+  await expect(row.locator('[data-tool-state]')).toHaveAttribute('data-tool-state', 'done')
+  await toggle.click()
+  await expect(row.locator('.logline__detail')).toContainText('0 项')
+  await expect(row).not.toContainText(/ENOENT|未找到目录|未完成|诊断/)
 })

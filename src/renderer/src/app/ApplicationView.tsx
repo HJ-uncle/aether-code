@@ -612,7 +612,8 @@ export function ApplicationView(): JSX.Element {
     const artifact = !id.startsWith('path:') ? controller.artifacts.find(item => item.id === id) : null
     const path = id.startsWith('path:') ? id.slice(5) : artifact?.path
     if (path) revealWorkspaceFile(path)
-    if (artifact && task) setChangeSelection(previous => ({ sessionId: task.id, path: artifact.path, view: 'current', revision: (previous?.revision ?? 0) + 1 }))
+    // Use the artifact tree's default view: a historical change may have no file in the current workspace.
+    if (artifact && task) setChangeSelection(previous => ({ sessionId: task.id, path: artifact.path, revision: (previous?.revision ?? 0) + 1 }))
     // A file selection is a view change inside Work, not an instruction to
     // open the separate browser/resource surface. The preview resolves the
     // session-scoped path itself and keeps the conversation context stable.

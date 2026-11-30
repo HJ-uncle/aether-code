@@ -16,7 +16,7 @@ import { ToolResult } from './ToolResult'
 import { useCollapseMemory } from './useCollapseMemory'
 import { ToolOutcome } from '../ToolOutcome'
 import { ErrorNotice } from '../ErrorNotice'
-import { sessionToolFeedback } from '../tool-feedback'
+import { directoryListingFeedback, sessionToolFeedback } from '../tool-feedback'
 import type { ReadActivityFileSummary, ReadActivityLineRange } from '../activity-presentation'
 import { quietToolIcon } from './quiet-tool-icon'
 import { FileGlyph } from '../../explorer/FileGlyph'
@@ -66,7 +66,11 @@ export const CompactToolRow = memo(function CompactToolRow({
   const summary = visibleFiles ? visibleFiles.map(file => [file.label, file.range, fileStateLabel(file)].filter(Boolean).join(' ')).join(' · ')
     : summaryOverride ?? toolParamSummary(tool.args, tool.name)
   const failure = toolFailureMessage(tool)
-  const feedback = quiet ? sessionToolFeedback(tool, state) : null
+  const feedback = quiet ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
+  const missingDirectory = feedback?.kind === 'missing-directory'
+  // Multi-root lists carry useful per-root sections even when all roots are empty.
+  const explainedOutput = missingDirectory || (feedback?.kind === 'empty-directory' && tool.result === 'Directory is empty')
+  const includeStatus = quiet && state !== 'done' || Boolean(feedback)
   // Only omit an exact, fully visible one-line duplicate. Multiline errors
   // and long logs must remain readable here without copying them elsewhere.
   const duplicateSessionFailure = Boolean(quiet && failure && feedback?.detail === failure.trim()
@@ -111,7 +115,7 @@ export const CompactToolRow = memo(function CompactToolRow({
         {...triggerProps}
         type="button"
         className={`logline${hasDetail ? '' : ' logline--static'}`}
-        aria-label={`${hasDetail ? `${open ? '收起' : '展开'} ${label}${summary ? ` · ${summary}` : ''}${quiet && state !== 'done' ? ` · ${statusLabel}` : ''}` : `${label}${summary ? ` · ${summary}` : ''} · ${toolStatusLabel(tool)}`}${visibleReadRange ? ` · ${visibleReadRange.label}` : ''}`}
+        aria-label={`${hasDetail ? `${open ? '收起' : '展开'} ${label}${summary ? ` · ${summary}` : ''}${includeStatus ? ` · ${statusLabel}` : ''}` : `${label}${summary ? ` · ${summary}` : ''} · ${toolStatusLabel(tool)}`}${visibleReadRange ? ` · ${visibleReadRange.label}` : ''}`}
         aria-expanded={open}
         aria-controls={hasDetail ? detailId : undefined}
         disabled={!hasDetail}
@@ -119,9 +123,9 @@ export const CompactToolRow = memo(function CompactToolRow({
       >
         {quiet ? <span className={`logline__icon logline__icon--${state}`} aria-hidden="true">
           {state === 'running' ? <Spinner size={13} /> : <Icon size={13} name={state === 'waiting' ? 'clock-outline' : state === 'cancelled' ? 'stop' : state === 'unknown' ? 'info' : quietToolIcon(tool.name)} />}
-        </span> : <span className={`logline__dot logline__dot--${dot}`} title={toolStatusLabel(tool)} aria-hidden="true" />}
+        </span> : <span className={`logline__dot logline__dot--${dot}`} title={statusLabel} aria-hidden="true" />}
         <span className={`logline__name${!quiet && state === 'error' ? ' logline__name--error' : ''}`}>{label}</span>
-        {!quiet ? <span className="pending-card__hint">{toolStatusLabel(tool)}{tool.durationMs !== undefined ? ` · ${tool.durationMs} ms` : ''}</span> : null}
+        {!quiet ? <span className="pending-card__hint">{statusLabel}{tool.durationMs !== undefined ? ` · ${tool.durationMs} ms` : ''}</span> : null}
         {visibleFiles ? <span className="logline__files">
           {visibleFiles.map((file, index) => <span className="logline__file" key={`${index}:${file.path}`}>
             <FileGlyph name={file.path} size={14} /><span className="logline__file-name">{file.label}</span>
@@ -144,16 +148,16 @@ export const CompactToolRow = memo(function CompactToolRow({
         ) : null}
         {/* Work 把“命令跑完但退出码非零”当正常迭代：行内不再重复失败文案，
             退出码与诊断仍保留在展开后的处理结果里。未启动/超时/被终止仍要提示。 */}
-        {quiet && state !== 'done' && !feedback?.routine ? <span className="logline__status">{statusLabel}</span> : null}
+        {quiet && includeStatus && !feedback?.routine ? <span className="logline__status">{statusLabel}</span> : null}
         {visibleReadRange ? <span className="logline__read-range">{visibleReadRange.label}</span> : null}
         {hasDetail ? <Icon name={quiet ? 'chevron-right' : 'chevron'} size={quiet ? 12 : 16} className="logline__chevron" /> : null}
       </button>
       {tooltip}
       {detailPresence.present ? <div className="ui-motion-collapse" {...detailPresence.motionProps}><div className="ui-motion-collapse__content">
         <div id={detailId} className="logline__detail">
-          {quiet ? <ToolOutcome tool={tool} state={state} /> : failure ? fileContext
+          {quiet || feedback ? <ToolOutcome tool={tool} feedback={feedback} includeOutput={missingDirectory} /> : failure ? fileContext
             ? <ErrorNotice error={failure} /> : <div className="message__error" role="alert">{failure}</div> : null}
-          {!duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} structured={structuredResult} surfaceMode={quiet ? 'work' : 'code'} /> : null}
+          {!explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} structured={structuredResult} surfaceMode={quiet ? 'work' : 'code'} /> : null}
           {detailFooter}
         </div>
       </div></div> : null}

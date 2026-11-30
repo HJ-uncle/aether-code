@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import type { ChatFileContext } from './shared/chat-link'
 import { isRootFollowupFor } from '@renderer/core/engine/root-followup-message'
 import { sessionMessageTimeline, type SessionMessageSegment } from './message-timeline'
 import type { DisplayHistoryTurn } from '@renderer/core/engine/display-history'
@@ -56,7 +57,7 @@ export function sessionConversationComplete(group: SessionConversationGroup, ind
 /** One process disclosure spans the same root's assistant segments. The final
  * segment still owns status, interactions and final results; raw rows are never
  * rewritten, so copying/exporting a turn retains all original user input. */
-export function sessionConversationEntries(group: SessionConversationGroup): SessionConversationEntry[] {
+export function sessionConversationEntries(group: SessionConversationGroup, fileContext?: ChatFileContext): SessionConversationEntry[] {
   const admission = group.messages.find(message => message.role === 'user')
   const lastAssistant = group.messages.findLast(message => message.role === 'assistant')
   const hasFollowups = group.messages.some(message => isRootFollowupFor(message, admission))
@@ -68,7 +69,7 @@ export function sessionConversationEntries(group: SessionConversationGroup): Ses
   for (const message of group.messages) {
     if (message.role === 'user') { precedingUser = message.id; ordinal = 0; continue }
     const prefix = `${precedingUser}:assistant:${ordinal++}`
-    timelines.set(message, sessionMessageTimeline(message).map(segment => ({ ...segment, key: `${prefix}:${segment.key}` })))
+    timelines.set(message, sessionMessageTimeline(message, fileContext).map(segment => ({ ...segment, key: `${prefix}:${segment.key}` })))
   }
   // History can split ordinary tool iterations into assistant rows even without
   // a supplement. Their progress and tools need one timeline to distinguish the

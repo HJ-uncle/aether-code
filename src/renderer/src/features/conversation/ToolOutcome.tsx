@@ -3,12 +3,13 @@ import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { exportToolDiagnostics, toolFailureMessage } from '@renderer/core/engine/tool-feedback'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
-import { sessionToolFeedback } from './tool-feedback'
+import { sessionToolFeedback, type SessionToolFeedback } from './tool-feedback'
 import './tool-outcome.css'
 
 /** A step can fail during normal iteration; only the root run owns task alerts. */
-export function ToolOutcome({ tool, state = tool.state }: { tool: ToolActivity; state?: ToolActivity['state'] }): JSX.Element | null {
-  const feedback = sessionToolFeedback(tool, state)
+export function ToolOutcome({ tool, feedback = sessionToolFeedback(tool), includeOutput = false }: {
+  tool: ToolActivity; feedback?: SessionToolFeedback | null; includeOutput?: boolean
+}): JSX.Element | null {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -16,7 +17,10 @@ export function ToolOutcome({ tool, state = tool.state }: { tool: ToolActivity; 
     return () => window.clearTimeout(timer)
   }, [copied])
   if (!feedback) return null
-  const diagnostic = toolFailureMessage(tool)
+  if (feedback.kind === 'empty-directory') return <div className="work-tool-outcome" role="note">{feedback.detail}</div>
+  const reason = toolFailureMessage(tool)
+  const diagnostic = [reason && reason !== feedback.detail && !tool.result.includes(reason) ? reason : '',
+    includeOutput ? tool.result : ''].filter(Boolean).join('\n')
   const copy = async (): Promise<void> => {
     try { await navigator.clipboard.writeText(exportToolDiagnostics(tool) || feedback.detail); setCopied(true) }
     catch { toast.error('复制诊断失败，请重试') }
@@ -26,7 +30,7 @@ export function ToolOutcome({ tool, state = tool.state }: { tool: ToolActivity; 
     <button type="button" aria-label={copied ? '已复制诊断' : '复制诊断'} title={copied ? '已复制' : '复制命令、错误与输出'} onClick={() => void copy()}>
       <Icon name={copied ? 'check' : 'copy'} size={12} /><span>{copied ? '已复制' : '复制诊断'}</span>
     </button></div>
-    {diagnostic && diagnostic !== feedback.detail && !tool.result.includes(diagnostic) ? <details className="work-tool-outcome__diagnostic">
+    {diagnostic ? <details className="work-tool-outcome__diagnostic">
       <summary>诊断详情</summary><pre>{diagnostic}</pre>
     </details> : null}
   </div>

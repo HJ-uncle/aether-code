@@ -360,6 +360,7 @@ const run = await $AE.agents.stream({ modelId, task: '审查需求并汇总结�
 <tr><td>Skill</td><td><code>list_skills</code>、<code>get_skill</code>、<code>run_skill_script</code></td></tr>
 </tbody></table>
 <h4 id="agents-file-reading">文件读取与续页</h4>
+<p>例如，用 <code>{"path":"."}</code> 调用 <code>list_files</code> 时，空目录是成功结果（0 项）。工具所属会话的默认私有暂存目录尚未创建时，也按 0 项读取；此次读取不会创建目录，也不会丢掉同次列出的项目文件。列表被截断不代表目录为空。指定的子目录不存在、所选项目已不可用或没有读取权限，仍会返回失败。</p>
 <p><code>read_file</code> 的 <code>mode: "full"</code> 从头读取，仍受输出预算限制，不能同时传入 <code>start_line</code>、<code>end_line</code> 或 <code>start_column</code>；即使显式传入 <code>start_line: 1</code> 也会返回 <code>FULL_READ_RANGE_CONFLICT</code>。读取指定范围或继续上一页时使用 <code>mode: "auto"</code>。</p>
 <p>文本、JSON、CSV 的源文分页回执提供 <code>hasMore</code>、<code>nextStartLine</code>、<code>nextStartColumn</code>。有下一页时原样使用这两个游标，并保留本次请求的 <code>end_line</code>；列号从 1 开始，按 UTF-16 计数，不自行按字节或字符数量换算。JSON、CSV 的源文片段不一定是完整的数据记录。</p>
 <pre><code class="language-json">{
