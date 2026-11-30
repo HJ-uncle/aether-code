@@ -50,6 +50,7 @@ export interface GitStoreState {
   isRepo: boolean
   loading: boolean
   errorMessage: string
+  errorCode: GitResult['errorCode']
   files: GitFileChange[]
   branch: string
   upstream: string | null
@@ -122,6 +123,7 @@ function emptyState(): GitStoreState {
     isRepo: false,
     loading: false,
     errorMessage: '',
+    errorCode: undefined,
     files: [],
     branch: '',
     upstream: null,
@@ -568,10 +570,13 @@ export function createGitStore(options: GitStoreOptions = {}) {
     try {
       const result = await action()
       if (!current()) return undefined
-      if (!result.success) setState({ errorMessage: result.error || '读取 Git 数据失败' })
+      if (!result.success) setState({ errorMessage: result.error || '读取 Git 数据失败', errorCode: result.errorCode })
       return result
     } catch (error) {
-      if (current()) setState({ errorMessage: gitFailure(error).error || '读取 Git 数据失败' })
+      if (current()) {
+        const failure = gitFailure(error)
+        setState({ errorMessage: failure.error || '读取 Git 数据失败', errorCode: failure.errorCode })
+      }
       return undefined
     }
   }
@@ -707,7 +712,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
       clearTimeline()
       return
     }
-    if (!background) setState({ loading: true, errorMessage: '' })
+    if (!background) setState({ loading: true, errorMessage: '', errorCode: undefined })
     try {
       const refreshSnapshot = async (client?: ScopedGitClient): Promise<void> => {
         const statusRes = await readStatus(target, client)
@@ -715,10 +720,14 @@ export function createGitStore(options: GitStoreOptions = {}) {
         if (!sameGitTarget(target)) return
         if (!statusRes.success) {
           // 瞬态失败保留已展示的文件，避免分组塌陷和滚动位置丢失。
-          const message = statusRes.error ?? '获取变更失败'
-          if (state.errorMessage !== message) setState({ errorMessage: message })
+          const failure = gitFailure(statusRes, '获取变更失败')
+          const message = failure.error ?? '获取变更失败'
+          if (state.errorMessage !== message || state.errorCode !== failure.errorCode)
+            setState({ errorMessage: message, errorCode: failure.errorCode })
           return
         }
+        const { isRepo } = statusRes
+        if (typeof isRepo !== 'boolean') throw new Error('未能确认当前目录是否为 Git 仓库')
         const merging = statusRes.merging ?? false
         const mergeMessage = statusRes.mergeMessage ?? ''
         const files = statusRes.files ?? []
@@ -732,20 +741,19 @@ export function createGitStore(options: GitStoreOptions = {}) {
           commitMessage = mergeMessage
           mergeMsgApplied = true
         }
-        const isRepo = statusRes.isRepo ?? false
         const branch = isRepo ? state.branch : ''
         const upstream = isRepo ? state.upstream : null
         const ahead = isRepo ? state.ahead : null
         const behind = isRepo ? state.behind : null
         const status = {
-          isRepo: statusRes.isRepo ?? false,
+          isRepo,
           branch,
           ahead,
           behind,
           changes: files
         }
         const patch: Partial<GitStoreState> = {
-          isRepo: statusRes.isRepo ?? false,
+          isRepo,
           files,
           merging,
           mergeMessage,
@@ -758,7 +766,8 @@ export function createGitStore(options: GitStoreOptions = {}) {
           ...(!isRepo ? { stashes: [], commits: [], legacyCommits: [], logLoaded: false,
             logLoading: false, logLoadingMore: false, logError: '' } : {}),
           loaded: true,
-          errorMessage: ''
+          errorMessage: '',
+          errorCode: undefined
         }
         // File status is independently useful; a slow branch read must not hold
         // the first list behind the loading placeholder or discard it on failure.
@@ -816,9 +825,10 @@ export function createGitStore(options: GitStoreOptions = {}) {
       // operation. Keep the cached rows visible while its own request completes.
       if (state.logLoaded || state.logLoading) void reloadLog(Math.max(50, state.commits.length))
     } catch (error) {
-      const message = error instanceof Error ? error.message : '获取变更失败'
-      if (sameGitTarget(target) && state.errorMessage !== message)
-        setState({ errorMessage: message })
+      const failure = gitFailure(error)
+      const message = failure.error || '获取变更失败'
+      if (sameGitTarget(target) && (state.errorMessage !== message || state.errorCode !== failure.errorCode))
+        setState({ errorMessage: message, errorCode: failure.errorCode })
     } finally {
       if (!background && sameGitTarget(target)) setState({ loading: false })
     }

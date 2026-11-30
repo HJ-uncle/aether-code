@@ -10,6 +10,7 @@ import { Spinner } from '../../ui/ui-primitives'
 import { getExtensionContext, useExtensionMenuItems, useExtensionServices } from '../extensions'
 import { extensionIcon } from '@renderer/app/navigation'
 import { useServiceTrayContext } from './tray-context'
+import { toast } from '../../core/toast'
 import { subscribeSubagents, getSubagentRuns } from '@renderer/core/engine/subagent-store'
 import { sessionSubagentGroups, sessionSubagentStats, formatSessionSubagentDuration } from '../collaboration/subagents'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
@@ -278,6 +279,18 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
   const hasContent = variant === 'services'
     ? serviceItems.length > 0 || historyServices.length > 0
     : variant === 'activity' ? activityItems.length > 0 : displayItems.length > 0
+  const hasVisibleContent = useRef(false)
+  hasVisibleContent.current = Boolean(active && hasContent)
+  useEffect(() => {
+    const openTray = (event: Event): void => {
+      const requested = event instanceof CustomEvent ? (event.detail as { variant?: string })?.variant : undefined
+      if (requested !== variant) return
+      if (hasVisibleContent.current) setOpen(true)
+      else toast.info(variant === 'history' ? '暂无消息历史' : '暂无活动或消息')
+    }
+    window.addEventListener('aether:open-service-tray', openTray)
+    return () => window.removeEventListener('aether:open-service-tray', openTray)
+  }, [variant])
 
   // Keep the chrome quiet when there is no activity to inspect. The trigger
   // reappears as soon as a notification, command or service is published.

@@ -32,6 +32,12 @@ interface ContextMenuProps {
   y: number
   items: ContextMenuItem[]
   onClose: () => void
+  /** Portaled title-bar submenus share the root menu's keyboard navigation. */
+  onNavigate?: (key: string) => void
+  /** Portaled title-bar submenus share the root menu's accessible identity. */
+  ariaLabel?: string
+  /** Title-bar menus may use a flatter material than detached context menus. */
+  className?: string
   /** Restore owned focus before the exiting menu becomes inert. */
   onDismiss?: () => void
   /** 菜单锚点；仅锚点所在的可滚动祖先滚动时关闭，避免激活标签时编辑器恢复视图误关菜单。 */
@@ -84,7 +90,7 @@ function navigateMenu(event: ReactKeyboardEvent, panel: HTMLElement | null): boo
  * 二级菜单：item 带 children 时，hover/点击该入口在右侧展开子面板
  * （右侧空间不足则翻到左侧）；子面板里的项都是叶子，不再嵌套。
  */
-export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, anchor = null, inline = false }: ContextMenuProps): JSX.Element {
+export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNavigate, ariaLabel, className, anchor = null, inline = false }: ContextMenuProps): JSX.Element {
   const motion = useMotionDismiss(dismiss, `${x}:${y}`)
   const onClose = useCallback(() => {
     onDismiss?.()
@@ -170,11 +176,12 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, anchor =
 
   const content = (
     <div
-      className="context-menu"
+      className={['context-menu', className].filter(Boolean).join(' ')}
       {...motion.motionProps}
       {...overlay.layerProps}
       data-motion-axis="y"
       role="menu"
+      aria-label={ariaLabel}
       ref={ref}
       style={{ left: pos.left, top: pos.top, zIndex: overlay.zIndex }}
       // 菜单自身的按下事件不该冒泡给 document 的关闭监听
@@ -183,6 +190,12 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, anchor =
         // Submenus are React descendants but have their own keyboard surface.
         if (!motion.show || event.defaultPrevented || !ref.current?.contains(event.target as Node) || event.nativeEvent.isComposing) return
         if (navigateMenu(event, ref.current)) { setSubmenu(null); return }
+        if (event.key === 'ArrowLeft' && inline && submenu) {
+          event.preventDefault()
+          event.stopPropagation()
+          setSubmenu(null)
+          return
+        }
         if (event.key === 'ArrowRight') {
           const element = document.activeElement
           const item = element instanceof HTMLElement ? items.find(item => item.id === element.dataset.menuItemId) : undefined
@@ -246,7 +259,7 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, anchor =
         // 子菜单不挪出去就会按「父菜单盒子 + 视口坐标」双重偏移，飞到屏幕远处
         createPortal(
           <SubmenuPanel anchor={lastSubmenu.anchor} element={lastSubmenu.element} items={lastSubmenu.items} onClose={onClose}
-            onDismiss={() => setSubmenu(null)} onTab={dismissForTab} focusFirst={lastSubmenu.focusFirst} motionState={motion.show ? submenuMotion.state : 'closing'} />,
+            onDismiss={() => setSubmenu(null)} onTab={dismissForTab} onNavigate={onNavigate} focusFirst={lastSubmenu.focusFirst} className={className} label={ariaLabel ?? items.find(item => item.id === lastSubmenu.element.dataset.menuItemId)?.label} motionState={motion.show ? submenuMotion.state : 'closing'} />,
           document.body
         )
       ) : null}
@@ -265,8 +278,11 @@ function SubmenuPanel({
   onClose,
   onDismiss,
   onTab,
+  onNavigate,
   focusFirst,
-  motionState
+  motionState,
+  label,
+  className
 }: {
   anchor: DOMRect
   element: HTMLElement
@@ -274,8 +290,11 @@ function SubmenuPanel({
   onClose: () => void
   onDismiss: () => void
   onTab: () => void
+  onNavigate?: (key: string) => void
   focusFirst: boolean
   motionState: 'entering' | 'open' | 'closing'
+  label?: string
+  className?: string
 }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(element)
@@ -307,9 +326,9 @@ function SubmenuPanel({
       data-motion-axis="x"
       inert={motionState === 'closing' || undefined}
       aria-hidden={motionState === 'closing' || undefined}
-      className="context-menu context-menu--submenu"
+      className={['context-menu', 'context-menu--submenu', className].filter(Boolean).join(' ')}
       role="menu"
-      style={{ ...(pos ?? { left: anchor.right + 2, top: anchor.top - 4, visibility: 'hidden' }), zIndex: overlay.zIndex }}
+      aria-label={label}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (motionState === 'closing' || event.defaultPrevented || event.nativeEvent.isComposing || navigateMenu(event, ref.current)) return
@@ -318,6 +337,11 @@ function SubmenuPanel({
           event.stopPropagation()
           onDismiss()
           element.focus({ preventScroll: true })
+        } else if (onNavigate && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {
+          event.preventDefault()
+          event.stopPropagation()
+          onDismiss()
+          onNavigate(event.key)
         } else if (event.key === 'Tab') onTab()
       }}
     >

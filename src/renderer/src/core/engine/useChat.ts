@@ -203,6 +203,9 @@ export interface SendOptions {
    * 注意只有 /chat 会读取该字段，且每轮都必须带上，丢了就会切回沙箱目录。
    */
   workspacePaths?: string[]
+  /** Canonical session binding returned by the Engine workspace contract. */
+  workspaceRoot?: string
+  workspaceBindingEpoch?: string
   /** 本轮要随消息发给引擎的附件（图片走视觉/OCR，文本走 smart_read） */
   attachments?: ChatAttachment[]
   /**
@@ -294,7 +297,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   respond: (
     requestId: string,
     values: string[],
-    options: Pick<SendOptions, 'sessionId' | 'model' | 'workspacePaths'> &
+    options: Pick<SendOptions, 'sessionId' | 'model' | 'workspacePaths' | 'workspaceRoot' | 'workspaceBindingEpoch'> &
       Partial<Pick<SendOptions, 'thinkingMode' | 'subagentModel' | 'utilityModel'>>
   ) => Promise<void>
   /** Recheck the selected durable request before a related UI side effect. */
@@ -1536,7 +1539,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     async (
       requestId: string,
       values: string[],
-      options: Pick<SendOptions, 'sessionId' | 'model' | 'workspacePaths'> &
+      options: Pick<SendOptions, 'sessionId' | 'model' | 'workspacePaths' | 'workspaceRoot' | 'workspaceBindingEpoch'> &
         Partial<Pick<SendOptions, 'thinkingMode' | 'subagentModel' | 'utilityModel'>>
     ) => {
       const source = getEngineSource()
@@ -1554,7 +1557,14 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       let responseScope: RecoveryScope | null = null
       try {
         // The engine restores the original model/workspace and acknowledges the request before UI marks it answered.
-        const response = runStream({ sessionId: options.sessionId, runId: target.runId, toolResponse: buildToolResponse(pending, values) })
+        const response = runStream({
+          sessionId: options.sessionId,
+          runId: target.runId,
+          toolResponse: buildToolResponse(pending, values),
+          ...(options.workspaceRoot && options.workspaceBindingEpoch
+            ? { workspaceRoot: options.workspaceRoot, workspaceBindingEpoch: options.workspaceBindingEpoch }
+            : {})
+        })
         responseStreamId = activeStreamRef.current
         responseScope = recoveryScope(options.sessionId)
         await response

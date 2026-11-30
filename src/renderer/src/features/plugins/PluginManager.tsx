@@ -23,7 +23,7 @@ const firstSource = (files: Record<string, string>): string => Object.keys(files
 const ROOT_MANIFEST = 'aether-plugin.json'
 
 /** Plugin content stays on the selected engine; the renderer only edits text and invokes explicit actions. */
-export function PluginManager({ ready, onCreateWithAI }: { ready: boolean; onCreateWithAI: () => void }): JSX.Element {
+export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevision = 0 }: { ready: boolean; onCreateWithAI: () => void; menuRequest?: 'new-plugin' | 'import-plugin' | 'plugin-development'; requestRevision?: number }): JSX.Element {
   const source = getEngineSource(), mounted = useRef(true), generation = useRef(0)
   const [plugins, setPlugins] = useState<PluginRecord[]>([]), [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
@@ -91,8 +91,13 @@ export function PluginManager({ ready, onCreateWithAI }: { ready: boolean; onCre
     if (!plugin.enabled || !plugin.publishedRevision) { void open(plugin); return }
     endSelection(); setApplication({ id: plugin.id, name: plugin.name, revision: plugin.publishedRevision }); setEditor(null); setError(''); setNotice('')
   }
-  const run = async (action: () => Promise<void>): Promise<void> => {
-    if (busy || !current()) return
+  useEffect(() => {
+    if (!menuRequest || !ready || busy) return
+    if (menuRequest === 'new-plugin') void open()
+    else if (menuRequest === 'import-plugin') setImporting(true)
+    else setDevelopment(true)
+  }, [menuRequest, ready, requestRevision])
+  const run = async (action: () => Promise<void>): Promise<void> => {    if (busy || !current()) return
     setBusy(true); setError(''); setNotice('')
     try { await action() } catch (cause) { if (current()) setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { if (current()) setBusy(false) }

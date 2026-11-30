@@ -10,7 +10,7 @@ import { getEngineSource, getEngineStorageKey, isEngineReady, sessionStorageKey 
 import { setBrowserSessionOverride } from '@renderer/core/browser/connection'
 import { useWorkbenchClient, waitForSessionPreview } from '@renderer/core/workbench/client'
 import { requestSessionPreview } from '@renderer/core/workbench/preview-request'
-import { registerCommand } from '@renderer/core/platform/commands'
+import { registerCommand, registerCommands } from '@renderer/core/platform/commands'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { Icon } from '@renderer/ui/icons'
 import { IconButton, SectionHeading } from '@renderer/ui/ui-primitives'
@@ -31,7 +31,8 @@ import { useMotionPresence, MotionPresence } from '@renderer/ui/MotionPresence'
 import { requestedThinkingMode } from '../features/conversation/shared/session-request-config'
 import { subscribeAutomationEditor } from '../features/automations/automation-navigation'
 import { flushSessionDrafts, getSessionState, updateSessionState } from '../features/sessions/state'
-import { useBrowserState, hideBrowserSurfaces, selectBrowserTab } from '../features/browser/browser-store'
+import { useBrowserState, hideBrowserSurfaces, selectBrowserTab, openBrowser, createBrowserTab, browserAction } from '../features/browser/browser-store'
+import { registerBrowserMenuNavigation } from '../features/browser/browser-menu'
 import './application.css'
 import '../features/conversation/shared/apple-chat-panels.css'
 import { useSessionResources, sessionResourceBrowserTabs, selectSessionResource } from '../features/workspace/resource-store'
@@ -58,6 +59,12 @@ import { AgentManager, PluginManager, AutomationsView, EngineMonitorView, Projec
 import { ExtensionPage, useExtensionContributions, getExtensionNavigationRequest, subscribeExtensionNavigation, getExtensionHostSnapshot, subscribeExtensionHost, publishExtensionEvent } from '@renderer/features/extensions'
 import { isExtensionDestination, extensionIcon } from './navigation'
 import { usePublishServiceTrayContext } from '@renderer/features/services/tray-context'
+import { publishApplicationMenu, type ApplicationMenuState } from './application-menu-state'
+import { useSessionTaskActions } from '../features/sessions/useSessionTaskActions'
+import { PromptDialog } from '../ui/PromptDialog'
+import { readProjectPreferences, patchProjectPreferences, normalizeProjectPath, projectDisplayName, buildProjectGroups } from '../features/projects/project-preferences'
+import { openExternalSessionPathResource } from '../features/workspace/resource-store'
+import { confirmDialog } from '../ui/ConfirmDialog'
 
 /** Application assembly owns navigation; domain views retain their own session state. */
 export function ApplicationView(): JSX.Element {
@@ -441,6 +448,138 @@ export function ApplicationView(): JSX.Element {
     onOpenTerminal: task ? openRunningTerminal : undefined,
     onOpenSubagents: task ? openSubagents : undefined,
     onOpenGit: task ? openGit : undefined })
+  const [menuDialogs, setMenuDialogs] = useState<'conversation-link' | 'rename-task' | null>(null)
+  const [agentNewRequest, setAgentNewRequest] = useState(0)
+  const [automationNewRequest, setAutomationNewRequest] = useState(0)
+  const [pluginMenuRequest, setPluginMenuRequest] = useState<{ kind: 'new-plugin' | 'import-plugin' | 'plugin-development'; revision: number } | null>(null)
+  const toggleWorkspace = useCallback((): void => {
+    if (!task) return
+    set(view.page === 'home' && view.workspace
+      ? { workspace: false, pane: 'conversation' }
+      : { page: 'home', workspace: true, tab: 'home', pane: 'workspace' })
+  }, [task, view.page, view.workspace, set])
+  useEffect(() => registerBrowserMenuNavigation(async action => {
+    if (task) set({ page: 'home', workspace: true, tab: 'browser', pane: 'workspace' })
+    else navigate('browser')
+    setNavigationOpen(false)
+    if (action === 'open') await openBrowser()
+    else await browserAction(() => createBrowserTab())
+  }), [task?.id, navigate, set])
+  const menuCommandsRef = useRef<Record<string, () => void | Promise<void>>>({})
+  menuCommandsRef.current = {
+    'aether.workspace.openLocal': async () => {
+      if (!task) return
+      const path = await window.aether.fs.pickFile()
+      if (!path || !controller.tasks.some(item => item.id === task.id)) return
+      openExternalSessionPathResource(path, task.id)
+      set({ page: 'home', workspace: true, tab: 'browser', pane: 'workspace' })
+    },
+    'aether.workspace.reveal': () => openWorkspaceHome(),
+    'aether.workspace.home': () => openWorkspaceHome(),
+    'aether.workspace.toggle': toggleWorkspace,
+    'aether.workspace.conversation': () => set({ page: 'home', pane: 'conversation' }),
+    'aether.workspace.files': () => openWorkspace('workspace'),
+    'aether.workspace.deliverables': () => openWorkspaceOverview('files'),
+    'aether.workspace.changes': () => { if (task) openSessionArtifacts({ sessionId: task.id }) },
+    'aether.workspace.sources': () => openWorkspace('sources'),
+    'aether.workspace.subagents': openSubagents,
+    'aether.git.open': openGit,
+    'aether.agents.new': () => { navigate('agents'); setAgentNewRequest(value => value + 1) },
+    'aether.automations.new': () => { navigate('automations'); setAutomationNewRequest(value => value + 1) },
+    'aether.plugins.new': () => { navigate('plugins'); setPluginMenuRequest(previous => ({ kind: 'new-plugin', revision: (previous?.revision ?? 0) + 1 })) },
+    'aether.plugins.import': () => { navigate('plugins'); setPluginMenuRequest(previous => ({ kind: 'import-plugin', revision: (previous?.revision ?? 0) + 1 })) },
+    'aether.plugins.development': () => { navigate('plugins'); setPluginMenuRequest(previous => ({ kind: 'plugin-development', revision: (previous?.revision ?? 0) + 1 })) }
+  }
+  useEffect(() => {
+    const titles: Record<string, string> = {
+      'aether.workspace.openLocal': '打开本机文件（只读预览）…',
+      'aether.workspace.reveal': '显示工作区',
+      'aether.workspace.home': '工作区首页',
+      'aether.workspace.toggle': '显示 / 收起当前任务工作区',
+      'aether.workspace.conversation': '协作对话',
+      'aether.workspace.files': '文件树',
+      'aether.workspace.deliverables': '交付成果',
+      'aether.workspace.changes': '文件改动',
+      'aether.workspace.sources': '资料',
+      'aether.workspace.subagents': '子代理',
+      'aether.git.open': '打开源代码管理',
+      'aether.agents.new': '新建 Agent…',
+      'aether.automations.new': '新建自动化…',
+      'aether.plugins.new': '新建插件…',
+      'aether.plugins.import': '导入插件…',
+      'aether.plugins.development': '插件开发',
+      'aether.task.openLink': '从会话链接打开…',
+      'aether.task.export': '导出当前任务（JSON）…'
+    }
+    return registerCommands(Object.keys(titles).map(id => ({
+    id, title: titles[id]!, category: '工作区',
+    enabled: () => id.startsWith('aether.workspace.') ? Boolean(task) && (id !== 'aether.workspace.conversation' || view.page === 'home') &&
+      (id !== 'aether.workspace.sources' || Boolean(task?.sources.length)) &&
+      (!['aether.workspace.deliverables', 'aether.workspace.changes'].includes(id) || controller.artifacts.length > 0) &&
+      (id !== 'aether.workspace.subagents' || Boolean(controller.publishedFixedChildren)) :
+      id === 'aether.task.openLink' ? true : id.startsWith('aether.git.') ? Boolean(task) : controller.ready,
+    run: () => menuCommandsRef.current[id]?.()
+    })))
+  }, [Boolean(task), view.page, controller.ready, task?.sources.length, controller.artifacts.length, controller.publishedFixedChildren])
+  const taskMenuActions = useSessionTaskActions(task ?? {
+    id: '', title: '', status: 'draft', createdAt: 0, updatedAt: 0, draft: '',
+    workspacePath: null, modelId: '', agentId: '', agentLocked: false, attachments: [], sources: []
+  }, controller, { showStop: true, onRename: () => setMenuDialogs('rename-task') })
+  menuCommandsRef.current['aether.task.openLink'] = () => setMenuDialogs('conversation-link')
+  menuCommandsRef.current['aether.task.export'] = () => { taskMenuActions.items.find(item => item.id === 'export')?.onSelect() }
+  const projectPreferencesKey = sessionStorageKey('aether.work.projects.v1', getEngineStorageKey())
+  const projectPreferences = readProjectPreferences(projectPreferencesKey)
+  const projectPath = task?.workspacePath ? normalizeProjectPath(task.workspacePath) : projectPreferences.selectedPath
+  const project = projectPath ? buildProjectGroups(controller.tasks, projectPreferences, 'all').find(item => item.path === projectPath) ?? (task?.workspacePath ? {
+    path: projectPath, name: projectDisplayName(projectPath, projectPreferences), tasks: [], updatedAt: task.updatedAt,
+    pinned: projectPreferences.pinnedPaths.includes(projectPath), archived: projectPreferences.archivedPaths.includes(projectPath)
+  } : null) : null
+  const updateProjectPreference = async (change: { pinned?: boolean; archived?: boolean }): Promise<void> => {
+    if (!project || change.archived === true && !await confirmDialog({
+      title: '归档项目',
+      body: `归档“${project.name}”后，可在“已归档”中查看和恢复。已有任务与磁盘文件会保留，正在进行的任务不受影响。`,
+      confirmText: '归档'
+    })) return
+    const current = readProjectPreferences(projectPreferencesKey)
+    patchProjectPreferences(projectPreferencesKey, {
+      pinnedPaths: change.pinned === undefined ? undefined : change.pinned
+        ? [...new Set([...current.pinnedPaths, project.path])]
+        : current.pinnedPaths.filter(path => path !== project.path),
+      archivedPaths: change.archived === undefined ? undefined : change.archived
+        ? [...new Set([...current.archivedPaths, project.path])]
+        : current.archivedPaths.filter(path => path !== project.path)
+    })
+    if (change.archived !== undefined) toast.success(change.archived ? '已归档项目' : '已恢复项目')
+  }
+  const menuValue: ApplicationMenuState = {
+    page: view.page, workspace: view.workspace, pane: view.pane, task: task ?? null,
+    hasSources: Boolean(task?.sources.length), hasArtifacts: controller.artifacts.length > 0,
+    hasSubagents: Boolean(controller.publishedFixedChildren), hasTerminals: view.workspace && view.tab === 'terminal',
+    conversationSelected: conversationSelectMode, tasks: controller.tasks, taskActions: task ? taskMenuActions.items : [], project,
+    onPage: navigate, onNewTask: newTask, onNewProjectTask: newProjectTask, onOpenTask: openTask, onOpenConversation: openConversation,
+    onWorkspace: openWorkspace, onWorkspaceOverview: openWorkspaceOverview,
+    onConversation: () => set({ page: 'home', pane: 'conversation' }), onToggleNavigation: () => compactNavigation ? setNavigationOpen(!navigationOpen) : set({ collapsed: !view.collapsed }),
+    onSelectConversation: () => conversationSelectionToggle.current?.(),
+    onSearchTasks: () => { navigate('home'); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="搜索 Work 任务"]')?.focus()) },
+    onProjectSearch: () => { navigate('projects'); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="搜索项目或任务"]')?.focus()) },
+    onShowArchivedTasks: () => {
+      navigate('home')
+      newTask()
+      if (compactNavigation) setNavigationOpen(true)
+      requestAnimationFrame(() => document.querySelectorAll<HTMLButtonElement>('[aria-label="任务列表"] [role="tab"]')[2]?.click())
+    },
+    onShowArchivedProjects: () => { navigate('projects'); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[aria-label="已归档"]')?.click()) },
+    onProjectPreference: updateProjectPreference,
+    onOpenLocalFile: () => menuCommandsRef.current['aether.workspace.openLocal']()
+  }
+  useLayoutEffect(() => publishApplicationMenu(menuValue))
+  const menuDialogsHost = <>
+    {menuDialogs === 'conversation-link' ? <PromptDialog title="从会话链接打开" label="会话链接" confirmLabel="打开"
+      onConfirm={value => { openConversation(value); setMenuDialogs(null) }} onClose={() => setMenuDialogs(null)} /> : null}
+    {menuDialogs === 'rename-task' && task ? <PromptDialog title="重命名任务" label="任务名称" initialValue={task.title}
+      onConfirm={value => { controller.renameTask(task.id, value); setMenuDialogs(null) }} onClose={() => setMenuDialogs(null)} /> : null}
+    {task ? taskMenuActions.dialogs : null}
+  </>
   useEffect(() => onSessionTerminalRequest(action => {
     if (!task) { toast.info('请先打开一个任务，再使用终端'); return }
     if (action === 'toggle' && view.page === 'home' && view.workspace && view.tab === 'terminal' && view.pane === 'workspace') {
@@ -526,6 +665,7 @@ export function ApplicationView(): JSX.Element {
   )
 
   return (
+    <>
     <ImageConversationProvider active={Boolean(controller.securitySessionId)}
       value={{ scope: JSON.stringify([getEngineSource(), task?.id ?? 'home', controller.securitySessionId, controller.workspacePath]), addImage: controller.addImage }}>
     <ToolImageGalleryProvider messages={controller.messages} source={getEngineSource()} sessionId={controller.securitySessionId ?? ''} active={true}>
@@ -753,7 +893,7 @@ export function ApplicationView(): JSX.Element {
         ) : view.page === 'monitor' ? (
           <EngineMonitorView tasks={controller.tasks} />
         ) : view.page === 'plugins' ? (
-          <div className="work-page"><PluginManager key={getEngineSource()} ready={controller.ready} onCreateWithAI={() => {
+          <div className="work-page"><PluginManager menuRequest={pluginMenuRequest?.kind} requestRevision={pluginMenuRequest?.revision} key={getEngineSource()} ready={controller.ready} onCreateWithAI={() => {
             controller.preparePluginTask()
             set({ page: 'home', pane: 'conversation', workspace: false })
           }} /></div>
@@ -764,6 +904,8 @@ export function ApplicationView(): JSX.Element {
             returnToTask={Boolean(task)}
             onClose={() => set({ page: 'home' })}
             workspacePath={controller.workspacePath}
+          workspaceSessionId={controller.securitySessionId}
+            newRequest={agentNewRequest}
             selectedId={controller.agentId}
             locked={controller.agentLocked}
             onSelect={agent => {
@@ -774,7 +916,7 @@ export function ApplicationView(): JSX.Element {
           <div className="work-page">
             <div className="work-page__inner">
               <SectionHeading title="自动化" description="让重复工作按计划执行。" />
-              <AutomationsView ready={controller.ready} sessions={controller.tasks} currentSessionId={controller.activeTask?.id}
+              <AutomationsView newRequest={automationNewRequest} ready={controller.ready} sessions={controller.tasks} currentSessionId={controller.activeTask?.id}
                 currentAgentId={controller.agentId} thinkingMode={requestedThinkingMode(controller.thinkingMode)}
                 openRequest={automationRequest} onOpenRun={openAutomationRun} onManageAgent={() => navigate('agents')} />
             </div>
@@ -785,5 +927,7 @@ export function ApplicationView(): JSX.Element {
     </div>
     </SessionReferenceProvider>
     </ToolImageGalleryProvider></ImageConversationProvider>
+    {menuDialogsHost}
+    </>
   )
 }

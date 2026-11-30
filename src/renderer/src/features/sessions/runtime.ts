@@ -393,6 +393,23 @@ export function useSessionController() {
     [source, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, canonicalModelId, activeId, sessionModelReady, requestModelId]
   )
 
+  /**
+   * Capture the Engine-owned binding immediately before every chat mutation.
+   * The path stored in the renderer is only a selection hint; the epoch is
+   * what prevents a late retry or permission response from crossing a folder
+   * switch that happened after the task metadata was rendered.
+   */
+  const optionsWithWorkspaceBinding = useCallback(async (task: SessionTask, options: SendOptions): Promise<SendOptions> => {
+    assertEngineSource(epoch)
+    const context = await sessionWorkspaceContext(task.id, task.workspacePath)
+    assertEngineSource(epoch)
+    return {
+      ...options,
+      workspaceRoot: context.root,
+      ...(context.epoch ? { workspaceBindingEpoch: context.epoch } : {})
+    }
+  }, [epoch])
+
   const enqueueNextTurn = async (text: string, mentions: Mention[], draftRevision: number): Promise<void> => {
     assertEngineSource(epoch)
     const task = getSessionState(source).tasks.find(item => item.id === activeId)
@@ -467,7 +484,8 @@ export function useSessionController() {
       try {
         const prepared = buildSessionAgentMessage(text, mentions)
         const delegation = collaborators ?? prepared.collaborators
-        const sendOptions = optionsFor({ ...task, attachments: sentAttachments })
+        const sendTaskSnapshot = { ...task, attachments: sentAttachments }
+        const sendOptions = await optionsWithWorkspaceBinding(sendTaskSnapshot, optionsFor(sendTaskSnapshot))
         const onAdmitted = (): void => {
           submission.admitted = true
           // A rejected request keeps its complete draft. Admission consumes only
@@ -530,7 +548,7 @@ export function useSessionController() {
         if (preserveDraft) throw cause
       }
     },
-    [epoch, bindSessionWorkspace, chatSend, chat.sessionModel, hasSessionWork, optionsFor, updateTask, source]
+    [epoch, bindSessionWorkspace, chatSend, chat.sessionModel, hasSessionWork, optionsFor, optionsWithWorkspaceBinding, updateTask, source]
   )
   const sendTaskRef = useRef(sendTask)
   useEffect(() => {
@@ -1151,7 +1169,8 @@ export function useSessionController() {
       if (action === 'retry') {
         const prepared = buildSessionAgentMessage(draft.text, draft.mentions)
         const retryTask = { ...task, resources: withDraftResourcePatch(task.resources, restoredResourcePatch(task.resources ?? {}, draft)) }
-        await chat.retryFrom(message, { ...optionsFor(retryTask), attachments: message.attachments,
+        const retryOptions = await optionsWithWorkspaceBinding(retryTask, optionsFor(retryTask))
+        await chat.retryFrom(message, { ...retryOptions, attachments: message.attachments,
           ...(prepared.collaborators.length ? { collaborators: prepared.collaborators } : {}) }, resetHistoryStatus)
       } else if (action === 'delete') {
         await chat.deleteTurn(taskId, message, resetHistoryStatus)
@@ -1355,7 +1374,7 @@ export function useSessionController() {
       invalidateStatusProbe(activeTask.id)
       setError(null)
       try {
-        await chatRespond(requestId, values, optionsFor(activeTask))
+        await chatRespond(requestId, values, await optionsWithWorkspaceBinding(activeTask, optionsFor(activeTask)))
       } catch (cause) {
         // The pending card owns this interaction's error and recovery action.
         // Re-throw so it can offer a real response retry instead of leaving a
@@ -1363,7 +1382,7 @@ export function useSessionController() {
         throw cause
       }
     },
-    [activeTask, restored, chatRespond, optionsFor, source]
+    [activeTask, restored, chatRespond, optionsFor, optionsWithWorkspaceBinding, source]
   )
 
   const assertPendingResponse = useCallback((requestId: string, runId: string): void => {
@@ -1380,7 +1399,13 @@ export function useSessionController() {
     const initial = getSessionState(source)
     const originalTask = activeId ? initial.tasks.find(task => task.id === activeId) : null
     const originalRoot = originalTask ? originalTask.workspacePath : initial.homeWorkspacePath
-    const originalSession = activeId ?? initial.homeSessionId
+    // The Home session is normally created by an effect during boot. The
+    // workspace picker can be used before that effect commits, so establish the
+    // identity synchronously before any remote bind or same-path fast path.
+    const originalSession = activeId ?? initial.homeSessionId ?? (!activeId ? `work-home-${crypto.randomUUID()}` : null)
+    if (!activeId && !initial.homeSessionId && originalSession) {
+      updateSessionState(source, previous => previous.homeSessionId ? previous : { ...previous, homeSessionId: originalSession })
+    }
     const originalDraft = getSessionDraft(source, activeId)
     const originalAttachments = originalTask?.attachments ?? initial.homeAttachments
     const originalSources = originalTask?.sources ?? initial.homeSources
@@ -1411,9 +1436,22 @@ export function useSessionController() {
       if (root !== null && !validSessionWorkspacePath(root)) throw new Error('请输入有效的绝对目录路径。')
       setError(null)
       if ((!root && !originalRoot) || root && originalRoot && sessionWorkspacePathKey(root) === sessionWorkspacePathKey(originalRoot)) {
-        updateSessionState(source, previous => activeId
-          ? { ...previous, tasks: previous.tasks.map(task => task.id === activeId ? { ...task, workspacePath: root } : task) }
-          : { ...previous, homeWorkspacePath: root })
+        // A persisted remoteWorkspaceRoot is only a renderer hint.  It may
+        // match the selected path while the Engine session is still using its
+        // private scratch directory (for example on the first launch or after
+        // an Engine restart).  Do not let the unchanged-path fast path skip
+        // the explicit session binding in that case.
+        if (remote && root && originalSession) {
+          const context = await bindSessionWorkspace(originalSession, root)
+          assertCurrent()
+          updateSessionState(source, previous => activeId
+            ? { ...previous, tasks: previous.tasks.map(task => task.id === activeId ? { ...task, workspacePath: context.root } : task) }
+            : { ...previous, homeWorkspacePath: context.root })
+        } else {
+          updateSessionState(source, previous => activeId
+            ? { ...previous, tasks: previous.tasks.map(task => task.id === activeId ? { ...task, workspacePath: root } : task) }
+            : { ...previous, homeWorkspacePath: root })
+        }
         return true
       }
       workspaceSelectionRef.current = operation
@@ -1447,8 +1485,10 @@ export function useSessionController() {
         if (!(await stat(root)).isDirectory) throw new Error('工作区必须是可访问的目录。')
         assertCurrent()
       }
+      const destinationContext = remote ? await sessionWorkspaceContext(destinationSession) : undefined
+      if (remote && !destinationContext?.epoch) throw new Error('远端引擎未提供工作区绑定版本，请升级远端引擎后重试')
       const destinationRoot = canonicalRoot ?? (hasFiles || activeId
-        ? (await sessionWorkspaceContext(destinationSession)).root : '')
+        ? (destinationContext ?? await sessionWorkspaceContext(destinationSession)).root : '')
       assertCurrent()
       const plan = planSessionWorkspaceTransfer(originalDraft, originalAttachments, originalSources, sourceRoot, destinationRoot)
       if (activeId && !root && !plan.files.length) {
@@ -1466,6 +1506,7 @@ export function useSessionController() {
           ...(previousContext?.epoch ? { bindingEpoch: previousContext.epoch } : {}), expectedEngine: getExpectedEngine() })
         assertCurrent()
         const result = remote ? await uploadAttachment({ requestId: crypto.randomUUID(), sessionId: destinationSession,
+          ...(destinationContext ? { workspaceRoot: destinationContext.root, bindingEpoch: destinationContext.epoch } : {}),
           fileName: file.name, type: file.type, data })
           : canonicalRoot ? await copyIntoWorkspace({ root: canonicalRoot, fileName: file.name, data })
             : await (async () => {
@@ -1575,6 +1616,8 @@ export function useSessionController() {
         // Remote upload resolves a session binding, not the renderer's hint.
         // Establish an explicitly chosen project before any bytes are written.
         if (remote && root) await bindSessionWorkspace(sessionId, root)
+        const uploadBinding = remote ? await sessionWorkspaceContext(sessionId, root) : undefined
+        if (remote && !uploadBinding?.epoch) throw new Error('远端引擎未提供工作区绑定版本，请升级远端引擎后重试')
         for (const file of files) {
           if (!isSupportedFile(file)) throw new Error(`「${file.name}」的格式暂不支持`)
           if (file.size > 20 * 1024 * 1024)
@@ -1595,6 +1638,7 @@ export function useSessionController() {
               ? uploadAttachment({
                   requestId,
                   sessionId,
+                  ...(uploadBinding ? { workspaceRoot: uploadBinding.root, bindingEpoch: uploadBinding.epoch } : {}),
                   fileName: file.name,
                   type: file.type || 'application/octet-stream',
                   data

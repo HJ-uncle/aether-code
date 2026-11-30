@@ -2,6 +2,7 @@ import { app } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { dirname, join } from 'node:path'
+import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { parseEngineManifest, type EngineManifest } from './protocol'
 import { selectRuntimeEntry } from './runtime-location'
@@ -24,9 +25,73 @@ export function enginePlatform(): string {
   return `${process.platform}-${process.arch}`
 }
 
-/** State belongs to this installation, never to a replaceable runtime version. */
+/**
+ * The Engine's lightweight state is shared by every launcher through ~/.aether.
+ * Only the associated coordination facts use SQLite; model/config/history bodies
+ * are stored in the file backends selected by the Engine profile.
+ */
+export function engineGlobalDir(): string {
+  return process.env.AETHER_GLOBAL_DIR?.trim() || join(homedir(), '.aether')
+}
+
 export function engineDataFile(): string {
-  return join(app.getPath('userData'), 'engine', 'state', 'agent.db')
+  return process.env.AETHER_ASSOCIATED_DB?.trim() || join(engineGlobalDir(), 'state', 'associations.db')
+}
+
+export function engineHistoryDataDir(): string {
+  return process.env.AETHER_HISTORY_DATA_DIR?.trim() || join(engineGlobalDir(), 'state', 'history.jsonl')
+}
+
+export function engineRollbackJournalFile(): string {
+  return process.env.AETHER_ROLLBACK_JOURNAL_FILE?.trim() || join(engineGlobalDir(), 'state', 'rollback-journal.json')
+}
+
+/**
+ * Forward only the shared Engine launch contract from the desktop host.
+ *
+ * The child Engine still resolves ~/.aether and <workspace>/.ae itself, so
+ * desktop startup does not duplicate project configuration parsing. Explicit
+ * operator values (for example AETHER_RUNTIME_PROFILE=full) must nevertheless
+ * reach the child just like they do for the terminal and direct launchers.
+ */
+function inheritedLaunchContract(): Record<string, string> {
+  const keys = [
+    'AETHER_RUNTIME_PROFILE',
+    'AETHER_CONFIG_PROFILE',
+    'AETHER_MODEL_STORE',
+    'AETHER_CONFIG_STORE',
+    'AETHER_PROJECT_DOC_MAX_BYTES',
+    'AETHER_PROJECT_DOC_FALLBACK_FILENAMES',
+    'HISTORY_BACKEND',
+    'AETHER_SQLITE_MODE',
+    'AETHER_SQLITE_SCHEMA',
+    'AETHER_PROJECT_CONFIG_MODE',
+    'AETHER_ASSOCIATED_DB',
+    'AETHER_HISTORY_DATA_DIR',
+    'AETHER_ROLLBACK_JOURNAL_FILE',
+    'ENABLE_LONG_TERM_MEMORY',
+    'AETHER_CRON_ENABLED',
+    'AUDIT_MAINTENANCE_ENABLED',
+    'HISTORY_MAINTENANCE_ENABLED',
+    'AETHER_WORKSPACE_RUNTIME',
+    'AETHER_WORKSPACE_IMAGE',
+    'DEFAULT_SECURITY_MODE',
+    'OSM_MODE',
+    'SKILLS_ROOT',
+    'MAX_ITERATIONS',
+    'TOKEN_BUDGET',
+    'CONTEXT_WINDOW_BUDGET',
+    'HISTORY_MAX_TOKENS',
+    'TOOL_OUTPUT_MAX_CHARS',
+    'SUBAGENT_ENABLED',
+    'SUBAGENT_DEFAULT_MODEL',
+    'SUBAGENT_REASONING_EFFORT',
+    'SUBAGENT_INTERRUPTION_MESSAGE',
+  ] as const
+  return Object.fromEntries(keys.flatMap(key => {
+    const value = process.env[key]?.trim()
+    return value ? [[key, value]] : []
+  }))
 }
 
 export function legacyEngineDataFile(): string {
@@ -89,13 +154,21 @@ export function requireLocalRuntime(): ResolvedRuntime {
     : '此客户端缺少本机引擎所需组件，请安装包含本机引擎的完整 Aether 客户端。' + external)
 }
 
-export function runtimeEnvironment(runtime: ResolvedRuntime): { cwd: string; env: Record<string, string> } {
+export function runtimeEnvironment(runtime: ResolvedRuntime, workspaceOverride?: string): { cwd: string; env: Record<string, string> } {
   const standalone = runtime.source === 'bundled' || runtime.source === 'imported'
   const config = standalone
-    ? preparePackagedRuntime(runtime.root, app.getPath('userData'))
-    : developmentRuntimeEnvironment(runtime.entryPath, app.getPath('userData'), process.env.WORKSPACE_ROOT)
+    ? preparePackagedRuntime(runtime.root, app.getPath('userData'), workspaceOverride)
+    : developmentRuntimeEnvironment(runtime.entryPath, app.getPath('userData'), workspaceOverride ?? process.env.WORKSPACE_ROOT)
+  const globalDir = process.env.AETHER_GLOBAL_DIR?.trim() || config.env.AETHER_GLOBAL_DIR || engineGlobalDir()
+  const stateDir = join(globalDir, 'state')
   return { cwd: config.cwd, env: {
-    ...config.env, ...localToolchainEnvironment('engine', standalone ? runtime.nodePath : undefined),
+    ...config.env,
+    ...inheritedLaunchContract(),
+    AETHER_GLOBAL_DIR: globalDir,
+    AETHER_ASSOCIATED_DB: process.env.AETHER_ASSOCIATED_DB?.trim() || join(stateDir, 'associations.db'),
+    AETHER_HISTORY_DATA_DIR: process.env.AETHER_HISTORY_DATA_DIR?.trim() || engineHistoryDataDir(),
+    AETHER_ROLLBACK_JOURNAL_FILE: process.env.AETHER_ROLLBACK_JOURNAL_FILE?.trim() || join(stateDir, 'rollback-journal.json'),
+    ...localToolchainEnvironment('engine', standalone ? runtime.nodePath : undefined),
     // The engine and its internal services use the pinned executable independently of project commands.
     ...(standalone ? { AETHER_ENGINE_NODE: runtime.nodePath } : { ELECTRON_RUN_AS_NODE: '1' })
   } }

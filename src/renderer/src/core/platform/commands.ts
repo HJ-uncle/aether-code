@@ -27,6 +27,10 @@ const listeners = new Set<() => void>()
 let version = 0
 export const getCommandsVersion = (): number => version
 
+export function notifyCommandsChanged(): void {
+  notify()
+}
+
 function notify(): void {
   version++
   for (const listener of listeners) listener()

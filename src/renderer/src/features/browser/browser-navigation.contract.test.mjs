@@ -28,7 +28,12 @@ function fixture(initial = true) {
     '@shared/browser': { DEFAULT_BROWSER_SETTINGS: {} },
     '@renderer/core/toast': { toast: { error: () => {} } },
     '@renderer/core/browser/presentation': { getBrowserSurfaceOwner: () => owner, getBrowserPresentationScope: () => owner, onBrowserPresentationChanged: () => () => {} },
-    '@renderer/core/browser/scope': scope
+    '@renderer/core/browser/scope': scope,
+    '@renderer/core/engine/source': { getEngineSource: () => ({}), subscribeEngineSource: () => () => {} },
+    '@renderer/core/engine/plugins': {},
+    '@renderer/core/engine/client': {},
+    '../extensions/registry': { extensionRegistry: { subscribe: () => () => {} } },
+    '../extensions/types': { extensionId: (pluginId, localId) => `${pluginId}:${localId}` }
   }, {
     onEvent: () => () => {}, list: () => list(), getSettings: async () => ({}),
     create: input => { creates.push(input); return create() }
@@ -44,6 +49,27 @@ test('the browser command reveals an existing tab in its owning session resource
   assert.deepEqual(fixture.api.getBrowserState().revealRequest, { tabId: 'page-a', requestId: 'ui:reveal-id' })
 })
 const createFixture = fixture
+
+test('the new tab command creates and reveals a distinct page in the current scope', async () => {
+  const fixture = createFixture()
+  await fixture.api.createBrowserTab()
+  assert.deepEqual(fixture.creates, [{}])
+  assert.equal(fixture.api.getBrowserState().activeTabId, 'page-b')
+  assert.deepEqual(fixture.api.getBrowserState().revealRequest, { tabId: 'page-b', requestId: 'ui:reveal-id' })
+})
+
+test('a new tab completing after a session switch does not reveal in the new session', async () => {
+  const fixture = createFixture(), creation = deferred()
+  fixture.setCreate(() => creation.promise)
+  await fixture.api.initializeBrowser()
+  const opening = fixture.api.createBrowserTab()
+  await Promise.resolve()
+  fixture.switchSession()
+  creation.resolve({ ...fixture.tab, tabId: 'page-b' })
+  await opening
+  assert.deepEqual(fixture.api.getBrowserState().tabs, [])
+  assert.equal(fixture.api.getBrowserState().revealRequest, null)
+})
 
 test('an embedded navigation can create a tab without requesting a foreground reveal', async () => {
   const fixture = createFixture(false)

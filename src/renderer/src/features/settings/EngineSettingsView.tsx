@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
+import { collectEngineConfigFields, engineConfigContractWarning, engineConfigSourceFiles, engineConfigValueLabel, getEngineConfig, type EngineConfigDiagnostic, type EngineConfigSummary } from '@renderer/core/engine/config'
 import { sameRemoteService } from '@shared/remote-service-url'
 import { accountConnectionIssue, connectionLabel, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -16,7 +17,7 @@ import './settings-pages.css'
 const sameAddress = (left: string, right: string): boolean => left.trim() === right.trim() || sameRemoteService(left, right)
 
 export function EngineSettingsView(): JSX.Element {
-  const { engine, userSettings: settings, settingsLoaded, refreshSettings, updateSettings } = useApp()
+  const { engine, settings: workspaceSettings, userSettings: settings, settingsLoaded, refreshSettings, updateSettings } = useApp()
   const { snapshot } = engine
   const { draft, operation, error } = useConnectionEditor()
   const mode = draft.mode ?? settings.engineMode, port = draft.port ?? String(settings.preferredPort)
@@ -26,18 +27,39 @@ export function EngineSettingsView(): JSX.Element {
   const [advancedChoice, setAdvanced] = useState<boolean>(), [runtimeBusy, setRuntimeBusy] = useState(false)
   const advanced = advancedChoice ?? (mode === 'embedded' && snapshot.mode === 'embedded' && snapshot.phase === 'error')
   const [versionPending, setVersionPending] = useState(false)
-  const [openingAdmin, setOpeningAdmin] = useState(false), [adminError, setAdminError] = useState('')
-  useEffect(() => { setAdminError('') }, [snapshot.instanceId, snapshot.baseUrl])
+  const [openingAdmin, setOpeningAdmin] = useState(false)
+  const engineTargetKey = `${snapshot.instanceId}:${snapshot.baseUrl}:${snapshot.phase}`
+  const [adminErrorState, setAdminErrorState] = useState({ target: '', message: '' })
+  const adminError = adminErrorState.target === engineTargetKey ? adminErrorState.message : ''
   const openAdmin = async (): Promise<void> => {
     if (openingAdmin) return
-    setOpeningAdmin(true); setAdminError('')
-    try { const result = await window.aether.engine.openAdmin(); if (!result.ok && mounted.current) setAdminError(result.message || '无法打开管理后台。') }
-    catch { if (mounted.current) setAdminError('无法打开管理后台。请重新启动桌面以加载新版引擎。') }
+    const targetKey = engineTargetKey
+    setOpeningAdmin(true); setAdminErrorState({ target: targetKey, message: '' })
+    try { const result = await window.aether.engine.openAdmin(); if (!result.ok && mounted.current) setAdminErrorState({ target: targetKey, message: result.message || '无法打开管理后台。' }) }
+    catch { if (mounted.current) setAdminErrorState({ target: targetKey, message: '无法打开管理后台。请重新启动桌面以加载新版引擎。' }) }
     finally { if (mounted.current) setOpeningAdmin(false) }
   }
   const [credentialRevision, setCredentialRevision] = useState(0)
+  const [configState, setConfigState] = useState<{ key: string; summary?: EngineConfigSummary; error?: string }>()
+  const [configRefresh, setConfigRefresh] = useState(0)
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  const configReady = settingsLoaded && snapshot.phase === 'ready'
+  const configRequestKey = `${snapshot.instanceId}:${snapshot.baseUrl}:${workspaceSettings.lastSessionId.trim()}:${configRefresh}`
+  const configLoading = configReady && configState?.key !== configRequestKey
+  const configSummary = configReady && configState?.key === configRequestKey ? configState.summary : undefined
+  const configError = configReady && configState?.key === configRequestKey ? configState.error || '' : ''
+  const configContractWarning = configSummary ? engineConfigContractWarning(configSummary) : undefined
+  useEffect(() => {
+    if (!configReady) return
+    let active = true
+    void getEngineConfig({ sessionId: workspaceSettings.lastSessionId.trim() || undefined }).then(value => {
+      if (active) setConfigState({ key: configRequestKey, summary: value })
+    }).catch(cause => {
+      if (active) setConfigState({ key: configRequestKey, error: cause instanceof Error ? cause.message : '无法读取配置摘要。' })
+    })
+    return () => { active = false }
+  }, [configReady, workspaceSettings.lastSessionId, configRequestKey])
 
   const configChanged = mode !== settings.engineMode || (mode === 'remote'
     ? !sameAddress(address, settings.remoteBaseUrl) || secrets.instanceToken !== undefined
@@ -151,6 +173,33 @@ export function EngineSettingsView(): JSX.Element {
         </dl><button type="button" className="btn" disabled={busy || dirty || switching} onClick={() => void lifecycle('restart')}>{isExternal ? '重新连接' : '重启引擎'}</button></SettingsDisclosure>}
       </SettingsContent>
     </SettingsGroup>
+    <SettingsGroup title="配置摘要" ariaLabel="引擎配置摘要">
+      <SettingsContent className="engine-config__content">
+        <div className="engine-config__toolbar">
+          <p className="sg__note">由当前引擎返回，不在 Desktop 侧重新推导配置优先级。</p>
+          <button type="button" className="btn btn--sm" disabled={configLoading || snapshot.phase !== 'ready'} onClick={() => setConfigRefresh(value => value + 1)}>
+            {configLoading ? '正在读取…' : '刷新'}
+          </button>
+        </div>
+        {configError && <p className="engine-connection__error" role="alert">{configError}</p>}
+        {configLoading && !configSummary ? <p className="sg__note">正在读取当前 workspace 的配置摘要…</p> : null}
+        {configSummary ? <SettingsDisclosure title="查看配置与来源" description="workspace、字段值与 rules / agents / instructions 来源" defaultOpen>
+          <div className="engine-config__body">
+            {configContractWarning && <p className="sg__note" role="status">配置合同警告：{configContractWarning}</p>}
+            <dl className="kv engine-connection__kv">
+              <dt>workspace scope</dt><dd>{configSummary.workspace?.scope || '—'}</dd>
+              <dt>sessionId</dt><dd>{configSummary.workspace?.sessionId || (configSummary.workspace?.scope === 'session' ? workspaceSettings.lastSessionId : '—')}</dd>
+              <dt>workspace root</dt><dd>{configSummary.workspace?.workspaceRoot || configSummary.launchContract?.workspaceRoot || '—'}</dd>
+              <dt>binding epoch</dt><dd>{configSummary.workspace?.bindingEpoch || '—'}</dd>
+              <dt>绑定状态</dt><dd>{configSummary.workspace?.bound === undefined ? '—' : configSummary.workspace.bound ? '已绑定' : '未绑定'}</dd>
+            </dl>
+            <ConfigFieldsTable summary={configSummary} />
+            <ConfigProvenance summary={configSummary} />
+            <ConfigDiagnostics summary={configSummary} />
+          </div>
+        </SettingsDisclosure> : (!configLoading && !configError ? <p className="sg__note">引擎尚未就绪，暂无配置摘要。</p> : null)}
+      </SettingsContent>
+    </SettingsGroup>
     <form data-testid="engine-connection-draft" aria-label="连接设置" noValidate onSubmit={event => { event.preventDefault(); if (action === 'apply' && !closing) void apply() }}>
       <SettingsGroup title="连接设置">
         <div role="radiogroup" aria-label="引擎来源" className="engine-connection__choices">
@@ -190,5 +239,35 @@ export function EngineSettingsView(): JSX.Element {
           onClick={action === 'apply' ? undefined : () => { if (action === 'account') goToAccount(); else void lifecycle('stop') }}>{buttonText}</button>
       </div>
     </form>
+  </div>
+}
+
+function ConfigFieldsTable({ summary }: { summary: EngineConfigSummary }): JSX.Element {
+  const fields = collectEngineConfigFields(summary)
+  if (fields.length === 0) return <p className="sg__note">引擎未返回可展示的配置字段。</p>
+  return <div className="engine-config__table-wrap"><table className="engine-config__table"><thead><tr><th>字段</th><th>value</th><th>source</th><th>locked</th><th>lockedBy</th><th>phase</th><th>mergePolicy</th><th>requirement</th></tr></thead><tbody>
+    {fields.map(([name, field]) => <tr key={name}><th scope="row">{name}</th><td>{engineConfigValueLabel(field.value)}</td><td>{field.source || '—'}</td><td>{field.locked === undefined ? '—' : field.locked ? '是' : '否'}</td><td>{field.lockedBy || '—'}</td><td>{field.phase || '—'}</td><td>{field.mergePolicy || '—'}</td><td>{field.requirementKind || '—'}</td></tr>)}
+  </tbody></table></div>
+}
+
+function ConfigProvenance({ summary }: { summary: EngineConfigSummary }): JSX.Element {
+  const groups = [
+    ['rules', summary.policy?.sources],
+    ['agents', summary.agents?.sources],
+    ['instructions', summary.instructions?.sources]
+  ] as const
+  return <div className="engine-config__provenance">{groups.map(([label, sources]) => <div key={label}><strong>{label}</strong><span>{engineConfigSourceFiles(sources).map(source => source.file || source.directory || '未命名来源').join('、') || '无来源摘要'}</span></div>)}</div>
+}
+
+function ConfigDiagnostics({ summary }: { summary: EngineConfigSummary }): JSX.Element | null {
+  const diagnostics = Array.isArray(summary.effective?.environment?.diagnostics)
+    ? summary.effective.environment.diagnostics
+    : []
+  if (diagnostics.length === 0) return null
+  return <div className="engine-config__diagnostics" role="status">
+    <strong>配置诊断</strong>
+    <ul>{diagnostics.map((diagnostic: EngineConfigDiagnostic, index) => <li key={`${diagnostic.file || 'config'}:${diagnostic.key || index}`}>
+      {diagnostic.message || `${diagnostic.kind || 'diagnostic'}: ${diagnostic.key || 'unknown'}`}
+    </li>)}</ul>
   </div>
 }

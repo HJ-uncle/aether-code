@@ -12,6 +12,7 @@ interface DownloadOptions {
   sessionId: string
   path: string
   workspaceRoot: string
+  bindingEpoch?: string
   destination: string
   signal: AbortSignal
   assertCurrent: () => void
@@ -42,15 +43,15 @@ export async function downloadWorkspaceToFile(options: DownloadOptions): Promise
   const assertLive = (): void => { signal.throwIfAborted(); assertCurrent() }
   const checkBinding = async (): Promise<void> => {
     assertLive()
-    const query = new URLSearchParams({ sessionId: options.sessionId, path: '.' })
+    const query = new URLSearchParams({ sessionId: options.sessionId, path: '.', expectedRoot: options.workspaceRoot, ...(options.bindingEpoch ? { bindingEpoch: options.bindingEpoch } : {}) })
     const response = await fetch(`${options.baseUrl}/api/v1/workspace/directory?${query}`, {
       headers: options.headers, redirect: 'error', signal
     })
     if (!response.ok) throw new Error(`无法确认任务工作区（HTTP ${response.status}）`)
-    const result = await response.json() as { code?: number; data?: { root?: unknown } }
+    const result = await response.json() as { code?: number; data?: { root?: unknown; bindingEpoch?: unknown } }
     assertLive()
     if ((result.code !== 0 && result.code !== 200) || typeof result.data?.root !== 'string' ||
-        !sameRoot(result.data.root, options.workspaceRoot)) throw new Error('任务工作区已变化，请重新打开成果后下载')
+        !sameRoot(result.data.root, options.workspaceRoot) || options.bindingEpoch && result.data.bindingEpoch !== options.bindingEpoch) throw new Error('任务工作区已变化，请重新打开成果后下载')
   }
   const original = destinationVersion(options.destination)
   const temporary = join(dirname(options.destination), `.aether-download-${randomUUID()}.tmp`)
@@ -58,7 +59,7 @@ export async function downloadWorkspaceToFile(options: DownloadOptions): Promise
   const hash = createHash('sha256')
   try {
     await checkBinding()
-    const query = new URLSearchParams({ sessionId: options.sessionId, path: options.path })
+    const query = new URLSearchParams({ sessionId: options.sessionId, path: options.path, expectedRoot: options.workspaceRoot, ...(options.bindingEpoch ? { bindingEpoch: options.bindingEpoch } : {}) })
     const response = await fetch(`${options.baseUrl}/api/v1/workspace/file/download?${query}`, {
       headers: options.headers, redirect: 'error', signal
     })

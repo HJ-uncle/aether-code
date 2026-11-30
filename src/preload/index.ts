@@ -14,8 +14,11 @@ import type { BrowserEvent } from '../shared/browser'
 import type { AccountApi, AccountState } from '../shared/account'
 import type { EngineImportProgress, EngineRuntimeCatalog, EngineRuntimeInfo } from '../shared/engine-import'
 import type { EngineDiagnostics, EngineDiagnosticsInput } from '../shared/engine-diagnostics'
+import type { ApplicationDiagnostics } from '../shared/application-diagnostics'
 import type {
   AppSettings,
+  HelpDocument,
+  HelpKind,
   OpenWithApp,
   OpenWithAppId,
   CopyIntoWorkspaceInput,
@@ -147,6 +150,12 @@ const browserApi: BrowserApi = {
 }
 
 const api = {
+  application: {
+    quit: (): Promise<void> => ipcRenderer.invoke(IPC.invoke.appQuit),
+    getDiagnostics: (): Promise<ApplicationDiagnostics> => ipcRenderer.invoke(IPC.invoke.appGetDiagnostics),
+    openDiagnostics: (): Promise<boolean> => ipcRenderer.invoke(IPC.invoke.appOpenDiagnostics),
+    openHelp: (kind: HelpKind): Promise<HelpDocument | boolean> => ipcRenderer.invoke(IPC.invoke.appOpenHelp, kind)
+  },
   pluginHost: {
     dialog: (identity, input) => ipcRenderer.invoke(PLUGIN_HOST_IPC.dialog, identity, input),
     notify: (identity, input) => ipcRenderer.invoke(PLUGIN_HOST_IPC.notify, identity, input),

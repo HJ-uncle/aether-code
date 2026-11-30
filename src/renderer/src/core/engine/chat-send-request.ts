@@ -32,6 +32,9 @@ export async function dispatchChatRequest(
     mcpServers: options.mcpServers,
     toolkits: options.toolkits,
     workspacePaths: !remote && options.workspacePaths?.length ? options.workspacePaths : undefined,
+    ...(options.workspaceRoot && options.workspaceBindingEpoch
+      ? { workspaceRoot: options.workspaceRoot, workspaceBindingEpoch: options.workspaceBindingEpoch }
+      : {}),
     thinkingMode: options.thinkingMode,
     subagentModel: options.subagentModel,
     utilityModel: options.utilityModel,

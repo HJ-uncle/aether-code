@@ -140,6 +140,22 @@
 .engine-runtime__actions, .engine-runtime__progress { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px var(--engine-inset) 12px; }
 .engine-runtime__progress { color: var(--fg-muted); font-size: 12px; }
 .engine-runtime__select { max-width: 100%; }
+.engine-config__content { display: block !important; }
+.engine-config__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.engine-config__toolbar .sg__note { margin: 0; }
+.engine-config__body { display: grid; gap: 14px; padding-top: 4px; }
+.engine-config__table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.engine-config__table { width: 100%; border-collapse: collapse; font-size: 11px; white-space: nowrap; }
+.engine-config__table th, .engine-config__table td { padding: 7px 9px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.engine-config__table thead th { color: var(--fg-muted); font-weight: 600; background: var(--bg-inset); }
+.engine-config__table tbody th { color: var(--fg-strong); font-weight: 500; }
+.engine-config__table tbody tr:last-child th, .engine-config__table tbody tr:last-child td { border-bottom: 0; }
+.engine-config__provenance { display: grid; gap: 7px; font-size: 12px; }
+.engine-config__provenance > div { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; }
+.engine-config__provenance strong { color: var(--fg-muted); font-weight: 500; }
+.engine-config__provenance span { min-width: 0; overflow-wrap: anywhere; }
+.engine-config__diagnostics { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--fg-muted); font-size: 12px; }
+.engine-config__diagnostics ul { margin: 0; padding-left: 20px; }
 @container settings-body (max-width: 620px) {
   .settings-view--engine .sg__row:has(.sg__input--wide), .settings-view--engine .sg__row:has(.engine-runtime__select) { grid-template-columns: minmax(0, 1fr); }
   .settings-view--engine .sg__row:has(.sg__input--wide) .sg__row-control, .settings-view--engine .settings-view__token-field, .settings-view--engine .sg__input--wide { width: 100%; }

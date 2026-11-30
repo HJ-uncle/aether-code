@@ -1,0 +1,38 @@
+.modal--help {
+  max-width: calc(100vw - 48px);
+}
+
+.modal--help .modal__body {
+  min-height: 0;
+}
+
+.help-document,
+.help-diagnostics {
+  margin: 0;
+  overflow: auto;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.help-document {
+  max-height: min(65vh, 720px);
+}
+
+.help-diagnostics {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-inset);
+}
+
+.help-about__intro,
+.help-about__status {
+  margin: 0 0 14px;
+  color: var(--fg-muted);
+  line-height: 1.6;
+}

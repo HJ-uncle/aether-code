@@ -22,6 +22,7 @@ import { getBrowserSurfaceOwner, onBrowserPresentationChanged } from '@renderer/
 import { openAppSettings } from '../settings/app-settings-navigation'
 import {
   browserAction,
+  createBrowserTab,
   getBrowserState,
   initializeBrowser,
   openBrowser,
@@ -37,6 +38,7 @@ import { addBrowserTabToChat } from './browser-chat'
 import { BrowserTabContextMenu, openBrowserTabContextMenu } from './BrowserTabContextMenu'
 import { BrowserLocalPreview } from './BrowserLocalPreview'
 import { BrowserDisplayMenu } from './BrowserDisplayMenu'
+import { setBrowserMenuTarget } from './browser-menu'
 import './browser.css'
 type Inspector = 'console' | 'network' | null
 
@@ -347,6 +349,13 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
     void initializeBrowser().then(refreshBrowserSettings)
   }, [])
   const locationKey = `${tab?.tabId ?? ''}:${tab?.localFile?.path ?? ''}:${tab?.url ?? ''}`
+  const [visible, setVisible] = useState(false)
+  const observed = visible
+  useEffect(() => {
+    const sync = (): void => setVisible(getBrowserSurfaceOwner().mode === surfaceMode)
+    sync()
+    return onBrowserPresentationChanged(sync)
+  }, [surfaceMode])
   const [observedLocation, setObservedLocation] = useState('')
   if (observedLocation !== locationKey) {
     setObservedLocation(locationKey)
@@ -355,6 +364,17 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
   useEffect(() => {
     if (localPreview || pluginPreview) setInspector(null)
   }, [localPreview, pluginPreview])
+  useEffect(() => {
+    const host = addressRef.current?.closest('.browser-view')
+    if (!observed || !host?.getClientRects().length || host.closest('[hidden], [inert], [aria-hidden="true"]')) return
+    const dispose = setBrowserMenuTarget({ active: true, tab: tab ?? null }, {
+      focusAddress: () => {
+        addressRef.current?.focus()
+        addressRef.current?.select()
+      }
+    })
+    return dispose
+  }, [observed, tab])
   useEffect(() => {
     if (!state.addressFocusRequest) return
     const frame = requestAnimationFrame(() => {
@@ -467,7 +487,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
         }
         if (event.key.toLowerCase() === 't') {
           event.preventDefault()
-          browserAction(() => window.aether.browser.create({}))
+          browserAction(() => createBrowserTab())
         }
         if (event.key.toLowerCase() === 'w' && tab) {
           event.preventDefault()
@@ -541,7 +561,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
         <ToolButton
           label="新建网页标签（Ctrl+T）"
           icon="plus"
-          onClick={() => browserAction(() => window.aether.browser.create({}))}
+          onClick={() => browserAction(() => createBrowserTab())}
         />
         <div className="browser-spacer" />
       </div>}
@@ -556,7 +576,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           y={menu.y}
           anchor={menu.anchor}
           onClose={() => setMenu(current => current?.invocation === menu.invocation ? null : current)}
-          onNew={() => browserAction(() => window.aether.browser.create({}))}
+          onNew={() => browserAction(() => createBrowserTab())}
           onDuplicate={() => duplicateTab(menuTab)}
           onReload={() =>
             browserAction(() =>

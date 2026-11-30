@@ -5,6 +5,7 @@ import { subscribeResourceCatalogueChanges } from '@renderer/core/engine/resourc
 import { listKnowledgeBases, type KnowledgeBase } from '@renderer/core/engine/knowledge'
 import { isMotionInteractive } from '@renderer/ui/motion'
 import { isTopOverlay } from '@renderer/ui/overlay'
+import { sessionWorkspaceQuery } from '@renderer/core/workspace/fs-client'
 import { usePickerPointerSelection } from '@renderer/ui/usePickerPointerSelection'
 import { Icon, ResourceIcon } from '@renderer/ui/icons'
 import './resource-picker.css'
@@ -15,6 +16,7 @@ export interface ResourceItem { kind: ResourceKind; id: string; label: string; d
 interface Props {
   query: string
   projectPath?: string
+  sessionId?: string
   /** Engine generation; forces a fresh query when local/remote source changes. */
   source?: number
   selectedKnowledgeBases?: readonly string[]
@@ -31,7 +33,7 @@ const RESOURCE_GROUPS: Array<{ kind: ResourceKind; label: string }> = [
 ]
 
 /** Slash resource palette. It is deliberately read-only: management remains in Settings. */
-export function ResourcePicker({ query, projectPath, source, selectedKnowledgeBases, onSelect, onClose }: Props): JSX.Element {
+export function ResourcePicker({ query, projectPath, sessionId, source, selectedKnowledgeBases, onSelect, onClose }: Props): JSX.Element {
   const [items, setItems] = useState<ResourceItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -45,36 +47,40 @@ export function ResourcePicker({ query, projectPath, source, selectedKnowledgeBa
     let alive = true
     const sourceAtStart = source ?? getEngineSource()
     setLoading(true); setItems([]); setError(''); setActive(0)
-    void Promise.allSettled([
-      requestOrThrow<{ list?: SkillRow[] }>({ method: 'GET', path: '/skills', query: { reload: 1, available: 1, path: projectPath || undefined } }),
-      requestOrThrow<McpRow[]>({ method: 'GET', path: '/mcp/servers', query: projectPath ? { path: projectPath } : undefined }),
-      listKnowledgeBases()
-    ]).then(([skillsResult, mcpResult, basesResult]) => {
-      // A local/remote switch can resolve an old request after the picker has
-      // already been rendered against the new engine. Never project that old
-      // resource list into the new composer.
-      if (!alive || sourceAtStart !== getEngineSource()) return
-      const result: ResourceItem[] = []
-      const failures: string[] = []
-      const skills = skillsResult.status === 'fulfilled' ? skillsResult.value : (failures.push('技能'), null)
-      const mcp = mcpResult.status === 'fulfilled' ? mcpResult.value : (failures.push('MCP'), [])
-      const bases = basesResult.status === 'fulfilled' ? basesResult.value : (failures.push('知识库'), [])
-      for (const row of skills?.list ?? []) {
-        if (row.enabled === false) continue
-        result.push({ kind: 'skill', id: row.id || row.name, label: row.name, description: row.description })
+    void (async () => {
+      try {
+        const workspaceQuery = await sessionWorkspaceQuery(sessionId, projectPath)
+        const results = await Promise.allSettled([
+          requestOrThrow<{ list?: SkillRow[] }>({ method: 'GET', path: '/skills', query: { reload: 1, available: 1, ...workspaceQuery } }),
+          requestOrThrow<McpRow[]>({ method: 'GET', path: '/mcp/servers', query: workspaceQuery }),
+          listKnowledgeBases()
+        ])
+        if (!alive || sourceAtStart !== getEngineSource()) return
+        const result: ResourceItem[] = []
+        const failures: string[] = []
+        const skills = results[0].status === 'fulfilled' ? results[0].value : (failures.push('技能'), null)
+        const mcp = results[1].status === 'fulfilled' ? results[1].value : (failures.push('MCP'), [])
+        const bases = results[2].status === 'fulfilled' ? results[2].value : (failures.push('知识库'), [])
+        for (const row of skills?.list ?? []) {
+          if (row.enabled === false) continue
+          result.push({ kind: 'skill', id: row.id || row.name, label: row.name, description: row.description })
+        }
+        for (const row of mcp) {
+          if (row.enabled === false) continue
+          result.push({ kind: 'mcp', id: row.id, label: row.name || row.id, description: row.description || `${row.id} MCP 服务器` })
+        }
+        for (const row of bases as KnowledgeBase[]) result.push({ kind: 'kb', id: row.id, label: row.name, description: `${row.documentCount ?? 0} 篇文档` })
+        setItems(result); setLoading(false)
+        if (failures.length) setError(`资源加载失败：${failures.join('、')}`)
+      } catch (error) {
+        if (alive && sourceAtStart === getEngineSource()) {
+          setLoading(false)
+          setError(error instanceof Error ? error.message : '工作区资源加载失败')
+        }
       }
-      for (const row of mcp) {
-        if (row.enabled === false) continue
-        result.push({ kind: 'mcp', id: row.id, label: row.name || row.id, description: row.description || `${row.id} MCP 服务器` })
-      }
-      for (const row of bases as KnowledgeBase[]) result.push({ kind: 'kb', id: row.id, label: row.name, description: `${row.documentCount ?? 0} 篇文档` })
-      setItems(result); setLoading(false)
-      // Successful categories remain usable, but an unavailable catalogue must
-      // not be described as empty or as a missing user configuration.
-      if (failures.length) setError(`资源加载失败：${failures.join('、')}`)
-    })
+    })()
     return () => { alive = false }
-  }, [projectPath, source, reload])
+  }, [projectPath, sessionId, source, reload])
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase()

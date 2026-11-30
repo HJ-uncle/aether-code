@@ -615,3 +615,12 @@ test('invalid compaction deltas cannot change the previous run or introduce a ne
   expect(initial.compaction).toBeUndefined()
   expect(normalizeSubagentDeltaEvent({ ...delta, kind: 'compaction.updated', headerPatch: {} })).toBeUndefined()
 })
+
+test('provider inspection failures explain the refusal without offering a blind retry', () => {
+  const raw = '400 event:error\ndata:{"request_id":"abc00123-0000-4000-8000-000000000001","code":"DataInspectionFailed","message":"Input data may contain inappropriate content."}'
+  const legacy = presentSessionError(raw, { status: 'failed', runId: 'sample', error: { code: 'PROVIDER_ERROR', message: raw } })
+  expect(legacy.summary).toContain('内容审核'); expect(legacy.retryable).toBe(false); expect(legacy.detail).toContain('abc00123-0000-4000-8000-000000000001')
+  expect(presentSessionError('诊断', { status: 'failed', runId: 'sample', error: { code: 'DATA_INSPECTION_FAILED', message: 'diagnostic' } }).retryable).toBe(false)
+  expect(presentSessionError('400 event:error\ndata:{"message":"DataInspectionFailed"}').retryable).toBe(true)
+  expect(presentSessionError(raw, { status: 'failed', runId: 'sample', error: { code: 'ENGINE_RESTARTED', message: raw } }).summary).toContain('引擎已重启')
+})

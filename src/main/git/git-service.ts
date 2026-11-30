@@ -12,6 +12,7 @@
  *   不经 shell 拼接，无注入面
  */
 import { readFile, appendFile, mkdir, rm, realpath } from 'node:fs/promises'
+import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type {
   GitBlameLine,
@@ -46,6 +47,7 @@ import type {
   GitUserListResult,
   GitUserResult
 } from '../../shared/git-types'
+import { classifyGitError, gitErrorMessage } from '../../shared/git-error-state'
 import { assertAllowed } from '../fs/file-service'
 import { gitProcessEnvironment, resolveGitExecutable } from './git-resolver'
 import { withMainGitOperation, mainGitProcessScope } from './git-operation'
@@ -215,9 +217,7 @@ function toFriendlyMessage(error: unknown): string {
   if (err?.killed || test(/ETIMEDOUT|timed? ?out/)) {
     return 'Git 命令执行超时（30 秒），请稍后重试。'
   }
-  if (test(/ENOENT|command not found/)) {
-    return '未找到 git 命令：请安装 Git 并加入 PATH 后重试。'
-  }
+  if (classifyGitError(undefined, raw) === 'git-not-installed') return gitErrorMessage('git-not-installed')
   // 兜底：取 stderr 前 5 行非空行
   const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean)
   return lines.slice(0, 5).join('\n') || 'Git 操作失败'
@@ -225,7 +225,22 @@ function toFriendlyMessage(error: unknown): string {
 
 /** 包装为失败信封 */
 function fail(error: unknown): GitResult {
-  return { success: false, error: toFriendlyMessage(error), ...repositoryFailureMetadata(error) }
+  const raw = toMessage(error)
+  const errorCode = classifyGitError(undefined, raw)
+  return {
+    success: false,
+    error: errorCode ? gitErrorMessage(errorCode) : toFriendlyMessage(error),
+    ...repositoryFailureMetadata(error),
+    ...(errorCode ? { errorCode } : {})
+  }
+}
+
+function workspaceUnavailable(): GitStatusResult {
+  return {
+    success: false,
+    error: '当前工作区目录不可用：目录不存在或已被移除。',
+    errorCode: 'workspace-unavailable'
+  }
 }
 
 /**
@@ -266,7 +281,11 @@ async function isGitRepo(cwd: string): Promise<boolean> {
   try {
     const out = await runGit(cwd, ['rev-parse', '--is-inside-work-tree'])
     return out.trim() === 'true'
-  } catch {
+  } catch (error) {
+    // A normal non-repository response is expected here. A missing Git
+    // executable is an environment failure and must not be misreported as a
+    // directory that merely needs `git init`.
+    if (/ENOENT|command not found|spawn .*git/i.test(toMessage(error))) throw error
     return false
   }
 }
@@ -317,7 +336,19 @@ function mapChangeType(code: string | undefined): GitChangeType | null {
 export async function status(cwd: string): Promise<GitStatusResult>{
   return withMainGitOperation(cwd, async () => {
   const root = resolveCwd(cwd)
-  if (!(await isGitRepo(root))) {
+  try {
+    if (!existsSync(root) || !statSync(root).isDirectory()) return workspaceUnavailable()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return workspaceUnavailable()
+    throw error
+  }
+  let repository = false
+  try {
+    repository = await isGitRepo(root)
+  } catch (error) {
+    return fail(error) as GitStatusResult
+  }
+  if (!repository) {
     return { success: true, isRepo: false, files: [] }
   }
   try {

@@ -9,10 +9,22 @@
 
 import type { GraphicsMode, VisualEffects } from './graphics'
 
+export type HelpDocumentKind = 'user-guide' | 'account-guide'
+export type HelpKind = HelpDocumentKind | 'plugin-api'
+export interface HelpDocument {
+  kind: HelpDocumentKind
+  title: string
+  content: string
+}
+
 export const IPC = {
   /** 渲染进程 → 主进程（invoke） */
   invoke: {
     conversationLinksTake: 'conversation-links:take',
+    appQuit: 'app:quit',
+    appGetDiagnostics: 'app:get-diagnostics',
+    appOpenDiagnostics: 'app:open-diagnostics',
+    appOpenHelp: 'app:open-help',
     systemGetOpenWithApps: 'system:get-open-with-apps',
     systemOpenWith: 'system:open-with',
     accountAction: 'account:action',
@@ -596,6 +608,9 @@ export interface RemoteAttachmentInput {
   requestId: string
   expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
   sessionId: string
+  /** Engine-owned canonical workspace snapshot used for the entire upload. */
+  workspaceRoot?: string
+  bindingEpoch?: string
   fileName: string
   type: string
   data: Uint8Array
@@ -624,6 +639,7 @@ export interface EngineFileSaveInput {
   sessionId: string
   path: string
   workspaceRoot: string
+  bindingEpoch?: string
 }
 
 export interface EngineFileSaveResult {

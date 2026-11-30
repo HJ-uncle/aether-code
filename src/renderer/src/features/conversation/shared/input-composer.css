@@ -243,15 +243,6 @@
     display: inline;
     white-space: nowrap;
   }
-  .work-composer .input-composer__toolbar { flex-wrap: wrap; gap: 6px; }
-  .work-composer .input-composer__toolbar > .chat__toolbar-spacer { display: none; }
-  .work-composer .input-composer__leading { flex: 1 1 100%; }
-  .work-composer .input-composer__trailing { flex: 1 1 100%; justify-content: flex-end; }
-  .input-composer.work-composer .model-picker.select { flex: 0 1 220px; width: auto; max-width: 220px; }
-  .input-composer.work-composer .model-picker .select__value { display: block; }
-  .input-composer.work-composer .model-picker .select__caret { display: inline; }
-  .input-composer.work-composer .model-picker .select__compact-value { display: none; }
-  .input-composer.work-composer .model-picker .select__trigger { justify-content: space-between; }
 }
 @container input-composer (max-width: 390px) {
   .input-composer__leading,

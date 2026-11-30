@@ -33,6 +33,24 @@ interface Snapshot { run?: RootRun; executionRun?: RootRun; runs: RootRun[]; his
 interface Asset { content: string; encoding: 'base64'; sha256: string }
 interface RevertReport { total: number; reverted: number; conflicts: number; unavailable: number; failed: number; historyTruncated: boolean; removedDirectories?: string[] }
 interface RollbackReceipt { state: string; turnIds: string[]; roots: Array<Pick<RootRun, 'runId' | 'turnId' | 'attemptId'>>; report: RevertReport }
+interface RollbackJournalEntry { tenantId: string; sessionId: string; messageId: string; requestKey: string; record: RollbackReceipt }
+function readRollbackJournal(targetMessageId: string): RollbackJournalEntry[] {
+  const file = join(fixture, 'engine/state/rollback-journal.json')
+  if (!existsSync(file)) return []
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { version?: unknown; entries?: unknown }
+    if (parsed.version !== 1 || !Array.isArray(parsed.entries)) return []
+    return parsed.entries.filter((entry): entry is RollbackJournalEntry => {
+      if (!entry || typeof entry !== 'object') return false
+      const candidate = entry as Partial<RollbackJournalEntry>
+      return candidate.tenantId === 'default' && candidate.sessionId === sessionId && candidate.messageId === targetMessageId
+        && typeof candidate.requestKey === 'string' && Boolean(candidate.record && typeof candidate.record === 'object')
+    })
+  } catch {
+    // Atomic journal replacement can be observed between rename and the next poll.
+    return []
+  }
+}
 const delay = (ms: number): Promise<void> => new Promise(done => setTimeout(done, ms))
 const normalize = (path: string): string => path.replace(/\\/g, '/')
 const local = (path: string): string => join(workspace, ...path.split('/'))
@@ -90,9 +108,12 @@ await import(${JSON.stringify(pathToFileURL(engineEntry).href)});
   generation++; runnerStartedAt = Date.now()
   runner = spawn(process.execPath, [host], { cwd: fixture, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], env: {
     ...cleanEnv(), AUTH_ENABLED: 'false', DATA_DIR: join(fixture, 'engine/state/agent.db'), MEMORY_DB_PATH: join(fixture, 'engine/state/memory.db'),
-    ENCRYPTION_KEY: encryptionKey, WORKSPACE_ROOT: workspace, AETHER_GLOBAL_DIR: join(fixture, 'engine/global'), SKILLS_ROOT: join(fixture, 'engine/skills'),
+    ENCRYPTION_KEY: encryptionKey, WORKSPACE_ROOT: join(fixture, 'engine/workspace'), AETHER_ALLOWED_WORKSPACE_ROOTS: workspace,
+    AETHER_GLOBAL_DIR: join(fixture, 'engine/global'), SKILLS_ROOT: join(fixture, 'engine/skills'),
     MCP_CONFIG_PATH: join(fixture, 'engine/mcp.json'), PROGRAMDATA: join(fixture, 'managed-config'),
     AETHER_ENGINE_HOST: '127.0.0.1', AETHER_ENGINE_PORT: String(port), AETHER_INSTANCE_TOKEN: token, AETHER_DESKTOP_OWNED: '1',
+    AETHER_RUNTIME_PROFILE: 'cli-lite', AETHER_SQLITE_MODE: 'memory',
+    AETHER_ROLLBACK_JOURNAL_FILE: join(fixture, 'engine/state/rollback-journal.json'),
     DEFAULT_SECURITY_MODE: 'standard', HISTORY_BACKEND: 'jsonl', OSM_MODE: 'balanced', ENABLE_LONG_TERM_MEMORY: 'false', QA_LOG_ENABLED: 'false',
     QA_LOG_DIR: join(fixture, 'engine/qa'), LOG_LEVEL: 'warn', NODE_ENV: 'development', LLM_PROVIDER: 'openai', LLM_PRIMARY_MODEL: modelId,
     LLM_MODEL: modelId, LLM_FALLBACK_MODEL: '' } })
@@ -136,6 +157,15 @@ async function launchApp(initial = false): Promise<void> {
     await picker.getByRole('textbox', { name: '远端工作区路径', exact: true }).fill(workspace)
     await picker.getByRole('button', { name: '使用此工作区', exact: true }).click()
     await expect(picker).toHaveCount(0)
+    const homeSessionId = await page.evaluate(() => {
+      const entry = Object.entries(localStorage).find(([key]) => key.startsWith('aether.work.state.v1:remote%3A'))
+      if (!entry) return null
+      return (JSON.parse(entry[1]) as { homeSessionId?: unknown }).homeSessionId
+    })
+    expect(typeof homeSessionId).toBe('string')
+    const binding = await api<{ workspaceRoot: string; bindingEpoch: string; bound: boolean }>(`/workspace/current?sessionId=${encodeURIComponent(String(homeSessionId))}`)
+    expect(binding.workspaceRoot).toBe(workspace)
+    expect(binding.bound).toBe(true)
   } else {
     await expect(work().locator(`.work-sidebar__task-row[data-task-id="${sessionId}"]`)).toBeVisible()
     await expect(work().getByRole('textbox', { name: '继续对话', exact: true })).toBeVisible()
@@ -198,7 +228,7 @@ async function assertTurnDiff(ordinal: number, path: string): Promise<void> {
   await summary(ordinal).locator(`[data-change-id="${latest.id}"] .work-progress-panel__file`).click()
   const inspector = pane().getByRole('region', { name: '本会话成果与改动', exact: true })
   await expect(inspector).toBeVisible(); await expect(inspector).toHaveAttribute('data-session-id', sessionId)
-  await expect(inspector.locator('.work-session-artifacts__file-header > strong')).toHaveText(basename(path))
+  await expect(inspector.locator('.work-session-artifacts__file-header strong')).toHaveText(basename(path))
   await expect(inspector.getByRole('button', { name: '差异范围', exact: true })).toContainText('本轮改动')
   const diff = inspector.locator('.work-session-artifacts__diff[data-diff-scope="turn"]')
   await expect(diff).toBeVisible()
@@ -212,6 +242,10 @@ async function assertTurnDiff(ordinal: number, path: string): Promise<void> {
 async function previewAsset(ordinal: number, path = 'project/src/game.js'): Promise<FinalResultItem> {
   const result = manifests[ordinal - 1], item = result.items.find(value => normalize(relative(workspace, value.path)) === path)!
   expect(item, path).toBeDefined()
+  // Non-document assets are intentionally omitted from compact conversation
+  // cards; assertAssets() above verifies their immutable bytes through the
+  // result-asset endpoint. Dedicated document previews remain UI-covered.
+  if (!/\.(?:pdf|docx|xlsx|pptx)$/i.test(item.path)) return
   await turn(ordinal).getByRole('button', { name: '预览 ' + item.name, exact: true }).click()
   const preview = pane().getByRole('region', { name: '交付物预览', exact: true })
   await expect(preview).toHaveAttribute('data-final-result-run', result.runId)
@@ -287,7 +321,11 @@ async function sendRound(round: LifecycleRound): Promise<void> {
   expect(state.history.filter(message => message.role === 'user').map(message => message.content)).toEqual(rounds.slice(0, round.ordinal).map(item => item.prompt))
   await assertDisk(round); await assertAssets(round.ordinal); await assertSummary(round)
   await expect(turn(round.ordinal)).toContainText(`LIFECYCLE_DONE_${round.ordinal}`)
-  await expect(turn(round.ordinal).locator('.work-final-deliverable')).toHaveCount(round.deliveries.length)
+  // The compact conversation card intentionally renders only formats with a
+  // dedicated document preview. Every other published file is still verified
+  // above through the immutable manifest and below through the asset route.
+  const compactDeliveries = result!.items.filter(item => /\.(?:pdf|docx|xlsx|pptx)$/i.test(item.path)).length
+  await expect(turn(round.ordinal).locator('.work-final-deliverable')).toHaveCount(compactDeliveries)
   await assertTurnDiff(round.ordinal, 'project/src/game.js')
   await previewAsset(round.ordinal)
   evidence(`round-${round.ordinal}.json`, { disk: diskState(), run, result, changes, modelRequests: provider.requests })
@@ -340,29 +378,26 @@ async function rollbackFrom(ordinal: number, expectedKept: number): Promise<void
   }).toBe(expectedKept)
   // This row can only be written by the real atomic route. Renderer network
   // events alone are insufficient because desktop IPC performs HTTP in main.
-  const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(join(fixture, 'engine/state/agent.db'), { readOnly: true })
-  try {
-    const query = db.prepare('SELECT request_key,message_id,record FROM conversation_rollback_requests WHERE tenant_id=? AND session_id=? AND message_id=?')
-    const readRows = () => query.all('default', sessionId, roots[ordinal - 1].userMessageId)
-    await expect.poll(() => readRows().map(row => (JSON.parse(String(row.record)) as RollbackReceipt).state),
-      { message: 'UI must finish one real atomic rollback request' }).toEqual(['succeeded'])
-    const [row] = readRows(), requestKey = String(row.request_key), messageId = String(row.message_id)
-    expect(requestKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
-    expect(messageId).toBe(roots[ordinal - 1].userMessageId)
-    expect([...rollbackRequests.values()].map(request => request.requestKey)).not.toContain(requestKey)
-    rollbackRequests.set(ordinal, { requestKey, messageId })
-    const receipt = JSON.parse(String(row.record)) as RollbackReceipt
-    const removedRoots = roots.slice(ordinal - 1, ordinal === 5 ? 5 : 4)
-    expect(receipt.state).toBe('succeeded')
-    expect(receipt.turnIds).toEqual(removedRoots.map(run => run.turnId))
-    expect(receipt.roots).toEqual(removedRoots.map(({ runId, turnId, attemptId }) => ({ runId, turnId, ...(attemptId ? { attemptId } : {}) })))
-    expect(receipt.report.conflicts + receipt.report.unavailable + receipt.report.failed).toBe(0)
-    evidence(`rollback-receipt-${ordinal}.json`, { requestKey, messageId, receipt })
-  } finally { db.close() }
+  // The lightweight runtime keeps this small retry receipt in an atomic JSON
+  // journal instead of recreating the persistent SQLite database.
+  const readRows = () => readRollbackJournal(roots[ordinal - 1].userMessageId)
+  await expect.poll(() => readRows().map(row => row.record.state),
+    { message: 'UI must finish one real atomic rollback request' }).toEqual(['succeeded'])
+  const [row] = readRows(), requestKey = row.requestKey, messageId = row.messageId
+  expect(requestKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
+  expect(messageId).toBe(roots[ordinal - 1].userMessageId)
+  expect([...rollbackRequests.values()].map(request => request.requestKey)).not.toContain(requestKey)
+  rollbackRequests.set(ordinal, { requestKey, messageId })
+  const receipt = row.record
+  const removedRoots = roots.slice(ordinal - 1, ordinal === 5 ? 5 : 4)
+  expect(receipt.state).toBe('succeeded')
+  expect(receipt.turnIds).toEqual(removedRoots.map(run => run.turnId))
+  expect(receipt.roots).toEqual(removedRoots.map(({ runId, turnId, attemptId }) => ({ runId, turnId, ...(attemptId ? { attemptId } : {}) })))
+  expect(receipt.report.conflicts + receipt.report.unavailable + receipt.report.failed).toBe(0)
+  evidence(`rollback-receipt-${ordinal}.json`, { requestKey, messageId, receipt })
   await assertDisk(rounds[expectedKept - 1])
   await expect(work().locator('.work-conversation-turn')).toHaveCount(expectedKept)
-  await expect(pane().locator(`[data-final-result-item="${removedItem.id}"]`)).toHaveCount(0)
+  if (removedItem) await expect(pane().locator(`[data-final-result-item="${removedItem.id}"]`)).toHaveCount(0)
   for (let i = expectedKept + 1; i <= roots.length; i++) {
     await expect(work().locator(`[data-final-result-run="${roots[i - 1].runId}"]`)).toHaveCount(0)
     await expect(work().locator(`[data-turn-id="message:${roots[i - 1].userMessageId}"]`)).toHaveCount(0)

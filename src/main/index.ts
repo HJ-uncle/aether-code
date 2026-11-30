@@ -163,6 +163,12 @@ function createWindow(): void {
   }
 }
 
+// app.quit drives the existing before-quit cleanup and normal window close.
+// IPC and native menus must not terminate the process or skip draft flushing.
+export function quitApplication(): void {
+  app.quit()
+}
+
 // The default profile remains single-instance. Pass --new-instance for a fresh
 // isolated profile (or --aether-instance=<id> for a repeatable one); the
 // engine then reserves the first available port starting at the preferred port.
@@ -213,7 +219,7 @@ if (!gotTheLock) {
     // No window or settings IPC may change the authority used to bind legacy credentials.
     try { initializeRemoteInstanceTokens(bootSettings.remoteBaseUrl) }
     catch { console.warn('[engine] 旧实例令牌未能迁移，原文件已保留。') }
-    registerIpcHandlers()
+    registerIpcHandlers(quitApplication)
     registerConversationLinkIpc()
     registerOpenWithIpc()
     registerPluginUi()

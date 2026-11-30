@@ -13,6 +13,7 @@ files:
   # Only built application assets are distributable. Workspaces, user data, cached archives and toolchains must stay outside ASAR.
   - 'out/**'
   - 'resources/icon.png'
+  - 'docs/user-guide.md'
   - 'docs/plugin-api/dist/**'
 afterPack: ./scripts/verify-windows-toolchains.mjs
 asarUnpack:

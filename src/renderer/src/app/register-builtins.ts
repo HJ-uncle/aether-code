@@ -7,10 +7,20 @@ import { registerKeybindings } from '@renderer/core/platform/keybindings'
 import { restartEngine, startEngine, stopEngine } from '@renderer/core/engine/client'
 import { openAppSettings } from '../features/settings/app-settings-navigation'
 import { requestSessionTerminal } from '../features/terminal/terminal-navigation'
-import { registerBrowserContribution } from '../features/browser'
+import { registerBrowserContribution, registerBrowserMenuCommands } from '../features/browser'
+import { registerWorkspaceMenuCommands } from '@renderer/features/workspace/workspace-menu'
+import { registerBrowserLocalCommands, registerTerminalMenuCommands } from './menu-contributions'
+import { registerGitMenuCommands } from '@renderer/features/git/git-menu'
+import { registerHelpCommands } from '@renderer/features/help/help-menu'
 
 export function registerContributions(): () => void {
   const disposeBrowser = registerBrowserContribution()
+  const disposeWorkspace = registerWorkspaceMenuCommands()
+  const disposeBrowserMenu = registerBrowserMenuCommands()
+  const disposeLocal = registerBrowserLocalCommands()
+  const disposeTerminal = registerTerminalMenuCommands()
+  const disposeGit = registerGitMenuCommands()
+  const disposeHelp = registerHelpCommands()
   const disposeCommands = registerCommands([
     { id: 'aether.engine.start', title: '启动引擎', category: '引擎', when: '!engineBusy',
       run: () => startEngine().then(() => undefined) },
@@ -25,7 +35,11 @@ export function registerContributions(): () => void {
     { id: 'aether.view.appSettings', title: '打开设置', category: '视图', run: () => openAppSettings() },
     { id: 'aether.view.codegraph', title: '代码图索引', category: '视图', run: () => openAppSettings('codegraph') },
     { id: 'aether.preferences.openKeybindings', title: '打开键盘快捷方式', category: '首选项',
-      run: () => openAppSettings('keybindings') }
+      run: () => openAppSettings('keybindings') },
+    { id: 'aether.services.activity', title: '活动与消息', category: '视图',
+      run: () => { window.dispatchEvent(new CustomEvent('aether:open-service-tray', { detail: { variant: 'activity' } })) } },
+    { id: 'aether.services.history', title: '消息历史', category: '视图',
+      run: () => { window.dispatchEvent(new CustomEvent('aether:open-service-tray', { detail: { variant: 'history' } })) } }
   ])
   const disposeKeybindings = registerKeybindings([
     { key: 'ctrl+shift+m', command: 'aether.view.models' },
@@ -35,6 +49,12 @@ export function registerContributions(): () => void {
   return () => {
     disposeKeybindings()
     disposeCommands()
+    disposeHelp()
+    disposeGit()
+    disposeTerminal()
+    disposeLocal()
+    disposeBrowserMenu()
+    disposeWorkspace()
     disposeBrowser()
   }
 }

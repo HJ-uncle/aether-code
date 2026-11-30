@@ -27,6 +27,15 @@
   flex: 1;
   min-width: 0;
 }
+.git-panel__empty.git-panel__init {
+  max-inline-size: 24rem;
+  margin-inline: auto;
+  justify-items: stretch;
+  gap: var(--space-3);
+  text-align: start;
+}
+.git-panel__init p { margin: 0; }
+
 .work-git-panel__repository {
   display: flex;
   align-items: center;

@@ -59,8 +59,8 @@ async function remoteTransport(): Promise<RemoteSearchTransport> {
     // private session scratch directory. Build the same tree from the bound,
     // session-scoped directory walker used by Explorer and Quick Open.
     listFiles: async () => { assertCurrent(); const files = await listAllFiles(context.root); assertCurrent(); return treeFromFiles(files) },
-    readFile: (path) => { assertCurrent(); return requestOrThrow({ method: 'GET', path: '/workspace/file/content', query: { sessionId: context.sessionId, path }, expectedEngine }) },
-    writeFile: (path, content) => { assertCurrent(); return requestOrThrow({ method: 'POST', path: '/workspace/file', body: { sessionId: context.sessionId, path, content }, expectedEngine }).then(() => undefined) }
+    readFile: (path) => { assertCurrent(); return requestOrThrow({ method: 'GET', path: '/workspace/file/content', query: { sessionId: context.sessionId, path, ...(context.target.bindingEpoch ? { expectedRoot: context.target.workspaceRoot, bindingEpoch: context.target.bindingEpoch } : {}) }, expectedEngine }) },
+    writeFile: (path, content) => { assertCurrent(); return requestOrThrow({ method: 'POST', path: '/workspace/file', body: { sessionId: context.sessionId, path, content, ...(context.target.bindingEpoch ? { expectedRoot: context.target.workspaceRoot, bindingEpoch: context.target.bindingEpoch } : {}) }, expectedEngine }).then(() => undefined) }
   }
 }
 

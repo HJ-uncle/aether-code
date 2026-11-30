@@ -35,6 +35,7 @@ import type {
   GitLogEntry,
   GitStashEntry
 } from '@shared/git-types'
+import { classifyGitError } from '@shared/git-error-state'
 import { documentKey, openFile } from '@renderer/core/editor/editor-store'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { openGitDiff } from './git-diff-navigation'
@@ -73,6 +74,8 @@ import { GitChangeRow } from './GitChangeRow'
 import { GitVirtualList } from './GitVirtualList'
 import { GitChangeTreeNode, type GitChangeTreeNodeData } from './GitChangeTreeNode'
 import { GitCommitBar } from './GitCommitBar'
+import { type GitCommitMenuAvailability, type GitCommitMenuActions } from './GitCommitBar'
+
 import { GitRepositoryNotice } from './GitRepositoryNotice'
 import { GitCommitDetailDialog } from './GitCommitDetailDialog'
 import { GitCommitHoverCard } from './GitCommitHoverCard'
@@ -90,6 +93,8 @@ import { GitPickDialog } from './GitPickDialog'
 import { GitMultiPickDialog } from './GitMultiPickDialog'
 import { branchPickOptions, commitPickOptions, remoteBranchPickOptions, remotePickOptions, stashPickOptions, tagPickOptions, type GitPickOption } from './git-pick-options'
 import { GitStashHoverCard } from './GitStashHoverCard'
+import { setGitMenuTarget } from './git-menu'
+
 
 /** 历史每页大小，对齐源组件 LOG_PAGE_SIZE */
 const LOG_PAGE_SIZE = 50
@@ -185,6 +190,14 @@ function formatCommitDate(iso: string): string {
   if (Number.isNaN(d.getTime())) return ''
   const pad = (n: number): string => String(n).padStart(2, '0')
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function isWorkspaceUnavailableError(errorCode: string | undefined, message: string): boolean {
+  return classifyGitError(errorCode, message) === 'workspace-unavailable'
+}
+
+function isGitNotInstalledError(errorCode: string | undefined, message: string): boolean {
+  return classifyGitError(errorCode, message) === 'git-not-installed'
 }
 
 /** stash 时间：ISO → 中文相对时间，超过一周显示具体日期 */
@@ -357,6 +370,9 @@ export function GitChangesPanel(): JSX.Element {
   const cloneFlow = useGitCloneFlow()
   const codeWorkspace = useWorkspace(!host.task)
   const workspace = { root: host.task ? (host.cwd ?? git.cwd) : codeWorkspace.root }
+  const workspaceUnavailable = isWorkspaceUnavailableError(git.errorCode, git.errorMessage)
+  const gitNotInstalled = isGitNotInstalledError(git.errorCode, git.errorMessage)
+  const gitRepoAvailable = git.isRepo && !workspaceUnavailable && !gitNotInstalled
   const recentFolders = useSyncExternalStore(onRecentFoldersChanged, getRecentFolders)
 
   // 克隆流程的宿主回调（目录选择/确认/打开工作区）幂等注入一次。
@@ -420,6 +436,10 @@ export function GitChangesPanel(): JSX.Element {
   const [batchBusy, setBatchBusy] = useState(false)
   const [expandedHunks, setExpandedHunks] = useState<Set<string>>(() => new Set())
   const panelRootRef = useRef<HTMLDivElement>(null)
+  const [panelVisible, setPanelVisible] = useState(false)
+  const [commitAvailability, setCommitAvailability] = useState<GitCommitMenuAvailability | null>(null)
+  const [commitActions, setCommitActions] = useState<GitCommitMenuActions | null>(null)
+
 
   // ---------- 历史 ----------
   const [expandedCommitHash, setExpandedCommitHash] = useState('')
@@ -866,23 +886,41 @@ export function GitChangesPanel(): JSX.Element {
     } finally {
       setInitializing(false)
     }
-  }, [initializing])
+  }, [gitInitRepo, initializing])
+
+  useEffect(() => {
+    const root = panelRootRef.current
+    if (!root || !root.getClientRects().length || root.closest('[hidden], [inert], [aria-hidden="true"]')) return
+    setPanelVisible(true)
+    const targetRoot = root
+    return setGitMenuTarget({ active: true, unavailable: Boolean(host.unavailableReason) || workspaceUnavailable || gitNotInstalled, initializing, batchBusy, remoteBusy: Boolean(remoteBusy), git,
+      selectedWorktreePaths, selectedStagedPaths, selectedDiscardablePaths, canClone: !host.task || Boolean(host.onClone), commit: commitAvailability ?? undefined }, {
+      refresh: () => refreshGit(git.cwd), init: handleInit,
+      clone: () => { if (host.onClone) host.onClone(); else startCloneFlow() },
+      stageSelected: handleBatchStage, stageAll: handleStageAll,
+      unstageSelected: handleBatchUnstage, unstageAll: handleUnstageAll, discardSelected: handleBatchDiscard,
+      history: () => setHistoryExpanded(true),
+      checkout: () => { const trigger = targetRoot.querySelector<HTMLButtonElement>('.git-branchbar__trigger'); if (trigger && !trigger.disabled && targetRoot.getClientRects().length && !targetRoot.closest('[hidden], [inert], [aria-hidden="true"]')) trigger.click() },
+      ...commitActions
+    })
+  }, [panelVisible, host, git, initializing, batchBusy, remoteBusy, selectedWorktreePaths, selectedStagedPaths, selectedDiscardablePaths,
+    handleInit, handleBatchStage, handleStageAll, handleBatchUnstage, handleUnstageAll, handleBatchDiscard, commitActions, commitAvailability])
 
   // ---------- 历史 ----------
   useEffect(() => {
-    if (!git.loaded || !git.isRepo || git.loading || git.operation || host.unavailableReason) return
+    if (!git.loaded || !gitRepoAvailable || git.loading || git.operation || host.unavailableReason) return
     // Warm the retained task store even while collapsed; history has its own
     // loading/error state and never holds the file list behind a spinner.
     void ensureLog(LOG_PAGE_SIZE)
-  }, [ensureLog, git.cwd, git.loaded, git.isRepo, git.loading, git.operation, host.unavailableReason])
+  }, [ensureLog, git.cwd, git.loaded, gitRepoAvailable, git.loading, git.operation, host.unavailableReason])
 
   useEffect(() => {
-    if (!historyExpanded || !git.isRepo || host.unavailableReason) return
+    if (!historyExpanded || !gitRepoAvailable || host.unavailableReason) return
     void ensureLog(LOG_PAGE_SIZE)
     void loadBranches()
     void loadCurrentUser()
     void loadHistoryAuthors()
-  }, [historyExpanded, git.cwd, git.isRepo, host.unavailableReason, ensureLog, loadBranches, loadCurrentUser, loadHistoryAuthors])
+  }, [historyExpanded, git.cwd, gitRepoAvailable, host.unavailableReason, ensureLog, loadBranches, loadCurrentUser, loadHistoryAuthors])
 
   const handleHistoryFilterInput = useCallback((value: string): void => {
     void setHistoryFilter({ search: value }, { reload: false })
@@ -1945,19 +1983,20 @@ export function GitChangesPanel(): JSX.Element {
   }, [])
 
   let content: JSX.Element
+  let summary: string
   if (cloneStage !== 'idle') {
+    summary = cloneStage === 'picking' ? '请选择克隆目标目录…' : '正在克隆仓库'
     content = (
       <div className="git-panel__empty">
         <Icon name="git" size={32} />
-        <div className="git-panel__empty-title">
-          {cloneStage === 'picking' ? '请选择克隆目标目录…' : '正在克隆仓库'}
-        </div>
+        <div className="git-panel__empty-title">{summary}</div>
         {cloneStage === 'running' ? (
           <div className="git-panel__empty-desc">{cloneFlow.message || '准备克隆…'}</div>
         ) : null}
       </div>
     )
   } else if (host.task && !workspace.root) {
+    summary = '任务工作区尚未就绪'
     content = (
       <div className="git-panel__empty">
         <Icon name="git" size={32} />
@@ -1965,6 +2004,7 @@ export function GitChangesPanel(): JSX.Element {
       </div>
     )
   } else if (!workspace.root) {
+    summary = '未打开目录'
     // 没打开任何目录：空态不能再说「不是 Git 仓库」——用户还没选目录，无从谈起。
     // 这里给的是真正的第一步（打开目录 / 克隆已有仓库）+ 最近打开列表。
     content = (
@@ -2022,22 +2062,58 @@ export function GitChangesPanel(): JSX.Element {
         ) : null}
       </div>
     )
-  } else if (host.unavailableReason && !git.loaded) {
+  } else if (host.unavailableReason && !gitRepoAvailable) {
+    summary = '等待引擎就绪'
     content = (
       <div className="git-panel__empty" role="status">
         <Icon name="git" size={24} />
         <span>{host.unavailableReason}</span>
       </div>
     )
-  } else if (git.loading && !git.loaded) {
+  } else if (!git.loaded && !git.errorMessage) {
+    summary = '正在扫描 Git 仓库…'
     content = (
       <div className="git-panel__empty" role="status">
         <Spinner size={24} />
-        <span>正在读取 Git 状态…</span>
+        <span>{summary}</span>
         {slowInitialRead ? <span className="git-panel__empty-desc">读取耗时较长，正在等待工作区或 Git 请求结束。</span> : null}
       </div>
     )
-  } else if (git.errorMessage && !git.loaded) {
+  } else if (workspaceUnavailable) {
+    summary = '工作区不可用'
+    content = (
+      <div className="git-panel__empty" role="status">
+        <Icon name="git" size={32} />
+        <div className="git-panel__empty-title">工作区目录不可用</div>
+        <div className="git-panel__empty-desc">
+          当前工作区目录不存在或已被移除，暂时无法读取 Git。请重新选择一个工作区目录。
+        </div>
+        <div className="git-panel__empty-actions">
+          {!host.task ? (
+            <button type="button" className="btn btn--primary" onClick={() => void executeCommand('aether.workspace.openFolder')}>
+              重新选择工作区
+            </button>
+          ) : null}
+          <button type="button" className="btn" onClick={() => void refreshGit(git.cwd)}>
+            重试
+          </button>
+        </div>
+      </div>
+    )
+  } else if (gitNotInstalled) {
+    summary = 'Git 不可用'
+    content = (
+      <div className="git-panel__empty" role="status">
+        <Icon name="git" size={32} />
+        <div className="git-panel__empty-title">Git 不可用</div>
+        <div className="git-panel__empty-desc">当前环境未找到 Git。请安装 Git 并加入 PATH 后重试。</div>
+        <button type="button" className="btn" onClick={() => void refreshGit(git.cwd)}>
+          重试
+        </button>
+      </div>
+    )
+  } else if (git.errorMessage && !gitRepoAvailable) {
+    summary = 'Git 状态读取失败'
     content = (
       <div className="git-panel__empty">
         <Icon name="git" size={32} />
@@ -2054,33 +2130,23 @@ export function GitChangesPanel(): JSX.Element {
       </div>
     )
   } else if (!git.isRepo) {
+    summary = '未初始化 Git 仓库'
     content = (
-      <div className="git-panel__empty">
-        <Icon name="git" size={32} />
-        <div className="git-panel__empty-title">当前目录不是 Git 仓库</div>
-        <div className="git-panel__empty-desc">初始化仓库后可在此查看变更</div>
-        <div className="git-panel__empty-actions">
-          <button
-            type="button"
-            className="btn btn--primary"
-            disabled={initializing || gitBusy || git.loading}
-            onClick={() => void handleInit()}
-          >
-            {initializing ? '正在初始化…' : '初始化 Git 仓库'}
-          </button>
-          {!host.task || host.onClone ? (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => (host.onClone ? host.onClone() : startCloneFlow())}
-            >
-              克隆仓库
-            </button>
-          ) : null}
-        </div>
+      <div className="git-panel__empty git-panel__init">
+        <p>此文件夹没有 Git 仓库。初始化后即可查看和提交更改。</p>
+        <button
+          type="button"
+          className="btn btn--primary"
+          disabled={initializing || gitBusy || git.loading}
+          aria-busy={initializing}
+          onClick={() => void handleInit()}
+        >
+          {initializing ? '正在初始化…' : '初始化仓库'}
+        </button>
       </div>
     )
   } else {
+    summary = changeCount > 0 ? `${changeCount} 个变更` : '工作空间干净'
     content = (
       <div className="git-panel__scroll">
         <div className="git-panel__body">
@@ -2658,35 +2724,26 @@ export function GitChangesPanel(): JSX.Element {
       {/* 顶部工具条 */}
       <div className="git-panel__repository-header">
       <div className="git-panel__toolbar">
-        <span className="git-panel__summary">
-          {!workspace.root
-            ? '未打开目录'
-            : !git.loaded
-              ? host.unavailableReason ? '等待引擎就绪' : git.loading ? '正在读取 Git 状态…' : 'Git 状态读取失败'
-              : changeCount > 0
-              ? `${changeCount} 个变更`
-              : '工作空间干净'}
-        </span>
+        <span className="git-panel__summary">{summary}</span>
         <span className="git-panel__spacer" />
 
-        {/* 视图与排序菜单 */}
-        <button
-          type="button"
-          className="git-panel__tool-btn"
-          title="查看与排序"
-          onClick={(e) => {
-            e.stopPropagation()
-            const rect = e.currentTarget.getBoundingClientRect()
-            setViewMenuPos({ x: rect.left, y: rect.bottom + 4 })
-            setMoreMenuOpen(false)
-            setViewMenuOpen((v) => !v)
-          }}
-        >
-          <Icon name="dots-horizontal" size={16} />
-        </button>
-
-        {git.isRepo ? (
+        {gitRepoAvailable ? (
           <>
+            {/* 视图与排序菜单 */}
+            <button
+              type="button"
+              className="git-panel__tool-btn"
+              title="查看与排序"
+              onClick={(e) => {
+                e.stopPropagation()
+                const rect = e.currentTarget.getBoundingClientRect()
+                setViewMenuPos({ x: rect.left, y: rect.bottom + 4 })
+                setMoreMenuOpen(false)
+                setViewMenuOpen((v) => !v)
+              }}
+            >
+              <Icon name="dots-horizontal" size={16} />
+            </button>
             <button
               type="button"
               className="git-panel__tool-btn"
@@ -2747,7 +2804,7 @@ export function GitChangesPanel(): JSX.Element {
         >
           {git.loading ? <Spinner size={14} /> : <Icon name="restart" size={16} />}
         </button>
-        {git.isRepo ? (
+        {gitRepoAvailable ? (
           <button
             type="button"
             className="git-panel__tool-btn"
@@ -2764,7 +2821,7 @@ export function GitChangesPanel(): JSX.Element {
           </button>
         ) : null}
       </div>
-      {git.isRepo ? (
+      {gitRepoAvailable ? (
         <div className="git-panel__branch-area" key={git.cwd}>
           <GitBranchBar position="top" />
         </div>
@@ -2772,9 +2829,9 @@ export function GitChangesPanel(): JSX.Element {
       </div>
 
       {/* 仓库导航与提交草稿分开，切换分支不混在提交动作里。 */}
-      {git.isRepo ? (
+      {gitRepoAvailable ? (
         <div className="git-panel__commit-area" key={git.cwd}>
-          <GitCommitBar />
+          <GitCommitBar onMenuActionsChange={(availability, actions) => { setCommitAvailability(availability); setCommitActions(actions) }} />
         </div>
       ) : null}
 

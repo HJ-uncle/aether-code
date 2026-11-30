@@ -1,6 +1,7 @@
 import type { EngineRequestInput } from '@shared/ipc'
 import { request, requestOrThrow } from '../engine/client'
 import type { GitResult } from '@shared/git-types'
+import { classifyGitError, gitErrorMessage } from '@shared/git-error-state'
 import {
   assertEngineSource,
   getEngineSource,
@@ -34,13 +35,31 @@ export class GitRequestError extends Error {
   constructor(readonly failure: Readonly<GitResult>) { super(failure.error || 'Git 请求失败'); this.name = 'GitRequestError' }
 }
 export function gitFailure(value: unknown, message = 'Git 操作失败'): GitResult {
-  if (value instanceof GitRequestError) return { ...value.failure }
+  const normalize = (failure: GitResult): GitResult => {
+    const classified = classifyGitError(failure.errorCode, failure.error || '')
+    return classified
+      ? { ...failure, error: gitErrorMessage(classified), errorCode: classified }
+      : failure
+  }
+  if (value instanceof GitRequestError) return normalize({ ...value.failure })
   const item = value && typeof value === 'object' ? value as Partial<GitResult> : undefined
-  const codes: ReadonlyArray<GitResult['errorCode']> = ['ssh-passphrase', 'divergent', 'clone-cancelled', 'git-busy', 'git-orphan', 'git-quarantined']
-  return { success: false, error: typeof item?.error === 'string' ? item.error : value instanceof Error ? value.message : message,
+  const codes: ReadonlyArray<GitResult['errorCode']> = [
+    'ssh-passphrase',
+    'divergent',
+    'clone-cancelled',
+    'git-busy',
+    'git-orphan',
+    'git-quarantined',
+    'workspace-unavailable',
+    'git-not-installed'
+  ]
+  const rawError = typeof item?.error === 'string' ? item.error : value instanceof Error ? value.message : message
+  const knownCode = item?.errorCode && codes.includes(item.errorCode) ? item.errorCode : undefined
+  const classified = classifyGitError(knownCode, rawError)
+  return { success: false, error: classified ? gitErrorMessage(classified) : rawError,
     ...(item?.executionDisposition === 'not_started' || item?.executionDisposition === 'may_have_effects'
       ? { executionDisposition: item.executionDisposition } : {}),
-    ...(item?.errorCode && codes.includes(item.errorCode) ? { errorCode: item.errorCode } : {}) }
+    ...(classified ? { errorCode: classified } : knownCode ? { errorCode: knownCode } : {}) }
 }
 
 function capture(): { source: number; expectedEngine: Readonly<EngineIdentity> } {

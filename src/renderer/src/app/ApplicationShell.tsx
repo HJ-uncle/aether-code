@@ -11,6 +11,7 @@ import { CommandPalette } from '../ui/CommandPalette'
 import { MenuBar } from './MenuBar'
 import { StatusBar } from './StatusBar'
 import { GitDiffHost } from '@renderer/features/git/GitDiffHost'
+import { HelpDialogs } from '@renderer/features/help/help-menu'
 import './shell.css'
 
 /** The application owns one workspace surface and shared global overlays. */
@@ -49,6 +50,7 @@ export function ApplicationShell(): JSX.Element {
       </Dialog>
       <CommandPalette />
       <GitDiffHost />
+      <HelpDialogs />
     </div>
   )
 }

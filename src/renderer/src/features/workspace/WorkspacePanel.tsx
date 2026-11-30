@@ -21,6 +21,7 @@ import { validateSessionEntryName, sessionCopyName, sessionOperationPaths } from
 import { resolveSessionWorkspaceReferences, sessionWorkspaceReferencePaths, type SessionWorkspaceReferenceEntry } from './workspace-reference'
 import { syncSessionFileOperation } from './resource-store'
 import { WorkspaceSearch } from './WorkspaceSearch'
+import { registerWorkspaceSearchMenuTarget, revealWorkspaceForMenu } from './workspace-menu'
 import { collapseSessionFilterRows, scanSessionFileDirectories, SESSION_FILTER_SKIP_DIRS, type SessionFileScan } from './file-filter'
 import type { TextPreviewReveal } from '@renderer/core/editor/TextPreview'
 import { useExtensionMenuItems } from '../extensions'
@@ -110,11 +111,40 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
   const target = resolved?.requestKey === requestKey ? resolved.target : null
   const [searchScope, setSearchScope] = useState<string | null>(null)
   const searchVisible = searchScope === requestKey
+  const searchStateRef = useRef({ target, active, requestKey, searchVisible })
+  searchStateRef.current = { target, active, requestKey, searchVisible }
   const [visitedSearchScope, setVisitedSearchScope] = useState<string | null>(null)
   const scope = useMemo(() => target && target.source === source
     ? createFileTreeScope('work', engineStorageKey(target.expectedEngine ?? getExpectedEngine()), target.sessionId, target.root)
     : null, [target, source])
   const { memory, updateMemory } = useFileTreeMemory(scope)
+  useEffect(() => {
+    if (!active) return
+    const registration = registerWorkspaceSearchMenuTarget({
+      available: () => Boolean(searchStateRef.current.target),
+      show: replace => {
+        const state = searchStateRef.current
+        if (!state.target) return
+        const show = (): void => {
+          if (searchStateRef.current.target !== state.target) return
+          setVisitedSearchScope(state.requestKey); setSearchScope(state.requestKey)
+          let remaining = 30, replaceOpened = false
+          const focus = (): void => {
+            const section = treeRef.current?.closest('.work-workspace-panel')
+            const toggle = section?.querySelector<HTMLButtonElement>('[aria-label="显示替换"]')
+            if (replace && toggle && !replaceOpened) { toggle.click(); replaceOpened = true }
+            const input = section?.querySelector<HTMLInputElement>('[aria-label="搜索内容"]')
+            if (input) { input.focus(); input.select(); return }
+            if (remaining-- > 0) requestAnimationFrame(focus)
+          }
+          requestAnimationFrame(focus)
+        }
+        if (state.active) show()
+        else void revealWorkspaceForMenu().then(revealed => { if (revealed) show() })
+      }
+    })
+    return registration.dispose
+  }, [active])
   const expanded = useMemo(() => new Set(memory.expanded), [memory.expanded])
   const selection = useMemo(() => new Set(memory.selection), [memory.selection])
   const nameFilterRaw = memory.filter

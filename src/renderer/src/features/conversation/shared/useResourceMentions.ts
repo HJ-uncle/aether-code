@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { listKnowledgeBases } from '@renderer/core/engine/knowledge'
+import { sessionWorkspaceQuery } from '@renderer/core/workspace/fs-client'
 import { isResourceSource, type Mention } from './mention-context'
 import { RESOURCE_KINDS, resourceBindingKey, resourceMention, resourceMentionKey, type ResourceBindings } from './resource-mentions'
 
 /** Migrate earlier strip selections once, without recreating labels after send or deletion. */
-export function useResourceMentions({ scope, active, projectPath, bindings, consumedKnowledgeBases, mentions, insert }: {
+export function useResourceMentions({ scope, active, projectPath, sessionId, bindings, consumedKnowledgeBases, mentions, insert }: {
   scope: string
   active: boolean
   projectPath?: string
+  sessionId?: string
   bindings: Partial<ResourceBindings>
   consumedKnowledgeBases?: readonly string[]
   mentions: readonly Mention[]
@@ -25,11 +27,11 @@ export function useResourceMentions({ scope, active, projectPath, bindings, cons
     if (!active || !needsMigration || catalogue?.scope === scope) return
     let alive = true
     const source = getEngineSource()
-    void Promise.allSettled([
-      requestOrThrow<{ list?: Array<{ id?: string; name: string }> }>({ method: 'GET', path: '/skills', query: { path: projectPath || undefined } }),
-      requestOrThrow<Array<{ id: string; name?: string }>>({ method: 'GET', path: '/mcp/servers', query: projectPath ? { path: projectPath } : undefined }),
+    void sessionWorkspaceQuery(sessionId, projectPath).then(workspaceQuery => Promise.allSettled([
+      requestOrThrow<{ list?: Array<{ id?: string; name: string }> }>({ method: 'GET', path: '/skills', query: workspaceQuery }),
+      requestOrThrow<Array<{ id: string; name?: string }>>({ method: 'GET', path: '/mcp/servers', query: workspaceQuery }),
       listKnowledgeBases()
-    ]).then(([skills, servers, bases]) => {
+    ])).then(([skills, servers, bases]) => {
       if (!alive || source !== getEngineSource()) return
       const labels = new Map<string, string>()
       if (skills.status === 'fulfilled') for (const skill of skills.value.list ?? []) labels.set(resourceMentionKey('skill', skill.id || skill.name), skill.name)
@@ -38,7 +40,7 @@ export function useResourceMentions({ scope, active, projectPath, bindings, cons
       setCatalogue({ scope, labels })
     })
     return () => { alive = false }
-  }, [active, scope, projectPath, needsMigration, catalogue?.scope])
+  }, [active, scope, projectPath, sessionId, needsMigration, catalogue?.scope])
   useEffect(() => {
     if (!active) return
     let visited = seen.current.get(scope)

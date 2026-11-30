@@ -47,6 +47,12 @@ export interface WorkspaceTarget {
   expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
   sessionId: string
   workspaceRoot: string
+  /**
+   * Server-side binding version for this session workspace. The connection
+   * target is captured before the first authenticated workspace response, so
+   * this is populated after that response when available.
+   */
+  bindingEpoch?: string
 }
 
 export function captureWorkspaceTarget(): WorkspaceTarget {

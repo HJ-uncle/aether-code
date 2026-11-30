@@ -36,6 +36,7 @@ import { SessionPanelDivider } from '../../ui/PaneDivider'
 import { ExtensionPage, ExtensionSlot, getExtensionHostSnapshot, subscribeExtensionHost, useExtensionContributions } from '@renderer/features/extensions'
 import { isExtensionDestination } from '../../app/navigation'
 import { useWorkspaceActivity, type WorkspaceActivityItem } from '../services/workspace-activity'
+import { registerCommand } from '@renderer/core/platform/commands'
 
 const StableSessionSubagentsPanel = memo(SubagentsPanel)
 
@@ -207,8 +208,21 @@ export function Workspace({
     if (fallback.kind === 'resource') activateResource(fallback.id)
     else setTab(fallback.id)
   }, [activateResource, onOpenHome, openEntries, setTab, tab, visibleEntries])
-  const onTabKeyDown = useCallback((event: KeyboardEvent<HTMLButtonElement>): void => {
-    if (event.key === 'Delete' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'w')) {
+  const closeActiveTab = useRef(closeTab)
+  const closeActiveResource = useRef(closeResource)
+  closeActiveTab.current = closeTab
+  closeActiveResource.current = closeResource
+  const selectedTabRef = useRef(selectedResource)
+  selectedTabRef.current = selectedResource
+  const visibleRef = useRef({ tab, active })
+  visibleRef.current = { tab, active }
+  useEffect(() => registerCommand({ id: 'aether.workspace.closeTab', title: '关闭当前工作区标签', category: '工作区',
+    enabled: () => visibleRef.current.active && visibleRef.current.tab !== 'home',
+    run: () => {
+      if (visibleRef.current.tab === 'browser' && selectedTabRef.current) closeActiveResource.current(selectedTabRef.current)
+      else closeActiveTab.current(visibleRef.current.tab)
+    } }), [])
+  const onTabKeyDown = useCallback((event: KeyboardEvent<HTMLButtonElement>): void => {    if (event.key === 'Delete' || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'w')) {
       event.preventDefault(); event.stopPropagation()
       const entry = visibleEntries.find(item => item.kind === 'surface' ? `work-tab-${item.id}` === event.currentTarget.id : `work-resource-tab-${encodeURIComponent(item.id)}` === event.currentTarget.id)
       if (entry?.kind === 'resource') closeResource(entry.id)

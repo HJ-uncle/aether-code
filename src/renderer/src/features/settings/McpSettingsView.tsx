@@ -42,19 +42,19 @@ export function McpSettingsView(): JSX.Element {
 function McpSessionSettings({ source, remote, ready, sessionId, workspaceHint }: {
   source: number; remote: boolean; ready: boolean; sessionId: string; workspaceHint: string | null
 }): JSX.Element {
-  const [resolved, setResolved] = useState<{ root: string } | { error: string } | null>(null)
+  const [resolved, setResolved] = useState<{ root: string; epoch?: string } | { error: string } | null>(null)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     if (!ready) return
     let current = true
     void sessionWorkspaceContext(sessionId, workspaceHint).then(context => {
-      if (current && source === getEngineSource()) setResolved({ root: context.root })
+      if (current && source === getEngineSource()) setResolved({ root: context.root, ...(context.epoch ? { epoch: context.epoch } : {}) })
     }).catch((cause: unknown) => {
       if (current && source === getEngineSource()) setResolved({ error: cause instanceof Error ? cause.message : '无法读取当前会话的项目目录' })
     })
     return () => { current = false }
   }, [source, ready, sessionId, workspaceHint, retry])
-  if (ready && resolved && 'root' in resolved) return <McpSettingsContent source={source} remote={remote} projectRoot={resolved.root} />
+  if (ready && resolved && 'root' in resolved) return <McpSettingsContent source={source} remote={remote} projectRoot={resolved.root} sessionId={sessionId} bindingEpoch={resolved.epoch} />
   return <div className="settings-view settings-view--mcp"><SettingsGroup title="MCP 服务器">
     <SettingsContent>{!ready ? <span role="status">连接引擎后可读取当前会话的 MCP 配置。</span>
       : resolved && 'error' in resolved ? <div><p role="alert">无法确认当前会话的项目目录：{resolved.error}</p>
@@ -63,8 +63,10 @@ function McpSessionSettings({ source, remote, ready, sessionId, workspaceHint }:
   </SettingsGroup></div>
 }
 
-function McpSettingsContent({ source, remote, projectRoot }: { source: number; remote: boolean; projectRoot: string | null }): JSX.Element {
-  const query = useMemo((): Record<string, string> => projectRoot ? { path: projectRoot } : { scope: 'global' }, [projectRoot])
+function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpoch }: { source: number; remote: boolean; projectRoot: string | null; sessionId?: string; bindingEpoch?: string }): JSX.Element {
+  const query = useMemo((): Record<string, string> => sessionId
+    ? { sessionId, ...(projectRoot ? { workspaceRoot: projectRoot } : {}), ...(bindingEpoch ? { bindingEpoch } : {}) }
+    : projectRoot ? { path: projectRoot } : { scope: 'global' }, [projectRoot, sessionId, bindingEpoch])
   const initialForm = useMemo<FormState>(() => ({ ...blank, scope: projectRoot ? 'project' : 'global' }), [projectRoot])
   const scopeOptions = projectRoot ? [{ value: 'project', label: '项目' }, { value: 'global', label: '全局' }] : [{ value: 'global', label: '全局' }]
   const [servers, setServers] = useState<McpServer[]>([])

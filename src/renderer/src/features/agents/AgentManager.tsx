@@ -5,6 +5,7 @@ import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { useModels } from '@renderer/core/engine/model-store'
 import { listKnowledgeBases, type KnowledgeBase } from '@renderer/core/engine/knowledge'
+import { sessionWorkspaceQuery } from '@renderer/core/workspace/fs-client'
 import { subscribeResourceCatalogueChanges } from '@renderer/core/engine/resource-catalogue'
 import { Dialog } from '@renderer/ui/Dialog'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
@@ -477,6 +478,7 @@ interface Props {
   standalone?: boolean
   returnToTask?: boolean
   workspacePath?: string | null
+  workspaceSessionId?: string | null
 }
 
 /** Composer picker and Work's full-page Agent administration share one implementation. */
@@ -487,8 +489,10 @@ export function AgentManager({
   onClose = () => undefined,
   standalone = false,
   returnToTask = false,
-  workspacePath
-}: Props): JSX.Element {
+  workspacePath,
+  workspaceSessionId,
+  newRequest = 0
+}: Props & { newRequest?: number }): JSX.Element {
   const { models } = useModels()
   const [agents, setAgents] = useState<AgentDefinition[]>([])
   const [loading, setLoading] = useState(true)
@@ -552,6 +556,7 @@ export function AgentManager({
     setBinding('skills')
     setError(null)
   }
+  useEffect(() => { if (newRequest > 0 && !busy && !draft) beginDraft() }, [newRequest])
   const chooseTemplate = (id: string): void => {
     const template = SESSION_AGENT_TEMPLATES.find((item) => item.id === id)
     if (!template || !draft || draft.id || busy || templateChanging.current || id === templateId)
@@ -631,6 +636,7 @@ export function AgentManager({
         ) as Record<ResourceKey, ResourceState>
     )
     // Independent completion keeps a slow catalogue from blocking all other bindings.
+    const workspaceQuery = sessionWorkspaceQuery(workspaceSessionId, workspacePath)
     const load = (key: ResourceKey, request: Promise<ResourceChoice[]>): void => {
       void request
         .then((options) => {
@@ -681,13 +687,13 @@ export function AgentManager({
     // Management IDs are path hashes; execution resolves a skill by its name.
     load(
       'skills',
-      requestOrThrow<{
+      workspaceQuery.then(query => requestOrThrow<{
         list?: Array<{ id?: string; name: string; description?: string; enabled?: boolean }>
       }>({
         method: 'GET',
         path: '/skills',
-        query: workspacePath ? { path: workspacePath } : undefined
-      }).then((result) =>
+        query
+      })).then((result) =>
         (result.list ?? [])
           .filter((item) => item.enabled !== false)
           .map((item) => ({ id: item.name, label: item.name, description: item.description }))
@@ -695,14 +701,14 @@ export function AgentManager({
     )
     load(
       'mcpServers',
-      requestOrThrow<
+      workspaceQuery.then(query => requestOrThrow<
         | Array<{ id: string; name?: string; description?: string; enabled?: boolean }>
         | { list?: Array<{ id: string; name?: string; description?: string; enabled?: boolean }> }
       >({
         method: 'GET',
         path: '/mcp/servers',
-        query: workspacePath ? { path: workspacePath } : undefined
-      }).then((result) =>
+        query
+      })).then((result) =>
         listResult(result)
           .filter((item) => item.enabled !== false)
           .map((item) => ({
@@ -724,7 +730,7 @@ export function AgentManager({
     )
     load(
       'allowedTools',
-      requestOrThrow<
+      workspaceQuery.then(query => requestOrThrow<
         | Array<{
             name: string
             displayName?: string
@@ -745,8 +751,8 @@ export function AgentManager({
         method: 'GET',
         path: '/tools',
         toolProfile: 'general',
-        query: workspacePath ? { path: workspacePath } : undefined
-      }).then((result) =>
+        query
+      })).then((result) =>
         visibleAgentToolCatalogue(listResult(result))
           .filter((item) => !isTaskPlanControl(item.name))
           .map((item) => ({
@@ -763,7 +769,7 @@ export function AgentManager({
     return () => {
       cancelled = true
     }
-  }, [Boolean(draft), resourceReload, workspacePath])
+  }, [Boolean(draft), resourceReload, workspacePath, workspaceSessionId])
 
   const edit = async (agent: AgentDefinition): Promise<void> => {
     if (busy) return

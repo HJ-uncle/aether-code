@@ -56,8 +56,12 @@ test('direct and remote requests retain the exact attachment label snapshot', as
   const bodies: Record<string, unknown>[] = []
   await dispatchChatRequest(async body => { bodies.push(body) }, '正文', { sessionId: 's', attachments: [file] }, false)
   await dispatchChatRequest(async body => { bodies.push(body) }, '正文', { sessionId: 's', attachments: [{ ...file, remoteUploadId: 'token' }] }, true)
+  await dispatchChatRequest(async body => { bodies.push(body) }, '切换后的正文', {
+    sessionId: 's', workspaceRoot: 'D:/repo-next', workspaceBindingEpoch: 'epoch-next'
+  }, true)
   expect(bodies[0].attachments).toEqual([{ name: file.path, type: file.type, displayName: file.name, size: file.size, attachmentId: file.attachmentId, referenceLabel: '图1' }])
   expect(bodies[1].attachments).toEqual([{ remoteUploadId: 'token', displayName: file.name, size: file.size, attachmentId: file.attachmentId, referenceLabel: '图1' }])
+  expect(bodies[2]).toMatchObject({ workspaceRoot: 'D:/repo-next', workspaceBindingEpoch: 'epoch-next' })
 })
 
 test('remote attachment sanitizer preserves metadata after resolving the session-owned upload receipt', () => {

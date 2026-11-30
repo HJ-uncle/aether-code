@@ -71,7 +71,8 @@ let toolkitDirectorySupported = true
 let extraToolkits: SessionToolkit[] = []
 let mcpReadCount = 0
 let mcpReceiptProbe: { emit: (payload: ChatSsePayload) => void; finish: () => void } | undefined
-type AdmittedFailureKind = 'code' | 'stopReason'
+type AdmittedFailureKind = 'code' | 'stopReason' | 'inspection'
+const inspectionFixture = '400 event:error\ndata:{"code":"DataInspectionFailed","request_id":"abc00123-0000-4000-8000-000000000001","message":"Input data may contain inappropriate content. FIXTURE_PRIVATE"}'
 let nextAdmittedFailure: AdmittedFailureKind | undefined
 let admittedFailureProbe: { fail: () => void } | undefined
 const repeatedFailureSummary = '工具连续失败或重复调用，任务已停止。请补充新的处理方式后继续，避免重复执行。'
@@ -192,7 +193,7 @@ const server = createServer((request, response) => { void (async () => {
       admittedFailureProbe = { fail: () => {
         const finishedAt = Date.now()
         const failed: RootRun = { ...run, version: 2, status: 'failed', updatedAt: finishedAt, finishedAt,
-          error: { message: repeatedFailureDiagnostic, ...(failureKind === 'code' ? { code: 'REPEATED_FAILURE' } : {}) },
+          error: failureKind === 'inspection' ? { code: 'PROVIDER_ERROR', message: inspectionFixture } : { message: repeatedFailureDiagnostic, ...(failureKind === 'code' ? { code: 'REPEATED_FAILURE' } : {}) },
           ...(failureKind === 'stopReason' ? { stopReason: 'repeated_failure' } : {}) }
         publishRun(failed); emit({ run: failed }); response.end('data: [DONE]\n\n'); admittedFailureProbe = undefined
       } }
@@ -1155,6 +1156,28 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await expect(cards(mode)).toHaveCount(0)
     await expect.poll(async () => (await savedDraft(mode)).attachments ?? []).toEqual([])
     await expect.poll(() => resourceBindings(mode)).toEqual({ skills: [], mcpServers: [], knowledgeBases: expected.knowledgeBases })
+  })
+
+  test('Work：历史网关内容审核失败在 DONE 和重载后仍解释原因，不展示原样继续', async () => {
+    await seed('work'); const before = chats.length, input = composer('work')
+    await input.fill('开发一个 五子棋游戏'); nextAdmittedFailure = 'inspection'
+    try {
+      await surface('work').getByRole('button', { name: '发送', exact: true }).click()
+      await expect.poll(() => Boolean(admittedFailureProbe)).toBe(true); admittedFailureProbe!.fail()
+      const notice = surface('work').locator('.work-error-notice--compact')
+      for (const reload of [false, true]) {
+        if (reload) { await page.reload(); await expect(input).toBeVisible() }
+        await expect(notice).toContainText('输入未通过内容审核')
+        await expect(notice.getByRole('button', { name: '继续', exact: true })).toHaveCount(0)
+        await notice.getByRole('button', { name: '任务恢复更多操作' }).click()
+        await page.getByRole('menuitem', { name: '查看诊断详情' }).click()
+        const dialog = page.getByRole('dialog', { name: '诊断详情' })
+        await expect(dialog).toContainText('abc00123-0000-4000-8000-000000000001')
+        await expect(dialog).not.toContainText('FIXTURE_PRIVATE')
+        await dialog.getByRole('button', {name:'完成'}).click()
+      }
+      expect(chats).toHaveLength(before+1)
+    } finally { admittedFailureProbe?.fail(); nextAdmittedFailure=undefined }
   })
 
   for (const [failureKind, keepLaterDraft] of [['code', false], ['stopReason', true]] as const) {

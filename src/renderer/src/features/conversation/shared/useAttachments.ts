@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { getEngineSource, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
-import { copyIntoWorkspace } from '@renderer/core/workspace/fs-client'
+import { copyIntoWorkspace, sessionWorkspaceContext } from '@renderer/core/workspace/fs-client'
 import { cancelAttachmentUpload, uploadAttachment } from '@renderer/core/engine/client'
 import { attachmentIdentity, reorderAttachments } from './attachment-references'
 
@@ -143,6 +143,15 @@ function waitForUpload<T>(operation: Promise<T>, signal: AbortSignal): Promise<T
     if (signal.aborted) { abort(); return }
     signal.addEventListener('abort', abort, { once: true })
   })
+}
+
+/** Capture the Engine-owned session workspace immediately before a remote upload.
+ * The server rejects the request if this root/epoch changes while the bytes are
+ * in flight, so attachments cannot land in a newly selected workspace. */
+async function remoteWorkspaceBinding(sessionId: string, root: string | null): Promise<{ workspaceRoot: string; bindingEpoch: string }> {
+  const context = await sessionWorkspaceContext(sessionId, root)
+  if (!context.epoch) throw new Error('远端引擎未提供工作区绑定版本，请升级远端引擎后重试')
+  return { workspaceRoot: context.root, bindingEpoch: context.epoch }
 }
 
 interface PendingUpload {
@@ -330,11 +339,12 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
           try {
             if (!isCurrent() || signal.aborted) continue
             timer = window.setTimeout(() => controller.abort(new DOMException('附件上传超时，请重试', 'TimeoutError')), UPLOAD_TIMEOUT_MS)
+            const binding = remote ? await waitForUpload(remoteWorkspaceBinding(sessionId, root), signal) : undefined
             const data = await waitForUpload(readBytes(file), signal)
             if (!isCurrent() || signal.aborted) continue
             remoteRequestStarted = remote
             const result = remote
-              ? await waitForUpload(uploadAttachment({ requestId: id, sessionId, fileName: file.name, type: file.type || 'application/octet-stream', data }), signal)
+              ? await waitForUpload(uploadAttachment({ requestId: id, sessionId, ...(binding ?? {}), fileName: file.name, type: file.type || 'application/octet-stream', data }), signal)
               : await waitForUpload(copyIntoWorkspace({ root: root as string, fileName: file.name, data }), signal)
             if (!isCurrent() || signal.aborted) continue
             const attachmentPath = 'relativePath' in result ? result.relativePath : result.path
@@ -398,12 +408,13 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
     signal.addEventListener('abort', cancelRemote, { once: true })
     const timer = window.setTimeout(() => controller.abort(new DOMException('附件上传超时，请重试', 'TimeoutError')), UPLOAD_TIMEOUT_MS)
     try {
+      const binding = remote ? await waitForUpload(remoteWorkspaceBinding(sessionId, root), signal) : undefined
       const data = await waitForUpload(readBytes(file), signal)
       assertCurrent()
       signal.throwIfAborted()
       remoteRequestStarted = remote
       const result = remote
-        ? await waitForUpload(uploadAttachment({ requestId: id, sessionId, fileName: file.name, type: file.type, data }), signal)
+        ? await waitForUpload(uploadAttachment({ requestId: id, sessionId, ...(binding ?? {}), fileName: file.name, type: file.type, data }), signal)
         : await waitForUpload(copyIntoWorkspace({ root: root!, fileName: file.name, data }), signal)
       assertCurrent()
       signal.throwIfAborted()

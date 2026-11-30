@@ -42,6 +42,7 @@ import {
 import { buildTerminalTheme } from './terminal-theme'
 import { useTerminalFit } from './use-terminal-fit'
 import { readTerminalOutput } from './terminal-output'
+import { setTerminalMenuTarget } from './terminal-menu'
 import './terminal-view.css'
 
 /**
@@ -78,6 +79,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
   const menuSession = sessions.find(session => session.id === menu?.id)
   const menuText = menuSession ? menu?.selection || readTerminalOutput(menuSession.term.buffer.active) : ''
   const renameTarget = sessions.find(session => session.id === renaming)
+  const activeSession = sessions.find(session => session.id === activeId)
   const create = (): void => { if (canCreate) void createLocalSession(root ?? undefined, sessionScoped ? sessionId : undefined) }
   useEffect(() => { if (visible && activeId) setActiveSession(activeId) }, [visible, activeId, viewScope])
   useEffect(() => { setMenu(null); setRenaming(null) }, [visible, viewScope])
@@ -130,6 +132,27 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
     })) return
     await restartSession(session.id)
   }
+
+  useEffect(() => {
+    if (!visible || !activeSession || !activeSession.term.element?.getClientRects().length) return
+    const selection = activeSession.term.getSelection()
+    const output = readTerminalOutput(activeSession.term.buffer.active)
+    return setTerminalMenuTarget({
+      id: activeSession.id, title: activeSession.title, selection, output,
+      status: getSessionStatus(activeSession.id), canCreate, creating: state.creating, attaching,
+      canAddToChat: (sessionScoped || Boolean(root)) && Boolean(sessionId) && activeSession.source === source && (!sessionScoped || activeSession.sessionId === sessionId),
+      visibleCount: sessions.length, sessions: sessions.map(session => ({ id: session.id, title: session.title }))
+    }, {
+      rename: () => setRenaming(activeSession.id),
+      addOutputToChat: () => addToChat(activeSession, selection || output),
+      restart: () => restart(activeSession),
+      copy: () => copyTerminalSelection(selection || output),
+      selectAll: () => activeSession.term.selectAll(),
+      closeOthers: () => closeOtherSessions(activeSession.id, sessions.map(session => session.id)),
+      closeAll: () => closeAllSessions(sessions.map(session => session.id), sessionScoped ? { sessionId, source } : undefined),
+      select: (id: string) => { if (sessions.some(session => session.id === id)) setActiveSession(id) }
+    })
+  }, [visible, activeSession, canCreate, state.creating, attaching, sessionScoped, root, sessionId, source, sessions, viewScope])
 
   // 面板打开时无会话则自动建一个；creating 守卫住 StrictMode/竞态。
   // createFailed 必须一并检查：创建失败（如环境不支持 ConPTY）后若还自动重试，

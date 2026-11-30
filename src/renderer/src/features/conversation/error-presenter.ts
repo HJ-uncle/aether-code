@@ -88,6 +88,32 @@ function humanSummary(raw: string): string | undefined {
     !/^部分结果(?:（[^）]+）)?[：:]/.test(line))
 }
 
+// Stored runs predate the structured error code. Accept only the old SDK envelope,
+// not a quoted code in a transcript or a different authoritative terminal reason.
+function inspectionNotice(raw: string, code?: string): { summary: string; id?: string } | undefined {
+  const bounded = raw.length <= 8192 ? raw.trim() : ''
+  const safeId = (v: unknown): string | undefined => typeof v === 'string' &&
+    (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v) || /^(?:req|request|msg|resp)_[A-Za-z0-9]{8,64}$/.test(v)) ? v : undefined
+  let direction = '', id: string | undefined
+  if (code === 'DATA_INSPECTION_FAILED') {
+    direction = bounded.startsWith('模型服务报告本次请求的输入') ? '输入' : bounded.startsWith('模型服务报告本次模型输出') ? '输出' : ''
+    id = safeId(/ 请求 ID：([^\s]+)$/.exec(bounded)?.[1])
+  } else {
+    const body = bounded.replace(/^\[Error: LLM call failed - ([\s\S]*)\]$/, '$1')
+    const match = /^400[ \t]+(?:event:[ \t]*error[ \t]*\r?\ndata:[ \t]*)?(\{[\s\S]*\})$/.exec(body)
+    if (!match || (code && code !== 'PROVIDER_ERROR')) return
+    try {
+      const envelope = JSON.parse(match[1]), detail = envelope?.error ?? envelope
+      if (detail?.code !== 'DataInspectionFailed') return
+      const message = typeof detail.message === 'string' ? detail.message : ''
+      direction = /input or output/i.test(message) ? '' : /\binput data may contain inappropriate content/i.test(message) ? '输入'
+        : /\boutput data may contain inappropriate content/i.test(message) ? '输出' : ''
+      id = safeId(envelope.request_id) ?? safeId(detail.request_id)
+    } catch { return }
+  }
+  return { summary: `模型服务报告本次${direction || '调用'}未通过内容审核，执行已停止。请先检查已有成果和任务内容。`, id }
+}
+
 /** Convert raw engine/subagent error text into a concise, truthful Work notice. */
 export function presentSessionError(rawValue: string, context?: SessionErrorContext): SessionErrorPresentation {
   const raw = rawValue.trim()
@@ -104,9 +130,12 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
   const code = textField(state?.errorCode)
   const stopReason = textField(state?.stopReason)
   const issue = modelResponseIssue(raw, state)
-  const reason = issue === 'output-limit' ? '模型本轮输出达到上限，已保留现有内容。可调整思考或输出设置后重试。'
+  const original = typeof context?.error === 'string' ? context.error : context?.error?.message
+  const refusal = (!state || status === 'failed') && (!stopReason || stopReason === 'provider_error')
+    ? inspectionNotice(original ?? raw, code) ?? inspectionNotice(raw, code) : undefined
+  const reason = refusal?.summary ?? (issue === 'output-limit' ? '模型本轮输出达到上限，已保留现有内容。可调整思考或输出设置后重试。'
     : issue === 'incomplete-response' ? '模型响应提前结束，未返回完整结果。'
-      : knownReason(raw, state)
+      : knownReason(raw, state))
   const explicit = humanSummary(raw)
   const title = status === 'cancelled' ? '任务已取消' : status === 'blocked' || status === 'waiting' ? '任务需要处理'
     : issue === 'output-limit' ? '模型输出达到上限' : issue === 'incomplete-response' ? '模型响应未完成'
@@ -115,8 +144,7 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
   const summary = reason ?? explicit ?? (status === 'interrupted'
     ? '任务在执行过程中被中断。请查看诊断详情并重新发起任务。'
     : status === 'cancelled' ? '任务已停止，未继续执行。' : '引擎未提供具体原因，请查看诊断详情。')
-  const original = typeof context?.error === 'string' ? context.error : context?.error?.message
-  const diagnostic = original && original.trim() !== raw ? `${raw}\n\n运行原始错误：\n${original}` : raw
+  const diagnostic = refusal ? ['DataInspectionFailed', refusal.id ? `请求 ID：${refusal.id}` : ''].filter(Boolean).join('\n') : original && original.trim() !== raw ? `${raw}\n\n运行原始错误：\n${original}` : raw
   const capped = diagnostic.length > MAX_DETAIL_LENGTH
     ? `${diagnostic.slice(0, MAX_DETAIL_LENGTH)}\n\n…诊断信息过长，已折叠其余 ${diagnostic.length - MAX_DETAIL_LENGTH} 个字符。` : diagnostic
   const detail = [status ? `状态：${sessionErrorStatusLabel(status)}` : '', runId ? `运行 ID：${runId}` : '',
@@ -125,6 +153,6 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
   // user decision. Replaying the original request from an error card would
   // create a second run and can duplicate side effects, so those surfaces only
   // expose diagnostics (the pending card owns its real response action).
-  const retryable = status !== 'waiting' && status !== 'blocked'
+  const retryable = !refusal && status !== 'waiting' && status !== 'blocked'
   return { title, summary, detail, retryable, status, runId, code }
 }

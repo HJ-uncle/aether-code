@@ -28,8 +28,25 @@ export interface EngineManifest {
   subagentSchemaVersion: 1
 }
 
+export const RUNTIME_LAUNCH_CONTRACT_VERSION = 1
+
 export interface EngineMeta extends EngineManifest {
   instanceId: string
+  /** Optional in older Engine builds; used to prove launcher parity. */
+  launchContract?: EngineLaunchContractSummary
+}
+
+export interface EngineLaunchContractSummary {
+  contractVersion: number
+  profile: 'full' | 'cli-lite'
+  configProfile?: string
+  workspaceRoot?: string
+  configFiles?: Record<string, string | undefined>
+  storage?: Record<string, string>
+  features?: Record<string, unknown>
+  instructionPolicy?: { maxBytes: number; fallbackFilenames: string[] }
+  workspaceBindingMode?: string
+  precedence?: string[]
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -72,7 +89,13 @@ export function parseEngineMeta(value: unknown, expectedBuildId?: string): Engin
   if (expectedBuildId && manifest.buildId !== expectedBuildId) {
     throw new Error('实际引擎与目标构建不一致，请停止旧进程后重试')
   }
-  return { ...manifest, instanceId: data.instanceId }
+  const launchContract = data.launchContract && typeof data.launchContract === 'object' && !Array.isArray(data.launchContract)
+    ? data.launchContract as EngineLaunchContractSummary
+    : undefined
+  if (launchContract && launchContract.contractVersion !== RUNTIME_LAUNCH_CONTRACT_VERSION) {
+    throw new Error('引擎启动配置合同版本不兼容，请升级配套客户端或引擎')
+  }
+  return { ...manifest, instanceId: data.instanceId, ...(launchContract ? { launchContract } : {}) }
 }
 
 export function assertEngineHealth(value: unknown): void {
@@ -208,7 +231,7 @@ const REMOTE_CHAT_ROUTES = [
 ]
 
 /** Conversation execution uses server-side workspace paths, never the local IDE root. */
-export function remoteRequestError(mode: 'embedded' | 'remote', method: string, path: string, body?: unknown): string | null {
+export function remoteRequestError(mode: 'embedded' | 'remote', method: string, path: string, _body?: unknown): string | null {
   if (mode !== 'remote') return null
   const pathname = normalizeEnginePath(path).split('?')[0]
   // Plugin management always executes on the authenticated engine, including
@@ -260,16 +283,10 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   }
   if (method === 'GET' && REMOTE_READ_ROUTES.some(route => route.test(pathname))) return null
   if (method === 'POST' && REMOTE_CHAT_ROUTES.some(route => route.test(pathname))) return null
-  // Only this exposed setting may be changed remotely. The engine still
-  // checks administrator permissions; other deployment settings stay gated.
+  // Settings are read-only from the remote desktop protocol. Provider/model
+  // capabilities are not constrained by a client-side global concurrency knob.
   if (pathname === '/api/v1/settings') {
-    if (method === 'GET') return null
-    if (method === 'PUT' && body && typeof body === 'object' && !Array.isArray(body)) {
-      const values = body as Record<string, unknown>
-      const limit = values.SUBAGENT_CONCURRENCY_LIMIT
-      if (Object.keys(values).length === 1 && typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 && limit <= 16) return null
-    }
-    return '远端设置仅支持读取，或将子代理并发数量设为 1–16 的整数。'
+    return method === 'GET' ? null : '远端设置仅支持读取。'
   }
   // Custom agents are tenant-scoped engine records, with a narrow CRUD API.
   if (method === 'POST' && pathname === '/api/v1/agents') return null
@@ -362,3 +379,4 @@ export function isAccountRequestPath(path: string): boolean {
   const resolved = new URL(normalizeEnginePath(path), 'http://engine.invalid').pathname
   try { return /^\/auth(?:\/|$)/.test(decodeURIComponent(resolved)) } catch { return true }
 }
+

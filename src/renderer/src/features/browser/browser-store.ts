@@ -181,8 +181,20 @@ export function selectBrowserTab(tabId: string): void {
   if (registry.select(tabId, getBrowserSurfaceOwner())) publish({})
 }
 
-export async function openBrowser(url?: string, options: { reveal?: boolean } = {}): Promise<void> {
+/** New-tab UI always creates and reveals a tab. openBrowser intentionally
+ * reuses the selected page when no URL is supplied, so it cannot serve both. */
+export async function createBrowserTab(): Promise<void> {
   const scope = browserScopeKey(getBrowserSurfaceOwner())
+  await initializeBrowser()
+  if (scope !== browserScopeKey(getBrowserSurfaceOwner())) return
+  const tab = await window.aether.browser.create({})
+  acceptBrowserTab(tab)
+  if (scope !== browserScopeKey(getBrowserSurfaceOwner())) return
+  selectBrowserTab(tab.tabId)
+  revealBrowserTab(tab.tabId)
+}
+
+export async function openBrowser(url?: string, options: { reveal?: boolean } = {}): Promise<void> {  const scope = browserScopeKey(getBrowserSurfaceOwner())
   await initializeBrowser()
   if (scope !== browserScopeKey(getBrowserSurfaceOwner())) return
   let tabId = getBrowserState().activeTabId ?? getBrowserState().tabs[0]?.tabId

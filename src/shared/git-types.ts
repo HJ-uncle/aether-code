@@ -110,7 +110,17 @@ export interface GitBranchInfo {
 // ==================== 接口返回 ====================
 
 /** 失败归类：渲染层据此决定给用户哪条出路，不依赖中文文案做判断 */
-export type GitErrorCode = 'ssh-passphrase' | 'divergent' | 'clone-cancelled' | 'git-busy' | 'git-orphan' | 'git-quarantined'
+export type GitErrorCode =
+  | 'ssh-passphrase'
+  | 'divergent'
+  | 'clone-cancelled'
+  | 'git-busy'
+  | 'git-orphan'
+  | 'git-quarantined'
+  /** The selected workspace path no longer exists or is not a directory. */
+  | 'workspace-unavailable'
+  /** Git itself is not available on the selected execution host. */
+  | 'git-not-installed'
 export interface GitLeaseState { busy: boolean; recoverable: boolean; generation?: string; reason?: string }
 export interface GitLeaseResult extends GitResult { lease?: GitLeaseState }
 

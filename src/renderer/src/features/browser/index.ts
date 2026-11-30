@@ -2,9 +2,10 @@ import { registerCommands } from '@renderer/core/platform/commands'
 import { registerKeybindings } from '@renderer/core/platform/keybindings'
 import { registerSettings } from '../settings/settings-registry'
 import { openAppSettings } from '../settings/app-settings-navigation'
-import { browserAction, disposeBrowser, initializeBrowser, openBrowser } from './browser-store'
+import { browserAction, createBrowserTab, disposeBrowser, initializeBrowser, openBrowser } from './browser-store'
 
 export { openBrowser } from './browser-store'
+export { registerBrowserMenuCommands } from './browser-menu'
 
 export function registerBrowserContribution(): () => void {
   const commands = registerCommands([
@@ -33,10 +34,7 @@ export function registerBrowserContribution(): () => void {
       title: '新建网页标签',
       category: '浏览器',
       run: () => {
-        browserAction(async () => {
-          await initializeBrowser()
-          await window.aether.browser.create({})
-        })
+        browserAction(() => createBrowserTab())
       }
     }
   ])

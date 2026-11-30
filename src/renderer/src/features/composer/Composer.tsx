@@ -247,7 +247,7 @@ export function Composer({
   useResourceMentions({ scope: JSON.stringify([controller.draftSource, controller.activeTask?.id ?? null]),
     active: !controller.workspaceSelectionBusy && !controller.loading && !sendingDraft && !controller.launching &&
       !controller.pendingInitialStart && !controller.nextTurnQueue.saving && !rootFollowup.busy && (home || controller.historyReady),
-    projectPath: controller.workspacePath ?? undefined, bindings: controller.resources,
+    projectPath: controller.workspacePath ?? undefined, sessionId: controller.securitySessionId ?? undefined, bindings: controller.resources,
     consumedKnowledgeBases: controller.resources.knowledgeBaseMentionsConsumed,
     mentions: draftState.mentions, insert: mention => inputRef.current?.insertMention(mention) === true })
   useEffect(() => {
@@ -575,7 +575,7 @@ export function Composer({
                 open={mentionQuery !== null}
                 root={controller.workspacePath ?? null}
                 sessionId={attachmentPreviewSessionId}
-                toolkitSessionId={controller.activeTask?.id}
+                toolkitSessionId={controller.securitySessionId ?? undefined}
                 toolkitAgentId={controller.agentId || undefined}
                 toolkitSelectionReady={controller.resources.toolkits !== undefined}
                 attachments={pendingAttachmentReferences}
@@ -608,6 +608,7 @@ export function Composer({
             <ResourcePicker
               query={resourceQuery ?? ''}
               projectPath={controller.workspacePath ?? undefined}
+              sessionId={controller.securitySessionId ?? undefined}
               selectedKnowledgeBases={controller.resources.knowledgeBases}
               onSelect={selectResource}
               onClose={() => {
@@ -647,6 +648,7 @@ export function Composer({
       {agentsOpen ? (
         <Suspense fallback={null}><AgentManager
           workspacePath={controller.workspacePath}
+          workspaceSessionId={controller.securitySessionId}
           selectedId={controller.agentId}
           locked={controller.agentLocked}
           onSelect={(agent) => {

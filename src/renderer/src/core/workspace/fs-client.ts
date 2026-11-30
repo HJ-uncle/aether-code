@@ -61,6 +61,21 @@ export async function sessionWorkspaceContext(sessionId: string, workspaceRoot?:
 }
 
 /**
+ * Query contract shared by runtime catalogues. A session request carries the
+ * Engine-owned canonical root and epoch; a settings-only request may retain its
+ * explicit path hint when no session is mounted.
+ */
+export async function sessionWorkspaceQuery(sessionId?: string | null, workspaceRoot?: string | null): Promise<Record<string, string> | undefined> {
+  const id = sessionId?.trim()
+  if (!id) return workspaceRoot?.trim() ? { path: workspaceRoot.trim() } : undefined
+  const context = await sessionWorkspaceContext(id, workspaceRoot)
+  return {
+    sessionId: id,
+    workspaceRoot: context.root,
+    ...(context.epoch ? { bindingEpoch: context.epoch } : {}),
+  }
+}
+/**
  * Bind a Work session to the directory the user explicitly selected.
  *
  * The authenticated engine deliberately falls back to a private scratch root
@@ -278,9 +293,15 @@ function checkedSessionEntries(target: SessionFileTarget, result: DirectoryRespo
   return result.entries.map(entry => ({ ...entry, path: sessionAbsolutePath(target.root, sessionRelativePath(target.root, entry.path)) }))
 }
 
+function sessionScope(target: SessionFileTarget): Record<string, string> {
+  return {
+    sessionId: target.sessionId,
+    ...(target.bindingEpoch ? { expectedRoot: target.root, bindingEpoch: target.bindingEpoch } : {}),
+  }
+}
+
 function readQuery(target: SessionFileTarget, path: string): EngineRequestInput['query'] {
-  return { sessionId: target.sessionId, path,
-    ...(target.bindingEpoch ? { expectedRoot: target.root, bindingEpoch: target.bindingEpoch } : {}) }
+  return { ...sessionScope(target), path }
 }
 
 function assertSessionContentTarget(target: SessionFileTarget, result: SessionContentResponse): void {
@@ -334,7 +355,7 @@ export async function saveSessionFile(sessionId: string, candidate: string, work
     try {
       assertSessionFileTarget(target)
       const result = await bridge().engine.saveWorkspaceFile({ sessionId: target.sessionId, path: relative,
-        workspaceRoot: target.root, expectedEngine: getExpectedEngine() })
+        workspaceRoot: target.root, ...(target.bindingEpoch ? { bindingEpoch: target.bindingEpoch } : {}), expectedEngine: getExpectedEngine() })
       assertEngineSource(target.source)
       return result
     } catch (error) {
@@ -348,8 +369,12 @@ export async function saveSessionFile(sessionId: string, candidate: string, work
 interface DirectoryResponse { root: string; bindingEpoch?: string; entries: FsEntry[] }
 let remoteContextCache: { key: string; promise: Promise<RemoteWorkspaceContext> } | null = null
 
-function scope(target: WorkspaceTarget): { sessionId: string; workspaceRoot?: string } {
-  return { sessionId: target.sessionId, ...(target.workspaceRoot ? { workspaceRoot: target.workspaceRoot } : {}) }
+function scope(target: WorkspaceTarget): { sessionId: string; workspaceRoot?: string; bindingEpoch?: string } {
+  return {
+    sessionId: target.sessionId,
+    ...(target.workspaceRoot ? { workspaceRoot: target.workspaceRoot } : {}),
+    ...(target.bindingEpoch ? { bindingEpoch: target.bindingEpoch } : {}),
+  }
 }
 
 /** Both preflight and completion are pinned to the originally captured target. */
@@ -378,7 +403,19 @@ export async function remoteWorkspaceContext(): Promise<RemoteWorkspaceContext> 
         !/^(?:\/|[A-Za-z]:[\\/])/.test(result.root)) {
       throw new Error('远端引擎未提供工作区目录协议，请升级远端引擎')
     }
-    return { sessionId: target.sessionId, root: result.root, target }
+    // The connection target is captured before the first directory request,
+    // so the server binding epoch is not known yet. Carry the returned epoch
+    // forward to every subsequent file/Git/search/LSP request; otherwise a
+    // same-session rebind could make an old renderer target write into the new
+    // workspace.
+    const boundTarget: WorkspaceTarget = {
+      ...target,
+      // Use the server's canonical root for the expectedRoot fence. The UI
+      // selection may differ only by case, separators, or a symlink.
+      workspaceRoot: result.root,
+      bindingEpoch: typeof result.bindingEpoch === 'string' ? result.bindingEpoch : undefined,
+    }
+    return { sessionId: target.sessionId, root: result.root, target: boundTarget }
   })().catch((error: unknown) => {
     if (remoteContextCache?.key === key) remoteContextCache = null
     throw error
@@ -721,7 +758,7 @@ export async function stat(path: string, target?: SessionFileTarget): Promise<Fs
     const relative = sessionRelativePath(target.root, path)
     await verifySessionBinding(target)
     const result = await sessionRequest<{ isDirectory: boolean; size: number; mtime?: number; mtimeMs?: number }>(target.sessionId, target, {
-      method: 'GET', path: '/workspace/file/info', query: { sessionId: target.sessionId, path: relative }, expectedEngine: target.expectedEngine })
+      method: 'GET', path: '/workspace/file/info', query: { ...sessionScope(target), path: relative }, expectedEngine: target.expectedEngine })
     assertSessionFileTarget(target)
     if (typeof result.isDirectory !== 'boolean') throw new Error('任务文件元数据协议不兼容，请升级引擎')
     return { path, isDirectory: result.isDirectory, size: result.size, mtimeMs: result.mtimeMs ?? result.mtime ?? 0 }
@@ -734,11 +771,11 @@ export async function writeFile(path: string, content: string, target?: SessionF
     const relative = sessionRelativePath(target.root, path)
     await verifySessionBinding(target)
     await sessionRequest(target.sessionId, target, { method: 'POST', path: '/workspace/file',
-      body: { sessionId: target.sessionId, path: relative, content }, expectedEngine: target.expectedEngine })
+      body: { ...sessionScope(target), path: relative, content }, expectedEngine: target.expectedEngine })
     assertSessionFileTarget(target)
     publishFileMutation({ source: target.source, sessionId: target.sessionId, workspacePath: target.root, path, operation: 'write' })
     const result = await sessionRequest<{ isDirectory: boolean; size: number; mtime?: number; mtimeMs?: number }>(target.sessionId, target, {
-      method: 'GET', path: '/workspace/file/info', query: { sessionId: target.sessionId, path: relative }, expectedEngine: target.expectedEngine })
+      method: 'GET', path: '/workspace/file/info', query: { ...sessionScope(target), path: relative }, expectedEngine: target.expectedEngine })
     assertSessionFileTarget(target)
     if (typeof result.isDirectory !== 'boolean') throw new Error('任务文件元数据协议不兼容，请升级引擎')
     return { path, isDirectory: result.isDirectory, size: result.size, mtimeMs: result.mtimeMs ?? result.mtime ?? 0 }
@@ -782,8 +819,7 @@ async function transfer(src: string, dest: string, route: string, target?: Sessi
     const srcPath = sessionRelativePath(target.root, src), destPath = sessionRelativePath(target.root, dest)
     await verifySessionBinding(target)
     await sessionRequest(target.sessionId, target, { method: 'POST', path: route, body: {
-      sessionId: target.sessionId, srcPath, destPath,
-      ...(target.bindingEpoch ? { expectedRoot: target.root, bindingEpoch: target.bindingEpoch } : {})
+      ...sessionScope(target), srcPath, destPath,
     } })
     assertSessionFileTarget(target)
     return

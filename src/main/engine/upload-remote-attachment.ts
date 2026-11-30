@@ -41,6 +41,14 @@ export async function uploadRemoteAttachment(input: RemoteAttachmentInput, sende
   if (typeof input.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(input.requestId)) throw new Error('附件请求 ID 无效')
   if (typeof input.sessionId !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(input.sessionId)) throw new Error('附件会话 ID 无效')
   if (typeof input.fileName !== 'string' || !input.fileName.trim() || typeof input.type !== 'string') throw new Error('附件信息无效')
+  const hasWorkspaceRoot = input.workspaceRoot !== undefined
+  const hasBindingEpoch = input.bindingEpoch !== undefined
+  if (hasWorkspaceRoot !== hasBindingEpoch) throw new Error('附件缺少完整的工作区绑定快照，请重新选择文件')
+  const workspaceRoot = hasWorkspaceRoot ? validateRemoteWorkspaceRoot(input.workspaceRoot) : undefined
+  const bindingEpoch = hasBindingEpoch ? input.bindingEpoch : undefined
+  if (hasWorkspaceRoot && (!workspaceRoot || typeof bindingEpoch !== 'string' || !bindingEpoch.trim() || bindingEpoch.length > 256)) {
+    throw new Error('附件缺少完整的工作区绑定快照，请重新选择文件')
+  }
   if (!(input.data instanceof Uint8Array) || input.data.byteLength > 20 * 1024 * 1024) throw new Error('附件必须是至多 20MB 的文件')
   const key = `${senderId}:${input.requestId}`
   if (activeUploads.has(key)) throw new Error('附件正在上传，请勿重复提交')
@@ -56,12 +64,16 @@ export async function uploadRemoteAttachment(input: RemoteAttachmentInput, sende
     const form = new FormData()
     form.set('sessionId', input.sessionId)
     form.set('path', serverPath)
+    if (workspaceRoot && bindingEpoch) {
+      form.set('expectedRoot', workspaceRoot)
+      form.set('bindingEpoch', bindingEpoch)
+    }
     form.set('file', new Blob([Uint8Array.from(input.data)], { type: input.type || 'application/octet-stream' }), fileName)
     const response = await fetch(`${target.baseUrl}/api/v1/workspace/upload`, { method: 'POST', headers, body: form, signal, redirect: 'error' })
     const result = await response.json() as { code?: number; message?: string }
     if (!response.ok || (result.code !== 0 && result.code !== 200)) throw new Error(result.message || `远端附件上传失败（HTTP ${response.status}）`)
     signal.throwIfAborted()
-    const infoResponse = await fetch(`${target.baseUrl}/api/v1/workspace/file/info?${new URLSearchParams({ sessionId: input.sessionId, path: serverPath })}`, { headers, signal, redirect: 'error' })
+    const infoResponse = await fetch(`${target.baseUrl}/api/v1/workspace/file/info?${new URLSearchParams({ sessionId: input.sessionId, path: serverPath, ...(workspaceRoot && bindingEpoch ? { expectedRoot: workspaceRoot, bindingEpoch } : {}) })}`, { headers, signal, redirect: 'error' })
     const info = await infoResponse.json() as { code?: number; message?: string; data?: { workspacePath?: unknown; size?: number } }
     if (!infoResponse.ok || (info.code !== 0 && info.code !== 200)) throw new Error(info.message || '无法确认远端附件路径')
     const path = validateRemoteWorkspaceRoot(info.data?.workspacePath)

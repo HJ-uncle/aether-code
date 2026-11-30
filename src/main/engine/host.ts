@@ -27,7 +27,7 @@ import { startProcess, type ProcessHandle } from './sdk/process-manager'
 import { OwnedProcessLedger } from './sdk/process-lifecycle'
 import { waitUntilReady } from './sdk/readiness-probe'
 import { isHealthProbeCurrent } from './health-probe'
-import { engineDataFile, migrateLegacyModels, requireLocalRuntime, runtimeEnvironment } from './runtime'
+import { engineDataFile, requireLocalRuntime, runtimeEnvironment } from './runtime'
 import {
   assertEngineHealth,
   engineIdentityOf,
@@ -389,9 +389,16 @@ export class EngineHost extends EventEmitter {
       buildId: runtime.manifest.buildId
     })
     logger.info(`使用引擎运行时（来源：${runtime.source}）：${runtime.entryPath}`)
-    const runtimeConfig = runtimeEnvironment(runtime)
+    // The renderer persists the selected local project in lastFolder. Pass it
+    // into the shared Engine launch contract so embedded startup reads the
+    // same project .ae/aether.json as the CLI instead of its private scratch
+    // directory. The scratch directory remains the cwd for packaged assets.
+    const selectedWorkspace = getSettings().lastFolder?.trim() || undefined
+    const runtimeConfig = runtimeEnvironment(runtime, selectedWorkspace)
     const secret = ensureEncryptionKey()
-    await migrateLegacyModels(runtime, secret.key, signal)
+    // Legacy model databases are never opened during normal Engine startup.
+    // Model configuration is file-backed in the shared ~/.aether contract;
+    // explicit migration remains an operator action outside this launch path.
     if (!this.current(generation, signal)) return
     // Keep a cross-process lease until the child has completed its handshake.
     // A probe that closes its socket immediately can otherwise let two desktop

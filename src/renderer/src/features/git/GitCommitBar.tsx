@@ -52,7 +52,15 @@ const labels: Record<GitRemoteAction, string> = {
   publish: '发布分支'
 }
 
-export function GitCommitBar(): JSX.Element {
+export type GitCommitMenuAction = 'commitStaged' | 'commitAll' | 'fetch' | 'pull' | 'push' | 'sync' | 'publish'
+export type GitCommitMenuAvailability = Record<GitCommitMenuAction, boolean>
+export type GitCommitMenuActions = Record<GitCommitMenuAction, () => void | Promise<void>>
+
+export interface GitCommitBarProps {
+  onMenuActionsChange?: (availability: GitCommitMenuAvailability | null, actions: GitCommitMenuActions | null) => void
+}
+
+export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): JSX.Element {
   const {
     setCommitMessage,
     getCommitDraftRevision,
@@ -86,6 +94,8 @@ export function GitCommitBar(): JSX.Element {
     }
   }, [])
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const menuCallbackRef = useRef(onMenuActionsChange)
+  menuCallbackRef.current = onMenuActionsChange
 
   const opBusy = busyOperationOf(s) !== ''
   const hasChanges = hasChangesToCommitOf(s)
@@ -277,8 +287,7 @@ export function GitCommitBar(): JSX.Element {
 
   const menuItems: ContextMenuItem[] =
     primaryMode === 'commit'
-      ? [
-          {
+      ? [          {
             id: 'commit',
             label: '提交（暂存区）',
             disabled: opBusy || !canCommitStaged,
@@ -350,6 +359,26 @@ export function GitCommitBar(): JSX.Element {
             onSelect: () => void runRemote(s.upstream ? 'push' : 'publish')
           }
         ]
+
+  useEffect(() => {
+    const availability: GitCommitMenuAvailability = {
+      commitStaged: !opBusy && canCommitStaged,
+      commitAll: !opBusy && changeCountOf(s) > 0 && Boolean(s.commitMessage.trim()),
+      fetch: !opBusy && !remotePending && s.loaded && s.isRepo,
+      pull: !opBusy && !remotePending && s.loaded && s.isRepo && Boolean(s.upstream),
+      push: !opBusy && !remotePending && s.loaded && s.isRepo,
+      sync: !opBusy && !remotePending && s.loaded && s.isRepo && Boolean(s.upstream),
+      publish: !opBusy && !remotePending && s.loaded && s.isRepo && Boolean(s.branch) && !s.upstream
+    }
+    const notify = menuCallbackRef.current
+    notify?.(availability, {
+      commitStaged: () => runSimple(commitStaged, '提交成功'),
+      commitAll: () => runSimple(commitAll, '已提交全部改动'),
+      fetch: () => runRemote('fetch'), pull: () => runRemote('pull'), push: () => runRemote('push'),
+      sync: () => runRemote('sync'), publish: () => runRemote('publish')
+    })
+    return () => { notify?.(null, null) }
+  }, [opBusy, canCommitStaged, s.files, s.commitMessage, s.loaded, s.isRepo, s.upstream, s.branch, remotePending])
 
   return (
     <div className="git-commitbar">

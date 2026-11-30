@@ -121,10 +121,6 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       const url = new URL(form.baseUrl.trim())
       if (url.protocol !== 'https:' && url.protocol !== 'http:')
         return '接口地址必须是 http(s) 链接'
-      // 引擎侧会拒绝私网地址，这里提前说明，避免用户拿到一个笼统的 400
-      if (/^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|127\.|localhost)/i.test(url.hostname)) {
-        return '引擎不允许私网/本机地址。本地模型请改用引擎的 OLLAMA_BASE_URL 等配置'
-      }
     } catch {
       return '接口地址格式不正确'
     }
@@ -338,7 +334,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       <SettingsGroup title="连接">
         <SettingsRow
           label="接口地址"
-          description="必须是公网可访问地址（引擎会拒绝内网与本机地址）"
+          description="支持公网、内网和本机的 http(s) 模型接口"
         >
           <input
             className="field__input sg__input sg__input--wide"

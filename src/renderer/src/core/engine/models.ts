@@ -7,7 +7,7 @@
  *    干脆不传，引擎会识别 `...` 前缀并忽略该字段，避免把脱敏串写成真 key。
  *  - 新建的模型 isEnabled 默认为 false（引擎侧硬编码）。而 chat 侧是按
  *    modelId 匹配、并不校验 isEnabled，所以开关只影响语义清晰度。
- *  - baseUrl 有公网校验：私网/回环地址会被拒（引擎侧 isPrivateIP）。
+ *  - baseUrl 只要求有效的 http(s) 地址；公网、内网和本机模型均可使用。
  *    本地模型请走引擎的 OLLAMA_BASE_URL 等配置，不能在此添加。
  */
 import { request } from './client'

@@ -35,7 +35,7 @@
 - 单独取消返回当前快照，先显示 cancelling，执行停止后才 cancelled；取消 CAS 先成功时，迟到成功不能覆盖取消。
 - Signal 接通 OpenAI/Anthropic/Ollama、命令进程、MCP 请求和队列。取消一个子任务不影响兄弟；父取消级联子任务。
 - 已开始外部工具的取消会标记 externalEffectStatus=unknown，明确本地停止不代表远端操作回滚。
-- 子任务池独立于普通工具池，默认每父会话并发 3；排队可取消，不占用内部工具执行槽。
+- 子任务池独立于普通工具池，默认每父会话并发 5；这是 Aether 的内部运行时排队默认，不代表模型或网关的并发能力；排队可取消，不占用内部工具执行槽。
 - 模型上下文窗口、单次输出上限、累计请求用量和 deadline 分开。默认不设累计 token 上限；这不取消模型上下文、单次输出、步数与时限约束。每个真实网络 attempt 独立记账，重复 usage 不重复计账；未知 usage 保留估计占用并标未知。
 - 显式配置有限正数的总预算时，请求预占不足才阻止新请求；该模式同时为 child 分配独立额度、为父任务保留收尾余量。默认无限模式仍记账，但不自动分配子额度，也不因历史累计消耗较大而阻断。
 - 输入预估覆盖实际发往模型的 messages、tools、system，且保留调用方更保守的预估；API key 与 headers 不参与输入 token 估算。
@@ -46,7 +46,7 @@
 | `AGENT_TOTAL_TOKEN_LIMIT` | 默认无限（Infinity）；只有显式有限正数才限制本次父请求及子任务的输入+输出累计额度 |
 | `SUBAGENT_TOKEN_LIMIT` | 默认无限；显式有限正数约束子任务，包括父账本无限时。无父账本直调时作为共享后备累计上限 |
 | `SUBAGENT_REQUEST_RESERVE_TOKENS` | 默认 8192，后备账本在缺少请求估算时使用的预占量；不是默认累计上限 |
-| `SUBAGENT_CONCURRENCY_LIMIT` | 3，子任务并发上限 |
+| `SUBAGENT_CONCURRENCY_LIMIT` | 运行时设置页的队列容量，默认 5；可设置为任意正 JavaScript 安全整数；不是 `aether.json` 的模型配置 |
 | `SUBAGENT_DEADLINE_MS` | 600000，子任务时限，包含排队 |
 | 子任务 maxSteps | 默认 24，可设 1–64，不被 OSM 倍率放大 |
 | 子任务输出上限 | 8192 tokens |

@@ -11,6 +11,7 @@ import { publishExtensionEvent, registerExtensionTarget, useExtensionEditorDecor
 import { isEngineReady } from '@renderer/core/engine/source'
 import { extensionIcon } from '@renderer/app/navigation'
 import { Icon } from '@renderer/ui/icons'
+import { registerWorkspaceEditorMenuTarget } from './workspace-menu'
 import './code-preview.css'
 
 /** A preview owns a temporary read-only model; remote paths never acquire a
@@ -154,6 +155,25 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
       return { revealed: true, ...position }
     })
   }, [active, extensionContext, path])
+  useEffect(() => {
+    const instance = instanceRef.current
+    if (!instance || !active) return
+    return registerWorkspaceEditorMenuTarget({
+      isActive: () => latest.current.active,
+      hasAction: action => Boolean(instance.getAction(action)),
+      runAction: async action => {
+        if (!latest.current.active) return
+        instance.focus()
+        await instance.getAction(action)?.run()
+      },
+      zoom: direction => {
+        if (!latest.current.active) return
+        if (direction === 0) instance.trigger('menu', 'editor.action.fontZoomReset', null)
+        else instance.trigger('menu', direction > 0 ? 'editor.action.fontZoomIn' : 'editor.action.fontZoomOut', null)
+      },
+      focus: () => { if (latest.current.active) instance.focus() }
+    })
+  }, [active])
   const menuSignature = JSON.stringify(pluginMenu.map(item => [item.id, item.label, item.disabled]))
   useEffect(() => {
     const instance = instanceRef.current

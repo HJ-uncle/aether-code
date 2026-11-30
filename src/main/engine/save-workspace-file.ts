@@ -27,7 +27,8 @@ export async function saveWorkspaceFile(input: EngineFileSaveInput, owner: Brows
       typeof input.path !== 'string' || !input.path.trim() || input.path.length > 4096 ||
       /[\u0000-\u001f\u007f]/.test(input.path) ||
       /^(?:[A-Za-z]:|\/|\\)/.test(input.path) || input.path.replace(/\\/g, '/').split('/').some(part => part === '..' || part === '.') ||
-      typeof input.workspaceRoot !== 'string' || !input.workspaceRoot.trim()) throw new Error('成果保存参数无效')
+      typeof input.workspaceRoot !== 'string' || !input.workspaceRoot.trim() ||
+      input.bindingEpoch !== undefined && (typeof input.bindingEpoch !== 'string' || !input.bindingEpoch.trim() || input.bindingEpoch.length > 512)) throw new Error('成果保存参数无效')
   const snapshot = engineHost.getSnapshot()
   const controller = new AbortController()
   const transportSignal = engineHost.requestSignal

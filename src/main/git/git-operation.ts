@@ -12,6 +12,10 @@ const operations=new AsyncLocalStorage<Operation>()
  * one lease. Per-command locks would admit another task between those steps. */
 export async function withMainGitOperation<T>(cwd: string, action:()=>Promise<T>, read=false, prepareInit=false): Promise<T> {
   const allowed=assertAllowed(cwd)
+  // A previously selected workspace may be deleted while the panel remains
+  // mounted. Read-only probes must reach their typed "workspace unavailable"
+  // result instead of failing in realpathSync before the Git service runs.
+  if (read && (!fs.existsSync(allowed) || !fs.statSync(allowed).isDirectory())) return action()
   const initializesDirectory=prepareInit && !fs.existsSync(path.join(allowed,'.git'))
   const lock=await physicalRepositoryLock(allowed,prepareInit)
   const current=operations.getStore()

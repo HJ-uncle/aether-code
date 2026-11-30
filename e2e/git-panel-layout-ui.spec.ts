@@ -1,21 +1,24 @@
 /** Real Electron Work Git + authenticated HTTP fixtures. Covers compact clean
  * and changed layouts, 50 history records, four stashes, keyboard disclosure,
  * focus/hover actions, commit input alignment, branch menu placement and
- * cancelled deletion confirmation in both themes. Input focus coverage checks
+ * cancelled deletion confirmation in both themes, plus explicit repository initialization. Input focus coverage checks
  * the actual Git picker, standalone fields, Work composer and command palette.
  * No user's repository is accessed. Build first; workers must remain one. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import type { GitFileChange, GitLogEntry, GitStashEntry } from '../src/shared/git-types'
+import type { GitFileChange, GitLogEntry, GitStashEntry, GitStatusResult } from '../src/shared/git-types'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'git-layout-token', model = 'git-layout-model', sessionId = 'work-git-layout'
 const workspace = '/remote/git-layout', epoch = 'git-layout-binding', title = 'Git 面板布局验收'
 const now = Date.now(), errors: string[] = [], actions: Record<string, unknown>[] = [], reads: string[] = []
-let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', hasChanges = true
+let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', hasChanges = true, noRepository = false
+let statusOverride: GitStatusResult | undefined
+const initAction = { sessionId, cwd: '.', expectedRoot: workspace, bindingEpoch: epoch, op: 'init' }
+let expectInit = false, statusGate: Promise<void> | undefined, releaseStatus: (() => void) | undefined
 let manyChanges = false, complexHistory = false, paginationGate: Promise<void> | undefined, releasePagination: (() => void) | undefined
 const files: GitFileChange[] = [
   { path: 'src/已暂存的工作区布局.tsx', changeType: 'modified', staged: true, stagedChange: 'modified', unstagedChange: null,
@@ -58,6 +61,11 @@ const server = createServer((request, response) => { void (async () => {
   const bytes = Buffer.concat(chunks), parsed: unknown = bytes.length ? JSON.parse(bytes.toString('utf8')) : {}, input = isRecord(parsed) ? parsed : {}
   if (path === '/api/v1/git/action') {
     actions.push(input)
+    if (expectInit && actions.length === 1 && noRepository && request.method === 'POST' &&
+      Object.entries(initAction).every(([key, value]) => input[key] === value)) {
+      noRepository = false
+      response.end(envelope({ success: true })); return
+    }
     throw new Error(`Layout navigation or cancelled confirmation submitted a Git write: ${JSON.stringify(input)}`)
   }
   if (path.startsWith('/api/v1/git/')) {
@@ -72,11 +80,13 @@ const server = createServer((request, response) => { void (async () => {
       if (empty === undefined) throw new Error(`Unexpected background Code Git read: ${op}`)
       response.end(envelope(empty)); return
     }
+    if (op === 'status' && statusGate) await statusGate
     if (op === 'log' && Number(url.searchParams.get('skip') ?? 0) > 0 && paginationGate) await paginationGate
     const history = complexHistory ? complexCommits : commits
     const data = op === 'binding' ? { root: workspace, epoch, contractVersion: 2, mutationRequiresBinding: true }
       : op === 'lease' ? { success: true, lease: { busy: false, recoverable: false } }
-      : op === 'status' ? { success: true, isRepo: true, files: hasChanges ? [...files, ...(manyChanges ? longChanges : [])] : [] }
+      : op === 'status' ? statusOverride ?? (noRepository ? { success: true, isRepo: false, files: [] }
+        : { success: true, isRepo: true, files: hasChanges ? [...files, ...(manyChanges ? longChanges : [])] : [] })
       : op === 'branch-info' ? { success: true, isRepo: true, info: { branch: 'dev', upstream: 'origin/dev', ahead: 0, behind: 0 } }
       : op === 'list-stashes' ? { success: true, stashes }
       : op === 'list-remotes' ? { success: true, remotes: [{ name: 'origin', url: 'https://example.invalid/fixture.git' }] }
@@ -208,7 +218,8 @@ test.describe.serial('Git 面板紧凑布局', () => {
   })
   test.beforeEach(async () => {
     releasePagination?.(); paginationGate = undefined; releasePagination = undefined
-    hasChanges = true; manyChanges = false; complexHistory = false; actions.length = 0
+    expectInit = false
+    hasChanges = true; statusOverride = undefined; noRepository = false; manyChanges = false; complexHistory = false; actions.length = 0
     await page.evaluate(({ key, sessionId, title, workspace, model, now }) => {
       localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', mentions: [], createdAt: now, updatedAt: now, workspacePath: workspace, modelId: model, attachments: [], sources: [] }], activeTaskId: sessionId, homeSources: [] }))
       localStorage.setItem('aether.app.mode', 'work'); localStorage.setItem('aether:git:autoFetch:enabled', '0')
@@ -220,9 +231,10 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await expect(group('存储').locator('.git-panel__count')).toHaveText('4')
   })
   test.afterEach(async ({}, info) => {
+    releaseStatus?.(); statusGate = undefined; releaseStatus = undefined
     if (info.status !== info.expectedStatus && page && !page.isClosed()) await screenshot(info, 'git-layout-failure')
     await info.attach('git-layout-http', { body: JSON.stringify({ errors, actions, reads }, null, 2), contentType: 'application/json' })
-    expect(errors).toEqual([]); expect(actions).toEqual([])
+    expect(errors).toEqual([]); expect(actions).toEqual(expectInit ? [initAction] : [])
   })
   test.afterAll(async () => {
     releasePagination?.()
@@ -277,6 +289,58 @@ test.describe.serial('Git 面板紧凑布局', () => {
         await screenshot(info, `git-collapsed-${appearance}-${width}`)
       }
     }
+  })
+
+  test('工作区目录消失时显示不可用状态而不是初始化 Git 或原始 ENOENT', async ({}, info) => {
+    statusOverride = { success: false, error: "ENOENT: no such file or directory, lstat 'C:\\workspace\\removed'" }
+    await panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true }).click()
+    await expect(panel().getByRole('status')).toContainText('工作区目录不可用')
+    await expect(panel().getByRole('button', { name: /初始化/ })).toHaveCount(0)
+    await expect(panel()).not.toContainText('暂时无法读取 Git 仓库')
+    await expect(panel()).not.toContainText('ENOENT')
+    await expect(panel()).not.toContainText('no such file or directory')
+    await expect(panel()).not.toContainText('已暂存的工作区布局.tsx')
+    const path = info.outputPath('git-workspace-unavailable.png')
+    await page.screenshot({ path }); await info.attach('工作区不可用状态', { path, contentType: 'image/png' })
+  })
+
+  test('确认目录不是仓库后只显示初始化仓库，点击一次进入仓库视图', async ({}, info) => {
+    noRepository = true; hasChanges = false
+    statusGate = new Promise<void>(done => { releaseStatus = done })
+    await page.reload()
+    const init = panel().getByRole('button', { name: '初始化仓库', exact: true })
+    const summary = panel().locator('.git-panel__summary')
+    await expect(panel().getByRole('status')).toContainText('正在扫描')
+    await expect(panel().getByRole('button', { name: /初始化/ })).toHaveCount(0)
+    expect(actions).toEqual([])
+    releaseStatus!()
+    await expect(init).toBeEnabled()
+    await expect(summary).toHaveText('未初始化 Git 仓库')
+    await expect(panel().locator('.git-panel__empty').getByRole('button')).toHaveCount(1)
+    await expect(panel()).not.toContainText('工作区目录不可用')
+    const path = info.outputPath('git-initialize-repository.png')
+    await panel().locator('.git-panel__empty').screenshot({ path })
+    await info.attach('初始化仓库入口', { path, contentType: 'image/png' })
+    expect(actions).toEqual([])
+    expectInit = true
+    await init.click()
+    await expect(summary).toHaveText('工作空间干净')
+    await expect(panel().getByRole('button', { name: '提交', exact: true })).toBeVisible()
+    await expect(init).toHaveCount(0)
+    expect(actions).toEqual([initAction])
+  })
+
+  test('无法确认仓库状态或未安装 Git 时，不提供初始化操作', async () => {
+    const refresh = panel().getByRole('button', { name: '刷新', exact: true })
+    const init = panel().getByRole('button', { name: '初始化仓库', exact: true })
+    noRepository = true
+    await refresh.click(); await expect(init).toBeEnabled()
+    statusOverride = { success: true, files: [] }
+    await refresh.click(); await expect(panel()).toContainText('未能确认当前目录是否为 Git 仓库')
+    await expect(init).toHaveCount(0)
+    statusOverride = { success: false, errorCode: 'git-not-installed', error: 'spawn git ENOENT' }
+    await refresh.click(); await expect(panel().getByRole('status')).toContainText('Git 不可用')
+    await expect(init).toHaveCount(0)
   })
 
   test('文件差异宽栏左右并排、窄栏上下分区，比较操作与关闭始终可达', async ({}, info) => {

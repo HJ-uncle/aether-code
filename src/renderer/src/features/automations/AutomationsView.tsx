@@ -23,6 +23,7 @@ export function AutomationsView(props: {
   openRequest?: { jobId: string; revision: number } | null
   onOpenRun: (run: CronAutomationRun) => void | Promise<void>
   onManageAgent: () => void
+  newRequest?: number
 }): JSX.Element {
   const { ready, sessions, currentSessionId, currentAgentId, thinkingMode, openRequest, onOpenRun, onManageAgent } = props
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -92,6 +93,9 @@ export function AutomationsView(props: {
   const currentScope = loadedSource === source
   const visibleJobs = currentScope ? jobs.filter(job => !query.trim() || `${job.name} ${job.description ?? ''} ${job.message}`.toLowerCase().includes(query.trim().toLowerCase())) : []
   const open = (job?: AutomationJob, tab: 'settings' | 'runs' = 'settings'): void => setEditor({ job, tab, key: ++editorKey.current })
+  useEffect(() => {
+    if (props.newRequest && ready && currentScope && !loading && (capabilities || currentSessionId)) open()
+  }, [props.newRequest, ready, currentScope, loading, capabilities, currentSessionId])
   return <section className="automations-view" aria-label="自动化管理">
     <header className="automations-toolbar"><div><p>让重复工作按计划完成，运行与结果随时可查看。</p></div><div>
       {capabilities?.persistentNotifications ? <button className="btn" type="button" aria-pressed={inbox} onClick={() => setInbox(value => !value)}>通知{unreadCount ? <span className="automation-unread">{unreadCount}</span> : null}</button> : null}

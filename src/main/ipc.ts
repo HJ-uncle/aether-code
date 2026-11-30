@@ -71,6 +71,7 @@ import { canImportLocalRuntime } from './engine/runtime-import-support'
 import { getActiveRuntimeId, listLocalRuntimes, removeLocalRuntime, setActiveRuntimeId } from './engine/local-runtime-store'
 import type { EngineImportProgress, EngineRuntimeCatalog } from '../shared/engine-import'
 import { assertTrustedRenderer } from './ipc-security'
+import { registerApplicationIpc } from './application-menu'
 import { engineIdentityOf, engineTargetError, normalizeEnginePath } from './engine/protocol'
 
 interface OwnedEngineStream {
@@ -131,8 +132,14 @@ function broadcast(channel: string, payload: unknown): void {
   }
 }
 
-export function registerIpcHandlers(): void {
+export function registerIpcHandlers(quitApplication: () => void): void {
   registerOfficeRender()
+  registerApplicationIpc(ipcMain.handle.bind(ipcMain), {
+    quit: IPC.invoke.appQuit,
+    diagnostics: IPC.invoke.appGetDiagnostics,
+    openDiagnostics: IPC.invoke.appOpenDiagnostics,
+    openHelp: IPC.invoke.appOpenHelp
+  }, { quit: quitApplication })
   registerSessionNextTurnQueue()
   onGraphicsChanged(snapshot => broadcast(IPC.event.graphicsChanged, snapshot))
   ipcMain.handle(IPC.invoke.graphicsGetSnapshot, getGraphicsSnapshot)
