@@ -23,7 +23,8 @@ import { ArtifactsWorkspace } from '../artifacts/ArtifactsWorkspace'
 import type { SessionArtifactSelection } from '../artifacts/session-artifacts'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import { getSessionState, type SessionArtifact } from '../sessions/state'
-import { useBrowserState, selectBrowserTab, browserAction, closeBrowserTab, openBrowser } from '../browser/browser-store'
+import { useBrowserState, selectBrowserTab, browserAction, closeBrowserTab, openBrowser, openLocalBrowserFile } from '../browser/browser-store'
+import { localBrowserInput } from '@shared/browser-local-file'
 import { workspaceSurfaceTabs } from './workspace-tabs'
 import './resource-tabs.css'
 import { useSessionResources, sessionResourceBrowserTabs, resolvedSessionResourceId, selectSessionResource, closeSessionResource, openExternalSessionFileResource } from './resource-store'
@@ -391,10 +392,18 @@ function WorkspaceHomePane({ controller, active, tabs, activities, openTab }: {
   })
   const submitAddress = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
-    const value = address.trim()
-    const url = value && /^[a-z][a-z\d+.-]*:\/\//i.test(value)
-      ? value
-      : value ? `https://www.google.com/search?q=${encodeURIComponent(value)}` : undefined
+    const value = address.trim(), localPath = localBrowserInput(value)
+    // Native paths need their own grant and renderer; sending them through
+    // ordinary URL parsing would either reject them or expose file: URLs.
+    if (localPath !== null) {
+      void openLocalBrowserFile(localPath).then(() => openTab('browser')).catch(reportError)
+      return
+    }
+    const webAddress = /^[a-z][a-z\d+.-]*:\/\//i.test(value)
+      || /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:[/?#]|$)/i.test(value)
+      || /^(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(value)
+      || /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:[/?#]|$)/.test(value)
+    const url = value && !webAddress ? `https://www.baidu.com/s?wd=${encodeURIComponent(value)}` : value || undefined
     void openBrowser(url).then(() => openTab('browser')).catch(reportError)
   }
   const renderDestinationGroup = (label: string, entries: Array<[WorkspaceTab, string, IconName]>): JSX.Element | null => {

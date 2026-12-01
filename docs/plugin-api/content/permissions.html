@@ -106,3 +106,4 @@
 
 <p>插件管理的「权限 → Agent 工具」可按名称搜索并禁用工具，设置立即保存，升级版本仍保留。禁用在实际执行前复核；插件通过 <code>disabledTools</code> 只能追加禁用，不能覆盖用户选择。开发模式也支持独立的用户工具禁用设置。</p>
 <p>插件 Agent 的内置范围固定为<a href="platform.html#engine-tool-catalogue">六类、35 个工具</a>。其他 <code>$AE</code> 能力供插件代码直接调用，授权后也不会自动变成 Agent 工具。开发者显式配置的 MCP 和本插件自定义工具分别按对应授权执行。</p>
+<p>插件 Agent 的命令执行还会沿用当前会话的项目配置模式和安全策略。可信工作区可从 <code>.ae/rules</code> 加载项目级命令规则；在仅加载指令或关闭项目配置时不会加载这些规则。项目规则可以影响普通命令的 <code>allow</code>、<code>ask</code> 或 <code>deny</code> 决策，但不能绕过删除、路径越界、注入检测和审批等硬边界；<code>engine.tools</code>、自定义工具和「完全访问并放行」都不改变这一点。</p>

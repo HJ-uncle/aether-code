@@ -1,6 +1,7 @@
 /** Real Electron + authenticated HTTP: resource-tree mixed references, chat-menu
- * references, native Work code menus, exact selection snapshots and workspace
- * file/search switching with retained drafts/tree state. Build first;
+ * references, native Work code menus, exact selection snapshots, workspace
+ * file/search switching with retained drafts/tree state, and home-page search
+ * versus direct browser navigation. Build first;
  * this suite owns one profile/window/server and must run alone. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
@@ -555,6 +556,76 @@ test.describe.serial('Work 资源添加到对话', () => {
     expect(chats).toHaveLength(before)
   })
 
+
+  test('工作区首页本地文件、网址和百度搜索分别进入正确入口', async () => {
+    const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing fixture port')
+    const origin = `http://127.0.0.1:${address.port}`
+    const localHTML = join(fixture, 'workspace-home-local.html')
+    const navigations: string[] = []
+    server.on('request', request => { if (request.url?.startsWith('/health')) navigations.push(request.url) })
+    writeFileSync(localHTML, '<!doctype html><html><title>首页本地网页</title><h1 id="local-content">HOME_LOCAL_HTML</h1></html>')
+    const localBrowserURL = (): Promise<string[]> => app!.evaluate(({ webContents }) => webContents.getAllWebContents().filter(contents => contents.getURL().startsWith('aether-local:')).map(contents => contents.getURL()))
+    const externalRequests = (): Promise<string[]> => app!.evaluate(({ session }) => {
+      const browserSession = session.fromPartition('persist:aether-browser') as typeof session & { homeSearchRequests?: string[] }
+      return browserSession.homeSearchRequests ?? []
+    })
+    await app!.evaluate(({ session }, redirectURL) => {
+      const browserSession = session.fromPartition('persist:aether-browser') as typeof session & { homeSearchRequests?: string[] }
+      browserSession.homeSearchRequests = []
+      browserSession.webRequest.onBeforeRequest((details, done) => {
+        let local = false
+        try {
+          const url = new URL(details.url)
+          local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && url.port === new URL(redirectURL).port
+        } catch { /* External addresses are recorded below. */ }
+        if (details.resourceType !== 'mainFrame' || !/^https?:/.test(details.url) || local) { done({}); return }
+        browserSession.homeSearchRequests!.push(details.url)
+        done({ redirectURL: redirectURL + '/health' })
+      })
+    }, origin)
+    try {
+      const openHome = async (): Promise<void> => {
+        await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()
+        await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
+      }
+      await openHome()
+      const home = work().getByRole('tabpanel', { name: '工作区首页', exact: true })
+      const input = home.getByRole('textbox', { name: '搜索文件或输入网址', exact: true })
+      await input.fill(localHTML.replace(/\\/g, '/'))
+      await input.press('Enter')
+      await expect.poll(localBrowserURL).toHaveLength(1)
+      expect(await app!.evaluate(({ webContents }) => {
+        const contents = webContents.getAllWebContents().find(item => item.getURL().startsWith('aether-local:'))
+        return contents?.executeJavaScript('document.getElementById("local-content").textContent')
+      })).toBe('HOME_LOCAL_HTML')
+      expect(await externalRequests()).toEqual([])
+      await openHome()
+      await input.fill(`localhost:${address.port}/health?local=true`)
+      await input.press('Enter')
+      await expect.poll(() => navigations).toContain('/health?local=true')
+      await expect.poll(() => app!.evaluate(({ webContents }) => webContents.getAllWebContents().map(contents => contents.getURL()))).toContain(`http://localhost:${address.port}/health?local=true`)
+      expect(await externalRequests()).toEqual([])
+      await openHome()
+      await input.fill('www.example.com/path')
+      await input.press('Enter')
+      await expect.poll(async () => (await externalRequests()).length).toBe(1)
+      expect(await externalRequests()).toEqual(['https://www.example.com/path'])
+      await openHome()
+      await input.fill('  中文 + &  ')
+      await input.press('Enter')
+      await expect.poll(async () => (await externalRequests()).length).toBe(2)
+      expect(await externalRequests()).toEqual(['https://www.example.com/path', 'https://www.baidu.com/s?wd=%E4%B8%AD%E6%96%87%20%2B%20%26'])
+      await expect.poll(() => app!.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), origin + '/health')).toBe(true)
+      await openHome()
+      await input.fill(origin + '/health?direct=true')
+      await input.press('Enter')
+      expect(await externalRequests()).toHaveLength(2)
+      await expect.poll(() => app!.evaluate(({ webContents }, target) => webContents.getAllWebContents().some(contents => contents.getURL() === target), origin + '/health?direct=true')).toBe(true)
+      expect(await externalRequests()).toEqual(['https://www.example.com/path', 'https://www.baidu.com/s?wd=%E4%B8%AD%E6%96%87%20%2B%20%26'])
+    } finally {
+      await app!.evaluate(({ session }) => { session.fromPartition('persist:aether-browser').webRequest.onBeforeRequest(null) })
+    }
+  })
 
   test('工作区搜索图标双向切换，保留搜索条件、文件筛选与目录展开', async ({}, info) => {
     await openWorkspace()

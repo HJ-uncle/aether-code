@@ -29,7 +29,9 @@ const report = {
 }
 const read = (file) => fs.readFileSync(file, 'utf8')
 const slash = (file) => file.split(path.sep).join('/')
-const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+// Git may check text files out with CRLF on Windows; fingerprints must describe
+// the public text, not the checkout's line-ending convention.
+const hash = (file) => createHash('sha256').update(fs.readFileSync(file, 'utf8').replace(/\r\n?/g, '\n')).digest('hex')
 const checked = (name, detail) => checks.push({ name, detail })
 const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const sorted = (items) => [...new Set(items)].sort()
