@@ -5,7 +5,7 @@ import { sameRemoteService } from '@shared/remote-service-url'
 import { accountConnectionIssue, connectionLabel, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { accountErrorMessage } from '../account/account-errors'
-import { refreshAccount } from '../account/account-store'
+import { publishAccountState, refreshAccount, requestAccountOnboarding, useAccount } from '../account/account-store'
 import { openAppSettings } from './app-settings-navigation'
 import { EngineCredentialFields, type SecretDraft } from './EngineCredentialFields'
 import { EngineLocalRuntimeSettings } from './EngineLocalRuntimeSettings'
@@ -18,6 +18,7 @@ const sameAddress = (left: string, right: string): boolean => left.trim() === ri
 
 export function EngineSettingsView(): JSX.Element {
   const { engine, settings: workspaceSettings, userSettings: settings, settingsLoaded, refreshSettings, updateSettings } = useApp()
+  const { account } = useAccount()
   const { snapshot } = engine
   const { draft, operation, error } = useConnectionEditor()
   const mode = draft.mode ?? settings.engineMode, port = draft.port ?? String(settings.preferredPort)
@@ -28,6 +29,8 @@ export function EngineSettingsView(): JSX.Element {
   const advanced = advancedChoice ?? (mode === 'embedded' && snapshot.mode === 'embedded' && snapshot.phase === 'error')
   const [versionPending, setVersionPending] = useState(false)
   const [openingAdmin, setOpeningAdmin] = useState(false)
+  const [onboardingBusy, setOnboardingBusy] = useState(false)
+  const [onboardingError, setOnboardingError] = useState('')
   const engineTargetKey = `${snapshot.instanceId}:${snapshot.baseUrl}:${snapshot.phase}`
   const [adminErrorState, setAdminErrorState] = useState({ target: '', message: '' })
   const adminError = adminErrorState.target === engineTargetKey ? adminErrorState.message : ''
@@ -38,6 +41,30 @@ export function EngineSettingsView(): JSX.Element {
     try { const result = await window.aether.engine.openAdmin(); if (!result.ok && mounted.current) setAdminErrorState({ target: targetKey, message: result.message || '无法打开管理后台。' }) }
     catch { if (mounted.current) setAdminErrorState({ target: targetKey, message: '无法打开管理后台。请重新启动桌面以加载新版引擎。' }) }
     finally { if (mounted.current) setOpeningAdmin(false) }
+  }
+  // A remote probe clears snapshot.baseUrl when the service asks for a user
+  // account. Keep the configured candidate address as the account target in
+  // that state, otherwise the one-click first-run action disappears exactly
+  // when the user needs it.
+  const accountTargetAddress = snapshot.phase === 'ready' && snapshot.baseUrl
+    ? snapshot.baseUrl
+    : mode === 'remote' ? address : ''
+  const accountTargetMatches = !!account.serviceUrl && !!accountTargetAddress && (mode === 'remote'
+    ? sameRemoteService(account.serviceUrl, accountTargetAddress)
+    : account.serviceUrl === accountTargetAddress)
+  const firstRunAvailable = accountTargetMatches && account.status !== 'authenticated' && account.bootstrapAvailable === true
+  const firstRunNeedsToken = mode === 'remote' && accountTargetMatches && account.status !== 'authenticated' && account.firstRun === true && account.bootstrapRequiresInstanceToken === true
+  const bootstrap = async (): Promise<void> => {
+    if (onboardingBusy || !firstRunAvailable) return
+    setOnboardingBusy(true); setOnboardingError('')
+    try {
+      const next = await window.aether.account.bootstrap()
+      publishAccountState(next)
+      requestAccountOnboarding(next)
+      openAppSettings('account')
+    } catch (cause) {
+      if (mounted.current) setOnboardingError(accountErrorMessage(cause, '首次入住未完成，请重试。'))
+    } finally { if (mounted.current) setOnboardingBusy(false) }
   }
   const [credentialRevision, setCredentialRevision] = useState(0)
   const [configState, setConfigState] = useState<{ key: string; summary?: EngineConfigSummary; error?: string }>()
@@ -162,6 +189,13 @@ export function EngineSettingsView(): JSX.Element {
         {snapshot.phase === 'ready' && <SettingsRow label="管理后台" description={isExternal ? '使用当前服务的身份打开，权限由服务管理员分配。' : '直接打开这台电脑的管理后台。'}>
           <button className="btn" type="button" data-testid="engine-open-admin" disabled={openingAdmin || busy || dirty || switching} onClick={() => void openAdmin()}>{openingAdmin ? '正在打开…' : '打开管理后台'}</button>
         </SettingsRow>}
+        {firstRunAvailable && <SettingsRow label="首次入住" description="服务器刚部署完成，使用当前实例令牌创建并登录首个主账号。">
+          <button className="btn btn--primary" type="button" data-testid="engine-first-run" disabled={onboardingBusy || busy || dirty || switching} onClick={() => void bootstrap()}>{onboardingBusy ? '正在入住…' : '一键完成首次入住'}</button>
+        </SettingsRow>}
+        {firstRunNeedsToken && <SettingsRow label="首次入住" description="服务还没有可用的部署令牌，请先填写实例令牌后再入住。">
+          <button className="btn" type="button" disabled={busy || dirty || switching} onClick={() => { setAdvanced(true); setOnboardingError('') }}>去配置实例令牌</button>
+        </SettingsRow>}
+        {onboardingError && <p className="engine-connection__error" role="alert">{onboardingError}</p>}
         {adminError && <p className="engine-connection__error" role="alert">{adminError}</p>}
         {snapshot.phase === 'ready' && <SettingsDisclosure title="连接详情"><dl className="kv engine-connection__kv">
           <dt>服务地址</dt><dd>{snapshot.baseUrl}</dd><dt>版本</dt><dd>{snapshot.version || '—'}</dd>

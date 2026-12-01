@@ -234,14 +234,14 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                 title={!sessionId ? '建立会话后可设置本会话记忆' : memoryEnabled === false ? '服务端已关闭长期记忆，仍可关闭本会话记忆或恢复默认' : '选择本会话记忆，或恢复默认'}
                 aria-label={`本会话记忆：${memoryLabel}`}
                 aria-expanded={isOpen}
-                aria-haspopup="dialog"
+                aria-haspopup="menu"
               >
                 <span>{memoryLabel}</span>
                 <Icon className="composer-options__dd-caret" name="chevron-down" size={16} />
               </button>
             )}
           >
-            <div className="composer-options__dd-menu">
+            <div className="composer-options__dd-menu" role="menu" aria-label="本会话记忆">
               {memoryOptions.map((item) => (
                 <MenuOption
                   key={item.value}
@@ -289,14 +289,14 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                 title="选择思考档位"
                 aria-label={`思考档位：${thinkDescriptor.label}`}
                 aria-expanded={isOpen}
-                aria-haspopup="dialog"
+                aria-haspopup="menu"
               >
                 <span>{thinkDescriptor.label}</span>
                 <Icon className="composer-options__dd-caret" name="chevron-down" size={16} />
               </button>
             )}
           >
-            <div className="composer-options__dd-menu">
+            <div className="composer-options__dd-menu" role="menu" aria-label="思考档位">
               {THINKING_OPTIONS.map((item) => (
                 <MenuOption
                   key={item.value}
@@ -347,7 +347,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                 disabled={!ready || !sessionId || loading}
                 aria-label={`安全模式：${secDescriptor?.label ?? '尚未确认'}`}
                 aria-expanded={isOpen}
-                aria-haspopup="dialog"
+                aria-haspopup="menu"
                 title={
                   !sessionId
                     ? '先发一条消息建立会话，之后才能设置安全模式'
@@ -359,7 +359,7 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
               </button>
             )}
           >
-            <div className="composer-options__dd-menu">
+            <div className="composer-options__dd-menu" role="menu" aria-label="安全模式">
               {MODE_DESCRIPTORS.map((item) => (
                 <MenuOption
                   key={item.value}

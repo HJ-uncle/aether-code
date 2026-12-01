@@ -106,7 +106,7 @@ test.describe.serial('账号登录简化', () => {
           const selected = state.family.children.find(item => item.id === args[1])!
           state.account = { ...state.account, recovery:{available:false,exportedAt:null}, user:{...user,id:selected.id,name:selected.name,email:'member@example.test',tenantId:'account_child_sample',sessionId:'child-session',accountKind:'child',mainAccountActivated:false,identities:[]} }; value = publish()
         }
-        else if (action === 'register' || action === 'login') { state.account = { ...state.account, status: 'authenticated', user: { ...user, authenticatedAt: new Date().toISOString() }, persistence: 'encrypted', recovery: { available: true, exportedAt: null } }; value = publish() }
+        else if (action === 'register' || action === 'bootstrap' || action === 'login') { state.account = { ...state.account, status: 'authenticated', user: { ...user, authenticatedAt: new Date().toISOString() }, persistence: 'encrypted', recovery: { available: true, exportedAt: null } }; value = publish() }
         else if (action === 'reauthenticate' || action === 'externalLogin' && args[1] === 'reauth') { state.account = { ...state.account, user: { ...state.account.user!, authenticatedAt: new Date().toISOString() } }; value = publish() }
         else if (action === 'regenerateRecovery') { state.account = { ...state.account, recovery: { available: true, exportedAt: null } }; value = publish() }
         else if (action === 'exportRecovery') { value = !state.saveCanceled; if (value) { state.account = { ...state.account, recovery: { available: true, exportedAt: new Date().toISOString() } }; publish() } }
@@ -162,6 +162,15 @@ test.describe.serial('账号登录简化', () => {
     await accountGroup('账号安全').getByRole('button',{name:'退出登录',exact:true}).click()
     const logout=page.getByRole('dialog',{name:'退出账号',exact:true}); await expect(logout).toContainText('请用子账号密码登录'); await logout.getByRole('button',{name:'退出登录',exact:true}).click()
     await expect(accountPage().locator('.account-status')).toHaveText('未登录'); await expect(family).toHaveCount(0)
+  })
+  test('服务器首次入住提供一键入口并在完成后进入凭证保存流程', async () => {
+    const state = { ...signedOut(), firstRun: true, bootstrapAvailable: true, bootstrapRequiresInstanceToken: false }
+    await fixture(state)
+    await expect(accountPage().getByRole('button', { name: '一键初始化并进入', exact: true })).toBeVisible()
+    await accountPage().getByRole('button', { name: '一键初始化并进入', exact: true }).click()
+    await expect.poll(() => actionCount('bootstrap')).toBe(1)
+    await expect(page.getByRole('dialog', { name: '保存登录凭证', exact: true })).toBeVisible()
+    await expect(accountPage().locator('.account-status')).toHaveText('已登录')
   })
   test('本机入口明确区分登录与创建，错误保留恢复码', async () => {
     await fixture(signedOut())

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import { useMotionPresence, useMotionValue } from '../ui/MotionPresence'
+import { MOTION_ENTER_MS } from '../ui/motion'
 import { ContextMenu, type ContextMenuItem } from '../ui/ContextMenu'
 import { OverlayScope, useOverlay } from '../ui/overlay'
 import { executeCommand, getCommand, isCommandEnabled, getCommandsVersion, onCommandsChanged } from '@renderer/core/platform/commands'
@@ -54,7 +55,7 @@ export function MenuBar(): JSX.Element {
   const application = useApplicationMenu()
   const { settings, updateSettings, engine } = useApp()
   const [open, setOpen] = useState<{ label: string; anchor: DOMRect; keyboard?: boolean } | null>(null)
-  const [submenu, setSubmenu] = useState<{ item: MenuItem; anchor: DOMRect } | null>(null)
+  const [submenu, setSubmenu] = useState<{ item: MenuItem; anchor: DOMRect; element: HTMLButtonElement } | null>(null)
   const dropdownMotion = useMotionPresence(Boolean(open))
   const shownMenu = useMotionValue(open)
   const ref = useRef<HTMLElement>(null)
@@ -85,9 +86,34 @@ export function MenuBar(): JSX.Element {
   const showSubmenu = (item: MenuItem, button: HTMLButtonElement, keyboard = false): void => {
     if (!item.children || item.disabled) return
     if (submenu?.item.id !== item.id) item.onOpen?.()
-    setSubmenu({ item, anchor: button.getBoundingClientRect() })
+    setSubmenu({ item, anchor: button.getBoundingClientRect(), element: button })
     if (keyboard) window.setTimeout(() => document.querySelector<HTMLButtonElement>('.context-menu--submenu [role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true }), 80)
   }
+  useEffect(() => {
+    const current = submenu
+    const owner = dropdownRef.current
+    if (!current || !owner) return
+    const reposition = (): void => {
+      if (!current.element.isConnected) return
+      const anchor = current.element.getBoundingClientRect()
+      setSubmenu(value => value?.element === current.element ? { ...value, anchor } : value)
+    }
+    let frame = 0
+    const settleTimer = window.setTimeout(reposition, MOTION_ENTER_MS + 32)
+    const onTransitionEnd = (event: TransitionEvent): void => {
+      if (event.target !== owner) return
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(reposition)
+      })
+    }
+    owner.addEventListener('transitionend', onTransitionEnd)
+    return () => {
+      owner.removeEventListener('transitionend', onTransitionEnd)
+      cancelAnimationFrame(frame)
+      window.clearTimeout(settleTimer)
+    }
+  }, [submenu?.element])
   const navigateDropdown = (key: string): void => {
     const panel = dropdownRef.current
     if (!panel) return

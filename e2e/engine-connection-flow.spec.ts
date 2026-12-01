@@ -35,6 +35,19 @@ test('连接失败保留可用的 A，账号入口不会提交引擎地址草稿
   await expect(settings().locator('.account-service__address')).toHaveText(a.origin)
 })
 
+test('服务器首次入住在需要账号的连接错误态仍提供一键入口', async () => {
+  b.behavior = 'login'; b.firstRun = true; await launch(); await open(); await address().fill(b.origin)
+  await action().click()
+  await expect(action()).toHaveText('前往登录')
+  const firstRun = current().getByTestId('engine-first-run')
+  await expect(firstRun).toBeVisible()
+  await firstRun.click()
+  await expect(settings().getByRole('tab', { name: '个人账号', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('dialog', { name: '保存登录凭证', exact: true })).toBeVisible()
+  await expect.poll(live).toMatchObject({ phase: 'ready', baseUrl: b.origin, accountId: 'fixture-account-b' })
+  expect(b.requests.some(r => r.path === '/auth/account/bootstrap')).toBe(true)
+})
+
 test('应用 B 后停留在引擎页；按需前往个人账号，登录后以 B 的身份自动连接', async () => {
   b.behavior = 'login'; await launch(); await open(); await address().fill(b.origin)
   await expect(action()).toHaveText('应用并连接'); await action().click()

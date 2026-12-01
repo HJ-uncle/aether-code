@@ -40,6 +40,12 @@ export interface AccountState {
   persistence: 'encrypted' | 'session' | 'none'
   message: string | null
   registrationEnabled: boolean
+  /** The connected service has no independent primary account yet. */
+  firstRun?: boolean
+  /** The current client holds the deployment capability for first-run setup. */
+  bootstrapAvailable?: boolean
+  /** Explains why first-run setup is unavailable instead of showing a dead button. */
+  bootstrapRequiresInstanceToken?: boolean
   childPasswordAvailable?: boolean
   transport?: 'secure' | 'local' | 'http-trusted' | 'http-untrusted'
   connectionMode?: 'embedded' | 'remote'
@@ -62,6 +68,7 @@ export interface AccountSession {
 /** A revision is a compare-and-save token, never an identity, key, or fingerprint of a secret. */
 export interface ServiceCredentialContext { revision: number; status: RemoteAuthStatus | null }
 export interface MainAccountActivation { code: string; serviceUrl: string }
+export interface AccountBootstrapInput { name?: string; email?: string }
 export interface ChildPasswordScope { serviceUrl: string; userId: string | null; tenantId: string | null; sessionId: string | null }
 export interface ChildLoginInfo { loginName: string | null }
 export type ChildPasswordProof = { currentPassword: string } | { recoveryKey: string }
@@ -83,6 +90,7 @@ export interface AccountApi {
   applyServiceCredential(serviceUrl: string, revision: number, credential: RemoteAuthCredential | null): Promise<EngineSnapshot>
   getState(): Promise<AccountState>
   setHttpTrust(serviceUrl: string, trusted: boolean): Promise<AccountState>
+  bootstrap(input?: AccountBootstrapInput): Promise<AccountState>
   activatePrimary(activation: MainAccountActivation & { userId: string }): Promise<AccountState>
   register(activation: MainAccountActivation): Promise<AccountState>
   login(recoveryKey: string): Promise<AccountState>

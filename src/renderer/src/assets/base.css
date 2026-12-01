@@ -119,13 +119,24 @@ pre {
   box-shadow: var(--focus-ring);
 }
 
-/* 已经自带浮层阴影的元素，焦点环要叠在阴影之上而不是覆盖掉它 */
+/* 内容型浮层仍把焦点环叠在原有层次之上；菜单本身是扁平材质，
+   焦点只保留一圈环，不能因为聚焦重新长出投影。 */
 .popover__panel:focus-visible,
-.modal:focus-visible,
-.palette:focus-visible,
-.context-menu:focus-visible,
-.menu-bar__dropdown:focus-visible {
+.modal:focus-visible {
   box-shadow: var(--material-shadow), var(--material-highlight), var(--focus-ring);
+}
+
+.context-menu:focus-visible,
+.menu-bar__dropdown:focus-visible,
+.palette:focus-visible,
+.popover__panel:has(> [role='menu']):focus-visible,
+.popover__panel:has(> [role='listbox']):focus-visible,
+.popover__panel:has(> .resource-menu__items):focus-visible,
+.popover__panel:has(> .mcp-server-menu__actions):focus-visible,
+.popover__panel:has(> .composer-options__dd-menu):focus-visible {
+  outline: 1px solid var(--list-focus-outline);
+  outline-offset: -1px;
+  box-shadow: none;
 }
 
 /* 独立输入控件用一圈完整的边框和柔和外环。

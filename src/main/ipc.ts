@@ -196,6 +196,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
         ensureNotActivatingRuntime()
         return applyServiceCredential(args[0] as string, args[1] as number, args[2] as RemoteAuthCredential | null)
       case 'setHttpTrust': return accountService.setHttpTrust(args[0] as string, args[1] as boolean, BrowserWindow.fromWebContents(event.sender))
+      case 'bootstrap': return accountService.bootstrap(args[0] as { name?: string; email?: string } | undefined)
       case 'activatePrimary': return accountService.activatePrimary(args[0])
       case 'register': return accountService.register(args[0])
       case 'login': return accountService.login(args[0] as string)

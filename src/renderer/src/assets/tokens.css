@@ -56,7 +56,11 @@
   --radius-pill: 999px;
   --radius-round: 50%;
 
-  /* Menus share inset rows without changing form controls or dialog content. */
+  /* Menus share one surface and one row geometry across the title bar, context
+     actions, and nested levels. Content-specific pickers may still add their
+     own inner layout without changing this outer contract. */
+  --menu-surface-min-width: 220px;
+  --menu-surface-max-width: 344px;
   --menu-padding: 6px;
   --menu-row-radius: var(--radius);
   --menu-row-height: 32px;

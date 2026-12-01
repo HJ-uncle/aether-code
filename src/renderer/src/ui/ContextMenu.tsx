@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { useMotionDismiss, useMotionPresence, useMotionValue } from './MotionPresence'
+import { MOTION_ENTER_MS } from './motion'
 import { OverlayScope, useOverlay } from './overlay'
 
 export interface ContextMenuItem {
@@ -303,15 +304,41 @@ function SubmenuPanel({
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
 
   useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const rect = el.getBoundingClientRect()
-    // 默认贴父项右缘；右侧放不下则翻到左缘
-    const preferRight = anchor.right + 2
-    const fitsRight = preferRight + rect.width <= window.innerWidth - 4
-    const x = fitsRight ? preferRight : anchor.left - rect.width - 2
-    setPos(clampToViewport(rect, x, anchor.top - 4))
-  }, [anchor, items])
+    const panel = ref.current
+    if (!panel) return
+    const reposition = (): void => {
+      const rect = panel.getBoundingClientRect()
+      // 顶栏菜单会先播放进入动画；hover 事件拿到的 DOMRect 可能仍是动画中的旧坐标。
+      // 面板真正定位时优先读取当前父项，避免父菜单落位后子菜单上下错开。
+      const currentAnchor = element.isConnected ? element.getBoundingClientRect() : anchor
+      // 默认贴父项右缘；右侧放不下则翻到左缘
+      const preferRight = currentAnchor.right + 2
+      const fitsRight = preferRight + rect.width <= window.innerWidth - 4
+      const x = fitsRight ? preferRight : currentAnchor.left - rect.width - 2
+      setPos(clampToViewport(rect, x, currentAnchor.top - 4))
+    }
+    reposition()
+    // 父菜单的 translate 过渡不会触发 ResizeObserver；等它真正落位后再量一次，
+    // 否则子菜单会永久保留 hover 瞬间的旧坐标并与父项错开。
+    const owner = element.closest<HTMLElement>('[data-motion-state]')
+    let frame = 0
+    const settleTimer = window.setTimeout(reposition, MOTION_ENTER_MS + 32)
+    const onTransitionEnd = (event: TransitionEvent): void => {
+      if (event.target !== owner) return
+      // transitionend 在最后一帧样式提交前触发；再跨两帧读取，确保父项已经
+      // 从进入动画的中间位置回到最终布局。
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(reposition)
+      })
+    }
+    owner?.addEventListener('transitionend', onTransitionEnd)
+    return () => {
+      owner?.removeEventListener('transitionend', onTransitionEnd)
+      cancelAnimationFrame(frame)
+      window.clearTimeout(settleTimer)
+    }
+  }, [anchor, element, items, motionState])
 
   useLayoutEffect(() => {
     if (!focusFirst || !pos || motionState === 'closing' || ref.current?.contains(document.activeElement)) return
@@ -329,6 +356,7 @@ function SubmenuPanel({
       className={['context-menu', 'context-menu--submenu', className].filter(Boolean).join(' ')}
       role="menu"
       aria-label={label}
+      style={{ ...(pos ?? { left: anchor.right + 2, top: anchor.top - 4, visibility: 'hidden' }), zIndex: overlay.zIndex }}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (motionState === 'closing' || event.defaultPrevented || event.nativeEvent.isComposing || navigateMenu(event, ref.current)) return

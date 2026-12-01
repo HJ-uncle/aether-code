@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { delegatedCredential, familyChild, familyChildId, familyName, familyOverview, familyParent } from './family-contract'
 import { checkChildScope, childLoginPath, childProof, loginValue, managementFields, passwordValue, recoveryValue, safeLoginInfo } from './child-login-contract'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
-import type { AccountProfileInput, AccountProvider, AccountSession, AccountState, AccountUser } from '../../shared/account'
+import type { AccountBootstrapInput, AccountProfileInput, AccountProvider, AccountSession, AccountState, AccountUser } from '../../shared/account'
 import { readAccountCredential, saveAccountCredential, validAccountUser, validCredential, type AccountCredential } from './credential-store'
 import { getAccountTransport, saveHttpTrust } from './transport-trust'
 import { remoteAuthTarget } from '../engine/remote-auth-contract'
@@ -18,7 +18,7 @@ interface Dependencies {
   changed(state: AccountState): void
 }
 class AccountHttpError extends Error { constructor(readonly status: number, message: string) { super(message) } }
-const initial = (url = ''): AccountState => ({ status: 'signed-out', user: null, providers: [], serviceUrl: url, persistence: 'none', message: null, registrationEnabled: false })
+const initial = (url = ''): AccountState => ({ status: 'signed-out', user: null, providers: [], serviceUrl: url, persistence: 'none', message: null, registrationEnabled: false, firstRun: false, bootstrapAvailable: false, bootstrapRequiresInstanceToken: false })
 let dependencies: Dependencies | null = null
 let state = initial()
 let stateScope = ''
@@ -267,16 +267,16 @@ async function readState(): Promise<AccountState> {
   let t: AccountTarget
   try { t = target() } catch (error) { state = { ...initial(), status: 'unavailable', message: (error as Error).message }; return state }
   if (stateScope !== t.scope) { state = initial(t.url); stateScope = t.scope }
-  let providerState: Pick<AccountState, 'providers' | 'registrationEnabled' | 'childPasswordAvailable'> | undefined
+  let providerState: Pick<AccountState, 'providers' | 'registrationEnabled' | 'childPasswordAvailable' | 'firstRun' | 'bootstrapAvailable' | 'bootstrapRequiresInstanceToken'> | undefined
   try {
-    const providers = await request<AccountProvider[] | { providers: AccountProvider[]; registrationEnabled: boolean; childPasswordAvailable?: boolean }>(t, '/providers')
+    const providers = await request<AccountProvider[] | { providers: AccountProvider[]; registrationEnabled: boolean; childPasswordAvailable?: boolean; firstRun?: boolean; bootstrapAvailable?: boolean; bootstrapRequiresInstanceToken?: boolean }>(t, '/providers')
     assertTarget(t)
     if (version !== generation) return state
     const list = Array.isArray(providers) ? providers : providers.providers
     if (!Array.isArray(list) || !list.every(p => p && typeof p.id === 'string' && typeof p.name === 'string' && ['oidc', 'oauth2', 'credential'].includes(p.type))) throw new Error('第三方登录列表格式无效。')
     // Provider discovery does not validate the session. Broadcasting the previous
     // signed-out snapshot here can race registration and dismiss its onboarding.
-    providerState = { providers: list, registrationEnabled: Array.isArray(providers) ? true : providers.registrationEnabled, childPasswordAvailable: !Array.isArray(providers) && providers.childPasswordAvailable === true }
+    providerState = { providers: list, registrationEnabled: Array.isArray(providers) ? true : providers.registrationEnabled, childPasswordAvailable: !Array.isArray(providers) && providers.childPasswordAvailable === true, firstRun: !Array.isArray(providers) && providers.firstRun === true, bootstrapAvailable: !Array.isArray(providers) && providers.bootstrapAvailable === true, bootstrapRequiresInstanceToken: !Array.isArray(providers) && providers.bootstrapRequiresInstanceToken === true }
     const entry = readAccountCredential(t.scope)
     if (!entry.credential) return publish(t, { ...providerState, status: 'signed-out', user: null, persistence: 'none', message: null })
     const profileRevision = profileRevisions.get(t.scope) ?? 0
@@ -386,6 +386,12 @@ export const accountService = {
     if (!live || live.user.id!==original.user.id || live.user.sessionId!==user.sessionId || user.mainAccountActivated!==true) throw new Error('当前登录已变化，请刷新账号状态。')
     saveAccountCredential(t.scope,{...live,user}); changedProfile(t.scope)
     return publish(t,{status:'authenticated',user,message:null})
+  }) },
+  bootstrap(input?: AccountBootstrapInput): Promise<AccountState> { return exclusive(async t => {
+    if (readAccountCredential(t.scope).credential && state.status !== 'expired') throw new Error('请先退出当前账号，避免重复初始化账号。')
+    if (input !== undefined && (typeof input !== 'object' || input === null || Array.isArray(input))) throw new Error('首次入住资料无效。')
+    const payload = input && Object.keys(input).length > 0 ? input : {}
+    return accept(t, await request<AccountCredential>(t, '/bootstrap', 'POST', payload))
   }) },
   register(activation: unknown): Promise<AccountState> { return exclusive(async t => {
     if (readAccountCredential(t.scope).credential && state.status !== 'expired') throw new Error('请先退出当前账号，避免重复创建账号。')

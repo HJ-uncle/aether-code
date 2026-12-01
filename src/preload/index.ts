@@ -11,7 +11,7 @@ import { PLUGIN_UI_IPC, type PluginUiApi } from '../shared/plugin-ui'
 import { PLUGIN_HOST_IPC, type PluginHostApi } from '../shared/plugin-host'
 import { BROWSER_IPC, type BrowserApi, type BrowserConnectionState } from '../shared/browser-api'
 import type { BrowserEvent } from '../shared/browser'
-import type { AccountApi, AccountState } from '../shared/account'
+import type { AccountApi, AccountBootstrapInput, AccountState } from '../shared/account'
 import type { EngineImportProgress, EngineRuntimeCatalog, EngineRuntimeInfo } from '../shared/engine-import'
 import type { EngineDiagnostics, EngineDiagnosticsInput } from '../shared/engine-diagnostics'
 import type { ApplicationDiagnostics } from '../shared/application-diagnostics'
@@ -191,6 +191,7 @@ const api = {
     getServiceCredentialContext: url => invokeAccount('getServiceCredentialContext', url),
     applyServiceCredential: (url, revision, credential) => invokeAccount('applyServiceCredential', url, revision, credential),
     setHttpTrust: (url, trusted) => invokeAccount('setHttpTrust', url, trusted),
+    bootstrap: (input?: AccountBootstrapInput) => invokeAccount('bootstrap', input),
     activatePrimary: activation => invokeAccount('activatePrimary', activation),
     register: activation => invokeAccount('register', activation),
     login: (key: string) => invokeAccount('login', key),

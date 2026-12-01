@@ -205,6 +205,31 @@ test('自管本机一次进入概览、导出规则并可关闭再打开；独�
   await expect.poll(windowCount).toBe(1)
 })
 
+test('本机管理后台可以一键创建租户并只显示一次初始管理员恢复凭证', async () => {
+  const port = await unusedPort()
+  await launch('local', { engineEntry: join(paired, 'main.js'), preferredPort: port })
+  await expect.poll(live, { timeout: 90000 }).toMatchObject({ phase: 'ready', mode: 'embedded', adopted: false, port })
+  const snapshot = await live(), url = snapshot.baseUrl + '/admin/'
+  await open()
+  await enter()
+  await expect.poll(() => state(url)).toMatchObject({ overview: true, viewer: '本机桌面管理员' })
+
+  await inPanel(url, "document.querySelector('[data-page=accounts]').click()")
+  await expect.poll(() => inPanel(url, "!!document.getElementById('create-tenant')")).toBe(true)
+  await inPanel(url, "document.getElementById('create-tenant').click()")
+  await expect.poll(() => inPanel(url, "!!document.getElementById('tenant-name') && !!document.getElementById('tenant-limit')")).toBe(true)
+  await inPanel(url, "document.getElementById('tenant-name').value='E2E 一键租户'; document.getElementById('tenant-limit').value='5'; document.getElementById('dialog-accept').click()")
+  await expect.poll(() => inPanel(url, "!!document.getElementById('issued-recovery-key')?.value")).toBe(true)
+  const recoveryKey = await inPanel<string>(url, "document.getElementById('issued-recovery-key').value")
+  expect(recoveryKey).toMatch(/^aether_recovery_[A-Za-z0-9_-]{43}$/)
+  await inPanel(url, "document.getElementById('dialog-accept').click()")
+  expect(await inPanel(url, "!!document.getElementById('issued-recovery-key')")).toBe(false)
+  await expect.poll(() => inPanel<string>(url, "document.getElementById('families-list')?.innerText || ''")).toContain('E2E 一键租户')
+  await expect.poll(() => page.evaluate(key => window.aether.account.login(key), recoveryKey)).toMatchObject({ status: 'authenticated' })
+  await page.evaluate(() => window.aether.engine.stop())
+  await expect.poll(windowCount).toBe(1)
+})
+
 test('连接其他引擎：无身份交给独立登录；账号只获得该服务授予的权限', async () => {
   // Use the paired console HTML/JS for both allowed and denied responses. The disposable B service owns its role policy.
   const ui = (await import(pathToFileURL(join(paired, 'api/http/admin/page.js')).href)) as Record<

@@ -309,9 +309,9 @@
   max-height: 300px;
   overflow: auto;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-popover);
+  border-radius: var(--radius-panel);
+  background: var(--material-bg);
+  box-shadow: none;
 }
 .work-agent-picker__title,
 .work-agent-picker__hint { padding: 8px 12px; color: var(--fg-muted); font-size: 11px; }
@@ -336,7 +336,17 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--bg-elevated);
-  box-shadow: var(--shadow-popover);
+  box-shadow: none;
+}
+
+/* Completion lists are menus too: use the same flat material as the title-bar menu. */
+.work-agent-picker,
+.work-completion-popover > :is(.file-palette, .resource-picker, .work-agent-picker) {
+  min-width: min(var(--menu-surface-min-width), calc(100vw - 16px));
+  border-color: var(--material-border);
+  border-radius: var(--radius-panel);
+  background: var(--material-bg);
+  box-shadow: none;
 }
 .work-quiet-button {
   display: inline-flex;

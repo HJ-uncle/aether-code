@@ -26,18 +26,18 @@
   border-radius: var(--radius);
   background: var(--image-viewer-chrome);
   color: var(--image-viewer-fg);
-  box-shadow: var(--image-viewer-shadow);
+  box-shadow: none;
   color-scheme: dark;
 }
-.image-stroke-picker__menu { display: grid; gap: 2px; padding: 6px; }
+.image-stroke-picker__menu { display: flex; flex-direction: column; gap: var(--menu-row-gap); padding: var(--menu-padding); }
 .image-stroke-picker__option {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 36px;
-  padding: 0 8px;
+  gap: var(--menu-icon-gap);
+  min-height: var(--menu-row-height);
+  padding: var(--menu-row-padding);
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--menu-row-radius);
   color: var(--image-viewer-fg);
   background: transparent;
   font: 13px/1 var(--font-ui);

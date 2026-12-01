@@ -121,19 +121,19 @@
 .mcp-json__disclosure:focus-visible,
 .mcp-server__tools > summary:focus-visible,
 .mcp-server-menu__actions button:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -2px; }
-.mcp-server-menu__actions { display: grid; gap: 2px; }
+.mcp-server-menu__actions { display: flex; flex-direction: column; gap: var(--menu-row-gap); min-width: var(--menu-surface-min-width); padding: var(--menu-padding); }
 .mcp-server-menu__actions button {
   display: flex;
   align-items: center;
-  gap: 9px;
-  min-height: 32px;
+  gap: var(--menu-icon-gap);
+  min-height: var(--menu-row-height);
   width: 100%;
-  padding: 6px 10px;
+  padding: var(--menu-row-padding);
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--menu-row-radius);
   background: transparent;
   color: var(--fg);
-  font: 12px/1.5 var(--font-ui);
+  font: var(--menu-title-size)/1.5 var(--font-ui);
   text-align: left;
   cursor: pointer;
 }

@@ -86,6 +86,7 @@ export function AccountSettingsView(): JSX.Element {
   const isChild = user?.accountKind === 'child'
   const canReturnToParent = !!(account.recovery?.available && account.recovery.exportedAt) || !!user?.identities.some(i => account.providers.some(p => p.id === i.providerId))
   const canActivateExisting = authenticated && user?.accountKind === 'primary' && user.mainAccountActivated === false && account.registrationEnabled
+  const bootstrapAvailable = !authenticated && account.bootstrapAvailable === true && account.status !== 'expired'
   useEffect(() => { if (user?.mainAccountActivated) { setSignupOpen(false); setActivationCode('') } }, [user?.mainAccountActivated])
   const blocked = !!busy || loading
   const httpUntrusted = account.transport === 'http-untrusted', httpTrusted = account.transport === 'http-trusted'
@@ -139,6 +140,11 @@ export function AccountSettingsView(): JSX.Element {
     try { return await window.aether.account.applyServiceCredential(service, revision, credential) }
     finally { operation.current = false; if (mounted.current) setBusy('') }
   }
+  const bootstrap = async (): Promise<AccountState | null> => perform(action('bootstrap', async () => {
+    const next = await window.aether.account.bootstrap()
+    if (next.status === 'authenticated') requestAccountOnboarding(next)
+    return next
+  }))
   const backup = async (): Promise<AccountState | null> => perform(action('backup', async () => {
     const saved = await window.aether.account.exportRecovery()
     if (!saved) return null
@@ -191,7 +197,7 @@ export function AccountSettingsView(): JSX.Element {
   }
   const { triggerProps: loginHelpTriggerProps, tooltip: loginHelpTooltip } = useHoverDetail({ enabled: true, label: '个人账号登录说明', content: <>
     <strong className="account-login-help__title">账号属于当前服务</strong>
-    <p>登录已有账号可重新访问该服务保存的数据。创建主账号需要管理员签发的开通码，原有本机历史不会自动迁入。</p>
+    <p>登录已有账号可重新访问该服务保存的数据。服务器刚部署且你持有实例令牌时，可直接完成首次入住，无需手工寻找开通码。</p>
     <p>恢复文件只保存登录凭证，不包含会话或文件。邮箱仅用于资料展示。</p>
   </> })
 
@@ -213,9 +219,11 @@ export function AccountSettingsView(): JSX.Element {
     {httpUntrusted || httpTrusted ? <section className="account-transport" aria-label="内网 HTTP 连接"><div className="account-transport__copy"><strong>{httpTrusted ? '已信任此内网服务' : '确认内网连接'}</strong><p>HTTP 会明文传输登录凭证，仅用于可信内网。信任仅对当前地址生效。</p></div><button className="btn" disabled={blocked} onClick={() => void perform(action('http-trust', () => window.aether.account.setHttpTrust(account.serviceUrl, !httpTrusted)))}>{httpTrusted ? '撤销信任' : '信任此内网服务'}</button></section> : null}
 
     {!authenticated ? <>
-      <div className="account-entry-actions"><button type="button" className="btn btn--primary" disabled={loginBlocked} aria-expanded={loginOpen} aria-controls="account-login-form" onClick={() => setLoginOpen(value => !value)}>{account.status === 'expired' ? '重新登录' : '登录已有账号'}</button>
-        {account.registrationEnabled && account.status !== 'expired' ? <button className="btn" disabled={loginBlocked} onClick={() => { setError(''); setActivationCode(''); setSignupOpen(true) }}>创建主账号</button> : null}
+      <div className="account-entry-actions">{bootstrapAvailable ? <button type="button" className="btn btn--primary" disabled={loginBlocked} onClick={() => void bootstrap()}>{busy === 'bootstrap' ? '正在初始化…' : '一键初始化并进入'}</button> : null}<button type="button" className={`btn${bootstrapAvailable ? '' : ' btn--primary'}`} disabled={loginBlocked} aria-expanded={loginOpen} aria-controls="account-login-form" onClick={() => setLoginOpen(value => !value)}>{account.status === 'expired' ? '重新登录' : '登录已有账号'}</button>
+        {!bootstrapAvailable && account.registrationEnabled && account.status !== 'expired' ? <button className="btn" disabled={loginBlocked} onClick={() => { setError(''); setActivationCode(''); setSignupOpen(true) }}>创建主账号</button> : null}
       </div>
+      {bootstrapAvailable ? <p className="account-context">这是该服务的首次入住：使用已配置的实例令牌创建并登录首个主账号，成功后请保存恢复文件。</p> : null}
+      {!authenticated && account.connectionMode === 'remote' && account.firstRun && account.bootstrapRequiresInstanceToken && !httpUntrusted ? <p className="account-context">服务尚未完成首次入住。请让部署方配置实例令牌，并在「引擎管理 → 高级设置」填写后重试。</p> : null}
       {loginOpen ? <section id="account-login-form" className="account-login-panel" aria-label="登录已有账号">
         <p className="account-context">选择恢复文件，或粘贴恢复码。凭证必须属于上方服务。</p>
         <button type="button" className="btn" disabled={loginBlocked} onClick={() => void perform(action('import', () => window.aether.account.importRecovery(), '已登录原账号。'))}>选择恢复文件</button>

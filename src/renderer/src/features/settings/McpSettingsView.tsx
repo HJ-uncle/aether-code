@@ -311,7 +311,7 @@ function McpServerRow({ server, busy, tools, onToggle, onTest, onEdit, onRemove,
       <div className="mcp-server__actions">
         <button type="button" className="btn" disabled={busy} onClick={onTest}>测试</button>
         <Toggle checked={server.enabled !== false} onChange={onToggle} label={name + ' 启用'} disabled={busy || server.isBuiltIn === true} />
-        <Popover open={menuOpen} onOpenChange={setMenuOpen} disabled={busy} align="end" width={156} label={name + ' 的操作'} panelClassName="mcp-server-menu"
+        <Popover open={menuOpen} onOpenChange={setMenuOpen} disabled={busy} align="end" width={220} label={name + ' 的操作'} panelClassName="mcp-server-menu"
           trigger={({ open }) => <button ref={menuTrigger} type="button" className="mcp-icon-button" aria-label={name + ' 的更多操作'} title="更多操作" aria-expanded={open} disabled={busy}><Icon name="dots-horizontal" size={17} /></button>}>
           <div className="mcp-server-menu__actions">
             <button ref={firstMenuItem} type="button" onClick={() => runMenuAction(onEdit)}><Icon name="pencil" size={14} />编辑</button>

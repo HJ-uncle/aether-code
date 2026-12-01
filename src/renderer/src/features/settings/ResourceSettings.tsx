@@ -55,7 +55,7 @@ export function ResourceSettingsMenu({ label, disabled, actions }: {
     focusFirst()
     return () => cancelAnimationFrame(frame)
   }, [open, disabled])
-  return <Popover open={open} onOpenChange={setOpen} disabled={disabled} align="end" width={176}
+  return <Popover open={open} onOpenChange={setOpen} disabled={disabled} align="end" width={220}
     label={label + ' 的操作'} panelClassName="resource-menu" flush
     trigger={({ open: expanded }) => <button ref={trigger} type="button" className="resource-icon-button"
       aria-label={label + ' 的更多操作'} aria-expanded={expanded} title="更多操作" disabled={disabled}><Icon name="dots-horizontal" size={18} /></button>}>

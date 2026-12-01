@@ -2,7 +2,7 @@
    navigation; its menu surface follows the same tokens as document menus. */
 :root .context-view.monaco-menu-container {
   border-radius: var(--radius-panel);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none !important;
 }
 :root .monaco-menu-container > .monaco-scrollable-element {
   border-radius: var(--radius-panel) !important;
@@ -10,7 +10,7 @@
   background: transparent !important;
 }
 :root .monaco-menu {
-  min-width: 180px;
+  min-width: var(--menu-surface-min-width);
   padding: var(--menu-padding);
   font-family: var(--font-ui);
   font-size: var(--menu-title-size);
@@ -52,6 +52,7 @@
 :root .monaco-menu .monaco-action-bar.vertical .menu-item-check { left: 8px; width: 16px; }
 :root .monaco-menu .monaco-action-bar.vertical .action-item.disabled { opacity: .45; }
 :root .monaco-menu .monaco-action-bar.vertical .action-label.separator {
+  height: 0 !important;
   margin: var(--space-1) var(--space-2) !important;
   border-bottom-color: var(--border);
 }

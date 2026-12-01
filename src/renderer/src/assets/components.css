@@ -231,12 +231,15 @@
   /* 定位（position:fixed + top/left）由组件内联样式给出 —— 下拉 portal 在 body，
      锚点是触发按钮的视口矩形 */
   z-index: var(--z-popover);
-  min-width: 220px;
+  min-width: var(--menu-surface-min-width);
   padding: var(--menu-padding);
+  display: flex;
+  flex-direction: column;
+  gap: var(--menu-row-gap);
   background: var(--material-bg);
   border: 1px solid var(--material-border);
   border-radius: var(--radius-panel);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   /* 关键：菜单栏整条是窗口拖动区（app-region: drag），下拉面板虽然视觉上
      挂在其下，但它继承了 drag，会被 Electron 当作拖动区做命中测试 —— 结果是
      光标坐标与实际高亮/点击的菜单项错位（看着像"穿透"到下层）。
@@ -248,7 +251,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-5);
+  gap: var(--menu-icon-gap);
   width: 100%;
   min-height: var(--menu-row-height);
   padding: var(--menu-row-padding);
@@ -309,7 +312,7 @@
   background: var(--material-bg);
   border: 1px solid var(--material-border);
   border-radius: var(--radius-panel);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   overflow: hidden;
 }
 
@@ -1895,15 +1898,16 @@
   position: fixed;
   width: 240px;
   max-height: 320px;
-  padding: var(--space-1);
+  min-width: var(--menu-surface-min-width);
+  padding: var(--menu-padding);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--menu-row-gap);
   background: var(--material-bg);
   border: 1px solid var(--material-border);
   border-radius: var(--radius-panel);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   backdrop-filter: blur(20px) saturate(1.4);
   -webkit-backdrop-filter: blur(20px) saturate(1.4);
   z-index: var(--z-popover);
@@ -1911,13 +1915,14 @@
 .chat__nav-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
+  gap: var(--menu-icon-gap);
+  min-height: var(--menu-row-height);
+  padding: var(--menu-row-padding);
   border: none;
-  border-radius: var(--radius);
+  border-radius: var(--menu-row-radius);
   background: none;
   color: var(--fg);
-  font-size: 12px;
+  font-size: var(--menu-title-size);
   text-align: left;
   cursor: pointer;
 }
@@ -4179,7 +4184,7 @@
   background: var(--material-bg);
   border: 1px solid var(--material-border);
   border-radius: var(--radius-panel);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   overflow: hidden;
   z-index: 50;
 }
@@ -4218,7 +4223,7 @@
   border-radius: var(--menu-row-radius);
   background: transparent;
   color: var(--fg);
-  font-size: 12px;
+  font-size: var(--menu-title-size);
   text-align: left;
   cursor: pointer;
 }
@@ -7434,7 +7439,7 @@ select.field__input {
   background: var(--material-bg);
   border: 1px solid var(--material-border);
   border-radius: var(--radius-panel);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
   z-index: var(--z-popover);
   overflow: hidden;
 }
@@ -7508,7 +7513,7 @@ select.field__input {
   position: fixed;
   /* 与 popover 同级：都在浮层带，但要压在普通面板之上 */
   z-index: var(--z-popover);
-  min-width: 180px;
+  min-width: var(--menu-surface-min-width);
   max-height: calc(100dvh - 8px);
   overflow-y: auto;
   padding: var(--menu-padding);
@@ -7518,7 +7523,7 @@ select.field__input {
   background: var(--material-bg);
   border: 1px solid var(--material-border);
   border-radius: var(--radius-panel);
-  box-shadow: var(--material-shadow), var(--material-highlight);
+  box-shadow: none;
 }
 
 .context-menu__item {
@@ -7594,8 +7599,9 @@ select.field__input {
 }
 
 /* 二级面板复用主菜单样式，仅去掉与父项间的留白感 */
-.context-menu--submenu {
-  min-width: 160px;
+.context-menu--submenu,
+.menu-bar__submenu {
+  min-width: var(--menu-surface-min-width);
 }
 
 /* 需要输入名称的对话框（新建/重命名）：比模型表单窄得多 */
@@ -11035,14 +11041,123 @@ select.field__input {
 .palette,
 .menu-bar__dropdown {
   border-color: var(--material-border);
-  box-shadow: var(--material-shadow), var(--material-highlight);
   backdrop-filter: blur(var(--material-blur)) saturate(180%);
   -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
 }
 
 .popover__panel,
+.modal,
+.file-palette,
+.palette {
+  box-shadow: var(--material-shadow), var(--material-highlight);
+}
+
+/* 菜单统一与顶栏菜单对齐：保留边框和材质，不使用外投影。信息详情类 popover 仍保留自己的层次。 */
+.menu-bar__dropdown,
+.menu-bar__submenu,
+.context-menu,
+.context-menu--submenu,
+.palette,
+.file-palette,
+.think-picker__popup,
+.tag-panel,
+.resource-picker,
+.mention-ref-picker,
+.chat__nav-list,
+.popover__panel:has(> [role='menu']),
+.popover__panel:has(> [role='listbox']),
+.popover__panel:has(> .resource-menu__items),
+.popover__panel:has(> .mcp-server-menu__actions),
+.popover__panel:has(> .composer-options__dd-menu) {
+  min-width: min(var(--menu-surface-min-width), calc(100vw - 16px));
+  border-radius: var(--radius-panel);
+  border-color: var(--material-border);
+  background: var(--material-bg);
+  box-shadow: none;
+}
+
+.popover__panel,
 .menu-bar__dropdown {
   background: var(--material-bg);
+}
+
+/* ==================== 菜单几何契约 ====================
+ * 顶栏菜单是基准：右键菜单、顶栏二级菜单都复用同一层面、内边距、行高、
+ * 间距和分隔线。内容型选择器可以有自己的图标/说明，但不能重新定义菜单壳。 */
+.menu-bar__dropdown,
+.context-menu {
+  min-width: var(--menu-surface-min-width);
+  padding: var(--menu-padding);
+  display: flex;
+  flex-direction: column;
+  gap: var(--menu-row-gap);
+  background: var(--material-bg);
+  border: 1px solid var(--material-border);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+
+.menu-bar__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--menu-row-gap);
+}
+
+.menu-bar__item,
+.context-menu__item {
+  align-items: center;
+  gap: var(--menu-icon-gap);
+  min-height: var(--menu-row-height);
+  padding: var(--menu-row-padding);
+  border-radius: var(--menu-row-radius);
+  color: var(--fg);
+  font-size: var(--menu-title-size);
+  line-height: normal;
+}
+
+.menu-bar__item:focus-visible,
+.context-menu__item:focus-visible {
+  outline: 1px solid var(--list-focus-outline);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+
+.menu-bar__item--danger,
+.context-menu__item--danger {
+  color: var(--danger-fg);
+}
+
+.menu-bar__separator,
+.context-menu__separator {
+  flex: 0 0 auto;
+  height: 0;
+  margin: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--border);
+  background: none;
+}
+
+.context-menu--submenu,
+.menu-bar__submenu {
+  min-width: var(--menu-surface-min-width);
+}
+
+/* Every menu item uses the same visible focus treatment. The focus ring stays
+ * an outline so the flat menu surface never grows a second shadow when focus
+ * moves with the keyboard. */
+.menu-bar__item:focus-visible,
+.context-menu__item:focus-visible,
+.action-menu__item:focus-visible,
+.select__item:focus-visible,
+.resource-menu__items button:focus-visible,
+.mcp-server-menu__actions button:focus-visible,
+.file-palette__item:focus-visible,
+.resource-picker__item:focus-visible,
+.mention-ref-picker__item:focus-visible,
+.image-stroke-picker__option:focus-visible,
+.work-workspace-card__row:focus-visible,
+.work-workspace-card__section-toggle:focus-visible,
+.work-workspace-card__footer button:focus-visible {
+  box-shadow: none;
 }
 
 .modal {

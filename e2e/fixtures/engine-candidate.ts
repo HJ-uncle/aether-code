@@ -6,7 +6,8 @@ import { createHash } from 'node:crypto'
 
 const accessToken = 'fixture-access-only-for-engine-b', refreshToken = 'fixture-refresh-only-for-engine-b'
 export const fixtureRecoveryKey = 'aether_recovery_' + 'b'.repeat(36)
-const user = { id: 'fixture-account-b', tenantId: 'tenant-b', name: '服务 B 的测试账号', email: null, avatarUrl: null, bio: null,
+const bootstrapRecoveryKey = 'aether_recovery_' + 'c'.repeat(36)
+const user = { id: 'fixture-account-b', tenantId: 'account-fixture-b', accountKind: 'primary' as const, mainAccountActivated: true, name: '服务 B 的测试账号', email: null, avatarUrl: null, bio: null,
   userData: {}, createdAt: '2026-01-01T00:00:00.000Z', identities: [], roles: ['tenant-admin'], sessionId: 'session-b' }
 const respond = (res: ServerResponse, data: unknown, status = 200, message = 'ok'): void => {
   if (res.destroyed || res.writableEnded) return
@@ -15,6 +16,7 @@ const respond = (res: ServerResponse, data: unknown, status = 200, message = 'ok
 export class EngineCandidateFixture {
   origin = ''
   behavior: 'ready' | 'incompatible' | 'token' | 'login' | 'hold' | 'unavailable' = 'ready'
+  firstRun = false
   expectedCredentialDigests?: { instanceToken?: string; apiKey?: string; bearer?: string }
   adminHandler?: (request: IncomingMessage, response: ServerResponse, isPersonalAccount: boolean) => void
   readonly requests: Array<{ method: string; path: string; token: string; apiKey: string; bearer: string }> = []
@@ -36,7 +38,17 @@ export class EngineCandidateFixture {
     }
     if (path === '/meta') return respond(res, { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: this.behavior === 'incompatible' ? 2 : 1,
       toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'fixture-engine-b' })
-    if (path === '/auth/account/providers') return respond(res, { providers: [], registrationEnabled: false })
+    if (path === '/auth/account/providers') return respond(res, {
+      providers: [], registrationEnabled: !this.firstRun,
+      firstRun: this.firstRun, bootstrapAvailable: this.firstRun,
+      bootstrapRequiresInstanceToken: false
+    })
+    if (path === '/auth/account/bootstrap' && req.method === 'POST') {
+      if (!this.firstRun) return respond(res, null, 409, 'Already initialized')
+      this.firstRun = false
+      const bootstrapUser = { ...user }
+      return respond(res, { user: bootstrapUser, accessToken, refreshToken, recoveryKey: bootstrapRecoveryKey, expiresAt: new Date(Date.now() + 3_600_000).toISOString() })
+    }
     if (path === '/auth/account/login' && req.method === 'POST') {
       const chunks: Buffer[] = []; for await (const chunk of req) chunks.push(Buffer.from(chunk))
       if (JSON.parse(Buffer.concat(chunks).toString()).recoveryKey !== fixtureRecoveryKey) return respond(res, null, 401, 'Invalid login')

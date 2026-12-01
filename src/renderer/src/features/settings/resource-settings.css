@@ -27,8 +27,8 @@ button.resource-row__main:hover { color: var(--accent); }
 .resource-empty > svg { flex: none; }
 .resource-empty strong { color: var(--fg); font-size: 13px; font-weight: 500; }
 .resource-empty p { margin: 5px 0 0; font-size: 12px; line-height: 1.5; }
-.resource-menu__items { display: grid; gap: 2px; padding: 5px; }
-.resource-menu__items button { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 6px 10px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); font: 12px/1.5 var(--font-ui); text-align: left; cursor: pointer; }
+.resource-menu__items { display: flex; flex-direction: column; gap: var(--menu-row-gap); min-width: var(--menu-surface-min-width); padding: var(--menu-padding); }
+.resource-menu__items button { display: flex; align-items: center; gap: var(--menu-icon-gap); width: 100%; min-height: var(--menu-row-height); padding: var(--menu-row-padding); border: 0; border-radius: var(--menu-row-radius); background: transparent; color: var(--fg); font: var(--menu-title-size)/1.5 var(--font-ui); text-align: left; cursor: pointer; }
 .resource-menu__items button:hover:not(:disabled) { background: var(--bg-hover); }
 .resource-menu__items button.is-danger { color: var(--danger-fg); }
 .resource-menu__items button:disabled { opacity: .45; cursor: default; }

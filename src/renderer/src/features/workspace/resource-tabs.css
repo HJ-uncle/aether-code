@@ -303,7 +303,7 @@
 .work-workspace-card__row-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 20px; color: var(--fg-muted); }
 .work-workspace-card__row-icon[data-tone='active'] { color: var(--accent); }
 .work-workspace-card__row-copy { display: flex; align-items: center; flex: 1; min-width: 0; }
-.work-workspace-card__row-copy strong { min-width: 0; overflow: hidden; color: inherit; font-size: 12px; font-weight: 500; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
+.work-workspace-card__row-copy strong { min-width: 0; overflow: hidden; color: inherit; font-size: var(--menu-title-size); font-weight: 500; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
 .work-workspace-card__row-copy small { display: none; }
 .work-workspace-card__status { flex: 0 0 auto; color: var(--accent); font-size: 10px; line-height: 14px; white-space: nowrap; }
 .work-workspace-card__row--activity { min-height: 34px; }
