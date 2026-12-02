@@ -213,6 +213,22 @@ async function copyMenu(id: string, label: string, viaContext = false): Promise<
     await copy.hover()
     await expect(page.getByRole('menuitem', { name: label, exact: true })).toBeVisible()
     await expect(page.locator('.context-menu--submenu')).toHaveAttribute('data-motion-state', 'open')
+    await expect.poll(() => page.evaluate(() => {
+      const parent = document.querySelector<HTMLElement>('.context-menu:not(.context-menu--submenu):not([aria-hidden="true"])')
+      const child = document.querySelector<HTMLElement>('.context-menu--submenu:not([aria-hidden="true"])')
+      const trigger = parent?.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]')
+      const first = child?.querySelector<HTMLElement>(':scope > [role="menuitem"]')
+      if (!parent || !child || !trigger || !first) return null
+      const parentRect = parent.getBoundingClientRect(), childRect = child.getBoundingClientRect()
+      const contentOffset = (element: HTMLElement, rect: DOMRect): number => {
+        const style = getComputedStyle(element)
+        return rect.top + parseFloat(style.paddingTop)
+      }
+      return {
+        gap: childRect.left - parentRect.right,
+        textDelta: contentOffset(first, first.getBoundingClientRect()) - contentOffset(trigger, trigger.getBoundingClientRect())
+      }
+    })).toEqual({ gap: 2, textDelta: 0 })
     await page.screenshot({ path: join(fixtureRoot, 'work-conversation-reference-menu.png'), animations: 'disabled' })
     await page.getByRole('menuitem', { name: label, exact: true }).click()
   } else {

@@ -311,11 +311,21 @@ function SubmenuPanel({
       // 顶栏菜单会先播放进入动画；hover 事件拿到的 DOMRect 可能仍是动画中的旧坐标。
       // 面板真正定位时优先读取当前父项，避免父菜单落位后子菜单上下错开。
       const currentAnchor = element.isConnected ? element.getBoundingClientRect() : anchor
-      // 默认贴父项右缘；右侧放不下则翻到左缘
-      const preferRight = currentAnchor.right + 2
+      const parentMenu = element.closest<HTMLElement>('.context-menu')
+      const parentRect = parentMenu?.getBoundingClientRect() ?? currentAnchor
+      const firstItem = panel.querySelector<HTMLElement>(':scope > [role="menuitem"]')
+      const parentStyle = getComputedStyle(element)
+      // 让子面板第一行的内容与父行内容对齐；补偿两边的边框、padding，不写死行高。
+      const firstItemStyle = firstItem ? getComputedStyle(firstItem) : null
+      const verticalOffset = firstItem && firstItemStyle
+        ? (firstItem.getBoundingClientRect().top - rect.top)
+          + parseFloat(firstItemStyle.paddingTop) - parseFloat(parentStyle.paddingTop)
+        : 4
+      // 从父菜单外缘留缝，不能从父行内缘起算，否则会压住父菜单的 padding 和边框。
+      const preferRight = parentRect.right + 2
       const fitsRight = preferRight + rect.width <= window.innerWidth - 4
-      const x = fitsRight ? preferRight : currentAnchor.left - rect.width - 2
-      setPos(clampToViewport(rect, x, currentAnchor.top - 4))
+      const x = fitsRight ? preferRight : parentRect.left - rect.width - 2
+      setPos(clampToViewport(rect, x, currentAnchor.top - verticalOffset))
     }
     reposition()
     // 父菜单的 translate 过渡不会触发 ResizeObserver；等它真正落位后再量一次，
