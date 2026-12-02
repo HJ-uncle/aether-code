@@ -2,6 +2,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { createServer } from 'node:net'
 import { pathToFileURL } from 'node:url'
 import { fixtureRecoveryKey } from './fixtures/engine-candidate'
 import { resourceWorkspace } from './fixtures/resource-settings'
@@ -91,17 +92,29 @@ async function installSentinelRuntime(): Promise<{ id: string; runtimes: string;
   return { id, runtimes, marker }
 }
 
+async function unusedPort(): Promise<number> {
+  const server = createServer()
+  try {
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Cannot allocate an isolated engine port')
+    return address.port
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+}
+
 test('远端工作时预选本机版本不中断请求，应用后本机启动失败则恢复原服务', async () => {
   const { existsSync, readFileSync } = await import('node:fs')
   const { id, runtimes, marker } = await installSentinelRuntime()
-  await launch()
+  await launch('a', { preferredPort: await unusedPort() })
   await open()
   await draft().getByRole('radio', { name: '本机引擎（推荐）', exact: true }).check(); await advanced()
   const pick = draft().getByRole('button', { name: '选择已导入的本地引擎', exact: true })
   await pick.click()
   const choices = page.getByRole('menu', { name: '选择已导入的本地引擎', exact: true })
   await expect(choices).not.toContainText('runtime-fixture.tgz')
-  await choices.getByRole('menuitem', { name: '2.0.9 · 本机选择验证包', exact: true }).click()
+  await choices.getByRole('menuitem', { name: '2.0.9 · 本机选择验证包 · cccccccc', exact: true }).click()
   const archiveName = draft().getByText('runtime-fixture.tgz', { exact: true })
   await expect(archiveName).toBeHidden(); await draft().locator('summary').filter({ hasText: /^版本信息$/ }).click(); await expect(archiveName).toBeVisible()
   expect(await page.evaluate(() => window.aether.engine.getLocalRuntimes())).toMatchObject({ activeId: null, runtimes: [expect.objectContaining({ id })] })
@@ -261,11 +274,11 @@ test('新用户从本机启动实际配套引擎，能访问模型并停止', as
   mkdirSync(join(dirname(entry), 'runtime'), { recursive: true })
   copyFileSync(join(built, 'runtime/build-manifest.json'), join(dirname(entry), 'runtime/build-manifest.json'))
   writeFileSync(entry, 'await import(' + JSON.stringify(pathToFileURL(join(built, 'main.js')).href) + ')\n')
-  await launch('local', { autoStart: false, engineEntry: entry })
+  await launch('local', { autoStart: false, engineEntry: entry, preferredPort: await unusedPort() })
   await open(); await expect(action()).toHaveText('启动引擎'); await action().click()
   await expect.poll(live, { timeout: 90000 }).toMatchObject({ phase: 'ready', mode: 'embedded', runtimeSource: 'env' })
   const connected = await live()
-  expect(connected.dataDir).toBe(join(profile, 'engine', 'state', 'agent.db'))
+  expect(connected.dataDir).toBe(join(profile, 'global', 'state', 'associations.db'))
   expect(existsSync(connected.dataDir!)).toBe(true)
   await expect(current()).toContainText('已连接')
   const models = await page.evaluate(() => window.aether.engine.request({ method: 'GET', path: '/models' }))
@@ -293,7 +306,7 @@ test('本机已停止时可预选版本，修改启动偏好也不会启动它',
   await pick.click()
   const choices = page.getByRole('menu', { name: '选择已导入的本地引擎', exact: true })
   await expect(choices).not.toContainText(legacyFile)
-  await choices.getByRole('menuitem', { name: '2.0.7', exact: true }).click()
+  await choices.getByRole('menuitem', { name: '2.0.7 · eeeeeeee', exact: true }).click()
   await draft().locator('summary').filter({ hasText: /^版本信息$/ }).click(); await expect(draft().getByText(legacyFile, { exact: true })).toBeVisible()
   await draft().getByRole('button', { name: '删除此版本', exact: true }).click()
   const removal = page.getByRole('dialog', { name: '删除本地引擎包？', exact: true })
@@ -301,13 +314,19 @@ test('本机已停止时可预选版本，修改启动偏好也不会启动它',
   expect(existsSync(join(runtimes, legacyId))).toBe(true)
   await removal.getByRole('button', { name: '删除引擎包', exact: true }).click()
   await expect.poll(() => existsSync(join(runtimes, legacyId))).toBe(false)
+  await expect(removal).toBeHidden()
   await expect(pick).toHaveText('默认引擎')
+  await size(620)
+  await pick.click()
+  await expect(choices.getByRole('menuitem', { name: '2.0.9 · 本机选择验证包 · cccccccc', exact: true })).toBeVisible()
+  expect(await page.locator('.modal-overlay[data-motion-state="open"]').evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+  await choices.getByRole('menuitem', { name: '2.0.9 · 本机选择验证包 · cccccccc', exact: true }).click()
   expect((await page.evaluate(() => window.aether.engine.getLocalRuntimes())).activeId).toBeNull()
   expect(existsSync(join(runtimes, id, 'runtime-info.json'))).toBe(true)
   await pick.click()
   await expect(choices.getByRole('menuitem', { name: '2.0.7', exact: true })).toHaveCount(0)
   await expect(choices.getByRole('menuitem', { name: '默认引擎', exact: true })).toBeVisible()
-  await choices.getByRole('menuitem', { name: '2.0.9 · 本机选择验证包', exact: true }).click()
+  await choices.getByRole('menuitem', { name: '2.0.9 · 本机选择验证包 · cccccccc', exact: true }).click()
   await draft().getByRole('button', { name: '选用此版本', exact: true }).click()
   await expect.poll(async () => (await page.evaluate(() => window.aether.engine.getLocalRuntimes())).activeId).toBe(id)
   await expect(action()).toHaveText('应用设置'); await action().click()

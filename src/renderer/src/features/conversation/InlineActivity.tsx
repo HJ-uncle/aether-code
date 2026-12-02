@@ -47,6 +47,12 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenFile, onOpe
   const detailId = useId()
   const pageSize = contained ? 100 : SESSION_INLINE_ACTIVITY_PAGE_SIZE
   const summary = useMemo(() => sessionActivitySummary(tools, fileContext.workspaceRoot), [tools, fileContext.workspaceRoot])
+  // The command card already contains the same invocation and running status.
+  const commandCards = useMemo(() => new Set(tools.filter(tool =>
+    tool.commandJob && !tool.commandJob.background &&
+    !tool.metadata?.archiveOutputOnly && tool.name !== 'read_file' &&
+    !['subagent', 'subagent_start'].includes(tool.name) && !tool.subagent && !tool.subagentRef).map(tool => tool.id)), [tools])
+  const commandCard = tools.length === 1 && commandCards.has(tools[0].id) ? tools[0] : null
   useLayoutEffect(() => {
     if (!contained) return
     const viewport = activity.current?.closest('[data-process-scroll]')
@@ -66,7 +72,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenFile, onOpe
     setManual(true)
     setSelectedPage(Math.floor(index / pageSize))
   }, [revealTool, tools, setManual, pageSize, setSelectedPage])
-  const open = expanded || (manual ?? false)
+  const open = expanded || Boolean(commandCard) || (manual ?? false)
   // The owning process animates expanded receipts as one stable block.
   const presence = useMotionPresence(!expanded && open)
   if (!summary) return null
@@ -81,7 +87,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenFile, onOpe
     onOpenFile={onOpenFile} onOpenChange={onOpenChange} turnRunning={turnRunning} active={active && open} readOnly={readOnly}
     revealRevision={revealTool?.toolId === item.id ? revealTool.revision : undefined} />
   const body = <div id={detailId} className="process__body work-inline-activity__body" role="region" aria-label="活动详情">
-    {groups.map(group => (
+    {groups.map(group => commandCards.has(group[0].id) ? <div key={group[0].id}>{renderTool(group[0])}</div> : (
       <div className="work-inline-activity__item" key={group[0].id}>
         {group.length > 1 ? <SessionActivityGroup tools={group} fileContext={fileContext} revealTool={revealTool}>
           {group.map(renderTool)}
@@ -99,7 +105,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenFile, onOpe
   </div>
   return (
     <section ref={activity} className={`work-inline-activity${expanded ? ' work-inline-activity--expanded' : ''}`} data-tool-count={tools.length}>
-      {!expanded ? <button
+      {!expanded && !commandCard ? <button
         type="button"
         className={`work-process work-process--${state}`}
         title={`${label}${fullTarget ? ` · ${fullTarget}` : ''}，${open ? '收起' : '展开'}活动详情`}

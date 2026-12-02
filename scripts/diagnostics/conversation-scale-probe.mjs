@@ -639,7 +639,7 @@ async function main() {
   if (fs.existsSync(sampleFile)) sample = JSON.parse(fs.readFileSync(sampleFile, 'utf8'))
   else {
     if (args.has('sample')) throw new Error('Explicit sample file does not exist')
-    const dbPath = path.resolve(String(args.get('source-db') ?? path.join(process.env.APPDATA ?? '', 'Aether Code/engine/state/agent.db')))
+    const dbPath = path.resolve(String(args.get('source-db') ?? path.join(process.env.APPDATA ?? '', 'Aether /engine/state/agent.db')))
     sample = exportSample(dbPath); json(sampleFile, sample)
   }
   if (sample.schemaVersion !== 1 || !sample.turns?.length || !sample.provenance?.redaction) throw new Error('Expected a reviewed, redacted sample export')

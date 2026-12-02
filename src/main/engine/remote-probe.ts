@@ -34,7 +34,7 @@ export interface RemoteConnectionProof {
 function httpError(path: string, status: number): ConnectionProbeError {
   return new ConnectionProbeError(null, `引擎 ${path} 返回 HTTP ${status}`, status >= 500 || status === 429 || status === 408)
 }
-async function probeFetch(url: string, signal: AbortSignal, headers?: Record<string, string>): Promise<Response> {
+export async function probeFetch(url: string, signal: AbortSignal, headers?: Record<string, string>): Promise<Response> {
   try { return await fetch(url, { signal, redirect: 'error', headers }) }
   catch (error) {
     signal.throwIfAborted()
@@ -42,20 +42,23 @@ async function probeFetch(url: string, signal: AbortSignal, headers?: Record<str
     throw new ConnectionProbeError(null, '无法连接到引擎，请检查服务地址、网络，以及服务是否已启动。', true)
   }
 }
-async function probeJson(response: Response, signal: AbortSignal): Promise<unknown> {
+export async function probeJson(response: Response, signal: AbortSignal): Promise<unknown> {
   try { return await response.json() }
   catch (error) { signal.throwIfAborted(); if (error instanceof SyntaxError) throw new ConnectionProbeError(null, '服务未返回有效的引擎协议数据，请检查服务地址。'); throw error }
 }
 /** Public endpoints are always read with no credential or automatic redirect. */
-export async function probeEngineMeta(url: string, signal: AbortSignal, buildId?: string): Promise<EngineMeta> {
+export async function probeEngineMeta(url: string, signal: AbortSignal, buildId?: string, onStage?: (stage: 'health' | 'meta') => void): Promise<EngineMeta> {
+  onStage?.('health')
   const health = await probeFetch(`${url}/health`, signal)
   if (!health.ok) { void health.body?.cancel().catch(() => {}); throw httpError('/health', health.status) }
   assertEngineHealth(await probeJson(health, signal))
+  onStage?.('meta')
   const result = await probeFetch(`${url}/meta`, signal)
   if (!result.ok) { void result.body?.cancel().catch(() => {}); throw httpError('/meta', result.status) }
   return parseEngineMeta(await probeJson(result, signal), buildId)
 }
-export async function probeEngineTools(url: string, signal: AbortSignal, headers: Record<string, string>, advanced: boolean): Promise<void> {
+export async function probeEngineTools(url: string, signal: AbortSignal, headers: Record<string, string>, advanced: boolean, onProbe?: () => void): Promise<void> {
+  onProbe?.()
   assertTrustedCredentialTransport(url, !!(headers['X-Aether-Instance-Token'] || headers['X-API-Key'] || headers.Authorization))
   const result = await probeFetch(`${url}/api/v1/tools`, signal, headers)
   if (result.status === 401 || result.status === 403) {

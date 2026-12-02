@@ -16,6 +16,7 @@ const bar = () => page.locator('.status-bar')
 const engine = () => bar().locator('.status-bar__engine')
 const settingsDialog = () => page.getByRole('dialog', { name: '设置', exact: true })
 const controls = () => settingsDialog().getByTestId('engine-connection-draft')
+const currentConnection = () => settingsDialog().getByRole('region', { name: '当前引擎连接', exact: true })
 
 async function snapshot(patch: Partial<EngineSnapshot> = {}): Promise<void> {
   const value = { ...original, ...patch, updatedAt: Date.now() }
@@ -58,6 +59,8 @@ test.beforeEach(async () => {
   await snapshot()
   await app!.evaluate(() => { (globalThis as MainFixture).__engineStatusFixture.calls.length = 0 })
   await page.reload(); await expect(bar()).toContainText('引擎：就绪')
+  await snapshot()
+  await expect(bar()).toContainText('引擎：就绪')
   await windowSize(1320)
 })
 
@@ -104,6 +107,12 @@ test('状态与悬停不暴露地址、端口、进程号及原始错误', async
     await expect(engine()).toContainText(phase === 'ready' ? '引擎：就绪' : phase === 'error' ? '引擎：异常' : '引擎：连接中')
     for (const value of privateValues) expect(await engine().evaluate(element => element.outerHTML)).not.toContain(value)
     await expect(engine().getByRole('button', { name: /^引擎：/ })).toHaveAttribute('title', '打开引擎设置')
+    if (phase !== 'ready') {
+      await snapshot({ phase: 'error', mode: 'embedded', connectionIssue: 'authentication-required' })
+      await expect(engine()).toContainText('引擎：启动失败')
+      await expect(engine()).not.toContainText('需要登录')
+      await snapshot({ mode: original.mode, connectionIssue: null })
+    }
   }
   await snapshot()
   await engine().getByRole('button', { name: '引擎：就绪', exact: true }).click()
@@ -140,6 +149,39 @@ test('引擎管理只提供适用的操作；首次连接与自动重连均可�
     await expect.poll(recorded).toHaveLength(attempt ? 4 : 3)
   }
   await expect.poll(recorded).toEqual([IPC.invoke.engineApplyConnection, IPC.invoke.engineStop, IPC.invoke.engineStop, IPC.invoke.engineStop])
+  await page.keyboard.press('Escape')
+})
+
+test('本机换端口与启动失败在两个详情页给出相同事实', async ({}, info) => {
+  await snapshot({ mode: 'embedded', phase: 'ready', baseUrl: 'http://127.0.0.1:12325', port: 12325,
+    preferredPort: 12323, attemptedPort: 12325, portFallbackReason: 'occupied', pid: 918273,
+    runtimeSource: 'imported', buildId: `sha256:${'a'.repeat(64)}` })
+  const notice = '首选端口被占用，已自动改用 12325。连接正常，无需操作。'
+  await engine().getByRole('button', { name: '引擎：就绪', exact: true }).click()
+  await expect(currentConnection()).toContainText(notice)
+  await currentConnection().locator('summary').filter({ hasText: /^连接详情$/ }).click()
+  await expect(currentConnection()).toContainText(`sha256:${'a'.repeat(64)}`)
+  await page.screenshot({ path: info.outputPath('engine-port-fallback.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '引擎监控', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '引擎监控', exact: true })).toBeVisible()
+  const monitor = page.locator('.work-page--monitor')
+  await expect(monitor.getByRole('status').filter({ hasText: notice })).toBeVisible()
+  await expect(monitor).toContainText(`sha256:${'a'.repeat(64)}`)
+  await page.screenshot({ path: info.outputPath('monitor-port-fallback.png'), animations: 'disabled' })
+  await snapshot({ mode: 'embedded', phase: 'error', baseUrl: '', port: null, pid: null, preferredPort: 12323,
+    attemptedPort: 12325, startupStage: 'tools', connectionIssue: 'authentication-required',
+    error: '本机引擎在验证工具访问时失败（端口 12325）：引擎拒绝了认证' })
+  await expect(monitor.getByRole('alert')).toContainText('本机引擎在验证工具访问时失败（端口 12325）')
+  await expect(monitor.getByRole('alert')).not.toContainText('个人账号')
+  await expect(engine()).toContainText('引擎：启动失败')
+  await engine().getByRole('button', { name: '引擎：启动失败', exact: true }).click()
+  await expect(currentConnection().getByRole('alert')).toHaveText('本机引擎在验证工具访问时失败（端口 12325）：引擎拒绝了认证')
+  await expect(controls().getByRole('button', { name: '前往登录', exact: true })).toHaveCount(0)
+  await expect(currentConnection()).not.toContainText('需要登录后才能开始工作')
+  await currentConnection().locator('summary').filter({ hasText: /^启动诊断$/ }).click()
+  await expect(currentConnection()).toContainText('12325')
+  await page.screenshot({ path: info.outputPath('engine-startup-failure.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
 })
 

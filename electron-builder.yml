@@ -1,6 +1,6 @@
 appId: com.electron.app
 productName: aether-code
-# Preserve the installed profile name; development checkouts historically use "Aether Code".
+# Preserve the installed profile name; development checkouts historically use "Aether ".
 extraMetadata:
   productName: aether-code
 protocols:

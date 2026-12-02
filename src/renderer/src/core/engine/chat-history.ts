@@ -492,7 +492,7 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
 export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
   const normalized = normalizeTool(raw)
   const name = normalized.name || previous.name
-  const commandJob = name === 'execute_cmd' ? normalized.commandJob?.background ? mergeCommandJob(previous.commandJob, normalized.commandJob) : previous.commandJob : undefined
+  const commandJob = name === 'execute_cmd' ? normalized.commandJob ? mergeCommandJob(previous.commandJob, normalized.commandJob) : previous.commandJob : undefined
   const subagent = normalized.subagent
     ? mergeSubagentRun(previous.subagent, normalized.subagent)
     : previous.subagent

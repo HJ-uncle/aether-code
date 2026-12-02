@@ -7,7 +7,7 @@ export function accountConnectionIssue(snapshot: EngineSnapshot): boolean {
 /** A heartbeat retry and a first connection share a phase; localized diagnostic text is not an API. */
 export function connectionLabel(snapshot: EngineSnapshot): string {
   if (snapshot.phase === 'error') {
-    if (snapshot.connectionIssue === 'authentication-required') return '需要登录'
+    if (snapshot.connectionIssue === 'authentication-required') return snapshot.mode === 'embedded' ? '启动失败' : '需要登录'
     if (snapshot.connectionIssue === 'http-trust-required') return '待确认连接'
     if (snapshot.connectionIssue === 'instance-token') return '请检查实例令牌'
     return '异常'
@@ -19,6 +19,17 @@ export function connectionLabel(snapshot: EngineSnapshot): string {
     case 'stopping': return snapshot.mode === 'remote' || snapshot.adopted ? '断开中' : '关闭中'
     case 'idle': return snapshot.mode === 'remote' ? '未连接' : '未启动'
   }
+}
+
+export function portDescription(snapshot: EngineSnapshot): string {
+  if (snapshot.mode !== 'embedded' || snapshot.phase !== 'ready' || !snapshot.portFallbackReason) return snapshot.baseUrl || (snapshot.attemptedPort ? `尝试端口 ${snapshot.attemptedPort}` : '未分配地址')
+  const reason = snapshot.portFallbackReason === 'occupied' ? '首选端口被占用' : snapshot.portFallbackReason === 'restricted' ? '首选端口无法使用' : '首选端口已由其他 Aether 实例预留'
+  return `${reason}，已自动改用 ${snapshot.port}`
+}
+
+export function connectionDescription(snapshot: EngineSnapshot): string | null {
+  if (snapshot.mode !== 'embedded' || snapshot.phase !== 'ready' || !snapshot.portFallbackReason) return null
+  return `${portDescription(snapshot)}。连接正常，无需操作。`
 }
 
 export function runtimeSourceLabel(snapshot: EngineSnapshot): string {

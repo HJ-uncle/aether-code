@@ -11,7 +11,6 @@
 import * as net from 'node:net'
 import { mkdir, open, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-
 export interface PortReservation {
   /** The port held for this reservation. */
   readonly port: number
@@ -52,7 +51,8 @@ async function staleLease(path: string): Promise<boolean> {
 export async function reserveAvailablePort(
   preferredPort = 12323,
   maxTries = 100,
-  leaseDirectory?: string
+  leaseDirectory?: string,
+  onFallback?: (port: number, reason: 'occupied' | 'restricted' | 'lease') => void
 ): Promise<PortReservation> {
   if (!validPort(preferredPort)) throw new Error(`Invalid preferred port: ${preferredPort}`)
   if (!Number.isInteger(maxTries) || maxTries < 1) throw new Error(`Invalid port probe limit: ${maxTries}`)
@@ -74,6 +74,7 @@ export async function reserveAvailablePort(
         await leaseHandle?.close().catch(() => {})
         if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
           if (await staleLease(leasePath)) await rm(leasePath, { force: true }).catch(() => {})
+          else onFallback?.(port, 'lease')
           continue
         }
         throw error
@@ -99,7 +100,10 @@ export async function reserveAvailablePort(
       server.close()
       if (leasePath) await rm(leasePath, { force: true }).catch(() => {})
       const code = (error as NodeJS.ErrnoException).code
-      if (code === 'EADDRINUSE' || code === 'EACCES') continue
+      if (code === 'EADDRINUSE' || code === 'EACCES') {
+        onFallback?.(port, code === 'EADDRINUSE' ? 'occupied' : 'restricted')
+        continue
+      }
       throw error
     }
 

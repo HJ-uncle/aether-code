@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import { collectEngineConfigFields, engineConfigContractWarning, engineConfigSourceFiles, engineConfigValueLabel, getEngineConfig, type EngineConfigDiagnostic, type EngineConfigSummary } from '@renderer/core/engine/config'
 import { sameRemoteService } from '@shared/remote-service-url'
-import { accountConnectionIssue, connectionLabel, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
+import { accountConnectionIssue, connectionDescription, connectionLabel, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { accountErrorMessage } from '../account/account-errors'
 import { publishAccountState, refreshAccount, requestAccountOnboarding, useAccount } from '../account/account-store'
@@ -183,9 +183,12 @@ export function EngineSettingsView(): JSX.Element {
             <span title={currentTarget || undefined}>{snapshot.phase === 'idle' ? '当前没有活动连接' : `${snapshot.mode === 'embedded' ? '本机引擎' : '其他引擎'}${currentTarget ? ` · ${currentTarget}` : ''}`}</span>
           </div>
         </div>
-        {snapshot.phase === 'error' && (accountConnectionIssue(snapshot)
-          ? <p className="engine-connection__note">{snapshot.connectionIssue === 'http-trust-required' ? '此服务使用 HTTP。请在「个人账号」确认是否信任这个地址。' : '已找到这个服务，需要登录后才能开始工作。'}</p>
-          : snapshot.error && <p className="engine-connection__error" role="alert">{snapshot.error}</p>)}
+        {snapshot.phase === 'error' && (snapshot.mode === 'embedded'
+          ? snapshot.error && <p className="engine-connection__error" role="alert">{snapshot.error}</p>
+          : accountConnectionIssue(snapshot)
+            ? <p className="engine-connection__note">{snapshot.connectionIssue === 'http-trust-required' ? '此服务使用 HTTP。请在「个人账号」确认是否信任这个地址。' : '已找到这个服务，需要登录后才能开始工作。'}</p>
+            : snapshot.error && <p className="engine-connection__error" role="alert">{snapshot.error}</p>)}
+        {connectionDescription(snapshot) && <p className="sg__note" role="status">{connectionDescription(snapshot)}</p>}
         {snapshot.phase === 'ready' && <SettingsRow label="管理后台" description={isExternal ? '使用当前服务的身份打开，权限由服务管理员分配。' : '直接打开这台电脑的管理后台。'}>
           <button className="btn" type="button" data-testid="engine-open-admin" disabled={openingAdmin || busy || dirty || switching} onClick={() => void openAdmin()}>{openingAdmin ? '正在打开…' : '打开管理后台'}</button>
         </SettingsRow>}
@@ -199,12 +202,19 @@ export function EngineSettingsView(): JSX.Element {
         {adminError && <p className="engine-connection__error" role="alert">{adminError}</p>}
         {snapshot.phase === 'ready' && <SettingsDisclosure title="连接详情"><dl className="kv engine-connection__kv">
           <dt>服务地址</dt><dd>{snapshot.baseUrl}</dd><dt>版本</dt><dd>{snapshot.version || '—'}</dd>
+          <dt>构建</dt><dd>{snapshot.buildId || '—'}</dd>
           <dt>运行时来源</dt><dd>{runtimeSourceLabel(snapshot)}</dd>
           {snapshot.mode === 'embedded' && <><dt>进程 PID</dt><dd>{snapshot.pid ?? '未提供'}</dd>
             {snapshot.entryPath && <><dt>引擎入口</dt><dd>{snapshot.entryPath}</dd></>}
             {snapshot.dataDir && <><dt>数据库文件</dt><dd>{snapshot.dataDir}</dd></>}
           </>}
         </dl><button type="button" className="btn" disabled={busy || dirty || switching} onClick={() => void lifecycle('restart')}>{isExternal ? '重新连接' : '重启引擎'}</button></SettingsDisclosure>}
+        {snapshot.phase === 'error' && snapshot.mode === 'embedded' && (snapshot.buildId || snapshot.attemptedPort) && <SettingsDisclosure title="启动诊断"><dl className="kv engine-connection__kv">
+          <dt>首选端口</dt><dd>{snapshot.preferredPort ?? '—'}</dd>
+          <dt>尝试端口</dt><dd>{snapshot.attemptedPort ?? '—'}</dd>
+          <dt>构建</dt><dd>{snapshot.buildId || '—'}</dd>
+          <dt>运行时来源</dt><dd>{runtimeSourceLabel(snapshot)}</dd>
+        </dl></SettingsDisclosure>}
       </SettingsContent>
     </SettingsGroup>
     <SettingsGroup title="配置摘要" ariaLabel="引擎配置摘要">

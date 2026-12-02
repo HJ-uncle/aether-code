@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { leaseAdminWindow } from './admin-lease'
 import { parseSseBlock } from './sse'
 import type { EngineSnapshot, StreamEvent } from '../../shared/ipc'
+import { formatEngineStartupStage } from '../../shared/ipc'
 import { isExplicitRequestRejection } from '../../shared/stream-event'
 import type { EngineHealthDiagnostics } from '../../shared/engine-diagnostics'
 import { getSettings } from '../settings-store'
@@ -22,6 +23,7 @@ import { ensureAccountSession, type AccountTarget } from '../account/service'
 import { assertTrustedCredentialTransport, CredentialTransportError } from '../account/transport-trust'
 import { prepareRemoteChatBody, validateRemoteWorkspaceRoot } from './remote-workspace'
 import { clearRemoteAttachments } from './remote-attachments'
+import { embeddedStartupStage } from './startup-diagnostics'
 import { reserveAvailablePort } from './sdk/port-finder'
 import { startProcess, type ProcessHandle } from './sdk/process-manager'
 import { OwnedProcessLedger } from './sdk/process-lifecycle'
@@ -331,6 +333,10 @@ export class EngineHost extends EventEmitter {
         phase: 'starting', connectionIssue: null, reconnectAttempt: this.remoteReconnectAttempt, accountId: null,
         baseUrl: '',
         port: null,
+        preferredPort: null,
+        attemptedPort: null,
+        portFallbackReason: null,
+        startupStage: null,
         pid: null,
         adopted: false,
         entryPath: null,
@@ -349,12 +355,21 @@ export class EngineHost extends EventEmitter {
     } catch (err) {
       if (!this.current(generation, signal)) return this.snapshot
       let error = err instanceof Error ? err.message : String(err)
+      let stage = this.snapshot.startupStage ?? null
+      if (mode === 'embedded') {
+        const detail = embeddedStartupStage(err, stage ?? 'runtime')
+        const port = this.snapshot.attemptedPort
+        const portLabel = port ? `端口 ${port}` : this.snapshot.preferredPort ? `首选端口 ${this.snapshot.preferredPort}` : '本机端口'
+        error = `本机引擎在${formatEngineStartupStage(detail)}时失败（${portLabel}）：${error}`
+        if (stage !== 'cleanup') stage = detail
+      }
       try { await this.releaseResources() } catch (cleanupError) {
         error += `；关闭失败：${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`
+        if (mode === 'embedded') stage = 'cleanup'
       }
       if (this.current(generation, signal)) {
         const issue = err instanceof ConnectionProbeError ? err.issue : err instanceof CredentialTransportError ? 'http-trust-required' : null
-        this.patch({ phase: 'error', baseUrl: '', pid: this.handle?.pid ?? null, connectionIssue: issue, reconnectAttempt: 0, error })
+        this.patch({ phase: 'error', baseUrl: '', port: null, pid: this.handle?.pid ?? null, connectionIssue: issue, startupStage: stage, reconnectAttempt: 0, error })
         if (mode === 'remote' && err instanceof ConnectionProbeError && err.retryable && this.remoteReconnectEnabled) this.remoteRetryReason = error
       }
     }
@@ -389,6 +404,9 @@ export class EngineHost extends EventEmitter {
       buildId: runtime.manifest.buildId
     })
     logger.info(`使用引擎运行时（来源：${runtime.source}）：${runtime.entryPath}`)
+    this.patch({ startupStage: 'port' })
+    const preferredPort = getSettings().preferredPort || PREFERRED_PORT
+    this.patch({ preferredPort })
     // The renderer persists the selected local project in lastFolder. Pass it
     // into the shared Engine launch contract so embedded startup reads the
     // same project .ae/aether.json as the CLI instead of its private scratch
@@ -408,10 +426,15 @@ export class EngineHost extends EventEmitter {
       100,
       // Keep the lease directory outside userData so separate --user-data-dir
       // profiles still coordinate when they launch embedded engines together.
-      join(tmpdir(), 'aether-engine-ports')
+      join(tmpdir(), 'aether-engine-ports'),
+      (port, reason) => {
+        this.patch({ attemptedPort: port, portFallbackReason: this.snapshot.portFallbackReason ?? reason })
+        logger.info(`本机引擎端口回退：${preferredPort} → ${port}（${reason === 'occupied' ? '端口被占用' : reason === 'restricted' ? '端口无法使用' : '已有 Aether 端口预留'}）`)
+      }
     )
     try {
       const port = reservation.port
+      this.patch({ attemptedPort: port, startupStage: 'process' })
       if (!this.current(generation, signal)) return
       const dataDir = engineDataFile()
       this.instanceToken = randomBytes(32).toString('hex')
@@ -446,13 +469,14 @@ export class EngineHost extends EventEmitter {
         if (receipt.outcome === 'spawn-failed' && this.current(generation)) {
           ++this.generation
           this.startupController?.abort()
-          this.patch({ phase: 'error', baseUrl: '', port: null, pid: null, error: `引擎进程创建失败：${receipt.spawnError}` })
+          this.patch({ phase: 'error', baseUrl: '', port: null, pid: null, startupStage: 'process', error: `本机引擎在创建引擎进程时失败（端口 ${port}）：${receipt.spawnError}` })
         }
       })
       const baseUrl = `http://127.0.0.1:${port}`
       // The child must own the listener, while the lease remains held so a
       // second desktop cannot probe and reuse this port during startup.
       await reservation.releaseSocket()
+      this.patch({ startupStage: 'health' })
       await waitUntilReady({ baseUrl, timeoutMs: STARTUP_TIMEOUT_MS, signal })
       if (!this.current(generation, signal)) return
       const meta = await this.handshake(baseUrl, signal, runtime.manifest.buildId)
@@ -468,6 +492,7 @@ export class EngineHost extends EventEmitter {
         protocolVersion: meta.protocolVersion,
         instanceId: meta.instanceId,
         dataDir,
+        startupStage: null,
         error: null
       })
       logger.info(`引擎已就绪 ${baseUrl}（pid ${handle.pid ?? '未知'}）`)
@@ -483,8 +508,9 @@ export class EngineHost extends EventEmitter {
     buildId?: string
   ): Promise<EngineMeta> {
     const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)])
-    const meta = await probeEngineMeta(baseUrl, requestSignal, buildId)
-    await probeEngineTools(baseUrl, requestSignal, await this.prepareRequestHeaders(baseUrl), false)
+    const meta = await probeEngineMeta(baseUrl, requestSignal, buildId, startupStage => this.patch({ startupStage }))
+    const headers = await this.prepareRequestHeaders(baseUrl)
+    await probeEngineTools(baseUrl, requestSignal, headers, false, () => this.patch({ startupStage: 'tools' }))
     return meta
   }
 
@@ -500,7 +526,10 @@ export class EngineHost extends EventEmitter {
     clearRemoteAttachments()
     const error = `引擎进程意外退出（code=${code ?? '-'} signal=${signal ?? '-'}）`
     logger.error(error)
-    this.patch({ phase: 'error', baseUrl: '', port: null, pid: null, error })
+    const startupFailure = this.snapshot.phase === 'starting'
+    const stage = startupFailure ? this.snapshot.startupStage ?? 'health' : undefined
+    this.patch({ phase: 'error', baseUrl: '', port: null, pid: null, startupStage: stage, error: startupFailure
+      ? `本机引擎在${formatEngineStartupStage(stage ?? 'health')}时失败（${this.snapshot.attemptedPort ? `端口 ${this.snapshot.attemptedPort}` : '本机端口'}）：${error}` : error })
   }
 
   /** Invalidate transport immediately; retain exact owned handles until actual close. */
@@ -555,6 +584,10 @@ export class EngineHost extends EventEmitter {
       entryPath: null, runtimeSource: null, dataDir: null,
       baseUrl: '',
       port: null,
+      preferredPort: null,
+      attemptedPort: null,
+      portFallbackReason: null,
+      startupStage: null,
       pid: null,
       adopted: false,
       error: null

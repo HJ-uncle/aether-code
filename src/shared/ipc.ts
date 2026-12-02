@@ -367,12 +367,16 @@ export interface EngineSnapshot {
   /** 可用时的引擎地址，如 http://127.0.0.1:12323 */
   baseUrl: string
   port: number | null
+  /** 本机启动的诊断信息；失败清掉可用地址后仍保留非敏感的尝试记录。 */
+  preferredPort?: number | null
+  attemptedPort?: number | null
+  portFallbackReason?: 'occupied' | 'restricted' | 'lease' | null
+  startupStage?: 'runtime' | 'port' | 'process' | 'health' | 'meta' | 'tools' | 'cleanup' | null
   /** 引擎子进程 PID（远端模式或复用已运行引擎时为 null） */
   pid: number | null
   /**
-   * 是否为「复用已有引擎」：
-   * 首选端口上已存在健康引擎时不再另起一个（避免两个引擎同时打开同一个
-   * SQLite 文件），此时该进程不由本应用启动，stop() 只能断开连接。
+   * 是否由外部托管的引擎进程提供连接。本机启动不会复用已有监听进程，
+   * 首选端口被占用时会选择其他端口，历史兼容标识保持原样。
    */
   adopted: boolean
   /** 运行时入口脚本路径（embedded 模式） */
@@ -450,6 +454,10 @@ export const DEFAULT_SEARCH_EXCLUDE: FilesExclude = {
   '**/node_modules': true,
   '**/bower_components': true,
   '**/*.code-search': true
+}
+
+export function formatEngineStartupStage(stage: NonNullable<EngineSnapshot['startupStage']>): string {
+  return { runtime: '准备引擎包', port: '选择监听端口', process: '创建引擎进程', health: '等待健康检查', meta: '校验引擎身份', tools: '验证工具访问', cleanup: '关闭引擎进程' }[stage]
 }
 
 export interface AppSettings {

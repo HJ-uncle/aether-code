@@ -51,11 +51,11 @@ export const ToolActivity = memo(function ToolActivity({ tool, fileContext, onOp
     {outputOnly ? <>
       {changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}
       {details}
-    </> : isCommandTool(displayListing.name) ? <>
+    </> : isCommandTool(displayListing.name) && !displayListing.commandJob ? <>
       {details}
       {changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}
     </> : kind === 'subagent' ? <SubagentCard tool={displayListing} fileContext={fileContext} active={active} />
-      : kind === 'command' && displayListing.commandJob && !displayListing.commandJob.background ? <CommandJobCard job={displayListing.commandJob} sessionId={fileContext.sessionId} active={active} readOnly={readOnly} />
+      : kind === 'command' && displayListing.commandJob && !displayListing.commandJob.background ? <><CommandJobCard job={displayListing.commandJob} sessionId={fileContext.sessionId} active={active} readOnly={readOnly} />{changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}</>
         : kind === 'command' && displayListing.commandJob ? <div className="work-tool-activity__service-row" data-service-job-id={displayListing.commandJob.jobId}>{details}</div>
         : kind === 'file-change' && changes.length ? <div data-tool-id={tool.id}>
           {changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}

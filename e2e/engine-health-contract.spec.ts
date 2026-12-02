@@ -1,6 +1,8 @@
 /** Engine health probe contracts with a bundled EngineHost and controlled fetch.
  * No real Electron window, engine process, network or credentials are used. */
 import { expect, test } from '@playwright/test'
+import { createServer } from 'node:net'
+import { reserveAvailablePort } from '../src/main/engine/sdk/port-finder'
 import { build } from 'esbuild'
 import { createRequire } from 'node:module'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
@@ -17,7 +19,11 @@ let fixture = ''
 
 function loadSubject() {
   const harness = {
-    mode: 'fail-health' as 'fail-health' | 'fail-meta' | 'ok',
+    mode: 'fail-health' as 'fail-health' | 'fail-meta' | 'ok' | 'ready' | 'timeout',
+    startup: false,
+    preferredPort: 12323,
+    attemptedPort: 12325,
+    fallbacks: [] as Array<{ port: number; reason: string }>,
     calls: [] as string[]
   }
   const electron = {
@@ -32,9 +38,10 @@ function loadSubject() {
   const syntheticFetch = async (url: string): Promise<Response> => {
     const path = new URL(url).pathname
     harness.calls.push(path)
-    if (harness.mode === 'fail-health') throw new Error('synthetic health timeout')
+    if (harness.mode === 'fail-health' && !harness.startup) throw new Error('synthetic health timeout')
     if (path === '/health') return Response.json({ code: 200, data: { status: 'ok' } })
     if (path === '/meta' && harness.mode === 'fail-meta') throw new Error('synthetic metadata timeout')
+    if (path === '/api/v1/tools') return harness.mode === 'ready' ? Response.json({ code: 200, data: [] }) : Response.json({ code: 401, message: 'Authentication required', data: null }, { status: 401 })
     if (path === '/meta') return Response.json({ code: 200, data: {
       version: '2.0.0', buildId, protocolVersion: 1,
       toolProfiles: ['general'], subagentSchemaVersion: 1,
@@ -43,12 +50,13 @@ function loadSubject() {
     throw new Error('Unexpected health probe path: ' + path)
   }
   const module = { exports: {} }
-  new Function('require', 'module', 'exports', 'fetch', 'setInterval', compiled)(
+  new Function('require', 'module', 'exports', 'fetch', 'setInterval', 'ports', compiled)(
     (name: string) => name === 'electron' ? electron : requireModule(name),
     module,
     module.exports,
     syntheticFetch,
-    () => ({ unref() {} })
+    () => ({ unref() {} }),
+    { harness }
   )
   const subject = module.exports as Subject
   return { subject, harness }
@@ -79,7 +87,34 @@ test.beforeAll(async () => {
     format: 'cjs',
     target: 'node22',
     external: ['electron', 'ws'],
-    write: false
+    write: false,
+    plugins: [{ name: 'startup-boundaries', setup(builder) {
+      builder.onLoad({ filter: /[\\/]src[\\/]main[\\/]settings-store\.ts$/ }, () => ({ contents: 'export const getSettings = () => ({ preferredPort: ports.harness.preferredPort, lastFolder: "" })' }))
+      builder.onLoad({ filter: /[\\/]src[\\/]main[\\/]engine[\\/]runtime\.ts$/ }, () => ({ contents: `
+        export const requireLocalRuntime = () => ({ entryPath: "fixture-entry.js", source: "imported", version: "2.0.0", manifest: { buildId: ${JSON.stringify(buildId)} } })
+        export const runtimeEnvironment = () => ({ cwd: ".", env: {} })
+        export const engineDataFile = () => "fixture-only.sqlite"
+      ` }))
+      builder.onLoad({ filter: /[\\/]src[\\/]main[\\/]engine[\\/]secrets\.ts$/ }, () => ({ contents: 'export const ensureEncryptionKey = () => ({ key: "fixture-key", encryptedAtRest: true })' }))
+      builder.onLoad({ filter: /[\\/]src[\\/]main[\\/]engine[\\/]sdk[\\/]port-finder\.ts$/ }, () => ({ contents: `
+        export const reserveAvailablePort = async (preferred, max, lease, onFallback) => {
+          if (ports.harness.attemptedPort !== preferred) {
+            ports.harness.fallbacks.push({ port: preferred, reason: "occupied" })
+            onFallback?.(ports.harness.attemptedPort, "occupied")
+          }
+          return { port: ports.harness.attemptedPort, releaseSocket: async () => {}, release: async () => {} }
+        }
+      ` }))
+      builder.onLoad({ filter: /[\\/]src[\\/]main[\\/]engine[\\/]sdk[\\/]process-manager\.ts$/ }, () => ({ contents: `
+        export const startProcess = () => {
+          let resolveClosed
+          const closed = new Promise(resolve => { resolveClosed = resolve })
+          return { pid: 12345, lifecycle: { closed, observation: () => ({ closeObserved: true, exitObserved: true }) },
+            stop: async () => { resolveClosed({ pid: 12345, outcome: "exited-unverified", exitCode: 0, signal: null }) } }
+        }
+      ` }))
+      builder.onLoad({ filter: /[\\/]src[\\/]main[\\/]engine[\\/]sdk[\\/]readiness-probe\.ts$/ }, () => ({ contents: 'export const waitUntilReady = async () => { if (ports.harness.mode === "timeout") throw new Error("synthetic startup timeout") }' }))
+    }}]
   })
   compiled = result.outputFiles[0].text
 })
@@ -127,6 +162,52 @@ test('a successful health and metadata probe clears transient failures', async (
   expect(host.getSnapshot()).toMatchObject({ phase: 'ready', baseUrl: origin })
   expect(host.getHealthDiagnostics()).toMatchObject({ consecutiveFailures: 0 })
   expect(host.getHealthDiagnostics().lastSuccessAt).toEqual(expect.any(Number))
+})
+
+test('port fallback reports the occupied port without changing reservation behavior', async () => {
+  const server = createServer()
+  try {
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('Cannot allocate a port fixture')
+    const reasons: Array<{ port: number; reason: string }> = []
+    const reservation = await reserveAvailablePort(address.port, 2, undefined, (port, reason) => reasons.push({ port, reason }))
+    expect(reservation.port).toBe(address.port + 1)
+    expect(reasons).toEqual([{ port: address.port, reason: 'occupied' }])
+    await reservation.release()
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+})
+
+test('local readiness timeout reports the health stage and the attempted port', async () => {
+  const { subject, harness } = loadSubject()
+  harness.mode = 'timeout'
+  harness.startup = true
+  const host = new subject.EngineHost()
+  const result = await host.start('embedded')
+  expect(result).toMatchObject({ phase: 'error', startupStage: 'health', preferredPort: 12323, attemptedPort: 12325 })
+  expect(result.error).toContain('本机引擎在等待健康检查时失败（端口 12325）')
+})
+
+test('local startup diagnostics distinguish each handshake stage without exposing a token', async () => {
+  const { subject, harness } = loadSubject()
+  const host = new subject.EngineHost()
+  const controlled = host as unknown as {
+    prepareRequestHeaders: () => Promise<Record<string, string>>
+  }
+  controlled.prepareRequestHeaders = async () => ({})
+  for (const [mode, stage] of [['fail-meta', 'meta'], ['ok', 'tools']] as const) {
+    harness.mode = mode
+    harness.startup = true
+    harness.fallbacks.length = 0
+    harness.calls.length = 0
+    const result = await host.start('embedded')
+    expect(harness.fallbacks).toEqual([{ port: 12323, reason: 'occupied' }])
+    expect(result).toMatchObject({ phase: 'error', attemptedPort: 12325, preferredPort: 12323, startupStage: stage })
+    expect((result as { error: string }).error).toContain('端口 12325')
+    expect((result as { error: string }).error).toContain(stage === 'tools' ? '验证工具访问' : '校验引擎身份')
+  }
 })
 
 

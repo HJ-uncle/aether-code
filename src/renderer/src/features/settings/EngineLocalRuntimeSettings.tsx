@@ -68,8 +68,8 @@ export function EngineLocalRuntimeSettings({ snapshot, embeddedApplied, locked, 
     </div>}
     {catalog && catalog.runtimes.length > 0 && <>
       <SettingsRow label="本机版本" description={versionHint}>
-        <Select value={selected} options={[{ value: '', label: '默认引擎' }, ...catalog.runtimes.map(item => ({ value: item.id, label: item.name === item.fileName ? item.version : `${item.version} · ${item.name}` }))]}
-          onChange={value => { setSelected(value); setProgress(null); setError('') }} disabled={locked || busy} ariaLabel="选择已导入的本地引擎" className="engine-runtime__select" width={260} />
+        <Select value={selected} options={[{ value: '', label: '默认引擎' }, ...catalog.runtimes.map(item => ({ value: item.id, label: `${item.name === item.fileName ? item.version : `${item.version} · ${item.name}`} · ${item.buildId.slice(7, 15)}` }))]}
+          onChange={value => { setSelected(value); setProgress(null); setError('') }} disabled={locked || busy} ariaLabel="选择已导入的本地引擎" className="engine-runtime__select" width={320} />
       </SettingsRow>
       {runtime && <SettingsDisclosure title="版本信息"><dl className="kv engine-connection__kv">
         <dt>构建</dt><dd>{runtime.buildId}</dd><dt>文件</dt><dd>{runtime.fileName}</dd><dt>导入时间</dt><dd>{new Date(runtime.importedAt).toLocaleString()}</dd>

@@ -306,7 +306,7 @@
     "frontend/src/renderer/src/features/services/tray-context.ts": "01f47f48ee700ba14d1ce00b90614319dcf32e790fd6a83fd4937dc016c482cd",
     "frontend/src/renderer/src/features/services/workspace-activity.ts": "dee0ea077811a11e57c09c15967cbda665bfcffec9e84db880c66c896d5b7e17",
     "frontend/src/renderer/src/features/sessions/SidebarTask.tsx": "f5a40b87a10b96b9016a7f60a587d5d5be38eb11691eba158059e81c7966188f",
-    "frontend/src/renderer/src/features/settings/AppSettingsView.tsx": "cd8b4f64dba80fb9213f1fe97ee41056b7110596b47e751c62ef6932c9a2dc8e",
+    "frontend/src/renderer/src/features/settings/AppSettingsView.tsx": "e5c8e67e5772cfc8ed4d9b84d11c361c916625c68cb0571e22b1beccf48cd63a",
     "frontend/src/renderer/src/features/workspace/CodePreview.tsx": "a74315a43aec3452055dd6beebd5cc10a334194e6ba895c324f694f875c481c0",
     "frontend/src/renderer/src/features/workspace/workspace-tabs.ts": "6211b1c00df50b86b06a5cdf2645e3dd98d3db1c8e630211d8a84bf4f4881fd7",
     "frontend/src/renderer/src/features/workspace/WorkspacePanel.tsx": "cc0d502190345466ec95bf622fa3986e9770adbfd11e168341fda26880a6b78b",
@@ -337,5 +337,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "aaf4224e4c67d87eedee6c8b9bc81721b63205952791303ee8a3324a86dd9f6c"
   },
-  "reviewedAt": "2026-12-01T11:17:10.793Z"
+  "reviewedAt": "2026-12-02T03:35:55.887Z"
 }

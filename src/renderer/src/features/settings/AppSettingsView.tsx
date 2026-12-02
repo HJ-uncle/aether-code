@@ -319,7 +319,7 @@ export function AppSettingsView(): JSX.Element {
           </span>
           <div>
             <strong>设置</strong>
-            <span>Aether Code</span>
+            <span>Aether</span>
           </div>
         </div>
         <div className="app-settings__nav-list" role="tablist" aria-label="设置分区">

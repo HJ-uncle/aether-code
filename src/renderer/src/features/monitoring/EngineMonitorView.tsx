@@ -1,7 +1,7 @@
 import { useMemo, type JSX } from 'react'
 import type { EngineSnapshot } from '@shared/ipc'
 import { useApp } from '@renderer/core/app-context'
-import { accountConnectionIssue, connectionLabel, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
+import { accountConnectionIssue, connectionDescription, connectionLabel, portDescription, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
 import { Icon } from '@renderer/ui/icons'
 import { SectionHeading } from '@renderer/ui/ui-primitives'
 import type { SessionTask } from '../sessions/state'
@@ -93,7 +93,7 @@ export function EngineMonitorView({ tasks }: { tasks: readonly SessionTask[] }):
             <Stat
               label="端口"
               value={snapshot.port ? String(snapshot.port) : '—'}
-              hint={snapshot.baseUrl || '未分配地址'}
+              hint={portDescription(snapshot)}
             />
             <Stat
               label="活动任务"
@@ -104,10 +104,12 @@ export function EngineMonitorView({ tasks }: { tasks: readonly SessionTask[] }):
             <Stat
               label="版本"
               value={snapshot.phase === 'ready' ? snapshot.version || '未知' : '—'}
-              hint={snapshot.phase === 'ready' ? snapshot.buildId || '未提供构建标识' : undefined}
+              hint={snapshot.buildId || undefined}
             />
           </div>
         </section>
+
+        {connectionDescription(snapshot) ? <p className="sg__note" role="status">{connectionDescription(snapshot)}</p> : null}
 
         {snapshot.error ? (
           <p className="engine-monitor__error" role="alert">

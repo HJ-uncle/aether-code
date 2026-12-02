@@ -19,20 +19,21 @@ test('诊断摘要仅返回白名单字段并注入桌面 app 版本', () => {
   expect(summary).toEqual({
     desktopVersion: '1.2.3', platform: 'win32', arch: 'x64', electronVersion: '39.2.6',
     chromiumVersion: '142.0.0.0', nodeVersion: '22.0.0', enginePhase: 'ready', engineMode: 'embedded',
-    engineVersion: '2.3.4', engineLocalProcess: true, graphicsMode: 'software'
+    engineVersion: '2.3.4', engineLocalProcess: true, enginePreferredPort: null,
+    enginePort: 12323, enginePortFallback: false, engineStartupStage: null, engineBuildId: null, graphicsMode: 'software'
   })
-  expect(Object.keys(summary)).toHaveLength(11)
+  expect(Object.keys(summary)).toHaveLength(16)
   expect(summary.desktopVersion).toBe('1.2.3')
 })
 
 test('复制文本不包含路径 URL 账号实例或凭据', () => {
-  const serialized = JSON.stringify(summary)
+  const serialized = JSON.stringify({ ...summary, enginePort: null })
   const formatted = formatApplicationDiagnostics(summary)
   for (const text of [serialized, formatted]) {
     expect(text).not.toContain('private')
     expect(text).not.toContain('password')
     expect(text).not.toContain('http:')
-    expect(text).not.toContain('12323')
+    expect(text).not.toContain('user:password')
     expect(text).not.toContain('4321')
     expect(text).not.toContain('instance-secret')
     expect(text).not.toContain('account-secret')
@@ -40,6 +41,8 @@ test('复制文本不包含路径 URL 账号实例或凭据', () => {
   }
   expect(formatted).toContain('本机引擎进程: 是')
   expect(formatted).toContain('图形模式: software')
+  expect(formatted).toContain('实际或尝试端口: 12323')
+  expect(summary).not.toHaveProperty('engineError')
 })
 
 test('远端及复用引擎不能误报为本应用拥有的本机进程', () => {
