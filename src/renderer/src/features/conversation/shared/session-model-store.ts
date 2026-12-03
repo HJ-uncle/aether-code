@@ -13,6 +13,8 @@ export interface SessionComposerModelInput {
   configuredModelId?: string
   runId?: string
   selection?: SessionModelSelection | null
+  /** An unavailable draft choice must remain distinct from following the default. */
+  draftModelId?: string
   defaultModelId: string
 }
 
@@ -81,6 +83,7 @@ export function resolveSessionComposerModel({
   configuredModelId,
   runId,
   selection,
+  draftModelId,
   defaultModelId
 }: SessionComposerModelInput): string {
   if (selection?.modelId &&
@@ -89,5 +92,5 @@ export function resolveSessionComposerModel({
   }
   // An existing run with an unknown requested model must not silently change it.
   const requestedModelId = configuredModelId === '当前配置 of AI' ? undefined : configuredModelId
-  return requestedModelId || (runId ? '' : defaultModelId)
+  return requestedModelId || (runId ? '' : draftModelId || defaultModelId)
 }

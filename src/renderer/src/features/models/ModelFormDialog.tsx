@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import {
   PROVIDERS,
   detectCapabilities,
@@ -35,8 +35,11 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   const [existingToEdit, setExistingToEdit] = useState<EngineModel | undefined>()
   const editingModel = model ?? existingToEdit
   const isEdit = Boolean(editingModel)
+  const repairingCredential = editingModel?.credentialStatus === 'unavailable'
+  const apiKeyInput = useRef<HTMLInputElement>(null)
   const { models, loading } = useModels()
   const conflictId = useId()
+  const providerSelectId = useId()
   const modelIdInput = useRef<HTMLInputElement>(null)
   const displayNameInput = useRef<HTMLInputElement>(null)
   const feedbackRef = useRef<HTMLDivElement>(null)
@@ -54,12 +57,17 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   const [caps, setCaps] = useState<ModelCapabilities | null>(null)
   const duplicate = !isEdit ? findModelConflict(models, form) : undefined
   const hasConflict = !isEdit && Boolean(duplicate || serverConflict)
+  useLayoutEffect(() => {
+    // The first text box is optional; keyboard users should start with the required choice.
+    if (show && repairingCredential) apiKeyInput.current?.focus()
+    else if (show && !isEdit) document.getElementById(providerSelectId)?.focus({ preventScroll: true })
+  }, [show, isEdit, repairingCredential, providerSelectId])
   useEffect(() => {
     if (serverConflict && !saving) modelIdInput.current?.focus()
   }, [serverConflict, saving])
   useEffect(() => {
-    if (existingToEdit) displayNameInput.current?.focus()
-  }, [existingToEdit])
+    if (existingToEdit && !repairingCredential) displayNameInput.current?.focus()
+  }, [existingToEdit, repairingCredential])
   useEffect(() => {
     // Footer actions remain reachable while the feedback is below the fold.
     if (testResult || caps || error) feedbackRef.current?.scrollIntoView({ block: 'nearest' })
@@ -76,6 +84,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     setTestResult(null)
     setError(null)
     if (next.modelId !== undefined || next.provider !== undefined) setServerConflict(null)
+    if (next.modelId !== undefined || next.baseUrl !== undefined || next.apiFormat !== undefined) setCaps(null)
   }
 
   /** 切换 Provider 时同步推荐 baseUrl（仅当当前值仍是上一个 Provider 的默认值） */
@@ -91,6 +100,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     setTestResult(null)
     setError(null)
     setServerConflict(null)
+    setCaps(null)
   }
 
   const editExisting = (): void => {
@@ -114,8 +124,10 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   }
 
   // 表单校验：与服务端规则保持一致，提前拦截避免无谓请求
+  const needsProvider = !isEdit && !form.provider
+  const identityHint = needsProvider ? '请先选择供应商' : !form.modelId.trim() ? '请填写模型 ID' : null
   const validation = useMemo((): string | null => {
-    if (!form.modelId.trim()) return '请填写模型 ID'
+    if (identityHint) return identityHint
     if (!form.baseUrl.trim()) return '请填写接口地址'
     try {
       const url = new URL(form.baseUrl.trim())
@@ -124,7 +136,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     } catch {
       return '接口地址格式不正确'
     }
-    if (!isEdit) {
+    if (!isEdit || repairingCredential) {
       if (!form.apiKey.trim()) return '请填写 API Key'
       if (form.apiKey.trim().length < 16) return 'API Key 至少 16 个字符'
     } else if (form.apiKey.trim() && form.apiKey.trim().length < 16) {
@@ -136,7 +148,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       return error instanceof Error ? error.message : '上下文窗口无效'
     }
     return null
-  }, [form, isEdit])
+  }, [form, isEdit, repairingCredential, identityHint])
 
   const runTest = async (): Promise<void> => {
     if (validation) {
@@ -164,8 +176,8 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   }
 
   const runDetect = async (): Promise<void> => {
-    if (!form.modelId.trim()) {
-      setError('请先填写模型 ID')
+    if (identityHint) {
+      setError(identityHint)
       return
     }
     try {
@@ -197,6 +209,10 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
 
   const save = async (): Promise<void> => {
     if (saveInFlight.current) return
+    if (needsProvider) {
+      document.getElementById(providerSelectId)?.focus()
+      return
+    }
     if (hasConflict) {
       modelIdInput.current?.focus()
       return
@@ -249,10 +265,10 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       footer={
         <>
           <div className="model-form__secondary-actions">
-            <button type="button" className="btn" disabled={testing || saving} onClick={() => void runTest()}>
+            <button type="button" className="btn" disabled={testing || saving || Boolean(validation)} title={validation ?? undefined} onClick={() => void runTest()}>
               {testing ? '测试中…' : '测试连接'}
             </button>
-            <button type="button" className="btn" disabled={saving} onClick={() => void runDetect()}>
+            <button type="button" className="btn" disabled={saving || Boolean(identityHint)} title={identityHint ?? undefined} onClick={() => void runDetect()}>
               检测能力
             </button>
           </div>
@@ -275,11 +291,13 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       onClose={onClose}
     >
       <SettingsGroup title="基本信息">
-        <SettingsRow label="服务商" description={providerMeta?.hint}>
+        <SettingsRow label="供应商" description={providerMeta?.hint ?? (needsProvider ? '自建网关可选「自定义」。' : undefined)}>
           <Select
             className="sg__select-field"
             panelClassName="model-form__popover"
-            ariaLabel="服务商"
+            id={providerSelectId}
+            ariaLabel="供应商"
+            triggerLabel={form.provider ? undefined : isEdit ? '未设置' : '选择供应商'}
             value={form.provider}
             disabled={isEdit || saving}
             options={PROVIDERS.map((item) => ({ value: item.value, label: item.label }))}
@@ -303,7 +321,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             ref={modelIdInput}
             className="field__input sg__input sg__input--wide"
             value={form.modelId}
-            placeholder="如 deepseek-chat"
+            placeholder="供应商提供的模型 ID"
             aria-label="模型 ID"
             aria-invalid={hasConflict || undefined}
             aria-describedby={hasConflict ? conflictId : undefined}
@@ -341,14 +359,14 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             value={form.baseUrl}
             aria-label="接口地址"
             disabled={saving}
-            placeholder="https://api.deepseek.com"
+            placeholder="输入完整的接口地址"
             onChange={(event) => patch({ baseUrl: event.target.value })}
             onKeyDown={submitOnEnter}
           />
         </SettingsRow>
         <SettingsRow
           label="API 格式"
-          description="默认按服务商和地址识别；第三方网关可手动指定，以所选格式为准"
+          description="默认按供应商和地址识别；第三方网关可手动指定，以所选格式为准"
         >
           <Select
             className="sg__select-field"
@@ -368,16 +386,17 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
         </SettingsRow>
         <SettingsRow
           label="API Key"
-          description={isEdit ? '仅在更换密钥时填写，留空表示不修改' : undefined}
+          description={repairingCredential ? '原密钥无法使用。填写新的 API Key 后保存，即可继续使用这个模型。' : isEdit ? '仅在更换密钥时填写，留空表示不修改' : undefined}
         >
           <input
             className="field__input sg__input sg__input--wide"
             type="password"
             aria-label="API Key"
+            ref={apiKeyInput}
             disabled={saving}
             value={form.apiKey}
             placeholder={
-              isEdit ? `留空表示不修改（当前 ${editingModel?.apiKey || '未设置'}）` : '以 sk- 开头的密钥'
+              repairingCredential ? '输入新的 API Key' : isEdit ? `留空表示不修改（当前 ${editingModel?.apiKey || '未设置'}）` : '输入 API Key'
             }
             onChange={(event) => patch({ apiKey: event.target.value })}
             onKeyDown={submitOnEnter}
@@ -405,7 +424,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
         </SettingsRow>
         <SettingsRow
           label="思考模式"
-          description="开启后引擎会注入推理参数（DeepSeek 走 reasoning_effort，Qwen 走 enable_thinking）；模型不支持时按默认行为处理"
+          description="默认跟随模型；开启时按供应商支持的方式请求推理。"
         >
           <div role="group" aria-label="思考能力">
             <Segmented

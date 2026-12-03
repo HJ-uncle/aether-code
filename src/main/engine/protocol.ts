@@ -190,6 +190,7 @@ const REMOTE_READ_ROUTES = [
   // reach the same remote owner to observe later-page children without SSE.
   /^\/api\/v1\/subagent\/(?:capabilities|discovery)$/,
   /^\/api\/v1\/collaboration\/capabilities$/,
+  /^\/api\/v1\/model-gateways\/(?:capabilities|models)$/,
   /^\/api\/v1\/collaboration\/roots\/[^/?#]+\/(?:controller-context|controller-receipts\/[^/?#]+)$/,
   /^\/api\/v1\/collaboration\/roots\/[^/?#]+\/participants\/[^/?#]+\/receipts$/,
   /^\/api\/v1\/subagent\/runs\/[a-zA-Z0-9_-]+\/tools(?:\/[a-zA-Z0-9_-]+)?$/,
@@ -217,6 +218,7 @@ const REMOTE_CHAT_ROUTES = [
   /^\/api\/v1\/chat(?:\/cancel)?$/,
   /^\/api\/v1\/utility\/chat$/,
   /^\/api\/v1\/models(?:\/detect-capabilities|\/[a-zA-Z0-9_-]+\/test)?$/,
+  /^\/api\/v1\/model-gateways\/import$/,
   /^\/api\/v1\/subagent\/cancel$/,
   /^\/api\/v1\/collaboration\/roots\/[^/?#]+\/messages$/,
   /^\/api\/v1\/subagent\/runs\/[a-zA-Z0-9_-]+\/cancel$/,

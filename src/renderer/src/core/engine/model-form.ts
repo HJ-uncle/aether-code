@@ -56,10 +56,10 @@ function contextWindowText(value: number): string {
 /** Form choices describe manual overrides, never inferred/resolved defaults. */
 export function initialModelForm(model?: EngineModel): ModelFormState {
   return {
-    provider: model?.provider ?? 'deepseek',
+    provider: model?.provider ?? '',
     displayName: model?.displayName ?? '',
     modelId: model?.modelId ?? '',
-    baseUrl: model?.baseUrl ?? 'https://api.deepseek.com',
+    baseUrl: model?.baseUrl ?? '',
     apiFormat: model?.apiFormat ?? 'auto',
     apiKey: '',
     vision: choice(model?.capabilityOverrides?.vision),

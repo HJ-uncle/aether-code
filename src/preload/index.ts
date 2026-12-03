@@ -1,4 +1,5 @@
-import { contextBridge, ipcRenderer, webFrame } from 'electron'
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
+import type { CodexCatalogLookup } from '../shared/model-catalog-import'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isTrustedWorkbenchUrl } from '../shared/workbench-url'
@@ -317,6 +318,11 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.settingsClearRemoteToken)
   },
 
+  modelImport: {
+    // A synthesized browser File has no disk path. It cannot authorize a sibling read.
+    readCodexCatalog: (config: File, reference: string): Promise<CodexCatalogLookup> =>
+      ipcRenderer.invoke(IPC.invoke.modelImportReadCatalog, webUtils.getPathForFile(config), reference)
+  },
   /**
    * 文件系统（IDE 本地实现）。
    * 主进程侧有「工作区根目录白名单」校验，未授权的路径会被拒绝。

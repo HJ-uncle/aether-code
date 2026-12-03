@@ -61,6 +61,7 @@ export const IPC = {
     fsPickFolder: 'fs:pick-folder',
     /** Native file chooser for the read-only external document viewer. */
     fsPickFile: 'fs:pick-file',
+    modelImportReadCatalog: 'model-import:read-catalog',
     fsAllowRoot: 'fs:allow-root',
     fsReadDir: 'fs:read-dir',
     fsReadFile: 'fs:read-file',

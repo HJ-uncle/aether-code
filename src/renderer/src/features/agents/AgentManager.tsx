@@ -3,6 +3,7 @@ import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
+import { isSelectableModel } from '@renderer/core/engine/model-selection'
 import { useModels } from '@renderer/core/engine/model-store'
 import { listKnowledgeBases, type KnowledgeBase } from '@renderer/core/engine/knowledge'
 import { sessionWorkspaceQuery } from '@renderer/core/workspace/fs-client'
@@ -1065,7 +1066,7 @@ export function AgentManager({
                     panelClassName="work-agent-manager__model-panel"
                     options={[
                       { value: '', label: '使用任务模型' },
-                      ...models.map((model) => ({
+                      ...models.filter(isSelectableModel).map((model) => ({
                         value: model.id,
                         label: model.displayName || model.modelId
                       })),

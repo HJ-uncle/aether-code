@@ -12,9 +12,11 @@ import { PROVIDERS, type EngineModel } from '@renderer/core/engine/models'
 import { Select, type SelectAction, type SelectOption } from '@renderer/ui/Select'
 import { ModelFormDialog } from './ModelFormDialog'
 import './model-picker.css'
+import { isSelectableModel, selectionValue } from '@renderer/core/engine/model-selection'
+import { modelPickerHint, modelPickerPresentation } from './model-picker-state'
 
 export interface ModelPickerProps {
-  /** Empty selects the mode controller's default; old stored record IDs remain readable. */
+  /** Empty selects the mode controller's default; unavailable historical IDs remain visibly unavailable. */
   value: string
   disabled?: boolean
   onChange: (modelId: string) => void
@@ -26,10 +28,6 @@ export interface ModelPickerProps {
   scopeKey?: string
   /** Only a model confirmed by the request controller belongs here, never models[0]. */
   defaultModelId?: string
-}
-
-function findModel(models: EngineModel[], value: string): EngineModel | undefined {
-  return value ? models.find((model) => model.modelId === value || model.id === value) : undefined
 }
 
 function displayName(model: EngineModel | undefined, fallback: string): string {
@@ -58,7 +56,7 @@ function ModelDetails({ model }: { model: EngineModel }): JSX.Element {
   const tokens = (value: number): string => `${value.toLocaleString('en-US')} tokens`
   if (effectiveWindow) facts.push([configuredWindow === effectiveWindow ? '上下文' : '有效上下文', tokens(effectiveWindow)])
   if (configuredWindow && configuredWindow !== effectiveWindow) facts.push([effectiveWindow ? '模型上下文' : '上下文', tokens(configuredWindow)])
-  if (model.apiFormat) facts.push(['接口格式', { auto: '自动识别', openai: 'OpenAI 兼容', anthropic: 'Anthropic' }[model.apiFormat]])
+  if (model.apiFormat) facts.push(['接口格式', { auto: '自动识别', openai: 'OpenAI 兼容', anthropic: 'Anthropic', 'openai-responses': 'OpenAI Responses' }[model.apiFormat]])
   if (model.version?.trim()) facts.push(['版本', model.version.trim()])
   return <div className="model-picker-detail">
     <div className="model-picker-detail__header">
@@ -111,31 +109,21 @@ export function ModelPicker({
     setAdding(false)
   }
 
-  const current = findModel(models, value)
-  const defaultModel = findModel(models, defaultModelId?.trim() ?? '')
-  const displayedModel = current ?? (!value ? defaultModel : undefined)
-  // A confirmed default is a read-only reflection of the request controller,
-  // not a synthetic menu item or a reason to change the stored selection.
-  const selectedValue = current?.modelId ?? (value || defaultModel?.modelId || '')
-  const label = displayedModel ? displayName(displayedModel, displayedModel.modelId) : value || '选择模型'
-  const selectedDescription = displayedModel ? `${label} · ${providerName(displayedModel)}` : label
-
-  // Multiple records can share a model ID. The engine resolves its first matching
-  // record, so don't expose duplicate values whose selection cannot be distinguished.
-  const uniqueModels = models.filter(
-    (model, index) => models.findIndex((item) => item.modelId === model.modelId) === index
+  const { missingSelection, needsCredential, displayedModel, selectedValue, label, selectedDescription } =
+    modelPickerPresentation(models, value, defaultModelId, loaded)
+  // Legacy records keep their bare IDs. Gateway records have their own stable
+  // configuration IDs, so equal upstream names on different gateways coexist.
+  const selectable = models.filter(isSelectableModel)
+  const uniqueModels = selectable.filter(
+    (model, index) => selectable.findIndex((item) => selectionValue(item) === selectionValue(model)) === index
   )
   const options: SelectOption[] = uniqueModels.map((model) => ({
-    value: model.modelId,
+    value: selectionValue(model),
     label: displayName(model, model.modelId),
     description: providerName(model),
     detail: <ModelDetails model={model} />,
     detailLabel: `${displayName(model, model.modelId)}详情`
   }))
-  // An old conversation may reference a removed model or a request-only endpoint.
-  // Preserve the selection visibly instead of silently switching its next request.
-  if (value && !current)
-    options.unshift({ value, label: value, description: '当前会话模型 · 尚未在模型列表中配置' })
 
   const handleOpen = useCallback(
     (open: boolean): void => {
@@ -159,14 +147,7 @@ export function ModelPicker({
     { id: 'add', label: '添加模型', icon: 'plus', onSelect: () => setAdding(true) },
     { id: 'manage', label: '管理模型', icon: 'settings', onSelect: onManage }
   ]
-  const hint =
-    loading && !loaded
-      ? '正在加载模型…'
-      : error
-        ? `模型列表加载失败：${error}`
-        : !models.length
-          ? '还没有配置模型，可在下方添加或管理。'
-          : undefined
+  const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectable.length, needsCredential, needsRepairCount: models.length - selectable.length })
 
   return (
     <>
@@ -176,9 +157,9 @@ export function ModelPicker({
         panelClassName="model-select-menu"
         value={selectedValue}
         options={options}
-        triggerLabel={label}
+        triggerLabel={error && !displayedModel ? '模型列表未就绪' : label}
         compactTriggerLabel="模型"
-        title={selectedDescription}
+        title={error && !displayedModel ? '暂时无法读取模型列表' : selectedDescription}
         ariaLabel={ariaLabel}
         placement="up"
         align="end"

@@ -42,6 +42,7 @@ import { onEngineLog } from './engine/logger'
 import { createEngineLogBatcher } from './engine/log-batch'
 import * as fileService from './fs/file-service'
 import { watchDocuments } from './fs/document-watch'
+import { readSelectedCodexCatalog } from './fs/codex-catalog-import'
 import * as gitService from './git/git-service'
 import { mainGitLeaseStatus, recoverMainGitLease } from './git/git-operation'
 import { repositoryFailureMetadata } from './git/repository-lease'
@@ -618,6 +619,10 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     // 记住选择，下次启动可直接恢复并保持授权
     if (folder) updateSettings({ lastFolder: folder })
     return folder
+  })
+  ipcMain.handle(IPC.invoke.modelImportReadCatalog, (event, config: unknown, reference: unknown) => {
+    assertTrustedRenderer(event, '导入模型清单')
+    return readSelectedCodexCatalog(config, reference)
   })
   ipcMain.handle(IPC.invoke.fsPickFile, event => fileService.pickFile(BrowserWindow.fromWebContents(event.sender)))
   ipcMain.handle(IPC.invoke.fsAllowRoot, (_event, root: string) => fileService.allowRoot(root))

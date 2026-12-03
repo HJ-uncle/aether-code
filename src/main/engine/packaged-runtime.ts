@@ -16,7 +16,7 @@ function copyMissing(source: string, target: string): void {
   }
 }
 
-export function preparePackagedRuntime(root: string, userData: string, workspaceOverride?: string): { cwd: string; env: Record<string, string> } {
+export function preparePackagedRuntime(root: string, userData: string): { cwd: string; env: Record<string, string> } {
   const state = join(userData, 'engine', 'state')
   const skills = join(userData, 'engine', 'skills')
   // Keep the desktop launcher on the same launch contract as the terminal
@@ -30,7 +30,7 @@ export function preparePackagedRuntime(root: string, userData: string, workspace
   copyMissing(seed, skills)
   return { cwd: state, env: {
     NODE_ENV: 'production',
-    WORKSPACE_ROOT: workspaceOverride?.trim() ? workspaceOverride : join(state, 'workspace'),
+    WORKSPACE_ROOT: join(state, 'workspace'),
     QA_LOG_DIR: join(state, 'logs', 'qa'),
     AETHER_GLOBAL_DIR: globalDir,
     AETHER_ASSOCIATED_DB: join(globalDir, 'state', 'associations.db'),

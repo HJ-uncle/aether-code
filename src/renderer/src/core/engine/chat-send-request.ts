@@ -27,6 +27,7 @@ export async function dispatchChatRequest(
     agentId: options.agentId || undefined,
     collaborators: options.collaborators,
     model: options.model || undefined,
+    ...(options.modelRef ? { modelRef: options.modelRef } : {}),
     knowledgeBases: options.knowledgeBases,
     skills: options.skills,
     mcpServers: options.mcpServers,

@@ -73,9 +73,9 @@ function assertMutationScope(scope: MutationScope): void {
 }
 
 /** 拉取模型列表。同一来源的并发读取合并，但保存前的读取不能复用。 */
-export function refreshModels(): Promise<void> {
+export function refreshModels(force = false): Promise<void> {
   const source = getEngineSource()
-  if (inflight && inflightSource === source) return inflight
+  if (inflight && inflightSource === source && !force) return inflight
   if (inflight) invalidateReads()
 
   const epoch = generation
@@ -88,6 +88,7 @@ export function refreshModels(): Promise<void> {
       if (!current()) return
       setState({
         loading: false,
+        loaded: true,
         error: err instanceof Error ? err.message : String(err)
       })
     })

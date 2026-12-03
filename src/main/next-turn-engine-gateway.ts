@@ -266,18 +266,28 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const paths = current.root.workspacePaths
     if (scope.source.mode === 'embedded') for (const path of paths) this.port.allowed(path)
     const selectedModel = envelope.model.kind === 'explicit' ? envelope.model.modelId : envelope.model.observedModelId
+    let modelRef: string | undefined
+    let upstreamModelId: string | undefined
     if (selectedModel) {
       const models = await this.request<unknown>(facts, 'GET', '/models')
       const list = Array.isArray(models) ? models : models && typeof models === 'object' && 'models' in models ? (models as { models: unknown }).models : null
-      if (!Array.isArray(list) || !list.some(item => item && typeof item === 'object' && (!('isEnabled' in item) || item.isEnabled !== false) && ('id' in item && item.id === selectedModel || 'modelId' in item && item.modelId === selectedModel))) fail('排队时选择的模型已不可用，请删除该消息并重新选择模型后排队')
+      if (!Array.isArray(list)) fail('排队时选择的模型已不可用，请删除该消息并重新选择模型后排队')
+      const gateway = list.find(item => item && typeof item === 'object' && 'id' in item && item.id === selectedModel && 'provider' in item && typeof item.provider === 'string' && item.provider.startsWith('gateway:') && (!('isEnabled' in item) || item.isEnabled !== false)) as { modelId?: unknown } | undefined
+      if (gateway) {
+        if (typeof gateway.modelId !== 'string' || !gateway.modelId) fail('网关模型配置无效，请重新导入或选择模型')
+        modelRef = selectedModel
+        upstreamModelId = gateway.modelId
+      } else if (!list.some(item => item && typeof item === 'object' && (!('isEnabled' in item) || item.isEnabled !== false) && 'modelId' in item && item.modelId === selectedModel && !('provider' in item && typeof item.provider === 'string' && item.provider.startsWith('gateway:')))) fail('排队时选择的模型已不可用，请删除该消息并重新选择模型后排队')
     }
+
     for (const file of envelope.attachments) {
       const bytes = await this.fileBytes(scope, file.path, file.bytes, paths)
       if (bytes.length !== file.bytes || hash(bytes) !== file.sha256) fail('队列附件丢失或已改变，未发送消息')
     }
     const prepared = buildAgentMentionMessage(envelope.draft.text, envelope.draft.mentions)
     const body: Record<string, unknown> = { sessionId: scope.taskId, message: prepared.message }
-    if (selectedModel) body.model = selectedModel
+    if (selectedModel) body.model = upstreamModelId ?? selectedModel
+    if (modelRef) body.modelRef = modelRef
     if (envelope.agent.primaryAgentId) body.agentId = envelope.agent.primaryAgentId
     if (envelope.agent.collaborators.length) body.collaborators = structuredClone(envelope.agent.collaborators)
     if (paths.length) body.workspacePaths = [...paths]

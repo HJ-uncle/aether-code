@@ -52,7 +52,7 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   // are safe to forward; local paths, inline skill contents and inline MCP
   // credentials remain deliberately stripped from remote requests.
   const allowed = [
-    'message', 'sessionId', 'agentId', 'model', 'subagentModel', 'utilityModel',
+    'message', 'sessionId', 'agentId', 'model', 'modelRef', 'subagentModel', 'utilityModel',
     'thinkingMode', 'memoryScope', 'runId', 'skills', 'mcpServers', 'knowledgeBases', 'toolkits',
     'allowedTools', 'ragTopK', 'collaborators'
   ]

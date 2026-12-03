@@ -5,6 +5,7 @@ import { buildMentionMessage, parseMentionContent, userMessageDraft, type Mentio
 import { loadChatDraftState, saveChatDraft, saveChatDraftForSubmission } from '../src/renderer/src/features/conversation/shared/draft-store'
 import { dispatchChatRequest } from '../src/renderer/src/core/engine/chat-send-request'
 import { replayMessages } from '../src/renderer/src/core/engine/chat-history'
+import { displayHistoryAttachments, isImageAttachment } from '../src/renderer/src/core/engine/chat-attachments'
 import { serializeMessages } from '../src/renderer/src/features/conversation/shared/message-export'
 import { remoteAttachmentsForRequest, rememberRemoteAttachment, clearRemoteAttachments } from '../src/main/engine/remote-attachments'
 import { mergeQueueAttachmentReferences, remapQueueAttachmentReferences } from '../src/shared/queue-attachment-references'
@@ -84,6 +85,33 @@ test('history and export retain original filenames and frozen labels', () => {
   expect(exported).toContain('检查 图1')
   expect(exported).toContain(`图1：${file.name}（${file.path}）`)
   expect(exported).not.toContain('aether-refs')
+})
+
+test('live and snapshot history tolerate malformed attachments without losing valid image metadata', () => {
+  const malformed = { name: file.path, displayName: file.name, type: 42, size: file.size, attachmentId: file.attachmentId, referenceLabel: file.referenceLabel }
+  const input: unknown = [{ ...malformed, type: file.type }, null, { name: 42 }, malformed, { displayName: 'missing path' }]
+  expect(displayHistoryAttachments(input)).toEqual([file, { ...file, type: '' }])
+  expect(displayHistoryAttachments({ file })).toEqual([])
+  expect(isImageAttachment({ type: 42 })).toBe(false)
+  for (const attachments of [input, {}, [null], [malformed]]) {
+    const message = replayMessages([{ id: 'user', role: 'user', content: '', metadata: { attachments } as never }])[0]
+    expect(message.id).toBe('user')
+    expect(message.content).toBe('')
+    if (attachments === input) {
+      expect(message.attachments).toEqual([file, { ...file, type: '' }])
+      expect(message.attachmentUnavailable).toBe(false)
+    } else if (Array.isArray(attachments) && attachments[0] === malformed) {
+      expect(message.attachments).toEqual([{ ...file, type: '' }])
+    } else {
+      expect(message.attachments).toEqual([])
+      expect(message.attachmentUnavailable).toBe(true)
+    }
+  }
+  const validOnly = replayMessages([{ id: 'image', role: 'user', content: '', metadata: { attachments: [{ ...malformed, type: file.type }] } }])[0]
+  expect(validOnly.attachments).toEqual([file])
+  expect(validOnly.attachmentUnavailable).toBe(false)
+  const empty = replayMessages([{ id: 'empty', role: 'user', content: '', metadata: { attachments: [] } }])[0]
+  expect(empty.attachmentUnavailable).toBe(false)
 })
 
 function receipt(id: string, path: string, hash = 'a'.repeat(64)): QueueAttachmentReceipt {

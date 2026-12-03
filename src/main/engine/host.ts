@@ -407,12 +407,9 @@ export class EngineHost extends EventEmitter {
     this.patch({ startupStage: 'port' })
     const preferredPort = getSettings().preferredPort || PREFERRED_PORT
     this.patch({ preferredPort })
-    // The renderer persists the selected local project in lastFolder. Pass it
-    // into the shared Engine launch contract so embedded startup reads the
-    // same project .ae/aether.json as the CLI instead of its private scratch
-    // directory. The scratch directory remains the cwd for packaged assets.
-    const selectedWorkspace = getSettings().lastFolder?.trim() || undefined
-    const runtimeConfig = runtimeEnvironment(runtime, selectedWorkspace)
+    // Restoring the project selects its configuration; the engine keeps session
+    // storage under userData and binds the selected folder per conversation.
+    const runtimeConfig = runtimeEnvironment(runtime, getSettings().lastFolder)
     const secret = ensureEncryptionKey()
     // Legacy model databases are never opened during normal Engine startup.
     // Model configuration is file-backed in the shared ~/.aether contract;
@@ -450,6 +447,8 @@ export class EngineHost extends EventEmitter {
           AETHER_ENGINE_HOST: '127.0.0.1',
           // Only a process started here receives the desktop-owner capability;
           // adopted and remote transports keep their existing account boundary.
+          // AETHER_DESKTOP_OWNED also protects the preserved credential key
+          // from a workspace .env while loading the Engine launch contract.
           AETHER_DESKTOP_OWNED: '1',
           // Embedded instances are owned by this desktop process and protected
           // by the random instance token. Preserve an explicit operator setting.

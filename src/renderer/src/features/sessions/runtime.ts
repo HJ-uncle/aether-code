@@ -4,7 +4,8 @@ import { sessionTaskTitle } from './task-title'
 import { consumedSessionResourcePatch, sessionResourceSelection } from '../workspace/resource-selection'
 import { useChat, type ChatAttachment, type ChatMessage, type SendOptions } from '@renderer/core/engine/useChat'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
-import { useModels } from '@renderer/core/engine/model-store'
+import { getModelState, useModels } from '@renderer/core/engine/model-store'
+import { resolveCatalogModel, resolveSubmissionModel } from '@renderer/core/engine/model-selection'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from '@renderer/core/engine/chat-recovery'
 import {
   assertEngineSource,
@@ -166,9 +167,11 @@ export function useSessionController() {
   const epoch = getEngineSource()
   const state = useSessionState(source)
   const chat = useChat({ commandOwner: 'work' })
-  const { models } = useModels()
-  // Older Work drafts stored database IDs; requests and both pickers use model IDs.
-  const canonicalModelId = useCallback((value: string): string => models.find(model => model.id === value || model.modelId === value)?.modelId ?? value, [models])
+  const { models, loaded: modelsLoaded } = useModels()
+  // Older drafts stored database IDs. Imported gateways retain their exact
+  // configuration ID; only legacy records collapse to an upstream model ID.
+  const canonicalModelId = useCallback((value: string): string =>
+    resolveCatalogModel({ models, loaded: modelsLoaded }, value).value, [models, modelsLoaded])
   const activeTask = state.tasks.find((task) => task.id === state.activeTaskId) ?? null
   const activeId = activeTask?.id ?? null
   const selectedView = useMemo(() => ({ epoch, activeId }), [epoch, activeId])
@@ -189,12 +192,16 @@ export function useSessionController() {
     configuredModelId: chat.sessionModel?.modelId,
     runId: chat.sessionModel?.runId,
     selection: modelSelection,
-    defaultModelId: canonicalModelId(activeTask.modelId || settings.lastModelId)
+    draftModelId: activeTask.modelId,
+    defaultModelId: canonicalModelId(settings.lastModelId)
   }) : activeTask?.modelId ?? state.homeModelId
   const modelId = canonicalModelId(resolvedModelId)
   // Work's default follows its configured client model, then the Agent/engine.
   // Keep this explicit empty choice separate from unknown restored run models.
   const requestModelId = useDefaultModelSelection ? defaultModelSelection?.clientDefault ? canonicalModelId(settings.lastModelId) : '' : modelId
+  // A catalog refresh can invalidate a saved choice. Keep that reference in the
+  // picker and task metadata; only a configured model belongs in the request.
+  const rememberedModelId = requestModelId || resolvedModelId
   const followsEngineDefault = Boolean(useDefaultModelSelection ? !defaultModelSelection?.clientDefault :
     sessionModelReady && chat.sessionModel?.runId && !modelId)
   const agentId = activeTask ? activeTask.agentId ?? '' : state.homeAgentId
@@ -318,8 +325,8 @@ export function useSessionController() {
     // An external/cron run can change its requested model without touching Work
     // metadata. Persist the resolved selection so the next request and restart
     // follow that run, retaining a local unsent choice anchored to the same run.
-    updateTask(activeId, { modelId: requestModelId })
-  }, [activeId, sessionModelReady, epoch, requestModelId, updateTask])
+    updateTask(activeId, { modelId: rememberedModelId })
+  }, [activeId, sessionModelReady, epoch, rememberedModelId, updateTask])
 
   const probeAuthorityRef = useRef({ selectedId: activeId, selectedLive: false })
   probeAuthorityRef.current = {
@@ -374,23 +381,35 @@ export function useSessionController() {
   }, [engineReady, epoch, source, updateTask])
 
   const optionsFor = useCallback(
-    (task: SessionTask): SendOptions => ({
-      sessionId: task.id,
-      model: (task.id === activeId && sessionModelReady ? requestModelId : canonicalModelId(task.modelId || settings.lastModelId)) || undefined,
-      workspacePaths: task.workspacePath ? [task.workspacePath] : undefined,
-      attachments: task.attachments,
-      thinkingMode: requestedThinkingMode(thinkingFor(task.id)),
-      subagentModel: settings.subagentModelId || undefined,
-      utilityModel: settings.utilityModelId || undefined,
-      agentId: task.agentId || undefined,
-      skills: sessionResourceSelection(task.resources, 'skills'),
-      mcpServers: sessionResourceSelection(task.resources, 'mcpServers'),
-      knowledgeBases: sessionResourceSelection(task.resources, 'knowledgeBases'),
-      toolkits: task.resources?.toolkits
-      // The engine resolves global preferences and this session's override at
-      // admission. A cached legacy scope must not overwrite those settings.
-    }),
-    [source, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, canonicalModelId, activeId, sessionModelReady, requestModelId]
+    (task: SessionTask, { queueModel, activeRun = false }: { queueModel?: string; activeRun?: boolean } = {}): SendOptions => {
+      const active = task.id === activeId && sessionModelReady
+      const explicit = queueModel ?? (active ? resolvedModelId : task.modelId)
+      const inherited = queueModel !== undefined ? '' : active ? requestModelId : settings.lastModelId
+      // Answering an already-admitted run does not select a new model. All new
+      // turns check the current catalog before binding a workspace or saving a queue entry.
+      const reference = activeRun ? resolveCatalogModel(getModelState(), explicit || inherited)
+        : resolveSubmissionModel(getModelState(), explicit, inherited)
+      const selected = reference.value || undefined
+      const gateway = reference.model?.provider.startsWith('gateway:') ? reference.model : undefined
+      return {
+        sessionId: task.id,
+        model: gateway?.modelId ?? selected,
+        modelRef: gateway ? selected : undefined,
+        workspacePaths: task.workspacePath ? [task.workspacePath] : undefined,
+        attachments: task.attachments,
+        thinkingMode: requestedThinkingMode(thinkingFor(task.id)),
+        subagentModel: settings.subagentModelId || undefined,
+        utilityModel: settings.utilityModelId || undefined,
+        agentId: task.agentId || undefined,
+        skills: sessionResourceSelection(task.resources, 'skills'),
+        mcpServers: sessionResourceSelection(task.resources, 'mcpServers'),
+        knowledgeBases: sessionResourceSelection(task.resources, 'knowledgeBases'),
+        toolkits: task.resources?.toolkits
+        // The engine resolves global preferences and this session's override at
+        // admission. A cached legacy scope must not overwrite those settings.
+      }
+    },
+    [source, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, activeId, sessionModelReady, resolvedModelId, requestModelId]
   )
 
   /**
@@ -415,12 +434,13 @@ export function useSessionController() {
     const task = getSessionState(source).tasks.find(item => item.id === activeId)
     if (task) assertTaskNotArchived(source, task.id)
     if (!task || preparing || restartBlockingRef.current || uploadCount > 0 || !isHistoryReady(task.id)) throw new Error('任务或附件尚未就绪，草稿已保留')
-    const originalDraft = getSessionDraft(source, task.id), options = optionsFor(task), pendingAttachments = [...task.attachments]
-    const sentAttachments = freezeAttachmentReferences(draftAttachments(pendingAttachments, task.sources, mentions))
     const queuedModel = nextModel?.source === source && nextModel.taskId === task.id ? nextModel.modelId : undefined
+    const options = optionsFor(task, { queueModel: queuedModel })
+    const originalDraft = getSessionDraft(source, task.id), pendingAttachments = [...task.attachments]
+    const sentAttachments = freezeAttachmentReferences(draftAttachments(pendingAttachments, task.sources, mentions))
     const resources = (ids: string[] | undefined): SessionQueueDraft['resources']['skills'] => ids === undefined ? { kind: 'inherit' }
       : ids.length ? { kind: 'override', ids: [...ids] } : { kind: 'none' }
-    const chosen = queuedModel === undefined ? options.model : canonicalModelId(queuedModel)
+    const chosen = options.modelRef ?? options.model
     const submission: SessionQueueDraft = {
       draft: queuedDraft(text, mentions, draftRevision),
       model: chosen ? { kind: 'explicit', modelId: chosen } : { kind: 'engine-default' },
@@ -452,6 +472,7 @@ export function useSessionController() {
       // must not turn into a cross-task or cross-turn composer lock.
       if (getSessionState(source).activeTaskId !== task.id || hasSessionWork(task.id) || restartBlockingRef.current ||
         deletingTaskKeysRef.current.has(`${source}\0${task.id}`)) return
+      const selectedOptions = optionsFor(task)
       const originalDraft = getSessionDraft(source, task.id)
       setError(null)
       // Authenticated Work sessions start on a private scratch root until an
@@ -485,7 +506,7 @@ export function useSessionController() {
         const prepared = buildSessionAgentMessage(text, mentions)
         const delegation = collaborators ?? prepared.collaborators
         const sendTaskSnapshot = { ...task, attachments: sentAttachments }
-        const sendOptions = await optionsWithWorkspaceBinding(sendTaskSnapshot, optionsFor(sendTaskSnapshot))
+        const sendOptions = await optionsWithWorkspaceBinding(sendTaskSnapshot, { ...selectedOptions, attachments: sentAttachments })
         const onAdmitted = (): void => {
           submission.admitted = true
           // A rejected request keeps its complete draft. Admission consumes only
@@ -735,6 +756,8 @@ export function useSessionController() {
       }
       const current = getSessionState(source)
       const fromHome = text !== undefined
+      const initialModel = fromHome ? resolveSubmissionModel(getModelState(), current.homeModelId, settings.lastModelId).value
+        : current.homeModelId || canonicalModelId(settings.lastModelId)
       const draft = text ?? ''
       const id = (fromHome ? current.homeSessionId : null) ?? 'work-' + crypto.randomUUID()
       const now = Date.now()
@@ -747,7 +770,7 @@ export function useSessionController() {
         updatedAt: now,
         // A null selection belongs to this session’s scratch directory, including on remote engines.
         workspacePath: projectPath ?? current.homeWorkspacePath,
-        modelId: current.homeModelId || settings.lastModelId,
+        modelId: initialModel,
         attachments: fromHome ? current.homeAttachments : [],
         sources: fromHome ? current.homeSources : [],
         agentId: fromHome ? current.homeAgentId || undefined : undefined,
@@ -765,7 +788,7 @@ export function useSessionController() {
       }))
       return id
     },
-    [source, epoch, settings.lastModelId]
+    [source, epoch, settings.lastModelId, canonicalModelId]
   )
 
   const createProjectTask = useCallback(async (path: string): Promise<string | undefined> => {
@@ -996,7 +1019,7 @@ export function useSessionController() {
       if (activeTask && ['running', 'waiting'].includes(activeTask.status)) return
       if (activeId) {
         if (!sessionModelReady) return
-        const canonical = canonicalModelId(next)
+        const canonical = canonicalModelId(next) || next
         const selection = canonical ? { modelId: canonical, anchorRunId: chat.sessionModel?.runId } : null
         const defaultSelection = canonical ? null : { anchorRunId: chat.sessionModel?.runId, clientDefault: !followsEngineDefault }
         setSelectedModel({ source, id: activeId, selection, defaultSelection })
@@ -1374,7 +1397,7 @@ export function useSessionController() {
       invalidateStatusProbe(activeTask.id)
       setError(null)
       try {
-        await chatRespond(requestId, values, await optionsWithWorkspaceBinding(activeTask, optionsFor(activeTask)))
+        await chatRespond(requestId, values, await optionsWithWorkspaceBinding(activeTask, optionsFor(activeTask, { activeRun: true })))
       } catch (cause) {
         // The pending card owns this interaction's error and recovery action.
         // Re-throw so it can offer a real response retry instead of leaving a
@@ -1861,6 +1884,7 @@ export function useSessionController() {
     thinkingMode,
     setThinkingMode,
     modelId,
+    pickerModelId: resolvedModelId,
     defaultModelId: followsEngineDefault ? '' : canonicalModelId(settings.lastModelId || agentIdentity.model),
     defaultModelSource: followsEngineDefault ? undefined : settings.lastModelId ? '客户端默认' : agentIdentity.model ? 'Agent 配置' : undefined,
     models,
@@ -1877,8 +1901,8 @@ export function useSessionController() {
     nextTurnQueue,
     restartPending,
     enqueueNextTurn,
-    nextQueueModelId: nextModel?.source === source && nextModel.taskId === activeId ? nextModel.modelId : modelId,
-    setNextQueueModel: (value: string) => { if (activeId) setNextModel({ source, taskId: activeId, modelId: canonicalModelId(value) }) },
+    nextQueueModelId: nextModel?.source === source && nextModel.taskId === activeId ? nextModel.modelId : resolvedModelId,
+    setNextQueueModel: (value: string) => { if (activeId) setNextModel({ source, taskId: activeId, modelId: canonicalModelId(value) || value }) },
     workspaceRunId,
     currentRun,
     contextCompaction: restored && chat.sessionModel?.source === epoch && chat.sessionModel.sessionId === activeId ? chat.sessionModel.compaction : undefined,

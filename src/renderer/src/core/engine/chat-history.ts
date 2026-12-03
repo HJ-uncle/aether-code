@@ -4,6 +4,7 @@ import { mergeFileChanges } from './tool-file-changes'
 import { normalizeFinalResult } from '@shared/final-result'
 import { normalizePublishedChildReference } from './published-child-recovery'
 import { normalizeRootFollowupMessage } from './root-followup-message'
+import { displayHistoryAttachments } from './chat-attachments'
 import type { ChatMessage, TimelineItem, ToolActivity } from './useChat'
 import type { SubagentRun } from '@shared/subagent'
 import {
@@ -239,6 +240,8 @@ export function replayMessages(rows: EngineHistoryRow[]): ChatMessage[] {
       const rowRunId = row.metadata?.runId ?? row.metadata?.rootRunId
     const attemptId = row.metadata?.attemptId ?? row.metadata?.rootAttemptId
       const collaborationOrigin = peerDeliveryOrigin(row)
+      const suppliedAttachments = row.metadata?.attachments
+      const attachments = suppliedAttachments !== undefined ? displayHistoryAttachments(suppliedAttachments) : undefined
       result.push({
         id: row.id || newId(),
         role: 'user',
@@ -247,11 +250,7 @@ export function replayMessages(rows: EngineHistoryRow[]): ChatMessage[] {
         rootFollowup: normalizeRootFollowupMessage(row),
         content: collaborationOrigin?.body ?? extractText(row.content),
         ...(collaborationOrigin ? { collaborationOrigin } : {}),
-        attachments: row.metadata?.attachments?.map(file => ({ path: file.name,
-          name: file.displayName || file.name.replace(/\\/g, '/').split('/').at(-1) || file.name,
-          type: file.type || '', size: file.size ?? 0,
-          ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
-          ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}) })),
+        ...(attachments !== undefined ? { attachments, attachmentUnavailable: attachments.length === 0 && (!Array.isArray(suppliedAttachments) || suppliedAttachments.length > 0) } : {}),
         thinking: '',
         tools: [],
         items: [],

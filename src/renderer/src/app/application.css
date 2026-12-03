@@ -941,6 +941,10 @@
   gap: 6px;
   max-width: 100%;
 }
+.work-message__attachments-unavailable {
+  color: var(--warn);
+  font-size: 12px;
+}
 .work-message__actions {
   display: flex;
   align-items: center;

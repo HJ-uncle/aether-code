@@ -126,6 +126,7 @@ async function setWindow(width: number, height: number): Promise<void> {
 async function setAppearance(appearance: 'light' | 'dark', mode: Mode): Promise<void> {
   await selectMode(mode)
   await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^打开设置/ }).click()
   const settings = settingsSurface(mode)
   await settings.getByRole('tab', { name: '外观', exact: true }).click()
   await settings.getByRole('radio', { name: appearance === 'dark' ? '深色' : '浅色', exact: true }).click()
@@ -231,9 +232,30 @@ test.describe.serial('模型选择器', () => {
     }
   })
 
+  test('同名网关模型按配置 ID 保留，旧手动模型选择不变', async () => {
+    catalog = [...configuredModels,
+      { ...model('gateway-record-one', 'shared-model', '网关一', 'gateway:one'), apiKey: '', apiFormat: 'openai-responses' },
+      { ...model('gateway-record-two', 'shared-model', '网关二', 'gateway:two'), apiKey: '', apiFormat: 'openai-responses' }]
+    const settings = await manageModels('work')
+    await settings.getByRole('button', { name: '刷新', exact: true }).click()
+    await expect(settings.getByRole('button', { name: '编辑', exact: true })).toHaveCount(4)
+    await expect(settings.getByRole('button', { name: /^测试网关模型/ })).toHaveCount(2)
+    await closeSettings('work')
+    await openPicker('work')
+    await expect(options()).toHaveCount(5)
+    await options().filter({ has: page.getByText('网关二', { exact: true }) }).click()
+    await expect.poll(() => selection(sessionId)).toEqual({ modelId: 'gateway-record-two', anchorRunId: `root-${sessionId}` })
+    await openPicker('work')
+    await expect(options().filter({ has: page.getByText('网关二', { exact: true }) })).toHaveAttribute('aria-current', 'true')
+    await closePicker()
+  })
+
   test('详情可移入阅读，键盘聚焦与选择更新当前模型并关闭菜单', async () => {
     for (const mode of ['work'] as const) {
       const trigger = await openPicker(mode), alpha = options().filter({ has: page.getByText('深度推理', { exact: true }) })
+      await alpha.click()
+      await expect.poll(() => selection(sessionId)).toEqual({ modelId: alphaId, anchorRunId: `root-${sessionId}` })
+      await openPicker(mode)
       await alpha.hover(); const info = detail('深度推理'); await expect(info).toBeVisible()
       await expect(info).toContainText('128,000 tokens'); await expect(info).toContainText('200,000 tokens')
       await expect(info).toContainText('2026-11'); await expect(info).toContainText('OpenAI 兼容')

@@ -16,6 +16,7 @@ import {
   contextPresentationLimit
 } from '@renderer/features/conversation/shared/context-presentation'
 import { DEFAULT_CONTEXT_WINDOW_BUDGET } from '@renderer/core/engine/models'
+import { UnavailableSessionModelError } from '@renderer/core/engine/model-selection'
 import { ModelPicker } from '@renderer/features/models/ModelPicker'
 import { preserveMentions, userMessageDraft } from '@renderer/features/conversation/shared/mention-context'
 import { RootFollowupDelivery, RootFollowupFeedback, useRootFollowup } from '@renderer/features/conversation/shared/RootFollowup'
@@ -205,7 +206,15 @@ export function Composer({
       queueIntent ? controller.enqueueNextTurn(draft, mentionsRef.current, draftRevisionRef.current) : home
         ? controller.createTask(draft, mentionsRef.current)
         : controller.send(draft, mentionsRef.current)
-    ).catch(reportError).finally(() => setSendingDraft(false))
+    ).catch((cause: unknown) => {
+      if (cause instanceof UnavailableSessionModelError) toast.info(cause.message)
+      else if (ipcErrorMessage(cause).includes('The private workspace root or its parent cannot be selected')) {
+        toast.info('这个目录用于存放会话，不能用作项目工作区。请选择项目文件夹，或清除工作区选择后再发送。草稿已保留。')
+      } else {
+        reportError(cause)
+        toast.error('未能确认提交。请检查会话状态及工作区后再试。')
+      }
+    }).finally(() => setSendingDraft(false))
   }
   extensionHandler.current = (action, args) => {
     if (action === 'get' || action === 'composer.get') return { text: draftLiveRef.current, mentions: mentionsRef.current, sessionId: extensionContext.sessionId }
@@ -535,7 +544,7 @@ export function Composer({
                 active={true}
                 scopeKey={controller.activeTask?.id ?? 'home'}
                 ariaLabel="使用的模型"
-                value={queueIntent ? controller.nextQueueModelId : controller.modelId}
+                value={queueIntent ? controller.nextQueueModelId : controller.pickerModelId}
                 defaultModelId={controller.defaultModelId}
                 onChange={queueIntent ? controller.setNextQueueModel : controller.setModel}
                 disabled={

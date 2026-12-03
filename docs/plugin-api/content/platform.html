@@ -303,6 +303,7 @@ type AgentPending = {
 <p><strong>模型参数：</strong><code>thinking</code>、<code>reasoningEffort</code>、<code>temperature</code>（0–2）和 <code>maxTokens</code>（正整数，最多 1,000,000）只影响本次调用；实际输出仍受模型上下文和任务预算限制。续跑省略这些字段时继承原调用，显式传入则更新本次调用。模型不支持某参数时由适配器按兼容策略处理。</p>
 <p><strong>返回：</strong>任务接纳后的快照，返回不代表任务已完成。用 <code>runId</code> 查询后续状态。接续会创建新 <code>runId</code>，复用原 <code>childSessionId</code> 和上下文；要求原工作区仍匹配，可调整身份、提示词、挂载与工具配置，实际执行始终检查当前授权和用户禁用名单。</p>
 <p><strong>运行策略：</strong>不增加插件专属 Agent 并发配额或任务时限。Agent 复用平台工具注册、模型执行与安全检查。工作区变化、插件停用或撤销授权会阻止后续执行。调用使用正常模型额度。</p>
+<p><strong>配置故障：</strong>平台保存的模型凭据无法解密时，任务会失败，不会把配置当成未填写或自动改用其他模型。保留原配置并恢复原来的引擎加密配置；确实更换过加密配置时，需要由用户在模型设置中重新填写 API Key。插件不需要保存或处理模型密钥。</p>
 <p><strong>工具授权：</strong><code>agents.manage</code> 管理任务；<code>engine.tools</code> 开放下方六类、35 个内置工具，执行沿用绑定会话的安全策略。<code>agents.tools()</code> 返回准确名称、参数及可用性；未授权或已禁用的工具不会提供给模型。</p>
 <p>内置工具仅包含文件、命令、交互与计划、搜索、子代理、Skill。工具按需加载，检查 <code>available</code> 和 <code>reason</code> 了解当前授权与调用入口状态。Office、浏览器、工作台和成果工具不在插件 Agent 的内置范围中。</p>
 <p>插件 Agent 拥有独立的执行与会话记录，工作区继承绑定会话。其子代理遵循相同工具范围、用户禁用名单和当前授权。插件代码可直接使用已授权的 <code>$AE</code> 接口读取会话、知识库或设置，再把所需内容放入 <code>task</code>；这些接口不会自动包装成 Agent 工具。</p>

@@ -1,13 +1,66 @@
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
-import { removeModel, useModels } from '@renderer/core/engine/model-store'
+import { refreshModels, removeModel, useModels } from '@renderer/core/engine/model-store'
+import { isLegacyCatalogCredentialError, isSelectableModel } from '@renderer/core/engine/model-selection'
+import { testModel, type EngineModel } from '@renderer/core/engine/models'
+import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { Icon } from '@renderer/ui/icons'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
 import { SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import { ModelFormDialog } from './ModelFormDialog'
+import { ModelGatewayImportDialog } from './ModelGatewayImportDialog'
+import { readGatewayImportFile, readPickedModelCatalog, type ModelGatewayImportFile } from './model-gateway-import-file'
 import { SubagentConcurrencySetting } from './SubagentConcurrencySetting'
 import '../settings/settings-pages.css'
+
+function ModelRowLabel({ model }: { model: EngineModel }): JSX.Element {
+  return <>{model.displayName?.trim() || model.modelId}<span className="model-row__provider">{model.provider}</span></>
+}
+
+function GatewayModelRow({ model }: { model: EngineModel }): JSX.Element {
+  const name = model.displayName?.trim() || model.modelId
+  const resultId = useId()
+  const testing = useRef(false)
+  const [state, setState] = useState<{ kind: 'idle' | 'testing' } | { kind: 'ok' | 'error'; message: string }>({ kind: 'idle' })
+  const test = async (): Promise<void> => {
+    if (testing.current) return
+    testing.current = true
+    setState({ kind: 'testing' })
+    try {
+      const result = await testModel(model.id)
+      if (!result.success) throw new Error(result.error?.trim())
+      const elapsed = typeof result.latency === 'number' && Number.isFinite(result.latency) ? `（${result.latency} ms）` : ''
+      setState({ kind: 'ok', message: `连接正常${elapsed}` })
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : ''
+      setState({ kind: 'error', message: detail ? `连接失败：${detail}` : '连接失败，请检查网关地址和凭据。' })
+    } finally {
+      testing.current = false
+    }
+  }
+  const result = 'message' in state ? state : null
+  return (
+    <SettingsRow
+      ariaLabel={`网关模型 ${name}（${model.provider.slice('gateway:'.length)}）`}
+      label={<>
+        <ModelRowLabel model={model} />
+        <span className="model-row__details">
+          <span className="sg__row-desc">网关 · {model.baseUrl}</span>
+          {result ? <span id={resultId} role={result.kind === 'ok' ? 'status' : 'alert'} className={`model-row__test-result model-row__test-result--${result.kind}`}>
+            <Icon name={result.kind === 'ok' ? 'check' : 'alert-circle'} size={13} />
+            <span>{result.message}</span>
+          </span> : null}
+        </span>
+      </>}
+    >
+      <button type="button" className="btn btn--sm" aria-label={`测试网关模型 ${name}`} aria-describedby={result ? resultId : undefined}
+        disabled={state.kind === 'testing'} title="连接地址和凭据由所属网关统一管理" onClick={() => void test()}>
+        {state.kind === 'testing' ? '测试中…' : '测试连接'}
+      </button>
+    </SettingsRow>
+  )
+}
 
 /**
  * 模型管理页
@@ -19,9 +72,16 @@ import '../settings/settings-pages.css'
  */
 export function ModelsSettingsView(): JSX.Element {
   const { ready, settings, updateSettings } = useApp()
+  const engineSource = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const { models, loading, error, loaded, refresh } = useModels()
   const [editing, setEditing] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [importFile, setImportFile] = useState<ModelGatewayImportFile | null>(null)
+  const importFileInput = useRef<HTMLInputElement>(null)
+  const catalogFileInput = useRef<HTMLInputElement>(null)
+  const readVersion = useRef(0)
+  const [importNotice, setImportNotice] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
@@ -30,6 +90,48 @@ export function ModelsSettingsView(): JSX.Element {
   }, [ready, loaded, loading, refresh])
 
   const editingModel = models.find((model) => model.id === editing)
+  const assignableModels = models.filter(model => isSelectableModel(model) && !model.provider.startsWith('gateway:'))
+
+  const chooseImportFile = (): void => {
+    if (busyId) return
+    importFileInput.current?.click()
+  }
+
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0]
+    // 允许连续两次选择同一个文件，避免修正配置后点击“重新选择”没有 change 事件。
+    event.target.value = ''
+    if (!file) return
+
+    const version = ++readVersion.current
+    setImportFile({ fileName: file.name, reading: true })
+    setImporting(true)
+    const selected = await readGatewayImportFile(file)
+    if (version === readVersion.current) setImportFile(selected)
+  }
+
+  const handleCatalogFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file || !importFile?.catalog) return
+    const version = ++readVersion.current
+    const config = importFile
+    setImportFile({ ...config, reading: true })
+    const catalog = await readPickedModelCatalog(file)
+    if (version === readVersion.current) setImportFile({ ...config, reading: false, catalog })
+  }
+
+  const closeImport = (): void => {
+    ++readVersion.current
+    setImporting(false)
+    setImportFile(null)
+  }
+
+  const loadNotice = !error ? null
+    : isLegacyCatalogCredentialError(error) ? '引擎读取旧模型密钥时中断。请使用配套新版引擎；已保存的模型无需再次导入。'
+    : importNotice ? '模型列表暂时无法刷新。请点击「刷新」重新读取，无需再次导入。'
+    : models.length ? '模型列表刷新失败，当前仍显示上次读取的配置。'
+    : '暂时无法读取模型配置。请检查引擎连接后重试。'
 
   const guard = async (id: string, action: () => Promise<void>): Promise<void> => {
     setBusyId(id)
@@ -52,43 +154,51 @@ export function ModelsSettingsView(): JSX.Element {
           type="button"
           className="btn btn--primary"
           disabled={!ready}
-          onClick={() => setAdding(true)}
+          onClick={() => { setImportNotice(null); setAdding(true) }}
         >
           <Icon name="plus" size={16} />
           添加模型
         </button>
-        <button type="button" className="btn" disabled={!ready || loading} onClick={() => void refresh()}>
+        <button type="button" className="btn" disabled={!ready} onClick={() => { setImportNotice(null); chooseImportFile() }}>
+          导入网关
+        </button>
+        <input
+          ref={importFileInput}
+          className="model-gateway-import__input"
+          type="file"
+          hidden
+          accept=".toml,.json,application/toml,application/json"
+          aria-label="选择网关配置文件"
+          onChange={event => { void handleImportFile(event) }}
+        />
+        <input ref={catalogFileInput} className="model-gateway-import__input" type="file" hidden
+          accept=".json,application/json" aria-label="选择 Codex 模型清单文件" onChange={event => { void handleCatalogFile(event) }} />
+        <button type="button" className="btn" disabled={!ready || loading} onClick={() => { void refresh() }}>
           刷新
         </button>
       </div>
 
-      {error ? <div className="notice notice--error">{error}</div> : null}
-      {actionError ? <div className="notice notice--error">{actionError}</div> : null}
+      {importNotice ? <div className="notice notice--ok" role="status">{importNotice}</div> : null}
+      {loadNotice ? <div className="notice">{loadNotice}</div> : null}
+      {actionError ? <div className="notice notice--error" role="alert">{actionError}</div> : null}
 
-      {loading && !loaded ? (
+      {loading && (!loaded || !models.length) ? (
         <div className="settings-view__saved">加载中…</div>
-      ) : models.length === 0 && ready ? (
+      ) : models.length === 0 && ready && !error ? (
         <div className="notice">尚未配置模型，请先添加模型。</div>
       ) : models.length > 0 ? (
         <SettingsGroup title="已配置的模型">
-          {models.map((model) => (
-            <SettingsRow
-              key={model.id}
-              label={
-                <>
-                  {model.displayName?.trim() || model.modelId}
-                  <span className="model-row__provider">{model.provider}</span>
-                </>
-              }
-              description={`${model.baseUrl} · key ${model.apiKey || '未设置'}`}
-            >
+          {models.map((model) => model.provider.startsWith('gateway:') ? (
+            <GatewayModelRow key={`${engineSource}:${model.id}`} model={model} />
+          ) : (
+            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={model.credentialStatus === 'unavailable' ? `${model.baseUrl} · 密钥需更新` : `${model.baseUrl} · key ${model.apiKey || '未设置'}`}>
               <button
                 type="button"
                 className="btn btn--sm"
                 disabled={busyId === model.id}
                 onClick={() => setEditing(model.id)}
               >
-                编辑
+                {model.credentialStatus === 'unavailable' ? '更新密钥' : '编辑'}
               </button>
               <button
                 type="button"
@@ -131,12 +241,12 @@ export function ModelsSettingsView(): JSX.Element {
             className="sg__select-field"
             title="子代理使用的模型"
             width={240}
-            disabled={!ready || models.length === 0}
+            disabled={!ready || (!assignableModels.length && !settings.subagentModelId)}
             value={settings.subagentModelId}
             onChange={(value) => void updateSettings({ subagentModelId: value })}
             options={[
               { value: '', label: '跟随主对话模型' },
-              ...models.map((model) => ({
+              ...assignableModels.map((model) => ({
                 value: model.modelId,
                 label: model.displayName?.trim() || model.modelId
               }))
@@ -151,12 +261,12 @@ export function ModelsSettingsView(): JSX.Element {
             className="sg__select-field"
             title="轻任务使用的模型"
             width={240}
-            disabled={!ready || models.length === 0}
+            disabled={!ready || (!assignableModels.length && !settings.utilityModelId)}
             value={settings.utilityModelId}
             onChange={(value) => void updateSettings({ utilityModelId: value })}
             options={[
               { value: '', label: '跟随主对话模型' },
-              ...models.map((model) => ({
+              ...assignableModels.map((model) => ({
                 value: model.modelId,
                 label: model.displayName?.trim() || model.modelId
               }))
@@ -170,12 +280,22 @@ export function ModelsSettingsView(): JSX.Element {
       <SettingsGroup title="说明">
         <SettingsContent>
           <p className="sg__note">
-            密钥由引擎使用本机 ENCRYPTION_KEY 加密后存入库中，界面只显示尾号。 若更换过
-            ENCRYPTION_KEY 导致解密失败，请用「编辑」重新填写密钥。
+            已保存的密钥只显示尾号。标有「密钥需更新」的模型可以在原记录上重新填写密钥，其他模型可继续使用。
           </p>
         </SettingsContent>
       </SettingsGroup>
 
+      {importing && importFile ? <ModelGatewayImportDialog
+        file={importFile}
+        onChooseFile={chooseImportFile}
+        onChooseCatalog={() => catalogFileInput.current?.click()}
+        onClose={closeImport}
+        onImported={message => {
+          closeImport()
+          setImportNotice(message)
+          void refreshModels(true)
+        }}
+      /> : null}
       {adding ? (
         <ModelFormDialog onClose={() => setAdding(false)} />
       ) : editingModel ? (

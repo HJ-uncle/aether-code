@@ -95,7 +95,13 @@ const server = createServer((request, response) => { void (async () => {
     attempt = `attempt-${ordinal}-initial`
     roots.push(current); projection.length = 0
     const user: EngineHistoryRow = { id: current.userMessageId, role: 'user', content: String(input.message), createdAt: now,
-      conversationId: current.turnId, metadata: { rootRunId: current.runId, turnId: current.turnId } }
+
+      conversationId: current.turnId, metadata: { rootRunId: current.runId, turnId: current.turnId,
+        ...(String(input.message) === 'ATTACHMENT_REGRESSION' ? { attachments: [
+          { name: '.ae/attachments/valid.png', displayName: '有效图片.png', type: 'image/png', size: 1 },
+          { name: '.ae/attachments/degraded.png', displayName: '合成图片.png', type: 42, size: 1, attachmentId: 'synthetic-image', referenceLabel: '图1' },
+          null, { displayName: '缺少路径' }
+        ] } : {}) } }
     const assistant: EngineHistoryRow = { id: current.assistantMessageId, role: 'assistant', content: '', createdAt: now + 1,
       conversationId: current.turnId, metadata: { rootRunId: current.runId, turnId: current.turnId } }
     history.push(user, assistant)
@@ -172,6 +178,8 @@ function finishRun(): void {
   activeStream.end('data: [DONE]\n\n'); activeStream = undefined
 }
 
+test.describe.configure({ mode: 'serial' })
+
 test.beforeAll(async () => {
   await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing fixture port')
@@ -209,11 +217,71 @@ test.afterAll(async () => {
   }
 })
 
+test('空正文图片的异常回传不会清空工作台，合法图片保留且降级文件可显示', async () => {
+  await work().getByRole('button', { name: '新任务', exact: true }).click()
+  await work().getByRole('textbox', { name: '任务目标', exact: true }).fill('ATTACHMENT_REGRESSION')
+  await work().getByRole('button', { name: '开始任务', exact: true }).click()
+  await expect.poll(() => chats.length).toBe(1)
+  await expect(conversation().locator('.work-message--user .message__bubble')).toContainText('ATTACHMENT_REGRESSION')
+  const user = history.find(row => row.id === current!.userMessageId)!
+  const originalAttachments = user.metadata!.attachments
+  await expect(composer()).toBeEditable()
+  user.content = ''; user.metadata!.attachments = originalAttachments
+  const setAttachments = (value: unknown): void => {
+    publish({ userMessage: { ...user, metadata: { ...user.metadata, attachments: value } } as ChatSsePayload['userMessage'] })
+  }
+  setAttachments(originalAttachments)
+  await expect(conversation().locator('.work-message--user')).toHaveCount(1)
+  await expect(conversation().locator('.work-message--user').getByText('合成图片.png', { exact: true })).toContainText('合成图片.png')
+  await expect(conversation().getByRole('button', { name: '查看 有效图片.png', exact: true })).toHaveCount(1)
+  await expect(conversation().locator('.work-message--user .message__bubble')).toHaveCount(0)
+  await expect(conversation()).toContainText('FOLLOW_ACTIVE_1')
+  await expect(conversation().getByRole('status').filter({ hasText: '附件不可用' })).toHaveCount(0)
+  await expect(composer()).toBeEditable()
+  await expect(page.locator('#root')).not.toBeEmpty()
+  setAttachments({ unexpected: true })
+  await expect(conversation().getByRole('status').filter({ hasText: '附件不可用' })).toBeVisible()
+  await expect(conversation().locator('.work-message--user').getByText('合成图片.png', { exact: true })).toHaveCount(0)
+  await expect(conversation().locator('.work-message--user .message__bubble')).toHaveCount(0)
+  setAttachments([null, { displayName: '缺少路径' }])
+  await expect(conversation().getByRole('status').filter({ hasText: '附件不可用' })).toHaveCount(1)
+  setAttachments(originalAttachments)
+  // Restore the actual mixed fixture rather than the malformed replacement.
+  setAttachments([
+    { name: '.ae/attachments/valid.png', displayName: '有效图片.png', type: 'image/png', size: 1 },
+    { name: '.ae/attachments/degraded.png', displayName: '合成图片.png', type: 42, size: 1 },
+    null
+  ])
+  await expect(conversation().getByRole('button', { name: '查看 有效图片.png', exact: true })).toHaveCount(1)
+  await expect(conversation().locator('.work-message--user').getByText('合成图片.png', { exact: true })).toContainText('合成图片.png')
+  appendContent('：异常附件后的助手回复仍可见。')
+  await expect(conversation()).toContainText('异常附件后的助手回复仍可见。')
+  // Archive rows retain their strict MIME contract. The snapshot reader must
+  // tolerate the same projection that the live stream accepted.
+  user.metadata!.attachments = [
+    { name: '.ae/attachments/valid.png', displayName: '有效图片.png', type: 'image/png', size: 1 },
+    { name: '.ae/attachments/degraded.png', displayName: '合成图片.png', type: 42, size: 1 },
+    null
+  ]
+  projection.push({ userMessage: user })
+  finishRun()
+  await page.reload()
+  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(conversation().getByRole('button', { name: '查看 有效图片.png', exact: true })).toHaveCount(1)
+  await expect(conversation().locator('.work-message--user').getByText('合成图片.png', { exact: true })).toContainText('合成图片.png')
+  await expect(conversation().locator('.work-message--user .message__bubble')).toHaveCount(0)
+  await expect(conversation()).toContainText('任务已完成，补充只处理一次。')
+  await expect(composer()).toBeEditable()
+  history.length = 0; roots.length = 0; projection.length = 0; chats.length = 0; requests.length = 0; current = undefined
+  await work().getByRole('button', { name: '新任务', exact: true }).click()
+})
+
 test('审批等待禁用立即补充，恢复后草稿只发一次且使用新 attempt，下一轮不重发', async ({}, info) => {
   await work().getByRole('button', { name: '新任务', exact: true }).click()
   await work().getByRole('textbox', { name: '任务目标', exact: true }).fill('启动审批等待补充的隔离验收')
   await work().getByRole('button', { name: '开始任务', exact: true }).click()
   await expect(conversation()).toContainText('FOLLOW_ACTIVE_1')
+  await expect(conversation().locator('.work-message--user .message__bubble')).toContainText('启动审批等待补充的隔离验收')
   await expect.poll(() => requests.filter(item => item.path.endsWith('/collaboration/capabilities')).length).toBeGreaterThan(0)
   requestPermission()
   const card = conversation().locator('.work-pending')

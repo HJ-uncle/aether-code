@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { parseEngineManifest, type EngineManifest } from './protocol'
@@ -154,16 +154,23 @@ export function requireLocalRuntime(): ResolvedRuntime {
     : '此客户端缺少本机引擎所需组件，请安装包含本机引擎的完整 Aether 客户端。' + external)
 }
 
-export function runtimeEnvironment(runtime: ResolvedRuntime, workspaceOverride?: string): { cwd: string; env: Record<string, string> } {
+export function runtimeEnvironment(runtime: ResolvedRuntime, selectedProject?: string): { cwd: string; env: Record<string, string> } {
   const standalone = runtime.source === 'bundled' || runtime.source === 'imported'
+  const userData = app.getPath('userData')
   const config = standalone
-    ? preparePackagedRuntime(runtime.root, app.getPath('userData'), workspaceOverride)
-    : developmentRuntimeEnvironment(runtime.entryPath, app.getPath('userData'), workspaceOverride ?? process.env.WORKSPACE_ROOT)
+    ? preparePackagedRuntime(runtime.root, userData)
+    : developmentRuntimeEnvironment(runtime.entryPath, userData)
+  const project = selectedProject?.trim()
+  const privateRoot = config.env.WORKSPACE_ROOT
   const globalDir = process.env.AETHER_GLOBAL_DIR?.trim() || config.env.AETHER_GLOBAL_DIR || engineGlobalDir()
   const stateDir = join(globalDir, 'state')
   return { cwd: config.cwd, env: {
     ...config.env,
     ...inheritedLaunchContract(),
+    // Old engines still use WORKSPACE_ROOT for session storage. Only paired engines
+    // consume the separate project hint for their startup .env and .ae configuration.
+    AETHER_DESKTOP_PROJECT_CONFIG_ROOT: project && isAbsolute(project) ? resolve(project) : privateRoot,
+    ...(process.env.AETHER_WORKSPACE_ROOT !== undefined ? { AETHER_WORKSPACE_ROOT: privateRoot } : {}),
     AETHER_GLOBAL_DIR: globalDir,
     AETHER_ASSOCIATED_DB: process.env.AETHER_ASSOCIATED_DB?.trim() || join(stateDir, 'associations.db'),
     AETHER_HISTORY_DATA_DIR: process.env.AETHER_HISTORY_DATA_DIR?.trim() || engineHistoryDataDir(),

@@ -143,12 +143,15 @@ await $AE.ui.editor.reveal({ line: 12, column: 1 })
 </tr>
 <tr>
 <td><code>ui.composer.submit()</code></td>
-<td>按输入框当前可用动作提交，返回 <code>{ dispatched: true }</code></td>
+<td>把当前提交动作交给输入框，返回 <code>{ dispatched: true }</code>。这不是模型接收请求的回执。</td>
 </tr>
 </tbody></table>
 <pre><code class="language-js">await $AE.ui.composer.insert(&#39;\n请同时检查无障碍支持。&#39;)
+// 在用户确认提交时调用；由输入框处理草稿，不要自行清空或重试。
+await $AE.ui.composer.submit()
 </code></pre>
-<p><code>insert</code> 不按光标位置插入。<code>submit</code> 表示提交动作已派发，不代表模型已经完成；草稿不可提交或目标已关闭时会报错。当前 API 不提供创建附件或自定义引用标签的方法。</p>
+<p>若会话中明确选择的模型已不可用，开始任务、发送新一轮或排到下一轮时，输入框会保留草稿并提示用户重新选择，不会改用其他模型。若该模型的密钥需要更新，用户可以在模型设置中修复原记录，也可以直接选择其他可用模型。若选中的目录包含引擎的会话存储目录，输入框也会保留草稿并提示用户更换工作区。插件收到派发回执后无需自动重试。提交按钮不可用或目标已关闭时，调用会报错。</p>
+<p><code>insert</code> 不按光标位置插入。当前 API 不提供创建附件或自定义引用标签的方法。</p>
 <h2 id="page-environment">页面环境</h2>
 <p>页面不需要导入 SDK。脚本、样式内联，图片用 data URL 或页面生成的 blob；页面不直接请求外网，网络操作放到插件工具中。表单提交事件应调用 <code>event.preventDefault()</code>，再调用 SDK。</p>
 <p>页面在独立沙箱中运行，没有 Electron IPC、宿主组件或任意本地文件访问。平台内置浏览器的插件标签复用同一页面环境；普通 HTTP/HTTPS 标签不会注入 <code>$AE</code>，也不能通过输入插件页面地址获得身份。停用、修订替换或切换引擎后，旧页面和延迟回执会失效；页面关闭会释放事件订阅并取消页面拥有的流式请求。</p>

@@ -36,7 +36,7 @@ export interface ModelCapabilities {
 export type CapabilityOverridePatch = {
   [Key in keyof ModelCapabilities]?: ModelCapabilities[Key] | null
 }
-export type ModelApiFormat = 'auto' | 'openai' | 'anthropic'
+export type ModelApiFormat = 'auto' | 'openai' | 'anthropic' | 'openai-responses'
 
 export type UpdateModelInput = Partial<
   Pick<EngineModel, 'isEnabled' | 'displayName' | 'baseUrl' | 'apiFormat'>
@@ -50,6 +50,8 @@ export interface EngineModel {
   tenantId: string
   provider: string
   modelId: string
+  /** An unreadable saved credential needs repair; the record is still editable. */
+  credentialStatus?: 'unavailable'
   /** 脱敏后的 key，形如 `...abcd` */
   apiKey: string
   baseUrl: string

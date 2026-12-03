@@ -19,6 +19,33 @@ async function open(page: Page, file = 'index.html'): Promise<void> {
   await expect(page.locator('main h1')).toBeVisible()
 }
 
+test('输入框提交的回执说明可通过离线深链查看，含模型失效时的草稿处理', async () => {
+  const context = await browser.newContext({ javaScriptEnabled: false })
+  const page = await context.newPage()
+  try {
+    await page.goto(`${href('page.html')}#composer`)
+    await expect(page.locator('h2:target')).toHaveText('ui.composer')
+    const submit = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'ui.composer.submit()', exact: true }) })
+    await expect(submit).toContainText('{ dispatched: true }')
+    await expect(submit).toContainText('不是模型接收请求的回执')
+    const recovery = page.locator('main p').filter({ hasText: '模型已不可用' })
+    await expect(recovery).toContainText('保留草稿')
+    await expect(recovery).toContainText('在模型设置中修复原记录')
+    await expect(recovery).toContainText('重新选择')
+    await expect(recovery).toContainText('不会改用其他模型')
+  } finally { await context.close() }
+})
+
+test('模型清单导入在用户设置中确认，不扩展插件的模型读取权限', async () => {
+  const page = await browser.newPage({ javaScriptEnabled: false })
+  try {
+    await open(page, 'permissions.html')
+    const permission = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'models.read', exact: true }) })
+    await expect(permission).toContainText('用户可只选其中几项')
+    await expect(permission).toContainText('不能读取配置文件、模型清单原文或网关凭据')
+  } finally { await page.close() }
+})
+
 test('全部 HTML 离线可读，导航与页内链接有效，内容无需 JavaScript', async () => {
   const context = await browser.newContext({ javaScriptEnabled: false })
   const page = await context.newPage()

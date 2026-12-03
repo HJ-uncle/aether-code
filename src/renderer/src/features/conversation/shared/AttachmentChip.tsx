@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'rea
 import { readFile, readSessionFile } from '@renderer/core/workspace/fs-client'
 import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
+import { isImageAttachment } from '@renderer/core/engine/chat-attachments'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
 import { ImageViewerDialog } from './ImageViewerDialog'
@@ -28,7 +29,7 @@ export function useAttachmentImageSrc(root: string | null, file: ChatAttachment,
     // Restored drafts mount before the engine snapshot; a failed early read
     // must not leave a permanent placeholder once the connection is ready.
     if (sessionId && !ready) return
-    if ((root || sessionId) && file.type.startsWith('image/')) {
+    if ((root || sessionId) && isImageAttachment(file)) {
       const request = sessionId ? readSessionFile(sessionId, file.path, root) : readFile(resolveChatPath(file.path, root)?.filePath ?? file.path)
       void request
         .then((result) => {
@@ -60,7 +61,7 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
   sessionId?: string
 }): JSX.Element {
   const { file, src: initialSrc } = preview
-  const isImage = file.type.startsWith('image/')
+  const isImage = isImageAttachment(file)
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
   const identity = JSON.stringify([source, ready, root, sessionId, file.path, file.type])
@@ -113,7 +114,7 @@ export function AttachmentChip({
   referenceLabel?: string
   disabled?: boolean
 }): JSX.Element {
-  const isImage = file.type.startsWith('image/')
+  const isImage = isImageAttachment(file)
   const isText =
     !isImage &&
     (file.type.startsWith('text/') ||

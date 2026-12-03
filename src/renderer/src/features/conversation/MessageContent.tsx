@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, typ
 import type { EngineFileChange } from '@shared/ipc'
 import type { FinalResult } from '@shared/final-result'
 import type { ChatAttachment, ChatMessage } from '@renderer/core/engine/useChat'
+import { isImageAttachment } from '@renderer/core/engine/chat-attachments'
 import { finalAnswerForMessage, getMessageFinalResult } from '@renderer/core/engine/final-result'
 import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
 import { toast } from '@renderer/core/toast'
@@ -271,11 +272,11 @@ function SessionAttachment({ file, root, group, fileContext }: {
 }): JSX.Element {
   const references = useSessionReferenceNavigation()
   const [preview, setPreview] = useState<AttachmentPreview | null>(null)
-  const images = (group ?? [file]).filter((a) => a.type.startsWith('image/'))
+  const images = (group ?? [file]).filter(isImageAttachment)
   return (
     <>
       {/* 图片编号只在草稿条带里承担排序与正文引用，发送后气泡上方重复一次只是噪音。 */}
-      <AttachmentChip root={root} file={file} referenceLabel={file.type.startsWith('image/') ? undefined : file.referenceLabel} sessionId={fileContext?.sessionId} onPreview={(target, src) => references && !target.type.startsWith('image/')
+      <AttachmentChip root={root} file={file} referenceLabel={isImageAttachment(file) ? undefined : file.referenceLabel} sessionId={fileContext?.sessionId} onPreview={(target, src) => references && !isImageAttachment(target)
         ? references.openMention({ source: 'file', origin: 'attachment', path: target.path, displayText: target.name }, fileContext, target)
         : setPreview({ file: target, src })} />
       {preview ? <AttachmentPreviewDialog root={root} sessionId={fileContext?.sessionId} preview={preview} images={images}
@@ -296,15 +297,16 @@ export function SessionUserMessageBody({ message, root, fileContext, children, c
     const { refs } = parseMentionContent(message.content)
     return message.attachments?.filter(file => !refs.some(ref => ref.t === 'file' && sessionChangePathKey(ref.p, root) === sessionChangePathKey(file.path, root))) ?? []
   }, [message.content, message.attachments, root])
+  const unavailable = message.attachmentUnavailable === true
   return <div className="work-message__user">
     {attachments.length ? (
       <div className="work-message__attachments" aria-label="附件">
         {attachments.map(file => <SessionAttachment key={file.path} file={file} root={root} group={attachments} fileContext={fileContext} />)}
       </div>
-    ) : null}
-    <div className="message__bubble"><UserMessageContent content={message.content} collapsible={collapsible}
+    ) : unavailable ? <span className="work-message__attachments-unavailable" role="status">附件不可用</span> : null}
+    {message.content.trim() ? <div className="message__bubble"><UserMessageContent content={message.content} collapsible={collapsible}
       onOpenMention={references ? mention => references.openMention(mention, fileContext,
-        message.attachments?.find(file => sessionChangePathKey(file.path, root) === sessionChangePathKey(mention.path ?? '', root))) : undefined} /></div>
+        message.attachments?.find(file => sessionChangePathKey(file.path, root) === sessionChangePathKey(mention.path ?? '', root))) : undefined} /></div> : null}
     {children}
   </div>
 }

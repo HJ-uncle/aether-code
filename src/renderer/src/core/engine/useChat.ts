@@ -140,6 +140,8 @@ export interface ChatMessage {
   conversationId?: string
   /** Authenticated peer delivery origin for child transcript user rows. */
   collaborationOrigin?: { kind: 'peer'; participantId: string; body: string }
+  /** A supplied attachment could not be displayed; the message itself remains. */
+  attachmentUnavailable?: boolean
 }
 
 /**
@@ -186,6 +188,8 @@ export interface SendOptions {
   agentId?: string
   collaborators?: import('@shared/subagent').AgentCollaborator[]
   model?: string
+  /** Exact imported gateway configuration; legacy model selections never use it. */
+  modelRef?: string
   /** Knowledge-base IDs selected for this session; an empty array explicitly disables RAG. */
   knowledgeBases?: string[]
   /** Skill IDs explicitly selected from the composer resource menu. */
