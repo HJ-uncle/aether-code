@@ -25,7 +25,8 @@ import { sessionGroupedDisplayTurns } from './message-nav'
 import { FinalDeliverables } from '../artifacts/FinalDeliverables'
 import { RevertNotice } from '../artifacts/RevertNotice'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
-import { getMessageFinalResult } from '@renderer/core/engine/final-result'
+import { getMessageFinalResult, getPublishedImageFrames } from '@renderer/core/engine/final-result'
+import { ImageBatchProgress } from '../artifacts/ImageBatchProgress'
 import { TurnUsage } from './shared/ConversationUsage'
 import { summarizeTurnUsage } from './shared/turn-usage'
 import { TodoProgress, ProgressPanel, SessionProgressSync } from './ProgressPanel'
@@ -601,6 +602,8 @@ export function Conversation({
             const originalMessage = group.messages.find(message => message.role === 'user' && !message.rootFollowup &&
               (!finalMessage?.run?.userMessageId || message.id === finalMessage.run.userMessageId))
             const finalResult = finalMessage ? getMessageFinalResult(finalMessage, task.id) : undefined
+            const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, task.id))
+            const imageBatch = finalMessage?.run?.sessionId === task.id && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
             const complete = selectableGroupIds.has(group.id)
             const time = formatSessionConversationTime(sessionConversationStartedAt(group), conversationDate)
             return (
@@ -660,7 +663,8 @@ export function Conversation({
                 ))}
                 {followupReceipts.filter(item => group.messages.some(message => message.runId === item.rootRunId)).map(item =>
                   <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
-                {!turnRunning && finalResult?.items.length ? <FinalDeliverables result={finalResult} active={active} onOpenItem={onOpenFinalItem} /> : null}
+                {imageBatch && <ImageBatchProgress batch={imageBatch}/>}
+                {visibleResult?.items.length ? <FinalDeliverables result={visibleResult} active={active} onOpenItem={onOpenFinalItem} /> : null}
                 {turnRunning && turnTodos.has(group.id) ? <TodoProgress todos={turnTodos.get(group.id)!} running={turnRunning} /> : null}
                 {!turnRunning && turnChanges.get(group.id)?.length ? <ProgressPanel sessionId={task.id} turnKey={group.id}
                   changes={turnChanges.get(group.id)!} workspacePath={task.workspacePath}

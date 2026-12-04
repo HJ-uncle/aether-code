@@ -4,8 +4,10 @@ import { sessionTaskTitle } from './task-title'
 import { consumedSessionResourcePatch, sessionResourceSelection } from '../workspace/resource-selection'
 import { useChat, type ChatAttachment, type ChatMessage, type SendOptions } from '@renderer/core/engine/useChat'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
-import { getModelState, useModels } from '@renderer/core/engine/model-store'
+import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
 import type { ImageRequestRequirement } from '@shared/model-kind'
+import { resolveImageDelegate } from '@renderer/core/engine/image-delegate'
+import { canOfferImageDelegation } from '@renderer/core/engine/model-settings-request'
 import { imageRequestRequirement, queueModelSelection, requestModelFields, resolveCatalogModel, resolveSubmissionModel } from '@renderer/core/engine/model-selection'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from '@renderer/core/engine/chat-recovery'
 import {
@@ -385,16 +387,27 @@ export function useSessionController() {
   }, [engineReady, epoch, source, updateTask])
 
   const optionsFor = useCallback(
-    (task: SessionTask, { queueModel, requiredModelKind, requiredImageHostModel, activeRun = false }: { queueModel?: string; activeRun?: boolean } & ImageRequestRequirement = {}): SendOptions => {
+    async (task: SessionTask, { queueModel, requiredModelKind, requiredImageHostModel, activeRun = false }: { queueModel?: string; activeRun?: boolean } & ImageRequestRequirement = {}): Promise<SendOptions> => {
+      assertEngineSource(epoch)
+      // The first turn may be submitted before the catalog startup request finishes, without ever opening Settings.
+      const before = getModelState()
+      if (!activeRun && (!before.loaded || before.error)) await refreshModels()
+      assertEngineSource(epoch)
+      const catalog = getModelState()
       const active = task.id === activeId && sessionModelReady
       const explicit = queueModel ?? (active ? resolvedModelId : task.modelId)
       const inherited = queueModel !== undefined ? '' : active ? requestModelId : settings.lastModelId
       // Answering an already-admitted run does not select a new model. All new
       // turns check the current catalog before binding a workspace or saving a queue entry.
-      const reference = activeRun ? resolveCatalogModel(getModelState(), explicit || inherited)
-        : resolveSubmissionModel(getModelState(), explicit, inherited, requiredModelKind, requiredImageHostModel)
+      const reference = activeRun ? resolveCatalogModel(catalog, explicit || inherited)
+        : resolveSubmissionModel(catalog, explicit, inherited, requiredModelKind, requiredImageHostModel)
+      const canCallTools = reference.model?.resolvedCapabilities?.toolCalling ?? reference.model?.capabilities?.toolCalling
+      const candidate = !activeRun && reference.model?.modelKind !== 'image' && canCallTools !== false
+        ? resolveImageDelegate({ imageDelegates: settings.imageDelegates }, source, catalog.models) : undefined
+      const delegate = candidate && await canOfferImageDelegation(epoch) ? candidate : undefined
       return {
         sessionId: task.id,
+        ...(delegate ? { imageGenerationModelRef: delegate.id } : {}),
         ...(activeRun && !reference.model ? {} : requestModelFields(reference)),
         workspacePaths: task.workspacePath ? [task.workspacePath] : undefined,
         attachments: task.attachments,
@@ -410,7 +423,7 @@ export function useSessionController() {
         // admission. A cached legacy scope must not overwrite those settings.
       }
     },
-    [source, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, activeId, sessionModelReady, resolvedModelId, requestModelId]
+    [source, epoch, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, settings.imageDelegates, activeId, sessionModelReady, resolvedModelId, requestModelId]
   )
 
   /**
@@ -436,8 +449,10 @@ export function useSessionController() {
     if (task) assertTaskNotArchived(source, task.id)
     if (!task || preparing || restartBlockingRef.current || uploadCount > 0 || !isHistoryReady(task.id)) throw new Error('任务或附件尚未就绪，草稿已保留')
     const queuedModel = nextModel?.source === source && nextModel.taskId === task.id ? nextModel : undefined
-    const options = optionsFor(task, { queueModel: queuedModel?.modelId, requiredModelKind: queuedModel?.requiredModelKind, requiredImageHostModel: queuedModel?.requiredImageHostModel })
     const originalDraft = getSessionDraft(source, task.id), pendingAttachments = [...task.attachments]
+    const options = await optionsFor(task, { queueModel: queuedModel?.modelId, requiredModelKind: queuedModel?.requiredModelKind, requiredImageHostModel: queuedModel?.requiredImageHostModel })
+    assertEngineSource(epoch)
+    if (getSessionState(source).activeTaskId !== task.id) throw new Error('会话已切换，消息尚未排队。')
     const sentAttachments = freezeAttachmentReferences(draftAttachments(pendingAttachments, task.sources, mentions))
     const resources = (ids: string[] | undefined): SessionQueueDraft['resources']['skills'] => ids === undefined ? { kind: 'inherit' }
       : ids.length ? { kind: 'override', ids: [...ids] } : { kind: 'none' }
@@ -447,9 +462,10 @@ export function useSessionController() {
       resources: { skills: resources(options.skills), mcpServers: resources(options.mcpServers), knowledgeBases: resources(options.knowledgeBases),
         toolkits: options.toolkits === undefined ? { kind: 'inherit' } : options.toolkits.length ? { kind: 'override', ids: [...options.toolkits] } : { kind: 'none' } },
       thinking: options.thinkingMode === false ? { kind: 'off' } : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
+      ...(options.imageGenerationModelRef ? { imageGenerationModelRef: options.imageGenerationModelRef } : {}),
       ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}), ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
       attachments: sentAttachments.map(file => ({ path: file.path, name: file.name, type: file.type, size: file.size,
-        attachmentId: file.attachmentId, referenceLabel: file.referenceLabel }))
+        attachmentId: file.attachmentId, referenceLabel: file.referenceLabel, ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}) }))
     }
     await nextTurnQueue.enqueue(submission)
     if (epoch !== getEngineSource()) return
@@ -472,16 +488,21 @@ export function useSessionController() {
       // must not turn into a cross-task or cross-turn composer lock.
       if (getSessionState(source).activeTaskId !== task.id || hasSessionWork(task.id) || restartBlockingRef.current ||
         deletingTaskKeysRef.current.has(`${source}\0${task.id}`)) return
-      const selectedOptions = optionsFor(task)
+      let selectedOptions: SendOptions
       const originalDraft = getSessionDraft(source, task.id)
       setError(null)
       // Authenticated Work sessions start on a private scratch root until an
       // explicitly selected project is bound. Do that before the first turn so
       // files, Git and tool output all use the task's selected workspace.
       const workspaceSendKey = JSON.stringify([source, epoch, task.id])
+      if (workspaceSendRef.current.has(workspaceSendKey)) return
       workspaceSendRef.current.add(workspaceSendKey)
-      try { if (task.workspacePath) await bindSessionWorkspace(task.id, task.workspacePath) }
-      finally { workspaceSendRef.current.delete(workspaceSendKey) }
+      try {
+        selectedOptions = await optionsFor(task)
+        assertEngineSource(epoch)
+        if (getSessionState(source).activeTaskId !== task.id) return
+        if (task.workspacePath) await bindSessionWorkspace(task.id, task.workspacePath)
+      } finally { workspaceSendRef.current.delete(workspaceSendKey) }
       // Deleting while the binding request is in flight must not let its late
       // continuation send a new first message into the just-deleted session.
       if (epoch !== getEngineSource() || deletingTaskKeysRef.current.has(`${source}\0${task.id}`) ||
@@ -1207,7 +1228,7 @@ export function useSessionController() {
       if (action === 'retry') {
         const prepared = buildSessionAgentMessage(draft.text, draft.mentions)
         const retryTask = { ...task, resources: withDraftResourcePatch(task.resources, restoredResourcePatch(task.resources ?? {}, draft)) }
-        const retryOptions = await optionsWithWorkspaceBinding(retryTask, optionsFor(retryTask))
+        const retryOptions = await optionsWithWorkspaceBinding(retryTask, await optionsFor(retryTask))
         await chat.retryFrom(message, { ...retryOptions, attachments: message.attachments,
           ...(prepared.collaborators.length ? { collaborators: prepared.collaborators } : {}) }, resetHistoryStatus)
       } else if (action === 'delete') {
@@ -1412,7 +1433,7 @@ export function useSessionController() {
       invalidateStatusProbe(activeTask.id)
       setError(null)
       try {
-        await chatRespond(requestId, values, await optionsWithWorkspaceBinding(activeTask, optionsFor(activeTask, { activeRun: true })))
+        await chatRespond(requestId, values, await optionsWithWorkspaceBinding(activeTask, await optionsFor(activeTask, { activeRun: true })))
       } catch (cause) {
         // The pending card owns this interaction's error and recovery action.
         // Re-throw so it can offer a real response retry instead of leaving a
@@ -1625,7 +1646,7 @@ export function useSessionController() {
   }, [epoch, source, activeId, selectedView, workspaceSelectionReason, selectWorkspace])
 
   const storeFiles = useCallback(
-    async (files: File[], referenceOnly = false, imageEdit?: { replacePath?: string; assertCurrent: () => void }): Promise<ChatAttachment[]> => {
+    async (files: File[], referenceOnly = false, imageEdit?: { replacePath?: string; sourceImage?: ChatAttachment['sourceImage']; assertCurrent: () => void }): Promise<ChatAttachment[]> => {
       if (!files.length) return []
       imageEdit?.assertCurrent()
       assertEngineSource(epoch)
@@ -1706,6 +1727,7 @@ export function useSessionController() {
           imageEdit?.assertCurrent()
           const attachment: ChatAttachment = {
             attachmentId: crypto.randomUUID(),
+            ...(imageEdit?.sourceImage ? { sourceImage: imageEdit.sourceImage } : {}),
             path: 'relativePath' in result ? result.relativePath : result.path,
             ...('remoteUploadId' in result ? { remoteUploadId: result.remoteUploadId } : {}),
             name: file.name,
@@ -1765,7 +1787,7 @@ export function useSessionController() {
     }
   }, [storeFiles, epoch, source, activeId])
 
-  const addImage = useCallback(async (file: File, replacePath?: string): Promise<void> => {
+  const addImage = useCallback(async (file: File, replacePath?: string, sourceImage?: ChatAttachment['sourceImage']): Promise<void> => {
     const assertCurrent = (): void => {
       assertEngineSource(epoch)
       if (selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId)
@@ -1774,7 +1796,7 @@ export function useSessionController() {
     assertCurrent()
     // Unlike the general file picker, an editor needs the real failure receipt
     // so it can keep its canvas open and retain the user's annotations.
-    await storeFiles([file], false, { replacePath, assertCurrent })
+    await storeFiles([file], false, { replacePath, sourceImage, assertCurrent })
     assertCurrent()
   }, [activeId, epoch, selectedView, source, storeFiles])
 

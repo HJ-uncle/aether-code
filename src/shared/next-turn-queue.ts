@@ -32,6 +32,7 @@ export interface QueueMention {
   endColumn?: number
 }
 export interface QueueAttachmentReceipt {
+  sourceImage?: import('./final-result').ImageAssetLocator
   attachmentId?: string
   referenceLabel?: string
   kind: 'local-workspace' | 'local-scratch' | 'remote-session'
@@ -69,6 +70,7 @@ export interface NextTurnQueueEnvelope {
   security: { policy: 'engine-session'; observedVersion?: string }
   subagentModel?: string
   utilityModel?: string
+  imageGenerationModelRef?: string
   attachments: QueueAttachmentReceipt[]
 }
 export interface FrozenQueueSubmission {

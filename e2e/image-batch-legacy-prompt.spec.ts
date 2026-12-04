@@ -1,0 +1,167 @@
+/** Prior single-image tool receipts: exact prompt attribution survives replay, without guessing about uploads or ambiguous results. */
+import { expect, test } from '@playwright/test'
+import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
+import type { EngineFileChange } from '../src/shared/ipc'
+import type { RootRun } from '../src/shared/root-run'
+import type { ChatMessage, ToolActivity } from '../src/renderer/src/core/engine/useChat'
+import { replayMessages } from '../src/renderer/src/core/engine/chat-history'
+import { legacyImagePrompt } from '../src/renderer/src/features/canvas/legacy-image-prompts'
+
+const item: FinalResultItem = {
+  id: 'p',
+  assetId: 'p',
+  kind: 'image',
+  name: 'one.png',
+  path: 'D:/project/生成图片/one.png',
+  mimeType: 'image/png',
+  size: 168,
+  sha256: 'a'.repeat(64)
+}
+const result: FinalResult = {
+  schemaVersion: 1,
+  presentation: 'generated-image',
+  sessionId: 'room',
+  runId: 'r',
+  turnId: 't',
+  assistantMessageId: 'a',
+  publishedAt: 1,
+  text: '',
+  items: [item]
+}
+const prompt = '同一老人放下可乐。\nHold the same camera angle.'
+const change: EngineFileChange = {
+  id: 'operation',
+  path: item.path,
+  displayPath: '生成图片/one.png',
+  kind: 'write',
+  oldContent: null,
+  newContent: null,
+  status: 'pending',
+  truncated: true,
+  createdAt: 1,
+  newHash: 'sha256:' + item.sha256
+}
+const tool: ToolActivity = {
+  id: 'g',
+  name: 'generate_image',
+  args: JSON.stringify({ prompt }),
+  result: JSON.stringify({ path: item.path }),
+  state: 'done'
+}
+const run: RootRun = {
+  schemaVersion: 1,
+  runId: 'r',
+  sessionId: 'room',
+  turnId: 't',
+  userMessageId: 'u',
+  assistantMessageId: 'a',
+  attemptId: 'first',
+  status: 'succeeded',
+  version: 2,
+  seq: 1,
+  createdAt: 1,
+  updatedAt: 2,
+  pending: []
+}
+const message: ChatMessage = {
+  id: 'a',
+  role: 'assistant',
+  status: 'done',
+  finalResult: result,
+  run,
+  runId: 'r',
+  conversationId: 't',
+  attemptId: 'first',
+  content: '',
+  thinking: '',
+  tools: [tool],
+  items: [],
+  createdAt: 1
+}
+
+test('旧调用经过真实历史回放：恢复提交给出图模型的完整提示词', () => {
+  const meta = { rootRunId: 'r', turnId: 't', attemptId: 'first', assistantSegmentId: 'a' }
+  const [replayed] = replayMessages([
+    {
+      id: 'invocation',
+      role: 'assistant',
+      content: '',
+      metadata: meta,
+      toolCall: { id: 'g', name: 'generate_image', args: { prompt } }
+    },
+    {
+      id: 'receipt',
+      role: 'tool',
+      toolName: 'generate_image',
+      toolCallId: 'g',
+      content: JSON.stringify({ path: item.path, message: '已保存。' }),
+      metadata: { ...meta, success: true, change }
+    },
+    { id: 'a', role: 'assistant', content: '已画好。', metadata: { ...meta, finalResult: result } }
+  ])
+  expect(replayed.tools[0].state).toBe('done')
+  expect(legacyImagePrompt(replayed, { ...item })).toBe(prompt)
+})
+
+test('同一文件的绝对路径或其写入回执可恢复；不同目录的同名文件不匹配', () => {
+  const recovered = (receipt: Partial<ToolActivity>): string | undefined =>
+    legacyImagePrompt({ ...message, tools: [{ ...tool, ...receipt }] }, item)
+  expect(recovered({ result: JSON.stringify({ path: item.path.replaceAll('/', '\\') }) })).toBe(
+    prompt
+  )
+  expect(recovered({ result: '图片已生成。', change })).toBe(prompt)
+  expect(recovered({ result: JSON.stringify({ path: change.displayPath }), change })).toBe(prompt)
+  expect(recovered({ result: JSON.stringify({ path: 'D:/other/one.png' }) })).toBeUndefined()
+  expect(recovered({ result: JSON.stringify({ path: 'one.png' }) })).toBeUndefined()
+  expect(recovered({ change: { ...change, path: 'D:/other/one.png' } })).toBeUndefined()
+  expect(recovered({ change: { ...change, newHash: 'sha256:' + '0'.repeat(64) } })).toBeUndefined()
+  expect(recovered({ change: { ...change, toolCallId: 'unrelated' } })).toBeUndefined()
+  expect(recovered({ changes: [{ ...change, status: 'reverted' }] })).toBeUndefined()
+})
+
+test('用户上传、其他助理或会话、未知或重复凭据、已记录新图均不冒充旧图提示', () => {
+  const upload = {
+    ...item,
+    id: 'upload',
+    assetId: 'upload',
+    path: 'image-reference/upload/one.png'
+  }
+  expect(
+    legacyImagePrompt({ ...message, finalResult: { ...result, imageInputs: [upload] } }, upload)
+  ).toBeUndefined()
+  expect(legacyImagePrompt({ ...message, role: 'user' }, item)).toBeUndefined()
+  for (const owner of [
+    { id: 'other' },
+    { runId: 'other' },
+    { conversationId: 'other' },
+    { attemptId: 'retry' },
+    { run: { ...run, sessionId: 'other' } }
+  ])
+    expect(legacyImagePrompt({ ...message, ...owner }, item)).toBeUndefined()
+  for (const tools of [
+    [{ ...tool, state: 'running' as const }],
+    [{ ...tool, state: 'error' as const }],
+    [{ ...tool, name: 'write_file' }],
+    [{ ...tool, args: 'not JSON' }],
+    [{ ...tool, args: JSON.stringify({ prompt: ' ' }) }],
+    [tool, { ...tool, id: 'second', args: '{"prompt":"other"}' }],
+    [tool, { ...tool, id: 'no-args', args: '{}' }]
+  ]) {
+    expect(legacyImagePrompt({ ...message, tools }, item)).toBeUndefined()
+  }
+  expect(legacyImagePrompt({ ...message, tools: [{ ...tool, state: 'error' }, tool] }, item)).toBe(
+    prompt
+  )
+  expect(
+    legacyImagePrompt({ ...message, finalResult: { ...result, items: [item, upload] } }, item)
+  ).toBeUndefined()
+  expect(
+    legacyImagePrompt({ ...message, finalResult: { ...result, presentation: undefined } }, item)
+  ).toBeUndefined()
+  expect(
+    legacyImagePrompt(message, {
+      ...item,
+      imageFrame: { index: 1, prompt: 'authoritative', inputAssetIds: [] }
+    })
+  ).toBeUndefined()
+})

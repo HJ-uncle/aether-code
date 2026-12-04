@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
+import type { FinalResult } from '@shared/final-result'
+import { ContextMenu } from '@renderer/ui/ContextMenu'
+import { CanvasImageViewer } from './CanvasImageViewer'
+import { CanvasPromptInspector } from './CanvasPromptInspector'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
-import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 import { useFinalAssetUrl, useFinalResultAsset } from '../artifacts/useFinalResultAsset'
-import { centerCamera, fitCamera, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
+import { canvasImageLinks, centerCamera, fitCamera, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
+import { canvasEdgePath } from './canvas-edge'
 import './session-canvas.css'
 
 type Size = { width: number; height: number }
@@ -14,7 +18,28 @@ interface Gesture {
 }
 const interactive = 'button, textarea, input, select, a[href], [contenteditable="true"]'
 
-function NodeImage({ node, expanded, setExpanded }: { node: CanvasImage; expanded: boolean; setExpanded: (open: boolean) => void }): JSX.Element {
+const generatedImageName = /^图片-\d{4}-\d{2}-\d{2}-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.(?:png|jpg|webp)$/i
+
+function imageCaption(node: CanvasImage): string {
+  const { name } = node.result.items[0]
+  // A user may upload a file with any name, including a copy of an older generation.
+  if (!generatedImageName.test(name) || (node.input ? !node.upstream : node.result.presentation !== 'generated-image')) return name
+  if (node.input) return '参考原图'
+  const frame = node.result.items[0].imageFrame
+  if (frame && frame.index > 1) return `第 ${frame.index} 帧`
+  const count = node.result.imageInputs?.length ?? 0
+  return count > 1 ? '合成结果' : count === 1 ? '编辑结果' : '生成原图'
+}
+
+function imageSourceDescription(node: CanvasImage): string | undefined {
+  if (node.input) return node.upstream ? '来自当前会话的参考原图。' : '作为参考使用的上传图片。'
+  const inputs = node.result.imageInputs
+  if (!inputs?.length) return undefined
+  const names = inputs.map(item => item.sourceImage && generatedImageName.test(item.name) ? '会话原图' : item.name)
+  return `由 ${inputs.length} 张参考图${inputs.length > 1 ? '合成' : '编辑'}：${names.join('、')}。`
+}
+
+function NodeImage({ node, setExpanded }: { node: CanvasImage; setExpanded: (open: boolean) => void }): JSX.Element {
   const item = node.result.items[0]
   const { asset, current, error, retry } = useFinalResultAsset(node.result, item, true)
   const src = useFinalAssetUrl(asset), [badUrl, setBadUrl] = useState('')
@@ -27,19 +52,29 @@ function NodeImage({ node, expanded, setExpanded }: { node: CanvasImage; expande
         : <div className="session-canvas__image-state" role="status"><Spinner />正在加载图片…</div>}
       {src && current && !failure && <button type="button" className="session-canvas__original" data-open-original aria-label={`查看原图：${item.name}`} title="查看原图" onClick={() => setExpanded(true)}><Icon name="magnify" size={14} /></button>}
     </div>
-    {expanded && src && current && !failure && <ImageViewerDialog src={src} title={item.name} filePath={item.path} imageIdentity={item.assetId} onClose={() => setExpanded(false)} />}
+
   </>
+}
+
+const frameLabel = { queued: '等待生成', running: '正在生成', succeeded: '正在载入原图', failed: '未能生成', cancelled: '已取消', skipped: '未执行' } as const
+function FrameContents({node}: {node: CanvasImageFrame}): JSX.Element {
+  return <><div className="session-canvas__frame-body" title={node.error}>
+    {node.state === 'running' || node.state === 'succeeded' ? <Spinner size={21}/> : <Icon name="image" size={22}/>}
+    <span>{frameLabel[node.state]}</span>
+  </div><div className="session-canvas__caption"><Icon name="image" size={14}/><span>第 {node.index} 帧</span></div></>
 }
 
 function RemoveButton({ onRemove }: { onRemove: () => void }): JSX.Element {
   return <button type="button" className="session-canvas__node-action" aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
 }
 
-function ImageContents({ node, visible, selected, onRemove }: { node: CanvasImage; visible: boolean; selected: boolean; onRemove: () => void }): JSX.Element {
-  const [expanded, setExpanded] = useState(false), item = node.result.items[0]
+function ImageContents({ node, visible, selected, expanded, setExpanded, onRemove, onMenu }: { node: CanvasImage; visible: boolean; selected: boolean; expanded: boolean; setExpanded: (open: boolean) => void; onRemove: () => void; onMenu: (el: HTMLElement) => void }): JSX.Element {
+  const item = node.result.items[0]
   return <>
-    {visible || expanded ? <NodeImage node={node} expanded={expanded} setExpanded={setExpanded} /> : <div className="session-canvas__image-area" />}
-    <div className="session-canvas__caption" title={item.name}><Icon name="image" size={14} /><span>{item.name}</span>{selected && <RemoveButton onRemove={onRemove} />}</div>
+    {visible || expanded ? <NodeImage node={node} setExpanded={setExpanded} /> : <div className="session-canvas__image-area" />}
+    <div className="session-canvas__caption" title={item.name}><Icon name="image" size={14} /><span>{imageCaption(node)}</span>
+      {visible && <button type="button" className="session-canvas__node-action session-canvas__more" aria-haspopup="menu" aria-label={`图片操作：${item.name}`} title="图片操作" onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={15} /></button>}
+      {selected && <RemoveButton onRemove={onRemove} />}</div>
   </>
 }
 
@@ -52,8 +87,12 @@ function NoteContents({ board, node, visible, selected, onRemove, onPrepare }: {
 }
 
 /** Drag and wheel previews belong to the viewport. Commit only the finished motion so moving a pointer doesn't continually serialize every note. */
-export function SessionCanvas({ board, onPrepare }: { board: CanvasBoard; onPrepare: (text: string) => void }): JSX.Element {
+export function SessionCanvas({ board, onPrepare, onAttach }: { board: CanvasBoard; onPrepare: (text: string) => void; onAttach: (result: FinalResult) => Promise<void> }): JSX.Element {
   const state = useSyncExternalStore(board.subscribe, board.snapshot)
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const marker = `canvas-arrow-${useId().replace(/[^a-z0-9_-]/gi, '')}`
+  const links = useMemo(() => canvasImageLinks(state.nodes), [state.nodes])
+  const [menu, setMenu] = useState<{ board: CanvasBoard; node: CanvasImage; x: number; y: number } | null>(null)
   const viewport = useRef<HTMLDivElement>(null), [size, setSize] = useState<Size>({ width: 0, height: 0 })
   const pending = useRef<Preview | null>(null), [preview, setPreview] = useState<Preview | null>(null)
   const gesture = useRef<Gesture | null>(null), [dragging, setDragging] = useState(false)
@@ -62,7 +101,7 @@ export function SessionCanvas({ board, onPrepare }: { board: CanvasBoard; onPrep
   const [undoBoard, setUndoBoard] = useState<CanvasBoard | null>(null)
   const [previousBoard, setPreviousBoard] = useState(board)
   if (previousBoard !== board) {
-    setPreviousBoard(board); setPreview(null); setDragging(false); setUndoBoard(null)
+    setPreviousBoard(board); setPreview(null); setDragging(false); setUndoBoard(null); setMenu(null); setExpandedId(null)
   }
   const local = preview?.board === board ? preview : null
   const camera = local?.kind === 'camera' ? local.camera : state.camera
@@ -114,19 +153,23 @@ export function SessionCanvas({ board, onPrepare }: { board: CanvasBoard; onPrep
   }, [board, settle])
   useLayoutEffect(() => {
     const element = viewport.current, node = state.nodes.find(item => item.id === state.selection)
-    if (!element || !node || !size.width || !size.height || !element.getClientRects().length || !board.consumeReveal(state.reveal)) return
-    gesture.current = null; settle(false); setDragging(false)
+    const autoFit = state.fitLineageOnReveal === state.reveal
+    if (!element || (!node && !autoFit) || !size.width || !size.height || !element.getClientRects().length || !board.consumeReveal(state.reveal)) return
+    // A result can arrive during a drag or zoom. The active pointer always owns the viewport.
+    if (gesture.current || pending.current) return
+    if (autoFit) { board.setCamera(fitCamera(state.nodes, size), true); return }
+    if (!node) return
     const view = state.camera, x = view.x + node.x * view.zoom, y = view.y + node.y * view.zoom
     const tooSmall = Math.min(node.width, node.height) * view.zoom < 64 || (focusNewNote.current && view.zoom < 0.8)
     const tooLarge = node.width * view.zoom > size.width - 24 || node.height * view.zoom > size.height - 104
     if (tooSmall || x < 12 || y < 52 || x + node.width * view.zoom > size.width - 12 || y + node.height * view.zoom > size.height - 52) {
-      board.setCamera(centerCamera({ ...view, zoom: tooSmall || tooLarge ? fitCamera([node], size).zoom : view.zoom }, node, size))
+      board.setCamera(centerCamera({ ...view, zoom: tooSmall || tooLarge ? fitCamera([node], size).zoom : view.zoom }, node, size), true)
     }
     if (node.kind === 'note' && focusNewNote.current) {
       element.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(node.id)}"] textarea`)?.focus({ preventScroll: true })
     }
     focusNewNote.current = false
-  }, [board, state.reveal, state.selection, state.nodes, state.camera, size, settle])
+  }, [board, state.reveal, state.fitLineageOnReveal, state.selection, state.nodes, state.camera, size])
   useEffect(() => {
     const element = viewport.current
     if (!element) return
@@ -191,6 +234,11 @@ export function SessionCanvas({ board, onPrepare }: { board: CanvasBoard; onPrep
     const el = event.target
     if (!(el instanceof Element) || !event.currentTarget.contains(el) || event.nativeEvent.isComposing || event.altKey) return
     const { selection, nodes } = board.snapshot(), node = nodes.find(n => n.id === selection)
+    if ((event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) && node?.kind === 'image') {
+      const bounds = nodeElement(node.id)?.getBoundingClientRect()
+      if (bounds) { event.preventDefault(); event.stopPropagation(); setMenu({ board, node, x: bounds.left + 8, y: bounds.top + 8 }) }
+      return
+    }
     if (el.closest(interactive)) {
       if (el.matches('textarea') && event.key === 'Escape' && node) { event.preventDefault(); event.stopPropagation(); nodeElement(node.id)?.focus({ preventScroll: true }) }
       else if (el.matches('textarea') && event.key === 'Enter' && (event.ctrlKey || event.metaKey) && node?.kind === 'note' && node.text.trim()) { event.preventDefault(); event.stopPropagation(); board.flush(); onPrepare(node.text.trim()) }
@@ -214,11 +262,17 @@ export function SessionCanvas({ board, onPrepare }: { board: CanvasBoard; onPrep
     else if (event.key === 'Enter' && node) {
       const item = nodeElement(node.id)
       if (node.kind === 'note') item?.querySelector('textarea')?.focus({ preventScroll: true })
-      else item?.querySelector<HTMLButtonElement>('[data-open-original]')?.click()
+      else if (node.kind === 'image') setExpandedId(node.id)
     } else return
     event.preventDefault(); event.stopPropagation()
   }
+  const selectedNode = state.nodes.find(n => n.id === state.selection)
+  const inspect = selectedNode?.kind === 'image-frame' || (selectedNode?.kind === 'image' && !selectedNode.input && selectedNode.result.presentation === 'generated-image') ? selectedNode : undefined
+  const anchor = inspect && (local?.kind === 'node' && local.id === inspect.id ? local.point : inspect)
   const dot = 24 * camera.zoom * 2 ** Math.round(Math.log2(1 / camera.zoom))
+  const worldStyle: CSSProperties & { '--canvas-zoom': number } = {
+    '--canvas-zoom': camera.zoom, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`
+  }
   return <section className="session-canvas" aria-label="AI 画布" onKeyDown={keys}>
     <div ref={viewport} className={`session-canvas__viewport${dragging ? ' is-dragging' : ''}`} data-testid="ai-canvas-viewport" tabIndex={0} aria-label="画布工作区"
       style={{ backgroundSize: `${dot}px ${dot}px`, backgroundPosition: `${camera.x}px ${camera.y}px` }}
@@ -226,9 +280,18 @@ export function SessionCanvas({ board, onPrepare }: { board: CanvasBoard; onPrep
       onDoubleClick={event => {
         const target = event.target
         if (performance.now() < suppressDoubleClick.current || !(target instanceof Element) || !event.currentTarget.contains(target) || target.closest(interactive)) return
-        target.closest('[data-canvas-node="image"]')?.querySelector<HTMLButtonElement>('[data-open-original]')?.click()
+        const nodeId = target.closest<HTMLElement>('[data-canvas-node="image"]')?.dataset.nodeId
+        if (nodeId) setExpandedId(nodeId)
       }}>
-      <div className="session-canvas__world" style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})` }}>
+      <div className="session-canvas__world" style={worldStyle}>
+        {links.length > 0 && <svg className="session-canvas__links" width="1" height="1" aria-hidden="true">
+          <defs><marker id={marker} viewBox="0 0 9 8" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8 1.7 4Z" /></marker></defs>
+          {links.map(({ from, to }) => {
+            const a = local?.kind === 'node' && local.id === from.id ? { ...from, ...local.point } : from
+            const b = local?.kind === 'node' && local.id === to.id ? { ...to, ...local.point } : to
+            return <path key={`${from.id}:${to.id}`} data-canvas-edge="" data-from={from.id} data-to={to.id} markerEnd={`url(#${marker})`} d={canvasEdgePath(a, b)} />
+          })}
+        </svg>}
         {state.nodes.map(node => {
           const { x, y } = local?.kind === 'node' && local.id === node.id ? local.point : node
           const sx = camera.x + x * camera.zoom, sy = camera.y + y * camera.zoom
@@ -236,21 +299,42 @@ export function SessionCanvas({ board, onPrepare }: { board: CanvasBoard; onPrep
           const selected = node.id === state.selection
           const style: CSSProperties = { left: x, top: y, width: node.width, height: node.height }
           return <article key={node.id} className={`session-canvas__node${selected ? ' is-selected' : ''}`} style={style} role="group" tabIndex={visible ? 0 : -1}
-            aria-label={node.kind === 'image' ? `图片：${node.result.items[0].name}` : '便签'} data-canvas-node={node.kind} data-node-id={node.id}
+            aria-label={node.kind === 'image' ? `图片：${node.result.items[0].name}` : node.kind === 'image-frame' ? `第 ${node.index} 帧：${frameLabel[node.state]}` : '便签'} aria-description={node.kind === 'image' ? imageSourceDescription(node) : undefined} data-canvas-node={node.kind} data-node-id={node.id}
+            data-frame-index={node.kind === 'image-frame' ? node.index : node.kind === 'image' ? node.result.items[0].imageFrame?.index : undefined}
+            data-frame-status={node.kind === 'image-frame' ? node.state : node.kind === 'image' && node.result.items[0].imageFrame ? 'succeeded' : undefined} data-image-role={node.kind === 'image' ? node.input ? 'input' : 'output' : undefined}
+            onContextMenu={node.kind === 'image' ? event => {
+              event.preventDefault(); event.stopPropagation(); board.select(node.id)
+              setMenu({ board, node, x: event.clientX, y: event.clientY })
+            } : undefined}
             onFocus={() => board.select(node.id)}>
-            {node.kind === 'image' ? <ImageContents node={node} selected={selected && visible} visible={visible} onRemove={() => remove(node.id)} />
-              : <NoteContents board={board} node={node} selected={selected && visible} visible={visible} onRemove={() => remove(node.id)} onPrepare={onPrepare} />}
+            {node.kind === 'image' ? <ImageContents node={node} selected={selected && visible} visible={visible} expanded={expandedId === node.id} setExpanded={open => setExpandedId(open ? node.id : null)} onRemove={() => remove(node.id)}
+              onMenu={el => { const rect = el.getBoundingClientRect(); setMenu({ board, node, x: rect.left, y: rect.bottom + 3 }) }} />
+              : node.kind === 'image-frame' ? <FrameContents node={node}/> : <NoteContents board={board} node={node} selected={selected && visible} visible={visible} onRemove={() => remove(node.id)} onPrepare={onPrepare} />}
           </article>
         })}
       </div>
       {!state.nodes.length && <div className="session-canvas__empty"><div className="session-canvas__empty-art" aria-hidden="true"><i><Icon name="image" size={25} /></i><i><Icon name="pencil" size={20} /></i></div>
-        <strong>这张画布还是空的</strong><span>把会话中的图片加入画布，或添加一张便签记下想法。</span></div>}
+        <strong>这张画布还是空的</strong><span>会话中生成的图片会自动显示在这里。也可以添加便签记下想法。</span></div>}
     </div>
+    {inspect && anchor && !menu && !expandedId && <CanvasPromptInspector
+      planned={inspect.kind === 'image-frame' && (inspect.state === 'queued' || inspect.state === 'skipped')}
+      text={inspect.kind === 'image-frame' ? inspect.prompt : inspect.result.items[0].imageFrame?.prompt ?? inspect.legacyPrompt}
+      anchor={{ x: camera.x + anchor.x * camera.zoom, y: camera.y + anchor.y * camera.zoom, width: inspect.width * camera.zoom, height: inspect.height * camera.zoom }}
+      width={size.width} height={size.height} onClose={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }} />}
     <div className="session-canvas__tools" role="group" aria-label="画布工具">
       <button type="button" className="session-canvas__add" onClick={addNote} aria-label="添加便签" title="添加便签"><Icon name="file-plus-outline" size={16} /><span>添加便签</span></button>
       {state.nodes.length > 1 && <button type="button" aria-label="整理排列" title="自动排列画布上的内容" onClick={() => { board.arrange(); fit() }}><Icon name="sort" size={16} /></button>}
       {undoBoard === board && <button type="button" aria-label="撤销移除" title="撤销移除" onClick={undo}><Icon name="undo" size={16} /></button>}
     </div>
+    {expandedId && <CanvasImageViewer key={expandedId} board={board} initialId={expandedId} onClose={() => setExpandedId(null)} />}
+    {menu?.board === board && state.nodes.some(n => n.id === menu.node.id) && <ContextMenu x={menu.x} y={menu.y} ariaLabel="画布图片操作" onClose={() => setMenu(null)}
+      items={[
+        { id: 'attach', label: '加入会话', icon: <Icon name="plus" size={15} />, onSelect: () => { void onAttach(menu.node.result) } },
+        { id: 'view', label: '查看原图', icon: <Icon name="magnify" size={15} />, onSelect: () => setExpandedId(menu.node.id) },
+        { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(menu.node.id) }
+      ]} />}
+    {state.omittedImages > 0 && !state.saveError && <div className="session-canvas__save-error"><span role="status">还有 {state.omittedImages} 张图暂未放入画布，可在会话中查看。</span>
+      <button type="button" className="btn btn--sm" disabled={state.nodes.length >= MAX_CANVAS_NODES} onClick={() => board.retryProjection()}>重新放入</button></div>}
     {state.saveError && <div className="session-canvas__save-error"><Icon name="warning" size={14} /><span role="status">{state.saveError}</span>
       <button type="button" className="btn btn--sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} onClick={() => board.flush()}>{board.unsaved ? '重试保存' : '重新读取'}</button></div>}
     <div className="session-canvas__zoom" role="group" aria-label="画布视图">

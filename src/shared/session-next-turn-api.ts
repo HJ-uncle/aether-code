@@ -4,8 +4,8 @@ export const SESSION_QUEUE_IPC = { invoke: 'work:next-turn-queue', changed: 'wor
 export type SessionQueueTarget = Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
 export interface SessionQueueDraft {
   draft: NextTurnQueueEnvelope['draft']; model: NextTurnQueueEnvelope['model']; resources: NextTurnQueueEnvelope['resources']
-  thinking: NextTurnQueueEnvelope['thinking']; subagentModel?: string; utilityModel?: string
-  attachments: { path: string; name: string; type: string; size: number; remoteUploadId?: string; attachmentId?: string; referenceLabel?: string }[]
+  thinking: NextTurnQueueEnvelope['thinking']; subagentModel?: string; utilityModel?: string; imageGenerationModelRef?: string
+  attachments: { path: string; name: string; type: string; size: number; sourceImage?: import('./final-result').ImageAssetLocator; remoteUploadId?: string; attachmentId?: string; referenceLabel?: string }[]
 }
 export type SessionQueueAction =
   | { kind: 'restart'; target: QueueContinuationTarget }

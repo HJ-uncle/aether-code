@@ -5,6 +5,7 @@ import {
   buildModelGatewayImportRequest,
   formatModelGatewayImportError,
   gatewayHttpImportProblem,
+  isImagesOnlyGateway,
   parseCodexGatewayConfig,
   parseModelGatewayFileText,
   type ModelGatewayCredentials,
@@ -15,6 +16,7 @@ import {
 import { Dialog } from '@renderer/ui/Dialog'
 import { gatewayModelKey, imageHostProblem, imageProtocolOptions } from '@renderer/core/engine/image-model-routing'
 import type { EngineModel } from '@renderer/core/engine/models'
+import { imageHeaderLimit } from '@renderer/core/engine/model-request-headers'
 import { Select } from '@renderer/ui/Select'
 import { groupModelsByKind, isImageModel } from '@shared/model-kind'
 import { Icon } from '@renderer/ui/icons'
@@ -49,8 +51,8 @@ const formatLabel = (format: string): string => ({
 
 type ImportModel = ModelGatewayInput['models'][number]
 
-function ImportModelRow({ model, host, issue, checked, disabled, onToggle, onHost, initialHost }: {
-  model: ImportModel; host: string | null; initialHost?: string | null; issue: string | null; checked: boolean; disabled: boolean
+function ImportModelRow({ model, host, issue, checked, disabled, onToggle, onHost, initialHost, imagesOnly }: {
+  model: ImportModel; host: string | null; initialHost?: string | null; issue: string | null; checked: boolean; disabled: boolean; imagesOnly: boolean
   onToggle: (checked: boolean) => void; onHost: (host: string | null) => void
 }): JSX.Element {
   const labelId = useId(), issueId = useId(), image = isImageModel(model)
@@ -59,7 +61,8 @@ function ImportModelRow({ model, host, issue, checked, disabled, onToggle, onHos
       <input type="checkbox" checked={checked} onChange={event => onToggle(event.currentTarget.checked)} />
       <span>{model.displayName || model.modelId}{model.displayName && model.displayName !== model.modelId ? <> <span className="field__hint">{model.modelId}</span></> : null}</span>
     </label>
-    {image && <Select className="model-gateway-import__route" panelClassName="model-form__popover" align="end"
+    {image && imagesOnly && <span className="field__hint">Images API</span>}
+    {image && !imagesOnly && <Select className="model-gateway-import__route" panelClassName="model-form__popover" align="end"
       ariaLabel={`${model.modelId} 出图方式`} value={host === null ? 'images' : 'responses'} triggerLabel={host === null ? 'Images API' : 'Responses 工具'}
       options={imageProtocolOptions} disabled={disabled || !checked} onChange={value => onHost(value === 'images' ? null : host ?? initialHost ?? '')} />}
     {image && checked && host !== null && <div className="model-gateway-import__host">
@@ -87,6 +90,8 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
   const [insecureConsent, setInsecureConsent] = useState<Record<string, boolean>>({})
   const [selection, setSelection] = useState<ModelGatewayModelSelection>({})
   const [hostEdits, setHostEdits] = useState(() => new Map<string, string | null>())
+  const [headerDrafts, setHeaderDrafts] = useState(() => new Map<string, Array<{ id: number; name: string; value: string }>>())
+  const nextHeaderId = useRef(0)
   const savedByKey = useMemo(() => new Map(savedModels.filter(model => model.provider.startsWith('gateway:'))
     .map(model => [gatewayModelKey(model.provider.slice('gateway:'.length), model.modelId), model])), [savedModels])
   const document = useMemo(() => parsedDocument && ({ ...parsedDocument, gateways: parsedDocument.gateways.map(gateway => ({ ...gateway,
@@ -112,6 +117,7 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
     setInsecureConsent({})
     setSelection({})
     setHostEdits(new Map())
+    setHeaderDrafts(new Map())
     setCodexConfig(false)
     if (file.reading) {
       setStatus('正在读取配置…')
@@ -140,7 +146,7 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
       if (parsed) setCredentials(parsed.credentials)
       setSelection(Object.fromEntries(document.gateways.map(gateway => [
         gateway.key,
-        gateway.apiFormat === 'openai-responses' && !(engine.mode === 'remote' && gateway.baseUrl.startsWith('http:'))
+        (gateway.apiFormat === 'openai-responses' || isImagesOnlyGateway(gateway)) && !(engine.mode === 'remote' && gateway.baseUrl.startsWith('http:'))
           ? gateway.models.map(model => model.modelId) : []
       ])))
       setStatus(parsed && file.catalog?.status === 'loaded'
@@ -159,6 +165,11 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
       if (field === 'apiKey') return { ...previous, [key]: { ...current, apiKey: value } }
       return { ...previous, [key]: { ...current, extraHeaders: { ...current.extraHeaders, [name]: value } } }
     })
+    setError(null)
+  }
+
+  function updateHeaderDrafts(key: string, update: (rows: Array<{ id: number; name: string; value: string }>) => Array<{ id: number; name: string; value: string }>): void {
+    setHeaderDrafts(previous => new Map(previous).set(key, update(previous.get(key) ?? [])))
     setError(null)
   }
 
@@ -181,7 +192,7 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
     setBusy(true)
     setError(null)
     try {
-      const body = buildModelGatewayImportRequest(document, credentials, selection, insecureConsent, destination.engine.mode, hostEdits)
+      const body = buildModelGatewayImportRequest(document, credentials, selection, insecureConsent, destination.engine.mode, hostEdits, headerDrafts)
       // 引擎契约：原子导入网关和所选模型；不以多条 /models POST 模拟此接口。
       const response = await submitModelGatewayImport(body, destination.engine, destination.source, savedModels)
       if (response.ok) {
@@ -231,19 +242,22 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
           </div>
         ) : null}
         {document?.gateways.map(gateway => {
-          const supported = gateway.apiFormat === 'openai-responses'
+          const imagesOnly = isImagesOnlyGateway(gateway)
+          const supported = gateway.apiFormat === 'openai-responses' || imagesOnly
           const groups = groupModelsByKind(gateway.models)
-          const hasImages = groups.some(group => group.kind === 'image')
-          const protocol = groups.some(group => group.kind === 'chat') ? '对话协议：' + formatLabel(gateway.apiFormat) : '用途：图像生成'
+          const protocol = imagesOnly ? '图像接口（Images API）' : groups.some(group => group.kind === 'chat') ? '对话协议：' + formatLabel(gateway.apiFormat) : '用途：图像生成'
+          const auth = gateway.auth.type === 'none' ? '仅自定义请求头' : gateway.auth.type === 'api-key' ? 'x-api-key' : 'Bearer'
           const plain = gateway.baseUrl.startsWith('http:')
           const remoteHttp = plain && destination.engine.mode === 'remote'
+          const locked = busy || engineChanged
+          const additions = headerDrafts.get(gateway.key) ?? []
           return (
             <section key={gateway.key} className="model-gateway-import__gateway">
               <strong>{gateway.name} <span className="field__hint">（{gateway.key}）</span></strong>
               <div className="field__hint model-gateway-import__endpoint">
-                API 前缀：{gateway.baseUrl}<br />{protocol} · 鉴权：{gateway.auth.type}
+                API 前缀：{gateway.baseUrl}<br />{protocol} · 鉴权：{auth}
               </div>
-              {!supported ? <div className="notice">此导入器支持 Responses 网关配置。{hasImages ? '可在「添加模型」中单独配置图像模型的出图方式。' : '这个网关不会导入。'}</div> : null}
+              {!supported ? <div className="notice">此导入器支持 Responses 网关，或只包含 Images API 图像模型的网关。这个网关不会导入。</div> : null}
               {supported && remoteHttp ? <div className="field__hint" role="status">{gatewayHttpImportProblem(gateway, 'remote', {})}</div> : null}
               {supported && plain && !remoteHttp ? (
                 <label className="field__hint model-gateway-import__consent">
@@ -258,7 +272,7 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
                       setError(null)
                     }}
                   />
-                  <span>我信任此内网地址，允许通过 HTTP 明文发送 API Key。</span>
+                  <span>我信任此内网地址，允许通过 HTTP 明文发送网关凭据。</span>
                 </label>
               ) : null}
               <fieldset disabled={!supported || remoteHttp || engineChanged || busy} className="model-gateway-import__models">
@@ -277,7 +291,7 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
                       <div className="model-gateway-import__group-title">{group.label} <span>{group.models.length}</span></div>
                       {group.models.map(model => {
                         const host = chosenHost(gateway.key, model)
-                        return <ImportModelRow key={model.modelId} model={model} host={host} initialHost={initialHost(gateway.key, model)} issue={imageHostProblem(model.modelId, host, gateway.models)}
+                        return <ImportModelRow key={model.modelId} model={model} host={host} initialHost={initialHost(gateway.key, model)} imagesOnly={imagesOnly} issue={imageHostProblem(model.modelId, host, gateway.models)}
                           checked={selection[gateway.key]?.includes(model.modelId) ?? false} disabled={!supported || remoteHttp || engineChanged || busy}
                           onToggle={checked => {
                             setSelection(previous => ({ ...previous, [gateway.key]: checked ? [...(previous[gateway.key] ?? []), model.modelId] : (previous[gateway.key] ?? []).filter(id => id !== model.modelId) }))
@@ -300,14 +314,14 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
                     autoComplete="off"
                     aria-label={`${gateway.name} API Key`}
                     value={credentials[gateway.key]?.apiKey ?? ''}
-                    disabled={busy}
+                    disabled={locked}
                     onChange={event => patchCredential(gateway.key, 'apiKey', '', event.target.value)}
                   />
                 </label>
               ) : null}
               {!codexConfig && supported && !remoteHttp ? gateway.auth.requiredHeaders?.map(name => (
                 <label key={name} className="field__hint">
-                  请求头 {name}（必填）
+                  请求头 {name}（未配置时必填，留空保留原值）
                   <input
                     className="field__input"
                     style={{ display: 'block', width: '100%', marginTop: 4 }}
@@ -315,11 +329,30 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
                     autoComplete="off"
                     aria-label={`${gateway.name} ${name}`}
                     value={credentials[gateway.key]?.extraHeaders?.[name] ?? ''}
-                    disabled={busy}
+                    disabled={locked}
                     onChange={event => patchCredential(gateway.key, 'extraHeaders', name, event.target.value)}
                   />
                 </label>
               )) : null}
+              {imagesOnly && !remoteHttp && <>
+                <span className="field__hint">请求头值只提交给引擎保存，不会写入配置文件。再次导入时，可填写同名请求头以更新已保存的值。</span>
+                {additions.map((row, index) => <div key={row.id} className="model-gateway-import__header">
+                  <input className="field__input" aria-label={`${gateway.name} 请求头名称 ${index + 1}`} placeholder="例如 X-Project"
+                    value={row.name} disabled={locked} autoComplete="off" spellCheck={false}
+                    onChange={event => updateHeaderDrafts(gateway.key, rows => rows.map(item => item.id === row.id ? { ...item, name: event.target.value } : item))} />
+                  <input className="field__input" aria-label={`${gateway.name} 请求头值 ${index + 1}`} placeholder="请求头值"
+                    type="password" autoComplete="off" value={row.value} disabled={locked}
+                    onChange={event => updateHeaderDrafts(gateway.key, rows => rows.map(item => item.id === row.id ? { ...item, value: event.target.value } : item))} />
+                  <button type="button" className="btn btn--sm" aria-label={`${gateway.name} 移除请求头 ${index + 1}`} disabled={locked}
+                    onClick={() => updateHeaderDrafts(gateway.key, rows => rows.filter(item => item.id !== row.id))}>移除</button>
+                </div>)}
+                <button type="button" className="btn btn--sm model-gateway-import__add-header"
+                  disabled={locked || additions.length + (gateway.auth.requiredHeaders?.length ?? 0) >= imageHeaderLimit}
+                  onClick={() => {
+                    const row = { id: nextHeaderId.current++, name: '', value: '' }
+                    updateHeaderDrafts(gateway.key, rows => [...rows, row])
+                  }}>添加请求头</button>
+              </>}
             </section>
           )
         })}

@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS, type AppSettings } from '../shared/ipc'
 import { normalizeAccentHex } from '../shared/accent-color'
 import { defaultGraphicsMode, isGraphicsMode, isVisualEffects } from '../shared/graphics'
 import { validateRemoteWorkspaceRoot } from './engine/remote-workspace'
+import { mergeImageDelegateSettings } from '../shared/image-delegate-setting'
 import { remoteServiceUrl } from '../shared/remote-service-url'
 
 // Only the current service's resolved path is exposed through AppSettings/IPC.
@@ -73,6 +74,7 @@ export function getSettings(): AppSettings {
     const legacy = Object.hasOwn(stored, 'remoteWorkspaceRoots') ? undefined : { url: raw.remoteBaseUrl, root: remoteWorkspaceRoot }
     workspaceRoots = storedRoots(remoteWorkspaceRoots, legacy)
     cache = { ...defaults, ...raw, remoteWorkspaceRoot: raw.engineMode === 'remote' ? workspaceRoots.get(serviceKey(raw.remoteBaseUrl)) ?? '' : '' }
+    cache.imageDelegates = mergeImageDelegateSettings(raw.imageDelegates, {}, false)
     cache.customAccentColor =
       normalizeAccentHex(raw.customAccentColor) ?? DEFAULT_SETTINGS.customAccentColor
     cache.graphicsMode = isGraphicsMode(raw.graphicsMode) ? raw.graphicsMode : defaults.graphicsMode
@@ -100,6 +102,7 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
     patch = { ...patch, customAccentColor: color }
   }
   const current = getSettings(), next = { ...current, ...patch, remoteWorkspaceRoot: current.remoteWorkspaceRoot }
+  if (patch.imageDelegates !== undefined) next.imageDelegates = mergeImageDelegateSettings(patch.imageDelegates, current.imageDelegates)
   let nextRoots = workspaceRoots
   if (next.engineMode !== current.engineMode || next.remoteBaseUrl !== current.remoteBaseUrl || patch.remoteWorkspaceRoot !== undefined) {
     next.remoteWorkspaceRoot = workspaceRootForConnection(next.engineMode, next.remoteBaseUrl, patch.remoteWorkspaceRoot)

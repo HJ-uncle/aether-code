@@ -4,7 +4,7 @@ import { readCodexModelCatalog } from '../src/shared/codex-model-catalog'
 import { groupModelsByKind, isImageModel } from '../src/shared/model-kind'
 import { buildModelGatewayImportRequest, parseCodexGatewayConfig, parseModelGatewayDraft } from '../src/renderer/src/core/engine/model-gateway-import'
 import { gatewayModelKey, imageHostProblem } from '../src/renderer/src/core/engine/image-model-routing'
-import { buildModelUpdate, initialModelForm, newModelOverrides } from '../src/renderer/src/core/engine/model-form'
+import { buildModelUpdate, initialModelForm, newModelCredentials, newModelOverrides } from '../src/renderer/src/core/engine/model-form'
 import type { EngineModel } from '../src/renderer/src/core/engine/models'
 
 const toml = `model_provider = 'team'
@@ -78,6 +78,34 @@ test('Aether 图像模型逐行选择协议，允许重新导入显式清空，�
     expect(() => parseModelGatewayDraft({ ...base, gateways: [{ ...gateway, models: [{ modelId: imageIds[0], imageHostModel: invalid }, { modelId: imageIds[1] }] }] })).toThrow(/imageHostModel/)
   }
   expect(() => parseModelGatewayDraft({ ...base, gateways: [{ ...gateway, models: [{ modelId: 'chat-id', modelKind: 'chat', imageHostModel: 'host-one' }] }] })).toThrow(/仅图像模型/)
+})
+
+test('既有 Responses 网关保留原请求头规则，Images 网关不允许覆盖传输字段', () => {
+  const gateway = { key: 'legacy', name: 'Legacy gateway', apiFormat: 'openai-responses', baseUrl: 'https://fixture.invalid/v1',
+    auth: { type: 'bearer', requiredHeaders: ['Content-Type'] }, models: [{ modelId: 'draw', modelKind: 'image' }] }
+  const source = { kind: 'aether-model-gateways', schemaVersion: 1, gateways: [gateway] }
+  const type = 'application/json; charset=utf-8'
+  const request = buildModelGatewayImportRequest(parseModelGatewayDraft(source), { legacy: { extraHeaders: { 'content-type': type } } }, { legacy: ['draw'] })
+  expect(request.document.gateways[0].auth.requiredHeaders).toEqual(['content-type'])
+  expect(request.credentials.legacy.extraHeaders).toEqual({ 'content-type': type })
+  expect(() => parseModelGatewayDraft({ ...source, gateways: [{ ...gateway, apiFormat: 'openai' }] })).toThrow('不能在导入配置中覆盖')
+})
+
+test('手填 Images 可仅用请求头，编辑时不回填值且显式移除旧凭据', () => {
+  const image: EngineModel = { id: 'header-model', tenantId: 't', provider: 'custom', modelId: 'draw', modelKind: 'image', apiKey: '...1234', baseUrl: 'https://fixture.invalid/v1', isEnabled: true, createdAt: 1, updatedAt: 1, extraHeaderNames: ['x-project', 'x-old'] }
+  const entered = { id: 2, name: 'X-New', value: 'fixture-new-value' }
+  const draft = { ...initialModelForm(), modelKind: 'image' as const, modelId: image.modelId, baseUrl: image.baseUrl, requestHeaders: [entered] }
+  expect(newModelCredentials({ ...draft, headersOnly: true })).toEqual({ extraHeaders: { 'x-new': entered.value } })
+  expect(newModelCredentials({ ...draft, apiKey: 'fixture-image-key' })).toEqual({ apiKey: 'fixture-image-key', extraHeaders: { 'x-new': entered.value } })
+  expect(() => newModelCredentials(draft)).toThrow('请填写 API Key')
+  expect(() => newModelCredentials({ ...draft, headersOnly: true, requestHeaders: [] })).toThrow('至少要配置一个请求头')
+  const edit = initialModelForm(image)
+  expect(edit.requestHeaders.map(({ name, value }) => [name, value])).toEqual([['x-project', ''], ['x-old', '']])
+  expect(buildModelUpdate(image, edit)).toEqual({})
+  expect(buildModelUpdate(image, { ...edit, headersOnly: true, requestHeaders: [edit.requestHeaders[0], entered] }))
+    .toEqual({ apiKey: null, extraHeaders: { 'x-new': entered.value, 'x-old': null } })
+  expect(() => buildModelUpdate(image, { ...edit, modelKind: 'chat' })).toThrow('请先移除')
+  expect(() => buildModelUpdate(image, { ...edit, baseUrl: 'https://other.invalid/v1' })).toThrow('重新填写或移除')
 })
 
 test('手动添加默认 Images；修改调用模型和切回 Images 各写其真实意图，对话用途不会携带调用模型', () => {

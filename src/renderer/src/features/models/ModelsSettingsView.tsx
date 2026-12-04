@@ -1,9 +1,11 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX, type ReactNode } from 'react'
 import { useApp } from '@renderer/core/app-context'
-import { refreshModels, removeModel, useModels } from '@renderer/core/engine/model-store'
+import { getModelState, refreshModels, removeModel, useModels } from '@renderer/core/engine/model-store'
 import { isLegacyCatalogCredentialError, isSelectableModel } from '@renderer/core/engine/model-selection'
 import { testModel, type EngineModel } from '@renderer/core/engine/models'
-import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
+import { canDelegateImages, resolveDefaultImageModel } from '@renderer/core/engine/image-delegate'
+import { requireImageFeature } from '@renderer/core/engine/model-settings-request'
+import { assertEngineSource, getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { groupModelsByKind, isImageModel } from '@shared/model-kind'
 import { Icon } from '@renderer/ui/icons'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
@@ -24,7 +26,25 @@ function ModelRowLabel({ model }: { model: EngineModel }): JSX.Element {
   return <>{model.displayName?.trim() || model.modelId}<span className="model-row__provider">{model.provider}</span></>
 }
 
-function GatewayModelRow({ model }: { model: EngineModel }): JSX.Element {
+function imageUnavailableReason(model: EngineModel): string | undefined {
+  if (model.isEnabled === false) return '已停用'
+  if (model.credentialStatus === 'unavailable') return '密钥需更新'
+  if (!canDelegateImages(model)) return '请更新配套引擎'
+  return undefined
+}
+
+function ImageDelegateButton({ model, current, disabled, waiting, onChoose }: { model: EngineModel; current: boolean; disabled: boolean; waiting: boolean; onChoose: () => void }): JSX.Element {
+  const name = model.displayName?.trim() || model.modelId
+  const reason = imageUnavailableReason(model)
+  const title = reason || (current ? '对话出图时默认使用此连接' : '将此连接设为默认出图模型')
+  return <button type="button" className="btn btn--sm model-row__image-choice" aria-pressed={current}
+    aria-label={`${current ? '默认出图模型' : '设为默认出图模型'}：${name}（${model.provider.replace(/^gateway:/, '')}）${reason ? `，${reason}` : ''}`}
+    title={title} disabled={disabled || current || waiting || !!reason} onClick={onChoose}>
+    {current && <Icon name="check" size={13} />}{current ? '默认' : waiting ? '保存中…' : '设为默认'}
+  </button>
+}
+
+function GatewayModelRow({ model, children }: { model: EngineModel; children?: ReactNode }): JSX.Element {
   const name = model.displayName?.trim() || model.modelId
   const resultId = useId()
   const testing = useRef(false)
@@ -49,7 +69,7 @@ function GatewayModelRow({ model }: { model: EngineModel }): JSX.Element {
       label={<>
         <ModelRowLabel model={model} />
         <span className="model-row__details">
-          <span className="sg__row-desc">{isImageModel(model) ? imageRouteLabel(model) : '网关'} · {model.baseUrl}</span>
+          <span className="sg__row-desc">{isImageModel(model) ? imageRouteLabel(model) : '网关'} · {model.baseUrl}{isImageModel(model) && imageUnavailableReason(model) ? ' · ' + imageUnavailableReason(model) : ''}</span>
           {result ? <span id={resultId} role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>
             <Icon name={result.kind === 'info' ? 'info' : result.kind === 'ok' ? 'check' : 'alert-circle'} size={13} />
             <span>{result.message}</span>
@@ -57,6 +77,7 @@ function GatewayModelRow({ model }: { model: EngineModel }): JSX.Element {
         </span>
       </>}
     >
+      {children}
       <button type="button" className="btn btn--sm" aria-label={`测试网关模型 ${name}`} aria-describedby={result ? resultId : undefined}
         disabled={state.kind === 'testing'} title={isImageModel(model) ? '只查询模型信息，不生成图片' : '连接地址和凭据由所属网关统一管理'} onClick={() => void test()}>
         {state.kind === 'testing' ? '测试中…' : '测试连接'}
@@ -69,9 +90,7 @@ function GatewayModelRow({ model }: { model: EngineModel }): JSX.Element {
  * 模型管理页
  *
  * 与输入框旁的快捷选择器共用同一份 store，因此这里的改动会立刻反映到选择器。
- * 引擎侧的一个重要语义：模型记录按 modelId 匹配，只有当请求里的 model
- * 命中某条记录时才会使用该记录的密钥与地址，所以这里的「已配置」列表
- * 就是实际可用的模型集合。
+ * 出图委托按连接记录区分同名模型；设置它不会改变输入框中的主模型。
  */
 export function ModelsSettingsView(): JSX.Element {
   const { ready, settings, updateSettings } = useApp()
@@ -86,6 +105,46 @@ export function ModelsSettingsView(): JSX.Element {
   const readVersion = useRef(0)
   const [importNotice, setImportNotice] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const delegateLock = useRef(false)
+  const [pendingChoice, setPendingChoice] = useState<string | null>(null)
+  const delegateBusy = pendingChoice !== null
+  const [verified, setVerified] = useState<{ source: number; id: string; error?: string } | null>(null)
+  const [verificationAttempt, setVerificationAttempt] = useState(0)
+  const [lastFailure, setDelegateError] = useState<{ source: number; message: string } | null>(null)
+  const delegateError = lastFailure?.source === engineSource ? lastFailure.message : null
+  const storage = getEngineStorageKey()
+  const defaultImage = resolveDefaultImageModel(settings, storage, models)
+  const delegateId = defaultImage?.id
+  const canVerify = Boolean(ready && loaded && !error && defaultImage && canDelegateImages(defaultImage))
+  const validation = verified?.source === engineSource && verified.id === delegateId ? verified : null
+
+  useEffect(() => {
+    if (!delegateId || !canVerify) return
+    let live = true
+    void requireImageFeature('delegatedImageGeneration', engineSource).then(() => {
+      if (live) setVerified({ source: engineSource, id: delegateId })
+    }, (cause: unknown) => {
+      if (live) setVerified({ source: engineSource, id: delegateId, error: cause instanceof Error ? cause.message : '无法确认对话出图能力。' })
+    })
+    return () => { live = false }
+  }, [delegateId, canVerify, engineSource, verificationAttempt])
+
+  const chooseDelegate = async (id: string): Promise<void> => {
+    if (delegateLock.current || id === delegateId) return
+    delegateLock.current = true; setPendingChoice(id); setDelegateError(null)
+    try {
+      assertEngineSource(engineSource)
+      const live = getModelState(), model = live.models.find(item => item.id === id)
+      if (!live.loaded || live.error || !model || !canDelegateImages(model)) throw new Error('此出图连接已不可用，请刷新后重新选择。')
+      await updateSettings({ imageDelegates: { [storage]: id } })
+    } catch (cause) {
+      if (getEngineSource() === engineSource) setDelegateError({ source: engineSource, message: cause instanceof Error ? cause.message : '未能保存默认出图模型，请重试。' })
+    } finally { delegateLock.current = false; setPendingChoice(null) }
+  }
+  const imageChoice = (model: EngineModel): JSX.Element | null => !isImageModel(model) ? null : <ImageDelegateButton model={model}
+    waiting={pendingChoice === model.id} current={model.id === delegateId} disabled={!ready || loading || !!error || delegateBusy || !!busyId}
+    onChoose={() => void chooseDelegate(model.id)} />
+  const delegationNotice = canVerify && !loading ? validation?.error : undefined
   const [actionError, setActionError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -176,12 +235,14 @@ export function ModelsSettingsView(): JSX.Element {
         />
         <input ref={catalogFileInput} className="model-gateway-import__input" type="file" hidden
           accept=".json,application/json" aria-label="选择 Codex 模型清单文件" onChange={event => { void handleCatalogFile(event) }} />
-        <button type="button" className="btn" disabled={!ready || loading} onClick={() => { void refresh() }}>
+        <button type="button" className="btn" disabled={!ready || loading} onClick={() => { setVerificationAttempt(attempt => attempt + 1); void refresh() }}>
           刷新
         </button>
       </div>
 
       {importNotice ? <div className="notice notice--ok" role="status">{importNotice}</div> : null}
+      {delegateError ? <div className="notice notice--error" role="alert">{delegateError}</div> : null}
+      {delegationNotice ? <div className="notice" role="status">{delegationNotice}</div> : null}
       {loadNotice ? <div className="notice">{loadNotice}</div> : null}
       {actionError ? <div className="notice notice--error" role="alert">{actionError}</div> : null}
 
@@ -190,11 +251,15 @@ export function ModelsSettingsView(): JSX.Element {
       ) : models.length === 0 && ready && !error ? (
         <div className="notice">尚未配置模型，请先添加模型。</div>
       ) : models.length > 0 ? (
-        groupModelsByKind(models).map(group => <SettingsGroup key={group.kind} title={group.label} ariaLabel={group.label}>
+        groupModelsByKind(models).map(group => <SettingsGroup key={group.kind} title={group.label} ariaLabel={group.label}
+          footer={group.kind === 'image' ? defaultImage && canDelegateImages(defaultImage)
+            ? '对话出图时使用默认模型。默认连接不可用时会自动选用其他可用连接。'
+            : '暂无可用的出图连接。默认设置已保留，请先处理连接状态。' : undefined}>
           {group.models.map((model) => model.provider.startsWith('gateway:') ? (
-            <GatewayModelRow key={`${engineSource}:${model.id}`} model={model} />
+            <GatewayModelRow key={`${engineSource}:${model.id}`} model={model}>{imageChoice(model)}</GatewayModelRow>
           ) : (
-            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={model.credentialStatus === 'unavailable' ? `${model.baseUrl} · 密钥需更新` : isImageModel(model) ? `${imageRouteLabel(model)} · ${model.baseUrl}` : `${model.baseUrl} · key ${model.apiKey || '未设置'}`}>
+            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={model.credentialStatus === 'unavailable' ? `${model.baseUrl} · 密钥需更新` : isImageModel(model) ? [imageRouteLabel(model), model.baseUrl, imageUnavailableReason(model)].filter(Boolean).join(' · ') : `${model.baseUrl} · key ${model.apiKey || '未设置'}`}>
+              {imageChoice(model)}
               <button
                 type="button"
                 className="btn btn--sm"

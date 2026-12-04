@@ -1,4 +1,4 @@
-import { IMAGE_ENGINE_UPDATE_REQUIRED, isImageHostId, requiresImageEngineUpgrade, type ModelKind } from '../shared/model-kind'
+import { IMAGE_ENGINE_UPDATE_REQUIRED, imageFeatureUnavailable, isImageConnectionRef, isImageHostId, type ImageEngineFeature, requiresImageEngineUpgrade, type ModelKind } from '../shared/model-kind'
 import { matchCatalogConnection, selectionValue } from '../shared/model-catalog-identity'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -133,7 +133,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       memory: memory === undefined ? { kind: 'inherit' } : { kind: 'override', scope: memory as 'off' | 'session' | 'global', version: 'work-recovery-v1' },
       security: { policy: 'engine-session' }, attachments: [],
     }
-    for (const key of ['subagentModel', 'utilityModel'] as const) {
+    for (const key of ['subagentModel', 'utilityModel', 'imageGenerationModelRef'] as const) {
       if (config[key] !== undefined && typeof config[key] !== 'string') fail('原任务的模型配置无效')
       if (typeof config[key] === 'string' && config[key]) envelope[key] = config[key]
     }
@@ -201,6 +201,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     this.assertFacts(facts)
     const kind = scope.source.mode === 'remote' ? 'remote-session' : root ? 'local-workspace' : 'local-scratch'
     return { scope: structuredClone(scope), kind, path: name, name: file.name, mime: file.type, bytes: bytes.length, receiptId: randomUUID(), sha256: hash(bytes),
+      ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
       ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
       ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}) }
   }
@@ -230,6 +231,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const envelope: NextTurnQueueEnvelope = await this.editDraft({ draft: submission.draft, model: submission.model,
       workspace: { kind, identity: root || 'session:' + scope.taskId }, agent: { primaryAgentId: context.root.agentId ?? null, collaborators: [] },
       resources: submission.resources, thinking: submission.thinking, memory: { kind: 'inherit' }, security: { policy: 'engine-session' }, attachments: [],
+      ...(submission.imageGenerationModelRef !== undefined ? { imageGenerationModelRef: submission.imageGenerationModelRef } : {}),
       ...(submission.subagentModel ? { subagentModel: submission.subagentModel } : {}), ...(submission.utilityModel ? { utilityModel: submission.utilityModel } : {}) }, submission.draft, scope)
     // Validate text/options before creating any immutable attachment snapshots.
     if (envelope.model.kind !== 'explicit' && !envelope.model.observedModelId && context.root.modelId) envelope.model.observedModelId = context.root.modelId
@@ -249,7 +251,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     envelope.draft = remapQueueAttachmentReferences(envelope.draft, frozenPaths)
     assertQueueEnvelope(envelope, scope); return envelope
   }
-  private async queueRequestModel(facts: LeaseFacts, selected: string, requiredKind?: 'image', requiredHost?: string): Promise<{ model: string; modelRef?: string }> {
+  private async queueRequestModel(facts: LeaseFacts, selected: string, requiredKind?: 'image', requiredHost?: string, feature?: ImageEngineFeature): Promise<{ model: string; modelRef?: string }> {
     const data = await this.request<unknown>(facts, 'GET', '/models')
     const list = Array.isArray(data) ? data : data && typeof data === 'object' && 'models' in data ? data.models : null
     const unavailable = '排队时选择的模型已不可用，请删除该消息并重新选择模型后排队'
@@ -266,13 +268,14 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       if (requiredHost !== undefined && item.imageHostModel !== requiredHost) fail('出图接口或调用模型已变更，排队消息尚未发送。请重新选择图像模型。')
       if (typeof item.modelId !== 'string' || !item.modelId || typeof item.provider !== 'string' || !item.provider) fail(unavailable)
       // A file-backed older engine can echo newer catalog fields without implementing the transport.
-      const capability = await this.port.request<{ standaloneImageGeneration?: boolean; responsesImageGeneration?: boolean }>({
+      const capability = await this.port.request<{ standaloneImageGeneration?: boolean; responsesImageGeneration?: boolean } & Partial<Record<ImageEngineFeature, boolean>>>({
         method: 'GET', path: '/model-gateways/capabilities', expectedEngine: facts.target, toolProfile: this.profile
       }, this.controller.signal)
       this.assertFacts(facts)
       if (!capability.ok && ![404, 40400, 405, 40500, 501, 50100].includes(capability.code)) fail('未能确认出图能力，请检查引擎连接。排队消息尚未发送。')
       if (!capability.ok || capability.data?.standaloneImageGeneration !== true) fail(IMAGE_ENGINE_UPDATE_REQUIRED)
-      if (requiredHost && capability.data.responsesImageGeneration !== true) fail('当前引擎不支持 Responses 出图工具，请更新配套引擎后再试。')
+      if (feature && capability.data[feature] !== true) fail(imageFeatureUnavailable[feature])
+      if ((requiredHost || item.imageHostModel) && capability.data.responsesImageGeneration !== true) fail('当前引擎不支持 Responses 出图工具，请更新配套引擎后再试。')
       return gateway(item) ? { model: item.modelId, modelRef: selected } : { model: selected }
     }
     // Historical text queues can contain a bare name; never let a newer image connection inherit that message.
@@ -317,7 +320,8 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const selectedModel = envelope.model.kind === 'explicit' ? envelope.model.modelId : envelope.model.observedModelId
     const requiredKind = envelope.model.kind === 'explicit' ? envelope.model.requiredModelKind : undefined
     const requiredHost = envelope.model.kind === 'explicit' ? envelope.model.requiredImageHostModel : undefined
-    const modelFields = selectedModel ? await this.queueRequestModel(facts, selectedModel, requiredKind, requiredHost) : {}
+    const modelFields = selectedModel ? await this.queueRequestModel(facts, selectedModel, requiredKind, requiredHost, requiredKind && envelope.attachments.length ? 'imageReferenceEditing' : undefined) : {}
+    if (envelope.imageGenerationModelRef) await this.queueRequestModel(facts, envelope.imageGenerationModelRef, 'image', undefined, 'delegatedImageGeneration')
 
     for (const file of envelope.attachments) {
       const bytes = await this.fileBytes(scope, file.path, file.bytes, paths)
@@ -338,11 +342,13 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     else if (envelope.thinking.kind === 'on') body.thinkingMode = true
     else if (envelope.thinking.kind === 'effort') body.thinkingMode = envelope.thinking.effort
     if (envelope.memory.kind === 'override') body.memoryScope = envelope.memory.scope
+    if (envelope.imageGenerationModelRef) body.imageGenerationModelRef = envelope.imageGenerationModelRef
     if (envelope.subagentModel) body.subagentModel = envelope.subagentModel
     if (envelope.utilityModel) body.utilityModel = envelope.utilityModel
     if (envelope.attachments.length) body.attachments = envelope.attachments.map(file => ({
       name: file.kind === 'local-workspace' ? join(envelope.workspace.identity, file.path) : file.path, type: file.mime,
       displayName: file.name, size: file.bytes,
+      ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
       ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
       ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {})
     }))
@@ -353,13 +359,13 @@ export class EngineQueueGateway implements QueueDispatchGateway {
   }
   async submit(scope: NextTurnQueueScope, wireBody: string, signal: AbortSignal): Promise<void> {
     const { facts } = await this.scoped(scope)
-    const body: { requiredModelKind?: unknown; requiredImageHostModel?: unknown; modelRef?: unknown; model?: unknown } = JSON.parse(wireBody)
+    const body: { imageGenerationModelRef?: unknown; attachments?: unknown; requiredModelKind?: unknown; requiredImageHostModel?: unknown; modelRef?: unknown; model?: unknown } = JSON.parse(wireBody)
     if (body.requiredModelKind === 'image') {
       // A frozen request may be explicitly retried on a different engine. Inspect it without changing its digest.
       const id = body.modelRef ?? body.model
       if (typeof id !== 'string' || !id) fail('排队的图像消息缺少所选连接，未发送。')
       if (body.requiredImageHostModel !== undefined && !isImageHostId(body.requiredImageHostModel)) fail('排队的出图调用模型无效，未发送。')
-      const current = await this.queueRequestModel(facts, id, 'image', body.requiredImageHostModel)
+      const current = await this.queueRequestModel(facts, id, 'image', body.requiredImageHostModel, Array.isArray(body.attachments) && body.attachments.length ? 'imageReferenceEditing' : undefined)
       if (current.model !== body.model || current.modelRef !== body.modelRef) fail('出图连接已变化，请重新选择图像模型。')
     } else {
       // A frozen legacy text request must not turn into a paid image request after a reconnect or catalog edit.
@@ -368,6 +374,10 @@ export class EngineQueueGateway implements QueueDispatchGateway {
         const current = await this.queueRequestModel(facts, id)
         if (current.model !== body.model || current.modelRef !== body.modelRef) fail('排队消息的模型连接已变化，请重新选择模型。消息尚未发送。')
       }
+    }
+    if (body.imageGenerationModelRef !== undefined) {
+      if (body.requiredModelKind === 'image' || !isImageConnectionRef(body.imageGenerationModelRef)) fail('排队消息的出图连接无效，消息尚未发送。')
+      await this.queueRequestModel(facts, body.imageGenerationModelRef, 'image', undefined, 'delegatedImageGeneration')
     }
     const headers = await this.port.headers(facts.target.baseUrl, this.profile)
     this.assertFacts(facts)

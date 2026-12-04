@@ -498,7 +498,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     id={`work-panel-${id}`}
     aria-labelledby={`work-tab-${id}`}
   >
-    {id === 'canvas' ? (active ? (canvas ? <SessionCanvas board={canvas.board} onPrepare={canvas.prepare} /> : <EmptyState icon="canvas-board" title="正在连接会话" description="连接恢复后即可打开这张画布。" />) : null) : !active && id === 'sources' ? null : id === 'files' ? (
+    {id === 'canvas' ? (active ? (canvas ? <SessionCanvas board={canvas.board} onPrepare={canvas.prepare} onAttach={canvas.attach} /> : <EmptyState icon="canvas-board" title="正在连接会话" description="连接恢复后即可打开这张画布。" />) : null) : !active && id === 'sources' ? null : id === 'files' ? (
             <ArtifactsWorkspace sessionId={controller.activeTask!.id} workspacePath={controller.activeTask?.workspacePath}
               ready={controller.ready} streaming={controller.streaming || controller.launching || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')}
               active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={selectWorkspaceFile}

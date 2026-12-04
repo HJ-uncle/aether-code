@@ -19,7 +19,7 @@ async function open(page: Page, file = 'index.html'): Promise<void> {
   await expect(page.locator('main h1')).toBeVisible()
 }
 
-test('文生图由用户选择；插件的文本模型清单、输入框和生成结果有明确边界', async () => {
+test('出图模型委托与参考图编辑：离线参考区分输入框提交、图像来源和用户画布', async () => {
   const page = await browser.newPage({ javaScriptEnabled: false })
   try {
     await open(page, 'platform.html')
@@ -28,12 +28,29 @@ test('文生图由用户选择；插件的文本模型清单、输入框和生�
     await expect(page.getByText('独立图像生成模型不能运行 Agent', { exact: false })).toHaveCount(1)
     await open(page, 'page.html')
     const image = page.locator('main p').filter({ hasText: '选择了图像生成模型' })
-    await expect(image).toContainText('在该轮对话中显示')
-    await expect(image).toContainText('带附件或引用的草稿')
+    await expect(image).toContainText('当前出图模型')
+    await expect(image).toContainText('输入框的主模型保持不变')
+    await expect(image).toContainText('主模型无需具备视觉能力')
+    await expect(image).toContainText('最多 4 张')
     await expect(image).toContainText('排到下一轮')
     await expect(image).toContainText('不应在等待图片时反复提交')
     await expect(image).toContainText('插件不能通过输入框替换它们')
-    await expect(page.locator('main p').filter({ hasText: 'AI 画布' })).toContainText('准备动作不会提交请求')
+    const canvas = page.locator('main p').filter({ hasText: 'AI 画布' })
+    await expect(canvas).toContainText('与输入图片的连线')
+    await expect(canvas).toContainText('「加入会话」只把所选原图加入用户草稿，不会发送')
+  } finally { await page.close() }
+})
+
+test('默认出图和自动画布：没有手选前置步骤，编辑记录按实际输入连线', async () => {
+  const page = await browser.newPage({ javaScriptEnabled: false })
+  try {
+    await open(page, 'page.html')
+    const model = page.locator('main p').filter({ hasText: '首次添加时自动选定' })
+    await expect(model).toContainText('全部不可用时不调用出图工具')
+    const canvas = page.locator('main p').filter({ hasText: '无需手动加入' })
+    await expect(canvas).toContainText('独立出图不会连到上一张')
+    await expect(canvas).toContainText('「在画布中查看」定位到对应图片')
+    await expect(canvas).toContainText('「加入会话」只把所选原图加入用户草稿，不会发送')
   } finally { await page.close() }
 })
 
@@ -220,4 +237,13 @@ test('深浅主题、窄屏导航、键盘焦点与缩放保持可读，生成�
     await expect.poll(() => page.locator('.prose p').first().evaluate(node => parseFloat(getComputedStyle(node).fontSize))).toBeGreaterThanOrEqual(30)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
   } finally { await context.close() }
+})
+
+test('逐帧出图与关联原图：单条消息的上限、等待和画布预览', async () => {
+  const page = await browser.newPage()
+  try {
+    await open(page,'page.html')
+    const usage = page.locator('main p').filter({hasText:'一次提交可要求最多 3 张图片'})
+    for (const text of ['刚生成的上一帧','独立图片没有前后依赖','原位替换','计划提示词','上一张、下一张','已生成 1 / 3 张','关联图片','沿同一分支往返','移除卡片不会删除']) await expect(usage).toContainText(text)
+  } finally { await page.close() }
 })

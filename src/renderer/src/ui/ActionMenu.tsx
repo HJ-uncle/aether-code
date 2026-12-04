@@ -138,7 +138,7 @@ export function ActionMenu({
         </button>
       )}
     >
-      <div ref={menuRef} className="action-menu__panel" role="menu" onKeyDown={onKeyDown}>
+      <div ref={menuRef} className="action-menu__panel" role="menu" aria-label={label} onKeyDown={onKeyDown}>
         {items.map((item, index) => <Fragment key={item.id}>
           {item.separatorBefore && index > 0 ? <div className="action-menu__separator" role="separator" /> : null}
           <button

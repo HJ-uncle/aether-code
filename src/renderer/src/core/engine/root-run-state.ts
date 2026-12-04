@@ -1,4 +1,4 @@
-import { normalizeRootRunActivity, normalizeRootRunCompaction, normalizeRootRunRequestConfig, type RootRun, type RootRunStatus } from '@shared/root-run'
+import { normalizeImageBatch, normalizeRootRunActivity, normalizeRootRunCompaction, normalizeRootRunRequestConfig, type RootRun, type RootRunStatus } from '@shared/root-run'
 import type { ChatMessage } from './useChat'
 import { normalizeRunPending } from './pending'
 import { mergeContinuationAssistantSegments } from './chat-timeline'
@@ -9,7 +9,7 @@ export function normalizeRootRun(raw: unknown): RootRun | undefined {
   const run = raw as RootRun
   if (run.schemaVersion !== 1 || !run.runId || !run.sessionId || !run.turnId || !run.userMessageId ||
     !statuses.includes(run.status) || !Number.isInteger(run.version) || !Array.isArray(run.pending)) return undefined
-  return { ...run, requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
+  return { ...run, imageBatch: normalizeImageBatch(run.imageBatch, run.status), requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
     activity: run.status === 'running' ? normalizeRootRunActivity(run.activity) : undefined }
 }
 export function rootStatus(status: RootRunStatus): ChatMessage['status'] {
@@ -29,6 +29,7 @@ function rootRunErrorMessage(run: RootRun): string | undefined {
   const error = typeof run.error === 'string' ? run.error : run.error?.message
   const code = typeof run.error === 'object' ? run.error?.code : undefined
   // 旧引擎和历史记录只有通用英文；更具体的服务端诊断应原样保留。
+  if (error === 'Upstream stream ended before a terminal completion marker') return '模型服务提前结束了连接，未收到完整回复。请先查看本轮是否已有成果，再决定是否重试。'
   if (error === 'Model returned no final answer' && (code === 'EMPTY_OUTPUT' || run.stopReason === 'empty_output')) {
     return '未收到模型的最终回答。模型服务可能返回了空内容，或响应未被正确解析；请重试，若仍失败请检查模型服务配置。'
   }

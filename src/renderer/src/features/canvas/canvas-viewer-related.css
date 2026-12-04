@@ -1,0 +1,33 @@
+.canvas-viewer-related {
+  display: inline-flex;
+  flex: none;
+}
+.canvas-viewer-related .action-menu__trigger {
+  width: auto;
+  gap: 4px;
+  padding: 0 6px;
+  color: var(--image-viewer-muted);
+  white-space: nowrap;
+  font-size: inherit;
+}
+.canvas-viewer-related .action-menu__trigger:is(:hover, [aria-expanded='true']) {
+  color: var(--image-viewer-fg);
+  background: var(--image-viewer-hover);
+}
+.canvas-viewer-related .action-menu__trigger:focus-visible {
+  outline: 2px solid var(--list-focus-outline);
+}
+.canvas-viewer-related__menu .action-menu__panel {
+  max-height: min(50vh, 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.canvas-viewer-related__menu .action-menu__item {
+  flex: none;
+}
+.canvas-viewer-related__menu .action-menu__item-copy > span,
+.canvas-viewer-related__menu .action-menu__item-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

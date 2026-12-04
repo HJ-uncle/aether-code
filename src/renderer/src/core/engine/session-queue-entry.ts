@@ -22,6 +22,7 @@ export function queueSubmission(text: string, options: SendOptions): SessionQueu
       ...(options.toolkits !== undefined ? { toolkits: resource(options.toolkits) } : {}) },
     thinking: options.thinkingMode === true ? { kind: 'on' } : options.thinkingMode === false ? { kind: 'off' }
       : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
+    ...(options.imageGenerationModelRef ? { imageGenerationModelRef: options.imageGenerationModelRef } : {}),
     ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}),
     ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
     attachments: structuredClone(options.attachments ?? [])
@@ -32,10 +33,11 @@ export function queueEntryDraft(entry: NextTurnQueueEntry): SessionQueueDraft {
   const envelope = entry.envelope
   return { draft: structuredClone(envelope.draft), model: structuredClone(envelope.model),
     resources: structuredClone(envelope.resources), thinking: structuredClone(envelope.thinking),
+    ...(envelope.imageGenerationModelRef ? { imageGenerationModelRef: envelope.imageGenerationModelRef } : {}),
     ...(envelope.subagentModel ? { subagentModel: envelope.subagentModel } : {}),
     ...(envelope.utilityModel ? { utilityModel: envelope.utilityModel } : {}),
     attachments: envelope.attachments.map(file => ({ path: file.path, name: file.name, type: file.mime, size: file.bytes,
-      ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}), ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}) })) }
+      ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}), ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}), ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}) })) }
 }
 
 export function editQueueDraft(entry: NextTurnQueueEntry, text: string, attachments: ChatAttachment[]): SessionQueueDraft {

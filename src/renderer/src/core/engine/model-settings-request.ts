@@ -1,5 +1,5 @@
 import type { EngineRequestInput, EngineRequestResult } from '@shared/ipc'
-import { IMAGE_ENGINE_UPDATE_REQUIRED, isImageModel } from '../../../../shared/model-kind'
+import { IMAGE_ENGINE_UPDATE_REQUIRED, imageFeatureUnavailable, isImageModel, type ImageEngineFeature } from '../../../../shared/model-kind'
 import { request } from './client'
 import type { ModelGatewayImportRequest } from './model-gateway-import'
 import { gatewayModelKey } from './image-model-routing'
@@ -15,14 +15,15 @@ export function imageSettingsProtocol(image: boolean, host?: string | null): Ima
 /** Engines with Images support only predate this field and cannot have a stored Responses host to clear. */
 export function omitImageHostReset<T extends { imageHostModel?: string | null }>(input: T): T | Omit<T, 'imageHostModel'> {
   if (input.imageHostModel !== null) return input
-  const { imageHostModel: _reset, ...rest } = input
+  const rest = { ...input }
+  delete rest.imageHostModel
   return rest
 }
 
 /** A catalog row can outlive a downgrade; only a capability response from this instance/account authorizes this protocol. */
-export async function requireImageProtocol(protocol: 'images' | 'responses', source = getEngineSource(), expectedEngine = getExpectedEngine()): Promise<{ responsesImageGeneration: boolean }> {
+export async function requireImageProtocol(protocol: 'images' | 'responses', source = getEngineSource(), expectedEngine = getExpectedEngine()): Promise<{ responsesImageGeneration: boolean; imageRequestHeaders: boolean }> {
   assertEngineSource(source)
-  const result = await request<{ standaloneImageGeneration?: unknown; responsesImageGeneration?: unknown }>({ method: 'GET', path: '/model-gateways/capabilities', expectedEngine })
+  const result = await request<{ standaloneImageGeneration?: unknown; responsesImageGeneration?: unknown; imageRequestHeaders?: unknown }>({ method: 'GET', path: '/model-gateways/capabilities', expectedEngine })
   assertEngineSource(source)
   if (!result.ok && ![404, 40400, 405, 40500, 501, 50100].includes(result.code)) {
     throw new ImageHostCapabilityError('未能确认当前引擎的图像生成能力。请检查引擎连接和登录状态后重试。')
@@ -30,14 +31,48 @@ export async function requireImageProtocol(protocol: 'images' | 'responses', sou
   if (!result.ok || result.data?.standaloneImageGeneration !== true) throw new ImageHostCapabilityError(IMAGE_ENGINE_UPDATE_REQUIRED)
   const responsesImageGeneration = result.data.responsesImageGeneration === true
   if (protocol === 'responses' && !responsesImageGeneration) throw new ImageHostCapabilityError('当前引擎不支持 Responses 出图工具，请更新配套引擎后再试。')
-  return { responsesImageGeneration }
+  return { responsesImageGeneration, imageRequestHeaders: result.data.imageRequestHeaders === true }
 }
 
-export async function modelSettingsRequest<T>(input: EngineRequestInput, protocol: ImageProtocol, source: number, imagesOnlyBody: () => unknown): Promise<EngineRequestResult<T>> {
+let featureProbe: { source: number; features: ReadonlySet<ImageEngineFeature> } | undefined
+let readingFeatures: { source: number; result: Promise<ReadonlySet<ImageEngineFeature>> } | undefined
+
+async function readImageFeatures(source: number, expectedEngine: ReturnType<typeof getExpectedEngine>): Promise<ReadonlySet<ImageEngineFeature>> {
+  assertEngineSource(source)
+  if (featureProbe?.source === source) return featureProbe.features
+  if (readingFeatures?.source === source) return readingFeatures.result
+  const load = async (): Promise<ReadonlySet<ImageEngineFeature>> => {
+    const result = await request<Partial<Record<ImageEngineFeature, unknown>>>({ method: 'GET', path: '/model-gateways/capabilities', expectedEngine })
+    assertEngineSource(source)
+    if (!result.ok && ![404, 40400, 405, 40500, 501, 50100].includes(result.code)) throw new ImageHostCapabilityError('未能确认图像能力，请检查引擎连接和登录状态后重试。')
+    const features = new Set((['delegatedImageGeneration', 'imageReferenceEditing'] as const).filter(key => result.ok && result.data?.[key] === true))
+    featureProbe = { source, features }
+    return features
+  }
+  const run = { source, result: load() }
+  readingFeatures = run
+  try { return await run.result } finally { if (readingFeatures === run) readingFeatures = undefined }
+}
+
+/** A confirmed absence is stable for this engine instance/account. Transport failures are retried on the next turn. */
+export async function requireImageFeature(feature: ImageEngineFeature, source = getEngineSource(), expectedEngine = getExpectedEngine()): Promise<void> {
+  const features = await readImageFeatures(source, expectedEngine)
+  assertEngineSource(source)
+  if (!features.has(feature)) throw new ImageHostCapabilityError(imageFeatureUnavailable[feature])
+}
+
+/** An automatically assigned image tool must not prevent plain chat on an older or temporarily unreachable host. */
+export async function canOfferImageDelegation(source: number): Promise<boolean> {
+  try { await requireImageFeature('delegatedImageGeneration', source); return true }
+  catch { assertEngineSource(source); return false }
+}
+
+export async function modelSettingsRequest<T>(input: EngineRequestInput, protocol: ImageProtocol, source: number, imagesOnlyBody: () => unknown, requiresImageHeaders = false): Promise<EngineRequestResult<T>> {
   const expectedEngine = input.expectedEngine ?? getExpectedEngine()
   let body = input.body
-  if (protocol !== 'chat') {
-    const capabilities = await requireImageProtocol(protocol, source, expectedEngine)
+  if (protocol !== 'chat' || requiresImageHeaders) {
+    const capabilities = await requireImageProtocol(protocol === 'responses' ? 'responses' : 'images', source, expectedEngine)
+    if (requiresImageHeaders && !capabilities.imageRequestHeaders) throw new ImageHostCapabilityError('当前引擎不支持此图像请求头配置，请更新配套引擎后再试。')
     if (!capabilities.responsesImageGeneration) body = imagesOnlyBody()
     assertEngineSource(source)
   }
@@ -52,7 +87,7 @@ export interface ModelGatewayImportResult {
   }>
 }
 export function submitModelGatewayImport(body: ModelGatewayImportRequest, expectedEngine: ReturnType<typeof getExpectedEngine>, source: number,
-  savedModels: readonly { provider: string; modelId: string; modelKind?: 'image' | 'chat'; imageHostModel?: string | null }[] = []) {
+  savedModels: readonly { provider: string; modelId: string; modelKind?: 'image' | 'chat'; imageHostModel?: string | null }[] = []): Promise<EngineRequestResult<ModelGatewayImportResult>> {
   const savedByKey = new Map(savedModels.filter(model => model.provider.startsWith('gateway:')).map(model => [gatewayModelKey(model.provider.slice('gateway:'.length), model.modelId), model]))
   let protocol: ImageProtocol = 'chat'
   for (const gateway of body.document.gateways) {
@@ -63,7 +98,8 @@ export function submitModelGatewayImport(body: ModelGatewayImportRequest, expect
       else if (protocol === 'chat' && (isImageModel(model) || (saved && isImageModel(saved)) || isImageModel({ modelId: model.modelId }))) protocol = 'images'
     }
   }
+  const requiresImageHeaders = body.document.gateways.some(gateway => gateway.apiFormat !== 'openai-responses')
   return modelSettingsRequest<ModelGatewayImportResult>({ method: 'POST', path: '/model-gateways/import', body, expectedEngine }, protocol, source, () => ({
     ...body, document: { ...body.document, gateways: body.document.gateways.map(gateway => ({ ...gateway, models: gateway.models.map(omitImageHostReset) })) }
-  }))
+  }), requiresImageHeaders)
 }

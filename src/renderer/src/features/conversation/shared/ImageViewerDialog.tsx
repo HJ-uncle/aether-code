@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import type { ImageAssetLocator } from '@shared/final-result'
 import { Dialog } from '@renderer/ui/Dialog'
 import { getTopOverlayId } from '@renderer/ui/overlay'
 import { Icon } from '@renderer/ui/icons'
@@ -47,11 +48,12 @@ function pngName(title: string): string {
 /** All preview entrances export the same full-resolution pixels. Zoom and pan
  * stay outside edit history; annotations and rotation are reversible edits. */
 export function ImageViewerDialog({ src, title, onClose, open = true, className = '', onPrevious, onNext,
-  canPrevious = false, canNext = false, onApply, root = null, filePath, loadError, imageIdentity, positionLabel }: {
+  canPrevious = false, canNext = false, onApply, root = null, filePath, loadError, onRetry, imageIdentity, immutableAssetKey, positionLabel, relatedControl, originalReference }: {
   src: string | null; title: string; onClose: () => void; open?: boolean; className?: string
   onPrevious?: () => void; onNext?: () => void; canPrevious?: boolean; canNext?: boolean
-  onApply?: (file: File) => Promise<void>; root?: string | null; filePath?: string; loadError?: string
-  imageIdentity?: string; positionLabel?: string
+  onApply?: (file: File) => Promise<void>; root?: string | null; filePath?: string; loadError?: string; onRetry?: () => void
+  imageIdentity?: string; immutableAssetKey?: string; positionLabel?: string; relatedControl?: ReactNode
+  originalReference?: { bytes: ArrayBuffer; mimeType: string; source: ImageAssetLocator }
 }): JSX.Element {
   const conversation = useImageConversation()
   // Keep an export attached to the conversation that opened this viewer, even
@@ -60,7 +62,8 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
   const wasOpen = useRef(false)
   if (open && !wasOpen.current) receiver.current = conversation
   wasOpen.current = open
-  const identity = useMemo(() => src && (imageIdentity || filePath ? JSON.stringify([imageIdentity ?? filePath, src]) : src), [imageIdentity, filePath, src])
+  // A reloaded blob URL may change even though this is the very same immutable original.
+  const identity = useMemo(() => immutableAssetKey || (src && (imageIdentity || filePath ? JSON.stringify([imageIdentity ?? filePath, src]) : src)), [immutableAssetKey, imageIdentity, filePath, src])
   const [histories, setHistories] = useState<Map<string, History>>(() => new Map())
   const history = identity ? histories.get(identity) ?? INITIAL : INITIAL
   const edit = history.snapshots[history.index]
@@ -80,6 +83,17 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
   const [confirmClose, setConfirmClose] = useState(false)
   const [dragging, setDragging] = useState(false)
   const stage = useRef<HTMLDivElement>(null)
+  const previousOriginal = useRef(immutableAssetKey)
+  useLayoutEffect(() => {
+    const previous = previousOriginal.current
+    previousOriginal.current = open ? immutableAssetKey : undefined
+    if (!open || !previous || previous === immutableAssetKey) return
+    // A branch selection may remove its own menu button. Move focus to the surviving stage
+    // as the new original is committed, before the user can press the next arrow.
+    const element = stage.current
+    if (element && element.closest<HTMLElement>('[data-overlay-id]')?.dataset.overlayId === getTopOverlayId())
+      element.focus({ preventScroll: true })
+  }, [open, immutableAssetKey])
   const dock = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const textInput = useRef<HTMLTextAreaElement>(null)
@@ -237,13 +251,16 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
     if (busyRef.current || !natural) return
     busyRef.current = true; setBusy(true)
     try {
-      const blob = await exportPng(), file = new File([blob], pngName(title), { type: 'image/png' })
-      if (action === 'copy') { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); toast.success('已复制图片') }
+      // An untouched published original keeps its bytes and lineage. A markup is a new attachment.
+      const original = action === 'reference' && !edit.annotations.length && edit.rotation === 0 ? originalReference : undefined
+      const file = original ? new File([original.bytes], title, { type: original.mimeType })
+        : new File([await exportPng()], pngName(title), { type: 'image/png' })
+      if (action === 'copy') { await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]); toast.success('已复制图片') }
       else if (action === 'save') {
-        const url = URL.createObjectURL(blob), link = document.createElement('a')
+        const url = URL.createObjectURL(file), link = document.createElement('a')
         link.href = url; link.download = file.name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 60_000)
       } else if (action === 'apply' && onApply) { await onApply(file); toast.success('已应用到待发送图片') }
-      else if (action === 'reference' && receiver.current) { await receiver.current.addImage(file); toast.success('已添加到当前会话') }
+      else if (action === 'reference' && receiver.current) { await receiver.current.addImage(file, undefined, original?.source); toast.success('已添加到当前会话') }
       else throw new Error('当前没有可接收图片的会话')
       // A native save dialog can still be cancelled after download starts.
       if (action !== 'save') updateHistory(previous => ({ ...previous, exported: edit }))
@@ -281,7 +298,7 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
     if (event.target === event.currentTarget && event.button === 0 && press?.released && !press.moved) close()
   }
   const navigate = (direction: 'previous' | 'next'): void => {
-    if (!ready || busyRef.current || textEdit || confirmClose || gesture.current) return
+    if (busyRef.current || textEdit || confirmClose || gesture.current) return
     if (direction === 'previous' && canPrevious) onPrevious?.()
     if (direction === 'next' && canNext) onNext?.()
     // A boundary button becomes disabled after navigation; keep keyboard focus
@@ -295,7 +312,14 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
       if (event.key === 'Escape' && textEdit && event.target === textInput.current) {
         event.preventDefault(); event.stopImmediatePropagation(); textEditRef.current = null; setTextEdit(null); stage.current?.focus(); return
       }
-      if (!(event.target instanceof Node) || !stage.current?.closest('.modal')?.contains(event.target)) return
+      const panel = stage.current?.closest<HTMLElement>('.modal')
+      const owner = panel?.closest<HTMLElement>('[data-overlay-id]')?.dataset.overlayId
+      if (!panel || !owner || getTopOverlayId() !== owner) return
+      // Removing the focused branch trigger can briefly send the next key to body. Only the
+      // active viewer may handle an unclaimed arrow; nested menus and text controls keep theirs.
+      const unclaimedArrow = (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+        (event.target === document.body || event.target === document.documentElement)
+      if (!unclaimedArrow && !(event.target instanceof Node && panel.contains(event.target))) return
       if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return
       if (event.defaultPrevented || busy || gesture.current || confirmClose) return
       const command = event.ctrlKey || event.metaKey, lower = event.key.toLowerCase()
@@ -345,14 +369,14 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
           <canvas ref={canvas} className="image-editor__canvas" width={natural.naturalWidth} height={natural.naturalHeight}
             aria-label="图片标注画布" style={{ cursor: tool === 'move' ? dragging ? 'grabbing' : 'grab' : tool === 'text' ? 'text' : 'crosshair' }}
             onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={event => pointerEnd(event)} onPointerCancel={event => pointerEnd(event, true)} onLostPointerCapture={event => pointerEnd(event, true)} />
-        </div> : <div className="image-editor__status" role={failure || loadError ? 'alert' : 'status'}>{failure || loadError || '正在加载图片…'}</div>}
+        </div> : <div className="image-editor__status" role={failure || loadError ? 'alert' : 'status'}>{failure || loadError || '正在加载图片…'}{loadError && onRetry && <button type="button" className="btn" onClick={onRetry}>重新加载原图</button>}</div>}
           {textEdit ? <textarea ref={textInput} className="image-editor__text" aria-label="标注文字" placeholder="输入文字" value={textEdit.text} wrap="off"
             style={textPlacement()}
             onChange={event => setTextEdit({ ...textEdit, text: event.target.value })} onBlur={finishText}
             onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); textEditRef.current = null; setTextEdit(null) }
               else if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); finishText(); stage.current?.focus() } }} /> : null}
-        {onPrevious ? <button type="button" className="image-editor__nav image-editor__nav--previous" aria-label="上一张" title="上一张（←）" disabled={!canPrevious || disabled || confirmClose} onClick={() => navigate('previous')}><Icon name="chevron-left" size={20} /></button> : null}
-        {onNext ? <button type="button" className="image-editor__nav image-editor__nav--next" aria-label="下一张" title="下一张（→）" disabled={!canNext || disabled || confirmClose} onClick={() => navigate('next')}><Icon name="chevron-right" size={20} /></button> : null}
+        {onPrevious ? <button type="button" className="image-editor__nav image-editor__nav--previous" aria-label="上一张" title="上一张（←）" disabled={!canPrevious || busy || Boolean(textEdit) || confirmClose} onClick={() => navigate('previous')}><Icon name="chevron-left" size={20} /></button> : null}
+        {onNext ? <button type="button" className="image-editor__nav image-editor__nav--next" aria-label="下一张" title="下一张（→）" disabled={!canNext || busy || Boolean(textEdit) || confirmClose} onClick={() => navigate('next')}><Icon name="chevron-right" size={20} /></button> : null}
       </div>
       <div ref={dock} className="image-editor__dock">
       {confirmClose ? <div className="image-editor__notice" role="alert"><span>标注尚未导出，要放弃这些编辑吗？</span>
@@ -380,7 +404,8 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
         <div className="image-editor__details">
           <span className="image-editor__title" title={title}>{title}</span>
           {positionLabel ? <span className="image-editor__position" aria-label={`图片位置 ${positionLabel}`}>{positionLabel}</span> : null}
-        <span className="image-editor__hint" role="status">{busy ? '正在导出图片…' : textEdit ? 'Ctrl/⌘+Enter 完成文字' : `${natural ? `${natural.naturalWidth} × ${natural.naturalHeight}` : ''}${dirty ? ' · 已编辑' : ''}`}</span>
+          {relatedControl}
+          <span className="image-editor__hint" role="status">{busy ? '正在导出图片…' : textEdit ? 'Ctrl/⌘+Enter 完成文字' : `${natural ? `${natural.naturalWidth} × ${natural.naturalHeight}` : ''}${dirty ? ' · 已编辑' : ''}`}</span>
         </div>
         <div className="image-editor__view-tools" role="group" aria-label="图片视图">
           <button type="button" className="image-editor__tool" aria-label="缩小" title="缩小（−）" disabled={!ready} onClick={() => zoom(1 / 1.15)}><Icon name="minus" size={16} /></button>

@@ -47,6 +47,7 @@ export interface RootRunRequestConfig {
   thinkingMode?: boolean | 'low' | 'medium' | 'high'
   subagentModel?: string
   utilityModel?: string
+  imageGenerationModelRef?: string
   skills?: string[]
   mcpServers?: string[]
   knowledgeBases?: string[]
@@ -59,7 +60,7 @@ export function normalizeRootRunRequestConfig(raw: unknown): RootRunRequestConfi
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const value = raw as Record<string, unknown>, config: RootRunRequestConfig = {}
   if (value.modelKind === 'image') config.modelKind = 'image'
-  for (const key of ['agentId', 'subagentModel', 'utilityModel', 'cronJobId', 'automationRunId'] as const) {
+  for (const key of ['agentId', 'subagentModel', 'utilityModel', 'imageGenerationModelRef', 'cronJobId', 'automationRunId'] as const) {
     if (typeof value[key] === 'string') config[key] = value[key]
   }
   for (const key of ['skills', 'mcpServers', 'knowledgeBases', 'toolkits'] as const) {
@@ -100,7 +101,26 @@ export function normalizeRootRunCompaction(raw: unknown): RootRunCompaction | un
   return state
 }
 
+export type ImageFrameState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'skipped'
+export interface ImageBatchFrame { index: number; prompt: string; state: ImageFrameState; useLastImage?: boolean; assetId?: string; error?: string }
+export interface ImageBatch { frames: ImageBatchFrame[] }
+export function normalizeImageBatch(raw: unknown, status: RootRunStatus): ImageBatch | undefined {
+  if (!raw || typeof raw !== 'object' || !('frames' in raw) || !Array.isArray(raw.frames) || !raw.frames.length || raw.frames.length > 3) return undefined
+  const frames: ImageBatchFrame[] = []
+  for (const f of raw.frames) {
+    if (!f || f.index !== frames.length + 1 || typeof f.prompt !== 'string' || !f.prompt.trim() || f.prompt.length > 32000 ||
+      !['queued','running','succeeded','failed','cancelled','skipped'].includes(f.state)) return undefined
+    const ended = status !== 'running' && status !== 'waiting'
+    const state: ImageFrameState = ended && f.state === 'queued' ? 'skipped' : ended && f.state === 'running' ? (status === 'cancelled' ? 'cancelled' : 'failed') : f.state
+    frames.push({ index: f.index, prompt: f.prompt, state, ...(f.useLastImage === true ? { useLastImage: true } : {}),
+      ...(typeof f.assetId === 'string' && f.assetId.length <= 512 ? { assetId: f.assetId } : {}),
+      ...(typeof f.error === 'string' ? { error: f.error.slice(0,1000) } : ended && f.state === 'running' ? { error: '任务已结束，未收到原图。' } : {}) })
+  }
+  return { frames }
+}
+
 export interface RootRun {
+  imageBatch?: ImageBatch
   schemaVersion: 1
   runId: string
   sessionId: string

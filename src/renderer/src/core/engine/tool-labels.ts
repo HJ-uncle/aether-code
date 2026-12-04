@@ -6,6 +6,7 @@ const TOOL_NAMES: Readonly<Record<string, string>> = {
   load_tools: '加载工具',
   read_file: '读取文件',
   write_file: '写入文件',
+  generate_image: '生成图片',
   office_document: '办公文档',
   office_inspect: '检查办公文档',
   office_environment: '办公运行环境',

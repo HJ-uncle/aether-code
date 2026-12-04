@@ -41,14 +41,18 @@ export const ToolActivity = memo(function ToolActivity({ tool, fileContext, onOp
   const readPreview = useMemo(() => readActivityPreview(displayListing), [displayListing])
   const readFiles = useMemo(() => outputOnly ? undefined : readActivityFiles(displayListing), [displayListing, outputOnly])
   const displayTool = useMemo(() => readPreview ? { ...displayListing, result: readPreview.content || '文件内容为空' } : displayListing, [displayListing, readPreview])
+  // An image invocation produces a file as a side effect. Its receipt remains the same action
+  // after completion, with the recorded file accessible inside its disclosure.
+  const imageOutput = displayListing.name === 'generate_image' && changes.length > 0
+  const imageFiles = imageOutput ? changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />) : undefined
   const details = <CompactToolRow tool={displayTool} state={state} summary={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, fileContext.workspaceRoot)}
     summaryDetail={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, undefined, true)}
     memoryKey={`work-tool:${getEngineSource()}:${fileContext.sessionId}:${tool.id}${previewScope}`} fileContext={fileContext} onOpenFile={onOpenFile}
     structuredResult={tool.name !== 'read_file'} readRange={readPreview?.range} readFiles={readFiles} quiet
-    defaultOpen={false}
+    defaultOpen={false} detailFooter={imageFiles}
     revealRevision={revealRevision} active={active} />
   return <div className="work-tool-activity" data-tool-kind={kind} data-work-tool-id={tool.id}>
-    {outputOnly ? <>
+    {imageOutput ? details : outputOnly ? <>
       {changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}
       {details}
     </> : isCommandTool(displayListing.name) && !displayListing.commandJob ? <>

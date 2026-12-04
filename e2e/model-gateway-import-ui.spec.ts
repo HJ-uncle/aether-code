@@ -39,6 +39,29 @@ test.describe('网关导入本地校验', () => {
     }, { 'work-gateway': ['Model-A'] })).toThrow('未在配置中声明')
   })
 
+  test('Images 网关从预览追加自定义头，凭据与导入文档保持分离', () => {
+    const source = fixture(), key = source.gateways[0].key
+    const image = { modelId: 'studio-draw', modelKind: 'image' as const }
+    const rows = (name: string) => new Map([[key, [{ name, value: 'preview-fixture-value' }]]])
+    const selected = { [key]: [image.modelId] }
+    const build = (document: ModelGatewayDocument, name: string, apiKey?: string) => buildModelGatewayImportRequest(
+      document, { [key]: { apiKey, extraHeaders: { 'x-team': 'declared-fixture-value' } } }, selected, {}, 'embedded', new Map(), rows(name)
+    )
+    for (const auth of ['none', 'bearer', 'api-key'] as const) {
+      const gateway = { ...source.gateways[0], apiFormat: auth === 'api-key' ? 'anthropic' as const : 'openai' as const,
+        auth: { type: auth, requiredHeaders: ['X-Team'] }, models: [image] }
+      const document = { ...source, gateways: [gateway] }
+      const apiKey = auth === 'none' ? undefined : 'fixture-gateway-key'
+      const body = build(document, 'X-Workspace', apiKey)
+      expect(body.document.gateways[0].auth).toEqual({ type: auth, requiredHeaders: ['x-team', 'x-workspace'] })
+      expect(body.credentials[key]).toEqual({ ...(apiKey ? { apiKey } : {}), extraHeaders: { 'x-team': 'declared-fixture-value', 'x-workspace': 'preview-fixture-value' } })
+      expect(JSON.stringify(body.document)).not.toMatch(/fixture-value|fixture-gateway-key/)
+      expect(() => build(document, 'x-TEAM', apiKey)).toThrow('重复')
+      expect(() => build(document, 'Authorization', apiKey)).toThrow('不能')
+      expect(() => build({ ...document, gateways: [{ ...gateway, models: [image, { modelId: 'plain-chat' }] }] }, 'X-Workspace', apiKey)).toThrow('只能为 Images API')
+    }
+  })
+
   test('严格字段、HTTPS、key 与大小写敏感的模型 ID 校验', () => {
     expect(parseModelGatewayDocument(fixture()).gateways[0].models.map(model => model.modelId)).toEqual(['Model-A', 'model-a'])
     expect(() => parseModelGatewayDocument({ ...fixture(), extra: true })).toThrow('不支持字段')

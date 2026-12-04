@@ -1226,6 +1226,7 @@ export function toolStatusLabel(tool: ToolActivity): string {
   const commandFailure = commandFailureLabel(tool)
   if (commandFailure) return commandFailure
   if (tool.commandJob) return commandJobDisplayLabel(tool.commandJob)
+  if (tool.state === 'done' && tool.name === 'generate_image') return '已完成'
   if (tool.state === 'done' && tool.name === 'subagent_followup') return '已接纳'
   if (tool.state === 'done' && tool.name === 'subagent_wait') return '已读取'
   if (tool.subagent) return isSubagentNeedsUser(tool.subagent) ? '待回答' : STATUS_LABELS[tool.subagent.status]

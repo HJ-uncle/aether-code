@@ -12,7 +12,8 @@ import { ExtensionSlot, useExtensionMenuItems } from '../extensions'
 import { extensionIcon } from '@renderer/app/navigation'
 import { isEngineReady } from '@renderer/core/engine/source'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
-import { AttachmentChip, AttachmentPreviewDialog, type AttachmentPreview } from './shared/AttachmentChip'
+import { AttachmentChip, type AttachmentPreview } from './shared/AttachmentChip'
+import { SentAttachmentPreview } from './shared/SentAttachmentPreview'
 import type { ChatFileContext } from './shared/chat-link'
 import { Markdown } from './shared/Markdown'
 import { ThinkingRow } from './shared/ThinkingRow'
@@ -26,7 +27,7 @@ import { ProcessSection } from './ProcessSection'
 import { sessionProcessSections, type ProcessItem } from './process-sections'
 import { ToolActivity } from './ToolActivity'
 import { captureSessionCollaborationMembership, sessionMessageTimeline, sessionMessagePresentation, sessionTranscriptPresentation, type SessionCollaborationMembership, type SessionMessageSegment, type SessionPresentationSegment } from './message-timeline'
-import { sessionMessageRunning } from './tool-presentation'
+import { imageProcessOutcome, sessionMessageRunning } from './tool-presentation'
 import { sessionDeliveryProse } from './delivery-prose'
 import { parseMentionContent } from './shared/mention-context'
 import { useSessionReferenceNavigation } from './ReferenceNavigation'
@@ -86,11 +87,13 @@ export const MessageContent = memo(function MessageContent({
     segment.segments.some(item => item.kind !== 'thinking' || thinkingOpen))
   const hasReplyContent = presentation.some(segment => segment.kind === 'answer' || segment.kind === 'content')
   const executionSegments = presentation.flatMap(segment => segment.kind === 'process' ? segment.segments : [])
-  // Live inspection must not pin the finished turn open, including completion
-  // while this row is unmounted. Settled history keeps its own reading choices.
+  // For image work, keep an explicit inspection open when the image arrives. With no
+  // manual choice the running/settled default still collapses the completed process.
+  const hasImageStep = processTools.some(tool => tool.name === 'generate_image')
+  const imageOutcome = hasImageStep ? imageProcessOutcome(processTools, message.run?.assistantMessageId === message.id ? message.run.imageBatch : undefined) : undefined
   const processScope = `${getEngineSource()}:${sessionId}:${processKey ?? message.id}`
   const processPhase = turnRunning ? 'running' : 'settled'
-  const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${processPhase}`)
+  const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${hasImageStep ? 'image-process' : processPhase}`)
   const processOpen = processMemory ?? defaultProcessOpen ?? turnRunning
   const processId = `work-process-${useId().replace(/:/g, '')}`
   const article = useRef<HTMLElement>(null)
@@ -195,6 +198,7 @@ export const MessageContent = memo(function MessageContent({
           >
             <span>过程</span>
             {processTools.length ? <small>{processTools.length} 步</small> : null}
+            {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
             <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
           </button>
             {processOpen && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label="过程导航">
@@ -264,28 +268,13 @@ function FollowupMessage({ message, sessionId, fileContext, active, readOnly }: 
   </div>
 }
 
-function SessionAttachment({ file, root, group, fileContext }: {
-  file: ChatAttachment
-  root: string | null
-  group?: ChatAttachment[]
-  fileContext?: ChatFileContext
-}): JSX.Element {
-  const references = useSessionReferenceNavigation()
-  const [preview, setPreview] = useState<AttachmentPreview | null>(null)
-  const images = (group ?? [file]).filter(isImageAttachment)
-  return (
-    <>
-      {/* 图片编号只在草稿条带里承担排序与正文引用，发送后气泡上方重复一次只是噪音。 */}
-      <AttachmentChip root={root} file={file} referenceLabel={isImageAttachment(file) ? undefined : file.referenceLabel} sessionId={fileContext?.sessionId} onPreview={(target, src) => references && !isImageAttachment(target)
-        ? references.openMention({ source: 'file', origin: 'attachment', path: target.path, displayText: target.name }, fileContext, target)
-        : setPreview({ file: target, src })} />
-      {preview ? <AttachmentPreviewDialog root={root} sessionId={fileContext?.sessionId} preview={preview} images={images}
-        onNavigate={(next) => setPreview({ file: next, src: null })} onClose={() => setPreview(null)} /> : null}
-    </>
-  )
-}
-
-export function SessionUserMessageBody({ message, root, fileContext, children, collapsible = true }: {
+export function SessionUserMessageBody({
+  message,
+  root,
+  fileContext,
+  children,
+  collapsible = true
+}: {
   message: ChatMessage
   root: string | null
   fileContext?: ChatFileContext
@@ -293,22 +282,109 @@ export function SessionUserMessageBody({ message, root, fileContext, children, c
   collapsible?: boolean
 }): JSX.Element {
   const references = useSessionReferenceNavigation()
+  const scope = JSON.stringify([fileContext?.sessionId, message.id])
+  const [opened, setOpened] = useState<{ scope: string; preview: AttachmentPreview } | null>(null)
+  const show = (file: ChatAttachment, src: string | null): void =>
+    setOpened({ scope, preview: { file, src } })
+  const preview = opened?.scope === scope ? opened.preview : undefined
+  const images = useMemo(
+    () => message.attachments?.filter(isImageAttachment) ?? [],
+    [message.attachments]
+  )
   const attachments = useMemo(() => {
     const { refs } = parseMentionContent(message.content)
-    return message.attachments?.filter(file => !refs.some(ref => ref.t === 'file' && sessionChangePathKey(ref.p, root) === sessionChangePathKey(file.path, root))) ?? []
+    return (
+      message.attachments?.filter(
+        (file) =>
+          !refs.some(
+            (ref) =>
+              ref.t === 'file' &&
+              sessionChangePathKey(ref.p, root) === sessionChangePathKey(file.path, root)
+          )
+      ) ?? []
+    )
   }, [message.content, message.attachments, root])
   const unavailable = message.attachmentUnavailable === true
-  return <div className="work-message__user">
-    {attachments.length ? (
-      <div className="work-message__attachments" aria-label="附件">
-        {attachments.map(file => <SessionAttachment key={file.path} file={file} root={root} group={attachments} fileContext={fileContext} />)}
-      </div>
-    ) : unavailable ? <span className="work-message__attachments-unavailable" role="status">附件不可用</span> : null}
-    {message.content.trim() ? <div className="message__bubble"><UserMessageContent content={message.content} collapsible={collapsible}
-      onOpenMention={references ? mention => references.openMention(mention, fileContext,
-        message.attachments?.find(file => sessionChangePathKey(file.path, root) === sessionChangePathKey(mention.path ?? '', root))) : undefined} /></div> : null}
-    {children}
-  </div>
+  return (
+    <div className="work-message__user">
+      {attachments.length ? (
+        <div className="work-message__attachments" aria-label="附件">
+          {attachments.map((file) => (
+            <AttachmentChip
+              key={file.path}
+              root={root}
+              file={file}
+              sessionId={fileContext?.sessionId}
+              referenceLabel={isImageAttachment(file) ? undefined : file.referenceLabel}
+              onPreview={(target, src) =>
+                references && !isImageAttachment(target)
+                  ? references.openMention(
+                      {
+                        source: 'file',
+                        origin: 'attachment',
+                        path: target.path,
+                        displayText: target.name
+                      },
+                      fileContext,
+                      target
+                    )
+                  : show(target, src)
+              }
+            />
+          ))}
+        </div>
+      ) : unavailable ? (
+        <span className="work-message__attachments-unavailable" role="status">
+          附件不可用
+        </span>
+      ) : null}
+      {message.content.trim() ? (
+        <div className="message__bubble">
+          <UserMessageContent
+            content={message.content}
+            collapsible={collapsible}
+            onOpenMention={
+              references || images.length
+                ? (mention) => {
+                    const path = mention.path,
+                      file = path
+                        ? message.attachments?.find(
+                            (f) =>
+                              sessionChangePathKey(f.path, root) ===
+                              sessionChangePathKey(path, root)
+                          )
+                        : undefined
+                    if (
+                      mention.source === 'file' &&
+                      mention.content === undefined &&
+                      file &&
+                      isImageAttachment(file)
+                    ) {
+                      show(file, null)
+                      return
+                    }
+                    references?.openMention(mention, fileContext, file)
+                  }
+                : undefined
+            }
+          />
+        </div>
+      ) : null}
+      {children}
+      {preview && (
+        <SentAttachmentPreview
+          root={root}
+          sessionId={fileContext?.sessionId}
+          messageId={message.id}
+          runId={message.runId}
+          preview={preview}
+          images={images}
+          onNavigate={(next) => show(next, null)}
+          onClose={() => setOpened(null)}
+        />
+      )}
+    </div>
+  )
 }
 
 export function SessionAssistantContent({ text, streaming, fileContext, renderImages = true, deliveryResult }: {

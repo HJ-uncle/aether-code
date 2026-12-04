@@ -488,6 +488,8 @@ export interface AppSettings {
    * 承载图片理解等旁路调用——不需要强推理，适合快而便宜的模型。
    */
   utilityModelId: string
+  /** 按引擎和账户保存用户手选的出图连接 ID；没有有效偏好时，从当前配置自动确定默认项。 */
+  imageDelegates: Record<string, string>
   /**
    * 思考档位偏好（会话无关，跨会话沿用）。
    *
@@ -561,6 +563,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lastModelId: '',
   subagentModelId: '',
   utilityModelId: '',
+  imageDelegates: {},
   thinkingMode: 'low',
   lastFolder: '',
   appearance: 'system',

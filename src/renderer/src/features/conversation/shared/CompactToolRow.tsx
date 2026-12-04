@@ -70,7 +70,7 @@ export const CompactToolRow = memo(function CompactToolRow({
   const missingDirectory = feedback?.kind === 'missing-directory'
   // Multi-root lists carry useful per-root sections even when all roots are empty.
   const explainedOutput = missingDirectory || (feedback?.kind === 'empty-directory' && tool.result === 'Directory is empty')
-  const includeStatus = quiet && state !== 'done' || Boolean(feedback)
+  const includeStatus = quiet && (state !== 'done' || tool.name === 'generate_image') || Boolean(feedback)
   // Only omit an exact, fully visible one-line duplicate. Multiline errors
   // and long logs must remain readable here without copying them elsewhere.
   const duplicateSessionFailure = Boolean(quiet && failure && feedback?.detail === failure.trim()

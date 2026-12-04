@@ -18,6 +18,7 @@ export async function dispatchChatRequest(
   const serializedAttachments = attachments.map(file => ({
     ...(remote && file.remoteUploadId ? { remoteUploadId: file.remoteUploadId } : { name: file.path, type: file.type }),
     displayName: file.name, size: file.size,
+    ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
     ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
     ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {})
   }))
@@ -30,6 +31,7 @@ export async function dispatchChatRequest(
     ...(options.modelRef ? { modelRef: options.modelRef } : {}),
     ...(options.requiredModelKind ? { requiredModelKind: options.requiredModelKind } : {}),
     ...(options.requiredImageHostModel ? { requiredImageHostModel: options.requiredImageHostModel } : {}),
+    ...(options.imageGenerationModelRef && !options.requiredModelKind ? { imageGenerationModelRef: options.imageGenerationModelRef } : {}),
     knowledgeBases: options.knowledgeBases,
     skills: options.skills,
     mcpServers: options.mcpServers,

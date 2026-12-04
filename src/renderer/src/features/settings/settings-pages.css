@@ -339,6 +339,11 @@
   vertical-align: 1px;
 }
 
+/* Keep the two actions in the same column when the active connection changes. */
+.settings-view--models .model-row__image-choice { min-inline-size: 6em; justify-content: center; white-space: nowrap; }
+.settings-view--models .model-row__image-choice[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); opacity: 1; }
+.settings-view--models .model-row__image-choice[aria-pressed="true"] > svg { color: var(--accent); }
+
 .settings-view--models .model-row__details {
   display: flex;
   flex-wrap: wrap;

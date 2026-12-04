@@ -1,5 +1,20 @@
 /** A delivery is an explicit immutable publication, never a file-change receipt. */
+export interface ImageAssetLocator { runId: string; assetId: string }
+export function isImageAssetLocator(raw: unknown): raw is ImageAssetLocator {
+  return record(raw) && Object.keys(raw).length === 2 && [raw.runId, raw.assetId].every(id => typeof id === 'string' && id.length > 0 && id.length <= 512 && !/\s/.test(id) && Array.from(id).every(c => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127))
+}
+export interface ImageSourceAttachment { messageId: string; attachmentId: string }
+function isImageSourceAttachment(raw: unknown): raw is ImageSourceAttachment {
+  return record(raw) && Object.keys(raw).length === 2 && identity(raw.messageId) && identity(raw.attachmentId) && raw.messageId.length <= 512 && raw.attachmentId.length <= 4096
+}
+export interface ImageFramePublication { index: number; prompt: string; inputAssetIds: string[] }
 export interface FinalResultItem {
+  /** The dispatched prompt and ordered input snapshots for this output alone. */
+  imageFrame?: ImageFramePublication
+  /** Original published image, when the engine reused it from this conversation. */
+  sourceImage?: ImageAssetLocator
+  /** An input snapshot recorded from this exact user message and attachment. */
+  sourceAttachment?: ImageSourceAttachment
   producerChildSessionId?: string
   producerRunId?: string
   producerArtifactId?: string
@@ -15,7 +30,7 @@ export interface FinalResultItem {
 
 export interface FinalResult {
   schemaVersion: 1
-  /** Only a dedicated image turn promotes its published image into the conversation. */
+  /** The engine created an original image for this turn. */
   presentation?: 'generated-image'
   sessionId: string
   turnId: string
@@ -23,11 +38,22 @@ export interface FinalResult {
   assistantMessageId: string
   text: string
   items: FinalResultItem[]
+  /** Ordered, immutable inputs to the edit. They are not additional deliverables. */
+  imageInputs?: FinalResultItem[]
   publishedAt: number
 }
 
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 const identity = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 8192 && !/[\u0000-\u001f]/.test(value)
+
+/** A mixed publication can also carry a user-requested file; only generated outputs have a frame. */
+export function isGeneratedImageOutput(result: FinalResult, item: FinalResultItem): boolean {
+  return result.presentation === 'generated-image' && item.kind === 'image' && (Boolean(item.imageFrame) || !result.items.some(entry => entry.imageFrame))
+}
+export function imageInputsForItem(result: FinalResult, item: FinalResultItem): FinalResultItem[] {
+  const pool = result.imageInputs ?? []
+  return item.imageFrame ? item.imageFrame.inputAssetIds.flatMap(id => pool.find(ref => ref.assetId === id) ?? []) : isGeneratedImageOutput(result,item) ? pool : []
+}
 
 /** Reject the whole manifest on ambiguity rather than mixing verified and foreign assets. */
 export function normalizeFinalResult(value: unknown): FinalResult | undefined {
@@ -35,24 +61,51 @@ export function normalizeFinalResult(value: unknown): FinalResult | undefined {
     !identity(value.runId) || !identity(value.assistantMessageId) || typeof value.text !== 'string' ||
     !Array.isArray(value.items) || value.items.length > 64 || typeof value.publishedAt !== 'number' ||
     !Number.isFinite(value.publishedAt) || value.publishedAt <= 0) return undefined
-  const ids = new Set<string>(), assets = new Set<string>()
-  const items: FinalResultItem[] = []
-  for (const item of value.items) {
-    if (!record(item) || !identity(item.id) || !identity(item.assetId) || !identity(item.name) || !identity(item.path) ||
-      !identity(item.mimeType) || !/^[a-z\d.+-]+\/[a-z\d.+-]+$/i.test(item.mimeType) ||
-      typeof item.size !== 'number' || !Number.isSafeInteger(item.size) || item.size < 0 ||
-      typeof item.sha256 !== 'string' || !/^(?:sha256:)?[a-f\d]{64}$/i.test(item.sha256) ||
-      !['image', 'file'].includes(String(item.kind)) || ids.has(item.id) || assets.has(item.assetId)) return undefined
-    if (item.kind === 'image' && !item.mimeType.startsWith('image/')) return undefined
-    const producerKeys = ['producerChildSessionId', 'producerRunId', 'producerArtifactId'] as const
-    if (producerKeys.some(key => item[key] !== undefined && !identity(item[key]))) return undefined
-    if (producerKeys.some(key => item[key] !== undefined) && producerKeys.some(key => item[key] === undefined)) return undefined
-    ids.add(item.id); assets.add(item.assetId)
-    items.push({ id: item.id, name: item.name, path: item.path, mimeType: item.mimeType, size: item.size,
-      sha256: item.sha256, assetId: item.assetId, kind: item.kind as FinalResultItem['kind'],
-      ...(item.producerChildSessionId ? { producerChildSessionId: String(item.producerChildSessionId),
-        producerRunId: String(item.producerRunId), producerArtifactId: String(item.producerArtifactId) } : {}) })
+  const ids = new Set<string>(), assets = new Set<string>(), indices = new Set<number>()
+  const parse = (entries: unknown[], inputs = false): FinalResultItem[] | undefined => {
+    const items: FinalResultItem[] = []
+    for (const item of entries) {
+      if (!record(item) || !identity(item.id) || !identity(item.assetId) || !identity(item.name) || !identity(item.path) ||
+        !identity(item.mimeType) || !/^[a-z\d.+-]+\/[a-z\d.+-]+$/i.test(item.mimeType) ||
+        typeof item.size !== 'number' || !Number.isSafeInteger(item.size) || item.size < 0 ||
+        typeof item.sha256 !== 'string' || !/^(?:sha256:)?[a-f\d]{64}$/i.test(item.sha256) ||
+        !['image', 'file'].includes(String(item.kind)) || ids.has(item.id) || assets.has(item.assetId)) return undefined
+      if (item.kind === 'image' && !item.mimeType.startsWith('image/')) return undefined
+      const producerKeys = ['producerChildSessionId', 'producerRunId', 'producerArtifactId'] as const
+      if (producerKeys.some(key => item[key] !== undefined && !identity(item[key]))) return undefined
+      if (producerKeys.some(key => item[key] !== undefined) && producerKeys.some(key => item[key] === undefined)) return undefined
+      const source = item.sourceImage
+      if (source !== undefined && (!inputs || !isImageAssetLocator(source))) return undefined
+      const binding = item.sourceAttachment
+      if (binding !== undefined && (!inputs || !isImageSourceAttachment(binding))) return undefined
+      let imageFrame: ImageFramePublication | undefined
+      if (item.imageFrame !== undefined) {
+        const f = item.imageFrame
+        if (!record(f) || inputs || item.kind !== 'image' || value.presentation !== 'generated-image' ||
+          typeof f.index !== 'number' || !Number.isInteger(f.index) || f.index < 1 || f.index > 3 || indices.has(f.index) ||
+          typeof f.prompt !== 'string' || !f.prompt.trim() || f.prompt.length > 32000 || !Array.isArray(f.inputAssetIds) ||
+          f.inputAssetIds.length > 4 || !f.inputAssetIds.every(identity) || new Set(f.inputAssetIds).size !== f.inputAssetIds.length) return undefined
+        indices.add(f.index); imageFrame = { index: f.index, prompt: f.prompt, inputAssetIds: [...f.inputAssetIds] }
+      }
+      if (inputs && item.kind !== 'image') return undefined
+      ids.add(item.id); assets.add(item.assetId)
+      items.push({ ...(imageFrame ? { imageFrame } : {}), id: item.id, name: item.name, path: item.path, mimeType: item.mimeType, size: item.size,
+        sha256: item.sha256, assetId: item.assetId, kind: item.kind as FinalResultItem['kind'],
+        ...(isImageSourceAttachment(binding) ? {sourceAttachment: {messageId:binding.messageId,attachmentId:binding.attachmentId}} : {}),
+        ...(isImageAssetLocator(source) ? { sourceImage: { runId: source.runId, assetId: source.assetId } } : {}),
+        ...(item.producerChildSessionId ? { producerChildSessionId: String(item.producerChildSessionId),
+          producerRunId: String(item.producerRunId), producerArtifactId: String(item.producerArtifactId) } : {}) })
+    }
+    return items
   }
+  const items = parse(value.items)
+  if (!items) return undefined
+  const rawInputs = value.imageInputs
+  if (rawInputs !== undefined && (value.presentation !== 'generated-image' || !Array.isArray(rawInputs) || rawInputs.length > (indices.size ? 12 : 4))) return undefined
+  const imageInputs = Array.isArray(rawInputs) ? parse(rawInputs, true) : undefined
+  if (rawInputs !== undefined && !imageInputs) return undefined
+  const pool = new Set(imageInputs?.map(i => i.assetId))
+  if (items.some(item => item.imageFrame?.inputAssetIds.some(id => !pool.has(id)))) return undefined
   return { schemaVersion: 1, ...(value.presentation === 'generated-image' ? { presentation: value.presentation } : {}), sessionId: value.sessionId, turnId: value.turnId, runId: value.runId,
-    assistantMessageId: value.assistantMessageId, text: value.text, items, publishedAt: value.publishedAt }
+    assistantMessageId: value.assistantMessageId, text: value.text, items, ...(imageInputs?.length ? { imageInputs } : {}), publishedAt: value.publishedAt }
 }

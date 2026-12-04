@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
+import { CanvasImageViewer } from '../canvas/CanvasImageViewer'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -31,7 +32,7 @@ export function GeneratedImage({ result, item, active }: Props): JSX.Element {
     if (failure) { setFailed(''); retry() }
     setExpanded(true)
   }
-  return <figure ref={frame} className="work-generated-image" data-final-result-item={item.id} data-final-result-kind="image">
+  return <figure ref={frame} className="work-generated-image" data-final-result-item={item.id} data-final-result-kind="image" data-frame-index={item.imageFrame?.index}>
     {active ? <button type="button" className="work-generated-image__open" disabled={!current} title={failure && current ? '重新加载图片' : '查看原图'}
       aria-label={`${failure && current ? '重新加载图片' : '查看原图'}：${item.name}`}
       onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={open}>
@@ -43,8 +44,10 @@ export function GeneratedImage({ result, item, active }: Props): JSX.Element {
           }} /> : <ImageSpace size={size} loading={visible} />}
     </button> : <ImageSpace size={size} />}
     <figcaption title={item.path}><span>{item.mimeType === 'image/jpeg' ? 'JPEG' : item.mimeType === 'image/webp' ? 'WebP' : 'PNG'} 原图</span>{size ? <span>{size.width} × {size.height}</span> : null}
-      {active && current && canvas?.sessionId === result.sessionId ? <button className="work-generated-image__pin" type="button" aria-label="加入 AI 画布" title="加入当前会话的 AI 画布" onClick={() => canvas.pin(result, item, size)}><Icon name="canvas-board" size={14} />加入画布</button> : null}</figcaption>
-    {expanded && active && current && src && !failure ? <ImageViewerDialog src={src} title={item.name} filePath={item.path} imageIdentity={item.assetId} onClose={() => setExpanded(false)} /> : null}
+      {active && current && canvas?.sessionId === result.sessionId ? <button className="work-generated-image__pin" type="button" aria-label="在画布中查看" title="在当前会话的 AI 画布中定位这张图" onClick={() => canvas.pin(result, item, size)}><Icon name="canvas-board" size={14} />在画布中查看</button> : null}</figcaption>
+    {expanded && active && current && canvas?.sessionId === result.sessionId ? <CanvasImageViewer board={canvas.board} sessionId={result.sessionId}
+      initialRef={{ runId: result.runId, assetId: item.assetId }} onClose={() => setExpanded(false)} />
+      : expanded && active && current && src && !failure ? <ImageViewerDialog src={src} title={item.name} filePath={item.path} imageIdentity={item.assetId} onClose={() => setExpanded(false)} /> : null}
   </figure>
 }
 

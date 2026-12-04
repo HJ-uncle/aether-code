@@ -1,0 +1,324 @@
+// Batch projection and origin identity. Pixel equality is deliberately useless in this fixture.
+import { test, expect } from '@playwright/test'
+import {
+  normalizeFinalResult,
+  type FinalResult,
+  type FinalResultItem
+} from '../src/shared/final-result'
+import { normalizeImageBatch } from '../src/shared/root-run'
+import {
+  CanvasBoard,
+  CanvasImageHistory,
+  MAX_CANVAS_NODES,
+  canvasStorageKey,
+  imagePreviewReference,
+  canvasImageLinks,
+  imagePreviewTrail,
+  type CanvasImage
+} from '../src/renderer/src/features/canvas/canvas-board'
+const asset = (key: string): FinalResultItem => ({
+  id: key,
+  assetId: key,
+  name: key + '.png',
+  path: 'images/' + key + '.png',
+  kind: 'image',
+  mimeType: 'image/png',
+  size: 16,
+  sha256: 'a'.repeat(64)
+})
+const items = ['one', 'two', 'three'].map((id, i) => ({
+  ...asset(id),
+  imageFrame: { index: i + 1, prompt: 'frame ' + (i + 1), inputAssetIds: i ? ['ref' + i] : [] }
+}))
+const inputs = items
+  .slice(0, 2)
+  .map((p, i) => ({ ...asset('ref' + (i + 1)), sourceImage: { runId: 'r', assetId: p.assetId } }))
+const result: FinalResult = {
+  schemaVersion: 1,
+  sessionId: 's',
+  turnId: 't',
+  assistantMessageId: 'm',
+  runId: 'r',
+  publishedAt: 4,
+  presentation: 'generated-image',
+  text: '',
+  items,
+  imageInputs: inputs
+}
+function setup(): { board: CanvasBoard; show: (...rs: FinalResult[]) => void; storage: Storage } {
+  const data = new Map<string, string>(),
+    storage: Storage = {
+      get length() {
+        return data.size
+      },
+      key: (i) => [...data.keys()][i] ?? null,
+      getItem: (key) => data.get(key) ?? null,
+      setItem: (k, v) => {
+        data.set(k, v)
+      },
+      removeItem: (k) => {
+        data.delete(k)
+      },
+      clear: () => data.clear()
+    }
+  const board = new CanvasBoard(storage, 'local', 's'),
+    history = new CanvasImageHistory('s')
+  const show = (...rs: FinalResult[]): void => {
+    history.observe(rs.map((r) => ({ id: r.assistantMessageId, finalResult: r })))
+    board.syncImages(history)
+  }
+  return { board, show, storage }
+}
+test('三帧同轮用各自的已验证输入连线；同字节独立图不加入预览', () => {
+  const { board, show } = setup()
+  const independent = {
+    ...result,
+    runId: 'independent',
+    assistantMessageId: 'unrelated',
+    items: [{ ...asset('off'), imageFrame: { index: 1, prompt: '独立图', inputAssetIds: [] } }],
+    imageInputs: []
+  }
+  show(independent, result)
+  const nodes = board.snapshot().nodes
+  expect(nodes).toHaveLength(4)
+  expect(
+    canvasImageLinks(nodes).map((e) => [e.from.result.items[0].id, e.to.result.items[0].id])
+  ).toEqual([
+    ['one', 'two'],
+    ['two', 'three']
+  ])
+  const second = nodes.find(
+    (n): n is CanvasImage => n.kind === 'image' && n.result.items[0].id === 'two'
+  )!
+  expect(imagePreviewTrail(nodes, second.id).map((n) => n.result.items[0].id)).toEqual([
+    'one',
+    'two',
+    'three'
+  ])
+  expect(second.result.items[0].imageFrame?.prompt).toBe('frame 2')
+})
+test('旧会话：两轮已连线的原图即使没有帧号，重开后从画布和会话都能看到同一对前后图', () => {
+  const { board, show, storage } = setup()
+  const original: FinalResult = {
+    ...result,
+    runId: 'first',
+    turnId: 't1',
+    assistantMessageId: 'msg-1',
+    publishedAt: 1,
+    items: [asset('original')],
+    imageInputs: undefined
+  }
+  const edit: FinalResult = {
+    ...result,
+    runId: 'edit',
+    turnId: 't3',
+    assistantMessageId: 'msg-3',
+    publishedAt: 3,
+    items: [asset('edited')],
+    imageInputs: [{ ...asset('ref'), sourceImage: { runId: 'first', assetId: 'original' } }]
+  }
+  // The unrelated turn in between even published the very same bytes and filename.
+  const unrelated: FinalResult = {
+    ...original,
+    runId: 'other',
+    turnId: 't2',
+    assistantMessageId: 'msg-2',
+    publishedAt: 2
+  }
+  show(original, unrelated, edit)
+  board.flush()
+  const reopened = new CanvasBoard(storage, 'local', 's')
+  const images = reopened.previewImages('s')
+  const edges = canvasImageLinks(reopened.snapshot().nodes)
+  expect(edges.map(({ from, to }) => [from.result.runId, to.result.runId])).toEqual([
+    ['first', 'edit']
+  ])
+  const fromChat = imagePreviewReference(images, { runId: 'edit', assetId: 'edited' })!
+  for (const id of [edges[0].from.id, fromChat.id]) {
+    expect(imagePreviewTrail(images, id).map((node) => node.result.runId)).toEqual([
+      'first',
+      'edit'
+    ])
+  }
+  const separate = imagePreviewReference(images, { runId: 'other', assetId: 'original' })!
+  expect(imagePreviewTrail(images, separate.id).map((node) => node.result.runId)).toEqual(['other'])
+})
+test('无效的帧号、重复来源或跨池来源不能授权图片', () => {
+  expect(normalizeFinalResult(result)?.items[2].imageFrame).toEqual(items[2].imageFrame)
+  for (const frame of [
+    { ...items[1].imageFrame, index: 1 },
+    { ...items[1].imageFrame, inputAssetIds: ['missing'] },
+    { ...items[1].imageFrame, inputAssetIds: ['ref1', 'ref1'] }
+  ])
+    expect(
+      normalizeFinalResult({ ...result, items: [items[0], { ...items[1], imageFrame: frame }] })
+    ).toBeUndefined()
+})
+test('占位原位换图、保留选区，终止后的其他帧不再显示生成中', () => {
+  const { board, show, storage } = setup()
+  const plan = {
+    frames: items.map((item, i) => ({
+      index: i + 1,
+      prompt: item.imageFrame.prompt,
+      state: i ? 'queued' : 'running',
+      useLastImage: i > 0
+    }))
+  }
+  board.syncFrames('r', normalizeImageBatch(plan, 'running')!)
+  const first = board.snapshot().nodes[0]
+  board.select(first.id)
+  board.move(first.id, { x: 77, y: 88 })
+  show({ ...result, items: items.slice(0, 1), imageInputs: [] })
+  board.syncFrames(
+    'r',
+    normalizeImageBatch(
+      {
+        frames: [
+          { ...plan.frames[0], state: 'succeeded', assetId: 'one' },
+          { ...plan.frames[1], state: 'failed' },
+          plan.frames[2]
+        ]
+      },
+      'failed'
+    )!
+  )
+  expect(board.snapshot().selection).toBe(first.id)
+  expect(board.snapshot().nodes[0]).toMatchObject({ id: first.id, kind: 'image', x: 77, y: 88 })
+  expect(board.snapshot().nodes.slice(1)).toMatchObject([
+    { kind: 'image-frame', state: 'failed' },
+    { kind: 'image-frame', state: 'skipped' }
+  ])
+  const restored = new CanvasBoard(storage, 'local', 's')
+  expect(restored.snapshot().nodes.map((n) => n.kind)).toEqual(['image'])
+})
+
+test('从派生分支打开原图，向前再向后不会跳去兄弟分支；一张独立图永远只有自身', () => {
+  const { board, show } = setup()
+  const fork: FinalResult = {
+    ...result,
+    runId: 'fork',
+    turnId: 'ft',
+    assistantMessageId: 'fm',
+    publishedAt: 5,
+    items: [
+      {
+        ...asset('walking-away'),
+        imageFrame: { index: 1, prompt: '另一个方向', inputAssetIds: ['from-one'] }
+      }
+    ],
+    imageInputs: [{ ...asset('from-one'), sourceImage: { runId: result.runId, assetId: 'one' } }]
+  }
+  const solo: FinalResult = {
+    ...result,
+    runId: 'solo',
+    assistantMessageId: 'sm',
+    items: [{ ...asset('solo') }],
+    imageInputs: undefined
+  }
+  show(result, fork, solo)
+  const nodes = board.snapshot().nodes
+  const trailFor = (assetId: string): string[] => {
+    const n = nodes.find(
+      (v): v is CanvasImage => v.kind === 'image' && v.result.items[0].assetId === assetId
+    )!
+    return imagePreviewTrail(nodes, n.id).map((v) => v.result.items[0].assetId)
+  }
+  expect(trailFor('walking-away')).toEqual(['one', 'walking-away'])
+  expect(trailFor('three')).toEqual(['one', 'two', 'three'])
+  expect(trailFor('solo')).toEqual(['solo'])
+})
+
+test('同轮交付的附件不冒充生成帧，不与生成图共用参考池', () => {
+  const { board, show } = setup()
+  const photo = asset('project-file')
+  const report = {
+    ...asset('report'),
+    kind: 'file' as const,
+    mimeType: 'application/pdf',
+    name: 'report.pdf'
+  }
+  const mixed = normalizeFinalResult({ ...result, items: [...items, photo, report] })!
+  expect(mixed.items).toHaveLength(5)
+  show(mixed)
+  expect(board.snapshot().nodes).toHaveLength(3)
+  expect(
+    board.snapshot().nodes.flatMap((n) => (n.kind === 'image' ? [n.result.items[0].id] : []))
+  ).toEqual(['one', 'two', 'three'])
+})
+
+test('画布已满时，仍可从会话翻阅所有已发布原图，不修改画布或占用存储', () => {
+  const { board, show, storage } = setup()
+  const key = canvasStorageKey('local', 's')
+  storage.setItem(
+    key,
+    JSON.stringify({
+      v: 1,
+      nodes: Array.from({ length: MAX_CANVAS_NODES }, (_, i) => ({
+        id: 'note' + i,
+        kind: 'note',
+        text: String(i),
+        x: i,
+        y: 0,
+        width: 200,
+        height: 100
+      }))
+    })
+  )
+  show(result)
+  const saved = storage.getItem(key),
+    snapshot = board.snapshot()
+  expect(snapshot.nodes).toHaveLength(MAX_CANVAS_NODES)
+  expect(snapshot.omittedImages).toBe(3)
+  const images = board.previewImages('s')
+  const start = imagePreviewReference(images, { runId: result.runId, assetId: 'two' })!
+  expect(imagePreviewTrail(images, start.id).map((n) => n.result.items[0].assetId)).toEqual([
+    'one',
+    'two',
+    'three'
+  ])
+  expect(board.previewImages('other-session')).toHaveLength(0)
+  expect(board.snapshot()).toBe(snapshot)
+  expect(storage.getItem(key)).toBe(saved)
+  // The publication can change without changing the number of omitted cards.
+  const revised = {
+    ...result,
+    items: items.map((item) => ({ ...item, imageFrame: { ...item.imageFrame, prompt: 'revised' } }))
+  }
+  let notified = false
+  const unsubscribe = board.subscribe(() => {
+    notified = true
+  })
+  show(revised)
+  unsubscribe()
+  expect(notified).toBe(true)
+  expect(board.previewImages().map((n) => n.result.items[0].imageFrame?.prompt)).toEqual([
+    'revised',
+    'revised',
+    'revised'
+  ])
+  expect(storage.getItem(key)).toBe(saved)
+})
+
+test('手动移除中间帧后，会话仍能翻图且不会恢复卡片，撤回发布后旧图也不可再选', () => {
+  const { board, show, storage } = setup()
+  show(result)
+  const middle = imagePreviewReference(board.previewImages(), { runId: 'r', assetId: 'two' })!
+  board.remove(middle.id)
+  const key = canvasStorageKey('local', 's'),
+    saved = storage.getItem(key),
+    snapshot = board.snapshot()
+  const images = board.previewImages()
+  const found = imagePreviewReference(images, { runId: 'r', assetId: 'two' })!
+  expect(imagePreviewTrail(images, found.id).map((n) => n.result.items[0].assetId)).toEqual([
+    'one',
+    'two',
+    'three'
+  ])
+  expect(snapshot.nodes.map((n) => n.id)).not.toContain(middle.id)
+  expect(board.snapshot()).toBe(snapshot)
+  expect(storage.getItem(key)).toBe(saved)
+  show({ ...result, items: [], imageInputs: [] })
+  expect(
+    imagePreviewReference(board.previewImages(), { runId: 'r', assetId: 'two' })
+  ).toBeUndefined()
+})

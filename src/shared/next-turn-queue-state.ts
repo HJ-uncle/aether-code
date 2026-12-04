@@ -1,4 +1,5 @@
-import { isImageHostId } from './model-kind'
+import { isImageAssetLocator } from './final-result'
+import { isImageHostId, isImageConnectionRef } from './model-kind'
 import {
   DEFAULT_NEXT_TURN_QUEUE_LIMITS,
   NextTurnQueueError,
@@ -366,6 +367,7 @@ export function assertQueueEnvelope(
       'security',
       'subagentModel',
       'utilityModel',
+      'imageGenerationModelRef',
       'attachments'
     ],
     'envelope'
@@ -395,6 +397,7 @@ export function assertQueueEnvelope(
     if (model.modelId !== undefined || model.requiredModelKind !== undefined || model.requiredImageHostModel !== undefined) fail('Default model cannot carry an explicit model or output requirement')
     if (model.observedModelId !== undefined) string(model.observedModelId, 'observed model')
   }
+  if (envelope.imageGenerationModelRef !== undefined && (!isImageConnectionRef(envelope.imageGenerationModelRef) || model.requiredModelKind === 'image')) fail('Invalid image tool connection for this queued turn')
   const workspace = object(envelope.workspace, ['kind', 'identity'], 'workspace')
   oneOf(workspace.kind, ['local-workspace', 'local-scratch', 'remote-session'], 'workspace kind')
   string(workspace.identity, 'workspace identity', 4096)
@@ -458,7 +461,7 @@ export function assertQueueEnvelope(
   for (const item of envelope.attachments) {
     const attachment = object(
       item,
-      ['kind', 'scope', 'path', 'name', 'mime', 'bytes', 'receiptId', 'sha256', 'attachmentId', 'referenceLabel'],
+      ['kind', 'scope', 'path', 'name', 'mime', 'bytes', 'receiptId', 'sha256', 'attachmentId', 'referenceLabel', 'sourceImage'],
       'attachment'
     )
     assertQueueScope(attachment.scope)
@@ -477,6 +480,7 @@ export function assertQueueEnvelope(
     )
       fail('Attachment selector must be a strict relative path')
     string(attachment.name, 'attachment name', 512)
+    if (attachment.sourceImage !== undefined && !isImageAssetLocator(attachment.sourceImage)) fail('Invalid attachment source image')
     if (attachment.attachmentId !== undefined) string(attachment.attachmentId, 'attachment identity', 4096)
     if (attachment.referenceLabel !== undefined) string(attachment.referenceLabel, 'attachment label', 512)
     string(attachment.mime, 'attachment MIME', 256)

@@ -154,3 +154,5 @@
   .work-artifacts-workspace__files > button { width: auto; flex: 0 0 auto; min-width: var(--horizontal-tab-min-width); max-width: 220px; }
   .work-final-result__size { display: none; }
 }
+
+.work-image-batch-progress { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; margin:6px 0; color:var(--fg-muted); font-size:12px; line-height:1.5; }

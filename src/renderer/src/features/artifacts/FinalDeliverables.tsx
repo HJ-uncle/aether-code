@@ -1,5 +1,5 @@
 import { useId, useRef, useState, type JSX } from 'react'
-import type { FinalResult, FinalResultItem } from '@shared/final-result'
+import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '@shared/final-result'
 import { extensionOf, formatSize } from '@renderer/core/editor/preview'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
@@ -21,12 +21,11 @@ export interface FinalDeliverablesProps {
 /** An image-generation turn delivers the image itself. Incidental project assets
  * stay in the results workspace instead of flooding ordinary conversations. */
 export function FinalDeliverables({ result, active = true, onOpenItem }: FinalDeliverablesProps): JSX.Element | null {
-  const images = result.presentation === 'generated-image'
-  const items = result.items.filter(item => isOfficeDocument(item) || (images && item.kind === 'image'))
+  const items = result.items.filter(item => isOfficeDocument(item) || isGeneratedImageOutput(result,item))
   if (!items.length) return null
   return <section className="work-final-deliverables" aria-label="最终交付物" data-final-result-session={result.sessionId} data-final-result-run={result.runId}>
     <div className="work-final-deliverables__grid">
-      {items.map(item => images && item.kind === 'image'
+      {items.map(item => isGeneratedImageOutput(result,item)
         ? <GeneratedImage key={item.assetId} result={result} item={item} active={active} />
         : <FinalDeliverable key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
         result={result} item={item} active={active} onOpenItem={onOpenItem} />)}

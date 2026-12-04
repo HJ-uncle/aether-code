@@ -3,6 +3,7 @@ import type { CodexCatalogModel } from '../../../../shared/codex-model-catalog'
 import { isImageModel, type ModelKind } from '../../../../shared/model-kind'
 import { gatewayModelKey, imageHostProblem } from './image-model-routing'
 import { readActiveCodexGateway } from './codex-gateway-config'
+import { imageHeaderLimit, requestHeaderName, requestHeaderValue } from './model-request-headers'
 
 /**
  * 网关导入文件的本地、无副作用解析。这里的约束与引擎 v1 契约保持一致：
@@ -37,6 +38,7 @@ export interface ModelGatewaySecrets {
 export type ModelGatewayCredentials = Record<string, ModelGatewaySecrets>
 export type ModelGatewayModelSelection = Record<string, string[]>
 export type GatewayImageHostEdits = ReadonlyMap<string, string | null>
+export type GatewayHeaderDraft = ReadonlyMap<string, readonly { name: string; value: string }[]>
 export interface ModelGatewayImportRequest {
   document: ModelGatewayDocument
   credentials: ModelGatewayCredentials
@@ -152,24 +154,30 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
     throw new ModelGatewayImportError('openai-responses 首版使用 bearer 鉴权。', `${path}.auth.type`)
   }
   const headers = auth.requiredHeaders ?? []
-  if (!Array.isArray(headers) || headers.length > 16) {
+  if (!Array.isArray(headers) || headers.length > imageHeaderLimit) {
     throw new ModelGatewayImportError('最多声明 16 个请求头名称。', `${path}.auth.requiredHeaders`)
   }
   const headerSet = new Set<string>()
   for (const header of headers) {
-    if (typeof header !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(header)) {
-      throw new ModelGatewayImportError('请求头名称只能包含英文字母、数字和连字符，最长 64 字符。', `${path}.auth.requiredHeaders`)
+    let normalized: string
+    if (source.apiFormat === 'openai-responses') {
+      if (typeof header !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/.test(header)) {
+        throw new ModelGatewayImportError('请求头名称只能包含英文字母、数字和连字符，最长 64 字符。', `${path}.auth.requiredHeaders`)
+      }
+      normalized = header.toLowerCase()
+      if (['authorization', 'x-api-key', 'cookie', 'host', 'content-length', 'transfer-encoding', 'connection', 'proxy-authorization'].includes(normalized)
+        || /^(?:forwarded|x-forwarded-|x-aether-)/.test(normalized)) {
+        throw new ModelGatewayImportError('此请求头不能在导入配置中覆盖。', `${path}.auth.requiredHeaders`)
+      }
+    } else {
+      try { normalized = requestHeaderName(header) }
+      catch (error) {
+        const reason = error instanceof Error ? error.message : '请求头名称无效。'
+        throw new ModelGatewayImportError(reason.startsWith('不能') ? '此请求头不能在导入配置中覆盖。' : reason, `${path}.auth.requiredHeaders`)
+      }
     }
-    const normalized = header.toLowerCase()
-    if (['authorization', 'x-api-key', 'cookie', 'host', 'content-length', 'transfer-encoding', 'connection', 'proxy-authorization'].includes(normalized)
-      || normalized.startsWith('forwarded') || normalized.startsWith('x-forwarded-') || normalized.startsWith('x-aether-')) {
-      throw new ModelGatewayImportError(`请求头「${header}」不能在导入配置中覆盖。`, `${path}.auth.requiredHeaders`)
-    }
-    if (headerSet.has(normalized)) throw new ModelGatewayImportError(`请求头「${header}」重复声明。`, `${path}.auth.requiredHeaders`)
+    if (headerSet.has(normalized)) throw new ModelGatewayImportError('请求头名称不能重复（不区分大小写）。', `${path}.auth.requiredHeaders`)
     headerSet.add(normalized)
-  }
-  if (auth.type === 'none' && headerSet.size) {
-    throw new ModelGatewayImportError('无鉴权网关不能声明请求头。', `${path}.auth.requiredHeaders`)
   }
   if (!Array.isArray(source.models) || source.models.length > MODELS_PER_GATEWAY_LIMIT) {
     throw new ModelGatewayImportError(`必须是包含最多 ${MODELS_PER_GATEWAY_LIMIT} 个模型的数组。`, `${path}.models`)
@@ -313,15 +321,27 @@ export function validateModelGatewaySecrets(input: ModelGatewayInput, secrets?: 
     const expected = new Set(input.auth.requiredHeaders ?? [])
     const headers: Record<string, string> = {}
     for (const [name, value] of Object.entries(secrets.extraHeaders)) {
-      if (!expected.has(name.toLowerCase())) throw new ModelGatewayImportError(`附加头 ${name} 未在配置中声明。`, 'credentials.extraHeaders')
-      if (typeof value !== 'string' || !value.trim() || value.length > 4096 || /[\r\n\u0000-\u001f\u007f]/.test(value)) {
-        throw new ModelGatewayImportError(`附加头 ${name} 的值无效。`, 'credentials.extraHeaders')
+      const key = name.toLowerCase()
+      if (!expected.has(key)) throw new ModelGatewayImportError('附加头未在配置中声明。', 'credentials.extraHeaders')
+      if (Object.hasOwn(headers, key)) throw new ModelGatewayImportError('请求头名称不能重复（不区分大小写）。', 'credentials.extraHeaders')
+      if (input.apiFormat === 'openai-responses') {
+        if (typeof value !== 'string' || !value.trim() || value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) {
+          throw new ModelGatewayImportError('附加头的值无效。', 'credentials.extraHeaders')
+        }
+        headers[key] = value
+      } else {
+        try { headers[key] = requestHeaderValue(value) }
+        catch (error) { throw new ModelGatewayImportError((error as Error).message, 'credentials.extraHeaders') }
       }
-      headers[name.toLowerCase()] = value
     }
     if (Object.keys(headers).length) result.extraHeaders = headers
   }
   return result
+}
+
+export function isImagesOnlyGateway(gateway: ModelGatewayInput): boolean {
+  return gateway.apiFormat !== 'openai-responses' && gateway.models.length > 0
+    && gateway.models.every(model => isImageModel(model) && !model.imageHostModel)
 }
 
 export function gatewayHttpImportProblem(gateway: ModelGatewayInput, mode: EngineMode, consent: Record<string, boolean>): string | null {
@@ -336,7 +356,8 @@ export function buildModelGatewayImportRequest(
   models: ModelGatewayModelSelection,
   insecureConsent: Record<string, boolean> = {},
   mode: EngineMode = 'embedded',
-  imageHostEdits: GatewayImageHostEdits = new Map()
+  imageHostEdits: GatewayImageHostEdits = new Map(),
+  headerDrafts: GatewayHeaderDraft = new Map()
 ): ModelGatewayImportRequest {
   const draft = parseModelGatewayDraft(document)
   const gateways: ModelGatewayInput[] = []
@@ -365,10 +386,34 @@ export function buildModelGatewayImportRequest(
       const { modelKind: _redundant, ...chat } = model
       return chat
     })
-    gateways.push({ ...gateway, models: selectedModels, ...(gateway.baseUrl.startsWith('http:') ? { allowInsecureHttp: true } : {}) })
+    const additions = headerDrafts.get(gateway.key) ?? []
+    if (additions.length && !isImagesOnlyGateway(gateway)) throw new ModelGatewayImportError('只能为 Images API 网关添加额外的请求头。')
+    const names = new Set(gateway.auth.requiredHeaders ?? [])
+    const values = new Map<string, string>()
+    for (const row of additions) {
+      const name = requestHeaderName(row.name.trim())
+      if (names.has(name)) throw new ModelGatewayImportError('请求头名称不能重复（不区分大小写）。')
+      names.add(name)
+      values.set(name, requestHeaderValue(row.value))
+    }
+    if (names.size > imageHeaderLimit) throw new ModelGatewayImportError('最多配置 16 个自定义请求头。')
+    const submitted = { ...gateway, models: selectedModels,
+      auth: { ...gateway.auth, ...(names.size ? { requiredHeaders: [...names].sort() } : {}) },
+      ...(gateway.baseUrl.startsWith('http:') ? { allowInsecureHttp: true } : {}) }
+    if (submitted.apiFormat !== 'openai-responses' && !isImagesOnlyGateway(submitted)) {
+      throw new ModelGatewayImportError('此网关只能导入使用图像接口（Images API）的模型。')
+    }
+    gateways.push(submitted)
     selected[gateway.key] = [...ids]
-    const credential = validateModelGatewaySecrets(gateway, credentials[gateway.key])
-    // Empty fields preserve existing credentials; the engine requires a key for a new gateway.
+    const draftCredential = credentials[gateway.key]
+    const extraHeaders = Object.fromEntries([
+      ...Object.entries(draftCredential?.extraHeaders ?? {}).filter(([, value]) => value !== ''),
+      ...values
+    ])
+    const credential = validateModelGatewaySecrets(submitted, {
+      apiKey: draftCredential?.apiKey === '' ? undefined : draftCredential?.apiKey,
+      extraHeaders
+    })
     if (credential.apiKey || credential.extraHeaders) checkedCredentials[gateway.key] = credential
   }
   if (!gateways.length) throw new ModelGatewayImportError('请至少选择一个模型。')

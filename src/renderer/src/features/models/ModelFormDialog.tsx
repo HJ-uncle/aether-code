@@ -10,6 +10,8 @@ import {
   initialModelForm,
   findModelConflict,
   buildModelUpdate,
+  draftModelCredentials,
+  newModelCredentials,
   newModelOverrides,
   parseContextWindow,
   type ModelFormState
@@ -18,6 +20,8 @@ import { addModel, getModelState, refreshModels, saveModel, useModels } from '@r
 import { MODEL_CONFLICT_MESSAGE, ModelAlreadyExistsError } from '@renderer/core/engine/model-save-error'
 import { isImageModel, type ModelKind } from '@shared/model-kind'
 import { imageHostProblem, imageProtocolOptions } from '@renderer/core/engine/image-model-routing'
+import { imageHeaderLimit } from '@renderer/core/engine/model-request-headers'
+import { assertEngineSource, getEngineSource } from '@renderer/core/engine/source'
 import { Dialog } from '@renderer/ui/Dialog'
 import { useMotionDismiss } from '@renderer/ui/MotionPresence'
 import { Select } from '@renderer/ui/Select'
@@ -52,8 +56,12 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   const testRevision = useRef(0)
 
   const [form, setForm] = useState<ModelFormState>(() => initialModelForm(model))
+  const [draftSource] = useState(getEngineSource)
+  const nextHeaderId = useRef(form.requestHeaders.length)
   const imageModel = isImageModel(form)
   const responses = imageModel && form.imageHostModel !== null
+  const images = imageModel && !responses
+  const usesHeaders = form.headersOnly || form.requestHeaders.length > 0 || Boolean(editingModel?.extraHeaderNames?.length)
   const hostProblem = responses ? imageHostProblem(form.modelId.trim(), form.imageHostModel,
     models.filter(row => row.provider === form.provider && row.baseUrl.replace(/\/+$/, '') === form.baseUrl.trim().replace(/\/+$/, ''))) : null
 
@@ -97,6 +105,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     if (saveInFlight.current) return
     setForm(prev => {
       const draft = { ...prev, ...next }
+      if (!isImageModel(draft) || draft.imageHostModel !== null) draft.headersOnly = false
       if (!isEdit && draft.provider && isImageModel(draft) && draft.provider !== 'openai' && draft.provider !== 'custom') {
         // Chat-only provider suggestions cannot become a drawing endpoint just by switching the category.
         const suggestedUrl = PROVIDERS.find(item => item.value === draft.provider)?.baseUrl
@@ -131,7 +140,9 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     // This explicit action opens the saved record with an empty key field.
     // Never merge the failed create draft into the existing credentials.
     setExistingToEdit(duplicate)
-    setForm(initialModelForm(duplicate))
+    const draft = initialModelForm(duplicate)
+    nextHeaderId.current = draft.requestHeaders.length
+    setForm(draft)
     setServerConflict(null)
     setError(null)
     resetTest()
@@ -160,19 +171,14 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     } catch {
       return '接口地址格式不正确'
     }
-    if (!isEdit || repairingCredential) {
-      if (!form.apiKey.trim()) return '请填写 API Key'
-      if (form.apiKey.trim().length < 16) return 'API Key 至少 16 个字符'
-    } else if (form.apiKey.trim() && form.apiKey.trim().length < 16) {
-      return 'API Key 至少 16 个字符'
-    }
     try {
+      draftModelCredentials(form, editingModel)
       if (!imageModel) parseContextWindow(form.contextWindow)
     } catch (error) {
-      return error instanceof Error ? error.message : '上下文窗口无效'
+      return error instanceof Error ? error.message : '连接配置无效'
     }
     return null
-  }, [form, isEdit, repairingCredential, identityHint, imageModel, hostProblem])
+  }, [form, editingModel, identityHint, imageModel, hostProblem])
 
   const runTest = async (): Promise<void> => {
     if (validation) {
@@ -185,13 +191,13 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     setTesting(true)
     setTestResult(null)
     try {
-      // Reuse the saved key while testing the draft URL, category and wire format.
-      const result = await testModel(editingModel && !form.apiKey.trim() ? editingModel : 'new', {
+      if (usesHeaders) assertEngineSource(draftSource)
+      const result = await testModel(editingModel && (usesHeaders || !form.apiKey.trim()) ? editingModel : 'new', {
         provider: form.provider,
         modelId: form.modelId.trim(),
         modelKind: imageModel ? 'image' : 'chat',
         ...(imageModel && (responses || editingModel?.imageHostModel) ? { imageHostModel: form.imageHostModel } : {}),
-        ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+        ...draftModelCredentials(form, editingModel),
         baseUrl: form.baseUrl.trim(),
         apiFormat: form.apiFormat
       })
@@ -253,6 +259,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     setSaving(true)
     setError(null)
     try {
+      if (usesHeaders) assertEngineSource(draftSource)
       if (isEdit) {
         const updated = await saveModel(editingModel!, buildModelUpdate(editingModel!, form))
         onSaved?.(updated)
@@ -260,7 +267,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
         const created = await addModel({
           provider: form.provider,
           modelId: form.modelId.trim(),
-          apiKey: form.apiKey.trim(),
+          ...newModelCredentials(form),
           baseUrl: form.baseUrl.trim(),
           ...(responses ? { imageHostModel: form.imageHostModel } : {}),
           ...(form.modelKind || imageModel ? { modelKind: form.modelKind ?? 'image' } : {}),
@@ -412,11 +419,17 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             onKeyDown={submitOnEnter}
           />
         </SettingsRow>
-        {imageModel ? <SettingsRow label="密钥发送方式" description="图像服务通常使用 Bearer；网关要求 x-api-key 时才需要切换。">
+        {imageModel ? <SettingsRow label="密钥发送方式" description={form.headersOnly
+          ? isEdit && editingModel?.apiKey ? '保存后将清除原有 API Key，只发送配置的自定义请求头。' : '不发送 API Key，只发送配置的自定义请求头。'
+          : '图像服务通常使用 Bearer；按网关要求选择，也可在下方添加其他请求头。'}>
           <Select className="sg__select-field" panelClassName="model-form__popover" ariaLabel="密钥发送方式"
-            value={form.apiFormat === 'anthropic' ? 'anthropic' : 'openai'} disabled={saving}
-            options={[{ value: 'openai', label: 'Bearer' }, { value: 'anthropic', label: 'x-api-key' }]}
-            onChange={value => { if (value === 'openai' || value === 'anthropic') patch({ apiFormat: value }) }}
+            value={form.headersOnly ? 'headers' : form.apiFormat === 'anthropic' ? 'anthropic' : 'openai'} disabled={saving}
+            options={[{ value: 'openai', label: 'Bearer' }, { value: 'anthropic', label: 'x-api-key' },
+              ...(images ? [{ value: 'headers', label: '仅自定义请求头' }] : [])]}
+            onChange={value => {
+              if (value === 'headers') patch({ headersOnly: true, apiKey: '' })
+              else if (value === 'openai' || value === 'anthropic') patch({ apiFormat: value, headersOnly: false })
+            }}
           />
         </SettingsRow> : <SettingsRow
           label="API 格式"
@@ -438,13 +451,14 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             }}
           />
         </SettingsRow>}
-        <SettingsRow
+        {!form.headersOnly && <SettingsRow
           label="API Key"
           description={repairingCredential ? '原密钥无法使用。填写新的 API Key 后保存，即可继续使用这个模型。' : isEdit ? '仅在更换密钥时填写，留空表示不修改' : undefined}
         >
           <input
             className="field__input sg__input sg__input--wide"
             type="password"
+            autoComplete="off"
             aria-label="API Key"
             ref={apiKeyInput}
             disabled={saving}
@@ -455,7 +469,28 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             onChange={(event) => patch({ apiKey: event.target.value })}
             onKeyDown={submitOnEnter}
           />
-        </SettingsRow>
+        </SettingsRow>}
+        {(images || form.requestHeaders.length > 0) && <SettingsContent>
+          <div className="model-form__headers" role="group" aria-label="自定义请求头">
+            <div className="field__hint">自定义请求头仅用于 Images API。已保存的值不会显示，留空将保留原值。</div>
+            {form.requestHeaders.map((row, index) => (
+              <div key={row.id} className="model-form__header">
+                <input className="field__input" aria-label={`请求头名称 ${index + 1}`} placeholder="例如 X-Project"
+                  value={row.name} readOnly={row.saved} disabled={saving} autoComplete="off" spellCheck={false}
+                  onChange={event => patch({ requestHeaders: form.requestHeaders.map(item => item.id === row.id ? { ...item, name: event.target.value } : item) })}
+                  onKeyDown={submitOnEnter} />
+                <input className="field__input" aria-label={`请求头值 ${index + 1}`} type="password" autoComplete="off"
+                  placeholder={row.saved ? '留空保留原值' : '请求头值'} value={row.value} disabled={saving}
+                  onChange={event => patch({ requestHeaders: form.requestHeaders.map(item => item.id === row.id ? { ...item, value: event.target.value } : item) })}
+                  onKeyDown={submitOnEnter} />
+                <button type="button" className="btn btn--sm" aria-label={`移除请求头 ${index + 1}`} disabled={saving}
+                  onClick={() => patch({ requestHeaders: form.requestHeaders.filter(item => item.id !== row.id) })}>移除</button>
+              </div>
+            ))}
+            {images && <button type="button" className="btn btn--sm" disabled={saving || form.requestHeaders.length >= imageHeaderLimit}
+              onClick={() => patch({ requestHeaders: [...form.requestHeaders, { id: nextHeaderId.current++, name: '', value: '' }] })}>添加请求头</button>}
+          </div>
+        </SettingsContent>}
       </SettingsGroup>
 
       {!imageModel && <SettingsGroup title="能力">

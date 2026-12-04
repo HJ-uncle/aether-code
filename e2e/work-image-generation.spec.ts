@@ -148,6 +148,94 @@ async function imageStats(image: Locator): Promise<{ width: number; height: numb
 }
 
 test.use({ trace: 'off' }) // Credentials are disposable, but should never escape in Playwright traces.
+test('Work Images 自定义请求头：手填和导入都能出图，任务导出不含凭据', async () => {
+  test.setTimeout(180_000)
+  if (!existsSync(entry) || !existsSync(engine) || existsSync(join(dirname(engine), '.env'))) throw new Error('Build the desktop and paired engine without an adjacent private .env.')
+  const manual = { modelId: 'manual-header-draw', name: '手填配图' }, gateway = { modelId: 'gateway-header-draw', name: '网关配图' }
+  const key = randomBytes(24).toString('hex'), manualHeader = randomBytes(24).toString('hex'), gatewayHeader = randomBytes(24).toString('hex')
+  const pixels = png()
+  const seen: Array<{ images: boolean; slot: string; headersMatch: boolean; authMatches: boolean }> = []
+  const serve = createServer((req, res) => { void (async () => {
+    let raw = ''; for await (const chunk of req) raw += chunk.toString()
+    const data = JSON.parse(raw || '{}')
+    const slot = data.model === manual.modelId ? 'manual' : data.model === gateway.modelId ? 'gateway' : 'unknown'
+    const call = { images: req.method === 'POST' && req.url === imagesApi, slot,
+      headersMatch: req.headers['x-work-project'] === (slot === 'manual' ? manualHeader : gatewayHeader),
+      authMatches: !req.headers['x-api-key'] && req.headers.authorization === (slot === 'manual' ? `Bearer ${key}` : undefined) }
+    seen.push(call)
+    const accepted = call.images && call.headersMatch && call.authMatches && slot !== 'unknown' && data.n === 1
+    res.writeHead(accepted ? 200 : 401, { 'content-type': 'application/json' }).end(JSON.stringify(accepted ? { data: [{ b64_json: pixels.toString('base64') }] } : { error: 'Fixture authentication failed' }))
+  })().catch(() => { if (!res.headersSent) res.writeHead(500); res.end() }) })
+  mkdirSync(cwd, { recursive: true }); const fixture = mkdtempSync(join(cwd, 'run-'))
+  let app: ElectronApplication | undefined
+  try {
+    await initializeProfile(fixture)
+    await new Promise<void>((done, fail) => serve.once('error', fail).listen(0, '127.0.0.1', done))
+    const address = serve.address(); if (!address || typeof address === 'string') throw new Error('No isolated image endpoint')
+    const baseUrl = `http://127.0.0.1:${address.port}/v1`, file = join(fixture, 'images-gateway.json')
+    writeFileSync(file, JSON.stringify({ kind: 'aether-model-gateways', schemaVersion: 1, gateways: [{ key: 'images-only', name: gateway.name, baseUrl,
+      apiFormat: 'openai', auth: { type: 'none' }, models: [{ modelId: gateway.modelId, modelKind: 'image', displayName: gateway.name }] }] }))
+    app = await launchBackgroundDesktop(root, entry, join(fixture, 'profile'), isolatedEnv(fixture, 'file'))
+    const page = await app.firstWindow()
+    await expect.poll(() => page.evaluate(async () => { const state = await window.aether?.engine.getSnapshot(); return state?.phase === 'ready' && state.mode === 'embedded' && !!state.pid && !state.adopted }), { timeout: 90_000 }).toBe(true)
+    const settings = await settingsPage(page)
+    await settings.getByRole('button', { name: '添加模型', exact: true }).click()
+    const add = page.getByRole('dialog', { name: '添加模型', exact: true })
+    await add.getByRole('radio', { name: '图像生成', exact: true }).click()
+    await add.getByRole('button', { name: '供应商', exact: true }).click(); await page.getByRole('menuitem', { name: '自定义', exact: true }).click()
+    await add.getByRole('textbox', { name: '模型 ID' }).fill(manual.modelId); await add.getByRole('textbox', { name: '显示名称' }).fill(manual.name)
+    await add.getByRole('textbox', { name: '接口地址' }).fill(baseUrl); await add.getByLabel('API Key', { exact: true }).fill(key)
+    await add.getByRole('button', { name: '添加请求头', exact: true }).click()
+    await add.getByLabel('请求头名称 1', { exact: true }).fill('X-Work-Project')
+    const manualValue = add.getByLabel('请求头值 1', { exact: true })
+    await expect(manualValue).toHaveAttribute('type', 'password'); await manualValue.fill(manualHeader)
+    await add.getByRole('button', { name: '保存', exact: true }).click(); await expect(add).toHaveCount(0)
+    await (await filePicker(page, settings.getByRole('button', { name: '导入网关', exact: true }))).setFiles(file)
+    const preview = page.getByRole('dialog', { name: '导入网关', exact: true })
+    await expect(preview.getByLabel(`${gateway.name} API Key`, { exact: true })).toHaveCount(0)
+    await preview.getByRole('checkbox', { name: `允许 ${gateway.name} 使用明文内网连接`, exact: true }).check()
+    await preview.getByRole('button', { name: '添加请求头', exact: true }).click()
+    await preview.getByLabel(`${gateway.name} 请求头名称 1`, { exact: true }).fill('X-Work-Project')
+    const gatewayValue = preview.getByLabel(`${gateway.name} 请求头值 1`, { exact: true })
+    await expect(gatewayValue).toHaveAttribute('type', 'password'); await gatewayValue.fill(gatewayHeader)
+    await preview.getByRole('button', { name: '导入所选模型', exact: true }).click(); await expect(preview).toHaveCount(0)
+    await settings.getByRole('button', { name: '关闭', exact: true }).click()
+    expect(seen).toEqual([])
+    const project = join(fixture, 'workspace')
+    await chooseProject(app, page, project)
+    const safe = (text: string) => { for (const value of [key, manualHeader, gatewayHeader]) expect(text.includes(value)).toBe(false) }
+    for (const [index, model] of [manual, gateway].entries()) {
+      const select = work(page).getByRole('button', { name: '使用的模型', exact: true }); await select.click()
+      const images = modelMenu(page).getByRole('group', { name: '图像生成模型', exact: true })
+      await modelOption(page, images, model.name).click()
+      await editor(page).fill(`画一张绿色方格图 ${index + 1}`)
+      await work(page).getByRole('button', { name: '生成图片', exact: true }).click()
+      await expect(imageCards(page)).toHaveCount(index + 1, { timeout: 45_000 })
+      const session = await selectedSession(page)
+      await expect.poll(async () => (await snapshot(page, session)).run).toMatchObject({ status: 'succeeded', actualModelId: model.modelId })
+      const state = await snapshot(page, session)
+      safe(JSON.stringify(state))
+      const result = manifests(state).at(-1)!.items[0], output = resolve(project, result.path)
+      expect(result.kind).toBe('image'); expect(inside(project, output)).toBe(true); expect(readFileSync(output).equals(pixels)).toBe(true)
+    }
+    expect(seen).toEqual(['manual', 'gateway'].map(slot => ({ images: true, slot, headersMatch: true, authMatches: true })))
+    const exported = join(fixture, 'exported-work.json')
+    await app.evaluate(({ BrowserWindow }, destination) => {
+      BrowserWindow.getAllWindows()[0].webContents.session.once('will-download', (_event, item) => item.setSavePath(destination))
+    }, exported)
+    const row = work(page).locator('.work-sidebar__task-row[data-selected=true] .work-sidebar__task')
+    await row.click({ button: 'right' }); await page.getByRole('menuitem', { name: '导出任务', exact: true }).click()
+    await expect.poll(() => existsSync(exported) && readFileSync(exported, 'utf8').endsWith('}')).toBe(true)
+    const contents = readFileSync(exported, 'utf8'); safe(contents); expect(JSON.parse(contents).status).toBe('done')
+    safe(readFileSync(file, 'utf8'))
+  } finally {
+    try { await app?.close() } finally {
+      serve.closeAllConnections(); if (serve.listening) await new Promise<void>(done => serve.close(() => done()))
+      removeTestFixture(fixture)
+    }
+  }
+})
+
 test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归档重启、排队与失败隔离', async () => {
   const info = test.info()
   test.setTimeout(540_000)
@@ -291,6 +379,9 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
       await expect(configured.getByRole('group', { name: `模型 ${customName}`, exact: true })).toContainText('Images API')
       await expect(gatewayRow(configured, dialogModel)).toHaveCount(0)
       await expect(gatewayRow(conversations, dialogModel)).toBeVisible()
+      const preferred = gatewayRow(configured, gatewayImage).locator('[aria-pressed]')
+      if (await preferred.getAttribute('aria-pressed') !== 'true') await preferred.click()
+      await expect(preferred).toHaveAttribute('aria-pressed', 'true')
       // A route description can name a conversation model without listing it as an image model.
       for (const id of imageIds) {
         await expect(gatewayRow(configured, id)).toContainText(`Responses · 调用 ${dialogModel}`)
@@ -434,16 +525,16 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
         totalUpstreamRequests: receivedRequests, upstreamRequests: observed
       }, null, 2))
     })
-    await test.step(stage = 'AI 画布：加入真实回复、去重、并排、移动平移缩放、便签确认出图、跨会话隔离及重启恢复', async () => {
+    await test.step(stage = 'AI 画布：自动显示真实回复、定位去重、并排、移动平移缩放、便签确认出图、跨会话隔离及重启恢复', async () => {
       const p = page!, firstRequest = receivedRequests, size = { width: 1600, height: 950 }
       const openTask = async (w: Page, id: string): Promise<void> => {
         const row = work(w).locator('.work-sidebar__task-row[data-task-id="' + id + '"]')
         await row.locator('.work-sidebar__task').click(); await expect(row).toHaveAttribute('data-selected', 'true')
       }
-      const pin = async (w: Page, prompt: string): Promise<void> => {
+      const locate = async (w: Page, prompt: string): Promise<void> => {
         // The deliverable and assistant article are siblings within a conversation turn.
         const card = await readTurnImage(w, prompt); await card.hover()
-        await card.getByRole('button', { name: '加入 AI 画布', exact: true }).click(); await activeCanvas(w)
+        await card.getByRole('button', { name: '在画布中查看', exact: true }).click(); await activeCanvas(w)
       }
       await p.setViewportSize(size); await newStandalone(p); await chooseImage(p, gatewayImage)
       await submit(p, prompts.canvasLeft); await expect(imageCards(p)).toHaveCount(1, { timeout: 45_000 })
@@ -451,11 +542,13 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
       await submit(p, prompts.canvasRight); await expect(imageCards(p)).toHaveCount(2, { timeout: 45_000 })
       const ctx = await fetchEngine<{ bound: boolean; workspaceRoot: string }>(p, '/workspace/current?sessionId=' + encodeURIComponent(canvasSession))
       expect(ctx.bound).toBe(false); const canvasRoot = realpathSync(ctx.workspaceRoot); expect(inside(realpathSync(fixture), canvasRoot)).toBe(true)
-      const originals = manifests(await snapshot(p, canvasSession)).map((result,index) => { expect(result.items).toHaveLength(1); return checkProjectImage(result.items[0], canvasRoot, art[index].bytes) })
+      const initial = manifests(await snapshot(p, canvasSession))
+      const originals = initial.map((result,index) => { expect(result.items).toHaveLength(1); return checkProjectImage(result.items[0], canvasRoot, art[index].bytes) })
       expect(new Set(originals).size).toBe(2); expect(observed.slice(firstRequest)).toEqual([expected('canvasLeft'), expected('canvasRight')])
-      await pin(p, prompts.canvasLeft); await expect(tiles(p,'image')).toHaveCount(1); const first = await nodeId(tiles(p,'image').first())
-      await pin(p, prompts.canvasLeft); await expect(tiles(p,'image')).toHaveCount(1); expect(await nodeId(tiles(p,'image').first())).toBe(first)
-      await pin(p, prompts.canvasRight); await expect(tiles(p,'image')).toHaveCount(2); const second = await nodeId(tiles(p,'image').last()); expect(second).not.toBe(first)
+      await showCanvas(p); await expect(tiles(p,'image')).toHaveCount(2)
+      const [first, second] = await Promise.all(initial.map(r => nodeId(board(p).getByRole('group', { name: '图片：' + r.items[0].name, exact: true }))))
+      await locate(p, prompts.canvasLeft); await locate(p, prompts.canvasLeft); await expect(tiles(p,'image')).toHaveCount(2)
+      await expect(tile(p,first)).toHaveCount(1); expect(second).not.toBe(first)
       await board(p).getByRole('button',{name:'适应全部',exact:true}).click()
       for (const [index,id] of [first,second].entries()) await expect.poll(() => imageStats(tile(p,id).getByRole('img').first())).toEqual(art[index].stats)
       stage = 'AI 画布：并排、拖动卡片、拖动背景与滚轮缩放'
@@ -468,26 +561,21 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
       await modelOption(p, modelMenu(p).getByRole('group', { name: '对话模型', exact: true }), dialogModel).click()
       await expect(picker).toContainText(dialogModel); await editor(p).fill(existingCanvasDraft)
       const prepare = board(p).getByRole('button', { name: '用便签准备出图', exact: true })
-      const choices = p.getByRole('dialog', { name: '选择出图模型', exact: true }), apply = choices.getByRole('button', { name: '放入输入框', exact: true })
-      await prepare.click(); await expect(apply).toBeDisabled(); await choices.getByRole('button', { name: '关闭', exact: true }).click(); await expect(choices).toHaveCount(0)
       await expect(noteBody).toHaveValue(noteText); await expect(editor(p)).toHaveText(existingCanvasDraft); expect(receivedRequests).toBe(firstRequest+2)
-      await prepare.click(); await choices.getByRole('button', { name: '画布出图模型', exact: true }).click()
-      const options = p.getByRole('menu', { name: '画布出图模型', exact: true })
-      await expect(options.getByRole('menuitem')).toHaveCount(imageIds.length+1); await expect(modelOption(p, options, dialogModel)).toHaveCount(0)
-      await modelOption(p, options, gatewayImage).click(); await apply.click(); await expect(choices).toHaveCount(0)
+      await prepare.click(); await expect(p.getByRole('dialog', { name: '选择出图模型', exact: true })).toHaveCount(0)
       await expect(picker).toContainText(gatewayImage); await expect(editor(p)).toContainText(existingCanvasDraft); await expect(editor(p)).toContainText(noteText)
       const send = work(p).getByRole('button', { name: '生成图片', exact: true }); await expect(send).toBeEnabled()
       expect(receivedRequests).toBe(firstRequest+2); await expect(imageCards(p)).toHaveCount(2)
       await send.click(); await expect(imageCards(p)).toHaveCount(3, { timeout: 45_000 })
       expect(observed.slice(firstRequest)).toEqual([expected('canvasLeft'),expected('canvasRight'),expected('canvasNote')]); expect(receivedRequests).toBe(firstRequest+3)
       const finished = manifests(await snapshot(p,canvasSession)); expect(finished).toHaveLength(3); originals.push(checkProjectImage(finished[2].items[0],canvasRoot,art[2].bytes)); expect(new Set(originals).size).toBe(3)
-      await pin(p,prompts.canvasNote); await expect(tiles(p,'image')).toHaveCount(3); const third = await nodeId(tiles(p,'image').last()), ids = [first,second,third,note]
+      await expect(tiles(p,'image')).toHaveCount(3); const third = await nodeId(board(p).getByRole('group', { name: '图片：' + finished[2].items[0].name, exact: true })), ids = [first,second,third,note]
       expect(new Set(ids).size).toBe(4); await board(p).getByRole('button', {name:'适应全部',exact:true}).click()
       const camera = await chooseCameraToRestore(p,first), layout = await canvasLayout(p,ids); await board(p).screenshot({ path: info.outputPath('canvas-generated-from-note.png') })
-      // Existing project images stay in their conversation until explicitly pinned. Opening an empty board should not populate it.
+      // Opening a different conversation restores its own published images without copying notes or images from this one.
       stage = 'AI 画布：切换会话时各自保存节点和视口'
-      await openTask(p,session); await showCanvas(p); await expect(tiles(p,'image')).toHaveCount(0); await expect(tiles(p,'note')).toHaveCount(0)
-      await pin(p,prompts.manual); await expect(tiles(p,'image')).toHaveCount(1); const otherId = await nodeId(tiles(p,'image').first()); expect(ids).not.toContain(otherId)
+      await openTask(p,session); await showCanvas(p); await expect(tiles(p,'image')).toHaveCount(2); await expect(tiles(p,'note')).toHaveCount(0)
+      const otherId = await nodeId(board(p).getByRole('group', { name: '图片：' + firstImage!.name, exact: true })); expect(ids).not.toContain(otherId)
       await openTask(p,canvasSession); await showCanvas(p); await expect(tiles(p,'image')).toHaveCount(3); await expect(tiles(p,'note')).toHaveCount(1)
       await compareLayout(p,ids,layout); await compareCamera(p,first,camera); await expect(tile(p,note).getByRole('textbox',{name:'便签内容'})).toHaveValue(noteText)
       expect(receivedRequests).toBe(firstRequest+3)
@@ -504,10 +592,10 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
       await expect(tile(restored,first)).toHaveCount(0); await expect(tiles(restored,'image')).toHaveCount(2); await expect(tile(restored,note)).toHaveCount(1)
       expect(readdirSync(dirname(originals[0])).sort()).toEqual(originals.map(file => basename(file)).sort())
       const after = manifests(await snapshot(restored,canvasSession)); expect(after.map((result,index) => checkProjectImage(result.items[0],canvasRoot,art[index].bytes))).toEqual(originals)
-      await openTask(restored,session); await showCanvas(restored); await expect(tiles(restored,'image')).toHaveCount(1); await expect(tile(restored,otherId)).toHaveCount(1)
+      await openTask(restored,session); await showCanvas(restored); await expect(tiles(restored,'image')).toHaveCount(2); await expect(tile(restored,otherId)).toHaveCount(1)
       expect(receivedRequests).toBe(firstRequest+3)
       writeFileSync(info.outputPath('ai-canvas-check.json'), JSON.stringify({ upstream:'isolated HTTP fixture on loopback', privateGatewayCalled:false, generatedOriginals: originals.map(file => basename(file)),
-        pinningSameResultTwiceKeptOneNode:true, distinctImagesBeforeRemoval:3, distinctPixelSamples:art.map(f=>f.stats.samples[0]), separateSessionImages:1, noteDraftRequiredConfirmation:true, existingDraftPreserved:true, imageConnectionChosenWithMultipleOptions:true, actualRestarts:1, positionsCameraAndNoteRestored:true,
+        locatingSameResultTwiceKeptOneNode:true, distinctImagesBeforeRemoval:3, distinctPixelSamples:art.map(f=>f.stats.samples[0]), separateSessionImages:2, noteDraftRequiredConfirmation:true, existingDraftPreserved:true, noteUsedDefaultImageConnection:true, actualRestarts:1, positionsCameraAndNoteRestored:true,
         deletedNodeDidNotRemoveOriginal:true, removedOnlyFromBoard:true, upstreamRequests:observed.slice(firstRequest) },null,2))
     })
   } catch (error) {

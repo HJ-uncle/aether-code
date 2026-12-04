@@ -48,7 +48,7 @@ import { normalizeRootFollowupMessage, type RootFollowupMessage } from './root-f
 import { applyProjectedFinalResult } from './final-result'
 import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
 import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-request'
-import { requireImageProtocol } from './model-settings-request'
+import { requireImageProtocol, requireImageFeature } from './model-settings-request'
 
 
 // ==================== 模型 ====================
@@ -152,6 +152,7 @@ export interface ChatMessage {
  * 所以渲染层先把字节落盘到工作区，再把相对路径交给引擎读回。
  */
 export interface ChatAttachment {
+  sourceImage?: import('@shared/final-result').ImageAssetLocator
   /** Stable identity across edits, queue staging and history replay. */
   attachmentId?: string
   /** Label frozen for the submitted turn; never renumber a historical message. */
@@ -194,6 +195,8 @@ export interface SendOptions {
   /** An explicit image selection must not fall back to text when the catalog changes. */
   requiredModelKind?: 'image'
   requiredImageHostModel?: string
+  /** Independent tool connection; leaves the conversation model untouched. */
+  imageGenerationModelRef?: string
   /** Knowledge-base IDs selected for this session; an empty array explicitly disables RAG. */
   knowledgeBases?: string[]
   /** Skill IDs explicitly selected from the composer resource menu. */
@@ -1060,6 +1063,9 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     try {
     if (newSubmission && body.requiredModelKind === 'image') {
       await requireImageProtocol(body.requiredImageHostModel ? 'responses' : 'images', renderSource)
+      if (Array.isArray(body.attachments) && body.attachments.length) await requireImageFeature('imageReferenceEditing', renderSource)
+    } else if (newSubmission && body.imageGenerationModelRef) {
+      await requireImageFeature('delegatedImageGeneration', renderSource)
     }
     const protocol = await engine.getSubagentProtocol()
     if (!scopeIsCurrent(scope) || activeStreamRef.current !== streamId) {

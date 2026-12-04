@@ -1,21 +1,26 @@
-import { createContext, useCallback, useContext, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { getEngineSource, getEngineStorageKey } from '@renderer/core/engine/source'
 import { useModels } from '@renderer/core/engine/model-store'
-import { isSelectableModel } from '@renderer/core/engine/model-selection'
+import { useApp } from '@renderer/core/app-context'
+import { canDelegateImages, resolveImageDelegate } from '@renderer/core/engine/image-delegate'
+import { readFinalResultAsset } from '../artifacts/useFinalResultAsset'
 import { toast } from '@renderer/core/toast'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Select } from '@renderer/ui/Select'
 import type { SessionController } from '../sessions/session-presentation'
 import { getSessionState } from '../sessions/state'
 import { openAppSettings } from '../settings/app-settings-navigation'
-import { type CanvasBoard, sessionCanvasBoard } from './canvas-board'
+import type { RootRun } from '@shared/root-run'
+import { legacyImagePrompt } from './legacy-image-prompts'
+import { type CanvasBoard, CanvasImageHistory, sessionCanvasBoard } from './canvas-board'
 
 interface CanvasActions {
   board: CanvasBoard
   sessionId: string
   pin: (result: FinalResult, item: FinalResultItem, size?: { width: number; height: number }) => void
   prepare: (text: string) => void
+  attach: (result: FinalResult) => Promise<void>
 }
 const CanvasContext = createContext<CanvasActions | null>(null)
 export const useSessionCanvas = (): CanvasActions | null => useContext(CanvasContext)
@@ -23,14 +28,39 @@ export const useSessionCanvas = (): CanvasActions | null => useContext(CanvasCon
 export function CanvasSessionProvider({ controller, onOpen, onDraftReady, children }: {
   controller: SessionController; onOpen: () => void; onDraftReady: () => void; children: ReactNode
 }): JSX.Element {
+  const { settings } = useApp()
   const source = getEngineSource(), storage = getEngineStorageKey(), sessionId = controller.activeTask?.id
   const board = useMemo(() => sessionId && controller.ready ? sessionCanvasBoard(localStorage, storage, sessionId) : null,
     [storage, sessionId, source, controller.ready])
   const current = useCallback(() => source === getEngineSource() && storage === getEngineStorageKey() && sessionId === getSessionState(storage).activeTaskId, [source, storage, sessionId])
+  const imageHistory = useMemo(() => board && sessionId ? new CanvasImageHistory(sessionId) : null, [board, sessionId, source])
+  const seenPlans = useMemo(() => new Map<string, number>(), [board])
+  useLayoutEffect(() => {
+    if (!board || !imageHistory || !controller.historyReady || !current()) return
+    const runs = new Map<string, RootRun>()
+    for (const message of controller.messages) {
+      const run = message.run
+      if (!run?.imageBatch || run.sessionId !== sessionId || (runs.get(run.runId)?.version ?? -1) >= run.version) continue
+      runs.set(run.runId,run)
+    }
+    if (imageHistory.observe(controller.messages)) board.syncImages(imageHistory)
+    for (const run of runs.values()) if (run.imageBatch && seenPlans.get(run.runId) !== run.version) {
+      board.syncFrames(run.runId, run.imageBatch, run.status !== 'running' && run.status !== 'waiting'); seenPlans.set(run.runId, run.version)
+    }
+    for (const message of controller.messages) {
+      const r = message.finalResult
+      if (r?.sessionId !== sessionId || r?.presentation !== 'generated-image' || !message.tools.length) continue
+      for (const item of r.items) if (item.kind === 'image' && !item.imageFrame) {
+        const prompt = legacyImagePrompt(message, item)
+        if (prompt) board.rememberPrompt(r, item, prompt)
+      }
+    }
+  }, [board, imageHistory, seenPlans, sessionId, current, controller.historyReady, controller.messages])
   const { loaded, loading, error: catalogError, refresh } = useModels()
-  const choices = useMemo(() => controller.models.filter(m => m.modelKind === 'image' && m.isEnabled !== false && isSelectableModel(m)), [controller.models])
+  const choices = useMemo(() => controller.models.filter(canDelegateImages), [controller.models])
   // A text model and an image gateway can share the same upstream slug. Only a saved connection ID is an image choice.
   const selected = choices.find(m => m.id === (controller.pickerModelId || controller.defaultModelId))
+  const delegate = resolveImageDelegate(settings, storage, controller.models)
   const [prompt, setPrompt] = useState<{ board: CanvasBoard; source: number; text: string; modelId: string } | null>(null)
   const pending = prompt?.board === board && prompt?.source === source ? prompt : null
   if (prompt && !pending) setPrompt(null)
@@ -46,19 +76,30 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
   const actions = useMemo<CanvasActions | null>(() => board && sessionId ? { board, sessionId,
     pin(result, item, size) {
       if (!current() || result.sessionId !== sessionId) return
-      try { board.addImage(result, item, size); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : '无法加入画布。') }
+      try { board.addImage(result, item, size, imageHistory?.values()); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : '无法在画布中查看这张图。') }
+    },
+    async attach(result) {
+      const item = result.items[0]
+      if (!current() || result.sessionId !== sessionId || !item || item.kind !== 'image') return
+      try {
+        const asset = await readFinalResultAsset(result, item, source)
+        if (!current()) return
+        // Send the verified original bytes to the existing file attachment flow, never a canvas thumbnail or a local path.
+        await controller.addImage(new File([asset.bytes], item.name, { type: asset.mimeType }), undefined, { runId: result.runId, assetId: item.assetId })
+        if (current()) { onDraftReady(); toast.info('原图已加入当前会话的输入框。') }
+      } catch (error) { if (current()) toast.warning(error instanceof Error ? error.message : '未能把原图加入会话，请重试。') }
     },
     prepare(input) {
       const text = input.trim()
       if (!text || !current()) return
-      const model = selected ?? (choices.length === 1 ? choices[0] : null)
+      const model = selected ?? delegate
       if (model) apply(text, model.id)
       else {
         setPrompt({ board, source, text, modelId: '' })
         if (!choices.length && !loaded && !loading) void refresh()
       }
     }
-  } : null, [board, sessionId, current, onOpen, selected, choices, apply, loaded, loading, refresh, source])
+  } : null, [board, sessionId, current, onOpen, selected, delegate, choices, apply, loaded, loading, refresh, source, controller.addImage, onDraftReady, imageHistory])
   return <CanvasContext.Provider value={actions}>{children}
     {pending ? <Dialog title="选择出图模型" width={380} onClose={() => setPrompt(null)}
       footer={choices.length ? <button type="button" className="btn btn--primary" disabled={!choices.some(m => m.id === pending.modelId)} onClick={() => apply(pending.text, pending.modelId)}>放入输入框</button>

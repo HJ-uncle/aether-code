@@ -95,6 +95,33 @@ test('能力检查途中换账户或引擎实例，即使旧响应为真也不�
 })
 
 
+test('只有明确支持图像自定义头的同一引擎才能收到其配置', async () => {
+  let imageRequestHeaders: unknown
+  const engine = host(() => ok({ standaloneImageGeneration: true, imageRequestHeaders }))
+  const { apiKey: _ignored, ...manual } = { ...image, extraHeaders: { 'x-fixture': 'header-fixture-value' } }
+  const document: ModelGatewayDocument = { ...entries, gateways: [{ ...entries.gateways[0], apiFormat: 'openai',
+    auth: { type: 'none', requiredHeaders: ['x-fixture'] }, models: [{ modelId: image.modelId, modelKind: 'image' }] }] }
+  const body = buildModelGatewayImportRequest(document, { studio: { extraHeaders: manual.extraHeaders } }, { studio: [image.modelId] })
+  const send = () => submitModelGatewayImport(body, getExpectedEngine(), getEngineSource())
+  try {
+    for (imageRequestHeaders of [undefined, false, 'true']) {
+      await expect(createModel(manual)).rejects.toThrow(/不支持此图像请求头/)
+      await expect(testModel('new', manual)).rejects.toThrow(/不支持此图像请求头/)
+      await expect(send()).rejects.toThrow(/不支持此图像请求头/)
+    }
+    expect(engine.writes).toEqual([])
+    imageRequestHeaders = true
+    await createModel(manual); await testModel('new', manual); await send()
+    expect(engine.writes.map(call => call.path)).toEqual(['/models', '/models/new/test', '/model-gateways/import'])
+    for (const call of engine.writes.slice(0, 2)) {
+      expect(call.body).toMatchObject({ extraHeaders: manual.extraHeaders })
+      expect(call.body).not.toHaveProperty('apiKey')
+    }
+    expect(engine.writes[2].body).toEqual(body)
+    for (const probe of engine.probes) expect(probe.body).toBeUndefined()
+  } finally { engine.close() }
+})
+
 test('独立核对 Responses 工具标记：手动、列表与重导入在旧引擎上不提交密钥，新引擎保留两个真实 ID', async () => {
   let responses: unknown = false
   const engine = host(() => ok({ standaloneImageGeneration: true, formats: ['openai-responses'], responsesImageGeneration: responses }))

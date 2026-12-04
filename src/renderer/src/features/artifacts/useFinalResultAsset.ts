@@ -18,7 +18,7 @@ function assetKey(result: FinalResult, item: FinalResultItem, source: number): s
 export async function readFinalResultAsset(result: FinalResult, item: FinalResultItem, source = getEngineSource()): Promise<FinalResultAsset> {
   assertEngineSource(source)
   if (!Number.isSafeInteger(item.size) || item.size < 0 || item.size > MAX_FINAL_RESULT_ASSET_BYTES) throw new Error('交付物大小无效或超过 32 MiB 读取上限')
-  if (!result.items.some(candidate => candidate.id === item.id && candidate.assetId === item.assetId &&
+  if (![...result.items, ...(result.imageInputs ?? [])].some(candidate => candidate.id === item.id && candidate.assetId === item.assetId &&
     candidate.sha256 === item.sha256 && candidate.size === item.size && candidate.mimeType === item.mimeType)) throw new Error('交付物不属于本轮结果')
   if (cacheSource !== source) { cache.clear(); cacheSource = source }
   const key = assetKey(result, item, source)

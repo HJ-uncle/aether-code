@@ -14,6 +14,7 @@ import { assertEngineSource, getEngineSource, getExpectedEngine } from './source
 import { modelSaveError } from './model-save-error'
 import { isImageModel, type ModelIdentity, type ModelKind } from '../../../../shared/model-kind'
 import { imageSettingsProtocol, modelSettingsRequest, omitImageHostReset } from './model-settings-request'
+import type { ImageHeaderPatch } from './model-request-headers'
 
 /** Display fallback while model policy is loading; never persist this as a capability override. */
 export const DEFAULT_CONTEXT_WINDOW_BUDGET = 268_000
@@ -42,7 +43,8 @@ export type ModelApiFormat = 'auto' | 'openai' | 'anthropic' | 'openai-responses
 export type UpdateModelInput = Partial<
   Pick<EngineModel, 'isEnabled' | 'displayName' | 'baseUrl' | 'apiFormat' | 'modelKind' | 'imageHostModel'>
 > & {
-  apiKey?: string
+  apiKey?: string | null
+  extraHeaders?: ImageHeaderPatch
   capabilityOverrides?: CapabilityOverridePatch | null
 }
 
@@ -57,6 +59,7 @@ export interface EngineModel {
   credentialStatus?: 'unavailable'
   /** 脱敏后的 key，形如 `...abcd` */
   apiKey: string
+  extraHeaderNames?: string[]
   baseUrl: string
   /** Explicit wire format takes priority over provider and URL inference. */
   apiFormat?: ModelApiFormat
@@ -86,7 +89,8 @@ export interface CreateModelInput {
   modelId: string
   modelKind?: ModelKind
   imageHostModel?: string | null
-  apiKey: string
+  apiKey?: string
+  extraHeaders?: Record<string, string>
   baseUrl: string
   apiFormat?: ModelApiFormat
   displayName?: string
@@ -144,7 +148,7 @@ export async function listModels(): Promise<EngineModel[]> {
 export async function createModel(input: CreateModelInput): Promise<EngineModel> {
   const source = getEngineSource()
   const expectedEngine = getExpectedEngine()
-  const result = await modelSettingsRequest<EngineModel>({ method: 'POST', path: '/models', body: input, expectedEngine }, imageSettingsProtocol(isImageModel(input), input.imageHostModel), source, () => omitImageHostReset(input))
+  const result = await modelSettingsRequest<EngineModel>({ method: 'POST', path: '/models', body: input, expectedEngine }, imageSettingsProtocol(isImageModel(input), input.imageHostModel), source, () => omitImageHostReset(input), input.extraHeaders !== undefined)
   if (!result.ok) throw modelSaveError(result, '添加模型失败，请稍后重试。')
 
   const created = result.data
@@ -166,7 +170,7 @@ export async function updateModel(model: SavedModelIdentity, patch: UpdateModelI
   const image = isImageModel(model) || patch.modelKind === 'image'
   // Even clearing a host retained by an older file store needs an engine that can persist the reset.
   const host = patch.imageHostModel || model.imageHostModel
-  const result = await modelSettingsRequest<EngineModel>({ method: 'PUT', path: `/models/${model.id}`, body: patch }, imageSettingsProtocol(image, host), getEngineSource(), () => omitImageHostReset(patch))
+  const result = await modelSettingsRequest<EngineModel>({ method: 'PUT', path: `/models/${model.id}`, body: patch }, imageSettingsProtocol(image, host), getEngineSource(), () => omitImageHostReset(patch), patch.extraHeaders !== undefined || patch.apiKey === null)
   if (!result.ok || !result.data) throw modelSaveError(result, '更新模型失败，请稍后重试。')
   return result.data
 }
@@ -182,7 +186,7 @@ export async function deleteModel(id: string): Promise<void> {
  */
 export async function testModel(
   model: SavedModelIdentity | 'new',
-  temp?: { provider?: string; modelId?: string; modelKind?: ModelKind; imageHostModel?: string | null; apiKey?: string; baseUrl?: string; apiFormat?: ModelApiFormat }
+  temp?: { provider?: string; modelId?: string; modelKind?: ModelKind; imageHostModel?: string | null; apiKey?: string | null; extraHeaders?: ImageHeaderPatch; baseUrl?: string; apiFormat?: ModelApiFormat }
 ): Promise<TestResult> {
   const saved = model === 'new' ? undefined : model
   const image = isImageModel({ modelId: temp?.modelId ?? saved?.modelId ?? '', modelKind: temp?.modelKind ?? saved?.modelKind })
@@ -191,7 +195,7 @@ export async function testModel(
     method: 'POST',
     path: `/models/${saved?.id ?? 'new'}/test`,
     body: temp ?? {}
-  }, imageSettingsProtocol(image, host), getEngineSource(), () => omitImageHostReset(temp ?? {}))
+  }, imageSettingsProtocol(image, host), getEngineSource(), () => omitImageHostReset(temp ?? {}), temp?.extraHeaders !== undefined || temp?.apiKey === null)
   // 该接口固定返回 code 200，成功与否在 data.success 里
   if (!result.ok) return { success: false, error: result.message }
   return (result.data as TestResult) ?? { success: false, error: '无返回内容' }

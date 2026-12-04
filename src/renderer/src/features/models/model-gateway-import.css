@@ -80,6 +80,22 @@
   overflow-wrap: anywhere;
 }
 
+.model-gateway-import__header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.model-gateway-import__header > .field__input {
+  min-width: 0;
+  width: 100%;
+}
+
+.model-gateway-import__add-header {
+  justify-self: start;
+}
+
 .model-gateway-import__consent {
   display: flex;
   align-items: flex-start;

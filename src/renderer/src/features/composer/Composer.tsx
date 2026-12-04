@@ -16,7 +16,7 @@ import {
   contextPresentationLimit
 } from '@renderer/features/conversation/shared/context-presentation'
 import { DEFAULT_CONTEXT_WINDOW_BUDGET } from '@renderer/core/engine/models'
-import { isImageModel } from '@shared/model-kind'
+import { IMAGE_REFERENCE_ACCEPT, imageDraftProblem, isImageModel } from '@shared/model-kind'
 import { resolveCatalogModel, UnavailableSessionModelError } from '@renderer/core/engine/model-selection'
 import { ModelPicker } from '@renderer/features/models/ModelPicker'
 import { preserveMentions, userMessageDraft } from '@renderer/features/conversation/shared/mention-context'
@@ -158,17 +158,20 @@ export function Composer({
   const queueIntent = !home && !immediateIntent && (taskActive || controller.nextTurnQueue.pendingCount > 0 || controller.nextTurnQueue.state?.entries.some(entry => ['dispatching', 'admission-unknown', 'accepted'].includes(entry.phase))) && !controller.pendingInitialStart
   const queueBusy = controller.uploading || controller.loading || !controller.historyReady || controller.restartPending || controller.nextTurnQueue.saving || !controller.nextTurnQueue.ready
   const imageMode = showsImages(queueIntent ? controller.nextQueueModelId || controller.defaultModelId : currentSelection)
-  const imageDraftIssue = imageMode && (draftState.mentions.length || referencedAttachments.length)
-    ? '图像生成目前只接收文字描述。请移除引用或附件，或切回对话模型。' : ''
+  const imageDraftIssue = imageMode ? imageDraftProblem(referencedAttachments, Boolean(draftState.mentions.length)) ||
+    (referencedAttachments.length && !hasPrompt ? '描述希望怎样修改或组合参考图。' : '') : ''
   useEffect(() => {
     if (!imageMode) return
     inputRef.current?.closeCompletion()
     setMentionQuery(null); setResourceQuery(null)
   }, [imageMode])
-  const canAddFiles = !imageMode && controller.ready && !(queueIntent ? queueBusy : taskActive || busy)
+  const canAddFiles = controller.ready && !(queueIntent ? queueBusy : taskActive || busy)
   const addFiles = (files: File[]): void => {
     if (!files.length) return
-    if (imageMode) { toast.info('当前模型按文字描述出图，暂不支持上传参考图。'); return }
+    if (imageMode) {
+      const problem = imageDraftProblem([...referencedAttachments, ...files], false)
+      if (problem) { toast.info(problem); return }
+    }
     if (!canAddFiles || addingFilesRef.current) {
       toast.info(controller.uploading || addingFilesRef.current ? '资料正在添加，请稍候。'
         : !controller.ready ? '连接恢复后可添加资料，草稿会保留。' : '正在准备任务，请稍后添加资料。')
@@ -416,7 +419,7 @@ export function Composer({
           includeMentionClass={false}
           disabled={controller.workspaceSelectionBusy}
           placeholder={
-            imageMode ? '描述想生成的图片，例如：雨夜街角的一家书店，暖色灯光，水彩风格…' : home
+            imageMode ? referencedAttachments.length ? '想怎样修改这些图片？例如：把鱼换成乌龟，其他保持不变…' : '描述想生成的图片，或添加参考图进行修改…' : home
               ? '想完成什么？@ 引用文件或 Agent，/ 添加资源'
               : '补充要求；@ 添加引用、Agent 或工具包…'
           }
@@ -493,6 +496,7 @@ export function Composer({
             <>
                   <input
                     type="file"
+                    accept={imageMode ? IMAGE_REFERENCE_ACCEPT : undefined}
                     multiple
                     ref={filesRef}
                     className="work-file-input"
@@ -503,17 +507,17 @@ export function Composer({
                       addFiles(files)
                     }}
                   />
-                  {!imageMode ? <button
+                  <button
                     type="button"
                     className="chat__icon-btn work-attach-button"
-                    aria-label="添加资料"
-                    title="添加资料"
+                    aria-label={imageMode ? '添加参考图' : '添加资料'}
+                    title={imageMode ? '添加参考图（最多 4 张）' : '添加资料'}
                     onClick={() => filesRef.current?.click()}
                     disabled={!canAddFiles}
                     aria-busy={controller.uploading}
                   >
                     {controller.uploading ? <Spinner /> : <Icon name="plus" size={18} />}
-                  </button> : null}
+                  </button>
               {!imageMode && !controller.agentLocked ? (
                 <button
                   type="button"
@@ -581,7 +585,7 @@ export function Composer({
               {/* The task heading owns cancellation; this action only submits the saved draft. */}
               <ComposerSend
                 className="work-send"
-                label={immediateIntent ? '立即补充' : queueIntent ? '排到下一轮' : imageMode ? '生成图片' : home ? '开始任务' : '发送'}
+                label={immediateIntent ? '立即补充' : queueIntent ? '排到下一轮' : imageMode ? referencedAttachments.length ? '按参考图生成' : '生成图片' : home ? '开始任务' : '发送'}
                 loading={resolvingReference || rootFollowup.busy || (queueIntent ? controller.nextTurnQueue.saving : !taskActive && controller.loading)}
                 loadingLabel={resolvingReference ? '正在读取引用会话…' : immediateIntent ? '正在提交补充…' : queueIntent ? '正在加入下一轮…' : '正在发送…'}
                 onClick={submit}
