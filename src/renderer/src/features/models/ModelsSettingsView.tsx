@@ -4,15 +4,21 @@ import { refreshModels, removeModel, useModels } from '@renderer/core/engine/mod
 import { isLegacyCatalogCredentialError, isSelectableModel } from '@renderer/core/engine/model-selection'
 import { testModel, type EngineModel } from '@renderer/core/engine/models'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
+import { groupModelsByKind, isImageModel } from '@shared/model-kind'
 import { Icon } from '@renderer/ui/icons'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
 import { SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import { ModelFormDialog } from './ModelFormDialog'
+import { modelConnectionError, modelConnectionFeedback, type ModelConnectionFeedback } from './model-connection-feedback'
 import { ModelGatewayImportDialog } from './ModelGatewayImportDialog'
 import { readGatewayImportFile, readPickedModelCatalog, type ModelGatewayImportFile } from './model-gateway-import-file'
 import { SubagentConcurrencySetting } from './SubagentConcurrencySetting'
 import '../settings/settings-pages.css'
+
+function imageRouteLabel(model: EngineModel): string {
+  return model.imageHostModel ? `Responses · 调用 ${model.imageHostModel}` : 'Images API'
+}
 
 function ModelRowLabel({ model }: { model: EngineModel }): JSX.Element {
   return <>{model.displayName?.trim() || model.modelId}<span className="model-row__provider">{model.provider}</span></>
@@ -22,19 +28,16 @@ function GatewayModelRow({ model }: { model: EngineModel }): JSX.Element {
   const name = model.displayName?.trim() || model.modelId
   const resultId = useId()
   const testing = useRef(false)
-  const [state, setState] = useState<{ kind: 'idle' | 'testing' } | { kind: 'ok' | 'error'; message: string }>({ kind: 'idle' })
+  const [state, setState] = useState<{ kind: 'idle' | 'testing' } | ModelConnectionFeedback>({ kind: 'idle' })
   const test = async (): Promise<void> => {
     if (testing.current) return
     testing.current = true
     setState({ kind: 'testing' })
     try {
-      const result = await testModel(model.id)
-      if (!result.success) throw new Error(result.error?.trim())
-      const elapsed = typeof result.latency === 'number' && Number.isFinite(result.latency) ? `（${result.latency} ms）` : ''
-      setState({ kind: 'ok', message: `连接正常${elapsed}` })
+      const result = await testModel(model)
+      setState(modelConnectionFeedback(result, isImageModel(model)))
     } catch (cause) {
-      const detail = cause instanceof Error ? cause.message : ''
-      setState({ kind: 'error', message: detail ? `连接失败：${detail}` : '连接失败，请检查网关地址和凭据。' })
+      setState(modelConnectionError(cause))
     } finally {
       testing.current = false
     }
@@ -46,16 +49,16 @@ function GatewayModelRow({ model }: { model: EngineModel }): JSX.Element {
       label={<>
         <ModelRowLabel model={model} />
         <span className="model-row__details">
-          <span className="sg__row-desc">网关 · {model.baseUrl}</span>
-          {result ? <span id={resultId} role={result.kind === 'ok' ? 'status' : 'alert'} className={`model-row__test-result model-row__test-result--${result.kind}`}>
-            <Icon name={result.kind === 'ok' ? 'check' : 'alert-circle'} size={13} />
+          <span className="sg__row-desc">{isImageModel(model) ? imageRouteLabel(model) : '网关'} · {model.baseUrl}</span>
+          {result ? <span id={resultId} role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>
+            <Icon name={result.kind === 'info' ? 'info' : result.kind === 'ok' ? 'check' : 'alert-circle'} size={13} />
             <span>{result.message}</span>
           </span> : null}
         </span>
       </>}
     >
       <button type="button" className="btn btn--sm" aria-label={`测试网关模型 ${name}`} aria-describedby={result ? resultId : undefined}
-        disabled={state.kind === 'testing'} title="连接地址和凭据由所属网关统一管理" onClick={() => void test()}>
+        disabled={state.kind === 'testing'} title={isImageModel(model) ? '只查询模型信息，不生成图片' : '连接地址和凭据由所属网关统一管理'} onClick={() => void test()}>
         {state.kind === 'testing' ? '测试中…' : '测试连接'}
       </button>
     </SettingsRow>
@@ -90,7 +93,7 @@ export function ModelsSettingsView(): JSX.Element {
   }, [ready, loaded, loading, refresh])
 
   const editingModel = models.find((model) => model.id === editing)
-  const assignableModels = models.filter(model => isSelectableModel(model) && !model.provider.startsWith('gateway:'))
+  const assignableModels = models.filter(model => !isImageModel(model) && isSelectableModel(model) && !model.provider.startsWith('gateway:'))
 
   const chooseImportFile = (): void => {
     if (busyId) return
@@ -187,11 +190,11 @@ export function ModelsSettingsView(): JSX.Element {
       ) : models.length === 0 && ready && !error ? (
         <div className="notice">尚未配置模型，请先添加模型。</div>
       ) : models.length > 0 ? (
-        <SettingsGroup title="已配置的模型">
-          {models.map((model) => model.provider.startsWith('gateway:') ? (
+        groupModelsByKind(models).map(group => <SettingsGroup key={group.kind} title={group.label} ariaLabel={group.label}>
+          {group.models.map((model) => model.provider.startsWith('gateway:') ? (
             <GatewayModelRow key={`${engineSource}:${model.id}`} model={model} />
           ) : (
-            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={model.credentialStatus === 'unavailable' ? `${model.baseUrl} · 密钥需更新` : `${model.baseUrl} · key ${model.apiKey || '未设置'}`}>
+            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={model.credentialStatus === 'unavailable' ? `${model.baseUrl} · 密钥需更新` : isImageModel(model) ? `${imageRouteLabel(model)} · ${model.baseUrl}` : `${model.baseUrl} · key ${model.apiKey || '未设置'}`}>
               <button
                 type="button"
                 className="btn btn--sm"
@@ -222,7 +225,7 @@ export function ModelsSettingsView(): JSX.Element {
               </button>
             </SettingsRow>
           ))}
-        </SettingsGroup>
+        </SettingsGroup>)
       ) : null}
 
       <SettingsGroup title="按用途指派">
@@ -287,6 +290,7 @@ export function ModelsSettingsView(): JSX.Element {
 
       {importing && importFile ? <ModelGatewayImportDialog
         file={importFile}
+        savedModels={models}
         onChooseFile={chooseImportFile}
         onChooseCatalog={() => catalogFileInput.current?.click()}
         onClose={closeImport}

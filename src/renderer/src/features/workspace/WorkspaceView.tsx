@@ -25,6 +25,8 @@ import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import { getSessionState, type SessionArtifact } from '../sessions/state'
 import { useBrowserState, selectBrowserTab, browserAction, closeBrowserTab, openBrowser, openLocalBrowserFile } from '../browser/browser-store'
 import { localBrowserInput } from '@shared/browser-local-file'
+import { SessionCanvas } from '../canvas/SessionCanvas'
+import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { workspaceSurfaceTabs } from './workspace-tabs'
 import './resource-tabs.css'
 import { useSessionResources, sessionResourceBrowserTabs, resolvedSessionResourceId, selectSessionResource, closeSessionResource, openExternalSessionFileResource } from './resource-store'
@@ -485,6 +487,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   // referentially stable until a tool actually changes. Passing this snapshot
   // lets the heavy activity/artifact/subagent panes skip text-only renders.
   const tools = useSessionTools(controller.messages)
+  const canvas = useSessionCanvas()
   const [workspaceSplitRatio, setWorkspaceSplitRatio] = useState(32)
   return <div
     className={`work-workspace__body work-workspace__body--${id}`}
@@ -495,7 +498,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     id={`work-panel-${id}`}
     aria-labelledby={`work-tab-${id}`}
   >
-    {!active && id === 'sources' ? null : id === 'files' ? (
+    {id === 'canvas' ? (active ? (canvas ? <SessionCanvas board={canvas.board} onPrepare={canvas.prepare} /> : <EmptyState icon="canvas-board" title="正在连接会话" description="连接恢复后即可打开这张画布。" />) : null) : !active && id === 'sources' ? null : id === 'files' ? (
             <ArtifactsWorkspace sessionId={controller.activeTask!.id} workspacePath={controller.activeTask?.workspacePath}
               ready={controller.ready} streaming={controller.streaming || controller.launching || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')}
               active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={selectWorkspaceFile}

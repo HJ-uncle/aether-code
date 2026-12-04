@@ -1,4 +1,5 @@
 import { Arch } from 'electron-builder'
+import { assertWindowsImageRuntimeFiles } from './image-runtime-files.mjs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -103,6 +104,7 @@ function verifyResources(resources) {
   }
   const engine = join(resources, 'engine', 'win32-x64')
   verifyPackagedInventory(engine)
+  assertWindowsImageRuntimeFiles(engine)
   verifyWindowsToolchains(join(engine, 'runtime'), join(resources, 'toolchains', 'win32-x64', 'python'), join(root, '.e2e-tmp', 'toolchains'))
 }
 

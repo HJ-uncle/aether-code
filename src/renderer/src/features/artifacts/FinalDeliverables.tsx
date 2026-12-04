@@ -5,6 +5,7 @@ import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { FileGlyph } from '../explorer/FileGlyph'
+import { GeneratedImage } from './GeneratedImage'
 import { FinalResult as FinalResultPreview } from './FinalResult'
 import { finalResultPreviewFormat, isOfficeDocument } from './final-result-preview-format'
 import { downloadFinalResultAsset, readFinalResultAsset, useFinalAssetUrl, useFinalResultAsset } from './useFinalResultAsset'
@@ -17,15 +18,17 @@ export interface FinalDeliverablesProps {
   onOpenItem?: (result: FinalResult, item: FinalResultItem) => void
 }
 
-/** Keep the compact conversation surface focused on published documents with
- * a dedicated renderer. Images and source/config files remain in the full
- * results workspace and immutable delivery manifest. */
+/** An image-generation turn delivers the image itself. Incidental project assets
+ * stay in the results workspace instead of flooding ordinary conversations. */
 export function FinalDeliverables({ result, active = true, onOpenItem }: FinalDeliverablesProps): JSX.Element | null {
-  const items = result.items.filter(isOfficeDocument)
+  const images = result.presentation === 'generated-image'
+  const items = result.items.filter(item => isOfficeDocument(item) || (images && item.kind === 'image'))
   if (!items.length) return null
   return <section className="work-final-deliverables" aria-label="最终交付物" data-final-result-session={result.sessionId} data-final-result-run={result.runId}>
     <div className="work-final-deliverables__grid">
-      {items.map(item => <FinalDeliverable key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
+      {items.map(item => images && item.kind === 'image'
+        ? <GeneratedImage key={item.assetId} result={result} item={item} active={active} />
+        : <FinalDeliverable key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
         result={result} item={item} active={active} onOpenItem={onOpenItem} />)}
     </div>
   </section>

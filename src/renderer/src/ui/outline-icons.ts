@@ -132,6 +132,7 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   pencil: 'm4 16 13-13 4 4L8 20l-5 1 1-5Zm10-10 4 4',
   star,
   'star-outline': star,
+  'canvas-board': 'M3 4h11v9H3z M10 13v7h11V9h-7',
   'fit-screen': 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
   engine: 'M6 6h12v12H6V6Zm3 3h6v6H9V9ZM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3',
   'alert-circle': `${circle(12, 12, 9)}M12 7v6m0 4h.01`,

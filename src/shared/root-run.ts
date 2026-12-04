@@ -38,6 +38,8 @@ export interface RootPending {
 }
 /** Only safe scalar composer settings are returned by the engine. */
 export interface RootRunRequestConfig {
+  /** Generation is a one-shot request, even if the model is later renamed or removed. */
+  modelKind?: 'image'
   cronJobId?: string
   automationRunId?: string
   cronTimeoutSeconds?: number
@@ -56,6 +58,7 @@ export interface RootRunRequestConfig {
 export function normalizeRootRunRequestConfig(raw: unknown): RootRunRequestConfig | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const value = raw as Record<string, unknown>, config: RootRunRequestConfig = {}
+  if (value.modelKind === 'image') config.modelKind = 'image'
   for (const key of ['agentId', 'subagentModel', 'utilityModel', 'cronJobId', 'automationRunId'] as const) {
     if (typeof value[key] === 'string') config[key] = value[key]
   }

@@ -52,6 +52,7 @@ import { Conversation } from '../features/conversation/ConversationView'
 import { SessionDivider } from '../ui/PaneDivider'
 import { Workspace } from '../features/workspace/WorkspaceView'
 import { ResourceTabs } from '../features/workspace/ResourceTabs'
+import { CanvasSessionProvider } from '../features/canvas/CanvasSessionProvider'
 import { workspaceSurfaceTabs } from '../features/workspace/workspace-tabs'
 import { useWorkspaceTabs } from '../features/workspace/useWorkspaceTabs'
 import { useSyncExternalStore, Suspense } from 'react'
@@ -415,6 +416,8 @@ export function ApplicationView(): JSX.Element {
     }
     openWorkspace(tab)
   }, [openWorkspace])
+  const openCanvas = useCallback(() => set({ page: 'home', workspace: true, tab: 'canvas', pane: 'workspace' }), [set])
+  const showCanvasDraft = useCallback(() => set({ pane: 'conversation' }), [set])
   const openSubagents = useCallback((): void => {
     if (!task) return
     openWorkspace('subagents')
@@ -479,6 +482,7 @@ export function ApplicationView(): JSX.Element {
     'aether.workspace.toggle': toggleWorkspace,
     'aether.workspace.conversation': () => set({ page: 'home', pane: 'conversation' }),
     'aether.workspace.files': () => openWorkspace('workspace'),
+    'aether.workspace.canvas': openCanvas,
     'aether.workspace.deliverables': () => openWorkspaceOverview('files'),
     'aether.workspace.changes': () => { if (task) openSessionArtifacts({ sessionId: task.id }) },
     'aether.workspace.sources': () => openWorkspace('sources'),
@@ -498,6 +502,7 @@ export function ApplicationView(): JSX.Element {
       'aether.workspace.toggle': '显示 / 收起当前任务工作区',
       'aether.workspace.conversation': '协作对话',
       'aether.workspace.files': '文件树',
+      'aether.workspace.canvas': 'AI 画布',
       'aether.workspace.deliverables': '交付成果',
       'aether.workspace.changes': '文件改动',
       'aether.workspace.sources': '资料',
@@ -670,6 +675,7 @@ export function ApplicationView(): JSX.Element {
     <ImageConversationProvider active={Boolean(controller.securitySessionId)}
       value={{ scope: JSON.stringify([getEngineSource(), task?.id ?? 'home', controller.securitySessionId, controller.workspacePath]), addImage: controller.addImage }}>
     <ToolImageGalleryProvider messages={controller.messages} source={getEngineSource()} sessionId={controller.securitySessionId ?? ''} active={true}>
+    <CanvasSessionProvider controller={controller} onOpen={openCanvas} onDraftReady={showCanvasDraft}>
     <SessionReferenceProvider controller={controller} onSources={() => openWorkspace('sources')}
       onWorkspaceFile={path => openArtifact(`path:${path}`)} onArtifact={openArtifact}
       onBrowser={tabId => { selectBrowserTab(tabId); openWorkspace('browser') }}
@@ -801,7 +807,7 @@ export function ApplicationView(): JSX.Element {
                       activeTab={view.workspace && (!singlePane || view.pane === 'workspace') ? view.tab : undefined}
                       visibleWorkspaceIds={[
                         'home',
-                        'workspace',
+                        'workspace', 'canvas',
                         ...(task.sources.length ? ['sources'] : []),
                         ...(controller.artifacts.length ? ['files'] : []),
                         ...(partitionCommandJobs(controller.commandJobs, task.id).running.length ? ['terminal'] : []),
@@ -927,6 +933,7 @@ export function ApplicationView(): JSX.Element {
       </main>
     </div>
     </SessionReferenceProvider>
+    </CanvasSessionProvider>
     </ToolImageGalleryProvider></ImageConversationProvider>
     {menuDialogsHost}
     </>

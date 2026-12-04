@@ -3,7 +3,7 @@ import { type IconName } from '@renderer/ui/icons'
 export type ExtensionDestination = `plugin:${string}`
 export type Page = 'home' | 'projects' | 'browser' | 'automations' | 'agents' | 'plugins' | 'monitor' | ExtensionDestination
 
-export type WorkspaceTab = 'home' | 'files' | 'workspace' | 'sources' | 'browser' | 'subagents' | 'git' | 'terminal' | ExtensionDestination
+export type WorkspaceTab = 'home' | 'files' | 'workspace' | 'canvas' | 'sources' | 'browser' | 'subagents' | 'git' | 'terminal' | ExtensionDestination
 
 export function isExtensionDestination(value: string): value is ExtensionDestination { return value.startsWith('plugin:') }
 
@@ -65,7 +65,7 @@ export function initialView(): ViewState {
         const stored = String(record.tab)
         // Saved destinations must follow their replacement after navigation merges.
         if (stored === 'artifacts' || stored === 'activity' || stored === 'changes') return 'files'
-        return ['home', 'files', 'workspace', 'sources', 'browser', 'subagents', 'git', 'terminal'].includes(stored)
+        return ['home', 'files', 'workspace', 'canvas', 'sources', 'browser', 'subagents', 'git', 'terminal'].includes(stored)
           ? (stored as WorkspaceTab)
           : 'files'
       })(),

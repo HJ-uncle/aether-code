@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readFileSync, existsSync, lstatSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
+import { assertWindowsImageRuntimeFiles } from './image-runtime-files.mjs'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const require = createRequire(join(root, 'package.json'))
@@ -12,6 +13,13 @@ const stage = JSON.parse(readFileSync(join(root, 'stage-manifest.json'), 'utf8')
 const check = (condition, message) => { if (!condition) throw new Error(message) }
 check(process.execPath.toLowerCase() === join(root, 'runtime/node.exe').toLowerCase(), 'Smoke must use the bundled Node binary')
 check(process.versions.node === stage.node.node, 'Bundled Node version does not match manifest')
+const imageCapable = assertWindowsImageRuntimeFiles(root)
+// Only the source-build preparer opts into executing its own compiled decoder. TGZ inputs get the static check above.
+const imagePixelProbe = imageCapable && process.argv.slice(2).includes('--probe-source-image-decoder')
+if (imagePixelProbe) {
+  const decoder = await import(pathToFileURL(join(root, 'dist/core/image-generation/verified-output.js')).href)
+  await decoder.verifyImageDecoderRuntime()
+}
 for (const name of Object.keys(pkg.dependencies)) {
   const packageJson = join(root, 'node_modules', name, 'package.json')
   check(existsSync(packageJson), `Dependency missing from runtime: ${name}`)
@@ -157,5 +165,6 @@ check(existsSync(join(root, 'dist/terminal/workspace-shell.mjs')), 'workspace sh
 check(stage.skillCount > 0 && existsSync(join(root, 'SKILLs/skills.config.json')), 'bundled skills missing')
 console.log(JSON.stringify({ verified: true, node: process.versions.node, abi: process.versions.modules, napi: process.versions.napi,
   sqlite: true, sqliteRuntime, codegraph: true, codegraphLifecycle: ['engine-esm-loader', 'typescript-index', 'symbol-search', 'database-reopen'],
+  imageDecoder: imagePixelProbe ? 'pixel-verified' : imageCapable ? 'files-verified' : 'not-applicable',
   pty: true, typescript: require('typescript').version,
   languageServer: languageServer.stdout.trim(), dependencies: Object.keys(pkg.dependencies).length, skillCount: stage.skillCount }))

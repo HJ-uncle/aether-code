@@ -8,6 +8,7 @@ import { queueResourcesAfterDraftEdit, queueDraftRemovesToolkit } from '@shared/
 import type { ChatAttachment, QueuedMessage, SendOptions } from './useChat'
 import { mentionToken, userMessageDraft } from '@renderer/features/conversation/shared/mention-context'
 import { queuedDraft } from '@renderer/features/conversation/next-turn-queue'
+import { queueModelSelection } from './model-selection'
 
 const resource = (ids: string[] | undefined): QueueResourceSelection => ids === undefined
   ? { kind: 'inherit' } : ids.length ? { kind: 'override', ids: [...ids] } : { kind: 'none' }
@@ -16,7 +17,7 @@ export function queueSubmission(text: string, options: SendOptions): SessionQueu
   const restored = userMessageDraft(text)
   return {
     draft: structuredClone(options.queueDraft ?? queuedDraft(restored.text, restored.mentions, 1)),
-    model: options.model ? { kind: 'explicit', modelId: options.model } : { kind: 'engine-default' },
+    model: queueModelSelection(options),
     resources: { skills: resource(options.skills), mcpServers: resource(options.mcpServers), knowledgeBases: resource(options.knowledgeBases),
       ...(options.toolkits !== undefined ? { toolkits: resource(options.toolkits) } : {}) },
     thinking: options.thinkingMode === true ? { kind: 'on' } : options.thinkingMode === false ? { kind: 'off' }

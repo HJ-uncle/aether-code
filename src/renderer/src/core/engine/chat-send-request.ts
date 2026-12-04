@@ -28,6 +28,8 @@ export async function dispatchChatRequest(
     collaborators: options.collaborators,
     model: options.model || undefined,
     ...(options.modelRef ? { modelRef: options.modelRef } : {}),
+    ...(options.requiredModelKind ? { requiredModelKind: options.requiredModelKind } : {}),
+    ...(options.requiredImageHostModel ? { requiredImageHostModel: options.requiredImageHostModel } : {}),
     knowledgeBases: options.knowledgeBases,
     skills: options.skills,
     mcpServers: options.mcpServers,

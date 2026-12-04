@@ -16,7 +16,8 @@ import {
   contextPresentationLimit
 } from '@renderer/features/conversation/shared/context-presentation'
 import { DEFAULT_CONTEXT_WINDOW_BUDGET } from '@renderer/core/engine/models'
-import { UnavailableSessionModelError } from '@renderer/core/engine/model-selection'
+import { isImageModel } from '@shared/model-kind'
+import { resolveCatalogModel, UnavailableSessionModelError } from '@renderer/core/engine/model-selection'
 import { ModelPicker } from '@renderer/features/models/ModelPicker'
 import { preserveMentions, userMessageDraft } from '@renderer/features/conversation/shared/mention-context'
 import { RootFollowupDelivery, RootFollowupFeedback, useRootFollowup } from '@renderer/features/conversation/shared/RootFollowup'
@@ -140,17 +141,34 @@ export function Composer({
   const followupRun = useMemo(() => rootFollowupRun(controller.messages, controller.activeTask?.id ?? null, controller.workspaceRunId), [controller.messages, controller.activeTask?.id, controller.workspaceRunId])
   // Approval pauses close the current controller attempt. Keep the draft until
   // the resumed run can supply a fresh target instead of posting to a dead one.
+  const catalog = { models: controller.models, loaded: controller.modelReady }
+  const showsImages = (ref: string | undefined): boolean => {
+    const model = resolveCatalogModel(catalog, ref || '').model
+    return Boolean(model && isImageModel(model))
+  }
+  const currentSelection = controller.pickerModelId || controller.defaultModelId
+  const runningImage = taskActive && (controller.currentRun?.requestConfig?.modelKind === 'image' ||
+    showsImages(controller.currentRun?.modelId || currentSelection))
   const rootWaiting = awaitingAnswer || followupRun?.status === 'waiting'
-  const rootAccepting = taskActive && !controller.stopping && !rootWaiting && followupRun?.status === 'running'
+  const rootAccepting = taskActive && !controller.stopping && !rootWaiting && !runningImage && followupRun?.status === 'running'
   const rootFollowup = useRootFollowup({ sessionId: controller.activeTask?.id ?? null, rootRunId: followupRun?.runId,
     source: getEngineSource(), active: rootAccepting, ready: controller.ready && controller.historyReady, toolProfile: 'general' })
-  const immediateIntent = taskActive && rootFollowup.delivery === 'current'
+  const immediateIntent = taskActive && !runningImage && rootFollowup.delivery === 'current'
   const busy = controller.streaming || controller.uploading || controller.loading || !controller.historyReady || awaitingAnswer || controller.messageActionBusy || controller.workspaceSelectionBusy
   const queueIntent = !home && !immediateIntent && (taskActive || controller.nextTurnQueue.pendingCount > 0 || controller.nextTurnQueue.state?.entries.some(entry => ['dispatching', 'admission-unknown', 'accepted'].includes(entry.phase))) && !controller.pendingInitialStart
   const queueBusy = controller.uploading || controller.loading || !controller.historyReady || controller.restartPending || controller.nextTurnQueue.saving || !controller.nextTurnQueue.ready
-  const canAddFiles = controller.ready && !(queueIntent ? queueBusy : taskActive || busy)
+  const imageMode = showsImages(queueIntent ? controller.nextQueueModelId || controller.defaultModelId : currentSelection)
+  const imageDraftIssue = imageMode && (draftState.mentions.length || referencedAttachments.length)
+    ? '图像生成目前只接收文字描述。请移除引用或附件，或切回对话模型。' : ''
+  useEffect(() => {
+    if (!imageMode) return
+    inputRef.current?.closeCompletion()
+    setMentionQuery(null); setResourceQuery(null)
+  }, [imageMode])
+  const canAddFiles = !imageMode && controller.ready && !(queueIntent ? queueBusy : taskActive || busy)
   const addFiles = (files: File[]): void => {
     if (!files.length) return
+    if (imageMode) { toast.info('当前模型按文字描述出图，暂不支持上传参考图。'); return }
     if (!canAddFiles || addingFilesRef.current) {
       toast.info(controller.uploading || addingFilesRef.current ? '资料正在添加，请稍候。'
         : !controller.ready ? '连接恢复后可添加资料，草稿会保留。' : '正在准备任务，请稍后添加资料。')
@@ -189,6 +207,7 @@ export function Composer({
   }
   const submit = (): void => {
     onPreserveReading?.()
+    if (imageDraftIssue) { toast.info(imageDraftIssue); return }
     if (addingFilesRef.current || rootFollowup.busy || rootFollowup.pending || controller.stopping) return
     if (immediateIntent) {
       if (toolkitChangePending) { toast.info(toolkitLimitation); return }
@@ -397,7 +416,7 @@ export function Composer({
           includeMentionClass={false}
           disabled={controller.workspaceSelectionBusy}
           placeholder={
-            home
+            imageMode ? '描述想生成的图片，例如：雨夜街角的一家书店，暖色灯光，水彩风格…' : home
               ? '想完成什么？@ 引用文件或 Agent，/ 添加资源'
               : '补充要求；@ 添加引用、Agent 或工具包…'
           }
@@ -420,6 +439,7 @@ export function Composer({
           onPasteFiles={addFiles}
           onOpenMention={references?.openMention}
           onPasteText={(text, insertion) => {
+            if (imageMode) return false
             if (parseConversationLink(text.trim())) {
               if (!controller.ready || addingFilesRef.current) {
                 toast.info('请等待连接或资料读取完成后再粘贴会话链接。')
@@ -459,11 +479,11 @@ export function Composer({
             }).finally(() => { addingFilesRef.current = false })
             return true
           }}
-          onMentionQuery={(query) => {
+          onMentionQuery={imageMode ? undefined : (query) => {
             setMentionQuery(query)
             if (query !== null) setResourceQuery(null)
           }}
-          onSlashQuery={(query) => {
+          onSlashQuery={imageMode ? undefined : (query) => {
             setResourceQuery(query)
             if (query !== null) setMentionQuery(null)
           }}
@@ -483,7 +503,7 @@ export function Composer({
                       addFiles(files)
                     }}
                   />
-                  <button
+                  {!imageMode ? <button
                     type="button"
                     className="chat__icon-btn work-attach-button"
                     aria-label="添加资料"
@@ -493,8 +513,8 @@ export function Composer({
                     aria-busy={controller.uploading}
                   >
                     {controller.uploading ? <Spinner /> : <Icon name="plus" size={18} />}
-                  </button>
-              {!controller.agentLocked ? (
+                  </button> : null}
+              {!imageMode && !controller.agentLocked ? (
                 <button
                   type="button"
                   className="work-quiet-button work-agent-button"
@@ -512,21 +532,21 @@ export function Composer({
                   </span>
                 </button>
               ) : null}
-              <ComposerPreferences
+              {!imageMode ? <ComposerPreferences
                 sessionId={controller.securitySessionId}
                 workspacePath={controller.workspacePath ?? undefined}
                 modelId={controller.modelId}
                 thinkingMode={controller.thinkingMode}
                 onThinkingChange={controller.setThinkingMode}
-              />
+              /> : null}
             </>
           }
           trailing={
             <>
               {pluginActions.map(item => <button key={item.id} type="button" className="chat__toolbar-btn" aria-label={item.label} title={item.label} disabled={item.disabled} onClick={item.onSelect}><Icon name={extensionIcon(item.icon ?? 'puzzle')} size={16} /></button>)}
-              <ComposerPolish busy={polishing} disabled={!hasPrompt || busy || !controller.ready}
-                title="AI 润色" onClick={() => void polish()} />
-              {contextUsage !== null || controller.contextCompaction ? (
+              {!imageMode ? <ComposerPolish busy={polishing} disabled={!hasPrompt || busy || !controller.ready}
+                title="AI 润色" onClick={() => void polish()} /> : null}
+              {!imageMode && (contextUsage !== null || controller.contextCompaction) ? (
                 <ContextUsageIndicator
                  
                   key={`${controller.draftSource}:${controller.activeTask?.id ?? 'home'}`}
@@ -557,16 +577,16 @@ export function Composer({
                 }
                 onManage={() => openAppSettings('models')}
               />
-              {taskActive ? <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} /> : null}
+              {taskActive && !runningImage ? <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} /> : null}
               {/* The task heading owns cancellation; this action only submits the saved draft. */}
               <ComposerSend
                 className="work-send"
-                label={immediateIntent ? '立即补充' : queueIntent ? '排到下一轮' : home ? '开始任务' : '发送'}
+                label={immediateIntent ? '立即补充' : queueIntent ? '排到下一轮' : imageMode ? '生成图片' : home ? '开始任务' : '发送'}
                 loading={resolvingReference || rootFollowup.busy || (queueIntent ? controller.nextTurnQueue.saving : !taskActive && controller.loading)}
                 loadingLabel={resolvingReference ? '正在读取引用会话…' : immediateIntent ? '正在提交补充…' : queueIntent ? '正在加入下一轮…' : '正在发送…'}
                 onClick={submit}
                 disabled={
-                  resolvingReference || controller.stopping || Boolean(rootFollowup.pending) || (immediateIntent
+                  Boolean(imageDraftIssue) || resolvingReference || controller.stopping || Boolean(rootFollowup.pending) || (immediateIntent
                     ? controller.uploading || controller.loading || !controller.historyReady || !rootFollowupCanSubmit(rootAccepting, rootFollowup.capability) || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending))
                     : queueIntent ? queueBusy : taskActive || busy) || !controller.ready || (!hasPrompt && !referencedAttachments.length)
                 }
@@ -575,13 +595,13 @@ export function Composer({
           }
         />
           <CompletionPopover
-            open={mentionQuery !== null}
+            open={!imageMode && mentionQuery !== null}
             anchorRef={composerRef}
             className="work-completion-popover"
             onClose={() => inputRef.current?.closeCompletion()}
           >
               <MentionRefPicker
-                open={mentionQuery !== null}
+                open={!imageMode && mentionQuery !== null}
                 root={controller.workspacePath ?? null}
                 sessionId={attachmentPreviewSessionId}
                 toolkitSessionId={controller.securitySessionId ?? undefined}
@@ -609,7 +629,7 @@ export function Composer({
               />
           </CompletionPopover>
           <CompletionPopover
-            open={resourceQuery !== null}
+            open={!imageMode && resourceQuery !== null}
             anchorRef={composerRef}
             className="work-completion-popover"
             onClose={() => inputRef.current?.closeCompletion()}
@@ -627,9 +647,9 @@ export function Composer({
             />
           </CompletionPopover>
       </InputComposer>
-      <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive} limitation={rootWaiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '正在确认当前任务是否可接收补充，草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending)}
+      <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage} limitation={rootWaiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '正在确认当前任务是否可接收补充，草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending)}
         onFocusInput={() => inputRef.current?.focus()}
-        fallbackHint={!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' : queueIntent ? 'Enter 排到下一轮 · Shift + Enter 换行' : taskActive ? '任务正在准备，草稿会保留。' : 'Enter 发送 · Shift + Enter 换行'}
+        fallbackHint={imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' : queueIntent ? 'Enter 排到下一轮 · Shift + Enter 换行' : taskActive ? '任务正在准备，草稿会保留。' : imageMode ? 'Enter 生成图片 · Shift + Enter 换行' : 'Enter 发送 · Shift + Enter 换行')}
         footerAction={<>
           {home && controller.sources.length ? <button type="button" className="input-composer__history-button" onClick={references?.openSources}>资料 · {controller.sources.length}</button> : null}
           <ComposerWorkspace key={JSON.stringify([getEngineSource(), controller.securitySessionId, home])}

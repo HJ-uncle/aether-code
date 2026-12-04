@@ -1,3 +1,5 @@
+import type { ImageRequestRequirement } from './model-kind'
+
 /** Foundation contracts only: no IPC, model invocation or engine admission is installed. */
 export interface NextTurnQueueScope {
   source: { mode: 'embedded' | 'remote'; endpoint: string; accountId: string | null }
@@ -11,7 +13,8 @@ export interface NextTurnQueueScope {
 export type QueueResourceSelection =
   { kind: 'inherit' } | { kind: 'none' } | { kind: 'override'; ids: string[] }
 export type QueueModelSelection =
-  | { kind: 'explicit'; modelId: string }
+  // Only new image selections record their output requirement; old journals keep their original identity and digest.
+  | ({ kind: 'explicit'; modelId: string } & ImageRequestRequirement)
   | { kind: 'client-default' | 'engine-default'; observedModelId?: string }
 export type QueueMemorySelection =
   { kind: 'inherit' } | { kind: 'override'; scope: 'off' | 'session' | 'global'; version: string }

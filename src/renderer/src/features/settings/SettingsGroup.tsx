@@ -43,7 +43,7 @@ export function SettingsRow({
   ariaLabel
 }: {
   label: ReactNode
-  description?: string
+  description?: ReactNode
   children?: ReactNode
   /** 整行可点（如配合 Toggle 使用时点行即切换） */
   onClick?: () => void
@@ -203,15 +203,17 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
-  disabled
+  disabled,
+  ariaLabel
 }: {
   options: { value: T; label: string }[]
   value: T
   onChange: (value: T) => void
   disabled?: boolean
+  ariaLabel?: string
 }): JSX.Element {
   return (
-    <div className="segmented" role="radiogroup">
+    <div className="segmented" role="radiogroup" aria-label={ariaLabel}>
       {options.map((option) => (
         <button
           key={option.value}

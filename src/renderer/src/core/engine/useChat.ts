@@ -48,6 +48,7 @@ import { normalizeRootFollowupMessage, type RootFollowupMessage } from './root-f
 import { applyProjectedFinalResult } from './final-result'
 import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
 import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-request'
+import { requireImageProtocol } from './model-settings-request'
 
 
 // ==================== 模型 ====================
@@ -190,6 +191,9 @@ export interface SendOptions {
   model?: string
   /** Exact imported gateway configuration; legacy model selections never use it. */
   modelRef?: string
+  /** An explicit image selection must not fall back to text when the catalog changes. */
+  requiredModelKind?: 'image'
+  requiredImageHostModel?: string
   /** Knowledge-base IDs selected for this session; an empty array explicitly disables RAG. */
   knowledgeBases?: string[]
   /** Skill IDs explicitly selected from the composer resource menu. */
@@ -1054,6 +1058,9 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     if (submission) outgoingSendRef.current = submission
     let dispatched = false
     try {
+    if (newSubmission && body.requiredModelKind === 'image') {
+      await requireImageProtocol(body.requiredImageHostModel ? 'responses' : 'images', renderSource)
+    }
     const protocol = await engine.getSubagentProtocol()
     if (!scopeIsCurrent(scope) || activeStreamRef.current !== streamId) {
       if (newSubmission) throw new ChatRequestRejectedError('会话已切换或发送已取消，消息尚未发出')

@@ -17,6 +17,7 @@ import {
 } from 'node:fs'
 import { createReadStream } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { assertWindowsImageRuntimeFiles } from '../../../scripts/image-runtime-files.mjs'
 import { extractTgz } from './tgz-extract'
 import { trustedNodeCandidates } from './runtime-import-support'
 import { parseEngineManifest } from './protocol'
@@ -294,6 +295,7 @@ export async function importLocalRuntime(
     files = totals.files
     bytes = totals.bytes
     assertRequiredFiles(packageRoot)
+    assertWindowsImageRuntimeFiles(packageRoot)
     const pkg = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')) as { name?: unknown; version?: unknown }
     const manifest = parseEngineManifest(JSON.parse(readFileSync(join(packageRoot, 'dist/runtime/build-manifest.json'), 'utf8')))
     if (typeof pkg.name !== 'string' || !pkg.name.trim()) throw new Error('引擎包缺少 package.json name 配置')

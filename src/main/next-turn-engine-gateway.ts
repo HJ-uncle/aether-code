@@ -1,3 +1,5 @@
+import { IMAGE_ENGINE_UPDATE_REQUIRED, isImageHostId, requiresImageEngineUpgrade, type ModelKind } from '../shared/model-kind'
+import { matchCatalogConnection, selectionValue } from '../shared/model-catalog-identity'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -247,6 +249,53 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     envelope.draft = remapQueueAttachmentReferences(envelope.draft, frozenPaths)
     assertQueueEnvelope(envelope, scope); return envelope
   }
+  private async queueRequestModel(facts: LeaseFacts, selected: string, requiredKind?: 'image', requiredHost?: string): Promise<{ model: string; modelRef?: string }> {
+    const data = await this.request<unknown>(facts, 'GET', '/models')
+    const list = Array.isArray(data) ? data : data && typeof data === 'object' && 'models' in data ? data.models : null
+    const unavailable = '排队时选择的模型已不可用，请删除该消息并重新选择模型后排队'
+    if (!Array.isArray(list)) fail(unavailable)
+    type Row = { id?: unknown; modelId?: unknown; provider?: unknown; modelKind?: unknown; imageHostModel?: unknown; isEnabled?: unknown; credentialStatus?: unknown }
+    const rows: Row[] = list.filter((item): item is Row => item !== null && typeof item === 'object')
+    const gateway = (row: Row): boolean => typeof row.provider === 'string' && row.provider.startsWith('gateway:')
+    if (requiredKind === 'image') {
+      // Slugs can belong to several accounts. Only the exact saved record can attest its output kind.
+      const records = rows.filter(item => item.id === selected)
+      const item = records[0]
+      if (records.length !== 1 || !item || item.isEnabled === false || item.credentialStatus === 'unavailable') fail(unavailable)
+      if (item.modelKind !== 'image') fail(item.modelKind === 'chat' ? '原先选择的连接已改为对话模型。请重新选择图像模型，消息尚未发送。' : IMAGE_ENGINE_UPDATE_REQUIRED)
+      if (requiredHost !== undefined && item.imageHostModel !== requiredHost) fail('出图接口或调用模型已变更，排队消息尚未发送。请重新选择图像模型。')
+      if (typeof item.modelId !== 'string' || !item.modelId || typeof item.provider !== 'string' || !item.provider) fail(unavailable)
+      // A file-backed older engine can echo newer catalog fields without implementing the transport.
+      const capability = await this.port.request<{ standaloneImageGeneration?: boolean; responsesImageGeneration?: boolean }>({
+        method: 'GET', path: '/model-gateways/capabilities', expectedEngine: facts.target, toolProfile: this.profile
+      }, this.controller.signal)
+      this.assertFacts(facts)
+      if (!capability.ok && ![404, 40400, 405, 40500, 501, 50100].includes(capability.code)) fail('未能确认出图能力，请检查引擎连接。排队消息尚未发送。')
+      if (!capability.ok || capability.data?.standaloneImageGeneration !== true) fail(IMAGE_ENGINE_UPDATE_REQUIRED)
+      if (requiredHost && capability.data.responsesImageGeneration !== true) fail('当前引擎不支持 Responses 出图工具，请更新配套引擎后再试。')
+      return gateway(item) ? { model: item.modelId, modelRef: selected } : { model: selected }
+    }
+    // Historical text queues can contain a bare name; never let a newer image connection inherit that message.
+    const identities = rows.flatMap(item => {
+      if (typeof item.id !== 'string' || !item.id || typeof item.modelId !== 'string' || !item.modelId || typeof item.provider !== 'string' || !item.provider) {
+        if (item.id === selected || item.modelId === selected) fail(unavailable)
+        return []
+      }
+      const modelKind: ModelKind | undefined = item.modelKind === 'image' || item.modelKind === 'chat' ? item.modelKind : undefined
+      return [{ id: item.id, provider: item.provider, modelId: item.modelId, modelKind, enabled: item.isEnabled !== false, credential: item.credentialStatus }]
+    })
+    const { model, needsSelection } = matchCatalogConnection(identities, selected)
+    if (needsSelection) fail('仅凭排队时的模型名称无法确认连接，请重新选择模型后排队。消息尚未发送。')
+    if (!model || !model.enabled || model.credential === 'unavailable') fail(unavailable)
+    if (requiresImageEngineUpgrade(model)) fail(IMAGE_ENGINE_UPDATE_REQUIRED)
+    if (model.modelKind === 'image') fail('原排队消息没有指定出图用途，请重新选择图像模型后排队。消息尚未发送。')
+    if (gateway(model)) {
+      // Before configuration IDs were recorded, queues only addressed ordinary chat providers by bare name.
+      if (model.id !== selected) fail(unavailable)
+      return { model: model.modelId, modelRef: model.id }
+    }
+    return { model: model.id === selected ? model.id : selectionValue(model, identities) }
+  }
   async prepare(scope: NextTurnQueueScope, envelope: NextTurnQueueEnvelope, context: AdmissionContext): Promise<Record<string, unknown>> {
     assertQueueEnvelope(envelope, scope)
     const { facts, context: current } = await this.scoped(scope)
@@ -266,28 +315,17 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const paths = current.root.workspacePaths
     if (scope.source.mode === 'embedded') for (const path of paths) this.port.allowed(path)
     const selectedModel = envelope.model.kind === 'explicit' ? envelope.model.modelId : envelope.model.observedModelId
-    let modelRef: string | undefined
-    let upstreamModelId: string | undefined
-    if (selectedModel) {
-      const models = await this.request<unknown>(facts, 'GET', '/models')
-      const list = Array.isArray(models) ? models : models && typeof models === 'object' && 'models' in models ? (models as { models: unknown }).models : null
-      if (!Array.isArray(list)) fail('排队时选择的模型已不可用，请删除该消息并重新选择模型后排队')
-      const gateway = list.find(item => item && typeof item === 'object' && 'id' in item && item.id === selectedModel && 'provider' in item && typeof item.provider === 'string' && item.provider.startsWith('gateway:') && (!('isEnabled' in item) || item.isEnabled !== false)) as { modelId?: unknown } | undefined
-      if (gateway) {
-        if (typeof gateway.modelId !== 'string' || !gateway.modelId) fail('网关模型配置无效，请重新导入或选择模型')
-        modelRef = selectedModel
-        upstreamModelId = gateway.modelId
-      } else if (!list.some(item => item && typeof item === 'object' && (!('isEnabled' in item) || item.isEnabled !== false) && 'modelId' in item && item.modelId === selectedModel && !('provider' in item && typeof item.provider === 'string' && item.provider.startsWith('gateway:')))) fail('排队时选择的模型已不可用，请删除该消息并重新选择模型后排队')
-    }
+    const requiredKind = envelope.model.kind === 'explicit' ? envelope.model.requiredModelKind : undefined
+    const requiredHost = envelope.model.kind === 'explicit' ? envelope.model.requiredImageHostModel : undefined
+    const modelFields = selectedModel ? await this.queueRequestModel(facts, selectedModel, requiredKind, requiredHost) : {}
 
     for (const file of envelope.attachments) {
       const bytes = await this.fileBytes(scope, file.path, file.bytes, paths)
       if (bytes.length !== file.bytes || hash(bytes) !== file.sha256) fail('队列附件丢失或已改变，未发送消息')
     }
     const prepared = buildAgentMentionMessage(envelope.draft.text, envelope.draft.mentions)
-    const body: Record<string, unknown> = { sessionId: scope.taskId, message: prepared.message }
-    if (selectedModel) body.model = upstreamModelId ?? selectedModel
-    if (modelRef) body.modelRef = modelRef
+    const body: Record<string, unknown> = { sessionId: scope.taskId, message: prepared.message, ...modelFields,
+      ...(requiredKind ? { requiredModelKind: requiredKind } : {}), ...(requiredHost ? { requiredImageHostModel: requiredHost } : {}) }
     if (envelope.agent.primaryAgentId) body.agentId = envelope.agent.primaryAgentId
     if (envelope.agent.collaborators.length) body.collaborators = structuredClone(envelope.agent.collaborators)
     if (paths.length) body.workspacePaths = [...paths]
@@ -314,7 +352,24 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     this.assertFacts(facts); return final
   }
   async submit(scope: NextTurnQueueScope, wireBody: string, signal: AbortSignal): Promise<void> {
-    const { facts } = await this.scoped(scope), headers = await this.port.headers(facts.target.baseUrl, this.profile)
+    const { facts } = await this.scoped(scope)
+    const body: { requiredModelKind?: unknown; requiredImageHostModel?: unknown; modelRef?: unknown; model?: unknown } = JSON.parse(wireBody)
+    if (body.requiredModelKind === 'image') {
+      // A frozen request may be explicitly retried on a different engine. Inspect it without changing its digest.
+      const id = body.modelRef ?? body.model
+      if (typeof id !== 'string' || !id) fail('排队的图像消息缺少所选连接，未发送。')
+      if (body.requiredImageHostModel !== undefined && !isImageHostId(body.requiredImageHostModel)) fail('排队的出图调用模型无效，未发送。')
+      const current = await this.queueRequestModel(facts, id, 'image', body.requiredImageHostModel)
+      if (current.model !== body.model || current.modelRef !== body.modelRef) fail('出图连接已变化，请重新选择图像模型。')
+    } else {
+      // A frozen legacy text request must not turn into a paid image request after a reconnect or catalog edit.
+      const id = body.modelRef ?? body.model
+      if (typeof id === 'string' && id) {
+        const current = await this.queueRequestModel(facts, id)
+        if (current.model !== body.model || current.modelRef !== body.modelRef) fail('排队消息的模型连接已变化，请重新选择模型。消息尚未发送。')
+      }
+    }
+    const headers = await this.port.headers(facts.target.baseUrl, this.profile)
     this.assertFacts(facts)
     // Body is already authenticated, adapted, and frozen. Never pass this through the generic remote sanitizer again.
     const response = await this.port.fetch(`${facts.target.baseUrl}/api/v1/chat`, { method: 'POST', redirect: 'error', body: wireBody,

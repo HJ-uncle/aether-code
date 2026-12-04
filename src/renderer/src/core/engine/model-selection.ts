@@ -1,3 +1,6 @@
+import { IMAGE_ENGINE_UPDATE_REQUIRED, requiresImageEngineUpgrade, type ImageRequestRequirement } from '../../../../shared/model-kind'
+import { matchCatalogConnection, selectionValue } from '../../../../shared/model-catalog-identity'
+import type { QueueModelSelection } from '../../../../shared/next-turn-queue'
 import type { EngineModel } from './models'
 
 export interface ModelCatalog {
@@ -14,31 +17,66 @@ export function isSelectableModel(model: EngineModel): boolean {
   return model.credentialStatus !== 'unavailable'
 }
 
-export function selectionValue(model: EngineModel): string {
-  return model.provider.startsWith('gateway:') ? model.id : model.modelId
-}
+export { selectionValue }
 
 /** Keep the historical reference outside this lookup. Once loaded, a missing record is not a usable request model. */
 export function resolveCatalogModel({ models, loaded }: ModelCatalog, reference: string) {
-  const matched = reference ? models.find(item => item.id === reference) ?? models.find(item => item.modelId === reference) : undefined
+  const { model: matched, needsSelection } = matchCatalogConnection(models, reference)
   const needsCredential = matched?.credentialStatus === 'unavailable'
   const model = needsCredential ? undefined : matched
   return {
-    model, needsCredential,
-    value: model ? selectionValue(model) : loaded ? '' : reference,
+    model, needsCredential, needsSelection,
+    value: model ? (model.id === reference ? model.id : selectionValue(model, models)) : loaded || needsSelection ? '' : reference,
     unavailable: Boolean(reference && loaded && !model)
   }
 }
 
-export class UnavailableSessionModelError extends Error {
-  constructor(needsCredential = false) {
-    super(needsCredential ? '此模型的密钥需要更新。请在模型设置中更新密钥，或选择其他模型。草稿已保留。' : '当前模型不可用。请在输入框旁重新选择模型，草稿已保留。')
+/** Ordinary chat requests retain their historical slug; gateway credentials are addressed by a separate record ID. */
+export function imageRequestRequirement(model: EngineModel | undefined): ImageRequestRequirement {
+  return model?.modelKind === 'image' ? { requiredModelKind: 'image', ...(model.imageHostModel ? { requiredImageHostModel: model.imageHostModel } : {}) } : {}
+}
+
+export function requestModelFields(reference: ReturnType<typeof resolveCatalogModel>): { model?: string; modelRef?: string } & ImageRequestRequirement {
+  if (!reference.value) return {}
+  if (!reference.model) throw new UnavailableSessionModelError('loading')
+  const model = reference.model
+  return {
+    ...(model.provider.startsWith('gateway:') ? { model: model.modelId, modelRef: reference.value } : { model: reference.value }),
+    ...imageRequestRequirement(model)
   }
 }
 
+/** A queued turn can outlive the picker. Store its exact connection before serializing the draft. */
+export function queueModelSelection({ model, modelRef, requiredModelKind, requiredImageHostModel }: { model?: string; modelRef?: string } & ImageRequestRequirement): QueueModelSelection {
+  const selected = modelRef ?? model
+  return selected ? { kind: 'explicit', modelId: selected, ...(requiredModelKind ? { requiredModelKind } : {}),
+    ...(requiredImageHostModel ? { requiredImageHostModel } : {}) } : { kind: 'engine-default' }
+}
+
+const modelSelectionErrors = {
+  missing: '当前模型不可用。请在输入框旁重新选择模型，草稿已保留。',
+  loading: '模型列表尚未就绪，请稍后重试。草稿已保留。',
+  selection: '仅凭模型名称无法确认使用哪个连接，请在输入框旁重新选择模型。草稿已保留。',
+  credential: '此模型的密钥需要更新。请在模型设置中更新密钥，或选择其他模型。草稿已保留。',
+  'image-engine': IMAGE_ENGINE_UPDATE_REQUIRED,
+  'image-changed': '原先选择的连接已不再用于出图，请重新选择图像模型。草稿已保留。',
+  'host-changed': '出图接口或调用模型已变更，请重新选择图像模型。草稿已保留。'
+}
+
+export class UnavailableSessionModelError extends Error {
+  constructor(reason: keyof typeof modelSelectionErrors = 'missing') { super(modelSelectionErrors[reason]) }
+}
+
 /** An explicit selection and an inherited default have different admission rules. */
-export function resolveSubmissionModel(catalog: ModelCatalog, explicit: string, inherited = '') {
+export function resolveSubmissionModel(catalog: ModelCatalog, explicit: string, inherited = '', requiredModelKind?: 'image', requiredImageHostModel?: string) {
   const resolved = resolveCatalogModel(catalog, explicit || inherited)
-  if (explicit && resolved.unavailable) throw new UnavailableSessionModelError(resolved.needsCredential)
+  if (resolved.needsSelection) throw new UnavailableSessionModelError('selection')
+  if (requiredModelKind === 'image') {
+    if (!resolved.model || resolved.model.id !== explicit || resolved.model.isEnabled === false) throw new UnavailableSessionModelError(resolved.needsCredential ? 'credential' : 'missing')
+    if (resolved.model.modelKind !== 'image') throw new UnavailableSessionModelError(resolved.model.modelKind === 'chat' ? 'image-changed' : 'image-engine')
+    if (requiredImageHostModel !== undefined && resolved.model.imageHostModel !== requiredImageHostModel) throw new UnavailableSessionModelError('host-changed')
+  }
+  if (explicit && resolved.unavailable) throw new UnavailableSessionModelError(resolved.needsCredential ? 'credential' : 'missing')
+  if (resolved.model && requiresImageEngineUpgrade(resolved.model)) throw new UnavailableSessionModelError('image-engine')
   return resolved
 }

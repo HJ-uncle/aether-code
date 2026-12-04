@@ -1,4 +1,5 @@
 import { parse, TomlError, type TomlTable } from 'smol-toml'
+import type { ModelKind } from './model-kind'
 
 export const CODEX_MODEL_CATALOG_MAX_BYTES = 8 * 1024 * 1024
 
@@ -8,6 +9,9 @@ export interface CodexCatalogModel {
   displayName?: string
   visibility?: 'list' | 'hide' | 'none'
   supportedInApi?: boolean
+  /** Explicit non-text output (e.g. speech); never suggest this entry as a Responses tool host. */
+  nonTextOutput?: true
+  modelKind?: ModelKind
 }
 
 export function codexConfigTable(value: unknown): TomlTable | undefined {
@@ -69,7 +73,14 @@ export function readCodexModelCatalog(source: string): CodexCatalogModel[] {
       throw new Error(`模型清单第 ${index + 1} 项的可见性设置无效。`)
     }
     if (api !== undefined && typeof api !== 'boolean') throw new Error(`模型清单第 ${index + 1} 项的 API 支持标记无效。`)
+    // Input modalities also include images on many text assistants. Only an explicit output declaration
+    // can classify an unknown image-only alias; never use input_modalities or prose descriptions.
+    const outputs = row.output_modalities
+    const modelKind = Array.isArray(outputs) && outputs.length && outputs.every(x => x === 'image') ? 'image'
+      : Array.isArray(outputs) && outputs.includes('text') ? 'chat' : undefined
     if (!bySlug.has(slug)) bySlug.set(slug, {
+      ...(modelKind ? { modelKind } : {}),
+      ...(Array.isArray(outputs) && outputs.length && !outputs.includes('text') && !modelKind ? { nonTextOutput: true } : {}),
       slug, ...(label !== undefined ? { displayName: label.trim() } : {}),
       ...(visibility !== undefined ? { visibility } : {}), ...(api !== undefined ? { supportedInApi: api } : {})
     })

@@ -20,6 +20,7 @@ type ErrorNoticeProps = {
   /** Root replies use a quiet recovery row; tool diagnostics retain their layout. */
   compact?: boolean
   onEdit?: () => void | Promise<void>
+  editLabel?: string
   busy?: boolean
   busyLabel?: string
   recoveryError?: string
@@ -28,7 +29,7 @@ type ErrorNoticeProps = {
 }
 
 export function ErrorNotice({
-  error, context, className = '', onRetry, retryLabel, compact = false, onEdit,
+  error, context, className = '', onRetry, retryLabel, compact = false, onEdit, editLabel = '编辑后重试',
   busy = false, busyLabel = '正在继续…', recoveryError = '', resolved = false
 }: ErrorNoticeProps): JSX.Element | null {
   const presentation = useMemo(() => presentSessionError(error, context), [error, context])
@@ -90,7 +91,7 @@ export function ErrorNotice({
       { id: 'details', label: '查看诊断详情', icon: 'info', onSelect: () => setOpen(true) },
       { id: 'copy', label: copied ? '已复制诊断' : '复制诊断', icon: copied ? 'check' : 'copy', disabled: copied, onSelect: copyDetail }
     ]
-    if (onEdit) menuItems.push({ id: 'edit', label: '编辑后重试', icon: 'pencil', separatorBefore: true, disabled: actionBusy, onSelect: edit })
+    if (onEdit) menuItems.push({ id: 'edit', label: editLabel, icon: 'pencil', separatorBefore: true, disabled: actionBusy, onSelect: edit })
     return <>
       <MotionPresence show={!resolved}>
         <section className={`work-error-notice work-error-notice--compact${className ? ` ${className}` : ''}`} role="status">

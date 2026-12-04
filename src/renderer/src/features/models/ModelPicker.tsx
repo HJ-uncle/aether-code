@@ -1,12 +1,14 @@
 import {
   useCallback,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type JSX
 } from 'react'
-import { useModels } from '@renderer/core/engine/model-store'
+import { groupModelsByKind, isImageModel } from '@shared/model-kind'
+import { getModelState, useModels } from '@renderer/core/engine/model-store'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { PROVIDERS, type EngineModel } from '@renderer/core/engine/models'
 import { Select, type SelectAction, type SelectOption } from '@renderer/ui/Select'
@@ -39,7 +41,7 @@ function providerName(model: EngineModel): string {
 }
 
 const CAPABILITY_LABELS = [
-  ['thinking', '思考'], ['vision', '图片'], ['video', '视频'], ['audio', '音频']
+  ['thinking', '思考'], ['vision', '图片理解'], ['video', '视频'], ['audio', '音频']
 ] as const
 
 function positiveNumber(value: number | undefined): number | undefined {
@@ -49,6 +51,14 @@ function positiveNumber(value: number | undefined): number | undefined {
 function ModelDetails({ model }: { model: EngineModel }): JSX.Element {
   // Expose only named, non-sensitive fields. Capability absence is unknown,
   // never evidence of support, and a generic window fallback is not model data.
+  if (isImageModel(model)) return <div className="model-picker-detail">
+    <div className="model-picker-detail__header"><strong>{displayName(model, model.modelId)}</strong><span>{providerName(model)}</span></div>
+    <dl className="model-picker-detail__facts">
+      <div><dt>用途</dt><dd>文字生成图片</dd></div><div><dt>图像模型 ID</dt><dd>{model.modelId}</dd></div>
+      <div><dt>出图方式</dt><dd>{model.imageHostModel ? 'Responses 出图工具' : 'Images API'}</dd></div>
+      {model.imageHostModel && <div><dt>调用模型</dt><dd>{model.imageHostModel}</dd></div>}
+    </dl>
+  </div>
   const capabilities = { ...model.capabilities, ...model.resolvedCapabilities }
   const configuredWindow = positiveNumber(capabilities.contextWindow)
   const effectiveWindow = positiveNumber(model.effectiveContextWindow)
@@ -109,21 +119,21 @@ export function ModelPicker({
     setAdding(false)
   }
 
-  const { missingSelection, needsCredential, displayedModel, selectedValue, label, selectedDescription } =
+  const { missingSelection, needsCredential, needsSelection, displayedModel, selectedValue, label, selectedDescription } =
     modelPickerPresentation(models, value, defaultModelId, loaded)
-  // Legacy records keep their bare IDs. Gateway records have their own stable
-  // configuration IDs, so equal upstream names on different gateways coexist.
-  const selectable = models.filter(isSelectableModel)
-  const uniqueModels = selectable.filter(
-    (model, index) => selectable.findIndex((item) => selectionValue(item) === selectionValue(model)) === index
-  )
-  const options: SelectOption[] = uniqueModels.map((model) => ({
-    value: selectionValue(model),
-    label: displayName(model, model.modelId),
-    description: providerName(model),
-    detail: <ModelDetails model={model} />,
-    detailLabel: `${displayName(model, model.modelId)}详情`
-  }))
+  const { options, selectableCount } = useMemo(() => {
+    const selectable = models.filter(isSelectableModel)
+    const groups = groupModelsByKind(selectable), hasImageModels = groups.some(group => group.kind === 'image')
+    const options: SelectOption[] = groups.flatMap(group => group.models.map(model => ({
+      group: hasImageModels ? group.label : undefined,
+      value: selectionValue(model, models),
+      label: displayName(model, model.modelId),
+      description: providerName(model),
+      detail: <ModelDetails model={model} />,
+      detailLabel: `${displayName(model, model.modelId)}详情`
+    })))
+    return { options, selectableCount: selectable.length }
+  }, [models])
 
   const handleOpen = useCallback(
     (open: boolean): void => {
@@ -147,7 +157,7 @@ export function ModelPicker({
     { id: 'add', label: '添加模型', icon: 'plus', onSelect: () => setAdding(true) },
     { id: 'manage', label: '管理模型', icon: 'settings', onSelect: onManage }
   ]
-  const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectable.length, needsCredential, needsRepairCount: models.length - selectable.length })
+  const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectableCount, needsCredential, needsSelection, needsRepairCount: models.length - selectableCount })
 
   return (
     <>
@@ -158,7 +168,8 @@ export function ModelPicker({
         value={selectedValue}
         options={options}
         triggerLabel={error && !displayedModel ? '模型列表未就绪' : label}
-        compactTriggerLabel="模型"
+        triggerIcon={displayedModel && isImageModel(displayedModel) ? 'image' : undefined}
+        compactTriggerLabel={displayedModel && isImageModel(displayedModel) ? '出图' : '模型'}
         title={error && !displayedModel ? '暂时无法读取模型列表' : selectedDescription}
         ariaLabel={ariaLabel}
         placement="up"
@@ -175,7 +186,7 @@ export function ModelPicker({
           onClose={() => setAdding(false)}
           onSaved={(model) => {
             if (active && liveScope.current === scopeGeneration && source === getEngineSource())
-              onChange(model.modelId)
+              onChange(selectionValue(model, getModelState().models))
           }}
         />
       ) : null}

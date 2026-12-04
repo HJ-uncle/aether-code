@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { assertWindowsImageRuntimeFiles } from './image-runtime-files.mjs'
 import { prepareWindowsToolchains } from './prepare-windows-toolchains.mjs'
 import { verifyWindowsToolchains } from './verify-windows-toolchains.mjs'
 
@@ -89,6 +90,8 @@ if (!artifactPath) {
   const { createBuildManifest } = await import(pathToFileURL(join(engineRoot, 'dist/runtime/build-identity.js')).href)
   if (createBuildManifest(engineRoot).buildId !== manifest.buildId) fail('Engine source changed since its build. Build the engine before staging')
 }
+// Reject a missing platform binding before replacing the last usable staging directory.
+assertWindowsImageRuntimeFiles(engineRoot)
 const toolchains = await prepareWindowsToolchains()
 process.on('exit', toolchains.cleanup)
 const nodeSource = toolchains.nodeBinary
@@ -169,6 +172,7 @@ if (artifactPath) copyTree(join(engineRoot, 'SKILLs'), join(target, 'SKILLs'))
 else for (const file of trackedSkills) copyFile(join(engineRoot, file), join(target, 'SKILLs', relative('.aether/skills', file)))
 copyTree(toolchains.nodeDir, join(target, 'runtime'))
 copyFile(join(appRoot, 'scripts', 'verify-engine-runtime.mjs'), join(target, 'verify-runtime.mjs'))
+copyFile(join(appRoot, 'scripts', 'image-runtime-files.mjs'), join(target, 'image-runtime-files.mjs'))
 
 verifyWindowsToolchains(join(target, 'runtime'), toolchains.pythonDir, tempParent)
 
@@ -193,7 +197,7 @@ inventory(target)
 writeFileSync(join(target, 'stage-manifest.json'), JSON.stringify({ schemaVersion: 1, platform: 'win32-x64', buildId: manifest.buildId,
   engineVersion: manifest.version, node: nodeInfo, lockSha256: sha256(artifactPath || lockPath),
   dependencies, skillCount: trackedSkills.filter(file => file.endsWith('SKILL.md')).length, files }, null, 2) + '\n')
-console.log(run(join(target, 'runtime/node.exe'), [join(target, 'verify-runtime.mjs')], { cwd: target,
+console.log(run(join(target, 'runtime/node.exe'), [join(target, 'verify-runtime.mjs'), ...(!artifactPath ? ['--probe-source-image-decoder'] : [])], { cwd: target,
   env: { SystemRoot: process.env.SystemRoot, TEMP: tempParent, TMP: tempParent, PATH: join(target, 'runtime') } }))
 console.log(JSON.stringify({ target, buildId: manifest.buildId, packages: dependencies.length, files: files.length,
   bytes: files.reduce((total, item) => total + item.bytes, 0), node: nodeInfo }))

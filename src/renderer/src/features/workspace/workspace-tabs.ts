@@ -8,6 +8,7 @@ export function workspaceSurfaceTabs(extensions: readonly ExtensionWorkspaceTab[
     ['home', '首页', 'dashboard'],
     ['files', '成果', 'file-check'],
     ['workspace', '工作区', 'folder-outline'],
+    ['canvas', 'AI 画布', 'canvas-board'],
     ['sources', '资料', 'library'],
     ['browser', '浏览器', 'globe'],
     ['subagents', '子代理', 'users'],

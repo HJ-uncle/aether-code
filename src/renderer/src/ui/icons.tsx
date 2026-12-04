@@ -8,7 +8,7 @@ import { createContext, useContext, type JSX, type ReactNode } from 'react'
 import type { BuiltinAgentIconName } from '@shared/builtin-agents'
 import { OUTLINE_ICON_PATHS, OUTLINE_ICON_STROKE } from './outline-icons'
 
-type OutlineOnlyIconName = 'dashboard' | 'panels' | 'puzzle' | 'globe' | 'activity' | 'bell' | 'list-play' | 'library' | 'users' | 'refresh' | 'folder-plus' | 'file-check' | 'book-open' | 'extensions' | 'plug' | 'archive' | 'redo'
+type OutlineOnlyIconName = 'canvas-board' | 'dashboard' | 'panels' | 'puzzle' | 'globe' | 'activity' | 'bell' | 'list-play' | 'library' | 'users' | 'refresh' | 'folder-plus' | 'file-check' | 'book-open' | 'extensions' | 'plug' | 'archive' | 'redo'
 const IconStyleContext = createContext<'default' | 'outline'>('default')
 
 /** React context follows dialogs and menus through portals, unlike a DOM ancestor selector. */

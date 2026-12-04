@@ -12,6 +12,7 @@ import {
   updateModel,
   type CreateModelInput,
   type EngineModel,
+  type SavedModelIdentity,
   type UpdateModelInput
 } from './models'
 import { getEngineSource } from './source'
@@ -129,10 +130,10 @@ async function reconcileMutation(scope: MutationScope, id: string, model?: Engin
   assertMutationScope(scope)
 }
 
-export async function saveModel(id: string, patch: UpdateModelInput): Promise<EngineModel> {
+export async function saveModel(model: SavedModelIdentity, patch: UpdateModelInput): Promise<EngineModel> {
   const scope = mutationScope()
-  const updated = await updateModel(id, patch)
-  await reconcileMutation(scope, id, updated)
+  const updated = await updateModel(model, patch)
+  await reconcileMutation(scope, model.id, updated)
   return updated
 }
 

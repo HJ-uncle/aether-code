@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
@@ -58,7 +58,9 @@ export async function readFinalResultAsset(result: FinalResult, item: FinalResul
   }
 }
 
-export function useFinalResultAsset(result: FinalResult, item: FinalResultItem, enabled: boolean) {
+interface AssetRead { asset?: FinalResultAsset; error?: string; loading: boolean; current: boolean; retry: () => void; source: number }
+
+export function useFinalResultAsset(result: FinalResult, item: FinalResultItem, enabled: boolean): AssetRead {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(source, result.sessionId, item.path))
   const [ownerSource] = useState(getEngineSource)
@@ -66,6 +68,8 @@ export function useFinalResultAsset(result: FinalResult, item: FinalResultItem, 
   const [attempt, setAttempt] = useState(0)
   const [loaded, setLoaded] = useState<{ key: string; attempt: number; asset?: FinalResultAsset; error?: string }>()
   const current = ownerSource === source
+  // The action can stay mounted offscreen without retaining its decoded original.
+  if (loaded && (!enabled || !current)) setLoaded(undefined)
   useEffect(() => {
     if (!enabled || !current) return
     let live = true
@@ -76,7 +80,7 @@ export function useFinalResultAsset(result: FinalResult, item: FinalResultItem, 
     })
     return () => { live = false }
   }, [key, attempt, enabled, current, ownerSource])
-  const value = current && loaded?.key === key && loaded.attempt === attempt ? loaded : undefined
+  const value = enabled && current && loaded?.key === key && loaded.attempt === attempt ? loaded : undefined
   const retry = useCallback(() => {
     cache.delete(key)
     setAttempt(previous => previous + 1)
@@ -85,15 +89,20 @@ export function useFinalResultAsset(result: FinalResult, item: FinalResultItem, 
     loading: enabled && current && !value, current, retry, source: ownerSource }
 }
 
+// The conversation and its canvas often display the very same original. Share one Blob URL
+// while either is visible, and release it when the last preview leaves the screen.
+const previewUrls = new WeakMap<FinalResultAsset, { url: string; readers: number }>()
 export function useFinalAssetUrl(asset: FinalResultAsset | undefined): string | undefined {
-  const [value, setValue] = useState<{ asset: FinalResultAsset; url: string }>()
-  useEffect(() => {
-    if (!asset) return
-    const url = URL.createObjectURL(new Blob([asset.bytes], { type: asset.mimeType }))
-    setValue({ asset, url })
-    return () => URL.revokeObjectURL(url)
+  const snapshot = useCallback(() => asset ? previewUrls.get(asset)?.url : undefined, [asset])
+  const subscribe = useCallback((notify: () => void): (() => void) => {
+    if (!asset) return () => {}
+    const entry = previewUrls.get(asset) ?? { url: URL.createObjectURL(new Blob([asset.bytes], { type: asset.mimeType })), readers: 0 }
+    entry.readers++; previewUrls.set(asset, entry); notify()
+    return () => {
+      if (--entry.readers === 0) { previewUrls.delete(asset); URL.revokeObjectURL(entry.url) }
+    }
   }, [asset])
-  return useMemo(() => value?.asset === asset ? value?.url : undefined, [asset, value])
+  return useSyncExternalStore(subscribe, snapshot)
 }
 
 export function downloadFinalResultAsset(item: FinalResultItem, asset: FinalResultAsset, source: number): void {

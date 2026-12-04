@@ -5,14 +5,15 @@
  *
  *  - 列表接口返回的 apiKey 是脱敏串（形如 `...abcd`）。更新时必须原样回传或
  *    干脆不传，引擎会识别 `...` 前缀并忽略该字段，避免把脱敏串写成真 key。
- *  - 新建的模型 isEnabled 默认为 false（引擎侧硬编码）。而 chat 侧是按
- *    modelId 匹配、并不校验 isEnabled，所以开关只影响语义清晰度。
+ *  - 配套引擎在新增出图模型时即启用该记录；旧的对话模型创建流程还需要一次启用确认。
  *  - baseUrl 只要求有效的 http(s) 地址；公网、内网和本机模型均可使用。
  *    本地模型请走引擎的 OLLAMA_BASE_URL 等配置，不能在此添加。
  */
 import { request } from './client'
 import { assertEngineSource, getEngineSource, getExpectedEngine } from './source'
 import { modelSaveError } from './model-save-error'
+import { isImageModel, type ModelIdentity, type ModelKind } from '../../../../shared/model-kind'
+import { imageSettingsProtocol, modelSettingsRequest, omitImageHostReset } from './model-settings-request'
 
 /** Display fallback while model policy is loading; never persist this as a capability override. */
 export const DEFAULT_CONTEXT_WINDOW_BUDGET = 268_000
@@ -39,7 +40,7 @@ export type CapabilityOverridePatch = {
 export type ModelApiFormat = 'auto' | 'openai' | 'anthropic' | 'openai-responses'
 
 export type UpdateModelInput = Partial<
-  Pick<EngineModel, 'isEnabled' | 'displayName' | 'baseUrl' | 'apiFormat'>
+  Pick<EngineModel, 'isEnabled' | 'displayName' | 'baseUrl' | 'apiFormat' | 'modelKind' | 'imageHostModel'>
 > & {
   apiKey?: string
   capabilityOverrides?: CapabilityOverridePatch | null
@@ -50,6 +51,8 @@ export interface EngineModel {
   tenantId: string
   provider: string
   modelId: string
+  modelKind?: ModelKind
+  imageHostModel?: string | null
   /** An unreadable saved credential needs repair; the record is still editable. */
   credentialStatus?: 'unavailable'
   /** 脱敏后的 key，形如 `...abcd` */
@@ -81,6 +84,8 @@ export interface CapabilityDef {
 export interface CreateModelInput {
   provider: string
   modelId: string
+  modelKind?: ModelKind
+  imageHostModel?: string | null
   apiKey: string
   baseUrl: string
   apiFormat?: ModelApiFormat
@@ -90,6 +95,7 @@ export interface CreateModelInput {
 
 export interface TestResult {
   success: boolean
+  verification?: 'image-metadata' | 'unverified'
   latency?: number
   thinkingSupported?: boolean
   error?: string
@@ -138,25 +144,29 @@ export async function listModels(): Promise<EngineModel[]> {
 export async function createModel(input: CreateModelInput): Promise<EngineModel> {
   const source = getEngineSource()
   const expectedEngine = getExpectedEngine()
-  const result = await request<EngineModel>({ method: 'POST', path: '/models', body: input, expectedEngine })
+  const result = await modelSettingsRequest<EngineModel>({ method: 'POST', path: '/models', body: input, expectedEngine }, imageSettingsProtocol(isImageModel(input), input.imageHostModel), source, () => omitImageHostReset(input))
   if (!result.ok) throw modelSaveError(result, '添加模型失败，请稍后重试。')
 
-  const created = result.data as EngineModel
-
-  // 引擎在创建时硬编码 is_enabled = false，但该字段目前只存不用
-  // （chat 仅按 modelId 匹配，从不检查它）。若不纠正，库里会留一条
-  // 显示为"未启用"、实际却能正常使用的记录，属于误导性数据。
-  if (created && !created.isEnabled) {
+  const created = result.data
+  if (!created?.id) throw new Error('引擎未返回新模型记录，请刷新模型列表核对。')
+  if (!created.isEnabled) {
     assertEngineSource(source)
-    await request({ method: 'PUT', path: `/models/${created.id}`, body: { isEnabled: true }, expectedEngine })
-    return { ...created, isEnabled: true }
+    const enabled = await request<EngineModel>({ method: 'PUT', path: `/models/${created.id}`, body: { isEnabled: true }, expectedEngine })
+    if (!enabled.ok || enabled.data?.id !== created.id || !enabled.data.isEnabled)
+      throw new Error('模型已保存，但引擎未确认启用。请刷新模型列表核对，无需再次添加。')
+    return enabled.data
   }
 
   return created
 }
 
-export async function updateModel(id: string, patch: UpdateModelInput): Promise<EngineModel> {
-  const result = await request<EngineModel>({ method: 'PUT', path: `/models/${id}`, body: patch })
+export type SavedModelIdentity = ModelIdentity & { id: string; imageHostModel?: string | null }
+
+export async function updateModel(model: SavedModelIdentity, patch: UpdateModelInput): Promise<EngineModel> {
+  const image = isImageModel(model) || patch.modelKind === 'image'
+  // Even clearing a host retained by an older file store needs an engine that can persist the reset.
+  const host = patch.imageHostModel || model.imageHostModel
+  const result = await modelSettingsRequest<EngineModel>({ method: 'PUT', path: `/models/${model.id}`, body: patch }, imageSettingsProtocol(image, host), getEngineSource(), () => omitImageHostReset(patch))
   if (!result.ok || !result.data) throw modelSaveError(result, '更新模型失败，请稍后重试。')
   return result.data
 }
@@ -166,23 +176,22 @@ export async function deleteModel(id: string): Promise<void> {
   if (!result.ok) throw new Error(result.message || '删除模型失败')
 }
 
-// 说明：引擎的 PUT /models/:id 还接受 isEnabled，但该字段在引擎侧
-// 不参与任何判定（见 chat 路由只按 modelId 匹配）。为避免提供无效控件，
-// 界面不暴露该开关，也没有对应的 setModelEnabled 导出。
-
 /**
  * 测试连通性。
  * 支持在保存前测试：此时传 id='new' 并把凭据放在 body 里。
  */
 export async function testModel(
-  id: string,
-  temp?: { provider?: string; modelId?: string; apiKey?: string; baseUrl?: string; apiFormat?: ModelApiFormat }
+  model: SavedModelIdentity | 'new',
+  temp?: { provider?: string; modelId?: string; modelKind?: ModelKind; imageHostModel?: string | null; apiKey?: string; baseUrl?: string; apiFormat?: ModelApiFormat }
 ): Promise<TestResult> {
-  const result = await request<TestResult>({
+  const saved = model === 'new' ? undefined : model
+  const image = isImageModel({ modelId: temp?.modelId ?? saved?.modelId ?? '', modelKind: temp?.modelKind ?? saved?.modelKind })
+  const host = temp?.imageHostModel === undefined ? saved?.imageHostModel : temp.imageHostModel
+  const result = await modelSettingsRequest<TestResult>({
     method: 'POST',
-    path: `/models/${id}/test`,
+    path: `/models/${saved?.id ?? 'new'}/test`,
     body: temp ?? {}
-  })
+  }, imageSettingsProtocol(image, host), getEngineSource(), () => omitImageHostReset(temp ?? {}))
   // 该接口固定返回 code 200，成功与否在 data.success 里
   if (!result.ok) return { success: false, error: result.message }
   return (result.data as TestResult) ?? { success: false, error: '无返回内容' }

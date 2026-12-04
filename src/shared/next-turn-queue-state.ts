@@ -1,3 +1,4 @@
+import { isImageHostId } from './model-kind'
 import {
   DEFAULT_NEXT_TURN_QUEUE_LIMITS,
   NextTurnQueueError,
@@ -382,14 +383,16 @@ export function assertQueueEnvelope(
   }
   if (envelope.submissionDigest !== undefined && (typeof envelope.submissionDigest !== 'string' || !/^[a-f0-9]{64}$/.test(envelope.submissionDigest))) fail('Enqueue submission digest is invalid')
   const { draft, agentIds } = checkedQueueDraft(envelope.draft, limits)
-  const model = object(envelope.model, ['kind', 'modelId', 'observedModelId'], 'model')
+  const model = object(envelope.model, ['kind', 'modelId', 'observedModelId', 'requiredModelKind', 'requiredImageHostModel'], 'model')
   oneOf(model.kind, ['explicit', 'client-default', 'engine-default'], 'model kind')
   if (model.kind === 'explicit') {
     string(model.modelId, 'model ID')
+    if (model.requiredModelKind !== undefined) oneOf(model.requiredModelKind, ['image'], 'required model kind')
+    if (model.requiredImageHostModel !== undefined && (model.requiredModelKind !== 'image' || !isImageHostId(model.requiredImageHostModel))) fail('Invalid Responses image model requirement')
     if (model.observedModelId !== undefined)
       fail('Explicit model cannot carry a default observation')
   } else {
-    if (model.modelId !== undefined) fail('Default model cannot carry an explicit model')
+    if (model.modelId !== undefined || model.requiredModelKind !== undefined || model.requiredImageHostModel !== undefined) fail('Default model cannot carry an explicit model or output requirement')
     if (model.observedModelId !== undefined) string(model.observedModelId, 'observed model')
   }
   const workspace = object(envelope.workspace, ['kind', 'identity'], 'workspace')

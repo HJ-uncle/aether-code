@@ -1,5 +1,7 @@
 import type { EngineMode } from '@shared/ipc'
 import type { CodexCatalogModel } from '../../../../shared/codex-model-catalog'
+import { isImageModel, type ModelKind } from '../../../../shared/model-kind'
+import { gatewayModelKey, imageHostProblem } from './image-model-routing'
 import { readActiveCodexGateway } from './codex-gateway-config'
 
 /**
@@ -26,7 +28,7 @@ export interface ModelGatewayInput {
   baseUrl: string
   allowInsecureHttp?: boolean
   auth: { type: ModelGatewayAuthType; requiredHeaders?: string[] }
-  models: Array<{ modelId: string; displayName?: string }>
+  models: Array<{ modelId: string; displayName?: string; modelKind?: ModelKind; imageHostModel?: string | null }>
 }
 export interface ModelGatewaySecrets {
   apiKey?: string
@@ -34,6 +36,7 @@ export interface ModelGatewaySecrets {
 }
 export type ModelGatewayCredentials = Record<string, ModelGatewaySecrets>
 export type ModelGatewayModelSelection = Record<string, string[]>
+export type GatewayImageHostEdits = ReadonlyMap<string, string | null>
 export interface ModelGatewayImportRequest {
   document: ModelGatewayDocument
   credentials: ModelGatewayCredentials
@@ -75,7 +78,7 @@ const objectKeys = {
   root: ['kind', 'schemaVersion', 'gateways'],
   gateway: ['key', 'name', 'apiFormat', 'baseUrl', 'allowInsecureHttp', 'auth', 'models'],
   auth: ['type', 'requiredHeaders'],
-  model: ['modelId', 'displayName']
+  model: ['modelId', 'displayName', 'modelKind', 'imageHostModel']
 }
 
 function object(value: unknown, allowed: string[], path: string): Record<string, unknown> {
@@ -172,7 +175,7 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
     throw new ModelGatewayImportError(`必须是包含最多 ${MODELS_PER_GATEWAY_LIMIT} 个模型的数组。`, `${path}.models`)
   }
   const modelSet = new Set<string>()
-  const models = source.models.map((entry, modelIndex) => {
+  const models = source.models.map((entry, modelIndex): ModelGatewayInput['models'][number] => {
     const model = object(entry, objectKeys.model, `${path}.models[${modelIndex}]`)
     const modelId = text(model.modelId, `${path}.models[${modelIndex}].modelId`, 256)
     if (/\s/.test(modelId)) throw new ModelGatewayImportError('模型 ID 不能包含空白字符。', `${path}.models[${modelIndex}].modelId`)
@@ -182,8 +185,22 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
       || model.displayName.trim().length > 128 || /[\u0000-\u001f\u007f]/.test(model.displayName))) {
       throw new ModelGatewayImportError('填写时须为 1–128 个字符，不能包含控制字符。', `${path}.models[${modelIndex}].displayName`)
     }
-    return { modelId, ...(model.displayName !== undefined ? { displayName: model.displayName.trim() } : {}) }
+    const modelKind = model.modelKind
+    if (modelKind !== undefined && modelKind !== 'chat' && modelKind !== 'image') {
+      throw new ModelGatewayImportError('模型类型必须是 chat 或 image。', `${path}.models[${modelIndex}].modelKind`)
+    }
+    const image = isImageModel({ modelId, modelKind })
+    const host = model.imageHostModel
+    if (host !== undefined && (!image || (host !== null && typeof host !== 'string'))) {
+      throw new ModelGatewayImportError('仅图像模型可设置调用模型 ID 或 null。', `${path}.models[${modelIndex}].imageHostModel`)
+    }
+    return { modelId, ...(modelKind ? { modelKind } : image ? { modelKind: 'image' } : {}), ...(model.displayName !== undefined ? { displayName: model.displayName.trim() } : {}),
+      ...(host === null || typeof host === 'string' ? { imageHostModel: host } : {}) }
   })
+  for (const [modelIndex, model] of models.entries()) {
+    const issue = imageHostProblem(model.modelId, model.imageHostModel, models)
+    if (issue) throw new ModelGatewayImportError(issue, `${path}.models[${modelIndex}].imageHostModel`)
+  }
   return {
     key: source.key,
     name,
@@ -245,12 +262,19 @@ export function parseCodexGatewayConfig(source: string, catalog?: readonly Codex
   const models: ModelGatewayInput['models'] = []
   const current = provider.model
   const currentEntry = current ? catalog?.find(entry => entry.slug === current) : undefined
-  const add = (modelId: string, displayName?: string): void => { models.push({ modelId, ...(displayName ? { displayName } : {}) }) }
+  // Only a user-selected conversation model can supply a real host. List order or the ability to read images says nothing about tool execution.
+  const conversation = current && !isImageModel({ modelId: current, modelKind: currentEntry?.modelKind }) && !currentEntry?.nonTextOutput
+    && (currentEntry?.modelKind === 'chat' || !/^(?:whisper-|tts-|(?:.+-)?(?:mini-)?tts(?:-|$)|text-embedding-|(?:omni|text)-moderation-)/i.test(current))
+  const host = provider.usesResponses && conversation && currentEntry?.supportedInApi !== false ? current : undefined
+  const add = (modelId: string, entry?: CodexCatalogModel): void => {
+    const identity = { modelId, ...(entry?.modelKind ? { modelKind: entry.modelKind } : {}) }
+    models.push({ ...identity, ...(entry?.displayName ? { displayName: entry.displayName } : {}), ...(host && isImageModel(identity) ? { imageHostModel: host } : {}) })
+  }
   // An explicitly configured model remains selectable even if hidden from the default picker.
   // A catalog's explicit “not supported in API” also applies to an API gateway's active model.
-  if (current && currentEntry?.supportedInApi !== false) add(current, currentEntry?.displayName)
+  if (current && currentEntry?.supportedInApi !== false) add(current, currentEntry)
   for (const item of catalog ?? []) {
-    if (item.slug !== current && item.supportedInApi !== false && (!item.visibility || item.visibility === 'list')) add(item.slug, item.displayName)
+    if (item.slug !== current && item.supportedInApi !== false && (!item.visibility || item.visibility === 'list')) add(item.slug, item)
   }
   if (!models.length) throw new ModelGatewayImportError(catalog ? '模型清单中没有可通过此 API 网关导入的模型。' : '配置中没有指定 model，也没有引用模型清单。')
   const key = 'codex-' + provider.providerId.toLowerCase().replaceAll('_', '-')
@@ -311,7 +335,8 @@ export function buildModelGatewayImportRequest(
   credentials: ModelGatewayCredentials,
   models: ModelGatewayModelSelection,
   insecureConsent: Record<string, boolean> = {},
-  mode: EngineMode = 'embedded'
+  mode: EngineMode = 'embedded',
+  imageHostEdits: GatewayImageHostEdits = new Map()
 ): ModelGatewayImportRequest {
   const draft = parseModelGatewayDraft(document)
   const gateways: ModelGatewayInput[] = []
@@ -326,7 +351,21 @@ export function buildModelGatewayImportRequest(
     if (!ids.length) continue
     const problem = gatewayHttpImportProblem(gateway, mode, insecureConsent)
     if (problem) throw new ModelGatewayImportError(problem)
-    gateways.push(gateway.baseUrl.startsWith('http:') ? { ...gateway, allowInsecureHttp: true } : gateway)
+    // Legacy engines validate the whole submitted catalog. An unselected image or a redundant
+    // chat marker must not prevent importing the user's selected, ordinary conversation models.
+    const included = new Set(ids)
+    const selectedModels = gateway.models.filter(model => included.has(model.modelId)).map(model => {
+      const host = imageHostEdits.get(gatewayModelKey(gateway.key, model.modelId))
+      if (host !== undefined && isImageModel(model)) {
+        const problem = imageHostProblem(model.modelId, host, gateway.models)
+        if (problem) throw new ModelGatewayImportError(problem, model.modelId)
+        return { ...model, imageHostModel: host }
+      }
+      if (model.modelKind !== 'chat' || isImageModel({ modelId: model.modelId })) return model
+      const { modelKind: _redundant, ...chat } = model
+      return chat
+    })
+    gateways.push({ ...gateway, models: selectedModels, ...(gateway.baseUrl.startsWith('http:') ? { allowInsecureHttp: true } : {}) })
     selected[gateway.key] = [...ids]
     const credential = validateModelGatewaySecrets(gateway, credentials[gateway.key])
     // Empty fields preserve existing credentials; the engine requires a key for a new gateway.

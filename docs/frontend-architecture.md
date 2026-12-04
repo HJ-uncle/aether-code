@@ -13,6 +13,7 @@
 | `src/renderer/src/features/conversation` | 对话、运行反馈、消息和工具活动；`shared` 为输入、附件和 Markdown 共享组件 |
 | `src/renderer/src/features/composer` | 默认输入区、附件和工作区选择 |
 | `src/renderer/src/features/workspace` | 工作区页签、文件树、资源预览、资料 |
+| `src/renderer/src/features/canvas` | 会话画布、原图引用、便签、视口与本机布局 |
 | `src/renderer/src/features/artifacts` | 成果、交付文件、变更审阅和回退 |
 | `src/renderer/src/features/agents` / `collaboration` | Agent 管理、子代理交互与运行详情 |
 | `src/renderer/src/features/plugins` | 插件项目 CRUD、导入、编辑、发布、工具运行表单 |
@@ -27,7 +28,7 @@
 
 ## 页面、进程与数据链路
 
-当前主导航为工作台、项目、Agent、插件、自动化、引擎监控；浏览器由工作区、菜单和命令进入。会话工作区内的首页、成果、工作区、资料、浏览器、子代理、终端、Git 不是第二套应用模式。设置由 `AppSettingsView` 聚合账号、引擎、模型、资源与外观等领域。
+当前主导航为工作台、项目、Agent、插件、自动化、引擎监控；浏览器由工作区、菜单和命令进入。会话工作区内的首页、成果、工作区、AI 画布、资料、浏览器、子代理、终端、Git 不是第二套应用模式。设置由 `AppSettingsView` 聚合账号、引擎、模型、资源与外观等领域。
 
 ```mermaid
 flowchart TD

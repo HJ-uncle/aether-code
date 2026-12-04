@@ -20,6 +20,8 @@ export interface SelectOption {
   icon?: IconName
   /** 次要说明：展示在选项下方，帮助区分相近选项 */
   description?: string
+  /** Consecutive choices may share a visible, non-selectable menu heading. */
+  group?: string
   /** Rich metadata stays beside the menu instead of crowding every option. */
   detail?: ReactNode
   detailLabel?: string
@@ -236,6 +238,37 @@ export function Select({
     }
   }
 
+  // Headings have no menu index; arrow keys and Home/End still target choices and actions.
+  const optionGroups: Array<{ label?: string; start: number; choices: SelectOption[] }> = []
+  for (const [index, option] of options.entries()) {
+    const last = optionGroups.at(-1)
+    if (last && last.label === option.group) last.choices.push(option)
+    else optionGroups.push({ label: option.group, start: index, choices: [option] })
+  }
+  const optionButton = (option: SelectOption, index: number): JSX.Element => (
+    <OptionButton
+      key={option.value}
+      detail={option.detail}
+      detailLabel={option.detailLabel ?? `${option.label}详情`}
+      detailEnabled={open && !disabled}
+      type="button"
+      role="menuitem"
+      aria-current={option.value === value ? 'true' : undefined}
+      data-select-index={index}
+      tabIndex={index === activeIndex ? 0 : -1}
+      className={`select__item${option.value === value ? ' is-active' : ''}${index === activeIndex ? ' is-highlight' : ''}`}
+      onFocus={() => setActiveIndex(index)}
+      onClick={() => choose(option)}
+    >
+      {hasOptionIcons ? <span className="select__item-icon" aria-hidden="true">{option.icon ? <Icon name={option.icon} size={16} /> : null}</span> : null}
+      <span className="select__item-copy">
+        <span className="select__item-head">{option.label}</span>
+        {option.description ? <small className="select__item-desc">{option.description}</small> : null}
+      </span>
+      <span className="select__check-slot" aria-hidden="true">{option.value === value ? <Icon name="check" size={16} className="select__check" /> : null}</span>
+    </OptionButton>
+  )
+
   return (
     <Popover
       className={`select${className ? ` ${className}` : ''}`}
@@ -285,29 +318,13 @@ export function Select({
             {hint}
           </div>
         ) : null}
-        {options.map((option, index) => (
-          <OptionButton
-            key={option.value}
-            detail={option.detail}
-            detailLabel={option.detailLabel ?? `${option.label}详情`}
-            detailEnabled={open && !disabled}
-            type="button"
-            role="menuitem"
-            aria-current={option.value === value ? 'true' : undefined}
-            data-select-index={index}
-            tabIndex={index === activeIndex ? 0 : -1}
-            className={`select__item${option.value === value ? ' is-active' : ''}${index === activeIndex ? ' is-highlight' : ''}`}
-            onFocus={() => setActiveIndex(index)}
-            onClick={() => choose(option)}
-          >
-            {hasOptionIcons ? <span className="select__item-icon" aria-hidden="true">{option.icon ? <Icon name={option.icon} size={16} /> : null}</span> : null}
-            <span className="select__item-copy">
-              <span className="select__item-head">{option.label}</span>
-              {option.description ? <small className="select__item-desc">{option.description}</small> : null}
-            </span>
-            <span className="select__check-slot" aria-hidden="true">{option.value === value ? <Icon name="check" size={16} className="select__check" /> : null}</span>
-          </OptionButton>
-        ))}
+        {optionGroups.map(({ label, start, choices }) => {
+          const rows = choices.map((option, offset) => optionButton(option, start + offset))
+          return label ? <div key={start} role="group" aria-label={label} className="select__option-group">
+            <div className="select__group-label" aria-hidden="true">{label}</div>
+            {rows}
+          </div> : rows
+        })}
         {actions.length ? (
           <div className="select__actions" role="group" aria-label="更多操作">
             {actions.map((action, index) => {

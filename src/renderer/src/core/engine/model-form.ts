@@ -5,7 +5,12 @@ import type {
   ModelApiFormat,
   UpdateModelInput
 } from './models'
+import { isImageModel, type ModelKind } from '../../../../shared/model-kind'
 export interface ModelFormState {
+  /** An untouched category follows the supplied model ID; explicit choices also work for custom aliases. */
+  modelKind?: ModelKind
+  /** null: Images API; an empty string keeps an incomplete Responses selection editable. */
+  imageHostModel: string | null
   provider: string
   displayName: string
   modelId: string
@@ -56,6 +61,8 @@ function contextWindowText(value: number): string {
 /** Form choices describe manual overrides, never inferred/resolved defaults. */
 export function initialModelForm(model?: EngineModel): ModelFormState {
   return {
+    ...(model?.modelKind ? { modelKind: model.modelKind } : {}),
+    imageHostModel: model?.imageHostModel ?? null,
     provider: model?.provider ?? '',
     displayName: model?.displayName ?? '',
     modelId: model?.modelId ?? '',
@@ -79,8 +86,14 @@ export function buildModelUpdate(model: EngineModel, form: ModelFormState): Upda
   if (form.displayName.trim() !== (model.displayName ?? ''))
     patch.displayName = form.displayName.trim()
   if (form.baseUrl.trim() !== model.baseUrl) patch.baseUrl = form.baseUrl.trim()
+  if (form.modelKind && isImageModel(form) !== isImageModel(model)) patch.modelKind = form.modelKind
   if (form.apiFormat !== (model.apiFormat ?? 'auto')) patch.apiFormat = form.apiFormat
   if (form.apiKey.trim()) patch.apiKey = form.apiKey.trim()
+  if (isImageModel(form)) {
+    const host = form.imageHostModel?.trim() || null
+    if (host !== (model.imageHostModel ?? null)) patch.imageHostModel = host
+    return patch
+  }
   const capabilities: CapabilityOverridePatch = {}
   for (const key of ['vision', 'thinking'] as const) {
     if (form[key] !== choice(model.capabilityOverrides?.[key])) capabilities[key] = form[key]
@@ -94,6 +107,7 @@ export function buildModelUpdate(model: EngineModel, form: ModelFormState): Upda
 }
 
 export function newModelOverrides(form: ModelFormState): ModelCapabilities | undefined {
+  if (isImageModel(form)) return undefined
   const overrides: ModelCapabilities = {}
   if (form.vision !== null) overrides.vision = form.vision
   if (form.thinking !== null) overrides.thinking = form.thinking

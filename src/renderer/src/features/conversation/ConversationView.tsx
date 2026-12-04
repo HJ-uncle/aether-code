@@ -782,6 +782,9 @@ const SessionMessage = memo(function SessionMessage({
     (readOnly ? [] : message.interactions ?? (message.pending ? [message.pending] : [])).filter(item =>
       actionablePending.some(current => current.runId === item.runId && current.requestId === item.requestId && current.toolCallId === item.toolCallId)),
     [readOnly, message.interactions, message.pending, actionablePending])
+  const imageTurn = message.run?.requestConfig?.modelKind === 'image'
+  const notice = imageTurn && message.run?.status === 'cancelled' ? '已停止生成图片。' : message.error ||
+    (imageTurn && message.run?.status === 'interrupted' ? '图片生成已中断。' : undefined)
   return (
     <MessageContent
       message={message}
@@ -803,13 +806,14 @@ const SessionMessage = memo(function SessionMessage({
       userActions={showUserActions ? <UserMessageActions taskId={taskId} messageId={message.id} content={message.content}
         readOnly={readOnly} canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
     >
-      {message.error || canRestart || restart?.busy ? <ErrorNotice error={message.error || '任务已停止'} context={message.run} compact
+      {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || '任务已停止'} context={message.run} compact
+        editLabel={imageTurn ? '编辑原描述' : undefined}
         resolved={restart?.resolved} busy={restart?.busy} busyLabel={restart?.label}
         recoveryError={restart?.error}
         onRetry={canRetry && (canRestart || restart?.status === 'unconfirmed') ? () => restartFailedTask(taskId, message.id) : undefined}
         retryLabel={restart?.status === 'unconfirmed' ? '核对并继续' : '继续'}
         onEdit={canRecover ? () => editSettledTurn(taskId, message.id) : undefined} /> : null}
-      {canRecover && !message.error && !canRestart && !restart?.busy ? <div className="work-message__recovery">
+      {canRecover && !notice && !canRestart && !restart?.busy ? <div className="work-message__recovery">
         <button type="button" className="btn btn--sm" onClick={() => editSettledTurn(taskId, message.id)}
           title="将原指令与附件带回输入框，保留已有草稿">
           <Icon name="pencil" size={13} />{message.status === 'error' ? '编辑后重试' : '编辑后继续'}

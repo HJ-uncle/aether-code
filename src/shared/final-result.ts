@@ -15,6 +15,8 @@ export interface FinalResultItem {
 
 export interface FinalResult {
   schemaVersion: 1
+  /** Only a dedicated image turn promotes its published image into the conversation. */
+  presentation?: 'generated-image'
   sessionId: string
   turnId: string
   runId: string
@@ -51,6 +53,6 @@ export function normalizeFinalResult(value: unknown): FinalResult | undefined {
       ...(item.producerChildSessionId ? { producerChildSessionId: String(item.producerChildSessionId),
         producerRunId: String(item.producerRunId), producerArtifactId: String(item.producerArtifactId) } : {}) })
   }
-  return { schemaVersion: 1, sessionId: value.sessionId, turnId: value.turnId, runId: value.runId,
+  return { schemaVersion: 1, ...(value.presentation === 'generated-image' ? { presentation: value.presentation } : {}), sessionId: value.sessionId, turnId: value.turnId, runId: value.runId,
     assistantMessageId: value.assistantMessageId, text: value.text, items, publishedAt: value.publishedAt }
 }

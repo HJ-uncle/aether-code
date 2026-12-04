@@ -14,7 +14,7 @@ export interface SessionTaskRestartPresentation {
 }
 
 export function continuationTarget(run: RootRun, childRunId?: string): QueueContinuationTarget | null {
-  if (!run.attemptId || !run.turnId || !Number.isSafeInteger(run.version) || run.version < 1 || run.pending.some(item => item.status === 'pending') ||
+  if (run.requestConfig?.modelKind === 'image' || !run.attemptId || !run.turnId || !Number.isSafeInteger(run.version) || run.version < 1 || run.pending.some(item => item.status === 'pending') ||
     !['failed', 'cancelled', 'interrupted', ...(childRunId ? ['succeeded'] : [])].includes(run.status)) return null
   return { runId: run.runId, attemptId: run.attemptId, version: run.version, turnId: run.turnId,
     ...(childRunId ? { childRunId } : {}) }
@@ -31,7 +31,7 @@ export function continuationObserved(entry: NextTurnQueueEntry, messages: readon
 export function sessionTaskRestart(taskId: string, source: RootRun, read: SessionQueueRead | null,
   messages: readonly ChatMessage[]): SessionTaskRestartPresentation {
   const unavailable: SessionTaskRestartPresentation = { status: 'unavailable', resolved: false, busy: false }
-  if (!taskId || !source.attemptId || !read || read.state.scope.owner !== 'work' || read.state.scope.taskId !== taskId) return unavailable
+  if (source.requestConfig?.modelKind === 'image' || !taskId || !source.attemptId || !read || read.state.scope.owner !== 'work' || read.state.scope.taskId !== taskId) return unavailable
   const entry = [...read.state.entries].reverse().find(entry => entry.envelope.recovery?.runId === source.runId &&
     entry.envelope.recovery.attemptId === source.attemptId)
   if (!entry) return unavailable

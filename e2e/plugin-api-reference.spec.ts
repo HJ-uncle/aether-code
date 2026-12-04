@@ -19,6 +19,24 @@ async function open(page: Page, file = 'index.html'): Promise<void> {
   await expect(page.locator('main h1')).toBeVisible()
 }
 
+test('文生图由用户选择；插件的文本模型清单、输入框和生成结果有明确边界', async () => {
+  const page = await browser.newPage({ javaScriptEnabled: false })
+  try {
+    await open(page, 'platform.html')
+    await expect(page.locator('#models-list + p')).toContainText('独立图像生成模型不会出现在此列表')
+    await expect(page.getByText('传入独立图像生成模型会被拒绝', { exact: false })).toHaveCount(1)
+    await expect(page.getByText('独立图像生成模型不能运行 Agent', { exact: false })).toHaveCount(1)
+    await open(page, 'page.html')
+    const image = page.locator('main p').filter({ hasText: '选择了图像生成模型' })
+    await expect(image).toContainText('在该轮对话中显示')
+    await expect(image).toContainText('带附件或引用的草稿')
+    await expect(image).toContainText('排到下一轮')
+    await expect(image).toContainText('不应在等待图片时反复提交')
+    await expect(image).toContainText('插件不能通过输入框替换它们')
+    await expect(page.locator('main p').filter({ hasText: 'AI 画布' })).toContainText('准备动作不会提交请求')
+  } finally { await page.close() }
+})
+
 test('输入框提交的回执说明可通过离线深链查看，含模型失效时的草稿处理', async () => {
   const context = await browser.newContext({ javaScriptEnabled: false })
   const page = await context.newPage()

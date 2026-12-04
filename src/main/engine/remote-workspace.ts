@@ -1,4 +1,5 @@
 import { posix, win32 } from 'node:path'
+import { isImageHostId } from '../../shared/model-kind'
 import type { EngineSnapshot } from '../../shared/ipc'
 import { remoteAttachmentsForRequest } from './remote-attachments'
 import type { AgentCollaborator } from '../../shared/subagent'
@@ -57,6 +58,15 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
     'allowedTools', 'ragTopK', 'collaborators'
   ]
   const clean = Object.fromEntries(allowed.filter(key => input[key] !== undefined).map(key => [key, input[key]]))
+  // Only the fixed output requirement may cross the remote boundary, never caller-supplied model configuration.
+  if (input.requiredModelKind !== undefined) {
+    if (input.requiredModelKind !== 'image') throw new Error('图像模型要求无效')
+    clean.requiredModelKind = 'image'
+  }
+  if (input.requiredImageHostModel !== undefined) {
+    if (clean.requiredModelKind !== 'image' || !isImageHostId(input.requiredImageHostModel)) throw new Error('出图调用模型无效，请重新选择图像模型。')
+    clean.requiredImageHostModel = input.requiredImageHostModel
+  }
   if (input.collaborators !== undefined) {
     if (!Array.isArray(input.collaborators) || input.collaborators.length > 8) throw new Error('一次最多选择 8 个协作 Agent')
     clean.collaborators = input.collaborators.map(item => {

@@ -1,0 +1,100 @@
+.session-canvas {
+  position: relative; isolation: isolate; container-type: inline-size;
+  flex: 1; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden;
+  color: var(--fg); background: var(--bg-surface); font: 13px/1.45 var(--font-ui);
+}
+.session-canvas__viewport {
+  position: absolute; inset: 0; overflow: clip; overscroll-behavior: contain; touch-action: none;
+  background-color: var(--bg-surface);
+  background-image: radial-gradient(circle, var(--border-strong) 0.85px, transparent 1px);
+  outline: 0; cursor: grab; user-select: none;
+}
+.session-canvas__viewport:focus-visible { outline: 2px solid var(--list-focus-outline); outline-offset: -2px; }
+/* Camera and card positions track the pointer exactly, including under the shared reduced-motion rule. */
+.session-canvas__viewport, .session-canvas__world, .session-canvas__node { transition-property: none; }
+.session-canvas__world { position: absolute; inset: 0; pointer-events: none; transform-origin: 0 0; }
+.session-canvas__node {
+  position: absolute; display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden; pointer-events: auto;
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow-card); outline: none; cursor: grab;
+}
+.session-canvas__node.is-selected { z-index: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
+.session-canvas__viewport.is-dragging, .session-canvas__viewport.is-dragging * { cursor: grabbing; }
+.session-canvas__node[data-canvas-node='note'] {
+  background: color-mix(in srgb, var(--task-label-yellow) 13%, var(--bg-elevated));
+  border-color: color-mix(in srgb, var(--task-label-yellow) 20%, var(--border));
+}
+.session-canvas__note-title, .session-canvas__caption {
+  display: flex; flex: 0 0 32px; align-items: center; min-width: 0; gap: 7px;
+  padding: 0 8px 0 12px; color: var(--fg-muted); font-size: 12px; line-height: 1.25;
+}
+.session-canvas__note-title { flex-basis: 36px; color: var(--fg); font-weight: 600; }
+.session-canvas__note-title > svg { color: color-mix(in srgb, var(--task-label-orange) 62%, var(--fg)); }
+.session-canvas__caption > span, .session-canvas__note-title > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-canvas__node textarea {
+  display: block; flex: 1 1 auto; box-sizing: border-box; align-self: stretch; min-height: 0; min-width: 0;
+  margin: 0; padding: 0 14px 10px; border: 0; border-radius: 0; outline: 0; box-shadow: none;
+  appearance: none; background: transparent; color: var(--fg-strong); font: 14px/1.55 var(--font-ui);
+  resize: none; user-select: text; touch-action: auto; cursor: text; scrollbar-width: thin;
+}
+.session-canvas .session-canvas__node textarea:is(:focus, :focus-visible) { outline: 0; border: 0; box-shadow: none; background: transparent; }
+.session-canvas__node textarea::placeholder { color: var(--fg-muted); }
+.session-canvas__node:focus-within:not(.is-selected) { outline: 2px solid var(--list-focus-outline); outline-offset: 1px; }
+.session-canvas button { font: inherit; color: var(--fg); cursor: pointer; }
+.session-canvas button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.session-canvas button:disabled { opacity: .45; cursor: default; }
+.session-canvas__prepare, .session-canvas__node-action, .session-canvas__original,
+.session-canvas__tools button, .session-canvas__zoom button, .session-canvas__image-state button {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  border: 0; padding: 0; background: transparent;
+}
+.session-canvas__node-action { flex: 0 0 24px; height: 24px; border-radius: 6px; }
+.session-canvas button.session-canvas__prepare {
+  align-self: flex-end; gap: 5px; min-height: 26px; margin: 0 8px 7px; padding: 2px 7px; border-radius: 7px;
+  color: var(--fg); font-size: 11px; font-weight: 550;
+}
+.session-canvas__image-area { position: relative; display: grid; flex: 1; min-height: 0; place-items: center; overflow: hidden; background: var(--bg-inset); }
+.session-canvas__image-area img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; -webkit-user-drag: none; }
+.session-canvas__image-area:has(img) { cursor: grab; }
+.session-canvas__image-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 10px; color: var(--fg-muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
+.session-canvas__image-state button { color: var(--accent); text-decoration: underline; }
+.session-canvas button.session-canvas__original {
+  position: absolute; top: 7px; right: 7px; width: 27px; height: 27px;
+  border-radius: 7px; background: var(--material-bg-solid); border: 1px solid var(--material-border);
+  box-shadow: var(--shadow-control); opacity: 0; cursor: zoom-in;
+}
+.session-canvas__node:is(:hover, :focus-within, .is-selected) .session-canvas__original { opacity: 1; }
+.session-canvas__tools, .session-canvas__zoom {
+  position: absolute; z-index: var(--z-sticky); display: inline-flex; align-items: center; gap: 1px; padding: 3px;
+  border: 1px solid var(--material-border); border-radius: var(--radius); background: var(--material-bg);
+  backdrop-filter: blur(var(--material-blur)); box-shadow: var(--material-highlight), var(--shadow-control);
+}
+.session-canvas__tools { top: 12px; left: 12px; }
+.session-canvas__zoom { right: 12px; bottom: 12px; }
+.session-canvas__tools button, .session-canvas__zoom button { width: 30px; height: 29px; flex-shrink: 0; border-radius: 8px; }
+.session-canvas__tools > .session-canvas__add { width: auto; gap: 6px; padding: 0 8px; font-size: 12px; font-weight: 550; }
+.session-canvas__tools button:hover:not(:disabled), .session-canvas__zoom button:hover:not(:disabled),
+.session-canvas__node-action:hover, .session-canvas__prepare:hover:not(:disabled) { background: var(--bg-hover); }
+.session-canvas__zoom output { min-width: 38px; color: var(--fg-muted); text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.session-canvas__empty {
+  position: absolute; inset: 48px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 5px; pointer-events: none; text-align: center; color: var(--fg-muted);
+}
+.session-canvas__empty > strong { color: var(--fg-strong); font-size: 15px; font-weight: 600; }
+.session-canvas__empty > span { max-width: 24em; font-size: 12px; line-height: 1.65; text-wrap: balance; }
+.session-canvas__empty-art { position: relative; width: 68px; height: 51px; margin-bottom: 8px; }
+.session-canvas__empty-art i { position: absolute; display: grid; place-items: center; width: 43px; height: 36px; border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-control); }
+.session-canvas__empty-art i:first-child { left: 1px; top: 9px; color: var(--accent); background: var(--bg-elevated); transform: rotate(-10deg); }
+.session-canvas__empty-art i:last-child { right: 0; top: 1px; width: 34px; height: 32px; color: var(--fg-muted); background: color-mix(in srgb, var(--task-label-yellow) 19%, var(--bg-elevated)); transform: rotate(9deg); }
+.session-canvas__save-error {
+  position: absolute; z-index: var(--z-sticky); display: flex; align-items: center; gap: 7px;
+  inset: 56px auto auto 12px; margin: 0; padding: 7px 10px; max-width: calc(100% - 24px);
+  background: var(--material-bg-solid); color: var(--fg); box-shadow: var(--shadow-control); border-radius: var(--radius); font-size: 12px;
+}
+.session-canvas__save-error svg { flex-shrink: 0; color: var(--task-label-orange); }
+@container (max-width: 360px) {
+  .session-canvas__tools { top: 8px; left: 8px; }
+  .session-canvas__zoom { right: 8px; bottom: 8px; }
+  .session-canvas__empty > span { max-width: 17em; }
+}
+@media (hover: none) { .session-canvas .session-canvas__original { opacity: 1; } }

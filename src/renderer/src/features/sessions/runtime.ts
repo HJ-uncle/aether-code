@@ -5,7 +5,8 @@ import { consumedSessionResourcePatch, sessionResourceSelection } from '../works
 import { useChat, type ChatAttachment, type ChatMessage, type SendOptions } from '@renderer/core/engine/useChat'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, useModels } from '@renderer/core/engine/model-store'
-import { resolveCatalogModel, resolveSubmissionModel } from '@renderer/core/engine/model-selection'
+import type { ImageRequestRequirement } from '@shared/model-kind'
+import { imageRequestRequirement, queueModelSelection, requestModelFields, resolveCatalogModel, resolveSubmissionModel } from '@renderer/core/engine/model-selection'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from '@renderer/core/engine/chat-recovery'
 import {
   assertEngineSource,
@@ -24,6 +25,7 @@ import {
 import { invalidateHistoryRuntimeCache } from '@renderer/core/engine/history-runtime-cache'
 import { clearKnowledgeBinding } from '@renderer/core/engine/knowledge'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
+import { forgetCanvasBoard } from '../canvas/canvas-board'
 import { removeSessionMeta } from '../history/session-meta'
 import { removePendingSession } from '../history/pending-sessions'
 import { allowRoot, bindSessionWorkspace, copyIntoWorkspace, pickFolder, sessionWorkspaceContext, stat } from '@renderer/core/workspace/fs-client'
@@ -168,10 +170,12 @@ export function useSessionController() {
   const state = useSessionState(source)
   const chat = useChat({ commandOwner: 'work' })
   const { models, loaded: modelsLoaded } = useModels()
-  // Older drafts stored database IDs. Imported gateways retain their exact
-  // configuration ID; only legacy records collapse to an upstream model ID.
-  const canonicalModelId = useCallback((value: string): string =>
-    resolveCatalogModel({ models, loaded: modelsLoaded }, value).value, [models, modelsLoaded])
+  // Standalone images and gateways keep their exact connection across drafts and restarts.
+  const canonicalModelId = useCallback((value: string): string => {
+    const choice = resolveCatalogModel({ models, loaded: modelsLoaded }, value)
+    // Preserve an ambiguous saved default until the user chooses; an empty reference would follow the engine default.
+    return choice.needsSelection ? value : choice.value
+  }, [models, modelsLoaded])
   const activeTask = state.tasks.find((task) => task.id === state.activeTaskId) ?? null
   const activeId = activeTask?.id ?? null
   const selectedView = useMemo(() => ({ epoch, activeId }), [epoch, activeId])
@@ -179,7 +183,7 @@ export function useSessionController() {
   selectedViewRef.current = selectedView
   const nextTurnQueue = useSessionNextTurnQueue(activeId, epoch, engineReady)
   const restartBlockingRef = useRef(false)
-  const [nextModel, setNextModel] = useState<{ source: string; taskId: string; modelId: string } | null>(null)
+  const [nextModel, setNextModel] = useState<({ source: string; taskId: string; modelId: string } & ImageRequestRequirement) | null>(null)
   const [selectedModel, setSelectedModel] = useState<{ source: string; id: string; selection: SessionModelSelection | null; defaultSelection: SessionDefaultModelSelection | null } | null>(null)
   const storedModelSelection = useMemo(() => activeId ? loadSessionModelSelection(activeId, source) : null, [activeId, source])
   const storedDefaultModelSelection = useMemo(() => activeId ? sessionDefaultModelSelections(source)[activeId] ?? null : null, [activeId, source])
@@ -381,20 +385,17 @@ export function useSessionController() {
   }, [engineReady, epoch, source, updateTask])
 
   const optionsFor = useCallback(
-    (task: SessionTask, { queueModel, activeRun = false }: { queueModel?: string; activeRun?: boolean } = {}): SendOptions => {
+    (task: SessionTask, { queueModel, requiredModelKind, requiredImageHostModel, activeRun = false }: { queueModel?: string; activeRun?: boolean } & ImageRequestRequirement = {}): SendOptions => {
       const active = task.id === activeId && sessionModelReady
       const explicit = queueModel ?? (active ? resolvedModelId : task.modelId)
       const inherited = queueModel !== undefined ? '' : active ? requestModelId : settings.lastModelId
       // Answering an already-admitted run does not select a new model. All new
       // turns check the current catalog before binding a workspace or saving a queue entry.
       const reference = activeRun ? resolveCatalogModel(getModelState(), explicit || inherited)
-        : resolveSubmissionModel(getModelState(), explicit, inherited)
-      const selected = reference.value || undefined
-      const gateway = reference.model?.provider.startsWith('gateway:') ? reference.model : undefined
+        : resolveSubmissionModel(getModelState(), explicit, inherited, requiredModelKind, requiredImageHostModel)
       return {
         sessionId: task.id,
-        model: gateway?.modelId ?? selected,
-        modelRef: gateway ? selected : undefined,
+        ...(activeRun && !reference.model ? {} : requestModelFields(reference)),
         workspacePaths: task.workspacePath ? [task.workspacePath] : undefined,
         attachments: task.attachments,
         thinkingMode: requestedThinkingMode(thinkingFor(task.id)),
@@ -434,16 +435,15 @@ export function useSessionController() {
     const task = getSessionState(source).tasks.find(item => item.id === activeId)
     if (task) assertTaskNotArchived(source, task.id)
     if (!task || preparing || restartBlockingRef.current || uploadCount > 0 || !isHistoryReady(task.id)) throw new Error('任务或附件尚未就绪，草稿已保留')
-    const queuedModel = nextModel?.source === source && nextModel.taskId === task.id ? nextModel.modelId : undefined
-    const options = optionsFor(task, { queueModel: queuedModel })
+    const queuedModel = nextModel?.source === source && nextModel.taskId === task.id ? nextModel : undefined
+    const options = optionsFor(task, { queueModel: queuedModel?.modelId, requiredModelKind: queuedModel?.requiredModelKind, requiredImageHostModel: queuedModel?.requiredImageHostModel })
     const originalDraft = getSessionDraft(source, task.id), pendingAttachments = [...task.attachments]
     const sentAttachments = freezeAttachmentReferences(draftAttachments(pendingAttachments, task.sources, mentions))
     const resources = (ids: string[] | undefined): SessionQueueDraft['resources']['skills'] => ids === undefined ? { kind: 'inherit' }
       : ids.length ? { kind: 'override', ids: [...ids] } : { kind: 'none' }
-    const chosen = options.modelRef ?? options.model
     const submission: SessionQueueDraft = {
       draft: queuedDraft(text, mentions, draftRevision),
-      model: chosen ? { kind: 'explicit', modelId: chosen } : { kind: 'engine-default' },
+      model: queueModelSelection(options),
       resources: { skills: resources(options.skills), mcpServers: resources(options.mcpServers), knowledgeBases: resources(options.knowledgeBases),
         toolkits: options.toolkits === undefined ? { kind: 'inherit' } : options.toolkits.length ? { kind: 'override', ids: [...options.toolkits] } : { kind: 'none' } },
       thinking: options.thinkingMode === false ? { kind: 'off' } : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
@@ -864,7 +864,7 @@ export function useSessionController() {
       const task = getSessionState(source).tasks.find(item => item.id === id)
       if (!task) return
       const confirmed = await confirmDialog({ title: '删除任务', danger: true, confirmText: '删除',
-        body: `删除「${task.title}」？对话记录将永久删除，工作区文件会保留。` })
+        body: `删除「${task.title}」？对话和画布将永久删除，工作区文件会保留。` })
       if (!confirmed) return
       assertEngineSource(epoch)
       const latest = getSessionState(source).tasks.find(item => item.id === id)
@@ -885,6 +885,7 @@ export function useSessionController() {
       }
       const wasActive = getSessionState(source).activeTaskId === id
       removeSessionTask(source, id)
+      try { forgetCanvasBoard(localStorage, source, id) } catch { /* task deletion is authoritative; storage may be unavailable */ }
       forgetSessionTaskPreferences(id, source)
       if (submitted.current.get(id)?.source === source) submitted.current.delete(id)
       recoveredSources.current.delete(`${source}\0${epoch}\0${id}`)
@@ -1030,6 +1031,20 @@ export function useSessionController() {
     },
     [activeId, activeTask, source, updateTask, epoch, sessionModelReady, chat.sessionModel, canonicalModelId, settings.lastModelId, followsEngineDefault]
   )
+  const prepareCanvasImageDraft = useCallback((text: string, modelId: string): void => {
+    if (!activeId || epoch !== getEngineSource() || getSessionState(source).activeTaskId !== activeId) throw new Error('会话已切换，请回到原画布重试。')
+    assertTaskNotArchived(source, activeId)
+    if (!sessionModelReady || !engineReady || !restored) throw new Error('会话尚未就绪，便签已保留。')
+    if (hasSessionWork(activeId) || streaming || pending.length || restartPending || nextTurnQueue.pendingCount || ['running', 'waiting'].includes(activeTask?.status ?? ''))
+      throw new Error('请等当前任务完成后再准备出图，便签已保留。')
+    const choice = getModelState().models.find(m => m.id === modelId && m.modelKind === 'image' && m.isEnabled !== false && m.credentialStatus !== 'unavailable')
+    if (!choice) throw new Error('该图像模型已不可用，请到模型设置中确认。')
+    // Keep any unsent instructions and mention tokens. Preparing a note must never submit a turn.
+    const draft = restoreMessageDraft(getSessionDraft(source, activeId), { text, mentions: [] })
+    setModel(choice.id)
+    updateSessionDraft(source, activeId, draft.text, draft.mentions)
+    setDraftFocusRequest(previous => ({ source, taskId: activeId, token: (previous?.token ?? 0) + 1 }))
+  }, [activeId, epoch, source, sessionModelReady, engineReady, restored, hasSessionWork, streaming, pending.length, restartPending, nextTurnQueue.pendingCount, activeTask?.status, setModel])
   const setAgent = useCallback(
     (agentId: string): boolean => {
       if (agentLocked || (activeId && pendingStart.current?.source === source && pendingStart.current.id === activeId)) return false
@@ -1902,7 +1917,12 @@ export function useSessionController() {
     restartPending,
     enqueueNextTurn,
     nextQueueModelId: nextModel?.source === source && nextModel.taskId === activeId ? nextModel.modelId : resolvedModelId,
-    setNextQueueModel: (value: string) => { if (activeId) setNextModel({ source, taskId: activeId, modelId: canonicalModelId(value) || value }) },
+    setNextQueueModel: (value: string) => {
+      if (!activeId) return
+      const selected = resolveCatalogModel(getModelState(), value)
+      setNextModel({ source, taskId: activeId, modelId: selected.value || value,
+        ...imageRequestRequirement(selected.model) })
+    },
     workspaceRunId,
     currentRun,
     contextCompaction: restored && chat.sessionModel?.source === epoch && chat.sessionModel.sessionId === activeId ? chat.sessionModel.compaction : undefined,
@@ -1947,6 +1967,7 @@ export function useSessionController() {
     setDraft,
     draftFocusRequest,
     editSettledTurn,
+    prepareCanvasImageDraft,
     userMessageAction,
     messageActionBusy: restartPending || messageAction?.source === source && messageAction.taskId === activeId,
     send,

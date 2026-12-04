@@ -4,6 +4,7 @@ interface ActiveCodexGateway {
   providerId: string
   name: string
   model?: string
+  usesResponses: boolean
   catalogReference?: string
   baseUrl: string
   apiKey: string
@@ -35,7 +36,7 @@ export function readActiveCodexGateway(source: string): ActiveCodexGateway {
   const headers = provider.http_headers === undefined ? {} : table(provider.http_headers)
   if (!headers) throw new Error('所选网关的 http_headers 必须是 TOML 表。')
   return {
-    providerId, model, catalogReference, name: requiredString(provider.name, 'name'), baseUrl: requiredString(provider.base_url, 'base_url'),
+    providerId, model, catalogReference, usesResponses: provider.wire_api === 'responses', name: requiredString(provider.name, 'name'), baseUrl: requiredString(provider.base_url, 'base_url'),
     apiKey: requiredString(provider.experimental_bearer_token, 'experimental_bearer_token'),
     headers: Object.fromEntries(Object.entries(headers).map(([key, value]) => [key, requiredString(value, 'http_headers 请求头值')]))
   }

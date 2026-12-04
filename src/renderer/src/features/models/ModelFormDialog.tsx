@@ -16,11 +16,14 @@ import {
 } from '@renderer/core/engine/model-form'
 import { addModel, getModelState, refreshModels, saveModel, useModels } from '@renderer/core/engine/model-store'
 import { MODEL_CONFLICT_MESSAGE, ModelAlreadyExistsError } from '@renderer/core/engine/model-save-error'
+import { isImageModel, type ModelKind } from '@shared/model-kind'
+import { imageHostProblem, imageProtocolOptions } from '@renderer/core/engine/image-model-routing'
 import { Dialog } from '@renderer/ui/Dialog'
 import { useMotionDismiss } from '@renderer/ui/MotionPresence'
 import { Select } from '@renderer/ui/Select'
 import { Segmented, SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import { ContextWindowInput } from './ContextWindowInput'
+import { modelConnectionError, modelConnectionFeedback, type ModelConnectionFeedback } from './model-connection-feedback'
 import './model-form.css'
 
 interface ModelFormDialogProps {
@@ -39,19 +42,24 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   const apiKeyInput = useRef<HTMLInputElement>(null)
   const { models, loading } = useModels()
   const conflictId = useId()
+  const hostHintId = useId()
   const providerSelectId = useId()
   const modelIdInput = useRef<HTMLInputElement>(null)
   const displayNameInput = useRef<HTMLInputElement>(null)
   const feedbackRef = useRef<HTMLDivElement>(null)
   // State alone cannot stop two Enter/click handlers before React commits.
   const saveInFlight = useRef(false)
+  const testRevision = useRef(0)
 
   const [form, setForm] = useState<ModelFormState>(() => initialModelForm(model))
+  const imageModel = isImageModel(form)
+  const responses = imageModel && form.imageHostModel !== null
+  const hostProblem = responses ? imageHostProblem(form.modelId.trim(), form.imageHostModel,
+    models.filter(row => row.provider === form.provider && row.baseUrl.replace(/\/+$/, '') === form.baseUrl.trim().replace(/\/+$/, ''))) : null
 
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
-  const [testResult, setTestResult] = useState<string | null>(null)
-  const [testOk, setTestOk] = useState(false)
+  const [testResult, setTestResult] = useState<ModelConnectionFeedback | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [serverConflict, setServerConflict] = useState<ModelAlreadyExistsError | null>(null)
   const [caps, setCaps] = useState<ModelCapabilities | null>(null)
@@ -78,13 +86,28 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     [form.provider]
   )
 
+  const resetTest = (): void => {
+    // An earlier lookup must not report success for a model or credential that has just changed.
+    ++testRevision.current
+    setTestResult(null)
+    setTesting(false)
+  }
+
   const patch = (next: Partial<ModelFormState>): void => {
     if (saveInFlight.current) return
-    setForm((prev) => ({ ...prev, ...next }))
-    setTestResult(null)
+    setForm(prev => {
+      const draft = { ...prev, ...next }
+      if (!isEdit && draft.provider && isImageModel(draft) && draft.provider !== 'openai' && draft.provider !== 'custom') {
+        // Chat-only provider suggestions cannot become a drawing endpoint just by switching the category.
+        const suggestedUrl = PROVIDERS.find(item => item.value === draft.provider)?.baseUrl
+        return { ...draft, provider: '', baseUrl: draft.baseUrl === suggestedUrl ? '' : draft.baseUrl }
+      }
+      return draft
+    })
+    resetTest()
     setError(null)
     if (next.modelId !== undefined || next.provider !== undefined) setServerConflict(null)
-    if (next.modelId !== undefined || next.baseUrl !== undefined || next.apiFormat !== undefined) setCaps(null)
+    if (next.modelId !== undefined || next.baseUrl !== undefined || next.apiFormat !== undefined || next.modelKind !== undefined) setCaps(null)
   }
 
   /** 切换 Provider 时同步推荐 baseUrl（仅当当前值仍是上一个 Provider 的默认值） */
@@ -97,7 +120,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       provider: value,
       baseUrl: !prev.baseUrl || prev.baseUrl === previousDefault ? nextDefault : prev.baseUrl
     }))
-    setTestResult(null)
+    resetTest()
     setError(null)
     setServerConflict(null)
     setCaps(null)
@@ -111,7 +134,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     setForm(initialModelForm(duplicate))
     setServerConflict(null)
     setError(null)
-    setTestResult(null)
+    resetTest()
     setCaps(null)
   }
 
@@ -128,6 +151,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   const identityHint = needsProvider ? '请先选择供应商' : !form.modelId.trim() ? '请填写模型 ID' : null
   const validation = useMemo((): string | null => {
     if (identityHint) return identityHint
+    if (hostProblem) return hostProblem
     if (!form.baseUrl.trim()) return '请填写接口地址'
     try {
       const url = new URL(form.baseUrl.trim())
@@ -143,12 +167,12 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       return 'API Key 至少 16 个字符'
     }
     try {
-      parseContextWindow(form.contextWindow)
+      if (!imageModel) parseContextWindow(form.contextWindow)
     } catch (error) {
       return error instanceof Error ? error.message : '上下文窗口无效'
     }
     return null
-  }, [form, isEdit, repairingCredential, identityHint])
+  }, [form, isEdit, repairingCredential, identityHint, imageModel, hostProblem])
 
   const runTest = async (): Promise<void> => {
     if (validation) {
@@ -156,23 +180,27 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       return
     }
 
+    const revision = ++testRevision.current
+    setError(null)
     setTesting(true)
     setTestResult(null)
-    // Reuse the saved key while testing the current draft URL and wire format.
-    const result = await testModel(isEdit && !form.apiKey.trim() ? editingModel!.id : 'new', {
-      provider: form.provider,
-      modelId: form.modelId.trim(),
-      ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
-      baseUrl: form.baseUrl.trim(),
-      apiFormat: form.apiFormat
-    })
-    setTesting(false)
-    setTestOk(result.success)
-    setTestResult(
-      result.success
-        ? `连接正常（${result.latency ?? '-'} ms）${result.thinkingSupported ? ' · 支持推理输出' : ''}`
-        : `失败：${result.error ?? '未知错误'}`
-    )
+    try {
+      // Reuse the saved key while testing the draft URL, category and wire format.
+      const result = await testModel(editingModel && !form.apiKey.trim() ? editingModel : 'new', {
+        provider: form.provider,
+        modelId: form.modelId.trim(),
+        modelKind: imageModel ? 'image' : 'chat',
+        ...(imageModel && (responses || editingModel?.imageHostModel) ? { imageHostModel: form.imageHostModel } : {}),
+        ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+        baseUrl: form.baseUrl.trim(),
+        apiFormat: form.apiFormat
+      })
+      if (revision === testRevision.current) setTestResult(modelConnectionFeedback(result, imageModel))
+    } catch (cause) {
+      if (revision === testRevision.current) setTestResult(modelConnectionError(cause))
+    } finally {
+      if (revision === testRevision.current) setTesting(false)
+    }
   }
 
   const runDetect = async (): Promise<void> => {
@@ -226,7 +254,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     setError(null)
     try {
       if (isEdit) {
-        const updated = await saveModel(editingModel!.id, buildModelUpdate(editingModel!, form))
+        const updated = await saveModel(editingModel!, buildModelUpdate(editingModel!, form))
         onSaved?.(updated)
       } else {
         const created = await addModel({
@@ -234,6 +262,8 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
           modelId: form.modelId.trim(),
           apiKey: form.apiKey.trim(),
           baseUrl: form.baseUrl.trim(),
+          ...(responses ? { imageHostModel: form.imageHostModel } : {}),
+          ...(form.modelKind || imageModel ? { modelKind: form.modelKind ?? 'image' } : {}),
           apiFormat: form.apiFormat,
           displayName: form.displayName.trim() || undefined,
           capabilityOverrides: newModelOverrides(form)
@@ -265,12 +295,12 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       footer={
         <>
           <div className="model-form__secondary-actions">
-            <button type="button" className="btn" disabled={testing || saving || Boolean(validation)} title={validation ?? undefined} onClick={() => void runTest()}>
+            <button type="button" className="btn" disabled={testing || saving || Boolean(validation)} title={validation ?? (imageModel ? '只查询模型信息，不生成图片' : undefined)} onClick={() => void runTest()}>
               {testing ? '测试中…' : '测试连接'}
             </button>
-            <button type="button" className="btn" disabled={saving || Boolean(identityHint)} title={identityHint ?? undefined} onClick={() => void runDetect()}>
+            {!imageModel && <button type="button" className="btn" disabled={saving || Boolean(identityHint)} title={identityHint ?? undefined} onClick={() => void runDetect()}>
               检测能力
-            </button>
+            </button>}
           </div>
           <div className="model-form__primary-actions">
             <button type="button" className="btn" onClick={onClose}>
@@ -291,7 +321,14 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       onClose={onClose}
     >
       <SettingsGroup title="基本信息">
-        <SettingsRow label="供应商" description={providerMeta?.hint ?? (needsProvider ? '自建网关可选「自定义」。' : undefined)}>
+        <SettingsRow label="模型类型" description={imageModel ? '在 Work 中选用这个模型，输入描述即可生成图片。' : undefined}>
+          <Segmented<ModelKind>
+            ariaLabel="模型类型" disabled={saving} value={imageModel ? 'image' : 'chat'}
+            options={[{ value: 'chat', label: '对话' }, { value: 'image', label: '图像生成' }]}
+            onChange={modelKind => patch({ modelKind })}
+          />
+        </SettingsRow>
+        <SettingsRow label="供应商" description={imageModel ? '选择提供图像生成接口的供应商；自建网关可选「自定义」。' : providerMeta?.hint ?? (needsProvider ? '自建网关可选「自定义」。' : undefined)}>
           <Select
             className="sg__select-field"
             panelClassName="model-form__popover"
@@ -300,7 +337,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             triggerLabel={form.provider ? undefined : isEdit ? '未设置' : '选择供应商'}
             value={form.provider}
             disabled={isEdit || saving}
-            options={PROVIDERS.map((item) => ({ value: item.value, label: item.label }))}
+            options={PROVIDERS.filter(item => !imageModel || item.value === 'openai' || item.value === 'custom' || (isEdit && item.value === form.provider)).map((item) => ({ value: item.value, label: item.label }))}
             onChange={changeProvider}
           />
         </SettingsRow>
@@ -316,7 +353,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             onKeyDown={submitOnEnter}
           />
         </SettingsRow>
-        <SettingsRow label="模型 ID">
+        <SettingsRow label="模型 ID" description={imageModel ? '填写负责生成图片的模型 ID。' : undefined}>
           <input
             ref={modelIdInput}
             className="field__input sg__input sg__input--wide"
@@ -350,9 +387,20 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       </SettingsGroup>
 
       <SettingsGroup title="连接">
+        {imageModel && <SettingsRow label="出图方式">
+          <Select className="sg__select-field" panelClassName="model-form__popover" ariaLabel="出图方式"
+            disabled={saving} value={responses ? 'responses' : 'images'} options={imageProtocolOptions}
+            onChange={value => patch({ imageHostModel: value === 'responses' ? form.imageHostModel ?? editingModel?.imageHostModel ?? '' : null })}
+          />
+        </SettingsRow>}
+        {responses && <SettingsRow label="调用模型" description={<span id={hostHintId}>{hostProblem || '此网关中支持 image_generation 工具的对话模型。'}</span>}>
+          <input className="field__input sg__input sg__input--wide" aria-label="调用模型 ID" aria-describedby={hostHintId}
+            aria-invalid={Boolean(hostProblem && form.imageHostModel) || undefined} required value={form.imageHostModel ?? ''} disabled={saving}
+            placeholder="对话模型 ID" onChange={event => patch({ imageHostModel: event.target.value })} onKeyDown={submitOnEnter} />
+        </SettingsRow>}
         <SettingsRow
           label="接口地址"
-          description="支持公网、内网和本机的 http(s) 模型接口"
+          description={imageModel ? `填写支持 ${responses ? '/responses 出图工具' : '/images/generations'} 的 API 前缀，例如 https://api.openai.com/v1。` : '支持公网、内网和本机的 http(s) 模型接口'}
         >
           <input
             className="field__input sg__input sg__input--wide"
@@ -364,7 +412,13 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             onKeyDown={submitOnEnter}
           />
         </SettingsRow>
-        <SettingsRow
+        {imageModel ? <SettingsRow label="密钥发送方式" description="图像服务通常使用 Bearer；网关要求 x-api-key 时才需要切换。">
+          <Select className="sg__select-field" panelClassName="model-form__popover" ariaLabel="密钥发送方式"
+            value={form.apiFormat === 'anthropic' ? 'anthropic' : 'openai'} disabled={saving}
+            options={[{ value: 'openai', label: 'Bearer' }, { value: 'anthropic', label: 'x-api-key' }]}
+            onChange={value => { if (value === 'openai' || value === 'anthropic') patch({ apiFormat: value }) }}
+          />
+        </SettingsRow> : <SettingsRow
           label="API 格式"
           description="默认按供应商和地址识别；第三方网关可手动指定，以所选格式为准"
         >
@@ -383,7 +437,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
               if (value === 'auto' || value === 'openai' || value === 'anthropic') patch({ apiFormat: value })
             }}
           />
-        </SettingsRow>
+        </SettingsRow>}
         <SettingsRow
           label="API Key"
           description={repairingCredential ? '原密钥无法使用。填写新的 API Key 后保存，即可继续使用这个模型。' : isEdit ? '仅在更换密钥时填写，留空表示不修改' : undefined}
@@ -404,7 +458,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
         </SettingsRow>
       </SettingsGroup>
 
-      <SettingsGroup title="能力">
+      {!imageModel && <SettingsGroup title="能力">
         <SettingsRow
           label="支持图片输入"
           description="默认跟随模型能力；开启或关闭会保存为人工设置"
@@ -452,12 +506,12 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             onSubmit={submitOnEnter}
           />
         </SettingsRow>
-      </SettingsGroup>
+      </SettingsGroup>}
 
       {testResult || caps || error ? (
         <div ref={feedbackRef} className="model-form__feedback">
           {testResult ? (
-            <div role="status" className={testOk ? 'notice notice--ok' : 'notice notice--error'}>{testResult}</div>
+            <div role={testResult.kind === 'error' ? 'alert' : 'status'} className={testResult.kind === 'info' ? 'notice' : `notice notice--${testResult.kind}`}>{testResult.message}</div>
           ) : null}
 
           {caps ? (
