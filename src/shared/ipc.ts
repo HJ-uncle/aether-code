@@ -44,6 +44,8 @@ export const IPC = {
     engineUploadAttachment: 'engine:upload-attachment',
     engineReadWorkspaceAttachment: 'engine:read-workspace-attachment',
     engineSaveWorkspaceFile: 'engine:save-workspace-file',
+    engineAuthorizeMediaAsset: 'engine:authorize-media-asset',
+    engineSaveMediaAsset: 'engine:save-media-asset',
     engineCancelAttachmentUpload: 'engine:cancel-attachment-upload',
     engineStreamStart: 'engine:stream:start',
     engineStreamAbort: 'engine:stream:abort',
@@ -659,6 +661,26 @@ export interface EngineFileSaveResult {
   path?: string
   bytes?: number
   sha256?: string
+}
+
+/** Session- and window-bound capability request for streaming media playback via aether-media://. */
+export interface EngineMediaAuthorizeInput {
+  expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
+  sessionId: string
+  assetId: string
+}
+
+export interface EngineMediaAuthorizeResult {
+  url: string
+}
+
+/** Native streaming save of an immutable session media asset with SHA-256 verification. */
+export interface EngineMediaSaveInput {
+  expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
+  sessionId: string
+  assetId: string
+  suggestedName?: string
+  expectedSha256?: string
 }
 
 /** Multipart upload to an engine route (skill/knowledge imports). */

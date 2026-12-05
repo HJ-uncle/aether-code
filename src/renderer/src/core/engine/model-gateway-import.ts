@@ -194,8 +194,8 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
       throw new ModelGatewayImportError('填写时须为 1–128 个字符，不能包含控制字符。', `${path}.models[${modelIndex}].displayName`)
     }
     const modelKind = model.modelKind
-    if (modelKind !== undefined && modelKind !== 'chat' && modelKind !== 'image') {
-      throw new ModelGatewayImportError('模型类型必须是 chat 或 image。', `${path}.models[${modelIndex}].modelKind`)
+    if (modelKind !== undefined && modelKind !== 'chat' && modelKind !== 'image' && modelKind !== 'video' && modelKind !== 'audio') {
+      throw new ModelGatewayImportError('模型类型必须是 chat、image、video 或 audio。', `${path}.models[${modelIndex}].modelKind`)
     }
     const image = isImageModel({ modelId, modelKind })
     const host = model.imageHostModel

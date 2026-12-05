@@ -32,6 +32,7 @@ import type {
 import { engineRequest, engineUpload } from './engine/client'
 import { cancelRemoteAttachmentUpload, uploadRemoteAttachment } from './engine/upload-remote-attachment'
 import { saveWorkspaceFile } from './engine/save-workspace-file'
+import { authorizeMediaAsset, saveMediaAsset } from './engine/media-stream'
 import { readWorkspaceAttachment } from './engine/read-workspace-attachment'
 import { engineHost } from './engine/host'
 import { openEngineAdmin } from './engine/admin-window'
@@ -451,6 +452,14 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(IPC.invoke.engineSaveWorkspaceFile, (event, input) => {
     const owner = assertTrustedRenderer(event, '成果下载')
     return saveWorkspaceFile(input, owner)
+  })
+  ipcMain.handle(IPC.invoke.engineAuthorizeMediaAsset, (event, input) => {
+    const owner = assertTrustedRenderer(event, '媒体流式播放')
+    return authorizeMediaAsset(input, owner)
+  })
+  ipcMain.handle(IPC.invoke.engineSaveMediaAsset, (event, input) => {
+    const owner = assertTrustedRenderer(event, '媒体原件另存')
+    return saveMediaAsset(input, owner)
   })
   ipcMain.handle(IPC.invoke.engineCancelAttachmentUpload, (event, requestId: unknown) =>
     (assertTrustedRenderer(event, '附件上传取消'), cancelRemoteAttachmentUpload(requestId, event.sender.id))

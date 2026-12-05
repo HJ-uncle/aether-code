@@ -201,7 +201,8 @@ const REMOTE_READ_ROUTES = [
   /^\/api\/v1\/cron\/[a-zA-Z0-9_-]+(?:\/runs)?$/,
   /^\/api\/v1\/cron\/runs\/[a-zA-Z0-9_-]+$/,
   /^\/api\/v1\/sessions\/[a-zA-Z0-9_-]+\/binding$/,
-  /^\/api\/v1\/memory\/(settings|recall\/[a-zA-Z0-9_.:-]+|list|graph|[a-zA-Z0-9_.:-]+)$/
+  /^\/api\/v1\/memory\/(settings|recall\/[a-zA-Z0-9_.:-]+|list|graph|[a-zA-Z0-9_.:-]+)$/,
+  /^\/api\/v1\/media\/(?:assets(?:\/[a-zA-Z0-9_-]+(?:\/stream)?)?|jobs(?:\/[a-zA-Z0-9_-]+)?|graph|export\/capabilities|exports)$/
 ]
 
 const REMOTE_CHAT_ROUTES = [
@@ -229,6 +230,7 @@ const REMOTE_CHAT_ROUTES = [
   /^\/api\/v1\/skills\/imports(?:\/chunks)?(?:\/[a-zA-Z0-9_-]+)?(?:\/merge)?$/,
   /^\/api\/v1\/knowledge\/(documents|bases|search)$/,
   /^\/api\/v1\/memory\/(remember|nodes|link|consolidate)$/,
+  /^\/api\/v1\/media\/(?:assets\/(?:import-result|upload)|jobs(?:\/[a-zA-Z0-9_-]+\/cancel)?|graph\/execute|exports)$/,
   /^\/api\/v1\/workspace\/(bind|file|file\/create|folder\/create|file\/trash|file\/move|file\/copy|search|search\/cancel)$/
 ]
 
@@ -331,6 +333,7 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   // operates on the remote engine workspace and does not require a local path.
   if (method === 'POST' && /^\/api\/v1\/changes\/revert-(?:preview|batch)$/.test(pathname)) return null
   if (method === 'PUT' && /^\/api\/v1\/models\/(?!capability-defs$|detect-capabilities$)[a-zA-Z0-9_-]+$/.test(pathname)) return null
+  if (method === 'PUT' && pathname === '/api/v1/media/graph') return null
   return '此入口尚未接入远端服务；请使用已接入的远端工作区、聊天、MCP、技能、知识库与代码图接口。'
 }
 

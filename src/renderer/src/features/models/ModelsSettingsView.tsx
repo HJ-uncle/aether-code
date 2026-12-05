@@ -6,7 +6,7 @@ import { testModel, type EngineModel } from '@renderer/core/engine/models'
 import { canDelegateImages, resolveDefaultImageModel } from '@renderer/core/engine/image-delegate'
 import { requireImageFeature } from '@renderer/core/engine/model-settings-request'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
-import { groupModelsByKind, isImageModel } from '@shared/model-kind'
+import { groupModelsByKind, isChatModel, isImageModel, modelKindOf, type AudioMediaConfig, type ImageMediaConfig, type ModelVerificationLevel, type VideoMediaConfig } from '@shared/model-kind'
 import { Icon } from '@renderer/ui/icons'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
@@ -19,11 +19,37 @@ import { SubagentConcurrencySetting } from './SubagentConcurrencySetting'
 import '../settings/settings-pages.css'
 
 function imageRouteLabel(model: EngineModel): string {
-  return model.imageHostModel ? `Responses · 调用 ${model.imageHostModel}` : 'Images API'
+  const base = model.imageHostModel ? `Responses · 调用 ${model.imageHostModel}` : 'Images API'
+  const cfg = model.mediaConfig as ImageMediaConfig | null | undefined
+  return [base, cfg?.size || cfg?.aspectRatio, cfg?.quality ? `画质 ${cfg.quality}` : ''].filter(Boolean).join(' · ')
+}
+
+function verificationBadgeText(level: ModelVerificationLevel | undefined, kind: ReturnType<typeof modelKindOf>): { text: string; title: string } {
+  if (level === 'live_tested') {
+    const noun = kind === 'image' ? '出图' : kind === 'video' ? '视频' : kind === 'audio' ? '音频' : '调用'
+    return { text: `已实测${noun}`, title: '该连接已成功完成真实生成或任务调用' }
+  }
+  if (level === 'connection_verified') {
+    return { text: '连接已核验', title: '已通过只读连接探测，尚未实测付费生成' }
+  }
+  return { text: '推断', title: '当前能力来自目录与协议规则推断，尚未核验连接' }
 }
 
 function ModelRowLabel({ model }: { model: EngineModel }): JSX.Element {
-  return <>{model.displayName?.trim() || model.modelId}<span className="model-row__provider">{model.provider}</span></>
+  const badge = verificationBadgeText(model.verificationLevel, modelKindOf(model))
+  return (
+    <>
+      {model.displayName?.trim() || model.modelId}
+      <span className="model-row__provider">{model.provider}</span>
+      <span
+        className="model-row__provider"
+        title={badge.title}
+        data-verification-level={model.verificationLevel ?? 'inferred'}
+      >
+        {badge.text}
+      </span>
+    </>
+  )
 }
 
 function imageUnavailableReason(model: EngineModel): string | undefined {
@@ -44,8 +70,27 @@ function ImageDelegateButton({ model, current, disabled, waiting, onChoose }: { 
   </button>
 }
 
+function mediaRouteLabel(model: EngineModel): string {
+  const kind = modelKindOf(model)
+  if (kind === 'image') return imageRouteLabel(model)
+  if (kind === 'video') {
+    const cfg = model.mediaConfig as VideoMediaConfig | null | undefined
+    const op = cfg?.operation === 'first-last-frame-to-video' ? '首尾帧生视频' : cfg?.operation === 'text-to-video' ? '文生视频' : '图生视频'
+    return ['fal 队列', op, cfg?.aspectRatio, cfg?.resolution, cfg?.duration].filter(Boolean).join(' · ')
+  }
+  if (kind === 'audio') {
+    const cfg = model.mediaConfig as AudioMediaConfig | null | undefined
+    if (cfg?.protocol === 'openai-audio-transcription') {
+      return ['OpenAI 音频转写', cfg.responseFormat, cfg.timestamps ? '含时间戳' : ''].filter(Boolean).join(' · ')
+    }
+    return ['ElevenLabs 配音', cfg?.outputFormat, cfg?.voiceId ? `音色 ${cfg.voiceId.slice(0, 8)}` : ''].filter(Boolean).join(' · ')
+  }
+  return ''
+}
+
 function GatewayModelRow({ model, children }: { model: EngineModel; children?: ReactNode }): JSX.Element {
   const name = model.displayName?.trim() || model.modelId
+  const kind = modelKindOf(model)
   const resultId = useId()
   const testing = useRef(false)
   const [state, setState] = useState<{ kind: 'idle' | 'testing' } | ModelConnectionFeedback>({ kind: 'idle' })
@@ -55,7 +100,7 @@ function GatewayModelRow({ model, children }: { model: EngineModel; children?: R
     setState({ kind: 'testing' })
     try {
       const result = await testModel(model)
-      setState(modelConnectionFeedback(result, isImageModel(model)))
+      setState(modelConnectionFeedback(result, kind))
     } catch (cause) {
       setState(modelConnectionError(cause))
     } finally {
@@ -69,7 +114,7 @@ function GatewayModelRow({ model, children }: { model: EngineModel; children?: R
       label={<>
         <ModelRowLabel model={model} />
         <span className="model-row__details">
-          <span className="sg__row-desc">{isImageModel(model) ? imageRouteLabel(model) : '网关'} · {model.baseUrl}{isImageModel(model) && imageUnavailableReason(model) ? ' · ' + imageUnavailableReason(model) : ''}</span>
+          <span className="sg__row-desc">{kind !== 'chat' ? mediaRouteLabel(model) : '网关'} · {model.baseUrl}{isImageModel(model) && imageUnavailableReason(model) ? ' · ' + imageUnavailableReason(model) : ''}</span>
           {result ? <span id={resultId} role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>
             <Icon name={result.kind === 'info' ? 'info' : result.kind === 'ok' ? 'check' : 'alert-circle'} size={13} />
             <span>{result.message}</span>
@@ -79,7 +124,7 @@ function GatewayModelRow({ model, children }: { model: EngineModel; children?: R
     >
       {children}
       <button type="button" className="btn btn--sm" aria-label={`测试网关模型 ${name}`} aria-describedby={result ? resultId : undefined}
-        disabled={state.kind === 'testing'} title={isImageModel(model) ? '只查询模型信息，不生成图片' : '连接地址和凭据由所属网关统一管理'} onClick={() => void test()}>
+        disabled={state.kind === 'testing'} title={kind !== 'chat' ? '仅做只读连接探测，不发起付费生成' : '连接地址和凭据由所属网关统一管理'} onClick={() => void test()}>
         {state.kind === 'testing' ? '测试中…' : '测试连接'}
       </button>
     </SettingsRow>
@@ -152,7 +197,7 @@ export function ModelsSettingsView(): JSX.Element {
   }, [ready, loaded, loading, refresh])
 
   const editingModel = models.find((model) => model.id === editing)
-  const assignableModels = models.filter(model => !isImageModel(model) && isSelectableModel(model) && !model.provider.startsWith('gateway:'))
+  const assignableModels = models.filter(model => isChatModel(model) && isSelectableModel(model) && !model.provider.startsWith('gateway:'))
 
   const chooseImportFile = (): void => {
     if (busyId) return
@@ -254,11 +299,14 @@ export function ModelsSettingsView(): JSX.Element {
         groupModelsByKind(models).map(group => <SettingsGroup key={group.kind} title={group.label} ariaLabel={group.label}
           footer={group.kind === 'image' ? defaultImage && canDelegateImages(defaultImage)
             ? '对话出图时使用默认模型。默认连接不可用时会自动选用其他可用连接。'
-            : '暂无可用的出图连接。默认设置已保留，请先处理连接状态。' : undefined}>
+            : '暂无可用的出图连接。默认设置已保留，请先处理连接状态。'
+            : group.kind === 'video' ? '视频生成模型用于画布视频节点，不混入普通对话默认模型。'
+            : group.kind === 'audio' ? '音频模型用于画布旁白配音或音频转写节点，不混入普通对话默认模型。'
+            : undefined}>
           {group.models.map((model) => model.provider.startsWith('gateway:') ? (
             <GatewayModelRow key={`${engineSource}:${model.id}`} model={model}>{imageChoice(model)}</GatewayModelRow>
           ) : (
-            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={model.credentialStatus === 'unavailable' ? `${model.baseUrl} · 密钥需更新` : isImageModel(model) ? [imageRouteLabel(model), model.baseUrl, imageUnavailableReason(model)].filter(Boolean).join(' · ') : `${model.baseUrl} · key ${model.apiKey || '未设置'}`}>
+            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={model.credentialStatus === 'unavailable' ? `${model.baseUrl} · 密钥需更新` : isImageModel(model) ? [imageRouteLabel(model), model.baseUrl, imageUnavailableReason(model)].filter(Boolean).join(' · ') : !isChatModel(model) ? [mediaRouteLabel(model), model.baseUrl, `key ${model.apiKey || '未设置'}`].filter(Boolean).join(' · ') : `${model.baseUrl} · key ${model.apiKey || '未设置'}`}>
               {imageChoice(model)}
               <button
                 type="button"

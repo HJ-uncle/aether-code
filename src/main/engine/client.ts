@@ -142,7 +142,22 @@ export async function engineUpload<T = unknown>(input: EngineUploadInput): Promi
   for (const [key, value] of Object.entries(input.fields ?? {})) form.set(key, value)
   form.set('file', new Blob([Uint8Array.from(input.data)], { type: input.type || 'application/octet-stream' }), input.fileName)
   const signal = AbortSignal.any([engineHost.requestSignal, AbortSignal.timeout(120000)])
-  const res = await fetch(`${baseUrl}${path}`, { method: 'POST', headers: await engineHost.prepareRequestHeaders(baseUrl), body: form, signal, redirect: 'error' })
+  let res: Response
+  try {
+    const headers = await engineHost.prepareRequestHeaders(baseUrl)
+    const afterHeaders = engineHost.getSnapshot()
+    const changed = engineTargetError(afterHeaders, expectedEngine) ?? remoteRequestError(afterHeaders.mode, 'POST', input.path)
+    if (changed) return { ok: false, code: 409, message: changed, data: null }
+    res = await fetch(`${afterHeaders.baseUrl}${path}`, { method: 'POST', headers, body: form, signal, redirect: 'error' })
+  } catch (err) {
+    const aborted = signal.aborted
+    return {
+      ok: false,
+      code: aborted ? 408 : -1,
+      message: err instanceof Error ? err.message : '上传请求失败',
+      data: null
+    }
+  }
   let payload: unknown
   try { payload = await res.json() } catch { return { ok: false, code: res.status, message: `响应不是合法 JSON（HTTP ${res.status}）`, data: null } }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { ok: false, code: res.status, message: '引擎响应信封无效', data: null }

@@ -60,7 +60,8 @@ const modelSelectionErrors = {
   credential: '此模型的密钥需要更新。请在模型设置中更新密钥，或选择其他模型。草稿已保留。',
   'image-engine': IMAGE_ENGINE_UPDATE_REQUIRED,
   'image-changed': '原先选择的连接已不再用于出图，请重新选择图像模型。草稿已保留。',
-  'host-changed': '出图接口或调用模型已变更，请重新选择图像模型。草稿已保留。'
+  'host-changed': '出图接口或调用模型已变更，请重新选择图像模型。草稿已保留。',
+  'media-not-chat': '视频或音频生成模型不能用于普通对话，请在画布媒体节点中使用或切换对话模型。草稿已保留。'
 }
 
 export class UnavailableSessionModelError extends Error {
@@ -77,6 +78,9 @@ export function resolveSubmissionModel(catalog: ModelCatalog, explicit: string, 
     if (requiredImageHostModel !== undefined && resolved.model.imageHostModel !== requiredImageHostModel) throw new UnavailableSessionModelError('host-changed')
   }
   if (explicit && resolved.unavailable) throw new UnavailableSessionModelError(resolved.needsCredential ? 'credential' : 'missing')
+  if (resolved.model && (resolved.model.modelKind === 'video' || resolved.model.modelKind === 'audio')) {
+    throw new UnavailableSessionModelError('media-not-chat')
+  }
   if (resolved.model && requiresImageEngineUpgrade(resolved.model)) throw new UnavailableSessionModelError('image-engine')
   return resolved
 }

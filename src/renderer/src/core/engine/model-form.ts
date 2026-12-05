@@ -6,10 +6,73 @@ import type {
   ModelApiFormat,
   UpdateModelInput
 } from './models'
-import { isImageModel, type ModelKind } from '../../../../shared/model-kind'
+import {
+  isChatModel,
+  isImageModel,
+  modelKindOf,
+  type AudioMediaConfig,
+  type AudioProtocol,
+  type ImageMediaConfig,
+  type MediaModelConfig,
+  type ModelKind,
+  type VideoMediaConfig,
+  type VideoOperation,
+  type VideoProtocol
+} from '../../../../shared/model-kind'
 import { imageHeaderLimit, requestHeaderName, requestHeaderValue } from './model-request-headers'
 
 export interface ModelHeaderDraft { id: number; name: string; value: string; saved?: true }
+
+const FORBIDDEN_EXTRA_PARAM_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'api_key',
+  'apikey',
+  'authorization',
+  'xi-api-key',
+  'image_url',
+  'first_frame_url',
+  'last_frame_url',
+  'file'
+])
+
+export function parseMediaExtraParams(raw: string): Record<string, unknown> | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    throw new Error('自定义额外参数须为合法的 JSON 对象（例如 {"cfg_scale": 0.7}）。')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('自定义额外参数必须是 JSON 对象（以 { } 包裹）。')
+  }
+  const obj = parsed as Record<string, unknown>
+  const entries = Object.entries(obj)
+  if (!entries.length) return undefined
+  if (entries.length > 32) {
+    throw new Error('自定义额外参数字段数量不能超过 32 个。')
+  }
+  for (const [key] of entries) {
+    if (!key || key.length > 128 || /[\u0000-\u001f\u007f]/u.test(key)) {
+      throw new Error('自定义额外参数包含无效键名。')
+    }
+    if (FORBIDDEN_EXTRA_PARAM_KEYS.has(key.toLowerCase())) {
+      throw new Error(`自定义额外参数不允许覆盖保留字段：${key}`)
+    }
+  }
+  if (new TextEncoder().encode(JSON.stringify(obj)).byteLength > 16 * 1024) {
+    throw new Error('自定义额外参数体积不能超过 16 KiB。')
+  }
+  return obj
+}
+
+export function formatMediaExtraParams(extra?: Record<string, unknown>): string {
+  if (!extra || !Object.keys(extra).length) return ''
+  return JSON.stringify(extra, null, 2)
+}
 
 export interface ModelFormState {
   /** An untouched category follows the supplied model ID; explicit choices also work for custom aliases. */
@@ -28,6 +91,29 @@ export interface ModelFormState {
   thinking: boolean | null
   /** 上下文窗口（K，1K = 1000 token）文本框原样内容，空串表示不覆盖 */
   contextWindow: string
+  // Video mediaConfig fields (all free-form & optional; empty string / null = omit)
+  videoProtocol: VideoProtocol
+  videoOperation: VideoOperation
+  videoDuration: string
+  videoAspectRatio: string
+  videoResolution: string
+  videoGenerateAudio: boolean | null
+  videoSeed: string
+  // Audio mediaConfig fields (free-form & optional)
+  audioProtocol: AudioProtocol
+  audioVoiceId: string
+  audioOutputFormat: string
+  audioLanguageCode: string
+  audioSpeed: string
+  audioResponseFormat: string
+  audioTimestamps: boolean | null
+  // Image optional defaults (free-form & optional)
+  imageAspectRatio: string
+  imageSize: string
+  imageQuality: string
+  imageSeed: string
+  /** 图像 / 视频 / 音频通用的自定义额外参数 JSON 文本（留空不传） */
+  mediaExtraParams: string
 }
 
 /** The list is already tenant-scoped. Provider/model ID, not display name or
@@ -67,6 +153,9 @@ function contextWindowText(value: number): string {
 
 /** Form choices describe manual overrides, never inferred/resolved defaults. */
 export function initialModelForm(model?: EngineModel): ModelFormState {
+  const videoCfg = model?.modelKind === 'video' ? (model.mediaConfig as VideoMediaConfig | null | undefined) : undefined
+  const audioCfg = model?.modelKind === 'audio' ? (model.mediaConfig as AudioMediaConfig | null | undefined) : undefined
+  const imageCfg = model?.modelKind === 'image' ? (model.mediaConfig as ImageMediaConfig | null | undefined) : undefined
   return {
     ...(model?.modelKind ? { modelKind: model.modelKind } : {}),
     imageHostModel: model?.imageHostModel ?? null,
@@ -86,8 +175,95 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
       ? model.capabilityOverrides?.contextWindow
         ? contextWindowText(model.capabilityOverrides.contextWindow)
         : ''
-      : '256'
+      : '256',
+    videoProtocol: videoCfg?.protocol ?? 'fal-queue',
+    videoOperation: videoCfg?.operation ?? 'image-to-video',
+    videoDuration: videoCfg?.duration ?? '',
+    videoAspectRatio: videoCfg?.aspectRatio ?? '',
+    videoResolution: videoCfg?.resolution ?? '',
+    videoGenerateAudio: choice(videoCfg?.generateAudio),
+    videoSeed: videoCfg?.seed !== undefined ? String(videoCfg.seed) : '',
+    audioProtocol: audioCfg?.protocol ?? (model?.provider === 'openai' ? 'openai-audio-transcription' : 'elevenlabs-tts'),
+    audioVoiceId: audioCfg?.voiceId ?? '',
+    audioOutputFormat: audioCfg?.outputFormat ?? '',
+    audioLanguageCode: audioCfg?.languageCode ?? '',
+    audioSpeed: audioCfg?.speed !== undefined ? String(audioCfg.speed) : '',
+    audioResponseFormat: audioCfg?.responseFormat ?? '',
+    audioTimestamps: choice(audioCfg?.timestamps),
+    imageAspectRatio: imageCfg?.aspectRatio ?? '',
+    imageSize: imageCfg?.size ?? '',
+    imageQuality: imageCfg?.quality ?? '',
+    imageSeed: imageCfg?.seed !== undefined ? String(imageCfg.seed) : '',
+    mediaExtraParams: formatMediaExtraParams(videoCfg?.extraParams ?? audioCfg?.extraParams ?? imageCfg?.extraParams)
   }
+}
+
+function parseOptionalSeed(raw: string, label: string): number | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const seed = Number(trimmed)
+  if (!Number.isInteger(seed) || seed < 0 || seed > 2147483647) {
+    throw new Error(`${label}须为 0 至 2147483647 之间的整数。`)
+  }
+  return seed
+}
+
+export function buildMediaConfigFromForm(form: ModelFormState): MediaModelConfig | undefined {
+  const kind = modelKindOf(form)
+  if (kind === 'chat') return undefined
+  const extraParams = parseMediaExtraParams(form.mediaExtraParams)
+  if (kind === 'video') {
+    const cfg: VideoMediaConfig = {
+      protocol: form.videoProtocol,
+      operation: form.videoOperation
+    }
+    if (form.videoDuration.trim()) cfg.duration = form.videoDuration.trim()
+    if (form.videoAspectRatio.trim()) cfg.aspectRatio = form.videoAspectRatio.trim()
+    if (form.videoResolution.trim()) cfg.resolution = form.videoResolution.trim()
+    if (typeof form.videoGenerateAudio === 'boolean') cfg.generateAudio = form.videoGenerateAudio
+    const seed = parseOptionalSeed(form.videoSeed, '视频随机种子')
+    if (seed !== undefined) cfg.seed = seed
+    if (extraParams) cfg.extraParams = extraParams
+    return cfg
+  }
+  if (kind === 'audio') {
+    if (form.audioProtocol === 'elevenlabs-tts') {
+      const cfg: AudioMediaConfig = {
+        protocol: 'elevenlabs-tts',
+        operation: 'text-to-speech'
+      }
+      if (form.audioVoiceId.trim()) cfg.voiceId = form.audioVoiceId.trim()
+      if (form.audioOutputFormat.trim()) cfg.outputFormat = form.audioOutputFormat.trim()
+      if (form.audioLanguageCode.trim()) cfg.languageCode = form.audioLanguageCode.trim()
+      if (form.audioSpeed.trim()) {
+        const speed = Number(form.audioSpeed.trim())
+        if (!Number.isFinite(speed) || speed < 0.1 || speed > 4) {
+          throw new Error('语速须在 0.1 至 4.0 之间（如 1.0）。')
+        }
+        cfg.speed = Math.round(speed * 100) / 100
+      }
+      if (extraParams) cfg.extraParams = extraParams
+      return cfg
+    }
+    const cfg: AudioMediaConfig = {
+      protocol: 'openai-audio-transcription',
+      operation: 'audio-transcription'
+    }
+    if (form.audioResponseFormat.trim()) cfg.responseFormat = form.audioResponseFormat.trim()
+    if (typeof form.audioTimestamps === 'boolean') cfg.timestamps = form.audioTimestamps
+    if (form.audioLanguageCode.trim()) cfg.languageCode = form.audioLanguageCode.trim()
+    if (extraParams) cfg.extraParams = extraParams
+    return cfg
+  }
+  // kind === 'image'
+  const cfg: ImageMediaConfig = {}
+  if (form.imageAspectRatio.trim()) cfg.aspectRatio = form.imageAspectRatio.trim()
+  if (form.imageSize.trim()) cfg.size = form.imageSize.trim()
+  if (form.imageQuality.trim()) cfg.quality = form.imageQuality.trim()
+  const seed = parseOptionalSeed(form.imageSeed, '图像随机种子')
+  if (seed !== undefined) cfg.seed = seed
+  if (extraParams) cfg.extraParams = extraParams
+  return Object.keys(cfg).length ? cfg : undefined
 }
 
 export function draftModelCredentials(form: ModelFormState, model?: EngineModel): Pick<UpdateModelInput, 'apiKey' | 'extraHeaders'> {
@@ -138,14 +314,27 @@ export function newModelCredentials(form: ModelFormState): Pick<CreateModelInput
 
 export function buildModelUpdate(model: EngineModel, form: ModelFormState): UpdateModelInput {
   const patch: UpdateModelInput = { ...draftModelCredentials(form, model) }
+  const nextKind = modelKindOf(form)
+  const prevKind = modelKindOf(model)
   if (form.displayName.trim() !== (model.displayName ?? ''))
     patch.displayName = form.displayName.trim()
   if (form.baseUrl.trim() !== model.baseUrl) patch.baseUrl = form.baseUrl.trim()
-  if (form.modelKind && isImageModel(form) !== isImageModel(model)) patch.modelKind = form.modelKind
+  if (form.modelKind && nextKind !== prevKind) patch.modelKind = form.modelKind
   if (form.apiFormat !== (model.apiFormat ?? 'auto')) patch.apiFormat = form.apiFormat
-  if (isImageModel(form)) {
+  if (nextKind === 'image') {
     const host = form.imageHostModel?.trim() || null
     if (host !== (model.imageHostModel ?? null)) patch.imageHostModel = host
+    const nextMedia = buildMediaConfigFromForm(form) ?? null
+    if (JSON.stringify(nextMedia) !== JSON.stringify(model.mediaConfig ?? null)) {
+      patch.mediaConfig = nextMedia
+    }
+    return patch
+  }
+  if (nextKind === 'video' || nextKind === 'audio') {
+    const nextMedia = buildMediaConfigFromForm(form) ?? null
+    if (JSON.stringify(nextMedia) !== JSON.stringify(model.mediaConfig ?? null)) {
+      patch.mediaConfig = nextMedia
+    }
     return patch
   }
   const capabilities: CapabilityOverridePatch = {}
@@ -161,7 +350,7 @@ export function buildModelUpdate(model: EngineModel, form: ModelFormState): Upda
 }
 
 export function newModelOverrides(form: ModelFormState): ModelCapabilities | undefined {
-  if (isImageModel(form)) return undefined
+  if (!isChatModel(form)) return undefined
   const overrides: ModelCapabilities = {}
   if (form.vision !== null) overrides.vision = form.vision
   if (form.thinking !== null) overrides.thinking = form.thinking

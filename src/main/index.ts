@@ -24,6 +24,7 @@ import { registerOpenWithIpc } from './open-with-ipc'
 import { registerPluginUi } from './plugin-ui'
 import { registerPluginHost } from './plugin-host'
 import { attachPluginBackground } from './plugin-background'
+import { registerMediaStreamProtocol } from './engine/media-stream'
 
 // An explicit instance profile is opt-in. It is applied before settings,
 // graphics recovery, or engine state are read so each desktop process gets an
@@ -224,6 +225,7 @@ if (!gotTheLock) {
     registerOpenWithIpc()
     registerPluginUi()
     registerPluginHost()
+    registerMediaStreamProtocol()
 
     // 用英文输出，避免在非 UTF-8 控制台（Windows 默认 GBK）下显示成乱码
     console.log(

@@ -31,6 +31,9 @@ import type {
   EngineUploadInput,
   EngineFileSaveInput,
   EngineFileSaveResult,
+  EngineMediaAuthorizeInput,
+  EngineMediaAuthorizeResult,
+  EngineMediaSaveInput,
   EngineWorkspaceAttachmentInput,
   RemoteAttachmentInput,
   RemoteAttachmentResult,
@@ -253,6 +256,10 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.engineReadWorkspaceAttachment, input),
     saveWorkspaceFile: (input: EngineFileSaveInput): Promise<EngineFileSaveResult> =>
       ipcRenderer.invoke(IPC.invoke.engineSaveWorkspaceFile, input),
+    authorizeMediaAsset: (input: EngineMediaAuthorizeInput): Promise<EngineMediaAuthorizeResult> =>
+      ipcRenderer.invoke(IPC.invoke.engineAuthorizeMediaAsset, input),
+    saveMediaAsset: (input: EngineMediaSaveInput): Promise<EngineFileSaveResult> =>
+      ipcRenderer.invoke(IPC.invoke.engineSaveMediaAsset, input),
     cancelAttachmentUpload: (requestId: string): Promise<void> =>
       ipcRenderer.invoke(IPC.invoke.engineCancelAttachmentUpload, requestId),
 

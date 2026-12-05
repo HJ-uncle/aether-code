@@ -7,7 +7,7 @@ import {
   useSyncExternalStore,
   type JSX
 } from 'react'
-import { groupModelsByKind, isImageModel } from '@shared/model-kind'
+import { groupModelsByKind, isImageModel, modelKindOf } from '@shared/model-kind'
 import { getModelState, useModels } from '@renderer/core/engine/model-store'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { PROVIDERS, type EngineModel } from '@renderer/core/engine/models'
@@ -122,7 +122,8 @@ export function ModelPicker({
   const { missingSelection, needsCredential, needsSelection, displayedModel, selectedValue, label, selectedDescription } =
     modelPickerPresentation(models, value, defaultModelId, loaded)
   const { options, selectableCount } = useMemo(() => {
-    const selectable = models.filter(isSelectableModel)
+    // Video and audio models run inside canvas media nodes and must not be mixed into the chat composer picker.
+    const selectable = models.filter(model => isSelectableModel(model) && (modelKindOf(model) === 'chat' || modelKindOf(model) === 'image'))
     const groups = groupModelsByKind(selectable), hasImageModels = groups.some(group => group.kind === 'image')
     const options: SelectOption[] = groups.flatMap(group => group.models.map(model => ({
       group: hasImageModels ? group.label : undefined,
@@ -185,7 +186,8 @@ export function ModelPicker({
         <ModelFormDialog
           onClose={() => setAdding(false)}
           onSaved={(model) => {
-            if (active && liveScope.current === scopeGeneration && source === getEngineSource())
+            const kind = modelKindOf(model)
+            if ((kind === 'chat' || kind === 'image') && active && liveScope.current === scopeGeneration && source === getEngineSource())
               onChange(selectionValue(model, getModelState().models))
           }}
         />

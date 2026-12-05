@@ -278,6 +278,34 @@
   font-size: 11px;
 }
 
+.media-preset-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+.media-preset-field__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.media-preset-field__chips .chip--active {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--fg-strong);
+}
+
+.media-extra-params-input {
+  min-height: 68px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .custom-accent-summary__edit {
   display: inline-flex;
   align-items: center;

@@ -12,7 +12,7 @@
 import { request } from './client'
 import { assertEngineSource, getEngineSource, getExpectedEngine } from './source'
 import { modelSaveError } from './model-save-error'
-import { isImageModel, type ModelIdentity, type ModelKind } from '../../../../shared/model-kind'
+import { modelKindOf, type DeclaredMediaCapabilities, type MediaModelConfig, type ModelIdentity, type ModelKind, type ModelVerificationLevel } from '../../../../shared/model-kind'
 import { imageSettingsProtocol, modelSettingsRequest, omitImageHostReset } from './model-settings-request'
 import type { ImageHeaderPatch } from './model-request-headers'
 
@@ -41,7 +41,7 @@ export type CapabilityOverridePatch = {
 export type ModelApiFormat = 'auto' | 'openai' | 'anthropic' | 'openai-responses'
 
 export type UpdateModelInput = Partial<
-  Pick<EngineModel, 'isEnabled' | 'displayName' | 'baseUrl' | 'apiFormat' | 'modelKind' | 'imageHostModel'>
+  Pick<EngineModel, 'isEnabled' | 'displayName' | 'baseUrl' | 'apiFormat' | 'modelKind' | 'imageHostModel' | 'mediaConfig'>
 > & {
   apiKey?: string | null
   extraHeaders?: ImageHeaderPatch
@@ -55,6 +55,11 @@ export interface EngineModel {
   modelId: string
   modelKind?: ModelKind
   imageHostModel?: string | null
+  mediaConfig?: MediaModelConfig | null
+  declaredMediaCapabilities?: DeclaredMediaCapabilities | null
+  verificationLevel?: ModelVerificationLevel
+  verificationMethod?: string
+  verifiedAt?: number
   /** An unreadable saved credential needs repair; the record is still editable. */
   credentialStatus?: 'unavailable'
   /** 脱敏后的 key，形如 `...abcd` */
@@ -89,6 +94,7 @@ export interface CreateModelInput {
   modelId: string
   modelKind?: ModelKind
   imageHostModel?: string | null
+  mediaConfig?: MediaModelConfig | null
   apiKey?: string
   extraHeaders?: Record<string, string>
   baseUrl: string
@@ -97,45 +103,72 @@ export interface CreateModelInput {
   capabilityOverrides?: ModelCapabilities
 }
 
+export interface MediaVoiceOption {
+  voiceId: string
+  name: string
+  category?: string
+}
+
 export interface TestResult {
   success: boolean
-  verification?: 'image-metadata' | 'unverified'
+  verification?: 'image-metadata' | 'media-metadata' | 'voices-list' | 'unverified'
+  verificationLevel?: ModelVerificationLevel
   latency?: number
   thinkingSupported?: boolean
+  voices?: MediaVoiceOption[]
   error?: string
 }
 
 /** 常用 Provider。deepseek / qwen 在引擎侧会走专有通道（自动识别）。 */
-export const PROVIDERS: Array<{ value: string; label: string; hint: string; baseUrl: string }> = [
+export const PROVIDERS: Array<{ value: string; label: string; hint: string; baseUrl: string; kinds?: ModelKind[] }> = [
   {
     value: 'deepseek',
     label: 'DeepSeek',
     hint: '推理与工具调用均衡，国内直连',
-    baseUrl: 'https://api.deepseek.com'
+    baseUrl: 'https://api.deepseek.com',
+    kinds: ['chat']
   },
   {
     value: 'openai',
     label: 'OpenAI 兼容',
-    hint: '适用于绝大多数 OpenAI 兼容网关',
-    baseUrl: 'https://api.openai.com/v1'
+    hint: '适用于 OpenAI 对话、出图与音频转写兼容网关',
+    baseUrl: 'https://api.openai.com/v1',
+    kinds: ['chat', 'image', 'audio']
   },
   {
     value: 'anthropic',
     label: 'Anthropic',
     hint: 'Claude 系列',
-    baseUrl: 'https://api.anthropic.com'
+    baseUrl: 'https://api.anthropic.com',
+    kinds: ['chat']
   },
   {
     value: 'qwen',
     label: '通义千问',
     hint: 'DashScope，支持联网搜索',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1'
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    kinds: ['chat']
+  },
+  {
+    value: 'fal',
+    label: 'fal.ai',
+    hint: '队列式视频生成（Veo 3.1 图生/文生/首尾帧）',
+    baseUrl: 'https://queue.fal.run',
+    kinds: ['video']
+  },
+  {
+    value: 'elevenlabs',
+    label: 'ElevenLabs',
+    hint: '多语种高质量配音（Speech）',
+    baseUrl: 'https://api.elevenlabs.io/v1',
+    kinds: ['audio']
   },
   {
     value: 'custom',
     label: '自定义',
-    hint: '自建网关或其它兼容服务',
-    baseUrl: ''
+    hint: '自建网关或其它已实现协议的服务',
+    baseUrl: '',
+    kinds: ['chat', 'image', 'video', 'audio']
   }
 ]
 
@@ -148,7 +181,8 @@ export async function listModels(): Promise<EngineModel[]> {
 export async function createModel(input: CreateModelInput): Promise<EngineModel> {
   const source = getEngineSource()
   const expectedEngine = getExpectedEngine()
-  const result = await modelSettingsRequest<EngineModel>({ method: 'POST', path: '/models', body: input, expectedEngine }, imageSettingsProtocol(isImageModel(input), input.imageHostModel), source, () => omitImageHostReset(input), input.extraHeaders !== undefined)
+  const kind = modelKindOf(input)
+  const result = await modelSettingsRequest<EngineModel>({ method: 'POST', path: '/models', body: input, expectedEngine }, imageSettingsProtocol(kind, input.imageHostModel), source, () => omitImageHostReset(input), input.extraHeaders !== undefined)
   if (!result.ok) throw modelSaveError(result, '添加模型失败，请稍后重试。')
 
   const created = result.data
@@ -167,10 +201,14 @@ export async function createModel(input: CreateModelInput): Promise<EngineModel>
 export type SavedModelIdentity = ModelIdentity & { id: string; imageHostModel?: string | null }
 
 export async function updateModel(model: SavedModelIdentity, patch: UpdateModelInput): Promise<EngineModel> {
-  const image = isImageModel(model) || patch.modelKind === 'image'
+  const nextKind = patch.modelKind ?? modelKindOf(model)
+  const prevKind = modelKindOf(model)
+  const protocolKind: ModelKind = nextKind === 'video' || nextKind === 'audio' || prevKind === 'video' || prevKind === 'audio'
+    ? (nextKind === 'video' || nextKind === 'audio' ? nextKind : prevKind)
+    : nextKind === 'image' || prevKind === 'image' ? 'image' : 'chat'
   // Even clearing a host retained by an older file store needs an engine that can persist the reset.
   const host = patch.imageHostModel || model.imageHostModel
-  const result = await modelSettingsRequest<EngineModel>({ method: 'PUT', path: `/models/${model.id}`, body: patch }, imageSettingsProtocol(image, host), getEngineSource(), () => omitImageHostReset(patch), patch.extraHeaders !== undefined || patch.apiKey === null)
+  const result = await modelSettingsRequest<EngineModel>({ method: 'PUT', path: `/models/${model.id}`, body: patch }, imageSettingsProtocol(protocolKind, host), getEngineSource(), () => omitImageHostReset(patch), patch.extraHeaders !== undefined || patch.apiKey === null)
   if (!result.ok || !result.data) throw modelSaveError(result, '更新模型失败，请稍后重试。')
   return result.data
 }
@@ -186,16 +224,16 @@ export async function deleteModel(id: string): Promise<void> {
  */
 export async function testModel(
   model: SavedModelIdentity | 'new',
-  temp?: { provider?: string; modelId?: string; modelKind?: ModelKind; imageHostModel?: string | null; apiKey?: string | null; extraHeaders?: ImageHeaderPatch; baseUrl?: string; apiFormat?: ModelApiFormat }
+  temp?: { provider?: string; modelId?: string; modelKind?: ModelKind; imageHostModel?: string | null; mediaConfig?: MediaModelConfig | null; apiKey?: string | null; extraHeaders?: ImageHeaderPatch; baseUrl?: string; apiFormat?: ModelApiFormat }
 ): Promise<TestResult> {
   const saved = model === 'new' ? undefined : model
-  const image = isImageModel({ modelId: temp?.modelId ?? saved?.modelId ?? '', modelKind: temp?.modelKind ?? saved?.modelKind })
+  const kind = modelKindOf({ modelId: temp?.modelId ?? saved?.modelId ?? '', modelKind: temp?.modelKind ?? saved?.modelKind })
   const host = temp?.imageHostModel === undefined ? saved?.imageHostModel : temp.imageHostModel
   const result = await modelSettingsRequest<TestResult>({
     method: 'POST',
     path: `/models/${saved?.id ?? 'new'}/test`,
     body: temp ?? {}
-  }, imageSettingsProtocol(image, host), getEngineSource(), () => omitImageHostReset(temp ?? {}), temp?.extraHeaders !== undefined || temp?.apiKey === null)
+  }, imageSettingsProtocol(kind, host), getEngineSource(), () => omitImageHostReset(temp ?? {}), temp?.extraHeaders !== undefined || temp?.apiKey === null)
   // 该接口固定返回 code 200，成功与否在 data.success 里
   if (!result.ok) return { success: false, error: result.message }
   return (result.data as TestResult) ?? { success: false, error: '无返回内容' }

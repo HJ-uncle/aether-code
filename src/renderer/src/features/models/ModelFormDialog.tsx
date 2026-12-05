@@ -4,11 +4,13 @@ import {
   detectCapabilities,
   testModel,
   type EngineModel,
+  type MediaVoiceOption,
   type ModelCapabilities
 } from '@renderer/core/engine/models'
 import {
   initialModelForm,
   findModelConflict,
+  buildMediaConfigFromForm,
   buildModelUpdate,
   draftModelCredentials,
   newModelCredentials,
@@ -18,7 +20,14 @@ import {
 } from '@renderer/core/engine/model-form'
 import { addModel, getModelState, refreshModels, saveModel, useModels } from '@renderer/core/engine/model-store'
 import { MODEL_CONFLICT_MESSAGE, ModelAlreadyExistsError } from '@renderer/core/engine/model-save-error'
-import { isImageModel, type ModelKind } from '@shared/model-kind'
+import {
+  modelKindOf,
+  VIDEO_ENDPOINT_BY_OPERATION,
+  VIDEO_OPERATION_CONSTRAINTS,
+  type AudioProtocol,
+  type ModelKind,
+  type VideoOperation
+} from '@shared/model-kind'
 import { imageHostProblem, imageProtocolOptions } from '@renderer/core/engine/image-model-routing'
 import { imageHeaderLimit } from '@renderer/core/engine/model-request-headers'
 import { assertEngineSource, getEngineSource } from '@renderer/core/engine/source'
@@ -60,7 +69,11 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   const [form, setForm] = useState<ModelFormState>(() => initialModelForm(model))
   const [draftSource] = useState(getEngineSource)
   const nextHeaderId = useRef(form.requestHeaders.length)
-  const imageModel = isImageModel(form)
+  const kind = modelKindOf(form)
+  const chatModel = kind === 'chat'
+  const imageModel = kind === 'image'
+  const videoModel = kind === 'video'
+  const audioModel = kind === 'audio'
   const responses = imageModel && form.imageHostModel !== null
   const images = imageModel && !responses
   const usesHeaders = form.headersOnly || form.requestHeaders.length > 0 || Boolean(editingModel?.extraHeaderNames?.length)
@@ -70,6 +83,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<ModelConnectionFeedback | null>(null)
+  const [probedVoices, setProbedVoices] = useState<MediaVoiceOption[]>([])
   const [error, setError] = useState<string | null>(null)
   const [serverConflict, setServerConflict] = useState<ModelAlreadyExistsError | null>(null)
   const [caps, setCaps] = useState<ModelCapabilities | null>(null)
@@ -108,15 +122,57 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     setCaps(null)
   }
 
+  const DEFAULT_MODEL_IDS_BY_KIND = new Set([
+    'fal-ai/veo3.1/image-to-video',
+    'fal-ai/veo3.1',
+    'fal-ai/veo3.1/first-last-frame-to-video',
+    'eleven_multilingual_v2',
+    'whisper-1'
+  ])
+
   const patch = (next: Partial<ModelFormState>): void => {
     if (saveInFlight.current) return
+    if (next.modelKind !== undefined || next.audioProtocol !== undefined || next.baseUrl !== undefined || next.apiKey !== undefined) {
+      setProbedVoices([])
+    }
     setForm(prev => {
       const draft = { ...prev, ...next }
-      if (!isImageModel(draft) || draft.imageHostModel !== null) draft.headersOnly = false
-      if (!isEdit && draft.provider && isImageModel(draft) && draft.provider !== 'openai' && draft.provider !== 'custom') {
-        // Chat-only provider suggestions cannot become a drawing endpoint just by switching the category.
-        const suggestedUrl = PROVIDERS.find(item => item.value === draft.provider)?.baseUrl
-        return { ...draft, provider: '', baseUrl: draft.baseUrl === suggestedUrl ? '' : draft.baseUrl }
+      const nextKind = modelKindOf(draft)
+      if (nextKind !== 'image' || draft.imageHostModel !== null) draft.headersOnly = false
+      if (next.videoOperation && next.videoOperation !== prev.videoOperation && nextKind === 'video') {
+        if (!isEdit) {
+          const prevIsDefault = !prev.modelId.trim() || DEFAULT_MODEL_IDS_BY_KIND.has(prev.modelId.trim())
+          if (prevIsDefault) {
+            draft.modelId = VIDEO_ENDPOINT_BY_OPERATION[next.videoOperation]
+          }
+        }
+      }
+      if (!isEdit && next.audioProtocol && next.audioProtocol !== prev.audioProtocol && nextKind === 'audio') {
+        const prevIsDefault = !prev.modelId.trim() || DEFAULT_MODEL_IDS_BY_KIND.has(prev.modelId.trim())
+        if (prevIsDefault) {
+          draft.modelId = next.audioProtocol === 'openai-audio-transcription' ? 'whisper-1' : 'eleven_multilingual_v2'
+        }
+      }
+      if (!isEdit && next.modelKind && nextKind !== modelKindOf(prev)) {
+        const currentMeta = PROVIDERS.find(item => item.value === draft.provider)
+        const allowedForKind = currentMeta && (!currentMeta.kinds || currentMeta.kinds.includes(nextKind))
+        const suggestedUrl = currentMeta?.baseUrl ?? ''
+        const modelIdIsDefault = !draft.modelId.trim() || DEFAULT_MODEL_IDS_BY_KIND.has(draft.modelId.trim())
+        if (!allowedForKind) {
+          const defaultProvider = nextKind === 'video' ? 'fal' : nextKind === 'audio' ? 'elevenlabs' : ''
+          const nextMeta = PROVIDERS.find(item => item.value === defaultProvider)
+          return {
+            ...draft,
+            provider: defaultProvider,
+            baseUrl: !draft.baseUrl || draft.baseUrl === suggestedUrl ? (nextMeta?.baseUrl ?? '') : draft.baseUrl,
+            ...(nextKind === 'video' && modelIdIsDefault ? { modelId: 'fal-ai/veo3.1/image-to-video' } : {}),
+            ...(nextKind === 'audio' && modelIdIsDefault ? { modelId: 'eleven_multilingual_v2', audioProtocol: 'elevenlabs-tts' as AudioProtocol } : {}),
+            ...((nextKind === 'chat' || nextKind === 'image') && DEFAULT_MODEL_IDS_BY_KIND.has(draft.modelId.trim()) ? { modelId: '' } : {})
+          }
+        }
+        if ((nextKind === 'chat' || nextKind === 'image') && DEFAULT_MODEL_IDS_BY_KIND.has(draft.modelId.trim())) {
+          return { ...draft, modelId: '' }
+        }
       }
       return draft
     })
@@ -129,13 +185,24 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   /** 切换 Provider 时同步推荐 baseUrl（仅当当前值仍是上一个 Provider 的默认值） */
   const changeProvider = (value: string): void => {
     if (saveInFlight.current) return
+    setProbedVoices([])
     const previousDefault = providerMeta?.baseUrl ?? ''
     const nextDefault = PROVIDERS.find((item) => item.value === value)?.baseUrl ?? ''
-    setForm((prev) => ({
-      ...prev,
-      provider: value,
-      baseUrl: !prev.baseUrl || prev.baseUrl === previousDefault ? nextDefault : prev.baseUrl
-    }))
+    setForm((prev) => {
+      const nextAudioProtocol = (value === 'openai' ? 'openai-audio-transcription' : 'elevenlabs-tts') as AudioProtocol
+      const modelIdIsDefault = !prev.modelId.trim() || DEFAULT_MODEL_IDS_BY_KIND.has(prev.modelId.trim())
+      return {
+        ...prev,
+        provider: value,
+        baseUrl: !prev.baseUrl || prev.baseUrl === previousDefault ? nextDefault : prev.baseUrl,
+        ...(modelKindOf(prev) === 'audio'
+          ? {
+            audioProtocol: nextAudioProtocol,
+            ...(modelIdIsDefault ? { modelId: nextAudioProtocol === 'openai-audio-transcription' ? 'whisper-1' : 'eleven_multilingual_v2' } : {})
+          }
+          : {})
+      }
+    })
     resetTest()
     setError(null)
     setServerConflict(null)
@@ -180,12 +247,13 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     }
     try {
       draftModelCredentials(form, editingModel)
-      if (!imageModel) parseContextWindow(form.contextWindow)
+      if (chatModel) parseContextWindow(form.contextWindow)
+      else buildMediaConfigFromForm(form)
     } catch (error) {
       return error instanceof Error ? error.message : '连接配置无效'
     }
     return null
-  }, [form, editingModel, identityHint, imageModel, hostProblem])
+  }, [form, editingModel, identityHint, chatModel, hostProblem])
 
   const runTest = async (): Promise<void> => {
     if (validation) {
@@ -199,18 +267,29 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     setTestResult(null)
     try {
       if (usesHeaders) assertEngineSource(draftSource)
+      const mediaConfig = chatModel ? undefined : buildMediaConfigFromForm(form)
       const result = await testModel(editingModel && (usesHeaders || !form.apiKey.trim()) ? editingModel : 'new', {
         provider: form.provider,
         modelId: form.modelId.trim(),
-        modelKind: imageModel ? 'image' : 'chat',
+        modelKind: kind,
         ...(imageModel && (responses || editingModel?.imageHostModel) ? { imageHostModel: form.imageHostModel } : {}),
+        ...(mediaConfig ? { mediaConfig } : {}),
         ...draftModelCredentials(form, editingModel),
         baseUrl: form.baseUrl.trim(),
         apiFormat: form.apiFormat
       })
-      if (revision === testRevision.current) setTestResult(modelConnectionFeedback(result, imageModel))
+      if (revision === testRevision.current && draftSource === getEngineSource()) {
+        if (result.voices?.length) {
+          setProbedVoices(result.voices)
+          const firstVoiceId = result.voices[0]?.voiceId
+          if (firstVoiceId) {
+            setForm(prev => prev.audioVoiceId.trim() ? prev : { ...prev, audioVoiceId: firstVoiceId })
+          }
+        }
+        setTestResult(modelConnectionFeedback(result, kind))
+      }
     } catch (cause) {
-      if (revision === testRevision.current) setTestResult(modelConnectionError(cause))
+      if (revision === testRevision.current && draftSource === getEngineSource()) setTestResult(modelConnectionError(cause))
     } finally {
       if (revision === testRevision.current) setTesting(false)
     }
@@ -275,13 +354,15 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
         const updated = await saveModel(editingModel!, buildModelUpdate(editingModel!, form))
         onSaved?.(updated)
       } else {
+        const mediaConfig = chatModel ? undefined : buildMediaConfigFromForm(form)
         const created = await addModel({
           provider: form.provider,
           modelId: form.modelId.trim(),
           ...newModelCredentials(form),
           baseUrl: form.baseUrl.trim(),
           ...(responses ? { imageHostModel: form.imageHostModel } : {}),
-          ...(form.modelKind || imageModel ? { modelKind: form.modelKind ?? 'image' } : {}),
+          ...(mediaConfig ? { mediaConfig } : {}),
+          ...(form.modelKind || !chatModel ? { modelKind: form.modelKind ?? kind } : {}),
           apiFormat: form.apiFormat,
           displayName: form.displayName.trim() || undefined,
           capabilityOverrides: newModelOverrides(form)
@@ -313,10 +394,25 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       footer={
         <>
           <div className="model-form__secondary-actions">
-            <button type="button" className="btn" disabled={testing || saving || Boolean(validation)} title={validation ?? (imageModel ? '只查询模型信息，不生成图片' : '会向供应商发送一条测试消息，可能产生费用')} onClick={() => void runTest()}>
+            <button
+              type="button"
+              className="btn"
+              disabled={testing || saving || Boolean(validation)}
+              title={
+                validation ??
+                (chatModel
+                  ? '会向供应商发送一条测试消息，可能产生费用'
+                  : videoModel
+                    ? '仅做只读端点探测，不发起付费视频生成'
+                    : audioModel
+                      ? '仅查询只读音色列表或模型信息，不发起付费音频生成'
+                      : '只查询模型信息，不生成图片')
+              }
+              onClick={() => void runTest()}
+            >
               {testing ? '测试中…' : '测试连接'}
             </button>
-            {!imageModel && <button type="button" className="btn" disabled={saving || Boolean(identityHint)} title={identityHint ?? '根据模型资料推断，不调用供应商'} onClick={() => void runDetect()}>
+            {chatModel && <button type="button" className="btn" disabled={saving || Boolean(identityHint)} title={identityHint ?? '根据模型资料推断，不调用供应商'} onClick={() => void runDetect()}>
               检测能力
             </button>}
           </div>
@@ -339,14 +435,41 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       onClose={onClose}
     >
       <SettingsGroup title="基本信息">
-        <SettingsRow label="模型类型" description={imageModel ? '在 Work 中选用这个模型，输入描述即可生成图片。' : undefined}>
+        <SettingsRow
+          label="模型类型"
+          description={
+            imageModel
+              ? '在对话或画布中生成与编辑图像。'
+              : videoModel
+                ? '在画布视频节点中按选定帧生成视频片段，不混入普通对话默认模型。'
+                : audioModel
+                  ? '在画布旁白或音频节点中生成语音或执行转写，不混入普通对话默认模型。'
+                  : undefined
+          }
+        >
           <Segmented<ModelKind>
-            ariaLabel="模型类型" disabled={saving} value={imageModel ? 'image' : 'chat'}
-            options={[{ value: 'chat', label: '对话' }, { value: 'image', label: '图像生成' }]}
+            ariaLabel="模型类型" disabled={isEdit || saving} value={kind}
+            options={[
+              { value: 'chat', label: '对话' },
+              { value: 'image', label: '图像' },
+              { value: 'video', label: '视频' },
+              { value: 'audio', label: '音频' }
+            ]}
             onChange={modelKind => patch({ modelKind })}
           />
         </SettingsRow>
-        <SettingsRow label="供应商" description={imageModel ? '选择提供图像生成接口的供应商；自建网关可选「自定义」。' : providerMeta?.hint ?? (needsProvider ? '自建网关可选「自定义」。' : undefined)}>
+        <SettingsRow
+          label="供应商"
+          description={
+            imageModel
+              ? '选择提供图像生成接口的供应商；自建网关可选「自定义」。'
+              : videoModel
+                ? '首版支持 fal.ai 队列式视频生成；兼容网关可选「自定义」。'
+                : audioModel
+                  ? '支持 ElevenLabs 配音与 OpenAI 音频转写；兼容网关可选「自定义」。'
+                  : providerMeta?.hint ?? (needsProvider ? '自建网关可选「自定义」。' : undefined)
+          }
+        >
           <Select
             className="sg__select-field"
             panelClassName="model-form__popover"
@@ -355,7 +478,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             triggerLabel={form.provider ? undefined : isEdit ? '未设置' : '选择供应商'}
             value={form.provider}
             disabled={isEdit || saving}
-            options={PROVIDERS.filter(item => !imageModel || item.value === 'openai' || item.value === 'custom' || (isEdit && item.value === form.provider)).map((item) => ({ value: item.value, label: item.label }))}
+            options={PROVIDERS.filter(item => !item.kinds || item.kinds.includes(kind) || (isEdit && item.value === form.provider)).map((item) => ({ value: item.value, label: item.label }))}
             onChange={changeProvider}
           />
         </SettingsRow>
@@ -371,12 +494,25 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             onKeyDown={submitOnEnter}
           />
         </SettingsRow>
-        <SettingsRow label="模型 ID" description={imageModel ? '填写负责生成图片的模型 ID。' : undefined}>
+        <SettingsRow
+          label={videoModel ? '端点 / 模型 ID' : '模型 ID'}
+          description={
+            imageModel
+              ? '填写负责生成图片的模型 ID。'
+              : videoModel
+                ? '填写视频端点 ID，如 fal-ai/veo3.1/image-to-video。'
+                : audioModel
+                  ? form.audioProtocol === 'elevenlabs-tts'
+                    ? '填写语音模型 ID，如 eleven_multilingual_v2。'
+                    : '填写音频转写模型 ID，如 whisper-1 或 gpt-4o-transcribe。'
+                  : undefined
+          }
+        >
           <input
             ref={modelIdInput}
             className="field__input sg__input sg__input--wide"
             value={form.modelId}
-            placeholder="供应商提供的模型 ID"
+            placeholder={videoModel ? '例如 fal-ai/veo3.1/image-to-video' : audioModel ? '例如 eleven_multilingual_v2' : '供应商提供的模型 ID'}
             aria-label="模型 ID"
             aria-invalid={hasConflict || undefined}
             aria-describedby={hasConflict ? conflictId : undefined}
@@ -416,9 +552,60 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             aria-invalid={Boolean(hostProblem && form.imageHostModel) || undefined} required value={form.imageHostModel ?? ''} disabled={saving}
             placeholder="对话模型 ID" onChange={event => patch({ imageHostModel: event.target.value })} onKeyDown={submitOnEnter} />
         </SettingsRow>}
+        {videoModel && (
+          <SettingsRow label="协议与任务" description="先以图生视频 720p 短镜头起步；文生与首尾帧按端点真实参数校验。">
+            <Select
+              className="sg__select-field"
+              panelClassName="model-form__popover"
+              ariaLabel="视频任务"
+              disabled={saving}
+              value={form.videoOperation}
+              options={[
+                { value: 'image-to-video', label: 'fal 队列 · 图生视频' },
+                { value: 'text-to-video', label: 'fal 队列 · 文生视频' },
+                { value: 'first-last-frame-to-video', label: 'fal 队列 · 首尾帧生视频' }
+              ]}
+              onChange={(value) => {
+                if (value === 'image-to-video' || value === 'text-to-video' || value === 'first-last-frame-to-video') {
+                  patch({ videoOperation: value as VideoOperation })
+                }
+              }}
+            />
+          </SettingsRow>
+        )}
+        {audioModel && (
+          <SettingsRow label="协议与任务" description="配音与转写使用独立协议，不混用参数。">
+            <Select
+              className="sg__select-field"
+              panelClassName="model-form__popover"
+              ariaLabel="音频协议"
+              disabled={saving}
+              value={form.audioProtocol}
+              options={[
+                { value: 'elevenlabs-tts', label: 'ElevenLabs · 语音合成（Speech）' },
+                { value: 'openai-audio-transcription', label: 'OpenAI · 音频转写（Transcriptions）' }
+              ]}
+              onChange={(value) => {
+                if (value === 'elevenlabs-tts' || value === 'openai-audio-transcription') {
+                  patch({ audioProtocol: value as AudioProtocol })
+                }
+              }}
+            />
+          </SettingsRow>
+        )}
         <SettingsRow
           label="接口地址"
-          description={imageModel ? `填写支持 ${responses ? '/responses 出图工具' : '/images/generations'} 的 API 前缀，例如 https://api.openai.com/v1。` : '支持公网、内网和本机的 http(s) 模型接口'}
+          description={
+            imageModel
+              ? `填写支持 ${responses ? '/responses 出图工具' : '/images/generations'} 的 API 前缀，例如 https://api.openai.com/v1。`
+              : videoModel
+                ? '填写 fal 队列服务前缀，例如 https://queue.fal.run。'
+                : audioModel
+                  ? form.audioProtocol === 'elevenlabs-tts'
+                    ? '填写 ElevenLabs API 前缀，例如 https://api.elevenlabs.io/v1。'
+                    : '填写支持 /audio/transcriptions 的 API 前缀，例如 https://api.openai.com/v1。'
+                  : '支持公网、内网和本机的 http(s) 模型接口'
+          }
         >
           <input
             className="field__input sg__input sg__input--wide"
@@ -442,7 +629,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
               else if (value === 'openai' || value === 'anthropic') patch({ apiFormat: value, headersOnly: false })
             }}
           />
-        </SettingsRow> : <SettingsRow
+        </SettingsRow> : chatModel ? <SettingsRow
           label="API 格式"
           description="默认按供应商和地址识别；第三方网关可手动指定，以所选格式为准"
         >
@@ -461,7 +648,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
               if (value === 'auto' || value === 'openai' || value === 'anthropic') patch({ apiFormat: value })
             }}
           />
-        </SettingsRow>}
+        </SettingsRow> : null}
         {!form.headersOnly && <SettingsRow
           label="API Key"
           description={repairingCredential ? '原密钥无法使用。填写新的 API Key 后保存，即可继续使用这个模型。' : isEdit ? '仅在更换密钥时填写，留空表示不修改' : undefined}
@@ -504,7 +691,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
         </SettingsContent>}
       </SettingsGroup>
 
-      {!imageModel && <SettingsGroup title="能力">
+      {chatModel && <SettingsGroup title="能力">
         <SettingsRow
           label="支持图片输入"
           description="默认跟随模型能力；开启或关闭会保存为人工设置"
@@ -557,6 +744,289 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             onSubmit={submitOnEnter}
           />
         </SettingsRow>
+      </SettingsGroup>}
+
+      {imageModel && <SettingsGroup title="图像默认参数">
+        <SettingsRow label="默认画幅" description="可自由填写画幅（如 16:9、21:9）或点下方预设；留空由模型决定。">
+          <PresetTextInput
+            ariaLabel="图像默认画幅"
+            value={form.imageAspectRatio}
+            placeholder="留空默认，例如 16:9 / 1:1 / 21:9"
+            disabled={saving}
+            presets={[
+              { value: '1:1', label: '1:1' },
+              { value: '16:9', label: '16:9' },
+              { value: '9:16', label: '9:16' },
+              { value: '4:3', label: '4:3' },
+              { value: '3:4', label: '3:4' },
+              { value: '3:2', label: '3:2' },
+              { value: '2:3', label: '2:3' }
+            ]}
+            onChange={(imageAspectRatio) => patch({ imageAspectRatio })}
+            onSubmit={submitOnEnter}
+          />
+        </SettingsRow>
+        <SettingsRow label="像素尺寸" description="可填写任意 WxH 尺寸（如 1024x1024、2048x1152）或 auto；显式尺寸优先于画幅，留空不传。">
+          <PresetTextInput
+            ariaLabel="图像像素尺寸"
+            value={form.imageSize}
+            placeholder="留空跟随画幅，例如 auto / 1024x1024 / 1536x1024"
+            disabled={saving}
+            presets={[
+              { value: 'auto', label: 'auto' },
+              { value: '1024x1024', label: '1024x1024' },
+              { value: '1536x1024', label: '1536x1024' },
+              { value: '1024x1536', label: '1024x1536' }
+            ]}
+            onChange={(imageSize) => patch({ imageSize })}
+            onSubmit={submitOnEnter}
+          />
+        </SettingsRow>
+        <SettingsRow label="默认画质" description="可填写任意上游支持的 quality 标识（如 low / medium / high / hd / standard）；留空不传。">
+          <PresetTextInput
+            ariaLabel="图像默认画质"
+            value={form.imageQuality}
+            placeholder="留空默认，例如 high / medium / hd / standard"
+            disabled={saving}
+            presets={[
+              { value: 'low', label: 'low' },
+              { value: 'medium', label: 'medium' },
+              { value: 'high', label: 'high' },
+              { value: 'hd', label: 'hd' },
+              { value: 'standard', label: 'standard' }
+            ]}
+            onChange={(imageQuality) => patch({ imageQuality })}
+            onSubmit={submitOnEnter}
+          />
+        </SettingsRow>
+        <SettingsRow label="随机种子（可选）" description="固定 seed 可提高重现性；留空由供应商随机分配。">
+          <input
+            className="field__input sg__input sg__input--wide"
+            aria-label="图像随机种子"
+            disabled={saving}
+            value={form.imageSeed}
+            placeholder="可选，例如 42"
+            onChange={(event) => patch({ imageSeed: event.target.value })}
+            onKeyDown={submitOnEnter}
+          />
+        </SettingsRow>
+        <ExtraParamsRow
+          value={form.mediaExtraParams}
+          disabled={saving}
+          placeholder='例如 {"style": "vivid", "guidance_scale": 7.5}'
+          onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+        />
+      </SettingsGroup>}
+
+      {videoModel && (() => {
+        const constraints = VIDEO_OPERATION_CONSTRAINTS[form.videoOperation]
+        return (
+          <SettingsGroup title="视频默认参数">
+            <SettingsRow label="默认时长" description="可手填任意时长（如 5s、10s）或点预设；留空不传，执行时可按节点覆盖。">
+              <PresetTextInput
+                ariaLabel="视频默认时长"
+                value={form.videoDuration}
+                placeholder="留空不指定，例如 4s / 5s / 6s / 8s / 10s"
+                disabled={saving}
+                presets={[
+                  ...constraints.durations.map(d => ({ value: d, label: d })),
+                  { value: '5s', label: '5s' },
+                  { value: '10s', label: '10s' }
+                ]}
+                onChange={(videoDuration) => patch({ videoDuration })}
+                onSubmit={submitOnEnter}
+              />
+            </SettingsRow>
+            <SettingsRow label="默认画幅" description="可手填任意画幅比例（如 16:9、9:16、21:9、auto）或点预设；留空由模型决定。">
+              <PresetTextInput
+                ariaLabel="视频默认画幅"
+                value={form.videoAspectRatio}
+                placeholder="留空不指定，例如 16:9 / 9:16 / auto / 21:9"
+                disabled={saving}
+                presets={[
+                  ...constraints.aspectRatios.map(a => ({ value: a, label: a === 'auto' ? 'auto' : a })),
+                  { value: '1:1', label: '1:1' },
+                  { value: '21:9', label: '21:9' }
+                ]}
+                onChange={(videoAspectRatio) => patch({ videoAspectRatio })}
+                onSubmit={submitOnEnter}
+              />
+            </SettingsRow>
+            <SettingsRow label="默认清晰度" description="可手填任意清晰度标识（如 480p、720p、1080p、4k）或点预设；留空不传。">
+              <PresetTextInput
+                ariaLabel="视频默认清晰度"
+                value={form.videoResolution}
+                placeholder="留空不指定，例如 480p / 720p / 1080p"
+                disabled={saving}
+                presets={[
+                  { value: '480p', label: '480p' },
+                  ...constraints.resolutions.map(r => ({ value: r, label: r }))
+                ]}
+                onChange={(videoResolution) => patch({ videoResolution })}
+                onSubmit={submitOnEnter}
+              />
+            </SettingsRow>
+            <SettingsRow label="视频原声" description="选「不指定」时不向接口传 generate_audio，兼容不支持该参数的模型。">
+              <Segmented<'default' | 'off' | 'on'>
+                ariaLabel="视频原声"
+                disabled={saving}
+                value={form.videoGenerateAudio === null ? 'default' : form.videoGenerateAudio ? 'on' : 'off'}
+                options={[
+                  { value: 'default', label: '不指定' },
+                  { value: 'off', label: '关闭' },
+                  { value: 'on', label: '开启' }
+                ]}
+                onChange={(v) => patch({ videoGenerateAudio: v === 'default' ? null : v === 'on' })}
+              />
+            </SettingsRow>
+            <SettingsRow label="随机种子（可选）" description="固定 seed 可提高重现性；留空由供应商随机分配。">
+              <input
+                className="field__input sg__input sg__input--wide"
+                aria-label="视频随机种子"
+                disabled={saving}
+                value={form.videoSeed}
+                placeholder="可选，例如 42"
+                onChange={(event) => patch({ videoSeed: event.target.value })}
+                onKeyDown={submitOnEnter}
+              />
+            </SettingsRow>
+            <ExtraParamsRow
+              value={form.mediaExtraParams}
+              disabled={saving}
+              placeholder='例如 {"cfg_scale": 0.7, "negative_prompt": "blurry"}'
+              onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+            />
+          </SettingsGroup>
+        )
+      })()}
+
+      {audioModel && <SettingsGroup title="音频默认参数">
+        {form.audioProtocol === 'elevenlabs-tts' ? (
+          <>
+            <SettingsRow
+              label="默认音色 ID"
+              description={probedVoices.length ? `已从账号拉取 ${probedVoices.length} 个音色，可直接选用或手动填写 voice_id。` : '点击「测试连接」可免费拉取当前账号可用音色列表，或直接填写 voice_id。'}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+                {probedVoices.length > 0 && (
+                  <Select
+                    className="sg__select-field"
+                    panelClassName="model-form__popover"
+                    ariaLabel="默认音色"
+                    disabled={saving}
+                    value={probedVoices.some(v => v.voiceId === form.audioVoiceId) ? form.audioVoiceId : ''}
+                    triggerLabel={probedVoices.some(v => v.voiceId === form.audioVoiceId) ? undefined : '从已拉取音色选择'}
+                    options={probedVoices.map(v => ({ value: v.voiceId, label: v.category ? `${v.name} (${v.category})` : v.name }))}
+                    onChange={(audioVoiceId) => patch({ audioVoiceId })}
+                  />
+                )}
+                <input
+                  className="field__input sg__input sg__input--wide"
+                  aria-label="默认音色 ID"
+                  disabled={saving}
+                  value={form.audioVoiceId}
+                  placeholder="例如 21m00Tcm4TlvDq8ikWAM"
+                  onChange={(event) => patch({ audioVoiceId: event.target.value })}
+                  onKeyDown={submitOnEnter}
+                />
+              </div>
+            </SettingsRow>
+            <SettingsRow label="输出格式" description="可手填任意编码格式（如 mp3_44100_128、pcm_44100、opus_48000_64）或点预设；留空由接口默认。">
+              <PresetTextInput
+                ariaLabel="音频输出格式"
+                value={form.audioOutputFormat}
+                placeholder="留空不指定，例如 mp3_44100_128 / wav_44100 / pcm_44100"
+                disabled={saving}
+                presets={[
+                  { value: 'mp3_44100_128', label: 'mp3_44100_128' },
+                  { value: 'wav_44100', label: 'wav_44100' },
+                  { value: 'pcm_44100', label: 'pcm_44100' },
+                  { value: 'opus_48000_64', label: 'opus_48000_64' }
+                ]}
+                onChange={(audioOutputFormat) => patch({ audioOutputFormat })}
+                onSubmit={submitOnEnter}
+              />
+            </SettingsRow>
+            <SettingsRow label="默认语言代码" description="可选，如 zh、en、ja 或 BCP-47 代码，留空由模型自动识别。">
+              <input
+                className="field__input sg__input sg__input--wide"
+                aria-label="默认语言代码"
+                disabled={saving}
+                value={form.audioLanguageCode}
+                placeholder="可选，例如 zh"
+                onChange={(event) => patch({ audioLanguageCode: event.target.value })}
+                onKeyDown={submitOnEnter}
+              />
+            </SettingsRow>
+            <SettingsRow label="默认语速" description="可选，范围 0.1–4.0（不同厂商支持范围各异），留空不传。">
+              <input
+                className="field__input sg__input sg__input--wide"
+                aria-label="默认语速"
+                disabled={saving}
+                value={form.audioSpeed}
+                placeholder="可选，例如 1.0"
+                onChange={(event) => patch({ audioSpeed: event.target.value })}
+                onKeyDown={submitOnEnter}
+              />
+            </SettingsRow>
+            <ExtraParamsRow
+              value={form.mediaExtraParams}
+              disabled={saving}
+              placeholder='例如 {"voice_settings": {"stability": 0.5, "similarity_boost": 0.75}}'
+              onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+            />
+          </>
+        ) : (
+          <>
+            <SettingsRow label="默认语言代码" description="可选，如 zh、en，用于提示转写语言；留空自动识别。">
+              <input
+                className="field__input sg__input sg__input--wide"
+                aria-label="默认语言代码"
+                disabled={saving}
+                value={form.audioLanguageCode}
+                placeholder="可选，例如 zh"
+                onChange={(event) => patch({ audioLanguageCode: event.target.value })}
+                onKeyDown={submitOnEnter}
+              />
+            </SettingsRow>
+            <SettingsRow label="返回格式" description="可手填任意上游支持的 response_format（如 verbose_json、json、text、srt、vtt）或点预设；留空不传。">
+              <PresetTextInput
+                ariaLabel="转写返回格式"
+                value={form.audioResponseFormat}
+                placeholder="留空不指定，例如 verbose_json / json / text / srt / vtt"
+                disabled={saving}
+                presets={[
+                  { value: 'verbose_json', label: 'verbose_json' },
+                  { value: 'json', label: 'json' },
+                  { value: 'text', label: 'text' },
+                  { value: 'srt', label: 'srt' },
+                  { value: 'vtt', label: 'vtt' }
+                ]}
+                onChange={(audioResponseFormat) => patch({ audioResponseFormat })}
+                onSubmit={submitOnEnter}
+              />
+            </SettingsRow>
+            <SettingsRow label="分段时间戳" description="选「不指定」时不传 timestamp_granularities[]，兼容不支持该参数的转写接口。">
+              <Segmented<'default' | 'on' | 'off'>
+                ariaLabel="分段时间戳"
+                disabled={saving}
+                value={form.audioTimestamps === null ? 'default' : form.audioTimestamps ? 'on' : 'off'}
+                options={[
+                  { value: 'default', label: '不指定' },
+                  { value: 'on', label: '开启' },
+                  { value: 'off', label: '关闭' }
+                ]}
+                onChange={(v) => patch({ audioTimestamps: v === 'default' ? null : v === 'on' })}
+              />
+            </SettingsRow>
+            <ExtraParamsRow
+              value={form.mediaExtraParams}
+              disabled={saving}
+              placeholder='例如 {"temperature": 0, "prompt": "专业术语提示"}'
+              onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+            />
+          </>
+        )}
       </SettingsGroup>}
 
       {testResult || caps || error ? (
@@ -612,5 +1082,102 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
         </div>
       ) : null}
     </Dialog>
+  )
+}
+
+interface PresetTextInputProps {
+  ariaLabel: string
+  value: string
+  placeholder: string
+  disabled?: boolean
+  presets: readonly { value: string; label: string }[]
+  onChange: (value: string) => void
+  onSubmit?: (event: KeyboardEvent<HTMLInputElement>) => void
+}
+
+function PresetTextInput({
+  ariaLabel,
+  value,
+  placeholder,
+  disabled,
+  presets,
+  onChange,
+  onSubmit
+}: PresetTextInputProps): JSX.Element {
+  const uniquePresets = useMemo(() => {
+    const seen = new Set<string>()
+    return presets.filter(item => {
+      if (seen.has(item.value)) return false
+      seen.add(item.value)
+      return true
+    })
+  }, [presets])
+
+  return (
+    <div className="media-preset-field">
+      <input
+        className="field__input sg__input sg__input--wide"
+        aria-label={ariaLabel}
+        disabled={disabled}
+        value={value}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onSubmit}
+      />
+      <div className="chip-row media-preset-field__chips">
+        {uniquePresets.map((preset) => {
+          const active = value.trim() === preset.value
+          return (
+            <button
+              key={preset.value}
+              type="button"
+              className={`chip${active ? ' chip--active' : ''}`}
+              disabled={disabled}
+              aria-pressed={active}
+              onClick={() => onChange(active ? '' : preset.value)}
+            >
+              {preset.label}
+            </button>
+          )
+        })}
+        {value.trim() ? (
+          <button
+            type="button"
+            className="chip"
+            disabled={disabled}
+            onClick={() => onChange('')}
+          >
+            清空
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+interface ExtraParamsRowProps {
+  value: string
+  disabled?: boolean
+  placeholder: string
+  onChange: (value: string) => void
+}
+
+function ExtraParamsRow({ value, disabled, placeholder, onChange }: ExtraParamsRowProps): JSX.Element {
+  return (
+    <SettingsRow
+      label="自定义额外参数（JSON）"
+      description="选填。以 JSON 对象透传厂商专有字段（如 guidance_scale、cfg_scale 等）；留空不传，禁止覆盖鉴权或文件字段。"
+    >
+      <textarea
+        className="field__input sg__input sg__input--wide media-extra-params-input"
+        aria-label="自定义额外参数 JSON"
+        rows={3}
+        disabled={disabled}
+        value={value}
+        placeholder={placeholder}
+        spellCheck={false}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </SettingsRow>
   )
 }

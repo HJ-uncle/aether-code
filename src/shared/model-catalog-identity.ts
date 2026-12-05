@@ -1,8 +1,8 @@
-import { isImageModel, type ModelIdentity } from './model-kind'
+import { isChatModel, type ModelIdentity } from './model-kind'
 
 export interface CatalogConnection extends ModelIdentity { id: string; provider: string }
 
-const ordinaryChat = (model: CatalogConnection): boolean => !model.provider.startsWith('gateway:') && !isImageModel(model)
+const ordinaryChat = (model: CatalogConnection): boolean => !model.provider.startsWith('gateway:') && isChatModel(model)
 
 /** Only an unambiguous ordinary chat model still uses its upstream name as a selection value. */
 export function selectionValue(model: CatalogConnection, catalog: readonly CatalogConnection[] = []): string {
@@ -11,7 +11,7 @@ export function selectionValue(model: CatalogConnection, catalog: readonly Catal
   return shared ? model.id : model.modelId
 }
 
-/** A bare legacy name can identify one ordinary chat connection. Image connections require their saved ID. */
+/** A bare legacy name can identify one ordinary chat connection. Media connections require their saved ID. */
 export function matchCatalogConnection<T extends CatalogConnection>(models: readonly T[], reference: string): { model?: T; needsSelection: boolean } {
   if (!reference) return { needsSelection: false }
   const exact = models.filter(item => item.id === reference)
@@ -20,6 +20,6 @@ export function matchCatalogConnection<T extends CatalogConnection>(models: read
   const ordinary = named.filter(ordinaryChat)
   if (ordinary.length === 1) return { model: ordinary[0], needsSelection: false }
   // Older gateway text runs can use the upstream name when it identifies exactly one connection.
-  if (named.length === 1 && !isImageModel(named[0])) return { model: named[0], needsSelection: false }
+  if (named.length === 1 && isChatModel(named[0])) return { model: named[0], needsSelection: false }
   return { needsSelection: named.length > 0 }
 }

@@ -1,5 +1,105 @@
 /** Output routing is independent of what a model can accept as input. */
-export type ModelKind = 'chat' | 'image'
+export type ModelKind = 'chat' | 'image' | 'video' | 'audio'
+
+export type VideoProtocol = 'fal-queue'
+export type AudioProtocol = 'elevenlabs-tts' | 'openai-audio-transcription'
+export type VideoOperation = 'image-to-video' | 'text-to-video' | 'first-last-frame-to-video'
+export type AudioOperation = 'text-to-speech' | 'audio-transcription'
+export type VideoDuration = string
+export type VideoAspectRatio = string
+export type VideoResolution = string
+export type AudioOutputFormat = string
+export type AudioTranscriptionFormat = string
+export type ImageSizeOption = string
+export type ModelVerificationLevel = 'inferred' | 'connection_verified' | 'live_tested'
+
+export interface VideoMediaConfig {
+  protocol: VideoProtocol
+  operation: VideoOperation
+  duration?: VideoDuration
+  aspectRatio?: VideoAspectRatio
+  resolution?: VideoResolution
+  generateAudio?: boolean
+  seed?: number
+  extraParams?: Record<string, unknown>
+}
+
+export interface AudioMediaConfig {
+  protocol: AudioProtocol
+  operation: AudioOperation
+  voiceId?: string
+  outputFormat?: AudioOutputFormat
+  languageCode?: string
+  speed?: number
+  responseFormat?: AudioTranscriptionFormat
+  timestamps?: boolean
+  extraParams?: Record<string, unknown>
+}
+
+export interface ImageMediaConfig {
+  aspectRatio?: string
+  size?: ImageSizeOption
+  quality?: string
+  seed?: number
+  extraParams?: Record<string, unknown>
+}
+
+export interface DeclaredMediaOperationCapability {
+  operation: VideoOperation | AudioOperation | 'image-generation' | 'image-edit'
+  durations?: VideoDuration[]
+  aspectRatios?: VideoAspectRatio[]
+  resolutions?: VideoResolution[]
+  outputFormats?: AudioOutputFormat[]
+  responseFormats?: AudioTranscriptionFormat[]
+  supportsGenerateAudio?: boolean
+  supportsSeed?: boolean
+  supportsTimestamps?: boolean
+  requiredImageInputs?: number
+  maxImageInputs?: number
+}
+
+export interface DeclaredMediaCapabilities {
+  protocol: string
+  operations: DeclaredMediaOperationCapability[]
+}
+
+export const VIDEO_ENDPOINT_BY_OPERATION: Record<VideoOperation, string> = {
+  'image-to-video': 'fal-ai/veo3.1/image-to-video',
+  'text-to-video': 'fal-ai/veo3.1',
+  'first-last-frame-to-video': 'fal-ai/veo3.1/first-last-frame-to-video'
+}
+
+export const VIDEO_OPERATION_CONSTRAINTS: Record<VideoOperation, {
+  durations: VideoDuration[]
+  aspectRatios: VideoAspectRatio[]
+  resolutions: VideoResolution[]
+  supportsGenerateAudio: boolean
+  supportsSeed: boolean
+}> = {
+  'image-to-video': {
+    durations: ['4s', '6s', '8s'],
+    aspectRatios: ['auto', '16:9', '9:16'],
+    resolutions: ['720p', '1080p'],
+    supportsGenerateAudio: true,
+    supportsSeed: true
+  },
+  'text-to-video': {
+    durations: ['4s', '6s', '8s'],
+    aspectRatios: ['16:9', '9:16'],
+    resolutions: ['720p', '1080p'],
+    supportsGenerateAudio: true,
+    supportsSeed: true
+  },
+  'first-last-frame-to-video': {
+    durations: ['4s', '6s', '8s'],
+    aspectRatios: ['auto', '16:9', '9:16'],
+    resolutions: ['720p', '1080p'],
+    supportsGenerateAudio: true,
+    supportsSeed: true
+  }
+}
+
+export type MediaModelConfig = VideoMediaConfig | AudioMediaConfig | ImageMediaConfig
 
 export interface ImageRequestRequirement {
   requiredModelKind?: 'image'
@@ -12,10 +112,32 @@ export function isImageHostId(value: unknown): value is string {
 }
 export type ModelIdentity = { modelId: string; modelKind?: ModelKind }
 
+export function modelKindOf(model: ModelIdentity): ModelKind {
+  if (model.modelKind === 'chat' || model.modelKind === 'image' || model.modelKind === 'video' || model.modelKind === 'audio') {
+    return model.modelKind
+  }
+  return /^(?:gpt-image(?:-|$)|dall-e-[23]$|chatgpt-image-latest$)/i.test(model.modelId) ? 'image' : 'chat'
+}
+
+export function isChatModel(model: ModelIdentity): boolean {
+  return modelKindOf(model) === 'chat'
+}
+
 /** Legacy records and Codex catalogs without an output declaration only use known image-only families. */
 export function isImageModel(model: ModelIdentity): boolean {
-  if (model.modelKind) return model.modelKind === 'image'
-  return /^(?:gpt-image(?:-|$)|dall-e-[23]$|chatgpt-image-latest$)/i.test(model.modelId)
+  return modelKindOf(model) === 'image'
+}
+
+export function isVideoModel(model: ModelIdentity): boolean {
+  return modelKindOf(model) === 'video'
+}
+
+export function isAudioModel(model: ModelIdentity): boolean {
+  return modelKindOf(model) === 'audio'
+}
+
+export function isMediaModel(model: ModelIdentity): boolean {
+  return modelKindOf(model) !== 'chat'
 }
 
 export const IMAGE_REFERENCE_ACCEPT = 'image/png,image/jpeg,image/webp'
@@ -81,17 +203,26 @@ export function isImageConnectionRef(value: unknown): value is string {
 }
 
 export const IMAGE_ENGINE_UPDATE_REQUIRED = '当前引擎不支持图像生成，请更新配套引擎后再试。'
+export const MULTIMODAL_ENGINE_UPDATE_REQUIRED = '当前引擎不支持视频或音频模型配置，请更新配套引擎后再试。'
 
 /** The updated model API declares a kind even for old database entries. A name alone cannot prove the host can generate. */
 export function requiresImageEngineUpgrade(model: { modelId: string; modelKind?: unknown }): boolean {
-  return model.modelKind !== 'image' && model.modelKind !== 'chat' && isImageModel({ modelId: model.modelId })
+  return model.modelKind !== 'image' && model.modelKind !== 'chat' && model.modelKind !== 'video' && model.modelKind !== 'audio' && isImageModel({ modelId: model.modelId })
 }
 
 export function groupModelsByKind<T extends ModelIdentity>(models: readonly T[]): { kind: ModelKind; label: string; models: T[] }[] {
-  const chat: T[] = [], image: T[] = []
-  for (const model of models) (isImageModel(model) ? image : chat).push(model)
+  const chat: T[] = [], image: T[] = [], video: T[] = [], audio: T[] = []
+  for (const model of models) {
+    const kind = modelKindOf(model)
+    if (kind === 'image') image.push(model)
+    else if (kind === 'video') video.push(model)
+    else if (kind === 'audio') audio.push(model)
+    else chat.push(model)
+  }
   return [
     { kind: 'chat' as const, label: '对话模型', models: chat },
-    { kind: 'image' as const, label: '图像生成模型', models: image }
+    { kind: 'image' as const, label: '图像生成模型', models: image },
+    { kind: 'video' as const, label: '视频生成模型', models: video },
+    { kind: 'audio' as const, label: '音频模型', models: audio }
   ].filter(group => group.models.length)
 }

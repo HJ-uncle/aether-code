@@ -30,8 +30,8 @@ test('能看图不等于能出图：四个历史图像 ID 和自定义图片输�
   const request = buildModelGatewayImportRequest(document, credentials, { [key]: ['studio-draw'] })
   expect(request.document.gateways[0].models.find(row => row.modelId === 'studio-draw')?.modelKind).toBe('image')
   expect(request.models[key]).toEqual(['studio-draw'])
-  const malformed = { ...document, gateways: [{ ...document.gateways[0], models: [{ modelId: 'unknown', modelKind: 'video' }] }] }
-  expect(() => parseModelGatewayDraft(malformed)).toThrow(/modelKind.*chat 或 image/)
+  const malformed = { ...document, gateways: [{ ...document.gateways[0], models: [{ modelId: 'unknown', modelKind: '3d' }] }] }
+  expect(() => parseModelGatewayDraft(malformed)).toThrow(/modelKind.*chat、image、video 或 audio/)
 })
 
 test('手动改成出图模型不提交对话预算或能力，无法从名字推断的别名和显式对话修正不丢失', () => {
@@ -117,4 +117,95 @@ test('手动添加默认 Images；修改调用模型和切回 Images 各写其�
   expect(buildModelUpdate(responses, { ...initialModelForm(responses), imageHostModel: null })).toEqual({ imageHostModel: null })
   expect(buildModelUpdate(responses, { ...initialModelForm(responses), modelKind: 'chat' })).not.toHaveProperty('imageHostModel')
   expect(imageHostProblem('draw', 'draw')).toContain('必须是对话模型'); expect(imageHostProblem('draw', '')).toContain('请填写')
+})
+
+test('四类模型高级参数与端点约束：图像尺寸、视频端点画幅/seed 校验、音频转写格式与时间戳', () => {
+  const imageSaved: EngineModel = {
+    id: 'img-adv',
+    tenantId: 't',
+    provider: 'custom',
+    modelId: 'gpt-image-1',
+    modelKind: 'image',
+    apiKey: '...1234',
+    baseUrl: 'https://fixture.invalid/v1',
+    isEnabled: true,
+    createdAt: 1,
+    updatedAt: 1,
+    mediaConfig: { aspectRatio: '16:9', size: '1536x1024', quality: 'high' },
+  }
+  const imgForm = initialModelForm(imageSaved)
+  expect(imgForm.imageSize).toBe('1536x1024')
+  expect(imgForm.imageAspectRatio).toBe('16:9')
+  expect(imgForm.imageQuality).toBe('high')
+  expect(buildModelUpdate(imageSaved, {
+    ...imgForm,
+    imageSize: '2048x1152',
+    imageQuality: 'hd',
+    imageSeed: '7',
+    mediaExtraParams: '{"style": "vivid"}'
+  })).toEqual({
+    mediaConfig: {
+      aspectRatio: '16:9',
+      size: '2048x1152',
+      quality: 'hd',
+      seed: 7,
+      extraParams: { style: 'vivid' }
+    },
+  })
+
+  const videoSaved: EngineModel = {
+    id: 'vid-adv',
+    tenantId: 't',
+    provider: 'fal',
+    modelId: 'fal-ai/veo3.1/image-to-video',
+    modelKind: 'video',
+    apiKey: '...1234',
+    baseUrl: 'https://queue.fal.run',
+    isEnabled: true,
+    createdAt: 1,
+    updatedAt: 1,
+    mediaConfig: { protocol: 'fal-queue', operation: 'image-to-video', aspectRatio: 'auto', duration: '4s', resolution: '720p', generateAudio: false },
+  }
+  const t2vUpdate = buildModelUpdate(videoSaved, {
+    ...initialModelForm(videoSaved),
+    videoOperation: 'text-to-video',
+    videoAspectRatio: '21:9',
+    videoDuration: '10s',
+    videoResolution: '480p',
+    videoGenerateAudio: null,
+    videoSeed: '42',
+    mediaExtraParams: '{"cfg_scale": 0.6}',
+  })
+  // Custom free-form values are preserved verbatim without forced enum clamping; null generateAudio omits the field
+  expect(t2vUpdate.mediaConfig).toEqual({
+    protocol: 'fal-queue',
+    operation: 'text-to-video',
+    aspectRatio: '21:9',
+    duration: '10s',
+    resolution: '480p',
+    seed: 42,
+    extraParams: { cfg_scale: 0.6 },
+  })
+  expect(() => buildModelUpdate(videoSaved, { ...initialModelForm(videoSaved), videoSeed: '-5' })).toThrow(/随机种子/)
+
+  const audioSaved: EngineModel = {
+    id: 'aud-stt',
+    tenantId: 't',
+    provider: 'openai',
+    modelId: 'whisper-1',
+    modelKind: 'audio',
+    apiKey: '...1234',
+    baseUrl: 'https://api.openai.com/v1',
+    isEnabled: true,
+    createdAt: 1,
+    updatedAt: 1,
+    mediaConfig: { protocol: 'openai-audio-transcription', operation: 'audio-transcription', responseFormat: 'verbose_json', timestamps: true },
+  }
+  const sttForm = initialModelForm(audioSaved)
+  expect(sttForm.audioProtocol).toBe('openai-audio-transcription')
+  expect(sttForm.audioResponseFormat).toBe('verbose_json')
+  expect(sttForm.audioTimestamps).toBe(true)
+  expect(buildModelUpdate(audioSaved, { ...sttForm, audioResponseFormat: 'srt', audioTimestamps: false })).toEqual({
+    mediaConfig: { protocol: 'openai-audio-transcription', operation: 'audio-transcription', responseFormat: 'srt', timestamps: false },
+  })
 })

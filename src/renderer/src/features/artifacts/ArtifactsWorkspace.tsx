@@ -1,10 +1,12 @@
-import { useMemo, useState, useSyncExternalStore, type JSX } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore, type JSX } from 'react'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
+import { listMediaAssets, type MediaAssetRecord } from '@renderer/core/engine/media'
 import { Icon } from '@renderer/ui/icons'
 import { Select } from '@renderer/ui/Select'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { SessionArtifacts, type SessionArtifactsProps } from './SessionArtifacts'
 import { FinalResult } from './FinalResult'
+import { MediaAssetPlayer } from './MediaAssetPlayer'
 import { sessionFinalResultCatalog, type FinalResultSelection } from './final-results'
 import { finalResultPreviewFormat, publishedMediaFormat } from './final-result-preview-format'
 import './final-result.css'
@@ -22,6 +24,35 @@ export function ArtifactsWorkspace(props: ArtifactsWorkspaceProps): JSX.Element 
 function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspaceProps): JSX.Element {
   const { sessionId, messages, selection, active = true } = props
   const catalog = useMemo(() => sessionFinalResultCatalog(messages, sessionId), [messages, sessionId])
+  const [mediaAssets, setMediaAssets] = useState<MediaAssetRecord[]>([])
+  const [mediaVersion, setMediaVersion] = useState(0)
+  const [viewMediaDeliverables, setViewMediaDeliverables] = useState(false)
+  const [viewFallbackChanges, setViewFallbackChanges] = useState(false)
+  useEffect(() => {
+    const onUpdated = (event: Event): void => {
+      const detail = (event as CustomEvent<{ sessionId?: string }>).detail
+      if (!detail?.sessionId || detail.sessionId === sessionId) {
+        setMediaVersion(v => v + 1)
+      }
+    }
+    window.addEventListener('aether:media-assets-updated', onUpdated)
+    return () => window.removeEventListener('aether:media-assets-updated', onUpdated)
+  }, [sessionId])
+  useEffect(() => {
+    if (!active || !props.ready) return
+    let mounted = true
+    const source = getEngineSource()
+    void listMediaAssets(sessionId)
+      .then(list => {
+        if (mounted && source === getEngineSource()) {
+          setMediaAssets(list.filter(a => a.kind === 'video' || a.kind === 'audio'))
+        }
+      })
+      .catch(() => {
+        if (mounted && source === getEngineSource()) setMediaAssets([])
+      })
+    return () => { mounted = false }
+  }, [active, props.ready, sessionId, mediaVersion])
   const requestKey = JSON.stringify(finalSelection?.sessionId === sessionId ? finalSelection : null)
   const reviewKey = JSON.stringify(selection?.sessionId === sessionId ? selection : null)
   const [dismissedReview, setDismissedReview] = useState('')
@@ -51,22 +82,62 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
   // an empty final-delivery panel. The change ledger remains the source of
   // truth here; it is deliberately labelled as file changes rather than as a
   // fabricated final delivery.
-  if (!requested && !catalog.current && !catalog.results.length) return <section className="work-artifacts-workspace work-artifacts-workspace--changes-fallback"
-    aria-label="本会话成果" data-final-result-fallback="changes">
-    <SessionArtifacts {...props} />
-  </section>
+  if (!requested && !catalog.current && !catalog.results.length) {
+    if (mediaAssets.length > 0 && !viewFallbackChanges) {
+      return <section className="work-artifacts-workspace" aria-label="本会话成果" data-final-result-session={sessionId} data-media-deliverables="true">
+        <header className="work-artifacts-workspace__toolbar">
+          <span className="work-artifacts-workspace__mode">媒体成片与音视频成果</span>
+          <span>{mediaAssets.length} 项</span>
+          <button type="button" className="btn btn--sm" onClick={() => setViewFallbackChanges(true)}>查看文件改动</button>
+        </header>
+        <div className="work-artifacts-workspace__media-list">
+          {mediaAssets.map(asset => (
+            <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} />
+          ))}
+        </div>
+      </section>
+    }
+    return <section className="work-artifacts-workspace work-artifacts-workspace--changes-fallback"
+      aria-label="本会话成果" data-final-result-fallback="changes">
+      {mediaAssets.length > 0 && (
+        <header className="work-artifacts-workspace__toolbar">
+          <span className="work-artifacts-workspace__mode">工作区文件改动</span>
+          <button type="button" className="btn btn--sm btn--primary" onClick={() => setViewFallbackChanges(false)}>
+            音视频成果 ({mediaAssets.length})
+          </button>
+        </header>
+      )}
+      <SessionArtifacts {...props} />
+    </section>
+  }
   const options = [{ value: '', label: defaultResult && defaultResult.runId === catalog.current?.runId ? '本轮成果' : '最近成果', description: defaultResult ? `${defaultResult.items.length} 个交付物` : '本轮尚未发布交付物' },
     ...catalog.results.filter(entry => entry.runId !== defaultResult?.runId).map(entry => ({ value: entry.runId,
       label: new Date(entry.publishedAt).toLocaleString(),
       description: entry.items.length ? entry.items.map(file => file.name).join('、') : '本轮仅有文字回复' }))]
-  const selectRun = (runId: string): void => setChoice({ requestKey, deliveryKey: catalog.deliveryKey, runId: runId || defaultResult?.runId || '' })
+  const selectRun = (runId: string): void => { setViewMediaDeliverables(false); setChoice({ requestKey, deliveryKey: catalog.deliveryKey, runId: runId || defaultResult?.runId || '' }) }
   return <section className="work-artifacts-workspace" aria-label="本会话成果" data-final-result-session={sessionId}>
     <header className="work-artifacts-workspace__toolbar">
       <span className="work-artifacts-workspace__mode">交付成果</span>
       <Select ariaLabel="选择交付轮次" value={result?.runId === defaultResult?.runId ? '' : result?.runId ?? ''} options={options} onChange={selectRun} disabled={!active} />
       <span>{result?.items.length ?? 0} 个交付物</span>
+      {mediaAssets.length > 0 && (
+        <button
+          type="button"
+          className={`btn btn--sm${viewMediaDeliverables ? ' btn--primary' : ''}`}
+          onClick={() => setViewMediaDeliverables(v => !v)}
+          data-testid="toggle-media-deliverables"
+        >
+          音视频成果 ({mediaAssets.length})
+        </button>
+      )}
     </header>
-    {result?.items.length ? <div className="work-artifacts-workspace__split">
+    {viewMediaDeliverables && mediaAssets.length > 0 ? (
+      <div className="work-artifacts-workspace__media-list">
+        {mediaAssets.map(asset => (
+          <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} />
+        ))}
+      </div>
+    ) : result?.items.length ? <div className="work-artifacts-workspace__split">
       <nav className="work-artifacts-workspace__files" data-scroll-axis="x" aria-label="本轮交付物">
         {result.items.map(entry => <button key={entry.id} type="button" data-final-result-item={entry.id} aria-current={entry.id === item?.id ? 'true' : undefined}
           title={entry.path} disabled={!active} onClick={() => setChoice({ requestKey, deliveryKey: catalog.deliveryKey, runId: result.runId, itemId: entry.id })}>

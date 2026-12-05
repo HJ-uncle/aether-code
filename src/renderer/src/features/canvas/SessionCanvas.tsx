@@ -18,6 +18,7 @@ import { FinalResult as FinalResultPreview } from '../artifacts/FinalResult'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { canvasImageLinks, centerCamera, fitCamera, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
 import { canvasEdgePath } from './canvas-edge'
+import { CanvasMediaWorkflow } from './CanvasMediaWorkflow'
 import './session-canvas.css'
 
 type Size = { width: number; height: number }
@@ -156,13 +157,16 @@ function NoteContents({ board, node, visible, selected, onRemove, onPrepare }: {
 }
 
 /** Drag and wheel previews belong to the viewport. Commit only the finished motion so moving a pointer doesn't continually serialize every note. */
-export function SessionCanvas({ board, messages, onPrepare, onAttach, imageEditBaseStatus, mediaReady }: {
-  board: CanvasBoard; messages: readonly ChatMessage[]; onPrepare: (text: string) => void
+export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach, imageEditBaseStatus, mediaReady }: {
+  board: CanvasBoard; sessionId: string; messages: readonly ChatMessage[]; onPrepare: (text: string) => void
   onAttach: (result: FinalResult, role?: 'base') => Promise<void>; imageEditBaseStatus: 'checking' | 'supported' | 'unavailable'; mediaReady: boolean
 }): JSX.Element {
   const state = useSyncExternalStore(board.subscribe, board.snapshot)
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [openedMedia, setOpenedMedia] = useState<{ board: CanvasBoard; source: number; id: string } | null>(null)
+  const [workflowOpen, setWorkflowOpen] = useState(false)
+  const [pendingWorkflowImport, setPendingWorkflowImport] = useState<CanvasImage | null>(null)
+  const canvasImages = useMemo(() => state.nodes.filter((n): n is CanvasImage => n.kind === 'image'), [state.nodes])
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [decoded, setDecoded] = useState<{ board: CanvasBoard; key: string; size: Size }>()
   const onDecode = useCallback((node: CanvasImage, image: HTMLImageElement): void => {
@@ -183,7 +187,7 @@ export function SessionCanvas({ board, messages, onPrepare, onAttach, imageEditB
   const [undoBoard, setUndoBoard] = useState<CanvasBoard | null>(null)
   const [previousBoard, setPreviousBoard] = useState(board)
   if (previousBoard !== board) {
-    setPreviousBoard(board); setPreview(null); setDragging(false); setUndoBoard(null); setMenu(null); setExpandedId(null)
+    setPreviousBoard(board); setPreview(null); setDragging(false); setUndoBoard(null); setMenu(null); setExpandedId(null); setPendingWorkflowImport(null)
   }
   const activeMedia = openedMedia?.board === board && openedMedia.source === source && mediaReady
     ? state.nodes.find((node): node is CanvasMedia => node.kind === 'media' && node.id === openedMedia.id) : undefined
@@ -424,9 +428,11 @@ export function SessionCanvas({ board, messages, onPrepare, onAttach, imageEditB
       width={size.width} height={size.height} onClose={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }} />}
     <div className="session-canvas__tools" role="group" aria-label="画布工具">
       <button type="button" className="session-canvas__add" onClick={addNote} aria-label="添加便签" title="添加便签"><Icon name="file-plus-outline" size={16} /><span>添加便签</span></button>
+      <button type="button" className="session-canvas__add" onClick={() => setWorkflowOpen(open => !open)} aria-pressed={workflowOpen} aria-label="短片工作流" title="打开短片执行图与时间线" data-testid="toggle-canvas-workflow"><Icon name="sparkles" size={15} /><span>短片工作流</span></button>
       {state.nodes.length > 1 && <button type="button" aria-label="整理排列" title="自动排列画布上的内容" onClick={() => { board.arrange(); fit() }}><Icon name="sort" size={16} /></button>}
       {undoBoard === board && <button type="button" aria-label="撤销移除" title="撤销移除" onClick={undo}><Icon name="undo" size={16} /></button>}
     </div>
+    {workflowOpen && <CanvasMediaWorkflow key={JSON.stringify([source, sessionId])} sessionId={sessionId} canvasImages={canvasImages} pendingImport={pendingWorkflowImport} onConsumedImport={() => setPendingWorkflowImport(null)} onClose={() => setWorkflowOpen(false)} />}
     {expandedId && <CanvasImageViewer key={expandedId} board={board} initialId={expandedId} onClose={() => setExpandedId(null)} />}
     {activeMedia && <Dialog title={activeMedia.result.items[0].name} width={activeMedia.format === 'mp4' ? 960 : 560}
       className={activeMedia.format === 'wav' ? 'modal--final-result-file modal--canvas-audio' : 'modal--final-result-file'}
@@ -440,6 +446,7 @@ export function SessionCanvas({ board, messages, onPrepare, onAttach, imageEditB
           disabled: imageEditBaseStatus !== 'supported' || !isImageReferenceMime(menu.node.result.items[0].mimeType),
           hint: imageEditBaseStatus === 'checking' ? '正在确认' : imageEditBaseStatus === 'unavailable' ? '当前引擎未确认支持' : undefined,
           onSelect: () => { void onAttach(menu.node.result, 'base') } },
+        { id: 'to-workflow', label: '导入短片工作流', icon: <Icon name="sparkles" size={15} />, onSelect: () => { setPendingWorkflowImport(menu.node); setWorkflowOpen(true) } },
         { id: 'view', label: '查看原图', icon: <Icon name="magnify" size={15} />, onSelect: () => setExpandedId(menu.node.id) },
         { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(menu.node.id) }
       ]} />}

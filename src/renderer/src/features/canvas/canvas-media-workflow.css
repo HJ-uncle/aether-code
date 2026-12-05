@@ -1,0 +1,435 @@
+.media-asset-player {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  min-width: 0;
+}
+
+.media-asset-player--compact {
+  padding: var(--space-2);
+  gap: 6px;
+}
+
+.media-asset-player__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.media-asset-player__title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.media-asset-player__title strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-asset-player__title span {
+  font-size: 11px;
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-asset-player__stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+
+.media-asset-player__stage video {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  background: var(--bg-inset);
+}
+
+.media-asset-player--compact .media-asset-player__stage video {
+  max-height: 180px;
+}
+
+.media-asset-player__stage audio {
+  width: 100%;
+  margin: 6px 8px;
+}
+
+.media-asset-player__stage img {
+  display: block;
+  max-width: 100%;
+  max-height: 200px;
+  object-fit: contain;
+}
+
+.media-asset-player__status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-3);
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+
+/* ── Canvas Short-Film Workflow Drawer ──────────────────────────────────── */
+
+.canvas-workflow {
+  position: absolute;
+  inset: 52px 12px 12px 12px;
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--material-border);
+  border-radius: var(--radius);
+  background: var(--material-bg-solid);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+}
+
+.canvas-workflow__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-surface);
+  flex: none;
+}
+
+.canvas-workflow__header-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.canvas-workflow__header-title strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-strong);
+}
+
+.canvas-workflow__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  background: var(--bg-hover);
+  color: var(--fg-muted);
+}
+
+.canvas-workflow__badge--warn {
+  background: color-mix(in srgb, var(--task-label-orange) 18%, transparent);
+  color: var(--task-label-orange);
+}
+
+.canvas-workflow__badge--ok {
+  background: color-mix(in srgb, var(--task-label-green) 18%, transparent);
+  color: var(--task-label-green);
+}
+
+.canvas-workflow__badge--danger {
+  background: var(--danger-soft);
+  color: var(--danger-fg);
+}
+
+.canvas-workflow__tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.canvas-workflow__tab {
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.canvas-workflow__tab.is-active {
+  background: var(--bg-selected);
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+}
+
+.canvas-workflow__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.canvas-workflow__banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 12px;
+  color: var(--fg);
+}
+
+.canvas-workflow__banner--warn {
+  border-color: color-mix(in srgb, var(--task-label-orange) 45%, var(--border));
+  background: color-mix(in srgb, var(--task-label-orange) 10%, var(--bg-surface));
+}
+
+.canvas-workflow__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-workflow__section-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.canvas-workflow__nodes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+}
+
+.canvas-workflow__node {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  min-width: 0;
+}
+
+.canvas-workflow__node.is-stale {
+  border-color: color-mix(in srgb, var(--task-label-orange) 60%, var(--border));
+}
+
+.canvas-workflow__node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.canvas-workflow__node-head input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--fg-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.canvas-workflow__node-head input:focus {
+  border-color: var(--border-strong);
+  background: var(--bg-input);
+  outline: none;
+}
+
+.canvas-workflow__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.canvas-workflow__field textarea,
+.canvas-workflow__field input,
+.canvas-workflow__field select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: var(--bg-input);
+  color: var(--fg-strong);
+  font: 12px/1.45 var(--font-ui);
+}
+
+.canvas-workflow__field textarea {
+  min-height: 60px;
+  resize: vertical;
+}
+
+.canvas-workflow__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-workflow__edge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvas-workflow__edge-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  font-size: 12px;
+}
+
+.canvas-workflow__edge-builder {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  align-items: end;
+  padding: 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.canvas-workflow__timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.canvas-workflow__timeline-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-size: 12px;
+}
+
+.canvas-workflow__timeline-item.is-drag-over {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.canvas-workflow__drag-handle {
+  cursor: grab;
+  color: var(--fg-muted);
+  user-select: none;
+  padding: 0 4px;
+}
+
+.canvas-workflow__param-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 6px;
+}
+
+.canvas-workflow__structured-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--fg);
+}
+
+.canvas-workflow__structured-preview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-height: 120px;
+  overflow: auto;
+}
+
+.canvas-workflow__reconcile-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--danger-fg);
+  background: var(--danger-soft);
+  font-size: 12px;
+}
+
+.canvas-workflow__timeline-item input[type='number'] {
+  width: 78px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 6px;
+  background: var(--bg-input);
+  color: var(--fg-strong);
+  font-size: 12px;
+}
+
+.canvas-workflow__timeline-item select {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px 6px;
+  background: var(--bg-input);
+  color: var(--fg-strong);
+  font-size: 12px;
+}
+
+.canvas-workflow__error {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--danger-soft);
+  color: var(--danger-fg);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.work-artifacts-workspace__media-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  overflow: auto;
+}
