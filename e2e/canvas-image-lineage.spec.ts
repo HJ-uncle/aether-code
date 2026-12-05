@@ -1,7 +1,7 @@
 // Newly published edits must keep their actual source(s), including when pinned newest-first or restored after restart.
 import { expect, test } from '@playwright/test'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
-import { CanvasBoard, CanvasImageHistory, canvasImageLinks, MAX_CANVAS_NODES, type CanvasImage } from '../src/renderer/src/features/canvas/canvas-board'
+import { CanvasBoard, CanvasPublicationHistory, canvasImageLinks, MAX_CANVAS_NODES, type CanvasImage } from '../src/renderer/src/features/canvas/canvas-board'
 
 class BoardStorage implements Storage {
   writes = 0
@@ -89,7 +89,7 @@ const chain = (): FinalResult[] => {
   return [a, b, publish(30, '合成成品', 'c', [asset('合成时的底图', 'b', b), asset('上传的瓶子', 'd')])]
 }
 test('仅加入合成成品一次：补全已读来源、保留上传、不加载无关同像素图片，只保存和定位一次', () => {
-  const [a, b, c] = chain(), disk = new BoardStorage(), board = new CanvasBoard(disk, 'owner', 'room'), history = new CanvasImageHistory('room')
+  const [a, b, c] = chain(), disk = new BoardStorage(), board = new CanvasBoard(disk, 'owner', 'room'), history = new CanvasPublicationHistory('room')
   history.observe([a, publish(4, '同像素但独立的图片', 'a'), b].map(asMessage))
   history.observe([asMessage(c)]) // Earlier turns disappeared through pagination, not withdrawal.
   let notified = 0; board.subscribe(() => notified++)
@@ -123,7 +123,7 @@ test('未加载、来源错配、时间倒置、跨会话或同名资产内容�
 test('已加载的回滚或部分撤回会替换原清单；翻页不会恢复旧来源，仍能使用直接快照', () => {
   const [a, b, c] = chain(), another = asset('同一次发布的其它图片', 'd')
   for (const change of [[asMessage({ ...b, items: [] })], [asMessage({ ...b, items: [another] })], [{ id: b.assistantMessageId }]]) {
-    const history = new CanvasImageHistory('room'), board = new CanvasBoard(new BoardStorage(), '', 'room')
+    const history = new CanvasPublicationHistory('room'), board = new CanvasBoard(new BoardStorage(), '', 'room')
     history.observe([asMessage(a), asMessage(b)]); history.observe(change); history.observe([asMessage(c)])
     board.addImage(c, c.items[0], undefined, history.values())
     expect(images(board)).toHaveLength(3)

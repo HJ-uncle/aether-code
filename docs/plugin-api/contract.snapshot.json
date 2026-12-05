@@ -170,7 +170,7 @@
   "sources": {
     "engine/src/api/http/plugin-capability-stream.ts": "87c804b11f19b31c0f6c4a19a120db611bca4452a8657877ecfd575ff50aa5d9",
     "engine/src/api/http/root-agent-events.ts": "974aeac388ac79bae095a455b54454e76854ad527525eeaf8288ec594fc35bce",
-    "engine/src/api/http/routes/chat.ts": "34b93585c272ac86e5609b32feb741732fe7fa7b85d6d9a51944fa9acec46f81",
+    "engine/src/api/http/routes/chat.ts": "a224447981f74f5274b5f3d2d8ffd485dab8df7afdd816960c1f4298912646a5",
     "engine/src/api/http/routes/plugins.ts": "4b1d7519d56e90e34bfd3bfba284eee6ecc40b547b6b15a9c937360a2466db69",
     "engine/src/api/http/routes/tools.ts": "222dfb95769bcd1849bb67eeab0ee9bd96c226b8efdd0fcd92ac80ff51f26992",
     "engine/src/api/http/server.ts": "d340aa5d1c2440d026e524135a3051e2da24ced7cb031f89edf06e6d77aec7b1",
@@ -236,7 +236,7 @@
     "engine/src/tools/subagent/subagent-tool.ts": "15388ce291f87ff877fd51fe5701e06558c15f8513cf0568be044c251ec56fc9",
     "engine/src/tools/workbench/bridge.ts": "50ff627ad6a1de5624060bed0e12e5119eb9a63c6043057c40fe7f0e4d5320f9",
     "engine/src/workspace/manager.ts": "eae837133f03da57bb9d4a851f27cc79dfe999a9626adf410107b623b8188ce1",
-    "frontend/src/main/engine/protocol.ts": "4355bd51f6a7c061aeb10b1c1de6b744fc60cb74a12ffcd45e62dc85afc2f0b8",
+    "frontend/src/main/engine/protocol.ts": "f7a1f7ef5a2630f72687ae016d48832c8e15e56f5c916022c17b7712ce15be59",
     "frontend/src/main/engine/request-timeout.ts": "9210d8884fcf6467fb0bb45b1974e2a6b3ee9d14892a0388e6188b77cfaecb5d",
     "frontend/src/main/index.ts": "8ae16087558e043b09e1cb936bd4e6e976ec6122de0b7836e9ceea0d6497313e",
     "frontend/src/main/ipc.ts": "3825d9526f63a05370952190ff98ae4080c2ca4e32b645435630de906ac7b67a",
@@ -263,7 +263,7 @@
     "frontend/src/renderer/src/features/browser/browser-store.ts": "d29d27661dbbd0eb074abd5edf32f295929af591a34dd77db220d4de54fe2b12",
     "frontend/src/renderer/src/features/browser/BrowserView.tsx": "09a89a8672f0768be6281ea66507389365694a022e676143064ac7b9b485e9de",
     "frontend/src/renderer/src/features/browser/PluginBrowserSurface.tsx": "4d433e5b759f51545420c692ea00d454f88daf3e08e45f453b298ab186df4b2c",
-    "frontend/src/renderer/src/features/composer/Composer.tsx": "7d2a40778d3ca13b8c4c933294bcd78bad96a20de1a1f5a6e89c94a285b39c8a",
+    "frontend/src/renderer/src/features/composer/Composer.tsx": "dbfc13f699f6b126c8af4bb50247cc8121a0b61d22523dbd7eb33965e56b94d0",
     "frontend/src/renderer/src/features/conversation/extension-message-events.ts": "a754a84edc34589d35f9e2ca2b276d2c0ea135c4af98a6d1ae62d2f91a219306",
     "frontend/src/renderer/src/features/conversation/MessageContent.tsx": "62899e60a1fbfbf9810d6eccd40560eec65b1cc0ce9666ff139e7f1a8ca9b1e9",
     "frontend/src/renderer/src/features/conversation/useExtensionMessageEvents.ts": "4c627c0682230a419c1813e56aed433198ad38b544e601874671b85f35b69f08",
@@ -310,7 +310,7 @@
     "frontend/src/renderer/src/features/workspace/CodePreview.tsx": "a74315a43aec3452055dd6beebd5cc10a334194e6ba895c324f694f875c481c0",
     "frontend/src/renderer/src/features/workspace/workspace-tabs.ts": "f84a36eac19e8c8b3c04c2d376300721e0fd4ed5a9704049549725412a3670ab",
     "frontend/src/renderer/src/features/workspace/WorkspacePanel.tsx": "cc0d502190345466ec95bf622fa3986e9770adbfd11e168341fda26880a6b78b",
-    "frontend/src/renderer/src/features/workspace/WorkspaceView.tsx": "136a55fbd08a727c04906e03d051c5418a3f248d8661e57c6c28a587a68ebc89",
+    "frontend/src/renderer/src/features/workspace/WorkspaceView.tsx": "1f5a5ae2767ac5b8c3a636c7e18b82a4dab363fdd7b5d560fa2d4eab05edc18e",
     "frontend/src/shared/plugin-contributions.ts": "024747bdcb78992efd47bc05b1f8cf90be91275e69d0fe8267bb4265a57448b6",
     "frontend/src/shared/plugin-host.ts": "bcd31330bda0ab41dc235a64cb00e5adfb2a8675676e29753183ba5ba72e644a",
     "frontend/src/shared/plugin-ui.ts": "dfd7beb293db071ea3cc4ee66d7e9cbb3cd9d2626026e62132940759672e6405"
@@ -324,7 +324,7 @@
     "content/manifest.html": "401ecac3e551c8c0bd99da44d5899e9944d4f5df4686fef12f348c9383f69b92",
     "content/native.html": "48c41dca31f14791149443352e5bcf899855b675347ea053712addbd179134a8",
     "content/overview.html": "75411c26335e2f5c651d745bcb6964a29cb69955f495892850cbaeea818405c6",
-    "content/page.html": "063f22b6fb5336f6f5fba6384aebbb7400fb880117b344d39975703dbac977b1",
+    "content/page.html": "6f20bc81ade401aef638425f167cd87891d76fc420fdb92ccf0aa1925a5a74f2",
     "content/permissions.html": "634d15b3347c36c838e0ed7d329b60ad3ce55eef0bc4451f01c6abee9c749a6b",
     "content/platform.html": "952a1407c617524250feda5e59c2ff7587a6d685c0d189620152c0ac5c2dc653",
     "maintenance.html": "5fb487c8cb16ff6df3431b522147ac2dde885d6c8767acd5a4baf8440507bf4e",
@@ -337,5 +337,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "aaf4224e4c67d87eedee6c8b9bc81721b63205952791303ee8a3324a86dd9f6c"
   },
-  "reviewedAt": "2026-12-04T07:19:08.982Z"
+  "reviewedAt": "2026-12-05T02:09:32.718Z"
 }

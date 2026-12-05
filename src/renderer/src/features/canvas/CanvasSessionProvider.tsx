@@ -1,5 +1,7 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
+import { isImageReferenceMime } from '@shared/model-kind'
+import { requireImageFeature } from '@renderer/core/engine/model-settings-request'
 import { getEngineSource, getEngineStorageKey } from '@renderer/core/engine/source'
 import { useModels } from '@renderer/core/engine/model-store'
 import { useApp } from '@renderer/core/app-context'
@@ -13,14 +15,16 @@ import { getSessionState } from '../sessions/state'
 import { openAppSettings } from '../settings/app-settings-navigation'
 import type { RootRun } from '@shared/root-run'
 import { legacyImagePrompt } from './legacy-image-prompts'
-import { type CanvasBoard, CanvasImageHistory, sessionCanvasBoard } from './canvas-board'
+import { type CanvasBoard, CanvasPublicationHistory, sessionCanvasBoard } from './canvas-board'
 
 interface CanvasActions {
   board: CanvasBoard
   sessionId: string
   pin: (result: FinalResult, item: FinalResultItem, size?: { width: number; height: number }) => void
+  revealMedia: (result: FinalResult, item: FinalResultItem) => void
   prepare: (text: string) => void
-  attach: (result: FinalResult) => Promise<void>
+  attach: (result: FinalResult, role?: 'base') => Promise<void>
+  imageEditBaseStatus: 'checking' | 'supported' | 'unavailable'
 }
 const CanvasContext = createContext<CanvasActions | null>(null)
 export const useSessionCanvas = (): CanvasActions | null => useContext(CanvasContext)
@@ -33,17 +37,28 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
   const board = useMemo(() => sessionId && controller.ready ? sessionCanvasBoard(localStorage, storage, sessionId) : null,
     [storage, sessionId, source, controller.ready])
   const current = useCallback(() => source === getEngineSource() && storage === getEngineStorageKey() && sessionId === getSessionState(storage).activeTaskId, [source, storage, sessionId])
-  const imageHistory = useMemo(() => board && sessionId ? new CanvasImageHistory(sessionId) : null, [board, sessionId, source])
+  const [baseCapability, setBaseCapability] = useState<{ source: number; supported: boolean }>()
+  const imageEditBaseStatus = baseCapability?.source !== source ? 'checking' : baseCapability.supported ? 'supported' : 'unavailable'
+  useEffect(() => {
+    if (!board) return
+    let current = true
+    const publish = (supported: boolean): void => {
+      if (current && source === getEngineSource()) setBaseCapability({ source, supported })
+    }
+    void requireImageFeature('imageEditBase', source).then(() => publish(true), () => publish(false))
+    return () => { current = false }
+  }, [board, source])
+  const publicationHistory = useMemo(() => board && sessionId ? new CanvasPublicationHistory(sessionId) : null, [board, sessionId, source])
   const seenPlans = useMemo(() => new Map<string, number>(), [board])
   useLayoutEffect(() => {
-    if (!board || !imageHistory || !controller.historyReady || !current()) return
+    if (!board || !publicationHistory || !controller.historyReady || !current()) return
     const runs = new Map<string, RootRun>()
     for (const message of controller.messages) {
       const run = message.run
       if (!run?.imageBatch || run.sessionId !== sessionId || (runs.get(run.runId)?.version ?? -1) >= run.version) continue
       runs.set(run.runId,run)
     }
-    if (imageHistory.observe(controller.messages)) board.syncImages(imageHistory)
+    if (publicationHistory.observe(controller.messages)) board.syncPublications(publicationHistory)
     for (const run of runs.values()) if (run.imageBatch && seenPlans.get(run.runId) !== run.version) {
       board.syncFrames(run.runId, run.imageBatch, run.status !== 'running' && run.status !== 'waiting'); seenPlans.set(run.runId, run.version)
     }
@@ -55,7 +70,7 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
         if (prompt) board.rememberPrompt(r, item, prompt)
       }
     }
-  }, [board, imageHistory, seenPlans, sessionId, current, controller.historyReady, controller.messages])
+  }, [board, publicationHistory, seenPlans, sessionId, current, controller.historyReady, controller.messages])
   const { loaded, loading, error: catalogError, refresh } = useModels()
   const choices = useMemo(() => controller.models.filter(canDelegateImages), [controller.models])
   // A text model and an image gateway can share the same upstream slug. Only a saved connection ID is an image choice.
@@ -76,17 +91,28 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
   const actions = useMemo<CanvasActions | null>(() => board && sessionId ? { board, sessionId,
     pin(result, item, size) {
       if (!current() || result.sessionId !== sessionId) return
-      try { board.addImage(result, item, size, imageHistory?.values()); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : '无法在画布中查看这张图。') }
+      try { board.addImage(result, item, size, publicationHistory?.values()); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : '无法在画布中查看这张图。') }
     },
-    async attach(result) {
+    revealMedia(result, item) {
+      if (!current() || result.sessionId !== sessionId) return
+      try { board.revealMedia(result, item); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : '无法在画布中查看这份媒体。') }
+    },
+    imageEditBaseStatus,
+    async attach(result, role) {
       const item = result.items[0]
       if (!current() || result.sessionId !== sessionId || !item || item.kind !== 'image') return
-      try {
+      const locator = { runId: result.runId, assetId: item.assetId }
+      const load = async (): Promise<File> => {
         const asset = await readFinalResultAsset(result, item, source)
-        if (!current()) return
-        // Send the verified original bytes to the existing file attachment flow, never a canvas thumbnail or a local path.
-        await controller.addImage(new File([asset.bytes], item.name, { type: asset.mimeType }), undefined, { runId: result.runId, assetId: item.assetId })
-        if (current()) { onDraftReady(); toast.info('原图已加入当前会话的输入框。') }
+        if (!current()) throw new Error('会话已切换，原图未加入草稿。')
+        return new File([asset.bytes], item.name, { type: asset.mimeType })
+      }
+      try {
+        if (role === 'base') {
+          if (imageEditBaseStatus !== 'supported' || !isImageReferenceMime(item.mimeType)) return
+          if (!await controller.setCanvasImageEditBase(load, locator)) return
+        } else await controller.addImage(await load(), undefined, locator)
+        if (current()) { onDraftReady(); toast.info(role === 'base' ? '原图已设为本轮底图，尚未发送。' : '原图已加入当前会话的输入框。') }
       } catch (error) { if (current()) toast.warning(error instanceof Error ? error.message : '未能把原图加入会话，请重试。') }
     },
     prepare(input) {
@@ -99,7 +125,8 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
         if (!choices.length && !loaded && !loading) void refresh()
       }
     }
-  } : null, [board, sessionId, current, onOpen, selected, delegate, choices, apply, loaded, loading, refresh, source, controller.addImage, onDraftReady, imageHistory])
+  } : null, [board, sessionId, current, onOpen, selected, delegate, choices, apply, loaded, loading, refresh, source,
+    controller.addImage, controller.setCanvasImageEditBase, onDraftReady, publicationHistory, imageEditBaseStatus])
   return <CanvasContext.Provider value={actions}>{children}
     {pending ? <Dialog title="选择出图模型" width={380} onClose={() => setPrompt(null)}
       footer={choices.length ? <button type="button" className="btn btn--primary" disabled={!choices.some(m => m.id === pending.modelId)} onClick={() => apply(pending.text, pending.modelId)}>放入输入框</button>

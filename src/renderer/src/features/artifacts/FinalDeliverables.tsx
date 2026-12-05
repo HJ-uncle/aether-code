@@ -5,9 +5,10 @@ import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { FileGlyph } from '../explorer/FileGlyph'
-import { GeneratedImage } from './GeneratedImage'
+import { GeneratedImageGallery } from './GeneratedImage'
 import { FinalResult as FinalResultPreview } from './FinalResult'
-import { finalResultPreviewFormat, isOfficeDocument } from './final-result-preview-format'
+import { finalResultPreviewFormat, isOfficeDocument, publishedMediaFormat } from './final-result-preview-format'
+import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { downloadFinalResultAsset, readFinalResultAsset, useFinalAssetUrl, useFinalResultAsset } from './useFinalResultAsset'
 import './final-result.css'
 import { useDocumentContextMenu, type DocumentMenuOptions } from '@renderer/core/editor/useDocumentContextMenu'
@@ -18,16 +19,15 @@ export interface FinalDeliverablesProps {
   onOpenItem?: (result: FinalResult, item: FinalResultItem) => void
 }
 
-/** An image-generation turn delivers the image itself. Incidental project assets
- * stay in the results workspace instead of flooding ordinary conversations. */
 export function FinalDeliverables({ result, active = true, onOpenItem }: FinalDeliverablesProps): JSX.Element | null {
-  const items = result.items.filter(item => isOfficeDocument(item) || isGeneratedImageOutput(result,item))
-  if (!items.length) return null
+  const images = result.items.filter(item => isGeneratedImageOutput(result, item))
+  const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && (isOfficeDocument(item) || publishedMediaFormat(item)))
+  if (!images.length && !files.length) return null
   return <section className="work-final-deliverables" aria-label="最终交付物" data-final-result-session={result.sessionId} data-final-result-run={result.runId}>
     <div className="work-final-deliverables__grid">
-      {items.map(item => isGeneratedImageOutput(result,item)
-        ? <GeneratedImage key={item.assetId} result={result} item={item} active={active} />
-        : <FinalDeliverable key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
+      {images.length ? <GeneratedImageGallery key={JSON.stringify([result.sessionId, result.runId])}
+        result={result} items={images} active={active} /> : null}
+      {files.map(item => <FinalDeliverable key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
         result={result} item={item} active={active} onOpenItem={onOpenItem} />)}
     </div>
   </section>
@@ -35,6 +35,7 @@ export function FinalDeliverables({ result, active = true, onOpenItem }: FinalDe
 
 function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalResult; item: FinalResultItem; active: boolean; onOpenItem?: FinalDeliverablesProps['onOpenItem'] }): JSX.Element {
   const image = item.kind === 'image'
+  const canvas = useSessionCanvas()
   const { asset, error, loading, retry, current, source } = useFinalResultAsset(result, item, active && image)
   const src = useFinalAssetUrl(asset)
   const [failedSource, setFailedSource] = useState('')
@@ -85,6 +86,9 @@ function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalR
         aria-busy={downloading} disabled={!active || !current || downloading} onClick={() => void download()}>
         {downloading ? <Spinner size={12} /> : null}下载
       </button>
+      {publishedMediaFormat(item) && canvas?.sessionId === result.sessionId ? <button type="button"
+        className="work-final-deliverable__action" aria-label={`在画布中查看 ${item.name}`} title="在画布中查看"
+        disabled={!active || !current} onClick={() => canvas.revealMedia(result, item)}>画布</button> : null}
     </div>
     <Dialog title={item.name} width={960} className="modal--final-result-file"
       open={expanded && active && current} onClose={() => setExpanded(false)}>

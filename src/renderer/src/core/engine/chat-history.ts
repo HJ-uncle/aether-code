@@ -2,6 +2,7 @@ import { normalizeCommandJob, mergeCommandJob, commandToolState } from './comman
 import { retainConfirmedContext } from './context-input'
 import { mergeFileChanges } from './tool-file-changes'
 import { normalizeFinalResult } from '@shared/final-result'
+import { isImageReferenceMime, storedImageEditBase } from '@shared/model-kind'
 import { normalizePublishedChildReference } from './published-child-recovery'
 import { normalizeRootFollowupMessage } from './root-followup-message'
 import { displayHistoryAttachments } from './chat-attachments'
@@ -104,7 +105,7 @@ export interface EngineHistoryRow {
   toolCall?: { id?: string; name?: string; args?: unknown } | null
   success?: boolean
   error?: unknown
-  metadata?: { assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; subagentNotification?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
+  metadata?: { assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; subagentNotification?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
   isSidechain?: boolean
 }
 
@@ -242,6 +243,9 @@ export function replayMessages(rows: EngineHistoryRow[]): ChatMessage[] {
       const collaborationOrigin = peerDeliveryOrigin(row)
       const suppliedAttachments = row.metadata?.attachments
       const attachments = suppliedAttachments !== undefined ? displayHistoryAttachments(suppliedAttachments) : undefined
+      const selection = storedImageEditBase(row.metadata?.imageEditBase)
+      const matches = selection && attachments?.filter(file => file.attachmentId === selection.attachmentId)
+      const imageEditBase = selection && (matches?.length !== 1 || !isImageReferenceMime(matches[0].type)) ? null : selection
       result.push({
         id: row.id || newId(),
         role: 'user',
@@ -250,6 +254,7 @@ export function replayMessages(rows: EngineHistoryRow[]): ChatMessage[] {
         rootFollowup: normalizeRootFollowupMessage(row),
         content: collaborationOrigin?.body ?? extractText(row.content),
         ...(collaborationOrigin ? { collaborationOrigin } : {}),
+        ...(imageEditBase !== undefined ? { imageEditBase } : {}),
         ...(attachments !== undefined ? { attachments, attachmentUnavailable: attachments.length === 0 && (!Array.isArray(suppliedAttachments) || suppliedAttachments.length > 0) } : {}),
         thinking: '',
         tools: [],

@@ -15,17 +15,19 @@ test('inline documents show filenames while image and pasted-text references kee
   expect(references.map(reference => reference.label)).toEqual(['图1', '附件1', '粘贴文本 · 需求'])
 })
 
-test('deleting inline document tags excludes their receipts and undo restores each receipt only once', () => {
+test('deleting inline file and image tags excludes their receipts without discarding an explicit upload', () => {
   const selected = { ...file('selected', 'text/plain'), inlineReference: true, remoteUploadId: 'keep-token' }
   const removed = { ...file('removed', 'application/pdf'), inlineReference: true }
-  const image = { ...file('image'), inlineReference: true }
+  const restoredImage = { ...file('restored'), inlineReference: true }
+  const uploadedImage = file('uploaded')
   const legacy = file('legacy', 'text/plain')
-  const files = [selected, removed, image, legacy]
-  const [selectedMention, removedMention] = attachmentReferences(files).map(attachmentMention)
-  expect(draftAttachmentSelection(files, [])).toEqual([image, legacy])
-  expect(draftAttachmentSelection(files, [selectedMention, selectedMention])).toEqual([selected, image, legacy])
-  expect(draftAttachmentSelection(files, [selectedMention, removedMention])).toEqual(files)
-  expect(draftAttachmentSelection(files, [{ ...removedMention, origin: 'workspace' }])).toEqual([image, legacy])
+  const files = [selected, removed, restoredImage, uploadedImage, legacy]
+  const [selectedMention, removedMention, imageMention] = attachmentReferences(files).map(attachmentMention)
+  expect(draftAttachmentSelection(files, [])).toEqual([uploadedImage, legacy])
+  expect(draftAttachmentSelection(files, [selectedMention, selectedMention])).toEqual([selected, uploadedImage, legacy])
+  expect(draftAttachmentSelection(files, [selectedMention, removedMention, imageMention])).toEqual(files)
+  expect(draftAttachmentSelection(files, [imageMention, imageMention])).toEqual([restoredImage, uploadedImage, legacy])
+  expect(draftAttachmentSelection(files, [{ ...removedMention, origin: 'workspace' }])).toEqual([uploadedImage, legacy])
   expect(selected.remoteUploadId).toBe('keep-token')
 })
 

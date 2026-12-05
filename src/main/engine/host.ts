@@ -23,6 +23,7 @@ import { ensureAccountSession, type AccountTarget } from '../account/service'
 import { assertTrustedCredentialTransport, CredentialTransportError } from '../account/transport-trust'
 import { prepareRemoteChatBody, validateRemoteWorkspaceRoot } from './remote-workspace'
 import { clearRemoteAttachments } from './remote-attachments'
+import { verifyChatImageEditBase } from './read-workspace-attachment'
 import { embeddedStartupStage } from './startup-diagnostics'
 import { reserveAvailablePort } from './sdk/port-finder'
 import { startProcess, type ProcessHandle } from './sdk/process-manager'
@@ -37,6 +38,7 @@ import {
   engineTargetError,
   normalizeEnginePath,
   isAccountRequestPath,
+  isChatSubmission,
   parseEngineMeta,
   remoteRequestError,
   remoteWorkspacePathError,
@@ -773,16 +775,17 @@ export class EngineHost extends EventEmitter {
 
     let dispatched = false
     try {
-      const normalizedPath = normalizeEnginePath(path)
-      const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...subagentProtocolHeaders(subagentProtocol), ...await this.prepareRequestHeaders(baseUrl, toolProfile) }
-      const requestBody = snapshot.mode === 'remote' && method === 'POST' && normalizedPath.split('?')[0] === '/api/v1/chat'
-        ? await prepareRemoteChatBody(body, { baseUrl, headers, signal: requestSignal, configuredRoot: this.remoteWorkspaceRoot, target: snapshot })
-        : body
-      requestSignal.throwIfAborted()
-      let url = `${baseUrl}${normalizedPath}`
+      let url = `${baseUrl}${normalizeEnginePath(path)}`
       if (query && Object.keys(query).length > 0) {
         url += `?${new URLSearchParams(query).toString()}`
       }
+      const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...subagentProtocolHeaders(subagentProtocol), ...await this.prepareRequestHeaders(baseUrl, toolProfile) }
+      const chat = isChatSubmission(method, url, baseUrl, body)
+      const prepared = chat && snapshot.mode === 'remote'
+        ? await prepareRemoteChatBody(body, { baseUrl, headers, signal: requestSignal, configuredRoot: this.remoteWorkspaceRoot, target: snapshot })
+        : body
+      const requestBody = chat ? await verifyChatImageEditBase(prepared, { baseUrl, headers, signal: requestSignal }) : prepared
+      requestSignal.throwIfAborted()
       dispatched = true
       const res = await fetch(url, {
         redirect: 'error',

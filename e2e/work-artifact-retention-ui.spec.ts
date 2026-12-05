@@ -6,20 +6,21 @@ import { createServer, type ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { PDFDocument, StandardFonts } from 'pdf-lib'
 import type { RootRun } from '../src/shared/root-run'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
 import type { ChatSsePayload } from '../src/shared/ipc'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 
-const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
+const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp', 'artifact-retention')
 const token = 'artifact-retention-token', model = 'artifact-retention-model'
 const task = 'work-retained-delivery', emptyTask = 'work-no-delivery'
 const titles = new Map([[task, '保留上一轮交付'], [emptyTask, '没有文件的独立会话']])
 const workspaceRoot = '/remote/retention'
 const histories = new Map<string, EngineHistoryRow[]>(), runs = new Map<string, RootRun[]>()
 const admissions = new Map<string, { admission: Record<string, unknown>; run: RootRun }>()
-const assets = new Map<string, { item: FinalResultItem; text: string; runId: string; sessionId: string }>()
+const assets = new Map<string, { item: FinalResultItem; text: string; bytes: Buffer; runId: string; sessionId: string }>()
 const errors: string[] = [], chats: Record<string, unknown>[] = []
 const assetReads: Array<{ sessionId: string; runId: string; assetId: string }> = []
 let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', generation = 0
@@ -36,16 +37,20 @@ function runFor(id: string, seq: number, status: RootRun['status'] = 'succeeded'
     seq, version: status === 'running' ? 1 : 2, status, modelId: model, pending: [], workspacePaths: [workspaceRoot],
     createdAt: start, updatedAt: start + 500, startedAt: start, ...(status === 'running' ? {} : { finishedAt: start + 500 }) }
 }
-function delivery(run: RootRun, files: Array<[string, string]>): FinalResult {
+async function delivery(run: RootRun, files: Array<[string, string]>): Promise<FinalResult> {
+  const items = await Promise.all(files.map(async ([name, text], index): Promise<FinalResultItem> => {
+    const pdf = await PDFDocument.create(), font = await pdf.embedFont(StandardFonts.Helvetica)
+    pdf.addPage([600, 800]).drawText(text, { x: 50, y: 720, size: 18, font })
+    const bytes = Buffer.from(await pdf.save())
+    const item: FinalResultItem = { id: `${run.runId}-item-${index}`, assetId: `${run.runId}-asset-${index}`,
+      name, path: `交付/${name}`, kind: 'file', mimeType: 'application/pdf', size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex') }
+    assets.set(item.assetId, { item, text, bytes, runId: run.runId, sessionId: run.sessionId })
+    return item
+  }))
   return { schemaVersion: 1, sessionId: run.sessionId, runId: run.runId, turnId: run.turnId,
     assistantMessageId: run.assistantMessageId, text: files.length ? '文件已交付。' : '这轮只回答问题，没有生成新的文件。',
-    publishedAt: run.finishedAt ?? run.updatedAt, items: files.map(([name, text], index) => {
-      const item: FinalResultItem = { id: `${run.runId}-item-${index}`, assetId: `${run.runId}-asset-${index}`,
-        name, path: `交付/${name}`, kind: 'file', mimeType: 'text/plain', size: Buffer.byteLength(text),
-        sha256: createHash('sha256').update(text).digest('hex') }
-      assets.set(item.assetId, { item, text, runId: run.runId, sessionId: run.sessionId })
-      return item
-    }) }
+    publishedAt: run.finishedAt ?? run.updatedAt, items }
 }
 function append(run: RootRun, prompt: string, result?: FinalResult): void {
   runs.set(run.sessionId, [...(runs.get(run.sessionId) ?? []), run])
@@ -59,23 +64,23 @@ function closePending(): void {
   pending?.response.end('data: [DONE]\n\n')
   pending = undefined
 }
-function reset(): void {
+async function reset(): Promise<void> {
   closePending(); generation++; histories.clear(); runs.clear(); assets.clear(); admissions.clear()
   const first = runFor(task, 1)
-  original = delivery(first, [['工作汇报.txt', 'FIRST_REPORT_CONTENT：原来交付的工作汇报。'], ['项目梳理.txt', 'SECOND_REPORT_CONTENT：用户正在查看的项目梳理。']])
+  original = await delivery(first, [['工作汇报.pdf', 'FIRST_REPORT_CONTENT'], ['项目梳理.pdf', 'SECOND_REPORT_CONTENT']])
   append(first, '生成工作汇报与项目梳理', original)
   const followup = runFor(task, 2)
-  append(followup, '你看过全部代码了吗', delivery(followup, []))
+  append(followup, '你看过全部代码了吗', await delivery(followup, []))
   const empty = runFor(emptyTask, 1)
-  append(empty, '你好', delivery(empty, []))
+  append(empty, '你好', await delivery(empty, []))
 }
 function frame(stream: NonNullable<typeof pending>, payload: ChatSsePayload): void {
   stream.response.write(`id: ${stream.run.runId}:${++stream.sequence}\ndata: ${JSON.stringify(payload)}\n\n`)
 }
-function finish(files: Array<[string, string]> | null): FinalResult | undefined {
+async function finish(files: Array<[string, string]> | null): Promise<FinalResult | undefined> {
   if (!pending) throw new Error('No active send to finish')
   const stream = pending, run: RootRun = { ...stream.run, version: 2, status: 'succeeded', updatedAt: Date.now(), finishedAt: Date.now() }
-  const result = files === null ? undefined : delivery(run, files)
+  const result = files === null ? undefined : await delivery(run, files)
   const content = result?.text ?? '纯文字答复，不发布任何文件。'
   runs.set(task, [...runs.get(task)!.slice(0, -1), run])
   histories.set(task, histories.get(task)!.map(row => row.id === run.assistantMessageId
@@ -100,7 +105,7 @@ const server = createServer((request, response) => { void (async () => {
     const asset = assets.get(assetId)
     if (!asset || asset.sessionId !== sessionId || asset.runId !== runId) throw new Error('Asset request escaped its owning publication')
     assetReads.push({ sessionId, runId, assetId })
-    response.end(envelope({ content: asset.text, isBinary: false, encoding: 'utf8', totalSize: asset.item.size,
+    response.end(envelope({ content: asset.bytes.toString('base64'), isBinary: true, encoding: 'base64', totalSize: asset.item.size,
       mimeType: asset.item.mimeType, tooLarge: false, truncated: false })); return
   }
   if (path === '/api/v1/chat/admission/context') {
@@ -185,7 +190,7 @@ async function begin(prompt: string): Promise<string> {
 async function assertSelected(item: FinalResultItem): Promise<void> {
   await expect(preview()).toHaveAttribute('data-final-result-item', item.id)
   await expect(workspace().locator(`.work-artifacts-workspace__files [data-final-result-item="${item.id}"]`)).toHaveAttribute('aria-current', 'true')
-  await expect(preview()).toContainText(assets.get(item.assetId)!.text)
+  await expect(preview().locator('.document-preview__pdf-text')).toContainText(assets.get(item.assetId)!.text)
 }
 
 test.describe.serial('Work 成果保留', () => {
@@ -206,7 +211,7 @@ test.describe.serial('Work 成果保留', () => {
     await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
   })
   test.beforeEach(async () => {
-    reset()
+    await reset()
     const tasks = [...titles].map(([id, title]) => ({ id, title, status: 'done', draft: '', mentions: [], createdAt: Date.now(), updatedAt: Date.now(),
       workspacePath: workspaceRoot, modelId: model, attachments: [], sources: [] }))
     await page.evaluate(({ key, tasks, activeTaskId }) => {
@@ -261,7 +266,7 @@ test.describe.serial('Work 成果保留', () => {
     const emptyRun = await begin('只解释原报告，不生成新的文件')
     await assertSelected(second)
     await expect(preview()).toHaveAttribute('data-retention-marker', 'preserve-preview')
-    finish([])
+    await finish([])
     await expect(work().locator('.work-task-heading__actions')).toContainText('已完成')
     await assertSelected(second)
     await expect(preview()).toHaveAttribute('data-retention-marker', 'preserve-preview')
@@ -271,14 +276,14 @@ test.describe.serial('Work 成果保留', () => {
     await workspace().locator(`.work-artifacts-workspace__files [data-final-result-item="${original.items[0].id}"]`).click()
     await workspace().locator(`.work-artifacts-workspace__files [data-final-result-item="${second.id}"]`).click()
     const textRun = await begin('继续解释，也不发布成果清单')
-    finish(null)
+    await finish(null)
     await expect(work().locator('.work-task-heading__actions')).toContainText('已完成')
     await assertSelected(second)
     await expect(cards(textRun)).toHaveCount(0)
 
     const newRun = await begin('现在生成修订后的新报告')
     await assertSelected(second)
-    const result = finish([['修订报告.txt', 'NEW_REPORT_CONTENT：这是新一轮实际交付的报告。']])!
+    const result = (await finish([['修订报告.pdf', 'NEW_REPORT_CONTENT']]))!
     await assertSelected(result.items[0])
     await expect(preview()).toHaveAttribute('data-final-result-run', newRun)
     await expect(workspace().getByRole('button', { name: '选择交付轮次', exact: true })).toContainText('本轮成果')
@@ -293,7 +298,7 @@ test.describe.serial('Work 成果保留', () => {
     await expect(workspace()).toHaveAttribute('data-final-result-session', emptyTask)
     await expect(workspace()).toContainText('0 个交付物')
     await expect(preview()).toHaveCount(0)
-    await expect(workspace()).not.toContainText('工作汇报.txt')
+    await expect(workspace()).not.toContainText(original.items[0].name)
     expect(assetReads.slice(before)).toEqual([])
     await selectTask(task)
     await assertSelected(original.items[0])

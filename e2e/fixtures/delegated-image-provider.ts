@@ -9,11 +9,11 @@ export const prompts = {
   direct: '把这张瓶子参考图改成插画。',
   afterSwitch: '现在只用文字回复：可以继续。',
   reuse: '给我刚添加的小猫钓鱼原图里的小猫戴上帽子，其他保持不变。',
+  directReuse: '用这张小猫钓鱼原图和历史瓶子素材重新绘制。',
   draw: '生成一张小猫钓鱼图',
   edit: '把鱼改成乌龟',
   mix: '参考我给你的瓶子图，把瓶子放在小猫旁边，其他保持不变',
-  plain: '只用文字说明怎么教小猫钓鱼，不要生成图片。',
-  off: '请生成一张新图，看看未指定出图模型时会怎样。'
+  plain: '只用文字说明怎么教小猫钓鱼，不要生成图片。'
 } as const
 export type Turn = keyof typeof prompts
 export const digest = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
@@ -226,7 +226,7 @@ interface LocalProviders {
   close: () => Promise<void>
 }
 export async function providers(
-  options: { allowAlternate?: boolean; beforeImageReply?: () => Promise<void> } = {}
+  options: { allowAlternate?: boolean; beforeImageReply?: () => Promise<void>; reuseUsesLastImage?: boolean } = {}
 ): Promise<LocalProviders> {
   const keys = {
     chat: randomBytes(24).toString('hex'),
@@ -297,7 +297,8 @@ export async function providers(
               name: 'generate_image',
               args: {
                 prompt: prompts[turn],
-                ...(turn === 'edit' || turn === 'mix' ? { useLastImage: true } : {})
+                ...(turn === 'edit' || turn === 'mix' || (turn === 'reuse' && options.reuseUsesLastImage)
+                  ? { useLastImage: true } : {})
               }
             }
           else if (visible.includes('load_tools') && !completed.has('fixture-load-' + turn))
@@ -313,13 +314,11 @@ export async function providers(
       const content =
         turn === 'afterSwitch'
           ? '可以继续。'
-          : turn === 'off'
-            ? '没有选用出图模型。'
-            : turn === 'plain'
-              ? '先选安静的水边，再把鱼饵放入水中。'
-              : turn
-                ? '图片已准备好。'
-                : '小猫钓鱼'
+          : turn === 'plain'
+            ? '先选安静的水边，再把鱼饵放入水中。'
+            : turn
+              ? '图片已准备好。'
+              : '小猫钓鱼'
       const id = 'fixture-' + textCalls.length,
         chunk = (delta: unknown, finish_reason: string | null): object => ({
           id,
@@ -395,7 +394,7 @@ export async function providers(
       }
       const turn = (['draw', 'edit', 'mix', 'direct', 'reuse'] as const).find(
           (k) => prompts[k] === prompt
-        ),
+        ) ?? (prompt.startsWith(prompts.directReuse) ? 'directReuse' : undefined),
         gateway =
           route.startsWith('/alternate/') && options.allowAlternate ? 'alternate' : 'studio',
         match = req.headers.authorization === 'Bearer ' + keys[gateway]
@@ -420,19 +419,20 @@ export async function providers(
           ? inputs.length !== 0
           : turn === 'direct'
             ? inputs.length !== 1 || inputs[0] !== digest(bytes.bottle)
-            : turn === 'edit' || turn === 'reuse'
+            : turn === 'edit'
               ? inputs.length !== 1 || inputs[0] !== digest(bytes.draw)
               : inputs.length !== 2 ||
-                inputs[0] !== digest(bytes.edit) ||
+                inputs[0] !== digest(turn === 'reuse' || turn === 'directReuse' ? bytes.draw : bytes.edit) ||
                 inputs[1] !== digest(bytes.bottle)
       )
         throw Error('Wrong original image bytes forwarded: ' + turn)
-      if (turn === 'mix' && fields.some((f) => f !== 'image[]'))
+      if (inputs.length > 1 && fields.some((f) => f !== 'image[]'))
         throw Error('Multiple input images must be forwarded as image[]')
       await options.beforeImageReply?.()
+      const output = turn === 'direct' ? 'mix' : turn === 'directReuse' ? 'reuse' : turn
       res.writeHead(200, { 'content-type': 'application/json' }).end(
         JSON.stringify({
-          data: [{ b64_json: bytes[turn === 'direct' ? 'mix' : turn].toString('base64') }]
+          data: [{ b64_json: bytes[output].toString('base64') }]
         })
       )
     })().catch((e) => {

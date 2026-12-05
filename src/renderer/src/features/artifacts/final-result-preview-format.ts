@@ -8,7 +8,13 @@ const MIME_EXTENSIONS: Record<string, string> = {
   'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp',
   'image/bmp': 'bmp', 'image/x-icon': 'ico', 'image/vnd.microsoft.icon': 'ico', 'image/avif': 'avif', 'image/apng': 'apng',
-  'video/mp4': 'mp4', 'video/x-m4v': 'm4v', 'video/webm': 'webm', 'video/ogg': 'ogv', 'video/quicktime': 'mov'
+  'video/mp4': 'mp4', 'video/x-m4v': 'm4v', 'video/webm': 'webm', 'video/ogg': 'ogv', 'video/quicktime': 'mov',
+  'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/wave': 'wav', 'audio/vnd.wave': 'wav'
+}
+
+export function publishedMediaFormat(item: Pick<FinalResultItem, 'kind' | 'mimeType'>): 'mp4' | 'wav' | undefined {
+  const format = MIME_EXTENSIONS[item.mimeType.toLowerCase()]
+  return item.kind === 'file' && (format === 'mp4' || format === 'wav') ? format : undefined
 }
 
 /** Display names can omit or change an extension. Only the published MIME and
@@ -20,9 +26,6 @@ export function finalResultPreviewFormat(item: Pick<FinalResultItem, 'mimeType' 
   return `asset.${extension}`
 }
 
-/** The compact conversation cards are reserved for formats with a dedicated
- * document renderer. Other published assets remain available in the full
- * results workspace and through the immutable manifest. */
 export function isOfficeDocument(item: Pick<FinalResultItem, 'mimeType' | 'path'>): boolean {
   return documentKindFor(finalResultPreviewFormat(item)) !== null
 }

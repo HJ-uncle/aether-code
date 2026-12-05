@@ -16,7 +16,7 @@ import {
   contextPresentationLimit
 } from '@renderer/features/conversation/shared/context-presentation'
 import { DEFAULT_CONTEXT_WINDOW_BUDGET } from '@renderer/core/engine/models'
-import { IMAGE_REFERENCE_ACCEPT, imageDraftProblem, isImageModel } from '@shared/model-kind'
+import { IMAGE_REFERENCE_ACCEPT, INVALID_IMAGE_EDIT_BASE, imageDraftProblem, isImageModel, isImageReferenceMime } from '@shared/model-kind'
 import { resolveCatalogModel, UnavailableSessionModelError } from '@renderer/core/engine/model-selection'
 import { ModelPicker } from '@renderer/features/models/ModelPicker'
 import { preserveMentions, userMessageDraft } from '@renderer/features/conversation/shared/mention-context'
@@ -45,8 +45,9 @@ import { resolveConversationReference } from '../conversation/conversation-refer
 import { useImageConversation } from '../conversation/shared/image-conversation'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { AttachmentStrip } from '../conversation/shared/AttachmentStrip'
+import { AttachmentRefPicker } from '../conversation/shared/AttachmentRefPicker'
 import { attachmentIdentity, attachmentMention, attachmentReferences, referencesAttachment } from '../conversation/shared/attachment-references'
-import { mergeSessionAttachments } from './attachments'
+import { historyImageReferences, imageDraftHasPrompt, isDraftImageReference, mergeSessionAttachments } from './attachments'
 import { sameToolkits, toolkitName } from '@shared/toolkits'
 import { appendSessionMentions } from '../conversation/reference-draft'
 import { draftToolkitIds } from './toolkit-mentions'
@@ -110,13 +111,17 @@ export function Composer({
   }, [draft, extensionContext])
   const hasPrompt = hasNonResourceContent(draftState)
   const referencedAttachments = controller.attachmentsForMentions(draftState.mentions)
-  const currentAttachmentReferences = attachmentReferences(mergeSessionAttachments(controller.attachments, referencedAttachments))
-  // Applying image edits preserves identity; its historical path remains a
-  // valid inline reference but must not become another pending upload card.
-  const pendingAttachmentReferences = currentAttachmentReferences.filter(reference =>
-    controller.attachments.some(file => attachmentIdentity(file) === reference.id &&
+  const currentAttachmentReferences = attachmentReferences(mergeSessionAttachments(
+    controller.attachments.filter(file => !file.inlineReference || !file.type.startsWith('image/') ||
+      referencedAttachments.some(selected => selected.path === file.path)), referencedAttachments))
+  // Restored inline images keep their order without becoming pending upload cards.
+  const imageEditBase = draftState.imageEditBase
+  const baseReferences = imageEditBase ? currentAttachmentReferences.filter(reference => reference.file.attachmentId === imageEditBase.attachmentId) : []
+  const baseReference = baseReferences.length === 1 && isImageReferenceMime(baseReferences[0].file.type) ? baseReferences[0] : undefined
+  const imageAttachmentReferences = currentAttachmentReferences.filter(reference => reference.file.type.startsWith('image/') &&
+    controller.attachments.some(file => (!file.inlineReference || reference === baseReference) && attachmentIdentity(file) === reference.id &&
       file.path.replace(/\\/g, '/') === reference.file.path.replace(/\\/g, '/')))
-  const imageAttachmentReferences = pendingAttachmentReferences.filter(reference => reference.file.type.startsWith('image/'))
+  const historicalImages = mentionQuery === null ? [] : historyImageReferences(currentAttachmentReferences, controller.sources, mentionQuery)
   const draftLiveRef = useRef(draft)
   const taskLiveRef = useRef(controller.activeTask?.id ?? 'home')
   const draftRevisionRef = useRef(0)
@@ -153,15 +158,21 @@ export function Composer({
   const rootAccepting = taskActive && !controller.stopping && !rootWaiting && !runningImage && followupRun?.status === 'running'
   const rootFollowup = useRootFollowup({ sessionId: controller.activeTask?.id ?? null, rootRunId: followupRun?.runId,
     source: getEngineSource(), active: rootAccepting, ready: controller.ready && controller.historyReady, toolProfile: 'general' })
-  const immediateIntent = taskActive && !runningImage && rootFollowup.delivery === 'current'
+  const immediateIntent = taskActive && imageEditBase === undefined && !runningImage && rootFollowup.delivery === 'current'
   const busy = controller.streaming || controller.uploading || controller.loading || !controller.historyReady || awaitingAnswer || controller.messageActionBusy || controller.workspaceSelectionBusy
   const queueIntent = !home && !immediateIntent && (taskActive || controller.nextTurnQueue.pendingCount > 0 || controller.nextTurnQueue.state?.entries.some(entry => ['dispatching', 'admission-unknown', 'accepted'].includes(entry.phase))) && !controller.pendingInitialStart
   const queueBusy = controller.uploading || controller.loading || !controller.historyReady || controller.restartPending || controller.nextTurnQueue.saving || !controller.nextTurnQueue.ready
   const imageMode = showsImages(queueIntent ? controller.nextQueueModelId || controller.defaultModelId : currentSelection)
-  const imageDraftIssue = imageMode ? imageDraftProblem(referencedAttachments, Boolean(draftState.mentions.length)) ||
-    (referencedAttachments.length && !hasPrompt ? '描述希望怎样修改或组合参考图。' : '') : ''
+  const invalidBase = imageEditBase !== undefined && !baseReference
+  const imageDraftIssue = invalidBase ? INVALID_IMAGE_EDIT_BASE :
+    (imageMode ? imageDraftProblem(referencedAttachments, draftState.mentions.some(mention =>
+      !isDraftImageReference(mention, referencedAttachments))) : '') ||
+    ((imageMode && referencedAttachments.length || imageEditBase) && !imageDraftHasPrompt(draft, draftState.mentions) ? '描述希望怎样修改或组合参考图。' : '')
+  const imageChoices = imageMode && mentionQuery !== null ? [
+    ...currentAttachmentReferences.filter(reference => reference.file.type.startsWith('image/')),
+    ...historicalImages
+  ] : []
   useEffect(() => {
-    if (!imageMode) return
     inputRef.current?.closeCompletion()
     setMentionQuery(null); setResourceQuery(null)
   }, [imageMode])
@@ -391,6 +402,11 @@ export function Composer({
           }
         }}
       >
+        {(imageEditBase !== undefined || controller.imageEditBasePending) && <div className="work-attachments">
+          <span role="status">{controller.imageEditBasePending ? '正在读取所选底图…' :
+            baseReference ? `本轮底图：${baseReference.label} · ${baseReference.file.name}` : INVALID_IMAGE_EDIT_BASE}</span>
+          <button type="button" className="btn btn--sm" disabled={controller.workspaceSelectionBusy || controller.messageActionBusy} onClick={controller.clearImageEditBase}>解除底图</button>
+        </div>}
         {imageAttachmentReferences.length ? (
           <div className="work-attachments">
               <AttachmentStrip
@@ -482,7 +498,7 @@ export function Composer({
             }).finally(() => { addingFilesRef.current = false })
             return true
           }}
-          onMentionQuery={imageMode ? undefined : (query) => {
+          onMentionQuery={(query) => {
             setMentionQuery(query)
             if (query !== null) setResourceQuery(null)
           }}
@@ -581,7 +597,7 @@ export function Composer({
                 }
                 onManage={() => openAppSettings('models')}
               />
-              {taskActive && !runningImage ? <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} /> : null}
+              {taskActive && !runningImage && imageEditBase === undefined ? <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} /> : null}
               {/* The task heading owns cancellation; this action only submits the saved draft. */}
               <ComposerSend
                 className="work-send"
@@ -599,19 +615,33 @@ export function Composer({
           }
         />
           <CompletionPopover
-            open={!imageMode && mentionQuery !== null}
+            open={mentionQuery !== null}
             anchorRef={composerRef}
             className="work-completion-popover"
             onClose={() => inputRef.current?.closeCompletion()}
           >
-              <MentionRefPicker
-                open={!imageMode && mentionQuery !== null}
+              {imageMode ? <AttachmentRefPicker
+                root={controller.workspacePath ?? null}
+                sessionId={attachmentPreviewSessionId}
+                references={imageChoices}
+                query={mentionQuery ?? ''}
+                onSelect={mention => {
+                  inputRef.current?.completeMention(mention)
+                  setMentionQuery(null)
+                }}
+                onClose={() => {
+                  inputRef.current?.closeCompletion()
+                  inputRef.current?.focus()
+                }}
+              /> : <MentionRefPicker
+                open={mentionQuery !== null}
                 root={controller.workspacePath ?? null}
                 sessionId={attachmentPreviewSessionId}
                 toolkitSessionId={controller.securitySessionId ?? undefined}
                 toolkitAgentId={controller.agentId || undefined}
                 toolkitSelectionReady={controller.resources.toolkits !== undefined}
-                attachments={pendingAttachmentReferences}
+                attachments={currentAttachmentReferences}
+                historyImages={historicalImages}
                 query={mentionQuery ?? ''}
                 selectedToolkits={selectedToolkits}
                 onSelectToolkit={(id, name) => {
@@ -630,7 +660,7 @@ export function Composer({
                   inputRef.current?.closeCompletion()
                   inputRef.current?.focus()
                 }}
-              />
+              />}
           </CompletionPopover>
           <CompletionPopover
             open={!imageMode && resourceQuery !== null}
@@ -653,7 +683,9 @@ export function Composer({
       </InputComposer>
       <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage} limitation={rootWaiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '正在确认当前任务是否可接收补充，草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending)}
         onFocusInput={() => inputRef.current?.focus()}
-        fallbackHint={imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' : queueIntent ? 'Enter 排到下一轮 · Shift + Enter 换行' : taskActive ? '任务正在准备，草稿会保留。' : imageMode ? 'Enter 生成图片 · Shift + Enter 换行' : 'Enter 发送 · Shift + Enter 换行')}
+        fallbackHint={imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
+          !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像生成模型，并在指令中使用图号。' :
+          queueIntent ? 'Enter 排到下一轮 · Shift + Enter 换行' : taskActive ? '任务正在准备，草稿会保留。' : imageMode ? 'Enter 生成图片 · Shift + Enter 换行' : 'Enter 发送 · Shift + Enter 换行')}
         footerAction={<>
           {home && controller.sources.length ? <button type="button" className="input-composer__history-button" onClick={references?.openSources}>资料 · {controller.sources.length}</button> : null}
           <ComposerWorkspace key={JSON.stringify([getEngineSource(), controller.securitySessionId, home])}

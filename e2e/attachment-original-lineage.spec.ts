@@ -8,7 +8,7 @@ import {
 } from '../src/shared/final-result'
 import {
   CanvasBoard,
-  CanvasImageHistory,
+  CanvasPublicationHistory,
   imagePreviewReference,
   imagePreviewTrail,
   type CanvasImage
@@ -67,12 +67,12 @@ function project(...rs: FinalResult[]): readonly CanvasImage[] {
         store.clear()
       }
     }
-  const history = new CanvasImageHistory('s'),
+  const history = new CanvasPublicationHistory('s'),
     board = new CanvasBoard(storage, 'local', 's')
   history.observe(
     rs.map((r) => ({ id: r.assistantMessageId, finalResult: normalizeFinalResult(r) }))
   )
-  board.syncImages(history)
+  board.syncPublications(history)
   const revision = board.snapshot()
   const images = board.previewImages('s')
   expect(board.snapshot()).toBe(revision)

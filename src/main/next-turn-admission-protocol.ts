@@ -21,6 +21,8 @@ export interface AdmissionContext {
   namespace: NextTurnQueueScope['namespace']; predecessor: FrozenQueueSubmission['anchor']
   root: AdmissionRoot | null; transport: typeof SESSION_QUEUE_TRANSPORT
 }
+export class QueueDispatchNotSentError extends Error {}
+
 function fail(message: string): never { throw new NextTurnQueueError('AUTHORITY', message) }
 const record = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value)
   ? value as Record<string, unknown> : fail('Admission response is not an object')

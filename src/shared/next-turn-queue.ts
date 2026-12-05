@@ -1,4 +1,4 @@
-import type { ImageRequestRequirement } from './model-kind'
+import type { ImageEditBase, ImageRequestRequirement } from './model-kind'
 
 /** Foundation contracts only: no IPC, model invocation or engine admission is installed. */
 export interface NextTurnQueueScope {
@@ -71,6 +71,7 @@ export interface NextTurnQueueEnvelope {
   subagentModel?: string
   utilityModel?: string
   imageGenerationModelRef?: string
+  imageEditBase?: ImageEditBase
   attachments: QueueAttachmentReceipt[]
 }
 export interface FrozenQueueSubmission {
@@ -133,6 +134,7 @@ export type NextTurnQueueOwnerMutation =
   | { kind: 'confirm-resume'; anchor: FrozenQueueSubmission['anchor'] }
   | { kind: 'recover-interrupted-submissions'; at: number }
   | { kind: 'claim'; id: string; entryRevision: number; frozen: FrozenQueueSubmission; at: number }
+  | { kind: 'not-submitted'; id: string; reason: string; at: number }
   | { kind: 'admission-unknown'; id: string; reason: string; at: number }
   | { kind: 'accepted'; id: string; receipt: QueueAdmissionReceipt; startedAt?: number; at: number }
   | { kind: 'confirmed-start'; id: string; startedAt: number; at: number }

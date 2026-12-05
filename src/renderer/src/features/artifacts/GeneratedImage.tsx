@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX, type KeyboardEvent, type RefObject } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { CanvasImageViewer } from '../canvas/CanvasImageViewer'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
@@ -10,19 +10,73 @@ import { useFinalAssetUrl, useFinalResultAsset } from './useFinalResultAsset'
 type Size = { width: number; height: number }
 interface Props { result: FinalResult; item: FinalResultItem; active: boolean }
 
-/** Keep the action tabbable even outside the viewport. Only the expensive pixel buffers are lazy. */
-export function GeneratedImage({ result, item, active }: Props): JSX.Element {
+function useImageInView(target: RefObject<HTMLElement | null>, active: boolean, rootMargin = '0px'): boolean {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    if (!active || !target.current) return
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { rootMargin })
+    observer.observe(target.current)
+    return () => observer.disconnect()
+  }, [active, rootMargin, target])
+  return active && visible
+}
+
+export function GeneratedImageGallery({ result, items, active }: { result: FinalResult; items: FinalResultItem[]; active: boolean }): JSX.Element | null {
+  const [selectedId, setSelectedId] = useState(items[0]?.assetId)
+  const selectedIndex = items.findIndex(item => item.assetId === selectedId)
+  const index = Math.max(0, selectedIndex)
+  const selected = items[index]
+  const rail = useRef<HTMLDivElement>(null)
+  if (!selected) return null
+  if (selectedIndex < 0) setSelectedId(selected.assetId)
+  const batch = items.length > 1
+  const move = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !active) return
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : ['ArrowRight', 'ArrowDown'].includes(event.key) ? Math.min(items.length - 1, index + 1)
+      : ['ArrowLeft', 'ArrowUp'].includes(event.key) ? Math.max(0, index - 1) : -1
+    if (next < 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    setSelectedId(items[next].assetId)
+    const container = rail.current, button = container?.querySelectorAll('button')[next]
+    if (!container || !button) return
+    button.focus({ preventScroll: true })
+    const outer = container.getBoundingClientRect(), inner = button.getBoundingClientRect()
+    const left = inner.left < outer.left ? inner.left - outer.left : Math.max(0, inner.right - outer.left - container.clientWidth)
+    const top = inner.top < outer.top ? inner.top - outer.top : Math.max(0, inner.bottom - outer.top - container.clientHeight)
+    container.scrollBy(left, top)
+  }
+  return <div className={`work-image-gallery${batch ? ' work-image-gallery--batch' : ''}`}>
+    <GeneratedImage key={JSON.stringify([selected.assetId, selected.sha256])} result={result} item={selected} active={active}
+      position={batch ? `${index + 1} / ${items.length}` : undefined} />
+    {batch ? <div ref={rail} className="work-image-gallery__rail" role="group" aria-label="批量图片缩略图" onKeyDown={move}>
+      {items.map((item, offset) => <GalleryThumbnail key={JSON.stringify([item.assetId, item.sha256])} result={result} item={item} active={active}
+        index={offset + 1} selected={item.assetId === selected.assetId} onSelect={() => setSelectedId(item.assetId)} />)}
+    </div> : null}
+  </div>
+}
+
+function GalleryThumbnail({ result, item, active, index, selected, onSelect }: Props & { index: number; selected: boolean; onSelect: () => void }): JSX.Element {
+  const button = useRef<HTMLButtonElement>(null)
+  const visible = useImageInView(button, active)
+  const { asset, current } = useFinalResultAsset(result, item, visible)
+  const src = useFinalAssetUrl(asset)
+  const [failed, setFailed] = useState('')
+  return <button ref={button} type="button" className="work-image-gallery__thumb" aria-pressed={selected}
+    aria-label={`查看第 ${index} 张：${item.name}`} title={item.name} tabIndex={selected ? 0 : -1} disabled={!active || !current} onClick={onSelect}>
+    {src && src !== failed ? <img src={src} draggable={false} alt="" decoding="async" onError={() => setFailed(src)} /> : <Icon name="image" size={20} />}
+    <small aria-hidden="true">{index}</small>
+  </button>
+}
+
+function GeneratedImage({ result, item, active, position }: Props & { position?: string }): JSX.Element {
   const canvas = useSessionCanvas()
   const frame = useRef<HTMLElement>(null)
-  const [near, setNear] = useState(false), [focused, setFocused] = useState(false)
+  const near = useImageInView(frame, active, '320px')
+  const [focused, setFocused] = useState(false)
   const [expanded, setExpanded] = useState(false), [size, setSize] = useState<Size>()
   const [failed, setFailed] = useState('')
-  useEffect(() => {
-    if (!active || !frame.current) return
-    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: '320px' })
-    observer.observe(frame.current)
-    return () => observer.disconnect()
-  }, [active])
   const visible = active && (near || focused || expanded)
   const { asset, current, error, retry } = useFinalResultAsset(result, item, visible)
   const src = useFinalAssetUrl(asset)
@@ -43,7 +97,8 @@ export function GeneratedImage({ result, item, active }: Props): JSX.Element {
               setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
           }} /> : <ImageSpace size={size} loading={visible} />}
     </button> : <ImageSpace size={size} />}
-    <figcaption title={item.path}><span>{item.mimeType === 'image/jpeg' ? 'JPEG' : item.mimeType === 'image/webp' ? 'WebP' : 'PNG'} 原图</span>{size ? <span>{size.width} × {size.height}</span> : null}
+    <figcaption title={item.path}><span>{item.mimeType === 'image/jpeg' ? 'JPEG' : item.mimeType === 'image/webp' ? 'WebP' : item.mimeType.slice('image/'.length).toUpperCase()} 原图</span>{size ? <span>{size.width} × {size.height}</span> : null}
+      {position ? <span aria-label={`第 ${position.replace(' / ', ' 张，共 ')} 张`}>{position}</span> : null}
       {active && current && canvas?.sessionId === result.sessionId ? <button className="work-generated-image__pin" type="button" aria-label="在画布中查看" title="在当前会话的 AI 画布中定位这张图" onClick={() => canvas.pin(result, item, size)}><Icon name="canvas-board" size={14} />在画布中查看</button> : null}</figcaption>
     {expanded && active && current && canvas?.sessionId === result.sessionId ? <CanvasImageViewer board={canvas.board} sessionId={result.sessionId}
       initialRef={{ runId: result.runId, assetId: item.assetId }} onClose={() => setExpanded(false)} />

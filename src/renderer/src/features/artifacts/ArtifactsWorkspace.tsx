@@ -6,7 +6,7 @@ import { FileGlyph } from '../explorer/FileGlyph'
 import { SessionArtifacts, type SessionArtifactsProps } from './SessionArtifacts'
 import { FinalResult } from './FinalResult'
 import { sessionFinalResultCatalog, type FinalResultSelection } from './final-results'
-import { finalResultPreviewFormat } from './final-result-preview-format'
+import { finalResultPreviewFormat, publishedMediaFormat } from './final-result-preview-format'
 import './final-result.css'
 
 export type { FinalResultSelection } from './final-results'
@@ -35,8 +35,12 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
     result.items.some(item => item.id === requested.itemId)) ? requested : null
   const selectedRun = local?.runId ?? validRequest?.runId ?? defaultResult?.runId
   const result = selectedRun ? catalog.results.find(candidate => candidate.runId === selectedRun) : undefined
-  const selectedItemId = local?.itemId ?? (validRequest && validRequest.runId === selectedRun ? validRequest.itemId : undefined)
-  const item = result?.items.find(candidate => candidate.id === selectedItemId) ?? result?.items[0]
+  const selectedItemId = local ? local.itemId : validRequest?.itemId
+  const invalidRequest = !local && !!requested && !validRequest
+  const firstItem = result?.items[0]
+  const item = selectedItemId
+    ? result?.items.find(candidate => candidate.id === selectedItemId)
+    : !invalidRequest && firstItem && !publishedMediaFormat(firstItem) ? firstItem : undefined
   const reviewing = !requested && selection?.sessionId === sessionId && reviewKey !== dismissedReview
   if (reviewing) return <div className="work-artifacts-workspace work-artifacts-workspace--review">
     <SessionArtifacts {...props} onBackToResults={() => setDismissedReview(reviewKey)} />
@@ -69,7 +73,9 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
           <FileGlyph name={finalResultPreviewFormat(entry)} size={16} /><span>{entry.name}</span>
         </button>)}
       </nav>
-      {item ? <FinalResult result={result} itemId={item.id} active={active && props.ready} /> : <div className="work-final-result__status" role="status">所选交付物不在本轮发布清单中。</div>}
+      {item ? <FinalResult result={result} itemId={item.id} active={active && props.ready} /> : <div className="work-final-result__status" role="status">
+        {invalidRequest ? '所选交付物不在本轮发布清单中。' : '选择交付物以预览。'}
+      </div>}
     </div> : <div className="work-artifacts-workspace__empty" role="status"><Icon name="file-check" size={28} />
       <strong>{result ? '本轮没有文件交付物' : '本轮尚无成果'}</strong>
       <span>{result ? '本轮结果已在对话中回复。' : props.streaming ? '完成后，最终交付的文件和图片会显示在这里。' : '明确交付的文件和图片会显示在这里。'}</span>

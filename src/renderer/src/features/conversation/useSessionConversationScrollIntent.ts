@@ -76,6 +76,8 @@ export function useSessionConversationScrollIntent(
     onKeyDownCapture(event) {
       if (event.nativeEvent.isComposing) return
       if (!(event.target instanceof Element) || event.target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"], [role="listbox"], [role="menu"], [role="slider"]')) return
+      if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+        ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key) && event.target.closest('.work-image-gallery__rail')) return
       if (event.key === ' ' && event.target.closest('button, summary, a, [role="button"]')) return
       const delta = ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || event.key === ' ' && event.shiftKey ? -1
         : ['ArrowDown', 'PageDown', 'End', ' '].includes(event.key) ? 1 : 0

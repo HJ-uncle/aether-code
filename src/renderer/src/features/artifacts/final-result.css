@@ -17,6 +17,23 @@
 .work-generated-image figcaption span + span { flex: none; font-variant-numeric: tabular-nums; }
 .work-generated-image__pin { display: inline-flex; align-items: center; gap: 4px; min-height: 26px; margin-inline-start: auto; border: 0; padding: 2px 6px; border-radius: var(--radius-sm); background: transparent; color: var(--fg-muted); font: inherit; cursor: pointer; }
 .work-generated-image__pin:hover, .work-generated-image__pin:focus-visible { background: var(--bg-hover); color: var(--fg); }
+.work-image-gallery { grid-column: 1 / -1; min-width: 0; }
+.work-image-gallery--batch { display: grid; grid-template-columns: minmax(0, 1fr) 78px; gap: var(--space-2); --gallery-stage-height: clamp(168px, 66cqw, min(440px, 56vh)); }
+.work-image-gallery--batch .work-generated-image { grid-column: auto; width: 100%; }
+.work-image-gallery--batch .work-generated-image__open { display: grid; place-items: center; width: 100%; height: var(--gallery-stage-height); background: var(--bg-inset); }
+.work-image-gallery--batch .work-generated-image__open img { width: 100%; height: 100%; min-height: 0; max-height: 100%; }
+.work-image-gallery--batch .work-generated-image__state { max-width: 100%; padding: var(--space-2); box-sizing: border-box; text-align: center; }
+.work-image-gallery__rail { display: flex; flex-direction: column; gap: 6px; align-self: start; max-height: var(--gallery-stage-height); box-sizing: border-box; min-width: 0; overflow: auto; padding: 2px; scrollbar-width: thin; }
+.work-image-gallery__thumb { display: grid; place-items: center; flex: none; height: 62px; min-width: 0; position: relative; padding: 2px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-inset); color: var(--fg-muted); cursor: pointer; }
+.work-image-gallery__thumb[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); box-shadow: inset 0 0 0 1px var(--accent); }
+.work-image-gallery__thumb:focus-visible { outline: 2px solid var(--list-focus-outline); outline-offset: -2px; }
+.work-image-gallery__thumb img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; border-radius: var(--radius-sm); }
+.work-image-gallery__thumb > small { position: absolute; right: 3px; bottom: 3px; min-width: 14px; padding: 0 2px; border-radius: var(--radius-sm); color: var(--fg); background: var(--material-bg-solid); text-align: center; font-variant-numeric: tabular-nums; }
+@container (max-width: 459px) {
+  .work-image-gallery--batch { grid-template-columns: minmax(0, 1fr); }
+  .work-image-gallery__rail { flex-direction: row; max-height: none; }
+  .work-image-gallery__thumb { width: 64px; }
+}
 .work-final-deliverable {
   display: flex;
   flex-direction: column;
@@ -26,8 +43,7 @@
   border-radius: var(--radius-lg);
   background: var(--bg-elevated);
 }
-/* Information remains selectable; only the two labelled controls open files
-   or save them. A large invisible row hit area makes these actions ambiguous. */
+/* A large invisible row hit area would make the labelled actions ambiguous. */
 .work-final-deliverable__info {
   display: flex;
   align-items: center;

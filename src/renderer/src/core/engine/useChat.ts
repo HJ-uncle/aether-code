@@ -49,6 +49,7 @@ import { applyProjectedFinalResult } from './final-result'
 import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
 import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-request'
 import { requireImageProtocol, requireImageFeature } from './model-settings-request'
+import { imageEditBaseForChat, type ImageEditBase } from '@shared/model-kind'
 
 
 // ==================== 模型 ====================
@@ -131,6 +132,7 @@ export interface ChatMessage {
   endedAt?: number
   /** 用户消息携带的附件（仅 role=user），用于气泡内展示附件条 */
   attachments?: ChatAttachment[]
+  imageEditBase?: ImageEditBase | null
   /** 产生该条消息的模型 id（仅 assistant）；回放历史时由引擎给出 */
   modelId?: string
   /** Model owning the latest input snapshot; a model-only frame can announce the next model independently. */
@@ -197,6 +199,7 @@ export interface SendOptions {
   requiredImageHostModel?: string
   /** Independent tool connection; leaves the conversation model untouched. */
   imageGenerationModelRef?: string
+  imageEditBase?: ImageEditBase
   /** Knowledge-base IDs selected for this session; an empty array explicitly disables RAG. */
   knowledgeBases?: string[]
   /** Skill IDs explicitly selected from the composer resource menu. */
@@ -1061,6 +1064,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     if (submission) outgoingSendRef.current = submission
     let dispatched = false
     try {
+    if (imageEditBaseForChat(body)) await requireImageFeature('imageEditBase', renderSource)
     if (newSubmission && body.requiredModelKind === 'image') {
       await requireImageProtocol(body.requiredImageHostModel ? 'responses' : 'images', renderSource)
       if (Array.isArray(body.attachments) && body.attachments.length) await requireImageFeature('imageReferenceEditing', renderSource)
@@ -1161,7 +1165,8 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         items: [],
         status: 'done',
         createdAt: now,
-        ...(attachments.length > 0 ? { attachments } : {})
+        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(options.imageEditBase ? { imageEditBase: options.imageEditBase } : {})
       }
       const assistantMessage: ChatMessage = {
         id: newId(),
@@ -1847,6 +1852,8 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       assertEngineSource(renderSource)
       if (hasSessionWork(options.sessionId)) return
       if (viewSessionRef.current !== options.sessionId) return
+      const baseRetryNotice = '这条消息指定过底图。请用「添加到对话」恢复草稿，核对原图后重新发送；原记录不会被清除。'
+      if (userMessage.imageEditBase !== undefined || options.imageEditBase !== undefined) throw new ChatRequestRejectedError(baseRetryNotice)
       invalidateRecovery()
       const scope = recoveryScope(options.sessionId)
       const mutation = historyMutationGuard.begin(scope)
@@ -1855,6 +1862,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         assertEngineSource(source)
         if (!scopeIsCurrent(scope)) return
         if (!row?.id) throw new Error('未能定位该消息的稳定记录，请重新加载会话')
+        if (row.metadata?.imageEditBase !== undefined) throw new ChatRequestRejectedError(baseRetryNotice)
         if (row.id) {
           const result = await engine.request({
             method: 'POST',

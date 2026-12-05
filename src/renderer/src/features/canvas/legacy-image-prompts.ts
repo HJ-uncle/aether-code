@@ -1,5 +1,7 @@
-import type { FinalResult, FinalResultItem } from '../../../../shared/final-result'
+import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '../../../../shared/final-result'
+import type { RootRun } from '../../../../shared/root-run'
 import type { ChatMessage, ToolActivity } from '../../core/engine/useChat'
+import { asUsageFrame, sumUsage } from '../conversation/shared/usage'
 
 function objectFromJson(text: string): Record<string, unknown> | undefined {
   try {
@@ -30,42 +32,37 @@ function deliveredBy(tool: ToolActivity, result: FinalResult, item: FinalResultI
     return false
   const output = objectFromJson(tool.result)
   const changes = [...(tool.change ? [tool.change] : []), ...(tool.changes ?? [])]
-  if (
-    changes.some(
-      (change) =>
-        change.kind !== 'write' ||
-        change.status === 'reverted' ||
-        (change.sessionId !== undefined && change.sessionId !== result.sessionId) ||
-        (change.runId !== undefined && change.runId !== result.runId) ||
-        (change.turnId !== undefined && change.turnId !== result.turnId) ||
-        (change.toolCallId !== undefined && change.toolCallId !== tool.id) ||
-        change.producerChildSessionId ||
-        change.producerRunId ||
-        (change.newHash !== undefined && change.newHash !== 'sha256:' + item.sha256) ||
-        !samePath(change.path, item.path)
-    )
+  const matches = changes.filter((change) =>
+    change.kind === 'write' && change.status !== 'reverted' &&
+    (change.sessionId === undefined || change.sessionId === result.sessionId) &&
+    (change.runId === undefined || change.runId === result.runId) &&
+    (change.turnId === undefined || change.turnId === result.turnId) &&
+    (change.toolCallId === undefined || change.toolCallId === tool.id) &&
+    !change.producerChildSessionId && !change.producerRunId &&
+    (change.newHash === undefined || change.newHash === 'sha256:' + item.sha256.replace(/^sha256:/i, '')) &&
+    samePath(change.path, item.path)
   )
-    return false
+  if (item.imageFrame) {
+    if (changes.some(change => samePath(change.path, item.path) && !matches.includes(change))) return false
+  } else if (changes.length !== matches.length) return false
+  if (item.imageFrame && matches.length) return true
   if (output?.path !== undefined) {
     // Some old receipts displayed a relative path; the durable change explicitly binds it to the absolute path.
     return (
       samePath(output.path, item.path) ||
-      changes.some((change) => !!change.displayPath && samePath(output.path, change.displayPath))
+      matches.some((change) => !!change.displayPath && samePath(output.path, change.displayPath))
     )
   }
-  return changes.length > 0
+  return matches.length > 0
 }
 
-/** Legacy single-image publications had no prompt field. Recover only the generating call from this very answer. */
-export function legacyImagePrompt(message: ChatMessage, item: FinalResultItem): string | undefined {
+function imageGenerationReceipt(message: ChatMessage, item: FinalResultItem): ToolActivity | undefined {
   const result = message.finalResult,
     run = message.run
   if (
     message.role !== 'assistant' ||
     result?.presentation !== 'generated-image' ||
-    result.items.length !== 1 ||
     item.kind !== 'image' ||
-    item.imageFrame ||
     item.sourceImage ||
     message.id !== result.assistantMessageId ||
     (message.runId ?? run?.runId) !== result.runId ||
@@ -80,22 +77,60 @@ export function legacyImagePrompt(message: ChatMessage, item: FinalResultItem): 
           run.attemptId !== message.attemptId)))
   )
     return undefined
-  const published = result.items[0]
-  if (
-    published.kind !== 'image' ||
-    published.imageFrame ||
-    published.sourceImage ||
-    published.assetId !== item.assetId ||
-    published.id !== item.id ||
-    published.sha256 !== item.sha256 ||
-    published.size !== item.size ||
-    !samePath(published.path, item.path) ||
-    result.imageInputs?.some((input) => input.assetId === item.assetId)
-  )
-    return undefined
-  const tools = message.tools.filter((tool) => deliveredBy(tool, result, published))
-  if (tools.length !== 1) return undefined
-  const args = objectFromJson(tools[0].args)
+  const published = result.items.find(entry => entry.kind === 'image' && !entry.sourceImage &&
+    entry.assetId === item.assetId && entry.id === item.id && entry.sha256 === item.sha256 && entry.size === item.size &&
+    entry.imageFrame?.index === item.imageFrame?.index && samePath(entry.path, item.path))
+  if (!published || !isGeneratedImageOutput(result, published) ||
+    (!published.imageFrame && result.items.length !== 1) || result.imageInputs?.some(input => input.assetId === item.assetId)) return undefined
+  const tools = message.tools.filter(tool => deliveredBy(tool, result, published))
+  return tools.length === 1 ? tools[0] : undefined
+}
+
+export function imageToolTiming(message: ChatMessage, item: FinalResultItem): { durationMs: number; batch: boolean } | undefined {
+  const receipt = imageGenerationReceipt(message, item)
+  const duration = receipt?.durationMs
+  if (!receipt || duration === undefined || !Number.isFinite(duration) || duration <= 0) return undefined
+  const frames = objectFromJson(receipt.args)?.frames
+  return { durationMs: duration, batch: Array.isArray(frames) && frames.length > 1 }
+}
+
+export function imageTurnDetails(messages: readonly ChatMessage[], result: FinalResult): {
+  durationMs?: number; tokens?: number; partialTokens: boolean
+} {
+  const group = messages.filter(message => message.role === 'assistant' &&
+    (message.conversationId ?? message.run?.turnId) === result.turnId &&
+    (message.runId ?? message.run?.runId) === result.runId &&
+    (!message.run || (message.run.sessionId === result.sessionId && message.run.turnId === result.turnId && message.run.runId === result.runId)))
+  const latest = group.reduce<RootRun | undefined>((run, { run: candidate }) =>
+    candidate && (!run || candidate.version > run.version) ? candidate : run, undefined)
+  const hasCount = (message: ChatMessage): boolean => {
+    const usage = asUsageFrame(message.usage)
+    return Boolean(usage && (typeof usage.totalTokens === 'number' && usage.totalTokens >= 0 ||
+      typeof usage.promptTokens === 'number' && usage.promptTokens >= 0 &&
+      typeof usage.completionTokens === 'number' && usage.completionTokens >= 0))
+  }
+  const total = sumUsage(group)
+  const active = latest ? latest.status === 'running' || latest.status === 'waiting' :
+    group.some(message => message.status === 'streaming' || message.status === 'waiting')
+  const validTime = (value: number | undefined): value is number =>
+    value !== undefined && Number.isFinite(value) && value > 0
+  const spans = group.flatMap(({ startedAt, endedAt }) =>
+    validTime(startedAt) && validTime(endedAt) && endedAt >= startedAt ? [{ startedAt, endedAt }] : [])
+  const completeSpans = spans.length > 0 && spans.length === group.length
+  const startedAt = latest ? latest.startedAt : completeSpans ? Math.min(...spans.map(span => span.startedAt)) : undefined
+  const endedAt = latest ? latest.finishedAt : completeSpans ? Math.max(...spans.map(span => span.endedAt)) : undefined
+  return {
+    durationMs: !active && validTime(startedAt) && validTime(endedAt) && endedAt >= startedAt ? endedAt - startedAt : undefined,
+    tokens: total.total > 0 || group.some(hasCount) ? total.total : undefined,
+    partialTokens: active || total.unknownSubagents > 0 || group.some(message => !hasCount(message))
+  }
+}
+
+/** Legacy single-image publications had no prompt field. Recover it only from the generating call. */
+export function legacyImagePrompt(message: ChatMessage, item: FinalResultItem): string | undefined {
+  if (item.imageFrame) return undefined
+  const tool = imageGenerationReceipt(message, item)
+  const args = tool && objectFromJson(tool.args)
   if (args?.frames !== undefined || typeof args?.prompt !== 'string' || args.prompt.length > 32_000)
     return undefined
   return args.prompt.trim() || undefined

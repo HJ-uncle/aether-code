@@ -3,7 +3,7 @@ import { chromium, expect, test, type Locator, type Page } from '@playwright/tes
 import { build } from 'esbuild'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import type { EngineRequestInput } from '../src/shared/ipc'
+import type { EngineRequestInput, EngineRequestResult } from '../src/shared/ipc'
 import type { CreateModelInput, EngineModel, UpdateModelInput } from '../src/renderer/src/core/engine/models'
 
 const root = resolve(__dirname, '..')
@@ -16,11 +16,23 @@ test.beforeAll(async () => {
     stdin: { resolveDir: root, sourcefile: 'model-form-fixture.tsx', loader: 'tsx', contents: `
       import { createRoot } from 'react-dom/client'
       import { AppContext } from '@renderer/core/app-context'
+      import { publishEngineSource } from '@renderer/core/engine/source'
       import { DEFAULT_SETTINGS } from '@shared/ipc'
       import '@renderer/assets/app.css'
       import { ModelsSettingsView } from '@renderer/features/models/ModelsSettingsView'
-      window.aether = { engine: { request: window.fixtureRequest } }
-      const context = { ready: true, settings: DEFAULT_SETTINGS, engine: { snapshot: { mode: 'embedded' } } }
+      let detectionsReturned = 0
+      window.aether = { engine: { request(input) {
+        const reply = window.fixtureRequest(input)
+        if (input.path === '/models/detect-capabilities') {
+          void reply.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.documentElement.dataset.detectionsReturned = String(++detectionsReturned)
+          })))
+        }
+        return reply
+      } } }
+      const snapshot = { mode: 'embedded', baseUrl: 'http://127.0.0.1:18000', phase: 'ready' }
+      publishEngineSource(snapshot)
+      const context = { ready: true, settings: DEFAULT_SETTINGS, engine: { snapshot } }
       createRoot(document.getElementById('settings')).render(<AppContext.Provider value={context}><ModelsSettingsView /></AppContext.Provider>)
     ` },
     bundle: true, platform: 'browser', format: 'iife', jsx: 'automatic', write: false,
@@ -31,13 +43,14 @@ test.beforeAll(async () => {
   css = result.outputFiles.find(f => f.path.endsWith('.css'))!.text
 })
 
-async function openAdd(page: Page) {
+async function openAdd(page: Page, detect?: () => EngineRequestResult | Promise<EngineRequestResult>) {
   let saved: EngineModel | undefined
   const writes: EngineRequestInput[] = []
   await page.exposeFunction('fixtureRequest', (request: EngineRequestInput) => {
     const { method, path, body } = request
     if (method === 'GET' && path === '/settings') return { ok: true, data: {} }
     if (method === 'GET' && path === '/models') return { ok: true, data: saved ? [saved] : [] }
+    if (method === 'POST' && path === '/models/detect-capabilities' && detect) return detect()
     writes.push(request)
     if (method === 'POST' && path === '/models') {
       const data = body as CreateModelInput
@@ -132,4 +145,29 @@ test('先手填连接也必须明确选择供应商；保存自定义记录，�
   await edit.getByRole('button', { name: '保存', exact: true }).click()
   await expect(edit).toHaveCount(0)
   expect(writes.slice(1)).toEqual([expect.objectContaining({ method: 'PUT', path: '/models/local-fixture', body: { displayName: '团队模型' } })])
+})
+
+test('旧配置的检测迟到时不覆盖新配置的推断结果', async ({ page }) => {
+  let releaseOld!: (reply: EngineRequestResult) => void
+  const oldReply = new Promise<EngineRequestResult>(resolve => { releaseOld = resolve })
+  let detections = 0
+  const { dialog, provider, writes } = await openAdd(page, () => ++detections === 1
+    ? oldReply
+    : { ok: true, code: 200, message: '', data: { thinking: true } })
+  await choose(page, provider, '自定义')
+  await dialog.getByRole('textbox', { name: '模型 ID' }).fill('fixture-model')
+  const address = dialog.getByRole('textbox', { name: '接口地址' })
+  const detect = dialog.getByRole('button', { name: '检测能力', exact: true })
+  await address.fill('https://old-gateway.example.invalid/v1')
+  await detect.click()
+  await expect.poll(() => detections).toBe(1)
+  await address.fill('https://new-gateway.example.invalid/v1')
+  await detect.click()
+  await expect(dialog.getByRole('button', { name: '→ 填入思考模式', exact: true })).toBeVisible()
+  releaseOld({ ok: true, code: 200, message: '', data: { vision: true } })
+  await expect(page.locator('html')).toHaveAttribute('data-detections-returned', '2')
+  await expect(dialog.getByRole('button', { name: '→ 填入思考模式', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '→ 填入图片输入', exact: true })).toHaveCount(0)
+  expect(detections).toBe(2)
+  expect(writes).toEqual([])
 })

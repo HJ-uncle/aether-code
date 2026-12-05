@@ -5,6 +5,7 @@ export type SessionQueueTarget = Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'inst
 export interface SessionQueueDraft {
   draft: NextTurnQueueEnvelope['draft']; model: NextTurnQueueEnvelope['model']; resources: NextTurnQueueEnvelope['resources']
   thinking: NextTurnQueueEnvelope['thinking']; subagentModel?: string; utilityModel?: string; imageGenerationModelRef?: string
+  imageEditBase?: NextTurnQueueEnvelope['imageEditBase']
   attachments: { path: string; name: string; type: string; size: number; sourceImage?: import('./final-result').ImageAssetLocator; remoteUploadId?: string; attachmentId?: string; referenceLabel?: string }[]
 }
 export type SessionQueueAction =

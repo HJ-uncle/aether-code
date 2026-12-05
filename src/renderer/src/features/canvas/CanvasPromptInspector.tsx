@@ -1,6 +1,11 @@
-import { useState, type JSX } from 'react'
+import { useState, type JSX, type ReactNode } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { toast } from '@renderer/core/toast'
+
+export interface ImageDetailRow {
+  label: string
+  value: ReactNode
+}
 
 interface Box {
   x: number
@@ -12,6 +17,8 @@ interface Box {
 export function CanvasPromptInspector({
   text,
   planned = false,
+  showPrompt = true,
+  details,
   anchor,
   width,
   height,
@@ -19,6 +26,8 @@ export function CanvasPromptInspector({
 }: {
   text?: string
   planned?: boolean
+  showPrompt?: boolean
+  details: readonly ImageDetailRow[]
   anchor: Box
   width: number
   height: number
@@ -43,22 +52,20 @@ export function CanvasPromptInspector({
   )
   const below = height - anchor.y - anchor.height - gap - margin,
     above = anchor.y - gap - margin
-  const flip = below < 115 && above > below
-  const top = Math.max(margin, Math.min(height - 72, anchor.y + anchor.height + gap))
-  const bottom = Math.max(margin, Math.min(height - 72, height - anchor.y + gap))
+  const overlap = Math.max(below, above) < 95
+  const flip = !overlap && below < 150 && above > below
+  const top = Math.max(margin, anchor.y + anchor.height + gap)
+  const bottom = Math.max(margin, height - anchor.y + gap)
   return (
     <section
       className="session-canvas__prompt"
       role="region"
-      aria-label="出图提示词"
+      aria-label={showPrompt ? '出图提示词' : '图片详情'}
       style={{
         left,
         width: panelWidth,
-        ...(flip ? { bottom } : { top }),
-        maxHeight: Math.max(
-          62,
-          Math.min(250, flip ? height - bottom - margin : height - top - margin)
-        )
+        ...(overlap ? { bottom: margin } : flip ? { bottom } : { top }),
+        maxHeight: Math.min(340, overlap ? Math.min(height - 2 * margin, Math.max(96, height * 0.45)) : flip ? above : below)
       }}
       onKeyDown={(event) => {
         event.stopPropagation()
@@ -69,8 +76,8 @@ export function CanvasPromptInspector({
       }}
     >
       <header>
-        <strong>{planned ? '计划提示词' : '出图提示词'}</strong>
-        {text && (
+        <strong>{!showPrompt ? '图片详情' : planned ? '计划提示词' : '出图提示词'}</strong>
+        {showPrompt && text && (
           <button
             type="button"
             aria-label="复制提示词"
@@ -88,8 +95,13 @@ export function CanvasPromptInspector({
           </button>
         )}
       </header>
-      <div className="session-canvas__prompt-text" tabIndex={0}>
-        {text || '这张历史图片没有保存可核对的提示词。'}
+      <div className="session-canvas__prompt-body" tabIndex={0}>
+        {showPrompt ? <div className="session-canvas__prompt-text">
+          {text || '这张历史图片没有保存可核对的提示词。'}
+        </div> : null}
+        {details.length ? <dl className="session-canvas__prompt-data" aria-label="图片详情">
+          {details.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        </dl> : null}
       </div>
     </section>
   )

@@ -39,7 +39,7 @@ import {
   type Snapshot
 } from './fixtures/work-image-session'
 import { board, nodeId, showCanvas, tile, tiles, viewport } from './fixtures/work-ai-canvas'
-import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
+import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '../src/shared/final-result'
 
 const dir = join(root, '.e2e-tmp', 'image-batch')
 const active = (w: Page): Locator =>
@@ -66,6 +66,64 @@ const publications = (s: Snapshot): FinalResult[] =>
   s.history.flatMap((m) =>
     m.metadata?.finalResult?.items.some((i) => i.kind === 'image') ? [m.metadata.finalResult] : []
   )
+const gallery = (p: Page, result: Pick<FinalResult, 'sessionId' | 'runId'>): Locator =>
+  work(p).getByRole('region', { name: '最终交付物', exact: true })
+    .and(p.locator(`[data-final-result-session=${JSON.stringify(result.sessionId)}][data-final-result-run=${JSON.stringify(result.runId)}]`))
+const galleryRail = (group: Locator): Locator =>
+  group.getByRole('group', { name: '批量图片缩略图', exact: true })
+const galleryMain = (group: Locator): Locator => group.locator('figure[data-final-result-kind="image"]')
+const detailRow = (panel: Locator, label: string): Locator =>
+  panel.locator(`dl[aria-label="图片详情"] dt:text-is(${JSON.stringify(label)}) + dd`)
+async function pickGalleryImage(p: Page, result: FinalResult, item: FinalResultItem, evidence?: string): Promise<Locator> {
+  const group = gallery(p, result)
+  const images = result.items.filter(candidate => isGeneratedImageOutput(result, candidate))
+  const n = images.findIndex(candidate => candidate.assetId === item.assetId) + 1
+  expect(n).toBeGreaterThan(0)
+  if (images.length > 1) {
+    const thumbnail = galleryRail(group).getByRole('button', { name: `查看第 ${n} 张：${item.name}`, exact: true })
+    if (await thumbnail.getAttribute('aria-pressed') !== 'true') {
+      if (evidence) await clickChatButton(p, thumbnail, evidence)
+      else await thumbnail.click()
+    }
+    await expect(thumbnail).toHaveAttribute('aria-pressed', 'true')
+  }
+  const figure = galleryMain(group)
+  await expect(figure).toHaveCount(1)
+  await expect(figure).toHaveAttribute('data-final-result-item', item.id)
+  return figure
+}
+async function checkGalleryLayout(group: Locator, result: FinalResult): Promise<void> {
+  const rail = galleryRail(group), main = galleryMain(group)
+  const buttons = rail.getByRole('button')
+  await expect(rail).toHaveCSS('flex-direction', 'column')
+  const [wideRail, wideMain] = await Promise.all([rail.boundingBox(), main.boundingBox()])
+  if (!wideRail || !wideMain) throw Error('Missing wide gallery layout')
+  expect(wideRail.x).toBeGreaterThanOrEqual(wideMain.x + wideMain.width - 1)
+  const oldWidth = await group.evaluate(el => {
+    const { style } = el as HTMLElement
+    const width = style.width
+    style.width = '190px'
+    return width
+  })
+  try {
+    await expect(rail).toHaveCSS('flex-direction', 'row')
+    const [narrowRail, narrowMain] = await Promise.all([rail.boundingBox(), main.boundingBox()])
+    if (!narrowRail || !narrowMain) throw Error('Missing narrow gallery layout')
+    expect(narrowRail.y).toBeGreaterThanOrEqual(narrowMain.y + narrowMain.height - 1)
+    expect(await rail.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+    await buttons.first().focus()
+    await buttons.first().press('End')
+    await expect(buttons.last()).toBeFocused()
+    await expect(buttons.last()).toHaveAttribute('aria-pressed', 'true')
+    await expect(main).toHaveAttribute('data-final-result-item', result.items.at(-1)!.id)
+    await expect.poll(() => rail.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+    await buttons.last().press('Home')
+    await expect(buttons.first()).toBeFocused()
+    await expect(main).toHaveAttribute('data-final-result-item', result.items[0].id)
+  } finally {
+    await group.evaluate((el, width) => { (el as HTMLElement).style.width = width }, oldWidth)
+  }
+}
 async function position(card: Locator): Promise<{ x: number; y: number }> {
   return card.evaluate((el) => {
     const s = getComputedStyle(el)
@@ -103,9 +161,13 @@ async function selectFrame(p: Page, card: Locator, expected: string): Promise<vo
   ])
   const [c, b, v] = metrics
   if (!c || !b || !v) throw Error('Missing prompt bounds')
-  expect(b.y, 'prompt must be below the selected frame').toBeGreaterThanOrEqual(c.y + c.height - 2)
-  expect(b.x, 'prompt stays within left edge').toBeGreaterThanOrEqual(v.x - 2)
-  expect(b.x + b.width, 'prompt stays within right edge').toBeLessThanOrEqual(v.x + v.width + 2)
+  if (v.y + v.height - (c.y + c.height) >= 169) {
+    expect(b.y, 'prompt should be below the frame when there is room').toBeGreaterThanOrEqual(c.y + c.height - 2)
+  }
+  expect(b.x).toBeGreaterThanOrEqual(v.x - 2)
+  expect(b.x + b.width).toBeLessThanOrEqual(v.x + v.width + 2)
+  expect(b.y).toBeGreaterThanOrEqual(v.y - 2)
+  expect(b.y + b.height).toBeLessThanOrEqual(v.y + v.height + 2)
 }
 async function sameSlot(
   card: Locator,
@@ -120,6 +182,7 @@ async function fetchFile(
   p: Page,
   session: string,
   fixture: string,
+  result: FinalResult,
   item: FinalResultItem,
   expected: Buffer
 ): Promise<void> {
@@ -134,8 +197,7 @@ async function fetchFile(
   expect(inside(realpathSync(fixture), project) && inside(project, orig)).toBe(true)
   expect(readFileSync(orig).equals(expected)).toBe(true)
   expect(item.sha256.replace(/^sha256:/, '')).toBe(sha(expected))
-  const figure = imageCard(p, item)
-  await expect(figure).toHaveCount(1)
+  const figure = await pickGalleryImage(p, result, item)
   await figure.scrollIntoViewIfNeeded()
   await expect.poll(() => decoded(figure.getByRole('img'))).toMatchObject({ size: [240, 160] })
 }
@@ -569,13 +631,33 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
       if (n === 1) await shot(w, '02-frame-two-running')
       await blank(w)
     }
+    const sequenceRunId = (await snap(w, session)).run?.runId
+    if (!sequenceRunId || sequenceRunId === base.runId) throw Error('Missing active sequence run')
+    const sequenceGallery = gallery(w, { sessionId: session, runId: sequenceRunId })
+    const sequenceThumbs = galleryRail(sequenceGallery).getByRole('button')
+    const sequenceMain = galleryMain(sequenceGallery)
+    await expect(sequenceMain).toHaveCount(1)
+    await expect(sequenceThumbs).toHaveCount(2)
+    await sequenceThumbs.nth(1).click()
+    await expect(sequenceThumbs.nth(1)).toHaveAttribute('aria-pressed', 'true')
+    await expect(sequenceMain.locator('figcaption')).toContainText('2 / 2')
+    const selectedWhileRunning = await sequenceMain.getAttribute('data-final-result-item')
     upstream.release(scenes.sequence[2])
     const seq = await collect(w, base.runId)
     expect(seq.items).toHaveLength(3)
+    expect(selectedWhileRunning).toBe(seq.items[1].id)
+    await expect(sequenceThumbs).toHaveCount(3)
+    await expect(galleryRail(sequenceGallery).locator('[aria-pressed="true"]')).toHaveCount(1)
+    await expect(sequenceThumbs.nth(1)).toHaveAttribute('aria-pressed', 'true')
+    await expect(sequenceMain).toHaveAttribute('data-final-result-item', seq.items[1].id)
+    await expect(sequenceMain.locator('figcaption')).toContainText('2 / 3')
+    await w.setViewportSize({ width: 1920, height: 930 })
+    try { await checkGalleryLayout(sequenceGallery, seq) }
+    finally { await w.setViewportSize({ width: 1440, height: 930 }) }
     await expect(progress(w)).toHaveCount(0)
     await expect(unfinished(w)).toHaveCount(0)
     for (const [i, item] of seq.items.entries()) {
-      await fetchFile(w, session, fixture, item, source('sequence', i + 1))
+      await fetchFile(w, session, fixture, seq, item, source('sequence', i + 1))
       await sameSlot(originalNode(w, item), slots[i])
     }
     const ids = slots.map((s) => s.id),
@@ -585,6 +667,21 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
       work(w).getByRole('article', { name: '用户消息' }).filter({ hasText: requests.sequence })
     ).toHaveCount(1)
     await selectFrame(w, originalNode(w, seq.items[2]), scenes.sequence[2])
+    const details = promptBubble(w)
+    await expect(detailRow(details, '文件名')).toHaveText(seq.items[2].name)
+    await expect(detailRow(details, '格式')).toHaveText('PNG')
+    await expect(detailRow(details, '像素尺寸')).toHaveText('240 × 160')
+    await expect(detailRow(details, '文件大小').locator('span')).toHaveAttribute('title', `${seq.items[2].size.toLocaleString()} 字节`)
+    await expect(detailRow(details, '帧号')).toHaveText('第 3 帧')
+    await expect(detailRow(details, '实际参考图（1）')).toContainText(seq.items[1].name)
+    await expect(detailRow(details, '成果发布时间')).toContainText(/\d{4}-\d{2}-\d{2}/)
+    await expect(detailRow(details, '出图工具耗时（整批）')).toContainText(/秒/)
+    await expect(detailRow(details, '出图工具耗时')).toHaveCount(0)
+    await expect(detailRow(details, '本轮耗时')).toContainText(/秒/)
+    const loadCount = upstream.attempts.filter(call => call.scenario === 'sequence' && call.tool === 'load_tools').length
+    const expectedTokens = await w.evaluate(total => total.toLocaleString(), 2250 + 110 * loadCount)
+    await expect(detailRow(details, '本轮 Token')).toHaveText(expectedTokens)
+    await expect(detailRow(details, '本轮 Token').locator('span')).toHaveAttribute('title', /可能包含估算/)
     await shot(w, '03-three-complete')
     await blank(w)
     stage = '三张独立图没有父线，尝试第四张不会通知上游；查看器按实际来源翻页'
@@ -603,15 +700,13 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     // Enter through the conversation itself. The original from the previous turn is also part of this four-picture lineage.
     const dialog = (item: FinalResultItem): Locator =>
       w.getByRole('dialog', { name: item.name, exact: true })
-    const fromChat = async (item: FinalResultItem): Promise<void> => {
-      const button = imageCard(w, item).getByRole('button', {
-        name: '查看原图：' + item.name,
-        exact: true
-      })
+    const fromChat = async (result: FinalResult, item: FinalResultItem): Promise<void> => {
+      const figure = await pickGalleryImage(w, result, item, evidence)
+      const button = figure.getByRole('button', { name: '查看原图：' + item.name, exact: true })
       await clickChatButton(w, button, evidence)
       await expect(dialog(item)).toBeVisible()
     }
-    await fromChat(seq.items[1])
+    await fromChat(seq, seq.items[1])
     await originalPixels(dialog(seq.items[1]), seq.items[1])
     await expect(dialog(seq.items[1]).getByLabel('图片位置 3 / 4', { exact: true })).toBeVisible()
     await expect(
@@ -640,7 +735,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(dialog(seq.items[1])).toBeVisible()
     await w.keyboard.press('Escape')
     await expect(dialog(seq.items[1])).toHaveCount(0)
-    await fromChat(independent.items[1])
+    await fromChat(independent, independent.items[1])
     await expect(
       dialog(independent.items[1]).getByRole('button', { name: /^(上|下)一张$/ })
     ).toHaveCount(0)
@@ -663,7 +758,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(progress(w)).not.toContainText('正在生成')
     await expect(work(w).getByText('已生成 1 / 3 张', { exact: true })).toBeVisible()
     await expect(work(w).getByText('出图失败', { exact: true })).toHaveCount(0)
-    await fetchFile(w, session, fixture, partial.items[0], source('failure', 1))
+    await fetchFile(w, session, fixture, partial, partial.items[0], source('failure', 1))
     await expect(unfinished(w)).toHaveCount(0)
     await expect(place(w, 2, 'failed')).toBeVisible()
     await expect(place(w, 2, 'failed')).toContainText(/失败|未能/)
@@ -757,7 +852,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     expect(direct.items.map((i) => i.imageFrame?.prompt)).toEqual(directPrompts)
     expect(directPrompts[0]).not.toBe(directPrompts[1])
     for (const [i, item] of direct.items.entries()) {
-      await fetchFile(restored, session, fixture, item, source('direct', i + 1))
+      await fetchFile(restored, session, fixture, direct, item, source('direct', i + 1))
       await sameSlot(originalNode(restored, item), directSlots[i])
     }
     expect(upstream.wires).toHaveLength(total + 2)
@@ -774,7 +869,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
         .filter({ has: restored.getByRole('img', { name: item.name, exact: true }) })
     await clickChatButton(
       restored,
-      imageCard(restored, parents[0]).getByRole('button', {
+      (await pickGalleryImage(restored, seq, parents[0], evidence)).getByRole('button', {
         name: '查看原图：' + parents[0].name,
         exact: true
       }),
@@ -818,7 +913,17 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     const uploadedId = await nodeId(uploadedInput)
     expect(await arrowLinks(restored)).toContain(uploadedId + '>' + mergedId)
     expect(await arrowLinks(restored)).not.toContain(outputId + '>' + mergedId)
-    await fetchFile(restored, session, fixture, merge, source('branch', 1))
+    await fetchFile(restored, session, fixture, merged, merge, source('branch', 1))
+    await uploadedInput.click({ position: { x: 12, y: 16 } })
+    const referenceDetails = board(restored).getByRole('region', { name: '图片详情', exact: true })
+    await expect(referenceDetails).toBeVisible()
+    await expect(detailRow(referenceDetails, '来源')).toHaveText('参考图快照')
+    await expect(detailRow(referenceDetails, '像素尺寸')).toHaveText('240 × 160')
+    await expect(promptBubble(restored)).toHaveCount(0)
+    for (const label of ['成果发布时间', '出图工具耗时', '本轮耗时', '本轮 Token']) {
+      await expect(detailRow(referenceDetails, label)).toHaveCount(0)
+    }
+    await blank(restored)
     const sourceMsg = work(restored)
       .getByRole('article', { name: '用户消息', exact: true })
       .filter({ hasText: requests.branch })
@@ -944,7 +1049,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(preview(merge)).toHaveCount(0)
     await clickChatButton(
       restored,
-      imageCard(restored, parents[1]).getByRole('button', {
+      (await pickGalleryImage(restored, independent, parents[1], evidence)).getByRole('button', {
         name: '查看原图：' + parents[1].name,
         exact: true
       }),
@@ -959,7 +1064,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(originalNode(restored, parents[0])).toHaveCount(0)
     await clickChatButton(
       restored,
-      imageCard(restored, parents[0]).getByRole('button', {
+      (await pickGalleryImage(restored, seq, parents[0], evidence)).getByRole('button', {
         name: '查看原图：' + parents[0].name,
         exact: true
       }),

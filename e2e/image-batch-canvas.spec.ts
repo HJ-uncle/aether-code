@@ -8,7 +8,7 @@ import {
 import { normalizeImageBatch } from '../src/shared/root-run'
 import {
   CanvasBoard,
-  CanvasImageHistory,
+  CanvasPublicationHistory,
   MAX_CANVAS_NODES,
   canvasStorageKey,
   imagePreviewReference,
@@ -62,10 +62,10 @@ function setup(): { board: CanvasBoard; show: (...rs: FinalResult[]) => void; st
       clear: () => data.clear()
     }
   const board = new CanvasBoard(storage, 'local', 's'),
-    history = new CanvasImageHistory('s')
+    history = new CanvasPublicationHistory('s')
   const show = (...rs: FinalResult[]): void => {
     history.observe(rs.map((r) => ({ id: r.assistantMessageId, finalResult: r })))
-    board.syncImages(history)
+    board.syncPublications(history)
   }
   return { board, show, storage }
 }

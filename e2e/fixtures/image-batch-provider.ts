@@ -319,6 +319,12 @@ export async function storyboardProvider(): Promise<StoryboardProvider> {
           )
         )
         res.write(chunk({}, call ? 'tool_calls' : 'stop'))
+        if (scenario === 'sequence') {
+          const [prompt_tokens, completion_tokens] = call?.name === 'load_tools' ? [100, 10]
+            : call ? [1000, 20] : [1200, 30]
+          res.write('data: ' + JSON.stringify({ id, object: 'chat.completion.chunk', model: batchChat, choices: [],
+            usage: { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens } }) + '\n\n')
+        }
         res.end('data: [DONE]\n\n')
       } else
         res.writeHead(200, { 'content-type': 'application/json' }).end(

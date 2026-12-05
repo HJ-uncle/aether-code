@@ -13,5 +13,6 @@ export function recoverSessionTurn(messages: readonly ChatMessage[], assistantId
     (user.conversationId && assistant.conversationId && user.conversationId !== assistant.conversationId)) return null
   const draft = userMessageDraft(user.content)
   const attachments = [...(user.attachments ?? [])]
-  return draft.text.trim() || attachments.length ? { ...draft, attachments, status: assistant.status } : null
+  return draft.text.trim() || attachments.length || user.imageEditBase !== undefined
+    ? { ...draft, attachments, status: assistant.status, ...(user.imageEditBase !== undefined ? { imageEditBase: user.imageEditBase } : {}) } : null
 }

@@ -3,11 +3,12 @@ import { useApp } from '@renderer/core/app-context'
 import { sessionTaskTitle } from './task-title'
 import { consumedSessionResourcePatch, sessionResourceSelection } from '../workspace/resource-selection'
 import { useChat, type ChatAttachment, type ChatMessage, type SendOptions } from '@renderer/core/engine/useChat'
+import { attachmentSha256 } from '@renderer/core/engine/chat-send-request'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
-import type { ImageRequestRequirement } from '@shared/model-kind'
+import { INVALID_IMAGE_EDIT_BASE, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageRequestRequirement } from '@shared/model-kind'
 import { resolveImageDelegate } from '@renderer/core/engine/image-delegate'
-import { canOfferImageDelegation } from '@renderer/core/engine/model-settings-request'
+import { canOfferImageDelegation, requireImageFeature } from '@renderer/core/engine/model-settings-request'
 import { imageRequestRequirement, queueModelSelection, requestModelFields, resolveCatalogModel, resolveSubmissionModel } from '@renderer/core/engine/model-selection'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from '@renderer/core/engine/chat-recovery'
 import {
@@ -37,8 +38,8 @@ import { buildConversationLink } from '@shared/conversation-link'
 import { resolveConversationReference } from '../conversation/conversation-reference'
 import { appendSessionMentions, workspaceReferenceMentions } from '../conversation/reference-draft'
 import { buildSessionAgentMessage } from '../agents/agent-collaboration'
-import { draftAttachments, mergeSessionAttachments, restoreSessionAttachments, sessionMessageAttachments } from '../composer/attachments'
-import { attachmentIdentity, freezeAttachmentReferences, reorderAttachments as orderAttachments } from '../conversation/shared/attachment-references'
+import { draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, mergeSessionAttachments, restoreImageEditBase, restoreSessionAttachments, sessionMessageAttachments } from '../composer/attachments'
+import { attachmentIdentity, reorderAttachments as orderAttachments } from '../conversation/shared/attachment-references'
 import { queuedDraft, useSessionNextTurnQueue } from '../conversation/next-turn-queue'
 import type { SessionQueueDraft } from '@shared/session-next-turn-api'
 import { ATTACHMENTS_DIRECTORY } from '@shared/attachments'
@@ -226,6 +227,25 @@ export function useSessionController() {
   const [error, setError] = useState<string | null>(null)
   const [uploadCount, setUploadCount] = useState(0)
   const uploadCountRef = useRef(0)
+  const imageBaseRevision = useRef(0)
+  const imageBaseSelectionRef = useRef<{ view: typeof selectedView; revision: number } | null>(null)
+  const [imageBaseSelection, setImageBaseSelection] = useState<typeof selectedView | null>(null)
+  const finishImageBaseSelection = useCallback((revision: number): void => {
+    if (imageBaseSelectionRef.current?.revision !== revision) return
+    imageBaseSelectionRef.current = null
+    uploadCountRef.current--
+    setUploadCount(count => count - 1)
+    setImageBaseSelection(null)
+  }, [])
+  const invalidateImageBaseSelection = useCallback((): void => {
+    imageBaseRevision.current++
+    const selection = imageBaseSelectionRef.current
+    if (selection) finishImageBaseSelection(selection.revision)
+  }, [finishImageBaseSelection])
+  useEffect(() => () => {
+    const selection = imageBaseSelectionRef.current
+    if (selection?.view === selectedView) finishImageBaseSelection(selection.revision)
+  }, [selectedView, finishImageBaseSelection])
   const workspaceSelectionRef = useRef<{ source: string; epoch: number; activeId: string | null } | null>(null)
   const [workspaceSelection, setWorkspaceSelection] = useState<{ source: string; epoch: number; activeId: string | null } | null>(null)
   const workspaceSendRef = useRef(new Set<string>())
@@ -447,22 +467,32 @@ export function useSessionController() {
     assertEngineSource(epoch)
     const task = getSessionState(source).tasks.find(item => item.id === activeId)
     if (task) assertTaskNotArchived(source, task.id)
-    if (!task || preparing || restartBlockingRef.current || uploadCount > 0 || !isHistoryReady(task.id)) throw new Error('任务或附件尚未就绪，草稿已保留')
+    if (!task || preparing || restartBlockingRef.current || uploadCountRef.current > 0 || !isHistoryReady(task.id)) throw new Error('任务或附件尚未就绪，草稿已保留')
     const queuedModel = nextModel?.source === source && nextModel.taskId === task.id ? nextModel : undefined
-    const originalDraft = getSessionDraft(source, task.id), pendingAttachments = [...task.attachments]
+    const originalDraft = getSessionDraft(source, task.id), pendingAttachments = task.attachments
+    const base = originalDraft.imageEditBase, baseRevision = imageBaseRevision.current
+    const { attachments: sentAttachments, mentions: sentMentions } = freezeDraftAttachmentReferences(pendingAttachments, task.sources, mentions, base)
     const options = await optionsFor(task, { queueModel: queuedModel?.modelId, requiredModelKind: queuedModel?.requiredModelKind, requiredImageHostModel: queuedModel?.requiredImageHostModel })
+    if (base) {
+      requireImageEditBaseRoute(options.requiredModelKind, options.imageGenerationModelRef)
+      await requireImageFeature('imageEditBase', epoch)
+    }
     assertEngineSource(epoch)
-    if (getSessionState(source).activeTaskId !== task.id) throw new Error('会话已切换，消息尚未排队。')
-    const sentAttachments = freezeAttachmentReferences(draftAttachments(pendingAttachments, task.sources, mentions))
+    const latest = getSessionState(source)
+    if (selectedViewRef.current !== selectedView || latest.activeTaskId !== task.id) throw new Error('会话已切换，消息尚未排队。')
+    if (uploadCountRef.current || workspaceSelectionRef.current?.epoch === epoch || imageBaseRevision.current !== baseRevision ||
+      getSessionDraft(source, task.id) !== originalDraft || latest.tasks.find(item => item.id === task.id)?.attachments !== pendingAttachments)
+      throw new Error('草稿或附件已变化，消息尚未排队。')
     const resources = (ids: string[] | undefined): SessionQueueDraft['resources']['skills'] => ids === undefined ? { kind: 'inherit' }
       : ids.length ? { kind: 'override', ids: [...ids] } : { kind: 'none' }
     const submission: SessionQueueDraft = {
-      draft: queuedDraft(text, mentions, draftRevision),
+      draft: queuedDraft(text, sentMentions, draftRevision),
       model: queueModelSelection(options),
       resources: { skills: resources(options.skills), mcpServers: resources(options.mcpServers), knowledgeBases: resources(options.knowledgeBases),
         toolkits: options.toolkits === undefined ? { kind: 'inherit' } : options.toolkits.length ? { kind: 'override', ids: [...options.toolkits] } : { kind: 'none' } },
       thinking: options.thinkingMode === false ? { kind: 'off' } : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
       ...(options.imageGenerationModelRef ? { imageGenerationModelRef: options.imageGenerationModelRef } : {}),
+      ...(base ? { imageEditBase: base } : {}),
       ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}), ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
       attachments: sentAttachments.map(file => ({ path: file.path, name: file.name, type: file.type, size: file.size,
         attachmentId: file.attachmentId, referenceLabel: file.referenceLabel, ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}) }))
@@ -470,11 +500,14 @@ export function useSessionController() {
     await nextTurnQueue.enqueue(submission)
     if (epoch !== getEngineSource()) return
     // An ACK belongs to the captured draft. Later typing, navigation and new uploads win over cleanup.
-    const clearDraft = getSessionDraft(source, task.id) === originalDraft
+    const after = getSessionState(source)
+    const clearDraft = selectedViewRef.current === selectedView && after.activeTaskId === task.id && !uploadCountRef.current &&
+      imageBaseRevision.current === baseRevision && getSessionDraft(source, task.id) === originalDraft &&
+      after.tasks.find(item => item.id === task.id)?.attachments === pendingAttachments
     updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(item => item.id === task.id
-      ? { ...item, ...(clearDraft ? { draft: '', mentions: [],
+      ? { ...item, ...(clearDraft ? { draft: '', mentions: [], imageEditBase: undefined,
         resources: withDraftResourcePatch(item.resources, consumedSessionResourcePatch(item.resources, originalDraft, options)) } : {}),
-        attachments: item.attachments.filter(file => !pendingAttachments.some(sent => sent.path === file.path)), updatedAt: Date.now() } : item) }))
+        attachments: draftAttachmentsAfterSubmission(item.attachments, pendingAttachments, clearDraft), updatedAt: Date.now() } : item) }))
   }
 
   const sendTask = useCallback(
@@ -490,6 +523,21 @@ export function useSessionController() {
         deletingTaskKeysRef.current.has(`${source}\0${task.id}`)) return
       let selectedOptions: SendOptions
       const originalDraft = getSessionDraft(source, task.id)
+      const base = mode === 'composer' ? originalDraft.imageEditBase : undefined
+      const baseRevision = imageBaseRevision.current
+      const assertBaseCurrent = (): void => {
+        if (mode !== 'composer') return
+        const state = getSessionState(source)
+        const latest = state.tasks.find(item => item.id === task.id)
+        const draft = getSessionDraft(source, task.id)
+        if (imageBaseRevision.current !== baseRevision || !sameImageEditBase(draft.imageEditBase, base) ||
+          base && (uploadCountRef.current > 0 || selectedViewRef.current !== selectedView || state.activeTaskId !== task.id ||
+            latest?.attachments !== task.attachments || draft !== originalDraft))
+          throw new Error('草稿或底图已变化，消息尚未发送。')
+      }
+      const { attachments: sentAttachments, mentions: sentMentions } = mode === 'follow-up'
+        ? { attachments: [], mentions }
+        : freezeDraftAttachmentReferences(task.attachments, task.sources, mentions, base)
       setError(null)
       // Authenticated Work sessions start on a private scratch root until an
       // explicitly selected project is bound. Do that before the first turn so
@@ -499,8 +547,13 @@ export function useSessionController() {
       workspaceSendRef.current.add(workspaceSendKey)
       try {
         selectedOptions = await optionsFor(task)
+        if (base) {
+          requireImageEditBaseRoute(selectedOptions.requiredModelKind, selectedOptions.imageGenerationModelRef)
+          await requireImageFeature('imageEditBase', epoch)
+        }
         assertEngineSource(epoch)
         if (getSessionState(source).activeTaskId !== task.id) return
+        assertBaseCurrent()
         if (task.workspacePath) await bindSessionWorkspace(task.id, task.workspacePath)
       } finally { workspaceSendRef.current.delete(workspaceSendKey) }
       // Deleting while the binding request is in flight must not let its late
@@ -508,11 +561,9 @@ export function useSessionController() {
       if (epoch !== getEngineSource() || deletingTaskKeysRef.current.has(`${source}\0${task.id}`) ||
         !getSessionState(source).tasks.some(item => item.id === task.id)) return
       assertTaskNotArchived(source, task.id)
+      assertBaseCurrent()
       updateTask(task.id, { status: 'running', agentLocked: true, runStartedAt: Date.now(), updatedAt: Date.now() })
       const preserveDraft = mode !== 'composer'
-      const sentAttachments = mode === 'follow-up' ? [] : mode === 'replay'
-        ? draftAttachments(task.attachments, task.sources, mentions)
-        : freezeAttachmentReferences(draftAttachments(task.attachments, task.sources, mentions))
       const submission = {
         source,
         attachments: [...task.attachments],
@@ -524,16 +575,20 @@ export function useSessionController() {
       }
       submitted.current.set(task.id, submission)
       try {
-        const prepared = buildSessionAgentMessage(text, mentions)
+        const prepared = buildSessionAgentMessage(text, sentMentions)
         const delegation = collaborators ?? prepared.collaborators
         const sendTaskSnapshot = { ...task, attachments: sentAttachments }
-        const sendOptions = await optionsWithWorkspaceBinding(sendTaskSnapshot, { ...selectedOptions, attachments: sentAttachments })
+        const sendOptions = await optionsWithWorkspaceBinding(sendTaskSnapshot, { ...selectedOptions, attachments: sentAttachments,
+          ...(base ? { imageEditBase: base } : {}) })
+        assertBaseCurrent()
         const onAdmitted = (): void => {
           submission.admitted = true
           // A rejected request keeps its complete draft. Admission consumes only
           // the captured message; later edits and selections belong to the user.
-          if (preserveDraft || epoch !== getEngineSource() || getSessionState(source).activeTaskId !== task.id ||
-            getSessionDraft(source, task.id) !== originalDraft) return
+          const current = getSessionState(source)
+          if (preserveDraft || epoch !== getEngineSource() || selectedViewRef.current !== selectedView ||
+            current.activeTaskId !== task.id || imageBaseRevision.current !== baseRevision || uploadCountRef.current ||
+            getSessionDraft(source, task.id) !== originalDraft || current.tasks.find(item => item.id === task.id)?.attachments !== task.attachments) return
           updateSessionState(source, (previous) => ({
             ...previous,
             tasks: previous.tasks.map((item) =>
@@ -542,10 +597,9 @@ export function useSessionController() {
                     ...item,
                     draft: '',
                     mentions: [],
+                    imageEditBase: undefined,
                     resources: withDraftResourcePatch(item.resources, consumedSessionResourcePatch(item.resources, { text, mentions }, sendOptions)),
-                    attachments: item.attachments.filter(
-                      (file) => !submission.attachments.some((sent) => sent.path === file.path)
-                    ),
+                    attachments: draftAttachmentsAfterSubmission(item.attachments, submission.attachments, true),
                     updatedAt: Date.now()
                   }
                 : item
@@ -567,17 +621,13 @@ export function useSessionController() {
             // Draft/attachments were already cleared on admission; here we only fold
             // the sent attachments into sources and refresh the title. Any text the
             // user typed while the request was in flight is preserved as-is.
-            const combined = [...item.sources, ...sentAttachments]
             return {
               ...item,
               title:
                 item.title === '新任务'
                   ? sessionTaskTitle(text, mentions)
                   : item.title,
-              sources: combined.filter(
-                (file, index) =>
-                  combined.findIndex((other) => other.path === file.path) === index
-              ),
+              sources: mergeSessionAttachments(item.sources, sentAttachments),
               updatedAt: Date.now()
             }
           })
@@ -590,7 +640,7 @@ export function useSessionController() {
         if (preserveDraft) throw cause
       }
     },
-    [epoch, bindSessionWorkspace, chatSend, chat.sessionModel, hasSessionWork, optionsFor, optionsWithWorkspaceBinding, updateTask, source]
+    [epoch, bindSessionWorkspace, chatSend, chat.sessionModel, hasSessionWork, optionsFor, optionsWithWorkspaceBinding, updateTask, source, selectedView]
   )
   const sendTaskRef = useRef(sendTask)
   useEffect(() => {
@@ -719,7 +769,8 @@ export function useSessionController() {
     // A queue/reconnect may publish attachments without passing sendTask. Import
     // each receipt once so removing a resource is not undone by streaming frames.
     const sources = mergeSessionAttachments(task.sources, incoming)
-    if (sources.length !== task.sources.length) updateTask(observedId, { sources })
+    if (sources.length !== task.sources.length || sources.some((file, index) => file !== task.sources[index]))
+      updateTask(observedId, { sources })
   }, [epoch, source, chat.sessionModel, chat.messages, updateTask])
 
   useEffect(() => {
@@ -1111,7 +1162,7 @@ export function useSessionController() {
       flushSessionDrafts(source)
       if (workspaceSelectionRef.current?.epoch === epoch) { setError('正在切换工作区，请稍后发送。'); return }
       const currentTaskSending = activeTask ? hasSessionWork(activeTask.id) : false
-      if (!engineReady || streaming || restartPending || currentTaskSending || pending.length || uploadCount > 0 || messageActionRef.current?.taskId === activeId) return
+      if (!engineReady || streaming || restartPending || currentTaskSending || pending.length || uploadCountRef.current || messageActionRef.current?.taskId === activeId) return
       if (!activeTask) {
         const home = getSessionDraft(source, null)
         await createTask(text ?? home.text, mentions.length ? mentions : home.mentions)
@@ -1120,9 +1171,10 @@ export function useSessionController() {
       if (!restored || !isHistoryReady(activeTask.id)) return
       const currentTask = getSessionState(source).tasks.find(task => task.id === activeTask.id)
       if (!currentTask) return
-      const draft = text ?? currentTask.draft
-      if (!hasNonResourceContent({ text: draft, mentions: mentions.length ? mentions : currentTask.mentions ?? [] }) && !draftAttachments(currentTask.attachments, currentTask.sources, mentions.length ? mentions : currentTask.mentions ?? []).length) return
-      await sendTask(currentTask, draft, mentions.length ? mentions : currentTask.mentions ?? [])
+      const draft = text ?? currentTask.draft, currentMentions = mentions.length ? mentions : currentTask.mentions ?? []
+      if (!hasNonResourceContent({ text: draft, mentions: currentMentions }) &&
+        !draftAttachments(currentTask.attachments, currentTask.sources, currentMentions, currentTask.imageEditBase).length) return
+      await sendTask(currentTask, draft, currentMentions)
     },
     [
       engineReady,
@@ -1174,20 +1226,33 @@ export function useSessionController() {
     if (getSessionState(source).activeTaskId === taskId) await resumeStream(taskId)
   }, [activeTask, activeId, epoch, engineReady, streaming, pending.length, uploadCount, hasSessionWork, restored, isHistoryReady, source, messages, nextTurnQueue.state, nextTurnQueue.restart, resumeStream])
 
+  const restoredTurnPatch = useCallback((task: SessionTask, incoming: Parameters<typeof restoreMessageDraft>[1],
+    files: readonly ChatAttachment[], base?: ImageEditBase | null) => {
+    const merged = restoreMessageDraft(getSessionDraft(source, task.id), incoming)
+    const imageEditBase = restoreImageEditBase(task.imageEditBase, base)
+    const restored = restoreSessionAttachments(task.attachments, task.sources, files, incoming.mentions, base)
+    if (imageEditBase) freezeDraftAttachmentReferences(restored.attachments, restored.sources, merged.mentions, imageEditBase)
+    return { ...restored, imageEditBase, draft: merged.text, mentions: merged.mentions,
+      resources: withDraftResourcePatch(task.resources, restoredResourcePatch(task.resources ?? {}, merged)) }
+  }, [source])
+
+  const refillTurnDraft = useCallback((taskId: string, incoming: Parameters<typeof restoreMessageDraft>[1],
+    files: readonly ChatAttachment[], base?: ImageEditBase | null): void => {
+    updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(task => task.id === taskId
+      ? { ...task, ...restoredTurnPatch(task, incoming, files, base) } : task) }))
+    if (base !== undefined) invalidateImageBaseSelection()
+    setDraftFocusRequest(previous => ({ source, taskId, token: (previous?.token ?? 0) + 1 }))
+  }, [source, restoredTurnPatch, invalidateImageBaseSelection])
+
   const editSettledTurn = useCallback((taskId: string, assistantId: string): void => {
     if (epoch !== getEngineSource() || activeId !== taskId || getSessionState(source).activeTaskId !== taskId || restartPending || hasSessionWork(taskId) || messageActionRef.current) return
     if (getSessionState(source).tasks.find(task => task.id === taskId)?.archived) return
     const original = recoverSessionTurn(messages, assistantId)
     if (!original) { setError('原始指令不可用，请回到最新消息后编辑'); return }
-    const draft = restoreMessageDraft(getSessionDraft(source, taskId), original)
-    updateSessionDraft(source, taskId, draft.text, draft.mentions)
-    updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(task => {
-      if (task.id !== taskId) return task
-      return { ...task, ...restoreSessionAttachments(task.attachments, task.sources, original.attachments, original.mentions),
-        resources: withDraftResourcePatch(task.resources, restoredResourcePatch(task.resources ?? {}, draft)) }
-    }) }))
-    setDraftFocusRequest(previous => ({ source, taskId, token: (previous?.token ?? 0) + 1 }))
-  }, [activeId, epoch, source, hasSessionWork, messages, restartPending])
+    try {
+      refillTurnDraft(taskId, original, original.attachments, original.imageEditBase)
+    } catch (error) { setError(messageOf(error)) }
+  }, [activeId, epoch, source, hasSessionWork, messages, restartPending, refillTurnDraft])
 
   const userMessageAction = useCallback(async (taskId: string, messageId: string, action: SessionUserMessageAction): Promise<boolean> => {
     const current = (): boolean => selectedViewRef.current === selectedView && epoch === getEngineSource() && activeId === taskId && getSessionState(source).activeTaskId === taskId
@@ -1198,21 +1263,14 @@ export function useSessionController() {
     assertTaskNotArchived(source, taskId)
     if (messageActionRef.current || restartPending) throw new Error('正在处理消息，请稍候')
     const draft = userMessageDraft(message.content)
-    const refill = (): void => {
-      // Read again after the server operation: typing during a slow request wins.
-      const merged = restoreMessageDraft(getSessionDraft(source, taskId), draft)
-      updateSessionDraft(source, taskId, merged.text, merged.mentions)
-      updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(item => {
-        if (item.id !== taskId) return item
-        return { ...item, ...restoreSessionAttachments(item.attachments, item.sources, message.attachments ?? [], draft.mentions),
-          resources: withDraftResourcePatch(item.resources, restoredResourcePatch(item.resources ?? {}, merged)) }
-      }) }))
-      setDraftFocusRequest(previous => ({ source, taskId, token: (previous?.token ?? 0) + 1 }))
-    }
+    const files = message.attachments ?? []
+    const refill = (): void => refillTurnDraft(taskId, draft, files, message.imageEditBase)
     if (action === 'add') { refill(); return true }
     if (!engineReady || !restored || !isHistoryReady(taskId)) throw new Error('会话历史尚未就绪，请稍后重试')
-    if (streaming || pending.length || uploadCount || hasSessionWork(taskId) || pendingStart.current?.id === taskId)
+    if (streaming || pending.length || uploadCountRef.current || hasSessionWork(taskId) || pendingStart.current?.id === taskId)
       throw new Error('任务仍在执行，请先停止后再操作历史消息')
+    if ((action === 'edit' || action === 'revert') && message.imageEditBase !== undefined)
+      restoredTurnPatch(task, draft, files, message.imageEditBase)
     const operation = { source, taskId, action }
     messageActionRef.current = operation
     setMessageAction(operation)
@@ -1255,8 +1313,9 @@ export function useSessionController() {
       if (selectedViewRef.current !== selectedView && epoch === getEngineSource() && getSessionState(source).activeTaskId === taskId)
         setHistoryAttempt(attempt => attempt + 1)
     }
-  }, [activeId, selectedView, epoch, source, messages, engineReady, restored, isHistoryReady, streaming, pending.length, uploadCount,
-    hasSessionWork, chat.retryFrom, chat.deleteTurn, chat.revertFrom, chat.truncateFrom, optionsFor, updateTask, restartPending])
+  }, [activeId, selectedView, epoch, source, messages, engineReady, restored, isHistoryReady, streaming, pending.length,
+    hasSessionWork, chat.retryFrom, chat.deleteTurn, chat.revertFrom, chat.truncateFrom, optionsFor, optionsWithWorkspaceBinding,
+    updateTask, restartPending, restoredTurnPatch, refillTurnDraft])
 
   const stop = useCallback(async (): Promise<void> => {
     if (!activeTask || !engineReady || stoppingTaskIdsRef.current.has(activeTask.id)) return
@@ -1646,8 +1705,11 @@ export function useSessionController() {
   }, [epoch, source, activeId, selectedView, workspaceSelectionReason, selectWorkspace])
 
   const storeFiles = useCallback(
-    async (files: File[], referenceOnly = false, imageEdit?: { replacePath?: string; sourceImage?: ChatAttachment['sourceImage']; assertCurrent: () => void }): Promise<ChatAttachment[]> => {
+    async (files: File[], referenceOnly = false, imageEdit?: { replacePath?: string; sourceImage?: ChatAttachment['sourceImage']; role?: 'base'; assertCurrent: () => void }): Promise<ChatAttachment[]> => {
       if (!files.length) return []
+      const selectingBase = imageEdit?.role === 'base'
+      if (selectingBase && (!activeId || files.length !== 1 || referenceOnly || !isImageReferenceMime(files[0].type) || !files[0].size))
+        throw new Error(INVALID_IMAGE_EDIT_BASE)
       imageEdit?.assertCurrent()
       assertEngineSource(epoch)
       if (workspaceSelectionRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后添加资料。')
@@ -1668,8 +1730,10 @@ export function useSessionController() {
         updateSessionState(source, (previous) => ({ ...previous, homeSessionId }))
       }
       const uploaded: ChatAttachment[] = []
-      uploadCountRef.current += 1
-      setUploadCount((count) => count + 1)
+      if (!selectingBase) {
+        uploadCountRef.current += 1
+        setUploadCount((count) => count + 1)
+      }
       try {
         if (!remote && root) await allowRoot(root)
         // Remote upload resolves a session binding, not the renderer's hint.
@@ -1682,8 +1746,11 @@ export function useSessionController() {
           if (file.size > 20 * 1024 * 1024)
             throw new Error(`「${file.name}」超过 20 MB，请缩小文件后重试`)
           assertEngineSource(epoch)
-          const data = new Uint8Array(await file.arrayBuffer())
+          const bytes = await file.arrayBuffer()
+          const data = new Uint8Array(bytes)
+          const sha256 = selectingBase ? await attachmentSha256(bytes) : undefined
           assertEngineSource(epoch)
+          imageEdit?.assertCurrent()
           const requestId = crypto.randomUUID()
           let timer: ReturnType<typeof setTimeout> | undefined
           const timeout = new Promise<never>((_, reject) => {
@@ -1725,19 +1792,25 @@ export function useSessionController() {
           ]).finally(() => clearTimeout(timer))
           assertEngineSource(epoch)
           imageEdit?.assertCurrent()
+          if (selectingBase && result.size !== data.byteLength) throw new Error(INVALID_IMAGE_EDIT_BASE)
+          const attachmentId = crypto.randomUUID()
+          const base = sha256 === undefined ? undefined : { attachmentId, sha256 }
           const attachment: ChatAttachment = {
-            attachmentId: crypto.randomUUID(),
+            attachmentId,
             ...(imageEdit?.sourceImage ? { sourceImage: imageEdit.sourceImage } : {}),
             path: 'relativePath' in result ? result.relativePath : result.path,
             ...('remoteUploadId' in result ? { remoteUploadId: result.remoteUploadId } : {}),
             name: file.name,
             type: file.type || 'application/octet-stream',
-            size: result.size
+            size: result.size,
+            ...(base ? { inlineReference: true } : {})
           }
           updateSessionState(source, previous => {
             imageEdit?.assertCurrent()
             const applyImage = (attachments: ChatAttachment[]): ChatAttachment[] => {
-              if (!imageEdit?.replacePath) return mergeSessionAttachments(attachments, [attachment])
+              if (!imageEdit?.replacePath) return imageEdit?.sourceImage && !base
+                ? mergeSessionAttachments([attachment], attachments)
+                : mergeSessionAttachments(attachments, [attachment])
               const original = attachments.find(file => file.path === imageEdit.replacePath)
               if (!original) throw new Error('原图片已发送或移除，编辑结果未替换草稿。')
               attachment.attachmentId = attachmentIdentity(original)
@@ -1753,10 +1826,12 @@ export function useSessionController() {
               if (!remote && owner.workspacePath !== root) throw new Error('资料所属工作目录已变化，请重新添加资料')
               const draft = imageEdit?.replacePath ? replaceImageAttachmentReferences({ text: owner.draft, mentions: owner.mentions ?? [] },
                 { path: imageEdit.replacePath }, attachment) : null
+              const replacedBase = originalImage && owner.imageEditBase && originalImage.attachmentId === owner.imageEditBase.attachmentId
               return { ...previous, tasks: previous.tasks.map(item => item.id === owner.id
                 ? referenceOnly
                   ? { ...item, sources: mergeSessionAttachments(item.sources, [attachment]) }
-                  : { ...item, attachments: applyImage(item.attachments), ...(draft ? { draft: draft.text, mentions: draft.mentions } : {}) }
+                  : { ...item, attachments: applyImage(item.attachments), ...(draft ? { draft: draft.text, mentions: draft.mentions } : {}),
+                    ...(base ? { imageEditBase: base } : replacedBase ? { imageEditBase: null } : {}) }
                 : item) }
             }
             if (taskId || previous.homeSessionId !== sessionId || previous.homeWorkspacePath !== root)
@@ -1771,11 +1846,13 @@ export function useSessionController() {
         }
         return uploaded
       } catch (cause) {
-        if (!referenceOnly && epoch === getEngineSource() && [taskId, sessionId].includes(getSessionState(source).activeTaskId)) setError(messageOf(cause))
+        if (!selectingBase && !referenceOnly && epoch === getEngineSource() && [taskId, sessionId].includes(getSessionState(source).activeTaskId)) setError(messageOf(cause))
         throw cause
       } finally {
-        uploadCountRef.current -= 1
-        setUploadCount((count) => count - 1)
+        if (!selectingBase) {
+          uploadCountRef.current -= 1
+          setUploadCount((count) => count - 1)
+        }
       }
     },
     [activeId, epoch, source]
@@ -1800,6 +1877,47 @@ export function useSessionController() {
     assertCurrent()
   }, [activeId, epoch, selectedView, source, storeFiles])
 
+  const setCanvasImageEditBase = useCallback(async (load: () => Promise<File>, sourceImage: NonNullable<ChatAttachment['sourceImage']>): Promise<boolean> => {
+    const viewIsCurrent = (): boolean => epoch === getEngineSource() && selectedViewRef.current === selectedView &&
+      getSessionState(source).activeTaskId === activeId
+    if (!activeId || !viewIsCurrent()) return false
+    assertTaskNotArchived(source, activeId)
+    if (messageActionRef.current || workspaceSelectionRef.current?.epoch === epoch || deletingTaskKeysRef.current.has(`${source}\0${activeId}`))
+      throw new Error('当前会话正在切换或处理历史，请稍后再指定底图。')
+    const revision = ++imageBaseRevision.current
+    if (!imageBaseSelectionRef.current) {
+      uploadCountRef.current++
+      setUploadCount(count => count + 1)
+    }
+    imageBaseSelectionRef.current = { view: selectedView, revision }
+    setImageBaseSelection(selectedView)
+    const ownsSelection = (): boolean => viewIsCurrent() && imageBaseSelectionRef.current?.revision === revision
+    const assertCurrent = (): void => {
+      if (!ownsSelection()) throw new Error('底图选择已变化，未更新草稿。')
+      assertTaskNotArchived(source, activeId)
+      if (deletingTaskKeysRef.current.has(`${source}\0${activeId}`)) throw new Error('会话正在删除，未更新底图。')
+    }
+    try {
+      await requireImageFeature('imageEditBase', epoch)
+      assertCurrent()
+      const file = await load()
+      assertCurrent()
+      await storeFiles([file], false, { sourceImage, role: 'base', assertCurrent })
+      return ownsSelection()
+    } catch (error) {
+      if (!ownsSelection()) return false
+      throw error
+    } finally { finishImageBaseSelection(revision) }
+  }, [activeId, epoch, source, selectedView, storeFiles, finishImageBaseSelection])
+
+  const clearImageEditBase = useCallback((): void => {
+    if (!activeId || epoch !== getEngineSource() || selectedViewRef.current !== selectedView ||
+      getSessionState(source).activeTaskId !== activeId || messageActionRef.current) return
+    invalidateImageBaseSelection()
+    updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(task =>
+      task.id !== activeId || task.archived || task.imageEditBase === undefined ? task : { ...task, imageEditBase: undefined }) }))
+  }, [activeId, epoch, source, selectedView, invalidateImageBaseSelection])
+
   const addPastedText = useCallback(async (text: string): Promise<ChatAttachment> => {
     const [file] = await storeFiles([createPastedTextFile(text)], true)
     if (!file) throw new Error('粘贴文本未保存，请重试')
@@ -1810,7 +1928,7 @@ export function useSessionController() {
     const current = getSessionState(source)
     const task = activeId ? current.tasks.find(item => item.id === activeId) : null
     if (activeId && !task) return []
-    return draftAttachments(task?.attachments ?? current.homeAttachments, task?.sources ?? current.homeSources, mentions)
+    return draftAttachments(task?.attachments ?? current.homeAttachments, task?.sources ?? current.homeSources, mentions, task?.imageEditBase)
   }, [source, activeId])
 
   const inlinePendingFiles = useCallback((insert: (file: ChatAttachment) => boolean): void => {
@@ -1829,26 +1947,18 @@ export function useSessionController() {
       : { ...previous, homeAttachments: mark(previous.homeAttachments) })
   }, [source, activeId, epoch, selectedView])
 
-  const removeAttachment = useCallback(
-    (path: string): void => {
-      updateSessionState(source, (previous) =>
-        activeId
-          ? {
-              ...previous,
-              tasks: previous.tasks.map((task) =>
-                task.id === activeId
-                  ? { ...task, attachments: task.attachments.filter((item) => item.path !== path) }
-                  : task
-              )
-            }
-          : {
-              ...previous,
-              homeAttachments: previous.homeAttachments.filter((item) => item.path !== path)
-            }
-      )
-    },
-    [source, activeId]
-  )
+  const removeAttachment = useCallback((path: string): void => {
+    if (epoch !== getEngineSource() || selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId) return
+    updateSessionState(source, previous => activeId
+      ? { ...previous, tasks: previous.tasks.map(task => {
+          if (task.id !== activeId) return task
+          const removed = task.attachments.find(item => item.path === path)
+          if (!removed) return task
+          return { ...task, attachments: task.attachments.filter(item => item.path !== path),
+            ...(task.imageEditBase && task.imageEditBase.attachmentId === removed.attachmentId ? { imageEditBase: null } : {}) }
+        }) }
+      : { ...previous, homeAttachments: previous.homeAttachments.filter(item => item.path !== path) })
+  }, [source, activeId, epoch, selectedView])
   const reorderAttachments = useCallback((ids: readonly string[]): void => {
     assertEngineSource(epoch)
     updateSessionState(source, previous => activeId
@@ -1979,6 +2089,7 @@ export function useSessionController() {
     displayHistoryCompleteness: restored ? chat.displayHistoryCompleteness : null,
     loadDisplayTurn: (userMessageId?: string) => activeId ? chat.loadDisplayTurn(activeId, userMessageId) : Promise.resolve(false),
     uploading: uploadCount > 0,
+    imageEditBasePending: imageBaseSelection === selectedView,
     error: error ?? (activeId ? chat.historyError : null),
     actionError: error,
     historyError: activeId ? chat.historyError : null,
@@ -2010,6 +2121,8 @@ export function useSessionController() {
     selectWorkspace,
     addFiles,
     addImage,
+    setCanvasImageEditBase,
+    clearImageEditBase,
     addPastedText,
     attachmentsForMentions,
     inlinePendingFiles,

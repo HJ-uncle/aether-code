@@ -1,5 +1,5 @@
 import { isImageAssetLocator } from './final-result'
-import { isImageHostId, isImageConnectionRef } from './model-kind'
+import { INVALID_IMAGE_EDIT_BASE, isImageHostId, isImageConnectionRef, isImageReferenceMime, requireImageEditBaseAttachment, requireImageEditBaseRoute, sameImageEditBase, storedImageEditBase } from './model-kind'
 import {
   DEFAULT_NEXT_TURN_QUEUE_LIMITS,
   NextTurnQueueError,
@@ -368,6 +368,7 @@ export function assertQueueEnvelope(
       'subagentModel',
       'utilityModel',
       'imageGenerationModelRef',
+      'imageEditBase',
       'attachments'
     ],
     'envelope'
@@ -456,8 +457,10 @@ export function assertQueueEnvelope(
   for (const name of ['subagentModel', 'utilityModel'])
     if (envelope[name] !== undefined) string(envelope[name], name)
   list(envelope.attachments, 'attachments', limits.maxAttachments)
+  const imageEditBase = storedImageEditBase(envelope.imageEditBase)
+  if (imageEditBase === null) fail(INVALID_IMAGE_EDIT_BASE)
   const attachmentIds = new Set<string>()
-  let attachmentBytes = 0
+  let attachmentBytes = 0, baseMatches = 0
   for (const item of envelope.attachments) {
     const attachment = object(
       item,
@@ -493,6 +496,15 @@ export function assertQueueEnvelope(
     if (!/^[a-f0-9]{64}$/.test(attachment.sha256) || attachmentIds.has(attachment.receiptId))
       fail('Attachment receipt/digest is invalid or duplicated')
     attachmentIds.add(attachment.receiptId)
+    if (imageEditBase && attachment.attachmentId === imageEditBase.attachmentId) {
+      if (attachment.sha256 !== imageEditBase.sha256 || !attachment.bytes || !isImageReferenceMime(attachment.mime)) fail(INVALID_IMAGE_EDIT_BASE)
+      baseMatches++
+    }
+  }
+  if (imageEditBase) {
+    if (baseMatches !== 1 || envelope.recovery !== undefined) fail(INVALID_IMAGE_EDIT_BASE)
+    try { requireImageEditBaseRoute(model.requiredModelKind, envelope.imageGenerationModelRef) }
+    catch (error) { fail(error instanceof Error ? error.message : INVALID_IMAGE_EDIT_BASE) }
   }
   if (!draft.text.trim() && !envelope.attachments.length && !envelope.recovery)
     fail('Queue entry must contain text or an attachment')
@@ -501,6 +513,22 @@ export function assertQueueEnvelope(
   if (bytes(JSON.stringify(value)) > limits.maxStateBytes)
     throw new NextTurnQueueError('CAPACITY', 'Queue envelope UTF-8 byte budget exceeded')
 }
+function keepsImageEditBase(before: NextTurnQueueEnvelope, after: NextTurnQueueEnvelope): boolean {
+  if (!sameImageEditBase(before.imageEditBase, after.imageEditBase)) return false
+  if (!before.imageEditBase) return true
+  const original = requireImageEditBaseAttachment(before.imageEditBase, before.attachments)
+  const selected = requireImageEditBaseAttachment(before.imageEditBase, after.attachments)
+  return original.receiptId === selected.receiptId && original.path === selected.path && original.bytes === selected.bytes &&
+    original.mime === selected.mime && original.sourceImage?.runId === selected.sourceImage?.runId &&
+    original.sourceImage?.assetId === selected.sourceImage?.assetId &&
+    before.workspace.kind === after.workspace.kind && before.workspace.identity === after.workspace.identity &&
+    before.imageGenerationModelRef === after.imageGenerationModelRef && before.model.kind === after.model.kind &&
+    (before.model.kind === 'explicit' && after.model.kind === 'explicit'
+      ? before.model.modelId === after.model.modelId && before.model.requiredModelKind === after.model.requiredModelKind &&
+        before.model.requiredImageHostModel === after.model.requiredImageHostModel
+      : before.model.kind !== 'explicit' && after.model.kind !== 'explicit' && before.model.observedModelId === after.model.observedModelId)
+}
+
 export function emptyNextTurnQueue(scope: NextTurnQueueScope): NextTurnQueueState {
   assertQueueScope(scope)
   return {
@@ -659,7 +687,7 @@ export function applyNextTurnQueueMutation(
       'clear-pending',
       'pause',
       'resume',
-      'recover-interrupted-submissions', 'claim', 'admission-unknown', 'accepted', 'confirmed-start', 'terminal', 'confirm-resume'
+      'recover-interrupted-submissions', 'claim', 'not-submitted', 'admission-unknown', 'accepted', 'confirmed-start', 'terminal', 'confirm-resume'
     ],
     'mutation kind'
   )
@@ -709,7 +737,15 @@ export function applyNextTurnQueueMutation(
         return { id: replacement.id, phase: 'pending' as const, revision: previous ? previous.revision + 1 : 1,
           createdAt: previous?.createdAt ?? operation.at, updatedAt: operation.at, envelope: structuredClone(replacement.envelope) }
       })
-      for (const entry of next.entries) if (ids.has(entry.id) && !replacementIds.has(entry.id)) next.removed.push({ id: entry.id, entryRevision: entry.revision, removedAt: operation.at })
+      for (const entry of next.entries) {
+        if (!ids.has(entry.id)) continue
+        const replacement = replacements.find(item => item.id === entry.id)
+        if (entry.envelope.imageEditBase && (!replacement || !keepsImageEditBase(entry.envelope, replacement.envelope)))
+          throw new NextTurnQueueError('CONFLICT', '待发消息的底图已固定，不能在编辑或合并时替换。')
+        if (!replacement) next.removed.push({ id: entry.id, entryRevision: entry.revision, removedAt: operation.at })
+      }
+      if (replacements.some(item => item.envelope.imageEditBase && !next.entries.find(entry => entry.id === item.id)?.envelope.imageEditBase))
+        throw new NextTurnQueueError('CONFLICT', '合并不能给待发消息指定新的底图。')
       if (replacements.length === ids.size && replacements.every(entry => ids.has(entry.id))) {
         const byId = new Map(replacements.map(entry => [entry.id, entry]))
         next.entries = next.entries.map(entry => byId.get(entry.id) ?? entry)
@@ -736,6 +772,19 @@ export function applyNextTurnQueueMutation(
       next.entries = next.entries.map(item => item.id === entry.id
         ? { ...item, phase: 'dispatching', frozen: structuredClone(operation.frozen), updatedAt: Math.max(item.updatedAt, operation.at) }
         : item)
+      break
+    }
+    case 'not-submitted': {
+      string(operation.reason, 'submission error', 1024)
+      integer(operation.at, 'submission check time')
+      const entry = next.entries.find(item => item.id === operation.id)
+      if (!entry || entry.phase !== 'dispatching' || !entry.envelope.imageEditBase)
+        throw new NextTurnQueueError('CONFLICT', 'Only an unsent bottom-image claim can return to pending')
+      const { frozen: _frozen, reason: _reason, ...unclaimed } = entry
+      next.entries = next.entries.map(item => item.id === entry.id
+        ? { ...unclaimed, phase: 'pending', updatedAt: Math.max(entry.updatedAt, operation.at) } : item)
+      next.paused = true
+      next.pauseReason = operation.reason
       break
     }
     case 'admission-unknown': {
@@ -812,6 +861,8 @@ export function applyNextTurnQueueMutation(
         throw new NextTurnQueueError('CAS', 'Entry revision changed')
       assertQueueEnvelope(operation.envelope, state.scope, limits)
       if (operation.envelope.recovery) fail('Task recovery requires the recovery owner')
+      if (!keepsImageEditBase(entry.envelope, operation.envelope))
+        throw new NextTurnQueueError('CONFLICT', '待发消息的底图已固定，不能在编辑时替换。')
       entry.envelope = structuredClone(operation.envelope)
       entry.revision++
       entry.updatedAt = operation.at

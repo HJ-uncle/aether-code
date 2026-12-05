@@ -45,7 +45,7 @@ async function readImageFeatures(source: number, expectedEngine: ReturnType<type
     const result = await request<Partial<Record<ImageEngineFeature, unknown>>>({ method: 'GET', path: '/model-gateways/capabilities', expectedEngine })
     assertEngineSource(source)
     if (!result.ok && ![404, 40400, 405, 40500, 501, 50100].includes(result.code)) throw new ImageHostCapabilityError('未能确认图像能力，请检查引擎连接和登录状态后重试。')
-    const features = new Set((['delegatedImageGeneration', 'imageReferenceEditing'] as const).filter(key => result.ok && result.data?.[key] === true))
+    const features = new Set((['delegatedImageGeneration', 'imageReferenceEditing', 'imageEditBase'] as const).filter(key => result.ok && result.data?.[key] === true))
     featureProbe = { source, features }
     return features
   }

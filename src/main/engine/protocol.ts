@@ -382,3 +382,10 @@ export function isAccountRequestPath(path: string): boolean {
   try { return /^\/auth(?:\/|$)/.test(decodeURIComponent(resolved)) } catch { return true }
 }
 
+export function isChatSubmission(method: string, url: string, baseUrl: string, body: unknown): boolean {
+  const chat = method === 'POST' && new URL(url).pathname === new URL(`${baseUrl}/api/v1/chat`).pathname
+  if (!chat && body && typeof body === 'object' && 'imageEditBase' in body && body.imageEditBase !== undefined)
+    throw new Error('指定底图只能随新消息提交，消息尚未发送。')
+  return chat
+}
+

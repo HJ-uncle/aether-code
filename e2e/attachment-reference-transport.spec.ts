@@ -10,6 +10,9 @@ import { serializeMessages } from '../src/renderer/src/features/conversation/sha
 import { remoteAttachmentsForRequest, rememberRemoteAttachment, clearRemoteAttachments } from '../src/main/engine/remote-attachments'
 import { mergeQueueAttachmentReferences, remapQueueAttachmentReferences } from '../src/shared/queue-attachment-references'
 import type { QueueAttachmentReceipt } from '../src/shared/next-turn-queue'
+import { draftAttachments, freezeDraftAttachmentReferences, restoreImageEditBase, restoreSessionAttachments } from '../src/renderer/src/features/composer/attachments'
+import { imageEditBaseForChat } from '../src/shared/model-kind'
+import { isChatSubmission } from '../src/main/engine/protocol'
 
 const file = { path: '.ae/attachments/a.png', name: '设计原稿.png', type: 'image/png', size: 25, attachmentId: 'attachment-a', referenceLabel: '图1' }
 const ref = (path = file.path, id = file.attachmentId, label = '图1'): Mention => ({ source: 'file', origin: 'attachment', path, attachmentId: id, displayText: label, textOffset: 0 })
@@ -63,6 +66,83 @@ test('direct and remote requests retain the exact attachment label snapshot', as
   expect(bodies[0].attachments).toEqual([{ name: file.path, type: file.type, displayName: file.name, size: file.size, attachmentId: file.attachmentId, referenceLabel: '图1' }])
   expect(bodies[1].attachments).toEqual([{ remoteUploadId: 'token', displayName: file.name, size: file.size, attachmentId: file.attachmentId, referenceLabel: '图1' }])
   expect(bodies[2]).toMatchObject({ workspaceRoot: 'D:/repo-next', workspaceBindingEpoch: 'epoch-next' })
+})
+
+test('immediate and queued image references follow the same frozen attachment order', async () => {
+  const base = { ...file, sourceImage: { runId: 'old-run', assetId: 'selected-original' } }
+  const material = { ...file, path: '.ae/attachments/b.png', attachmentId: 'b', referenceLabel: '图7' }
+  const unused = { ...file, path: '.ae/attachments/not-selected.png', attachmentId: 'unused' }
+  const text = `手写 @${material.path}；把 @${base.path} 的太阳换成 @${material.path} 再看 @${material.path}`
+  const mentions = [
+    { ...ref(base.path, base.attachmentId, '图5'), textOffset: text.indexOf('@' + base.path) },
+    { ...ref(material.path, material.attachmentId, '历史图片'), textOffset: text.indexOf('@' + material.path, text.indexOf('换成')) },
+    { ...ref(material.path, material.attachmentId, '历史图片'), textOffset: text.lastIndexOf('@' + material.path) }
+  ]
+  const captured = freezeDraftAttachmentReferences([base], [unused, material, base], mentions)
+  expect(captured.attachments.map(({ attachmentId, referenceLabel }) => [attachmentId, referenceLabel]))
+    .toEqual([['attachment-a', '图1'], ['b', '图2']])
+  const unqueued = buildMentionMessage(text, captured.mentions)
+  const bodies: Record<string, unknown>[] = []
+  await dispatchChatRequest(async body => { bodies.push(body) }, unqueued, { sessionId: 's', attachments: captured.attachments }, false)
+  expect(bodies[0].attachments).toEqual([
+    { name: base.path, type: base.type, displayName: base.name, size: base.size, attachmentId: base.attachmentId, referenceLabel: '图1', sourceImage: base.sourceImage },
+    { name: material.path, type: material.type, displayName: material.name, size: material.size, attachmentId: material.attachmentId, referenceLabel: '图2' }
+  ])
+  expect(parseMentionContent(unqueued).refs.map(({ a, d }) => [a, d])).toEqual([['attachment-a', '图1'], ['b', '图2'], ['b', '图2']])
+  const snapshot = 'D:/repo/.ae/attachments/queued-b.png'
+  const queued = remapQueueAttachmentReferences({ text, revision: 1,
+    mentions: captured.mentions.map((mention, i) => ({ ...mention, textOffset: mentions[i].textOffset })) }, new Map([[material.path, snapshot]]))
+  const { body, refs } = parseMentionContent(buildMentionMessage(queued.text, queued.mentions))
+  expect(body).toContain(`手写 @${material.path}`)
+  expect(refs.map(({ a, d, p }) => [a, d, p])).toEqual([
+    ['attachment-a', '图1', base.path], ['b', '图2', snapshot], ['b', '图2', snapshot]
+  ])
+})
+
+test('an explicit edit base is independent of attachment order, labels and image provenance', async () => {
+  const material = { ...file, attachmentId: 'material', path: '.ae/attachments/material.png', sourceImage: { runId: 'newest', assetId: 'recent' } }
+  const original = { ...file, inlineReference: true, referenceLabel: '图8' }
+  const binding = { attachmentId: file.attachmentId, sha256: 'a'.repeat(64) }
+  const frozen = freezeDraftAttachmentReferences([material, original], [], [], binding)
+  expect(frozen.attachments.map(item => [item.attachmentId, item.referenceLabel])).toEqual([['material', '图1'], [file.attachmentId, '图2']])
+  expect(draftAttachments([material, original], [], [])).toEqual([material])
+  expect(() => freezeDraftAttachmentReferences([original, { ...original, path: 'renamed.png' }], [], [], binding)).toThrow(/本轮底图/)
+  expect(() => freezeDraftAttachmentReferences([material, original], [], [], null)).toThrow(/本轮底图/)
+  for (const remote of [false, true]) {
+    await dispatchChatRequest(async body => {
+      expect(imageEditBaseForChat(body)).toEqual(binding)
+      expect(body.attachments).toEqual([expect.objectContaining({ attachmentId: material.attachmentId }), expect.objectContaining({ attachmentId: file.attachmentId })])
+      expect(() => imageEditBaseForChat({ ...body, requiredModelKind: undefined })).toThrow(/出图模型/)
+      expect(() => imageEditBaseForChat({ ...body, continuation: {} })).toThrow(/本轮底图/)
+    }, '只修改指定的原图', { sessionId: 's', requiredModelKind: 'image', imageEditBase: binding,
+      attachments: frozen.attachments.map(item => remote ? { ...item, remoteUploadId: item.attachmentId } : item) }, remote)
+  }
+})
+
+test('history preserves a designated base or marks invalid intent; it never promotes an ordinary reference', () => {
+  const base = { attachmentId: file.attachmentId, sha256: 'a'.repeat(64) }
+  const attachment = { name: file.path, displayName: file.name, type: file.type, size: file.size, attachmentId: file.attachmentId, referenceLabel: '图1' }
+  const replay = (selection: unknown, attachments = [attachment]) => replayMessages([{ id: 'user', role: 'user', content: '调整背景',
+    metadata: { imageEditBase: selection, attachments } }])[0]
+  const message = replay(base)
+  expect(message.imageEditBase).toEqual(base)
+  expect(replay(undefined).imageEditBase).toBeUndefined()
+  expect(replay(base, []).imageEditBase).toBeNull()
+  expect(replay(base, [attachment, { ...attachment, name: 'another.png' }]).imageEditBase).toBeNull()
+  expect(replay({ ...base, sha256: 'wrong' }).imageEditBase).toBeNull()
+  const restored = restoreSessionAttachments([], [], message.attachments ?? [], [], base)
+  expect(draftAttachments(restored.attachments, restored.sources, [], base)).toHaveLength(1)
+  expect(draftAttachments(restored.attachments, restored.sources, [], undefined)).toHaveLength(0)
+  expect(restoreImageEditBase(base, undefined)).toEqual(base)
+  expect(() => restoreImageEditBase(base, { ...base, sha256: 'b'.repeat(64) })).toThrow(/当前草稿已有不同的底图/)
+})
+
+test('the submission guard checks the HTTP pathname and only allows a base on a new chat request', () => {
+  const origin = 'http://engine.invalid/tenant', chat = `${origin}/api/v1/chat`
+  expect(isChatSubmission('POST', chat, origin, {})).toBe(true)
+  expect(isChatSubmission('POST', `${chat}?view=plain#client`, origin, { imageEditBase: {} })).toBe(true)
+  expect(isChatSubmission('POST', `${chat}/resume`, origin, {})).toBe(false)
+  expect(() => isChatSubmission('POST', `${chat}/resume`, origin, { imageEditBase: {} })).toThrow(/只能随新消息/)
 })
 
 test('remote attachment sanitizer preserves metadata after resolving the session-owned upload receipt', () => {

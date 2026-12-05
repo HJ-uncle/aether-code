@@ -5,7 +5,7 @@ import type { EngineFileChange } from '../src/shared/ipc'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatMessage, ToolActivity } from '../src/renderer/src/core/engine/useChat'
 import { replayMessages } from '../src/renderer/src/core/engine/chat-history'
-import { legacyImagePrompt } from '../src/renderer/src/features/canvas/legacy-image-prompts'
+import { imageToolTiming, imageTurnDetails, legacyImagePrompt } from '../src/renderer/src/features/canvas/legacy-image-prompts'
 
 const item: FinalResultItem = {
   id: 'p',
@@ -164,4 +164,38 @@ test('用户上传、其他助理或会话、未知或重复凭据、已记录�
       imageFrame: { index: 1, prompt: 'authoritative', inputAssetIds: [] }
     })
   ).toBeUndefined()
+})
+
+test('出图工具耗时绑定实际回执，多帧只报告整批耗时', () => {
+  expect(imageToolTiming({ ...message, tools: [{ ...tool, durationMs: 250 }] }, item)).toEqual({ durationMs: 250, batch: false })
+  const first = { ...item, imageFrame: { index: 1, prompt, inputAssetIds: [] } }
+  const second = { ...item, id: 'q', assetId: 'q', path: 'D:/project/生成图片/two.png',
+    imageFrame: { index: 2, prompt: 'next', inputAssetIds: [] } }
+  const batch = { ...result, items: [first, second] }
+  const receipt = { ...tool, result: '两帧已完成。', durationMs: 3200,
+    args: JSON.stringify({ frames: [{ prompt }, { prompt: 'next' }] }),
+    changes: [change, { ...change, id: 'second-write', path: second.path }] }
+  const answer = { ...message, finalResult: batch, run: { ...run, startedAt: 1000, finishedAt: 11000 }, tools: [receipt] }
+  for (const frame of batch.items) expect(imageToolTiming(answer, frame)).toEqual({ durationMs: 3200, batch: true })
+  expect(imageTurnDetails([answer], batch)).toMatchObject({ durationMs: 10000, tokens: undefined })
+  const missing = { ...answer, tools: [{ ...receipt, changes: [change] }] }
+  expect(imageToolTiming(missing, first)).toEqual({ durationMs: 3200, batch: true })
+  expect(imageToolTiming(missing, second)).toBeUndefined()
+  expect(imageToolTiming({ ...answer, tools: [receipt, { ...receipt, id: 'duplicate' }] }, first)).toBeUndefined()
+  expect(imageToolTiming({ ...answer, tools: [{ ...receipt, durationMs: NaN }] }, first)).toBeUndefined()
+})
+
+test('本轮耗时和 Token 分别验证，缺失数据不借用别的分段或轮次', () => {
+  const completed = { ...message, run: { ...run, startedAt: 1000, finishedAt: 8000 } }
+  const early = { ...message, id: 'early', finalResult: undefined, run: undefined, startedAt: 1000, endedAt: 2400 }
+  const unrelated = { ...completed, id: 'other', runId: 'other', usage: { totalTokens: 999 } }
+  expect(imageTurnDetails([completed, unrelated], result)).toMatchObject({ durationMs: 7000, tokens: undefined })
+  expect(imageTurnDetails([{ ...completed, usage: { totalTokens: 0 } }], result))
+    .toMatchObject({ durationMs: 7000, tokens: 0, partialTokens: false })
+  const known = { ...completed, usage: { totalTokens: 37 } }
+  expect(imageTurnDetails([early, known, unrelated], result)).toMatchObject({ tokens: 37, partialTokens: true })
+  expect(imageTurnDetails([early, { ...completed, startedAt: 3000, run: { ...run, startedAt: 1000 } }], result).durationMs)
+    .toBeUndefined()
+  expect(imageTurnDetails([known, { ...early, run: { ...run, status: 'running', version: 3, startedAt: 1000 } }], result))
+    .toMatchObject({ durationMs: undefined, tokens: 37, partialTokens: true })
 })

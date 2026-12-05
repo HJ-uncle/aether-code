@@ -6,6 +6,7 @@ import { NextTurnQueueStore } from '../src/main/next-turn-queue-store'
 import { assertFrozenQueueRequest, freezeQueueRequest } from '../src/main/next-turn-admission-protocol'
 import { build } from 'esbuild'
 import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import type { EngineQueueGateway as Queue } from '../src/main/next-turn-engine-gateway'
@@ -15,6 +16,9 @@ import { resolveSessionComposerModel } from '../src/renderer/src/features/conver
 import type { queueSubmission as QueueDraft } from '../src/renderer/src/core/engine/session-queue-entry'
 import type { EngineModel } from '../src/renderer/src/core/engine/models'
 import type { NextTurnQueueScope } from '../src/shared/next-turn-queue'
+import type { NextTurnDispatcher as Dispatcher } from '../src/main/next-turn-dispatcher'
+import { createServer } from 'node:http'
+import { gzipSync } from 'node:zlib'
 
 const root = resolve(__dirname, '..'), slug = 'studio-render'
 const scope: NextTurnQueueScope = { owner: 'work', taskId: 'queued-image-session', tenantId: 'fixture', namespace: { id: 'test-db', generation: 'one' }, source: { mode: 'embedded', endpoint: '', accountId: null } }
@@ -26,13 +30,17 @@ function row(id: string, modelId: string, provider: string, modelKind?: 'image' 
 async function loadQueueTools(info: TestInfo) {
   // Bundle only the desktop defaults that require Electron out of the pure gateway test. Inject the real catalog transport below.
   const file = info.outputPath('queue-test.cjs'); mkdirSync(dirname(file), { recursive: true })
-  await build({ stdin: { contents: "export { EngineQueueGateway } from './src/main/next-turn-engine-gateway'; export { queueSubmission } from './src/renderer/src/core/engine/session-queue-entry'", resolveDir: root, loader: 'ts' },
+  await build({ stdin: { contents: "export { EngineQueueGateway } from './src/main/next-turn-engine-gateway'; export { NextTurnDispatcher } from './src/main/next-turn-dispatcher'; export { queueSubmission } from './src/renderer/src/core/engine/session-queue-entry'", resolveDir: root, loader: 'ts' },
     outfile: file, bundle: true, platform: 'node', format: 'cjs', external: ['react'], alias: { '@shared': resolve(root, 'src/shared'), '@renderer': resolve(root, 'src/renderer/src') },
     plugins: [{ name: 'isolate-desktop-host', setup(builder) {
       builder.onLoad({ filter: /[/\\]engine[/\\]host\.ts$/ }, () => ({ contents: 'export const engineHost = {}' }))
       builder.onLoad({ filter: /[/\\]fs[/\\]file-service\.ts$/ }, () => ({ contents: 'export function assertAllowed() { throw new Error("unexpected filesystem access") }' }))
     } }] })
-  return createRequire(__filename)(file) as { EngineQueueGateway: new (fixture: unknown) => Queue; queueSubmission: typeof QueueDraft }
+  return createRequire(__filename)(file) as {
+    EngineQueueGateway: new (fixture: unknown) => Queue
+    NextTurnDispatcher: typeof Dispatcher
+    queueSubmission: typeof QueueDraft
+  }
 }
 
 test('同名图片连接的用途保留至直接发送、重载和冻结请求重试；旧聊天记录不改变', async ({}, info) => {
@@ -214,3 +222,149 @@ test('旧文字队列冻结后新增同名出图模型会拒绝旧请求，重�
   list = [manual]; await expect(frozen()).rejects.toThrow(/重新选择/); await expect(engine.submit(scope, old, signal)).rejects.toThrow(/重新选择/)
   await expect(engine.submit(scope, pinned, signal)).rejects.toThrow(/模型已不可用/); expect(sent).toEqual([pinned])
 })
+
+for (const scenario of ['binding changed before POST', 'receipt lost after POST'] as const) {
+  test(`明确底图队列保持原件和来源：${scenario}`, async ({}, info) => {
+    const { EngineQueueGateway, NextTurnDispatcher: BoundDispatcher, queueSubmission } = await loadQueueTools(info)
+    const model = row('edit-connection', slug, 'custom', 'image')
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVQIHWP4DwABAQEAG7buVgAAAABJRU5ErkJggg==', 'base64')
+    const sourceImage = { runId: 'older-image-run', assetId: 'chosen-original' }
+    const imageEditBase = { attachmentId: 'chosen-image', sha256: createHash('sha256').update(png).digest('hex') }
+    const originalPath = '.ae/attachments/chosen.png', workspaceRoot = '/fixture'
+    const files = new Map([[originalPath, png]])
+    const posts: string[] = [], boundReads: string[] = [], receiptQueries: unknown[] = []
+    const capabilities = { standaloneImageGeneration: true, imageReferenceEditing: true, imageEditBase: true }
+    const signal = new AbortController().signal
+    let epoch = 'original-binding', status: 'running' | 'succeeded' = 'running', receiptAvailable = false
+    let dispatcher: Dispatcher | undefined
+    const server = createServer((request, response) => { void (async () => {
+      const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+      if (url.pathname === '/api/v1/model-gateways/capabilities') {
+        const bytes = gzipSync(JSON.stringify({ code: 0, data: capabilities }))
+        response.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': bytes.length }).end(bytes)
+        return
+      }
+      if (url.pathname === '/api/v1/chat' && request.method === 'POST') {
+        const chunks: Buffer[] = []
+        for await (const chunk of request) chunks.push(Buffer.from(chunk))
+        posts.push(Buffer.concat(chunks).toString('utf8'))
+        if (posts.length === 1) response.destroy()
+        else response.writeHead(200, { 'content-type': 'text/event-stream' }).end()
+        return
+      }
+      if (url.searchParams.get('sessionId') !== scope.taskId) { response.writeHead(403).end(); return }
+      if (url.pathname === '/api/v1/workspace/directory' && url.searchParams.get('path') === '.') {
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ code: 0, data: { root: workspaceRoot, bindingEpoch: epoch } }))
+        return
+      }
+      const path = url.searchParams.get('path') ?? '', bytes = files.get(path)
+      if (url.pathname !== '/api/v1/workspace/file/download' || !bytes) { response.writeHead(404).end(); return }
+      const bound = url.searchParams.has('expectedRoot') || url.searchParams.has('bindingEpoch')
+      if (bound && (url.searchParams.get('expectedRoot') !== workspaceRoot || url.searchParams.get('bindingEpoch') !== epoch)) {
+        response.writeHead(409).end(); return
+      }
+      if (bound) boundReads.push(path)
+      const encoded = gzipSync(bytes)
+      response.writeHead(200, { 'content-type': 'image/png', 'content-encoding': 'gzip', 'content-length': encoded.length }).end(encoded)
+    })().catch(error => response.destroy(error instanceof Error ? error : new Error(String(error)))) })
+    await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
+    try {
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Queue fixture did not bind a TCP port')
+      const baseUrl = `http://127.0.0.1:${address.port}`, directory = info.outputPath('queue-base-journal')
+      const start = () => {
+        const gateway = new EngineQueueGateway({
+          snapshot: () => ({ mode: 'embedded', baseUrl, instanceId: 'base-queue-fixture', phase: 'ready' }),
+          signal: () => signal, headers: async () => ({}), fetch,
+          request: async ({ path, body }: { path: string; body?: unknown }) => {
+            if (path === '/models') return { ok: true, data: [model] }
+            if (path === '/model-gateways/capabilities') return { ok: true, data: capabilities }
+            if (path === '/chat/admission/context') return { ok: true, data: { protocolVersion: 1, sessionId: scope.taskId, tenantId: scope.tenantId,
+              namespace: scope.namespace, predecessor, root: { ...predecessor, status, modelId: model.id, workspacePaths: [] },
+              transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 } } }
+            if (path === '/workspace/file') {
+              const file = body as { sessionId: string; path: string; content: string; encoding: string }
+              expect(file).toMatchObject({ sessionId: scope.taskId, encoding: 'base64' })
+              files.set(file.path, Buffer.from(file.content, 'base64'))
+              return { ok: true, data: {} }
+            }
+            if (path === '/chat/admission/receipt') {
+              receiptQueries.push(body)
+              if (!receiptAvailable) return { ok: false, message: 'Fixture receipt temporarily unavailable' }
+              const query = body as { requestKey: string; bodyDigest: string }
+              if (posts.length < 2) return { ok: true, data: { protocolVersion: 1, status: 'absent', sessionId: scope.taskId, namespace: scope.namespace, requestKey: query.requestKey } }
+              const sent = JSON.parse(posts[1]).admission
+              const run = { ...predecessor, runId: 'next-image-run', status: 'succeeded', version: 2, sessionId: scope.taskId, workspacePaths: [],
+                turnId: 'next-image-turn', userMessageId: 'next-image-user', assistantMessageId: 'next-image-assistant' }
+              return { ok: true, data: { protocolVersion: 1, status: 'accepted', run,
+                receipt: { ...sent, sessionId: scope.taskId, rootRunId: run.runId, turnId: run.turnId, userMessageId: run.userMessageId, assistantMessageId: run.assistantMessageId },
+                projection: { rootVersion: run.version, rootAttemptId: run.attemptId,
+                  user: { messageId: run.userMessageId, state: 'projected' },
+                  assistant: { anchorMessageId: run.assistantMessageId, state: 'persisted', messageId: run.assistantMessageId } } } }
+            }
+            throw new Error(`Unexpected queue request: ${path}`)
+          }
+        })
+        if (scenario === 'binding changed before POST') {
+          const submit = gateway.submit.bind(gateway)
+          gateway.submit = async (scope, wire, signal) => { epoch = 'changed-after-claim'; await submit(scope, wire, signal) }
+        }
+        return new BoundDispatcher(new NextTurnQueueMutationService(new NextTurnQueueStore(directory), gateway), gateway)
+      }
+      dispatcher = start()
+      const submission = queueSubmission('以选中的较早图片作为底图', { sessionId: scope.taskId, model: model.id, requiredModelKind: 'image', imageEditBase,
+        attachments: [{ path: originalPath, name: '旧原图.png', size: png.length, type: 'image/png', attachmentId: imageEditBase.attachmentId, sourceImage }] })
+      const queued = await dispatcher.enqueue(scope.taskId, 0, 'enqueue-explicit-base', 'next-image', submission)
+      const pending = queued.state.entries[0]
+      expect(pending.envelope).toMatchObject({ imageEditBase, attachments: [expect.objectContaining({ sourceImage, sha256: imageEditBase.sha256 })] })
+      const [staged] = pending.envelope.attachments
+      expect(staged.path).not.toBe(originalPath)
+      expect(files.get(staged.path)).toEqual(png)
+      const edited = await dispatcher.editDraft(scope.taskId, queued.state.revision, 'edit-explicit-base', pending.id, pending.revision,
+        { ...pending.envelope.draft, text: '只调整这张底图的背景', revision: pending.envelope.draft.revision + 1 })
+      expect(edited.state.entries[0].envelope).toEqual({ ...pending.envelope, draft: { ...pending.envelope.draft, text: '只调整这张底图的背景', revision: pending.envelope.draft.revision + 1 } })
+      expect(posts).toEqual([])
+
+      status = 'succeeded'
+      const result = await dispatcher.reconcile(scope.taskId)
+      const entry = result.state.entries[0]
+      if (scenario === 'binding changed before POST') {
+        expect(epoch).toBe('changed-after-claim')
+        expect(result).toMatchObject({ state: { paused: true, pauseReason: expect.stringMatching(/工作区已变化/) } })
+        expect(entry).toMatchObject({ phase: 'pending', envelope: edited.state.entries[0].envelope })
+        expect(entry).not.toHaveProperty('frozen')
+        expect(boundReads).toEqual([staged.path])
+        await dispatcher.close(); dispatcher = start()
+        expect((await dispatcher.reconcile(scope.taskId, true)).state).toMatchObject({ paused: true, entries: [expect.objectContaining({ phase: 'pending' })] })
+        expect(posts).toEqual([]); expect(receiptQueries).toEqual([])
+      } else {
+        expect(entry.phase).toBe('admission-unknown')
+        if (entry.phase !== 'admission-unknown') throw new Error('Missing frozen queue request after transmission')
+        const frozen = entry.frozen
+        expect(posts).toEqual([frozen.wireBody])
+        expect(JSON.parse(frozen.wireBody)).toMatchObject({ imageEditBase, model: model.id, message: '只调整这张底图的背景', workspaceBindingEpoch: epoch,
+          attachments: [{ attachmentId: imageEditBase.attachmentId, name: staged.path, sourceImage, size: png.length }] })
+        expect(boundReads).toEqual([staged.path, staged.path])
+        await dispatcher.close(); dispatcher = start()
+        const exactQuery = { sessionId: scope.taskId, namespace: scope.namespace, requestKey: frozen.requestKey, bodyDigest: frozen.bodyDigest }
+        expect((await dispatcher.reconcile(scope.taskId)).state.entries[0]).toMatchObject({ phase: 'admission-unknown', frozen })
+        expect(receiptQueries).toContainEqual(exactQuery)
+        await dispatcher.reconcile(scope.taskId, true)
+        expect(posts).toEqual([frozen.wireBody])
+        receiptAvailable = true
+        expect((await dispatcher.reconcile(scope.taskId)).state.entries[0]).toMatchObject({ phase: 'admission-unknown', frozen })
+        epoch = 'temporarily-changed'
+        expect((await dispatcher.reconcile(scope.taskId, true)).state.entries[0]).toMatchObject({ phase: 'admission-unknown', frozen })
+        expect(posts).toEqual([frozen.wireBody])
+        epoch = 'original-binding'
+        const retried = await dispatcher.reconcile(scope.taskId, true)
+        expect(retried.state.entries[0]).toMatchObject({ phase: 'terminal', outcome: 'succeeded' })
+        expect(posts).toEqual([frozen.wireBody, frozen.wireBody])
+        expect(receiptQueries).not.toContainEqual(expect.not.objectContaining(exactQuery))
+      }
+    } finally {
+      await dispatcher?.close()
+      server.closeAllConnections(); await new Promise<void>(done => server.close(() => done()))
+    }
+  })
+}

@@ -23,6 +23,7 @@ export function queueSubmission(text: string, options: SendOptions): SessionQueu
     thinking: options.thinkingMode === true ? { kind: 'on' } : options.thinkingMode === false ? { kind: 'off' }
       : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
     ...(options.imageGenerationModelRef ? { imageGenerationModelRef: options.imageGenerationModelRef } : {}),
+    ...(options.imageEditBase ? { imageEditBase: structuredClone(options.imageEditBase) } : {}),
     ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}),
     ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
     attachments: structuredClone(options.attachments ?? [])
@@ -34,6 +35,7 @@ export function queueEntryDraft(entry: NextTurnQueueEntry): SessionQueueDraft {
   return { draft: structuredClone(envelope.draft), model: structuredClone(envelope.model),
     resources: structuredClone(envelope.resources), thinking: structuredClone(envelope.thinking),
     ...(envelope.imageGenerationModelRef ? { imageGenerationModelRef: envelope.imageGenerationModelRef } : {}),
+    ...(envelope.imageEditBase ? { imageEditBase: structuredClone(envelope.imageEditBase) } : {}),
     ...(envelope.subagentModel ? { subagentModel: envelope.subagentModel } : {}),
     ...(envelope.utilityModel ? { utilityModel: envelope.utilityModel } : {}),
     attachments: envelope.attachments.map(file => ({ path: file.path, name: file.name, type: file.mime, size: file.bytes,

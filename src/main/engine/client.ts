@@ -1,7 +1,8 @@
 /** Main-process HTTP bridge: shared transport identity and strict response envelopes. */
 import { engineHost } from './host'
-import { engineIdentityOf, engineTargetError, isAccountRequestPath, normalizeEnginePath, remoteRequestError, remoteWorkspacePathError, subagentProtocolHeaders } from './protocol'
+import { engineIdentityOf, engineTargetError, isAccountRequestPath, isChatSubmission, normalizeEnginePath, remoteRequestError, remoteWorkspacePathError, subagentProtocolHeaders } from './protocol'
 import { prepareRemoteChatBody } from './remote-workspace'
+import { verifyChatImageEditBase } from './read-workspace-attachment'
 import { managementRequestSignal } from './request-timeout'
 import { engineTransportFailure } from './request-error'
 import type { EngineRequestInput, EngineRequestResult, EngineUploadInput } from '../../shared/ipc'
@@ -49,9 +50,15 @@ export async function engineRequest<T = unknown>(
     ...protocolHeaders,
     ...await engineHost.prepareRequestHeaders(baseUrl, input.toolProfile)
   }
-  const requestBody = snapshot.mode === 'remote' && input.method === 'POST' && path.split('?')[0] === '/api/v1/chat'
-    ? await prepareRemoteChatBody(input.body, { baseUrl, headers, signal, configuredRoot: engineHost.remoteWorkspaceRoot, target: snapshot })
-    : input.body
+  let requestBody = input.body
+  try {
+    if (isChatSubmission(input.method, url, baseUrl, requestBody)) {
+      if (snapshot.mode === 'remote') requestBody = await prepareRemoteChatBody(requestBody, { baseUrl, headers, signal, configuredRoot: engineHost.remoteWorkspaceRoot, target: snapshot })
+      requestBody = await verifyChatImageEditBase(requestBody, { baseUrl, headers, signal })
+    }
+  } catch (error) {
+    return { ok: false, code: 409, message: error instanceof Error ? error.message : '无法确认聊天请求，消息尚未发送。', data: null }
+  }
   // An empty DELETE with application/json is rejected by Fastify before it reaches the route.
   if (requestBody !== undefined) headers['Content-Type'] = 'application/json'
   const transportFailure = (error: unknown): EngineRequestResult<never> =>

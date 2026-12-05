@@ -64,6 +64,10 @@
 .session-canvas__image-area { position: relative; display: grid; flex: 1; min-height: 0; place-items: center; overflow: hidden; background: var(--bg-inset); }
 .session-canvas__image-area img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; -webkit-user-drag: none; }
 .session-canvas__image-area:has(img) { cursor: grab; }
+.session-canvas__media { display: flex; flex: 1; min-height: 0; align-items: center; justify-content: center; gap: 10px; color: var(--fg-muted); background: var(--bg-inset); }
+.session-canvas button.session-canvas__media-open { flex: none; padding: 3px 7px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elevated); }
+.session-canvas button.session-canvas__media-open:hover { background: var(--bg-hover); }
+.modal.modal--canvas-audio .modal__body { height: min(240px, 60vh); }
 .session-canvas__image-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 10px; color: var(--fg-muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
 .session-canvas__image-state button { color: var(--accent); text-decoration: underline; }
 .session-canvas button.session-canvas__original {
@@ -112,7 +116,14 @@
 .session-canvas__prompt header strong { font-size:12px; font-weight:600; color:var(--fg-muted); }
 .session-canvas__prompt header button { display:grid; place-items:center; flex:none; width:28px; height:26px; color:var(--fg-muted); background:transparent; border:0; border-radius:var(--radius); }
 .session-canvas__prompt header button:hover { color:var(--fg); background:var(--bg-hover); }
-.session-canvas__prompt-text { min-height:0; overflow:auto; overscroll-behavior:contain; user-select:text; white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; line-height:1.55; }
+.session-canvas__prompt-body { min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.session-canvas__prompt-text { user-select:text; white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; line-height:1.55; }
+.session-canvas__prompt-data { display:grid; gap:4px; flex:none; margin:4px 0 2px; padding-top:8px; border-top:1px solid var(--border); font-size:12px; user-select:text; }
+.session-canvas__prompt-data > div { display:grid; grid-template-columns:minmax(0, 108px) minmax(0, 1fr); gap:8px; }
+.session-canvas__prompt-data dt { color:var(--fg-muted); }
+.session-canvas__prompt-data dd { min-width:0; margin:0; overflow-wrap:anywhere; }
+.session-canvas__prompt-data ol { margin:0; padding-inline-start:18px; }
+.session-canvas__prompt-body > .session-canvas__prompt-data:first-child { border-top:0; padding-top:2px; }
 
 /* Fitting four frames into a sidebar should not shrink their status to four screen pixels. */
 .session-canvas__frame-body { flex:1; min-height:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:8px; background:var(--bg-inset); color:var(--fg-muted); font-size:clamp(12px, calc(11px / var(--canvas-zoom)), 38px); line-height:1.3; }

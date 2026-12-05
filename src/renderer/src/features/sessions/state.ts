@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { ChatAttachment, ChatMessage } from '@renderer/core/engine/useChat'
 import type { CommandJobSnapshot } from '@shared/command-job'
+import { sameImageEditBase, storedImageEditBase, type ImageEditBase } from '@shared/model-kind'
 import { visibleChildCommandJobs } from '../../core/engine/command-job-state'
 import { mergeFileChanges } from '../../core/engine/tool-file-changes'
 import { isStoredMention, type Mention } from '@renderer/features/conversation/shared/mention-context'
@@ -56,6 +57,7 @@ export interface SessionTask {
   workspacePath: string | null
   modelId: string
   attachments: ChatAttachment[]
+  imageEditBase?: ImageEditBase | null
   sources: ChatAttachment[]
   agentId?: string
   /** The engine fixes this binding at the first send, including the default Agent. */
@@ -94,7 +96,7 @@ export interface SessionState {
 
 const states = new Map<string, SessionState>()
 const listeners = new Map<string, Set<() => void>>()
-export interface SessionDraft { text: string; mentions: Mention[] }
+export interface SessionDraft { text: string; mentions: Mention[]; imageEditBase?: ImageEditBase | null }
 const drafts = new Map<string, Map<string | null, SessionDraft>>()
 const draftListeners = new Map<string, Map<string | null, Set<() => void>>>()
 const dirtyDrafts = new Map<string, Set<string | null>>()
@@ -119,13 +121,17 @@ export function getSessionDraft(source: string, taskId: string | null): SessionD
   if (cached) return cached
   const state = getSessionState(source)
   const task = taskId ? state.tasks.find(item => item.id === taskId) : null
-  const draft = { text: taskId ? task?.draft ?? '' : state.homeDraft, mentions: taskId ? task?.mentions ?? [] : state.homeMentions }
+  const draft: SessionDraft = {
+    text: taskId ? task?.draft ?? '' : state.homeDraft,
+    mentions: taskId ? task?.mentions ?? [] : state.homeMentions,
+    ...(task?.imageEditBase !== undefined ? { imageEditBase: task.imageEditBase } : {})
+  }
   entries.set(taskId, draft)
   return draft
 }
 function publishDraft(source: string, taskId: string | null, draft: SessionDraft): void {
   const previous = getSessionDraft(source, taskId)
-  if (previous.text === draft.text && sameMentions(previous.mentions, draft.mentions)) return
+  if (previous.text === draft.text && sameMentions(previous.mentions, draft.mentions) && sameImageEditBase(previous.imageEditBase, draft.imageEditBase)) return
   sourceDrafts(source).set(taskId, draft)
   for (const listener of draftListeners.get(source)?.get(taskId) ?? []) listener()
 }
@@ -134,7 +140,7 @@ function publishDraft(source: string, taskId: string | null, draft: SessionDraft
 export function updateSessionDraft(source: string, taskId: string | null, text: string, mentions: Mention[]): void {
   const previous = getSessionDraft(source, taskId)
   if (previous.text === text && sameMentions(previous.mentions, mentions)) return
-  publishDraft(source, taskId, { text, mentions })
+  publishDraft(source, taskId, { ...previous, text, mentions })
   let dirty = dirtyDrafts.get(source)
   if (!dirty) { dirty = new Set(); dirtyDrafts.set(source, dirty) }
   dirty.add(taskId)
@@ -244,6 +250,7 @@ export function normalizeSessionState(value: unknown): SessionState {
           workspacePath: typeof task.workspacePath === 'string' ? task.workspacePath : null,
           modelId: typeof task.modelId === 'string' ? task.modelId : '',
           attachments: attachments(task.attachments),
+          ...(task.imageEditBase !== undefined ? { imageEditBase: storedImageEditBase(task.imageEditBase) } : {}),
           sources: attachments(task.sources),
           ...(typeof task.agentId === 'string' && task.agentId.trim() ? { agentId: task.agentId } : {}),
           ...(task.agentLocked === true ? { agentLocked: true } : {}),
@@ -342,8 +349,9 @@ export function updateSessionState(source: string, update: (state: SessionState)
   const originalTasks = new Map(original.tasks.map(task => [task.id, task]))
   for (const task of next.tasks) {
     const oldTask = originalTasks.get(task.id)
-    if (!oldTask || oldTask.draft !== task.draft || oldTask.mentions !== task.mentions)
-      publishDraft(source, task.id, { text: task.draft, mentions: task.mentions ?? [] })
+    if (!oldTask || oldTask.draft !== task.draft || oldTask.mentions !== task.mentions || !sameImageEditBase(oldTask.imageEditBase, task.imageEditBase))
+      publishDraft(source, task.id, { text: task.draft, mentions: task.mentions ?? [],
+        ...(task.imageEditBase !== undefined ? { imageEditBase: task.imageEditBase } : {}) })
   }
   const nextTaskIds = new Set(next.tasks.map(task => task.id))
   for (const id of originalTasks.keys()) {

@@ -1,13 +1,14 @@
-// Fresh acceptance of zero-click canvas projection: actual references, pagination, rollback, camera and manual hides.
+// Published images and media: canvas projection, image lineage, pagination, rollback, camera and manual hides.
 import { createHash } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
 import {
   CanvasBoard,
-  CanvasImageHistory,
+  CanvasPublicationHistory,
   canvasImageLinks,
   MAX_CANVAS_NODES,
-  type CanvasImage
+  type CanvasImage,
+  type CanvasMedia
 } from '../src/renderer/src/features/canvas/canvas-board'
 
 class Disk implements Storage {
@@ -78,20 +79,94 @@ const find = (board: CanvasBoard, id: string): CanvasImage =>
   images(board).find((n) => n.result.items[0].id === id)!
 const create = (
   disk = new Disk()
-): { board: CanvasBoard; history: CanvasImageHistory; disk: Disk } => ({
+): { board: CanvasBoard; history: CanvasPublicationHistory; disk: Disk } => ({
   board: new CanvasBoard(disk, 'owner', room),
-  history: new CanvasImageHistory(room),
+  history: new CanvasPublicationHistory(room),
   disk
 })
 function show(
   board: CanvasBoard,
-  history: CanvasImageHistory,
+  history: CanvasPublicationHistory,
   ...messages: { id: string; finalResult?: FinalResult }[]
 ): boolean {
   if (!history.observe(messages)) return false
-  board.syncImages(history)
+  board.syncPublications(history)
   return true
 }
+
+const mediaNodes = (board: CanvasBoard): CanvasMedia[] =>
+  board.snapshot().nodes.filter((node): node is CanvasMedia => node.kind === 'media')
+
+function mediaFile(id: string, mimeType: string): FinalResultItem {
+  return { id, assetId: id, kind: 'file', name: '同名交付.mp4', path: 'delivery/asset.mp4', mimeType,
+    size: 32, sha256: 'e'.repeat(64) }
+}
+
+test('媒体按发布轮次和资产区分，同名同字节也不合并，不参与图片来源连线', () => {
+  const { board, history, disk } = create()
+  const clip = mediaFile('clip', 'video/mp4'), voice = mediaFile('voice', 'audio/x-wav')
+  const first = { ...draw, items: [...draw.items, clip] }
+  const second = { ...edit, items: [...edit.items, clip, voice, mediaFile('not-a-clip', 'application/octet-stream')] }
+  const foreign = { ...second, sessionId: 'foreign', runId: 'foreign-run', assistantMessageId: 'foreign-answer' }
+  show(board, history, message(first), message(second), message(foreign))
+  expect(mediaNodes(board).map(node => [node.result.runId, node.result.items[0].assetId, node.format])).toEqual([
+    [first.runId, 'clip', 'mp4'], [second.runId, 'clip', 'mp4'], [second.runId, 'voice', 'wav']
+  ])
+  expect(edges(board)).toEqual(['cat>turtle'])
+  board.revealMedia(second, clip)
+  const selected = mediaNodes(board)[1]
+  expect(board.snapshot().selection).toBe(selected.id)
+  board.move(selected.id, { x: 321, y: -50 })
+  board.setCamera({ x: 19, y: 42, zoom: 1.4 })
+  const saved = board.snapshot(), writes = disk.writes
+  show(board, history, message(structuredClone(second)))
+  expect(board.snapshot()).toMatchObject({ selection: selected.id, nodes: saved.nodes, camera: saved.camera })
+  expect(disk.writes).toBe(writes)
+  const reopened = create(disk)
+  show(reopened.board, reopened.history, message(second))
+  expect(mediaNodes(reopened.board)).toEqual(mediaNodes(board))
+  expect(edges(reopened.board)).toEqual(['cat>turtle'])
+  expect(new CanvasBoard(disk, 'other-account', room).snapshot().nodes).toEqual([])
+})
+
+test('移除媒体可撤销和重新定位；失效的发布记录不能被定位或撤销带回', () => {
+  const { board, history, disk } = create()
+  const clip = mediaFile('clip', 'video/mp4')
+  const publication = { ...draw, presentation: undefined, items: [clip] }
+  show(board, history, message(publication))
+  const [tile] = mediaNodes(board)
+  board.remove(tile.id)
+  board.undoRemove()
+  expect(mediaNodes(board)).toEqual([tile])
+  board.remove(tile.id)
+  const reopened = create(disk)
+  show(reopened.board, reopened.history, message(publication))
+  expect(mediaNodes(reopened.board)).toEqual([])
+  reopened.board.revealMedia(publication, clip)
+  const [restored] = mediaNodes(reopened.board)
+  expect(restored.result.items).toEqual([clip])
+  reopened.board.remove(restored.id)
+  show(reopened.board, reopened.history, message({ ...publication, items: [] }))
+  expect(() => reopened.board.revealMedia(publication, clip)).toThrow(/不在本轮交付物/)
+  show(reopened.board, reopened.history, message(edit))
+  reopened.board.undoRemove()
+  expect(mediaNodes(reopened.board)).toEqual([])
+})
+
+test('画布已满时媒体不挤掉已有卡片，腾出空间后可补入', () => {
+  const { board, history } = create()
+  for (let index = 0; index < MAX_CANVAS_NODES; index++) board.addNote({ x: index * 300, y: 100 })
+  const previous = board.snapshot().nodes
+  const clip = mediaFile('clip', 'video/mp4'), publication = { ...draw, presentation: undefined, items: [clip] }
+  show(board, history, message(publication))
+  expect(board.snapshot()).toMatchObject({ nodes: previous, omittedMedia: 1 })
+  expect(() => board.revealMedia(publication, clip)).toThrow(/已放满/)
+  expect(board.snapshot().nodes).toBe(previous)
+  board.remove(previous[0].id)
+  board.retryProjection()
+  expect(board.snapshot().omittedMedia).toBe(0)
+  expect(mediaNodes(board).map(node => node.result.items[0])).toEqual([clip])
+})
 
 test('第一张图和后续改图自动进入会话画布，混图引用真实原件，不抢选区或反复写盘', () => {
   const { board, history, disk } = create()

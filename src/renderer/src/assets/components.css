@@ -7675,6 +7675,11 @@ select.field__input {
   background: var(--bg-inset);
 }
 
+.preview__audio {
+  width: min(100%, 440px);
+  min-width: 0;
+}
+
 .preview__hex {
   align-self: stretch;
   margin: auto 0;

@@ -21,19 +21,22 @@ const NO_ATTACHMENTS: readonly AttachmentReference[] = []
 const NO_TOOLKITS: readonly string[] = []
 type ReferenceOption = { id: string } & (
   | { kind: 'attachment'; reference: AttachmentReference }
+  | { kind: 'history-image'; reference: AttachmentReference }
   | { kind: 'file'; entry: FileReferenceEntry }
   | { kind: 'agent'; agent: AgentReferenceIdentity }
   | { kind: 'toolkit'; toolkitId: string; name: string; description: string; available: boolean; reason?: string }
 )
 
 /** One list owns keyboard selection; data providers never compete for events. */
-export function MentionRefPicker({ root, query, open = true, showSearch = false, attachments = NO_ATTACHMENTS, sessionId,
-  selectedToolkits = NO_TOOLKITS, toolkitSessionId, toolkitAgentId, toolkitSelectionReady = true, onSelectToolkit, onSelect, onClose }: {
+export function MentionRefPicker({ root, query, open = true, showSearch = false, attachments = NO_ATTACHMENTS,
+  historyImages = NO_ATTACHMENTS, sessionId, selectedToolkits = NO_TOOLKITS,
+  toolkitSessionId, toolkitAgentId, toolkitSelectionReady = true, onSelectToolkit, onSelect, onClose }: {
   root: string | null
   query: string
   open?: boolean
   showSearch?: boolean
   attachments?: readonly AttachmentReference[]
+  historyImages?: readonly AttachmentReference[]
   sessionId?: string
   selectedToolkits?: readonly string[]
   toolkitSessionId?: string
@@ -57,6 +60,8 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   const attachmentOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null ? [] : attachments
     .filter(reference => `${reference.label} ${reference.file.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))
     .map(reference => ({ id: `attachment:${reference.id}`, kind: 'attachment', reference })), [attachments, keyword, agentAlias])
+  const historyOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null ? [] : historyImages
+    .map(reference => ({ id: `history-image:${reference.id}`, kind: 'history-image', reference })), [historyImages, agentAlias])
   const fileOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null ? [] : (keyword.trim() ? files.filtered : files.filtered.slice(0, 3))
     .map(entry => ({ id: `${entry.isDir ? 'dir' : 'file'}:${entry.path}`, kind: 'file', entry })), [files.filtered, agentAlias, keyword])
   const agentOptions = useMemo<ReferenceOption[]>(() => agents.filtered
@@ -70,8 +75,8 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
     { name: '插件工具包', items: toolkitOptions.filter(option => option.kind === 'toolkit' && isPluginToolkitId(option.toolkitId)) },
   ].filter(group => group.items.length), [toolkitOptions])
   // Keyboard traversal must follow the visible groups even if the engine interleaves sources.
-  const options = useMemo(() => [...attachmentOptions, ...fileOptions, ...agentOptions, ...toolkitGroups.flatMap(group => group.items)],
-    [attachmentOptions, fileOptions, agentOptions, toolkitGroups])
+  const options = useMemo(() => [...attachmentOptions, ...historyOptions, ...fileOptions, ...agentOptions, ...toolkitGroups.flatMap(group => group.items)],
+    [attachmentOptions, historyOptions, fileOptions, agentOptions, toolkitGroups])
   const active = options.find(option => option.id === activeId) ?? options[0]
   const activeIndex = active ? options.indexOf(active) : -1
   const optionId = (option: ReferenceOption): string => `${id}-option-${encodeURIComponent(option.id)}`
@@ -93,7 +98,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
 
   const select = useCallback((option: ReferenceOption): void => {
     if (option.kind === 'toolkit' && !option.available) return
-    if (option.kind === 'attachment') onSelect(attachmentMention(option.reference))
+    if (option.kind === 'attachment' || option.kind === 'history-image') onSelect(attachmentMention(option.reference))
     else if (option.kind === 'file') onSelect({ source: option.entry.isDir ? 'dir' : 'file', path: option.entry.path, displayText: formatPathDisplay(option.entry.path) })
     else if (option.kind === 'agent') {
       const agent = selectedAgentReference(option.agent)
@@ -126,7 +131,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
 
   const renderOption = (option: ReferenceOption): JSX.Element => {
     const selected = active?.id === option.id
-    if (option.kind === 'attachment') return <AttachmentOption key={option.id} optionId={optionId(option)} tabIndex={-1}
+    if (option.kind === 'attachment' || option.kind === 'history-image') return <AttachmentOption key={option.id} optionId={optionId(option)} tabIndex={-1}
       root={root} sessionId={sessionId} reference={option.reference} active={selected}
       onActivate={event => { if (pointerSelection.canActivate(event)) setActiveId(option.id) }} onSelect={() => select(option)} />
     const isFile = option.kind === 'file'
@@ -163,6 +168,9 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
       aria-activedescendant={active ? optionId(active) : undefined}>
       {attachmentOptions.length ? <div role="group" aria-label="当前附件" className="mention-ref-picker__group">
         <div className="mention-ref-picker__heading" aria-hidden="true">当前附件</div>{attachmentOptions.map(renderOption)}
+      </div> : null}
+      {historyOptions.length ? <div role="group" aria-label="历史图片" className="mention-ref-picker__group">
+        <div className="mention-ref-picker__heading" aria-hidden="true">历史图片</div>{historyOptions.map(renderOption)}
       </div> : null}
       {showFiles ? <div role="group" aria-label="文件与目录" className="mention-ref-picker__group">
         <div className="mention-ref-picker__heading" aria-hidden="true">文件与目录</div>{fileOptions.map(renderOption)}

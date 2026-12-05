@@ -3,12 +3,17 @@
  * Build first; run serially with --config e2e/config/playwright.attachment-references.config.ts. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun, RootRunRequestConfig } from '../src/shared/root-run'
+import type { FinalResult } from '../src/shared/final-result'
+import type { ImageEditBase } from '../src/shared/model-kind'
+import { board, showCanvas } from './fixtures/work-ai-canvas'
 import type { ChatSsePayload } from '../src/shared/ipc'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
+import { canvasStorageKey } from '../src/renderer/src/features/canvas/canvas-board'
 import { parseMentionContent } from '../src/renderer/src/features/conversation/shared/mention-context'
 import { ATTACHMENT_CHIP_DRAG_TYPE } from '../src/renderer/src/features/conversation/shared/attachment-editor-transfer'
 import { SESSION_TOOLKITS, type SessionToolkit } from '../src/shared/toolkits'
@@ -17,6 +22,12 @@ const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'attachment-reference-token', model = 'attachment-reference-model'
 const sessionId = 'work-attachment-references', workspaceRoot = '/remote/attachment-references'
 const selectionFile = 'selection-guide.txt'
+const editModel = 'reference-edit-model', baseName = '较早的原图.png', newerName = '最近的原图.png'
+const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
+let imageBaseFixture = false, supportsImageBase = true
+let deferredUpload: { hash: string; until: Promise<void> } | undefined
+const imageInfoReads: string[] = []
+const historicalImage = { name: '.ae/attachments/reference-material.png', displayName: '历史素材.png', type: 'image/png', attachmentId: 'historical-material' }
 const titles = new Map([[sessionId, '附件引用验证']])
 const resourceSkills = Array.from({ length: 3 }, (_, index) => ({ id: `resource-skill-${index + 1}`, name: `资料核对 ${index + 1}`, description: `核对第 ${index + 1} 类资料并保留完整来源。`, enabled: true }))
 const officeSkill = { id: 'aether-office', name: 'aether-office', description: '办公文档指南', enabled: true }
@@ -34,7 +45,7 @@ interface DraftFile { path: string; name: string; type: string; attachmentId: st
 const durableAttachments = (files: Array<DraftFile & { remoteUploadId?: string }> = []): DraftFile[] =>
   files.map(({ remoteUploadId: _token, ...file }) => file)
 interface ResourceBindings { skills: string[]; mcpServers: string[]; knowledgeBases: string[] }
-interface SavedDraft { text?: string; draft?: string; mentions: Array<{ source?: string; attachmentId?: string; path?: string; displayText: string; textOffset?: number }>; attachments?: DraftFile[]; resources?: ResourceBindings & { knowledgeBaseMentionsConsumed?: string[] } }
+interface SavedDraft { text?: string; draft?: string; mentions: Array<{ source?: string; attachmentId?: string; path?: string; displayText: string; textOffset?: number }>; attachments?: DraftFile[]; imageEditBase?: ImageEditBase | null; resources?: ResourceBindings & { knowledgeBaseMentionsConsumed?: string[] } }
 interface ClipboardSnapshot { text: string; html: string; rtf: string; image: string | null }
 interface Point {
   x: number
@@ -61,6 +72,8 @@ interface NativeDragProbe {
   dispose: () => void
 }
 const errors: string[] = [], chats: Record<string, unknown>[] = [], uploads: UploadedFile[] = []
+const queuedImageWrites: UploadedFile[] = []
+let deferredQueueStage: Promise<void> | undefined
 const rejectedChats: Record<string, unknown>[] = []
 let rejectNextChatFor: string | null = null
 const dragTraces: NativeDragTrace[] = []
@@ -78,8 +91,8 @@ let admittedFailureProbe: { fail: () => void } | undefined
 const repeatedFailureSummary = '工具连续失败或重复调用，任务已停止。请补充新的处理方式后继续，避免重复执行。'
 const repeatedFailureDiagnostic = 'FIXTURE_REPEATED_TOOL_DIAGNOSTIC: read_file repeatedly returned the same page.'
 const unavailableToolkits = new Set<string>()
-let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', generation = 0
-let redPng = Buffer.alloc(0), bluePng = Buffer.alloc(0)
+let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', canvasKey = '', generation = 0
+let redPng = Buffer.alloc(0), bluePng = Buffer.alloc(0), materialPng = Buffer.alloc(0)
 let clipboardSnapshot: ClipboardSnapshot | undefined
 let menuPreviewFiles: string[] = []
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
@@ -95,11 +108,21 @@ function resetHistory(): void {
     const now = Date.now() - 10_000
     const run: RootRun = { schemaVersion: 1, runId: `refs-root-${sessionId}-${generation}`, sessionId, turnId: `refs-turn-${sessionId}-${generation}`,
       userMessageId: `refs-user-${sessionId}-${generation}`, assistantMessageId: `refs-assistant-${sessionId}-${generation}`,
-      seq: 1, version: 2, status: 'succeeded', modelId: model, pending: [], workspacePaths: [workspaceRoot],
+      seq: 1, version: 2, status: 'succeeded', modelId: imageBaseFixture ? editModel : model, pending: [], workspacePaths: [workspaceRoot],
       createdAt: now, updatedAt: now, startedAt: now - 10, finishedAt: now }
+    const finalResult: FinalResult | undefined = imageBaseFixture ? {
+      schemaVersion: 1, presentation: 'generated-image', sessionId, runId: run.runId, turnId: run.turnId,
+      assistantMessageId: run.assistantMessageId, text: '', publishedAt: now,
+      items: ([[baseName, redPng], [newerName, bluePng]] as const).map(([name, bytes], index) => ({
+        id: `image-${index}`, assetId: `source-${index}`, kind: 'image', name, path: `.ae/results/source-${index}.png`,
+        mimeType: 'image/png', size: bytes.length, sha256: sha256(bytes)
+      }))
+    } : undefined
+    if (imageBaseFixture) files.set(fileKey(sessionId, historicalImage.name), { sessionId, path: historicalImage.name, bytes: materialPng, type: historicalImage.type })
     runs.set(sessionId, [run]); histories.set(sessionId, [
-      { id: run.userMessageId, role: 'user', content: title, createdAt: now - 10, conversationId: run.turnId, metadata: { rootRunId: run.runId } },
-      { id: run.assistantMessageId, role: 'assistant', content: 'READY_FOR_REFERENCES：可添加附件。', createdAt: now, conversationId: run.turnId, metadata: { rootRunId: run.runId } }
+      { id: run.userMessageId, role: 'user', content: title, createdAt: now - 10, conversationId: run.turnId,
+        metadata: { rootRunId: run.runId, ...(imageBaseFixture ? { attachments: [{ ...historicalImage, size: materialPng.length }] } : {}) } },
+      { id: run.assistantMessageId, role: 'assistant', content: 'READY_FOR_REFERENCES：可添加附件。', createdAt: now, conversationId: run.turnId, metadata: { rootRunId: run.runId, finalResult } }
     ])
   }
 }
@@ -116,10 +139,37 @@ const server = createServer((request, response) => { void (async () => {
     if (!blob || typeof blob === 'string' || typeof owner !== 'string' || !titles.has(owner) || typeof relative !== 'string') throw new Error('Upload crossed reference session ownership')
     const file: UploadedFile = { sessionId: owner, path: relative, bytes: Buffer.from(await blob.arrayBuffer()), type: blob.type }
     uploads.push(file); files.set(fileKey(owner, relative), file)
+    const pending = deferredUpload
+    if (pending && sha256(file.bytes) === pending.hash) await pending.until
     response.end(envelope({ path: relative, size: file.bytes.length })); return
   }
+  if (imageBaseFixture && path === '/api/v1/workspace/file/download' && request.method === 'GET') {
+    const relative = url.searchParams.get('path') ?? '', file = files.get(fileKey(sessionId, relative))
+    const root = url.searchParams.get('expectedRoot'), epoch = url.searchParams.get('bindingEpoch')
+    if (!file || ((root !== null || epoch !== null) && (root !== workspaceRoot || epoch !== 'refs-binding')))
+      throw new Error('Missing original or attachment binding mismatch')
+    response.writeHead(200, { 'content-type': file.type, 'content-length': file.bytes.length }).end(file.bytes); return
+  }
   const parsed: unknown = bytes.length ? JSON.parse(bytes.toString('utf8')) : {}, input = isRecord(parsed) ? parsed : {}
+  if (imageBaseFixture && path === '/api/v1/workspace/file' && request.method === 'POST') {
+    const { sessionId: owner, path: staged, encoding, content } = input
+    if (typeof owner !== 'string' || !titles.has(owner) || typeof staged !== 'string' ||
+        !/^\.ae\/attachments\/next-turn-[\w-]+\.png$/.test(staged) || encoding !== 'base64' || typeof content !== 'string')
+      throw new Error('Unexpected queue attachment snapshot')
+    const file: UploadedFile = { sessionId: owner, path: staged, bytes: Buffer.from(content, 'base64'), type: 'image/png' }
+    queuedImageWrites.push(file); files.set(fileKey(owner, staged), file)
+    await deferredQueueStage
+    response.end(envelope({ path: staged, size: file.bytes.length })); return
+  }
   const current = currentRun(sessionId), rows = histories.get(sessionId) ?? []
+  if (imageBaseFixture && path === '/api/v1/conversation/result-asset') {
+    const result = rows.map(row => row.metadata?.finalResult as FinalResult | undefined).find(result => result?.runId === url.searchParams.get('runId'))
+    const item = result?.items.find(item => item.assetId === url.searchParams.get('assetId'))
+    const bytes = item?.name === baseName ? redPng : bluePng
+    if (!item || sha256(bytes) !== item.sha256) throw new Error('Unknown published original')
+    response.end(envelope({ content: bytes.toString('base64'), encoding: 'base64', mimeType: item.mimeType,
+      isBinary: true, tooLarge: false, truncated: false, totalSize: bytes.length })); return
+  }
   const toolkitSession = /^\/api\/v1\/sessions\/([^/]+)\/toolkits$/.exec(path)
   if (path === '/api/v1/toolkits' && request.method === 'GET') {
     if (!toolkitDirectorySupported) { response.statusCode = 404; response.end(JSON.stringify({ code: 404, message: 'Not found' })); return }
@@ -135,6 +185,7 @@ const server = createServer((request, response) => { void (async () => {
     const relative = (url.searchParams.get('path') ?? '').replace(`${workspaceRoot}/`, ''), file = files.get(fileKey(sessionId, relative))
     if (!file) throw new Error(`Missing or cross-session reference read: ${sessionId}/${relative}`)
     const image = file.type.startsWith('image/')
+    if (imageBaseFixture && path.endsWith('/info')) imageInfoReads.push(relative)
     response.end(envelope(path.endsWith('/info') ? { workspacePath: `${workspaceRoot}/${relative}`, size: file.bytes.length, isDirectory: false }
       : { content: file.bytes.toString(image ? 'base64' : 'utf8'), isBinary: image, totalSize: file.bytes.length, root: workspaceRoot, bindingEpoch: 'refs-binding' })); return
   }
@@ -166,13 +217,15 @@ const server = createServer((request, response) => { void (async () => {
       if (Array.isArray(input[key])) requestConfig[key] = input[key].filter((id): id is string => typeof id === 'string')
     }
     if (Array.isArray(input.toolkits)) requestConfig.toolkits = sessionToolkits.get(owner)
+    if (input.requiredModelKind === 'image') requestConfig.modelKind = 'image'
     const now = Date.now(), ordinal = (runs.get(owner)?.length ?? 0) + 1
     const run: RootRun = { schemaVersion: 1, runId: `refs-root-${owner}-${generation}-${ordinal}`, sessionId: owner, turnId: `refs-turn-${owner}-${generation}-${ordinal}`,
       userMessageId: `refs-user-${owner}-${generation}-${ordinal}`, assistantMessageId: `refs-assistant-${owner}-${generation}-${ordinal}`,
-      seq: ordinal, version: 1, status: 'running', modelId: model, pending: [], workspacePaths: [workspaceRoot], createdAt: now, updatedAt: now, startedAt: now,
+      seq: ordinal, version: 1, status: 'running', modelId: imageBaseFixture ? editModel : model, pending: [], workspacePaths: [workspaceRoot], createdAt: now, updatedAt: now, startedAt: now,
       ...(Object.keys(requestConfig).length ? { requestConfig } : {}) }
     const user: EngineHistoryRow = { id: run.userMessageId, role: 'user', content: input.message, createdAt: now, conversationId: run.turnId,
-      metadata: { rootRunId: run.runId, attachments: Array.isArray(input.attachments) ? input.attachments : [] } }
+      metadata: { rootRunId: run.runId, attachments: Array.isArray(input.attachments) ? input.attachments : [],
+        ...(input.imageEditBase !== undefined ? { imageEditBase: input.imageEditBase } : {}) } }
     const assistant: EngineHistoryRow = { id: run.assistantMessageId, role: 'assistant', content: 'REFERENCES_SENT_OK：已收到附件映射。',
       createdAt: now + 1, conversationId: run.turnId, metadata: { rootRunId: run.runId } }
     const terminal: RootRun = { ...run, version: 2, status: 'succeeded', updatedAt: now + 2, finishedAt: now + 2 }
@@ -239,7 +292,9 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'attachment-references' }
     : path === '/api/v1/mcp/servers' ? resourceMcp
     : path === '/api/v1/knowledge/bases' ? resourceBases
-    : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '附件测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
+    : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '附件测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } },
+      ...(imageBaseFixture ? [{ id: editModel, modelId: editModel, provider: 'openai', modelKind: 'image', displayName: '底图编辑模型', isEnabled: true }] : [])]
+    : path === '/api/v1/model-gateways/capabilities' && imageBaseFixture ? { standaloneImageGeneration: true, imageReferenceEditing: true, ...(supportsImageBase ? { imageEditBase: true } : {}) }
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: 'persisted', eventId: null, finished: current?.status !== 'running', history: rows, projection: [], run: current,
       runs: runs.get(sessionId) ?? [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
     : path === '/api/v1/chat/status' ? { running: current?.status === 'running', finished: current?.status !== 'running', run: current, lastEventId: null }
@@ -299,15 +354,18 @@ async function savedDraft(_mode: Mode): Promise<SavedDraft> {
 }
 async function seed(mode: Mode): Promise<void> {
   resetHistory()
-  await page.evaluate(({ key, sessionId, title, model, workspaceRoot }) => {
+  await page.evaluate(({ key, canvas, sessionId, title, model, workspaceRoot }) => {
     window.dispatchEvent(new Event('blur'))
     for (const name of Object.keys(localStorage).filter(name => ['aether:chatDrafts', 'aether:session-request:', 'aether:composer-resources:', 'aether:knowledge-bases:'].some(prefix => name.startsWith(prefix)))) localStorage.removeItem(name)
+    localStorage.removeItem(canvas)
     localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', mentions: [], createdAt: Date.now(), updatedAt: Date.now(),
       workspacePath: workspaceRoot, modelId: model, attachments: [], sources: [] }], activeTaskId: sessionId, homeDraft: '' }))
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
-  }, { key: storageKey, sessionId, title: titles.get(sessionId)!, model, workspaceRoot })
+  }, { key: storageKey, canvas: canvasKey, sessionId, title: titles.get(sessionId)!, model: imageBaseFixture ? editModel : model, workspaceRoot })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
-  await expect(composer(mode)).toBeVisible(); await expect(surface(mode)).toContainText('READY_FOR_REFERENCES')
+  await expect(composer(mode)).toBeVisible()
+  if (imageBaseFixture) await expect(surface(mode).getByRole('button', { name: '在画布中查看', exact: true })).toBeVisible()
+  else await expect(surface(mode)).toContainText('READY_FOR_REFERENCES')
 }
 async function insertReference(mode: Mode, label: string, keyboard = false): Promise<void> {
   await composer(mode).focus(); await page.keyboard.press('Control+End'); await page.keyboard.insertText('@')
@@ -539,7 +597,9 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing fixture port')
     const origin = `http://127.0.0.1:${address.port}`
-    storageKey = 'aether.work.state.v1:' + encodeURIComponent(engineStorageKey({ mode: 'remote', baseUrl: origin }))
+    const source = engineStorageKey({ mode: 'remote', baseUrl: origin })
+    storageKey = 'aether.work.state.v1:' + encodeURIComponent(source)
+    canvasKey = canvasStorageKey(source, sessionId)
     writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin, remoteWorkspaceRoot: workspaceRoot,
       autoStartEngine: true, lastSessionId: sessionId, lastFolder: '', lastModelId: model, appearance: 'light', thinkingMode: 'off' }))
     const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
@@ -551,12 +611,12 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     clipboardSnapshot = await app.evaluate(({ clipboard }) => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(),
       image: clipboard.readImage().isEmpty() ? null : clipboard.readImage().toDataURL() }))
     await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
-    const pngs = await page.evaluate(() => ['#d74343', '#285cdd'].map(color => {
+    const pngs = await page.evaluate(() => ['#d74343', '#285cdd', '#267744'].map(color => {
       const canvas = document.createElement('canvas'); canvas.width = 80; canvas.height = 60
       const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Fixture canvas missing')
       ctx.fillStyle = color; ctx.fillRect(0, 0, 80, 60); return canvas.toDataURL('image/png').split(',')[1]
     }))
-    redPng = Buffer.from(pngs[0], 'base64'); bluePng = Buffer.from(pngs[1], 'base64')
+    ;[redPng, bluePng, materialPng] = pngs.map(data => Buffer.from(data, 'base64'))
   })
   test.beforeEach(() => { dragTraces.length = 0 })
   test.afterEach(async ({}, info) => {
@@ -578,6 +638,241 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       server.closeAllConnections(); if (server.listening) await new Promise<void>(done => server.close(() => done()))
       if (fixture) { const target = resolve(fixture); if (dirname(target) !== fixtureRoot || !basename(target).startsWith('attachment-references-profile-')) throw new Error(`Unsafe fixture cleanup: ${target}`)
         rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) }
+    }
+  })
+
+  async function useCanvasBase(name: string): Promise<void> {
+    await showCanvas(page)
+    await board(page).getByRole('group', { name: `图片：${name}`, exact: true }).click({ button: 'right' })
+    await page.getByRole('menu', { name: '画布图片操作', exact: true }).getByRole('menuitem', { name: '设为本轮底图', exact: true }).click()
+  }
+
+  async function mentionHistoricalImage(): Promise<void> {
+    await composer('work').focus()
+    await page.keyboard.press('Control+End'); await page.keyboard.insertText(' @历史素材')
+    const picker = page.getByRole('listbox', { name: '选择当前附件', exact: true })
+    await picker.getByRole('option').and(picker.locator(`[data-attachment-id="${historicalImage.attachmentId}"]`)).click()
+    await expect(chips('work', historicalImage.attachmentId)).toBeVisible()
+  }
+
+  test('Work：画布明确底图传送旧原图字节，历史素材单独引用，重开回填不重发', async () => {
+    imageBaseFixture = supportsImageBase = true
+    const sentBefore = chats.length, uploadedBefore = uploads.length
+    const prose = '仅调整较早原图的背景，保留主体，并参考'
+    const input = composer('work'), baseStatus = surface('work').locator('.work-attachments [role="status"]').filter({ hasText: '本轮底图' })
+    try {
+      await seed('work')
+      const source = { runId: currentRun(sessionId)!.runId, assetId: 'source-0' }
+      await useCanvasBase(baseName)
+      await expect(baseStatus).toContainText(baseName)
+      expect(chats.slice(sentBefore)).toEqual([])
+      const selection = (await savedDraft('work')).imageEditBase
+      expect(selection).toEqual({ attachmentId: expect.any(String), sha256: sha256(redPng) })
+      expect(uploads.slice(uploadedBefore)).toEqual([{ sessionId, path: expect.any(String), bytes: redPng, type: 'image/png' }])
+      const uploaded = uploads[uploadedBefore]
+
+      await input.fill(prose)
+      await mentionHistoricalImage()
+      await surface('work').getByRole('button', { name: '按参考图生成', exact: true }).click()
+      await expect(surface('work')).toContainText('REFERENCES_SENT_OK')
+      expect(chats.slice(sentBefore)).toHaveLength(1)
+      const chat = chats[sentBefore]
+      expect(chat).toMatchObject({ sessionId, requiredModelKind: 'image', imageEditBase: selection, workspaceBindingEpoch: 'refs-binding' })
+      const attachments = Array.isArray(chat.attachments) ? chat.attachments.filter(isRecord) : []
+      expect(attachments).toEqual([
+        expect.objectContaining({ attachmentId: selection?.attachmentId, sourceImage: source, referenceLabel: '图1' }),
+        expect.objectContaining({ attachmentId: historicalImage.attachmentId, referenceLabel: '图2' })
+      ])
+      const uploadedPaths = attachments.map(item => String(item.name).replace(`${workspaceRoot}/`, ''))
+      expect(uploadedPaths).toEqual([uploaded.path, historicalImage.name])
+      expect(uploadedPaths.map(path => files.get(fileKey(sessionId, path))?.bytes)).toEqual([redPng, materialPng])
+      expect(parseMentionContent(String(chat.message)).refs.map(ref => ref.a)).toEqual([historicalImage.attachmentId])
+
+      await expect.poll(async () => (await savedDraft('work')).imageEditBase).toBeUndefined()
+      await page.reload()
+      await expect(input).toHaveText('')
+      const originalMessage = surface('work').getByRole('article', { name: '用户消息', exact: true }).filter({ hasText: prose })
+      await originalMessage.hover()
+      await originalMessage.getByRole('button', { name: '添加到对话', exact: true }).click()
+      await expect(baseStatus).toContainText(baseName)
+      await expect(chips('work', historicalImage.attachmentId)).toBeVisible()
+      await expect.poll(() => composerProse('work')).toBe(prose)
+      expect((await savedDraft('work')).imageEditBase).toEqual(selection)
+      expect(chats.slice(sentBefore)).toHaveLength(1)
+      expect(uploads.slice(uploadedBefore)).toHaveLength(1)
+    } finally {
+      imageBaseFixture = false
+    }
+  })
+
+  test('Work：底图选择以最后一次为准，发送前校验原件字节和引擎能力', async () => {
+    imageBaseFixture = supportsImageBase = true
+    const sentBefore = chats.length, uploadedBefore = uploads.length
+    const prose = '只修改当前明确选中的底图'
+    const input = composer('work')
+    let release!: () => void
+    deferredUpload = { hash: sha256(redPng), until: new Promise<void>(resolve => { release = resolve }) }
+    try {
+      await seed('work')
+      await input.fill(prose)
+      await useCanvasBase(baseName)
+      await expect.poll(() => uploads.slice(uploadedBefore).map(item => sha256(item.bytes))).toEqual([sha256(redPng)])
+      await expect(page.getByText('正在读取所选底图…', { exact: true })).toBeVisible()
+      await useCanvasBase(newerName)
+      await expect(page.getByText(/^本轮底图：.*最近的原图\.png$/)).toBeVisible()
+      const selection = (await savedDraft('work')).imageEditBase
+      expect(selection).toEqual({ attachmentId: expect.any(String), sha256: sha256(bluePng) })
+      const earlier = uploads[uploadedBefore], selected = uploads[uploadedBefore + 1]
+      release()
+      await expect.poll(() => imageInfoReads.includes(earlier.path)).toBe(true)
+      expect(selected.bytes).toEqual(bluePng)
+      expect(chats.slice(sentBefore)).toEqual([])
+
+      const send = surface('work').getByRole('button', { name: '按参考图生成', exact: true })
+      const replacement = Buffer.from(bluePng); replacement[replacement.length - 1] ^= 1
+      files.set(fileKey(sessionId, selected.path), { ...selected, bytes: replacement })
+      await send.click()
+      await expect(surface('work')).toContainText(/本轮底图已不可用/)
+      expect(chats.slice(sentBefore)).toEqual([])
+      expect((await savedDraft('work')).imageEditBase).toEqual(selection)
+      expect(await composerProse('work')).toBe(prose)
+
+      files.set(fileKey(sessionId, selected.path), selected)
+      supportsImageBase = false
+      await send.click()
+      await expect(surface('work')).toContainText(/不支持指定本轮底图/)
+      expect(chats.slice(sentBefore)).toEqual([])
+      expect((await savedDraft('work')).imageEditBase).toEqual(selection)
+
+      await surface('work').getByRole('button', { name: `移除附件 ${newerName}`, exact: true }).click()
+      await expect(surface('work').getByRole('button', { name: '生成图片', exact: true })).toBeDisabled()
+      expect((await savedDraft('work')).imageEditBase).toBeNull()
+      await surface('work').getByRole('button', { name: '解除底图', exact: true }).click()
+      await surface('work').getByRole('button', { name: '生成图片', exact: true }).click()
+      await expect(surface('work')).toContainText('REFERENCES_SENT_OK')
+      expect(chats.slice(sentBefore)).toHaveLength(1)
+      expect(chats[sentBefore]).not.toHaveProperty('imageEditBase')
+      expect(chats[sentBefore].attachments ?? []).toEqual([])
+    } finally {
+      release()
+      deferredUpload = undefined
+      imageBaseFixture = false
+      supportsImageBase = true
+    }
+  })
+
+  test('Work：排队回执迟到时保留后来编辑的正文、历史素材和新底图', async () => {
+    imageBaseFixture = supportsImageBase = true
+    const sentBefore = chats.length, stagedBefore = queuedImageWrites.length
+    const input = composer('work'), queuedText = '保留旧原图构图，只参考素材的配色', newPrefix = '排队以后新写的草稿：'
+    const queue = surface('work').getByRole('region', { name: '下一轮消息队列', exact: true })
+    let release = () => {}
+    try {
+      await seed('work')
+      await input.fill('MCP_RECEIPT_REFRESH_PROBE')
+      await surface('work').getByRole('button', { name: '生成图片', exact: true }).click()
+      await expect.poll(() => currentRun(sessionId)?.status).toBe('running')
+      await expect(input).toHaveText('')
+
+      await useCanvasBase(baseName)
+      await expect(surface('work').getByText(/^本轮底图：.*较早的原图\.png$/)).toBeVisible()
+      const queuedBase = (await savedDraft('work')).imageEditBase
+      expect(queuedBase).toEqual({ attachmentId: expect.any(String), sha256: sha256(redPng) })
+      await input.fill(queuedText)
+      await mentionHistoricalImage()
+      deferredQueueStage = new Promise<void>(resolve => { release = resolve })
+      await surface('work').getByRole('button', { name: '排到下一轮', exact: true }).click()
+      await expect.poll(() => queuedImageWrites.slice(stagedBefore).map(file => sha256(file.bytes))).toEqual([sha256(redPng)])
+
+      await input.focus()
+      await page.keyboard.press('Control+Home'); await page.keyboard.insertText(newPrefix)
+      await expect(chips('work', historicalImage.attachmentId)).toBeVisible()
+      await expect.poll(() => composerProse('work')).toBe(newPrefix + queuedText)
+      await useCanvasBase(newerName)
+      await expect(surface('work').getByText(/^本轮底图：.*最近的原图\.png$/)).toBeVisible()
+      const editedDraft = await savedDraft('work')
+      expect(editedDraft.imageEditBase).toEqual({ attachmentId: expect.any(String), sha256: sha256(bluePng) })
+      expect(editedDraft.imageEditBase?.attachmentId).not.toBe(queuedBase?.attachmentId)
+
+      release()
+      await queue.getByRole('button', { name: /下一轮.*1 条待发/ }).click()
+      await expect(queue).toContainText(`底图：${baseName}`)
+      const loaded = await page.evaluate(async taskId => {
+        const { mode, baseUrl, instanceId, accountId } = await window.aether.engine.getSnapshot()
+        return window.aether.workQueue.invoke({ taskId, expectedEngine: { mode, baseUrl, instanceId, accountId }, action: { kind: 'read' } })
+      }, sessionId)
+      if (!loaded.ok) throw new Error(loaded.message)
+      expect(loaded.value.state.entries).toHaveLength(1)
+      const [queued] = loaded.value.state.entries
+      const [oldOriginal, material] = queuedImageWrites.slice(stagedBefore)
+      expect([oldOriginal?.bytes, material?.bytes]).toEqual([redPng, materialPng])
+      expect(queued).toMatchObject({ phase: 'pending', envelope: { imageEditBase: queuedBase,
+        attachments: [{ attachmentId: queuedBase?.attachmentId, path: oldOriginal.path, sha256: sha256(redPng) },
+          { attachmentId: historicalImage.attachmentId, path: material.path, sha256: sha256(materialPng) }],
+        draft: { text: expect.stringContaining(queuedText), mentions: [expect.objectContaining({ attachmentId: historicalImage.attachmentId, path: material.path })] } } })
+      expect(queued.envelope.draft.text).not.toContain(newPrefix)
+      const cancelQueued = queue.getByRole('button', { name: '取消这条待发消息', exact: true })
+      await expect(cancelQueued).toBeEnabled()
+      const draftSnapshot = ({ draft, mentions, attachments, imageEditBase }: SavedDraft) => ({ draft, mentions, attachments, imageEditBase })
+      await expect.poll(async () => draftSnapshot(await savedDraft('work'))).toEqual(draftSnapshot(editedDraft))
+      await expect(chips('work', historicalImage.attachmentId)).toBeVisible()
+      expect(chats.slice(sentBefore).map(chat => chat.message)).toEqual(['MCP_RECEIPT_REFRESH_PROBE'])
+
+      await cancelQueued.click()
+      await expect(queue).toHaveCount(0)
+    } finally {
+      release()
+      deferredQueueStage = undefined
+      mcpReceiptProbe?.finish()
+      imageBaseFixture = false
+    }
+  })
+
+  test('Work：底图编辑失败后重开，编辑原描述恢复同一组原件且不会自动重发', async () => {
+    imageBaseFixture = supportsImageBase = true
+    const sentBefore = chats.length, uploadedBefore = uploads.length
+    const prose = '保留所选旧原图的构图，只参考这张素材的配色'
+    const input = composer('work')
+    const send = surface('work').getByRole('button', { name: '按参考图生成', exact: true })
+    try {
+      await seed('work')
+      await useCanvasBase(baseName)
+      await expect(surface('work').getByText(/^本轮底图：.*较早的原图\.png$/)).toBeVisible()
+      const selection = (await savedDraft('work')).imageEditBase
+      expect(selection).toEqual({ attachmentId: expect.any(String), sha256: sha256(redPng) })
+      await input.fill(prose)
+      await mentionHistoricalImage()
+      nextAdmittedFailure = 'code'
+      await send.click()
+      await expect.poll(() => Boolean(admittedFailureProbe)).toBe(true)
+      await expect(input).toBeEmpty()
+      admittedFailureProbe!.fail()
+      const notice = surface('work').locator('.work-error-notice--compact')
+      await expect(notice).toBeVisible()
+      await page.reload()
+      await expect(input).toBeEmpty()
+      expect((await savedDraft('work')).imageEditBase).toBeUndefined()
+
+      await notice.getByRole('button', { name: '任务恢复更多操作', exact: true }).click()
+      await page.getByRole('menuitem', { name: '编辑原描述', exact: true }).click()
+      await expect(surface('work').getByText(/^本轮底图：.*较早的原图\.png$/)).toBeVisible()
+      await expect(chips('work', historicalImage.attachmentId)).toBeVisible()
+      await expect.poll(() => composerProse('work')).toBe(prose)
+      expect((await savedDraft('work')).imageEditBase).toEqual(selection)
+      expect(chats.slice(sentBefore)).toHaveLength(1)
+
+      await send.click()
+      await expect(surface('work')).toContainText('REFERENCES_SENT_OK')
+      expect(chats.slice(sentBefore)).toHaveLength(2)
+      const [original, retry] = chats.slice(sentBefore)
+      expect(retry.imageEditBase).toEqual(original.imageEditBase)
+      expect(retry.attachments).toEqual(original.attachments)
+      expect(parseMentionContent(String(retry.message)).refs.map(ref => ref.a)).toEqual([historicalImage.attachmentId])
+      expect(uploads.slice(uploadedBefore).map(file => file.bytes)).toEqual([redPng])
+    } finally {
+      admittedFailureProbe?.fail()
+      nextAdmittedFailure = undefined
+      imageBaseFixture = false
     }
   })
 
@@ -721,21 +1016,22 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
 
     await input.fill('BEFORE ')
     await insertReference('work', '附件1', true)
-    await input.focus(); await page.keyboard.press('Control+End'); await page.keyboard.insertText(' MIDDLE @Agent 管理 AFTER')
+    await input.focus(); await page.keyboard.press('Control+End'); await page.keyboard.insertText(' MIDDLE  AFTER')
     const draftBefore = await savedDraft('work')
     await input.evaluate(box => {
       const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
       let node: Node | null
       while ((node = walker.nextNode())) {
-        const at = (node.textContent ?? '').indexOf('@Agent 管理')
+        const at = (node.textContent ?? '').indexOf(' AFTER')
         if (at < 0) continue
-        const range = document.createRange(); range.setStart(node, at + '@Agent 管理'.length); range.collapse(true)
+        const range = document.createRange(); range.setStart(node, at); range.collapse(true)
         ;(box as HTMLElement).focus()
         const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range)
         return
       }
-      throw new Error('Missing middle mention query')
+      throw new Error('Missing text after the insertion point')
     })
+    await page.keyboard.insertText('@Agent 管理')
     await expect(picker.getByRole('group', { name: '内置工具包', exact: true })).toBeVisible()
     await page.keyboard.press('End'); await page.keyboard.press('Enter')
     await expect(picker).toHaveCount(0); await expect(toolkits).toHaveCount(1); await expect(input).toBeFocused()

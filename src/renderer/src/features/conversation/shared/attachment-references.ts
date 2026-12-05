@@ -34,7 +34,7 @@ export function inlineAttachmentLabel(reference: AttachmentReference): string {
 
 /** Deleted inline tags keep their receipts for undo without silently sending their files. */
 export function draftAttachmentSelection(files: readonly ChatAttachment[], mentions: readonly Mention[]): ChatAttachment[] {
-  return attachmentReferences(files).filter(reference => reference.file.type.startsWith('image/') ||
+  return attachmentReferences(files).filter(reference =>
     !reference.file.inlineReference || mentions.some(mention => referencesAttachment(mention, reference)))
     .map(reference => reference.file)
 }

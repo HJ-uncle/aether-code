@@ -2,7 +2,8 @@
 import { expect, test } from '@playwright/test'
 import type { ChatAttachment, ChatMessage } from '../src/renderer/src/core/engine/useChat'
 import type { Mention } from '../src/renderer/src/features/conversation/shared/mention-context'
-import { draftAttachments, mergeSessionAttachments, restoreSessionAttachments, sessionMessageAttachments } from '../src/renderer/src/features/composer/attachments'
+import { draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, historyImageReferences, mergeSessionAttachments, restoreSessionAttachments, sessionMessageAttachments } from '../src/renderer/src/features/composer/attachments'
+import { attachmentIdentity, attachmentMention, attachmentReferences } from '../src/renderer/src/features/conversation/shared/attachment-references'
 import { normalizeSessionState } from '../src/renderer/src/features/sessions/state'
 import { sessionResourceSelection } from '../src/renderer/src/features/workspace/resource-selection'
 
@@ -69,6 +70,85 @@ test('restored inline file receipts remain undoable without sending deleted tags
   expect(draftAttachments(state.homeAttachments, state.homeSources, [reference(selected.path)])).toEqual([selected])
   expect(draftAttachments(state.homeAttachments, state.homeSources, [])).toEqual([])
   expect(draftAttachments(state.homeAttachments, state.homeSources, [reference(selected.path), reference(deleted.path)])).toEqual([selected, deleted])
+})
+
+test('only a selected historical image joins this turn, even when multiple images share a name', () => {
+  const picture = (id: string): ChatAttachment => ({ path: `.ae/attachments/${id}/sun.png`, name: 'sun.png',
+    type: 'image/png', size: 512, attachmentId: id })
+  const base = { ...picture('base'), sourceImage: { runId: 'run-original', assetId: 'asset-original' } }
+  const older = picture('older'), selected = picture('selected')
+  const sources = [older, base, selected, file('sun.txt')]
+  const choices = historyImageReferences(attachmentReferences([base]), sources, 'sun.png')
+  expect(choices.map(choice => choice.id)).toEqual(['selected', 'older'])
+  expect(draftAttachments([base], sources, [])).toEqual([base])
+  const mention = attachmentMention(choices[0])
+  expect(draftAttachments([base], sources, [mention, mention])).toEqual([base, selected])
+
+  const restored = restoreSessionAttachments([base], [], [base, selected], [mention])
+  const inline = { ...selected, inlineReference: true }
+  expect(restored.attachments).toEqual([base, inline])
+  expect(restored.sources).toEqual([base, selected])
+  expect(draftAttachments(restored.attachments, restored.sources, [mention])).toEqual([base, inline])
+  expect(draftAttachments(restored.attachments, restored.sources, [])).toEqual([base])
+})
+
+test('refilling image mentions in reverse prose order preserves the submitted image order', () => {
+  const base = { ...file('base.png'), type: 'image/png', attachmentId: 'base',
+    sourceImage: { runId: 'old-run', assetId: 'original' } }
+  const material = { ...file('material.png'), type: 'image/png', attachmentId: 'material' }
+  const [baseRef, materialRef] = attachmentReferences([base, material])
+  const first = freezeDraftAttachmentReferences([base], [material], [attachmentMention(materialRef), attachmentMention(baseRef)])
+  expect(first.attachments.map(file => file.attachmentId)).toEqual(['base', 'material'])
+  const restored = restoreSessionAttachments([], [], first.attachments, first.mentions)
+  const draft = normalizeSessionState(JSON.parse(JSON.stringify({ homeAttachments: restored.attachments, homeSources: restored.sources })))
+  const replay = freezeDraftAttachmentReferences(draft.homeAttachments, draft.homeSources, first.mentions)
+  expect(replay.attachments.map(({ attachmentId, referenceLabel, sourceImage }) => ({ attachmentId, referenceLabel, sourceImage })))
+    .toEqual([{ attachmentId: 'base', referenceLabel: '图1', sourceImage: base.sourceImage },
+      { attachmentId: 'material', referenceLabel: '图2', sourceImage: undefined }])
+  expect(replay.mentions.map(ref => ref.displayText)).toEqual(['图2', '图1'])
+  expect(freezeDraftAttachmentReferences(draft.homeAttachments, draft.homeSources, [first.mentions[1]])
+    .attachments.map(file => file.attachmentId)).toEqual(['base'])
+})
+
+test('queue acknowledgement does not discard original receipts from a later edit', () => {
+  const base = { ...file('base.png'), type: 'image/png', attachmentId: 'base',
+    sourceImage: { runId: 'old-run', assetId: 'original' } }
+  const material = { ...file('material.png'), type: 'image/png', attachmentId: 'material' }
+  const mentions = attachmentReferences([base, material]).map(attachmentMention)
+  const upload = { ...file('new.txt'), attachmentId: 'new' }
+  const current = [base, upload]
+  const kept = draftAttachmentsAfterSubmission(current, [base], false)
+  expect(freezeDraftAttachmentReferences(kept, [material], mentions).attachments.map(file => file.attachmentId))
+    .toEqual(['base', 'new', 'material'])
+  expect(draftAttachmentsAfterSubmission(current, [base], true)).toEqual([upload])
+  const replacement = { ...base, attachmentId: 'replacement' }
+  expect(draftAttachmentsAfterSubmission([replacement, upload], [base], true)).toEqual([replacement, upload])
+})
+
+test('old refs match the old receipt despite slash style, never a replacement at that path', () => {
+  const photo = { ...file('.ae/attachments/sun.png', 'sun.png'), type: 'image/png' }
+  const old = { ...reference(photo.path), attachmentId: attachmentIdentity(photo) }
+  const windows = { ...photo, path: photo.path.replaceAll('/', '\\') }
+  expect(freezeDraftAttachmentReferences([], [windows], [old]).attachments).toEqual([
+    { ...windows, attachmentId: old.attachmentId, referenceLabel: '图1' }
+  ])
+  const newPhoto = { ...windows, attachmentId: 'replacement' }
+  for (const stale of [old, { ...old, attachmentId: 'original' }]) {
+    expect(() => freezeDraftAttachmentReferences([newPhoto], [photo], [stale])).toThrow('这条附件引用已不可用')
+  }
+  expect(mergeSessionAttachments([newPhoto], [{ ...photo, attachmentId: 'original',
+    sourceImage: { runId: 'earlier', assetId: 'different' } }])).toEqual([newPhoto])
+})
+
+test('persisted draft keeps exact original image source but not a live upload token', () => {
+  const photo = { ...file('original.png'), type: 'image/png', attachmentId: 'photo', referenceLabel: '图2' }
+  const sourceImage = { runId: 'origin-run', assetId: 'origin-asset' }
+  const draft = normalizeSessionState({ homeAttachments: [
+    { ...photo, sourceImage, remoteUploadId: 'live-only' },
+    { ...photo, sourceImage: { runId: 'incomplete' } }
+  ] })
+  expect(draft.homeAttachments).toEqual([{ ...photo, sourceImage }, photo])
+  expect(normalizeSessionState(JSON.parse(JSON.stringify(draft))).homeAttachments).toEqual(draft.homeAttachments)
 })
 
 test('deleting the final resource tag persists an explicit empty selection without disabling untouched Agent defaults', () => {

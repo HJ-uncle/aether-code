@@ -1,10 +1,9 @@
-/** New regression for document clicks in a turn's file changes. Uses real
- * Electron IPC and DOCX rendering with an isolated read-only engine fixture.
- * Covers both entry points, text history, explicit history and current-file
- * labeling. No model requests, exports, downloads or production profile. */
+/** File previews and original-file saves for a turn's changes. Uses real Electron IPC,
+ * document rendering and audio playback with an isolated read-only engine fixture. */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import JSZip from 'jszip'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
@@ -32,8 +31,30 @@ const changes: EngineFileChange[] = [
 ]
 let app: ElectronApplication | undefined, page: Page, profile = '', bytes: Buffer = Buffer.alloc(0)
 const formatFiles = new Map<string, Buffer>()
+const truncatedFiles = new Set<string>()
 const errors: string[] = [], mutations: string[] = [], reads: string[] = []
+const saves: { name: string; bindingEpoch: string | null }[] = []
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
+
+function twoSecondWav(): Buffer {
+  const sampleRate = 8000
+  const file = Buffer.alloc(44 + 2 * sampleRate * 2)
+  file.write('RIFF', 0)
+  file.writeUInt32LE(file.length - 8, 4)
+  file.write('WAVEfmt ', 8)
+  file.writeUInt32LE(16, 16)
+  file.writeUInt16LE(1, 20)
+  file.writeUInt16LE(1, 22)
+  file.writeUInt32LE(sampleRate, 24)
+  file.writeUInt32LE(sampleRate * 2, 28)
+  file.writeUInt16LE(2, 32)
+  file.writeUInt16LE(16, 34)
+  file.write('data', 36)
+  file.writeUInt32LE(file.length - 44, 40)
+  for (let i = 0; i < sampleRate * 2; i++)
+    file.writeInt16LE(Math.round(5000 * Math.sin(2 * Math.PI * 440 * i / sampleRate)), 44 + 2 * i)
+  return file
+}
 const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, id = url.searchParams.get('sessionId') ?? '', owned = id === sessionId
   response.setHeader('content-type', 'application/json')
@@ -44,13 +65,24 @@ const server = createServer((request, response) => { void (async () => {
   if (request.method !== 'GET' && !['/api/v1/workspace/bind', '/api/v1/chat/admission/receipt'].includes(path)) {
     mutations.push(`${request.method} ${path}`); throw new Error(`Unexpected mutation ${path}`)
   }
-  if (path === '/api/v1/workspace/file/content') {
+  if (path === '/api/v1/workspace/file/content' || path === '/api/v1/workspace/file/download') {
     const target = url.searchParams.get('path') ?? ''
-    const binary = [filename, filePath].includes(target) ? bytes : formatFiles.get(target.startsWith(`${workspace}/`) ? target.slice(workspace.length + 1) : target)
-    if (!owned || !binary && ![textName, `${workspace}/${textName}`].includes(target)) throw new Error(`Unexpected file read ${target}`)
+    const name = target.startsWith(`${workspace}/`) ? target.slice(workspace.length + 1) : target
+    const binary = name === filename ? bytes : formatFiles.get(name)
+    if (!owned || !binary && name !== textName) throw new Error(`Unexpected file read ${target}`)
+    if (path.endsWith('/download')) {
+      const bindingEpoch = url.searchParams.get('bindingEpoch')
+      if (!binary || bindingEpoch !== 'preview' || url.searchParams.get('expectedRoot') !== workspace)
+        throw new Error('Download did not retain the exact session binding')
+      saves.push({ name, bindingEpoch })
+      response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': binary.length }).end(binary)
+      return
+    }
     reads.push(target)
-    response.end(envelope({ content: binary ? binary.toString('base64') : 'CURRENT_WORKSPACE_TEXT', isBinary: Boolean(binary),
-      totalSize: binary ? binary.length : 22, root: workspace, bindingEpoch: 'preview' })); return
+    const truncated = truncatedFiles.has(name)
+    const preview = truncated ? binary?.subarray(0, Math.floor(binary.length / 2)) : binary
+    response.end(envelope({ content: preview ? preview.toString('base64') : 'CURRENT_WORKSPACE_TEXT', isBinary: Boolean(binary),
+      totalSize: binary ? binary.length : 22, root: workspace, bindingEpoch: 'preview', truncated })); return
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
   const data = path === '/health' ? { status: 'ok' }
@@ -449,4 +481,68 @@ test('已删除的文档显示删除状态，历史页不提供无效预览入�
     await expect(detail().getByRole('button', { name: '预览当前文件', exact: true })).toHaveCount(0)
     expect(reads).toHaveLength(count)
   } finally { changes.splice(changes.findIndex(change => change.id === 'deleted-document'), 1) }
+})
+
+test('WAV 在成果中实际播放，损坏和截断可区分，另存保持完整原件', async ({}, info) => {
+  if (!app) throw new Error('Missing Electron application')
+  const valid = twoSecondWav()
+  const sound = '分镜旁白.wav', damaged = '损坏音轨.wav', incomplete = '只返回部分预览.wav'
+  const start = changes.length
+  for (const [name, data] of [[sound, valid], [damaged, Buffer.alloc(valid.length)], [incomplete, valid]] as const) {
+    formatFiles.set(name, data)
+    changes.push({ id: 'preview-' + name, sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${name}`,
+      kind: 'write', oldContent: null, newContent: null, isNew: true, oldHash: 'missing', newHash: createHash('sha256').update(data).digest('hex'),
+      truncated: true, status: 'pending', createdAt: now + 900 })
+  }
+  truncatedFiles.add(incomplete)
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await selectFile(sound)
+    await expect(scope()).toContainText('当前内容')
+    await expect(detail().getByText('音频预览', { exact: true })).toBeVisible()
+    const player = detail().locator('audio')
+    await expect(player).toHaveAccessibleName(`播放音频：${sound}`)
+    await expect.poll(() => player.evaluate(audio => (audio as HTMLAudioElement).duration)).toBeCloseTo(2, 2)
+    await player.evaluate(async audio => { await (audio as HTMLAudioElement).play() })
+    await expect.poll(() => player.evaluate(audio => (audio as HTMLAudioElement).currentTime)).toBeGreaterThan(0.1)
+    await player.evaluate(audio => (audio as HTMLAudioElement).pause())
+
+    await selectFile(damaged)
+    await expect(detail().locator('.work-artifact-panel-v2')).toHaveAttribute('data-file-read-status', 'current')
+    await expect(detail().getByRole('alert')).toContainText('无法播放此音频')
+    await expect(player).toHaveCount(0)
+
+    await selectFile(incomplete)
+    await expect(detail().locator('.work-artifact-panel-v2')).toHaveAttribute('data-file-read-status', 'unavailable')
+    await expect(detail()).toContainText('未能读取完整文件')
+    await expect(player).toHaveCount(0)
+
+    const destination = info.outputPath('saved-original.wav')
+    await app.evaluate(({ dialog }, destination) => {
+      const probe = { original: dialog.showSaveDialog, names: [] as string[] }
+      Object.assign(globalThis, { audioSaveProbe: probe })
+      dialog.showSaveDialog = async (ownerOrOptions, options?) => {
+        const config = options ?? ownerOrOptions
+        probe.names.push('defaultPath' in config ? config.defaultPath ?? '' : '')
+        return { canceled: false, filePath: destination }
+      }
+    }, destination)
+    try {
+      await fileMenu().click()
+      await page.getByRole('menuitem', { name: '保存原文件', exact: true }).click()
+      await expect.poll(() => saves.slice()).toEqual([{ name: incomplete, bindingEpoch: 'preview' }])
+      await expect(page.getByText('原文件已保存', { exact: true })).toBeVisible()
+      expect(readFileSync(destination).equals(valid)).toBe(true)
+      const names = await app.evaluate(() => (globalThis as unknown as { audioSaveProbe: { names: string[] } }).audioSaveProbe.names)
+      expect(names).toEqual([incomplete])
+    } finally {
+      await app.evaluate(({ dialog }) => {
+        dialog.showSaveDialog = (globalThis as unknown as { audioSaveProbe: { original: typeof dialog.showSaveDialog } }).audioSaveProbe.original
+      })
+    }
+  } finally {
+    changes.splice(start)
+    for (const name of [sound, damaged, incomplete]) formatFiles.delete(name)
+    truncatedFiles.delete(incomplete)
+  }
 })

@@ -1,6 +1,7 @@
 import type { ChatAttachment, ChatMessage } from '../../core/engine/useChat'
-import type { Mention } from '../conversation/shared/mention-context'
-import { draftAttachmentSelection } from '../conversation/shared/attachment-references'
+import { INVALID_IMAGE_EDIT_BASE, isImageReferenceMime, requireImageEditBaseAttachment, sameImageEditBase, type ImageEditBase } from '@shared/model-kind'
+import { mentionToken, type Mention } from '../conversation/shared/mention-context'
+import { attachmentIdentity, attachmentReferences, freezeAttachmentReferences, inlineAttachmentLabel, type AttachmentReference } from '../conversation/shared/attachment-references'
 
 const attachmentKey = (path: string): string => path.replace(/\\/g, '/')
 
@@ -9,34 +10,115 @@ export function mergeSessionAttachments(...groups: readonly (readonly ChatAttach
   const files = new Map<string, ChatAttachment>()
   for (const group of groups) for (const file of group) {
     const key = attachmentKey(file.path)
-    if (!files.has(key)) files.set(key, file)
+    const first = files.get(key)
+    if (!first) { files.set(key, file); continue }
+    if (first.attachmentId && file.attachmentId && first.attachmentId !== file.attachmentId) continue
+    const metadata = {
+      ...(!first.attachmentId && file.attachmentId ? { attachmentId: file.attachmentId } : {}),
+      ...(!first.referenceLabel && file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}),
+      ...(!first.sourceImage && file.sourceImage ? { sourceImage: file.sourceImage } : {}),
+      ...(!first.remoteUploadId && file.remoteUploadId ? { remoteUploadId: file.remoteUploadId } : {})
+    }
+    if (Object.keys(metadata).length) files.set(key, { ...first, ...metadata })
   }
   return [...files.values()]
 }
 
-function isAttachmentReference(mention: Mention): boolean {
+function isAttachmentReference(mention: Mention): mention is Mention & { path: string } {
   return mention.source === 'file' && Boolean(mention.path) &&
     mention.origin !== 'workspace' && mention.origin !== 'artifact'
+}
+
+function mentionedAttachment(mention: Mention, files: readonly ChatAttachment[]): ChatAttachment | undefined {
+  if (!isAttachmentReference(mention) || mention.content !== undefined) return undefined
+  const path = attachmentKey(mention.path)
+  return files.find(file => attachmentKey(file.path) === path &&
+    (!mention.attachmentId || mention.attachmentId === attachmentIdentity(file)))
 }
 
 /** References select resources for this turn; merely keeping a resource never resends it. */
 export function draftAttachments(
   pending: readonly ChatAttachment[],
   sources: readonly ChatAttachment[],
-  mentions: readonly Mention[]
+  mentions: readonly Mention[],
+  imageEditBase?: ImageEditBase | null
 ): ChatAttachment[] {
-  const referenced = new Set(mentions.filter(mention => isAttachmentReference(mention) && mention.content === undefined).flatMap(mention => {
-    // A historical version's exact path wins; identity is the fallback after a
-    // queue/import path remap, not permission to resend every edited version.
-    const file = sources.find(item => attachmentKey(item.path) === attachmentKey(mention.path!))
-      ?? (mention.attachmentId ? sources.findLast(item => item.attachmentId === mention.attachmentId) : undefined)
-    return file ? [file] : []
-  }))
-  // Snapshot references already carry the original bytes inside the message.
+  const files = mergeSessionAttachments(pending, sources)
+  const pendingPaths = new Set(pending.map(file => attachmentKey(file.path)))
+  const referenced = new Set(mentions.flatMap(mention => mentionedAttachment(mention, files) ?? []))
   const embedded = new Set(mentions.filter(mention => mention.path && mention.content !== undefined)
     .map(mention => attachmentKey(mention.path!)))
-  return mergeSessionAttachments(draftAttachmentSelection(pending, mentions), sources.filter(file => referenced.has(file)))
-    .filter(file => !embedded.has(attachmentKey(file.path)))
+  return [
+    ...files.filter(file => pendingPaths.has(attachmentKey(file.path)) &&
+      (!file.inlineReference || referenced.has(file) || Boolean(imageEditBase && imageEditBase.attachmentId === file.attachmentId))),
+    ...[...referenced].filter(file => !pendingPaths.has(attachmentKey(file.path)))
+  ].filter(file => !embedded.has(attachmentKey(file.path)))
+}
+
+export function draftAttachmentsAfterSubmission(
+  current: ChatAttachment[], submitted: readonly ChatAttachment[], clearDraft: boolean
+): ChatAttachment[] {
+  if (!clearDraft) return current
+  const accepted = new Map(submitted.map(file => [attachmentKey(file.path), attachmentIdentity(file)]))
+  return current.filter(file => accepted.get(attachmentKey(file.path)) !== attachmentIdentity(file))
+}
+
+export function historyImageReferences(current: readonly AttachmentReference[], sources: readonly ChatAttachment[], query: string): AttachmentReference[] {
+  const claimed = new Set(current.map(reference => reference.id))
+  const paths = new Set(current.map(reference => attachmentKey(reference.file.path)))
+  const keyword = query.trim().toLowerCase(), matches: AttachmentReference[] = []
+  for (const file of mergeSessionAttachments(sources).reverse()) {
+    if (!file.type.startsWith('image/') || !`历史图片 ${file.name}`.toLowerCase().includes(keyword)) continue
+    const id = attachmentIdentity(file), path = attachmentKey(file.path)
+    if (claimed.has(id) || paths.has(path)) continue
+    claimed.add(id); paths.add(path)
+    matches.push({ file, id, label: '历史图片' })
+    if (matches.length === 12) break
+  }
+  return matches
+}
+
+export function isDraftImageReference(mention: Mention, files: readonly ChatAttachment[]): boolean {
+  return mentionedAttachment(mention, files)?.type.startsWith('image/') === true
+}
+
+export function imageDraftHasPrompt(text: string, mentions: readonly Mention[]): boolean {
+  for (const mention of [...mentions].reverse()) {
+    if (!isAttachmentReference(mention) || mention.textOffset === undefined) continue
+    const offset = mention.textOffset, token = mentionToken(mention)
+    if (text.slice(offset, offset + token.length) === token) text = text.slice(0, offset) + text.slice(offset + token.length)
+  }
+  return Boolean(text.replace(/​/g, '').trim())
+}
+
+export function freezeDraftAttachmentReferences(pending: readonly ChatAttachment[], sources: readonly ChatAttachment[], mentions: readonly Mention[],
+  imageEditBase?: ImageEditBase | null): { attachments: ChatAttachment[]; mentions: Mention[] } {
+  if (imageEditBase === null) throw new Error(INVALID_IMAGE_EDIT_BASE)
+  const files = draftAttachments(pending, sources, mentions, imageEditBase)
+  if (imageEditBase) {
+    const base = requireImageEditBaseAttachment(imageEditBase, files)
+    if (!isImageReferenceMime(base.type)) throw new Error(INVALID_IMAGE_EDIT_BASE)
+  }
+  const attachments = freezeAttachmentReferences(files)
+  if (imageEditBase) requireImageEditBaseAttachment(imageEditBase, attachments)
+  const references = attachmentReferences(attachments)
+  return { attachments, mentions: mentions.map(mention => {
+    if (!isAttachmentReference(mention) || mention.content !== undefined) return mention
+    const file = mentionedAttachment(mention, files)
+    if (!file) {
+      if (mention.origin === 'attachment' && mention.attachmentId) throw new Error('这条附件引用已不可用，请在输入框中重新选择。')
+      return mention
+    }
+    const reference = references[files.indexOf(file)]
+    return file.type.startsWith('image/') ? { ...mention, origin: 'attachment', attachmentId: reference.id, displayText: inlineAttachmentLabel(reference) } : mention
+  }) }
+}
+
+export function restoreImageEditBase(current: ImageEditBase | null | undefined, incoming: ImageEditBase | null | undefined): ImageEditBase | null | undefined {
+  if (incoming === undefined) return current
+  if (current !== undefined && !sameImageEditBase(current, incoming))
+    throw new Error('当前草稿已有不同的底图。请先解除底图，再把这条消息添加到输入框。')
+  return incoming
 }
 
 /** Inline resource references stay inline when a sent turn is restored for editing. */
@@ -44,12 +126,21 @@ export function restoreSessionAttachments(
   pending: readonly ChatAttachment[],
   sources: readonly ChatAttachment[],
   incoming: readonly ChatAttachment[],
-  mentions: readonly Mention[]
+  mentions: readonly Mention[],
+  imageEditBase?: ImageEditBase | null
 ): { attachments: ChatAttachment[]; sources: ChatAttachment[] } {
-  const referenced = new Set(mentions.filter(isAttachmentReference).map(mention => attachmentKey(mention.path!)))
-  const referencedIds = new Set(mentions.filter(isAttachmentReference).flatMap(mention => mention.attachmentId ? [mention.attachmentId] : []))
+  const references = mentions.filter(isAttachmentReference)
+  const embedded = new Set(references.filter(mention => mention.content !== undefined)
+    .map(mention => attachmentKey(mention.path)))
+  const referenced = new Set(references.flatMap(mention => mentionedAttachment(mention, incoming) ?? []))
+  const restored = incoming.flatMap(file => {
+    if (embedded.has(attachmentKey(file.path))) return []
+    if (imageEditBase && imageEditBase.attachmentId === file.attachmentId) return [{ ...file, inlineReference: true }]
+    if (!referenced.has(file)) return [file]
+    return file.type.startsWith('image/') ? [{ ...file, inlineReference: true }] : []
+  })
   return {
-    attachments: mergeSessionAttachments(pending, incoming.filter(file => !referenced.has(attachmentKey(file.path)) && !(file.attachmentId && referencedIds.has(file.attachmentId)))),
+    attachments: mergeSessionAttachments(pending, restored),
     sources: mergeSessionAttachments(sources, incoming)
   }
 }

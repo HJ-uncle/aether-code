@@ -4,7 +4,7 @@ import { queueScopeIdentity, sameQueueScope } from '../shared/next-turn-queue-st
 import type { SessionQueueDraft, SessionQueueRead } from '../shared/session-next-turn-api'
 import { NextTurnQueueMutationService, type QueueOwnerCapability, type TrustedQueueAuthority } from './next-turn-queue-service'
 import type { AdmissionContext, ExactAdmission } from './next-turn-admission-protocol'
-import { freezeQueueRequest, assertFrozenQueueRequest, canonicalAdmissionJson } from './next-turn-admission-protocol'
+import { freezeQueueRequest, assertFrozenQueueRequest, canonicalAdmissionJson, QueueDispatchNotSentError } from './next-turn-admission-protocol'
 
 export interface QueueDispatchGateway extends TrustedQueueAuthority {
   setConnected?(taskId: string, sender: { isDestroyed(): boolean }, connected: boolean): Promise<void>
@@ -384,7 +384,11 @@ export class NextTurnDispatcher {
         if (exact.root.status !== 'running' && exact.root.status !== 'waiting') await update({ kind: 'terminal', id: entry.id, outcome: exact.root.status, at: Date.now() })
         delete job.error
       } catch (error) {
-        await update({ kind: 'admission-unknown', id: entry.id, reason: error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知', at: Date.now() })
+        const reason = error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知'
+        // Only a new claim that did not reach POST can be edited again. An older
+        // uncertain attempt still owns its exact wire body even when retry preparation fails.
+        await update({ kind: error instanceof QueueDispatchNotSentError && claimed.envelope.imageEditBase ? 'not-submitted' : 'admission-unknown',
+          id: entry.id, reason, at: Date.now() })
         throw error
       }
     } catch (error) {

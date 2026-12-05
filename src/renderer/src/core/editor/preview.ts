@@ -1,14 +1,14 @@
 /**
  * 二进制文件预览（纯函数，可直接单测）
  *
- * 分流规则：能安全渲染成标签的（图片/视频）交给浏览器，
+ * 分流规则：能安全渲染成标签的（图片/视频/音频）交给浏览器，
  * 其余一律用十六进制视图 —— 二进制没有"通用渲染"，硬猜格式只会产生乱码。
  *
  * 所有函数都不碰 DOM，输入输出都是字符串/字节，
  * 因此可以在没有 Electron 的环境里直接用真实样本测试。
  */
 
-export type PreviewKind = 'image' | 'video' | 'hex'
+export type PreviewKind = 'image' | 'video' | 'audio' | 'hex'
 
 /** 图片扩展名 → MIME。故意不含 svg：SVG 是文本，会在读取阶段被判为文本走编辑器 */
 const IMAGE_TYPES: Record<string, string> = {
@@ -45,7 +45,7 @@ export function extensionOf(name: string): string {
 /** 已知类型的 MIME；未知返回 null（调用方决定回退为通用二进制） */
 export function mimeFor(name: string): string | null {
   const ext = extensionOf(name)
-  return IMAGE_TYPES[ext] ?? VIDEO_TYPES[ext] ?? null
+  return IMAGE_TYPES[ext] ?? VIDEO_TYPES[ext] ?? (ext === 'wav' ? 'audio/wav' : null)
 }
 
 /**
@@ -59,6 +59,7 @@ export function previewKindFor(name: string): PreviewKind {
   const ext = extensionOf(name)
   if (IMAGE_TYPES[ext]) return 'image'
   if (VIDEO_TYPES[ext]) return 'video'
+  if (ext === 'wav') return 'audio'
   return 'hex'
 }
 

@@ -1,4 +1,4 @@
-import { IMAGE_ENGINE_UPDATE_REQUIRED, imageFeatureUnavailable, isImageConnectionRef, isImageHostId, type ImageEngineFeature, requiresImageEngineUpgrade, type ModelKind } from '../shared/model-kind'
+import { IMAGE_ENGINE_UPDATE_REQUIRED, imageEditBaseForChat, imageFeatureUnavailable, INVALID_IMAGE_EDIT_BASE, isImageConnectionRef, isImageHostId, isImageReferenceMime, type ImageEngineFeature, requireImageEditBaseAttachment, requireImageEditBaseRoute, requiresImageEngineUpgrade, sameImageEditBase, storedImageEditBase, type ModelKind } from '../shared/model-kind'
 import { matchCatalogConnection, selectionValue } from '../shared/model-catalog-identity'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -14,11 +14,12 @@ import { engineHost } from './engine/host'
 import { engineRequest } from './engine/client'
 import { engineTargetError, subagentProtocolHeaders } from './engine/protocol'
 import { prepareRemoteChatBody } from './engine/remote-workspace'
+import { verifyChatImageEditBase } from './engine/read-workspace-attachment'
 import { assertAllowed } from './fs/file-service'
 import { ATTACHMENTS_DIRECTORY } from '../shared/attachments'
 import { buildAgentMentionMessage } from '../renderer/src/features/conversation/shared/agent-references'
 import { collaboratorIdentity } from '../shared/builtin-agents'
-import { canonicalAdmissionJson, parseAdmissionContext, parseExactAdmission, parseExactContinuation, isFrozenContinuation, type AdmissionContext } from './next-turn-admission-protocol'
+import { canonicalAdmissionJson, parseAdmissionContext, parseExactAdmission, parseExactContinuation, isFrozenContinuation, QueueDispatchNotSentError, type AdmissionContext } from './next-turn-admission-protocol'
 import { remapQueueAttachmentReferences } from '../shared/queue-attachment-references'
 
 interface LeaseFacts { target: SessionQueueTarget; signal: AbortSignal }
@@ -151,7 +152,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       let inside = false
       for (const candidate of roots) {
         const safeRoot = await fs.realpath(this.port.allowed(candidate)), rel = relative(safeRoot, safePath)
-        if (rel !== '..' && !rel.startsWith('..' + sep) && resolve(safeRoot, rel) === safePath) { inside = true; break }
+        if (rel && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep) && resolve(safeRoot, rel) === safePath) { inside = true; break }
       }
       if (!inside) fail('附件不属于任务的固定工作区')
       const handle = await fs.open(safePath, 'r')
@@ -176,12 +177,14 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
     this.assertFacts(facts); return Buffer.concat(chunks)
   }
-  private async stageAttachment(scope: NextTurnQueueScope, file: SessionQueueDraft['attachments'][number], budget: number, paths?: string[]): Promise<QueueAttachmentReceipt> {
+  private async stageAttachment(scope: NextTurnQueueScope, file: SessionQueueDraft['attachments'][number], budget: number, paths?: string[], expectedSha256?: string): Promise<QueueAttachmentReceipt> {
     const { facts, context } = await this.scoped(scope)
     const source = file.path
     if (!source) fail('远端附件回执无效，请重新上传')
     const bytes = await this.fileBytes(scope, source, budget, paths)
     if (bytes.length !== file.size) fail('附件大小已改变，请重新选择文件')
+    const sha256 = hash(bytes)
+    if (expectedSha256 !== undefined && (bytes.length === 0 || sha256 !== expectedSha256)) fail(INVALID_IMAGE_EDIT_BASE)
     const extension = extname(basename(file.name)).replace(/[^.a-zA-Z0-9]/g, '').slice(0, 16)
     const name = `${ATTACHMENTS_DIRECTORY}/next-turn-${randomUUID()}${extension}`, root = (paths ?? context.root?.workspacePaths)?.[0]
     if (scope.source.mode === 'embedded' && root) {
@@ -200,7 +203,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     }
     this.assertFacts(facts)
     const kind = scope.source.mode === 'remote' ? 'remote-session' : root ? 'local-workspace' : 'local-scratch'
-    return { scope: structuredClone(scope), kind, path: name, name: file.name, mime: file.type, bytes: bytes.length, receiptId: randomUUID(), sha256: hash(bytes),
+    return { scope: structuredClone(scope), kind, path: name, name: file.name, mime: file.type, bytes: bytes.length, receiptId: randomUUID(), sha256,
       ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
       ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
       ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}) }
@@ -221,7 +224,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
   }
   async envelope(scope: NextTurnQueueScope, submission: SessionQueueDraft): Promise<NextTurnQueueEnvelope> {
     assertQueueJsonValue(submission)
-    const { context } = await this.scoped(scope)
+    const { facts, context } = await this.scoped(scope)
     if (!context.root) fail('先启动任务，再排下一轮；首页草稿不会被自动启动')
     const paths = context.root.workspacePaths
     if (!Array.isArray(paths) || paths.some(path => typeof path !== 'string' || !path)) fail('工作区路径无效')
@@ -240,11 +243,22 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     if (!envelope.draft.text.trim() && envelope.draft.mentions.length) fail('空正文不能保留引用标签')
     assertQueueEnvelope(preflight, scope)
     if (!Array.isArray(submission.attachments) || submission.attachments.length > 32) fail('最多添加 32 个队列附件')
+    const imageEditBase = storedImageEditBase(submission.imageEditBase)
+    if (imageEditBase === null) fail(INVALID_IMAGE_EDIT_BASE)
+    const baseFile = imageEditBase ? requireImageEditBaseAttachment(imageEditBase, submission.attachments) : undefined
+    if (imageEditBase && baseFile) {
+      requireImageEditBaseRoute(envelope.model.kind === 'explicit' ? envelope.model.requiredModelKind : undefined, envelope.imageGenerationModelRef)
+      if (!isImageReferenceMime(baseFile.type) || !Number.isSafeInteger(baseFile.size) || baseFile.size <= 0 || baseFile.size > 20 * 1024 * 1024) fail(INVALID_IMAGE_EDIT_BASE)
+      const capability = await this.port.request<{ imageEditBase?: unknown }>({ method: 'GET', path: '/model-gateways/capabilities', expectedEngine: facts.target, toolProfile: this.profile }, this.controller.signal)
+      this.assertFacts(facts)
+      if (!capability.ok || capability.data?.imageEditBase !== true) fail(imageFeatureUnavailable.imageEditBase)
+      envelope.imageEditBase = imageEditBase
+    }
     let budget = 100 * 1024 * 1024
     const frozenPaths = new Map<string, string>()
     for (const file of submission.attachments) {
       if (!file || typeof file.path !== 'string' || typeof file.name !== 'string' || typeof file.type !== 'string' || !Number.isSafeInteger(file.size) || file.size < 0) fail('附件选择无效')
-      const receipt = await this.stageAttachment(scope, file, budget, paths); budget -= receipt.bytes; envelope.attachments.push(receipt)
+      const receipt = await this.stageAttachment(scope, file, budget, paths, file === baseFile ? imageEditBase?.sha256 : undefined); budget -= receipt.bytes; envelope.attachments.push(receipt)
       const finalPath = receipt.kind === 'local-workspace' ? join(envelope.workspace.identity, receipt.path) : receipt.path
       frozenPaths.set(file.path, finalPath)
     }
@@ -343,6 +357,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     else if (envelope.thinking.kind === 'effort') body.thinkingMode = envelope.thinking.effort
     if (envelope.memory.kind === 'override') body.memoryScope = envelope.memory.scope
     if (envelope.imageGenerationModelRef) body.imageGenerationModelRef = envelope.imageGenerationModelRef
+    if (envelope.imageEditBase) body.imageEditBase = envelope.imageEditBase
     if (envelope.subagentModel) body.subagentModel = envelope.subagentModel
     if (envelope.utilityModel) body.utilityModel = envelope.utilityModel
     if (envelope.attachments.length) body.attachments = envelope.attachments.map(file => ({
@@ -355,11 +370,18 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const final = scope.source.mode === 'remote' ? await this.port.remoteBody(body, { baseUrl: facts.target.baseUrl,
       headers: await this.port.headers(facts.target.baseUrl, this.profile), signal: AbortSignal.any([facts.signal, this.controller.signal]), configuredRoot: '', target: facts.target }) : body
     if (canonicalAdmissionJson(final.workspacePaths ?? []) !== canonicalAdmissionJson(paths)) fail('远端工作区已变化，未发送排队消息')
-    this.assertFacts(facts); return final
+    if (!sameImageEditBase(envelope.imageEditBase, imageEditBaseForChat(final))) fail(INVALID_IMAGE_EDIT_BASE)
+    const verified = envelope.imageEditBase ? await this.verifyBase(facts, final) : final
+    this.assertFacts(facts); return verified
   }
-  async submit(scope: NextTurnQueueScope, wireBody: string, signal: AbortSignal): Promise<void> {
+  private async verifyBase(facts: LeaseFacts, body: Record<string, unknown>, ownedSignal?: AbortSignal): Promise<Record<string, unknown>> {
+    const headers = await this.port.headers(facts.target.baseUrl, this.profile)
+    this.assertFacts(facts)
+    return verifyChatImageEditBase(body, { baseUrl: facts.target.baseUrl, headers, fetch: this.port.fetch,
+      signal: AbortSignal.any([facts.signal, this.controller.signal, ...(ownedSignal ? [ownedSignal] : [])]) })
+  }
+  private async submissionTarget(scope: NextTurnQueueScope, wireBody: string, body: Record<string, unknown>, signal: AbortSignal) {
     const { facts } = await this.scoped(scope)
-    const body: { imageGenerationModelRef?: unknown; attachments?: unknown; requiredModelKind?: unknown; requiredImageHostModel?: unknown; modelRef?: unknown; model?: unknown } = JSON.parse(wireBody)
     if (body.requiredModelKind === 'image') {
       // A frozen request may be explicitly retried on a different engine. Inspect it without changing its digest.
       const id = body.modelRef ?? body.model
@@ -379,12 +401,25 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       if (body.requiredModelKind === 'image' || !isImageConnectionRef(body.imageGenerationModelRef)) fail('排队消息的出图连接无效，消息尚未发送。')
       await this.queueRequestModel(facts, body.imageGenerationModelRef, 'image', undefined, 'delegatedImageGeneration')
     }
+    if (body.imageEditBase !== undefined) {
+      const verified = await this.verifyBase(facts, body, signal)
+      if (canonicalAdmissionJson(verified) !== wireBody) fail('待发底图的工作区已变化，未发送排队消息。')
+    }
     const headers = await this.port.headers(facts.target.baseUrl, this.profile)
     this.assertFacts(facts)
+    const requestSignal = AbortSignal.any([facts.signal, this.controller.signal, signal, AbortSignal.timeout(30000)])
+    requestSignal.throwIfAborted()
+    return { facts, headers, requestSignal }
+  }
+  async submit(scope: NextTurnQueueScope, wireBody: string, signal: AbortSignal): Promise<void> {
+    const body: Record<string, unknown> = JSON.parse(wireBody)
+    const { facts, headers, requestSignal } = await this.submissionTarget(scope, wireBody, body, signal).catch((error: unknown) => {
+      if (body.imageEditBase !== undefined) throw new QueueDispatchNotSentError(error instanceof Error ? error.message : INVALID_IMAGE_EDIT_BASE, { cause: error })
+      throw error
+    })
     // Body is already authenticated, adapted, and frozen. Never pass this through the generic remote sanitizer again.
     const response = await this.port.fetch(`${facts.target.baseUrl}/api/v1/chat`, { method: 'POST', redirect: 'error', body: wireBody,
-      headers: { ...headers, ...subagentProtocolHeaders(2), 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      signal: AbortSignal.any([facts.signal, this.controller.signal, signal, AbortSignal.timeout(30000)]) })
+      headers: { ...headers, ...subagentProtocolHeaders(2), 'Content-Type': 'application/json', Accept: 'text/event-stream' }, signal: requestSignal })
     await response.body?.cancel().catch(() => {})
     this.assertFacts(facts)
     if (!response.ok) fail(`接纳请求返回 HTTP ${response.status}；必须核对准确回执`)

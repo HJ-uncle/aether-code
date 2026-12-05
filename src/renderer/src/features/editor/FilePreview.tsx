@@ -71,6 +71,7 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', size, a
   const [imageEditorOpen, setImageEditorOpen] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const [failedVideo, setFailedVideo] = useState<string>()
   const { menu } = useDocumentContextMenu(bodyRef, { hasContent: kind === 'hex', getText: kind === 'hex' ? () => dump : undefined,
     getExtraItems: () => {
       if (isImage) return [{ id: 'edit-image', label: '标注图片', onSelect: () => setImageEditorOpen(true) }]
@@ -214,7 +215,14 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', size, a
             }}
           />
         ) : kind === 'video' ? (
-          <video ref={videoRef} className="preview__video" src={dataUrl} controls preload="metadata" title={path} />
+          !active ? null : failedVideo === dataUrl ? (
+            <p role="alert" className="notice notice--error">无法播放此视频。文件可能损坏，或编码格式不受支持。</p>
+          ) : (
+            <video ref={videoRef} className="preview__video" src={dataUrl} controls preload="metadata" title={path}
+              aria-label={`播放视频：${name}`} onError={() => setFailedVideo(dataUrl)} />
+          )
+        ) : kind === 'audio' ? (
+          active ? <AudioPreview key={path} name={name} src={dataUrl} /> : null
         ) : (
           <pre className="preview__hex" data-scroll-axis="x">{dump}</pre>
         )}
@@ -270,8 +278,18 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', size, a
   )
 }
 
+function AudioPreview({ name, src }: { name: string; src: string }): JSX.Element {
+  const [failedSource, setFailedSource] = useState<string>()
+  if (failedSource === src) {
+    return <p role="alert" className="notice notice--error">无法播放此音频。文件可能损坏，或编码格式不受支持。</p>
+  }
+  return <audio className="preview__audio" src={src} controls preload="metadata"
+    aria-label={`播放音频：${name}`} onError={() => setFailedSource(src)} />
+}
+
 function previewLabel(kind: string): string {
   if (kind === 'image') return '图片预览'
   if (kind === 'video') return '视频预览'
+  if (kind === 'audio') return '音频预览'
   return '十六进制预览'
 }

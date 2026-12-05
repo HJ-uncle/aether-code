@@ -42,6 +42,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   const [existingToEdit, setExistingToEdit] = useState<EngineModel | undefined>()
   const editingModel = model ?? existingToEdit
   const isEdit = Boolean(editingModel)
+  const reportedToolCalling = editingModel?.resolvedCapabilities?.toolCalling ?? editingModel?.capabilities?.toolCalling
   const repairingCredential = editingModel?.credentialStatus === 'unavailable'
   const apiKeyInput = useRef<HTMLInputElement>(null)
   const { models, loading } = useModels()
@@ -54,6 +55,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   // State alone cannot stop two Enter/click handlers before React commits.
   const saveInFlight = useRef(false)
   const testRevision = useRef(0)
+  const detectionRevision = useRef(0)
 
   const [form, setForm] = useState<ModelFormState>(() => initialModelForm(model))
   const [draftSource] = useState(getEngineSource)
@@ -101,6 +103,11 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     setTesting(false)
   }
 
+  const clearDetection = (): void => {
+    ++detectionRevision.current
+    setCaps(null)
+  }
+
   const patch = (next: Partial<ModelFormState>): void => {
     if (saveInFlight.current) return
     setForm(prev => {
@@ -116,7 +123,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     resetTest()
     setError(null)
     if (next.modelId !== undefined || next.provider !== undefined) setServerConflict(null)
-    if (next.modelId !== undefined || next.baseUrl !== undefined || next.apiFormat !== undefined || next.modelKind !== undefined) setCaps(null)
+    if (next.modelId !== undefined || next.baseUrl !== undefined || next.apiFormat !== undefined || next.modelKind !== undefined) clearDetection()
   }
 
   /** 切换 Provider 时同步推荐 baseUrl（仅当当前值仍是上一个 Provider 的默认值） */
@@ -132,7 +139,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     resetTest()
     setError(null)
     setServerConflict(null)
-    setCaps(null)
+    clearDetection()
   }
 
   const editExisting = (): void => {
@@ -146,7 +153,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     setServerConflict(null)
     setError(null)
     resetTest()
-    setCaps(null)
+    clearDetection()
   }
 
   const refreshConflicts = async (): Promise<void> => {
@@ -214,18 +221,22 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       setError(identityHint)
       return
     }
+    const revision = ++detectionRevision.current
     try {
-      setCaps(
-        await detectCapabilities({
-          provider: form.provider,
-          modelId: form.modelId.trim(),
-          baseUrl: form.baseUrl.trim(),
-          apiFormat: form.apiFormat
-        })
-      )
+      assertEngineSource(draftSource)
+      const inferred = await detectCapabilities({
+        provider: form.provider,
+        modelId: form.modelId.trim(),
+        baseUrl: form.baseUrl.trim(),
+        apiFormat: form.apiFormat
+      })
+      if (revision !== detectionRevision.current || draftSource !== getEngineSource()) return
+      setCaps(inferred)
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (revision === detectionRevision.current && draftSource === getEngineSource()) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
     }
   }
 
@@ -302,10 +313,10 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       footer={
         <>
           <div className="model-form__secondary-actions">
-            <button type="button" className="btn" disabled={testing || saving || Boolean(validation)} title={validation ?? (imageModel ? '只查询模型信息，不生成图片' : undefined)} onClick={() => void runTest()}>
+            <button type="button" className="btn" disabled={testing || saving || Boolean(validation)} title={validation ?? (imageModel ? '只查询模型信息，不生成图片' : '会向供应商发送一条测试消息，可能产生费用')} onClick={() => void runTest()}>
               {testing ? '测试中…' : '测试连接'}
             </button>
-            {!imageModel && <button type="button" className="btn" disabled={saving || Boolean(identityHint)} title={identityHint ?? undefined} onClick={() => void runDetect()}>
+            {!imageModel && <button type="button" className="btn" disabled={saving || Boolean(identityHint)} title={identityHint ?? '根据模型资料推断，不调用供应商'} onClick={() => void runDetect()}>
               检测能力
             </button>}
           </div>
@@ -530,9 +541,14 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             />
           </div>
         </SettingsRow>
+        {editingModel && (
+          <SettingsRow label="工具调用" description="这是引擎报告的模型能力，不是开关，也不代表已验证供应商。">
+            <span>{reportedToolCalling === undefined ? '引擎未报告' : reportedToolCalling ? '引擎报告支持' : '引擎报告不支持'}</span>
+          </SettingsRow>
+        )}
         <SettingsRow
           label="上下文窗口"
-          description="可选择或自由输入，留空自动识别。1 K = 1000 token，最多三位小数；实际使用还受上下文预算约束"
+          description="留空自动识别。1 K = 1000 token，最多三位小数；这是模型能处理的上下文范围，不是单次输出上限。"
         >
           <ContextWindowInput
             value={form.contextWindow}

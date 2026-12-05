@@ -1,5 +1,7 @@
 import * as fs from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { createHash } from 'node:crypto'
+import { isAbsolute, join, posix, relative, sep, win32 } from 'node:path'
+import { imageEditBaseForChat, imageFeatureUnavailable, INVALID_IMAGE_EDIT_BASE, isImageReferenceMime, requireImageEditBaseAttachment } from '../../shared/model-kind'
 import type { EngineWorkspaceAttachmentInput } from '../../shared/ipc'
 import { hasEncodedPathTraversal } from '../../shared/path-safety'
 import { assertAllowed } from '../fs/file-service'
@@ -43,7 +45,8 @@ async function responseBytes(response: Response, maximum: number, assertLive: ()
     throw new Error(`无法读取原始资料（HTTP ${response.status}）`)
   }
   const length = response.headers.get('content-length')
-  const declared = length !== null && /^\d+$/.test(length) ? Number(length) : undefined
+  const encoding = response.headers.get('content-encoding')?.trim().toLowerCase()
+  const declared = (!encoding || encoding === 'identity') && length !== null && /^\d+$/.test(length) ? Number(length) : undefined
   if (declared !== undefined && (!Number.isSafeInteger(declared) || declared > maximum)) {
     await response.body.cancel()
     throw new Error('资料超过读取容量限制')
@@ -110,12 +113,20 @@ export async function readWorkspaceAttachment(input: EngineWorkspaceAttachmentIn
       return Uint8Array.from(bytes.subarray(0, offset))
     } finally { await handle.close() }
   }
-  const requiredRoot = input.workspaceRoot === undefined ? undefined : validateRemoteWorkspaceRoot(input.workspaceRoot)
   const headers = await untilAborted(engineHost.prepareRequestHeaders(snapshot.baseUrl, 'general'), signal)
   assertLive()
+  const result = await readBoundAttachment({ ...input, path }, { baseUrl: snapshot.baseUrl, headers, signal }, assertLive)
+  return result.bytes
+}
+
+interface AttachmentReadContext { baseUrl: string; headers: Record<string, string>; signal: AbortSignal; fetch?: typeof fetch }
+
+async function readBoundAttachment(input: Pick<EngineWorkspaceAttachmentInput, 'sessionId' | 'path' | 'workspaceRoot' | 'bindingEpoch'>,
+  { baseUrl, headers, signal, fetch: send = fetch }: AttachmentReadContext, assertLive: () => void, resolvePath: (root: string, path: string) => string = (_root, path) => path) {
+  const requiredRoot = input.workspaceRoot === undefined ? undefined : validateRemoteWorkspaceRoot(input.workspaceRoot)
   const binding = async (): Promise<{ root: string; epoch: string }> => {
     const query = new URLSearchParams({ sessionId: input.sessionId, path: '.' })
-    const response = await fetch(`${snapshot.baseUrl}/api/v1/workspace/directory?${query}`, { headers, signal, redirect: 'error' })
+    const response = await send(`${baseUrl}/api/v1/workspace/directory?${query}`, { headers, signal, redirect: 'error' })
     const result = JSON.parse(new TextDecoder().decode(await responseBytes(response, MAX_BINDING_BYTES, assertLive))) as {
       code?: number; data?: { root?: unknown; bindingEpoch?: unknown }
     }
@@ -128,11 +139,54 @@ export async function readWorkspaceAttachment(input: EngineWorkspaceAttachmentIn
     return { root, epoch: result.data.bindingEpoch }
   }
   const before = await binding()
+  const path = relativeAttachmentPath(resolvePath(before.root, input.path))
   const query = new URLSearchParams({ sessionId: input.sessionId, path, expectedRoot: before.root, bindingEpoch: before.epoch })
-  const response = await fetch(`${snapshot.baseUrl}/api/v1/workspace/file/download?${query}`, { headers, signal, redirect: 'error' })
+  const response = await send(`${baseUrl}/api/v1/workspace/file/download?${query}`, { headers, signal, redirect: 'error' })
   const bytes = await responseBytes(response, MAX_ATTACHMENT_BYTES, assertLive)
   const after = await binding()
   assertLive()
   if (!sameRoot(before.root, after.root) || before.epoch !== after.epoch) throw new Error('资料工作区在读取时已变化，原草稿保持不变')
-  return bytes
+  return { bytes, binding: before }
+}
+
+export function verifyChatImageEditBase(body: Record<string, unknown>, context: AttachmentReadContext): Promise<Record<string, unknown>>
+export function verifyChatImageEditBase(body: unknown, context: AttachmentReadContext): Promise<unknown>
+export async function verifyChatImageEditBase(body: unknown, context: AttachmentReadContext): Promise<unknown> {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return body
+  const input = body as Record<string, unknown>
+  const base = imageEditBaseForChat(input)
+  if (!base) return body
+  const file = requireImageEditBaseAttachment(base, input.attachments as readonly unknown[])
+  if (typeof input.sessionId !== 'string' || !/^[a-zA-Z0-9_-]{1,160}$/.test(input.sessionId) ||
+      typeof file.name !== 'string' || !isImageReferenceMime(file.type) || typeof file.size !== 'number' ||
+      !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_ATTACHMENT_BYTES) throw new Error(INVALID_IMAGE_EDIT_BASE)
+  const epoch = input.workspaceBindingEpoch
+  const workspaceRoot = input.workspaceRoot === undefined ? undefined : validateRemoteWorkspaceRoot(input.workspaceRoot)
+  if ((workspaceRoot !== undefined || epoch !== undefined) && (!workspaceRoot || typeof epoch !== 'string' || !epoch.trim() || epoch.length > 512))
+    throw new Error('底图所属工作区版本无效，消息尚未发送。')
+  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(30_000)])
+  const headers = { ...context.headers, Accept: 'application/json' }
+  const send = context.fetch ?? fetch
+  signal.throwIfAborted()
+  const response = await send(`${context.baseUrl}/api/v1/model-gateways/capabilities`, { headers, signal, redirect: 'error' })
+  if ([404, 405, 501].includes(response.status)) {
+    await response.body?.cancel()
+    throw new Error(imageFeatureUnavailable.imageEditBase)
+  }
+  const capability = JSON.parse(new TextDecoder().decode(await responseBytes(response, MAX_BINDING_BYTES, () => signal.throwIfAborted()))) as {
+    code?: number; data?: { imageEditBase?: unknown }
+  } | null
+  if ((capability?.code !== 200 && capability?.code !== 0) || capability?.data?.imageEditBase !== true)
+    throw new Error(imageFeatureUnavailable.imageEditBase)
+  const { bytes, binding } = await readBoundAttachment({ sessionId: input.sessionId, path: file.name, workspaceRoot,
+    bindingEpoch: typeof epoch === 'string' ? epoch : undefined }, { ...context, headers, signal }, () => signal.throwIfAborted(), (root, name) => {
+    const primary = Array.isArray(input.workspacePaths) ? input.workspacePaths[0] : undefined
+    if (primary !== undefined && (typeof primary !== 'string' || !sameRoot(root, primary)))
+      throw new Error('底图所属工作区已变化，消息尚未发送。')
+    if (hasEncodedPathTraversal(name) || name.split(/[\\/]/).some(part => part === '..' || part === '.')) throw new Error(INVALID_IMAGE_EDIT_BASE)
+    const dialect = /^(?:[A-Za-z]:[\\/]|\\\\)/.test(root) ? win32 : posix
+    return dialect.isAbsolute(name) ? dialect.relative(root, name) : name
+  })
+  if (bytes.byteLength !== file.size || createHash('sha256').update(bytes).digest('hex') !== base.sha256) throw new Error(INVALID_IMAGE_EDIT_BASE)
+  return { ...input, workspaceRoot: binding.root, workspaceBindingEpoch: binding.epoch }
 }

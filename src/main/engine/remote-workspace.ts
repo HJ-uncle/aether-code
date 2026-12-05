@@ -1,5 +1,5 @@
 import { posix, win32 } from 'node:path'
-import { isImageHostId, isImageConnectionRef } from '../../shared/model-kind'
+import { imageEditBaseForChat, INVALID_IMAGE_EDIT_BASE, isImageHostId, isImageConnectionRef, isImageReferenceMime, requireImageEditBaseAttachment } from '../../shared/model-kind'
 import type { EngineSnapshot } from '../../shared/ipc'
 import { remoteAttachmentsForRequest } from './remote-attachments'
 import type { AgentCollaborator } from '../../shared/subagent'
@@ -49,6 +49,11 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   const input = body as Record<string, unknown>
   if (typeof input.sessionId !== 'string' || !input.sessionId.trim()) throw new Error('远端聊天缺少会话 ID')
   if (input.message !== undefined && typeof input.message !== 'string') throw new Error('远端聊天消息必须是文本；文件请使用附件上传入口')
+  const imageEditBase = imageEditBaseForChat(input)
+  if (imageEditBase && Array.isArray(input.attachments)) {
+    const base = requireImageEditBaseAttachment(imageEditBase, input.attachments)
+    if (base.remoteUploadId !== undefined && base.name !== undefined) throw new Error(INVALID_IMAGE_EDIT_BASE)
+  }
   // These are server-side resource selectors. They contain identifiers only and
   // are safe to forward; local paths, inline skill contents and inline MCP
   // credentials remain deliberately stripped from remote requests.
@@ -138,5 +143,17 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   clean.workspacePaths = selectRemoteWorkspacePaths(result.data?.runs, input.sessionId.startsWith('work-') ? '' : context.configuredRoot)
   const attachments = context.target ? remoteAttachmentsForRequest(input.attachments, context.target, input.sessionId) : []
   if (attachments.length) clean.attachments = attachments
+  if (imageEditBase) {
+    const base = requireImageEditBaseAttachment(imageEditBase, attachments)
+    if (!isImageReferenceMime(base.type)) throw new Error(INVALID_IMAGE_EDIT_BASE)
+    clean.imageEditBase = imageEditBase
+    if (input.workspaceRoot !== undefined || input.workspaceBindingEpoch !== undefined) {
+      const root = validateRemoteWorkspaceRoot(input.workspaceRoot)
+      if (!root || typeof input.workspaceBindingEpoch !== 'string' || !input.workspaceBindingEpoch.trim() || input.workspaceBindingEpoch.length > 512)
+        throw new Error('底图所属工作区版本无效，消息尚未发送。')
+      clean.workspaceRoot = root
+      clean.workspaceBindingEpoch = input.workspaceBindingEpoch
+    }
+  }
   return clean
 }
