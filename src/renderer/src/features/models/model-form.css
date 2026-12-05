@@ -80,3 +80,63 @@
 .context-window-input__value:disabled + .context-window-input__unit {
   opacity: 0.5;
 }
+
+.modal--model-form .sg__row-desc {
+  overflow-wrap: anywhere;
+}
+
+.modal--model-form .sg__row:has(.media-preset-field),
+.modal--model-form .sg__row:has(.media-extra-params-input),
+.modal--model-form .sg__row:has(.model-form__voice-field) {
+  align-items: flex-start;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.media-preset-field,
+.model-form__voice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 260px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.media-preset-field .sg__input--wide,
+.model-form__voice-field .sg__input--wide,
+.model-form__voice-field .sg__select-field {
+  width: 100%;
+}
+
+.media-preset-field__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.media-preset-field__chips .chip {
+  max-width: 100%;
+  cursor: pointer;
+  user-select: none;
+}
+
+.media-preset-field__chips .chip--active {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--fg-strong);
+}
+
+.modal--model-form textarea.media-extra-params-input {
+  width: 260px;
+  max-width: 100%;
+  min-height: 76px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+}

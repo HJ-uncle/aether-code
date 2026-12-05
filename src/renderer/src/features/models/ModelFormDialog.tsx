@@ -907,7 +907,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
               label="默认音色 ID"
               description={probedVoices.length ? `已从账号拉取 ${probedVoices.length} 个音色，可直接选用或手动填写 voice_id。` : '点击「测试连接」可免费拉取当前账号可用音色列表，或直接填写 voice_id。'}
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+              <div className="model-form__voice-field">
                 {probedVoices.length > 0 && (
                   <Select
                     className="sg__select-field"
