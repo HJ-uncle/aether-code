@@ -7,6 +7,7 @@ import { formatElapsedDuration, formatTimestamp } from '../conversation/shared/u
 import { imageToolTiming, imageTurnDetails, imageUsedModel, type CanvasModelCatalogEntry } from './legacy-image-prompts'
 import { useModels } from '@renderer/core/engine/model-store'
 import { ContextMenu } from '@renderer/ui/ContextMenu'
+import { dismissOutsideOverlays, wasDismissedByOverlay } from '@renderer/ui/overlay'
 import { CanvasImageViewer } from './CanvasImageViewer'
 import { CanvasPromptInspector, type ImageDetailRow } from './CanvasPromptInspector'
 import { toast } from '@renderer/core/toast'
@@ -17,7 +18,7 @@ import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/so
 import { Dialog } from '@renderer/ui/Dialog'
 import { FinalResult as FinalResultPreview } from '../artifacts/FinalResult'
 import { FileGlyph } from '../explorer/FileGlyph'
-import { canvasImageLinks, centerCamera, fitCamera, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
+import { canvasImageLinks, centerCamera, fitCamera, isRemovableImageFrame, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
 import { canvasEdgePath } from './canvas-edge'
 import { CanvasMediaWorkflow } from './CanvasMediaWorkflow'
 import './session-canvas.css'
@@ -123,15 +124,18 @@ function imageDetails(
   return rows
 }
 
-function FrameContents({node}: {node: CanvasImageFrame}): JSX.Element {
+const isRemovableNode = (node: CanvasNode): boolean => node.kind !== 'image-frame' || isRemovableImageFrame(node)
+
+function FrameContents({ node, visible, selected, onRemove }: { node: CanvasImageFrame; visible: boolean; selected: boolean; onRemove?: () => void }): JSX.Element {
   return <><div className="session-canvas__frame-body" title={node.error}>
     {node.state === 'running' || node.state === 'succeeded' ? <Spinner size={21}/> : <Icon name="image" size={22}/>}
     <span>{frameLabel[node.state]}</span>
-  </div><div className="session-canvas__caption"><Icon name="image" size={14}/><span>第 {node.index} 帧</span></div></>
+  </div><div className="session-canvas__caption"><Icon name="image" size={14}/><span>第 {node.index} 帧</span>
+    {visible && onRemove && <RemoveButton className={selected ? undefined : 'session-canvas__more'} onRemove={onRemove} />}</div></>
 }
 
-function RemoveButton({ onRemove }: { onRemove: () => void }): JSX.Element {
-  return <button type="button" className="session-canvas__node-action" aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
+function RemoveButton({ onRemove, className }: { onRemove: () => void; className?: string }): JSX.Element {
+  return <button type="button" className={className ? `session-canvas__node-action ${className}` : 'session-canvas__node-action'} aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
 }
 
 function ImageContents({ node, visible, selected, expanded, setExpanded, onDecode, onRemove, onMenu }: { node: CanvasImage; visible: boolean; selected: boolean; expanded: boolean; setExpanded: (open: boolean) => void; onDecode: (node: CanvasImage, image: HTMLImageElement) => void; onRemove: () => void; onMenu: (el: HTMLElement) => void }): JSX.Element {
@@ -186,7 +190,8 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   }, [board])
   const marker = `canvas-arrow-${useId().replace(/[^a-z0-9_-]/gi, '')}`
   const links = useMemo(() => canvasImageLinks(state.nodes), [state.nodes])
-  const [menu, setMenu] = useState<{ board: CanvasBoard; node: CanvasImage; x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<{ board: CanvasBoard; node: CanvasImage | CanvasImageFrame; x: number; y: number; anchor?: HTMLElement | null; seq: number } | null>(null)
+  const menuSeq = useRef(0)
   const viewport = useRef<HTMLDivElement>(null), [size, setSize] = useState<Size>({ width: 0, height: 0 })
   const pending = useRef<Preview | null>(null), [preview, setPreview] = useState<Preview | null>(null)
   const gesture = useRef<Gesture | null>(null), [dragging, setDragging] = useState(false)
@@ -243,9 +248,11 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     }
     const pageHide = (): void => finish(true)
     const visibility = (): void => { if (document.visibilityState === 'hidden') finish(true) }
+    window.addEventListener('beforeunload', pageHide)
     window.addEventListener('pagehide', pageHide)
     document.addEventListener('visibilitychange', visibility)
     return () => {
+      window.removeEventListener('beforeunload', pageHide)
       window.removeEventListener('pagehide', pageHide)
       document.removeEventListener('visibilitychange', visibility)
       focusNewNote.current = false; finish(false)
@@ -275,6 +282,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     if (!element) return
     const wheel = (event: WheelEvent): void => {
       if (gesture.current || (!(event.ctrlKey || event.metaKey) && event.target instanceof Element && event.target.closest('textarea'))) return
+      dismissOutsideOverlays(event.target instanceof Node ? event.target : null)
       event.preventDefault()
       const live = pending.current, cam = live?.board === board && live.kind === 'camera' ? live.camera : board.snapshot().camera
       const rect = element.getBoundingClientRect(), unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1
@@ -297,10 +305,15 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     settle(true); focusNewNote.current = true
     try { board.addNote() } catch (error) { focusNewNote.current = false; toast.warning(error instanceof Error ? error.message : '无法添加便签。') }
   }
-  const remove = (id: string): void => { settle(true); board.remove(id); setUndoBoard(board); viewport.current?.focus({ preventScroll: true }) }
+  const remove = (id: string): void => {
+    const target = board.snapshot().nodes.find(n => n.id === id)
+    if (!target || !isRemovableNode(target)) return
+    settle(true); board.remove(id); setUndoBoard(board); viewport.current?.focus({ preventScroll: true })
+  }
   const undo = (): void => { try { board.undoRemove(); setUndoBoard(null) } catch (error) { toast.warning(error instanceof Error ? error.message : '无法恢复这项内容。') } }
   const start = (event: PointerEvent<HTMLDivElement>): void => {
     const element = event.currentTarget, target = event.target
+    if (wasDismissedByOverlay(event.nativeEvent)) { event.preventDefault(); return }
     if (!event.isPrimary || (event.button !== 0 && event.button !== 1) || !(target instanceof Element) || !element.contains(target) || gesture.current) return
     const shell = target.closest<HTMLElement>('[data-node-id]'), node = event.button === 0 && shell ? board.snapshot().nodes.find(n => n.id === shell.dataset.nodeId) : undefined
     if (node) board.select(node.id)
@@ -334,9 +347,9 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     const el = event.target
     if (!(el instanceof Element) || !event.currentTarget.contains(el) || event.nativeEvent.isComposing || event.altKey) return
     const { selection, nodes } = board.snapshot(), node = nodes.find(n => n.id === selection)
-    if ((event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) && node?.kind === 'image') {
+    if ((event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) && node && (node.kind === 'image' || (node.kind === 'image-frame' && isRemovableImageFrame(node)))) {
       const bounds = nodeElement(node.id)?.getBoundingClientRect()
-      if (bounds) { event.preventDefault(); event.stopPropagation(); setMenu({ board, node, x: bounds.left + 8, y: bounds.top + 8 }) }
+      if (bounds) { event.preventDefault(); event.stopPropagation(); setMenu({ board, node, x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
       return
     }
     if (el.closest(interactive)) {
@@ -354,7 +367,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       settle(true)
       if (node) board.move(node.id, { x: node.x + delta[0] * step, y: node.y + delta[1] * step })
       else { const cam = board.snapshot().camera; board.setCamera({ ...cam, x: cam.x - delta[0] * step * 4, y: cam.y - delta[1] * step * 4 }) }
-    } else if ((event.key === 'Delete' || event.key === 'Backspace') && node) remove(node.id)
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && node && isRemovableNode(node)) remove(node.id)
     else if (event.key === 'Escape' && node) { board.select(null); viewport.current?.focus({ preventScroll: true }) }
     else if (event.key === '+' || event.key === '=') zoom(1.25)
     else if (event.key === '-') zoom(0.8)
@@ -410,14 +423,18 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
             aria-description={node.kind === 'image' ? imageSourceDescription(node) : undefined} data-canvas-node={node.kind} data-node-id={node.id}
             data-frame-index={node.kind === 'image-frame' ? node.index : node.kind === 'image' ? node.result.items[0].imageFrame?.index : undefined}
             data-frame-status={node.kind === 'image-frame' ? node.state : node.kind === 'image' && node.result.items[0].imageFrame ? 'succeeded' : undefined} data-image-role={node.kind === 'image' ? node.input ? 'input' : 'output' : undefined}
-            onContextMenu={node.kind === 'image' ? event => {
+            onContextMenu={node.kind === 'image' || (node.kind === 'image-frame' && isRemovableImageFrame(node)) ? event => {
               event.preventDefault(); event.stopPropagation(); board.select(node.id)
-              setMenu({ board, node, x: event.clientX, y: event.clientY })
+              setMenu({ board, node, x: event.clientX, y: event.clientY, seq: ++menuSeq.current })
             } : undefined}
             onFocus={() => board.select(node.id)}>
             {node.kind === 'image' ? <ImageContents node={node} selected={selected && visible} visible={visible} expanded={expandedId === node.id} setExpanded={open => setExpandedId(open ? node.id : null)} onDecode={onDecode} onRemove={() => remove(node.id)}
-              onMenu={el => { const rect = el.getBoundingClientRect(); setMenu({ board, node, x: rect.left, y: rect.bottom + 3 }) }} />
-              : node.kind === 'image-frame' ? <FrameContents node={node} />
+              onMenu={el => {
+                const rect = el.getBoundingClientRect()
+                setMenu(previous => previous?.board === board && previous.node.id === node.id && previous.anchor === el
+                  ? null : { board, node, x: rect.left, y: rect.bottom + 3, anchor: el, seq: ++menuSeq.current })
+              }} />
+              : node.kind === 'image-frame' ? <FrameContents node={node} visible={visible} selected={selected && visible} onRemove={isRemovableImageFrame(node) ? () => remove(node.id) : undefined} />
               : node.kind === 'media' ? <MediaContents node={node} selected={selected && visible} visible={visible}
                 onPreview={mediaReady ? () => openMedia(node) : undefined} onRemove={() => remove(node.id)} />
               : <NoteContents board={board} node={node} selected={selected && visible} visible={visible} onRemove={() => remove(node.id)} onPrepare={onPrepare} />}
@@ -448,17 +465,25 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       open onClose={() => setOpenedMedia(null)}>
       <FinalResultPreview result={activeMedia.result} itemId={activeMedia.result.items[0].id} />
     </Dialog>}
-    {menu?.board === board && state.nodes.some(n => n.id === menu.node.id) && <ContextMenu x={menu.x} y={menu.y} ariaLabel="画布图片操作" onClose={() => setMenu(null)}
-      items={[
-        { id: 'attach', label: '加入会话', icon: <Icon name="plus" size={15} />, onSelect: () => { void onAttach(menu.node.result) } },
-        { id: 'image-edit-base', label: '设为本轮底图',
-          disabled: imageEditBaseStatus !== 'supported' || !isImageReferenceMime(menu.node.result.items[0].mimeType),
-          hint: imageEditBaseStatus === 'checking' ? '正在确认' : imageEditBaseStatus === 'unavailable' ? '当前引擎未确认支持' : undefined,
-          onSelect: () => { void onAttach(menu.node.result, 'base') } },
-        { id: 'to-workflow', label: '导入短片工作流', icon: <Icon name="sparkles" size={15} />, onSelect: () => { setPendingWorkflowImport(menu.node); setWorkflowOpen(true) } },
-        { id: 'view', label: '查看原图', icon: <Icon name="magnify" size={15} />, onSelect: () => setExpandedId(menu.node.id) },
-        { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(menu.node.id) }
-      ]} />}
+    {(() => {
+      const target = menu?.board === board
+        ? state.nodes.find((n): n is CanvasImage | CanvasImageFrame => n.id === menu.node.id && (n.kind === 'image' || (n.kind === 'image-frame' && isRemovableImageFrame(n))))
+        : undefined
+      if (!menu || !target) return null
+      return <ContextMenu key={menu.seq} x={menu.x} y={menu.y} anchor={menu.anchor ?? null} ariaLabel={target.kind === 'image' ? '画布图片操作' : '画布帧操作'} onClose={() => setMenu(null)}
+        items={target.kind === 'image' ? [
+          { id: 'attach', label: '加入会话', icon: <Icon name="plus" size={15} />, onSelect: () => { void onAttach(target.result) } },
+          { id: 'image-edit-base', label: '设为本轮底图',
+            disabled: imageEditBaseStatus !== 'supported' || !isImageReferenceMime(target.result.items[0].mimeType),
+            hint: imageEditBaseStatus === 'checking' ? '正在确认' : imageEditBaseStatus === 'unavailable' ? '当前引擎未确认支持' : undefined,
+            onSelect: () => { void onAttach(target.result, 'base') } },
+          { id: 'to-workflow', label: '导入短片工作流', icon: <Icon name="sparkles" size={15} />, onSelect: () => { setPendingWorkflowImport(target); setWorkflowOpen(true) } },
+          { id: 'view', label: '查看原图', icon: <Icon name="magnify" size={15} />, onSelect: () => setExpandedId(target.id) },
+          { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(target.id) }
+        ] : [
+          { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(target.id) }
+        ]} />
+    })()}
     {omitted && !state.saveError && <div className="session-canvas__save-error"><span role="status">还有 {omitted} 暂未放入画布，可在会话中查看。</span>
       <button type="button" className="btn btn--sm" disabled={state.nodes.length >= MAX_CANVAS_NODES} onClick={() => board.retryProjection()}>重新放入</button></div>}
     {state.saveError && <div className="session-canvas__save-error"><Icon name="warning" size={14} /><span role="status">{state.saveError}</span>

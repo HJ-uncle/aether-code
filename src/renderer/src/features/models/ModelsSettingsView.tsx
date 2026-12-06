@@ -3,7 +3,17 @@ import { useApp } from '@renderer/core/app-context'
 import { getModelState, refreshModels, removeModel, useModels } from '@renderer/core/engine/model-store'
 import { isLegacyCatalogCredentialError, isSelectableModel } from '@renderer/core/engine/model-selection'
 import { testModel, type EngineModel } from '@renderer/core/engine/models'
-import { canDelegateImages, resolveDefaultImageModel } from '@renderer/core/engine/image-delegate'
+import {
+  MEDIA_DELEGATE_SETTINGS_KEY,
+  canDelegateImages,
+  canDelegateMediaSlot,
+  mediaDelegateSlotOf,
+  resolveDefaultAudioTranscriptionModel,
+  resolveDefaultAudioTtsModel,
+  resolveDefaultImageModel,
+  resolveDefaultVideoModel,
+  type MediaDelegateSlot
+} from '@renderer/core/engine/image-delegate'
 import { requireImageFeature } from '@renderer/core/engine/model-settings-request'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { groupModelsByKind, isChatModel, isImageModel, modelKindOf, type AudioMediaConfig, type ImageMediaConfig, type ModelVerificationLevel, type VideoMediaConfig } from '@shared/model-kind'
@@ -52,21 +62,91 @@ function ModelRowLabel({ model }: { model: EngineModel }): JSX.Element {
   )
 }
 
-function imageUnavailableReason(model: EngineModel): string | undefined {
+function mediaUnavailableReason(model: EngineModel, slot: MediaDelegateSlot): string | undefined {
   if (model.isEnabled === false) return '已停用'
   if (model.credentialStatus === 'unavailable') return '密钥需更新'
-  if (!canDelegateImages(model)) return '请更新配套引擎'
+  if (!canDelegateMediaSlot(model, slot)) return '请更新配套引擎'
   return undefined
 }
 
-function ImageDelegateButton({ model, current, disabled, waiting, onChoose }: { model: EngineModel; current: boolean; disabled: boolean; waiting: boolean; onChoose: () => void }): JSX.Element {
+const MEDIA_DELEGATE_COPY: Record<
+  MediaDelegateSlot,
+  {
+    currentText: string
+    chooseText: string
+    currentTitle: string
+    chooseTitle: string
+    currentAria: string
+    chooseAria: string
+    unavailableError: string
+    saveError: string
+  }
+> = {
+  image: {
+    currentText: '默认',
+    chooseText: '设为默认',
+    currentTitle: '对话出图时默认使用此连接',
+    chooseTitle: '将此连接设为默认出图模型',
+    currentAria: '默认出图模型',
+    chooseAria: '设为默认出图模型',
+    unavailableError: '此出图连接已不可用，请刷新后重新选择。',
+    saveError: '未能保存默认出图模型，请重试。'
+  },
+  video: {
+    currentText: '默认',
+    chooseText: '设为默认',
+    currentTitle: '画布新建视频节点时默认使用此连接',
+    chooseTitle: '将此连接设为默认视频模型',
+    currentAria: '默认视频模型',
+    chooseAria: '设为默认视频模型',
+    unavailableError: '此视频连接已不可用，请刷新后重新选择。',
+    saveError: '未能保存默认视频模型，请重试。'
+  },
+  'audio-tts': {
+    currentText: '默认配音',
+    chooseText: '设为默认配音',
+    currentTitle: '画布新建旁白配音节点时默认使用此连接',
+    chooseTitle: '将此连接设为默认配音模型',
+    currentAria: '默认配音模型',
+    chooseAria: '设为默认配音模型',
+    unavailableError: '此配音连接已不可用，请刷新后重新选择。',
+    saveError: '未能保存默认配音模型，请重试。'
+  },
+  'audio-transcription': {
+    currentText: '默认转写',
+    chooseText: '设为默认转写',
+    currentTitle: '画布新建音频转写节点时默认使用此连接',
+    chooseTitle: '将此连接设为默认转写模型',
+    currentAria: '默认转写模型',
+    chooseAria: '设为默认转写模型',
+    unavailableError: '此转写连接已不可用，请刷新后重新选择。',
+    saveError: '未能保存默认转写模型，请重试。'
+  }
+}
+
+function MediaDelegateButton({
+  model,
+  slot,
+  current,
+  disabled,
+  waiting,
+  onChoose
+}: {
+  model: EngineModel
+  slot: MediaDelegateSlot
+  current: boolean
+  disabled: boolean
+  waiting: boolean
+  onChoose: () => void
+}): JSX.Element {
   const name = model.displayName?.trim() || model.modelId
-  const reason = imageUnavailableReason(model)
-  const title = reason || (current ? '对话出图时默认使用此连接' : '将此连接设为默认出图模型')
+  const reason = mediaUnavailableReason(model, slot)
+  const copy = MEDIA_DELEGATE_COPY[slot]
+  const title = reason || (current ? copy.currentTitle : copy.chooseTitle)
   return <button type="button" className="btn btn--sm model-row__image-choice" aria-pressed={current}
-    aria-label={`${current ? '默认出图模型' : '设为默认出图模型'}：${name}（${model.provider.replace(/^gateway:/, '')}）${reason ? `，${reason}` : ''}`}
+    aria-label={`${current ? copy.currentAria : copy.chooseAria}：${name}（${model.provider.replace(/^gateway:/, '')}）${reason ? `，${reason}` : ''}`}
     title={title} disabled={disabled || current || waiting || !!reason} onClick={onChoose}>
-    {current && <Icon name="check" size={13} />}{current ? '默认' : waiting ? '保存中…' : '设为默认'}
+    {current && <Icon name="check" size={13} />}{current ? copy.currentText : waiting ? '保存中…' : copy.chooseText}
   </button>
 }
 
@@ -108,13 +188,15 @@ function GatewayModelRow({ model, children }: { model: EngineModel; children?: R
     }
   }
   const result = 'message' in state ? state : null
+  const slot = mediaDelegateSlotOf(model)
+  const unavailable = slot ? mediaUnavailableReason(model, slot) : undefined
   return (
     <SettingsRow
       ariaLabel={`网关模型 ${name}（${model.provider.slice('gateway:'.length)}）`}
       label={<>
         <ModelRowLabel model={model} />
         <span className="model-row__details">
-          <span className="sg__row-desc">{kind !== 'chat' ? mediaRouteLabel(model) : '网关'} · {model.baseUrl}{isImageModel(model) && imageUnavailableReason(model) ? ' · ' + imageUnavailableReason(model) : ''}</span>
+          <span className="sg__row-desc">{kind !== 'chat' ? mediaRouteLabel(model) : '网关'} · {model.baseUrl}{unavailable ? ' · ' + unavailable : ''}</span>
           {result ? <span id={resultId} role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>
             <Icon name={result.kind === 'info' ? 'info' : result.kind === 'ok' ? 'check' : 'alert-circle'} size={13} />
             <span>{result.message}</span>
@@ -160,6 +242,15 @@ export function ModelsSettingsView(): JSX.Element {
   const delegateError = lastFailure?.source === engineSource ? lastFailure.message : null
   const storage = getEngineStorageKey()
   const defaultImage = resolveDefaultImageModel(settings, storage, models)
+  const defaultVideo = resolveDefaultVideoModel(settings, storage, models)
+  const defaultAudioTts = resolveDefaultAudioTtsModel(settings, storage, models)
+  const defaultAudioTranscription = resolveDefaultAudioTranscriptionModel(settings, storage, models)
+  const defaultIdBySlot: Record<MediaDelegateSlot, string | undefined> = {
+    image: defaultImage?.id,
+    video: defaultVideo?.id,
+    'audio-tts': defaultAudioTts?.id,
+    'audio-transcription': defaultAudioTranscription?.id
+  }
   const delegateId = defaultImage?.id
   const canVerify = Boolean(ready && loaded && !error && defaultImage && canDelegateImages(defaultImage))
   const validation = verified?.source === engineSource && verified.id === delegateId ? verified : null
@@ -175,21 +266,31 @@ export function ModelsSettingsView(): JSX.Element {
     return () => { live = false }
   }, [delegateId, canVerify, engineSource, verificationAttempt])
 
-  const chooseDelegate = async (id: string): Promise<void> => {
-    if (delegateLock.current || id === delegateId) return
+  const chooseDelegate = async (slot: MediaDelegateSlot, id: string): Promise<void> => {
+    if (delegateLock.current || id === defaultIdBySlot[slot]) return
+    const copy = MEDIA_DELEGATE_COPY[slot]
     delegateLock.current = true; setPendingChoice(id); setDelegateError(null)
     try {
       assertEngineSource(engineSource)
       const live = getModelState(), model = live.models.find(item => item.id === id)
-      if (!live.loaded || live.error || !model || !canDelegateImages(model)) throw new Error('此出图连接已不可用，请刷新后重新选择。')
-      await updateSettings({ imageDelegates: { [storage]: id } })
+      if (!live.loaded || live.error || !model || !canDelegateMediaSlot(model, slot)) throw new Error(copy.unavailableError)
+      const key = MEDIA_DELEGATE_SETTINGS_KEY[slot]
+      await updateSettings({ [key]: { [storage]: id } })
     } catch (cause) {
-      if (getEngineSource() === engineSource) setDelegateError({ source: engineSource, message: cause instanceof Error ? cause.message : '未能保存默认出图模型，请重试。' })
+      if (getEngineSource() === engineSource) setDelegateError({ source: engineSource, message: cause instanceof Error ? cause.message : copy.saveError })
     } finally { delegateLock.current = false; setPendingChoice(null) }
   }
-  const imageChoice = (model: EngineModel): JSX.Element | null => !isImageModel(model) ? null : <ImageDelegateButton model={model}
-    waiting={pendingChoice === model.id} current={model.id === delegateId} disabled={!ready || loading || !!error || delegateBusy || !!busyId}
-    onChoose={() => void chooseDelegate(model.id)} />
+  const mediaChoice = (model: EngineModel): JSX.Element | null => {
+    const slot = mediaDelegateSlotOf(model)
+    if (!slot) return null
+    return <MediaDelegateButton model={model} slot={slot}
+      waiting={pendingChoice === model.id} current={model.id === defaultIdBySlot[slot]} disabled={!ready || loading || !!error || delegateBusy || !!busyId}
+      onChoose={() => void chooseDelegate(slot, model.id)} />
+  }
+  const hasUsableAudio = Boolean(
+    (defaultAudioTts && canDelegateMediaSlot(defaultAudioTts, 'audio-tts')) ||
+    (defaultAudioTranscription && canDelegateMediaSlot(defaultAudioTranscription, 'audio-transcription'))
+  )
   const delegationNotice = canVerify && !loading ? validation?.error : undefined
   const [actionError, setActionError] = useState<string | null>(null)
 
@@ -302,13 +403,24 @@ export function ModelsSettingsView(): JSX.Element {
           footer={group.kind === 'image' ? defaultImage && canDelegateImages(defaultImage)
             ? '对话出图时使用默认模型。默认连接不可用时会自动选用其他可用连接。'
             : '暂无可用的出图连接。默认设置已保留，请先处理连接状态。'
-            : group.kind === 'video' ? '视频生成模型用于画布视频节点，不混入普通对话默认模型。'
-            : group.kind === 'audio' ? '音频模型用于画布旁白配音或音频转写节点，不混入普通对话默认模型。'
+            : group.kind === 'video' ? defaultVideo && canDelegateMediaSlot(defaultVideo, 'video')
+              ? '画布新建视频节点时使用默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
+              : '暂无可用的视频连接。默认设置已保留，请先处理连接状态。'
+            : group.kind === 'audio' ? hasUsableAudio
+              ? '画布新建旁白配音或音频转写节点时分别使用对应默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
+              : '暂无可用的音频连接。默认设置已保留，请先处理连接状态。'
             : undefined}>
           {group.models.map((model) => model.provider.startsWith('gateway:') ? (
-            <GatewayModelRow key={`${engineSource}:${model.id}`} model={model}>{imageChoice(model)}</GatewayModelRow>
+            <GatewayModelRow key={`${engineSource}:${model.id}`} model={model}>{mediaChoice(model)}</GatewayModelRow>
           ) : (
-            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={model.credentialStatus === 'unavailable' ? `${model.baseUrl} · 密钥需更新` : isImageModel(model) ? [imageRouteLabel(model), model.baseUrl, imageUnavailableReason(model)].filter(Boolean).join(' · ') : !isChatModel(model) ? [mediaRouteLabel(model), model.baseUrl, `key ${model.apiKey || '未设置'}`].filter(Boolean).join(' · ') : `${model.baseUrl} · key ${model.apiKey || '未设置'}`}>
+            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={(() => {
+              if (model.credentialStatus === 'unavailable') return `${model.baseUrl} · 密钥需更新`
+              const slot = mediaDelegateSlotOf(model)
+              const reason = slot ? mediaUnavailableReason(model, slot) : undefined
+              if (isImageModel(model)) return [imageRouteLabel(model), model.baseUrl, reason].filter(Boolean).join(' · ')
+              if (!isChatModel(model)) return [mediaRouteLabel(model), model.baseUrl, `key ${model.apiKey || '未设置'}`, reason].filter(Boolean).join(' · ')
+              return `${model.baseUrl} · key ${model.apiKey || '未设置'}`
+            })()}>
               <button
                 type="button"
                 className="btn btn--sm"
@@ -321,7 +433,7 @@ export function ModelsSettingsView(): JSX.Element {
               >
                 复制
               </button>
-              {imageChoice(model)}
+              {mediaChoice(model)}
               <button
                 type="button"
                 className="btn btn--sm"

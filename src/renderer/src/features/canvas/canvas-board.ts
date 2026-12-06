@@ -16,6 +16,9 @@ export interface CanvasImage extends CanvasBox {
   upstream?: { runId: string; assetId: string }
 }
 export interface CanvasImageFrame extends CanvasBox, ImageBatchFrame { kind: 'image-frame'; runId: string }
+export function isRemovableImageFrame(node: Pick<CanvasImageFrame, 'state'>): boolean {
+  return node.state === 'failed' || node.state === 'cancelled' || node.state === 'skipped'
+}
 interface MediaReference { result: FinalResult; format: 'mp4' | 'wav' }
 export interface CanvasMedia extends CanvasBox, MediaReference { kind: 'media' }
 export type CanvasNode = CanvasNote | CanvasImage | CanvasImageFrame | CanvasMedia
@@ -32,9 +35,13 @@ interface CanvasSnapshot {
   omittedMedia: number
   saveError: string | null
 }
+interface StoredBoard {
+  snapshot: CanvasSnapshot
+  framePositions: Map<string, CanvasPoint>
+}
 
 export const MIN_ZOOM = 0.05, MAX_ZOOM = 4, MAX_NOTE_LENGTH = 8192, MAX_CANVAS_NODES = 200
-const GAP = 20, LINE_GAP = 72, NOTE_SIZE = { width: 240, height: 184 }, MEDIA_SIZE = { width: 236, height: 112 }
+const GAP = 20, ROW_GAP = 28, GROUP_GAP = 56, LINE_GAP = 72, NOTE_SIZE = { width: 240, height: 184 }, MEDIA_SIZE = { width: 236, height: 112 }
 const DEFAULT_CAMERA: CanvasCamera = { x: 0, y: 0, zoom: 1 }
 const fresh = (): CanvasSnapshot => ({ nodes: [], camera: DEFAULT_CAMERA, selection: null, reveal: 0, hiddenImages: [], manualCamera: false, omittedImages: 0, omittedMedia: 0, saveError: null })
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
@@ -73,7 +80,8 @@ function imageReference(result: FinalResult, item: FinalResultItem, sessionId: s
   const asset = { ...owned }
   delete asset.sourceImage
   delete asset.sourceAttachment
-  return normalizeFinalResult({ ...result, text: '', items: [asset], imageInputs: input ? undefined : imageInputsForItem(result, owned) })
+  const inputs = input ? [] : imageInputsForItem(result, owned)
+  return normalizeFinalResult({ ...result, text: '', items: [asset], imageInputs: inputs.length ? inputs : undefined })
 }
 const sameImage = (a: FinalResult, b: FinalResult): boolean => a.runId === b.runId && a.turnId === b.turnId && a.items[0].assetId === b.items[0].assetId
 const hash = (value: string): string => value.replace(/^sha256:/i, '').toLowerCase()
@@ -85,7 +93,7 @@ function mediaReference(result: FinalResult, item: FinalResultItem, sessionId: s
   if (!owned) return undefined
   const format = publishedMediaFormat(owned)
   if (!format) return undefined
-  const scoped = normalizeFinalResult({ ...result, text: '', items: [owned], presentation: undefined, imageInputs: undefined })
+  const scoped = normalizeFinalResult({ ...result, text: '', items: [owned], presentation: undefined, imageInputs: undefined, imageModel: undefined })
   return scoped ? { result: scoped, format } : undefined
 }
 
@@ -101,11 +109,23 @@ export class CanvasPublicationHistory {
   private readonly recent = new Map<string, { messageId: string; publication: FinalResult }>()
   private visible = new Map<string, FinalResult>()
   private observed: Map<string, FinalResult | undefined> | null = null
+  private observedSignature: readonly { id: string; finalResult?: FinalResult }[] | null = null
   constructor(private readonly sessionId: string) {}
   observe(messages: readonly { id: string; finalResult?: FinalResult }[]): boolean {
     // Text/tool streaming replaces message objects but leaves published manifests intact.
-    if (this.observed && this.observed.size === messages.length && messages.every(m => this.observed!.has(m.id) && this.observed!.get(m.id) === m.finalResult)) return false
-    this.observed = new Map(messages.map(m => [m.id, m.finalResult]))
+    if (this.observedSignature && this.observedSignature.length === messages.length &&
+      messages.every((m, i) => this.observedSignature![i].id === m.id && this.observedSignature![i].finalResult === m.finalResult)) return false
+    this.observedSignature = messages.map(m => ({ id: m.id, finalResult: m.finalResult }))
+    const observed = new Map<string, FinalResult | undefined>()
+    for (const m of messages) observed.set(m.id, m.finalResult)
+    // Continuation replay may rename a rendered message to assistantSegmentId while
+    // FinalResult retains the durable row id. Index both so saved cards stay matched.
+    for (const m of messages) {
+      if (m.finalResult && m.finalResult.sessionId === this.sessionId && m.finalResult.assistantMessageId !== m.id) {
+        observed.set(m.finalResult.assistantMessageId, m.finalResult)
+      }
+    }
+    this.observed = observed
     const visible = new Map<string, FinalResult>()
     for (const [key, seen] of this.recent) {
       const superseded = [seen.messageId, seen.publication.assistantMessageId].some(id => {
@@ -257,8 +277,19 @@ export function imagePreviewReference(images: readonly CanvasImage[], ref: { run
   }
   return images.find(own) ?? images.find(node => node.input && node.upstream?.runId === ref.runId && node.upstream.assetId === ref.assetId)
 }
-function readBoard(serialized: string | null, sessionId: string): CanvasSnapshot {
-  if (!serialized) return fresh()
+function readFramePositions(value: unknown): Map<string, CanvasPoint> {
+  const positions = new Map<string, CanvasPoint>()
+  if (!record(value)) return positions
+  for (const [id, point] of Object.entries(value)) {
+    if (positions.size >= MAX_CANVAS_NODES) break
+    if (!id || id.length > 8300 || !record(point) || !finite(point.x) || !finite(point.y)) continue
+    positions.set(id, { x: point.x, y: point.y })
+  }
+  return positions
+}
+
+function readBoard(serialized: string | null, sessionId: string): StoredBoard {
+  if (!serialized) return { snapshot: fresh(), framePositions: new Map() }
   const value: unknown = JSON.parse(serialized)
   if (!record(value) || value.v !== 1 || !Array.isArray(value.nodes)) throw new Error('未知画布格式')
   const nodes: CanvasNode[] = [], ids = new Set<string>()
@@ -287,14 +318,358 @@ function readBoard(serialized: string | null, sessionId: string): CanvasSnapshot
   const camera = readCamera(value.camera)
   const manualCamera = typeof value.manualCamera === 'boolean' ? value.manualCamera : camera.zoom !== 1 || camera.x !== 0 || camera.y !== 0
   const autoFit = !manualCamera && nodes.some(n => n.kind === 'media' || (n.kind === 'image' && n.result.presentation === 'generated-image'))
-  return { ...fresh(), nodes, camera, manualCamera, hiddenImages: Array.isArray(value.hiddenImages) ? value.hiddenImages.filter((id): id is string => typeof id === 'string') : [],
-    ...(autoFit ? { reveal: 1, fitLineageOnReveal: 1 } : {}) }
+  return {
+    snapshot: { ...fresh(), nodes, camera, manualCamera, hiddenImages: Array.isArray(value.hiddenImages) ? value.hiddenImages.filter((id): id is string => typeof id === 'string') : [],
+      ...(autoFit ? { reveal: 1, fitLineageOnReveal: 1 } : {}) },
+    framePositions: readFramePositions(value.framePositions)
+  }
+}
 
+function nodeFrameIndex(node: CanvasNode): number | undefined {
+  if (node.kind === 'image-frame') return node.index
+  if (node.kind === 'image' && !node.input) return node.result.items[0].imageFrame?.index
+  return undefined
+}
+
+function nodePublishedAt(node: CanvasNode): number | undefined {
+  if (node.kind === 'image' || node.kind === 'media') return node.result.publishedAt
+  return undefined
+}
+
+function layoutGridBand(items: readonly CanvasNode[], startY: number, maxCols = 4): { positions: Map<string, CanvasPoint>; height: number } {
+  const positions = new Map<string, CanvasPoint>()
+  if (!items.length) return { positions, height: 0 }
+  const cols = Math.min(maxCols, Math.max(1, items.length))
+  const colWidths = Array.from({ length: cols }, () => 0)
+  for (let i = 0; i < items.length; i++) {
+    const col = i % cols
+    colWidths[col] = Math.max(colWidths[col], items[i].width)
+  }
+  const colX: number[] = []
+  let xCursor = 0
+  for (let c = 0; c < cols; c++) {
+    colX.push(xCursor)
+    xCursor += colWidths[c] + GAP
+  }
+  let yCursor = startY
+  for (let rowStart = 0; rowStart < items.length; rowStart += cols) {
+    let rowHeight = 0
+    for (let c = 0; c < cols && rowStart + c < items.length; c++) {
+      const node = items[rowStart + c]
+      positions.set(node.id, { x: colX[c], y: yCursor })
+      rowHeight = Math.max(rowHeight, node.height)
+    }
+    yCursor += rowHeight + (rowStart + cols < items.length ? ROW_GAP : 0)
+  }
+  return { positions, height: yCursor - startY }
+}
+
+/** Arrange cards by lineage and batch context: workflows flow left-to-right in bands,
+ * while standalone images, media and notes group cleanly underneath without overlap. */
+function computeArrangedPositions(nodes: readonly CanvasNode[]): Map<string, CanvasPoint> {
+  const positions = new Map<string, CanvasPoint>()
+  if (!nodes.length) return positions
+
+  const byId = new Map(nodes.map(node => [node.id, node]))
+  const orderIndex = new Map(nodes.map((node, index) => [node.id, index]))
+  const outgoing = new Map<string, string[]>()
+  const incoming = new Map<string, string[]>()
+  const edgeSet = new Set<string>()
+  const addDirectedEdge = (fromId: string, toId: string): void => {
+    if (fromId === toId || !byId.has(fromId) || !byId.has(toId)) return
+    const key = fromId + '\0' + toId
+    if (edgeSet.has(key)) return
+    // Guard against cycles so topological layering always terminates cleanly.
+    const stack = [toId], seen = new Set<string>()
+    while (stack.length) {
+      const current = stack.pop()!
+      if (current === fromId) return
+      if (seen.has(current)) continue
+      seen.add(current)
+      for (const next of outgoing.get(current) ?? []) stack.push(next)
+    }
+    edgeSet.add(key)
+    const out = outgoing.get(fromId) ?? []
+    out.push(toId)
+    outgoing.set(fromId, out)
+    const inc = incoming.get(toId) ?? []
+    inc.push(fromId)
+    incoming.set(toId, inc)
+  }
+
+  // 1. Explicit verified image lineage links (references, edits, merges, forks).
+  for (const { from, to } of canvasImageLinks(nodes)) addDirectedEdge(from.id, to.id)
+
+  // 2. Same-batch storyboard / frame continuity when no explicit parent edge overrides it.
+  const batches = new Map<string, CanvasNode[]>()
+  for (const node of nodes) {
+    const index = nodeFrameIndex(node)
+    if (index === undefined) continue
+    const runId = node.kind === 'image-frame' ? node.runId : (node as CanvasImage).result.runId
+    const list = batches.get(runId) ?? []
+    list.push(node)
+    batches.set(runId, list)
+  }
+  const latestOtherOutput = (runId: string): CanvasImage | undefined => nodes
+    .filter((n): n is CanvasImage => n.kind === 'image' && !n.input && n.result.runId !== runId && isGeneratedImageOutput(n.result, n.result.items[0]))
+    .sort((a, b) => b.result.publishedAt - a.result.publishedAt || (b.result.items[0].imageFrame?.index ?? 0) - (a.result.items[0].imageFrame?.index ?? 0))[0]
+
+  for (const [runId, members] of batches) {
+    members.sort((a, b) => (nodeFrameIndex(a) ?? 0) - (nodeFrameIndex(b) ?? 0) || (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0))
+    for (let i = 0; i < members.length; i++) {
+      const current = members[i]
+      if ((incoming.get(current.id)?.length ?? 0) > 0) continue
+      if (i > 0) addDirectedEdge(members[i - 1].id, current.id)
+      else if (current.kind === 'image-frame' && current.useLastImage) {
+        const previous = latestOtherOutput(runId)
+        if (previous) addDirectedEdge(previous.id, current.id)
+      }
+    }
+  }
+
+  // 3. Find weakly connected components among visual/image-frame nodes.
+  const visualNodes = nodes.filter((n): n is CanvasImage | CanvasImageFrame => n.kind === 'image' || n.kind === 'image-frame')
+  const visualSet = new Set(visualNodes.map(n => n.id))
+  const visited = new Set<string>()
+  const linkedComponents: (CanvasImage | CanvasImageFrame)[][] = []
+  const standaloneVisual: (CanvasImage | CanvasImageFrame)[] = []
+
+  const compareNode = (a: CanvasNode, b: CanvasNode): number => {
+    const ta = nodePublishedAt(a) ?? Number.MAX_SAFE_INTEGER
+    const tb = nodePublishedAt(b) ?? Number.MAX_SAFE_INTEGER
+    if (ta !== tb) return ta - tb
+    const fa = nodeFrameIndex(a) ?? Number.MAX_SAFE_INTEGER
+    const fb = nodeFrameIndex(b) ?? Number.MAX_SAFE_INTEGER
+    if (fa !== fb) return fa - fb
+    return (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0)
+  }
+
+  for (const node of visualNodes) {
+    if (visited.has(node.id)) continue
+    const component: (CanvasImage | CanvasImageFrame)[] = []
+    const queue = [node.id]
+    visited.add(node.id)
+    for (let i = 0; i < queue.length; i++) {
+      const id = queue[i]
+      const current = byId.get(id)
+      if (current && (current.kind === 'image' || current.kind === 'image-frame')) component.push(current)
+      for (const neighbor of [...(outgoing.get(id) ?? []), ...(incoming.get(id) ?? [])]) {
+        if (visualSet.has(neighbor) && !visited.has(neighbor)) {
+          visited.add(neighbor)
+          queue.push(neighbor)
+        }
+      }
+    }
+    if (component.length >= 2) linkedComponents.push(component)
+    else standaloneVisual.push(component[0])
+  }
+
+  const componentRank = (component: readonly CanvasNode[]): { time: number; order: number } => {
+    let minOutputTime = Number.MAX_SAFE_INTEGER
+    let minAnyTime = Number.MAX_SAFE_INTEGER
+    let minOrder = Number.MAX_SAFE_INTEGER
+    for (const node of component) {
+      const time = nodePublishedAt(node)
+      if (time !== undefined) {
+        minAnyTime = Math.min(minAnyTime, time)
+        if (node.kind === 'image' && !node.input) minOutputTime = Math.min(minOutputTime, time)
+      }
+      minOrder = Math.min(minOrder, orderIndex.get(node.id) ?? 0)
+    }
+    return { time: minOutputTime !== Number.MAX_SAFE_INTEGER ? minOutputTime : minAnyTime, order: minOrder }
+  }
+  linkedComponents.sort((a, b) => {
+    const ra = componentRank(a), rb = componentRank(b)
+    return ra.time - rb.time || ra.order - rb.order
+  })
+
+  // 4. Layout each connected workflow component left-to-right by topological depth.
+  let cursorY = 0
+  for (const component of linkedComponents) {
+    const compIds = new Set(component.map(n => n.id))
+    const inDeg = new Map<string, number>()
+    const compOut = new Map<string, string[]>()
+    const compIn = new Map<string, string[]>()
+    for (const node of component) {
+      const inc = (incoming.get(node.id) ?? []).filter(id => compIds.has(id))
+      const out = (outgoing.get(node.id) ?? []).filter(id => compIds.has(id))
+      compIn.set(node.id, inc)
+      compOut.set(node.id, out)
+      inDeg.set(node.id, inc.length)
+    }
+
+    const layerOf = new Map<string, number>()
+    const ready = component.filter(n => (inDeg.get(n.id) ?? 0) === 0).sort(compareNode).map(n => n.id)
+    const topo: string[] = []
+    for (let i = 0; i < ready.length; i++) {
+      const id = ready[i]
+      topo.push(id)
+      const depth = layerOf.get(id) ?? 0
+      layerOf.set(id, depth)
+      for (const next of compOut.get(id) ?? []) {
+        layerOf.set(next, Math.max(layerOf.get(next) ?? 0, depth + 1))
+        const remaining = (inDeg.get(next) ?? 1) - 1
+        inDeg.set(next, remaining)
+        if (remaining === 0) ready.push(next)
+      }
+    }
+    for (const node of component) if (!layerOf.has(node.id)) { layerOf.set(node.id, 0); topo.push(node.id) }
+
+    // Pull source inputs right to sit immediately before their earliest consumer
+    // (e.g. an uploaded secondary reference feeding a later merge node).
+    for (let i = topo.length - 1; i >= 0; i--) {
+      const id = topo[i]
+      if ((compIn.get(id)?.length ?? 0) > 0) continue
+      const children = compOut.get(id) ?? []
+      if (!children.length) continue
+      const minChildLayer = Math.min(...children.map(childId => layerOf.get(childId) ?? 0))
+      if (minChildLayer > 0) layerOf.set(id, minChildLayer - 1)
+    }
+
+    const maxLayer = Math.max(...layerOf.values())
+    const layers: (CanvasImage | CanvasImageFrame)[][] = Array.from({ length: maxLayer + 1 }, () => [])
+    for (const node of component) layers[layerOf.get(node.id) ?? 0].push(node)
+
+    // Order each layer by parent barycenter to minimize crossings and keep branches grouped.
+    layers[0].sort(compareNode)
+    const rankInLayer = new Map<string, number>()
+    const recordRanks = (layer: readonly CanvasNode[]): void => {
+      layer.forEach((node, index) => rankInLayer.set(node.id, index))
+    }
+    recordRanks(layers[0])
+
+    const inputOrderHint = (parentId: string, childId: string): number => {
+      const child = byId.get(childId), parent = byId.get(parentId)
+      if (child?.kind !== 'image' || parent?.kind !== 'image') return 0
+      const inputs = child.result.imageInputs ?? []
+      const idx = inputs.findIndex(item =>
+        (item.sourceImage && item.sourceImage.runId === parent.result.runId && item.sourceImage.assetId === parent.result.items[0].assetId) ||
+        (parent.input && parent.result.runId === child.result.runId && parent.result.items[0].assetId === item.assetId)
+      )
+      return idx >= 0 ? idx : inputs.length
+    }
+
+    for (let l = 1; l <= maxLayer; l++) {
+      layers[l].sort((a, b) => {
+        const pa = compIn.get(a.id) ?? [], pb = compIn.get(b.id) ?? []
+        const ba = pa.length ? pa.reduce((sum, id) => sum + (rankInLayer.get(id) ?? 0), 0) / pa.length : Number.MAX_SAFE_INTEGER
+        const bb = pb.length ? pb.reduce((sum, id) => sum + (rankInLayer.get(id) ?? 0), 0) / pb.length : Number.MAX_SAFE_INTEGER
+        if (ba !== bb) return ba - bb
+        return compareNode(a, b)
+      })
+      recordRanks(layers[l])
+    }
+
+    // One backward pass aligns pulled-right sources (and multi-parent inputs) beside their consumer.
+    for (let l = maxLayer - 1; l >= 0; l--) {
+      layers[l].sort((a, b) => {
+        const ca = compOut.get(a.id) ?? [], cb = compOut.get(b.id) ?? []
+        const ba = ca.length ? ca.reduce((sum, id) => sum + (rankInLayer.get(id) ?? 0), 0) / ca.length : Number.MAX_SAFE_INTEGER
+        const bb = cb.length ? cb.reduce((sum, id) => sum + (rankInLayer.get(id) ?? 0), 0) / cb.length : Number.MAX_SAFE_INTEGER
+        if (ba !== bb) return ba - bb
+        if (ca.length === 1 && cb.length === 1 && ca[0] === cb[0]) {
+          const hintDiff = inputOrderHint(a.id, ca[0]) - inputOrderHint(b.id, cb[0])
+          if (hintDiff !== 0) return hintDiff
+        }
+        return compareNode(a, b)
+      })
+      recordRanks(layers[l])
+    }
+
+    // Forward pass once more after source alignment so children follow their settled parents.
+    for (let l = 1; l <= maxLayer; l++) {
+      layers[l].sort((a, b) => {
+        const pa = compIn.get(a.id) ?? [], pb = compIn.get(b.id) ?? []
+        const ba = pa.length ? pa.reduce((sum, id) => sum + (rankInLayer.get(id) ?? 0), 0) / pa.length : Number.MAX_SAFE_INTEGER
+        const bb = pb.length ? pb.reduce((sum, id) => sum + (rankInLayer.get(id) ?? 0), 0) / pb.length : Number.MAX_SAFE_INTEGER
+        if (ba !== bb) return ba - bb
+        return compareNode(a, b)
+      })
+      recordRanks(layers[l])
+    }
+
+    // Compute column X offsets with LINE_GAP spacing for horizontal lineage arrows.
+    const colWidth = layers.map(layer => layer.reduce((max, node) => Math.max(max, node.width), 0))
+    const colX: number[] = []
+    let xAcc = 0
+    for (let l = 0; l <= maxLayer; l++) {
+      colX.push(xAcc)
+      xAcc += colWidth[l] + LINE_GAP
+    }
+
+    // Assign Y per layer aligned with parents' vertical center, enforcing ROW_GAP separation.
+    const localPos = new Map<string, CanvasPoint>()
+    for (let l = 0; l <= maxLayer; l++) {
+      let minNextY = -Infinity
+      for (const node of layers[l]) {
+        const parents = (compIn.get(node.id) ?? []).map(id => localPos.get(id) ? { pos: localPos.get(id)!, node: byId.get(id)! } : null).filter((entry): entry is { pos: CanvasPoint; node: CanvasNode } => Boolean(entry))
+        const desiredY = parents.length
+          ? parents.reduce((sum, entry) => sum + entry.pos.y + entry.node.height / 2, 0) / parents.length - node.height / 2
+          : Number.isFinite(minNextY) ? minNextY : 0
+        const y = Number.isFinite(minNextY) ? Math.max(desiredY, minNextY) : desiredY
+        const x = colX[l] + Math.round((colWidth[l] - node.width) / 2)
+        localPos.set(node.id, { x, y })
+        minNextY = y + node.height + ROW_GAP
+      }
+    }
+
+    // Gently center single-parent forks toward their children without colliding with siblings.
+    for (let l = maxLayer - 1; l >= 0; l--) {
+      const layer = layers[l]
+      for (let i = layer.length - 1; i >= 0; i--) {
+        const node = layer[i]
+        const children = (compOut.get(node.id) ?? []).map(id => localPos.get(id) ? { pos: localPos.get(id)!, node: byId.get(id)! } : null).filter((entry): entry is { pos: CanvasPoint; node: CanvasNode } => Boolean(entry))
+        if (!children.length) continue
+        const targetY = children.reduce((sum, entry) => sum + entry.pos.y + entry.node.height / 2, 0) / children.length - node.height / 2
+        const current = localPos.get(node.id)!
+        const lowerBound = i > 0 ? localPos.get(layer[i - 1].id)!.y + layer[i - 1].height + ROW_GAP : -Infinity
+        const upperBound = i + 1 < layer.length ? localPos.get(layer[i + 1].id)!.y - node.height - ROW_GAP : Infinity
+        const clamped = Math.max(lowerBound, Math.min(upperBound, targetY))
+        if (Number.isFinite(clamped)) localPos.set(node.id, { x: current.x, y: clamped })
+      }
+    }
+
+    const minX = Math.min(...[...localPos.values()].map(p => p.x))
+    const minY = Math.min(...[...localPos.values()].map(p => p.y))
+    let maxBottom = 0
+    for (const node of component) {
+      const p = localPos.get(node.id)!
+      const finalX = p.x - minX
+      const finalY = cursorY + (p.y - minY)
+      positions.set(node.id, { x: finalX, y: finalY })
+      maxBottom = Math.max(maxBottom, finalY + node.height)
+    }
+    cursorY = maxBottom + GROUP_GAP
+  }
+
+  // 5. Place standalone images/frames, media deliverables, and notes in clean sections below.
+  standaloneVisual.sort(compareNode)
+  if (standaloneVisual.length) {
+    const band = layoutGridBand(standaloneVisual, cursorY, 4)
+    for (const [id, point] of band.positions) positions.set(id, point)
+    cursorY += band.height + GROUP_GAP
+  }
+
+  const mediaNodes = nodes.filter((n): n is CanvasMedia => n.kind === 'media').sort(compareNode)
+  if (mediaNodes.length) {
+    const band = layoutGridBand(mediaNodes, cursorY, 4)
+    for (const [id, point] of band.positions) positions.set(id, point)
+    cursorY += band.height + GROUP_GAP
+  }
+
+  const noteNodes = nodes.filter((n): n is CanvasNote => n.kind === 'note')
+  if (noteNodes.length) {
+    const band = layoutGridBand(noteNodes, cursorY, 4)
+    for (const [id, point] of band.positions) positions.set(id, point)
+  }
+
+  return positions
 }
 
 /** One live board per mounted session. Only committed geometry and content go to disk. */
 export class CanvasBoard {
   private state: CanvasSnapshot | null = null
+  private framePositions = new Map<string, CanvasPoint>()
   private readonly key: string
   private readonly listeners = new Set<() => void>()
   private consumedReveal = 0
@@ -311,19 +686,39 @@ export class CanvasBoard {
   }
   readonly snapshot = (): CanvasSnapshot => {
     if (!this.state) {
-      try { this.state = readBoard(this.storage.getItem(this.key), this.sessionId) }
-      catch { this.readFailed = true; this.state = { ...fresh(), saveError: '未能读取这份画布。会话中的原件仍可查看。' } }
+      try {
+        const stored = readBoard(this.storage.getItem(this.key), this.sessionId)
+        this.state = stored.snapshot
+        this.framePositions = stored.framePositions
+      } catch {
+        this.readFailed = true
+        this.framePositions = new Map()
+        this.state = { ...fresh(), saveError: '未能读取这份画布。会话中的原件仍可查看。' }
+      }
     }
     return this.state
   }
   readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener) }
+  private rememberFramePosition(id: string, point: CanvasPoint): void {
+    this.framePositions.delete(id)
+    this.framePositions.set(id, { x: point.x, y: point.y })
+    while (this.framePositions.size > MAX_CANVAS_NODES) this.framePositions.delete(this.framePositions.keys().next().value!)
+  }
   private persist(): boolean {
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
     const state = this.snapshot()
     let error: string | null = null
     try {
-      this.storage.setItem(this.key, JSON.stringify({ v: 1, nodes: state.nodes.filter(n => n.kind !== 'image-frame'), camera: state.camera, manualCamera: state.manualCamera, hiddenImages: state.hiddenImages }))
+      const payload = {
+        v: 1,
+        nodes: state.nodes.filter(n => n.kind !== 'image-frame'),
+        camera: state.camera,
+        manualCamera: state.manualCamera,
+        hiddenImages: state.hiddenImages,
+        ...(this.framePositions.size ? { framePositions: Object.fromEntries(this.framePositions) } : {})
+      }
+      this.storage.setItem(this.key, JSON.stringify(payload))
       this.dirty = false; this.readFailed = false
     } catch { error = '本机未能保存画布。请保留当前窗口，释放存储空间后重试。' }
     if (error === state.saveError) return false
@@ -345,14 +740,17 @@ export class CanvasBoard {
     if (this.dirty) { if (this.persist()) this.notify() }
     else if (this.readFailed) {
       try {
-        this.state = readBoard(this.storage.getItem(this.key), this.sessionId); this.readFailed = false
+        const stored = readBoard(this.storage.getItem(this.key), this.sessionId)
+        this.state = stored.snapshot
+        this.framePositions = stored.framePositions
+        this.readFailed = false
         if (this.projection) this.syncPublications(this.projection)
         this.notify()
       } catch { /* keep the original visible error */ }
     }
   }
   discard(): void {
-    this.discarded = true; this.dirty = false; this.projection = null; this.previewCache = undefined
+    this.discarded = true; this.dirty = false; this.projection = null; this.previewCache = undefined; this.framePositions.clear()
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
   }
@@ -402,19 +800,24 @@ export class CanvasBoard {
         }
       } else if (nodes.length < MAX_CANVAS_NODES) {
         const size = { width: 272, height: 215 }
-        // Reserve space beside the preceding picture. A solid arrow still requires a published input receipt.
-        const prev = frame.index > 1 ? nodes.find(n => n.kind === 'image-frame' ? n.runId === runId && n.index === frame.index-1
-          : n.kind === 'image' && !n.input && n.result.runId === runId && n.result.items[0].imageFrame?.index === frame.index-1)
-          : frame.useLastImage && nodes.filter((n): n is CanvasImage => n.kind === 'image' && !n.input && n.result.runId !== runId && isGeneratedImageOutput(n.result,n.result.items[0]))
-            .sort((a,b) => b.result.publishedAt - a.result.publishedAt || (b.result.items[0].imageFrame?.index ?? 0) - (a.result.items[0].imageFrame?.index ?? 0))[0]
-        const preferred = prev ? { x: prev.x + prev.width + LINE_GAP, y: prev.y } : undefined
-        nodes.push({ kind: 'image-frame', id, runId, ...frame, ...size, ...this.freePoint(size, preferred, nodes, !!preferred) }); changed = true; added = true
+        const remembered = this.framePositions.get(id)
+        if (remembered) {
+          nodes.push({ kind: 'image-frame', id, runId, ...frame, ...size, x: remembered.x, y: remembered.y }); changed = true; added = true
+        } else {
+          // Reserve space beside the preceding picture. A solid arrow still requires a published input receipt.
+          const prev = frame.index > 1 ? nodes.find(n => n.kind === 'image-frame' ? n.runId === runId && n.index === frame.index-1
+            : n.kind === 'image' && !n.input && n.result.runId === runId && n.result.items[0].imageFrame?.index === frame.index-1)
+            : frame.useLastImage && nodes.filter((n): n is CanvasImage => n.kind === 'image' && !n.input && n.result.runId !== runId && isGeneratedImageOutput(n.result,n.result.items[0]))
+              .sort((a,b) => b.result.publishedAt - a.result.publishedAt || (b.result.items[0].imageFrame?.index ?? 0) - (a.result.items[0].imageFrame?.index ?? 0))[0]
+          const preferred = prev ? { x: prev.x + prev.width + LINE_GAP, y: prev.y } : undefined
+          nodes.push({ kind: 'image-frame', id, runId, ...frame, ...size, ...this.freePoint(size, preferred, nodes, !!preferred) }); changed = true; added = true
+        }
       }
     }
     if (changed) this.update({ nodes, ...(state.selection && !nodes.some(n => n.id === state.selection) ? {selection:null} : {}),
       ...(added && !state.manualCamera && !state.selection ? { reveal: state.reveal + 1, fitLineageOnReveal: state.reveal + 1 } : {}) }, false)
   }
-  private placeImage(nodes: CanvasNode[], ref: FinalResult, size?: Size, inputAsset?: FinalResultItem, hidden: ReadonlySet<string> = new Set()): CanvasImage {
+  private placeImage(nodes: CanvasNode[], ref: FinalResult, size?: Size, inputAsset?: FinalResultItem, hidden: ReadonlySet<string> = new Set(), preservedImages?: ReadonlyMap<string, CanvasImage>): CanvasImage {
     const ownAsset = ref.items[0]
     let existing = nodes.find((n): n is CanvasImage => n.kind === 'image' && !!n.input === !!inputAsset && sameImage(n.result, ref))
     if (existing && !sameAssetContent(existing.result.items[0], ownAsset)) throw new Error('该图片的来源记录不一致，请重新打开会话成果。')
@@ -424,6 +827,16 @@ export class CanvasBoard {
       if (slot >= 0) {
         const { id, x, y, width, height } = nodes[slot]
         existing = { kind: 'image', id, x, y, width, height, result: ref }; nodes[slot] = existing
+      }
+      this.framePositions.delete(frameId)
+    }
+    if (!existing && preservedImages) {
+      const saved = preservedImages.get((inputAsset ? 'in:' : 'out:') + locatorKey(ref.runId, ownAsset.assetId))
+      if (saved && sameAssetContent(saved.result.items[0], ownAsset)) {
+        existing = { kind: 'image', id: saved.id, x: saved.x, y: saved.y, width: saved.width, height: saved.height, result: ref,
+          ...(saved.legacyPrompt && !inputAsset ? { legacyPrompt: saved.legacyPrompt } : {}),
+          ...(inputAsset ? { input: true as const, ...(inputAsset.sourceImage ? { upstream: inputAsset.sourceImage } : {}) } : {}) }
+        nodes.push(existing)
       }
     }
     if (!existing) {
@@ -443,13 +856,19 @@ export class CanvasBoard {
       if (!parent) {
         const inputRef = imageReference(ref, input, this.sessionId, true)
         if (!inputRef) throw new Error('无法确认这张图的来源，请重新打开会话成果。')
-        const dimensions = { width: 210, height: 158 }, first = parents[0]
-        // When an already-placed result gains its own parents, grow the lineage to its left.
-        // Preserve the existing node's position even if the user has dragged it since pinning.
-        const preferred = first ? { x: first.x, y: Math.max(...parents.map(node => node.y + node.height)) + GAP }
-          : existing ? { x: existing.x - dimensions.width - LINE_GAP, y: existing.y + (existing.height - inputs.length * dimensions.height - (inputs.length - 1) * GAP) / 2 } : undefined
-        parent = { kind: 'image', input: true, ...(input.sourceImage ? { upstream: input.sourceImage } : {}), id: crypto.randomUUID(),
-          ...this.freePoint(dimensions, preferred, nodes, !!preferred), ...dimensions, result: inputRef }
+        const savedInput = preservedImages?.get('in:' + locatorKey(ref.runId, input.assetId))
+        if (savedInput && sameAssetContent(savedInput.result.items[0], input)) {
+          parent = { kind: 'image', input: true, ...(input.sourceImage ? { upstream: input.sourceImage } : {}),
+            id: savedInput.id, x: savedInput.x, y: savedInput.y, width: savedInput.width, height: savedInput.height, result: inputRef }
+        } else {
+          const dimensions = { width: 210, height: 158 }, first = parents[0]
+          // When an already-placed result gains its own parents, grow the lineage to its left.
+          // Preserve the existing node's position even if the user has dragged it since pinning.
+          const preferred = first ? { x: first.x, y: Math.max(...parents.map(node => node.y + node.height)) + GAP }
+            : existing ? { x: existing.x - dimensions.width - LINE_GAP, y: existing.y + (existing.height - inputs.length * dimensions.height - (inputs.length - 1) * GAP) / 2 } : undefined
+          parent = { kind: 'image', input: true, ...(input.sourceImage ? { upstream: input.sourceImage } : {}), id: crypto.randomUUID(),
+            ...this.freePoint(dimensions, preferred, nodes, !!preferred), ...dimensions, result: inputRef }
+        }
         nodes.push(parent)
       }
       parents.push(parent)
@@ -519,21 +938,30 @@ export class CanvasBoard {
       if (known !== undefined && !confirmedMedia(removedNode.result, removedNode.result.items[0], known)) this.removed = null
     }
     let nodes: CanvasNode[] = []
+    const droppedImages = new Map<string, CanvasImage>()
+    const droppedMedia = new Map<string, CanvasMedia>()
     for (const node of state.nodes) {
       if (node.kind === 'media') {
         const known = history.observedResult(node.result.assistantMessageId)
         if (known === undefined) { nodes.push(node); continue }
         const ref = confirmedMedia(node.result, node.result.items[0], known)
         if (ref) nodes.push(JSON.stringify(node.result) === JSON.stringify(ref.result) ? node : { ...node, ...ref })
+        else droppedMedia.set(mediaNodeKey(node), node)
         continue
       }
       if (node.kind !== 'image' || node.result.presentation !== 'generated-image') { nodes.push(node); continue }
       const known = history.observedResult(node.result.assistantMessageId)
       if (known === undefined) { nodes.push(node); continue } // A paged-out message retains its last verified card.
-      if (known?.runId !== node.result.runId || known.presentation !== 'generated-image' || !known.items.some(item => item.kind === 'image')) continue
+      if (known?.runId !== node.result.runId || known.presentation !== 'generated-image' || !known.items.some(item => item.kind === 'image')) {
+        droppedImages.set((node.input ? 'in:' : 'out:') + locatorKey(node.result.runId, node.result.items[0].assetId), node)
+        continue
+      }
       const asset = (node.input ? known.imageInputs : known.items)?.find(item => item.assetId === node.result.items[0].assetId)
       const ref = asset && imageReference(known, asset, this.sessionId, !!node.input)
-      if (!ref || !asset || (!node.input && !isGeneratedImageOutput(known,asset)) || !sameAssetContent(node.result.items[0], ref.items[0])) continue
+      if (!ref || !asset || (!node.input && !isGeneratedImageOutput(known,asset)) || !sameAssetContent(node.result.items[0], ref.items[0])) {
+        droppedImages.set((node.input ? 'in:' : 'out:') + locatorKey(node.result.runId, node.result.items[0].assetId), node)
+        continue
+      }
       const upstream = node.input ? asset?.sourceImage : undefined
       nodes.push(JSON.stringify(node.result) === JSON.stringify(ref) && JSON.stringify(node.upstream) === JSON.stringify(upstream)
         ? node : { ...node, result: ref, upstream })
@@ -548,7 +976,7 @@ export class CanvasBoard {
       const candidate = [...nodes]
       const existing = candidate.find((n): n is CanvasImage => n.kind === 'image' && !n.input && sameImage(n.result, ref))
       if (existing && !sameAssetContent(existing.result.items[0], ref.items[0])) continue
-      this.placeImage(candidate, ref, undefined, undefined, hidden)
+      this.placeImage(candidate, ref, undefined, undefined, hidden, droppedImages)
       if (candidate.length > MAX_CANVAS_NODES) { omittedImages++; continue }
       nodes = candidate
     }
@@ -560,7 +988,11 @@ export class CanvasBoard {
       const ref = mediaReference(result, item, this.sessionId)
       if (!ref) continue
       if (nodes.length >= MAX_CANVAS_NODES) { omittedMedia++; continue }
-      nodes.push(this.mediaNode(ref, nodes)); placed.add(key)
+      const savedMedia = droppedMedia.get(key)
+      const nextMedia = savedMedia && sameAssetContent(savedMedia.result.items[0], ref.result.items[0])
+        ? { kind: 'media' as const, id: savedMedia.id, x: savedMedia.x, y: savedMedia.y, width: savedMedia.width, height: savedMedia.height, ...ref }
+        : this.mediaNode(ref, nodes)
+      nodes.push(nextMedia); placed.add(key)
     }
     const changed = nodes.length !== state.nodes.length || nodes.some((node, i) => state.nodes[i] !== node)
     if (!changed && state.omittedImages === omittedImages && state.omittedMedia === omittedMedia) { if (hadPreview) this.notify(); return }
@@ -646,8 +1078,11 @@ export class CanvasBoard {
   }
   move(id: string, point: CanvasPoint): void {
     const { nodes } = this.snapshot()
-    if (finite(point.x) && finite(point.y) && nodes.some(n => n.id === id && (n.x !== point.x || n.y !== point.y)))
-      this.update({ nodes: nodes.map(n => n.id === id ? { ...n, x: point.x, y: point.y } : n) })
+    const target = nodes.find(n => n.id === id)
+    if (finite(point.x) && finite(point.y) && target && (target.x !== point.x || target.y !== point.y)) {
+      if (target.kind === 'image-frame') this.rememberFramePosition(id, point)
+      this.update({ nodes: nodes.map(n => n.id === id ? { ...n, x: point.x, y: point.y } : n), manualCamera: true })
+    }
   }
   setCamera(camera: CanvasCamera, automatic = false): void {
     const state = this.snapshot(), old = state.camera, next = readCamera(camera)
@@ -657,9 +1092,10 @@ export class CanvasBoard {
     const state = this.snapshot(), index = state.nodes.findIndex(n => n.id === id)
     if (index === -1) return
     const node = state.nodes[index]
+    if (node.kind === 'image-frame' && !isRemovableImageFrame(node)) return
     this.removed = { node, index }
     const hidden = new Set(state.hiddenImages)
-    if (node.kind === 'image-frame') hidden.add(node.id)
+    if (node.kind === 'image-frame') { hidden.add(node.id); this.framePositions.delete(node.id) }
     if (node.kind === 'media') hidden.add(mediaNodeKey(node))
     if (node.kind === 'image') {
       hidden.add(locatorKey(node.result.runId, node.result.items[0].assetId))
@@ -673,6 +1109,7 @@ export class CanvasBoard {
     const state = this.snapshot()
     const { node, index } = saved
     let restored = node
+    if (node.kind === 'image-frame' && state.nodes.some(other => other.id === node.id)) { this.removed = null; return }
     if (node.kind === 'media') {
       const key = mediaNodeKey(node), known = this.projection?.observedResult(node.result.assistantMessageId)
       if (state.nodes.some(other => other.kind === 'media' && mediaNodeKey(other) === key)) { this.removed = null; return }
@@ -693,7 +1130,7 @@ export class CanvasBoard {
     this.capacity()
     const nodes = [...state.nodes]; nodes.splice(index, 0, restored); this.removed = null
     const hidden = new Set(state.hiddenImages)
-    if (node.kind === 'image-frame') hidden.delete(node.id)
+    if (node.kind === 'image-frame') { hidden.delete(node.id); this.rememberFramePosition(node.id, { x: node.x, y: node.y }) }
     if (node.kind === 'media') hidden.delete(mediaNodeKey(node))
     if (node.kind === 'image') {
       hidden.delete(locatorKey(node.result.runId, node.result.items[0].assetId))
@@ -704,8 +1141,14 @@ export class CanvasBoard {
   arrange(): void {
     const { nodes } = this.snapshot()
     if (!nodes.length) return
-    const cols = Math.ceil(Math.sqrt(nodes.length)), width = Math.max(...nodes.map(n => n.width)) + GAP, height = Math.max(...nodes.map(n => n.height)) + GAP
-    this.update({ nodes: nodes.map((node, index) => ({ ...node, x: (index % cols) * width, y: Math.floor(index / cols) * height })) })
+    const positions = computeArrangedPositions(nodes)
+    const arranged = nodes.map(node => {
+      const point = positions.get(node.id)
+      if (!point) return node
+      if (node.kind === 'image-frame') this.rememberFramePosition(node.id, point)
+      return { ...node, x: point.x, y: point.y }
+    })
+    this.update({ nodes: arranged, manualCamera: true })
   }
 }
 

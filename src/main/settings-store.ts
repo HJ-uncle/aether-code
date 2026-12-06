@@ -11,7 +11,7 @@ import { DEFAULT_SETTINGS, type AppSettings } from '../shared/ipc'
 import { normalizeAccentHex } from '../shared/accent-color'
 import { defaultGraphicsMode, isGraphicsMode, isVisualEffects } from '../shared/graphics'
 import { validateRemoteWorkspaceRoot } from './engine/remote-workspace'
-import { mergeImageDelegateSettings } from '../shared/image-delegate-setting'
+import { mergeImageDelegateSettings, mergeMediaDelegateSettings } from '../shared/image-delegate-setting'
 import { remoteServiceUrl } from '../shared/remote-service-url'
 
 // Only the current service's resolved path is exposed through AppSettings/IPC.
@@ -75,6 +75,9 @@ export function getSettings(): AppSettings {
     workspaceRoots = storedRoots(remoteWorkspaceRoots, legacy)
     cache = { ...defaults, ...raw, remoteWorkspaceRoot: raw.engineMode === 'remote' ? workspaceRoots.get(serviceKey(raw.remoteBaseUrl)) ?? '' : '' }
     cache.imageDelegates = mergeImageDelegateSettings(raw.imageDelegates, {}, false)
+    cache.videoDelegates = mergeMediaDelegateSettings(raw.videoDelegates, {}, false, '视频模型')
+    cache.audioTtsDelegates = mergeMediaDelegateSettings(raw.audioTtsDelegates, {}, false, '配音模型')
+    cache.audioTranscriptionDelegates = mergeMediaDelegateSettings(raw.audioTranscriptionDelegates, {}, false, '转写模型')
     cache.customAccentColor =
       normalizeAccentHex(raw.customAccentColor) ?? DEFAULT_SETTINGS.customAccentColor
     cache.graphicsMode = isGraphicsMode(raw.graphicsMode) ? raw.graphicsMode : defaults.graphicsMode
@@ -103,6 +106,9 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   }
   const current = getSettings(), next = { ...current, ...patch, remoteWorkspaceRoot: current.remoteWorkspaceRoot }
   if (patch.imageDelegates !== undefined) next.imageDelegates = mergeImageDelegateSettings(patch.imageDelegates, current.imageDelegates)
+  if (patch.videoDelegates !== undefined) next.videoDelegates = mergeMediaDelegateSettings(patch.videoDelegates, current.videoDelegates, true, '视频模型')
+  if (patch.audioTtsDelegates !== undefined) next.audioTtsDelegates = mergeMediaDelegateSettings(patch.audioTtsDelegates, current.audioTtsDelegates, true, '配音模型')
+  if (patch.audioTranscriptionDelegates !== undefined) next.audioTranscriptionDelegates = mergeMediaDelegateSettings(patch.audioTranscriptionDelegates, current.audioTranscriptionDelegates, true, '转写模型')
   let nextRoots = workspaceRoots
   if (next.engineMode !== current.engineMode || next.remoteBaseUrl !== current.remoteBaseUrl || patch.remoteWorkspaceRoot !== undefined) {
     next.remoteWorkspaceRoot = workspaceRootForConnection(next.engineMode, next.remoteBaseUrl, patch.remoteWorkspaceRoot)

@@ -185,7 +185,8 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
       aria-label={ariaLabel}
       ref={ref}
       style={{ left: pos.left, top: pos.top, zIndex: overlay.zIndex }}
-      // 菜单自身的按下事件不该冒泡给 document 的关闭监听
+      // 菜单自身的按下事件不该冒泡给宿主或 document 的关闭监听
+      onPointerDown={(event) => event.stopPropagation()}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         // Submenus are React descendants but have their own keyboard surface.
@@ -367,6 +368,7 @@ function SubmenuPanel({
       role="menu"
       aria-label={label}
       style={{ ...(pos ?? { left: anchor.right + 2, top: anchor.top - 4, visibility: 'hidden' }), zIndex: overlay.zIndex }}
+      onPointerDown={(event) => event.stopPropagation()}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (motionState === 'closing' || event.defaultPrevented || event.nativeEvent.isComposing || navigateMenu(event, ref.current)) return

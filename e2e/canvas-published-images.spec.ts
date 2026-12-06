@@ -358,3 +358,106 @@ test('独立出图和无来源旧历史不串线；从中间原图改两版时�
   expect(images(replay.board)).toHaveLength(6)
   expect(edges(replay.board)).toEqual(expected)
 })
+
+test('仅拖动排版或整理后重启，保留卡片坐标与视野，且续接消息换 ID 回放不丢失排版', () => {
+  const { board, history, disk } = create()
+  show(board, history, message(draw), message(edit), message(mix))
+  const cat = find(board, 'cat')
+  const turtle = find(board, 'turtle')
+  const mixNode = find(board, 'mix')
+  const bottle = find(board, 'bottle')
+  board.move(cat.id, { x: 40, y: 120 })
+  board.move(turtle.id, { x: 410, y: 120 })
+  board.move(bottle.id, { x: 410, y: 420 })
+  board.move(mixNode.id, { x: 780, y: 260 })
+  expect(board.snapshot().manualCamera).toBe(true)
+
+  // Reopen without ever moving the camera away from {0,0,1}: must NOT trigger auto-fit reset.
+  const reopened = create(disk)
+  expect(reopened.board.snapshot().manualCamera).toBe(true)
+  expect(reopened.board.snapshot().fitLineageOnReveal).toBeUndefined()
+
+  // Simulate history replay where continuation renamed rendered message IDs while FinalResult keeps assistantMessageId.
+  const renamed = [draw, edit, mix].map((r, idx) => ({ id: `segment-${idx}-${r.runId}`, finalResult: r }))
+  reopened.history.observe(renamed)
+  reopened.board.syncPublications(reopened.history)
+  expect(find(reopened.board, 'cat')).toMatchObject({ id: cat.id, x: 40, y: 120 })
+  expect(find(reopened.board, 'turtle')).toMatchObject({ id: turtle.id, x: 410, y: 120 })
+  expect(find(reopened.board, 'bottle')).toMatchObject({ id: bottle.id, x: 410, y: 420 })
+  expect(find(reopened.board, 'mix')).toMatchObject({ id: mixNode.id, x: 780, y: 260 })
+
+  // Even if the original message id temporarily reappears without finalResult while the same run is re-delivered on another message,
+  // the arranged coordinates for matching (runId, assetId) stay intact.
+  const shiftedEdit: FinalResult = { ...edit, assistantMessageId: 'msg-edit-v2' }
+  reopened.history.observe([
+    { id: edit.assistantMessageId },
+    { id: draw.assistantMessageId, finalResult: draw },
+    { id: shiftedEdit.assistantMessageId, finalResult: shiftedEdit },
+    { id: mix.assistantMessageId, finalResult: mix }
+  ])
+  reopened.board.syncPublications(reopened.history)
+  expect(find(reopened.board, 'turtle')).toMatchObject({ id: turtle.id, x: 410, y: 120 })
+  expect(find(reopened.board, 'mix')).toMatchObject({ id: mixNode.id, x: 780, y: 260 })
+})
+
+test('自动整理按连线上下文从左到右分层排布，分支不重叠且孤立图/媒体/便签分区置于下方', () => {
+  const { board, history, disk } = create()
+  const branch = image('branch', 4, 'e', [asset('from-turtle', 'b', edit)])
+  const standalone = image('standalone', 5, 'f')
+  const clip = mediaFile('clip', 'video/mp4')
+  const mediaPub: FinalResult = { ...draw, runId: 'run-media', turnId: 'turn-media', assistantMessageId: 'msg-media', publishedAt: 6, presentation: undefined, items: [clip], imageInputs: undefined }
+  show(board, history, ...[draw, edit, mix, branch, standalone, mediaPub].map(message))
+  board.addNote()
+  const noteId = board.snapshot().selection!
+  board.editNote(noteId, '分镜备注')
+
+  // Scramble every node onto the exact same spot before arranging.
+  for (const node of board.snapshot().nodes) board.move(node.id, { x: -300, y: -200 })
+  const orderBefore = board.snapshot().nodes.map((n) => n.id)
+
+  board.arrange()
+  const nodes = board.snapshot().nodes
+  expect(nodes.map((n) => n.id)).toEqual(orderBefore)
+
+  const cat = find(board, 'cat')
+  const turtle = find(board, 'turtle')
+  const bottle = find(board, 'bottle')
+  const mixNode = find(board, 'mix')
+  const branchNode = find(board, 'branch')
+  const soloNode = find(board, 'standalone')
+  const mediaNode = mediaNodes(board)[0]
+  const noteNode = nodes.find((n) => n.id === noteId)!
+
+  // Lineage flows left-to-right with enough room for arrows (LINE_GAP = 72).
+  expect(cat.x + cat.width + 72).toBeLessThanOrEqual(turtle.x)
+  expect(turtle.x + turtle.width + 72).toBeLessThanOrEqual(mixNode.x)
+  expect(turtle.x + turtle.width + 72).toBeLessThanOrEqual(branchNode.x)
+  expect(bottle.x + bottle.width + 72).toBeLessThanOrEqual(mixNode.x)
+  // Secondary upload feeding mix is pulled to the layer right before mix (same column as turtle).
+  expect(bottle.x).toBeGreaterThanOrEqual(cat.x + cat.width + 72)
+  // Standalone image, media, and note sit cleanly below the linked workflow band.
+  const workflowBottom = Math.max(
+    cat.y + cat.height,
+    turtle.y + turtle.height,
+    bottle.y + bottle.height,
+    mixNode.y + mixNode.height,
+    branchNode.y + branchNode.height
+  )
+  expect(soloNode.y).toBeGreaterThan(workflowBottom)
+  expect(mediaNode.y).toBeGreaterThan(soloNode.y + soloNode.height)
+  expect(noteNode.y).toBeGreaterThan(mediaNode.y + mediaNode.height)
+
+  // Zero bounding-box overlap between any pair of nodes.
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      const a = nodes[i], b = nodes[j]
+      expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true)
+    }
+  }
+
+  // Arranged positions persist across restart without auto-fit overriding them.
+  const reopened = create(disk)
+  expect(reopened.board.snapshot().manualCamera).toBe(true)
+  expect(reopened.board.snapshot().fitLineageOnReveal).toBeUndefined()
+  expect(reopened.board.snapshot().nodes).toEqual(nodes)
+})

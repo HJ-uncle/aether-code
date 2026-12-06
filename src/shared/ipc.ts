@@ -496,6 +496,12 @@ export interface AppSettings {
   utilityModelId: string
   /** 按引擎和账户保存用户手选的出图连接 ID；没有有效偏好时，从当前配置自动确定默认项。 */
   imageDelegates: Record<string, string>
+  /** 按引擎和账户保存用户手选的默认视频连接 ID（画布新建视频节点时预选）。 */
+  videoDelegates: Record<string, string>
+  /** 按引擎和账户保存用户手选的默认音频配音（TTS）连接 ID（画布新建旁白节点时预选）。 */
+  audioTtsDelegates: Record<string, string>
+  /** 按引擎和账户保存用户手选的默认音频转写（STT）连接 ID（画布新建转写节点时预选）。 */
+  audioTranscriptionDelegates: Record<string, string>
   /**
    * 思考档位偏好（会话无关，跨会话沿用）。
    *
@@ -570,6 +576,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   subagentModelId: '',
   utilityModelId: '',
   imageDelegates: {},
+  videoDelegates: {},
+  audioTtsDelegates: {},
+  audioTranscriptionDelegates: {},
   thinkingMode: 'low',
   lastFolder: '',
   appearance: 'system',

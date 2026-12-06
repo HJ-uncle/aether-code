@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react'
 import {
-  isAudioModel,
+  isAudioTranscriptionModel,
+  isAudioTtsModel,
   isChatModel,
   isImageModel,
   isVideoModel,
@@ -9,6 +10,12 @@ import {
   type VideoMediaConfig,
   type VideoOperation
 } from '@shared/model-kind'
+import { useApp } from '@renderer/core/app-context'
+import {
+  resolveAudioTranscriptionDelegate,
+  resolveAudioTtsDelegate,
+  resolveVideoDelegate
+} from '@renderer/core/engine/image-delegate'
 import { formatMediaExtraParams, parseMediaExtraParams } from '@renderer/core/engine/model-form'
 import { isSelectableModel } from '@renderer/core/engine/model-selection'
 import { refreshModels, useModels } from '@renderer/core/engine/model-store'
@@ -44,7 +51,7 @@ import {
   type TimelineAudioTrack,
   type TimelineClipSlot
 } from '@renderer/core/engine/media'
-import { getEngineSource, isRemoteEngine } from '@renderer/core/engine/source'
+import { getEngineSource, getEngineStorageKey, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { toast } from '@renderer/core/toast'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Icon } from '@renderer/ui/icons'
@@ -118,20 +125,14 @@ export function CanvasMediaWorkflow({
   onConsumedImport,
   onClose
 }: CanvasMediaWorkflowProps): JSX.Element {
+  const { settings } = useApp()
+  const storage = useSyncExternalStore(subscribeEngineSource, getEngineStorageKey)
   const { models, loaded: modelsLoaded } = useModels()
   const chatModels = useMemo(() => models.filter(m => m.isEnabled && isSelectableModel(m) && isChatModel(m)), [models])
   const imageModels = useMemo(() => models.filter(m => m.isEnabled && isSelectableModel(m) && isImageModel(m)), [models])
   const videoModels = useMemo(() => models.filter(m => m.isEnabled && isSelectableModel(m) && isVideoModel(m)), [models])
-  const ttsModels = useMemo(() => models.filter(m => {
-    if (!m.isEnabled || !isSelectableModel(m) || !isAudioModel(m)) return false
-    const cfg = m.mediaConfig as AudioMediaConfig | null | undefined
-    return cfg?.protocol !== 'openai-audio-transcription'
-  }), [models])
-  const transcriptionModels = useMemo(() => models.filter(m => {
-    if (!m.isEnabled || !isSelectableModel(m) || !isAudioModel(m)) return false
-    const cfg = m.mediaConfig as AudioMediaConfig | null | undefined
-    return cfg?.protocol === 'openai-audio-transcription'
-  }), [models])
+  const ttsModels = useMemo(() => models.filter(m => m.isEnabled && isSelectableModel(m) && isAudioTtsModel(m)), [models])
+  const transcriptionModels = useMemo(() => models.filter(m => m.isEnabled && isSelectableModel(m) && isAudioTranscriptionModel(m)), [models])
 
   const [tab, setTab] = useState<'graph' | 'timeline' | 'exports'>('graph')
   const [loading, setLoading] = useState(true)
@@ -401,9 +402,9 @@ export function CanvasMediaWorkflow({
   const addNode = async (kind: MediaNodeKind): Promise<void> => {
     if (!graph || mutationBusy) return
     const count = nodes.filter(n => n.kind === kind).length + 1
-    const defaultVideoModel = videoModels[0]
-    const defaultTtsModel = ttsModels[0]
-    const defaultSttModel = transcriptionModels[0]
+    const defaultVideoModel = resolveVideoDelegate(settings, storage, models)
+    const defaultTtsModel = resolveAudioTtsDelegate(settings, storage, models)
+    const defaultSttModel = resolveAudioTranscriptionDelegate(settings, storage, models)
     const node: MediaGraphNode = {
       id: nextId(kind),
       kind,

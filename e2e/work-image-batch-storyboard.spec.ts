@@ -756,6 +756,8 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await send(w, requests.failure)
     await wire('failure', 1, [])
     await expect(place(w, 1, 'running')).toBeVisible()
+    await expect(place(w, 1, 'running').getByRole('button', { name: '从画布移除', exact: true })).toHaveCount(0)
+    await expect(place(w, 2, 'queued').getByRole('button', { name: '从画布移除', exact: true })).toHaveCount(0)
     upstream.release(scenes.failure[0])
     await wire('failure', 2, [source('failure', 1)])
     await expect(place(w, 2, 'running')).toBeVisible()
@@ -771,7 +773,18 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(unfinished(w)).toHaveCount(0)
     await expect(place(w, 2, 'failed')).toBeVisible()
     await expect(place(w, 2, 'failed')).toContainText(/失败|未能/)
+    await expect(place(w, 3, 'skipped')).toBeVisible()
     await shot(w, '04-partial-success')
+    // Terminal failed/skipped frames can be removed via card button or context menu, and undone.
+    await place(w, 2, 'failed').click({ position: { x: 12, y: 16 } })
+    await place(w, 2, 'failed').getByRole('button', { name: '从画布移除', exact: true }).click()
+    await expect(place(w, 2, 'failed')).toHaveCount(0)
+    await board(w).getByRole('button', { name: '撤销移除', exact: true }).click()
+    await expect(place(w, 2, 'failed')).toBeVisible()
+    await place(w, 3, 'skipped').click({ button: 'right', position: { x: 12, y: 16 } })
+    await w.getByRole('menuitem', { name: '从画布移除', exact: true }).click()
+    await expect(place(w, 3, 'skipped')).toHaveCount(0)
+    await blank(w)
     expect(upstream.wires.filter((r) => r.scenario === 'failure').map((r) => r.frame)).toEqual([
       1, 2
     ])
@@ -787,6 +800,8 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await showCanvas(restored)
     await expect(tiles(restored, 'image')).toHaveCount(8)
     await expect(unfinished(restored)).toHaveCount(0)
+    await expect(place(restored, 2, 'failed')).toBeVisible()
+    await expect(place(restored, 3, 'skipped')).toHaveCount(0)
     await expect.poll(() => arrowLinks(restored)).toEqual(links)
     const history = publications(await snap(restored, session))
     expect(
@@ -937,6 +952,44 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
       await expect(detailRow(referenceDetails, label)).toHaveCount(0)
     }
     await blank(restored)
+    // Context menu opened on a canvas image must close on outside canvas click or canvas wheel.
+    const menuSurface = restored.getByRole('menu', { name: '画布图片操作', exact: true })
+    await originalNode(restored, parents[0]).click({ button: 'right', position: { x: 18, y: 18 } })
+    await expect(menuSurface).toBeVisible()
+    await blank(restored)
+    await expect(menuSurface).toHaveCount(0)
+
+    await originalNode(restored, parents[0]).click({ button: 'right', position: { x: 18, y: 18 } })
+    await expect(menuSurface).toBeVisible()
+    const vpBox = await board(restored).locator('.session-canvas__viewport').boundingBox()
+    if (!vpBox) throw new Error('Missing canvas viewport bounds')
+    await restored.mouse.move(vpBox.x + 24, vpBox.y + 80)
+    await restored.mouse.wheel(0, -120)
+    await expect(menuSurface).toHaveCount(0)
+
+    // Auto-arrange orders linked frames left-to-right with zero overlap.
+    await board(restored).getByRole('button', { name: '整理排列', exact: true }).click()
+    const arrangedRects = await board(restored).evaluate((root) =>
+      [...root.querySelectorAll<HTMLElement>('[data-node-id]')].map((el) => ({
+        id: el.dataset.nodeId ?? '',
+        x: parseFloat(el.style.left),
+        y: parseFloat(el.style.top),
+        w: parseFloat(el.style.width),
+        h: parseFloat(el.style.height)
+      }))
+    )
+    for (let i = 0; i < arrangedRects.length; i++) {
+      for (let j = i + 1; j < arrangedRects.length; j++) {
+        const a = arrangedRects[i], b = arrangedRects[j]
+        expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true)
+      }
+    }
+    const seqIds = await Promise.all(seq.items.map((item) => nodeId(originalNode(restored, item))))
+    const rectById = new Map(arrangedRects.map((r) => [r.id, r]))
+    expect(rectById.get(seqIds[0])!.x + rectById.get(seqIds[0])!.w).toBeLessThan(rectById.get(seqIds[1])!.x)
+    expect(rectById.get(seqIds[1])!.x + rectById.get(seqIds[1])!.w).toBeLessThan(rectById.get(seqIds[2])!.x)
+    expect(rectById.get(seqIds[1])!.x + rectById.get(seqIds[1])!.w).toBeLessThan(rectById.get(mergedId)!.x)
+    expect(rectById.get(uploadedId)!.x + rectById.get(uploadedId)!.w).toBeLessThan(rectById.get(mergedId)!.x)
     const sourceMsg = work(restored)
       .getByRole('article', { name: '用户消息', exact: true })
       .filter({ hasText: requests.branch })

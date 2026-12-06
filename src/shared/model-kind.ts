@@ -136,6 +136,28 @@ export function isAudioModel(model: ModelIdentity): boolean {
   return modelKindOf(model) === 'audio'
 }
 
+export type AudioModelRole = 'tts' | 'transcription'
+
+export function audioModelRole(
+  model: ModelIdentity & { mediaConfig?: MediaModelConfig | null }
+): AudioModelRole | null {
+  if (!isAudioModel(model)) return null
+  const cfg = model.mediaConfig as AudioMediaConfig | null | undefined
+  return cfg?.protocol === 'openai-audio-transcription' ? 'transcription' : 'tts'
+}
+
+export function isAudioTtsModel(
+  model: ModelIdentity & { mediaConfig?: MediaModelConfig | null }
+): boolean {
+  return audioModelRole(model) === 'tts'
+}
+
+export function isAudioTranscriptionModel(
+  model: ModelIdentity & { mediaConfig?: MediaModelConfig | null }
+): boolean {
+  return audioModelRole(model) === 'transcription'
+}
+
 export function isMediaModel(model: ModelIdentity): boolean {
   return modelKindOf(model) !== 'chat'
 }

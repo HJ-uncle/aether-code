@@ -34,6 +34,8 @@ const listeners = new Set<() => void>()
 let revision = 0, sequence = 0
 let observing = false, observer: MutationObserver | null = null
 let syncing = false, focusRedirecting = false
+let pointerDownHandled = false, pointerDownReset: number | undefined
+let lastOutsideDismissEvent: Event | null = null
 const blocked = new Set<HTMLElement>()
 
 export function OverlayScope({ id, children }: { id: string; children: ReactNode }) {
@@ -157,11 +159,52 @@ function tabKeydown(event: KeyboardEvent): void {
   }
 }
 
-function outside(event: MouseEvent): void {
+function clearPointerDownHandled(): void {
+  pointerDownHandled = false
+  if (pointerDownReset !== undefined) {
+    window.clearTimeout(pointerDownReset)
+    pointerDownReset = undefined
+  }
+}
+
+function dismissOutside(target: Node | null, event?: Event, skipModal = false): boolean {
   const current = top()
-  if (!current || current.read().closeOnOutside === false || ownsOverlayTarget(current.id, event.target instanceof Node ? event.target : null)) return
+  if (!current || (skipModal && current.read().modal) || current.read().closeOnOutside === false || ownsOverlayTarget(current.id, target)) return false
+  if (event) {
+    lastOutsideDismissEvent = event
+    queueMicrotask(() => { if (lastOutsideDismissEvent === event) lastOutsideDismissEvent = null })
+  }
   current.outsideDismiss = true
   current.read().onClose?.()
+  return true
+}
+
+/** True while dispatching the pointer/mouse event that just closed the top overlay. */
+export function wasDismissedByOverlay(event: Event): boolean {
+  return lastOutsideDismissEvent === event
+}
+
+/** Close the top non-modal overlay when an external surface handles wheel/zoom directly. */
+export function dismissOutsideOverlays(target: Node | null): boolean {
+  return dismissOutside(target, undefined, true)
+}
+
+function outsidePointerDown(event: PointerEvent): void {
+  // Surfaces such as the AI canvas call preventDefault() on pointerdown, which suppresses
+  // the compatibility mousedown event. Handle outside dismissal on pointerdown and skip the
+  // paired mousedown from the same physical press so one click only dismisses one layer.
+  pointerDownHandled = true
+  if (pointerDownReset !== undefined) window.clearTimeout(pointerDownReset)
+  pointerDownReset = window.setTimeout(clearPointerDownHandled, 0)
+  dismissOutside(event.target instanceof Node ? event.target : null, event)
+}
+
+function outsideMouseDown(event: MouseEvent): void {
+  if (pointerDownHandled) {
+    clearPointerDownHandled()
+    return
+  }
+  dismissOutside(event.target instanceof Node ? event.target : null, event)
 }
 
 function focusin(event: FocusEvent): void {
@@ -177,7 +220,8 @@ function observe(): void {
   observing = true
   document.addEventListener('keydown', keydown, true)
   document.addEventListener('keydown', tabKeydown)
-  document.addEventListener('mousedown', outside, true)
+  document.addEventListener('pointerdown', outsidePointerDown, true)
+  document.addEventListener('mousedown', outsideMouseDown, true)
   document.addEventListener('focusin', focusin, true)
   observer = new MutationObserver(syncIsolation)
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert', 'hidden', 'data-motion-state'] })
@@ -218,8 +262,10 @@ function remove(id: string): void {
   if (!layers.size && observing) {
     document.removeEventListener('keydown', keydown, true)
     document.removeEventListener('keydown', tabKeydown)
-    document.removeEventListener('mousedown', outside, true)
+    document.removeEventListener('pointerdown', outsidePointerDown, true)
+    document.removeEventListener('mousedown', outsideMouseDown, true)
     document.removeEventListener('focusin', focusin, true)
+    clearPointerDownHandled()
     observer?.disconnect()
     observer = null
     observing = false

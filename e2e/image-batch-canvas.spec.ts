@@ -203,6 +203,99 @@ test('占位原位换图、保留选区，终止后的其他帧不再显示生�
   expect(restored.snapshot().nodes.map((n) => n.kind)).toEqual(['image'])
 })
 
+test('进行中的帧占位不能误删；失败、取消、未执行帧可移除并可撤销，重放不复活', () => {
+  const { board, storage } = setup()
+  const runningBatch = normalizeImageBatch(
+    {
+      frames: [
+        { index: 1, prompt: 'frame 1', state: 'running', useLastImage: false },
+        { index: 2, prompt: 'frame 2', state: 'queued', useLastImage: true },
+        { index: 3, prompt: 'frame 3', state: 'queued', useLastImage: true }
+      ]
+    },
+    'running'
+  )!
+  board.syncFrames('run-fail', runningBatch)
+  const [f1, f2] = board.snapshot().nodes
+  board.remove(f1.id)
+  board.remove(f2.id)
+  expect(board.snapshot().nodes).toHaveLength(3)
+
+  const terminalBatch = normalizeImageBatch(
+    {
+      frames: [
+        { index: 1, prompt: 'frame 1', state: 'failed', error: '上游超时', useLastImage: false },
+        { index: 2, prompt: 'frame 2', state: 'skipped', useLastImage: true },
+        { index: 3, prompt: 'frame 3', state: 'cancelled', useLastImage: true }
+      ]
+    },
+    'failed'
+  )!
+  board.syncFrames('run-fail', terminalBatch, true)
+  const failed = board.snapshot().nodes.find((n) => n.kind === 'image-frame' && n.index === 1)!
+  const skipped = board.snapshot().nodes.find((n) => n.kind === 'image-frame' && n.index === 2)!
+  const cancelled = board.snapshot().nodes.find((n) => n.kind === 'image-frame' && n.index === 3)!
+
+  board.remove(failed.id)
+  expect(board.snapshot().nodes.map((n) => n.id)).toEqual([skipped.id, cancelled.id])
+  board.undoRemove()
+  expect(board.snapshot().nodes.map((n) => n.id)).toEqual([failed.id, skipped.id, cancelled.id])
+
+  board.remove(failed.id)
+  board.remove(skipped.id)
+  board.remove(cancelled.id)
+  expect(board.snapshot().nodes).toHaveLength(0)
+
+  // Re-syncing the same run or reopening the board must not resurrect removed terminal frames.
+  board.syncFrames('run-fail', terminalBatch, true)
+  expect(board.snapshot().nodes).toHaveLength(0)
+  board.flush()
+  const reopened = new CanvasBoard(storage, 'local', 's')
+  reopened.syncFrames('run-fail', terminalBatch, true)
+  expect(reopened.snapshot().nodes).toHaveLength(0)
+})
+
+test('拖动或整理后的终态帧占位重启重建时保持原坐标，且自动整理按同批帧顺序从左到右排列', () => {
+  const { board, storage } = setup()
+  const terminalBatch = normalizeImageBatch(
+    {
+      frames: [
+        { index: 1, prompt: 'frame 1', state: 'failed', error: '失败', useLastImage: false },
+        { index: 2, prompt: 'frame 2', state: 'skipped', useLastImage: true },
+        { index: 3, prompt: 'frame 3', state: 'cancelled', useLastImage: true }
+      ]
+    },
+    'failed'
+  )!
+  board.syncFrames('run-pos', terminalBatch, true)
+  const [f1, f2, f3] = board.snapshot().nodes
+  // Scramble order then arrange: batch order must still be f1 -> f2 -> f3 left-to-right.
+  board.move(f1.id, { x: 900, y: 400 })
+  board.move(f2.id, { x: 10, y: 10 })
+  board.move(f3.id, { x: 400, y: 10 })
+  board.arrange()
+  const arranged = board.snapshot().nodes
+  const af1 = arranged.find((n) => n.id === f1.id)!
+  const af2 = arranged.find((n) => n.id === f2.id)!
+  const af3 = arranged.find((n) => n.id === f3.id)!
+  expect(af1.x + af1.width + 72).toBeLessThanOrEqual(af2.x)
+  expect(af2.x + af2.width + 72).toBeLessThanOrEqual(af3.x)
+
+  // Manual move of a frame persists in framePositions and restores upon reopen + syncFrames.
+  board.move(f2.id, { x: 555, y: 333 })
+  board.flush()
+  const reopened = new CanvasBoard(storage, 'local', 's')
+  expect(reopened.snapshot().nodes).toHaveLength(0)
+  expect(reopened.snapshot().manualCamera).toBe(true)
+  reopened.syncFrames('run-pos', terminalBatch, true)
+  const restoredF1 = reopened.snapshot().nodes.find((n) => n.id === f1.id)!
+  const restoredF2 = reopened.snapshot().nodes.find((n) => n.id === f2.id)!
+  const restoredF3 = reopened.snapshot().nodes.find((n) => n.id === f3.id)!
+  expect({ x: restoredF1.x, y: restoredF1.y }).toEqual({ x: af1.x, y: af1.y })
+  expect({ x: restoredF2.x, y: restoredF2.y }).toEqual({ x: 555, y: 333 })
+  expect({ x: restoredF3.x, y: restoredF3.y }).toEqual({ x: af3.x, y: af3.y })
+})
+
 test('从派生分支打开原图，向前再向后不会跳去兄弟分支；一张独立图永远只有自身', () => {
   const { board, show } = setup()
   const fork: FinalResult = {

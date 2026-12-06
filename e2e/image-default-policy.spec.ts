@@ -1,8 +1,17 @@
 // Exercise the user-visible default, the connection used on the wire, and optional-tool compatibility without a provider.
 import { expect, test } from '@playwright/test'
 import {
+  canDelegateAudioTranscription,
+  canDelegateAudioTts,
+  canDelegateVideo,
+  resolveAudioTranscriptionDelegate,
+  resolveAudioTtsDelegate,
+  resolveDefaultAudioTranscriptionModel,
+  resolveDefaultAudioTtsModel,
   resolveDefaultImageModel,
-  resolveImageDelegate
+  resolveDefaultVideoModel,
+  resolveImageDelegate,
+  resolveVideoDelegate
 } from '../src/renderer/src/core/engine/image-delegate'
 import {
   canOfferImageDelegation,
@@ -135,4 +144,92 @@ test('自动出图不阻断旧引擎的纯文字回合；切源重新确认，�
     else Reflect.deleteProperty(globalThis, 'window')
     publishEngineSource({ mode: 'embedded', baseUrl: '', phase: 'idle' })
   }
+})
+
+test('视频与音频（配音/转写）默认模型：独立手选、按创建时间稳定回退、协议变更与全部停用语义一致', () => {
+  const v1 = row('vid-1', 1, {
+    provider: 'fal',
+    modelId: 'minimax-h3-image-to-video',
+    modelKind: 'video',
+    mediaConfig: { protocol: 'fal-queue', operation: 'image-to-video' }
+  })
+  const v2 = row('vid-2', 2, {
+    provider: 'fal',
+    modelId: 'veo3.1-text-to-video',
+    modelKind: 'video',
+    mediaConfig: { protocol: 'fal-queue', operation: 'text-to-video' }
+  })
+  const tts1 = row('tts-1', 1, {
+    provider: 'elevenlabs',
+    modelId: 'eleven_multilingual_v2',
+    modelKind: 'audio',
+    mediaConfig: { protocol: 'elevenlabs-tts', operation: 'text-to-speech' }
+  })
+  const tts2 = row('tts-2', 2, {
+    provider: 'elevenlabs',
+    modelId: 'eleven_flash_v2_5',
+    modelKind: 'audio',
+    mediaConfig: { protocol: 'elevenlabs-tts', operation: 'text-to-speech' }
+  })
+  const stt1 = row('stt-1', 1, {
+    provider: 'openai',
+    modelId: 'whisper-1',
+    modelKind: 'audio',
+    mediaConfig: { protocol: 'openai-audio-transcription', operation: 'audio-transcription' }
+  })
+  const stt2 = row('stt-2', 2, {
+    provider: 'openai',
+    modelId: 'gpt-4o-transcribe',
+    modelKind: 'audio',
+    mediaConfig: { protocol: 'openai-audio-transcription', operation: 'audio-transcription' }
+  })
+  const catalog = [chat, first, v2, v1, tts2, tts1, stt2, stt1]
+
+  expect(canDelegateVideo(v1)).toBe(true)
+  expect(canDelegateAudioTts(tts1)).toBe(true)
+  expect(canDelegateAudioTts(stt1)).toBe(false)
+  expect(canDelegateAudioTranscription(stt1)).toBe(true)
+  expect(canDelegateAudioTranscription(tts1)).toBe(false)
+
+  // 未显式选择时按创建时间稳定选最早项，且视频/配音/转写互不干扰
+  expect(resolveDefaultVideoModel({ videoDelegates: {} }, 'remote', catalog)?.id).toBe('vid-1')
+  expect(resolveVideoDelegate({ videoDelegates: {} }, 'remote', catalog)?.id).toBe('vid-1')
+  expect(resolveDefaultAudioTtsModel({ audioTtsDelegates: {} }, 'remote', catalog)?.id).toBe('tts-1')
+  expect(resolveAudioTtsDelegate({ audioTtsDelegates: {} }, 'remote', catalog)?.id).toBe('tts-1')
+  expect(
+    resolveDefaultAudioTranscriptionModel({ audioTranscriptionDelegates: {} }, 'remote', catalog)?.id
+  ).toBe('stt-1')
+  expect(
+    resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: {} }, 'remote', catalog)?.id
+  ).toBe('stt-1')
+
+  // 手选优先且按账户/引擎隔离
+  expect(resolveVideoDelegate({ videoDelegates: { remote: 'vid-2' } }, 'remote', catalog)?.id).toBe('vid-2')
+  expect(resolveVideoDelegate({ videoDelegates: { remote: 'vid-2' } }, 'other', catalog)?.id).toBe('vid-1')
+  expect(resolveAudioTtsDelegate({ audioTtsDelegates: { remote: 'tts-2' } }, 'remote', catalog)?.id).toBe('tts-2')
+  expect(
+    resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: { remote: 'stt-2' } }, 'remote', catalog)?.id
+  ).toBe('stt-2')
+
+  // 原先手选的配音模型被编辑改为转写协议后，TTS 默认自动回退，不能误用转写模型
+  const convertedToStt = {
+    ...tts2,
+    mediaConfig: { protocol: 'openai-audio-transcription' as const, operation: 'audio-transcription' as const }
+  }
+  expect(
+    resolveDefaultAudioTtsModel({ audioTtsDelegates: { remote: 'tts-2' } }, 'remote', [tts1, convertedToStt])?.id
+  ).toBe('tts-1')
+  expect(
+    resolveAudioTtsDelegate({ audioTtsDelegates: { remote: 'tts-2' } }, 'remote', [tts1, convertedToStt])?.id
+  ).toBe('tts-1')
+
+  // 全部停用/密钥不可用时：设置页保留默认标记，画布调用解析返回 undefined
+  const offV1 = { ...v1, isEnabled: false }
+  const brokenV2 = { ...v2, credentialStatus: 'unavailable' as const }
+  expect(resolveDefaultVideoModel({ videoDelegates: { remote: 'vid-2' } }, 'remote', [offV1, brokenV2])?.id).toBe('vid-2')
+  expect(resolveVideoDelegate({ videoDelegates: { remote: 'vid-2' } }, 'remote', [offV1, brokenV2])).toBeUndefined()
+
+  const offStt = { ...stt1, isEnabled: false }
+  expect(resolveDefaultAudioTranscriptionModel({ audioTranscriptionDelegates: {} }, 'remote', [offStt])?.id).toBe('stt-1')
+  expect(resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: {} }, 'remote', [offStt])).toBeUndefined()
 })
