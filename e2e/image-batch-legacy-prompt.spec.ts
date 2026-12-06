@@ -5,7 +5,7 @@ import type { EngineFileChange } from '../src/shared/ipc'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatMessage, ToolActivity } from '../src/renderer/src/core/engine/useChat'
 import { replayMessages } from '../src/renderer/src/core/engine/chat-history'
-import { imageToolTiming, imageTurnDetails, legacyImagePrompt } from '../src/renderer/src/features/canvas/legacy-image-prompts'
+import { imageToolTiming, imageTurnDetails, imageUsedModel, legacyImagePrompt } from '../src/renderer/src/features/canvas/legacy-image-prompts'
 
 const item: FinalResultItem = {
   id: 'p',
@@ -198,4 +198,51 @@ test('本轮耗时和 Token 分别验证，缺失数据不借用别的分段或�
     .toBeUndefined()
   expect(imageTurnDetails([known, { ...early, run: { ...run, status: 'running', version: 3, startedAt: 1000 } }], result))
     .toMatchObject({ durationMs: undefined, tokens: 37, partialTokens: true })
+})
+
+test('使用模型优先读持久化记录，旧图按直出与委托安全回退且不误报对话模型', () => {
+  expect(
+    imageUsedModel(
+      { ...result, imageModel: { modelId: 'gpt-image-1', displayName: '高清出图', imageHostModel: 'gpt-4.1' } },
+      []
+    )
+  ).toEqual({ label: '高清出图', title: '模型 ID：gpt-image-1 · 宿主模型：gpt-4.1' })
+  expect(imageUsedModel({ ...result, imageModel: { modelId: 'gpt-image-1' } }, [])).toEqual({ label: 'gpt-image-1' })
+
+  const catalog = [
+    { id: 'chat-conn', modelId: 'shared-slug', displayName: '普通对话' },
+    { id: 'img-conn', modelId: 'shared-slug', displayName: '专属图像', imageHostModel: 'gpt-4.1' }
+  ]
+  const delegatedMsg = {
+    ...message,
+    modelId: 'regular-chat',
+    run: {
+      ...run,
+      modelId: 'chat-conn',
+      actualModelId: 'regular-chat',
+      requestConfig: { imageGenerationModelRef: 'img-conn' }
+    }
+  }
+  expect(imageUsedModel(result, [delegatedMsg], catalog)).toEqual({
+    label: '专属图像',
+    title: '模型 ID：shared-slug · 宿主模型：gpt-4.1'
+  })
+  // Deleted/unmatched delegated image connection never falls back to the chat model
+  expect(imageUsedModel(result, [delegatedMsg], [catalog[0]])).toBeUndefined()
+
+  const directMsg = {
+    ...message,
+    modelId: 'gpt-image-1',
+    run: {
+      ...run,
+      modelId: 'img-conn',
+      actualModelId: 'gpt-image-1',
+      requestConfig: { modelKind: 'image' as const }
+    }
+  }
+  expect(imageUsedModel(result, [directMsg], catalog)).toEqual({
+    label: '专属图像',
+    title: '模型 ID：shared-slug · 宿主模型：gpt-4.1'
+  })
+  expect(imageUsedModel(result, [directMsg], [])).toEqual({ label: 'gpt-image-1' })
 })

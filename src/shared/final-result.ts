@@ -28,6 +28,12 @@ export interface FinalResultItem {
   kind: 'image' | 'file'
 }
 
+export interface FinalResultImageModel {
+  modelId: string
+  displayName?: string
+  imageHostModel?: string
+}
+
 export interface FinalResult {
   schemaVersion: 1
   /** The engine created an original image for this turn. */
@@ -40,6 +46,8 @@ export interface FinalResult {
   items: FinalResultItem[]
   /** Ordered, immutable inputs to the edit. They are not additional deliverables. */
   imageInputs?: FinalResultItem[]
+  /** Actual image model used to generate this turn's images (persisted for direct and delegated runs). */
+  imageModel?: FinalResultImageModel
   publishedAt: number
 }
 
@@ -106,6 +114,19 @@ export function normalizeFinalResult(value: unknown): FinalResult | undefined {
   if (rawInputs !== undefined && !imageInputs) return undefined
   const pool = new Set(imageInputs?.map(i => i.assetId))
   if (items.some(item => item.imageFrame?.inputAssetIds.some(id => !pool.has(id)))) return undefined
+  let imageModel: FinalResultImageModel | undefined
+  if (value.imageModel !== undefined) {
+    const raw = value.imageModel
+    const shortId = (v: unknown): v is string => identity(v) && v.trim().length > 0 && v.length <= 256
+    if (value.presentation !== 'generated-image' || !record(raw) || !shortId(raw.modelId) ||
+      (raw.displayName !== undefined && !shortId(raw.displayName)) ||
+      (raw.imageHostModel !== undefined && !shortId(raw.imageHostModel))) return undefined
+    imageModel = {
+      modelId: raw.modelId.trim(),
+      ...(raw.displayName !== undefined ? { displayName: raw.displayName.trim() } : {}),
+      ...(raw.imageHostModel !== undefined ? { imageHostModel: raw.imageHostModel.trim() } : {})
+    }
+  }
   return { schemaVersion: 1, ...(value.presentation === 'generated-image' ? { presentation: value.presentation } : {}), sessionId: value.sessionId, turnId: value.turnId, runId: value.runId,
-    assistantMessageId: value.assistantMessageId, text: value.text, items, ...(imageInputs?.length ? { imageInputs } : {}), publishedAt: value.publishedAt }
+    assistantMessageId: value.assistantMessageId, text: value.text, items, ...(imageInputs?.length ? { imageInputs } : {}), ...(imageModel ? { imageModel } : {}), publishedAt: value.publishedAt }
 }

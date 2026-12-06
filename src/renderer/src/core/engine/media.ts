@@ -2,7 +2,13 @@
  * Renderer client for session-scoped immutable media assets, durable media jobs,
  * executable media graphs, independent timeline state, and FFmpeg MP4 export.
  */
-import type { EngineFileSaveResult, EngineRequestResult } from '@shared/ipc'
+import type {
+  EngineFileSaveResult,
+  EngineRequestResult,
+  FfmpegInstallProgress,
+  FfmpegInstallResult,
+  FfmpegPickDirectoryResult
+} from '@shared/ipc'
 import type { AudioOperation, VideoOperation } from '@shared/model-kind'
 import { request, upload } from './client'
 import { getEngineSource, getExpectedEngine } from './source'
@@ -199,11 +205,14 @@ export interface SessionMediaGraph {
   updatedAt: number
 }
 
+export type FfmpegResolutionSource = 'override' | 'env' | 'configured' | 'managed' | 'path' | 'discovered'
+
 export interface FfmpegCapabilities {
   available: boolean
   ffmpegPath: string | null
   ffprobePath: string | null
   ffmpegVersion?: string
+  source?: FfmpegResolutionSource
   videoEncoder?: 'libx264' | 'h264_mf' | null
   hasLibx264: boolean
   hasH264?: boolean
@@ -385,6 +394,24 @@ export async function getMediaExportCapabilities(): Promise<FfmpegCapabilities> 
     path: '/media/export/capabilities',
   })
   return unwrap(res, '未能检测 FFmpeg 合成能力')
+}
+
+export function installDesktopFfmpeg(): Promise<FfmpegInstallResult> {
+  return window.aether.engine.installFfmpeg()
+}
+
+export function cancelDesktopFfmpegInstall(): Promise<{ cancelled: boolean }> {
+  return window.aether.engine.cancelFfmpegInstall()
+}
+
+export function pickDesktopFfmpegDirectory(): Promise<FfmpegPickDirectoryResult> {
+  return window.aether.engine.pickFfmpegDirectory()
+}
+
+export function subscribeFfmpegInstallProgress(
+  listener: (progress: FfmpegInstallProgress) => void
+): () => void {
+  return window.aether.engine.onFfmpegInstallProgress(listener)
 }
 
 export async function listMediaExports(sessionId: string): Promise<ExportJobRecord[]> {

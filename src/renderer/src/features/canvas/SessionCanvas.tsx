@@ -4,7 +4,8 @@ import { isImageReferenceMime } from '@shared/model-kind'
 import { formatSize } from '@renderer/core/editor/preview'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { formatElapsedDuration, formatTimestamp } from '../conversation/shared/usage'
-import { imageToolTiming, imageTurnDetails } from './legacy-image-prompts'
+import { imageToolTiming, imageTurnDetails, imageUsedModel, type CanvasModelCatalogEntry } from './legacy-image-prompts'
+import { useModels } from '@renderer/core/engine/model-store'
 import { ContextMenu } from '@renderer/ui/ContextMenu'
 import { CanvasImageViewer } from './CanvasImageViewer'
 import { CanvasPromptInspector, type ImageDetailRow } from './CanvasPromptInspector'
@@ -77,7 +78,12 @@ function NodeImage({ node, setExpanded, onDecode }: { node: CanvasImage; setExpa
 
 const frameLabel = { queued: '等待生成', running: '正在生成', succeeded: '正在载入原图', failed: '未能生成', cancelled: '已取消', skipped: '未执行' } as const
 
-function imageDetails(node: CanvasImage | CanvasImageFrame, size: Size | undefined, messages: readonly ChatMessage[]): ImageDetailRow[] {
+function imageDetails(
+  node: CanvasImage | CanvasImageFrame,
+  size: Size | undefined,
+  messages: readonly ChatMessage[],
+  models: readonly CanvasModelCatalogEntry[]
+): ImageDetailRow[] {
   if (node.kind === 'image-frame') return [
     { label: '帧号', value: `第 ${node.index} 帧` },
     { label: '状态', value: frameLabel[node.state] },
@@ -97,6 +103,8 @@ function imageDetails(node: CanvasImage | CanvasImageFrame, size: Size | undefin
     return rows
   }
   if (!isGeneratedImageOutput(result, item)) return rows
+  const usedModel = imageUsedModel(result, messages, models)
+  if (usedModel) rows.push({ label: '使用模型', value: usedModel.title ? <span title={usedModel.title}>{usedModel.label}</span> : usedModel.label })
   if (frame) rows.push({ label: '帧号', value: `第 ${frame.index} 帧` }, { label: '状态', value: '已生成' })
   const inputs = result.imageInputs ?? []
   if (inputs.length) rows.push({ label: `实际参考图（${inputs.length}）`, value: <ol>{inputs.map(input =>
@@ -359,12 +367,13 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     } else return
     event.preventDefault(); event.stopPropagation()
   }
+  const { models } = useModels()
   const selectedNode = state.nodes.find(n => n.id === state.selection)
   const inspect = selectedNode?.kind === 'image-frame' || selectedNode?.kind === 'image' ? selectedNode : undefined
   const anchor = inspect && (local?.kind === 'node' && local.id === inspect.id ? local.point : inspect)
   const details = useMemo(() => inspect ? imageDetails(inspect,
     inspect.kind === 'image' && decoded?.board === board && decoded.key === imageKey(inspect) ? decoded.size : undefined,
-    messages) : [], [inspect, decoded, board, messages])
+    messages, models) : [], [inspect, decoded, board, messages, models])
   const omitted = [state.omittedImages ? `${state.omittedImages} 张图` : '', state.omittedMedia ? `${state.omittedMedia} 份媒体` : ''].filter(Boolean).join('、')
   const dot = 24 * camera.zoom * 2 ** Math.round(Math.log2(1 / camera.zoom))
   const worldStyle: CSSProperties & { '--canvas-zoom': number } = {

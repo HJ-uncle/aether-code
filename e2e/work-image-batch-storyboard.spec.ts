@@ -133,17 +133,25 @@ async function position(card: Locator): Promise<{ x: number; y: number }> {
 async function blank(p: Page): Promise<void> {
   const pt = await viewport(p).evaluate((el) => {
     const r = el.getBoundingClientRect()
+    const isExposed = (dx: number, dy: number): { x: number; y: number } | null => {
+      const x = r.x + r.width * dx,
+        y = r.y + r.height * dy,
+        h = document.elementFromPoint(x, y)
+      return h &&
+        el.contains(h) &&
+        !h.closest('[data-canvas-node],button,textarea,input,[aria-label="出图提示词"],[aria-label="图片详情"]')
+        ? { x, y }
+        : null
+    }
     for (const dy of [0.21, 0.72, 0.6, 0.36, 0.85])
       for (const dx of [0.33, 0.75, 0.15, 0.8, 0.62]) {
-        const x = r.x + r.width * dx,
-          y = r.y + r.height * dy,
-          h = document.elementFromPoint(x, y)
-        if (
-          h &&
-          el.contains(h) &&
-          !h.closest('[data-canvas-node],button,textarea,input,[aria-label="出图提示词"]')
-        )
-          return { x, y }
+        const hit = isExposed(dx, dy)
+        if (hit) return hit
+      }
+    for (let dy = 0.05; dy <= 0.95; dy += 0.06)
+      for (let dx = 0.05; dx <= 0.95; dx += 0.06) {
+        const hit = isExposed(dx, dy)
+        if (hit) return hit
       }
     throw Error('No exposed canvas background')
   })
@@ -673,6 +681,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(detailRow(details, '像素尺寸')).toHaveText('240 × 160')
     await expect(detailRow(details, '文件大小').locator('span')).toHaveAttribute('title', `${seq.items[2].size.toLocaleString()} 字节`)
     await expect(detailRow(details, '帧号')).toHaveText('第 3 帧')
+    await expect(detailRow(details, '使用模型')).toHaveText(batchModel)
     await expect(detailRow(details, '实际参考图（1）')).toContainText(seq.items[1].name)
     await expect(detailRow(details, '成果发布时间')).toContainText(/\d{4}-\d{2}-\d{2}/)
     await expect(detailRow(details, '出图工具耗时（整批）')).toContainText(/秒/)
@@ -860,6 +869,10 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     stage = '两张有来源的会话参考图合成：跨分支翻原图，收起或移除板卡不丢原图链'
     await restored.setViewportSize({ width: 1440, height: 930 })
     await board(restored).getByRole('button', { name: '适应全部', exact: true }).click()
+    if (await promptBubble(restored).count()) await blank(restored)
+    await selectFrame(restored, originalNode(restored, direct.items[0]), directPrompts[0])
+    await expect(detailRow(promptBubble(restored), '使用模型')).toHaveText(batchModel)
+    await blank(restored)
     const parents = [seq.items[1], independent.items[0]]
     const preview = (item: FinalResultItem): Locator =>
       restored.getByRole('dialog', { name: item.name, exact: true })
@@ -920,7 +933,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(detailRow(referenceDetails, '来源')).toHaveText('参考图快照')
     await expect(detailRow(referenceDetails, '像素尺寸')).toHaveText('240 × 160')
     await expect(promptBubble(restored)).toHaveCount(0)
-    for (const label of ['成果发布时间', '出图工具耗时', '本轮耗时', '本轮 Token']) {
+    for (const label of ['使用模型', '成果发布时间', '出图工具耗时', '本轮耗时', '本轮 Token']) {
       await expect(detailRow(referenceDetails, label)).toHaveCount(0)
     }
     await blank(restored)

@@ -126,6 +126,64 @@ export function imageTurnDetails(messages: readonly ChatMessage[], result: Final
   }
 }
 
+export interface CanvasModelCatalogEntry {
+  id: string
+  modelId: string
+  displayName?: string | null
+  imageHostModel?: string | null
+}
+
+function formatImageModelDisplay(
+  modelId: string,
+  displayName?: string | null,
+  imageHostModel?: string | null
+): { label: string; title?: string } {
+  const cleanId = modelId.trim()
+  const cleanName = displayName?.trim()
+  const cleanHost = imageHostModel?.trim()
+  const label = cleanName || cleanId
+  const parts: string[] = []
+  if (cleanName && cleanName !== cleanId) parts.push(`模型 ID：${cleanId}`)
+  else if (cleanHost) parts.push(`模型 ID：${cleanId}`)
+  if (cleanHost) parts.push(`宿主模型：${cleanHost}`)
+  return { label, ...(parts.length ? { title: parts.join(' · ') } : {}) }
+}
+
+/** Resolve the actual image model for a generated image, preferring persisted FinalResult metadata and falling back safely for legacy runs. */
+export function imageUsedModel(
+  result: FinalResult,
+  messages: readonly ChatMessage[],
+  models: readonly CanvasModelCatalogEntry[] = []
+): { label: string; title?: string } | undefined {
+  if (result.imageModel?.modelId?.trim()) {
+    return formatImageModelDisplay(
+      result.imageModel.modelId,
+      result.imageModel.displayName,
+      result.imageModel.imageHostModel
+    )
+  }
+  const group = messages.filter(message => message.role === 'assistant' &&
+    (message.conversationId ?? message.run?.turnId) === result.turnId &&
+    (message.runId ?? message.run?.runId) === result.runId &&
+    (!message.run || (message.run.sessionId === result.sessionId && message.run.turnId === result.turnId && message.run.runId === result.runId)))
+  const answer = group.find(message => message.id === result.assistantMessageId) ?? group.at(-1)
+  const latest = group.reduce<RootRun | undefined>((run, { run: candidate }) =>
+    candidate && (!run || candidate.version > run.version) ? candidate : run, undefined)
+  const req = latest?.requestConfig
+  if (req?.imageGenerationModelRef) {
+    // Delegated run: strictly match by connection ID so a same-slug chat model is never reported as the image model.
+    const matched = models.find(item => item.id === req.imageGenerationModelRef)
+    return matched ? formatImageModelDisplay(matched.modelId, matched.displayName, matched.imageHostModel) : undefined
+  }
+  if (req?.modelKind === 'image') {
+    const matched = latest?.modelId ? models.find(item => item.id === latest.modelId) : undefined
+    if (matched) return formatImageModelDisplay(matched.modelId, matched.displayName, matched.imageHostModel)
+    const fallbackId = latest?.actualModelId?.trim() || answer?.modelId?.trim() || latest?.modelId?.trim()
+    return fallbackId ? formatImageModelDisplay(fallbackId) : undefined
+  }
+  return undefined
+}
+
 /** Legacy single-image publications had no prompt field. Recover it only from the generating call. */
 export function legacyImagePrompt(message: ChatMessage, item: FinalResultItem): string | undefined {
   if (item.imageFrame) return undefined

@@ -34,6 +34,9 @@ import type {
   EngineMediaAuthorizeInput,
   EngineMediaAuthorizeResult,
   EngineMediaSaveInput,
+  FfmpegInstallProgress,
+  FfmpegInstallResult,
+  FfmpegPickDirectoryResult,
   EngineWorkspaceAttachmentInput,
   RemoteAttachmentInput,
   RemoteAttachmentResult,
@@ -260,6 +263,17 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.engineAuthorizeMediaAsset, input),
     saveMediaAsset: (input: EngineMediaSaveInput): Promise<EngineFileSaveResult> =>
       ipcRenderer.invoke(IPC.invoke.engineSaveMediaAsset, input),
+    installFfmpeg: (): Promise<FfmpegInstallResult> =>
+      ipcRenderer.invoke(IPC.invoke.mediaInstallFfmpeg),
+    cancelFfmpegInstall: (): Promise<{ cancelled: boolean }> =>
+      ipcRenderer.invoke(IPC.invoke.mediaCancelFfmpegInstall),
+    pickFfmpegDirectory: (): Promise<FfmpegPickDirectoryResult> =>
+      ipcRenderer.invoke(IPC.invoke.mediaPickFfmpegDirectory),
+    onFfmpegInstallProgress: (listener: (progress: FfmpegInstallProgress) => void): (() => void) => {
+      const handler = (_e: unknown, progress: FfmpegInstallProgress): void => listener(progress)
+      ipcRenderer.on(IPC.event.mediaFfmpegInstallProgress, handler)
+      return () => ipcRenderer.removeListener(IPC.event.mediaFfmpegInstallProgress, handler)
+    },
     cancelAttachmentUpload: (requestId: string): Promise<void> =>
       ipcRenderer.invoke(IPC.invoke.engineCancelAttachmentUpload, requestId),
 

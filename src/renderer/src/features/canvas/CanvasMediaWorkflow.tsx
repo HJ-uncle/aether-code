@@ -12,9 +12,11 @@ import {
 import { formatMediaExtraParams, parseMediaExtraParams } from '@renderer/core/engine/model-form'
 import { isSelectableModel } from '@renderer/core/engine/model-selection'
 import { refreshModels, useModels } from '@renderer/core/engine/model-store'
+import type { FfmpegInstallProgress } from '@shared/ipc'
 import {
   MEDIA_NODE_PORTS,
   canConnectMediaPorts,
+  cancelDesktopFfmpegInstall,
   cancelMediaJob,
   executeMediaGraphNode,
   exportMediaTimeline,
@@ -22,10 +24,13 @@ import {
   getMediaExportCapabilities,
   getMediaGraph,
   importResultAssetToMedia,
+  installDesktopFfmpeg,
   listMediaAssets,
   listMediaJobs,
+  pickDesktopFfmpegDirectory,
   reconcileMediaJob,
   saveMediaGraph,
+  subscribeFfmpegInstallProgress,
   uploadMediaAsset,
   type FfmpegCapabilities,
   type MediaAssetRecord,
@@ -39,7 +44,7 @@ import {
   type TimelineAudioTrack,
   type TimelineClipSlot
 } from '@renderer/core/engine/media'
-import { getEngineSource } from '@renderer/core/engine/source'
+import { getEngineSource, isRemoteEngine } from '@renderer/core/engine/source'
 import { toast } from '@renderer/core/toast'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Icon } from '@renderer/ui/icons'
@@ -137,6 +142,10 @@ export function CanvasMediaWorkflow({
   const [error, setError] = useState('')
   const [caps, setCaps] = useState<MediaCapabilities | null>(null)
   const [ffmpeg, setFfmpeg] = useState<FfmpegCapabilities | null>(null)
+  const [ffmpegInstalling, setFfmpegInstalling] = useState(false)
+  const [ffmpegChecking, setFfmpegChecking] = useState(false)
+  const [ffmpegProgress, setFfmpegProgress] = useState<FfmpegInstallProgress | null>(null)
+  const [ffmpegActionError, setFfmpegActionError] = useState('')
   const [graph, setGraph] = useState<SessionMediaGraph | null>(null)
   const [assets, setAssets] = useState<MediaAssetRecord[]>([])
   const [jobs, setJobs] = useState<MediaJobRecord[]>([])
@@ -154,6 +163,113 @@ export function CanvasMediaWorkflow({
     mountedRef.current = true
     return () => { mountedRef.current = false }
   }, [])
+
+  useEffect(() => {
+    return subscribeFfmpegInstallProgress((progress) => {
+      if (!mountedRef.current) return
+      setFfmpegProgress(progress)
+    })
+  }, [])
+
+  const recheckFfmpegCapabilities = useCallback(async (showToast = false): Promise<FfmpegCapabilities | null> => {
+    const source = getEngineSource()
+    setFfmpegChecking(true)
+    setFfmpegActionError('')
+    try {
+      const ff = await getMediaExportCapabilities()
+      if (!mountedRef.current || source !== getEngineSource()) return null
+      setFfmpeg(ff)
+      if (showToast) {
+        if (ff.available) toast.info(`FFmpeg 已就绪（编码器：${ff.videoEncoder || 'H.264'}）`)
+        else toast.warning('仍未检测到可用的 FFmpeg，可点击「一键安装 FFmpeg」或选择已有目录。')
+      }
+      return ff
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '重新检测 FFmpeg 失败'
+      if (mountedRef.current && source === getEngineSource()) {
+        setFfmpegActionError(msg)
+        if (showToast) toast.warning(msg)
+      }
+      return null
+    } finally {
+      if (mountedRef.current && source === getEngineSource()) setFfmpegChecking(false)
+    }
+  }, [])
+
+  const handleInstallFfmpeg = useCallback(async (): Promise<void> => {
+    if (ffmpegInstalling || isRemoteEngine()) return
+    setFfmpegInstalling(true)
+    setFfmpegActionError('')
+    setFfmpegProgress({ stage: 'starting', message: '准备下载 FFmpeg（含 H.264 / AAC 编码器）…', percent: 0 })
+    try {
+      const res = await installDesktopFfmpeg()
+      if (!mountedRef.current) return
+      if (res.ok) {
+        setFfmpegProgress(null)
+        const ff = await recheckFfmpegCapabilities(false)
+        if (!mountedRef.current) return
+        if (ff?.available) {
+          toast.info(res.message || 'FFmpeg 安装完成，已可直接导出 MP4。')
+        } else {
+          setFfmpegActionError('已安装 FFmpeg，但当前引擎未能识别，请点击「重新检测」。')
+          toast.warning('已安装 FFmpeg，但当前引擎未能识别，请点击「重新检测」。')
+        }
+      } else if (res.cancelled) {
+        setFfmpegProgress(null)
+        toast.info('已取消 FFmpeg 安装。')
+      } else {
+        setFfmpegProgress(null)
+        setFfmpegActionError(res.message || '安装 FFmpeg 失败。')
+        toast.warning(res.message || '安装 FFmpeg 失败。')
+      }
+    } catch (err) {
+      if (!mountedRef.current) return
+      const msg = err instanceof Error ? err.message : '安装 FFmpeg 失败。'
+      setFfmpegProgress(null)
+      setFfmpegActionError(msg)
+      toast.warning(msg)
+    } finally {
+      if (mountedRef.current) setFfmpegInstalling(false)
+    }
+  }, [ffmpegInstalling, recheckFfmpegCapabilities])
+
+  const handleCancelFfmpegInstall = useCallback(async (): Promise<void> => {
+    try {
+      await cancelDesktopFfmpegInstall()
+    } catch {
+      // ignore cancel errors
+    }
+  }, [])
+
+  const handlePickFfmpegDirectory = useCallback(async (): Promise<void> => {
+    if (ffmpegInstalling || ffmpegChecking || isRemoteEngine()) return
+    setFfmpegChecking(true)
+    setFfmpegActionError('')
+    try {
+      const res = await pickDesktopFfmpegDirectory()
+      if (!mountedRef.current) return
+      if (res.configured) {
+        const ff = await getMediaExportCapabilities()
+        if (!mountedRef.current) return
+        setFfmpeg(ff)
+        if (ff.available) {
+          toast.info(res.message || '已配置本机 FFmpeg，可直接导出 MP4。')
+        } else {
+          setFfmpegActionError('已保存路径，但当前引擎未能通过检测，请点击「重新检测」。')
+        }
+      } else if (!res.cancelled) {
+        setFfmpegActionError(res.message)
+        toast.warning(res.message)
+      }
+    } catch (err) {
+      if (!mountedRef.current) return
+      const msg = err instanceof Error ? err.message : '选择 FFmpeg 目录失败。'
+      setFfmpegActionError(msg)
+      toast.warning(msg)
+    } finally {
+      if (mountedRef.current) setFfmpegChecking(false)
+    }
+  }, [ffmpegChecking, ffmpegInstalling])
 
   useEffect(() => {
     if (!modelsLoaded) void refreshModels()
@@ -775,8 +891,85 @@ export function CanvasMediaWorkflow({
             )}
 
             {ffmpeg && !ffmpeg.available && (
-              <div className="canvas-workflow__banner canvas-workflow__banner--warn" role="status">
-                <span>导出 MP4 依赖本机显式配置的 FFmpeg/FFprobe（含 H.264 与 AAC 编码器）：{ffmpeg.missingReasons.join('；')}。请先配置后再发起付费视频生成或导出。</span>
+              <div className="canvas-workflow__banner canvas-workflow__banner--warn canvas-workflow__ffmpeg-banner" role="status" data-testid="ffmpeg-setup-banner">
+                <div className="canvas-workflow__ffmpeg-info">
+                  {isRemoteEngine() ? (
+                    <span>当前连接的是远端引擎，导出 MP4 需要远端主机安装 FFmpeg 与 FFprobe（含 H.264 / AAC 编码器）。请在远端主机配置后点击「重新检测」。</span>
+                  ) : (
+                    <span>导出 MP4 需要本机视频合成组件（FFmpeg，含 H.264 / AAC 编码器）。点击「一键安装 FFmpeg」即可自动下载并配置，无需手动改环境变量或重启应用。</span>
+                  )}
+                  {ffmpeg.missingReasons.length > 0 && (
+                    <span className="canvas-workflow__ffmpeg-detail">当前检测结果：{ffmpeg.missingReasons.join('；')}</span>
+                  )}
+                </div>
+
+                {ffmpegInstalling ? (
+                  <div className="canvas-workflow__ffmpeg-progress" data-testid="ffmpeg-install-progress">
+                    <div className="canvas-workflow__ffmpeg-progress-row">
+                      <span className="canvas-workflow__ffmpeg-progress-text">
+                        <Spinner size={13} />
+                        {ffmpegProgress?.message || '正在安装 FFmpeg…'}
+                      </span>
+                      {typeof ffmpegProgress?.percent === 'number' && (
+                        <span className="canvas-workflow__ffmpeg-progress-pct">{ffmpegProgress.percent}%</span>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn--sm"
+                        onClick={() => void handleCancelFfmpegInstall()}
+                        data-testid="ffmpeg-cancel-install"
+                      >
+                        取消安装
+                      </button>
+                    </div>
+                    <div className="canvas-workflow__progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={ffmpegProgress?.percent ?? undefined}>
+                      <div
+                        className={`canvas-workflow__progress-fill${typeof ffmpegProgress?.percent !== 'number' ? ' is-indeterminate' : ''}`}
+                        style={typeof ffmpegProgress?.percent === 'number' ? { width: `${Math.max(4, Math.min(100, ffmpegProgress.percent))}%` } : undefined}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="canvas-workflow__ffmpeg-actions">
+                    {!isRemoteEngine() && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn--sm btn--primary"
+                          disabled={ffmpegChecking}
+                          onClick={() => void handleInstallFfmpeg()}
+                          data-testid="ffmpeg-one-click-install"
+                        >
+                          一键安装 FFmpeg
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--sm"
+                          disabled={ffmpegChecking}
+                          onClick={() => void handlePickFfmpegDirectory()}
+                          data-testid="ffmpeg-pick-directory"
+                        >
+                          选择已有目录
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      disabled={ffmpegChecking}
+                      onClick={() => void recheckFfmpegCapabilities(true)}
+                      data-testid="ffmpeg-recheck"
+                    >
+                      {ffmpegChecking ? '检测中…' : '重新检测'}
+                    </button>
+                  </div>
+                )}
+
+                {ffmpegActionError && (
+                  <div className="canvas-workflow__ffmpeg-error" role="alert" data-testid="ffmpeg-install-error">
+                    {ffmpegActionError}
+                  </div>
+                )}
               </div>
             )}
 

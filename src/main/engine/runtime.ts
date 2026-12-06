@@ -87,6 +87,9 @@ function inheritedLaunchContract(): Record<string, string> {
     'SUBAGENT_DEFAULT_MODEL',
     'SUBAGENT_REASONING_EFFORT',
     'SUBAGENT_INTERRUPTION_MESSAGE',
+    'AETHER_FFMPEG_PATH',
+    'AETHER_FFPROBE_PATH',
+    'AETHER_FFMPEG_DISABLE_HOST_DISCOVERY',
   ] as const
   return Object.fromEntries(keys.flatMap(key => {
     const value = process.env[key]?.trim()

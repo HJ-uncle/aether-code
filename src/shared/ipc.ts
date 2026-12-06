@@ -46,6 +46,9 @@ export const IPC = {
     engineSaveWorkspaceFile: 'engine:save-workspace-file',
     engineAuthorizeMediaAsset: 'engine:authorize-media-asset',
     engineSaveMediaAsset: 'engine:save-media-asset',
+    mediaInstallFfmpeg: 'media:install-ffmpeg',
+    mediaCancelFfmpegInstall: 'media:cancel-ffmpeg-install',
+    mediaPickFfmpegDirectory: 'media:pick-ffmpeg-directory',
     engineCancelAttachmentUpload: 'engine:cancel-attachment-upload',
     engineStreamStart: 'engine:stream:start',
     engineStreamAbort: 'engine:stream:abort',
@@ -203,6 +206,7 @@ export const IPC = {
     engineLogs: 'engine:logs',
     graphicsChanged: 'graphics:changed',
     engineImportProgress: 'engine:import-progress',
+    mediaFfmpegInstallProgress: 'media:ffmpeg-install-progress',
     streamEvent: 'engine:stream:event',
     terminalData: 'terminal:data',
     terminalExit: 'terminal:exit',
@@ -681,6 +685,43 @@ export interface EngineMediaSaveInput {
   assetId: string
   suggestedName?: string
   expectedSha256?: string
+}
+
+export type FfmpegInstallStage =
+  | 'starting'
+  | 'downloading'
+  | 'extracting'
+  | 'verifying'
+  | 'done'
+  | 'cancelled'
+  | 'error'
+
+export interface FfmpegInstallProgress {
+  stage: FfmpegInstallStage
+  message: string
+  bytesDownloaded?: number
+  totalBytes?: number
+  percent?: number
+}
+
+export interface FfmpegInstallResult {
+  ok: boolean
+  cancelled?: boolean
+  ffmpegPath?: string
+  ffprobePath?: string
+  ffmpegVersion?: string
+  videoEncoder?: 'libx264' | 'h264_mf'
+  message: string
+}
+
+export interface FfmpegPickDirectoryResult {
+  configured: boolean
+  cancelled?: boolean
+  ffmpegPath?: string
+  ffprobePath?: string
+  ffmpegVersion?: string
+  videoEncoder?: 'libx264' | 'h264_mf'
+  message: string
 }
 
 /** Multipart upload to an engine route (skill/knowledge imports). */

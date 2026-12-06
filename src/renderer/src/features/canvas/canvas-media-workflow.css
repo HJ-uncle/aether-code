@@ -204,6 +204,89 @@
   background: color-mix(in srgb, var(--task-label-orange) 10%, var(--bg-surface));
 }
 
+.canvas-workflow__ffmpeg-banner {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.canvas-workflow__ffmpeg-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.45;
+}
+
+.canvas-workflow__ffmpeg-detail {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.canvas-workflow__ffmpeg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-workflow__ffmpeg-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.canvas-workflow__ffmpeg-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.canvas-workflow__ffmpeg-progress-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  color: var(--fg-strong);
+}
+
+.canvas-workflow__ffmpeg-progress-pct {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+}
+
+.canvas-workflow__progress-track {
+  position: relative;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-inset);
+  overflow: hidden;
+}
+
+.canvas-workflow__progress-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width 140ms ease-out;
+}
+
+.canvas-workflow__progress-fill.is-indeterminate {
+  width: 38%;
+  animation: canvas-workflow-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes canvas-workflow-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
+}
+
+.canvas-workflow__ffmpeg-error {
+  font-size: 11px;
+  color: var(--danger-fg);
+  line-height: 1.4;
+}
+
 .canvas-workflow__toolbar {
   display: flex;
   flex-wrap: wrap;

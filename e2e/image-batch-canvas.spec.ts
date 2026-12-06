@@ -145,6 +145,17 @@ test('旧会话：两轮已连线的原图即使没有帧号，重开后从画�
 })
 test('无效的帧号、重复来源或跨池来源不能授权图片', () => {
   expect(normalizeFinalResult(result)?.items[2].imageFrame).toEqual(items[2].imageFrame)
+  expect(normalizeFinalResult(result)?.imageModel).toBeUndefined()
+  expect(
+    normalizeFinalResult({
+      ...result,
+      imageModel: { modelId: 'gpt-image-1', displayName: '海报出图', imageHostModel: 'gpt-4.1' }
+    })?.imageModel
+  ).toEqual({ modelId: 'gpt-image-1', displayName: '海报出图', imageHostModel: 'gpt-4.1' })
+  expect(normalizeFinalResult({ ...result, imageModel: { modelId: '   ' } })).toBeUndefined()
+  expect(
+    normalizeFinalResult({ ...result, presentation: undefined, items: [{ ...items[0], imageFrame: undefined }], imageInputs: undefined, imageModel: { modelId: 'gpt-image-1' } })
+  ).toBeUndefined()
   for (const frame of [
     { ...items[1].imageFrame, index: 1 },
     { ...items[1].imageFrame, inputAssetIds: ['missing'] },

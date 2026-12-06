@@ -33,6 +33,7 @@ import { engineRequest, engineUpload } from './engine/client'
 import { cancelRemoteAttachmentUpload, uploadRemoteAttachment } from './engine/upload-remote-attachment'
 import { saveWorkspaceFile } from './engine/save-workspace-file'
 import { authorizeMediaAsset, saveMediaAsset } from './engine/media-stream'
+import { cancelFfmpegInstall, installManagedFfmpeg, pickFfmpegDirectory } from './engine/ffmpeg-installer'
 import { readWorkspaceAttachment } from './engine/read-workspace-attachment'
 import { engineHost } from './engine/host'
 import { openEngineAdmin } from './engine/admin-window'
@@ -460,6 +461,22 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(IPC.invoke.engineSaveMediaAsset, (event, input) => {
     const owner = assertTrustedRenderer(event, '媒体原件另存')
     return saveMediaAsset(input, owner)
+  })
+  ipcMain.handle(IPC.invoke.mediaInstallFfmpeg, (event) => {
+    assertTrustedRenderer(event, '一键安装 FFmpeg')
+    return installManagedFfmpeg((progress) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send(IPC.event.mediaFfmpegInstallProgress, progress)
+      }
+    })
+  })
+  ipcMain.handle(IPC.invoke.mediaCancelFfmpegInstall, (event) => {
+    assertTrustedRenderer(event, '取消安装 FFmpeg')
+    return { cancelled: cancelFfmpegInstall() }
+  })
+  ipcMain.handle(IPC.invoke.mediaPickFfmpegDirectory, (event) => {
+    const owner = assertTrustedRenderer(event, '选择 FFmpeg 目录')
+    return pickFfmpegDirectory(owner)
   })
   ipcMain.handle(IPC.invoke.engineCancelAttachmentUpload, (event, requestId: unknown) =>
     (assertTrustedRenderer(event, '附件上传取消'), cancelRemoteAttachmentUpload(requestId, event.sender.id))
