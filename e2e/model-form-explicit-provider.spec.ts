@@ -171,3 +171,46 @@ test('旧配置的检测迟到时不覆盖新配置的推断结果', async ({ pa
   expect(detections).toBe(2)
   expect(writes).toEqual([])
 })
+
+test('复制模型预填来源配置，留空密钥时提交 copyFromId 由引擎复用凭据', async ({ page }) => {
+  const source: EngineModel = {
+    id: 'saved-copy-source', tenantId: 'fixture', provider: 'deepseek', modelId: 'deepseek-chat',
+    modelKind: 'chat', apiKey: '...f142', baseUrl: 'https://api.deepseek.com', displayName: 'DeepSeek 主力',
+    isEnabled: true, createdAt: 1, updatedAt: 1
+  }
+  const created: EngineModel[] = []
+  const writes: EngineRequestInput[] = []
+  await page.exposeFunction('fixtureRequest', (request: EngineRequestInput) => {
+    const { method, path, body } = request
+    if (method === 'GET' && path === '/settings') return { ok: true, data: {} }
+    if (method === 'GET' && path === '/models') return { ok: true, data: [source, ...created] }
+    writes.push(request)
+    if (method === 'POST' && path === '/models') {
+      const data = body as CreateModelInput
+      const saved: EngineModel = { ...source, ...data, id: 'copied-fixture', createdAt: 2, updatedAt: 2 }
+      created.push(saved)
+      return { ok: true, data: saved }
+    }
+    throw Error(`Unexpected form request: ${method} ${path}`)
+  })
+  await page.setContent('<!doctype html><html lang="zh-CN" data-appearance="light"><body><main id="settings"></main></body></html>')
+  await page.addStyleTag({ content: css })
+  await page.addScriptTag({ content: script })
+  await page.getByRole('button', { name: '复制模型 DeepSeek 主力', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '复制模型', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('复制自「DeepSeek 主力」')
+  await expect(dialog.getByRole('textbox', { name: '模型 ID' })).toHaveValue('deepseek-chat-copy')
+  await expect(dialog.getByRole('textbox', { name: '显示名称' })).toHaveValue('DeepSeek 主力 副本')
+  const apiKey = dialog.getByLabel('API Key', { exact: true })
+  await expect(apiKey).toHaveValue('')
+  await expect(apiKey).toHaveAttribute('placeholder', /\.\.\.f142/)
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([
+    expect.objectContaining({ method: 'POST', path: '/models', body: expect.objectContaining({
+      modelId: 'deepseek-chat-copy', displayName: 'DeepSeek 主力 副本', copyFromId: 'saved-copy-source'
+    }) })
+  ])
+  expect((writes[0].body as CreateModelInput).apiKey).toBeUndefined()
+})

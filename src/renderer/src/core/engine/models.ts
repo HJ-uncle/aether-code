@@ -101,6 +101,8 @@ export interface CreateModelInput {
   apiFormat?: ModelApiFormat
   displayName?: string
   capabilityOverrides?: ModelCapabilities
+  /** 由引擎复制该模型已保存的密钥与请求头；密钥不会下发到渲染进程 */
+  copyFromId?: string
 }
 
 export interface MediaVoiceOption {

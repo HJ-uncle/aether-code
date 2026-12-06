@@ -39,19 +39,29 @@ import { ContextWindowInput } from './ContextWindowInput'
 import { modelConnectionError, modelConnectionFeedback, type ModelConnectionFeedback } from './model-connection-feedback'
 import './model-form.css'
 
+function normalizeEndpoint(url: string): string {
+  return url.trim().replace(/\/+$/, '')
+}
+
 interface ModelFormDialogProps {
   /** 传入则为编辑模式，不传为新增 */
   model?: EngineModel
+  /** 传入则为复制模式：预填来源配置，保存时新建记录并沿用已保存的密钥 */
+  copyFrom?: EngineModel
   onClose: () => void
   onSaved?: (model: EngineModel) => void
 }
 
-export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormDialogProps): JSX.Element {
+export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: ModelFormDialogProps): JSX.Element {
   const { show, close: onClose } = useMotionDismiss(dismiss)
   const [existingToEdit, setExistingToEdit] = useState<EngineModel | undefined>()
   const editingModel = model ?? existingToEdit
   const isEdit = Boolean(editingModel)
-  const reportedToolCalling = editingModel?.resolvedCapabilities?.toolCalling ?? editingModel?.capabilities?.toolCalling
+  const copySource = editingModel ? undefined : copyFrom
+  const isCopy = Boolean(copySource)
+  // 复制模式的密钥沿用来源记录，凭据校验与测试都应以来源为基准。
+  const credentialModel = editingModel ?? copySource
+  const reportedToolCalling = credentialModel?.resolvedCapabilities?.toolCalling ?? credentialModel?.capabilities?.toolCalling
   const repairingCredential = editingModel?.credentialStatus === 'unavailable'
   const apiKeyInput = useRef<HTMLInputElement>(null)
   const { models, loading } = useModels()
@@ -66,7 +76,16 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   const testRevision = useRef(0)
   const detectionRevision = useRef(0)
 
-  const [form, setForm] = useState<ModelFormState>(() => initialModelForm(model))
+  const [form, setForm] = useState<ModelFormState>(() => {
+    const initial = initialModelForm(model ?? copySource)
+    if (!model && copySource) {
+      // 复制是新建记录，模型 ID 必须与其他记录区分，否则会被身份冲突拦下。
+      initial.modelId = copySource.modelId ? `${copySource.modelId}-copy` : ''
+      const name = copySource.displayName?.trim() || copySource.modelId
+      initial.displayName = name ? `${name} 副本` : ''
+    }
+    return initial
+  })
   const [draftSource] = useState(getEngineSource)
   const nextHeaderId = useRef(form.requestHeaders.length)
   const kind = modelKindOf(form)
@@ -76,7 +95,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   const audioModel = kind === 'audio'
   const responses = imageModel && form.imageHostModel !== null
   const images = imageModel && !responses
-  const usesHeaders = form.headersOnly || form.requestHeaders.length > 0 || Boolean(editingModel?.extraHeaderNames?.length)
+  const usesHeaders = form.headersOnly || form.requestHeaders.length > 0 || Boolean(credentialModel?.extraHeaderNames?.length)
   const hostProblem = responses ? imageHostProblem(form.modelId.trim(), form.imageHostModel,
     models.filter(row => row.provider === form.provider && row.baseUrl.replace(/\/+$/, '') === form.baseUrl.trim().replace(/\/+$/, ''))) : null
 
@@ -92,8 +111,9 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
   useLayoutEffect(() => {
     // The first text box is optional; keyboard users should start with the required choice.
     if (show && repairingCredential) apiKeyInput.current?.focus()
+    else if (show && isCopy) displayNameInput.current?.focus({ preventScroll: true })
     else if (show && !isEdit) document.getElementById(providerSelectId)?.focus({ preventScroll: true })
-  }, [show, isEdit, repairingCredential, providerSelectId])
+  }, [show, isEdit, isCopy, repairingCredential, providerSelectId])
   useEffect(() => {
     if (serverConflict && !saving) modelIdInput.current?.focus()
   }, [serverConflict, saving])
@@ -246,14 +266,17 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       return '接口地址格式不正确'
     }
     try {
-      draftModelCredentials(form, editingModel)
+      draftModelCredentials(form, credentialModel)
+      if (copySource && !form.apiKey.trim() && !form.headersOnly && normalizeEndpoint(form.baseUrl) !== normalizeEndpoint(copySource.baseUrl)) {
+        return '复制模型时修改了接口地址，请重新填写 API Key。'
+      }
       if (chatModel) parseContextWindow(form.contextWindow)
       else buildMediaConfigFromForm(form)
     } catch (error) {
       return error instanceof Error ? error.message : '连接配置无效'
     }
     return null
-  }, [form, editingModel, identityHint, chatModel, hostProblem])
+  }, [form, credentialModel, copySource, identityHint, chatModel, hostProblem])
 
   const runTest = async (): Promise<void> => {
     if (validation) {
@@ -268,13 +291,13 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     try {
       if (usesHeaders) assertEngineSource(draftSource)
       const mediaConfig = chatModel ? undefined : buildMediaConfigFromForm(form)
-      const result = await testModel(editingModel && (usesHeaders || !form.apiKey.trim()) ? editingModel : 'new', {
+      const result = await testModel(credentialModel && (usesHeaders || !form.apiKey.trim()) ? credentialModel : 'new', {
         provider: form.provider,
         modelId: form.modelId.trim(),
         modelKind: kind,
-        ...(imageModel && (responses || editingModel?.imageHostModel) ? { imageHostModel: form.imageHostModel } : {}),
+        ...(imageModel && (responses || credentialModel?.imageHostModel) ? { imageHostModel: form.imageHostModel } : {}),
         ...(mediaConfig ? { mediaConfig } : {}),
-        ...draftModelCredentials(form, editingModel),
+        ...draftModelCredentials(form, credentialModel),
         baseUrl: form.baseUrl.trim(),
         apiFormat: form.apiFormat
       })
@@ -358,7 +381,8 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
         const created = await addModel({
           provider: form.provider,
           modelId: form.modelId.trim(),
-          ...newModelCredentials(form),
+          ...newModelCredentials(form, credentialModel),
+          ...(copySource ? { copyFromId: copySource.id } : {}),
           baseUrl: form.baseUrl.trim(),
           ...(responses ? { imageHostModel: form.imageHostModel } : {}),
           ...(mediaConfig ? { mediaConfig } : {}),
@@ -390,7 +414,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
     <Dialog
       open={show}
       className="modal--model-form"
-      title={isEdit ? '编辑模型' : '添加模型'}
+      title={isEdit ? '编辑模型' : isCopy ? '复制模型' : '添加模型'}
       footer={
         <>
           <div className="model-form__secondary-actions">
@@ -435,6 +459,14 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
       onClose={onClose}
     >
       <SettingsGroup title="基本信息">
+        {isCopy ? (
+          <SettingsContent>
+            <p className="sg__note">
+              复制自「{copySource?.displayName?.trim() || copySource?.modelId}」。保存时会新建一条记录，并沿用原模型已保存的密钥
+              {copySource?.extraHeaderNames?.length ? '和自定义请求头' : ''}；修改下面任意配置后再保存即可。
+            </p>
+          </SettingsContent>
+        ) : null}
         <SettingsRow
           label="模型类型"
           description={
@@ -651,7 +683,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
         </SettingsRow> : null}
         {!form.headersOnly && <SettingsRow
           label="API Key"
-          description={repairingCredential ? '原密钥无法使用。填写新的 API Key 后保存，即可继续使用这个模型。' : isEdit ? '仅在更换密钥时填写，留空表示不修改' : undefined}
+          description={repairingCredential ? '原密钥无法使用。填写新的 API Key 后保存，即可继续使用这个模型。' : isEdit ? '仅在更换密钥时填写，留空表示不修改' : isCopy ? '留空则沿用原模型已保存的密钥；填写后以新密钥保存。' : undefined}
         >
           <input
             className="field__input sg__input sg__input--wide"
@@ -662,7 +694,7 @@ export function ModelFormDialog({ model, onClose: dismiss, onSaved }: ModelFormD
             disabled={saving}
             value={form.apiKey}
             placeholder={
-              repairingCredential ? '输入新的 API Key' : isEdit ? `留空表示不修改（当前 ${editingModel?.apiKey || '未设置'}）` : '输入 API Key'
+              repairingCredential ? '输入新的 API Key' : isEdit ? `留空表示不修改（当前 ${editingModel?.apiKey || '未设置'}）` : isCopy ? `留空沿用原密钥（当前 ${copySource?.apiKey || '未设置'}）` : '输入 API Key'
             }
             onChange={(event) => patch({ apiKey: event.target.value })}
             onKeyDown={submitOnEnter}

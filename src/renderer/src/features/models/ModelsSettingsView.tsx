@@ -142,6 +142,7 @@ export function ModelsSettingsView(): JSX.Element {
   const engineSource = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const { models, loading, error, loaded, refresh } = useModels()
   const [editing, setEditing] = useState<string | null>(null)
+  const [copying, setCopying] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [importing, setImporting] = useState(false)
   const [importFile, setImportFile] = useState<ModelGatewayImportFile | null>(null)
@@ -197,6 +198,7 @@ export function ModelsSettingsView(): JSX.Element {
   }, [ready, loaded, loading, refresh])
 
   const editingModel = models.find((model) => model.id === editing)
+  const copyingModel = models.find((model) => model.id === copying)
   const assignableModels = models.filter(model => isChatModel(model) && isSelectableModel(model) && !model.provider.startsWith('gateway:'))
 
   const chooseImportFile = (): void => {
@@ -307,6 +309,18 @@ export function ModelsSettingsView(): JSX.Element {
             <GatewayModelRow key={`${engineSource}:${model.id}`} model={model}>{imageChoice(model)}</GatewayModelRow>
           ) : (
             <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={model.credentialStatus === 'unavailable' ? `${model.baseUrl} · 密钥需更新` : isImageModel(model) ? [imageRouteLabel(model), model.baseUrl, imageUnavailableReason(model)].filter(Boolean).join(' · ') : !isChatModel(model) ? [mediaRouteLabel(model), model.baseUrl, `key ${model.apiKey || '未设置'}`].filter(Boolean).join(' · ') : `${model.baseUrl} · key ${model.apiKey || '未设置'}`}>
+              <button
+                type="button"
+                className="btn btn--sm"
+                disabled={busyId === model.id || model.credentialStatus === 'unavailable'}
+                title={model.credentialStatus === 'unavailable'
+                  ? '密钥已无法读取，请先更新密钥再复制'
+                  : '复制为新模型：沿用已保存的密钥与请求头，可修改后再保存'}
+                aria-label={`复制模型 ${model.displayName?.trim() || model.modelId}`}
+                onClick={() => setCopying(model.id)}
+              >
+                复制
+              </button>
               {imageChoice(model)}
               <button
                 type="button"
@@ -417,6 +431,9 @@ export function ModelsSettingsView(): JSX.Element {
         <ModelFormDialog onClose={() => setAdding(false)} />
       ) : editingModel ? (
         <ModelFormDialog model={editingModel} onClose={() => setEditing(null)} />
+      ) : null}
+      {copyingModel ? (
+        <ModelFormDialog copyFrom={copyingModel} onClose={() => setCopying(null)} />
       ) : null}
     </div>
   )

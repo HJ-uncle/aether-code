@@ -306,8 +306,9 @@ export function draftModelCredentials(form: ModelFormState, model?: EngineModel)
   return { ...(apiKey !== undefined ? { apiKey } : {}), ...(patch.size ? { extraHeaders: Object.fromEntries(patch) } : {}) }
 }
 
-export function newModelCredentials(form: ModelFormState): Pick<CreateModelInput, 'apiKey' | 'extraHeaders'> {
-  const { apiKey, extraHeaders } = draftModelCredentials(form)
+/** 新建模型时可传入复制来源：凭据沿用来源记录，无需用户重新输入。 */
+export function newModelCredentials(form: ModelFormState, copyFrom?: EngineModel): Pick<CreateModelInput, 'apiKey' | 'extraHeaders'> {
+  const { apiKey, extraHeaders } = draftModelCredentials(form, copyFrom)
   const values = Object.entries(extraHeaders ?? {}).flatMap(([name, value]) => value === null ? [] : [[name, value] as const])
   return { ...(apiKey ? { apiKey } : {}), ...(values.length ? { extraHeaders: Object.fromEntries(values) } : {}) }
 }
