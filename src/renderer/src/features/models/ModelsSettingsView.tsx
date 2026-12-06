@@ -404,10 +404,10 @@ export function ModelsSettingsView(): JSX.Element {
             ? '对话出图时使用默认模型。默认连接不可用时会自动选用其他可用连接。'
             : '暂无可用的出图连接。默认设置已保留，请先处理连接状态。'
             : group.kind === 'video' ? defaultVideo && canDelegateMediaSlot(defaultVideo, 'video')
-              ? '画布新建视频节点时使用默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
+              ? '对话生成视频与画布新建视频节点时使用默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
               : '暂无可用的视频连接。默认设置已保留，请先处理连接状态。'
             : group.kind === 'audio' ? hasUsableAudio
-              ? '画布新建旁白配音或音频转写节点时分别使用对应默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
+              ? '对话配音/转写与画布新建音频节点时分别使用对应默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
               : '暂无可用的音频连接。默认设置已保留，请先处理连接状态。'
             : undefined}>
           {group.models.map((model) => model.provider.startsWith('gateway:') ? (

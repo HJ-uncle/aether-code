@@ -25,6 +25,12 @@ export interface FinalResultItem {
   size: number
   sha256: string
   assetId: string
+  /** Session media asset backing streaming playback for generated video/audio (> 32 MiB safe). */
+  mediaAssetId?: string
+  mediaJobId?: string
+  durationMs?: number
+  width?: number
+  height?: number
   kind: 'image' | 'file'
 }
 
@@ -96,9 +102,20 @@ export function normalizeFinalResult(value: unknown): FinalResult | undefined {
         indices.add(f.index); imageFrame = { index: f.index, prompt: f.prompt, inputAssetIds: [...f.inputAssetIds] }
       }
       if (inputs && item.kind !== 'image') return undefined
+      if (item.mediaAssetId !== undefined && !identity(item.mediaAssetId)) return undefined
+      if (item.mediaJobId !== undefined && !identity(item.mediaJobId)) return undefined
+      for (const metric of ['durationMs', 'width', 'height'] as const) {
+        const val = item[metric]
+        if (val !== undefined && (typeof val !== 'number' || !Number.isFinite(val) || val < 0)) return undefined
+      }
       ids.add(item.id); assets.add(item.assetId)
       items.push({ ...(imageFrame ? { imageFrame } : {}), id: item.id, name: item.name, path: item.path, mimeType: item.mimeType, size: item.size,
         sha256: item.sha256, assetId: item.assetId, kind: item.kind as FinalResultItem['kind'],
+        ...(item.mediaAssetId ? { mediaAssetId: String(item.mediaAssetId) } : {}),
+        ...(item.mediaJobId ? { mediaJobId: String(item.mediaJobId) } : {}),
+        ...(typeof item.durationMs === 'number' ? { durationMs: item.durationMs } : {}),
+        ...(typeof item.width === 'number' ? { width: item.width } : {}),
+        ...(typeof item.height === 'number' ? { height: item.height } : {}),
         ...(isImageSourceAttachment(binding) ? {sourceAttachment: {messageId:binding.messageId,attachmentId:binding.attachmentId}} : {}),
         ...(isImageAssetLocator(source) ? { sourceImage: { runId: source.runId, assetId: source.assetId } } : {}),
         ...(item.producerChildSessionId ? { producerChildSessionId: String(item.producerChildSessionId),

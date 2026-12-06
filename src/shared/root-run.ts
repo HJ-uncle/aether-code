@@ -48,6 +48,9 @@ export interface RootRunRequestConfig {
   subagentModel?: string
   utilityModel?: string
   imageGenerationModelRef?: string
+  videoGenerationModelRef?: string
+  audioTtsModelRef?: string
+  audioTranscriptionModelRef?: string
   skills?: string[]
   mcpServers?: string[]
   knowledgeBases?: string[]
@@ -60,7 +63,7 @@ export function normalizeRootRunRequestConfig(raw: unknown): RootRunRequestConfi
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const value = raw as Record<string, unknown>, config: RootRunRequestConfig = {}
   if (value.modelKind === 'image') config.modelKind = 'image'
-  for (const key of ['agentId', 'subagentModel', 'utilityModel', 'imageGenerationModelRef', 'cronJobId', 'automationRunId'] as const) {
+  for (const key of ['agentId', 'subagentModel', 'utilityModel', 'imageGenerationModelRef', 'videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'cronJobId', 'automationRunId'] as const) {
     if (typeof value[key] === 'string') config[key] = value[key]
   }
   for (const key of ['skills', 'mcpServers', 'knowledgeBases', 'toolkits'] as const) {

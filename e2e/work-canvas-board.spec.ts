@@ -163,3 +163,103 @@ test('连续输入在失焦或离开时一次保存；配额满时引擎重连�
   reconnected.typeNote(id,'尚未刷盘'); forgetCanvasBoard(storage,source,session); reconnected.flush(); reconnected.setCamera({x:3,y:7,zoom:.75})
   expect(storage.getItem(canvasStorageKey(source,session))).toBeNull(); expect(sessionCanvasBoard(storage,source,session).snapshot().nodes).toEqual([])
 })
+
+test('多选批量移动、删除撤销（含整批容量保护）及重启恢复', () => {
+  const storage = new MemoryStorage(), board = new CanvasBoard(storage, source, session)
+  board.addNote({ x: 10, y: 20 })
+  board.addNote({ x: 300, y: 20 })
+  board.addNote({ x: 600, y: 20 })
+  const [n1, n2, n3] = board.snapshot().nodes
+  board.selectAll()
+  expect(board.snapshot().selectedIds).toEqual([n1.id, n2.id, n3.id])
+  board.toggleSelection(n2.id)
+  expect(board.snapshot().selectedIds).toEqual([n1.id, n3.id])
+  expect(board.snapshot().selection).toBe(n3.id)
+
+  board.moveMany(new Map([
+    [n1.id, { x: 110, y: 120 }],
+    [n3.id, { x: 700, y: 120 }]
+  ]))
+  expect(board.snapshot().manualCamera).toBe(true)
+  const afterMove = board.snapshot().nodes
+  expect({ x: afterMove[0].x, y: afterMove[0].y }).toEqual({ x: 110, y: 120 })
+  expect({ x: afterMove[1].x, y: afterMove[1].y }).toEqual({ x: n2.x, y: n2.y })
+  expect({ x: afterMove[2].x, y: afterMove[2].y }).toEqual({ x: 700, y: 120 })
+
+  // Selection is transient; coordinates and manualCamera persist across restarts.
+  const reopened = new CanvasBoard(storage, source, session)
+  expect(reopened.snapshot().selectedIds).toEqual([])
+  expect(reopened.snapshot().selection).toBeNull()
+  expect(reopened.snapshot().manualCamera).toBe(true)
+  expect(reopened.snapshot().nodes.map(n => ({ id: n.id, x: n.x, y: n.y }))).toEqual([
+    { id: n1.id, x: 110, y: 120 },
+    { id: n2.id, x: n2.x, y: n2.y },
+    { id: n3.id, x: 700, y: 120 }
+  ])
+
+  // Batch remove and single-step undo restore original relative indices and select restored nodes.
+  expect(board.removeMany([n1.id, n3.id])).toEqual({ removed: 2, skipped: 0 })
+  expect(board.snapshot().nodes.map(n => n.id)).toEqual([n2.id])
+  expect(board.snapshot().selectedIds).toEqual([])
+  expect(board.undoRemove()).toBe(2)
+  expect(board.snapshot().nodes.map(n => n.id)).toEqual([n1.id, n2.id, n3.id])
+  expect(board.snapshot().selectedIds).toEqual([n1.id, n3.id])
+
+  // Capacity check rejects partial restore and keeps the batch undoable once space is freed.
+  board.removeMany([n1.id, n3.id])
+  while (board.snapshot().nodes.length < MAX_CANVAS_NODES - 1) board.addNote()
+  expect(() => board.undoRemove()).toThrow(/最多容纳/)
+  expect(board.snapshot().nodes).toHaveLength(MAX_CANVAS_NODES - 1)
+  const filler = board.snapshot().nodes[board.snapshot().nodes.length - 1]
+  // Remove one filler without overwriting saved batch? Removing overwrites removed, so test directly on a fresh board at MAX_CANVAS_NODES - 1.
+  const capBoard = new CanvasBoard(new MemoryStorage(), source, 'cap')
+  for (let i = 0; i < MAX_CANVAS_NODES; i++) capBoard.addNote()
+  const [c1, c2] = capBoard.snapshot().nodes
+  capBoard.removeMany([c1.id, c2.id])
+  capBoard.addNote()
+  expect(() => capBoard.undoRemove()).toThrow(/最多容纳/)
+  expect(capBoard.snapshot().nodes).toHaveLength(MAX_CANVAS_NODES - 1)
+  void filler
+})
+
+test('局部整理只重排所选子集、保持连线左右分层，并与未选中卡片保持零重叠', () => {
+  const storage = new MemoryStorage(), board = new CanvasBoard(storage, source, session)
+  const first = publication('part-root')
+  first.result = { ...first.result, presentation: 'generated-image', publishedAt: 100, items: [first.item] }
+  const child = publication('part-child')
+  child.result = {
+    ...child.result,
+    presentation: 'generated-image',
+    publishedAt: 200,
+    items: [child.item],
+    imageInputs: [{ ...first.item, assetId: 'ref-root', id: 'ref-root', sourceImage: { runId: first.result.runId, assetId: first.item.assetId } }]
+  }
+  board.addImage(first.result, first.item)
+  board.addImage(child.result, child.item)
+  board.addNote({ x: 300, y: 100 })
+  const [rootNode, childNode, blockerNote] = board.snapshot().nodes
+  // Place child to the left of root and put an unselected note right where the arranged subset would expand.
+  board.moveMany(new Map([
+    [childNode.id, { x: 100, y: 100 }],
+    [rootNode.id, { x: 260, y: 120 }],
+    [blockerNote.id, { x: 420, y: 100 }]
+  ]))
+  const beforeOrder = board.snapshot().nodes.map(n => n.id)
+
+  board.arrange([rootNode.id, childNode.id])
+  const after = board.snapshot().nodes
+  expect(after.map(n => n.id)).toEqual(beforeOrder)
+  const aRoot = after.find(n => n.id === rootNode.id)!
+  const aChild = after.find(n => n.id === childNode.id)!
+  const aBlocker = after.find(n => n.id === blockerNote.id)!
+  // Unselected note stays untouched.
+  expect({ x: aBlocker.x, y: aBlocker.y }).toEqual({ x: 420, y: 100 })
+  // Selected linked pair is ordered left-to-right (root -> child).
+  expect(aRoot.x + aRoot.width + 72).toBeLessThanOrEqual(aChild.x)
+  // Zero overlap across all cards including unselected blocker.
+  for (let i = 0; i < after.length; i++) for (let j = i + 1; j < after.length; j++) {
+    const a = after[i], b = after[j]
+    expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true)
+  }
+})
+

@@ -9,6 +9,7 @@ import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/so
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import '../canvas/canvas-media-workflow.css'
 
 export interface MediaAssetPlayerProps {
   sessionId: string

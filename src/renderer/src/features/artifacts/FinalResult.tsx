@@ -8,7 +8,8 @@ import { FilePreview } from '../editor/FilePreview'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { PreviewHeaderTargets } from '../documents/preview-controls'
 import { TextPreview } from '../workspace/TextPreview'
-import { finalResultPreviewFormat } from './final-result-preview-format'
+import { MediaAssetPlayer } from './MediaAssetPlayer'
+import { finalResultPreviewFormat, streamMediaDeliverableKind } from './final-result-preview-format'
 import { downloadFinalResultAsset, useFinalAssetUrl, useFinalResultAsset } from './useFinalResultAsset'
 import './final-result.css'
 import { DocumentMenuProvider, useDocumentContextMenu } from '@renderer/core/editor/useDocumentContextMenu'
@@ -23,8 +24,34 @@ export interface FinalResultProps {
  * same delivery after a later turn changes or deletes its original source. */
 export function FinalResult({ result, itemId, active = true }: FinalResultProps): JSX.Element {
   const item = itemId ? result.items.find(candidate => candidate.id === itemId) : result.items[0]
-  return item ? <FinalAssetPreview key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
-    result={result} item={item} active={active} /> : <div className="work-final-result__status" role="status">本轮没有文件交付物。</div>
+  if (!item) return <div className="work-final-result__status" role="status">本轮没有文件交付物。</div>
+  const streamKind = streamMediaDeliverableKind(item)
+  if (streamKind && item.mediaAssetId) {
+    return <section key={JSON.stringify([result.sessionId, result.runId, item.id, item.mediaAssetId])} className="work-final-result"
+      aria-label="交付物预览" data-final-result-session={result.sessionId}
+      data-final-result-run={result.runId} data-final-result-item={item.id} data-final-result-asset={item.assetId}>
+      <div className="work-final-result__body work-final-result__body--media">
+        <MediaAssetPlayer sessionId={result.sessionId} asset={{
+          assetId: item.mediaAssetId,
+          tenantId: '',
+          sessionId: result.sessionId,
+          kind: streamKind,
+          role: 'generated',
+          name: item.name,
+          mimeType: item.mimeType,
+          sizeBytes: item.size,
+          sha256: item.sha256,
+          ...(item.durationMs !== undefined ? { durationMs: item.durationMs } : {}),
+          ...(item.width !== undefined ? { width: item.width } : {}),
+          ...(item.height !== undefined ? { height: item.height } : {}),
+          ...(item.mediaJobId ? { sourceJobId: item.mediaJobId } : {}),
+          createdAt: result.publishedAt
+        }} />
+      </div>
+    </section>
+  }
+  return <FinalAssetPreview key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
+    result={result} item={item} active={active} />
 }
 
 function FinalAssetPreview({ result, item, active }: { result: FinalResult; item: FinalResultItem; active: boolean }): JSX.Element {

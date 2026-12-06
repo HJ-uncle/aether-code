@@ -19,6 +19,9 @@ export interface CanvasImageFrame extends CanvasBox, ImageBatchFrame { kind: 'im
 export function isRemovableImageFrame(node: Pick<CanvasImageFrame, 'state'>): boolean {
   return node.state === 'failed' || node.state === 'cancelled' || node.state === 'skipped'
 }
+export function isRemovableNode(node: CanvasNode): boolean {
+  return node.kind !== 'image-frame' || isRemovableImageFrame(node)
+}
 interface MediaReference { result: FinalResult; format: 'mp4' | 'wav' }
 export interface CanvasMedia extends CanvasBox, MediaReference { kind: 'media' }
 export type CanvasNode = CanvasNote | CanvasImage | CanvasImageFrame | CanvasMedia
@@ -27,6 +30,7 @@ interface CanvasSnapshot {
   nodes: readonly CanvasNode[]
   camera: CanvasCamera
   selection: string | null
+  selectedIds: readonly string[]
   reveal: number
   fitLineageOnReveal?: number
   hiddenImages: readonly string[]
@@ -43,7 +47,7 @@ interface StoredBoard {
 export const MIN_ZOOM = 0.05, MAX_ZOOM = 4, MAX_NOTE_LENGTH = 8192, MAX_CANVAS_NODES = 200
 const GAP = 20, ROW_GAP = 28, GROUP_GAP = 56, LINE_GAP = 72, NOTE_SIZE = { width: 240, height: 184 }, MEDIA_SIZE = { width: 236, height: 112 }
 const DEFAULT_CAMERA: CanvasCamera = { x: 0, y: 0, zoom: 1 }
-const fresh = (): CanvasSnapshot => ({ nodes: [], camera: DEFAULT_CAMERA, selection: null, reveal: 0, hiddenImages: [], manualCamera: false, omittedImages: 0, omittedMedia: 0, saveError: null })
+const fresh = (): CanvasSnapshot => ({ nodes: [], camera: DEFAULT_CAMERA, selection: null, selectedIds: [], reveal: 0, hiddenImages: [], manualCamera: false, omittedImages: 0, omittedMedia: 0, saveError: null })
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const clamp = (n: number, min: number, max: number): number => Math.max(min, Math.min(max, n))
@@ -666,6 +670,80 @@ function computeArrangedPositions(nodes: readonly CanvasNode[]): Map<string, Can
   return positions
 }
 
+function boxesOverlap(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }, gap: number): boolean {
+  return a.x < b.x + b.width + gap && a.x + a.width + gap > b.x && a.y < b.y + b.height + gap && a.y + a.height + gap > b.y
+}
+
+/** Keep a locally arranged subset intact as a rigid block, nudging it past unselected cards if needed. */
+function placeArrangedSubset(subset: readonly CanvasNode[], others: readonly CanvasNode[]): Map<string, CanvasPoint> {
+  const local = computeArrangedPositions(subset)
+  const anchorX = Math.min(...subset.map(n => n.x))
+  const anchorY = Math.min(...subset.map(n => n.y))
+  const rel = subset.map(node => {
+    const pos = local.get(node.id) ?? { x: 0, y: 0 }
+    return { id: node.id, rx: pos.x, ry: pos.y, width: node.width, height: node.height }
+  })
+  const blockWidth = Math.max(...rel.map(item => item.rx + item.width))
+  const blockHeight = Math.max(...rel.map(item => item.ry + item.height))
+
+  let ox = anchorX, oy = anchorY
+  if (others.length) {
+    const collides = (tx: number, ty: number): CanvasNode | undefined => {
+      for (const item of rel) {
+        const moved = { x: tx + item.rx, y: ty + item.ry, width: item.width, height: item.height }
+        const hit = others.find(other => boxesOverlap(moved, other, GAP))
+        if (hit) return hit
+      }
+      return undefined
+    }
+    const maxShiftX = Math.max(650, blockWidth + GAP * 2)
+    let placed = false
+    for (let i = 0; i <= others.length * 2 + 2; i++) {
+      const hit = collides(ox, oy)
+      if (!hit) { placed = true; break }
+      let nextRight = ox + GAP
+      for (const item of rel) {
+        const moved = { x: ox + item.rx, y: oy + item.ry, width: item.width, height: item.height }
+        if (boxesOverlap(moved, hit, GAP)) nextRight = Math.max(nextRight, hit.x + hit.width + GAP - item.rx)
+      }
+      if (nextRight - anchorX <= maxShiftX) {
+        ox = nextRight
+      } else {
+        let nextBottom = oy + GAP
+        for (const item of rel) {
+          const moved = { x: ox + item.rx, y: oy + item.ry, width: item.width, height: item.height }
+          if (boxesOverlap(moved, hit, GAP)) nextBottom = Math.max(nextBottom, hit.y + hit.height + GAP - item.ry)
+        }
+        ox = anchorX
+        oy = Math.max(oy + GAP, nextBottom)
+      }
+    }
+    if (!placed) {
+      ox = anchorX
+      oy = Math.max(...others.map(other => other.y + other.height)) + GROUP_GAP
+    }
+  }
+
+  const placedPositions = new Map<string, CanvasPoint>()
+  for (const item of rel) placedPositions.set(item.id, { x: ox + item.rx, y: oy + item.ry })
+  void blockHeight
+  return placedPositions
+}
+
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, i) => id === b[i])
+}
+
+function pruneSelection(state: CanvasSnapshot, nodes: readonly CanvasNode[]): Pick<CanvasSnapshot, 'selection' | 'selectedIds'> {
+  if (!state.selection && !state.selectedIds.length) return { selection: null, selectedIds: [] }
+  const existing = new Set(nodes.map(n => n.id))
+  const selectedIds = state.selectedIds.filter(id => existing.has(id))
+  if (state.selection && existing.has(state.selection)) {
+    return { selection: state.selection, selectedIds: selectedIds.includes(state.selection) ? selectedIds : [...selectedIds, state.selection] }
+  }
+  return { selection: selectedIds[selectedIds.length - 1] ?? null, selectedIds }
+}
+
 /** One live board per mounted session. Only committed geometry and content go to disk. */
 export class CanvasBoard {
   private state: CanvasSnapshot | null = null
@@ -680,7 +758,7 @@ export class CanvasBoard {
   private previewCache?: { nodes: readonly CanvasNode[]; images: readonly CanvasImage[] }
   private timer?: ReturnType<typeof setTimeout>
   get unsaved(): boolean { return this.dirty }
-  private removed: { node: CanvasNode; index: number } | null = null
+  private removed: { items: readonly { node: CanvasNode; index: number }[] } | null = null
   constructor(private readonly storage: Storage, source: string, private readonly sessionId: string) {
     this.key = canvasStorageKey(source, sessionId)
   }
@@ -772,8 +850,39 @@ export class CanvasBoard {
     return { x: origin.x, y: Math.max(...nodes.map(n => n.y + n.height)) + GAP }
   }
   select(id: string | null): void {
+    this.setSelection(id ? [id] : [], id)
+  }
+  setSelection(ids: readonly string[], primaryId?: string | null): void {
     const state = this.snapshot()
-    if (id !== state.selection && (id === null || state.nodes.some(n => n.id === id))) this.update({ selection: id }, false)
+    const existing = new Set(state.nodes.map(n => n.id))
+    const seen = new Set<string>()
+    const nextIds: string[] = []
+    for (const id of ids) {
+      if (!existing.has(id) || seen.has(id)) continue
+      seen.add(id)
+      nextIds.push(id)
+    }
+    const nextPrimary = primaryId && seen.has(primaryId) ? primaryId : (nextIds[nextIds.length - 1] ?? null)
+    if (nextPrimary === state.selection && sameIds(nextIds, state.selectedIds)) return
+    this.update({ selection: nextPrimary, selectedIds: nextIds }, false)
+  }
+  toggleSelection(id: string): void {
+    const state = this.snapshot()
+    if (!state.nodes.some(n => n.id === id)) return
+    if (state.selectedIds.includes(id)) {
+      const next = state.selectedIds.filter(item => item !== id)
+      const nextPrimary = state.selection === id ? (next[next.length - 1] ?? null) : state.selection
+      this.setSelection(next, nextPrimary)
+    } else {
+      this.setSelection([...state.selectedIds, id], id)
+    }
+  }
+  selectAll(): void {
+    const state = this.snapshot()
+    if (!state.nodes.length) return
+    const all = state.nodes.map(n => n.id)
+    const primary = state.selection && all.includes(state.selection) ? state.selection : all[all.length - 1]
+    this.setSelection(all, primary)
   }
   consumeReveal(revision: number): boolean {
     if (revision <= this.consumedReveal || revision !== this.snapshot().reveal) return false
@@ -814,8 +923,12 @@ export class CanvasBoard {
         }
       }
     }
-    if (changed) this.update({ nodes, ...(state.selection && !nodes.some(n => n.id === state.selection) ? {selection:null} : {}),
-      ...(added && !state.manualCamera && !state.selection ? { reveal: state.reveal + 1, fitLineageOnReveal: state.reveal + 1 } : {}) }, false)
+    if (changed) {
+      const pruned = pruneSelection(state, nodes)
+      const selectionChanged = pruned.selection !== state.selection || !sameIds(pruned.selectedIds, state.selectedIds)
+      this.update({ nodes, ...(selectionChanged ? pruned : {}),
+        ...(added && !state.manualCamera && !state.selection ? { reveal: state.reveal + 1, fitLineageOnReveal: state.reveal + 1 } : {}) }, false)
+    }
   }
   private placeImage(nodes: CanvasNode[], ref: FinalResult, size?: Size, inputAsset?: FinalResultItem, hidden: ReadonlySet<string> = new Set(), preservedImages?: ReadonlyMap<string, CanvasImage>): CanvasImage {
     const ownAsset = ref.items[0]
@@ -932,10 +1045,13 @@ export class CanvasBoard {
     const state = this.snapshot()
     if (this.readFailed || this.discarded) { if (hadPreview) this.notify(); return }
     const hidden = new Set(state.hiddenImages)
-    const removedNode = this.removed?.node
-    if (removedNode?.kind === 'media') {
-      const known = history.observedResult(removedNode.result.assistantMessageId)
-      if (known !== undefined && !confirmedMedia(removedNode.result, removedNode.result.items[0], known)) this.removed = null
+    if (this.removed) {
+      const kept = this.removed.items.filter(({ node }) => {
+        if (node.kind !== 'media') return true
+        const known = history.observedResult(node.result.assistantMessageId)
+        return known === undefined || Boolean(confirmedMedia(node.result, node.result.items[0], known))
+      })
+      this.removed = kept.length ? { items: kept } : null
     }
     let nodes: CanvasNode[] = []
     const droppedImages = new Map<string, CanvasImage>()
@@ -997,8 +1113,10 @@ export class CanvasBoard {
     const changed = nodes.length !== state.nodes.length || nodes.some((node, i) => state.nodes[i] !== node)
     if (!changed && state.omittedImages === omittedImages && state.omittedMedia === omittedMedia) { if (hadPreview) this.notify(); return }
     const fit = changed && !state.manualCamera && !state.selection && nodes.some(n => n.kind === 'image' || n.kind === 'media')
+    const pruned = pruneSelection(state, nodes)
+    const selectionChanged = pruned.selection !== state.selection || !sameIds(pruned.selectedIds, state.selectedIds)
     this.update({ ...(changed ? { nodes } : {}), omittedImages, omittedMedia,
-      ...(state.selection && !nodes.some(n => n.id === state.selection) ? { selection: null } : {}),
+      ...(selectionChanged ? pruned : {}),
       ...(fit ? { reveal: state.reveal + 1, fitLineageOnReveal: state.reveal + 1 } : {}) }, changed)
   }
   rememberPrompt(result: FinalResult, item: FinalResultItem, text: string): void {
@@ -1025,7 +1143,7 @@ export class CanvasBoard {
     const hidden = state.hiddenImages.filter(id => id !== key)
     const restored = hidden.length !== state.hiddenImages.length
     this.update({ ...(!existing ? { nodes: [...state.nodes, node] } : {}), ...(restored ? { hiddenImages: hidden } : {}),
-      selection: node.id, reveal: state.reveal + 1 }, !existing || restored)
+      selection: node.id, selectedIds: [node.id], reveal: state.reveal + 1 }, !existing || restored)
     if (!existing && state.omittedMedia) this.retryProjection()
   }
   addImage(result: FinalResult, item: FinalResultItem, size?: Size, loaded: Iterable<FinalResult> = []): void {
@@ -1060,14 +1178,14 @@ export class CanvasBoard {
     }
     const changed = nodes.length !== state.nodes.length || nodes.some((n, i) => n !== state.nodes[i])
     const reveal = state.reveal + 1
-    this.update({ ...(changed ? { nodes } : {}), ...(restored ? { hiddenImages: [...hidden] } : {}), selection: selected.id, reveal,
+    this.update({ ...(changed ? { nodes } : {}), ...(restored ? { hiddenImages: [...hidden] } : {}), selection: selected.id, selectedIds: [selected.id], reveal,
       ...(state.nodes.length === 0 && nodes.length > 1 && ref.imageInputs?.length ? { fitLineageOnReveal: reveal } : {}) }, changed || restored)
     if (state.omittedImages && changed) this.retryProjection()
   }
   addNote(point?: CanvasPoint): void {
     this.capacity()
     const state = this.snapshot(), id = crypto.randomUUID()
-    this.update({ nodes: [...state.nodes, { kind: 'note', id, ...this.freePoint(NOTE_SIZE, point), ...NOTE_SIZE, text: '' }], selection: id, reveal: state.reveal + 1 })
+    this.update({ nodes: [...state.nodes, { kind: 'note', id, ...this.freePoint(NOTE_SIZE, point), ...NOTE_SIZE, text: '' }], selection: id, selectedIds: [id], reveal: state.reveal + 1 })
   }
   editNote(id: string, text: string): void { this.setText(id, text, true) }
   typeNote(id: string, text: string): void { this.setText(id, text, 'soon') }
@@ -1077,71 +1195,128 @@ export class CanvasBoard {
       this.update({ nodes: nodes.map(n => n.id === id && n.kind === 'note' ? { ...n, text: next } : n) }, save)
   }
   move(id: string, point: CanvasPoint): void {
+    this.moveMany(new Map([[id, point]]))
+  }
+  moveMany(updates: ReadonlyMap<string, CanvasPoint>): void {
+    if (!updates.size) return
     const { nodes } = this.snapshot()
-    const target = nodes.find(n => n.id === id)
-    if (finite(point.x) && finite(point.y) && target && (target.x !== point.x || target.y !== point.y)) {
-      if (target.kind === 'image-frame') this.rememberFramePosition(id, point)
-      this.update({ nodes: nodes.map(n => n.id === id ? { ...n, x: point.x, y: point.y } : n), manualCamera: true })
-    }
+    let changed = false
+    const next = nodes.map(node => {
+      const point = updates.get(node.id)
+      if (!point || !finite(point.x) || !finite(point.y) || (node.x === point.x && node.y === point.y)) return node
+      changed = true
+      if (node.kind === 'image-frame') this.rememberFramePosition(node.id, point)
+      return { ...node, x: point.x, y: point.y }
+    })
+    if (changed) this.update({ nodes: next, manualCamera: true })
   }
   setCamera(camera: CanvasCamera, automatic = false): void {
     const state = this.snapshot(), old = state.camera, next = readCamera(camera)
     if (old.zoom !== next.zoom || old.x !== next.x || old.y !== next.y) this.update({ camera: next, ...(!automatic ? { manualCamera: true } : {}) })
   }
   remove(id: string): void {
-    const state = this.snapshot(), index = state.nodes.findIndex(n => n.id === id)
-    if (index === -1) return
-    const node = state.nodes[index]
-    if (node.kind === 'image-frame' && !isRemovableImageFrame(node)) return
-    this.removed = { node, index }
-    const hidden = new Set(state.hiddenImages)
-    if (node.kind === 'image-frame') { hidden.add(node.id); this.framePositions.delete(node.id) }
-    if (node.kind === 'media') hidden.add(mediaNodeKey(node))
-    if (node.kind === 'image') {
-      hidden.add(locatorKey(node.result.runId, node.result.items[0].assetId))
-      if (node.upstream) hidden.add(locatorKey(node.upstream.runId, node.upstream.assetId))
-    }
-    this.update({ nodes: state.nodes.filter(n => n.id !== id), hiddenImages: [...hidden], selection: state.selection === id ? null : state.selection })
+    this.removeMany([id])
   }
-  undoRemove(): void {
+  removeMany(ids: readonly string[]): { removed: number; skipped: number } {
+    if (!ids.length) return { removed: 0, skipped: 0 }
+    const state = this.snapshot(), wanted = new Set(ids)
+    const items: { node: CanvasNode; index: number }[] = []
+    let skipped = 0
+    for (let index = 0; index < state.nodes.length; index++) {
+      const node = state.nodes[index]
+      if (!wanted.has(node.id)) continue
+      if (!isRemovableNode(node)) { skipped++; continue }
+      items.push({ node, index })
+    }
+    if (!items.length) return { removed: 0, skipped }
+    this.removed = { items }
+    const removedSet = new Set(items.map(item => item.node.id))
+    const hidden = new Set(state.hiddenImages)
+    for (const { node } of items) {
+      if (node.kind === 'image-frame') { hidden.add(node.id); this.framePositions.delete(node.id) }
+      if (node.kind === 'media') hidden.add(mediaNodeKey(node))
+      if (node.kind === 'image') {
+        hidden.add(locatorKey(node.result.runId, node.result.items[0].assetId))
+        if (node.upstream) hidden.add(locatorKey(node.upstream.runId, node.upstream.assetId))
+      }
+    }
+    const nextNodes = state.nodes.filter(n => !removedSet.has(n.id))
+    const nextSelection = pruneSelection(state, nextNodes)
+    this.update({ nodes: nextNodes, hiddenImages: [...hidden], ...nextSelection })
+    return { removed: items.length, skipped }
+  }
+  undoRemove(): number {
     const saved = this.removed
-    if (!saved) return
+    if (!saved || !saved.items.length) return 0
     const state = this.snapshot()
-    const { node, index } = saved
-    let restored = node
-    if (node.kind === 'image-frame' && state.nodes.some(other => other.id === node.id)) { this.removed = null; return }
-    if (node.kind === 'media') {
-      const key = mediaNodeKey(node), known = this.projection?.observedResult(node.result.assistantMessageId)
-      if (state.nodes.some(other => other.kind === 'media' && mediaNodeKey(other) === key)) { this.removed = null; return }
-      if (known !== undefined) {
-        const ref = confirmedMedia(node.result, node.result.items[0], known)
-        if (!ref) { this.removed = null; return }
-        restored = { ...node, ...ref }
+    const restorable: { restored: CanvasNode; index: number }[] = []
+    const seenIds = new Set(state.nodes.map(n => n.id))
+    const seenMedia = new Set(state.nodes.flatMap(n => n.kind === 'media' ? [mediaNodeKey(n)] : []))
+    const seenImages = state.nodes.filter((n): n is CanvasImage => n.kind === 'image')
+    for (const { node, index } of saved.items) {
+      let restored = node
+      if (node.kind === 'image-frame') {
+        if (seenIds.has(node.id)) continue
+      } else if (node.kind === 'media') {
+        const key = mediaNodeKey(node), known = this.projection?.observedResult(node.result.assistantMessageId)
+        if (seenMedia.has(key)) continue
+        if (known !== undefined) {
+          const ref = confirmedMedia(node.result, node.result.items[0], known)
+          if (!ref) continue
+          restored = { ...node, ...ref }
+        }
+        seenMedia.add(key)
+      } else if (node.kind === 'image') {
+        if (node.result.presentation === 'generated-image') {
+          const known = this.projection?.observedResult(node.result.assistantMessageId)
+          const asset = (node.input ? known?.imageInputs : known?.items)?.find(item => item.assetId === node.result.items[0].assetId)
+          if (known !== undefined && (known?.runId !== node.result.runId || !known.items.some(item => item.kind === 'image') || !asset || !sameAssetContent(asset, node.result.items[0]))) {
+            continue
+          }
+        }
+        if (seenImages.some(n => sameImage(n.result, node.result))) continue
+        seenImages.push(node)
+      } else if (seenIds.has(node.id)) {
+        continue
       }
+      seenIds.add(restored.id)
+      restorable.push({ restored, index })
     }
-    if (node.kind === 'image' && node.result.presentation === 'generated-image') {
-      const known = this.projection?.observedResult(node.result.assistantMessageId)
-      const asset = (node.input ? known?.imageInputs : known?.items)?.find(item => item.assetId === node.result.items[0].assetId)
-      if (known !== undefined && (known?.runId !== node.result.runId || !known.items.some(item => item.kind === 'image') || !asset || !sameAssetContent(asset, node.result.items[0]))) {
-        this.removed = null; return
-      }
+    if (!restorable.length) { this.removed = null; return 0 }
+    if (state.nodes.length + restorable.length > MAX_CANVAS_NODES) {
+      throw new Error(`画布最多容纳 ${MAX_CANVAS_NODES} 项，请先移走不再使用的内容。`)
     }
-    if (node.kind === 'image' && state.nodes.some(n => n.kind === 'image' && sameImage(n.result, node.result))) { this.removed = null; return }
-    this.capacity()
-    const nodes = [...state.nodes]; nodes.splice(index, 0, restored); this.removed = null
+    const nodes = [...state.nodes]
+    for (const { restored, index } of restorable) {
+      nodes.splice(Math.min(index, nodes.length), 0, restored)
+    }
+    this.removed = null
     const hidden = new Set(state.hiddenImages)
-    if (node.kind === 'image-frame') { hidden.delete(node.id); this.rememberFramePosition(node.id, { x: node.x, y: node.y }) }
-    if (node.kind === 'media') hidden.delete(mediaNodeKey(node))
-    if (node.kind === 'image') {
-      hidden.delete(locatorKey(node.result.runId, node.result.items[0].assetId))
-      if (node.upstream) hidden.delete(locatorKey(node.upstream.runId, node.upstream.assetId))
+    for (const { restored } of restorable) {
+      if (restored.kind === 'image-frame') { hidden.delete(restored.id); this.rememberFramePosition(restored.id, { x: restored.x, y: restored.y }) }
+      if (restored.kind === 'media') hidden.delete(mediaNodeKey(restored))
+      if (restored.kind === 'image') {
+        hidden.delete(locatorKey(restored.result.runId, restored.result.items[0].assetId))
+        if (restored.upstream) hidden.delete(locatorKey(restored.upstream.runId, restored.upstream.assetId))
+      }
     }
-    this.update({ nodes, hiddenImages: [...hidden], selection: node.id, reveal: state.reveal + 1 })
+    const restoredIds = restorable.map(item => item.restored.id)
+    this.update({ nodes, hiddenImages: [...hidden], selection: restoredIds[0], selectedIds: restoredIds, reveal: state.reveal + 1 })
+    return restorable.length
   }
-  arrange(): void {
+  arrange(ids?: readonly string[]): void {
     const { nodes } = this.snapshot()
     if (!nodes.length) return
-    const positions = computeArrangedPositions(nodes)
+    let positions: Map<string, CanvasPoint>
+    if (ids && ids.length) {
+      const wanted = new Set(ids)
+      const subset = nodes.filter(node => wanted.has(node.id))
+      if (subset.length < 2) return
+      const others = nodes.filter(node => !wanted.has(node.id))
+      positions = others.length ? placeArrangedSubset(subset, others) : computeArrangedPositions(nodes)
+    } else {
+      positions = computeArrangedPositions(nodes)
+    }
     const arranged = nodes.map(node => {
       const point = positions.get(node.id)
       if (!point) return node

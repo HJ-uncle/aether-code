@@ -426,3 +426,60 @@ test('手动移除中间帧后，会话仍能翻图且不会恢复卡片，撤�
     imagePreviewReference(board.previewImages(), { runId: 'r', assetId: 'two' })
   ).toBeUndefined()
 })
+
+test('混合多选批量删除跳过进行中帧且不覆盖撤销栈，多选占位原位出图保持选区', () => {
+  const { board, show, storage } = setup()
+  const running = normalizeImageBatch(
+    {
+      frames: [
+        { index: 1, prompt: 'frame 1', state: 'running', useLastImage: false },
+        { index: 2, prompt: 'frame 2', state: 'queued', useLastImage: true }
+      ]
+    },
+    'running'
+  )!
+  board.syncFrames('r', running)
+  board.addNote({ x: 800, y: 80 })
+  const [f1, f2, note] = board.snapshot().nodes
+  board.setSelection([f1.id, f2.id, note.id])
+
+  // Frame 1 completes in place; multi-selection keeps f1 selected.
+  show({ ...result, items: items.slice(0, 1), imageInputs: [] })
+  expect(board.snapshot().selectedIds).toEqual([f1.id, f2.id, note.id])
+
+  // Batch remove with one queued frame skips the running/queued frame and removes removable items.
+  expect(board.removeMany([f1.id, f2.id, note.id])).toEqual({ removed: 2, skipped: 1 })
+  expect(board.snapshot().nodes.map((n) => n.id)).toEqual([f2.id])
+  expect(board.snapshot().selectedIds).toEqual([f2.id])
+
+  // Attempting to remove only the queued frame must not wipe the previous undo batch.
+  expect(board.removeMany([f2.id])).toEqual({ removed: 0, skipped: 1 })
+  expect(board.undoRemove()).toBe(2)
+  expect(board.snapshot().nodes.map((n) => n.id)).toEqual([f1.id, f2.id, note.id])
+
+  // Moving multiple frames persists framePositions for terminal frames across restarts.
+  const failedBatch = normalizeImageBatch(
+    {
+      frames: [
+        { index: 1, prompt: 'f1', state: 'failed', error: 'err', useLastImage: false },
+        { index: 2, prompt: 'f2', state: 'skipped', useLastImage: true }
+      ]
+    },
+    'failed'
+  )!
+  board.syncFrames('run-multi', failedBatch, true)
+  const mf1 = board.snapshot().nodes.find((n) => n.kind === 'image-frame' && n.runId === 'run-multi' && n.index === 1)!
+  const mf2 = board.snapshot().nodes.find((n) => n.kind === 'image-frame' && n.runId === 'run-multi' && n.index === 2)!
+  board.moveMany(new Map([
+    [mf1.id, { x: 444, y: 222 }],
+    [mf2.id, { x: 777, y: 222 }]
+  ]))
+  board.flush()
+  const reopened = new CanvasBoard(storage, 'local', 's')
+  reopened.syncFrames('run-multi', failedBatch, true)
+  const rf1 = reopened.snapshot().nodes.find((n) => n.id === mf1.id)!
+  const rf2 = reopened.snapshot().nodes.find((n) => n.id === mf2.id)!
+  expect({ x: rf1.x, y: rf1.y }).toEqual({ x: 444, y: 222 })
+  expect({ x: rf2.x, y: rf2.y }).toEqual({ x: 777, y: 222 })
+})
+

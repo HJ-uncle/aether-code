@@ -43,7 +43,7 @@ export const ToolActivity = memo(function ToolActivity({ tool, fileContext, onOp
   const displayTool = useMemo(() => readPreview ? { ...displayListing, result: readPreview.content || '文件内容为空' } : displayListing, [displayListing, readPreview])
   // An image invocation produces a file as a side effect. Its receipt remains the same action
   // after completion, with the recorded file accessible inside its disclosure.
-  const imageOutput = displayListing.name === 'generate_image' && changes.length > 0
+  const imageOutput = (displayListing.name === 'generate_image' || displayListing.name === 'generate_video' || displayListing.name === 'generate_audio') && changes.length > 0
   const imageFiles = imageOutput ? changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />) : undefined
   const details = <CompactToolRow tool={displayTool} state={state} summary={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, fileContext.workspaceRoot)}
     summaryDetail={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, undefined, true)}

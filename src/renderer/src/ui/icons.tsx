@@ -109,6 +109,8 @@ export type IconName =
   | 'fit-screen'
   | 'engine'
   | 'alert-circle'
+  | 'hand'
+  | 'cursor-select'
 
 /** mdi:crosshairs-gps —— 资源管理器「定位当前文件」，与 wuzu-client 同图标 */
 const MDI_LOCATE =
@@ -524,6 +526,18 @@ const PATHS: Record<Exclude<IconName, OutlineOnlyIconName>, JSX.Element> = {
     <path
       d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 0h2v6h-6v-2h4v-4z"
       fill="currentColor"
+    />
+  ),
+  hand: (
+    <path
+      d="M18 11V6a1.5 1.5 0 0 0-3 0v3.5h-.5V4.5a1.5 1.5 0 0 0-3 0V9.5H11V5.5a1.5 1.5 0 0 0-3 0V12l-1.9-1.9a1.4 1.4 0 0 0-2 2l4.4 5.4A4.5 4.5 0 0 0 12 19h2a4.5 4.5 0 0 0 4.5-4.5V11H18Z"
+      fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"
+    />
+  ),
+  'cursor-select': (
+    <path
+      d="M4 4h3M11 4h2M17 4h3v3M4 11v2M4 17v3h3M11 20h2M20 11v2M14 14l6 2.5-2.6 1.1L16.3 20 14 14Z"
+      fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"
     />
   ),
   // mdi:engine —— 引擎管理

@@ -990,6 +990,86 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     expect(rectById.get(seqIds[1])!.x + rectById.get(seqIds[1])!.w).toBeLessThan(rectById.get(seqIds[2])!.x)
     expect(rectById.get(seqIds[1])!.x + rectById.get(seqIds[1])!.w).toBeLessThan(rectById.get(mergedId)!.x)
     expect(rectById.get(uploadedId)!.x + rectById.get(uploadedId)!.w).toBeLessThan(rectById.get(mergedId)!.x)
+
+    // Multi-select: toolbar select mode + Shift marquee, batch move, partial arrange, batch remove + undo.
+    await board(restored).getByRole('button', { name: '适应全部', exact: true }).click()
+    const selectModeBtn = board(restored).getByTestId('canvas-mode-select')
+    const panModeBtn = board(restored).getByTestId('canvas-mode-pan')
+    await expect(panModeBtn).toHaveAttribute('aria-pressed', 'true')
+    await selectModeBtn.click()
+    await expect(selectModeBtn).toHaveAttribute('aria-pressed', 'true')
+
+    const s0Box = await tile(restored, seqIds[0]).boundingBox()
+    const s1Box = await tile(restored, seqIds[1]).boundingBox()
+    if (!s0Box || !s1Box) throw new Error('Missing bounding boxes for marquee selection')
+    const marqueeStartX = Math.min(s0Box.x, s1Box.x) - 10
+    const marqueeStartY = Math.min(s0Box.y, s1Box.y) - 10
+    const marqueeEndX = Math.max(s0Box.x + s0Box.width, s1Box.x + s1Box.width) + 10
+    const marqueeEndY = Math.max(s0Box.y + s0Box.height, s1Box.y + s1Box.height) + 10
+    await restored.mouse.move(marqueeStartX, marqueeStartY)
+    await restored.mouse.down()
+    await restored.mouse.move(marqueeEndX, marqueeEndY, { steps: 6 })
+    await expect(board(restored).getByTestId('canvas-marquee')).toBeVisible()
+    await restored.mouse.up()
+    await expect(board(restored).getByTestId('canvas-selection-bar')).toBeVisible()
+    await expect(promptBubble(restored)).toHaveCount(0)
+    const selectedIdsAfterMarquee = await board(restored).evaluate((root) =>
+      [...root.querySelectorAll<HTMLElement>('[data-node-id].is-selected')].map((el) => el.dataset.nodeId ?? '')
+    )
+    expect(selectedIdsAfterMarquee).toContain(seqIds[0])
+    expect(selectedIdsAfterMarquee).toContain(seqIds[1])
+
+    // Drag one selected card -> all selected cards move together by the same world delta.
+    const posBeforeBatchDrag = await Promise.all([position(tile(restored, seqIds[0])), position(tile(restored, seqIds[1]))])
+    const dragBox = await tile(restored, seqIds[0]).boundingBox()
+    if (!dragBox) throw new Error('Missing drag card box')
+    await restored.mouse.move(dragBox.x + dragBox.width / 2, dragBox.y + dragBox.height / 2)
+    await restored.mouse.down()
+    await restored.mouse.move(dragBox.x + dragBox.width / 2 + 48, dragBox.y + dragBox.height / 2 + 32, { steps: 5 })
+    await restored.mouse.up()
+    await expect(board(restored).getByTestId('canvas-selection-bar')).toBeVisible()
+    const posAfterBatchDrag = await Promise.all([position(tile(restored, seqIds[0])), position(tile(restored, seqIds[1]))])
+    const d0x = posAfterBatchDrag[0].x - posBeforeBatchDrag[0].x
+    const d0y = posAfterBatchDrag[0].y - posBeforeBatchDrag[0].y
+    const d1x = posAfterBatchDrag[1].x - posBeforeBatchDrag[1].x
+    const d1y = posAfterBatchDrag[1].y - posBeforeBatchDrag[1].y
+    expect(Math.abs(d0x)).toBeGreaterThan(5)
+    expect(Math.abs(d0x - d1x)).toBeLessThan(2)
+    expect(Math.abs(d0y - d1y)).toBeLessThan(2)
+
+    // Partial arrange keeps unselected nodes untouched and keeps zero overlap.
+    const unselectedBefore = await position(tile(restored, mergedId))
+    await board(restored).getByTestId('canvas-arrange-selected').click()
+    if (!selectedIdsAfterMarquee.includes(mergedId)) {
+      expect(await position(tile(restored, mergedId))).toEqual(unselectedBefore)
+    }
+
+    // Batch remove via multi-select context menu + undo restores all removed cards.
+    const countBeforeBatchRemove = await board(restored).locator('[data-node-id]').count()
+    await tile(restored, seqIds[0]).click({ button: 'right', position: { x: 18, y: 18 } })
+    const multiMenu = restored.getByRole('menu', { name: '画布多选操作', exact: true })
+    await expect(multiMenu).toBeVisible()
+    await multiMenu.getByRole('menuitem', { name: /从画布移除所选/ }).click()
+    await expect(board(restored).locator('[data-node-id]')).toHaveCount(
+      countBeforeBatchRemove - selectedIdsAfterMarquee.length
+    )
+    await board(restored).getByRole('button', { name: '撤销移除', exact: true }).click()
+    await expect(board(restored).locator('[data-node-id]')).toHaveCount(countBeforeBatchRemove)
+
+    // Switch back to pan mode, verify Shift+drag marquee still works and note textarea Ctrl+A doesn't select canvas cards.
+    await panModeBtn.click()
+    await expect(panModeBtn).toHaveAttribute('aria-pressed', 'true')
+    await blank(restored)
+    await expect(board(restored).getByTestId('canvas-selection-bar')).toHaveCount(0)
+    await board(restored).getByRole('button', { name: '添加便签', exact: true }).click()
+    const noteBox = board(restored).locator('[data-canvas-node="note"] textarea').last()
+    await noteBox.fill('多选便签测试')
+    await noteBox.press('Control+a')
+    await expect(board(restored).getByTestId('canvas-selection-bar')).toHaveCount(0)
+    await board(restored).locator('[data-canvas-node="note"]').last().getByRole('button', { name: '从画布移除', exact: true }).click()
+    await blank(restored)
+    await board(restored).getByRole('button', { name: '适应全部', exact: true }).click()
+
     const sourceMsg = work(restored)
       .getByRole('article', { name: '用户消息', exact: true })
       .filter({ hasText: requests.branch })

@@ -197,8 +197,11 @@ export interface SendOptions {
   /** An explicit image selection must not fall back to text when the catalog changes. */
   requiredModelKind?: 'image'
   requiredImageHostModel?: string
-  /** Independent tool connection; leaves the conversation model untouched. */
+  /** Independent tool connections; leave the conversation model untouched. */
   imageGenerationModelRef?: string
+  videoGenerationModelRef?: string
+  audioTtsModelRef?: string
+  audioTranscriptionModelRef?: string
   imageEditBase?: ImageEditBase
   /** Knowledge-base IDs selected for this session; an empty array explicitly disables RAG. */
   knowledgeBases?: string[]
@@ -1068,8 +1071,11 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     if (newSubmission && body.requiredModelKind === 'image') {
       await requireImageProtocol(body.requiredImageHostModel ? 'responses' : 'images', renderSource)
       if (Array.isArray(body.attachments) && body.attachments.length) await requireImageFeature('imageReferenceEditing', renderSource)
-    } else if (newSubmission && body.imageGenerationModelRef) {
-      await requireImageFeature('delegatedImageGeneration', renderSource)
+    } else if (newSubmission) {
+      if (body.imageGenerationModelRef) await requireImageFeature('delegatedImageGeneration', renderSource)
+      if (body.videoGenerationModelRef) await requireImageFeature('delegatedVideoGeneration', renderSource)
+      if (body.audioTtsModelRef) await requireImageFeature('delegatedAudioGeneration', renderSource)
+      if (body.audioTranscriptionModelRef) await requireImageFeature('delegatedAudioTranscription', renderSource)
     }
     const protocol = await engine.getSubagentProtocol()
     if (!scopeIsCurrent(scope) || activeStreamRef.current !== streamId) {

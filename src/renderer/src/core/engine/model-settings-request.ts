@@ -69,7 +69,7 @@ async function readImageFeatures(source: number, expectedEngine: ReturnType<type
     const result = await request<Partial<Record<ImageEngineFeature, unknown>>>({ method: 'GET', path: '/model-gateways/capabilities', expectedEngine })
     assertEngineSource(source)
     if (!result.ok && ![404, 40400, 405, 40500, 501, 50100].includes(result.code)) throw new ImageHostCapabilityError('未能确认图像能力，请检查引擎连接和登录状态后重试。')
-    const features = new Set((['delegatedImageGeneration', 'imageReferenceEditing', 'imageEditBase'] as const).filter(key => result.ok && result.data?.[key] === true))
+    const features = new Set((['delegatedImageGeneration', 'delegatedVideoGeneration', 'delegatedAudioGeneration', 'delegatedAudioTranscription', 'imageReferenceEditing', 'imageEditBase'] as const).filter(key => result.ok && result.data?.[key] === true))
     featureProbe = { source, features }
     return features
   }
@@ -85,10 +85,29 @@ export async function requireImageFeature(feature: ImageEngineFeature, source = 
   if (!features.has(feature)) throw new ImageHostCapabilityError(imageFeatureUnavailable[feature])
 }
 
-/** An automatically assigned image tool must not prevent plain chat on an older or temporarily unreachable host. */
-export async function canOfferImageDelegation(source: number): Promise<boolean> {
-  try { await requireImageFeature('delegatedImageGeneration', source); return true }
+/** An automatically assigned media tool must not prevent plain chat on an older or temporarily unreachable host. */
+export async function canOfferMediaDelegation(
+  feature: 'delegatedImageGeneration' | 'delegatedVideoGeneration' | 'delegatedAudioGeneration' | 'delegatedAudioTranscription',
+  source: number
+): Promise<boolean> {
+  try { await requireImageFeature(feature, source); return true }
   catch { assertEngineSource(source); return false }
+}
+
+export async function canOfferImageDelegation(source: number): Promise<boolean> {
+  return canOfferMediaDelegation('delegatedImageGeneration', source)
+}
+
+export async function canOfferVideoDelegation(source: number): Promise<boolean> {
+  return canOfferMediaDelegation('delegatedVideoGeneration', source)
+}
+
+export async function canOfferAudioTtsDelegation(source: number): Promise<boolean> {
+  return canOfferMediaDelegation('delegatedAudioGeneration', source)
+}
+
+export async function canOfferAudioTranscriptionDelegation(source: number): Promise<boolean> {
+  return canOfferMediaDelegation('delegatedAudioTranscription', source)
 }
 
 export async function modelSettingsRequest<T>(

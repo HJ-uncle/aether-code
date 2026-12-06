@@ -71,6 +71,9 @@ export interface NextTurnQueueEnvelope {
   subagentModel?: string
   utilityModel?: string
   imageGenerationModelRef?: string
+  videoGenerationModelRef?: string
+  audioTtsModelRef?: string
+  audioTranscriptionModelRef?: string
   imageEditBase?: ImageEditBase
   attachments: QueueAttachmentReceipt[]
 }

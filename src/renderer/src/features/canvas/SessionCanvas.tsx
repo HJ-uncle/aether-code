@@ -18,19 +18,39 @@ import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/so
 import { Dialog } from '@renderer/ui/Dialog'
 import { FinalResult as FinalResultPreview } from '../artifacts/FinalResult'
 import { FileGlyph } from '../explorer/FileGlyph'
-import { canvasImageLinks, centerCamera, fitCamera, isRemovableImageFrame, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
+import { canvasImageLinks, centerCamera, fitCamera, isRemovableImageFrame, isRemovableNode, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
 import { canvasEdgePath } from './canvas-edge'
 import { CanvasMediaWorkflow } from './CanvasMediaWorkflow'
 import './session-canvas.css'
 
 type Size = { width: number; height: number }
+type MarqueeRect = { left: number; top: number; width: number; height: number }
 const imageKey = (node: CanvasImage): string => {
   const { assetId, sha256 } = node.result.items[0]
   return JSON.stringify([node.result.runId, assetId, sha256])
 }
-type Preview = { board: CanvasBoard } & ({ kind: 'camera'; camera: CanvasCamera } | { kind: 'node'; id: string; point: CanvasPoint })
+type Preview = { board: CanvasBoard } & (
+  | { kind: 'camera'; camera: CanvasCamera }
+  | { kind: 'nodes'; ids: ReadonlySet<string>; origins: ReadonlyMap<string, CanvasPoint>; delta: CanvasPoint }
+  | { kind: 'marquee'; rect: MarqueeRect }
+)
+type CanvasMenu =
+  | { board: CanvasBoard; kind: 'single'; node: CanvasImage | CanvasImageFrame; x: number; y: number; anchor?: HTMLElement | null; seq: number }
+  | { board: CanvasBoard; kind: 'multi'; x: number; y: number; seq: number }
 interface Gesture {
-  id: number; capture: HTMLElement; start: CanvasPoint; camera: CanvasCamera; node?: CanvasNode; moved: boolean; primary: boolean
+  id: number
+  capture: HTMLElement
+  kind: 'pan' | 'nodes' | 'marquee'
+  start: CanvasPoint
+  viewportRect: { left: number; top: number }
+  camera: CanvasCamera
+  nodeIds: readonly string[]
+  origins: ReadonlyMap<string, CanvasPoint>
+  narrowOnClick?: string
+  additive?: boolean
+  baseSelection?: readonly string[]
+  moved: boolean
+  primary: boolean
 }
 const interactive = 'button, textarea, input, select, a[href], [contenteditable="true"]'
 
@@ -124,8 +144,6 @@ function imageDetails(
   return rows
 }
 
-const isRemovableNode = (node: CanvasNode): boolean => node.kind !== 'image-frame' || isRemovableImageFrame(node)
-
 function FrameContents({ node, visible, selected, onRemove }: { node: CanvasImageFrame; visible: boolean; selected: boolean; onRemove?: () => void }): JSX.Element {
   return <><div className="session-canvas__frame-body" title={node.error}>
     {node.state === 'running' || node.state === 'succeeded' ? <Spinner size={21}/> : <Icon name="image" size={22}/>}
@@ -183,24 +201,27 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   const [decoded, setDecoded] = useState<{ board: CanvasBoard; key: string; size: Size }>()
   const onDecode = useCallback((node: CanvasImage, image: HTMLImageElement): void => {
     const { naturalWidth: width, naturalHeight: height } = image
-    if (!width || !height || board.snapshot().selection !== node.id) return
+    const snap = board.snapshot()
+    if (!width || !height || snap.selectedIds.length !== 1 || snap.selection !== node.id) return
     const key = imageKey(node)
     setDecoded(previous => previous?.board === board && previous.key === key &&
       previous.size.width === width && previous.size.height === height ? previous : { board, key, size: { width, height } })
   }, [board])
   const marker = `canvas-arrow-${useId().replace(/[^a-z0-9_-]/gi, '')}`
   const links = useMemo(() => canvasImageLinks(state.nodes), [state.nodes])
-  const [menu, setMenu] = useState<{ board: CanvasBoard; node: CanvasImage | CanvasImageFrame; x: number; y: number; anchor?: HTMLElement | null; seq: number } | null>(null)
+  const [menu, setMenu] = useState<CanvasMenu | null>(null)
   const menuSeq = useRef(0)
+  const [toolMode, setToolMode] = useState<'pan' | 'select'>('pan')
+  const [spaceHeld, setSpaceHeld] = useState(false)
   const viewport = useRef<HTMLDivElement>(null), [size, setSize] = useState<Size>({ width: 0, height: 0 })
   const pending = useRef<Preview | null>(null), [preview, setPreview] = useState<Preview | null>(null)
   const gesture = useRef<Gesture | null>(null), [dragging, setDragging] = useState(false)
   const frame = useRef<number | undefined>(undefined), wheelTimer = useRef<number | undefined>(undefined)
-  const focusNewNote = useRef(false), suppressDoubleClick = useRef(0)
+  const focusNewNote = useRef(false), suppressDoubleClick = useRef(0), suppressFocusSelect = useRef(false)
   const [undoBoard, setUndoBoard] = useState<CanvasBoard | null>(null)
   const [previousBoard, setPreviousBoard] = useState(board)
   if (previousBoard !== board) {
-    setPreviousBoard(board); setPreview(null); setDragging(false); setUndoBoard(null); setMenu(null); setExpandedId(null); setPendingWorkflowImport(null)
+    setPreviousBoard(board); setPreview(null); setDragging(false); setUndoBoard(null); setMenu(null); setExpandedId(null); setPendingWorkflowImport(null); setToolMode('pan'); setSpaceHeld(false)
   }
   const activeMedia = openedMedia?.board === board && openedMedia.source === source && mediaReady
     ? state.nodes.find((node): node is CanvasMedia => node.kind === 'media' && node.id === openedMedia.id) : undefined
@@ -211,6 +232,22 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   const local = preview?.board === board ? preview : null
   const camera = local?.kind === 'camera' ? local.camera : state.camera
   const center = (): CanvasPoint => ({ x: size.width / 2, y: size.height / 2 })
+  const selectedIds = state.selectedIds
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
+  const multiSelected = selectedIds.length >= 2
+
+  const focusWithoutSelect = (target: HTMLElement | null | undefined): void => {
+    if (!target) return
+    suppressFocusSelect.current = true
+    try { target.focus({ preventScroll: true }) } finally { suppressFocusSelect.current = false }
+  }
+  const nodePoint = (node: CanvasNode): CanvasPoint => {
+    if (local?.kind === 'nodes' && local.ids.has(node.id)) {
+      const origin = local.origins.get(node.id)
+      if (origin) return { x: origin.x + local.delta.x, y: origin.y + local.delta.y }
+    }
+    return { x: node.x, y: node.y }
+  }
 
   const paint = useCallback((next: Preview): void => {
     pending.current = next
@@ -223,10 +260,24 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     const last = pending.current; pending.current = null
     if (commit && last) {
       if (last.kind === 'camera') last.board.setCamera(last.camera)
-      else last.board.move(last.id, last.point)
+      else if (last.kind === 'nodes') {
+        const updates = new Map<string, CanvasPoint>()
+        for (const [id, origin] of last.origins) {
+          updates.set(id, { x: origin.x + last.delta.x, y: origin.y + last.delta.y })
+        }
+        last.board.moveMany(updates)
+      }
     }
     if (updateView) setPreview(null)
   }, [])
+  useEffect(() => {
+    if (!spaceHeld) return
+    const release = (): void => setSpaceHeld(false)
+    const onKeyUp = (event: globalThis.KeyboardEvent): void => { if (event.code === 'Space' || event.key === ' ') release() }
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', release)
+    return () => { window.removeEventListener('keyup', onKeyUp); window.removeEventListener('blur', release) }
+  }, [spaceHeld])
   useLayoutEffect(() => {
     const element = viewport.current
     if (!element) return
@@ -305,25 +356,93 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     settle(true); focusNewNote.current = true
     try { board.addNote() } catch (error) { focusNewNote.current = false; toast.warning(error instanceof Error ? error.message : '无法添加便签。') }
   }
-  const remove = (id: string): void => {
-    const target = board.snapshot().nodes.find(n => n.id === id)
-    if (!target || !isRemovableNode(target)) return
-    settle(true); board.remove(id); setUndoBoard(board); viewport.current?.focus({ preventScroll: true })
+  const removeIds = (ids: readonly string[]): void => {
+    if (!ids.length) return
+    settle(true)
+    const { removed, skipped } = board.removeMany(ids)
+    if (removed > 0) {
+      setUndoBoard(board)
+      viewport.current?.focus({ preventScroll: true })
+      if (skipped > 0) toast.info(`已移除 ${removed} 项，保留 ${skipped} 项生成中。`)
+    } else if (skipped > 0) {
+      toast.info('生成中的帧无法移除。')
+    }
   }
+  const remove = (id: string): void => removeIds([id])
   const undo = (): void => { try { board.undoRemove(); setUndoBoard(null) } catch (error) { toast.warning(error instanceof Error ? error.message : '无法恢复这项内容。') } }
+  const arrangeSelected = (): void => {
+    const ids = board.snapshot().selectedIds
+    if (ids.length < 2) return
+    settle(true)
+    board.arrange(ids)
+    const next = board.snapshot()
+    const moved = next.nodes.filter(n => ids.includes(n.id))
+    if (moved.length && size.width > 0 && size.height > 0) {
+      const view = next.camera
+      const minX = Math.min(...moved.map(n => n.x)), minY = Math.min(...moved.map(n => n.y))
+      const maxX = Math.max(...moved.map(n => n.x + n.width)), maxY = Math.max(...moved.map(n => n.y + n.height))
+      const sx1 = view.x + minX * view.zoom, sy1 = view.y + minY * view.zoom
+      const sx2 = view.x + maxX * view.zoom, sy2 = view.y + maxY * view.zoom
+      if (sx2 < 24 || sx1 > size.width - 24 || sy2 < 56 || sy1 > size.height - 24) {
+        board.setCamera(centerCamera(view, { x: minX, y: minY, width: maxX - minX, height: maxY - minY }, size))
+      }
+    }
+  }
   const start = (event: PointerEvent<HTMLDivElement>): void => {
     const element = event.currentTarget, target = event.target
     if (wasDismissedByOverlay(event.nativeEvent)) { event.preventDefault(); return }
     if (!event.isPrimary || (event.button !== 0 && event.button !== 1) || !(target instanceof Element) || !element.contains(target) || gesture.current) return
-    const shell = target.closest<HTMLElement>('[data-node-id]'), node = event.button === 0 && shell ? board.snapshot().nodes.find(n => n.id === shell.dataset.nodeId) : undefined
-    if (node) board.select(node.id)
-    if (event.button === 0 && (target.closest(interactive) || (node?.kind === 'note' && !target.closest('[data-note-handle]')))) return
+    const snap = board.snapshot()
+    const shell = target.closest<HTMLElement>('[data-node-id]')
+    const node = event.button === 0 && shell ? snap.nodes.find(n => n.id === shell.dataset.nodeId) : undefined
+    if (node) {
+      const isInteractiveTarget = Boolean(target.closest(interactive) || (node.kind === 'note' && !target.closest('[data-note-handle]')))
+      const toggleMod = event.ctrlKey || event.metaKey || event.shiftKey
+      if (toggleMod && !isInteractiveTarget) {
+        event.preventDefault(); settle(true)
+        board.toggleSelection(node.id)
+        focusWithoutSelect(shell)
+        return
+      }
+      const inMulti = snap.selectedIds.length > 1 && snap.selectedIds.includes(node.id)
+      if (!inMulti || isInteractiveTarget) board.select(node.id)
+      if (isInteractiveTarget) return
+      event.preventDefault(); settle(true)
+      const dragIds = inMulti ? snap.selectedIds : [node.id]
+      const origins = new Map<string, CanvasPoint>()
+      for (const id of dragIds) {
+        const item = snap.nodes.find(n => n.id === id)
+        if (item) origins.set(id, { x: item.x, y: item.y })
+      }
+      const rect = element.getBoundingClientRect()
+      const capture = shell || element
+      gesture.current = {
+        id: event.pointerId, capture, kind: 'nodes',
+        start: { x: event.clientX, y: event.clientY },
+        viewportRect: { left: rect.left, top: rect.top },
+        camera: snap.camera, nodeIds: [...origins.keys()], origins,
+        narrowOnClick: inMulti ? node.id : undefined, moved: false, primary: true
+      }
+      focusWithoutSelect(capture)
+      // The image element itself may unmount when a drag takes it out of view.
+      capture.setPointerCapture(event.pointerId)
+      return
+    }
+    if (event.button === 0 && target.closest(interactive)) return
     event.preventDefault(); settle(true)
-    const capture = (node && shell) || element
-    capture.focus({ preventScroll: true })
-    gesture.current = { id: event.pointerId, capture, start: { x: event.clientX, y: event.clientY }, camera: board.snapshot().camera, node, moved: false, primary: event.button === 0 }
-    // The image element itself may unmount when a drag takes it out of view.
-    capture.setPointerCapture(event.pointerId)
+    const rect = element.getBoundingClientRect()
+    const marquee = event.button === 0 && !spaceHeld && (event.shiftKey || toolMode === 'select')
+    const additive = marquee && (event.ctrlKey || event.metaKey)
+    gesture.current = {
+      id: event.pointerId, capture: element, kind: marquee ? 'marquee' : 'pan',
+      start: { x: event.clientX, y: event.clientY },
+      viewportRect: { left: rect.left, top: rect.top },
+      camera: snap.camera, nodeIds: [], origins: new Map(),
+      additive, baseSelection: additive ? [...snap.selectedIds] : [],
+      moved: false, primary: event.button === 0
+    }
+    element.focus({ preventScroll: true })
+    element.setPointerCapture(event.pointerId)
   }
   const move = (event: PointerEvent<HTMLDivElement>): void => {
     const g = gesture.current
@@ -331,26 +450,62 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     const dx = event.clientX - g.start.x, dy = event.clientY - g.start.y
     if (!g.moved && Math.hypot(dx, dy) < 3) return
     if (!g.moved) { g.moved = true; setDragging(true) }
-    if (g.node) paint({ board, kind: 'node', id: g.node.id, point: { x: g.node.x + dx / g.camera.zoom, y: g.node.y + dy / g.camera.zoom } })
-    else paint({ board, kind: 'camera', camera: { ...g.camera, x: g.camera.x + dx, y: g.camera.y + dy } })
+    if (g.kind === 'nodes') {
+      paint({
+        board, kind: 'nodes',
+        ids: new Set(g.nodeIds),
+        origins: g.origins,
+        delta: { x: dx / g.camera.zoom, y: dy / g.camera.zoom }
+      })
+    } else if (g.kind === 'pan') {
+      paint({ board, kind: 'camera', camera: { ...g.camera, x: g.camera.x + dx, y: g.camera.y + dy } })
+    } else {
+      const x1 = g.start.x - g.viewportRect.left, y1 = g.start.y - g.viewportRect.top
+      const x2 = event.clientX - g.viewportRect.left, y2 = event.clientY - g.viewportRect.top
+      const left = Math.min(x1, x2), top = Math.min(y1, y2)
+      const width = Math.abs(x2 - x1), height = Math.abs(y2 - y1)
+      paint({ board, kind: 'marquee', rect: { left, top, width, height } })
+      const worldLeft = (left - g.camera.x) / g.camera.zoom
+      const worldTop = (top - g.camera.y) / g.camera.zoom
+      const worldRight = (left + width - g.camera.x) / g.camera.zoom
+      const worldBottom = (top + height - g.camera.y) / g.camera.zoom
+      const hits = board.snapshot().nodes
+        .filter(n => n.x < worldRight && n.x + n.width > worldLeft && n.y < worldBottom && n.y + n.height > worldTop)
+        .map(n => n.id)
+      if (g.additive && g.baseSelection?.length) {
+        board.setSelection([...g.baseSelection, ...hits], hits[hits.length - 1] ?? g.baseSelection[g.baseSelection.length - 1] ?? null)
+      } else {
+        board.setSelection(hits)
+      }
+    }
   }
   const end = (event: PointerEvent<HTMLDivElement>, cancel: boolean): void => {
     const g = gesture.current
     if (!g || g.id !== event.pointerId) return
     if (!cancel) move(event)
     gesture.current = null
-    if (!cancel && !g.moved && !g.node && g.primary) board.select(null)
+    if (!cancel && !g.moved) {
+      if (g.kind === 'nodes' && g.narrowOnClick) board.select(g.narrowOnClick)
+      else if (g.kind !== 'nodes' && g.primary && !g.additive) board.select(null)
+    }
     if (g.moved) suppressDoubleClick.current = performance.now() + 350
     settle(!cancel || document.visibilityState === 'hidden'); setDragging(false)
   }
   const keys = (event: KeyboardEvent<HTMLElement>): void => {
     const el = event.target
     if (!(el instanceof Element) || !event.currentTarget.contains(el) || event.nativeEvent.isComposing || event.altKey) return
-    const { selection, nodes } = board.snapshot(), node = nodes.find(n => n.id === selection)
-    if ((event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) && node && (node.kind === 'image' || (node.kind === 'image-frame' && isRemovableImageFrame(node)))) {
-      const bounds = nodeElement(node.id)?.getBoundingClientRect()
-      if (bounds) { event.preventDefault(); event.stopPropagation(); setMenu({ board, node, x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
-      return
+    const { selection, selectedIds: currentIds, nodes } = board.snapshot(), node = nodes.find(n => n.id === selection)
+    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+      if (currentIds.length >= 2 && node) {
+        const bounds = nodeElement(node.id)?.getBoundingClientRect()
+        if (bounds) { event.preventDefault(); event.stopPropagation(); setMenu({ board, kind: 'multi', x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
+        return
+      }
+      if (node && (node.kind === 'image' || (node.kind === 'image-frame' && isRemovableImageFrame(node)))) {
+        const bounds = nodeElement(node.id)?.getBoundingClientRect()
+        if (bounds) { event.preventDefault(); event.stopPropagation(); setMenu({ board, kind: 'single', node, x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
+        return
+      }
     }
     if (el.closest(interactive)) {
       if (el.matches('textarea') && event.key === 'Escape' && node) { event.preventDefault(); event.stopPropagation(); nodeElement(node.id)?.focus({ preventScroll: true }) }
@@ -358,21 +513,37 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       return
     }
     if (event.ctrlKey || event.metaKey) {
-      if (!event.shiftKey && event.key.toLowerCase() === 'z' && undoBoard === board) { event.preventDefault(); event.stopPropagation(); undo() }
+      const lower = event.key.toLowerCase()
+      if (!event.shiftKey && lower === 'z' && undoBoard === board) { event.preventDefault(); event.stopPropagation(); undo() }
+      else if (!event.shiftKey && lower === 'a' && nodes.length) { event.preventDefault(); event.stopPropagation(); board.selectAll() }
       return
     }
+    if (event.code === 'Space' || event.key === ' ') {
+      if (!event.repeat) setSpaceHeld(true)
+      event.preventDefault(); event.stopPropagation()
+      return
+    }
+    const lower = event.key.toLowerCase()
+    if (!event.shiftKey && lower === 'v') { setToolMode('select'); event.preventDefault(); event.stopPropagation(); return }
+    if (!event.shiftKey && lower === 'h') { setToolMode('pan'); event.preventDefault(); event.stopPropagation(); return }
     const step = event.shiftKey ? 32 : 8
     const delta = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[event.key]
     if (delta) {
       settle(true)
-      if (node) board.move(node.id, { x: node.x + delta[0] * step, y: node.y + delta[1] * step })
-      else { const cam = board.snapshot().camera; board.setCamera({ ...cam, x: cam.x - delta[0] * step * 4, y: cam.y - delta[1] * step * 4 }) }
-    } else if ((event.key === 'Delete' || event.key === 'Backspace') && node && isRemovableNode(node)) remove(node.id)
-    else if (event.key === 'Escape' && node) { board.select(null); viewport.current?.focus({ preventScroll: true }) }
+      if (currentIds.length) {
+        const updates = new Map<string, CanvasPoint>()
+        for (const id of currentIds) {
+          const item = nodes.find(n => n.id === id)
+          if (item) updates.set(id, { x: item.x + delta[0] * step, y: item.y + delta[1] * step })
+        }
+        board.moveMany(updates)
+      } else { const cam = board.snapshot().camera; board.setCamera({ ...cam, x: cam.x - delta[0] * step * 4, y: cam.y - delta[1] * step * 4 }) }
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && currentIds.length) removeIds(currentIds)
+    else if (event.key === 'Escape' && currentIds.length) { board.select(null); viewport.current?.focus({ preventScroll: true }) }
     else if (event.key === '+' || event.key === '=') zoom(1.25)
     else if (event.key === '-') zoom(0.8)
     else if (event.key === '0') fit()
-    else if (event.key === 'Enter' && node) {
+    else if (event.key === 'Enter' && currentIds.length === 1 && node) {
       const item = nodeElement(node.id)
       if (node.kind === 'note') item?.querySelector('textarea')?.focus({ preventScroll: true })
       else if (node.kind === 'image') setExpandedId(node.id)
@@ -381,19 +552,25 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     event.preventDefault(); event.stopPropagation()
   }
   const { models } = useModels()
-  const selectedNode = state.nodes.find(n => n.id === state.selection)
+  const selectedNode = selectedIds.length === 1 ? state.nodes.find(n => n.id === selectedIds[0]) : undefined
   const inspect = selectedNode?.kind === 'image-frame' || selectedNode?.kind === 'image' ? selectedNode : undefined
-  const anchor = inspect && (local?.kind === 'node' && local.id === inspect.id ? local.point : inspect)
+  const anchor = inspect && nodePoint(inspect)
   const details = useMemo(() => inspect ? imageDetails(inspect,
     inspect.kind === 'image' && decoded?.board === board && decoded.key === imageKey(inspect) ? decoded.size : undefined,
     messages, models) : [], [inspect, decoded, board, messages, models])
+  const removableSelectedCount = useMemo(() => {
+    if (!multiSelected) return 0
+    return state.nodes.reduce((count, node) => count + (selectedSet.has(node.id) && isRemovableNode(node) ? 1 : 0), 0)
+  }, [multiSelected, state.nodes, selectedSet])
+  const skippedSelectedCount = multiSelected ? selectedIds.length - removableSelectedCount : 0
   const omitted = [state.omittedImages ? `${state.omittedImages} 张图` : '', state.omittedMedia ? `${state.omittedMedia} 份媒体` : ''].filter(Boolean).join('、')
   const dot = 24 * camera.zoom * 2 ** Math.round(Math.log2(1 / camera.zoom))
   const worldStyle: CSSProperties & { '--canvas-zoom': number } = {
     '--canvas-zoom': camera.zoom, transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`
   }
-  return <section className="session-canvas" aria-label="AI 画布" onKeyDown={keys}>
-    <div ref={viewport} className={`session-canvas__viewport${dragging ? ' is-dragging' : ''}`} data-testid="ai-canvas-viewport" tabIndex={0} aria-label="画布工作区"
+  const selectModeActive = toolMode === 'select' && !spaceHeld
+  return <section className="session-canvas" aria-label="AI 画布" onKeyDown={keys} onKeyUp={event => { if (event.code === 'Space' || event.key === ' ') setSpaceHeld(false) }}>
+    <div ref={viewport} className={`session-canvas__viewport${dragging ? ' is-dragging' : ''}${selectModeActive ? ' is-select-mode' : ''}`} data-testid="ai-canvas-viewport" tabIndex={0} aria-label="画布工作区"
       style={{ backgroundSize: `${dot}px ${dot}px`, backgroundPosition: `${camera.x}px ${camera.y}px` }}
       onPointerDown={start} onPointerMove={move} onPointerUp={e => end(e, false)} onPointerCancel={e => end(e, true)} onLostPointerCapture={e => end(e, true)}
       onDoubleClick={event => {
@@ -406,41 +583,47 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
         {links.length > 0 && <svg className="session-canvas__links" width="1" height="1" aria-hidden="true">
           <defs><marker id={marker} viewBox="0 0 9 8" markerWidth="9" markerHeight="8" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8 1.7 4Z" /></marker></defs>
           {links.map(({ from, to }) => {
-            const a = local?.kind === 'node' && local.id === from.id ? { ...from, ...local.point } : from
-            const b = local?.kind === 'node' && local.id === to.id ? { ...to, ...local.point } : to
+            const a = local?.kind === 'nodes' && local.ids.has(from.id) ? { ...from, ...nodePoint(from) } : from
+            const b = local?.kind === 'nodes' && local.ids.has(to.id) ? { ...to, ...nodePoint(to) } : to
             return <path key={`${from.id}:${to.id}`} data-canvas-edge="" data-from={from.id} data-to={to.id} markerEnd={`url(#${marker})`} d={canvasEdgePath(a, b)} />
           })}
         </svg>}
         {state.nodes.map(node => {
-          const { x, y } = local?.kind === 'node' && local.id === node.id ? local.point : node
+          const { x, y } = nodePoint(node)
           const sx = camera.x + x * camera.zoom, sy = camera.y + y * camera.zoom
           const visible = size.width > 0 && size.height > 0 && sx < size.width && sy < size.height && sx + node.width * camera.zoom > 0 && sy + node.height * camera.zoom > 0
-          const selected = node.id === state.selection
+          const selected = selectedSet.has(node.id)
+          const singleSelected = selected && !multiSelected
           const style: CSSProperties = { left: x, top: y, width: node.width, height: node.height }
+          const canSingleMenu = node.kind === 'image' || (node.kind === 'image-frame' && isRemovableImageFrame(node))
           return <article key={node.id} className={`session-canvas__node${selected ? ' is-selected' : ''}`} style={style} role="group" tabIndex={visible ? 0 : -1}
             aria-label={node.kind === 'image' ? `图片：${node.result.items[0].name}` : node.kind === 'image-frame' ? `第 ${node.index} 帧：${frameLabel[node.state]}`
               : node.kind === 'media' ? `${node.format === 'mp4' ? '视频' : '音频'}：${node.result.items[0].name}` : '便签'}
             aria-description={node.kind === 'image' ? imageSourceDescription(node) : undefined} data-canvas-node={node.kind} data-node-id={node.id}
             data-frame-index={node.kind === 'image-frame' ? node.index : node.kind === 'image' ? node.result.items[0].imageFrame?.index : undefined}
             data-frame-status={node.kind === 'image-frame' ? node.state : node.kind === 'image' && node.result.items[0].imageFrame ? 'succeeded' : undefined} data-image-role={node.kind === 'image' ? node.input ? 'input' : 'output' : undefined}
-            onContextMenu={node.kind === 'image' || (node.kind === 'image-frame' && isRemovableImageFrame(node)) ? event => {
+            onContextMenu={multiSelected && selected ? event => {
+              event.preventDefault(); event.stopPropagation()
+              setMenu({ board, kind: 'multi', x: event.clientX, y: event.clientY, seq: ++menuSeq.current })
+            } : canSingleMenu ? event => {
               event.preventDefault(); event.stopPropagation(); board.select(node.id)
-              setMenu({ board, node, x: event.clientX, y: event.clientY, seq: ++menuSeq.current })
+              setMenu({ board, kind: 'single', node, x: event.clientX, y: event.clientY, seq: ++menuSeq.current })
             } : undefined}
-            onFocus={() => board.select(node.id)}>
-            {node.kind === 'image' ? <ImageContents node={node} selected={selected && visible} visible={visible} expanded={expandedId === node.id} setExpanded={open => setExpandedId(open ? node.id : null)} onDecode={onDecode} onRemove={() => remove(node.id)}
+            onFocus={() => { if (!suppressFocusSelect.current && !gesture.current && !selectedSet.has(node.id)) board.select(node.id) }}>
+            {node.kind === 'image' ? <ImageContents node={node} selected={singleSelected && visible} visible={visible} expanded={expandedId === node.id} setExpanded={open => setExpandedId(open ? node.id : null)} onDecode={onDecode} onRemove={() => remove(node.id)}
               onMenu={el => {
                 const rect = el.getBoundingClientRect()
-                setMenu(previous => previous?.board === board && previous.node.id === node.id && previous.anchor === el
-                  ? null : { board, node, x: rect.left, y: rect.bottom + 3, anchor: el, seq: ++menuSeq.current })
+                setMenu(previous => previous?.board === board && previous.kind === 'single' && previous.node.id === node.id && previous.anchor === el
+                  ? null : { board, kind: 'single', node, x: rect.left, y: rect.bottom + 3, anchor: el, seq: ++menuSeq.current })
               }} />
-              : node.kind === 'image-frame' ? <FrameContents node={node} visible={visible} selected={selected && visible} onRemove={isRemovableImageFrame(node) ? () => remove(node.id) : undefined} />
-              : node.kind === 'media' ? <MediaContents node={node} selected={selected && visible} visible={visible}
+              : node.kind === 'image-frame' ? <FrameContents node={node} visible={visible} selected={singleSelected && visible} onRemove={isRemovableImageFrame(node) ? () => remove(node.id) : undefined} />
+              : node.kind === 'media' ? <MediaContents node={node} selected={singleSelected && visible} visible={visible}
                 onPreview={mediaReady ? () => openMedia(node) : undefined} onRemove={() => remove(node.id)} />
-              : <NoteContents board={board} node={node} selected={selected && visible} visible={visible} onRemove={() => remove(node.id)} onPrepare={onPrepare} />}
+              : <NoteContents board={board} node={node} selected={singleSelected && visible} visible={visible} onRemove={() => remove(node.id)} onPrepare={onPrepare} />}
           </article>
         })}
       </div>
+      {local?.kind === 'marquee' && <div className="session-canvas__marquee" data-testid="canvas-marquee" style={local.rect} aria-hidden="true" />}
       {!state.nodes.length && <div className="session-canvas__empty"><div className="session-canvas__empty-art" aria-hidden="true"><i><Icon name="image" size={25} /></i><i><Icon name="pencil" size={20} /></i></div>
         <strong>这张画布还是空的</strong><span>生成的图片和已发布的 MP4、WAV 会显示在这里。也可以添加便签记下想法。</span></div>}
     </div>
@@ -453,11 +636,21 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       anchor={{ x: camera.x + anchor.x * camera.zoom, y: camera.y + anchor.y * camera.zoom, width: inspect.width * camera.zoom, height: inspect.height * camera.zoom }}
       width={size.width} height={size.height} onClose={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }} />}
     <div className="session-canvas__tools" role="group" aria-label="画布工具">
+      <button type="button" className={toolMode === 'pan' ? 'is-active' : undefined} aria-label="平移模式" aria-pressed={toolMode === 'pan'} title="平移模式（H / 按住空格临时平移）" data-testid="canvas-mode-pan" onClick={() => setToolMode('pan')}><Icon name="hand" size={15} /></button>
+      <button type="button" className={toolMode === 'select' ? 'is-active' : undefined} aria-label="框选模式" aria-pressed={toolMode === 'select'} title="框选模式（V / 按住 Shift 拖拽框选）" data-testid="canvas-mode-select" onClick={() => setToolMode('select')}><Icon name="cursor-select" size={15} /></button>
+      <span className="session-canvas__tools-sep" aria-hidden="true" />
       <button type="button" className="session-canvas__add" onClick={addNote} aria-label="添加便签" title="添加便签"><Icon name="file-plus-outline" size={16} /><span>添加便签</span></button>
       <button type="button" className="session-canvas__add" onClick={() => setWorkflowOpen(open => !open)} aria-pressed={workflowOpen} aria-label="短片工作流" title="打开短片执行图与时间线" data-testid="toggle-canvas-workflow"><Icon name="sparkles" size={15} /><span>短片工作流</span></button>
-      {state.nodes.length > 1 && <button type="button" aria-label="整理排列" title="自动排列画布上的内容" onClick={() => { board.arrange(); fit() }}><Icon name="sort" size={16} /></button>}
+      {state.nodes.length > 1 && <button type="button" aria-label="整理排列" title="自动排列画布上的全部内容" onClick={() => { board.arrange(); fit() }}><Icon name="sort" size={16} /></button>}
       {undoBoard === board && <button type="button" aria-label="撤销移除" title="撤销移除" onClick={undo}><Icon name="undo" size={16} /></button>}
     </div>
+    {multiSelected && <div className="session-canvas__selection-bar" role="group" aria-label="多选批量操作" data-testid="canvas-selection-bar">
+      <span className="session-canvas__selection-count" data-testid="canvas-selection-count">已选 {selectedIds.length} 项</span>
+      <span className="session-canvas__tools-sep" aria-hidden="true" />
+      <button type="button" className="session-canvas__selection-action" aria-label="整理所选" title="按连线上下文局部整理所选卡片" data-testid="canvas-arrange-selected" onClick={arrangeSelected}><Icon name="sort" size={15} /><span>整理所选</span></button>
+      <button type="button" className="session-canvas__selection-action" aria-label="移除所选" title={removableSelectedCount ? `从画布移除所选的 ${removableSelectedCount} 项，可撤销` : '所选均为生成中的帧，无法移除'} data-testid="canvas-remove-selected" disabled={removableSelectedCount === 0} onClick={() => removeIds(selectedIds)}><Icon name="trash" size={14} /><span>移除所选</span></button>
+      <button type="button" aria-label="取消选择" title="取消选择（Esc）" onClick={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }}><Icon name="close" size={14} /></button>
+    </div>}
     {workflowOpen && <CanvasMediaWorkflow key={JSON.stringify([source, sessionId])} sessionId={sessionId} canvasImages={canvasImages} pendingImport={pendingWorkflowImport} onConsumedImport={() => setPendingWorkflowImport(null)} onClose={() => setWorkflowOpen(false)} />}
     {expandedId && <CanvasImageViewer key={expandedId} board={board} initialId={expandedId} onClose={() => setExpandedId(null)} />}
     {activeMedia && <Dialog title={activeMedia.result.items[0].name} width={activeMedia.format === 'mp4' ? 960 : 560}
@@ -466,10 +659,21 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       <FinalResultPreview result={activeMedia.result} itemId={activeMedia.result.items[0].id} />
     </Dialog>}
     {(() => {
-      const target = menu?.board === board
-        ? state.nodes.find((n): n is CanvasImage | CanvasImageFrame => n.id === menu.node.id && (n.kind === 'image' || (n.kind === 'image-frame' && isRemovableImageFrame(n))))
-        : undefined
-      if (!menu || !target) return null
+      if (!menu || menu.board !== board) return null
+      if (menu.kind === 'multi') {
+        if (!multiSelected) return null
+        return <ContextMenu key={menu.seq} x={menu.x} y={menu.y} ariaLabel="画布多选操作" onClose={() => setMenu(null)}
+          items={[
+            { id: 'arrange-selected', label: `整理所选（${selectedIds.length} 项）`, icon: <Icon name="sort" size={15} />, onSelect: arrangeSelected },
+            { id: 'remove-selected', label: removableSelectedCount ? `从画布移除所选（${removableSelectedCount} 项）` : '从画布移除所选', icon: <Icon name="trash" size={15} />,
+              disabled: removableSelectedCount === 0,
+              hint: skippedSelectedCount > 0 ? `跳过 ${skippedSelectedCount} 项生成中` : undefined,
+              onSelect: () => removeIds(selectedIds) },
+            { id: 'clear-selection', label: '取消选择', icon: <Icon name="close" size={15} />, onSelect: () => { board.select(null); viewport.current?.focus({ preventScroll: true }) } }
+          ]} />
+      }
+      const target = state.nodes.find((n): n is CanvasImage | CanvasImageFrame => n.id === menu.node.id && (n.kind === 'image' || (n.kind === 'image-frame' && isRemovableImageFrame(n))))
+      if (!target) return null
       return <ContextMenu key={menu.seq} x={menu.x} y={menu.y} anchor={menu.anchor ?? null} ariaLabel={target.kind === 'image' ? '画布图片操作' : '画布帧操作'} onClose={() => setMenu(null)}
         items={target.kind === 'image' ? [
           { id: 'attach', label: '加入会话', icon: <Icon name="plus" size={15} />, onSelect: () => { void onAttach(target.result) } },

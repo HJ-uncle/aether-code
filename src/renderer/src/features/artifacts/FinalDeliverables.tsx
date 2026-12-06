@@ -7,7 +7,9 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { GeneratedImageGallery } from './GeneratedImage'
 import { FinalResult as FinalResultPreview } from './FinalResult'
-import { finalResultPreviewFormat, isOfficeDocument, publishedMediaFormat } from './final-result-preview-format'
+import { MediaAssetPlayer } from './MediaAssetPlayer'
+import { finalResultPreviewFormat, isOfficeDocument, publishedMediaFormat, streamMediaDeliverableKind } from './final-result-preview-format'
+import type { MediaAssetRecord } from '@renderer/core/engine/media'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { downloadFinalResultAsset, readFinalResultAsset, useFinalAssetUrl, useFinalResultAsset } from './useFinalResultAsset'
 import './final-result.css'
@@ -19,14 +21,40 @@ export interface FinalDeliverablesProps {
   onOpenItem?: (result: FinalResult, item: FinalResultItem) => void
 }
 
+function toStreamMediaAsset(result: FinalResult, item: FinalResultItem, kind: 'video' | 'audio'): MediaAssetRecord {
+  return {
+    assetId: item.mediaAssetId!,
+    tenantId: '',
+    sessionId: result.sessionId,
+    kind,
+    role: 'generated',
+    name: item.name,
+    mimeType: item.mimeType,
+    sizeBytes: item.size,
+    sha256: item.sha256,
+    ...(item.durationMs !== undefined ? { durationMs: item.durationMs } : {}),
+    ...(item.width !== undefined ? { width: item.width } : {}),
+    ...(item.height !== undefined ? { height: item.height } : {}),
+    ...(item.mediaJobId ? { sourceJobId: item.mediaJobId } : {}),
+    createdAt: result.publishedAt
+  }
+}
+
 export function FinalDeliverables({ result, active = true, onOpenItem }: FinalDeliverablesProps): JSX.Element | null {
   const images = result.items.filter(item => isGeneratedImageOutput(result, item))
-  const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && (isOfficeDocument(item) || publishedMediaFormat(item)))
-  if (!images.length && !files.length) return null
+  const streamMedia = result.items.filter(item => !isGeneratedImageOutput(result, item) && Boolean(streamMediaDeliverableKind(item)))
+  const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && !streamMediaDeliverableKind(item) && (isOfficeDocument(item) || publishedMediaFormat(item)))
+  if (!images.length && !streamMedia.length && !files.length) return null
   return <section className="work-final-deliverables" aria-label="最终交付物" data-final-result-session={result.sessionId} data-final-result-run={result.runId}>
     <div className="work-final-deliverables__grid">
       {images.length ? <GeneratedImageGallery key={JSON.stringify([result.sessionId, result.runId])}
         result={result} items={images} active={active} /> : null}
+      {streamMedia.map(item => {
+        const kind = streamMediaDeliverableKind(item)!
+        return <div key={JSON.stringify([result.sessionId, result.runId, item.id, item.mediaAssetId])} className="work-final-deliverables__media" data-final-result-item={item.id}>
+          <MediaAssetPlayer sessionId={result.sessionId} asset={toStreamMediaAsset(result, item, kind)} />
+        </div>
+      })}
       {files.map(item => <FinalDeliverable key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
         result={result} item={item} active={active} onOpenItem={onOpenItem} />)}
     </div>

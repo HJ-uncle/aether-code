@@ -214,13 +214,25 @@ export function imageEditBaseForChat(body: Record<string, unknown>): ImageEditBa
   return base
 }
 
-export type ImageEngineFeature = 'delegatedImageGeneration' | 'imageReferenceEditing' | 'imageEditBase'
+export type ImageEngineFeature =
+  | 'delegatedImageGeneration'
+  | 'delegatedVideoGeneration'
+  | 'delegatedAudioGeneration'
+  | 'delegatedAudioTranscription'
+  | 'imageReferenceEditing'
+  | 'imageEditBase'
 export const imageFeatureUnavailable: Record<ImageEngineFeature, string> = {
   delegatedImageGeneration: '当前引擎不支持在对话中调用出图工具。普通对话仍可使用；如需此功能，请更新配套引擎。',
+  delegatedVideoGeneration: '当前引擎不支持在对话中调用视频生成工具。普通对话仍可使用；如需此功能，请更新配套引擎。',
+  delegatedAudioGeneration: '当前引擎不支持在对话中调用配音生成工具。普通对话仍可使用；如需此功能，请更新配套引擎。',
+  delegatedAudioTranscription: '当前引擎不支持在对话中调用音频转写工具。普通对话仍可使用；如需此功能，请更新配套引擎。',
   imageReferenceEditing: '当前引擎不支持参考图编辑，请更新配套引擎后再试。',
   imageEditBase: '当前引擎不支持指定本轮底图，消息尚未发送。请更新配套引擎，或解除底图后按普通参考图发送。'
 }
 export function isImageConnectionRef(value: unknown): value is string {
+  return isImageHostId(value)
+}
+export function isMediaConnectionRef(value: unknown): value is string {
   return isImageHostId(value)
 }
 

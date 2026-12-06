@@ -76,6 +76,16 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
     if (clean.requiredModelKind === 'image' || !isImageConnectionRef(input.imageGenerationModelRef)) throw new Error('当前出图模型连接无效，请在设置中重新选择。')
     clean.imageGenerationModelRef = input.imageGenerationModelRef
   }
+  for (const [field, label] of [
+    ['videoGenerationModelRef', '视频'],
+    ['audioTtsModelRef', '配音'],
+    ['audioTranscriptionModelRef', '音频转写']
+  ] as const) {
+    if (input[field] !== undefined) {
+      if (clean.requiredModelKind === 'image' || !isImageConnectionRef(input[field])) throw new Error(`当前${label}模型连接无效，请在设置中重新选择。`)
+      clean[field] = input[field]
+    }
+  }
   if (input.collaborators !== undefined) {
     if (!Array.isArray(input.collaborators) || input.collaborators.length > 8) throw new Error('一次最多选择 8 个协作 Agent')
     clean.collaborators = input.collaborators.map(item => {

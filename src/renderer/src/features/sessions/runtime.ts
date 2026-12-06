@@ -7,8 +7,19 @@ import { attachmentSha256 } from '@renderer/core/engine/chat-send-request'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
 import { INVALID_IMAGE_EDIT_BASE, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageRequestRequirement } from '@shared/model-kind'
-import { resolveImageDelegate } from '@renderer/core/engine/image-delegate'
-import { canOfferImageDelegation, requireImageFeature } from '@renderer/core/engine/model-settings-request'
+import {
+  resolveAudioTranscriptionDelegate,
+  resolveAudioTtsDelegate,
+  resolveImageDelegate,
+  resolveVideoDelegate
+} from '@renderer/core/engine/image-delegate'
+import {
+  canOfferAudioTranscriptionDelegation,
+  canOfferAudioTtsDelegation,
+  canOfferImageDelegation,
+  canOfferVideoDelegation,
+  requireImageFeature
+} from '@renderer/core/engine/model-settings-request'
 import { imageRequestRequirement, queueModelSelection, requestModelFields, resolveCatalogModel, resolveSubmissionModel } from '@renderer/core/engine/model-selection'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from '@renderer/core/engine/chat-recovery'
 import {
@@ -422,12 +433,27 @@ export function useSessionController() {
       const reference = activeRun ? resolveCatalogModel(catalog, explicit || inherited)
         : resolveSubmissionModel(catalog, explicit, inherited, requiredModelKind, requiredImageHostModel)
       const canCallTools = reference.model?.resolvedCapabilities?.toolCalling ?? reference.model?.capabilities?.toolCalling
-      const candidate = !activeRun && reference.model?.modelKind !== 'image' && canCallTools !== false
+      const canDelegateMedia = !activeRun && reference.model?.modelKind !== 'image' && canCallTools !== false
+      const imageCandidate = canDelegateMedia
         ? resolveImageDelegate({ imageDelegates: settings.imageDelegates }, source, catalog.models) : undefined
-      const delegate = candidate && await canOfferImageDelegation(epoch) ? candidate : undefined
+      const videoCandidate = canDelegateMedia
+        ? resolveVideoDelegate({ videoDelegates: settings.videoDelegates }, source, catalog.models) : undefined
+      const ttsCandidate = canDelegateMedia
+        ? resolveAudioTtsDelegate({ audioTtsDelegates: settings.audioTtsDelegates }, source, catalog.models) : undefined
+      const sttCandidate = canDelegateMedia
+        ? resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: settings.audioTranscriptionDelegates }, source, catalog.models) : undefined
+      const [delegate, videoDelegate, ttsDelegate, sttDelegate] = await Promise.all([
+        imageCandidate ? canOfferImageDelegation(epoch).then(ok => ok ? imageCandidate : undefined) : Promise.resolve(undefined),
+        videoCandidate ? canOfferVideoDelegation(epoch).then(ok => ok ? videoCandidate : undefined) : Promise.resolve(undefined),
+        ttsCandidate ? canOfferAudioTtsDelegation(epoch).then(ok => ok ? ttsCandidate : undefined) : Promise.resolve(undefined),
+        sttCandidate ? canOfferAudioTranscriptionDelegation(epoch).then(ok => ok ? sttCandidate : undefined) : Promise.resolve(undefined),
+      ])
       return {
         sessionId: task.id,
         ...(delegate ? { imageGenerationModelRef: delegate.id } : {}),
+        ...(videoDelegate ? { videoGenerationModelRef: videoDelegate.id } : {}),
+        ...(ttsDelegate ? { audioTtsModelRef: ttsDelegate.id } : {}),
+        ...(sttDelegate ? { audioTranscriptionModelRef: sttDelegate.id } : {}),
         ...(activeRun && !reference.model ? {} : requestModelFields(reference)),
         workspacePaths: task.workspacePath ? [task.workspacePath] : undefined,
         attachments: task.attachments,
@@ -443,7 +469,7 @@ export function useSessionController() {
         // admission. A cached legacy scope must not overwrite those settings.
       }
     },
-    [source, epoch, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, settings.imageDelegates, activeId, sessionModelReady, resolvedModelId, requestModelId]
+    [source, epoch, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, settings.imageDelegates, settings.videoDelegates, settings.audioTtsDelegates, settings.audioTranscriptionDelegates, activeId, sessionModelReady, resolvedModelId, requestModelId]
   )
 
   /**
@@ -492,6 +518,9 @@ export function useSessionController() {
         toolkits: options.toolkits === undefined ? { kind: 'inherit' } : options.toolkits.length ? { kind: 'override', ids: [...options.toolkits] } : { kind: 'none' } },
       thinking: options.thinkingMode === false ? { kind: 'off' } : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
       ...(options.imageGenerationModelRef ? { imageGenerationModelRef: options.imageGenerationModelRef } : {}),
+      ...(options.videoGenerationModelRef ? { videoGenerationModelRef: options.videoGenerationModelRef } : {}),
+      ...(options.audioTtsModelRef ? { audioTtsModelRef: options.audioTtsModelRef } : {}),
+      ...(options.audioTranscriptionModelRef ? { audioTranscriptionModelRef: options.audioTranscriptionModelRef } : {}),
       ...(base ? { imageEditBase: base } : {}),
       ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}), ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
       attachments: sentAttachments.map(file => ({ path: file.path, name: file.name, type: file.type, size: file.size,

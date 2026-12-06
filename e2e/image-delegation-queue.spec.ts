@@ -9,6 +9,9 @@ import type { NextTurnQueueScope } from '../src/shared/next-turn-queue'
 import { prepareRemoteChatBody } from '../src/main/engine/remote-workspace'
 import { dispatchChatRequest } from '../src/renderer/src/core/engine/chat-send-request'
 import type { queueSubmission as draft } from '../src/renderer/src/core/engine/session-queue-entry'
+import { normalizeFinalResult } from '../src/shared/final-result'
+import { streamMediaDeliverableKind } from '../src/renderer/src/features/artifacts/final-result-preview-format'
+import { mimeFor, previewKindFor } from '../src/renderer/src/core/editor/preview'
 
 const root = resolve(__dirname, '..')
 const scope: NextTurnQueueScope = {
@@ -174,4 +177,120 @@ test('远端只接收当前出图的连接引用；直出请求不携带普通�
   } finally {
     globalThis.fetch = original
   }
+})
+
+test('视频与音频（配音/转写）委派引用：直发、远端白名单、流式媒体交付物和音频预览识别', async () => {
+  const options = {
+    sessionId: scope.taskId,
+    model: 'chat',
+    videoGenerationModelRef: 'video-1',
+    audioTtsModelRef: 'tts-1',
+    audioTranscriptionModelRef: 'stt-1'
+  }
+  let direct: Record<string, unknown> = {}
+  await dispatchChatRequest(
+    async (body) => {
+      direct = body
+    },
+    '帮我做一段视频并配音',
+    options,
+    true
+  )
+  expect(direct).toMatchObject({
+    videoGenerationModelRef: 'video-1',
+    audioTtsModelRef: 'tts-1',
+    audioTranscriptionModelRef: 'stt-1'
+  })
+
+  const context = {
+    baseUrl: 'http://127.0.0.1',
+    headers: {},
+    signal: new AbortController().signal,
+    configuredRoot: ''
+  }
+  const original = globalThis.fetch
+  globalThis.fetch = async () => Response.json({ code: 200, data: { runs: [] } })
+  try {
+    const sanitized = await prepareRemoteChatBody(direct, context)
+    expect(sanitized).toMatchObject({
+      videoGenerationModelRef: 'video-1',
+      audioTtsModelRef: 'tts-1',
+      audioTranscriptionModelRef: 'stt-1'
+    })
+    await expect(
+      prepareRemoteChatBody({ ...direct, videoGenerationModelRef: 'bad ref' }, context)
+    ).rejects.toThrow(/视频模型连接无效/)
+    await expect(
+      prepareRemoteChatBody({ ...direct, audioTtsModelRef: 123 }, context)
+    ).rejects.toThrow(/配音模型连接无效/)
+    await expect(
+      prepareRemoteChatBody({ ...direct, audioTranscriptionModelRef: '' }, context)
+    ).rejects.toThrow(/音频转写模型连接无效/)
+
+    await dispatchChatRequest(
+      async (body) => {
+        direct = body
+      },
+      '直出图像',
+      { ...options, model: 'image-A', requiredModelKind: 'image' },
+      false
+    )
+    expect(direct).not.toHaveProperty('videoGenerationModelRef')
+    expect(direct).not.toHaveProperty('audioTtsModelRef')
+    expect(direct).not.toHaveProperty('audioTranscriptionModelRef')
+  } finally {
+    globalThis.fetch = original
+  }
+
+  const normalized = normalizeFinalResult({
+    schemaVersion: 1,
+    sessionId: 'sess-media',
+    turnId: 'turn-1',
+    runId: 'run-1',
+    assistantMessageId: 'msg-1',
+    text: '已生成视频和配音',
+    publishedAt: 1700000000000,
+    items: [
+      {
+        id: 'item-video',
+        name: 'clip.mp4',
+        path: '生成视频/clip.mp4',
+        mimeType: 'video/mp4',
+        size: 40 * 1024 * 1024,
+        sha256: 'a'.repeat(64),
+        assetId: 'asset-video-1',
+        mediaAssetId: 'media-video-1',
+        mediaJobId: 'job-video-1',
+        durationMs: 5000,
+        width: 1280,
+        height: 720,
+        kind: 'file'
+      },
+      {
+        id: 'item-audio',
+        name: 'voice.mp3',
+        path: '生成音频/voice.mp3',
+        mimeType: 'audio/mpeg',
+        size: 120000,
+        sha256: 'b'.repeat(64),
+        assetId: 'asset-audio-1',
+        mediaAssetId: 'media-audio-1',
+        kind: 'file'
+      }
+    ]
+  })
+  expect(normalized?.items).toHaveLength(2)
+  expect(normalized?.items[0]).toMatchObject({
+    mediaAssetId: 'media-video-1',
+    mediaJobId: 'job-video-1',
+    durationMs: 5000,
+    width: 1280,
+    height: 720
+  })
+  expect(streamMediaDeliverableKind(normalized!.items[0])).toBe('video')
+  expect(streamMediaDeliverableKind(normalized!.items[1])).toBe('audio')
+  expect(mimeFor('narration.mp3')).toBe('audio/mpeg')
+  expect(previewKindFor('narration.mp3')).toBe('audio')
+  expect(previewKindFor('clip.ogg')).toBe('audio')
+  expect(previewKindFor('clip.m4a')).toBe('audio')
 })

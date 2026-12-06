@@ -32,6 +32,16 @@ const VIDEO_TYPES: Record<string, string> = {
   mov: 'video/quicktime'
 }
 
+/** 音频扩展名 → MIME */
+const AUDIO_TYPES: Record<string, string> = {
+  wav: 'audio/wav',
+  mp3: 'audio/mpeg',
+  ogg: 'audio/ogg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  flac: 'audio/flac'
+}
+
 /** 十六进制视图默认展示的字节数（512 行，足够看出文件头与结构） */
 export const DEFAULT_HEX_BYTES = 16 * 1024
 
@@ -45,7 +55,7 @@ export function extensionOf(name: string): string {
 /** 已知类型的 MIME；未知返回 null（调用方决定回退为通用二进制） */
 export function mimeFor(name: string): string | null {
   const ext = extensionOf(name)
-  return IMAGE_TYPES[ext] ?? VIDEO_TYPES[ext] ?? (ext === 'wav' ? 'audio/wav' : null)
+  return IMAGE_TYPES[ext] ?? VIDEO_TYPES[ext] ?? AUDIO_TYPES[ext] ?? null
 }
 
 /**
@@ -59,7 +69,7 @@ export function previewKindFor(name: string): PreviewKind {
   const ext = extensionOf(name)
   if (IMAGE_TYPES[ext]) return 'image'
   if (VIDEO_TYPES[ext]) return 'video'
-  if (ext === 'wav') return 'audio'
+  if (AUDIO_TYPES[ext]) return 'audio'
   return 'hex'
 }
 

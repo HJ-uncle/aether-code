@@ -368,6 +368,9 @@ export function assertQueueEnvelope(
       'subagentModel',
       'utilityModel',
       'imageGenerationModelRef',
+      'videoGenerationModelRef',
+      'audioTtsModelRef',
+      'audioTranscriptionModelRef',
       'imageEditBase',
       'attachments'
     ],
@@ -399,6 +402,9 @@ export function assertQueueEnvelope(
     if (model.observedModelId !== undefined) string(model.observedModelId, 'observed model')
   }
   if (envelope.imageGenerationModelRef !== undefined && (!isImageConnectionRef(envelope.imageGenerationModelRef) || model.requiredModelKind === 'image')) fail('Invalid image tool connection for this queued turn')
+  for (const key of ['videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef'] as const) {
+    if (envelope[key] !== undefined && (!isImageConnectionRef(envelope[key]) || model.requiredModelKind === 'image')) fail('Invalid media tool connection for this queued turn')
+  }
   const workspace = object(envelope.workspace, ['kind', 'identity'], 'workspace')
   oneOf(workspace.kind, ['local-workspace', 'local-scratch', 'remote-session'], 'workspace kind')
   string(workspace.identity, 'workspace identity', 4096)
