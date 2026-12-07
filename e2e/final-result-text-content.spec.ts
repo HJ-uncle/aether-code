@@ -22,7 +22,7 @@ for (const name of ['test.mjs', 'test.cjs', 'test.mts', 'test.cts', 'test.tsx', 
     const asset = await decodeFinalResultAsset(response, item)
     expect(asset.text).toBe(text)
     expect(Buffer.from(asset.bytes).equals(bytes)).toBe(true)
-    expect(asset.base64).toBe(response.content)
+    expect(asset).not.toHaveProperty('base64')
   })
 }
 

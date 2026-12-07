@@ -4,6 +4,7 @@ import {
   base64ToBytes,
   formatSize,
   hexDump,
+  mimeFor,
   previewKindFor,
   toDataUrl
 } from '@renderer/core/editor/preview'
@@ -25,7 +26,7 @@ interface FilePreviewProps {
   active?: boolean
   /** 编辑组内保持稳定的预览身份；分栏不能共享分页状态。 */
   groupId?: string
-  /** 磁盘内容（base64）；Office/PDF 也可直接传 bytes。 */
+  /** 磁盘内容可直接传 bytes，兼容 base64。 */
   base64?: string
   bytes?: ArrayBuffer
   size: number
@@ -53,19 +54,29 @@ export const FilePreview = memo(function FilePreview(props: FilePreviewProps): J
   </DocumentMenuProvider>
 })
 
-function BinaryFilePreview({ name, formatName = name, path, base64 = '', size, active = true }: FilePreviewProps): JSX.Element {
+function BinaryFilePreview({ name, formatName = name, path, base64 = '', bytes, size, active = true }: FilePreviewProps): JSX.Element {
   const kind = previewKindFor(formatName)
 
   // 十六进制视图只解码前 16 KB：见 preview.ts 的 base64ToBytes 说明
   const dump = useMemo(
-    () => (kind === 'hex' ? hexDump(base64ToBytes(base64, DEFAULT_HEX_BYTES)) : ''),
-    [kind, base64]
+    () => kind === 'hex' ? hexDump(bytes ? new Uint8Array(bytes) : base64ToBytes(base64, DEFAULT_HEX_BYTES)) : '',
+    [kind, base64, bytes]
   )
 
-  const dataUrl = useMemo(
-    () => (kind === 'hex' ? '' : toDataUrl(base64, formatName)),
-    [kind, base64, formatName]
-  )
+  const mime = kind !== 'hex' && bytes ? mimeFor(formatName) ?? 'application/octet-stream' : undefined
+  const [preview, setPreview] = useState<{ bytes: ArrayBuffer; mime: string; url: string }>()
+  useEffect(() => {
+    if (!bytes || !mime) return
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }))
+    setPreview({ bytes, mime, url })
+    return () => URL.revokeObjectURL(url)
+  }, [bytes, mime])
+  const src = useMemo(() => {
+    if (kind === 'hex') return undefined
+    if (!bytes) return toDataUrl(base64, formatName)
+    if (preview?.bytes === bytes && preview.mime === mime) return preview.url
+    return undefined
+  }, [kind, base64, bytes, formatName, mime, preview])
 
   const isImage = kind === 'image'
   const [imageEditorOpen, setImageEditorOpen] = useState(false)
@@ -124,7 +135,7 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', size, a
     const onLoad = (): void => fitToContainer()
     el.addEventListener('load', onLoad)
     return () => el.removeEventListener('load', onLoad)
-  }, [dataUrl, isImage, fitToContainer])
+  }, [src, isImage, fitToContainer])
 
   // 容器尺寸变化（拖分隔条、缩放窗口）时重新适配
   useEffect(() => {
@@ -202,7 +213,7 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', size, a
           <img
             className={dragging ? 'preview__image preview__image--dragging' : 'preview__image'}
             ref={mediaRef}
-            src={dataUrl}
+            src={src}
             alt={name}
             title={path}
             draggable={false}
@@ -215,14 +226,14 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', size, a
             }}
           />
         ) : kind === 'video' ? (
-          !active ? null : failedVideo === dataUrl ? (
+          !active || !src ? null : failedVideo === src ? (
             <p role="alert" className="notice notice--error">无法播放此视频。文件可能损坏，或编码格式不受支持。</p>
           ) : (
-            <video ref={videoRef} className="preview__video" src={dataUrl} controls preload="metadata" title={path}
-              aria-label={`播放视频：${name}`} onError={() => setFailedVideo(dataUrl)} />
+            <video ref={videoRef} className="preview__video" src={src} controls preload="metadata" title={path}
+              aria-label={`播放视频：${name}`} onError={() => setFailedVideo(src)} />
           )
         ) : kind === 'audio' ? (
-          active ? <AudioPreview key={path} name={name} src={dataUrl} /> : null
+          active && src ? <AudioPreview key={path} name={name} src={src} /> : null
         ) : (
           <pre className="preview__hex" data-scroll-axis="x">{dump}</pre>
         )}
@@ -272,7 +283,7 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', size, a
         </span>
       </footer>
       {menu}
-      {isImage ? <ImageViewerDialog src={dataUrl} title={name} filePath={path} open={active && imageEditorOpen}
+      {isImage ? <ImageViewerDialog src={src ?? null} title={name} filePath={path} open={active && imageEditorOpen}
         onClose={() => setImageEditorOpen(false)} /> : null}
     </div>
   )

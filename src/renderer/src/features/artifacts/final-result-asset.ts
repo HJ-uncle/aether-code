@@ -1,11 +1,10 @@
-import type { FinalResultItem } from '@shared/final-result'
+import { MAX_FINAL_RESULT_ASSET_BYTES, type FinalResultItem } from '@shared/final-result'
 import { finalResultText } from './final-result-text'
 
-export const MAX_FINAL_RESULT_ASSET_BYTES = 32 * 1024 * 1024
+export { MAX_FINAL_RESULT_ASSET_BYTES }
 
 export interface FinalResultAsset {
   bytes: ArrayBuffer
-  base64: string
   text?: string
   mimeType: string
 }
@@ -23,7 +22,6 @@ export async function decodeFinalResultAsset(value: unknown, item: FinalResultIt
     throw new Error('交付物内容不完整或与发布记录不一致')
   }
   let bytes: Uint8Array<ArrayBuffer>
-  let base64: string
   if (value.encoding === 'base64') {
     const expectedLength = Math.ceil(item.size / 3) * 4
     const padding = (3 - item.size % 3) % 3
@@ -34,13 +32,9 @@ export async function decodeFinalResultAsset(value: unknown, item: FinalResultIt
     const binary = atob(value.content)
     bytes = new Uint8Array(binary.length)
     for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index)
-    base64 = value.content
   } else {
     if (value.isBinary || value.content.length > MAX_FINAL_RESULT_ASSET_BYTES) throw new Error('交付物数据编码无效')
     bytes = new TextEncoder().encode(value.content)
-    let binary = ''
-    for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
-    base64 = btoa(binary)
   }
   if (bytes.byteLength !== item.size) throw new Error('交付物字节数与发布记录不一致')
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
@@ -51,5 +45,5 @@ export async function decodeFinalResultAsset(value: unknown, item: FinalResultIt
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
     catch { throw new Error('交付物文本编码无效') }
   } else text = finalResultText(bytes, item)
-  return { bytes: bytes.buffer, base64, text, mimeType: item.mimeType }
+  return { bytes: bytes.buffer, text, mimeType: item.mimeType }
 }

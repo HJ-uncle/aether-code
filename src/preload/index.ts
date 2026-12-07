@@ -38,6 +38,7 @@ import type {
   FfmpegInstallResult,
   FfmpegPickDirectoryResult,
   EngineWorkspaceAttachmentInput,
+  EngineResultImageInput,
   RemoteAttachmentInput,
   RemoteAttachmentResult,
   EngineRequestResult,
@@ -257,6 +258,8 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.engineUploadAttachment, input),
     readWorkspaceAttachment: (input: EngineWorkspaceAttachmentInput): Promise<Uint8Array> =>
       ipcRenderer.invoke(IPC.invoke.engineReadWorkspaceAttachment, input),
+    readResultImage: (input: EngineResultImageInput): Promise<Uint8Array<ArrayBuffer>> =>
+      ipcRenderer.invoke(IPC.invoke.engineReadResultImage, input),
     saveWorkspaceFile: (input: EngineFileSaveInput): Promise<EngineFileSaveResult> =>
       ipcRenderer.invoke(IPC.invoke.engineSaveWorkspaceFile, input),
     authorizeMediaAsset: (input: EngineMediaAuthorizeInput): Promise<EngineMediaAuthorizeResult> =>

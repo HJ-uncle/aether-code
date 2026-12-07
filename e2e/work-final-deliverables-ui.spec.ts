@@ -16,7 +16,7 @@ import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import type { MediaJobRecord } from '../src/renderer/src/core/engine/media'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
-import { activeCanvas, board as canvasRegion, showCanvas, viewport as canvasViewport } from './fixtures/work-ai-canvas'
+import { activeCanvas, board as canvasRegion, canvasLayout, compareLayout, nodeId, showCanvas, viewport as canvasViewport } from './fixtures/work-ai-canvas'
 
 const root = resolve(__dirname, '..'), fixtures = join(root, '.e2e-tmp')
 const token = 'disposable-final-delivery-token', sessionId = 'work-final-delivery-ui', modelId = 'final-delivery-fixture'
@@ -934,6 +934,192 @@ test.describe.serial('Work 最终交付附件列表', () => {
         assets.delete(item.assetId)
       }
       result = originalResult
+    }
+  })
+
+  test('画布缩放切换轮廓、缩略图和原图；拖动中连线跟随，未编辑另存保留原始字节', async () => {
+    await closeWorkspace()
+    const before = result
+    const input = before.items.find(item => item.id === 'portrait')!
+    const output = { ...before.items.find(item => item.id === 'landscape')!, imageFrame: { index: 1, prompt: '使用竖图作参考', inputAssetIds: [input.assetId] } }
+    const invalid = { ...before.items.find(item => item.id === 'broken')!, imageFrame: { index: 2, prompt: '输出无法解码的完整资产', inputAssetIds: [] } }
+    try {
+      result = { ...before, presentation: 'generated-image', items: [output, invalid], imageInputs: [input] }
+      await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000))
+      await page.reload(); await showCanvas(page)
+      const canvas = canvasRegion(page), surface = canvasViewport(page)
+      const card = (item: FinalResultItem): Locator => canvas.getByRole('group', { name: `图片：${item.name}`, exact: true })
+      const main = card(output), reference = card(input), broken = card(invalid)
+      const fit = canvas.getByRole('button', { name: '适应全部', exact: true })
+      await expect(canvas.locator('[data-canvas-node="image"]')).toHaveCount(3)
+      await fit.click()
+
+      const zoomTo = async (node: Locator, width: number): Promise<void> => {
+        for (let step = 0; step < 10; step++) {
+          const r = (await node.boundingBox())!
+          if (Math.abs(r.width - width) < 2) return
+          const dy = Math.max(-220, Math.min(220, -Math.log(width / r.width) / 0.003))
+          await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2)
+          await page.mouse.wheel(0, dy)
+          await expect.poll(async () => Math.abs((await node.boundingBox())!.width - width)).toBeLessThan(Math.abs(r.width - width))
+        }
+        expect(Math.abs((await node.boundingBox())!.width - width)).toBeLessThan(2)
+      }
+      const imageSize = (node: Locator, quality: 'thumbnail' | 'original', width: number, height: number): Promise<void> =>
+        expect.poll(() => node.locator(`img[data-canvas-image-quality="${quality}"]`).evaluate(img => {
+          const image = img as HTMLImageElement
+          return [image.naturalWidth, image.naturalHeight]
+        })).toEqual([width, height])
+
+      await zoomTo(main, 230)
+      await imageSize(main, 'thumbnail', 512, 288)
+      const outputId = await nodeId(main), inputId = await nodeId(reference)
+      const edge = surface.locator(`[data-canvas-edge][data-from=${JSON.stringify(inputId)}][data-to=${JSON.stringify(outputId)}]`)
+      await expect(edge).toHaveCount(1)
+      const inspector = canvas.getByRole('region', { name: '出图提示词', exact: true })
+      await main.focus(); await inspector.locator('[tabindex="0"]').focus()
+      await zoomTo(main, 32)
+      await expect(main).toHaveAttribute('data-canvas-lod', '0')
+      await expect(main.locator('img, button, .session-canvas__hover-caption')).toHaveCount(0)
+      await expect(main).toHaveCSS('box-shadow', 'none')
+      await expect(edge).toHaveCount(1)
+      await expect(inspector).toBeHidden(); await expect(surface).toBeFocused()
+
+      await zoomTo(main, 385)
+      await imageSize(main, 'original', 640, 360)
+      const r = (await main.boundingBox())!, viewport = (await surface.boundingBox())!
+      await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2)
+      await page.mouse.wheel(r.x + r.width - viewport.x + 50, 0)
+      await expect(main).toHaveAttribute('tabindex', '-1')
+      await expect(main.locator('button')).toHaveCount(0)
+      await imageSize(main, 'thumbnail', 512, 288)
+
+      await fit.click(); await zoomTo(main, 230)
+      await main.getByRole('button', { name: `查看原图：${output.name}`, exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: output.name, exact: true })
+      await expect(dialog.locator('.image-editor__surface > img')).toBeVisible()
+      const saved = join(downloadDirectory, output.name)
+      await dialog.getByRole('button', { name: '另存为', exact: true }).click()
+      await expect.poll(() => existsSync(saved) ? hash(readFileSync(saved)) : null).toBe(output.sha256)
+      await page.keyboard.press('Escape'); await expect(dialog).toHaveCount(0)
+
+      await fit.click(); await zoomTo(broken, 385)
+      await expect(broken.getByRole('status')).toContainText('图片暂时无法显示')
+      await expect(broken.getByRole('button', { name: '重新加载图片', exact: true })).toBeEnabled()
+      await fit.click()
+
+      const world = surface.locator('.session-canvas__world')
+      const transform = await world.evaluate(el => getComputedStyle(el).transform)
+      const oldPath = await edge.getAttribute('d'), originalBox = (await main.boundingBox())!
+      const grab = await main.evaluate(el => {
+        const r = el.getBoundingClientRect()
+        for (const [fx, fy] of [[0.55, 0.48], [0.42, 0.09], [0.22, 0.84]]) {
+          const x = r.x + r.width * fx, y = r.y + r.height * fy
+          const hit = document.elementFromPoint(x, y)
+          if (hit && el.contains(hit) && !hit.closest('button,input,textarea,a')) return { x, y }
+        }
+        throw new Error('画布图片没有可拖动的区域')
+      })
+      await main.evaluate(el => el.addEventListener('pointerdown', event => {
+        el.setAttribute('data-test-pointer-id', String((event as PointerEvent).pointerId))
+      }, { once: true }))
+      await page.mouse.move(grab.x, grab.y); await page.mouse.down()
+      try {
+        await page.mouse.move(grab.x, grab.y + 34, { steps: 4 })
+        await expect.poll(async () => (await main.boundingBox())!.y - originalBox.y).toBeGreaterThan(25)
+        await expect(edge).not.toHaveAttribute('d', oldPath!)
+        await expect(world).toHaveCSS('transform', transform)
+        const pointerId = Number(await main.getAttribute('data-test-pointer-id'))
+        expect(pointerId).toBeGreaterThan(0)
+        await main.dispatchEvent('pointercancel', { pointerId, pointerType: 'mouse', isPrimary: true, bubbles: true })
+        await expect(edge).toHaveAttribute('d', oldPath!)
+        await expect.poll(async () => Math.abs((await main.boundingBox())!.y - originalBox.y)).toBeLessThan(1)
+      } finally { await page.mouse.up() }
+
+      await page.mouse.move(grab.x, grab.y); await page.mouse.down()
+      try { await page.mouse.move(grab.x, grab.y + 34, { steps: 4 }) } finally { await page.mouse.up() }
+      await expect.poll(async () => (await main.boundingBox())!.y - originalBox.y).toBeGreaterThan(25)
+      const savedLayout = await canvasLayout(page, [outputId, inputId])
+      await page.reload(); await showCanvas(page)
+      await compareLayout(page, [outputId, inputId], savedLayout)
+    } finally { result = before }
+  })
+
+  test('48 张图的画布缩远后只绘制轮廓，按住拖动时仍实时跟手', async ({}, info) => {
+    await closeWorkspace()
+    const before = result, count = 48
+    const batch: FinalResultItem[] = Array.from({ length: count }, (_, index) => {
+      const id = `canvas-scale-${index + 1}`, name = `画布测试图-${index + 1}.png`
+      const bytes = png(960, 540, [index + 1, 112, 148, 255])
+      const asset: Asset = { name, bytes, mimeType: 'image/png', kind: 'image' }
+      assets.set(id, asset)
+      return { id, assetId: id, name, kind: asset.kind, mimeType: asset.mimeType, path: `交付/${name}`,
+        size: bytes.length, sha256: hash(bytes) }
+    })
+    try {
+      result = { ...before, presentation: 'generated-image', items: batch }
+      await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000))
+      await page.reload(); await showCanvas(page)
+      const canvas = canvasRegion(page), surface = canvasViewport(page), cards = surface.locator('[data-canvas-node="image"]')
+      await expect(cards).toHaveCount(count)
+      await canvas.getByRole('button', { name: '适应全部', exact: true }).click()
+      const maxWidth = (): Promise<number> => cards.evaluateAll(nodes => Math.max(...nodes.map(node => node.getBoundingClientRect().width)))
+      const zoomOut = canvas.getByRole('button', { name: '缩小', exact: true })
+      for (let step = 0; step < 16 && await maxWidth() > 36; step++) await zoomOut.click()
+      await expect.poll(maxWidth).toBeLessThanOrEqual(36)
+      await expect(cards.and(surface.locator('[data-canvas-lod="0"]'))).toHaveCount(count)
+      await expect(surface.locator('img')).toHaveCount(0)
+
+      const { id, x, y } = await surface.evaluate(element => {
+        const view = element.getBoundingClientRect()
+        for (const node of element.querySelectorAll<HTMLElement>('[data-canvas-node="image"][tabindex="0"]')) {
+          const box = node.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2
+          if (x + 50 < view.right && y + 50 < view.bottom && node.contains(document.elementFromPoint(x, y))) {
+            return { id: node.dataset.nodeId!, x, y }
+          }
+        }
+        throw new Error('缩远后没有能实际命中的图片卡片')
+      })
+      const target = surface.locator(`[data-node-id=${JSON.stringify(id)}]`)
+      const start = (await target.boundingBox())!
+      const metric = 'canvas-outline-move-to-style'
+      await target.evaluate((node, metric) => {
+        performance.clearMeasures(metric)
+        node.addEventListener('pointerdown', () => {
+          let movedAt: number | undefined
+          const move = (): void => { movedAt = performance.now() }
+          const observer = new MutationObserver(() => {
+            if (movedAt === undefined) return
+            performance.measure(metric, { start: movedAt, end: performance.now() })
+            movedAt = undefined
+          })
+          const stop = (): void => {
+            observer.disconnect()
+            node.removeEventListener('pointermove', move)
+            node.removeEventListener('lostpointercapture', stop)
+            node.removeEventListener('pointerup', stop)
+          }
+          observer.observe(node, { attributes: true, attributeFilter: ['style'] })
+          node.addEventListener('pointermove', move)
+          node.addEventListener('lostpointercapture', stop, { once: true })
+          node.addEventListener('pointerup', stop, { once: true })
+        }, { once: true })
+      }, metric)
+      await page.mouse.move(x, y); await page.mouse.down()
+      try {
+        await page.mouse.move(x + 40, y + 32, { steps: 16 })
+        await expect.poll(async () => (await target.boundingBox())!.x - start.x).toBeGreaterThan(30)
+        await expect.poll(async () => (await target.boundingBox())!.y - start.y).toBeGreaterThan(25)
+      } finally { await page.mouse.up() }
+      const samples = await page.evaluate(metric => performance.getEntriesByName(metric, 'measure').map(entry => entry.duration), metric)
+      expect(samples.length).toBeGreaterThan(0)
+      await expect(surface.locator('img')).toHaveCount(0)
+      await info.attach('48 张画布轮廓卡片：拖动事件到样式更新（毫秒）', {
+        body: JSON.stringify({ cards: count, mountedImages: 0, samplesMs: samples }), contentType: 'application/json'
+      })
+    } finally {
+      result = before
+      for (const item of batch) assets.delete(item.assetId)
     }
   })
 

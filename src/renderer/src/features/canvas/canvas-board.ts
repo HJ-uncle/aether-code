@@ -1,5 +1,5 @@
 import type { ImageBatch, ImageBatchFrame } from '../../../../shared/root-run'
-import { imageInputsForItem, isGeneratedImageOutput, normalizeFinalResult, type FinalResult, type FinalResultItem } from '../../../../shared/final-result'
+import { imageInputsForItem, isGeneratedImageOutput, isImageSourceAttachment, normalizeFinalResult, type FinalResult, type FinalResultItem, type ImageSourceAttachment } from '../../../../shared/final-result'
 import { publishedMediaFormat, publishedMediaKind, type PublishedMediaFormat } from '../artifacts/final-result-preview-format'
 
 export interface CanvasPoint { x: number; y: number }
@@ -14,6 +14,7 @@ export interface CanvasImage extends CanvasBox {
   legacyPrompt?: string
   input?: true
   upstream?: { runId: string; assetId: string }
+  sourceAttachment?: ImageSourceAttachment
 }
 export interface CanvasImageFrame extends CanvasBox, ImageBatchFrame { kind: 'image-frame'; runId: string }
 export function isRemovableImageFrame(node: Pick<CanvasImageFrame, 'state'>): boolean {
@@ -109,6 +110,32 @@ function imageReference(result: FinalResult, item: FinalResultItem, sessionId: s
 const sameImage = (a: FinalResult, b: FinalResult): boolean => a.runId === b.runId && a.turnId === b.turnId && a.items[0].assetId === b.items[0].assetId
 const hash = (value: string): string => value.replace(/^sha256:/i, '').toLowerCase()
 const sameAssetContent = (a: FinalResultItem, b: FinalResultItem): boolean => a.size === b.size && a.mimeType === b.mimeType && hash(a.sha256) === hash(b.sha256)
+
+function inputOrigin(asset: FinalResultItem): Pick<CanvasImage, 'upstream' | 'sourceAttachment'> {
+  if (asset.sourceImage) return { upstream: asset.sourceImage }
+  return asset.sourceAttachment ? { sourceAttachment: asset.sourceAttachment } : {}
+}
+
+function attachmentKey(sessionId: string, binding: ImageSourceAttachment | undefined, asset: FinalResultItem): string | undefined {
+  if (!binding) return undefined
+  return 'attachment:' + JSON.stringify([sessionId, binding.messageId, binding.attachmentId, asset.size, asset.mimeType, hash(asset.sha256)])
+}
+
+function attachmentNodeKey(node: CanvasImage): string | undefined {
+  return node.input && !node.upstream ? attachmentKey(node.result.sessionId, node.sourceAttachment, node.result.items[0]) : undefined
+}
+
+function inputAttachmentKey(result: FinalResult, input: FinalResultItem): string | undefined {
+  return input.sourceImage ? undefined : attachmentKey(result.sessionId, input.sourceAttachment, input)
+}
+
+function hiddenInput(hidden: ReadonlySet<string>, result: FinalResult, input: FinalResultItem, receipts: ReadInputReceipts): boolean {
+  if (!hidden.size) return false
+  const source = input.sourceImage
+  if (hidden.has(locatorKey(result.runId, input.assetId)) || (source && hidden.has(locatorKey(source.runId, source.assetId)))) return true
+  const attachment = referenceAttachmentKey(result, input, receipts)
+  return attachment !== undefined && hidden.has(attachment)
+}
 
 function mediaReference(result: FinalResult, item: FinalResultItem, sessionId: string): MediaReference | undefined {
   if (result.sessionId !== sessionId) return undefined
@@ -215,25 +242,89 @@ function precedes(source: FinalResult, item: FinalResultItem, child: FinalResult
   return source.turnId === child.turnId && from !== undefined && to !== undefined && from < to
 }
 
-/** Bytes validate a claimed source; they cannot tell us where an independently uploaded file came from. */
-function parentFor(nodes: readonly CanvasNode[], output: FinalResult, input: FinalResultItem): CanvasImage | undefined {
-  const candidates = nodes.filter((node): node is CanvasImage => node.kind === 'image' && sameAssetContent(node.result.items[0], input))
-  const earlier = candidates.filter(node => precedes(node.result, node.result.items[0], output))
-  if (input.sourceImage) {
-    const { runId, assetId } = input.sourceImage
-    const exact = earlier.find(node => node.result.runId === runId && node.result.items[0].assetId === assetId)
-    if (exact) return exact
+function imageContentKey(sessionId: string, runId: string, assetId: string, asset: FinalResultItem): string {
+  return JSON.stringify([sessionId, runId, assetId, asset.size, asset.mimeType, hash(asset.sha256)])
+}
+
+type InputReceipt = { result: FinalResult; item: FinalResultItem; attachment?: string }
+
+function inputReceipts(nodes: readonly CanvasNode[]): Map<string, InputReceipt | null> {
+  const receipts = new Map<string, InputReceipt | null>()
+  for (const node of nodes) {
+    if (node.kind !== 'image' || node.input) continue
+    const { result } = node
+    for (const item of result.imageInputs ?? []) {
+      const key = imageContentKey(result.sessionId, result.runId, item.assetId, item)
+      const attachment = inputAttachmentKey(result, item), previous = receipts.get(key)
+      if (previous === undefined) receipts.set(key, { result, item, attachment })
+      else if (previous && (previous.attachment !== attachment || previous.result.turnId !== result.turnId ||
+        previous.result.assistantMessageId !== result.assistantMessageId || previous.result.publishedAt !== result.publishedAt)) {
+        receipts.set(key, null)
+      }
+    }
   }
-  return candidates.find(node => node.input && node.result.runId === output.runId && node.result.items[0].assetId === input.assetId)
-    ?? (input.sourceImage ? candidates.find(node => node.input && node.upstream?.runId === input.sourceImage?.runId && node.upstream?.assetId === input.sourceImage?.assetId) : undefined)
+  return receipts
+}
+
+type ReadInputReceipts = () => ReadonlyMap<string, InputReceipt | null>
+
+function inputReceiptLookup(nodes: readonly CanvasNode[]): ReadInputReceipts {
+  let receipts: ReturnType<typeof inputReceipts> | undefined
+  return () => receipts ??= inputReceipts(nodes)
+}
+
+function referenceAttachmentKey(result: FinalResult, input: FinalResultItem, receipts: ReadInputReceipts): string | undefined {
+  const source = input.sourceImage
+  if (!source) return inputAttachmentKey(result, input)
+  const receipt = receipts().get(imageContentKey(result.sessionId, source.runId, source.assetId, input))
+  return receipt && precedes(receipt.result, receipt.item, result) ? receipt.attachment : undefined
+}
+
+/** Bytes validate a claimed source; they cannot tell us where an independently uploaded file came from. */
+function parentFor(nodes: readonly CanvasNode[], output: FinalResult, input: FinalResultItem,
+  receipts = inputReceiptLookup(nodes)): CanvasImage | undefined {
+  const candidates = nodes.filter((node): node is CanvasImage => node.kind === 'image' && node.result.sessionId === output.sessionId &&
+    sameAssetContent(node.result.items[0], input))
+  const source = input.sourceImage
+  const exact = source && candidates.find(node => node.result.runId === source.runId && node.result.items[0].assetId === source.assetId &&
+    precedes(node.result, node.result.items[0], output))
+  const own = exact ?? candidates.find(node => node.input && node.result.runId === output.runId && node.result.items[0].assetId === input.assetId)
+    ?? (source && candidates.find(node => node.input && node.upstream?.runId === source.runId && node.upstream.assetId === source.assetId))
+  if (own) return own
+  const binding = referenceAttachmentKey(output, input, receipts)
+  return binding ? candidates.find(node => attachmentNodeKey(node) === binding) : undefined
 }
 
 export function canvasImageLinks(nodes: readonly CanvasNode[]): { from: CanvasImage; to: CanvasImage }[] {
+  const originals = new Map<string, CanvasImage[]>(), inputs = new Map<string, CanvasImage>(), proxies = new Map<string, CanvasImage>()
+  const attachments = new Map<string, CanvasImage>(), receipts = inputReceiptLookup(nodes)
+  for (const node of nodes) {
+    if (node.kind !== 'image') continue
+    const { sessionId, runId } = node.result, item = node.result.items[0], own = imageContentKey(sessionId, runId, item.assetId, item)
+    const entries = originals.get(own)
+    if (entries) entries.push(node)
+    else originals.set(own, [node])
+    if (!node.input) continue
+    if (!inputs.has(own)) inputs.set(own, node)
+    if (node.upstream) {
+      const upstream = imageContentKey(sessionId, node.upstream.runId, node.upstream.assetId, item)
+      if (!proxies.has(upstream)) proxies.set(upstream, node)
+    }
+    const attachment = attachmentNodeKey(node)
+    if (attachment && !attachments.has(attachment)) attachments.set(attachment, node)
+  }
   const links: { from: CanvasImage; to: CanvasImage }[] = []
   for (const node of nodes) if (node.kind === 'image' && !node.input) {
-    const seen = new Set<string>()
+    const seen = new Set<string>(), { sessionId, runId } = node.result
     for (const input of node.result.imageInputs ?? []) {
-      const parent = parentFor(nodes, node.result, input)
+      const source = input.sourceImage && imageContentKey(sessionId, input.sourceImage.runId, input.sourceImage.assetId, input)
+      const exact = source ? originals.get(source)?.find(parent => precedes(parent.result, parent.result.items[0], node.result)) : undefined
+      let parent = exact ?? inputs.get(imageContentKey(sessionId, runId, input.assetId, input)) ??
+        (source ? proxies.get(source) : undefined)
+      if (!parent) {
+        const attachment = referenceAttachmentKey(node.result, input, receipts)
+        if (attachment) parent = attachments.get(attachment)
+      }
       if (parent && parent.id !== node.id && !seen.has(parent.id)) { seen.add(parent.id); links.push({ from: parent, to: node }) }
     }
   }
@@ -328,8 +419,11 @@ function readBoard(serialized: string | null, sessionId: string): StoredBoard {
       if (!owned || nodes.some(other => other.kind === 'image' && sameImage(other.result, owned))) continue
       const origin = n.input === true && record(n.upstream) && typeof n.upstream.runId === 'string' && typeof n.upstream.assetId === 'string'
         ? { runId: n.upstream.runId, assetId: n.upstream.assetId } : undefined
+      const binding = n.input === true && !origin && isImageSourceAttachment(n.sourceAttachment) ? n.sourceAttachment : undefined
       nodes.push({ ...box, kind: 'image', result: owned,
-        ...(n.input !== true && typeof n.legacyPrompt === 'string' && n.legacyPrompt.length <= 32000 ? { legacyPrompt: n.legacyPrompt } : {}), ...(n.input === true ? { input: true } : {}), ...(origin ? { upstream: origin } : {}) })
+        ...(n.input !== true && typeof n.legacyPrompt === 'string' && n.legacyPrompt.length <= 32000 ? { legacyPrompt: n.legacyPrompt } : {}),
+        ...(n.input === true ? { input: true } : {}), ...(origin ? { upstream: origin } : {}),
+        ...(binding ? { sourceAttachment: { messageId: binding.messageId, attachmentId: binding.attachmentId } } : {}) })
     } else if (n.kind === 'media') {
       const result = normalizeFinalResult(n.result)
       if (result?.items.length !== 1) continue
@@ -1059,19 +1153,22 @@ export class CanvasBoard {
     const dims = mediaBoxSize(ref.mediaKind, { width: item.width, height: item.height })
     return { kind: 'media', id: crypto.randomUUID(), ...dims, ...this.freePoint(dims, undefined, nodes), ...ref }
   }
-  /** Adapt a video or image card's aspect box to its decoded media dimensions without shifting its anchor. */
-  fitVisualAspect(id: string, naturalWidth: number, naturalHeight: number): void {
-    if (!finite(naturalWidth) || !finite(naturalHeight) || naturalWidth <= 0 || naturalHeight <= 0) return
-    const { nodes } = this.snapshot()
-    const index = nodes.findIndex(n => n.id === id && (n.kind === 'image' || (n.kind === 'media' && n.mediaKind === 'video')))
-    if (index < 0) return
-    const node = nodes[index]
-    if (node.kind !== 'image' && node.kind !== 'media') return
-    const nextSize = node.kind === 'media'
-      ? mediaBoxSize('video', { width: naturalWidth, height: naturalHeight })
-      : visualBoxSize(naturalWidth, naturalHeight, node.input ? 240 : 288, 112)
-    if (Math.abs(node.width - nextSize.width) <= 2 && Math.abs(node.height - nextSize.height) <= 2) return
-    this.update({ nodes: nodes.map((n, i) => i === index ? { ...node, width: nextSize.width, height: nextSize.height } : n) }, 'soon')
+  fitVisualAspect(id: string, width: number, height: number): void {
+    this.fitVisualAspects(new Map([[id, { width, height }]]))
+  }
+  fitVisualAspects(sizes: ReadonlyMap<string, Size>): void {
+    let changed = false
+    const nodes = this.snapshot().nodes.map(node => {
+      const size = sizes.get(node.id)
+      if (!size || (node.kind !== 'image' && !(node.kind === 'media' && node.mediaKind === 'video'))) return node
+      const { width, height } = size
+      if (!finite(width) || !finite(height) || width <= 0 || height <= 0) return node
+      const box = node.kind === 'media' ? mediaBoxSize('video', size) : visualBoxSize(width, height, node.input ? 240 : 288, 112)
+      if (Math.abs(node.width - box.width) <= 2 && Math.abs(node.height - box.height) <= 2) return node
+      changed = true
+      return { ...node, ...box }
+    })
+    if (changed) this.update({ nodes }, 'soon')
   }
   /** Project published originals without taking the selection, focus, tab, or user's camera. */
   syncPublications(history: CanvasPublicationHistory): void {

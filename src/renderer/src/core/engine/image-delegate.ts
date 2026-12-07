@@ -66,7 +66,7 @@ export function canDelegateVideo(
 }
 
 export function canDelegateAudioTts(
-  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig' | 'isEnabled' | 'credentialStatus'>
+  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig' | 'isEnabled' | 'credentialStatus'> & { provider?: string }
 ): boolean {
   return (
     model.modelKind === 'audio' &&
@@ -77,7 +77,7 @@ export function canDelegateAudioTts(
 }
 
 export function canDelegateAudioTranscription(
-  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig' | 'isEnabled' | 'credentialStatus'>
+  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig' | 'isEnabled' | 'credentialStatus'> & { provider?: string }
 ): boolean {
   return (
     model.modelKind === 'audio' &&
@@ -88,7 +88,7 @@ export function canDelegateAudioTranscription(
 }
 
 export function canDelegateAudioMusic(
-  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig' | 'isEnabled' | 'credentialStatus'>
+  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig' | 'isEnabled' | 'credentialStatus'> & { provider?: string }
 ): boolean {
   return (
     model.modelKind === 'audio' &&
@@ -99,7 +99,7 @@ export function canDelegateAudioMusic(
 }
 
 export function mediaDelegateSlotOf(
-  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig'>
+  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig'> & { provider?: string }
 ): MediaDelegateSlot | null {
   if (isImageModel(model)) return 'image'
   if (isVideoModel(model)) return 'video'
@@ -110,7 +110,7 @@ export function mediaDelegateSlotOf(
 }
 
 export function canDelegateMediaSlot(
-  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig' | 'isEnabled' | 'credentialStatus'>,
+  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig' | 'isEnabled' | 'credentialStatus'> & { provider?: string },
   slot: MediaDelegateSlot
 ): boolean {
   if (slot === 'image') return canDelegateImages(model)
@@ -121,7 +121,7 @@ export function canDelegateMediaSlot(
 }
 
 function matchesMediaSlot(
-  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig'>,
+  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig'> & { provider?: string },
   slot: MediaDelegateSlot
 ): boolean {
   if (slot === 'image') return isImageModel(model)

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
-import { requestOrThrow } from '@renderer/core/engine/client'
+import { readResultImage, requestOrThrow } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { subscribeSessionPreview, sessionPreviewRevision } from '@renderer/core/workbench/preview-request'
 import { decodeFinalResultAsset, MAX_FINAL_RESULT_ASSET_BYTES, type FinalResultAsset } from './final-result-asset'
+import { createResultImageThumbnail, supportsResultImageThumbnail, type ResultImageThumbnail } from './result-image-thumbnail'
 
 interface CacheEntry { promise: Promise<FinalResultAsset>; size: number }
 const cache = new Map<string, CacheEntry>()
@@ -15,11 +16,15 @@ function assetKey(result: FinalResult, item: FinalResultItem, source: number): s
     sessionPreviewRevision(source, result.sessionId, item.path)])
 }
 
-export async function readFinalResultAsset(result: FinalResult, item: FinalResultItem, source = getEngineSource()): Promise<FinalResultAsset> {
+function assertPublishedAsset(result: FinalResult, item: FinalResultItem, source: number): void {
   assertEngineSource(source)
   if (!Number.isSafeInteger(item.size) || item.size < 0 || item.size > MAX_FINAL_RESULT_ASSET_BYTES) throw new Error('交付物大小无效或超过 32 MiB 读取上限')
   if (![...result.items, ...(result.imageInputs ?? [])].some(candidate => candidate.id === item.id && candidate.assetId === item.assetId &&
     candidate.sha256 === item.sha256 && candidate.size === item.size && candidate.mimeType === item.mimeType)) throw new Error('交付物不属于本轮结果')
+}
+
+export async function readFinalResultAsset(result: FinalResult, item: FinalResultItem, source = getEngineSource()): Promise<FinalResultAsset> {
+  assertPublishedAsset(result, item, source)
   if (cacheSource !== source) { cache.clear(); cacheSource = source }
   const key = assetKey(result, item, source)
   const assertFresh = (): void => {
@@ -35,6 +40,12 @@ export async function readFinalResultAsset(result: FinalResult, item: FinalResul
   }
   const expectedEngine = getExpectedEngine()
   const promise = (async () => {
+    if (item.kind === 'image') {
+      const bytes = await readResultImage({ sessionId: result.sessionId, runId: result.runId,
+        assetId: item.assetId, sha256: item.sha256, size: item.size, mimeType: item.mimeType })
+      assertFresh()
+      return { bytes: bytes.buffer, mimeType: item.mimeType }
+    }
     const response = await requestOrThrow<unknown>({ method: 'GET', path: '/conversation/result-asset',
       query: { sessionId: result.sessionId, runId: result.runId, assetId: item.assetId }, expectedEngine })
     assertEngineSource(source)
@@ -42,10 +53,7 @@ export async function readFinalResultAsset(result: FinalResult, item: FinalResul
     assertFresh()
     return asset
   })()
-  // A decoded preview retains bytes, Base64 and possibly UTF-16 text. Reserve
-  // their upper bound, rather than allowing a 64 MiB file budget to retain
-  // several times that amount after source files become readable previews.
-  const entry = { promise, size: item.size * 3 + Math.ceil(item.size / 3) * 8 }
+  const entry = { promise, size: item.size * (item.kind === 'image' ? 1 : 3) }
   cache.set(key, entry)
   let retainedBytes = [...cache.values()].reduce((sum, value) => sum + value.size, 0)
   for (const [oldKey, oldEntry] of cache) {
@@ -87,6 +95,136 @@ export function useFinalResultAsset(result: FinalResult, item: FinalResultItem, 
   }, [key])
   return { asset: value?.asset, error: !current ? '交付物所属连接已变化，请重新打开本轮结果' : value?.error,
     loading: enabled && current && !value, current, retry, source: ownerSource }
+}
+
+const THUMBNAIL_COUNT = 200, THUMBNAIL_BYTES = 48 * 1024 * 1024
+interface CachedThumbnail extends ResultImageThumbnail { url?: string; users: number; cached: boolean }
+const thumbnails = new Map<string, CachedThumbnail>()
+const authorizedThumbnails = new Map<string, string>()
+let thumbnailBytes = 0, thumbnailSource = -1, thumbnailReads = 0
+const thumbnailQueue = new Set<() => void>()
+
+async function withThumbnailSlot<T>(signal: AbortSignal, load: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted()
+  if (thumbnailReads < 2) thumbnailReads++
+  else await new Promise<void>((resolve, reject) => {
+    const start = (): void => { thumbnailQueue.delete(start); signal.removeEventListener('abort', abort); resolve() }
+    const abort = (): void => { thumbnailQueue.delete(start); reject(signal.reason) }
+    thumbnailQueue.add(start)
+    signal.addEventListener('abort', abort, { once: true })
+  })
+  try { signal.throwIfAborted(); return await load() }
+  finally {
+    const next = thumbnailQueue.values().next().value
+    if (next) next()
+    else thumbnailReads--
+  }
+}
+
+function revokeThumbnail(entry: CachedThumbnail): void {
+  if (!entry.cached && !entry.users && entry.url) {
+    URL.revokeObjectURL(entry.url)
+    entry.url = undefined
+  }
+}
+
+function evictThumbnail(key: string, entry: CachedThumbnail): void {
+  thumbnails.delete(key)
+  thumbnailBytes -= entry.blob.size
+  entry.cached = false
+  revokeThumbnail(entry)
+}
+
+function cachedThumbnail(key: string): CachedThumbnail | undefined {
+  const found = thumbnails.get(key)
+  if (found) { thumbnails.delete(key); thumbnails.set(key, found) }
+  return found
+}
+
+async function loadThumbnail(result: FinalResult, item: FinalResultItem, source: number, key: string,
+  signal: AbortSignal, fetchMissing: boolean): Promise<CachedThumbnail | undefined> {
+  assertPublishedAsset(result, item, source)
+  if (thumbnailSource !== source) {
+    for (const [k, entry] of thumbnails) evictThumbnail(k, entry)
+    authorizedThumbnails.clear()
+    thumbnailSource = source
+  }
+  const access = authorizedThumbnails.get(key)
+  const hit = access && cachedThumbnail(access)
+  if (hit) return hit
+  if (!fetchMissing) return undefined
+  const contentKey = JSON.stringify([source, result.sessionId, item.mimeType, item.size, item.sha256.replace(/^sha256:/i, '').toLowerCase()])
+  return withThumbnailSlot(signal, async () => {
+    const assertFresh = (): void => {
+      signal.throwIfAborted()
+      assertEngineSource(source)
+      if (key !== assetKey(result, item, source)) throw new Error('成果状态已变化，请重新打开')
+    }
+    assertFresh()
+    const previous = authorizedThumbnails.get(key)
+    const cached = previous && cachedThumbnail(previous)
+    if (cached) return cached
+    // Matching hashes share display bytes only after each locator has passed its own authorized read.
+    const bytes = await readResultImage({ sessionId: result.sessionId, runId: result.runId, assetId: item.assetId,
+      mimeType: item.mimeType, sha256: item.sha256, size: item.size })
+    assertFresh()
+    const existing = cachedThumbnail(contentKey)
+    const image = existing ?? await createResultImageThumbnail(bytes, item.mimeType, signal)
+    assertFresh()
+    const shared = cachedThumbnail(contentKey)
+    const entry = shared ?? { ...image, users: 0, cached: true }
+    if (!shared) { thumbnails.set(contentKey, entry); thumbnailBytes += entry.blob.size }
+    for (const [oldKey, oldEntry] of thumbnails) {
+      if (thumbnails.size <= THUMBNAIL_COUNT && thumbnailBytes <= THUMBNAIL_BYTES) break
+      evictThumbnail(oldKey, oldEntry)
+    }
+    authorizedThumbnails.delete(key)
+    authorizedThumbnails.set(key, contentKey)
+    if (authorizedThumbnails.size > 600) authorizedThumbnails.delete(authorizedThumbnails.keys().next().value!)
+    return entry
+  })
+}
+
+export function useFinalResultThumbnail(result: FinalResult, item: FinalResultItem, fetchMissing: boolean): {
+  url?: string; width?: number; height?: number; error?: string; retry: () => void
+} {
+  const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
+  useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(source, result.sessionId, item.path))
+  const [ownerSource] = useState(getEngineSource), [attempt, setAttempt] = useState(0)
+  const key = assetKey(result, item, ownerSource)
+  const [loaded, setLoaded] = useState<{ key: string; attempt: number; url?: string; width?: number; height?: number; error?: string }>()
+  const held = useRef<CachedThumbnail | undefined>(undefined)
+  useEffect(() => () => {
+    const entry = held.current
+    if (entry) {
+      held.current = undefined
+      entry.users--
+      revokeThumbnail(entry)
+    }
+  }, [key, source, ownerSource, attempt])
+  useEffect(() => {
+    if (source !== ownerSource || held.current) return
+    if (!supportsResultImageThumbnail(item.mimeType)) {
+      if (fetchMissing) setLoaded({ key, attempt, error: '此图片无法生成缩略图，可选择查看原图' })
+      return
+    }
+    const controller = new AbortController()
+    void loadThumbnail(result, item, source, key, controller.signal, fetchMissing).then(entry => {
+      if (controller.signal.aborted || !entry) return
+      held.current = entry
+      entry.users++
+      entry.url ??= URL.createObjectURL(entry.blob)
+      setLoaded({ key, attempt, url: entry.url, width: entry.width, height: entry.height })
+    }, error => {
+      if (!controller.signal.aborted) setLoaded({ key, attempt, error: error instanceof Error ? error.message : '缩略图暂时无法加载' })
+    })
+    return () => controller.abort()
+  }, [key, source, ownerSource, attempt, fetchMissing])
+  const retry = useCallback(() => {
+    authorizedThumbnails.delete(key)
+    setAttempt(n => n + 1)
+  }, [key])
+  return { ...(source === ownerSource && loaded?.key === key && loaded.attempt === attempt ? loaded : {}), retry }
 }
 
 // The conversation and its canvas often display the very same original. Share one Blob URL

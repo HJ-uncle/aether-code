@@ -43,6 +43,7 @@ export const IPC = {
     engineUpload: 'engine:upload',
     engineUploadAttachment: 'engine:upload-attachment',
     engineReadWorkspaceAttachment: 'engine:read-workspace-attachment',
+    engineReadResultImage: 'engine:read-result-image',
     engineSaveWorkspaceFile: 'engine:save-workspace-file',
     engineAuthorizeMediaAsset: 'engine:authorize-media-asset',
     engineSaveMediaAsset: 'engine:save-media-asset',
@@ -661,6 +662,16 @@ export interface EngineWorkspaceAttachmentInput {
   workspaceRoot?: string
   bindingEpoch?: string
   expectedEngine?: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
+}
+
+export interface EngineResultImageInput {
+  expectedEngine: NonNullable<EngineRequestInput['expectedEngine']>
+  sessionId: string
+  runId: string
+  assetId: string
+  sha256: string
+  size: number
+  mimeType: string
 }
 
 /** A user-initiated save retains the original engine and session binding. */

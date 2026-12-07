@@ -91,7 +91,7 @@ function FinalAssetPreview({ result, item, active }: { result: FinalResult; item
           disabled={!active} onExpand={() => setExpanded(true)} onError={() => setFailedSource(src)} />
           : <span role="status">正在加载图片…</span> : asset.text !== undefined ? <TextPreview content={asset.text} name={item.name} active={active} />
           : <FilePreview name={item.name} formatName={finalResultPreviewFormat(item)} path={item.path} groupId={`${result.sessionId}:${result.runId}:${item.assetId}`}
-            bytes={asset.bytes} base64={asset.base64} size={item.size} active={active} />}
+            bytes={asset.bytes} size={item.size} active={active} />}
     </div>
     <ImageViewerDialog src={src ?? null} title={item.name} filePath={item.path}
       open={expanded && active && current && !!src && !failure} onClose={() => setExpanded(false)} />

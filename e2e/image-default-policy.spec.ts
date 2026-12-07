@@ -256,4 +256,36 @@ test('视频与音频（配音/转写）默认模型：独立手选、按创建�
   const offStt = { ...stt1, isEnabled: false }
   expect(resolveDefaultAudioTranscriptionModel({ audioTranscriptionDelegates: {} }, 'remote', [offStt])?.id).toBe('stt-1')
   expect(resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: {} }, 'remote', [offStt])).toBeUndefined()
+
+  // 缺失 mediaConfig 的旧音频记录按 provider / modelId 兜底归类，与引擎 defaultAudioConfig 保持一致
+  const legacyMusic = {
+    id: 'music-legacy',
+    provider: 'fal',
+    modelId: 'minimax/music-3',
+    modelKind: 'audio' as const,
+    isEnabled: true,
+    createdAt: 10
+  }
+  const legacyMusicByName = {
+    id: 'music-legacy-custom',
+    provider: 'custom',
+    modelId: 'minimax-music-3',
+    modelKind: 'audio' as const,
+    isEnabled: true,
+    createdAt: 11
+  }
+  const legacyStt = {
+    id: 'stt-legacy',
+    provider: 'openai',
+    modelId: 'whisper-1',
+    modelKind: 'audio' as const,
+    isEnabled: true,
+    createdAt: 12
+  }
+  expect(canDelegateAudioMusic(legacyMusic)).toBe(true)
+  expect(canDelegateAudioMusic(legacyMusicByName)).toBe(true)
+  expect(canDelegateAudioTts(legacyMusic)).toBe(false)
+  expect(canDelegateAudioTranscription(legacyStt)).toBe(true)
+  expect(resolveAudioMusicDelegate({ audioMusicDelegates: {} }, 'remote', [legacyMusicByName, legacyMusic, legacyStt])?.id).toBe('music-legacy')
+  expect(resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: {} }, 'remote', [legacyMusic, legacyStt])?.id).toBe('stt-legacy')
 })

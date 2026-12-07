@@ -141,29 +141,32 @@ export function isAudioModel(model: ModelIdentity): boolean {
 export type AudioModelRole = 'tts' | 'transcription' | 'music'
 
 export function audioModelRole(
-  model: ModelIdentity & { mediaConfig?: MediaModelConfig | null }
+  model: ModelIdentity & { provider?: string; mediaConfig?: MediaModelConfig | null }
 ): AudioModelRole | null {
   if (!isAudioModel(model)) return null
   const cfg = model.mediaConfig as AudioMediaConfig | null | undefined
   if (cfg?.protocol === 'openai-audio-transcription' || cfg?.operation === 'audio-transcription') return 'transcription'
   if (cfg?.protocol === 'fal-queue' || cfg?.operation === 'text-to-music') return 'music'
+  if (cfg?.protocol === 'elevenlabs-tts' || cfg?.operation === 'text-to-speech') return 'tts'
+  if (model.provider === 'fal' || /music|ace-step|cassetteai|suno|udio/i.test(model.modelId)) return 'music'
+  if (model.provider === 'openai' || /whisper|transcribe/i.test(model.modelId)) return 'transcription'
   return 'tts'
 }
 
 export function isAudioTtsModel(
-  model: ModelIdentity & { mediaConfig?: MediaModelConfig | null }
+  model: ModelIdentity & { provider?: string; mediaConfig?: MediaModelConfig | null }
 ): boolean {
   return audioModelRole(model) === 'tts'
 }
 
 export function isAudioTranscriptionModel(
-  model: ModelIdentity & { mediaConfig?: MediaModelConfig | null }
+  model: ModelIdentity & { provider?: string; mediaConfig?: MediaModelConfig | null }
 ): boolean {
   return audioModelRole(model) === 'transcription'
 }
 
 export function isAudioMusicModel(
-  model: ModelIdentity & { mediaConfig?: MediaModelConfig | null }
+  model: ModelIdentity & { provider?: string; mediaConfig?: MediaModelConfig | null }
 ): boolean {
   return audioModelRole(model) === 'music'
 }

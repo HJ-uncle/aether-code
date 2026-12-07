@@ -3,6 +3,7 @@
 import { test, expect } from '@playwright/test'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
 import { CanvasBoard, sessionCanvasBoard, forgetCanvasBoard, canvasStorageKey, fitCamera, centerCamera, zoomCamera, MIN_ZOOM, MAX_ZOOM, MAX_CANVAS_NODES, type CanvasNode } from '../src/renderer/src/features/canvas/canvas-board'
+import { canvasCardView, canvasCardViews, canvasLod } from '../src/renderer/src/features/canvas/canvas-viewport'
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>()
@@ -97,6 +98,39 @@ test('指针下的世界坐标在缩放到上限或下限时保持不动；居�
   }
   const node = nodes[0], centered = centerCamera(start, node, view)
   expect((node.x + node.width / 2) * centered.zoom + centered.x).toBeCloseTo(view.width / 2); expect((node.y + node.height / 2) * centered.zoom + centered.y).toBeCloseTo(view.height / 2)
+})
+
+test('画布按卡片的屏幕宽度切换轮廓、缩略图和原图，边界有滞回', () => {
+  expect([39, 40, 359, 360].map(width => canvasLod(width))).toEqual([0, 1, 1, 2])
+  expect([40, 52, 53].map(width => canvasLod(width, 0))).toEqual([0, 0, 1])
+  expect([319, 320, 321, 359].map(width => canvasLod(width, 2))).toEqual([1, 1, 2, 2])
+  expect(canvasLod(410, 0)).toBe(2)
+  expect(canvasLod(20, 2)).toBe(0)
+})
+
+test('画布仅在视口边界或显示档位变化时更新卡片；视口外只预热 300 屏幕像素', () => {
+  const board = new CanvasBoard(new MemoryStorage(), source, session)
+  board.addNote()
+  const node = { ...board.snapshot().nodes[0], x: 0, y: 0, width: 240, height: 160 }
+  const camera = { x: 0, y: 0, zoom: 0.5 }
+  const at = (x: number, y: number) => canvasCardView(node, { x, y }, camera, view)
+  expect(at(-238, 0)).toEqual({ lod: 1, visibility: 2 })
+  expect(at(-240, 0).visibility).toBe(1)
+  expect(at(-838, 0).visibility).toBe(1)
+  expect(at(-840, 0).visibility).toBe(0)
+  expect(at(0, (view.height + 299) * 2).visibility).toBe(1)
+  expect(at(0, (view.height + 300) * 2).visibility).toBe(0)
+  expect(canvasCardView(node, node, camera, { width: 0, height: view.height }).visibility).toBe(0)
+  expect(canvasCardView(node, node, { ...camera, zoom: 0.1 }, view).lod).toBe(0)
+  expect(canvasCardView(node, node, { ...camera, zoom: 2 }, view).lod).toBe(2)
+
+  const views = canvasCardViews([node], camera, view, new Map(), value => value)
+  expect(canvasCardViews([node], { ...camera, x: 1 }, view, views, value => value)).toBe(views)
+  const prewarmed = canvasCardViews([node], camera, view, views, () => ({ x: -240, y: 0 }))
+  expect(prewarmed).not.toBe(views)
+  expect(views.get(node.id)?.visibility).toBe(2)
+  expect(prewarmed.get(node.id)?.visibility).toBe(1)
+  expect(canvasCardViews([], camera, view, prewarmed, value => value).size).toBe(0)
 })
 
 test('节点上限明确拒绝新增，不丢旧图，仍可定位已有图片或腾出一格', () => {

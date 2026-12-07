@@ -39,17 +39,17 @@ function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   })
 }
 
-async function responseBytes(response: Response, maximum: number, assertLive: () => void): Promise<Uint8Array> {
+export async function responseBytes(response: Response, maximum: number, assertLive: () => void, resource = '原始资料'): Promise<Uint8Array<ArrayBuffer>> {
   if (!response.ok || !response.body) {
     await response.body?.cancel()
-    throw new Error(`无法读取原始资料（HTTP ${response.status}）`)
+    throw new Error(`无法读取${resource}（HTTP ${response.status}）`)
   }
   const length = response.headers.get('content-length')
   const encoding = response.headers.get('content-encoding')?.trim().toLowerCase()
   const declared = (!encoding || encoding === 'identity') && length !== null && /^\d+$/.test(length) ? Number(length) : undefined
   if (declared !== undefined && (!Number.isSafeInteger(declared) || declared > maximum)) {
     await response.body.cancel()
-    throw new Error('资料超过读取容量限制')
+    throw new Error(`${resource}超过读取容量限制`)
   }
   const reader = response.body.getReader(), chunks: Uint8Array[] = []
   let bytes = 0
@@ -59,12 +59,18 @@ async function responseBytes(response: Response, maximum: number, assertLive: ()
       assertLive()
       if (part.done) break
       bytes += part.value.byteLength
-      if (bytes > maximum) throw new Error('资料超过读取容量限制')
+      if (bytes > maximum) throw new Error(`${resource}超过读取容量限制`)
       chunks.push(part.value)
     }
   } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
-  if (declared !== undefined && declared !== bytes) throw new Error('资料传输不完整，原草稿保持不变')
-  return Uint8Array.from(Buffer.concat(chunks, bytes))
+  if (declared !== undefined && declared !== bytes) throw new Error(`${resource}传输不完整`)
+  const result = new Uint8Array(bytes)
+  let offset = 0
+  for (const chunk of chunks) {
+    result.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return result
 }
 
 /** Preserve raw bytes for draft migration; preview reads decode/truncate text.

@@ -1,11 +1,13 @@
 /** Main-process HTTP bridge: shared transport identity and strict response envelopes. */
+import { createHash } from 'node:crypto'
 import { engineHost } from './host'
 import { engineIdentityOf, engineTargetError, isAccountRequestPath, isChatSubmission, normalizeEnginePath, remoteRequestError, remoteWorkspacePathError, subagentProtocolHeaders } from './protocol'
 import { prepareRemoteChatBody } from './remote-workspace'
-import { verifyChatImageEditBase } from './read-workspace-attachment'
+import { responseBytes, verifyChatImageEditBase } from './read-workspace-attachment'
 import { managementRequestSignal } from './request-timeout'
 import { engineTransportFailure } from './request-error'
-import type { EngineRequestInput, EngineRequestResult, EngineUploadInput } from '../../shared/ipc'
+import { MAX_FINAL_RESULT_ASSET_BYTES } from '../../shared/final-result'
+import type { EngineRequestInput, EngineRequestResult, EngineResultImageInput, EngineUploadInput } from '../../shared/ipc'
 
 function buildQuery(query: EngineRequestInput['query']): string {
   if (!query) return ''
@@ -124,6 +126,58 @@ export async function engineRequest<T = unknown>(
     pagination: body.pagination,
     metadata: body.metadata
   }
+}
+
+export async function readResultImage(input: EngineResultImageInput, ownerSignal: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
+  if (!input?.expectedEngine || ![input.sessionId, input.runId, input.assetId].every(value =>
+    typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\u0000-\u001f\u007f]/.test(value)) ||
+    typeof input.mimeType !== 'string' || !/^image\/[a-z\d.+-]+$/i.test(input.mimeType) ||
+    typeof input.sha256 !== 'string' || !/^(?:sha256:)?[a-f\d]{64}$/i.test(input.sha256) ||
+    !Number.isSafeInteger(input.size) || input.size < 0 || input.size > MAX_FINAL_RESULT_ASSET_BYTES) {
+    throw new Error('成果图片标识或大小无效')
+  }
+  const signal = AbortSignal.any([ownerSignal, engineHost.requestSignal, AbortSignal.timeout(30_000)])
+  const assertLive = (): void => {
+    signal.throwIfAborted()
+    const current = engineHost.getSnapshot()
+    const changed = engineTargetError(current, input.expectedEngine)
+    if (changed || current.phase !== 'ready') throw new Error(changed || '引擎尚未就绪，未读取成果图片')
+  }
+  assertLive()
+  const baseUrl = engineHost.baseUrl
+  const path = normalizeEnginePath('/conversation/result-asset')
+  if (!baseUrl || remoteRequestError(input.expectedEngine.mode, 'GET', path)) throw new Error('无法连接图片所属引擎')
+  const headers = await engineHost.prepareRequestHeaders(baseUrl, 'general')
+  assertLive()
+  const query = new URLSearchParams({ sessionId: input.sessionId, runId: input.runId, assetId: input.assetId })
+  const response = await fetch(`${baseUrl}${path}?${query}`, { headers: { ...headers, Accept: 'application/json' }, signal, redirect: 'error' })
+  const encodedSize = Math.ceil(input.size / 3) * 4
+  const wire = await responseBytes(response, encodedSize + 128 * 1024, assertLive, '成果图片')
+  const payload = JSON.parse(Buffer.from(wire.buffer, wire.byteOffset, wire.byteLength).toString('utf8')) as {
+    code?: number
+    data?: { content?: unknown; encoding?: unknown; isBinary?: unknown; totalSize?: unknown; mimeType?: unknown; truncated?: unknown; tooLarge?: unknown }
+  } | null
+  const data = payload?.data
+  if ((payload?.code !== 0 && payload?.code !== 200) || !data) throw new Error('成果图片不可用或已撤回')
+  const { content } = data
+  if (typeof content !== 'string' || typeof data.isBinary !== 'boolean' || data.totalSize !== input.size ||
+    data.mimeType !== input.mimeType || data.truncated !== false || data.tooLarge !== false) {
+    throw new Error('成果图片不完整或与发布记录不一致')
+  }
+  let bytes: Buffer
+  if (data.encoding === 'base64') {
+    const padding = (3 - input.size % 3) % 3
+    const end = content.length - padding
+    if (content.length !== encodedSize || content.slice(end) !== '='.repeat(padding) || /[^A-Za-z0-9+/]/.test(content.slice(0, end))) throw new Error('成果图片编码无效')
+    bytes = Buffer.from(content, 'base64')
+  } else if (data.encoding === 'utf8' && !data.isBinary && content.length <= input.size) {
+    bytes = Buffer.from(content, 'utf8')
+  } else throw new Error('成果图片编码无效')
+  if (bytes.length !== input.size || createHash('sha256').update(bytes).digest('hex') !== input.sha256.replace(/^sha256:/i, '').toLowerCase()) {
+    throw new Error('成果图片校验失败，请重新加载')
+  }
+  assertLive()
+  return Uint8Array.from(bytes)
 }
 
 /** Multipart bridge used by Skill/knowledge import UIs. */

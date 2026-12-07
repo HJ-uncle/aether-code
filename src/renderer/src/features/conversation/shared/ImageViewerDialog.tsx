@@ -247,12 +247,12 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
     ctx.drawImage(natural, 0, 0); drawImageAnnotations(ctx, edit.annotations)
     return new Promise((resolve, reject) => output.toBlob(blob => blob ? resolve(blob) : reject(new Error('图片导出失败')), 'image/png'))
   }
+  const uneditedOriginal = !edit.annotations.length && edit.rotation === 0 ? originalReference : undefined
   const exportImage = async (action: 'copy' | 'save' | 'reference' | 'apply'): Promise<void> => {
     if (busyRef.current || !natural) return
     busyRef.current = true; setBusy(true)
     try {
-      // An untouched published original keeps its bytes and lineage. A markup is a new attachment.
-      const original = action === 'reference' && !edit.annotations.length && edit.rotation === 0 ? originalReference : undefined
+      const original = action === 'reference' || action === 'save' ? uneditedOriginal : undefined
       const file = original ? new File([original.bytes], title, { type: original.mimeType })
         : new File([await exportPng()], pngName(title), { type: 'image/png' })
       if (action === 'copy') { await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]); toast.success('已复制图片') }
@@ -413,7 +413,7 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
           <button type="button" className="image-editor__tool" aria-label="放大" title="放大（+）" disabled={!ready} onClick={() => zoom(1.15)}><Icon name="plus" size={16} /></button>
           <button type="button" className="image-editor__tool" aria-label="适应窗口" title="适应窗口（0）" disabled={!ready} onClick={fit}><Icon name="fit-screen" size={16} /></button>
           <button type="button" className="image-editor__tool" aria-label="旋转 90°" title="顺时针旋转 90°" disabled={disabled} onClick={() => commit({ ...edit, rotation: (edit.rotation + 90) % 360 })}><Icon name="rotate-clockwise" size={18} /></button>
-          <button type="button" className="image-editor__tool" aria-label="另存为" title="另存为 PNG（Ctrl/⌘+S）" disabled={disabled} onClick={() => void exportImage('save')}><Icon name="download" size={18} /></button>
+          <button type="button" className="image-editor__tool" aria-label="另存为" title={uneditedOriginal ? '另存原图（Ctrl/⌘+S）' : '另存为 PNG（Ctrl/⌘+S）'} disabled={disabled} onClick={() => void exportImage('save')}><Icon name="download" size={18} /></button>
         </div>
         <button type="button" className="image-editor__tool image-editor__close" aria-label="关闭" title="关闭（Esc）" disabled={busy} onClick={close}><Icon name="close" size={18} /></button>
       </footer>

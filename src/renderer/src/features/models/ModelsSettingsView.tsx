@@ -17,7 +17,7 @@ import {
 } from '@renderer/core/engine/image-delegate'
 import { requireImageFeature } from '@renderer/core/engine/model-settings-request'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
-import { groupModelsByKind, isChatModel, isImageModel, modelKindOf, type AudioMediaConfig, type ImageMediaConfig, type ModelVerificationLevel, type VideoMediaConfig } from '@shared/model-kind'
+import { audioModelRole, groupModelsByKind, isChatModel, isImageModel, modelKindOf, type AudioMediaConfig, type ImageEngineFeature, type ImageMediaConfig, type ModelVerificationLevel, type VideoMediaConfig } from '@shared/model-kind'
 import { Icon } from '@renderer/ui/icons'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
@@ -171,11 +171,12 @@ function mediaRouteLabel(model: EngineModel): string {
   }
   if (kind === 'audio') {
     const cfg = model.mediaConfig as AudioMediaConfig | null | undefined
-    if (cfg?.protocol === 'fal-queue' || cfg?.operation === 'text-to-music') {
+    const role = audioModelRole(model)
+    if (role === 'music') {
       return ['fal 队列 · 音乐生成', cfg?.duration, cfg?.outputFormat].filter(Boolean).join(' · ')
     }
-    if (cfg?.protocol === 'openai-audio-transcription') {
-      return ['OpenAI 音频转写', cfg.responseFormat, cfg.timestamps ? '含时间戳' : ''].filter(Boolean).join(' · ')
+    if (role === 'transcription') {
+      return ['OpenAI 音频转写', cfg?.responseFormat, cfg?.timestamps ? '含时间戳' : ''].filter(Boolean).join(' · ')
     }
     return ['ElevenLabs 配音', cfg?.outputFormat, cfg?.voiceId ? `音色 ${cfg.voiceId.slice(0, 8)}` : ''].filter(Boolean).join(' · ')
   }
@@ -250,7 +251,7 @@ export function ModelsSettingsView(): JSX.Element {
   const delegateLock = useRef(false)
   const [pendingChoice, setPendingChoice] = useState<string | null>(null)
   const delegateBusy = pendingChoice !== null
-  const [verified, setVerified] = useState<{ source: number; id: string; error?: string } | null>(null)
+  const [verified, setVerified] = useState<{ source: number; key: string; error?: string } | null>(null)
   const [verificationAttempt, setVerificationAttempt] = useState(0)
   const [lastFailure, setDelegateError] = useState<{ source: number; message: string } | null>(null)
   const delegateError = lastFailure?.source === engineSource ? lastFailure.message : null
@@ -267,20 +268,51 @@ export function ModelsSettingsView(): JSX.Element {
     'audio-transcription': defaultAudioTranscription?.id,
     'audio-music': defaultAudioMusic?.id
   }
-  const delegateId = defaultImage?.id
-  const canVerify = Boolean(ready && loaded && !error && defaultImage && canDelegateImages(defaultImage))
-  const validation = verified?.source === engineSource && verified.id === delegateId ? verified : null
+  const activeDelegationChecks: Array<{ feature: ImageEngineFeature; id: string; label: string }> = [
+    ...(defaultImage && canDelegateImages(defaultImage) ? [{ feature: 'delegatedImageGeneration' as const, id: defaultImage.id, label: '出图' }] : []),
+    ...(defaultVideo && canDelegateMediaSlot(defaultVideo, 'video') ? [{ feature: 'delegatedVideoGeneration' as const, id: defaultVideo.id, label: '视频生成' }] : []),
+    ...(defaultAudioTts && canDelegateMediaSlot(defaultAudioTts, 'audio-tts') ? [{ feature: 'delegatedAudioGeneration' as const, id: defaultAudioTts.id, label: '配音生成' }] : []),
+    ...(defaultAudioTranscription && canDelegateMediaSlot(defaultAudioTranscription, 'audio-transcription') ? [{ feature: 'delegatedAudioTranscription' as const, id: defaultAudioTranscription.id, label: '音频转写' }] : []),
+    ...(defaultAudioMusic && canDelegateMediaSlot(defaultAudioMusic, 'audio-music') ? [{ feature: 'delegatedAudioMusicGeneration' as const, id: defaultAudioMusic.id, label: '音乐生成' }] : [])
+  ]
+  const verificationKey = activeDelegationChecks.map(item => `${item.feature}:${item.id}`).join('|')
+  const canVerify = Boolean(ready && loaded && !error && activeDelegationChecks.length > 0)
+  const validation = verified?.source === engineSource && verified.key === verificationKey ? verified : null
 
   useEffect(() => {
-    if (!delegateId || !canVerify) return
+    if (!verificationKey || !canVerify) return
     let live = true
-    void requireImageFeature('delegatedImageGeneration', engineSource).then(() => {
-      if (live) setVerified({ source: engineSource, id: delegateId })
-    }, (cause: unknown) => {
-      if (live) setVerified({ source: engineSource, id: delegateId, error: cause instanceof Error ? cause.message : '无法确认对话出图能力。' })
+    const checks = activeDelegationChecks
+    void Promise.all(
+      checks.map(item =>
+        requireImageFeature(item.feature, engineSource).then(
+          () => ({ ok: true as const, item }),
+          (cause: unknown) => ({
+            ok: false as const,
+            item,
+            message: cause instanceof Error ? cause.message : `无法确认对话${item.label}能力。`
+          })
+        )
+      )
+    ).then((results) => {
+      if (!live) return
+      const failures = results.filter((entry): entry is { ok: false; item: { feature: ImageEngineFeature; id: string; label: string }; message: string } => !entry.ok)
+      if (!failures.length) {
+        setVerified({ source: engineSource, key: verificationKey })
+        return
+      }
+      const uniqueMessages = [...new Set(failures.map(entry => entry.message))]
+      const errorMessage = uniqueMessages.length === 1
+        ? uniqueMessages[0]
+        : failures.every(entry => entry.message.startsWith('当前引擎不支持在对话中调用'))
+          ? `当前引擎不支持在对话中调用${failures.map(entry => entry.item.label).join('、')}工具。普通对话仍可使用；如需此功能，请更新配套引擎。`
+          : uniqueMessages.join(' ')
+      setVerified({ source: engineSource, key: verificationKey, error: errorMessage })
     })
     return () => { live = false }
-  }, [delegateId, canVerify, engineSource, verificationAttempt])
+    // verificationKey encodes the exact active feature + model id tuples
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [verificationKey, canVerify, engineSource, verificationAttempt])
 
   const chooseDelegate = async (slot: MediaDelegateSlot, id: string): Promise<void> => {
     if (delegateLock.current || id === defaultIdBySlot[slot]) return

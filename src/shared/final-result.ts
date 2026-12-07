@@ -1,10 +1,12 @@
+export const MAX_FINAL_RESULT_ASSET_BYTES = 32 * 1024 * 1024
+
 /** A delivery is an explicit immutable publication, never a file-change receipt. */
 export interface ImageAssetLocator { runId: string; assetId: string }
 export function isImageAssetLocator(raw: unknown): raw is ImageAssetLocator {
   return record(raw) && Object.keys(raw).length === 2 && [raw.runId, raw.assetId].every(id => typeof id === 'string' && id.length > 0 && id.length <= 512 && !/\s/.test(id) && Array.from(id).every(c => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127))
 }
 export interface ImageSourceAttachment { messageId: string; attachmentId: string }
-function isImageSourceAttachment(raw: unknown): raw is ImageSourceAttachment {
+export function isImageSourceAttachment(raw: unknown): raw is ImageSourceAttachment {
   return record(raw) && Object.keys(raw).length === 2 && identity(raw.messageId) && identity(raw.attachmentId) && raw.messageId.length <= 512 && raw.attachmentId.length <= 4096
 }
 export interface ImageFramePublication { index: number; prompt: string; inputAssetIds: string[] }

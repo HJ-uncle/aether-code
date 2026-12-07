@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useState, type JSX, type ReactNode, type Ref } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { toast } from '@renderer/core/toast'
 
@@ -13,57 +13,13 @@ interface Box {
   width: number
   height: number
 }
-/** This popover lives in screen space so the prompt stays readable at any canvas zoom. */
-export function CanvasPromptInspector({
-  text,
-  planned = false,
-  showPrompt = true,
-  title,
-  detailsLabel = '图片详情',
-  emptyPromptText = '这张历史图片没有保存可核对的提示词。',
-  loading = false,
-  details,
-  anchor,
-  width,
-  height,
-  rightInset = 0,
-  videoControlScale,
-  onClose
-}: {
-  text?: string
-  planned?: boolean
-  showPrompt?: boolean
-  title?: string
-  detailsLabel?: string
-  emptyPromptText?: string
-  loading?: boolean
-  details: readonly ImageDetailRow[]
-  anchor: Box
-  width: number
-  height: number
-  rightInset?: number
-  videoControlScale?: number
-  onClose: () => void
-}): JSX.Element | null {
-  const [copied, setCopied] = useState('')
 
-  useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(''), 1800)
-    return () => window.clearTimeout(timer)
-  }, [copied])
-
+export function canvasInspectorPosition(anchor: Box, width: number, height: number, rightInset = 0, videoControlScale?: number): {
+  left: number; top?: number; bottom?: number; width: number; maxHeight: number
+} | undefined {
   const usableWidth = Math.max(0, width - Math.max(0, rightInset))
-  if (
-    anchor.x + anchor.width <= 0 ||
-    anchor.x >= usableWidth ||
-    anchor.y + anchor.height <= 0 ||
-    anchor.y >= height ||
-    usableWidth < 200 ||
-    height < 80
-  )
-    return null
-  const heading = title ?? (!showPrompt ? detailsLabel : planned ? '计划提示词' : '出图提示词')
+  if (anchor.x + anchor.width <= 0 || anchor.x >= usableWidth || anchor.y + anchor.height <= 0 ||
+      anchor.y >= height || usableWidth < 200 || height < 80) return undefined
   const gap = 10, margin = 12
   const right = anchor.x + anchor.width, lower = anchor.y + anchor.height
   const below = height - lower - gap - margin, above = anchor.y - gap - margin
@@ -78,20 +34,55 @@ export function CanvasPromptInspector({
   const overlayBottom = overlap && videoControlScale !== undefined ? Math.min(height - margin, lower - 54 * videoControlScale - gap) : height - margin
   const availableHeight = beside ? height - 2 * margin : overlap ? overlayBottom - overlayTop : flip ? above : below
   const maxHeight = Math.min(360, availableHeight, overlap ? Math.max(96, height * 0.45) : height)
-  if (maxHeight < 64) return null
+  if (maxHeight < 64) return undefined
+  return {
+    left, width: panelWidth, maxHeight,
+    ...(beside ? { top: Math.max(margin, Math.min(anchor.y, height - maxHeight - margin)) }
+      : overlap ? { bottom: height - overlayBottom }
+        : flip ? { bottom: height - anchor.y + gap } : { top: Math.max(margin, lower + gap) })
+  }
+}
+
+/** This popover lives in screen space so the prompt stays readable at any canvas zoom. */
+export function CanvasPromptInspector({
+  text,
+  planned = false,
+  showPrompt = true,
+  title,
+  detailsLabel = '图片详情',
+  emptyPromptText = '这张历史图片没有保存可核对的提示词。',
+  loading = false,
+  details,
+  panelRef,
+  onClose
+}: {
+  text?: string
+  planned?: boolean
+  showPrompt?: boolean
+  title?: string
+  detailsLabel?: string
+  emptyPromptText?: string
+  loading?: boolean
+  details: readonly ImageDetailRow[]
+  panelRef: Ref<HTMLElement>
+  onClose: () => void
+}): JSX.Element {
+  const [copied, setCopied] = useState('')
+
+  useEffect(() => {
+    if (!copied) return
+    const timer = window.setTimeout(() => setCopied(''), 1800)
+    return () => window.clearTimeout(timer)
+  }, [copied])
+
+  const heading = title ?? (!showPrompt ? detailsLabel : planned ? '计划提示词' : '出图提示词')
   return (
     <section
+      ref={panelRef}
+      hidden
       className="session-canvas__prompt"
       role="region"
       aria-label={heading}
-      style={{
-        left,
-        width: panelWidth,
-        ...(beside ? { top: Math.max(margin, Math.min(anchor.y, height - maxHeight - margin)) }
-          : overlap ? { bottom: height - overlayBottom }
-            : flip ? { bottom: height - anchor.y + gap } : { top: Math.max(margin, lower + gap) }),
-        maxHeight
-      }}
       onKeyDown={(event) => {
         event.stopPropagation()
         if (event.key === 'Escape') {

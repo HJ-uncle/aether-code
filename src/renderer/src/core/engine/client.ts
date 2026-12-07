@@ -11,6 +11,7 @@ import type {
   EngineUploadInput,
   EngineRequestInput,
   EngineRequestResult,
+  EngineResultImageInput,
   EngineSnapshot,
   RemoteAttachmentInput,
   RemoteAttachmentResult,
@@ -82,6 +83,10 @@ export function request<T = unknown>(input: EngineRequestInput): Promise<EngineR
     toolProfile: input.toolProfile ?? 'general',
     expectedEngine: input.expectedEngine ?? getExpectedEngine()
   })
+}
+
+export function readResultImage(input: Omit<EngineResultImageInput, 'expectedEngine'>): Promise<Uint8Array<ArrayBuffer>> {
+  return bridge().engine.readResultImage({ ...input, expectedEngine: getExpectedEngine() })
 }
 
 export function upload<T = unknown>(input: Omit<EngineUploadInput, 'expectedEngine'>): Promise<EngineRequestResult<T>> {
