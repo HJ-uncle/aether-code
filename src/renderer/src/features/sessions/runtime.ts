@@ -53,7 +53,7 @@ import { appendSessionMentions, workspaceReferenceMentions } from '../conversati
 import { buildSessionAgentMessage } from '../agents/agent-collaboration'
 import { attachPublishedSources, draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, mergeSessionAttachments, publishedAttachmentSources, restoreImageEditBase, restoreSessionAttachments, sessionMessageAttachments } from '../composer/attachments'
 import { attachmentIdentity, reorderAttachments as orderAttachments } from '../conversation/shared/attachment-references'
-import { queuedDraft, useSessionNextTurnQueue } from '../conversation/next-turn-queue'
+import { queuedDraft, useSessionNextTurnQueue, visibleQueueEntries } from '../conversation/next-turn-queue'
 import type { SessionQueueDraft } from '@shared/session-next-turn-api'
 import { ATTACHMENTS_DIRECTORY } from '@shared/attachments'
 import { loadSessionThinkingMode, saveSessionThinkingMode, type SessionThinkingMode } from '../conversation/shared/session-thinking-store'
@@ -751,8 +751,8 @@ export function useSessionController() {
   const restartPending = nextTurnQueue.saving || recoveryEntries.some(entry => entry.phase !== 'terminal' &&
     (entry.phase !== 'accepted' || !continuationObserved(entry, messages)))
   restartBlockingRef.current = restartPending
-  const recoveryReceipt = recoveryEntries.findLast(entry => entry.phase === 'accepted' || entry.phase === 'terminal')
-  const recoveryRunId = recoveryReceipt && (recoveryReceipt.phase === 'accepted' || recoveryReceipt.phase === 'terminal')
+  const recoveryReceipt = recoveryEntries.findLast(entry => entry.phase === 'accepted')
+  const recoveryRunId = recoveryReceipt && recoveryReceipt.phase === 'accepted'
     ? recoveryReceipt.receipt.runId : undefined
   const recoveryAttemptId = recoveryReceipt && 'receipt' in recoveryReceipt ? recoveryReceipt.receipt.attemptId : undefined
   const hasRecoveryRun = Boolean(recoveryReceipt && continuationObserved(recoveryReceipt, messages))
@@ -872,12 +872,12 @@ export function useSessionController() {
     }
   }, [epoch, chat.messages, chat.streaming, chat.sessionModel, source, updateTask, isHistoryReady])
 
-  const hasQueuedNextTurns = Boolean(nextTurnQueue.state?.entries.length)
+  const hasQueuedNextTurns = visibleQueueEntries(nextTurnQueue.state).length > 0
+  const launchingActive = Boolean(activeTask && pendingStart.current?.source === source && pendingStart.current.id === activeTask.id)
   useEffect(() => {
     if (!activeTask || activeTask.archived || !engineReady || !restored || !isHistoryReady(activeTask.id)) return
     const scopeKey = nextStepScopeKey(source, activeTask.id, epoch)
-    const launchingActive = Boolean(pendingStart.current?.source === source && pendingStart.current.id === activeTask.id)
-    const busy = streaming || launchingActive || restartPending || hasSessionWork(activeTask.id) ||
+    const busy = streaming || launchingActive || restartPending || chat.stopping ||
       pending.length > 0 || hasQueuedNextTurns || ['running', 'waiting'].includes(activeTask.status)
     if (busy) {
       observedRunningRecommendationsRef.current.add(scopeKey)
@@ -903,8 +903,9 @@ export function useSessionController() {
     source,
     epoch,
     streaming,
+    launchingActive,
     restartPending,
-    hasSessionWork,
+    chat.stopping,
     pending.length,
     hasQueuedNextTurns,
     settings.showNextStepRecommendations,

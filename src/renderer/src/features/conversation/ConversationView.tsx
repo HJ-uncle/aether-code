@@ -13,6 +13,7 @@ import { useFileLinkMenu } from './useFileLinkMenu'
 import type { ChatFileContext } from './shared/chat-link'
 import { Composer as ComposerV2 } from '../composer/Composer'
 import { NextTurnQueuePanel } from './NextTurnQueue'
+import { visibleQueueEntries } from './next-turn-queue'
 import { SelectionCheckbox } from '../../ui/SelectionCheckbox'
 import { getTopOverlayId } from '@renderer/ui/overlay'
 import { markSessionTaskCompletionRead } from '../sessions/state'
@@ -236,8 +237,9 @@ export function Conversation({
   const editSettledTurn = useCallback<SessionController['editSettledTurn']>((...args) => controllerRef.current.editSettledTurn(...args), [])
   const userMessageAction = useCallback<SessionController['userMessageAction']>((...args) => controllerRef.current.userMessageAction(...args), [])
   const nextStepScope = nextStepScopeKey(controller.draftSource, task.id)
+  const hasActiveQueuedTurns = visibleQueueEntries(controller.nextTurnQueue.state).length > 0
   const latestRecommendationMessageId = useMemo(() => {
-    if (!settings.showNextStepRecommendations || task.archived || taskRunning || controller.pending.length || controller.restartPending || controller.nextTurnQueue.state?.entries.length) {
+    if (!settings.showNextStepRecommendations || task.archived || controller.pending.length || controller.restartPending || hasActiveQueuedTurns) {
       return null
     }
     const lastGroup = conversationGroups.at(-1)
@@ -247,7 +249,7 @@ export function Conversation({
     if (finalMessage.run && finalMessage.run.status !== 'succeeded') return null
     if (finalMessage.run?.requestConfig?.modelKind === 'image') return null
     return finalMessage.id
-  }, [settings.showNextStepRecommendations, task.archived, taskRunning, controller.pending.length, controller.restartPending, controller.nextTurnQueue.state?.entries.length, conversationGroups])
+  }, [settings.showNextStepRecommendations, task.archived, controller.pending.length, controller.restartPending, hasActiveQueuedTurns, conversationGroups])
   const nextStepSnapshot = useNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
   const sendRecommendation = useCallback((item: NextStepRecommendation): void => {
     void controllerRef.current.sendFollowUpRecommendation(item.userMessage)

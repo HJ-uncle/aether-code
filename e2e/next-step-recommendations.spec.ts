@@ -22,6 +22,9 @@ import {
   retryNextStepRecommendations,
   setNextStepGeneratorForTest
 } from '../src/renderer/src/features/conversation/next-step-store'
+import { sessionConnectionPresentation } from '../src/renderer/src/features/conversation/shared/session-connection-presentation'
+import { visibleQueueEntries } from '../src/renderer/src/features/conversation/next-turn-queue'
+import type { NextTurnQueueState } from '../src/shared/next-turn-queue'
 
 function msg(id: string, role: ChatMessage['role'], content: string, overrides: Partial<ChatMessage> = {}): ChatMessage {
   return {
@@ -212,12 +215,143 @@ test('a transient busy phase can resume the same answer without reviving an expl
   await first
   expect(getNextStepSnapshot(scope, 'a-1').items[0].label).toBe('继续完善方案')
 
+  invalidateNextStepRecommendations(scope, undefined, { resumePending: true })
+  await requestNextStepRecommendations(scope, { context })
+  expect(calls).toBe(2)
+  expect(getNextStepSnapshot(scope, 'a-1').items[0].label).toBe('继续完善方案')
+
   invalidateNextStepRecommendations(scope)
   invalidateNextStepRecommendations(scope, undefined, { resumePending: true })
   await requestNextStepRecommendations(scope, { context })
   expect(calls).toBe(2)
   expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('idle')
-  await requestNextStepRecommendations(scope, { context })
+})
+
+test('stableNextStepAnswerKey ignores streaming vs replay whitespace differences without collapsing distinct text', () => {
+  const streamed = extractCompletedNextStepContext(
+    [
+      msg('u-1', 'user', '检查菜单悬停色'),
+      msg('a-1', 'assistant', '第一段结论。第二段补充。')
+    ],
+    'session-ws'
+  )!
+  const replayed = extractCompletedNextStepContext(
+    [
+      msg('u-1', 'user', '检查菜单悬停色'),
+      msg('a-1-persisted', 'assistant', '第一段结论。\n\n第二段补充。')
+    ],
+    'session-ws'
+  )!
+  const changed = extractCompletedNextStepContext(
+    [
+      msg('u-1', 'user', '检查菜单悬停色'),
+      msg('a-1-other', 'assistant', '第一段结论。\n\n另一段结论。')
+    ],
+    'session-ws'
+  )!
+
+  expect(streamed.answerKey).toBe(replayed.answerKey)
+  expect(streamed.answerKey).not.toBe(changed.answerKey)
+})
+
+test('in-flight request rebinds messageId when history replay replaces optimistic message id', async () => {
+  const scope = '1:local:session-rebind'
+  const optimisticContext = extractCompletedNextStepContext(
+    [msg('u-1', 'user', '排查闪烁问题'), msg('assistant-optimistic', 'assistant', '第一段说明。第二段结论。')],
+    'session-rebind'
+  )!
+  const replayedContext = extractCompletedNextStepContext(
+    [msg('u-1', 'user', '排查闪烁问题'), msg('assistant-persisted', 'assistant', '第一段说明。\n\n第二段结论。')],
+    'session-rebind'
+  )!
+  expect(replayedContext.answerKey).toBe(optimisticContext.answerKey)
+
+  let releaseFirst!: () => void
+  let calls = 0
+  setNextStepGeneratorForTest(async () => {
+    calls += 1
+    if (calls === 1) {
+      await new Promise<void>(resolve => { releaseFirst = resolve })
+      throw new Error('temporary failure')
+    }
+    return {
+      text: JSON.stringify([{ id: 'retry-ok', label: '按方案修复', userMessage: '请按排查方案实施修复。' }])
+    }
+  })
+
+  const first = requestNextStepRecommendations(scope, { context: optimisticContext })
+  expect(getNextStepSnapshot(scope, 'assistant-optimistic').phase).toBe('pending')
+
+  // History replay arrives mid-flight with a persisted messageId and normalized whitespace.
+  const deduped = requestNextStepRecommendations(scope, { context: replayedContext })
+  expect(calls).toBe(1)
+  expect(getNextStepSnapshot(scope, 'assistant-persisted').phase).toBe('pending')
+  expect(getNextStepSnapshot(scope, 'assistant-optimistic').phase).toBe('idle')
+
+  releaseFirst()
+  await Promise.all([first, deduped])
+  expect(getNextStepSnapshot(scope, 'assistant-persisted').phase).toBe('error')
+
+  // Manual retry on the rebound persisted messageId succeeds with updated lastParams.
+  await retryNextStepRecommendations(scope, 'assistant-persisted')
   expect(calls).toBe(2)
-  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('idle')
+  expect(getNextStepSnapshot(scope, 'assistant-persisted').phase).toBe('ready')
+  expect(getNextStepSnapshot(scope, 'assistant-persisted').items[0].id).toBe('retry-ok')
+})
+
+test('sessionConnectionPresentation defers only initial connecting state and shows faults immediately', () => {
+  const scope = { source: 1, sessionId: 'session-conn', viewEpoch: 1 }
+  expect(sessionConnectionPresentation({
+    ready: false, sessionId: 'session-conn', source: 1, connection: null, active: false
+  })).toEqual({ label: '引擎尚未就绪，可以先编辑草稿', busy: false, retry: false })
+
+  expect(sessionConnectionPresentation({
+    ready: true, sessionId: 'session-conn', source: 1,
+    connection: { scope, phase: 'connecting', failures: 0 }, active: false
+  })).toEqual({ label: '正在读取会话…', busy: true, retry: false, defer: true })
+
+  expect(sessionConnectionPresentation({
+    ready: true, sessionId: 'session-conn', source: 1,
+    connection: { scope, phase: 'retrying', failures: 1 }, active: true
+  })).toEqual({ label: '连接中断，正在恢复；任务状态待确认', busy: true, retry: false })
+
+  expect(sessionConnectionPresentation({
+    ready: true, sessionId: 'session-conn', source: 1,
+    connection: { scope, phase: 'blocked', failures: 3, reason: 'timeout' }, active: false
+  })).toEqual({ label: '会话同步未完成，请检查连接后重试', busy: false, retry: true })
+
+  expect(sessionConnectionPresentation({
+    ready: true, sessionId: 'session-conn', source: 1,
+    connection: { scope, phase: 'idle', failures: 0 }, active: false
+  })).toBeNull()
+})
+
+test('visibleQueueEntries ignores retained terminal entries and recovery entries', () => {
+  const makeEntry = (id: string, phase: 'pending' | 'accepted' | 'terminal', recovery = false) => ({
+    id,
+    phase,
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 1,
+    envelope: {
+      draft: { text: id, mentions: [], revision: 1 },
+      model: { kind: 'engine-default' as const },
+      resources: {},
+      thinking: { kind: 'inherit' as const },
+      attachments: [],
+      ...(recovery ? { recovery: { runId: 'r1', attemptId: 'a1', version: 1, turnId: 't1' } } : {})
+    },
+    ...(phase === 'terminal' ? { outcome: 'succeeded' as const, receipt: { runId: 'r1', attemptId: 'a1', turnId: 't1', userMessageId: 'u1', assistantMessageId: 'm1' } } : {})
+  })
+  const state = {
+    entries: [
+      makeEntry('done-normal', 'terminal', false),
+      makeEntry('done-recovery', 'terminal', true),
+      makeEntry('active-recovery', 'accepted', true),
+      makeEntry('queued-normal', 'pending', false)
+    ]
+  } as unknown as NextTurnQueueState
+
+  expect(visibleQueueEntries(state).map(entry => entry.id)).toEqual(['queued-normal'])
+  expect(visibleQueueEntries({ entries: [makeEntry('done-normal', 'terminal', false)] } as unknown as NextTurnQueueState)).toEqual([])
 })

@@ -153,7 +153,9 @@ export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: 
     return
   }
   const rememberedAnchor = anchorKey ?? existing.answerKey ?? existing.requestedAnchor
-  const interruptedRequest = existing.phase === 'pending'
+  // A status refresh interrupts only an unfinished request. Settled results
+  // belong to the completed reply, not to transient task/model status.
+  if (options?.resumePending && existing.phase !== 'pending') return
   if (
     existing.phase === 'idle' &&
     !existing.loadingVisible &&
@@ -170,10 +172,9 @@ export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: 
   clearPendingTimer(existing)
   existing.revision += 1
   // A status pulse may resume an in-flight answer; an explicit new turn/edit
-  // must not revive recommendations for the old answer. A settled cache stays
-  // invalid even if a later status pulse repeats the same busy notification.
-  if (options?.resumePending && interruptedRequest) existing.invalidatedAnchor = null
-  else if (!options?.resumePending && rememberedAnchor) existing.invalidatedAnchor = rememberedAnchor
+  // must not revive recommendations for the old answer.
+  if (options?.resumePending) existing.invalidatedAnchor = null
+  else if (rememberedAnchor) existing.invalidatedAnchor = rememberedAnchor
   existing.phase = 'idle'
   existing.loadingVisible = false
   existing.messageId = null
@@ -212,12 +213,19 @@ export function requestNextStepRecommendations(
     if (entry.answerKey === answerKey && (entry.phase === 'ready' || entry.phase === 'empty' || entry.phase === 'error')) {
       if (entry.messageId !== messageId) {
         entry.messageId = messageId
+        entry.lastParams = params
         refreshSnapshot(entry)
         emit()
       }
       return Promise.resolve()
     }
     if (entry.requestedAnchor === answerKey) {
+      if (entry.messageId !== messageId) {
+        entry.messageId = messageId
+        entry.lastParams = params
+        refreshSnapshot(entry)
+        emit()
+      }
       const existing = inFlight.get(`${scopeKey}:${answerKey}`)
       if (existing) return existing
       return Promise.resolve()

@@ -40,8 +40,12 @@ let generation = 0
 let utilityMode: 'normal' | 'fail-once' | 'empty' = 'normal'
 let utilityFailedOnce = false
 let statusBusy = false
+let transientRunVersion: number | undefined
 let holdUtilityResponse: Promise<void> | undefined
 let releaseUtilityResponse: (() => void) | undefined
+let snapshotDelayMs = 0
+let multiSegmentStream = false
+let snapshotRequests = 0
 
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -118,8 +122,12 @@ function reset(): void {
   utilityMode = 'normal'
   utilityFailedOnce = false
   statusBusy = false
+  transientRunVersion = undefined
   holdUtilityResponse = undefined
   releaseUtilityResponse = undefined
+  snapshotDelayMs = 0
+  multiSegmentStream = false
+  snapshotRequests = 0
   current = appendRun('succeeded', '帮我调整模型菜单悬停高亮颜色', '悬停高亮已经改为柔和浅灰，你可以切到浅色主题查看效果。')
 }
 reset()
@@ -205,8 +213,13 @@ const server = createServer((request, response) => {
         throw new Error('Unexpected chat request')
       }
       chats.push(input)
-      const replyText = `已完成处理：${input.message.slice(0, 20)}`
-      current = appendRun('running', input.message, replyText)
+      const streamedText = multiSegmentStream
+        ? `第一段已完成：${input.message.slice(0, 12)}第二段补充说明。`
+        : `已完成处理：${input.message.slice(0, 20)}`
+      const persistedText = multiSegmentStream
+        ? `第一段已完成：${input.message.slice(0, 12)}\n\n第二段补充说明。`
+        : streamedText
+      current = appendRun('running', input.message, persistedText)
       projection.length = 0
       if (record(input.admission)) admissions.set(String(input.admission.requestKey), { admission: input.admission, run: current })
       response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
@@ -214,7 +227,7 @@ const server = createServer((request, response) => {
       response.once('close', () => { if (stream === response) stream = undefined })
       publish({ run: current })
       publish({ userMessage: history.at(-2)! })
-      publish({ content: replyText })
+      publish({ content: streamedText })
       response.flushHeaders()
       return
     }
@@ -255,6 +268,10 @@ const server = createServer((request, response) => {
       return
     }
     if (request.method !== 'GET') throw new Error(`Unexpected mutation ${request.method} ${path}`)
+    if (path === '/api/v1/chat/snapshot') {
+      snapshotRequests += 1
+      if (snapshotDelayMs > 0) await new Promise<void>(resolve => setTimeout(resolve, snapshotDelayMs))
+    }
     const data = path === '/health' ? { status: 'ok' }
       : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'next-step-fixture' }
       : path === '/api/v1/models' ? [
@@ -279,8 +296,8 @@ const server = createServer((request, response) => {
       : path === '/api/v1/chat/status' ? {
           running: matching && active(), finished: !matching || !active(),
           run: matching ? { ...current, status: statusBusy ? 'running' : current.status,
-            attemptId: statusBusy ? `transient-${generation}` : `attempt-${current.runId}`,
-            version: statusBusy ? current.version + 1 : current.version } : undefined,
+            attemptId: statusBusy || transientRunVersion !== undefined ? `transient-${generation}` : `attempt-${current.runId}`,
+            version: statusBusy ? current.version + 1 : transientRunVersion ?? current.version } : undefined,
           lastEventId: null
         }
       : path === '/api/v1/chat/runs' ? { runs: matching ? runs : [] }
@@ -491,10 +508,18 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
     await expect(page.locator('[data-next-step-loading="true"]')).toBeVisible()
 
     statusBusy = true
-    await expect(work().locator('[data-current-run-feedback="true"]')).toHaveCount(1)
+    await expect.poll(() => page.evaluate(key => {
+      const state = JSON.parse(localStorage.getItem(key) ?? '{}')
+      return state.tasks?.[0]?.status
+    }, storageKey)).toBe('running')
     await expect(page.locator('[data-next-step-loading="true"]')).toHaveCount(0)
 
+    transientRunVersion = current.version + 2
     statusBusy = false
+    await expect.poll(() => page.evaluate(key => {
+      const state = JSON.parse(localStorage.getItem(key) ?? '{}')
+      return state.tasks?.[0]?.status
+    }, storageKey)).toBe('done')
     holdUtilityResponse = undefined
     releaseUtilityResponse?.()
     releaseUtilityResponse = undefined
@@ -502,6 +527,33 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
     await expect(page.locator('[data-next-step-recommendations]')).toBeVisible()
     await expect(page.locator('[data-next-step-item="hover-candidates"]')).toContainText('给出悬停底色候选')
     await expect(page.locator('[data-next-step-loading="true"]')).toHaveCount(0)
+  })
+
+  test('已生成建议在状态回摆后保持原结果且不会重新请求', async () => {
+    const initialUtilityRequests = utilityRequests.length
+    await sendAndFinish('验证已生成建议的稳定性')
+    await expect.poll(() => utilityRequests.length).toBe(initialUtilityRequests + 1)
+    const list = page.locator('[data-next-step-recommendations]')
+    await expect(list).toBeVisible()
+    await expect(page.locator('[data-next-step-item="hover-candidates"]')).toContainText('给出悬停底色候选')
+
+    statusBusy = true
+    await expect.poll(() => page.evaluate(key => {
+      const state = JSON.parse(localStorage.getItem(key) ?? '{}')
+      return state.tasks?.[0]?.status
+    }, storageKey)).toBe('running')
+    await expect(list).toBeVisible()
+    await expect(page.locator('[data-next-step-loading="true"]')).toHaveCount(0)
+
+    transientRunVersion = current.version + 2
+    statusBusy = false
+    await expect.poll(() => page.evaluate(key => {
+      const state = JSON.parse(localStorage.getItem(key) ?? '{}')
+      return state.tasks?.[0]?.status
+    }, storageKey)).toBe('done')
+    await expect(list).toBeVisible()
+    await expect(page.locator('[data-next-step-item="hover-candidates"]')).toContainText('给出悬停底色候选')
+    expect(utilityRequests).toHaveLength(initialUtilityRequests + 1)
   })
 
   test('合法空建议显示明确结果且不提供错误重试', async () => {
@@ -559,5 +611,117 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
     } finally {
       await setNextStepEnabled(true)
     }
+  })
+
+  test('队列终态历史条目保留后仍正常展示下一步建议，且快速读取会话时不闪烁连接提示', async () => {
+    // 1. 发起第一轮（保持运行中），期间排入一条「下一轮」消息
+    await composer().fill('先执行第一轮任务')
+    await work().getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => chats.length).toBe(1)
+    await expect(work()).toContainText('已完成处理：先执行第一轮任务')
+
+    await composer().fill('队列里跟进的第二轮')
+    const modeBtn = work().getByRole('button', { name: '发送方式', exact: true })
+    if (await modeBtn.isVisible() && !(await modeBtn.textContent())?.includes('排到下一轮')) {
+      await modeBtn.click()
+      await page.getByRole('menuitem', { name: /^排到下一轮/ }).click()
+    }
+    const queueBtn = work().getByRole('button', { name: '排到下一轮', exact: true })
+    await expect(queueBtn).toBeEnabled()
+    await queueBtn.click()
+    const queuePanel = work().getByRole('region', { name: '下一轮消息队列', exact: true })
+    await expect(queuePanel).toBeVisible()
+
+    // 2. 第一轮结束后，队列自动派发第二轮；第二轮完成后转为 terminal（保留在 entries 中）
+    finishCurrentRun()
+    await expect.poll(() => chats.length, { timeout: 15_000 }).toBe(2)
+    expect(chats[1].message).toBe('队列里跟进的第二轮')
+    finishCurrentRun()
+
+    // 队列面板因无活跃条目而隐藏，且保留的 terminal 条目不得阻断下一步建议生成与展示
+    await expect(queuePanel).toHaveCount(0, { timeout: 15_000 })
+    await expect.poll(() => utilityRequests.length, { timeout: 15_000 }).toBe(1)
+    await expect(page.locator('[data-next-step-recommendations]')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[data-next-step-item="hover-candidates"]')).toContainText('给出悬停底色候选')
+
+    // 3. 在队列保留 terminal 条目状态下再发普通轮次，同样正常出建议且不闪连接提示
+    const noticeSeen = await page.evaluate(() => {
+      let seen = false
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('.session-connection-notice')) seen = true
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+      ;(window as unknown as { __stopConnWatch?: () => boolean }).__stopConnWatch = () => {
+        observer.disconnect()
+        return seen
+      }
+      return false
+    })
+    expect(noticeSeen).toBe(false)
+
+    await sendAndFinish('队列终态后再发一轮')
+    await expect.poll(() => utilityRequests.length, { timeout: 15_000 }).toBe(2)
+    await expect(page.locator('[data-next-step-recommendations]')).toBeVisible()
+    const flashedDuringFastTurn = await page.evaluate(() => {
+      return (window as unknown as { __stopConnWatch?: () => boolean }).__stopConnWatch?.() ?? false
+    })
+    expect(flashedDuringFastTurn).toBe(false)
+
+    // 4. 当 /chat/snapshot 确实慢于延迟阈值时，连接提示应正常出现并在恢复后消失
+    snapshotDelayMs = 1000
+    try {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await expect(page.locator('.session-connection-notice')).toContainText('正在读取会话…', { timeout: 10_000 })
+      await expect(page.locator('.session-connection-notice')).toHaveCount(0, { timeout: 10_000 })
+    } finally {
+      snapshotDelayMs = 0
+    }
+  })
+
+  test('流式与落盘换行差异及请求中消息 ID 切换不重复生成也不丢失建议', async () => {
+    multiSegmentStream = true
+    holdUtilityResponse = new Promise<void>(resolve => { releaseUtilityResponse = resolve })
+
+    const before = chats.length
+    await composer().fill('验证分段换行稳定键')
+    await work().getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => chats.length).toBe(before + 1)
+    await expect(work()).toContainText('第一段已完成：验证分段换行稳定键')
+    finishCurrentRun()
+
+    await expect.poll(() => utilityRequests.length).toBe(1)
+    await expect(page.locator('[data-next-step-loading="true"]')).toBeVisible()
+
+    // 在建议生成未返回期间触发一次版本推进，促使前端真正走 snapshot 回放（持久化消息 ID + \n\n 分段文本）
+    const snapshotsBefore = snapshotRequests
+    await page.evaluate(() => {
+      let seen = false
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('.session-connection-notice')) seen = true
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+      ;(window as unknown as { __stopConnWatch2?: () => boolean }).__stopConnWatch2 = () => {
+        observer.disconnect()
+        return seen
+      }
+    })
+    transientRunVersion = current.version + 2
+    await expect.poll(() => snapshotRequests, { timeout: 10_000 }).toBeGreaterThan(snapshotsBefore)
+    // 确认回放确实把分段文本替换成了带段落分隔的持久化内容，且 loading 未闪退
+    await expect(work().locator('article[aria-label="AI 回复"]').last().locator('p')).toHaveCount(2, { timeout: 10_000 })
+    await expect(page.locator('[data-next-step-loading="true"]')).toBeVisible()
+
+    holdUtilityResponse = undefined
+    releaseUtilityResponse?.()
+    releaseUtilityResponse = undefined
+
+    await expect(page.locator('[data-next-step-recommendations]')).toBeVisible({ timeout: 15_000 })
+    await expect(page.locator('[data-next-step-item="hover-candidates"]')).toContainText('给出悬停底色候选')
+    await expect(page.locator('[data-next-step-loading="true"]')).toHaveCount(0)
+    expect(utilityRequests).toHaveLength(1)
+    const flashedDuringSnapshot = await page.evaluate(() => {
+      return (window as unknown as { __stopConnWatch2?: () => boolean }).__stopConnWatch2?.() ?? false
+    })
+    expect(flashedDuringSnapshot).toBe(false)
   })
 })

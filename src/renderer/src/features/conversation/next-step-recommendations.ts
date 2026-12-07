@@ -60,12 +60,25 @@ function fnv1aHash(input: string, seed: number): string {
   return hash.toString(16).padStart(8, '0')
 }
 
+function normalizeAnswerKeyText(text: string): string {
+  return text.replace(/\s+/g, '')
+}
+
 export function stableNextStepAnswerKey(
   previousRounds: readonly NextStepRecommendationRound[],
   userPrompt: string,
   assistantResponse: string
 ): string {
-  const payload = JSON.stringify([NEXT_STEP_CONTEXT_VERSION, previousRounds, userPrompt, assistantResponse])
+  const normalizedRounds = previousRounds.map(round => ({
+    userPrompt: normalizeAnswerKeyText(round.userPrompt),
+    assistantResponse: normalizeAnswerKeyText(round.assistantResponse)
+  }))
+  const payload = JSON.stringify([
+    NEXT_STEP_CONTEXT_VERSION,
+    normalizedRounds,
+    normalizeAnswerKeyText(userPrompt),
+    normalizeAnswerKeyText(assistantResponse)
+  ])
   return `answer-v${NEXT_STEP_CONTEXT_VERSION}-${fnv1aHash(payload, 0x811c9dc5)}${fnv1aHash(payload, 0x9e3779b1)}`
 }
 
