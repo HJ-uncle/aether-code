@@ -144,7 +144,7 @@ export function useNextStepRecommendations(scopeKey: string | null, messageId: s
   )
 }
 
-export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: string): void {
+export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: string, options?: { resumePending?: boolean }): void {
   const existing = entries.get(scopeKey)
   if (!existing) {
     if (!anchorKey) return
@@ -153,6 +153,7 @@ export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: 
     return
   }
   const rememberedAnchor = anchorKey ?? existing.answerKey ?? existing.requestedAnchor
+  const interruptedRequest = existing.phase === 'pending'
   if (
     existing.phase === 'idle' &&
     !existing.loadingVisible &&
@@ -162,13 +163,17 @@ export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: 
     !existing.notice &&
     existing.requestedAnchor === null &&
     existing.lastParams === null &&
-    (!rememberedAnchor || existing.invalidatedAnchor === rememberedAnchor)
+    !anchorKey
   ) {
     return
   }
   clearPendingTimer(existing)
   existing.revision += 1
-  if (rememberedAnchor) existing.invalidatedAnchor = rememberedAnchor
+  // A status pulse may resume an in-flight answer; an explicit new turn/edit
+  // must not revive recommendations for the old answer. A settled cache stays
+  // invalid even if a later status pulse repeats the same busy notification.
+  if (options?.resumePending && interruptedRequest) existing.invalidatedAnchor = null
+  else if (!options?.resumePending && rememberedAnchor) existing.invalidatedAnchor = rememberedAnchor
   existing.phase = 'idle'
   existing.loadingVisible = false
   existing.messageId = null

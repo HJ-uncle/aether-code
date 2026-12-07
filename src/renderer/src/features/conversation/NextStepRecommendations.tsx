@@ -1,5 +1,6 @@
 import { memo, useMemo, type CSSProperties, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
+import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { formatRecommendationDetail, type NextStepRecommendation } from './next-step-recommendations'
 import type { NextStepRecommendationSnapshot } from './next-step-store'
@@ -98,69 +99,88 @@ export const NextStepRecommendations = memo(function NextStepRecommendations({
   onEdit: (item: NextStepRecommendation) => void
   onRetry: () => void
 }): JSX.Element | null {
-  const isLoading = snapshot.phase === 'pending' && snapshot.loadingVisible
-  const isError = snapshot.phase === 'error'
-  const isReady = snapshot.phase === 'ready' && snapshot.items.length > 0
+  const activeVisible =
+    (snapshot.phase === 'pending' && snapshot.loadingVisible) ||
+    snapshot.phase === 'error' ||
+    snapshot.phase === 'empty' ||
+    (snapshot.phase === 'ready' && snapshot.items.length > 0)
+  const presence = useMotionPresence(activeVisible)
+  const displaySnapshot = useMotionValue(activeVisible ? snapshot : null)
 
-  if (!isLoading && !isError && !isReady) return null
+  if (!presence.present || !displaySnapshot) return null
+
+  const isLoading = displaySnapshot.phase === 'pending' && displaySnapshot.loadingVisible
+  const isError = displaySnapshot.phase === 'error'
+  const isEmpty = displaySnapshot.phase === 'empty'
+  const isReady = displaySnapshot.phase === 'ready' && displaySnapshot.items.length > 0
 
   return (
     <section
+      {...presence.motionProps}
       className="next-step-recommendations"
       aria-label="下一步建议"
-      data-next-step-recommendations={isReady ? 'true' : undefined}
-      data-next-step-phase={snapshot.phase}
+      data-next-step-recommendations={activeVisible && isReady ? 'true' : undefined}
+      data-next-step-phase={displaySnapshot.phase}
     >
-      <div className="next-step-recommendations__header">
-        {isError ? (
-          <div className="next-step-status next-step-status--error" role="status" data-next-step-empty="true" data-next-step-phase={snapshot.phase}>
-            <span className="next-step-status__text">{snapshot.notice}</span>
-            <button
-              type="button"
-              className="next-step-status__retry"
-              disabled={disabled}
-              title="重新生成下一步建议"
-              aria-label="重新生成下一步建议"
-              data-next-step-retry="true"
-              onClick={onRetry}
-            >
-              <span>重试</span>
-            </button>
-          </div>
-        ) : (
-          <div
-            className="next-step-recommendations__label"
-            role={isLoading ? 'status' : undefined}
-            aria-live={isLoading ? 'polite' : undefined}
-            aria-hidden={isReady ? true : undefined}
-            data-next-step-loading={isLoading ? 'true' : undefined}
-          >
-            <Icon name="sparkles" size={12} />
-            {isLoading ? (
-              <span key="loading" className="next-step-status__shimmer">整理后续建议…</span>
+      <div className="next-step-recommendations__shell">
+        <div className="next-step-recommendations__body">
+          <div className="next-step-recommendations__header">
+            {isError || isEmpty ? (
+              <div
+                className={`next-step-status${isError ? ' next-step-status--error' : ''}`}
+                role="status"
+                data-next-step-empty={activeVisible ? 'true' : undefined}
+                data-next-step-phase={displaySnapshot.phase}
+              >
+                <span className="next-step-status__text">{displaySnapshot.notice}</span>
+                {isError ? <button
+                  type="button"
+                  className="next-step-status__retry"
+                  disabled={disabled || !activeVisible}
+                  title="重新生成下一步建议"
+                  aria-label="重新生成下一步建议"
+                  data-next-step-retry="true"
+                  onClick={onRetry}
+                >
+                  <span>重试</span>
+                </button> : null}
+              </div>
             ) : (
-              <span key="ready" className="next-step-recommendations__label-text">下一步建议</span>
+              <div
+                className="next-step-recommendations__label"
+                role={isLoading ? 'status' : undefined}
+                aria-live={isLoading ? 'polite' : undefined}
+                aria-hidden={isReady ? true : undefined}
+                data-next-step-loading={activeVisible && isLoading ? 'true' : undefined}
+              >
+                <Icon name="sparkles" size={12} />
+                {isLoading ? (
+                  <span key="loading" className="next-step-status__shimmer">整理后续建议…</span>
+                ) : (
+                  <span key="ready" className="next-step-recommendations__label-text">下一步建议</span>
+                )}
+              </div>
             )}
           </div>
-        )}
-      </div>
 
-      <div className="next-step-recommendations__collapse" data-open={isReady ? 'true' : 'false'}>
-        <div className="next-step-recommendations__collapse-inner">
-          {isReady ? (
-            <div className="next-step-recommendations__list" role="list">
-              {snapshot.items.map((item, index) => (
-                <NextStepRecommendationRow
-                  key={item.id}
-                  item={item}
-                  index={index}
-                  disabled={disabled}
-                  onSend={onSend}
-                  onEdit={onEdit}
-                />
-              ))}
+          <div className="next-step-recommendations__collapse" data-open={isReady ? 'true' : 'false'}>
+            <div className="next-step-recommendations__collapse-inner">
+              {isReady ? (
+                <div className="next-step-recommendations__list" role="list">
+                  {displaySnapshot.items.map((item, index) => (
+                    <NextStepRecommendationRow
+                      key={item.id}
+                      item={item}
+                      index={index}
+                      disabled={disabled || !activeVisible}
+                      onSend={onSend}
+                      onEdit={onEdit}
+                    />
+                  ))}
+                </div>
+              ) : null}
             </div>
-          ) : null}
+          </div>
         </div>
       </div>
     </section>

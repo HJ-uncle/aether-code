@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, Suspense, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, Suspense, type JSX, type ReactNode } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { IconButton, Spinner } from '@renderer/ui/ui-primitives'
 import { utilityChat } from '@renderer/core/engine/utility-chat'
@@ -62,11 +62,13 @@ type SessionController = ReturnType<typeof useSessionController>
 export function Composer({
   controller,
   home = false,
-  onPreserveReading
+  onPreserveReading,
+  statusTray
 }: {
   controller: SessionController
   home?: boolean
   onPreserveReading?: () => void
+  statusTray?: ReactNode
 }): JSX.Element {
   const filesRef = useRef<HTMLInputElement>(null)
   const addingFilesRef = useRef(false)
@@ -403,6 +405,7 @@ export function Composer({
           }
         }}
       >
+        {!home ? statusTray : null}
         {(imageEditBase !== undefined || controller.imageEditBasePending) && <div className="work-attachments">
           <span role="status">{controller.imageEditBasePending ? '正在读取所选底图…' :
             baseReference ? `本轮底图：${baseReference.label} · ${baseReference.file.name}` : INVALID_IMAGE_EDIT_BASE}</span>

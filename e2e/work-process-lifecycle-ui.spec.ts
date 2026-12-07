@@ -26,6 +26,8 @@ const footerGeometry: Array<{ label: string; frames: FooterGeometry[] }> = []
 const thinkingPreferences: Array<{ visible: boolean; chatRequests: number }> = []
 let thinkingVisible = false
 let current: RootRun | undefined, activeStream: ServerResponse | undefined
+let holdInitialOutput: Promise<void> | undefined
+let releaseInitialOutput: (() => void) | undefined
 let nextRun = 0, mutationRevision = 0
 let app: ElectronApplication | undefined, page: Page, fixture = ''
 let originalClipboard: { text: string; html: string; rtf: string; imageDataUrl: string } | undefined
@@ -147,6 +149,11 @@ const server = createServer((request, response) => { void (async () => {
       conversationId: current.turnId, metadata: { rootRunId: current.runId, turnId: current.turnId,
         ...(ordinal === 3 ? { attachments: [originalAttachment] } : Array.isArray(input.attachments) ? { attachments: input.attachments } : {}) } }
     history.push(user); publish({ run: current }); publish({ userMessage: user })
+    if (holdInitialOutput) {
+      await holdInitialOutput
+      holdInitialOutput = undefined
+      releaseInitialOutput = undefined
+    }
     const thinking = `LIFECYCLE_THINKING_${ordinal}：先核对输入，再读取文件并汇总结果。`
     const content = `LIFECYCLE_PROCESS_${ordinal}：正在读取参考资料。`
     const tool = { id: toolId(ordinal), name: toolName(ordinal), args: ordinal === 2
@@ -283,7 +290,13 @@ async function sendNext(ordinal: number): Promise<void> {
 }
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
   if (await page.locator('html').getAttribute('data-appearance') === appearance) return
-  await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+  const menuSettings = page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true })
+  if (await menuSettings.isVisible()) {
+    await menuSettings.click()
+    await page.getByRole('menuitem', { name: /^打开设置/ }).click()
+  } else {
+    await page.getByRole('button', { name: '设置', exact: true }).first().click()
+  }
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
   await settings.getByRole('tab', { name: '外观', exact: true }).click()
   await settings.getByRole('radio', { name: appearance === 'dark' ? '深色' : '浅色', exact: true }).click()
@@ -430,12 +443,30 @@ test('Work process folds on completion while conversation thinking visibility su
   await test.step('running choices survive waiting and repeated explicit activity reveal', async () => {
     await work().getByRole('button', { name: '新任务', exact: true }).click()
     await work().getByRole('textbox', { name: '任务目标', exact: true }).fill(prompts[0])
+    holdInitialOutput = new Promise<void>(resolve => { releaseInitialOutput = resolve })
     await work().getByRole('button', { name: '开始任务', exact: true }).click()
     await expect.poll(() => roots.length).toBe(1)
+    const processing = conversation().locator('.work-message--assistant .work-message__processing')
+    await expect(processing).toHaveCount(1)
+    await expect(processing).toHaveText('处理中…')
+    await expect(processing.locator('.ui-spinner')).toBeVisible()
+    await expect(conversation().locator('[data-current-run-feedback="true"]')).toHaveCount(1)
+    for (const appearance of ['light', 'dark'] as const) {
+      await setAppearance(appearance)
+      const path = info.outputPath(`empty-running-turn-${appearance}.png`)
+      await page.screenshot({ path, animations: 'disabled' })
+      await info.attach(`首个输出前 ${appearance}`, { path, contentType: 'image/png' })
+    }
+    await setAppearance('light')
+    releaseInitialOutput?.()
     await expectProcess(1, true)
+    await expect(processing).toHaveCount(0)
     await expectThinkingPreference(1)
     await toggle(1).click(); await expectProcess(1, false)
+    await expect(processing).toHaveCount(1)
+    await expect(processing).toBeVisible()
     await toggle(1).click(); await expectProcess(1, true)
+    await expect(processing).toHaveCount(0)
     await setThinkingVisibility(true); await expect(thinking(1)).toBeVisible()
     await turn(1).locator('.work-message__thinking .logline').click()
     await expect(turn(1).locator('.logline__detail--thinking')).toContainText('LIFECYCLE_THINKING_1')
@@ -448,6 +479,7 @@ test('Work process folds on completion while conversation thinking visibility su
     requestPermission()
     const pending = conversation().locator('.work-pending')
     await expect(pending).toContainText('LIFECYCLE_PERMISSION')
+    await expect(processing).toHaveCount(0)
     await expectProcess(1, true); await expect(thinking(1)).toBeVisible()
     await pending.getByRole('button', { name: '拒绝', exact: true }).click()
     await expect.poll(() => chats.length).toBe(2)

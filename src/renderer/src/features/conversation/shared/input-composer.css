@@ -154,10 +154,18 @@
 .input-composer__followup-row > button { flex-shrink: 0; }
 /* The home and conversation use one Work composer; only their page placement differs. */
 .input-composer.work-composer.chat__surface {
-  padding: 14px 14px 0;
+  padding: 0 14px 0;
   gap: 10px;
   border-radius: var(--radius-panel);
   transition: box-shadow var(--duration-fast) var(--ease-out);
+}
+/* Keep exact 14px breathing room above the input whether the docked status tray
+ * is absent, entering at 0fr, or fully expanded (10px flex gap + 4px = 14px). */
+.input-composer.work-composer.chat__surface > :first-child:not(.work-run-status-tray) {
+  margin-top: 14px;
+}
+.input-composer.work-composer.chat__surface > .work-run-status-tray + * {
+  margin-top: 4px;
 }
 .input-composer.work-composer.chat__surface:focus-within { box-shadow: var(--shadow-card); }
 .input-composer.work-composer.chat__surface:has(> .input-composer__input:focus-visible) { box-shadow: var(--composer-focus-shadow); }

@@ -37,12 +37,15 @@ let page: Page
 let fixture = ''
 let storageKey = ''
 let generation = 0
-let utilityMode: 'normal' | 'fail-once' = 'normal'
+let utilityMode: 'normal' | 'fail-once' | 'empty' = 'normal'
 let utilityFailedOnce = false
+let statusBusy = false
+let holdUtilityResponse: Promise<void> | undefined
+let releaseUtilityResponse: (() => void) | undefined
 
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
-const active = (): boolean => ['running', 'waiting'].includes(current.status)
+const active = (): boolean => statusBusy || ['running', 'waiting'].includes(current.status)
 
 function appendRun(status: RootRun['status'], prompt: string, reply: string): RootRun {
   const seq = runs.length + 1
@@ -114,6 +117,9 @@ function reset(): void {
   admissions.clear()
   utilityMode = 'normal'
   utilityFailedOnce = false
+  statusBusy = false
+  holdUtilityResponse = undefined
+  releaseUtilityResponse = undefined
   current = appendRun('succeeded', '帮我调整模型菜单悬停高亮颜色', '悬停高亮已经改为柔和浅灰，你可以切到浅色主题查看效果。')
 }
 reset()
@@ -134,6 +140,7 @@ const server = createServer((request, response) => {
 
     if (path === '/api/v1/utility/chat' && request.method === 'POST') {
       utilityRequests.push(input)
+      if (holdUtilityResponse) await holdUtilityResponse
       if (utilityMode === 'fail-once' && !utilityFailedOnce) {
         utilityFailedOnce = true
         response.end(JSON.stringify({ code: 50201, message: '模拟轻任务模型失败', data: null }))
@@ -151,7 +158,7 @@ const server = createServer((request, response) => {
           userMessage: '请评估当前深色主题下模型菜单悬停底色的文字与图标对比度。'
         }
       ]
-      response.end(envelope({ text: JSON.stringify(items) }))
+      response.end(envelope({ text: JSON.stringify(utilityMode === 'empty' ? [] : items) }))
       return
     }
 
@@ -269,7 +276,13 @@ const server = createServer((request, response) => {
           changes: [],
           commandJobs: []
         }
-      : path === '/api/v1/chat/status' ? { running: matching && active(), finished: !matching || !active(), run: matching ? current : undefined, lastEventId: null }
+      : path === '/api/v1/chat/status' ? {
+          running: matching && active(), finished: !matching || !active(),
+          run: matching ? { ...current, status: statusBusy ? 'running' : current.status,
+            attemptId: statusBusy ? `transient-${generation}` : `attempt-${current.runId}`,
+            version: statusBusy ? current.version + 1 : current.version } : undefined,
+          lastEventId: null
+        }
       : path === '/api/v1/chat/runs' ? { runs: matching ? runs : [] }
       : path === '/api/v1/conversation/history' ? rows
       : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: current.updatedAt, messageCount: history.length }]
@@ -469,6 +482,45 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
     finishCurrentRun()
     await expect.poll(() => utilityRequests.length).toBe(2)
     await expect(page.locator('[data-next-step-recommendations]')).toBeVisible()
+  })
+
+  test('完成状态短暂回摆后恢复同一条建议生成', async () => {
+    holdUtilityResponse = new Promise<void>(resolve => { releaseUtilityResponse = resolve })
+    await sendAndFinish('验证完成状态回摆')
+    await expect.poll(() => utilityRequests.length).toBe(1)
+    await expect(page.locator('[data-next-step-loading="true"]')).toBeVisible()
+
+    statusBusy = true
+    await expect(work().locator('[data-current-run-feedback="true"]')).toHaveCount(1)
+    await expect(page.locator('[data-next-step-loading="true"]')).toHaveCount(0)
+
+    statusBusy = false
+    holdUtilityResponse = undefined
+    releaseUtilityResponse?.()
+    releaseUtilityResponse = undefined
+    await expect.poll(() => utilityRequests.length).toBe(2)
+    await expect(page.locator('[data-next-step-recommendations]')).toBeVisible()
+    await expect(page.locator('[data-next-step-item="hover-candidates"]')).toContainText('给出悬停底色候选')
+    await expect(page.locator('[data-next-step-loading="true"]')).toHaveCount(0)
+  })
+
+  test('合法空建议显示明确结果且不提供错误重试', async () => {
+    utilityMode = 'empty'
+    holdUtilityResponse = new Promise<void>(resolve => { releaseUtilityResponse = resolve })
+    await sendAndFinish('当前不需要后续建议')
+    await expect.poll(() => utilityRequests.length).toBe(1)
+    await expect(page.locator('[data-next-step-loading="true"]')).toBeVisible()
+
+    holdUtilityResponse = undefined
+    releaseUtilityResponse?.()
+    releaseUtilityResponse = undefined
+    const empty = page.locator('[data-next-step-empty="true"]')
+    await expect(empty).toBeVisible()
+    await expect(empty).toContainText('暂时没有下一步建议')
+    await expect(page.locator('[data-next-step-recommendations]')).toHaveCount(0)
+    await expect(page.locator('[data-next-step-retry="true"]')).toHaveCount(0)
+    await expect(page.locator('[data-next-step-loading="true"]')).toHaveCount(0)
+    expect(utilityRequests).toHaveLength(1)
   })
 
   test('生成失败时显示弱提示并支持手动重试恢复', async () => {

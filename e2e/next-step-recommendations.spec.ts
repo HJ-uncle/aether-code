@@ -183,3 +183,41 @@ test('in-memory store handles caching, invalidation, error retry, and single-fli
   await requestNextStepRecommendations(scope, { context })
   expect(calls).toBe(2)
 })
+
+test('a transient busy phase can resume the same answer without reviving an explicitly invalidated answer', async () => {
+  const scope = '1:local:session-resume'
+  const context = extractCompletedNextStepContext(
+    [msg('u-1', 'user', '整理当前方案'), msg('a-1', 'assistant', '方案已整理完成。')],
+    'session-resume'
+  )!
+  let resolveGeneration: (() => void) | undefined
+  let calls = 0
+  setNextStepGeneratorForTest(async () => {
+    calls += 1
+    if (calls === 1) {
+      await new Promise<void>(resolve => { resolveGeneration = resolve })
+      throw new Error('stale response')
+    }
+    return { text: JSON.stringify([{ id: '1', label: '继续完善方案', userMessage: '请继续完善当前方案。' }]) }
+  })
+
+  const first = requestNextStepRecommendations(scope, { context })
+  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('pending')
+  invalidateNextStepRecommendations(scope, undefined, { resumePending: true })
+  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('idle')
+  await requestNextStepRecommendations(scope, { context })
+  expect(calls).toBe(2)
+  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('ready')
+  resolveGeneration?.()
+  await first
+  expect(getNextStepSnapshot(scope, 'a-1').items[0].label).toBe('继续完善方案')
+
+  invalidateNextStepRecommendations(scope)
+  invalidateNextStepRecommendations(scope, undefined, { resumePending: true })
+  await requestNextStepRecommendations(scope, { context })
+  expect(calls).toBe(2)
+  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('idle')
+  await requestNextStepRecommendations(scope, { context })
+  expect(calls).toBe(2)
+  expect(getNextStepSnapshot(scope, 'a-1').phase).toBe('idle')
+})

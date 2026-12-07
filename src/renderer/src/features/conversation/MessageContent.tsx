@@ -7,6 +7,7 @@ import { finalAnswerForMessage, getMessageFinalResult } from '@renderer/core/eng
 import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
+import { Spinner } from '@renderer/ui/ui-primitives'
 import { ContextMenu } from '@renderer/ui/ContextMenu'
 import { ExtensionSlot, useExtensionMenuItems } from '../extensions'
 import { extensionIcon } from '@renderer/app/navigation'
@@ -51,6 +52,7 @@ export interface MessageContentProps {
   finalAnswer?: { text: string } | false
   deliveryResult?: FinalResult
   readOnly?: boolean
+  showProcessing?: boolean
   userActions?: ReactNode
   replyActions?: ReactNode
   usage?: ReactNode
@@ -61,7 +63,7 @@ export interface MessageContentProps {
 /** Message presentation is shared; the owning conversation supplies its actions and approvals. */
 export const MessageContent = memo(function MessageContent({
   message, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange,
-  revealTool = null, turnSegments, processKey, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false,
+  revealTool = null, turnSegments, processKey, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
   userActions, replyActions, usage, footer, children
 }: MessageContentProps): JSX.Element {
   const extensionContext = { sessionId, workspacePath: fileContext.workspaceRoot, engineReady: active && isEngineReady(), messageId: message.id, messageRole: message.role }
@@ -87,6 +89,7 @@ export const MessageContent = memo(function MessageContent({
   const hasProcess = presentation.some(segment => segment.kind === 'process' &&
     segment.segments.some(item => item.kind !== 'thinking' || thinkingOpen))
   const hasReplyContent = presentation.some(segment => segment.kind === 'answer' || segment.kind === 'content')
+  const hasStandaloneActivity = presentation.some(segment => segment.kind === 'tool' || segment.kind === 'collaboration')
   const executionSegments = presentation.flatMap(segment => segment.kind === 'process' ? segment.segments : [])
   // For image work, keep an explicit inspection open when the image arrives. With no
   // manual choice the running/settled default still collapses the completed process.
@@ -98,6 +101,9 @@ export const MessageContent = memo(function MessageContent({
   const processPhase = turnRunning ? 'running' : 'settled'
   const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${hasImageStep ? 'image-process' : processPhase}`)
   const processOpen = processMemory ?? defaultProcessOpen ?? turnRunning
+  // A folded process is not visible output. Keep acknowledging active work
+  // instead of leaving only its disclosure bar and an empty reply.
+  const awaitingVisibleOutput = showProcessing && turnRunning && !message.error && !hasReplyContent && !hasStandaloneActivity && (!hasProcess || !processOpen)
   const processId = `work-process-${useId().replace(/:/g, '')}`
   const article = useRef<HTMLElement>(null)
   const processBar = useRef<HTMLDivElement>(null)
@@ -236,6 +242,12 @@ export const MessageContent = memo(function MessageContent({
               </MotionPresence>
             ))}
           </div>
+          {awaitingVisibleOutput ? (
+            <div className="work-message__processing" role="status" aria-label="AI 正在处理，等待首个可见输出">
+              <Spinner size={13} />
+              <span className="work-message__processing-text">处理中…</span>
+            </div>
+          ) : null}
         </>
       )}
       {children}

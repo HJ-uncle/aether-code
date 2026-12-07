@@ -76,23 +76,30 @@ test('sidebar remains active while question, disconnection, stop and terminal ta
 test.describe('Work dependency feedback DOM', () => {
   const project = resolve(__dirname, '..')
   let browser: Browser, context: BrowserContext, page: Page, bundle: string, errors: string[]
-  const css = ['assets/tokens.css', 'assets/base.css', 'assets/components.css', 'assets/motion.css', 'app/application.css']
-    .map(file => readFileSync(resolve(project, 'src/renderer/src', file), 'utf8')).join('\n')
+  const css = [
+    'assets/tokens.css',
+    'assets/base.css',
+    'assets/components.css',
+    'assets/motion.css',
+    'features/conversation/shared/input-composer.css',
+    'app/application.css'
+  ].map(file => readFileSync(resolve(project, 'src/renderer/src', file), 'utf8')).join('\n')
   test.beforeAll(async () => {
     const built = await build({ stdin: { loader: 'tsx', resolveDir: project, contents: `
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { AppContext } from './src/renderer/src/core/app-context'
       import { DEFAULT_SETTINGS } from './src/shared/ipc'
-      import { SessionTurnFeedback, SessionRunStatus } from './src/renderer/src/features/conversation/SessionFeedback'
+      import { SessionRunStatus } from './src/renderer/src/features/conversation/SessionFeedback'
       const view = createRoot(document.getElementById('fixture'))
       const context = { engine:{snapshot:{mode:'local'}},settings:DEFAULT_SETTINGS,userSettings:DEFAULT_SETTINGS,ready:true,settingsLoaded:true,updateSettings:async()=>{} }
       window.stopCount = 0
       window.openedActivities = []
-      window.renderDependency = ({ run, footer = false, ...overrides }) => {
+      window.renderDependency = ({ run, docked = true, ...overrides }) => {
         const controller = { ready:true, pending:[], streaming:true, launching:false, stopping:false, messages:[{id:'assistant',role:'assistant',status:'streaming',createdAt:Date.now(),tools:[],content:'之前的进展',thinking:'之前的分析',run}],
           activeTask:{status:'running'}, agentId:'', agentIdentity:{name:'默认助手',model:'',loading:false,error:null}, stop:async()=>{window.stopCount++}, ...overrides }
-        view.render(<AppContext.Provider value={context}>{footer ? <SessionRunStatus controller={controller}/> : <SessionTurnFeedback controller={controller} announce openActivity={id=>window.openedActivities.push(id)}/>}</AppContext.Provider>)
+        const status = <SessionRunStatus controller={controller} docked={docked} openActivity={id=>window.openedActivities.push(id)}/>
+        view.render(<AppContext.Provider value={context}>{docked ? <div className="chat__surface input-composer work-composer">{status}</div> : status}</AppContext.Provider>)
       }
     ` }, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
       tsconfig: resolve(project, 'tsconfig.web.json'), loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"test"' },
@@ -127,30 +134,27 @@ test.describe('Work dependency feedback DOM', () => {
       await expect(page.locator('[data-phase="waiting_children"]')).toBeVisible()
       await expect(page.getByRole('status')).toHaveText('等待依赖 · 1/2')
       await expect(page.getByRole('status')).toHaveAccessibleName('集成模块，等待依赖 · 1/2')
-      await expect(page.locator('.work-turn-feedback__body > p')).toContainText('集成模块：已收取 1/2 项依赖')
-      await expect(page.locator('.work-tool-activity, .compact-tool-row, .work-turn-feedback__activity')).toHaveCount(0)
+      await expect(page.locator('.work-run-status__detail')).toContainText('集成模块：已收取 1/2 项依赖')
+      await expect(page.locator('.work-tool-activity, .compact-tool-row, .work-run-status__activity')).toHaveCount(0)
       expect(await page.locator('#fixture').evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
       await page.screenshot({ path: info.outputPath(`root-dependency-${theme}.png`) })
     }
     await page.getByRole('button', { name: '停止任务', exact: true }).click()
     expect(await page.evaluate(() => (window as unknown as { stopCount: number }).stopCount)).toBe(1)
-    await render({ footer: true })
-    await expect(page.getByRole('status')).toContainText('集成模块，等待依赖 · 1/2')
+    await render({ docked: false })
+    await expect(page.getByRole('status')).toHaveAccessibleName('集成模块，等待依赖 · 1/2')
   })
   test('default feedback aligns without a name; assigned assistants and a running child remain identifiable', async () => {
-    const heading = page.locator('.work-turn-feedback__heading')
-    const status = heading.getByRole('status')
+    const body = page.locator('.work-run-status__body')
+    const status = body.getByRole('status')
     await render()
     await expect(status).toHaveText('等待依赖 · 1/2')
-    await expect(heading).not.toContainText('默认助手')
-    const left = () => status.evaluate(el => el.getBoundingClientRect().left)
-    const detailLeft = await page.locator('.work-turn-feedback__body > p').evaluate(el => el.getBoundingClientRect().left)
-    expect(Math.abs(await left() - detailLeft), 'no empty name or leading gap').toBeLessThanOrEqual(1)
+    await expect(body).not.toContainText('默认助手')
 
     // A custom assistant may deliberately use the same display name as the default.
     for (const name of ['界面审阅员', '默认助手']) {
       await render({ agentId: 'custom-reviewer', agentIdentity: { name, model: 'fixture', loading: false, error: null } })
-      await expect(heading.getByText(name, { exact: true })).toBeVisible()
+      await expect(body.getByText(name, { exact: true })).toBeVisible()
       await expect(status).toHaveText('等待依赖 · 1/2')
     }
     const now = Date.now(), childName = '交互测试员'
@@ -162,39 +166,37 @@ test.describe('Work dependency feedback DOM', () => {
     } }
     await render({ messages: [{ id: 'assistant', role: 'assistant', status: 'streaming', createdAt: now, tools: [tool], content: '', thinking: '' }] })
     await expect(status).toHaveText(`${childName}…`)
-    expect((await heading.innerText()).split(childName)).toHaveLength(2)
+    expect((await body.innerText()).split(childName)).toHaveLength(2)
     await page.getByRole('button', { name: '查看正在执行的活动' }).click()
     expect(await page.evaluate(() => (window as unknown as { openedActivities: string[] }).openedActivities)).toEqual([tool.id])
   })
-  test('one sweep crosses the status and detail together while controls remain still', async ({}, info) => {
+  test('one sweep crosses the status and inline activity while controls remain still', async ({}, info) => {
     const now = Date.now()
     await page.clock.setFixedTime(now)
     await page.emulateMedia({ reducedMotion: 'no-preference' })
-    const body = page.locator('.work-turn-feedback__body')
+    const body = page.locator('.work-run-status__body')
+    const controls = page.locator('.work-run-status__controls')
     const assistant = { id: 'assistant', role: 'assistant', status: 'streaming', createdAt: now, content: '', thinking: '分析任务', tools: [] }
     const command = { id: 'cmd', name: 'execute_cmd', state: 'running', args: JSON.stringify({ command: 'rg', args: ['--files', 'conversation/feedback'] }) }
     for (const [theme, width, tool] of [['dark', 375, false], ['light', 740, true]] as const) {
       await page.setViewportSize({ width, height: 320 })
       await page.locator('html').evaluate((element, value) => element.setAttribute('data-appearance', value), theme)
       await render({ messages: [{ ...assistant, tools: tool ? [command] : [] }] })
-      const label = body.getByRole('status'), detail = body.locator(tool ? '.work-turn-feedback__activity > span' : 'p')
+      const label = body.getByRole('status')
+      const detail = body.locator('.work-run-status__activity > span')
       await expect(label).toContainText(tool ? '执行命令' : '正在思考')
-      await expect(detail).toContainText(tool ? 'rg --files' : '分析任务')
-      await expect(body.getByRole('button', { name: '停止任务' })).toBeEnabled()
-      // Switching themes transitions the stop button's color. Start comparisons at
-      // the settled palette so theme changes cannot be mistaken for the moving light.
-      await body.evaluate(el => Promise.all(el.getAnimations({ subtree: true })
-        .filter(animation => animation instanceof CSSTransition).map(transition => transition.finished)).then(() => undefined))
-      const [titleBox, detailBox, controlsBox] = await Promise.all([label, detail, body.locator('.work-turn-feedback__controls')].map(async item => {
-        const box = await item.boundingBox(); if (!box) throw Error('Missing feedback text or controls'); return box
+      if (tool) await expect(detail).toContainText('rg --files')
+      await expect(controls.getByRole('button', { name: '停止任务' })).toBeEnabled()
+      // Wait for finite mount transitions/animations so only the moving light changes pixels.
+      await page.locator('.work-run-status-tray').evaluate(el => Promise.all(el.getAnimations({ subtree: true })
+        .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+        .map(animation => animation.finished)).then(() => undefined))
+      const [labelBox, controlsBox] = await Promise.all([label, controls].map(async item => {
+        const box = await item.boundingBox(); if (!box) throw Error('Missing status text or controls'); return box
       }))
-      // Once the light moves past the short status, only the longer description can light up.
-      // Compare the same columns of both lines, and sample densely enough to see the short status crossed.
-      const left = Math.max(titleBox.x, detailBox.x), right = Math.min(titleBox.x + titleBox.width, detailBox.x + detailBox.width)
-      const sharedWidth = right - left
-      expect(sharedWidth).toBeGreaterThan(24)
-      const regions = [titleBox, detailBox].map(box => ({ ...box, x: left, width: sharedWidth })).concat(controlsBox)
-      const sampleCount = 40, frames: string[] = []
+      const sweepBox = tool ? (await detail.boundingBox()) : null
+      const regions = sweepBox ? [labelBox, sweepBox, controlsBox] : [labelBox, controlsBox]
+      const sampleCount = 36, frames: string[] = []
       for (let i = 0; i < sampleCount; i++) {
         const clocks = await body.evaluate((el, progress) => {
           const animations = el.getAnimations({ subtree: true }).filter(a => a.effect?.getTiming().iterations === Infinity)
@@ -202,10 +204,8 @@ test.describe('Work dependency feedback DOM', () => {
           return animations.length
         }, i / sampleCount)
         expect(clocks).toBe(1)
-        frames.push((await page.screenshot({ scale: 'css', ...(i === 5 || i === 7 ? { path: info.outputPath(`${theme}-sweep-${i}.png`) } : {}) })).toString('base64'))
+        frames.push((await page.screenshot({ scale: 'css', ...(i === 5 || i === 10 ? { path: info.outputPath(`${theme}-sweep-${i}.png`) } : {}) })).toString('base64'))
       }
-      // Glyphs differ between lines. Measure the center of the pixels that actually
-      // change on each line in the same screen coordinates, relative to the resting frame.
       const moments = await page.evaluate(async ({ frames, regions }) => {
         const pixels = await Promise.all(frames.map(async png => {
           const image = new Image(); image.src = 'data:image/png;base64,' + png; await image.decode()
@@ -221,54 +221,61 @@ test.describe('Work dependency feedback DOM', () => {
           return { weight, x: weight ? moment / weight : 0 }
         }))
       }, { frames, regions })
-      const together = moments.filter(([status, detail]) => status.weight > 220 && detail.weight > 220 && Math.abs(status.x - detail.x) < sharedWidth / 3)
-      expect(together.length, 'both lines illuminate in the same horizontal band').toBeGreaterThanOrEqual(2)
-      for (const line of [0, 1]) {
-        expect(together.at(-1)![line].x - together[0][line].x, 'the band moves right across each line').toBeGreaterThan(sharedWidth / 8)
+      const litLabel = moments.filter(([first]) => first.weight > 150)
+      // A transparent descendant can move a sweep's centroid while painting no
+      // text. A fully transparent label must therefore fail pixel evidence too.
+      expect(moments.reduce((total, [first]) => total + first.weight, 0), 'status label paints visible pixels').toBeGreaterThan(150)
+      expect(litLabel.length, 'status label illuminates across multiple frames').toBeGreaterThanOrEqual(2)
+      expect(litLabel.at(-1)![0].x - litLabel[0][0].x, 'light sweeps left to right across label').toBeGreaterThan(labelBox.width / 6)
+      if (sweepBox) {
+        const litActivity = moments.filter(([, second]) => second.weight > 150)
+        expect(litActivity.length, 'inline activity illuminates after label').toBeGreaterThanOrEqual(2)
+        expect(litActivity.at(-1)![1].x - litActivity[0][1].x, 'light sweeps left to right across activity').toBeGreaterThan(sweepBox.width / 6)
       }
-      expect(moments.every(([, , controls]) => controls.weight === 0), 'stop and elapsed time are outside the light').toBe(true)
+      const controlIndex = regions.length - 1
+      expect(moments.every(sample => sample[controlIndex].weight === 0), 'stop and elapsed time are outside the light').toBe(true)
     }
     for (const media of [{ reducedMotion: 'reduce', forcedColors: 'none' }, { reducedMotion: 'no-preference', forcedColors: 'active' }] as const) {
       await page.emulateMedia(media)
       expect(await body.evaluate(el => el.getAnimations({ subtree: true }).filter(a => a.effect?.getTiming().iterations === Infinity).length)).toBe(0)
-      for (const text of [body.getByRole('status'), body.locator('.work-turn-feedback__activity > span')]) {
+      for (const text of [body.getByRole('status'), body.locator('.work-run-status__activity > span')]) {
         expect(await text.evaluate(el => getComputedStyle(el).webkitTextFillColor)).not.toMatch(/transparent|rgba\([^)]*, 0\)$/)
       }
     }
   })
   test('clears waiting on phase change, terminal, ask, stop and disconnection', async () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' })
-    const feedbackText = page.locator('.work-turn-feedback__body')
+    const feedbackBody = page.locator('.work-run-status__body')
     await render(); await expect(page.locator('[data-phase="waiting_children"]')).toHaveCount(1)
     await render({ run: root({ version: 3, activity: { phase: 'executing', groups: [] } }) })
     await expect(page.locator('[data-phase="waiting_children"]')).toHaveCount(0)
     await render({ pending: [{ kind: 'ask' }] }); await expect(page.getByRole('status')).toHaveText('等你补充')
-    await expect(feedbackText).toHaveCSS('animation-name', 'none')
+    await expect(feedbackBody).toHaveCSS('animation-name', 'none')
     await render({ stopping: true }); await expect(page.getByRole('status')).toHaveText('正在停止任务…')
-    await expect(feedbackText).toHaveCSS('animation-name', 'none')
-    await render({ ready: false }); await expect(page.locator('.work-turn-feedback')).toHaveCount(0)
-    await render({ run: root({ status: 'succeeded' }) }); await expect(page.locator('.work-turn-feedback')).toHaveCount(0)
+    await expect(feedbackBody).toHaveCSS('animation-name', 'none')
+    await render({ ready: false }); await expect(page.locator('.work-run-status')).toHaveCount(0)
+    await render({ run: root({ status: 'succeeded' }) }); await expect(page.locator('.work-run-status')).toHaveCount(0)
     await render({ run: root({ status: 'succeeded' }), launching: true })
     await expect(page.getByRole('status')).toHaveText('正在准备任务…')
   })
   test('long group names remain available in narrow feedback without horizontal overflow', async () => {
     const long = activity(); long.groups[1].label = 'LongDependencyName'.repeat(13)
-    await render({ run: root({ activity: long }) })
-    await expect(page.locator('.work-turn-feedback__body > p')).toContainText(long.groups[1].label)
-    expect(await page.locator('#fixture').evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-    await render({ run: root({ activity: long }), footer: true })
-    await expect(page.getByRole('status')).toHaveAccessibleName(new RegExp(long.groups[1].label))
-    await expect(page.getByRole('status')).toHaveAttribute('title', new RegExp(long.groups[1].label))
-    expect(await page.locator('#fixture').evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    for (const docked of [true, false]) {
+      await render({ run: root({ activity: long }), docked })
+      await expect(page.getByRole('status')).toHaveAccessibleName(new RegExp(long.groups[1].label))
+      await expect(page.getByRole('status')).toHaveAttribute('title', new RegExp(long.groups[1].label))
+      await expect(page.locator('.work-run-status__detail')).toContainText(long.groups[1].label)
+      expect(await page.locator('#fixture').evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    }
   })
-  test('waiting feedback and pinned status keep seconds across hour boundaries without narrow overflow', async ({}, info) => {
+  test('waiting docked and standalone status keep seconds across hour boundaries without narrow overflow', async ({}, info) => {
     const clockAt = new Date(2026, 10, 11, 12, 0, 0).getTime()
     await page.clock.install({ time: clockAt - 1000 })
     await page.clock.pauseAt(clockAt)
-    for (const footer of [false, true]) {
+    for (const docked of [true, false]) {
       await page.clock.setSystemTime(clockAt)
-      await render({ footer, run: root({ status: 'waiting', startedAt: clockAt - 3_599_000 }), pending: [{ kind: 'permission' }] })
-      const elapsed = page.locator(footer ? '.work-run-status__elapsed' : '.work-turn-feedback__elapsed')
+      await render({ docked, run: root({ status: 'waiting', startedAt: clockAt - 3_599_000 }), pending: [{ kind: 'permission' }] })
+      const elapsed = page.locator('.work-run-status__elapsed')
       await expect(elapsed).toHaveText('59 分 59 秒')
       await page.clock.runFor(1000)
       await expect(elapsed).toHaveText('1 小时 0 分 0 秒')
@@ -276,9 +283,9 @@ test.describe('Work dependency feedback DOM', () => {
       await expect(elapsed).toHaveText('3 小时 3 分 26 秒')
       await expect(page.getByRole('status')).toHaveText('待授权')
       expect(await page.locator('#fixture').evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
-      const path = info.outputPath(footer ? 'elapsed-hours-pinned.png' : 'elapsed-hours-feedback.png')
+      const path = info.outputPath(docked ? 'elapsed-hours-docked.png' : 'elapsed-hours-standalone.png')
       await page.screenshot({ path })
-      await info.attach(footer ? 'pinned elapsed time' : 'feedback elapsed time', { path, contentType: 'image/png' })
+      await info.attach(docked ? 'docked elapsed time' : 'standalone elapsed time', { path, contentType: 'image/png' })
     }
   })
 })

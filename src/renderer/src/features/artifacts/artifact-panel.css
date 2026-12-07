@@ -2,7 +2,7 @@
 .work-resource-file[hidden] { display:none !important; }
 .work-artifact-panel-v2__layout { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; height:100%; overflow:hidden; }
 .work-artifact-panel-v2__layout > .work-artifact-panel-v2 { flex:1; height:auto; }
-.work-artifact-panel-v2__header { display:flex; flex:none; align-items:center; gap:var(--space-1); min-width:0; min-height:40px; padding:var(--space-1) var(--space-2); box-sizing:border-box; border-bottom:1px solid var(--border); background:var(--bg-surface); }
+.work-artifact-panel-v2__header { display:flex; flex:none; align-items:center; gap:var(--space-1); min-width:0; min-height:var(--chrome-h); padding:0 var(--space-2); box-sizing:border-box; border-bottom:1px solid var(--border); background:var(--bg-surface); }
 .work-artifact-panel-v2__identity { display:flex; flex:1; align-items:center; gap:var(--space-2); min-width:0; }
 .work-artifact-panel-v2__identity > svg { flex:none; }
 .work-artifact-panel-v2__identity > strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg); font:500 13px/18px var(--font-ui); }

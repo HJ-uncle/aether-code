@@ -263,9 +263,9 @@
     "frontend/src/renderer/src/features/browser/browser-store.ts": "d29d27661dbbd0eb074abd5edf32f295929af591a34dd77db220d4de54fe2b12",
     "frontend/src/renderer/src/features/browser/BrowserView.tsx": "09a89a8672f0768be6281ea66507389365694a022e676143064ac7b9b485e9de",
     "frontend/src/renderer/src/features/browser/PluginBrowserSurface.tsx": "4d433e5b759f51545420c692ea00d454f88daf3e08e45f453b298ab186df4b2c",
-    "frontend/src/renderer/src/features/composer/Composer.tsx": "8e24291c7a6bbd2abceb99b062a13389512a004cdfa0f08d9ae2643a96b15a35",
+    "frontend/src/renderer/src/features/composer/Composer.tsx": "fdd1f1ba85086837417004cd0fe5780e3b004fe4406d221e615b3abd98f798ee",
     "frontend/src/renderer/src/features/conversation/extension-message-events.ts": "a754a84edc34589d35f9e2ca2b276d2c0ea135c4af98a6d1ae62d2f91a219306",
-    "frontend/src/renderer/src/features/conversation/MessageContent.tsx": "9031be44c0a667e47ffad40f1b12ea05577a3a9df8cec333cbb72c2a6671ab0a",
+    "frontend/src/renderer/src/features/conversation/MessageContent.tsx": "4f68f814a3932e612008c5985e755e8b9fcb314f066b0259e988a0b9a991e202",
     "frontend/src/renderer/src/features/conversation/useExtensionMessageEvents.ts": "4c627c0682230a419c1813e56aed433198ad38b544e601874671b85f35b69f08",
     "frontend/src/renderer/src/features/conversation/useSessionProgressChanges.ts": "33fab6e4a5c241f1c1631eb07838c47f6d661d314deb942bd92af4d0b9e83015",
     "frontend/src/renderer/src/features/extensions/ExtensionPage.tsx": "4f87085e7ec170946d4546b3865cec5e70c85f20f344bcceaa05582876d6fd2c",
@@ -337,5 +337,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "aaf4224e4c67d87eedee6c8b9bc81721b63205952791303ee8a3324a86dd9f6c"
   },
-  "reviewedAt": "2026-12-07T07:16:31.519Z"
+  "reviewedAt": "2026-12-07T11:44:43.862Z"
 }

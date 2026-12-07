@@ -1,8 +1,9 @@
-import { useState, useEffect, type JSX, useRef, useLayoutEffect } from 'react'
+import { useState, useEffect, type JSX } from 'react'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { sessionDependencyProgress } from '../sessions/dependency-progress'
 import { formatSessionElapsed } from './elapsed'
@@ -87,92 +88,6 @@ function useSessionRunFeedback(controller: SessionController) {
   return { active, waiting, phase, label, namePrefix, elapsed, seconds, running, dependency, sweep }
 }
 
-/** The first response must be visible in the conversation, including the
- * preflight before the engine has emitted any assistant text or tool frames. */
-export function SessionTurnFeedback({ controller, announce, openActivity, onVisibilityChange }: {
-  controller: SessionController
-  announce: boolean
-  openActivity: (toolId: string) => void
-  onVisibilityChange?: (visible: boolean) => void
-}): JSX.Element | null {
-  // Keep this card in the scroll flow. Removing it when the footer appears
-  // changes the bottom distance and can repeatedly switch the two surfaces.
-  const feedback = useSessionRunFeedback(controller)
-  const headingRef = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    if (!onVisibilityChange) return
-    const heading = headingRef.current
-    const viewport = heading?.closest<HTMLElement>('.work-conversation__scroll')
-    if (!feedback.active || !heading || !viewport) {
-      onVisibilityChange(false)
-      return
-    }
-    // The heading contains phase, stop and time. A long activity description
-    // below it must not cause a second copy of those already visible controls.
-    const measure = (): boolean => {
-      const bounds = heading.getBoundingClientRect(), root = viewport.getBoundingClientRect()
-      const left = root.left + viewport.clientLeft, top = root.top + viewport.clientTop
-      const width = Math.max(0, Math.min(bounds.right, left + viewport.clientWidth) - Math.max(bounds.left, left))
-      const height = Math.max(0, Math.min(bounds.bottom, top + viewport.clientHeight) - Math.max(bounds.top, top))
-      return bounds.width > 0 && bounds.height > 0 && width * height / (bounds.width * bounds.height) >= 0.99
-    }
-    onVisibilityChange(measure())
-    const observer = new IntersectionObserver(entries => {
-      const entry = entries.at(-1)
-      if (entry) onVisibilityChange(entry.isIntersecting && entry.intersectionRatio >= 0.99)
-    }, { root: viewport, threshold: [0, 0.99, 1] })
-    observer.observe(heading)
-    return () => observer.disconnect()
-  }, [feedback.active, controller.activeTask?.id, onVisibilityChange])
-  const target = feedback.running ? sessionToolTarget(feedback.running, controller.workspacePath) : ''
-  const fullTarget = feedback.running ? sessionToolTarget(feedback.running, undefined, true) : ''
-  const activityLabel = feedback.running ? toolDisplayName(feedback.running.name) : ''
-  const { triggerProps, tooltip } = useHoverDetail({ enabled: feedback.active && Boolean(fullTarget), label: activityLabel,
-    content: <><div className="logline-hover__heading"><strong>{activityLabel}</strong></div><div className="logline-hover__target">{fullTarget}</div></> })
-  if (!feedback.active) return null
-  const detail = feedback.phase === 'stopping'
-    ? '正在停止当前任务，已生成的内容会保留。'
-    : feedback.phase === 'preparing'
-    ? '正在连接任务会话，准备开始执行。'
-    : feedback.phase === 'waiting'
-      ? '请回复上方的问题或确认请求，任务会继续执行。'
-      : feedback.phase === 'compacting'
-        ? '正在整理上下文，完成后继续当前任务。'
-        : feedback.dependency
-          ? feedback.dependency.detail
-        : feedback.phase === 'thinking'
-          ? 'Agent 已开始分析任务，结果会接着显示在这里。'
-          : feedback.phase === 'generating'
-            ? '回复正在生成，可以随时停止。'
-            : feedback.phase === 'tool'
-              ? target || '正在执行操作，点击可查看活动详情。'
-              : feedback.seconds >= 15
-                ? '暂未收到回复内容，可以继续等待或停止任务。'
-                : '任务已发送，正在等待首个响应。'
-  return (
-    <><div className="work-turn-feedback" data-phase={feedback.phase} data-state={feedback.waiting ? 'waiting' : 'running'} data-current-run-feedback={announce ? 'true' : undefined} aria-label="Agent 执行反馈">
-      <span className="work-turn-feedback__indicator" aria-hidden="true">
-        {feedback.waiting ? <Icon name="chat" size={16} /> : <Spinner size={16} />}
-      </span>
-      <div className="work-turn-feedback__body" data-feedback-sweep={feedback.sweep}>
-        <div ref={headingRef} className="work-turn-feedback__heading">
-          {feedback.namePrefix && <strong title={feedback.namePrefix}>{feedback.namePrefix}</strong>}
-          <span role="status" aria-live={announce ? 'polite' : 'off'} aria-atomic="true" aria-label={feedback.dependency?.accessibleLabel ?? '任务运行状态'}>{feedback.label}</span>
-          <div className="work-turn-feedback__controls">
-            <SessionRootStop controller={controller} compact />
-            <span className="work-turn-feedback__elapsed" title="本轮累计用时（含等待）">{feedback.elapsed}</span>
-          </div>
-        </div>
-        {feedback.running ? (
-          <button {...triggerProps} type="button" className="work-turn-feedback__activity" aria-label="查看正在执行的活动" onClick={() => openActivity(feedback.running!.id)}>
-            <span>{detail}</span><Icon name="chevron-right" size={12} />
-          </button>
-        ) : <p>{detail}</p>}
-      </div>
-    </div>{tooltip}</>
-  )
-}
-
 /** Root cancellation stays discoverable when the conversation pane is hidden. */
 export function SessionRootStop({ controller, compact = false }: { controller: SessionController; compact?: boolean }): JSX.Element | null {
   const stopping = controller.stopping
@@ -191,33 +106,124 @@ export function SessionRootStop({ controller, compact = false }: { controller: S
   </button>
 }
 
-/** Reading earlier messages keeps one compact status beside the composer. */
-export function SessionRunStatus({ controller }: { controller: SessionController }): JSX.Element | null {
-  const feedback = useSessionRunFeedback(controller)
-  if (!feedback.active) return null
-  const { waiting, elapsed } = feedback
-  return (
+/** Single unified run status bar, docked seamlessly to the top of the composer
+ * (or standalone above archived notices) so scroll content never shifts height. */
+export function SessionRunStatus({
+  controller,
+  openActivity,
+  docked = false
+}: {
+  controller: SessionController
+  openActivity?: (toolId: string) => void
+  docked?: boolean
+}): JSX.Element | null {
+  const live = useSessionRunFeedback(controller)
+  const presence = useMotionPresence(live.active)
+  const feedback = useMotionValue(live.active ? live : null)
+  const activeFeedback = feedback ?? live
+  const runningTool = activeFeedback.running
+  const target = runningTool ? sessionToolTarget(runningTool, controller.workspacePath) : ''
+  const fullTarget = runningTool ? sessionToolTarget(runningTool, undefined, true) : ''
+  const activityLabel = runningTool ? toolDisplayName(runningTool.name) : ''
+  const { triggerProps, tooltip } = useHoverDetail({
+    enabled: live.active && Boolean(fullTarget),
+    preferredSide: 'above',
+    label: activityLabel,
+    content: (
+      <>
+        <div className="logline-hover__heading"><strong>{activityLabel}</strong></div>
+        <div className="logline-hover__target">{fullTarget}</div>
+      </>
+    )
+  })
+  if (!presence.present || !feedback) return null
+
+  const { waiting, elapsed, phase, label, namePrefix, dependency, sweep } = feedback
+  const detail = phase === 'stopping'
+    ? '正在停止当前任务，已生成的内容会保留。'
+    : phase === 'preparing'
+      ? '正在连接任务会话，准备开始执行。'
+      : phase === 'waiting'
+        ? '请回复上方的问题或确认请求，任务会继续执行。'
+        : phase === 'compacting'
+          ? '正在整理上下文，完成后继续当前任务。'
+          : dependency
+            ? dependency.detail
+            : phase === 'thinking'
+              ? 'Agent 已开始分析任务，结果会接着显示在这里。'
+              : phase === 'generating'
+                ? '回复正在生成，可以随时停止。'
+                : phase === 'tool'
+                  ? target || '正在执行操作，点击可查看活动详情。'
+                  : feedback.seconds >= 15
+                    ? '暂未收到回复内容，可以继续等待或停止任务。'
+                    : '任务已发送，正在等待首个响应。'
+
+  const tray = (
     <div
-      className="work-run-status"
-      data-current-run-feedback="true"
+      className={`work-run-status${docked ? ' work-run-status--docked' : ''}`}
+      data-current-run-feedback={live.active ? 'true' : undefined}
       data-state={waiting ? 'waiting' : 'running'}
-      data-phase={feedback.phase}
+      data-phase={phase}
+      aria-label="Agent 执行反馈"
+      title={!runningTool ? detail : undefined}
     >
-      <div
-        className="work-run-status__label"
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        aria-label={feedback.dependency?.accessibleLabel ?? '任务运行状态'}
-        title={feedback.dependency?.detail}
-      >
+      <span className="work-run-status__indicator" aria-hidden="true">
         {waiting ? <Icon name="chat" size={14} /> : <Spinner size={13} />}
-        <span data-feedback-sweep={feedback.sweep}>{feedback.dependency ? feedback.dependency.accessibleLabel : feedback.label}</span>
-      </div>
-      <SessionRootStop controller={controller} compact />
-      <span className="work-run-status__elapsed" title="本轮累计用时（含等待）">
-        {elapsed}
       </span>
+      <div className="work-run-status__body" data-feedback-sweep={sweep}>
+        {namePrefix ? <strong className="work-run-status__name" title={namePrefix}>{namePrefix}</strong> : null}
+        <span
+          className="work-run-status__stage"
+          role="status"
+          aria-live={live.active ? 'polite' : 'off'}
+          aria-atomic="true"
+          aria-label={dependency?.accessibleLabel ?? '任务运行状态'}
+          title={dependency?.detail ?? (!runningTool ? detail : undefined)}
+        >
+          {label}
+        </span>
+        {runningTool ? (
+          <>
+            <span className="work-run-status__sep" aria-hidden="true">·</span>
+            <button
+              {...triggerProps}
+              type="button"
+              className="work-run-status__activity"
+              aria-label="查看正在执行的活动"
+              onClick={() => openActivity?.(runningTool.id)}
+            >
+              <span>{detail}</span>
+              <Icon name="chevron-right" size={12} />
+            </button>
+          </>
+        ) : dependency ? (
+          <>
+            <span className="work-run-status__sep" aria-hidden="true">·</span>
+            <span className="work-run-status__detail" title={dependency.detail}>{dependency.detail}</span>
+          </>
+        ) : null}
+      </div>
+      <div className="work-run-status__controls">
+        <span className="work-run-status__elapsed" title="本轮累计用时（含等待）">
+          {elapsed}
+        </span>
+        <SessionRootStop controller={controller} compact />
+      </div>
     </div>
+  )
+
+  return (
+    <>
+      <div
+        {...presence.motionProps}
+        className={`work-run-status-tray${docked ? ' work-run-status-tray--docked' : ''}`}
+      >
+        <div className="work-run-status-tray__inner">
+          {tray}
+        </div>
+      </div>
+      {tooltip}
+    </>
   )
 }

@@ -50,7 +50,7 @@ import { getSessionState } from '../sessions/state'
 import { findSessionArtifact } from '../artifacts/artifact-utils'
 import { sessionFilePrefersPreview } from '../artifacts/file-change-presentation'
 import { type SessionController, type ActivitySelection, type ArtifactNavigation, EmptyState } from '../sessions/session-presentation'
-import { SessionTurnFeedback, SessionRunStatus } from './SessionFeedback'
+import { SessionRunStatus } from './SessionFeedback'
 import { RootFollowupReceipt, useRootFollowupReceipts } from './RootFollowupReceipts'
 import { NextStepRecommendations } from './NextStepRecommendations'
 import { type NextStepRecommendation } from './next-step-recommendations'
@@ -144,6 +144,10 @@ export function Conversation({
   const task = controller.activeTask!
   useExtensionMessageEvents(task.id, task.workspacePath, controller.messages, controller.ready && controller.historyReady, active)
   const taskRunning = controller.streaming || controller.launching || ['running', 'waiting'].includes(task.status)
+  const processingFeedback = controller.ready && !controller.historyError && !controller.stopping && !controller.pending.length &&
+    taskRunning && !(controller.historyRecovery &&
+      (controller.historyRecovery.phase === 'blocked' || controller.historyRecovery.failures > 0 &&
+        ['connecting', 'retrying'].includes(controller.historyRecovery.phase)))
   const positionKey = `${getEngineSource()}:${task.id}`
   const conversationGroups = useMemo(() => sessionConversationGroups(controller.messages), [controller.messages])
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -175,7 +179,6 @@ export function Conversation({
   const followRef = useRef(conversationPositions.get(positionKey)?.follow ?? true)
   const [following, setFollowing] = useState(followRef.current)
   const [awayFromBottom, setAwayFromBottom] = useState(false)
-  const [inlineFeedbackVisible, setInlineFeedbackVisible] = useState(true)
   const latestRequest = useRef(false)
   const [latestPending, setLatestPending] = useState(false)
   const [bottomRequest, setBottomRequest] = useState(0)
@@ -298,7 +301,6 @@ export function Conversation({
   }, [task.id, task.completionUnread, task.status, task.activity, active, following, awayFromBottom,
     controller.historyReady, controller.historyError, controller.displayHistoryLoading, controller.displayHistoryError,
     controller.currentRun?.runId, controller.currentRun?.status, controller.draftSource])
-  const showPinnedFeedback = showLatest && !inlineFeedbackVisible
   const conversationDate = useSessionConversationDate(active)
   // Scroll/follow state changes do not change a turn's timeline. Reusing its
   // segments lets memoized messages skip rendering the entire loaded history.
@@ -676,6 +678,7 @@ export function Conversation({
                     regenerateMessageId={message === finalMessage && !sessionMessageRunning(message) ? originalMessage?.id : undefined}
                     showUserActions={!selectMode}
                     readOnly={Boolean(task.archived)}
+                    showProcessing={processingFeedback && message === finalMessage}
                     messageActionBusy={controller.messageActionBusy}
                     canMutateMessage={controller.ready && controller.historyReady && !controller.uploading && !controller.streaming && !controller.launching && !controller.pending.length && !['running', 'waiting'].includes(task.status)}
                     taskId={task.id}
@@ -683,7 +686,7 @@ export function Conversation({
                     canRetry={!task.archived && controller.ready && controller.historyReady && !controller.uploading && (!controller.messageActionBusy || controller.restartPending)}
                     canRespond={!task.archived && controller.ready && controller.historyReady}
                     openChange={openChange}
-                    footer={!selectMode && message === finalMessage && message.id === latestRecommendationMessageId && nextStepSnapshot.phase !== 'idle' ? (
+                    footer={!selectMode && message === finalMessage && message.id === latestRecommendationMessageId ? (
                       <NextStepRecommendations
                         snapshot={nextStepSnapshot}
                         disabled={!controller.ready || !controller.historyReady || controller.uploading || controller.messageActionBusy}
@@ -717,8 +720,6 @@ export function Conversation({
               </section>
             )
           })}
-          <SessionTurnFeedback controller={controller} announce={!showPinnedFeedback} openActivity={openActivity}
-            onVisibilityChange={setInlineFeedbackVisible} />
           {receiptGroups.length ? <SessionProgressSync state={progress} /> : null}
           {taskRunning && turnTodos.has('') ? <TodoProgress todos={turnTodos.get('')!} running={taskRunning} /> : null}
         </div>
@@ -727,8 +728,7 @@ export function Conversation({
       {selectionNotice ? <div className="chat__toast" role="status">{selectionNotice}</div> : null}
       <div className="work-conversation__footer">
         <div className="work-conversation__floating">
-          {showPinnedFeedback && <SessionRunStatus controller={controller} />}
-        <MotionPresence show={showLatest} asChild>
+          <MotionPresence show={showLatest} asChild>
             <button className="work-follow-latest" type="button" disabled={controller.archiveLoading} onClick={latest}>
               <Icon name="chevron-down" size={14} />
               回到最新
@@ -740,14 +740,25 @@ export function Conversation({
           source={getEngineSource()} connection={controller.historyRecovery}
           active={controller.streaming || ['running', 'waiting'].includes(task.status)}
           error={controller.historyError} onRetry={controller.retryHistory} />
-        {task.archived ? <div className="work-history-notice" role="status">
-          <span>此会话已归档，恢复后可继续对话。</span>
-          <button type="button" className="btn btn--sm" onClick={() => controller.archiveTask(task.id, false)}>恢复会话</button>
-        </div> : <ComposerV2 controller={controller} onPreserveReading={() => {
-          // A card or composer resize can briefly create a gap before the
-          // ResizeObserver catches up. Preserve intent, not that transient gap.
-          if (!followRef.current) pauseReading()
-        }} />}
+        {task.archived ? (
+          <>
+            <SessionRunStatus controller={controller} openActivity={openActivity} />
+            <div className="work-history-notice" role="status">
+              <span>此会话已归档，恢复后可继续对话。</span>
+              <button type="button" className="btn btn--sm" onClick={() => controller.archiveTask(task.id, false)}>恢复会话</button>
+            </div>
+          </>
+        ) : (
+          <ComposerV2
+            controller={controller}
+            statusTray={<SessionRunStatus controller={controller} openActivity={openActivity} docked />}
+            onPreserveReading={() => {
+              // A card or composer resize can briefly create a gap before the
+              // ResizeObserver catches up. Preserve intent, not that transient gap.
+              if (!followRef.current) pauseReading()
+            }}
+          />
+        )}
       </div>
     </section>
   )
@@ -785,6 +796,7 @@ const SessionMessage = memo(function SessionMessage({
   canRespond,
   openChange,
   footer,
+  showProcessing,
   revealTool
 }: {
   message: ChatMessage
@@ -818,6 +830,7 @@ const SessionMessage = memo(function SessionMessage({
   canRespond: boolean
   openChange: (change: EngineFileChange) => void
   footer?: JSX.Element
+  showProcessing: boolean
   revealTool: ActivitySelection | null
 }): JSX.Element {
   const pending = useMemo(() =>
@@ -844,6 +857,7 @@ const SessionMessage = memo(function SessionMessage({
       deliveryResult={deliveryResult}
       usage={usage ? <TurnUsage {...usage} /> : null}
       footer={footer}
+      showProcessing={showProcessing}
       replyActions={showUserActions && !readOnly && regenerateMessageId ? <SessionRegenerateReplyButton taskId={taskId} messageId={regenerateMessageId}
         canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
       userActions={showUserActions ? <UserMessageActions taskId={taskId} messageId={message.id} content={message.content}

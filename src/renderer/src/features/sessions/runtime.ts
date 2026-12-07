@@ -656,6 +656,10 @@ export function useSessionController() {
             )
           }))
         }
+        // Keep the launch state until chatSend synchronously installs the
+        // optimistic streaming message. Clearing it earlier leaves a render
+        // where neither startup nor streaming owns the running feedback.
+        if (pendingStart.current?.source === source && pendingStart.current.id === task.id) pendingStart.current = null
         await chatSend(prepared.message, {
           ...sendOptions,
           ...(delegation.length ? { collaborators: delegation } : {})
@@ -683,6 +687,7 @@ export function useSessionController() {
           })
         }))
       } catch (cause) {
+        if (pendingStart.current?.source === source && pendingStart.current.id === task.id) pendingStart.current = null
         if (epoch === getEngineSource() && submitted.current.get(task.id) === submission) {
           setError(messageOf(cause))
           updateTask(task.id, { status: 'error', runStartedAt: undefined })
@@ -709,7 +714,6 @@ export function useSessionController() {
         if (!isHistoryReady(activeId)) return
         const start = pendingStart.current
         if (start?.source === source && start.id === activeId) {
-          pendingStart.current = null
           const task = getSessionState(source).tasks.find((item) => item.id === activeId)
           if (task) await sendTaskRef.current(task, start.text, start.mentions)
         }
@@ -877,7 +881,7 @@ export function useSessionController() {
       pending.length > 0 || hasQueuedNextTurns || ['running', 'waiting'].includes(activeTask.status)
     if (busy) {
       observedRunningRecommendationsRef.current.add(scopeKey)
-      invalidateNextStepRecommendations(scopeKey)
+      invalidateNextStepRecommendations(scopeKey, undefined, { resumePending: true })
       return
     }
     if (!settings.showNextStepRecommendations) return

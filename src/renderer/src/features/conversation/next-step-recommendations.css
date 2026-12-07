@@ -1,20 +1,43 @@
-.next-step-recommendations {
+:root .next-step-recommendations[data-motion-state] {
+  --motion-offset-x: 0px;
+  --motion-offset-y: 0px;
+  display: grid;
+  grid-template-rows: 1fr;
   width: fit-content;
   min-width: min(280px, 100%);
   max-width: min(520px, 100%);
-  margin-top: 14px;
   opacity: 1;
   translate: none;
   transition:
-    opacity var(--duration-normal) var(--motion-ease),
-    translate var(--duration-normal) var(--motion-ease);
+    grid-template-rows var(--duration-slow) var(--motion-ease),
+    opacity var(--duration-normal) var(--motion-ease);
 }
 
-@starting-style {
-  .next-step-recommendations {
-    opacity: 0;
-    translate: 0 4px;
-  }
+:root .next-step-recommendations:is([data-motion-state='entering'], [data-motion-state='closing']) {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  translate: none;
+}
+
+:root .next-step-recommendations[data-motion-state='closing'] {
+  transition-duration: var(--motion-exit);
+}
+
+.next-step-recommendations__shell {
+  min-height: 0;
+  overflow: clip;
+  margin-inline: -14px -4px;
+  padding-inline: 14px 4px;
+}
+
+.next-step-recommendations__body {
+  padding-top: 14px;
+  translate: none;
+  transition: translate var(--duration-normal) var(--motion-ease);
+}
+
+:root .next-step-recommendations:is([data-motion-state='entering'], [data-motion-state='closing']) .next-step-recommendations__body {
+  translate: 0 4px;
 }
 
 .next-step-recommendations__header {
@@ -43,39 +66,28 @@
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
-  margin-top: 0;
   transition:
     grid-template-rows var(--duration-slow) var(--motion-ease),
-    opacity var(--duration-normal) var(--motion-ease),
-    margin-top var(--duration-slow) var(--motion-ease);
+    opacity var(--duration-normal) var(--motion-ease);
 }
 
 .next-step-recommendations__collapse[data-open='true'] {
   grid-template-rows: 1fr;
   opacity: 1;
-  margin-top: var(--space-1);
-}
-
-@starting-style {
-  .next-step-recommendations__collapse[data-open='true'] {
-    grid-template-rows: 0fr;
-    opacity: 0;
-    margin-top: 0;
-  }
 }
 
 .next-step-recommendations__collapse-inner {
   min-height: 0;
   overflow: clip;
-  margin-inline: -12px -4px;
-  padding-inline: 12px 4px;
+  margin-inline: -14px -4px;
+  padding-inline: 14px 4px;
 }
 
 .next-step-recommendations__list {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-block: 2px;
+  padding-block: var(--space-1);
 }
 
 .next-step-row {
@@ -89,6 +101,9 @@
   border-radius: 10px;
   cursor: default;
   transition: background var(--motion-hover) var(--motion-ease);
+}
+
+.next-step-recommendations[data-motion-state='open'] .next-step-row {
   animation: next-step-row-enter var(--duration-slow) var(--motion-ease) both;
   animation-delay: calc(var(--next-step-index, 0) * 42ms);
 }
@@ -259,30 +274,40 @@
 
 .next-step-status__shimmer {
   display: inline-block;
+  color: var(--fg-faint);
   font-weight: 450;
   letter-spacing: -0.005em;
-  background: linear-gradient(
-    90deg,
-    var(--fg-faint) 0%,
-    var(--fg-faint) 34%,
-    var(--fg) 50%,
-    var(--fg-faint) 66%,
-    var(--fg-faint) 100%
-  );
-  background-size: 220% 100%;
-  background-position: 100% 0;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  animation: next-step-shimmer 2.1s linear infinite;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @supports (background-clip: text) {
+    .next-step-status__shimmer {
+      --next-step-sweep-width: 4.5em;
+      --next-step-sweep-edge: calc(100% + var(--next-step-sweep-width));
+      background-color: var(--fg-faint);
+      background-image: linear-gradient(
+        110deg,
+        transparent 12%,
+        var(--fg) 50%,
+        transparent 88%
+      );
+      background-size: var(--next-step-sweep-width) 100%;
+      background-repeat: no-repeat;
+      background-position: calc(0px - var(--next-step-sweep-width)) center;
+      background-clip: text;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: next-step-shimmer 2.2s linear infinite;
+    }
+  }
 }
 
 @keyframes next-step-shimmer {
-  from {
-    background-position: 120% 0;
+  0%, 10% {
+    background-position: calc(0px - var(--next-step-sweep-width)) center;
   }
-  to {
-    background-position: -100% 0;
+  86%, 100% {
+    background-position: var(--next-step-sweep-edge) center;
   }
 }
 
@@ -385,7 +410,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .next-step-recommendations,
+  :root .next-step-recommendations[data-motion-state],
+  .next-step-recommendations__body,
   .next-step-recommendations__collapse,
   .next-step-row,
   .next-step-row__title,
@@ -397,15 +423,9 @@
   }
 
   .next-step-recommendations__label-text,
-  .next-step-row,
+  .next-step-recommendations[data-motion-state='open'] .next-step-row,
   .next-step-status,
   .hover-detail.next-step-preview-panel {
     animation: none;
-  }
-
-  .next-step-status__shimmer {
-    animation: none;
-    background: none;
-    color: var(--fg-faint);
   }
 }
