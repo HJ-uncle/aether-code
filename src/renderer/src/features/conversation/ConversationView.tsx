@@ -52,6 +52,9 @@ import { sessionFilePrefersPreview } from '../artifacts/file-change-presentation
 import { type SessionController, type ActivitySelection, type ArtifactNavigation, EmptyState } from '../sessions/session-presentation'
 import { SessionTurnFeedback, SessionRunStatus } from './SessionFeedback'
 import { RootFollowupReceipt, useRootFollowupReceipts } from './RootFollowupReceipts'
+import { NextStepRecommendations } from './NextStepRecommendations'
+import { type NextStepRecommendation } from './next-step-recommendations'
+import { nextStepScopeKey, retryNextStepRecommendations, useNextStepRecommendations } from './next-step-store'
 
 const conversationPositions = new Map<string, { top: number; follow: boolean }>()
 
@@ -137,7 +140,7 @@ export function Conversation({
   selectionToggleRef: MutableRefObject<(() => void) | null>
   onSelectionModeChange: (active: boolean) => void
 }): JSX.Element {
-  const { engine } = useApp()
+  const { engine, settings } = useApp()
   const task = controller.activeTask!
   useExtensionMessageEvents(task.id, task.workspacePath, controller.messages, controller.ready && controller.historyReady, active)
   const taskRunning = controller.streaming || controller.launching || ['running', 'waiting'].includes(task.status)
@@ -229,6 +232,30 @@ export function Conversation({
   const restartFailedTask = useCallback<SessionController['restartFailedTask']>((...args) => controllerRef.current.restartFailedTask(...args), [])
   const editSettledTurn = useCallback<SessionController['editSettledTurn']>((...args) => controllerRef.current.editSettledTurn(...args), [])
   const userMessageAction = useCallback<SessionController['userMessageAction']>((...args) => controllerRef.current.userMessageAction(...args), [])
+  const nextStepScope = nextStepScopeKey(controller.draftSource, task.id)
+  const latestRecommendationMessageId = useMemo(() => {
+    if (!settings.showNextStepRecommendations || task.archived || taskRunning || controller.pending.length || controller.restartPending || controller.nextTurnQueue.state?.entries.length) {
+      return null
+    }
+    const lastGroup = conversationGroups.at(-1)
+    if (!lastGroup || lastGroup.messages.at(-1)?.role !== 'assistant') return null
+    const finalMessage = lastGroup.messages.findLast(message => message.role === 'assistant')
+    if (!finalMessage || sessionMessageRunning(finalMessage) || finalMessage.status !== 'done' || finalMessage.error) return null
+    if (finalMessage.run && finalMessage.run.status !== 'succeeded') return null
+    if (finalMessage.run?.requestConfig?.modelKind === 'image') return null
+    return finalMessage.id
+  }, [settings.showNextStepRecommendations, task.archived, taskRunning, controller.pending.length, controller.restartPending, controller.nextTurnQueue.state?.entries.length, conversationGroups])
+  const nextStepSnapshot = useNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
+  const sendRecommendation = useCallback((item: NextStepRecommendation): void => {
+    void controllerRef.current.sendFollowUpRecommendation(item.userMessage)
+  }, [])
+  const editRecommendation = useCallback((item: NextStepRecommendation): void => {
+    controllerRef.current.fillRecommendationDraft(item.userMessage)
+  }, [])
+  const retryRecommendation = useCallback((): void => {
+    if (!latestRecommendationMessageId) return
+    void retryNextStepRecommendations(nextStepScope, latestRecommendationMessageId)
+  }, [nextStepScope, latestRecommendationMessageId])
   const recoverableMessageId = useMemo(() => {
     if (controller.streaming || controller.launching || controller.messageActionBusy || controller.pending.length || ['running', 'waiting'].includes(task.status)) return null
     const last = controller.messages.at(-1)
@@ -656,6 +683,15 @@ export function Conversation({
                     canRetry={!task.archived && controller.ready && controller.historyReady && !controller.uploading && (!controller.messageActionBusy || controller.restartPending)}
                     canRespond={!task.archived && controller.ready && controller.historyReady}
                     openChange={openChange}
+                    footer={!selectMode && message === finalMessage && message.id === latestRecommendationMessageId && nextStepSnapshot.phase !== 'idle' ? (
+                      <NextStepRecommendations
+                        snapshot={nextStepSnapshot}
+                        disabled={!controller.ready || !controller.historyReady || controller.uploading || controller.messageActionBusy}
+                        onSend={sendRecommendation}
+                        onEdit={editRecommendation}
+                        onRetry={retryRecommendation}
+                      />
+                    ) : undefined}
                     revealTool={activitySelection && (segments
                       ? segments.some(segment => segment.kind === 'tools' && segment.tools.some(tool => tool.id === activitySelection.toolId))
                       : message.tools.some(tool => tool.id === activitySelection.toolId)) ? activitySelection : null}
@@ -748,6 +784,7 @@ const SessionMessage = memo(function SessionMessage({
   canRetry,
   canRespond,
   openChange,
+  footer,
   revealTool
 }: {
   message: ChatMessage
@@ -780,6 +817,7 @@ const SessionMessage = memo(function SessionMessage({
   canRetry: boolean
   canRespond: boolean
   openChange: (change: EngineFileChange) => void
+  footer?: JSX.Element
   revealTool: ActivitySelection | null
 }): JSX.Element {
   const pending = useMemo(() =>
@@ -805,6 +843,7 @@ const SessionMessage = memo(function SessionMessage({
       processKey={processKey}
       deliveryResult={deliveryResult}
       usage={usage ? <TurnUsage {...usage} /> : null}
+      footer={footer}
       replyActions={showUserActions && !readOnly && regenerateMessageId ? <SessionRegenerateReplyButton taskId={taskId} messageId={regenerateMessageId}
         canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
       userActions={showUserActions ? <UserMessageActions taskId={taskId} messageId={message.id} content={message.content}

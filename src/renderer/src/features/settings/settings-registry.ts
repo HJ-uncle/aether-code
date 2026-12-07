@@ -34,6 +34,10 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     section: 'general', category: '引擎管理 / 会话', scope: 'user', keywords: ['usage', 'tokens', 'model', '会话用量', 'Token', '用量', '耗时']
   },
   {
+    key: 'aether.nextStepRecommendations', label: '下一步建议', description: '回答结束后自动生成 0-3 条下一步建议，支持悬停预览、直接发送或填入输入框编辑。',
+    section: 'general', category: '引擎管理 / 会话', scope: 'user', keywords: ['recommendation', 'suggestion', 'follow-up', '下一步建议', '追问', '推荐', '后续建议']
+  },
+  {
     key: 'aether.account.profile', label: '个人账号与登录',
     description: '管理姓名、邮箱、简介、第三方账号绑定、恢复凭证、登录设备和当前服务的高级认证。',
     section: 'account', category: '个人账号', scope: 'user',

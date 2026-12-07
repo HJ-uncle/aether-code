@@ -78,7 +78,7 @@ export interface MentionInputHandle {
   setText: (text: string) => void
   setDraft: (text: string, mentions: Mention[]) => void
   clear: () => void
-  focus: () => void
+  focus: (options?: { collapseToEnd?: boolean }) => void
 }
 
 /**
@@ -1115,7 +1115,19 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           rebuildFromText('')
           emitChange()
         },
-        focus: () => boxRef.current?.focus()
+        focus: (options?: { collapseToEnd?: boolean }) => {
+          const box = boxRef.current
+          if (!box) return
+          box.focus()
+          if (options?.collapseToEnd) {
+            const range = document.createRange()
+            range.selectNodeContents(box)
+            range.collapse(false)
+            const selection = window.getSelection()
+            selection?.removeAllRanges()
+            selection?.addRange(range)
+          }
+        }
       }),
       [insertMention, closeCompletion, completeMention, dismissMentionQuery, completeSlash, removeSlashResource, removeTextToken, removeAttachmentReferences, rebuildFromText, restoreDraft, emitChange, invalidateInsertions]
     )

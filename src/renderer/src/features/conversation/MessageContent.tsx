@@ -54,6 +54,7 @@ export interface MessageContentProps {
   userActions?: ReactNode
   replyActions?: ReactNode
   usage?: ReactNode
+  footer?: ReactNode
   children?: ReactNode
 }
 
@@ -61,7 +62,7 @@ export interface MessageContentProps {
 export const MessageContent = memo(function MessageContent({
   message, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange,
   revealTool = null, turnSegments, processKey, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false,
-  userActions, replyActions, usage, children
+  userActions, replyActions, usage, footer, children
 }: MessageContentProps): JSX.Element {
   const extensionContext = { sessionId, workspacePath: fileContext.workspaceRoot, engineReady: active && isEngineReady(), messageId: message.id, messageRole: message.role }
   const pluginActions = useExtensionMenuItems('message.actions', extensionContext)
@@ -250,6 +251,7 @@ export const MessageContent = memo(function MessageContent({
           {pluginButton}
         </div> : null}
       </div> : null}
+      {message.role === 'assistant' ? footer : null}
       {active && pluginMenu ? <ContextMenu x={pluginMenu.x} y={pluginMenu.y} anchor={article.current} items={pluginActions.map(item => ({ ...item, icon: item.icon ? <Icon name={extensionIcon(item.icon)} size={14} /> : undefined }))} onClose={() => setPluginMenu(null)} /> : null}
     </article>
   )

@@ -294,7 +294,8 @@ export function Composer({
     mentions: draftState.mentions, insert: mention => inputRef.current?.insertMention(mention) === true })
   useEffect(() => {
     const request = controller.draftFocusRequest
-    if (request?.source === controller.draftSource && request.taskId === (controller.activeTask?.id ?? null)) inputRef.current?.focus()
+    if (request?.source === controller.draftSource && request.taskId === (controller.activeTask?.id ?? null))
+      inputRef.current?.focus(request.collapseToEnd ? { collapseToEnd: true } : undefined)
   }, [controller.draftFocusRequest])
   useEffect(() => {
     const scope = JSON.stringify([controller.draftSource, controller.activeTask?.id ?? null])

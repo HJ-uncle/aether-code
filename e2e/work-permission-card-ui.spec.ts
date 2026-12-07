@@ -295,6 +295,7 @@ const server = createServer((request, response) => { void (async () => {
     if (typeof input.sessionId !== 'string' || input.workspaceRoot !== workspaceRoot) throw new Error('Unexpected workspace binding')
     response.end(envelope({ workspaceRoot, bindingEpoch: 'one', contractVersion: 2 })); return
   }
+  if (path === '/api/v1/utility/chat' && request.method === 'POST') { response.end(envelope({ text: '[]' })); return }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }

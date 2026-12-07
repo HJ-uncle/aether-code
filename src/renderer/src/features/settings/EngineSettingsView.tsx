@@ -174,6 +174,13 @@ export function EngineSettingsView(): JSX.Element {
           onChange={(checked) => void updateSettings({ showConversationUsage: checked })}
         />
       </SettingsRow>
+      <SettingsRow label="下一步建议" description="回答结束后生成下一步建议。生成建议会额外调用轻任务模型。" ariaLabel="下一步建议">
+        <Toggle
+          checked={settings.showNextStepRecommendations}
+          label="下一步建议"
+          onChange={(checked) => void updateSettings({ showNextStepRecommendations: checked })}
+        />
+      </SettingsRow>
     </SettingsGroup>
     <SettingsGroup title="当前连接" ariaLabel="当前引擎连接">
       <SettingsContent className="engine-status__content">

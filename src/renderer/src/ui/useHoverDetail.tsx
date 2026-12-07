@@ -11,6 +11,9 @@ interface HoverDetailOptions {
   preferredSide?: 'above' | 'below'
   /** Side details clear the whole owning surface, while staying aligned to the hovered row. */
   sideAnchor?: string
+  openDelay?: number
+  gap?: number
+  panelClassName?: string
 }
 
 interface HoverDetailTriggerProps<T extends HTMLElement> extends Pick<HTMLAttributes<T>,
@@ -26,7 +29,7 @@ const MARGIN = 8
 const GAP = 6
 
 /** A read-only detail surface leaves the row's click and keyboard action intact. */
-export function useHoverDetail<T extends HTMLElement = HTMLButtonElement>({ enabled, content, label, placement = 'vertical', preferredSide = 'below', sideAnchor }: HoverDetailOptions): {
+export function useHoverDetail<T extends HTMLElement = HTMLButtonElement>({ enabled, content, label, placement = 'vertical', preferredSide = 'below', sideAnchor, openDelay = OPEN_DELAY, gap = GAP, panelClassName }: HoverDetailOptions): {
   triggerProps: HoverDetailTriggerProps<T>
   tooltip: ReactNode
 } {
@@ -92,21 +95,21 @@ export function useHoverDetail<T extends HTMLElement = HTMLButtonElement>({ enab
     const rect = anchor.getBoundingClientRect()
     const width = window.innerWidth, height = window.innerHeight
     if (rect.bottom <= 0 || rect.top >= height || rect.right <= 0 || rect.left >= width) { close(); return }
-    const below = Math.max(0, height - rect.bottom - GAP - MARGIN)
-    const above = Math.max(0, rect.top - GAP - MARGIN)
+    const below = Math.max(0, height - rect.bottom - gap - MARGIN)
+    const above = Math.max(0, rect.top - gap - MARGIN)
     // scrollHeight retains the full content height after a short viewport has
     // constrained the panel, avoiding repeated flips between the two sides.
     const desired = Math.min(480, height * 0.6, panel.scrollHeight + panel.offsetHeight - panel.clientHeight)
     if (placement === 'side') {
       const surface = (sideAnchor ? anchor.closest(sideAnchor) : null)?.getBoundingClientRect() ?? rect
-      const right = width - surface.right - GAP - MARGIN
-      const left = surface.left - GAP - MARGIN
+      const right = width - surface.right - gap - MARGIN
+      const left = surface.left - gap - MARGIN
       const side = right >= panel.offsetWidth ? 'right' : left >= panel.offsetWidth ? 'left' : null
       if (side) {
         const maxHeight = Math.min(480, height * 0.6, height - MARGIN * 2)
         const panelHeight = Math.min(desired, maxHeight)
         const position: Position = {
-          left: side === 'right' ? surface.right + GAP : surface.left - GAP - panel.offsetWidth,
+          left: side === 'right' ? surface.right + gap : surface.left - gap - panel.offsetWidth,
           top: Math.max(MARGIN, Math.min(rect.top, height - panelHeight - MARGIN)),
           maxHeight,
           side
@@ -125,11 +128,11 @@ export function useHoverDetail<T extends HTMLElement = HTMLButtonElement>({ enab
     if (maxHeight < 1) { close(); return }
     const panelHeight = Math.min(desired, maxHeight)
     const left = Math.max(MARGIN, Math.min(rect.left, width - panel.offsetWidth - MARGIN))
-    const top = Math.max(MARGIN, Math.min(side === 'below' ? rect.bottom + GAP : rect.top - GAP - panelHeight,
+    const top = Math.max(MARGIN, Math.min(side === 'below' ? rect.bottom + gap : rect.top - gap - panelHeight,
       height - panelHeight - MARGIN))
     setPosition(previous => previous?.left === left && previous.top === top && previous.maxHeight === maxHeight && previous.side === side
       ? previous : { left, top, maxHeight, side })
-  }, [canShow, close, placement, preferredSide, sideAnchor])
+  }, [canShow, close, gap, placement, preferredSide, sideAnchor])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -186,7 +189,7 @@ export function useHoverDetail<T extends HTMLElement = HTMLButtonElement>({ enab
       openTimer.current = setTimeout(() => {
         openTimer.current = null
         if (overTrigger.current || keyboardFocus.current) show()
-      }, OPEN_DELAY)
+      }, openDelay)
     },
     onPointerLeave: event => {
       overTrigger.current = false
@@ -222,7 +225,7 @@ export function useHoverDetail<T extends HTMLElement = HTMLButtonElement>({ enab
   }
 
   const tooltip = open ? createPortal(<OverlayScope id={overlay.id}>
-    <div ref={panelRef} id={id} role="tooltip" aria-label={label} className="hover-detail" {...overlay.layerProps}
+    <div ref={panelRef} id={id} role="tooltip" aria-label={label} className={panelClassName ? `hover-detail ${panelClassName}` : 'hover-detail'} {...overlay.layerProps}
       data-hover-detail="true" data-hover-detail-label={label} data-placement={position?.side ?? 'below'}
       style={{ left: position?.left ?? 0, top: position?.top ?? 0, maxHeight: position?.maxHeight,
         zIndex: overlay.zIndex, visibility: position ? 'visible' : 'hidden' }}

@@ -532,6 +532,8 @@ export interface AppSettings {
   visualEffects: VisualEffects
   /** Whether token and model usage surfaces are shown in conversation views. */
   showConversationUsage: boolean
+  /** Whether follow-up next-step recommendations are generated after an assistant reply finishes. */
+  showNextStepRecommendations: boolean
   /**
    * 资源管理器与搜索的文件排除规则（glob → 是否隐藏）。
    *
@@ -593,6 +595,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   graphicsMode: 'auto',
   visualEffects: 'auto',
   showConversationUsage: true,
+  showNextStepRecommendations: true,
   filesExclude: { ...DEFAULT_FILES_EXCLUDE },
   searchExclude: { ...DEFAULT_SEARCH_EXCLUDE }
 }

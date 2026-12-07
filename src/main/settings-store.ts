@@ -88,6 +88,9 @@ export function getSettings(): AppSettings {
     cache.showConversationUsage = typeof raw.showConversationUsage === 'boolean'
       ? raw.showConversationUsage
       : DEFAULT_SETTINGS.showConversationUsage
+    cache.showNextStepRecommendations = typeof raw.showNextStepRecommendations === 'boolean'
+      ? raw.showNextStepRecommendations
+      : DEFAULT_SETTINGS.showNextStepRecommendations
   } catch (err) {
     console.warn('[settings] 解析失败，回退默认设置:', err)
     cache = { ...defaults }

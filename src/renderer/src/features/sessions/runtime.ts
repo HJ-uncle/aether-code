@@ -67,6 +67,12 @@ import { cancelSessionTask } from './task-cancel'
 import { recoverSessionTurn } from '../conversation/turn-recovery'
 import { continuationTarget, continuationObserved } from './task-restart'
 import { restoreMessageDraft } from '../conversation/shared/message-draft-merge'
+import { extractCompletedNextStepContext } from '../conversation/next-step-recommendations'
+import {
+  invalidateNextStepRecommendations,
+  nextStepScopeKey,
+  requestNextStepRecommendations
+} from '../conversation/next-step-store'
 import { replaceImageAttachmentReferences } from '../conversation/shared/image-attachment-reference'
 import { useSessionAgentIdentity } from '../agents/agent-identity'
 import { editDraftToolkits } from '../composer/toolkit-mentions'
@@ -265,7 +271,8 @@ export function useSessionController() {
   const [historyAttempt, setHistoryAttempt] = useState(0)
   const [toolkitSelectionAttempt, setToolkitSelectionAttempt] = useState(0)
   const retryToolkitSelection = useCallback(() => setToolkitSelectionAttempt(value => value + 1), [])
-  const [draftFocusRequest, setDraftFocusRequest] = useState<{ source: string; taskId: string | null; token: number } | null>(null)
+  const [draftFocusRequest, setDraftFocusRequest] = useState<{ source: string; taskId: string | null; token: number; collapseToEnd?: boolean } | null>(null)
+  const observedRunningRecommendationsRef = useRef(new Set<string>())
   const messageActionRef = useRef<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
   const [messageAction, setMessageAction] = useState<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
   const pendingStart = useRef<{ source: string; id: string; text: string; mentions: Mention[] } | null>(null)
@@ -536,6 +543,8 @@ export function useSessionController() {
         ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}) }))
     }
     await nextTurnQueue.enqueue(submission)
+    invalidateNextStepRecommendations(nextStepScopeKey(source, task.id, epoch))
+    observedRunningRecommendationsRef.current.add(nextStepScopeKey(source, task.id, epoch))
     if (epoch !== getEngineSource()) return
     // An ACK belongs to the captured draft. Later typing, navigation and new uploads win over cleanup.
     const after = getSessionState(source)
@@ -601,6 +610,9 @@ export function useSessionController() {
       assertTaskNotArchived(source, task.id)
       assertBaseCurrent()
       updateTask(task.id, { status: 'running', agentLocked: true, runStartedAt: Date.now(), updatedAt: Date.now() })
+      const nextStepScope = nextStepScopeKey(source, task.id, epoch)
+      invalidateNextStepRecommendations(nextStepScope)
+      observedRunningRecommendationsRef.current.add(nextStepScope)
       const preserveDraft = mode !== 'composer'
       const submission = {
         source,
@@ -856,6 +868,51 @@ export function useSessionController() {
     }
   }, [epoch, chat.messages, chat.streaming, chat.sessionModel, source, updateTask, isHistoryReady])
 
+  const hasQueuedNextTurns = Boolean(nextTurnQueue.state?.entries.length)
+  useEffect(() => {
+    if (!activeTask || activeTask.archived || !engineReady || !restored || !isHistoryReady(activeTask.id)) return
+    const scopeKey = nextStepScopeKey(source, activeTask.id, epoch)
+    const launchingActive = Boolean(pendingStart.current?.source === source && pendingStart.current.id === activeTask.id)
+    const busy = streaming || launchingActive || restartPending || hasSessionWork(activeTask.id) ||
+      pending.length > 0 || hasQueuedNextTurns || ['running', 'waiting'].includes(activeTask.status)
+    if (busy) {
+      observedRunningRecommendationsRef.current.add(scopeKey)
+      invalidateNextStepRecommendations(scopeKey)
+      return
+    }
+    if (!settings.showNextStepRecommendations) return
+    if (!observedRunningRecommendationsRef.current.has(scopeKey)) return
+    const context = extractCompletedNextStepContext(messages, activeTask.id)
+    if (!context) return
+    void requestNextStepRecommendations(scopeKey, {
+      context,
+      utilityModel: settings.utilityModelId,
+      sessionModel: resolvedModelId || modelId,
+      defaultModel: canonicalModelId(settings.lastModelId || agentIdentity.model),
+      expectedEngine: getExpectedEngine()
+    })
+  }, [
+    activeTask,
+    engineReady,
+    restored,
+    isHistoryReady,
+    source,
+    epoch,
+    streaming,
+    restartPending,
+    hasSessionWork,
+    pending.length,
+    hasQueuedNextTurns,
+    settings.showNextStepRecommendations,
+    settings.utilityModelId,
+    settings.lastModelId,
+    messages,
+    resolvedModelId,
+    modelId,
+    agentIdentity.model,
+    canonicalModelId
+  ])
+
   const createTask = useCallback(
     async (text?: string, mentions: Mention[] = [], projectPath?: string): Promise<string | undefined> => {
       flushSessionDrafts(source)
@@ -998,6 +1055,9 @@ export function useSessionController() {
       }
       const wasActive = getSessionState(source).activeTaskId === id
       removeSessionTask(source, id)
+      const deletedScope = nextStepScopeKey(source, id, epoch)
+      observedRunningRecommendationsRef.current.delete(deletedScope)
+      invalidateNextStepRecommendations(deletedScope)
       try { forgetCanvasBoard(localStorage, source, id) } catch { /* task deletion is authoritative; storage may be unavailable */ }
       forgetSessionTaskPreferences(id, source)
       if (submitted.current.get(id)?.source === source) submitted.current.delete(id)
@@ -1236,6 +1296,54 @@ export function useSessionController() {
     ]
   )
 
+  const sendFollowUpRecommendation = useCallback(
+    async (text: string): Promise<void> => {
+      const trimmed = text.trim()
+      if (!trimmed || !activeTask || activeTask.archived) return
+      flushSessionDrafts(source)
+      if (workspaceSelectionRef.current?.epoch === epoch) { setError('正在切换工作区，请稍后发送。'); return }
+      const currentTaskSending = hasSessionWork(activeTask.id)
+      if (!engineReady || streaming || restartPending || currentTaskSending || pending.length || uploadCountRef.current || messageActionRef.current?.taskId === activeId) return
+      if (!restored || !isHistoryReady(activeTask.id)) return
+      const currentTask = getSessionState(source).tasks.find(task => task.id === activeTask.id)
+      if (!currentTask || currentTask.archived) return
+      invalidateNextStepRecommendations(nextStepScopeKey(source, currentTask.id, epoch))
+      try {
+        await sendTask(currentTask, trimmed, [], 'follow-up')
+      } catch {
+        /* sendTask already surfaces the error on the task banner */
+      }
+    },
+    [
+      activeTask,
+      activeId,
+      engineReady,
+      streaming,
+      restartPending,
+      hasSessionWork,
+      pending.length,
+      restored,
+      isHistoryReady,
+      sendTask,
+      source,
+      epoch
+    ]
+  )
+
+  const fillRecommendationDraft = useCallback(
+    (text: string): void => {
+      const trimmed = text.trim()
+      if (!trimmed || !activeTask || activeTask.archived) return
+      if (epoch !== getEngineSource()) return
+      const current = getSessionDraft(source, activeTask.id)
+      const nextText = current.text.trim() ? `${current.text.replace(/\s+$/, '')}\n\n${trimmed}` : trimmed
+      updateSessionDraft(source, activeTask.id, nextText, current.mentions)
+      flushSessionDrafts(source)
+      setDraftFocusRequest(previous => ({ source, taskId: activeTask.id, token: (previous?.token ?? 0) + 1, collapseToEnd: true }))
+    },
+    [activeTask, source, epoch]
+  )
+
   /** Admission is owned durably by main, so a lost response cannot replay a task. */
   const restartFailedTask = useCallback(async (taskId: string, assistantId: string): Promise<void> => {
     assertEngineSource(epoch)
@@ -1263,6 +1371,9 @@ export function useSessionController() {
     if (!previousRecovery && messages.findLast(message => message.role === 'assistant')?.id !== assistantId)
       throw new Error('任务已有新的轮次，请在最新错误处重启')
     await nextTurnQueue.restart(target)
+    const restartScope = nextStepScopeKey(source, taskId, epoch)
+    invalidateNextStepRecommendations(restartScope)
+    observedRunningRecommendationsRef.current.add(restartScope)
     assertEngineSource(epoch)
     if (getSessionState(source).activeTaskId === taskId) await resumeStream(taskId)
   }, [activeTask, activeId, epoch, engineReady, streaming, pending.length, uploadCount, hasSessionWork, restored, isHistoryReady, source, messages, nextTurnQueue.state, nextTurnQueue.restart, resumeStream])
@@ -1321,6 +1432,10 @@ export function useSessionController() {
       // Deleting/reverting history can remove the newest root itself. The next
       // snapshot establishes a new baseline; old in-flight probes stay invalid.
       invalidateStatusProbe(taskId)
+      const mutationScope = nextStepScopeKey(source, taskId, epoch)
+      invalidateNextStepRecommendations(mutationScope)
+      if (action === 'retry') observedRunningRecommendationsRef.current.add(mutationScope)
+      else observedRunningRecommendationsRef.current.delete(mutationScope)
       submitted.current.delete(taskId)
       updateTask(taskId, { activity: undefined })
     }
@@ -1369,6 +1484,9 @@ export function useSessionController() {
       return
     }
     invalidateStatusProbe(activeTask.id)
+    const stoppedScope = nextStepScopeKey(source, activeTask.id, epoch)
+    observedRunningRecommendationsRef.current.delete(stoppedScope)
+    invalidateNextStepRecommendations(stoppedScope)
     stoppingTaskIdsRef.current.add(activeTask.id)
     setStoppingTaskIds(new Set(stoppingTaskIdsRef.current))
     setError(null)
@@ -1412,6 +1530,9 @@ export function useSessionController() {
       const target = root && continuationTarget(root, current.runId)
       if (!target || root?.sessionId !== activeTask.id) throw new Error('未取得主任务的继续身份，请同步会话后重试')
       await nextTurnQueue.restart(target)
+      const subagentScope = nextStepScopeKey(source, activeTask.id, epoch)
+      invalidateNextStepRecommendations(subagentScope)
+      observedRunningRecommendationsRef.current.add(subagentScope)
       assertEngineSource(epoch)
       if (getSessionState(source).activeTaskId === activeTask.id) await resumeStream(activeTask.id)
       return
@@ -2147,6 +2268,8 @@ export function useSessionController() {
     userMessageAction,
     messageActionBusy: restartPending || messageAction?.source === source && messageAction.taskId === activeId,
     send,
+    sendFollowUpRecommendation,
+    fillRecommendationDraft,
     stop,
     stopping: Boolean(activeId && stoppingTaskIds.has(activeId)) || Boolean(restored && chat.stopping),
     stopTask,

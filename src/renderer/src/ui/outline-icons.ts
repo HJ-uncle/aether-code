@@ -60,6 +60,7 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   undo: 'M8 4 3 9l5 5M3 9h11a7 7 0 0 1 7 7v4',
   redo: 'M16 4 21 9l-5 5M21 9H10a7 7 0 0 0-7 7v4',
   send: 'M12 20V4m-6 6 6-6 6 6',
+  'send-outline': 'M3 4l18 8-18 8 3.5-8L3 4Zm3.5 8H13',
   close: 'm6 6 12 12M6 18 18 6',
   trash,
   plus: 'M12 5v14M5 12h14',
