@@ -12,7 +12,9 @@ import type {
   EngineRequestInput,
   EngineRequestResult,
   EngineResultImageInput,
+  EngineWorkspaceImageThumbnailInput,
   EngineSnapshot,
+  ImageThumbnailResult,
   RemoteAttachmentInput,
   RemoteAttachmentResult,
   RemoteAuthCredential,
@@ -87,6 +89,17 @@ export function request<T = unknown>(input: EngineRequestInput): Promise<EngineR
 
 export function readResultImage(input: Omit<EngineResultImageInput, 'expectedEngine'>): Promise<Uint8Array<ArrayBuffer>> {
   return bridge().engine.readResultImage({ ...input, expectedEngine: getExpectedEngine() })
+}
+
+export function readResultImageThumbnail(input: Omit<EngineResultImageInput, 'expectedEngine'>): Promise<ImageThumbnailResult> {
+  return bridge().engine.readResultImageThumbnail({ ...input, expectedEngine: getExpectedEngine() })
+}
+
+export function readWorkspaceImageThumbnail(input: Omit<EngineWorkspaceImageThumbnailInput, 'expectedEngine'>): Promise<ImageThumbnailResult> {
+  return bridge().engine.readWorkspaceImageThumbnail({
+    ...input,
+    ...(input.sessionId ? { expectedEngine: getExpectedEngine() } : {})
+  })
 }
 
 export function upload<T = unknown>(input: Omit<EngineUploadInput, 'expectedEngine'>): Promise<EngineRequestResult<T>> {

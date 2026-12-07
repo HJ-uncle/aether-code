@@ -1,4 +1,4 @@
-import { isImageAssetLocator } from '../../../../../shared/final-result'
+import { isImageAssetLocator, isImageSourceAttachment } from '../../../../../shared/final-result'
 import type { ChatAttachment } from '../../../core/engine/useChat'
 
 /** Upload tokens belong to the live main process; replay uses the checked path. */
@@ -13,6 +13,9 @@ export function storedAttachments(value: unknown): ChatAttachment[] {
       ...(file.inlineReference === true ? { inlineReference: true } : {}),
       ...(typeof file.attachmentId === 'string' && file.attachmentId && file.attachmentId.length <= 4096 ? { attachmentId: file.attachmentId } : {}),
       ...(typeof file.referenceLabel === 'string' && file.referenceLabel && file.referenceLabel.length <= 512 ? { referenceLabel: file.referenceLabel } : {}),
-      ...(isImageAssetLocator(file.sourceImage) ? { sourceImage: { runId: file.sourceImage.runId, assetId: file.sourceImage.assetId } } : {}) }]
+      ...(isImageAssetLocator(file.sourceImage) ? { sourceImage: { runId: file.sourceImage.runId, assetId: file.sourceImage.assetId } } : {}),
+      ...(isImageSourceAttachment(file.sourceAttachment)
+        ? { sourceAttachment: { messageId: file.sourceAttachment.messageId, attachmentId: file.sourceAttachment.attachmentId } }
+        : {}) }]
   })
 }

@@ -167,7 +167,7 @@ const REMOTE_READ_ROUTES = [
   /^\/api\/v1\/agents(?:\/[a-zA-Z0-9_-]+)?$/,
   /^\/api\/v1\/toolkits$/,
   /^\/api\/v1\/sessions\/[a-zA-Z0-9_-]+\/toolkits$/,
-  /^\/api\/v1\/conversation\/(sessions|history|archive|display|result-asset)$/,
+  /^\/api\/v1\/conversation\/(sessions|history|archive|display|result-asset(?:\/thumbnail)?)$/,
   /^\/api\/v1\/(mcp\/servers(?:\/[a-zA-Z0-9_-]+)?|skills(?:\/[a-zA-Z0-9_.-]+)?|knowledge\/(?:formats|documents(?:\/[a-zA-Z0-9_-]+)?|bases(?:\/[a-zA-Z0-9_-]+)?|status))$/,
   /^\/api\/v1\/skills\/imports(?:\/[a-zA-Z0-9_-]+)?(?:\/chunks)?$/,
   /^\/api\/v1\/chat\/(snapshot|status|runs|stream)$/,
@@ -176,7 +176,7 @@ const REMOTE_READ_ROUTES = [
   /^\/api\/v1\/security\/(mode|policies)$/,
   // Remote Explorer/editor requests are session-scoped by the engine. They
   // carry only a relative path and never resolve the IDE's local workspace.
-  /^\/api\/v1\/workspace\/(files|directory|file\/(info|content))$/,
+  /^\/api\/v1\/workspace\/(files|directory|file\/(info|content|thumbnail))$/,
   /^\/api\/v1\/git\/(status|branch-info|divergence|incoming|diff|head-file|head-file-content|list-branches|list-remote-branches|list-remotes|list-stashes|stash-show|stash-show-files|list-tags|log|commit-show|show-commit-file|file-history|blame|user-name|list-authors)$/,
   /^\/api\/v1\/terminal\/create$/,
   /^\/api\/v1\/mcp\/config\/export$/,

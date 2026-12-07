@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { createGitignoreMatcher, markGitignored } from './gitignore-matcher'
 import { ATTACHMENTS_DIRECTORY } from '../../shared/attachments'
+import { warmLocalImageThumbnail } from '../image-thumbnail'
 import { hasBinaryFileSignature, hasOfficeFileSignature } from '../../shared/file-signature'
 import type {
   CopyIntoWorkspaceInput,
@@ -386,6 +387,7 @@ export async function copyIntoWorkspace(
 
   const buffer = Buffer.from(input.data)
   await fsp.writeFile(target, buffer)
+  await warmLocalImageThumbnail(target, buffer)
 
   return {
     path: target,

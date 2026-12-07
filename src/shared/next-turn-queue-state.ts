@@ -1,4 +1,4 @@
-import { isImageAssetLocator } from './final-result'
+import { isImageAssetLocator, isImageSourceAttachment } from './final-result'
 import { INVALID_IMAGE_EDIT_BASE, isImageHostId, isImageConnectionRef, isImageReferenceMime, requireImageEditBaseAttachment, requireImageEditBaseRoute, sameImageEditBase, storedImageEditBase } from './model-kind'
 import {
   DEFAULT_NEXT_TURN_QUEUE_LIMITS,
@@ -471,7 +471,7 @@ export function assertQueueEnvelope(
   for (const item of envelope.attachments) {
     const attachment = object(
       item,
-      ['kind', 'scope', 'path', 'name', 'mime', 'bytes', 'receiptId', 'sha256', 'attachmentId', 'referenceLabel', 'sourceImage'],
+      ['kind', 'scope', 'path', 'name', 'mime', 'bytes', 'receiptId', 'sha256', 'attachmentId', 'referenceLabel', 'sourceImage', 'sourceAttachment'],
       'attachment'
     )
     assertQueueScope(attachment.scope)
@@ -491,6 +491,7 @@ export function assertQueueEnvelope(
       fail('Attachment selector must be a strict relative path')
     string(attachment.name, 'attachment name', 512)
     if (attachment.sourceImage !== undefined && !isImageAssetLocator(attachment.sourceImage)) fail('Invalid attachment source image')
+    if (attachment.sourceAttachment !== undefined && !isImageSourceAttachment(attachment.sourceAttachment)) fail('Invalid attachment source identity')
     if (attachment.attachmentId !== undefined) string(attachment.attachmentId, 'attachment identity', 4096)
     if (attachment.referenceLabel !== undefined) string(attachment.referenceLabel, 'attachment label', 512)
     string(attachment.mime, 'attachment MIME', 256)

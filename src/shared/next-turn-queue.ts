@@ -33,6 +33,7 @@ export interface QueueMention {
 }
 export interface QueueAttachmentReceipt {
   sourceImage?: import('./final-result').ImageAssetLocator
+  sourceAttachment?: import('./final-result').ImageSourceAttachment
   attachmentId?: string
   referenceLabel?: string
   kind: 'local-workspace' | 'local-scratch' | 'remote-session'

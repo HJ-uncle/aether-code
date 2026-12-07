@@ -1,6 +1,5 @@
-/** Real Electron with an isolated authenticated engine fixture: empty/duplicate
- * model lists, Code/Work selection, hover and keyboard details, management
- * entry points, and light/dark viewport geometry. No model calls or mutations.
+/** Real Electron with an isolated engine fixture: empty and long model lists,
+ * selection, explicit details, management commands, and light/dark geometry.
  * AETHER_E2E_APP_ENTRY can select an independently built application snapshot. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
@@ -15,16 +14,17 @@ const codeId = 'picker-code', sessionId = 'work-picker', token = 'disposable-pic
 const remoteRoot = '/remote/picker-ui', now = Date.now() - 1000
 const titles = new Map([[codeId, 'Code 模型选择测试'], [sessionId, 'Work 模型选择测试']])
 const alphaId = 'fixture-reasoner-v2', betaId = 'fixture-writer-v1'
+const alphaConnection = 'record-alpha', alternateConnection = 'record-alpha-alternate'
 const model = (id: string, modelId: string, displayName: string, provider: string): EngineModel => ({
   id, modelId, displayName, provider, tenantId: 'picker-fixture', apiKey: '...fixture-secret',
   baseUrl: 'https://fixture.example.invalid/v1', isEnabled: true, createdAt: now, updatedAt: now
 })
 const configuredModels: EngineModel[] = [
-  { ...model('record-alpha', alphaId, '深度推理', 'deepseek'), apiFormat: 'openai', version: '2026-11',
+  { ...model(alphaConnection, alphaId, '深度推理', 'deepseek'), apiFormat: 'openai', version: '2026-11',
     capabilities: { contextWindow: 200_000, thinking: true, vision: true, toolCalling: true },
     resolvedCapabilities: { contextWindow: 200_000, thinking: true, vision: false, toolCalling: true }, effectiveContextWindow: 128_000 },
   { ...model('record-beta', betaId, '轻快写作', 'openai'), capabilities: { contextWindow: 64_000, thinking: false, toolCalling: true } },
-  model('record-alpha-duplicate', alphaId, '不应重复出现的记录', 'custom'),
+  model(alternateConnection, alphaId, '自定义推理', 'custom'),
   model('record-unknown', 'fixture-unreported', '能力待确认', 'custom')
 ]
 let catalog: EngineModel[] = []
@@ -97,13 +97,11 @@ async function openPicker(mode: Mode): Promise<Locator> {
 }
 async function closePicker(): Promise<void> {
   if (await page.locator('.hover-detail').count()) {
-    await page.keyboard.press('Escape'); await expect(page.locator('.hover-detail')).toHaveCount(0)
-    await expect(menu()).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('.hover-detail')).toHaveCount(0)
   }
   await page.keyboard.press('Escape')
-  if (await menu().count()) await page.mouse.click(4, 4)
   await expect(menu()).toHaveCount(0)
-  await page.locator('.work-view .model-picker .select__trigger').focus()
 }
 const settingsSurface = (_mode: Mode): Locator => page.getByRole('dialog', { name: '设置', exact: true })
 async function closeSettings(mode: Mode): Promise<void> {
@@ -135,10 +133,12 @@ async function setAppearance(appearance: 'light' | 'dark', mode: Mode): Promise<
 }
 async function assertFooter(): Promise<void> {
   const add = menu().locator('[data-select-action="add"]'), manage = menu().locator('[data-select-action="manage"]')
-  await expect(add).toHaveText('添加模型'); await expect(manage).toHaveText('管理模型')
-  const a = await add.boundingBox(), b = await manage.boundingBox()
-  if (!a || !b) throw new Error('Missing footer geometry')
-  expect(a.x + a.width).toBeLessThanOrEqual(b.x + 1); expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(1)
+  await expect(add).toHaveText('添加模型…'); await expect(manage).toHaveText('管理模型…')
+  const [choices, a, b] = await Promise.all([menu().locator('.select__options').boundingBox(), add.boundingBox(), manage.boundingBox()])
+  if (!choices || !a || !b) throw new Error('Missing picker geometry')
+  expect(choices.y + choices.height).toBeLessThanOrEqual(a.y + 1)
+  expect(a.y + a.height).toBeLessThanOrEqual(b.y + 1)
+  expect(Math.abs(a.x - b.x)).toBeLessThan(1)
 }
 async function selection(id: string): Promise<unknown> {
   return page.evaluate(({ key, id }) => JSON.parse(localStorage.getItem(key) ?? '{}')[id], {
@@ -207,100 +207,130 @@ test.describe.serial('模型选择器', () => {
     }
   })
 
-  test('列表仅显示名称与服务商，重复 modelId 合并且 Work 能选择', async () => {
+  test('列表仅显示名称与服务商，共用上游 ID 的连接可以分别选择', async () => {
     catalog = configuredModels
     const settings = await manageModels('work')
     await settings.getByRole('button', { name: '刷新', exact: true }).click()
     await expect(settings.getByRole('button', { name: '编辑', exact: true })).toHaveCount(4)
     await closeSettings('work')
-    for (const mode of ['work'] as const) {
-      const trigger = await openPicker(mode)
-      await expect(trigger.locator('.select__value')).toHaveText('选择模型')
-      await expect(options()).toHaveCount(3)
-      await expect(menu().locator('.select__item[aria-current="true"]')).toHaveCount(0)
-      await expect(options().locator('.select__item-head')).toHaveText(['深度推理', '轻快写作', '能力待确认'])
-      await expect(options().locator('.select__item-desc')).toHaveText(['DeepSeek', 'OpenAI 兼容', '自定义'])
-      await expect(options().filter({ hasText: /默认|不应重复出现|fixture-/ })).toHaveCount(0)
-      await assertFooter()
-      await closePicker()
-    }
-    for (const mode of ['work'] as const) {
-      const trigger = await openPicker(mode)
-      await options().filter({ has: page.getByText('深度推理', { exact: true }) }).click()
-      await expect(menu()).toHaveCount(0); await expect(trigger.locator('.select__value')).toHaveText('深度推理')
-      await expect.poll(() => selection(sessionId)).toEqual({ modelId: alphaId, anchorRunId: `root-${sessionId}` })
-    }
+    const trigger = await openPicker('work')
+    await expect(trigger.locator('.select__value')).toHaveText('选择模型')
+    await expect(options()).toHaveCount(4)
+    await expect(menu().locator('.select__item[aria-current="true"]')).toHaveCount(0)
+    await expect(options().locator('.select__item-head')).toHaveText(['深度推理', '轻快写作', '自定义推理', '能力待确认'])
+    await expect(options().locator('.select__item-desc')).toHaveText(['DeepSeek', 'OpenAI 兼容', '自定义', '自定义'])
+    await expect(options().filter({ hasText: /默认|fixture-/ })).toHaveCount(0)
+    await assertFooter()
+    await menu().getByRole('menuitem', { name: '自定义推理 自定义', exact: true }).click()
+    await expect(menu()).toHaveCount(0)
+    await expect(trigger.locator('.select__value')).toHaveText('自定义推理')
+    await expect.poll(() => selection(sessionId)).toEqual({ modelId: alternateConnection, anchorRunId: `root-${sessionId}` })
+
+    await openPicker('work')
+    await menu().getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true }).click()
+    await expect(menu()).toHaveCount(0)
+    await expect(trigger.locator('.select__value')).toHaveText('深度推理')
+    await expect.poll(() => selection(sessionId)).toEqual({ modelId: alphaConnection, anchorRunId: `root-${sessionId}` })
   })
 
-  test('同名网关模型按配置 ID 保留，旧手动模型选择不变', async () => {
+  test('同名网关模型以服务商区分，选择时保存各自的连接 ID', async () => {
     catalog = [...configuredModels,
-      { ...model('gateway-record-one', 'shared-model', '网关一', 'gateway:one'), apiKey: '', apiFormat: 'openai-responses' },
-      { ...model('gateway-record-two', 'shared-model', '网关二', 'gateway:two'), apiKey: '', apiFormat: 'openai-responses' }]
+      { ...model('gateway-record-one', 'shared-model', '共享模型', 'gateway:one'), apiKey: '', apiFormat: 'openai-responses' },
+      { ...model('gateway-record-two', 'shared-model', '共享模型', 'gateway:two'), apiKey: '', apiFormat: 'openai-responses' }]
     const settings = await manageModels('work')
     await settings.getByRole('button', { name: '刷新', exact: true }).click()
     await expect(settings.getByRole('button', { name: '编辑', exact: true })).toHaveCount(4)
     await expect(settings.getByRole('button', { name: /^测试网关模型/ })).toHaveCount(2)
     await closeSettings('work')
     await openPicker('work')
-    await expect(options()).toHaveCount(5)
-    await options().filter({ has: page.getByText('网关二', { exact: true }) }).click()
-    await expect.poll(() => selection(sessionId)).toEqual({ modelId: 'gateway-record-two', anchorRunId: `root-${sessionId}` })
-    await openPicker('work')
-    await expect(options().filter({ has: page.getByText('网关二', { exact: true }) })).toHaveAttribute('aria-current', 'true')
+    await expect(options()).toHaveCount(6)
+    await expect(menu().getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true })).toHaveAttribute('aria-current', 'true')
+    for (const gateway of ['one', 'two']) {
+      const option = menu().getByRole('menuitem', { name: `共享模型 gateway:${gateway}`, exact: true })
+      await expect(option.locator('.select__item-desc')).toHaveText(gateway)
+      await option.click()
+      await expect.poll(() => selection(sessionId)).toEqual({ modelId: `gateway-record-${gateway}`, anchorRunId: `root-${sessionId}` })
+      await openPicker('work')
+      await expect(option).toHaveAttribute('aria-current', 'true')
+    }
     await closePicker()
   })
 
-  test('详情可移入阅读，键盘聚焦与选择更新当前模型并关闭菜单', async () => {
-    for (const mode of ['work'] as const) {
-      const trigger = await openPicker(mode), alpha = options().filter({ has: page.getByText('深度推理', { exact: true }) })
-      await alpha.click()
-      await expect.poll(() => selection(sessionId)).toEqual({ modelId: alphaId, anchorRunId: `root-${sessionId}` })
-      await openPicker(mode)
-      await alpha.hover(); const info = detail('深度推理'); await expect(info).toBeVisible()
-      await expect(info).toContainText('128,000 tokens'); await expect(info).toContainText('200,000 tokens')
-      await expect(info).toContainText('2026-11'); await expect(info).toContainText('OpenAI 兼容')
-      await expect(info.locator('.model-picker-detail__capabilities dt')).toHaveText(['思考', '图片', '视频', '音频'])
-      await expect(info.locator('dl > div').filter({ has: page.getByText('图片', { exact: true }) })).toHaveText('图片不支持')
-      await expect(info.locator('dl > div').filter({ has: page.getByText('思考', { exact: true }) })).toHaveText('思考支持')
-      await expect(info.locator('dl > div').filter({ has: page.getByText('音频', { exact: true }) })).toHaveText('音频未声明')
-      await expect(info).not.toContainText('工具调用')
-      await expect(info).not.toContainText(alphaId); await expect(info).not.toContainText('fixture-secret')
-      await info.hover()
-      // Cross the tooltip's 160 ms close grace period to catch disappearing
-      // details after the pointer has left the model row for its content.
-      await page.waitForTimeout(220); await expect(info).toBeVisible()
-      await page.keyboard.press('Escape'); await expect(info).toHaveCount(0); await expect(menu()).toBeVisible()
-      await closePicker(); await expect(trigger).toBeFocused()
-      await page.keyboard.press('ArrowDown'); await expect(alpha).toBeFocused(); await expect(detail('深度推理')).toBeVisible()
-      await page.keyboard.press('ArrowDown')
-      const beta = options().filter({ has: page.getByText('轻快写作', { exact: true }) })
-      await expect(beta).toBeFocused(); await expect(detail('轻快写作')).toBeVisible(); await expect(detail('深度推理')).toHaveCount(0)
-      await page.keyboard.press('Enter'); await expect(menu()).toHaveCount(0); await expect(page.locator('.hover-detail')).toHaveCount(0)
-      await expect(trigger).toBeFocused(); await expect(trigger.locator('.select__value')).toHaveText('轻快写作')
-      await expect.poll(() => selection(sessionId)).toEqual({ modelId: betaId, anchorRunId: `root-${sessionId}` })
-      await openPicker(mode); await expect(beta).toHaveAttribute('aria-current', 'true')
-      await expect(menu().locator('.select__item[aria-current="true"]')).toHaveCount(1)
-      await closePicker()
-    }
-    // Work selections are session-scoped; the picker receipt and persisted
-    // session selection above are the authoritative assertions.
+  test('详情可侧边悬停与键盘跟随阅读，选择后更新当前模型并关闭菜单', async () => {
+    const trigger = await openPicker('work')
+    const alpha = menu().getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true })
+    const beta = menu().getByRole('menuitem', { name: '轻快写作 OpenAI 兼容', exact: true })
+    const alphaSelection = { modelId: alphaConnection, anchorRunId: `root-${sessionId}` }
+    await alpha.click()
+    await expect.poll(() => selection(sessionId)).toEqual(alphaSelection)
+    await openPicker('work')
+    await alpha.hover()
+    const info = detail('深度推理')
+    await expect(info).toBeVisible()
+    await expect(info).toContainText('128,000 tokens'); await expect(info).toContainText('200,000 tokens')
+    await expect(info).toContainText('2026-11'); await expect(info).toContainText('OpenAI 兼容')
+    await expect(info.locator('.model-picker-detail__capabilities dt')).toHaveText(['思考', '图片理解', '视频', '音频'])
+    await expect(info.locator('dl > div').filter({ has: page.getByText('图片理解', { exact: true }) })).toHaveText('图片理解不支持')
+    await expect(info.locator('dl > div').filter({ has: page.getByText('思考', { exact: true }) })).toHaveText('思考支持')
+    await expect(info.locator('dl > div').filter({ has: page.getByText('音频', { exact: true }) })).toHaveText('音频未声明')
+    await expect(info).not.toContainText('工具调用'); await expect(info).not.toContainText(alphaId); await expect(info).not.toContainText('fixture-secret')
+    await info.hover()
+    await page.waitForTimeout(220); await expect(info).toBeVisible()
+    await page.keyboard.press('Escape'); await expect(info).toHaveCount(0); await expect(menu()).toBeVisible()
+    await closePicker(); await expect(trigger).toBeFocused()
+
+    await page.keyboard.press('ArrowDown'); await expect(alpha).toBeFocused(); await expect(detail('深度推理')).toBeVisible()
+    await page.keyboard.press('ArrowDown'); await expect(beta).toBeFocused()
+    await expect(detail('轻快写作')).toBeVisible(); await expect(detail('深度推理')).toHaveCount(0)
+    await expect(menu().getByRole('menu')).toHaveAttribute('data-keyboard-navigation', 'true')
+    await page.keyboard.press('Enter'); await expect(menu()).toHaveCount(0); await expect(page.locator('.hover-detail')).toHaveCount(0)
+    await expect(trigger).toBeFocused(); await expect(trigger.locator('.select__value')).toHaveText('轻快写作')
+    await expect.poll(() => selection(sessionId)).toEqual({ modelId: betaId, anchorRunId: `root-${sessionId}` })
+    await openPicker('work'); await expect(beta).toHaveAttribute('aria-current', 'true')
+    await expect(menu().locator('.select__item[aria-current="true"]')).toHaveCount(1)
+    await closePicker()
   })
 
-  test('深浅色详情优先侧置，窄窗口自动避让且底部操作并排可见', async ({}, testInfo) => {
-    for (const [appearance, mode] of [['light', 'work'], ['dark', 'work']] as const) {
-      await setWindow(1440, 960); await setAppearance(appearance, mode)
-      for (const [width, height] of [[1440, 960], [640, 700]] as const) {
-        await setWindow(width, height); await openPicker(mode)
-        await options().filter({ has: page.getByText('深度推理', { exact: true }) }).hover()
-        const info = detail('深度推理'); await expect(info).toBeVisible(); await assertFooter()
+  test('深浅色和窄窗口中的长列表不盖住触发器，侧边详情自动避让且命令始终可见', async ({}, testInfo) => {
+    const longName = '长模型名称'.repeat(12), longProvider = 'long-gateway-name-'.repeat(4) + 'fixture'
+    catalog = [...configuredModels, model('long-record', 'long-model', longName, `gateway:${longProvider}`),
+      ...Array.from({ length: 20 }, (_, i) => model(`row-${i}`, `model-${i}`, `目录模型 ${i + 1}`, 'custom'))]
+    const settings = await manageModels('work')
+    await settings.getByRole('button', { name: '刷新', exact: true }).click()
+    await expect(settings.getByRole('button', { name: `测试网关模型 ${longName}`, exact: true })).toBeVisible()
+    await closeSettings('work')
+
+    for (const appearance of ['light', 'dark'] as const) {
+      await setWindow(1440, 960); await setAppearance(appearance, 'work')
+      for (const [width, height] of [[1440, 960], [640, 600]] as const) {
+        await setWindow(width, height)
+        const trigger = await openPicker('work')
+        const panel = menu().getByRole('menu'), list = panel.locator('.select__options')
+        await expect(options()).toHaveCount(catalog.length)
+        await assertFooter()
+        const name = list.getByRole('menuitem', { name: `${longName} gateway:${longProvider}`, exact: true })
+        const truncation = await name.evaluate(row => {
+          const head = row.querySelector<HTMLElement>('.select__item-head')!, desc = row.querySelector<HTMLElement>('.select__item-desc')!
+          return { name: head.scrollWidth > head.clientWidth && getComputedStyle(head).textOverflow === 'ellipsis',
+            provider: desc.scrollWidth > desc.clientWidth && getComputedStyle(desc).textOverflow === 'ellipsis' }
+        })
+        expect(truncation).toEqual({ name: true, provider: true })
+        const [bounds, anchor] = await Promise.all([menu().boundingBox(), trigger.boundingBox()])
+        if (!bounds || !anchor) throw new Error('Missing menu or trigger geometry')
+        expect(bounds.x).toBeGreaterThanOrEqual(0); expect(bounds.x + bounds.width).toBeLessThanOrEqual(width)
+        expect(bounds.y).toBeGreaterThanOrEqual(0); expect(bounds.y + bounds.height).toBeLessThanOrEqual(height)
+        expect(bounds.y + bounds.height <= anchor.y || bounds.y >= anchor.y + anchor.height).toBe(true)
+        const alpha = list.getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true })
+        await alpha.hover()
+        const info = detail('深度推理'); await expect(info).toBeVisible()
         const geometry = await info.evaluate(element => {
           const rect = (node: Element) => { const r = node.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width } }
           return { detail: rect(element), menu: rect(document.querySelector('.model-select-menu .select__panel')!),
             side: element.getAttribute('data-placement'), width: innerWidth, height: innerHeight, overflow: element.scrollWidth - element.clientWidth }
         })
-        for (const bounds of [geometry.detail, geometry.menu]) {
-          expect(bounds.left).toBeGreaterThanOrEqual(0); expect(bounds.right).toBeLessThanOrEqual(geometry.width)
-          expect(bounds.top).toBeGreaterThanOrEqual(0); expect(bounds.bottom).toBeLessThanOrEqual(geometry.height)
+        for (const box of [geometry.detail, geometry.menu]) {
+          expect(box.left).toBeGreaterThanOrEqual(0); expect(box.right).toBeLessThanOrEqual(geometry.width)
+          expect(box.top).toBeGreaterThanOrEqual(0); expect(box.bottom).toBeLessThanOrEqual(geometry.height)
         }
         expect(geometry.overflow).toBeLessThanOrEqual(1)
         if (geometry.width - geometry.menu.right - 14 >= geometry.detail.width) {
@@ -308,9 +338,16 @@ test.describe.serial('模型选择器', () => {
         } else if (geometry.menu.left - 14 >= geometry.detail.width) {
           expect(geometry.side).toBe('left'); expect(geometry.detail.right).toBeLessThan(geometry.menu.left)
         } else expect(['above', 'below']).toContain(geometry.side)
-        const screenshot = testInfo.outputPath(`model-picker-${mode}-${appearance}-${width}.png`)
+        const screenshot = testInfo.outputPath(`model-menu-${appearance}-${width}.png`)
         await page.screenshot({ path: screenshot, animations: 'disabled' })
-        await testInfo.attach(`${mode}-${appearance}-${width}`, { path: screenshot, contentType: 'image/png' })
+        await testInfo.attach(`${appearance}-${width}`, { path: screenshot, contentType: 'image/png' })
+        const footerOffset = () => panel.evaluate(el =>
+          el.querySelector('.select__actions')!.getBoundingClientRect().top - el.getBoundingClientRect().top)
+        const before = await footerOffset()
+        await list.evaluate(el => { el.scrollTop = el.scrollHeight })
+        await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+        expect(Math.abs(await footerOffset() - before)).toBeLessThan(1)
+        await assertFooter()
         await closePicker()
       }
     }

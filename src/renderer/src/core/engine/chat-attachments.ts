@@ -1,4 +1,4 @@
-import { isImageAssetLocator } from '../../../../shared/final-result'
+import { isImageAssetLocator, isImageSourceAttachment } from '../../../../shared/final-result'
 import type { ChatAttachment } from './useChat'
 
 export function isImageAttachment(file: { type?: unknown } | null | undefined): boolean {
@@ -21,6 +21,9 @@ export function displayHistoryAttachments(value: unknown): ChatAttachment[] {
       type,
       size: typeof file.size === 'number' && Number.isFinite(file.size) && file.size >= 0 ? file.size : 0,
       ...(isImageAssetLocator(file.sourceImage) ? { sourceImage: file.sourceImage } : {}),
+      ...(isImageSourceAttachment(file.sourceAttachment)
+        ? { sourceAttachment: { messageId: file.sourceAttachment.messageId, attachmentId: file.sourceAttachment.attachmentId } }
+        : {}),
       ...(typeof file.attachmentId === 'string' && file.attachmentId ? { attachmentId: file.attachmentId } : {}),
       ...(typeof file.referenceLabel === 'string' && file.referenceLabel ? { referenceLabel: file.referenceLabel } : {})
     }]

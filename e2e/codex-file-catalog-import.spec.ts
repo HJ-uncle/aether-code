@@ -1,6 +1,6 @@
 /** A file chosen in the real desktop grants one Codex config and its relative model catalog.
- * Check the visible choices, the saved subset and one actual Work turn, before/after restarting
- * the owned engine. Every provider request terminates at this test's loopback HTTP server. */
+ * Check selection, replacement, removal and one Work turn with a restarted desktop and owned
+ * engine. Every provider request terminates at this test's loopback HTTP server. */
 import { expect, test, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -145,16 +145,52 @@ async function verify(source: 'sample' | 'field', catalog: Catalog, info: TestIn
         await group().getByRole('checkbox').last().scrollIntoViewIfNeeded()
         await preview().screenshot({ path: info.outputPath('field-catalog-preview-last.png') })
       }
-      await saveSubset(catalog.choices, pick, source === 'sample' ? '已导入 1 个新模型' : /已导入 1 个新模型.*1 个模型已存在/)
+      await saveSubset(catalog.choices, pick, source === 'sample' ? '已导入 1 个新模型' : /已导入 1 个新模型.*已确认 1 个已有模型/)
     })
     const saved = await gatewayModels(page!); expect(saved.map(row => row.modelId).sort()).toEqual([...pick].sort())
     expect(new Set(saved.map(row => row.gatewayId)).size).toBe(1); expect(saved.every(row => row.baseUrl === origin)).toBe(true)
     if (source === 'field') expect(saved.find(row => row.modelId === active)?.id).toBe(originalId)
-    await test.step('完全重启后选择原文件，仍列出未保存的模型，同一子集不重复导入', async () => {
+    const savedRow = (row: Choice) => settings.getByRole('group', { name: `网关模型 ${row.display}（codex-custom）`, exact: true })
+    const activeChoice = catalog.choices.find(row => row.slug === active)!
+    const thirdChoice = catalog.choices.find(row => row.slug === sampleThird)!
+    let engineCatalog = saved
+    if (source === 'sample') await test.step('覆盖同一网关的旧模型，并手动移除另一条，不改动保留模型和引擎记录', async () => {
+      await openConfig(config)
+      await saveSubset(catalog.choices, [active, alternative.slug, sampleThird], '已导入 2 个新模型')
+      await expect(savedRow(activeChoice)).toBeVisible()
+      await expect(savedRow(thirdChoice)).toBeVisible()
+      engineCatalog = await gatewayModels(page)
+      expect(engineCatalog.find(row => row.modelId === alternative.slug)?.id).toBe(saved[0].id)
+
+      await openConfig(config)
+      await bySlug(group(), active).uncheck()
+      await preview().getByRole('checkbox', { name: '覆盖旧网关 codex-custom', exact: true }).check()
+      await trust().check()
+      await preview().getByRole('button', { name: '导入并覆盖', exact: true }).click()
+      await expect(preview()).toHaveCount(0)
+      await expect(settings.getByRole('status').filter({ hasText: '移除 1 个旧模型' })).toBeVisible()
+      await expect(savedRow(activeChoice)).toHaveCount(0)
+      await expect(savedRow(alternative)).toBeVisible()
+
+      await savedRow(thirdChoice).getByRole('button', { name: `删除网关模型 ${thirdChoice.display}`, exact: true }).click()
+      await page.getByRole('dialog', { name: '删除网关模型', exact: true }).getByRole('button', { name: '删除', exact: true }).click()
+      await expect(savedRow(thirdChoice)).toHaveCount(0)
+      expect(await gatewayModels(page)).toEqual(engineCatalog)
+    })
+    await test.step('完全重启后，同一子集不重复导入，移除的模型仍不显示', async () => {
       await app!.close(); app = undefined; const restarted = await launch(); expect(restarted).not.toBe(firstInstance)
-      expect(await gatewayModels(page)).toEqual(saved); const before = choosers
+      expect(await gatewayModels(page)).toEqual(engineCatalog); const before = choosers
+      await expect(savedRow(alternative)).toBeVisible()
+      if (source === 'sample') {
+        await expect(savedRow(activeChoice)).toHaveCount(0)
+        await expect(savedRow(thirdChoice)).toHaveCount(0)
+      }
       await openConfig(config); await checkPreview(); expect(choosers - before).toBe(1)
-      await saveSubset(catalog.choices, pick, `${pick.length} 个模型已存在，未重复添加。`); expect(await gatewayModels(page)).toEqual(saved); expect(calls).toEqual([])
+      if (source === 'sample') {
+        await expect(bySlug(group(), active)).not.toBeChecked()
+        await expect(bySlug(group(), sampleThird)).not.toBeChecked()
+      }
+      await saveSubset(catalog.choices, pick, `已确认 ${pick.length} 个已有模型。`); expect(await gatewayModels(page)).toEqual(engineCatalog); expect(calls).toEqual([])
       await settings.screenshot({ path: info.outputPath(`${source}-reimported.png`) })
     })
     await test.step('Work 选择非默认项，核对本机上游的实际模型和会话回执', async () => {

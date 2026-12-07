@@ -205,6 +205,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const kind = scope.source.mode === 'remote' ? 'remote-session' : root ? 'local-workspace' : 'local-scratch'
     return { scope: structuredClone(scope), kind, path: name, name: file.name, mime: file.type, bytes: bytes.length, receiptId: randomUUID(), sha256,
       ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
+      ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
       ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
       ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}) }
   }
@@ -418,6 +419,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       name: file.kind === 'local-workspace' ? join(envelope.workspace.identity, file.path) : file.path, type: file.mime,
       displayName: file.name, size: file.bytes,
       ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
+      ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
       ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
       ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {})
     }))

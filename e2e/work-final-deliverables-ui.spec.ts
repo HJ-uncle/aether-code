@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import pptxgen from 'pptxgenjs'
@@ -31,12 +32,31 @@ const nonOfficeIds = ['tiny', 'landscape', 'portrait', 'broken'] as const
 type AssetId = keyof typeof names
 type Asset = { name: string; bytes: Buffer; mimeType: string; kind: 'file' | 'image' }
 const assets = new Map<string, Asset>()
-const errors: string[] = [], reads: string[] = [], mutations: string[] = []
+const errors: string[] = [], reads: string[] = [], thumbnailReads: string[] = [], mutations: string[] = []
 const audioJobId = 'published-audio-detail', audioPrompt = '用温和、清晰的语气朗读分镜旁白。'
 const jobReads: string[] = []
 let waitForAudioBytes: Promise<void> | undefined, waitForAudioJob: Promise<void> | undefined
 const temporarilyUnavailable = new Set<string>()
+const temporarilyUnavailableThumbnails = new Set<string>()
 const mediaRetryGates = new Map<string, Promise<void>>()
+const thumbnailCache = new Map<string, { bytes: Buffer; mimeType: string; width: number; height: number; thumbWidth: number; thumbHeight: number }>()
+
+async function buildFixtureThumbnail(assetId: string, asset: Asset): Promise<{ bytes: Buffer; mimeType: string; width: number; height: number; thumbWidth: number; thumbHeight: number }> {
+  const cached = thumbnailCache.get(assetId)
+  if (cached) return cached
+  const image = await loadImage(asset.bytes)
+  const width = image.width, height = image.height
+  const scale = Math.min(1, 512 / Math.max(width, height))
+  const thumbWidth = Math.max(1, Math.round(width * scale))
+  const thumbHeight = Math.max(1, Math.round(height * scale))
+  const canvas = createCanvas(thumbWidth, thumbHeight)
+  canvas.getContext('2d').drawImage(image, 0, 0, thumbWidth, thumbHeight)
+  const encoded = await canvas.encode('webp', 82)
+  canvas.width = 1; canvas.height = 1
+  const built = { bytes: encoded, mimeType: 'image/webp', width, height, thumbWidth, thumbHeight }
+  thumbnailCache.set(assetId, built)
+  return built
+}
 const run: RootRun = { schemaVersion: 1, runId: 'final-delivery-run', sessionId, turnId: 'final-delivery-turn',
   userMessageId: 'final-delivery-user', assistantMessageId: 'final-delivery-answer', seq: 1, version: 2,
   status: 'succeeded', modelId, pending: [], workspacePaths: [], createdAt: now, updatedAt: now + 100, finishedAt: now + 100 }
@@ -107,6 +127,30 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (request.method !== 'GET' && !['/api/v1/workspace/bind', '/api/v1/chat/admission/receipt'].includes(path)) {
     mutations.push(`${request.method} ${path}`); throw new Error(`Preview must not mutate ${path}`)
+  }
+  if (path === '/api/v1/conversation/result-asset/thumbnail') {
+    const assetId = url.searchParams.get('assetId') ?? '', asset = assets.get(assetId)
+    if (!asset || id !== sessionId || url.searchParams.get('runId') !== run.runId) throw new Error('Foreign or unknown result thumbnail')
+    thumbnailReads.push(assetId)
+    if (temporarilyUnavailableThumbnails.has(assetId)) {
+      response.writeHead(503).end(JSON.stringify({ code: 50300, message: '测试：缩略图暂时无法读取', data: null }))
+      return
+    }
+    try {
+      const thumb = await buildFixtureThumbnail(assetId, asset)
+      response.writeHead(200, {
+        'content-type': thumb.mimeType,
+        'cache-control': 'private, no-store',
+        'x-content-type-options': 'nosniff',
+        'x-image-width': String(thumb.width),
+        'x-image-height': String(thumb.height),
+        'x-thumb-width': String(thumb.thumbWidth),
+        'x-thumb-height': String(thumb.thumbHeight)
+      }).end(thumb.bytes)
+    } catch {
+      response.writeHead(422).end(JSON.stringify({ code: 42200, message: '图片缩略图无法解码', data: null }))
+    }
+    return
   }
   if (path === '/api/v1/conversation/result-asset') {
     const assetId = url.searchParams.get('assetId') ?? '', asset = assets.get(assetId)
@@ -926,6 +970,25 @@ test.describe.serial('Work 最终交付附件列表', () => {
         await card.getByRole('button', { name: `播放${type}：${item.name}`, exact: true }).click()
         await expect.poll(() => player.evaluate(el => (el as HTMLMediaElement).currentTime)).toBeGreaterThan(0.1)
       }
+
+      const canvasViewport = canvas.getByTestId('ai-canvas-viewport')
+      const tools = canvas.getByRole('group', { name: '画布工具', exact: true })
+      const readToolRing = () => tools.evaluate(el => {
+        const style = getComputedStyle(el)
+        return { borderColor: style.borderColor, boxShadow: style.boxShadow }
+      })
+      const idleRing = await readToolRing()
+      await page.keyboard.press('Escape')
+      await expect(canvasViewport).toBeFocused()
+      await expect.poll(() => canvasViewport.evaluate(el => ({
+        focusVisible: el.matches(':focus-visible'),
+        outlineStyle: getComputedStyle(el).outlineStyle
+      }))).toEqual({ focusVisible: true, outlineStyle: 'none' })
+      expect(await readToolRing()).toEqual(idleRing)
+      await page.keyboard.press('v')
+      await expect(canvas.getByTestId('canvas-mode-select')).toHaveAttribute('aria-pressed', 'true')
+      await page.keyboard.press('h')
+      await expect(canvas.getByTestId('canvas-mode-pan')).toHaveAttribute('aria-pressed', 'true')
     } finally {
       for (const release of releases) release()
       for (const { item } of entries) {
@@ -937,13 +1000,84 @@ test.describe.serial('Work 最终交付附件列表', () => {
     }
   })
 
-  test('画布缩放切换轮廓、缩略图和原图；拖动中连线跟随，未编辑另存保留原始字节', async () => {
+  test('画布快捷键速查浮层支持按钮与 ? 呼出，Esc 不清选中并按来源归还焦点', async () => {
+    await closeWorkspace()
+    const before = result
+    const target = before.items.find(item => item.id === 'landscape')!
+    try {
+      result = { ...before, presentation: 'generated-image', items: [target] }
+      await page.reload()
+      await showCanvas(page)
+      const canvas = canvasRegion(page)
+      const surface = canvasViewport(page)
+      const trigger = canvas.getByTestId('canvas-shortcuts-button')
+      const popover = page.getByTestId('canvas-shortcuts-popover')
+      const card = canvas.getByRole('group', { name: `图片：${target.name}`, exact: true })
+      await expect.poll(() => card.locator('img').evaluate(el => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0)).toBe(true)
+
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await trigger.click()
+      await expect(popover).toBeVisible()
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      await expect(popover.getByRole('heading', { name: '视图与导航', exact: true })).toBeVisible()
+      await expect(popover.getByRole('heading', { name: '选择与编排', exact: true })).toBeVisible()
+      await expect(popover.getByRole('heading', { name: '卡片与媒体', exact: true })).toBeVisible()
+      await expect(popover.getByRole('button', { name: '关闭画布快捷键', exact: true })).toBeFocused()
+
+      await page.keyboard.press('Escape')
+      await expect(popover).toHaveCount(0)
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await expect(trigger).toBeFocused()
+
+      await card.focus()
+      await expect(card).toHaveClass(/is-selected/)
+      await page.keyboard.press('?')
+      await expect(popover).toBeVisible()
+      await expect(popover.getByRole('button', { name: '关闭画布快捷键', exact: true })).toBeFocused()
+
+      await page.keyboard.press('Escape')
+      await expect(popover).toHaveCount(0)
+      await expect(card).toBeFocused()
+      await expect(card).toHaveClass(/is-selected/)
+
+      await page.keyboard.press('?')
+      await expect(popover).toBeVisible()
+      await page.keyboard.press('?')
+      await expect(popover).toHaveCount(0)
+      await expect(card).toBeFocused()
+      await expect(card).toHaveClass(/is-selected/)
+
+      await canvas.getByRole('button', { name: '添加便签', exact: true }).click()
+      const note = canvas.locator('[data-canvas-node="note"]').last()
+      const noteInput = note.locator('textarea')
+      await expect(noteInput).toBeFocused()
+      await page.keyboard.type('要改成夜景?')
+      await expect(noteInput).toHaveValue('要改成夜景?')
+      await expect(popover).toHaveCount(0)
+
+      await trigger.click()
+      await expect(popover).toBeVisible()
+      const viewBox = (await surface.boundingBox())!
+      await page.mouse.click(viewBox.x + 20, viewBox.y + viewBox.height - 20)
+      await expect(popover).toHaveCount(0)
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+      await note.focus()
+      await page.keyboard.press('Delete')
+      await expect(canvas.locator('[data-canvas-node="note"]')).toHaveCount(0)
+    } finally {
+      result = before
+    }
+  })
+
+  test('画布普通浏览与放大只加载缩略图，仅点击查看原图读取原件；缩略图失败可单独重试，未编辑另存保留原始字节', async () => {
     await closeWorkspace()
     const before = result
     const input = before.items.find(item => item.id === 'portrait')!
     const output = { ...before.items.find(item => item.id === 'landscape')!, imageFrame: { index: 1, prompt: '使用竖图作参考', inputAssetIds: [input.assetId] } }
     const invalid = { ...before.items.find(item => item.id === 'broken')!, imageFrame: { index: 2, prompt: '输出无法解码的完整资产', inputAssetIds: [] } }
     try {
+      const readsBefore = reads.length
       result = { ...before, presentation: 'generated-image', items: [output, invalid], imageInputs: [input] }
       await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000))
       await page.reload(); await showCanvas(page)
@@ -985,27 +1119,44 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(edge).toHaveCount(1)
       await expect(inspector).toBeHidden(); await expect(surface).toBeFocused()
 
+      // 拉近放大画布后仍保持缩略图，不自动拉取原图
       await zoomTo(main, 385)
-      await imageSize(main, 'original', 640, 360)
+      await imageSize(main, 'thumbnail', 512, 288)
+      expect(reads.slice(readsBefore)).toEqual([])
       const r = (await main.boundingBox())!, viewport = (await surface.boundingBox())!
       await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2)
       await page.mouse.wheel(r.x + r.width - viewport.x + 50, 0)
       await expect(main).toHaveAttribute('tabindex', '-1')
       await expect(main.locator('button')).toHaveCount(0)
       await imageSize(main, 'thumbnail', 512, 288)
+      expect(reads.slice(readsBefore)).toEqual([])
 
+      // 只有点击「查看原图」才读取这一张的原件，且另存字节与原件 SHA-256 一致
       await fit.click(); await zoomTo(main, 230)
       await main.getByRole('button', { name: `查看原图：${output.name}`, exact: true }).click()
       const dialog = page.getByRole('dialog', { name: output.name, exact: true })
       await expect(dialog.locator('.image-editor__surface > img')).toBeVisible()
+      await expect.poll(() => dialog.locator('.image-editor__surface > img').evaluate(img => {
+        const image = img as HTMLImageElement
+        return [image.naturalWidth, image.naturalHeight]
+      })).toEqual([640, 360])
+      expect(reads.slice(readsBefore)).toEqual([output.assetId])
       const saved = join(downloadDirectory, output.name)
       await dialog.getByRole('button', { name: '另存为', exact: true }).click()
       await expect.poll(() => existsSync(saved) ? hash(readFileSync(saved)) : null).toBe(output.sha256)
       await page.keyboard.press('Escape'); await expect(dialog).toHaveCount(0)
 
+      // 缩略图失败时显示重试入口，点击重试仅重拉缩略图而不回退读原图
+      await page.keyboard.press('Escape')
       await fit.click(); await zoomTo(broken, 385)
       await expect(broken.getByRole('status')).toContainText('图片暂时无法显示')
-      await expect(broken.getByRole('button', { name: '重新加载图片', exact: true })).toBeEnabled()
+      const thumbRetriesBefore = thumbnailReads.filter(id => id === invalid.assetId).length
+      const brokenRetry = broken.getByRole('button', { name: '重新加载图片', exact: true })
+      await expect(brokenRetry).toBeEnabled()
+      await brokenRetry.click()
+      await expect.poll(() => thumbnailReads.filter(id => id === invalid.assetId).length).toBeGreaterThan(thumbRetriesBefore)
+      expect(reads.slice(readsBefore)).toEqual([output.assetId])
+      await page.keyboard.press('Escape')
       await fit.click()
 
       const world = surface.locator('.session-canvas__world')
@@ -1163,9 +1314,13 @@ test.describe.serial('Work 最终交付附件列表', () => {
     await expect(main).toHaveCount(1); await expect(main).toHaveAttribute('data-final-result-item', last.id)
     await expect(main.getByText(`${count} / ${count}`, { exact: true })).toBeVisible()
     await expect(main.getByText(`${width} × ${height}`, { exact: true })).toBeVisible()
+    const readsBeforeGallery = reads.length
     const screenshot = info.outputPath('final-delivery-large-gallery.png')
     await delivery.screenshot({ path: screenshot, animations: 'disabled' })
     await info.attach('28 张图片的交付图集', { path: screenshot, contentType: 'image/png' })
+    // 会话图集浏览和切换期间只读缩略图，不触发任何原图读取
+    expect(reads.slice(readsBeforeGallery)).toEqual([])
+    expect(reads.filter(id => id.startsWith('gallery-'))).toEqual([])
 
     await main.getByRole('button', { name: `查看原图：${last.name}`, exact: true }).click()
     const viewer = page.getByRole('dialog', { name: last.name, exact: true })
@@ -1178,7 +1333,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       ctx.drawImage(element, 0, 0, 1, 1)
       return { size: [element.naturalWidth, element.naturalHeight], rgba: [...ctx.getImageData(0, 0, 1, 1).data] }
     })).toEqual({ size: [width, height], rgba: [count, 132, 156, 255] })
-    expect(reads).toContain(last.assetId)
+    expect(reads.filter(id => id.startsWith('gallery-'))).toEqual([last.assetId])
     await page.keyboard.press('Escape'); await expect(viewer).toHaveCount(0)
   })
 })

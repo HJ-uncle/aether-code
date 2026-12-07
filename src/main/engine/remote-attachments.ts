@@ -1,10 +1,10 @@
-import { isImageAssetLocator, type ImageAssetLocator } from '../../shared/final-result'
+import { isImageAssetLocator, isImageSourceAttachment, type ImageAssetLocator, type ImageSourceAttachment } from '../../shared/final-result'
 import { randomUUID } from 'node:crypto'
 import type { EngineSnapshot } from '../../shared/ipc'
 
 type Target = Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
 interface UploadedAttachment { sessionId: string; target: string; path: string; type: string }
-interface RequestAttachment { sourceImage?: ImageAssetLocator; name: string; type: string; attachmentId?: string; referenceLabel?: string; displayName?: string; size?: number }
+interface RequestAttachment { sourceImage?: ImageAssetLocator; sourceAttachment?: ImageSourceAttachment; name: string; type: string; attachmentId?: string; referenceLabel?: string; displayName?: string; size?: number }
 const uploaded = new Map<string, UploadedAttachment>()
 const targetKey = (target: Target): string => JSON.stringify([target.mode, target.baseUrl, target.instanceId, target.accountId ?? null])
 
@@ -22,6 +22,9 @@ export function remoteAttachmentsForRequest(input: unknown, target: Target, sess
     const candidate = value as Record<string, unknown>
     const metadata = {
       ...(isImageAssetLocator(candidate.sourceImage) ? { sourceImage: candidate.sourceImage } : {}),
+      ...(isImageSourceAttachment(candidate.sourceAttachment)
+        ? { sourceAttachment: { messageId: candidate.sourceAttachment.messageId, attachmentId: candidate.sourceAttachment.attachmentId } }
+        : {}),
       ...(typeof candidate.attachmentId === 'string' && candidate.attachmentId && candidate.attachmentId.length <= 4096 ? { attachmentId: candidate.attachmentId } : {}),
       ...(typeof candidate.referenceLabel === 'string' && candidate.referenceLabel && candidate.referenceLabel.length <= 512 ? { referenceLabel: candidate.referenceLabel } : {}),
       ...(typeof candidate.displayName === 'string' && candidate.displayName.length <= 512 ? { displayName: candidate.displayName } : {}),

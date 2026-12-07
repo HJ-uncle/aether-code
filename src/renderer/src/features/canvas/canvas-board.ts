@@ -111,11 +111,6 @@ const sameImage = (a: FinalResult, b: FinalResult): boolean => a.runId === b.run
 const hash = (value: string): string => value.replace(/^sha256:/i, '').toLowerCase()
 const sameAssetContent = (a: FinalResultItem, b: FinalResultItem): boolean => a.size === b.size && a.mimeType === b.mimeType && hash(a.sha256) === hash(b.sha256)
 
-function inputOrigin(asset: FinalResultItem): Pick<CanvasImage, 'upstream' | 'sourceAttachment'> {
-  if (asset.sourceImage) return { upstream: asset.sourceImage }
-  return asset.sourceAttachment ? { sourceAttachment: asset.sourceAttachment } : {}
-}
-
 function attachmentKey(sessionId: string, binding: ImageSourceAttachment | undefined, asset: FinalResultItem): string | undefined {
   if (!binding) return undefined
   return 'attachment:' + JSON.stringify([sessionId, binding.messageId, binding.attachmentId, asset.size, asset.mimeType, hash(asset.sha256)])
@@ -125,16 +120,22 @@ function attachmentNodeKey(node: CanvasImage): string | undefined {
   return node.input && !node.upstream ? attachmentKey(node.result.sessionId, node.sourceAttachment, node.result.items[0]) : undefined
 }
 
-function inputAttachmentKey(result: FinalResult, input: FinalResultItem): string | undefined {
-  return input.sourceImage ? undefined : attachmentKey(result.sessionId, input.sourceAttachment, input)
+function uniqueResultAttachmentBinding(result: FinalResult, input: FinalResultItem): ImageSourceAttachment | undefined {
+  if (input.sourceImage || !input.sourceAttachment) return undefined
+  const { messageId, attachmentId } = input.sourceAttachment
+  const duplicate = (result.imageInputs ?? []).some(other => other.assetId !== input.assetId && !other.sourceImage &&
+    other.sourceAttachment?.messageId === messageId && other.sourceAttachment.attachmentId === attachmentId)
+  return duplicate ? undefined : input.sourceAttachment
 }
 
-function hiddenInput(hidden: ReadonlySet<string>, result: FinalResult, input: FinalResultItem, receipts: ReadInputReceipts): boolean {
-  if (!hidden.size) return false
-  const source = input.sourceImage
-  if (hidden.has(locatorKey(result.runId, input.assetId)) || (source && hidden.has(locatorKey(source.runId, source.assetId)))) return true
-  const attachment = referenceAttachmentKey(result, input, receipts)
-  return attachment !== undefined && hidden.has(attachment)
+function inputAttachmentKey(result: FinalResult, input: FinalResultItem): string | undefined {
+  return attachmentKey(result.sessionId, uniqueResultAttachmentBinding(result, input), input)
+}
+
+function inputOrigin(asset: FinalResultItem, result?: FinalResult): Pick<CanvasImage, 'upstream' | 'sourceAttachment'> {
+  if (asset.sourceImage) return { upstream: asset.sourceImage }
+  const binding = result ? uniqueResultAttachmentBinding(result, asset) : asset.sourceAttachment
+  return binding ? { sourceAttachment: { messageId: binding.messageId, attachmentId: binding.attachmentId } } : {}
 }
 
 function mediaReference(result: FinalResult, item: FinalResultItem, sessionId: string): MediaReference | undefined {
@@ -280,6 +281,14 @@ function referenceAttachmentKey(result: FinalResult, input: FinalResultItem, rec
   return receipt && precedes(receipt.result, receipt.item, result) ? receipt.attachment : undefined
 }
 
+function hiddenInput(hidden: ReadonlySet<string>, result: FinalResult, input: FinalResultItem, receipts: ReadInputReceipts): boolean {
+  if (!hidden.size) return false
+  const source = input.sourceImage
+  if (hidden.has(locatorKey(result.runId, input.assetId)) || (source && hidden.has(locatorKey(source.runId, source.assetId)))) return true
+  const attachment = referenceAttachmentKey(result, input, receipts)
+  return attachment !== undefined && hidden.has(attachment)
+}
+
 /** Bytes validate a claimed source; they cannot tell us where an independently uploaded file came from. */
 function parentFor(nodes: readonly CanvasNode[], output: FinalResult, input: FinalResultItem,
   receipts = inputReceiptLookup(nodes)): CanvasImage | undefined {
@@ -420,10 +429,13 @@ function readBoard(serialized: string | null, sessionId: string): StoredBoard {
       const origin = n.input === true && record(n.upstream) && typeof n.upstream.runId === 'string' && typeof n.upstream.assetId === 'string'
         ? { runId: n.upstream.runId, assetId: n.upstream.assetId } : undefined
       const binding = n.input === true && !origin && isImageSourceAttachment(n.sourceAttachment) ? n.sourceAttachment : undefined
-      nodes.push({ ...box, kind: 'image', result: owned,
+      const imageNode: CanvasImage = { ...box, kind: 'image', result: owned,
         ...(n.input !== true && typeof n.legacyPrompt === 'string' && n.legacyPrompt.length <= 32000 ? { legacyPrompt: n.legacyPrompt } : {}),
         ...(n.input === true ? { input: true } : {}), ...(origin ? { upstream: origin } : {}),
-        ...(binding ? { sourceAttachment: { messageId: binding.messageId, attachmentId: binding.attachmentId } } : {}) })
+        ...(binding ? { sourceAttachment: { messageId: binding.messageId, attachmentId: binding.attachmentId } } : {}) }
+      const attachment = attachmentNodeKey(imageNode)
+      if (attachment && nodes.some(other => other.kind === 'image' && attachmentNodeKey(other) === attachment)) continue
+      nodes.push(imageNode)
     } else if (n.kind === 'media') {
       const result = normalizeFinalResult(n.result)
       if (result?.items.length !== 1) continue
@@ -656,13 +668,17 @@ function computeArrangedPositions(nodes: readonly CanvasNode[]): Map<string, Can
     }
     recordRanks(layers[0])
 
+    const receipts = inputReceiptLookup(nodes)
     const inputOrderHint = (parentId: string, childId: string): number => {
       const child = byId.get(childId), parent = byId.get(parentId)
       if (child?.kind !== 'image' || parent?.kind !== 'image') return 0
       const inputs = child.result.imageInputs ?? []
+      const parentAttachment = attachmentNodeKey(parent)
       const idx = inputs.findIndex(item =>
         (item.sourceImage && item.sourceImage.runId === parent.result.runId && item.sourceImage.assetId === parent.result.items[0].assetId) ||
-        (parent.input && parent.result.runId === child.result.runId && parent.result.items[0].assetId === item.assetId)
+        (parent.input && parent.result.runId === child.result.runId && parent.result.items[0].assetId === item.assetId) ||
+        (parent.input && parent.upstream && item.sourceImage && parent.upstream.runId === item.sourceImage.runId && parent.upstream.assetId === item.sourceImage.assetId) ||
+        (parentAttachment !== undefined && referenceAttachmentKey(child.result, item, receipts) === parentAttachment)
       )
       return idx >= 0 ? idx : inputs.length
     }
@@ -1046,7 +1062,11 @@ export class CanvasBoard {
   }
   private placeImage(nodes: CanvasNode[], ref: FinalResult, size?: Size, inputAsset?: FinalResultItem, hidden: ReadonlySet<string> = new Set(), preservedImages?: ReadonlyMap<string, CanvasImage>): CanvasImage {
     const ownAsset = ref.items[0]
+    const ownAttachment = inputAsset ? inputAttachmentKey(ref, inputAsset) : undefined
     let existing = nodes.find((n): n is CanvasImage => n.kind === 'image' && !!n.input === !!inputAsset && sameImage(n.result, ref))
+    if (!existing && ownAttachment) {
+      existing = nodes.find((n): n is CanvasImage => n.kind === 'image' && attachmentNodeKey(n) === ownAttachment)
+    }
     if (existing && !sameAssetContent(existing.result.items[0], ownAsset)) throw new Error('该图片的来源记录不一致，请重新打开会话成果。')
     const frameId = !inputAsset && ownAsset.imageFrame ? frameKey(ref.runId, ownAsset.imageFrame.index) : undefined
     if (!existing && frameId) {
@@ -1059,10 +1079,11 @@ export class CanvasBoard {
     }
     if (!existing && preservedImages) {
       const saved = preservedImages.get((inputAsset ? 'in:' : 'out:') + locatorKey(ref.runId, ownAsset.assetId))
+        ?? (ownAttachment ? preservedImages.get(ownAttachment) : undefined)
       if (saved && sameAssetContent(saved.result.items[0], ownAsset)) {
         existing = { kind: 'image', id: saved.id, x: saved.x, y: saved.y, width: saved.width, height: saved.height, result: ref,
           ...(saved.legacyPrompt && !inputAsset ? { legacyPrompt: saved.legacyPrompt } : {}),
-          ...(inputAsset ? { input: true as const, ...(inputAsset.sourceImage ? { upstream: inputAsset.sourceImage } : {}) } : {}) }
+          ...(inputAsset ? { input: true as const, ...inputOrigin(inputAsset, ref) } : {}) }
         nodes.push(existing)
       }
     }
@@ -1072,20 +1093,23 @@ export class CanvasBoard {
         n.upstream.assetId === ownAsset.assetId && sameAssetContent(n.result.items[0], ownAsset))
       if (proxy) {
         existing = { kind: 'image', id: proxy.id, x: proxy.x, y: proxy.y, width: proxy.width, height: proxy.height, result: ref,
-          ...(inputAsset ? { input: true as const, ...(inputAsset.sourceImage ? { upstream: inputAsset.sourceImage } : {}) } : {}) }
+          ...(inputAsset ? { input: true as const, ...inputOrigin(inputAsset, ref) } : {}) }
         nodes[nodes.indexOf(proxy)] = existing
       }
     }
     const parents: CanvasImage[] = [], inputs = ref.imageInputs ?? []
+    const receipts = inputReceiptLookup(nodes)
     for (const input of inputs) {
-      if (hidden.has(locatorKey(ref.runId, input.assetId)) || (input.sourceImage && hidden.has(locatorKey(input.sourceImage.runId, input.sourceImage.assetId)))) continue
-      let parent = parentFor(nodes, ref, input)
+      if (hiddenInput(hidden, ref, input, receipts)) continue
+      let parent = parentFor(nodes, ref, input, receipts)
       if (!parent) {
         const inputRef = imageReference(ref, input, this.sessionId, true)
         if (!inputRef) throw new Error('无法确认这张图的来源，请重新打开会话成果。')
+        const attachment = referenceAttachmentKey(ref, input, receipts)
         const savedInput = preservedImages?.get('in:' + locatorKey(ref.runId, input.assetId))
+          ?? (attachment ? preservedImages?.get(attachment) : undefined)
         if (savedInput && sameAssetContent(savedInput.result.items[0], input)) {
-          parent = { kind: 'image', input: true, ...(input.sourceImage ? { upstream: input.sourceImage } : {}),
+          parent = { kind: 'image', input: true, ...inputOrigin(input, ref),
             id: savedInput.id, x: savedInput.x, y: savedInput.y, width: savedInput.width, height: savedInput.height, result: inputRef }
         } else {
           const dimensions = { width: 210, height: 158 }, first = parents[0]
@@ -1093,7 +1117,7 @@ export class CanvasBoard {
           // Preserve the existing node's position even if the user has dragged it since pinning.
           const preferred = first ? { x: first.x, y: Math.max(...parents.map(node => node.y + node.height)) + GAP }
             : existing ? { x: existing.x - dimensions.width - LINE_GAP, y: existing.y + (existing.height - inputs.length * dimensions.height - (inputs.length - 1) * GAP) / 2 } : undefined
-          parent = { kind: 'image', input: true, ...(input.sourceImage ? { upstream: input.sourceImage } : {}), id: crypto.randomUUID(),
+          parent = { kind: 'image', input: true, ...inputOrigin(input, ref), id: crypto.randomUUID(),
             ...this.freePoint(dimensions, preferred, nodes, !!preferred), ...dimensions, result: inputRef }
         }
         nodes.push(parent)
@@ -1105,7 +1129,7 @@ export class CanvasBoard {
     const centerY = parents.reduce((sum, p) => sum + p.y + p.height / 2, 0) / Math.max(1, parents.length)
     const preferred = parents.length ? { x: Math.max(...parents.map(n => n.x + n.width)) + LINE_GAP, y: centerY - dimensions.height / 2 } : undefined
     const node: CanvasImage = existing ?? { kind: 'image', id: frameId ?? crypto.randomUUID(), ...this.freePoint(dimensions, preferred, nodes, !!preferred), ...dimensions, result: ref,
-      ...(inputAsset ? { input: true as const, ...(inputAsset.sourceImage ? { upstream: inputAsset.sourceImage } : {}) } : {}) }
+      ...(inputAsset ? { input: true as const, ...inputOrigin(inputAsset, ref) } : {}) }
     if (!existing) nodes.push(node)
     return node
   }
@@ -1137,12 +1161,13 @@ export class CanvasBoard {
       }
     }
     // Resolve outputs first: a saved copy of a reference only stands in for a missing original.
+    const receipts = inputReceiptLookup(images)
     for (const node of [...images]) {
       if (node.input) continue
       for (const input of node.result.imageInputs ?? []) {
-        if (parentFor(images, node.result, input)) continue
+        if (parentFor(images, node.result, input, receipts)) continue
         const ref = imageReference(node.result, input, this.sessionId, true)
-        if (ref) images.push({ ...previewNode(ref), input: true, ...(input.sourceImage ? { upstream: input.sourceImage } : {}) })
+        if (ref) images.push({ ...previewNode(ref), input: true, ...inputOrigin(input, node.result) })
       }
     }
     this.previewCache = { nodes, images }
@@ -1189,6 +1214,12 @@ export class CanvasBoard {
     let nodes: CanvasNode[] = []
     const droppedImages = new Map<string, CanvasImage>()
     const droppedMedia = new Map<string, CanvasMedia>()
+    const recordDroppedImage = (node: CanvasImage): void => {
+      droppedImages.set((node.input ? 'in:' : 'out:') + locatorKey(node.result.runId, node.result.items[0].assetId), node)
+      const attachment = attachmentNodeKey(node)
+      if (attachment && !droppedImages.has(attachment)) droppedImages.set(attachment, node)
+    }
+    const seenAttachments = new Set<string>()
     for (const node of state.nodes) {
       if (node.kind === 'media') {
         const known = history.observedResult(node.result.assistantMessageId)
@@ -1200,20 +1231,47 @@ export class CanvasBoard {
       }
       if (node.kind !== 'image' || node.result.presentation !== 'generated-image') { nodes.push(node); continue }
       const known = history.observedResult(node.result.assistantMessageId)
-      if (known === undefined) { nodes.push(node); continue } // A paged-out message retains its last verified card.
+      if (known === undefined) {
+        const attachment = attachmentNodeKey(node)
+        if (attachment) {
+          if (seenAttachments.has(attachment)) continue
+          seenAttachments.add(attachment)
+        }
+        nodes.push(node)
+        continue
+      } // A paged-out message retains its last verified card.
       if (known?.runId !== node.result.runId || known.presentation !== 'generated-image' || !known.items.some(item => item.kind === 'image')) {
-        droppedImages.set((node.input ? 'in:' : 'out:') + locatorKey(node.result.runId, node.result.items[0].assetId), node)
+        recordDroppedImage(node)
         continue
       }
       const asset = (node.input ? known.imageInputs : known.items)?.find(item => item.assetId === node.result.items[0].assetId)
       const ref = asset && imageReference(known, asset, this.sessionId, !!node.input)
       if (!ref || !asset || (!node.input && !isGeneratedImageOutput(known,asset)) || !sameAssetContent(node.result.items[0], ref.items[0])) {
-        droppedImages.set((node.input ? 'in:' : 'out:') + locatorKey(node.result.runId, node.result.items[0].assetId), node)
+        recordDroppedImage(node)
         continue
       }
-      const upstream = node.input ? asset?.sourceImage : undefined
-      nodes.push(JSON.stringify(node.result) === JSON.stringify(ref) && JSON.stringify(node.upstream) === JSON.stringify(upstream)
-        ? node : { ...node, result: ref, upstream })
+      const origin = node.input ? inputOrigin(asset, known) : {}
+      const updated: CanvasImage = JSON.stringify(node.result) === JSON.stringify(ref) &&
+        JSON.stringify(node.upstream) === JSON.stringify(origin.upstream) &&
+        JSON.stringify(node.sourceAttachment) === JSON.stringify(origin.sourceAttachment)
+        ? node
+        : {
+            ...node,
+            result: ref,
+            ...(origin.upstream ? { upstream: origin.upstream } : { upstream: undefined }),
+            ...(origin.sourceAttachment ? { sourceAttachment: origin.sourceAttachment } : { sourceAttachment: undefined })
+          }
+      if (!updated.upstream) delete updated.upstream
+      if (!updated.sourceAttachment) delete updated.sourceAttachment
+      const attachment = attachmentNodeKey(updated)
+      if (attachment) {
+        if (seenAttachments.has(attachment)) {
+          recordDroppedImage(updated)
+          continue
+        }
+        seenAttachments.add(attachment)
+      }
+      nodes.push(updated)
     }
     const loaded = [...history.values()].filter(result => result.sessionId === this.sessionId)
       .sort((a, b) => a.publishedAt - b.publishedAt || (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0))
@@ -1294,11 +1352,12 @@ export class CanvasBoard {
     const sources = loadedImageSources(loaded, this.sessionId), queue = [ref], visited = new Set([locatorKey(ref.runId, ref.items[0].assetId)])
     for (let i = 0; i < queue.length; i++) {
       const child = queue[i]
+      const receipts = inputReceiptLookup(nodes)
       for (const input of child.imageInputs ?? []) {
         const origin = input.sourceImage
         if (!origin) continue
         const key = locatorKey(origin.runId, origin.assetId), source = sources.get(key)
-        if (!source || visited.has(key) || hidden.has(key) || hidden.has(locatorKey(child.runId, input.assetId)) || !precedes(source.publication, source.asset, child) || !sameAssetContent(source.asset, input)) continue
+        if (!source || visited.has(key) || hiddenInput(hidden, child, input, receipts) || !precedes(source.publication, source.asset, child) || !sameAssetContent(source.asset, input)) continue
         visited.add(key)
         const parent = imageReference(source.publication, source.asset, this.sessionId, source.input)
         if (!parent || nodes.some(n => n.kind === 'image' && sameImage(n.result, parent) && !sameAssetContent(n.result.items[0], source.asset))) continue
@@ -1371,6 +1430,8 @@ export class CanvasBoard {
       if (node.kind === 'image') {
         hidden.add(locatorKey(node.result.runId, node.result.items[0].assetId))
         if (node.upstream) hidden.add(locatorKey(node.upstream.runId, node.upstream.assetId))
+        const attachment = attachmentNodeKey(node)
+        if (attachment) hidden.add(attachment)
       }
     }
     const nextNodes = state.nodes.filter(n => !removedSet.has(n.id))
@@ -1400,15 +1461,34 @@ export class CanvasBoard {
         }
         seenMedia.add(key)
       } else if (node.kind === 'image') {
+        const attachment = attachmentNodeKey(node)
         if (node.result.presentation === 'generated-image') {
           const known = this.projection?.observedResult(node.result.assistantMessageId)
           const asset = (node.input ? known?.imageInputs : known?.items)?.find(item => item.assetId === node.result.items[0].assetId)
-          if (known !== undefined && (known?.runId !== node.result.runId || !known.items.some(item => item.kind === 'image') || !asset || !sameAssetContent(asset, node.result.items[0]))) {
-            continue
+          const carrierValid = known === undefined || Boolean(known && known.runId === node.result.runId && known.items.some(item => item.kind === 'image') && asset && sameAssetContent(asset, node.result.items[0]))
+          if (!carrierValid) {
+            // If the original carrier run was withdrawn, a shared attachment card can still be restored
+            // under a surviving publication that references the same verified sourceAttachment.
+            let rebound: CanvasImage | undefined
+            if (attachment && this.projection) {
+              for (const pub of this.projection.values()) {
+                if (pub.sessionId !== this.sessionId || pub.presentation !== 'generated-image') continue
+                const surviving = pub.imageInputs?.find(item => inputAttachmentKey(pub, item) === attachment)
+                const ref = surviving && imageReference(pub, surviving, this.sessionId, true)
+                if (surviving && ref && sameAssetContent(surviving, node.result.items[0])) {
+                  rebound = { ...node, result: ref, ...inputOrigin(surviving, pub) }
+                  break
+                }
+              }
+            }
+            if (!rebound) continue
+            restored = rebound
           }
         }
-        if (seenImages.some(n => sameImage(n.result, node.result))) continue
-        seenImages.push(node)
+        const restoredImage = restored as CanvasImage
+        const restoredAttachment = attachmentNodeKey(restoredImage)
+        if (seenImages.some(n => sameImage(n.result, restoredImage.result) || (restoredAttachment !== undefined && attachmentNodeKey(n) === restoredAttachment))) continue
+        seenImages.push(restoredImage)
       } else if (seenIds.has(node.id)) {
         continue
       }
@@ -1431,6 +1511,8 @@ export class CanvasBoard {
       if (restored.kind === 'image') {
         hidden.delete(locatorKey(restored.result.runId, restored.result.items[0].assetId))
         if (restored.upstream) hidden.delete(locatorKey(restored.upstream.runId, restored.upstream.assetId))
+        const attachment = attachmentNodeKey(restored)
+        if (attachment) hidden.delete(attachment)
       }
     }
     const restoredIds = restorable.map(item => item.restored.id)

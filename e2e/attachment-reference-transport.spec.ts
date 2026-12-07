@@ -10,7 +10,7 @@ import { serializeMessages } from '../src/renderer/src/features/conversation/sha
 import { remoteAttachmentsForRequest, rememberRemoteAttachment, clearRemoteAttachments } from '../src/main/engine/remote-attachments'
 import { mergeQueueAttachmentReferences, remapQueueAttachmentReferences } from '../src/shared/queue-attachment-references'
 import type { QueueAttachmentReceipt } from '../src/shared/next-turn-queue'
-import { draftAttachments, freezeDraftAttachmentReferences, restoreImageEditBase, restoreSessionAttachments } from '../src/renderer/src/features/composer/attachments'
+import { draftAttachments, freezeDraftAttachmentReferences, publishedAttachmentSources, restoreImageEditBase, restoreSessionAttachments, sessionMessageAttachments } from '../src/renderer/src/features/composer/attachments'
 import { imageEditBaseForChat } from '../src/shared/model-kind'
 import { isChatSubmission } from '../src/main/engine/protocol'
 
@@ -210,4 +210,58 @@ test('merging numbered queue messages deduplicates stable IDs and rewrites only 
   expect(merged.draft.mentions.map(item => item.displayText)).toEqual(['图1', '图2', '图1'])
   expect(userMessageDraft(buildMentionMessage(merged.draft.text, merged.draft.mentions)).mentions).toEqual(merged.draft.mentions)
   expect(() => mergeQueueAttachmentReferences({ text: '', mentions: [], revision: 1 }, [a, { ...repeated, sha256: 'b'.repeat(64) }])).toThrow('内容在待发消息之间已变化')
+})
+
+test('sourceAttachment survives transport, remote sanitization, history replay, queue merge and session reconciliation', async () => {
+  const sourceAttachment = { messageId: 'user-turn-1', attachmentId: file.attachmentId }
+  const withOrigin = { ...file, sourceAttachment }
+  const bodies: Record<string, unknown>[] = []
+  await dispatchChatRequest(async body => { bodies.push(body) }, '继续改图', { sessionId: 's', attachments: [withOrigin] }, false)
+  expect(bodies[0].attachments).toEqual([expect.objectContaining({ attachmentId: file.attachmentId, sourceAttachment })])
+
+  const target = { mode: 'remote' as const, baseUrl: 'https://attachment.invalid', instanceId: 'test-src' }
+  try {
+    const token = rememberRemoteAttachment(target, 's1', '.ae/remote-a.png', file.type)
+    const sanitized = remoteAttachmentsForRequest([
+      { displayName: file.name, size: file.size, attachmentId: file.attachmentId, sourceAttachment, remoteUploadId: token }
+    ], target, 's1')
+    expect(sanitized).toEqual([expect.objectContaining({ name: '.ae/remote-a.png', sourceAttachment })])
+  } finally { clearRemoteAttachments() }
+
+  expect(displayHistoryAttachments([{ name: file.path, displayName: file.name, type: file.type, size: file.size, attachmentId: file.attachmentId, referenceLabel: file.referenceLabel, sourceAttachment }])).toEqual([withOrigin])
+  expect(displayHistoryAttachments([{ name: file.path, displayName: file.name, type: file.type, size: file.size, attachmentId: file.attachmentId, referenceLabel: file.referenceLabel, sourceAttachment: { messageId: 'only-one' } }])).toEqual([file])
+
+  const mergedQueue = mergeQueueAttachmentReferences({ text: '', mentions: [], revision: 1 }, [
+    receipt('a', '.ae/a.png'),
+    { ...receipt('a', '.ae/copy-a.png'), sourceAttachment: { messageId: 'm1', attachmentId: 'a' } }
+  ])
+  expect(mergedQueue.attachments[0].sourceAttachment).toEqual({ messageId: 'm1', attachmentId: 'a' })
+
+  const messages = [
+    { id: 'user-turn-1', role: 'user' as const, content: '', createdAt: 1, attachments: [file] },
+    {
+      id: 'assistant-1', role: 'assistant' as const, content: '', createdAt: 2,
+      finalResult: {
+        schemaVersion: 1 as const, sessionId: 's', turnId: 't1', runId: 'r1', assistantMessageId: 'assistant-1',
+        publishedAt: 2, presentation: 'generated-image' as const, text: '',
+        items: [{ id: 'o1', assetId: 'o1', path: 'out.png', name: 'out.png', mimeType: 'image/png', kind: 'image' as const, size: 10, sha256: '1'.repeat(64) }],
+        imageInputs: [{ id: 'i1', assetId: 'i1', path: 'in.png', name: file.name, mimeType: file.type, kind: 'image' as const, size: file.size, sha256: '2'.repeat(64), sourceAttachment }]
+      }
+    }
+  ]
+  expect(publishedAttachmentSources(messages).get(file.attachmentId)).toEqual(sourceAttachment)
+  expect(sessionMessageAttachments(messages)).toEqual([withOrigin])
+
+  // Conflicting published messageIds for the same attachmentId are never guessed.
+  const conflicting = [
+    ...messages,
+    {
+      id: 'assistant-2', role: 'assistant' as const, content: '', createdAt: 3,
+      finalResult: {
+        ...messages[1].finalResult!, turnId: 't2', runId: 'r2', assistantMessageId: 'assistant-2',
+        imageInputs: [{ id: 'i2', assetId: 'i2', path: 'in2.png', name: file.name, mimeType: file.type, kind: 'image' as const, size: file.size, sha256: '2'.repeat(64), sourceAttachment: { messageId: 'user-turn-other', attachmentId: file.attachmentId } }]
+      }
+    }
+  ]
+  expect(publishedAttachmentSources(conflicting).get(file.attachmentId)).toBeUndefined()
 })

@@ -58,8 +58,16 @@ export function mergeQueueAttachmentReferences(draft: QueueDraftReferenceInput, 
     const prior = byIdentity.get(key)
     if (prior && (prior.sha256 !== file.sha256 || prior.bytes !== file.bytes))
       throw new NextTurnQueueError('CONFLICT', '同一附件的内容在待发消息之间已变化，请逐条发送这些消息')
-    if (!prior) byIdentity.set(key, file)
-    canonical.set(file, prior ?? file)
+    if (!prior) {
+      byIdentity.set(key, file)
+      canonical.set(file, file)
+    } else {
+      const merged = !prior.sourceAttachment && file.sourceAttachment
+        ? { ...prior, sourceAttachment: file.sourceAttachment }
+        : prior
+      if (merged !== prior) byIdentity.set(key, merged)
+      canonical.set(file, merged)
+    }
   }
   const paths = new Map<string, string>()
   const referencedReceipt = (path: string): QueueAttachmentReceipt | undefined => receipts.find(file =>

@@ -1,10 +1,10 @@
 import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type JSX, type ReactNode } from 'react'
 
-import type { ImageAssetLocator } from '@shared/final-result'
+import type { ImageAssetLocator, ImageSourceAttachment } from '@shared/final-result'
 
 export interface ImageConversation {
   scope: string
-  addImage: (file: File, replacePath?: string, source?: ImageAssetLocator) => Promise<void>
+  addImage: (file: File, replacePath?: string, source?: ImageAssetLocator, sourceAttachment?: ImageSourceAttachment) => Promise<void>
 }
 
 const ImageConversationContext = createContext<ImageConversation | null>(null)
@@ -31,12 +31,12 @@ export function ImageConversationProvider({ value, active = true, children }: {
   const owner = lifetime.current
   const add = useRef(value.addImage)
   add.current = value.addImage
-  const receiver = useMemo<ImageConversation>(() => ({ scope: value.scope, addImage: async (file, replacePath, source) => {
+  const receiver = useMemo<ImageConversation>(() => ({ scope: value.scope, addImage: async (file, replacePath, source, sourceAttachment) => {
     const assertCurrent = (): void => {
       if (!owner.active || owner !== lifetime.current) throw new Error('图片所属会话已变化，请返回原会话后重试。')
     }
     assertCurrent()
-    await add.current(file, replacePath, source)
+    await add.current(file, replacePath, source, sourceAttachment)
     assertCurrent()
   } }), [value.scope, owner])
   useLayoutEffect(() => {

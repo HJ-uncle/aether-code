@@ -164,8 +164,11 @@ async function dragToDraftText(chip: Locator, input: Locator, marker: string, af
 
 async function expectInlineImage(reference: Locator): Promise<void> {
   const image = reference.locator('img.mention-chip__thumbnail')
-  await expect(image).toHaveCount(1); await expect(image).toHaveJSProperty('naturalWidth', imageWidth)
-  await expect(image).toHaveJSProperty('naturalHeight', imageHeight)
+  const thumbScale = Math.min(1, 512 / Math.max(imageWidth, imageHeight))
+  const expectedThumbWidth = Math.max(1, Math.round(imageWidth * thumbScale))
+  const expectedThumbHeight = Math.max(1, Math.round(imageHeight * thumbScale))
+  await expect(image).toHaveCount(1); await expect(image).toHaveJSProperty('naturalWidth', expectedThumbWidth)
+  await expect(image).toHaveJSProperty('naturalHeight', expectedThumbHeight)
   const layout = await reference.evaluate(element => {
     const image = element.querySelector('img.mention-chip__thumbnail'), label = element.querySelector('.mention-chip__label')
     if (!image || !label) throw new Error('Missing inline image reference content')
@@ -778,8 +781,9 @@ test.describe.serial('图片标注与真实导出', () => {
     await draw('画笔', [80, 100], [240, 100])
     await editor().getByRole('button', { name: '应用编辑', exact: true }).click()
     await expect(editor()).toHaveCount(0); await expect.poll(() => uploads.length).toBe(before + 1)
-    const edited = uploads[before], editedSrc = `data:image/png;base64,${edited.bytes.toString('base64')}`
+    const edited = uploads[before]
     expect(edited.path).not.toBe(original.path)
+    expect((await inspectPng(`data:image/png;base64,${edited.bytes.toString('base64')}`, [[160, 100]])).pixels[0]).toEqual([225, 29, 72, 255])
     await expect.poll(async () => (await savedDraft()).attachments.map(file => ({ id: file.attachmentId, path: file.path })))
       .toEqual([{ id: original.attachmentId, path: edited.path }])
     await expect.poll(async () => (await savedDraft()).mentions.map(item => item.path)).toEqual([edited.path])
@@ -792,20 +796,33 @@ test.describe.serial('图片标注与真实导出', () => {
     await work().getByRole('button', { name: '收起工作区', exact: true }).click()
     const references = input.locator('.mention-chip--attachment')
     const imageFor = (label: string): Locator => references.filter({ has: page.locator('.mention-chip__label', { hasText: new RegExp(`^${label}$`) }) })
+    const sampleThumbAt = async (src: string, origX: number, origY: number): Promise<number[]> => {
+      const dims = await inspectPng(src)
+      const x = Math.round((origX / imageWidth) * dims.width)
+      const y = Math.round((origY / imageHeight) * dims.height)
+      return (await inspectPng(src, [[x, y]])).pixels[0]
+    }
     const expectVersions = async (): Promise<void> => {
       await expect(cards).toHaveCount(1); await expect(cards).toHaveAttribute('data-attachment-id', original.attachmentId!)
-      await expect(cards.locator('.attach-chip__thumb')).toHaveAttribute('src', editedSrc)
+      await expect(cards.locator('.attach-chip__thumb')).toHaveAttribute('data-image-quality', 'thumbnail')
       await expect(references).toHaveCount(2)
       await expect.poll(() => references.evaluateAll(elements => elements.map(element => element.getAttribute('data-attachment-id'))))
         .toEqual([original.attachmentId, original.attachmentId])
       await expectInlineImage(imageFor('图1')); await expectInlineImage(imageFor('图2'))
-      await expect(imageFor('图1').locator('img')).toHaveAttribute('src', editedSrc)
-      await expect(imageFor('图2').locator('img')).toHaveAttribute('src', imageDataUrl)
+      const cardThumbSrc = await cards.locator('.attach-chip__thumb').getAttribute('src')
+      const ref1ThumbSrc = await imageFor('图1').locator('img').getAttribute('src')
+      const ref2ThumbSrc = await imageFor('图2').locator('img').getAttribute('src')
+      expect(cardThumbSrc).toBeTruthy()
+      expect(ref1ThumbSrc).toBe(cardThumbSrc)
+      expect(ref2ThumbSrc).toBeTruthy()
+      expect(ref2ThumbSrc).not.toBe(ref1ThumbSrc)
     }
     await expect(references.locator('.mention-chip__label')).toHaveText(['图1', '图2']); await expectVersions()
     await expect.poll(async () => (await savedDraft()).mentions.map(item => item.path)).toEqual([edited.path, original.path])
-    expect((await inspectPng(await imageFor('图1').locator('img').getAttribute('src') ?? '', [[160, 100]])).pixels[0]).toEqual([225, 29, 72, 255])
-    expect((await inspectPng(await imageFor('图2').locator('img').getAttribute('src') ?? '', [[160, 100]])).pixels[0]).toEqual([255, 255, 255, 255])
+    const [r1, g1, b1] = await sampleThumbAt(await imageFor('图1').locator('img').getAttribute('src') ?? '', 160, 100)
+    expect(r1).toBeGreaterThan(180); expect(g1).toBeLessThan(80); expect(b1).toBeLessThan(110)
+    const [r2, g2, b2] = await sampleThumbAt(await imageFor('图2').locator('img').getAttribute('src') ?? '', 160, 100)
+    expect(r2).toBeGreaterThan(240); expect(g2).toBeGreaterThan(240); expect(b2).toBeGreaterThan(240)
 
     await dragToDraftText(imageFor('图2').locator('img'), input, 'START_TARGET', false)
     await expect(references.locator('.mention-chip__label')).toHaveText(['图2', '图1']); await expectVersions()

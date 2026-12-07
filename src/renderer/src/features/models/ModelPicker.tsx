@@ -125,14 +125,20 @@ export function ModelPicker({
     // Video and audio models run inside canvas media nodes and must not be mixed into the chat composer picker.
     const selectable = models.filter(model => isSelectableModel(model) && (modelKindOf(model) === 'chat' || modelKindOf(model) === 'image'))
     const groups = groupModelsByKind(selectable), hasImageModels = groups.some(group => group.kind === 'image')
-    const options: SelectOption[] = groups.flatMap(group => group.models.map(model => ({
-      group: hasImageModels ? group.label : undefined,
-      value: selectionValue(model, models),
-      label: displayName(model, model.modelId),
-      description: providerName(model),
-      detail: <ModelDetails model={model} />,
-      detailLabel: `${displayName(model, model.modelId)}详情`
-    })))
+    const options: SelectOption[] = groups.flatMap(group => group.models.map(model => {
+      const value = selectionValue(model, models)
+      const label = displayName(model, model.modelId)
+      const provider = providerName(model)
+      return {
+        group: hasImageModels ? group.label : undefined,
+        value,
+        label,
+        description: provider.startsWith('gateway:') ? provider.slice('gateway:'.length) : provider,
+        accessibleLabel: `${label} ${provider}`,
+        detail: <ModelDetails model={model} />,
+        detailLabel: `${label}详情`
+      }
+    }))
     return { options, selectableCount: selectable.length }
   }, [models])
 
@@ -155,8 +161,8 @@ export function ModelPicker({
           }
         ]
       : []),
-    { id: 'add', label: '添加模型', icon: 'plus', onSelect: () => setAdding(true) },
-    { id: 'manage', label: '管理模型', icon: 'settings', onSelect: onManage }
+    { id: 'add', label: '添加模型…', icon: 'plus', onSelect: () => setAdding(true) },
+    { id: 'manage', label: '管理模型…', icon: 'settings', onSelect: onManage }
   ]
   const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectableCount, needsCredential, needsSelection, needsRepairCount: models.length - selectableCount })
 
@@ -166,6 +172,7 @@ export function ModelPicker({
         key={scope}
         className="model-picker"
         panelClassName="model-select-menu"
+        presentation="picker"
         value={selectedValue}
         options={options}
         triggerLabel={error && !displayedModel ? '模型列表未就绪' : label}
@@ -175,7 +182,7 @@ export function ModelPicker({
         ariaLabel={ariaLabel}
         placement="up"
         align="end"
-        width={280}
+        width={320}
         disabled={disabled || !active}
         onChange={onChange}
         onOpenChange={handleOpen}

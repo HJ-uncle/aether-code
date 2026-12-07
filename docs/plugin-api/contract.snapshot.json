@@ -236,17 +236,17 @@
     "engine/src/tools/subagent/subagent-tool.ts": "15388ce291f87ff877fd51fe5701e06558c15f8513cf0568be044c251ec56fc9",
     "engine/src/tools/workbench/bridge.ts": "50ff627ad6a1de5624060bed0e12e5119eb9a63c6043057c40fe7f0e4d5320f9",
     "engine/src/workspace/manager.ts": "eae837133f03da57bb9d4a851f27cc79dfe999a9626adf410107b623b8188ce1",
-    "frontend/src/main/engine/protocol.ts": "1b9c7589dfb15d4670c456643a5fb46cdb4703864cd44988aeac0f17be22beb4",
+    "frontend/src/main/engine/protocol.ts": "f37f3e563107a8bac569f17fd7fa7ba26dbf5c8bbccfeebafb3bb1d2fba6b788",
     "frontend/src/main/engine/request-timeout.ts": "4398ca5e51bfadd57958e4a6c6f280f0236fb197f8ee77c5a2c54cecdd1c3711",
     "frontend/src/main/index.ts": "43bea0e94e00bdb0c0b1fc9806b437efbf477f3261cba85936f5211f61e088bd",
-    "frontend/src/main/ipc.ts": "9a40cd7988e3d2baed0ec23357ab590e5ad5866d88410e293dae1c819cc40a71",
+    "frontend/src/main/ipc.ts": "01573e848862e699369821f88a5f2be28e42e5f1e3a1de634ec9094ec7cd3c9a",
     "frontend/src/main/plugin-background.ts": "dfa9fbbfb1cc3e60c473f9198876698dc1e2152993b455b1156534c638f0219e",
     "frontend/src/main/plugin-download.ts": "6d7a3cd82ccdcac941e84d7ebbe5d2b4fb9b152912e6bb249a4e0dece1121105",
     "frontend/src/main/plugin-host.ts": "da0df9728fc44783c1f9953838ad06c93ef3b128219ed5f1a2a8f8a3ffce35c0",
     "frontend/src/main/plugin-ui-documents.ts": "d64803c643a763f809d1ed892a14031977981609b32f387aa31ab0bae47e4b0e",
     "frontend/src/main/plugin-ui.ts": "c426cce43ea5c27100d36a3e3ee99936c9590b573b3035ec79b33230f7b901ca",
     "frontend/src/main/protocol-schemes.ts": "c11fb7f6283c3f8ae4cfd377cf842e30028de3c88a52108f605b67a95cc22547",
-    "frontend/src/preload/index.ts": "70ce8cbf599f93609fe6e275a595c5c8d5ad755bb4f8ae0bfeea4f5749b87730",
+    "frontend/src/preload/index.ts": "9b25ebe9204a18cbd6638a4bf40990f7fbc5f49a84c69b8ff6c02c26c558b7ec",
     "frontend/src/renderer/src/app/ApplicationView.tsx": "b5bc5c10a48d926fc5fe47df186f9d191cf7f8a729aefabd4d2926e76d623ead",
     "frontend/src/renderer/src/app/MenuBar.tsx": "c747abc58c9c5dd591bd21c40d4103fc9deedccd1cbcbc24326cc1520c8ab420",
     "frontend/src/renderer/src/app/pages.tsx": "8a4eef4237642c8755a16d575fdce801f90b215612fa60968cfde058fce2d491",
@@ -310,7 +310,7 @@
     "frontend/src/renderer/src/features/workspace/CodePreview.tsx": "a74315a43aec3452055dd6beebd5cc10a334194e6ba895c324f694f875c481c0",
     "frontend/src/renderer/src/features/workspace/workspace-tabs.ts": "f84a36eac19e8c8b3c04c2d376300721e0fd4ed5a9704049549725412a3670ab",
     "frontend/src/renderer/src/features/workspace/WorkspacePanel.tsx": "cc0d502190345466ec95bf622fa3986e9770adbfd11e168341fda26880a6b78b",
-    "frontend/src/renderer/src/features/workspace/WorkspaceView.tsx": "5f4af9c4c925c90bf76401c86c9f502840e7131b9431c17fcbbb1277f2320bf7",
+    "frontend/src/renderer/src/features/workspace/WorkspaceView.tsx": "07f5dc07c41bf0c98fd9c97bb09439b95456a772c8727e64ecfa7b5fd405e185",
     "frontend/src/shared/plugin-contributions.ts": "024747bdcb78992efd47bc05b1f8cf90be91275e69d0fe8267bb4265a57448b6",
     "frontend/src/shared/plugin-host.ts": "bcd31330bda0ab41dc235a64cb00e5adfb2a8675676e29753183ba5ba72e644a",
     "frontend/src/shared/plugin-ui.ts": "dfd7beb293db071ea3cc4ee66d7e9cbb3cd9d2626026e62132940759672e6405"
@@ -325,7 +325,7 @@
     "content/native.html": "48c41dca31f14791149443352e5bcf899855b675347ea053712addbd179134a8",
     "content/overview.html": "75411c26335e2f5c651d745bcb6964a29cb69955f495892850cbaeea818405c6",
     "content/page.html": "14d3bc1db250247ec320678b8bea0a6c465252e09a8610a3af5bc0592e58af44",
-    "content/permissions.html": "634d15b3347c36c838e0ed7d329b60ad3ce55eef0bc4451f01c6abee9c749a6b",
+    "content/permissions.html": "0ac6f577ed37140a4b4f0d4e00c1188c09f3ca76bed9a71510ae76426a4e6ea2",
     "content/platform.html": "069f4dd54fc13f1ab67b0086e8658df46f60223dcd393e79a5b89af779c134f8",
     "maintenance.html": "5fb487c8cb16ff6df3431b522147ac2dde885d6c8767acd5a4baf8440507bf4e",
     "package.json": "ee4ee137a3dc39f9277294cf5926489d37918c37a0244a31c415f38ff4a916b1",
@@ -337,5 +337,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "aaf4224e4c67d87eedee6c8b9bc81721b63205952791303ee8a3324a86dd9f6c"
   },
-  "reviewedAt": "2026-12-07T01:53:36.629Z"
+  "reviewedAt": "2026-12-07T06:10:53.629Z"
 }

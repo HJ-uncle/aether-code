@@ -159,3 +159,46 @@ test('明确选择旧的上传快照时，补入该快照本身而不是那次�
   expect(images(board)).toHaveLength(2); expect(edges(board)).toEqual(['上传的瓶子.png→新的编辑.png'])
   expect(images(board).find(n => n.input)?.result.items[0]).toMatchObject({ assetId: previousUpload.assetId, sha256: previousUpload.sha256 })
 })
+
+test('同一 sourceAttachment 跨轮复用只保留一张参考卡并连向各自输出；无来源旧记录与独立上传不误合并', () => {
+  const canonical = { messageId: 'msg-1', attachmentId: 'att-bottle' }
+  const input1: FinalResultItem = { ...asset('瓶子', 'd'), assetId: 'in-1', id: 'in-1', sourceAttachment: canonical }
+  const input2: FinalResultItem = { ...asset('瓶子', 'd'), assetId: 'in-2', id: 'in-2', sourceAttachment: canonical }
+  const legacyNoOrigin: FinalResultItem = { ...asset('瓶子', 'd'), assetId: 'in-legacy', id: 'in-legacy' }
+  const independentUpload: FinalResultItem = { ...asset('瓶子', 'd'), assetId: 'in-ind', id: 'in-ind', sourceAttachment: { messageId: 'msg-4', attachmentId: 'att-other' } }
+  const r1 = publish(1, '成图一', '1', [input1])
+  const r2 = publish(2, '成图二', '2', [input2])
+  const r3 = publish(3, '旧记录成图', '3', [legacyNoOrigin])
+  const r4 = publish(4, '独立上传成图', '4', [independentUpload])
+
+  const disk = new BoardStorage(), history = new CanvasPublicationHistory('room'), board = new CanvasBoard(disk, 'owner', 'room')
+  history.observe([{ id: r1.assistantMessageId, finalResult: r1 }, { id: r2.assistantMessageId, finalResult: r2 }])
+  board.syncPublications(history)
+  expect(images(board).filter(n => n.input)).toHaveLength(1)
+  const sharedCard = images(board).find(n => n.input)!
+  board.move(sharedCard.id, { x: 88, y: 144 })
+  expect(edges(board)).toEqual(['瓶子.png→成图一.png', '瓶子.png→成图二.png'].sort())
+
+  // Old records without sourceAttachment and independent uploads with distinct sourceAttachment stay separate.
+  history.observe([{ id: r3.assistantMessageId, finalResult: r3 }, { id: r4.assistantMessageId, finalResult: r4 }])
+  board.syncPublications(history)
+  expect(images(board).filter(n => n.input)).toHaveLength(3)
+  expect(images(board).find(n => n.id === sharedCard.id)).toMatchObject({ x: 88, y: 144 })
+
+  // Removing the shared attachment card keeps it hidden when a third turn reuses the same sourceAttachment.
+  board.removeMany([sharedCard.id])
+  const input5: FinalResultItem = { ...asset('瓶子', 'd'), assetId: 'in-5', id: 'in-5', sourceAttachment: canonical }
+  const r5 = publish(5, '成图三', '5', [input5])
+  history.observe([{ id: r5.assistantMessageId, finalResult: r5 }])
+  board.syncPublications(history)
+  expect(images(board).filter(n => n.input)).toHaveLength(2)
+
+  // If the original carrier r1 is withdrawn, undoRemove rebinds the shared card to surviving publication r2.
+  history.observe([{ id: r1.assistantMessageId, finalResult: null }])
+  board.syncPublications(history)
+  board.undoRemove()
+  const restored = images(board).find(n => n.input && n.sourceAttachment?.attachmentId === canonical.attachmentId)
+  expect(restored?.result.runId).toBe(r2.runId)
+  expect(edges(board)).toContain('瓶子.png→成图二.png')
+  expect(edges(board)).toContain('瓶子.png→成图三.png')
+})

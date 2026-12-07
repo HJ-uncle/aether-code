@@ -15,22 +15,111 @@ import {
   type SavedModelIdentity,
   type UpdateModelInput
 } from './models'
-import { getEngineSource } from './source'
+import { gatewayModelKey } from './image-model-routing'
+import type { ModelGatewayModelSelection } from './model-gateway-import'
+import { assertEngineSource, getEngineSource, sessionStorageKey } from './source'
 
 export interface ModelStoreState {
   models: EngineModel[]
+  removedGatewayModels: EngineModel[]
   loading: boolean
   error: string | null
   /** 是否已成功拉取过至少一次 */
   loaded: boolean
 }
 
-let state: ModelStoreState = { models: [], loading: false, error: null, loaded: false }
+const emptyState: ModelStoreState = { models: [], removedGatewayModels: [], loading: false, error: null, loaded: false }
+const gatewayPrefix = 'gateway:'
+const removedGatewayModelsKey = (): string => sessionStorageKey('aether:removed-gateway-models')
+let state = emptyState
+let catalog: EngineModel[] = []
+let catalogSource: number | null = null
 const listeners = new Set<() => void>()
 
 function setState(patch: Partial<ModelStoreState>): void {
   state = { ...state, ...patch }
   for (const listener of listeners) listener()
+}
+
+function isGatewayModel(model: EngineModel): boolean {
+  return model.provider.startsWith(gatewayPrefix)
+}
+
+function readRemovedGatewayIds(): Set<string> {
+  const saved = window.localStorage.getItem(removedGatewayModelsKey())
+  try {
+    const ids: unknown = JSON.parse(saved ?? '[]')
+    return new Set(Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [])
+  } catch { return new Set() }
+}
+
+function publishCatalog(patch: Partial<ModelStoreState> = {}, removed?: ReadonlySet<string>): void {
+  if (!removed) {
+    try { removed = readRemovedGatewayIds() }
+    catch { removed = new Set(state.removedGatewayModels.map(model => model.id)) }
+  }
+  const models: EngineModel[] = [], removedGatewayModels: EngineModel[] = []
+  for (const model of catalog) {
+    (isGatewayModel(model) && removed.has(model.id) ? removedGatewayModels : models).push(model)
+  }
+  setState({ ...patch, models, removedGatewayModels })
+}
+
+function updateRemovedGatewayIds(remove: readonly string[], restore: ReadonlySet<string>): { removed: number; restored: number } {
+  if (!remove.length && !restore.size) return { removed: 0, restored: 0 }
+  const ids = readRemovedGatewayIds()
+  let removed = 0, restored = 0
+  for (const id of restore) if (ids.delete(id)) restored++
+  for (const id of remove) {
+    if (ids.has(id)) continue
+    ids.add(id)
+    removed++
+  }
+  if (removed || restored) {
+    window.localStorage.setItem(removedGatewayModelsKey(), JSON.stringify([...ids]))
+    if (catalogSource === getEngineSource()) publishCatalog({}, ids)
+  }
+  return { removed, restored }
+}
+
+export function removeGatewayModel(id: string, source: number): void {
+  assertEngineSource(source)
+  if (catalogSource !== source || !state.models.some(model => model.id === id && isGatewayModel(model))) {
+    throw new Error('该网关模型已不在当前列表中。请刷新后重试。')
+  }
+  try { updateRemovedGatewayIds([id], new Set()) }
+  catch { throw new Error('无法保存模型移除记录，列表未更改。请检查本客户端存储后重试。') }
+}
+
+export function applyGatewayImportSelection(
+  source: number,
+  selection: ModelGatewayModelSelection,
+  overwriteIds: readonly string[],
+  restoreKeys: ReadonlySet<string>,
+  importedModels: readonly Pick<EngineModel, 'id' | 'provider' | 'modelId'>[] | undefined
+): { removed: number; restored: number; overwriteSkipped: boolean; restoreSkipped: boolean } {
+  assertEngineSource(source)
+  const confirmed = new Map<string, string>()
+  for (const model of Array.isArray(importedModels) ? importedModels : []) {
+    if (typeof model?.id !== 'string' || !model.id || typeof model.provider !== 'string' ||
+      !model.provider.startsWith(gatewayPrefix) || typeof model.modelId !== 'string') continue
+    confirmed.set(gatewayModelKey(model.provider.slice(gatewayPrefix.length), model.modelId), model.id)
+  }
+  const chosen = Object.entries(selection).flatMap(([key, ids]) => ids.map(id => gatewayModelKey(key, id)))
+  const retainedIds = new Set<string>(), restoreIds = new Set<string>()
+  for (const key of chosen) {
+    const id = confirmed.get(key)
+    if (id === undefined) continue
+    retainedIds.add(id)
+    if (restoreKeys.has(key)) restoreIds.add(id)
+  }
+  const overwriteSkipped = overwriteIds.length > 0 && (catalogSource !== source || chosen.some(key => !confirmed.has(key)))
+  const requested = new Set(overwriteIds)
+  const remove = overwriteSkipped ? [] : state.models
+    .filter(model => isGatewayModel(model) && requested.has(model.id) && !retainedIds.has(model.id))
+    .map(model => model.id)
+  const restoreSkipped = [...restoreKeys].some(key => !confirmed.has(key))
+  return { ...updateRemovedGatewayIds(remove, restoreIds), overwriteSkipped, restoreSkipped }
 }
 
 export function getModelState(): ModelStoreState {
@@ -84,7 +173,12 @@ export function refreshModels(force = false): Promise<void> {
   const current = (): boolean => epoch === generation && reset === resetGeneration && source === getEngineSource()
   setState({ loading: true, error: null })
   const request = listModels()
-    .then((models) => { if (current()) setState({ models, loading: false, loaded: true, error: null }) })
+    .then((models) => {
+      if (!current()) return
+      catalog = models
+      catalogSource = source
+      publishCatalog({ loading: false, loaded: true, error: null })
+    })
     .catch((err: unknown) => {
       if (!current()) return
       setState({
@@ -109,7 +203,9 @@ export function resetModelStore(): void {
   resetGeneration++
   invalidateReads()
   appliedMutations.clear()
-  setState({ models: [], loading: false, error: null, loaded: false })
+  catalog = []
+  catalogSource = null
+  setState(emptyState)
 }
 
 async function reconcileMutation(scope: MutationScope, id: string, model?: EngineModel): Promise<void> {
@@ -119,12 +215,12 @@ async function reconcileMutation(scope: MutationScope, id: string, model?: Engin
   // older edit's optimistic echo undo a later edit; the fresh GET is authoritative.
   if (scope.sequence >= (appliedMutations.get(id) ?? 0)) {
     appliedMutations.set(id, scope.sequence)
-    const models = model
-      ? state.models.some(item => item.id === id)
-        ? state.models.map(item => item.id === id ? model : item)
-        : [...state.models, model]
-      : state.models.filter(item => item.id !== id)
-    setState({ models, error: null })
+    catalog = model
+      ? catalog.some(item => item.id === id)
+        ? catalog.map(item => item.id === id ? model : item)
+        : [...catalog, model]
+      : catalog.filter(item => item.id !== id)
+    publishCatalog({ error: null })
   }
   await refreshModels()
   assertMutationScope(scope)

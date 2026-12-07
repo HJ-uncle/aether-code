@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX, type ReactNode } from 'react'
 import { useApp } from '@renderer/core/app-context'
-import { getModelState, refreshModels, removeModel, useModels } from '@renderer/core/engine/model-store'
+import { getModelState, refreshModels, removeGatewayModel, removeModel, useModels } from '@renderer/core/engine/model-store'
 import { isLegacyCatalogCredentialError, isSelectableModel } from '@renderer/core/engine/model-selection'
 import { testModel, type EngineModel } from '@renderer/core/engine/models'
 import {
@@ -237,7 +237,7 @@ function GatewayModelRow({ model, children }: { model: EngineModel; children?: R
 export function ModelsSettingsView(): JSX.Element {
   const { ready, settings, updateSettings } = useApp()
   const engineSource = useSyncExternalStore(subscribeEngineSource, getEngineSource)
-  const { models, loading, error, loaded, refresh } = useModels()
+  const { models, removedGatewayModels, loading, error, loaded, refresh } = useModels()
   const [editing, setEditing] = useState<string | null>(null)
   const [copying, setCopying] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -392,7 +392,7 @@ export function ModelsSettingsView(): JSX.Element {
     : models.length ? '模型列表刷新失败，当前仍显示上次读取的配置。'
     : '暂时无法读取模型配置。请检查引擎连接后重试。'
 
-  const guard = async (id: string, action: () => Promise<void>): Promise<void> => {
+  const guard = async (id: string, action: () => Promise<void> | void): Promise<void> => {
     setBusyId(id)
     setActionError(null)
     try {
@@ -402,6 +402,22 @@ export function ModelsSettingsView(): JSX.Element {
     } finally {
       setBusyId(null)
     }
+  }
+
+  const deleteGatewayModel = async (model: EngineModel): Promise<void> => {
+    const name = model.displayName?.trim() || model.modelId
+    const key = model.provider.slice('gateway:'.length)
+    const confirmed = await confirmDialog({
+      title: '删除网关模型',
+      body: `从此客户端移除「${name}」（${key}）？引擎记录和密钥不会删除。再次导入并勾选这个模型即可恢复。`,
+      confirmText: '删除',
+      danger: true
+    })
+    if (!confirmed) return
+    await guard(model.id, () => {
+      removeGatewayModel(model.id, engineSource)
+      setImportNotice(null)
+    })
   }
 
   return (
@@ -460,7 +476,12 @@ export function ModelsSettingsView(): JSX.Element {
               : '暂无可用的音频连接。默认设置已保留，请先处理连接状态。'
             : undefined}>
           {group.models.map((model) => model.provider.startsWith('gateway:') ? (
-            <GatewayModelRow key={`${engineSource}:${model.id}`} model={model}>{mediaChoice(model)}</GatewayModelRow>
+            <GatewayModelRow key={`${engineSource}:${model.id}`} model={model}>
+              {mediaChoice(model)}
+              <button type="button" className="btn btn--sm" disabled={!ready || !!busyId || delegateBusy}
+                aria-label={`删除网关模型 ${model.displayName?.trim() || model.modelId}`} title="从此客户端移除该模型"
+                onClick={() => void deleteGatewayModel(model)}>删除</button>
+            </GatewayModelRow>
           ) : (
             <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={(() => {
               if (model.credentialStatus === 'unavailable') return `${model.baseUrl} · 密钥需更新`
@@ -579,12 +600,14 @@ export function ModelsSettingsView(): JSX.Element {
       {importing && importFile ? <ModelGatewayImportDialog
         file={importFile}
         savedModels={models}
+        removedGatewayModels={removedGatewayModels}
         onChooseFile={chooseImportFile}
         onChooseCatalog={() => catalogFileInput.current?.click()}
         onClose={closeImport}
         onImported={message => {
           closeImport()
           setImportNotice(message)
+          setActionError(null)
           void refreshModels(true)
         }}
       /> : null}

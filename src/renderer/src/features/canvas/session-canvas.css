@@ -14,7 +14,8 @@
   background-image: radial-gradient(circle, var(--border) 0.85px, transparent 1px);
   background-size: 24px 24px; will-change: transform;
 }
-.session-canvas__viewport:focus-visible { outline: 2px solid var(--list-focus-outline); outline-offset: -2px; }
+/* Canvas surface keeps keyboard focus for shortcuts without drawing a viewport or toolbar focus ring; individual cards and buttons show their own focus rings. */
+.session-canvas__viewport:focus-visible { outline: 0; }
 /* Camera and card positions track the pointer exactly, including under the shared reduced-motion rule. */
 .session-canvas__viewport, .session-canvas__world, .session-canvas__node { transition-property: none; }
 /* The graph is in the same coordinate space as its cards, including while dragging. */
@@ -333,13 +334,137 @@
 .session-canvas__tools > .session-canvas__add, .session-canvas__selection-bar > .session-canvas__selection-action {
   width: auto; gap: 6px; padding: 0 10px; font-size: 12px; font-weight: 550;
 }
-.session-canvas__tools button.is-active { background: var(--accent-soft); color: var(--accent); }
+.session-canvas__tools button.is-active, .session-canvas__zoom button.is-active { background: var(--accent-soft); color: var(--accent); }
 .session-canvas__tools-sep { width: 1px; height: 16px; margin: 0 3px; background: var(--border); flex-shrink: 0; }
 .session-canvas__selection-count { padding: 0 7px; font-size: 12px; font-weight: 600; color: var(--fg); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .session-canvas__tools button:hover:not(:disabled), .session-canvas__selection-bar button:hover:not(:disabled), .session-canvas__zoom button:hover:not(:disabled),
 .session-canvas__prepare:hover:not(:disabled) { background: var(--bg-hover); }
-.session-canvas__tools button.is-active:hover:not(:disabled) { background: var(--accent-soft); }
+.session-canvas__tools button.is-active:hover:not(:disabled), .session-canvas__zoom button.is-active:hover:not(:disabled) { background: var(--accent-soft); }
 .session-canvas__zoom output { min-width: 38px; color: var(--fg-muted); text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.session-canvas__shortcuts-anchor, .session-canvas__shortcuts-anchor > .popover__trigger { display: inline-flex; align-items: center; }
+
+.session-canvas__shortcuts-panel {
+  width: 376px;
+  max-width: calc(100vw - 16px);
+  overflow: hidden;
+}
+.session-canvas__shortcuts {
+  display: flex;
+  flex-direction: column;
+  max-height: min(540px, calc(100vh - 96px));
+  color: var(--fg);
+}
+.session-canvas__shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px 7px 14px;
+  border-bottom: 1px solid var(--border);
+  flex: none;
+}
+.session-canvas__shortcuts-head strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-strong);
+  letter-spacing: -0.01em;
+}
+.session-canvas__shortcuts-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.session-canvas__shortcuts-close:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+.session-canvas__shortcuts-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 14px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  outline: none;
+}
+.session-canvas__shortcuts-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.session-canvas__shortcuts-group-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-muted);
+  letter-spacing: 0.01em;
+}
+.session-canvas__shortcuts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.session-canvas__shortcuts-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 22px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.session-canvas__shortcuts-label {
+  color: var(--fg);
+  min-width: 0;
+}
+.session-canvas__shortcuts-keys {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.session-canvas__shortcuts-combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.session-canvas__shortcuts-plus, .session-canvas__shortcuts-sep {
+  font-size: 10px;
+  color: var(--fg-muted);
+  user-select: none;
+}
+.session-canvas__kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-check);
+  background: var(--bg-control-subtle);
+  color: var(--fg-strong);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
 
 .session-canvas__empty {
   position: absolute; inset: 48px 16px; display: flex; flex-direction: column; align-items: center; justify-content: center;

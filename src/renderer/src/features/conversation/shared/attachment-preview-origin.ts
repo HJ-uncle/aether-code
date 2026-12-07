@@ -1,4 +1,4 @@
-import { isImageAssetLocator, type ImageAssetLocator } from '../../../../../shared/final-result'
+import { isImageAssetLocator, isImageSourceAttachment, type ImageAssetLocator, type ImageSourceAttachment } from '../../../../../shared/final-result'
 import {
   canvasImageLinks,
   imagePreviewReference,
@@ -15,7 +15,7 @@ export interface AttachmentOriginContext {
 export function attachmentPreviewOrigin(
   images: readonly CanvasImage[],
   context: AttachmentOriginContext,
-  file: { type: string; sourceImage?: ImageAssetLocator; attachmentId?: string }
+  file: { type: string; sourceImage?: ImageAssetLocator; sourceAttachment?: ImageSourceAttachment; attachmentId?: string }
 ): ImageAssetLocator | undefined {
   if (!context.sessionId || !file.type.startsWith('image/')) return undefined
   const local = images.filter((node) => node.result.sessionId === context.sessionId)
@@ -27,15 +27,23 @@ export function attachmentPreviewOrigin(
     assetId: node.result.items[0].assetId
   })
   const bound = new Set<CanvasImage>()
-  if (file.attachmentId && context.messageId) {
+  const binding = isImageSourceAttachment(file.sourceAttachment)
+    ? file.sourceAttachment
+    : file.attachmentId && context.messageId
+      ? { messageId: context.messageId, attachmentId: file.attachmentId }
+      : undefined
+  if (binding) {
     for (const child of local) {
       if (child.input || (context.runId && child.result.runId !== context.runId)) continue
+      let matchedInChild = 0
       for (const entry of child.result.imageInputs ?? []) {
         if (
-          entry.sourceAttachment?.messageId !== context.messageId ||
-          entry.sourceAttachment.attachmentId !== file.attachmentId
+          entry.sourceAttachment?.messageId !== binding.messageId ||
+          entry.sourceAttachment.attachmentId !== binding.attachmentId
         )
           continue
+        matchedInChild += 1
+        if (matchedInChild > 1) return undefined
         const origin = imagePreviewReference(local, {
           runId: child.result.runId,
           assetId: entry.assetId

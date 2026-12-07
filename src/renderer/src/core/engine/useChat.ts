@@ -155,6 +155,8 @@ export interface ChatMessage {
  */
 export interface ChatAttachment {
   sourceImage?: import('@shared/final-result').ImageAssetLocator
+  /** Canonical published attachment identity when reusing an existing session image across turns. */
+  sourceAttachment?: import('@shared/final-result').ImageSourceAttachment
   /** Stable identity across edits, queue staging and history replay. */
   attachmentId?: string
   /** Label frozen for the submitted turn; never renumber a historical message. */

@@ -110,8 +110,12 @@ test('手动添加 Responses：必填真实调用模型、旧引擎保留草稿�
   await form.getByRole('button', {name:'保存'}).click(); await expect(form).toHaveCount(0)
   expect(writes.map(x => x.path)).toEqual(['/models/new/test','/models']); for (const call of writes) expect(call.body).toMatchObject({ modelId: 'art-alias', imageHostModel: 'chat-for-images' })
   const row = page.getByRole('group', {name:'模型 插画室'}); await expect(row).toContainText('Responses · 调用 chat-for-images')
-  await page.getByRole('button', {name:'Work 模型目录'}).click(); await page.getByRole('menuitem', {name:/插画室/}).hover(); const detail = page.getByRole('tooltip', {name:'插画室详情'})
-  await expect(detail).toContainText('art-alias'); await expect(detail).toContainText('chat-for-images'); await expect(detail).toContainText('Responses 出图工具'); await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Work 模型目录' }).click()
+  await page.getByRole('menuitem', { name: /插画室/ }).hover()
+  const detail = page.getByRole('tooltip', { name: '插画室详情' })
+  await expect(detail).toContainText('art-alias'); await expect(detail).toContainText('chat-for-images'); await expect(detail).toContainText('Responses 出图工具')
+  await page.keyboard.press('Escape'); await expect(detail).toHaveCount(0)
+  await page.keyboard.press('Escape')
   await row.getByRole('button', {name:'编辑'}).click(); form = page.getByRole('dialog', {name:'编辑模型'}); await expect(form.getByLabel('调用模型 ID')).toHaveValue('chat-for-images')
   await form.getByRole('button', {name:'出图方式'}).click(); await page.getByRole('menuitem', {name:'图像接口（Images API）'}).click(); await expect(form.getByLabel('调用模型 ID')).toHaveCount(0)
   await form.getByRole('button', {name:'保存'}).click(); await expect(form).toHaveCount(0); expect(writes.at(-1)?.body).toEqual({ imageHostModel: null }); await expect(row).toContainText('Images API')
@@ -156,4 +160,79 @@ test('真实 Work 模型菜单可分别选中同名文字和出图连接；只�
     await picker.click(); await page.getByRole('menuitem', { name: new RegExp(model.displayName!) }).click()
     await expect(selected).toHaveText(model.id); await expect(picker).toHaveAttribute('title', new RegExp(model.displayName!))
   }
+})
+
+test('模型长列表独立滚动，菜单命令固定且最后一项仍可用键盘选中', async ({ page }, info) => {
+  const records: EngineModel[] = Array.from({ length: 20 }, (_, i) => ({
+    id: `menu-${i + 1}`, modelId: `fixture-model-${i + 1}`, displayName: `目录模型 ${i + 1}`,
+    provider: 'gateway:fixture', tenantId: 'fixture', apiKey: '', baseUrl: 'https://model.invalid',
+    isEnabled: true, createdAt: 1, updatedAt: 1
+  }))
+  await page.exposeFunction('settingsBridge', (input: EngineRequestInput) => ({ ok: true, data: input.path === '/models' ? records : {} }))
+  await page.goto(url + '?selected=menu-8')
+  await page.addStyleTag({ content: '.model-picker.select { position: fixed; right: 32px; bottom: 48px; }' })
+  const picker = page.getByRole('button', { name: 'Work 模型目录', exact: true })
+  await expect(picker).toHaveAttribute('title', /目录模型 8/)
+  await picker.click()
+  const menu = page.getByRole('menu', { name: 'Work 模型目录', exact: true })
+  const list = menu.locator('.select__options')
+  const add = menu.getByRole('menuitem', { name: '添加模型…', exact: true })
+  const manage = menu.getByRole('menuitem', { name: '管理模型…', exact: true })
+  const last = menu.getByRole('menuitem', { name: /^目录模型 20\b/ })
+  await expect(menu.getByRole('menuitem', { name: /^目录模型 8\b/ })).toBeFocused()
+  const geometry = () => menu.evaluate(panel => {
+    const list = panel.querySelector('.select__options')!.getBoundingClientRect()
+    const footer = panel.querySelector('.select__actions')!.getBoundingClientRect()
+    return { listBottom: list.bottom, footerTop: footer.top, footerBottom: footer.bottom }
+  })
+  const before = await geometry()
+  const scrollRange = await list.evaluate(element => {
+    const range = element.scrollHeight - element.clientHeight
+    element.scrollTop = Math.round(range / 2)
+    return range
+  })
+  expect(scrollRange).toBeGreaterThan(0)
+  const after = await geometry()
+  expect(after).toEqual(before)
+  expect(after.listBottom).toBeLessThan(after.footerTop)
+  await menu.screenshot({ path: info.outputPath('model-menu-footer.png'), animations: 'disabled' })
+
+  await page.keyboard.press('End')
+  await expect(manage).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(add).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(last).toBeFocused()
+  const clearOfFooter = await last.evaluate(item => {
+    const list = item.closest('.select__options')!.getBoundingClientRect()
+    const row = item.getBoundingClientRect()
+    return Math.min(row.top - list.top, list.bottom - row.bottom)
+  })
+  expect(clearOfFooter).toBeGreaterThanOrEqual(-1)
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#selection-value')).toHaveText('menu-20')
+  await expect(menu).toHaveCount(0)
+  await expect(picker).toBeFocused()
+
+  await page.setViewportSize({ width: 350, height: 240 })
+  await page.addStyleTag({ content: '.model-picker.select { right: 10px; bottom: calc(50vh - 15px); }' })
+  await picker.click()
+  await expect(last).toBeFocused()
+  const available = await menu.evaluate(panel => {
+    const box = panel.getBoundingClientRect()
+    const trigger = document.querySelector('.model-picker .select__trigger')!.getBoundingClientRect()
+    return (box.bottom <= trigger.top || box.top >= trigger.bottom) && box.top >= 0 && box.bottom <= innerHeight
+  })
+  expect(available).toBe(true)
+  expect(await menu.evaluate(panel => panel.scrollHeight - panel.clientHeight)).toBeGreaterThan(0)
+  await page.keyboard.press('End')
+  await expect(manage).toBeFocused()
+  const managesInView = await manage.evaluate(item => {
+    const panel = item.closest('.select__panel')!.getBoundingClientRect(), row = item.getBoundingClientRect()
+    return row.top >= panel.top - 1 && row.bottom <= panel.bottom + 1
+  })
+  expect(managesInView).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(picker).toBeFocused()
 })

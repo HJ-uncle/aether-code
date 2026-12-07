@@ -5,7 +5,7 @@ import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
-import { useFinalAssetUrl, useFinalResultAsset } from './useFinalResultAsset'
+import { useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail } from './useFinalResultAsset'
 
 type Size = { width: number; height: number }
 interface Props { result: FinalResult; item: FinalResultItem; active: boolean }
@@ -60,8 +60,7 @@ export function GeneratedImageGallery({ result, items, active }: { result: Final
 function GalleryThumbnail({ result, item, active, index, selected, onSelect }: Props & { index: number; selected: boolean; onSelect: () => void }): JSX.Element {
   const button = useRef<HTMLButtonElement>(null)
   const visible = useImageInView(button, active)
-  const { asset, current } = useFinalResultAsset(result, item, visible)
-  const src = useFinalAssetUrl(asset)
+  const { url: src, current } = useFinalResultThumbnail(result, item, visible)
   const [failed, setFailed] = useState('')
   return <button ref={button} type="button" className="work-image-gallery__thumb" aria-pressed={selected}
     aria-label={`查看第 ${index} 张：${item.name}`} title={item.name} tabIndex={selected ? 0 : -1} disabled={!active || !current} onClick={onSelect}>
@@ -70,39 +69,63 @@ function GalleryThumbnail({ result, item, active, index, selected, onSelect }: P
   </button>
 }
 
+function StandaloneOriginalViewer({ result, item, onClose }: { result: FinalResult; item: FinalResultItem; onClose: () => void }): JSX.Element {
+  const { asset, error, retry, current } = useFinalResultAsset(result, item, true)
+  const src = useFinalAssetUrl(asset)
+  return <ImageViewerDialog
+    src={src ?? null}
+    title={item.name}
+    filePath={item.path}
+    immutableAssetKey={JSON.stringify([result.sessionId, result.runId, item.assetId, item.sha256])}
+    imageIdentity={`${result.sessionId}:${result.runId}:${item.assetId}`}
+    loadError={error}
+    onRetry={current && error ? retry : undefined}
+    originalReference={asset && current ? { bytes: asset.bytes, mimeType: asset.mimeType, source: { runId: result.runId, assetId: item.assetId } } : undefined}
+    onClose={onClose}
+  />
+}
+
 function GeneratedImage({ result, item, active, position }: Props & { position?: string }): JSX.Element {
   const canvas = useSessionCanvas()
   const frame = useRef<HTMLElement>(null)
   const near = useImageInView(frame, active, '320px')
   const [focused, setFocused] = useState(false)
-  const [expanded, setExpanded] = useState(false), [size, setSize] = useState<Size>()
+  const [expanded, setExpanded] = useState(false)
   const [failed, setFailed] = useState('')
-  const visible = active && (near || focused || expanded)
-  const { asset, current, error, retry } = useFinalResultAsset(result, item, visible)
-  const src = useFinalAssetUrl(asset)
-  const failure = error || (src && failed === src ? '图片暂时无法显示' : '')
-  const open = (): void => {
+  const visible = active && (near || focused)
+  const { url: src, width, height, current, error, retry } = useFinalResultThumbnail(result, item, visible)
+  const size: Size | undefined = width && height ? { width, height } : undefined
+  const failure = error || (src && failed === src ? '缩略图暂时无法显示' : '')
+  const openOriginal = (): void => {
     if (!current) return
-    if (failure) { setFailed(''); retry() }
     setExpanded(true)
   }
+  const retryThumbnail = (): void => {
+    if (!current) return
+    setFailed('')
+    retry()
+  }
   return <figure ref={frame} className="work-generated-image" data-final-result-item={item.id} data-final-result-kind="image" data-frame-index={item.imageFrame?.index}>
-    {active ? <button type="button" className="work-generated-image__open" disabled={!current} title={failure && current ? '重新加载图片' : '查看原图'}
-      aria-label={`${failure && current ? '重新加载图片' : '查看原图'}：${item.name}`}
-      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={open}>
-      {failure ? <span className="work-generated-image__state" role="status">{failure}{current && <span className="work-generated-image__retry">重新加载图片</span>}</span>
-        : src ? <img src={src} alt={`生成的图片：${item.name}`} decoding="async" onError={() => setFailed(src)}
-          onLoad={({ currentTarget }) => {
-            if (currentTarget.naturalWidth !== size?.width || currentTarget.naturalHeight !== size.height)
-              setSize({ width: currentTarget.naturalWidth, height: currentTarget.naturalHeight })
-          }} /> : <ImageSpace size={size} loading={visible} />}
-    </button> : <ImageSpace size={size} />}
+    {active ? (failure ? <div className="work-generated-image__open work-generated-image__open--failed" role="status">
+      <span className="work-generated-image__state">
+        <span>{failure}</span>
+        {current ? <span className="work-generated-image__actions">
+          <button type="button" className="work-generated-image__retry" onClick={retryThumbnail}>重新加载图片</button>
+          <button type="button" className="work-generated-image__retry" onClick={openOriginal}>查看原图</button>
+        </span> : null}
+      </span>
+    </div> : <button type="button" className="work-generated-image__open" disabled={!current} title="查看原图"
+      aria-label={`查看原图：${item.name}`}
+      onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={openOriginal}>
+      {src ? <img src={src} alt={`生成的图片：${item.name}`} data-image-quality="thumbnail" decoding="async" onError={() => setFailed(src)} />
+        : <ImageSpace size={size} loading={visible} />}
+    </button>) : <ImageSpace size={size} />}
     <figcaption title={item.path}><span>{item.mimeType === 'image/jpeg' ? 'JPEG' : item.mimeType === 'image/webp' ? 'WebP' : item.mimeType.slice('image/'.length).toUpperCase()} 原图</span>{size ? <span>{size.width} × {size.height}</span> : null}
       {position ? <span aria-label={`第 ${position.replace(' / ', ' 张，共 ')} 张`}>{position}</span> : null}
       {active && current && canvas?.sessionId === result.sessionId ? <button className="work-generated-image__pin" type="button" aria-label="在画布中查看" title="在当前会话的 AI 画布中定位这张图" onClick={() => canvas.pin(result, item, size)}><Icon name="canvas-board" size={14} />在画布中查看</button> : null}</figcaption>
     {expanded && active && current && canvas?.sessionId === result.sessionId ? <CanvasImageViewer board={canvas.board} sessionId={result.sessionId}
       initialRef={{ runId: result.runId, assetId: item.assetId }} onClose={() => setExpanded(false)} />
-      : expanded && active && current && src && !failure ? <ImageViewerDialog src={src} title={item.name} filePath={item.path} imageIdentity={item.assetId} onClose={() => setExpanded(false)} /> : null}
+      : expanded && active && current ? <StandaloneOriginalViewer result={result} item={item} onClose={() => setExpanded(false)} /> : null}
   </figure>
 }
 

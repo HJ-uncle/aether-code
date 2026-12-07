@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type JSX } from 'react'
+import { useEffect, useId, useRef, useState, type JSX } from 'react'
 import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '@shared/final-result'
 import { extensionOf, formatSize } from '@renderer/core/editor/preview'
 import { Dialog } from '@renderer/ui/Dialog'
@@ -11,7 +11,7 @@ import { MediaAssetPlayer } from './MediaAssetPlayer'
 import { finalResultPreviewFormat, isOfficeDocument, publishedMediaFormat, streamMediaDeliverableKind } from './final-result-preview-format'
 import type { MediaAssetRecord } from '@renderer/core/engine/media'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
-import { downloadFinalResultAsset, readFinalResultAsset, useFinalAssetUrl, useFinalResultAsset } from './useFinalResultAsset'
+import { downloadFinalResultAsset, readFinalResultAsset, useFinalResultThumbnail } from './useFinalResultAsset'
 import './final-result.css'
 import { useDocumentContextMenu, type DocumentMenuOptions } from '@renderer/core/editor/useDocumentContextMenu'
 
@@ -64,23 +64,29 @@ export function FinalDeliverables({ result, active = true, onOpenItem }: FinalDe
 function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalResult; item: FinalResultItem; active: boolean; onOpenItem?: FinalDeliverablesProps['onOpenItem'] }): JSX.Element {
   const image = item.kind === 'image'
   const canvas = useSessionCanvas()
-  const { asset, error, loading, retry, current, source } = useFinalResultAsset(result, item, active && image)
-  const src = useFinalAssetUrl(asset)
+  const cardRef = useRef<HTMLElement>(null)
+  const [inView, setInView] = useState(false)
+  useEffect(() => {
+    if (!active || !image || !cardRef.current) return
+    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { rootMargin: '240px' })
+    observer.observe(cardRef.current)
+    return () => observer.disconnect()
+  }, [active, image])
+  const { url: src, width, height, error, loading, retry, current, source } = useFinalResultThumbnail(result, item, active && image && inView)
   const [failedSource, setFailedSource] = useState('')
-  const [imageSize, setImageSize] = useState<{ src: string; width: number; height: number }>()
   const [expanded, setExpanded] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [actionError, setActionError] = useState('')
   const infoRef = useRef<HTMLDivElement>(null)
   const metadataId = useId()
   const format = extensionOf(finalResultPreviewFormat(item)).toUpperCase()
-  const dimensions = imageSize && imageSize.src === src && failedSource !== src ? `${imageSize.width} × ${imageSize.height}` : ''
-  const failure = error || actionError || (src && failedSource === src ? '图片内容无法解码' : '')
+  const dimensions = width && height && failedSource !== src ? `${width} × ${height}` : ''
+  const failure = (image ? error : '') || actionError || (src && failedSource === src ? '图片内容无法解码' : '')
   const metadata = `${format === 'BIN' ? '文件' : format} · ${formatSize(item.size)}${dimensions ? ` · ${dimensions}` : ''}${item.producerChildSessionId ? ' · 子代理提交，已采用' : ''}`
   const download = async (): Promise<void> => {
     if (!active || !current || downloading) return
     setDownloading(true); setActionError('')
-    try { downloadFinalResultAsset(item, asset ?? await readFinalResultAsset(result, item, source), source) }
+    try { downloadFinalResultAsset(item, await readFinalResultAsset(result, item, source), source) }
     catch (reason) { setActionError(reason instanceof Error ? reason.message : '下载失败，请重试') }
     finally { setDownloading(false) }
   }
@@ -91,13 +97,12 @@ function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalR
     getExtraItems: () => [{ id: 'download', label: '下载', disabled: downloading, onSelect: () => void download() }]
   }
   const { menu } = useDocumentContextMenu(infoRef, documentMenu)
-  return <article className={`work-final-deliverable${image ? ' work-final-deliverable--image' : ''}`} data-final-result-item={item.id} data-final-result-kind={item.kind} data-producer-child-session={item.producerChildSessionId} data-producer-run={item.producerRunId}>
+  return <article ref={cardRef} className={`work-final-deliverable${image ? ' work-final-deliverable--image' : ''}`} data-final-result-item={item.id} data-final-result-kind={item.kind} data-producer-child-session={item.producerChildSessionId} data-producer-run={item.producerRunId}>
     <div ref={infoRef} className="work-final-deliverable__info" tabIndex={active && current ? 0 : -1} role="group" aria-label={item.name} aria-describedby={metadataId}>
         <span className={`work-final-deliverable__thumbnail${image ? ' work-final-deliverable__thumbnail--image' : ''}`} aria-hidden="true">
           {image && !failure && src ? <img src={src} alt="" decoding="async"
-            onLoad={event => setImageSize({ src, width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
             onError={() => setFailedSource(src)} />
-            : loading ? <Spinner size={18} /> : image ? <Icon name="image" size={24} /> : <FileGlyph name={finalResultPreviewFormat(item)} size={26} />}
+            : image && loading ? <Spinner size={18} /> : image ? <Icon name="image" size={24} /> : <FileGlyph name={finalResultPreviewFormat(item)} size={26} />}
         </span>
         <span className="work-final-deliverable__name"><strong title={item.name}>{item.name}</strong>
           {failure ? <span id={metadataId} className="work-final-deliverable__error" role="alert" title={failure}>

@@ -73,6 +73,7 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   copy,
   'chevron-up': chevronUp,
   'chevron-down': chevronDown,
+  'chevrons-up-down': 'M8 9l4-4 4 4m-8 6 4 4 4-4',
   'chevron-right': 'm9 6 6 6-6 6',
   'chevron-left': 'm15 6-6 6 6 6',
   'collapse-all': 'M7 3h14v14M3 7h14v14H3V7Zm4 7h6',

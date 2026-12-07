@@ -1,4 +1,5 @@
 import type { ChatAttachment, ChatMessage } from '../../core/engine/useChat'
+import type { ImageSourceAttachment } from '@shared/final-result'
 import { INVALID_IMAGE_EDIT_BASE, isImageReferenceMime, requireImageEditBaseAttachment, sameImageEditBase, type ImageEditBase } from '@shared/model-kind'
 import { mentionToken, type Mention } from '../conversation/shared/mention-context'
 import { attachmentIdentity, attachmentReferences, freezeAttachmentReferences, inlineAttachmentLabel, type AttachmentReference } from '../conversation/shared/attachment-references'
@@ -17,6 +18,7 @@ export function mergeSessionAttachments(...groups: readonly (readonly ChatAttach
       ...(!first.attachmentId && file.attachmentId ? { attachmentId: file.attachmentId } : {}),
       ...(!first.referenceLabel && file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}),
       ...(!first.sourceImage && file.sourceImage ? { sourceImage: file.sourceImage } : {}),
+      ...(!first.sourceAttachment && file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
       ...(!first.remoteUploadId && file.remoteUploadId ? { remoteUploadId: file.remoteUploadId } : {})
     }
     if (Object.keys(metadata).length) files.set(key, { ...first, ...metadata })
@@ -145,6 +147,44 @@ export function restoreSessionAttachments(
   }
 }
 
+/** Index unambiguous canonical sourceAttachment bindings already published in this session's image results. */
+export function publishedAttachmentSources(messages: readonly ChatMessage[]): ReadonlyMap<string, ImageSourceAttachment> {
+  const bindings = new Map<string, ImageSourceAttachment | null>()
+  for (const message of messages) {
+    if (message.role !== 'assistant' || message.finalResult?.presentation !== 'generated-image') continue
+    for (const input of message.finalResult.imageInputs ?? []) {
+      if (input.sourceImage || !input.sourceAttachment) continue
+      const { messageId, attachmentId } = input.sourceAttachment
+      const existing = bindings.get(attachmentId)
+      if (existing === undefined) bindings.set(attachmentId, { messageId, attachmentId })
+      else if (existing && existing.messageId !== messageId) bindings.set(attachmentId, null)
+    }
+  }
+  const resolved = new Map<string, ImageSourceAttachment>()
+  for (const [id, binding] of bindings) if (binding) resolved.set(id, binding)
+  return resolved
+}
+
+export function attachPublishedSources(
+  attachments: readonly ChatAttachment[],
+  published: ReadonlyMap<string, ImageSourceAttachment>
+): ChatAttachment[] {
+  if (!published.size) return [...attachments]
+  let changed = false
+  const next = attachments.map(file => {
+    if (file.sourceImage || file.sourceAttachment || !file.attachmentId) return file
+    const binding = published.get(file.attachmentId)
+    if (!binding) return file
+    changed = true
+    return { ...file, sourceAttachment: binding }
+  })
+  return changed ? next : [...attachments]
+}
+
 export function sessionMessageAttachments(messages: readonly ChatMessage[]): ChatAttachment[] {
-  return mergeSessionAttachments(...messages.filter(message => message.role === 'user').map(message => message.attachments ?? []))
+  const published = publishedAttachmentSources(messages)
+  return attachPublishedSources(
+    mergeSessionAttachments(...messages.filter(message => message.role === 'user').map(message => message.attachments ?? [])),
+    published
+  )
 }

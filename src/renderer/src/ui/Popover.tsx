@@ -42,6 +42,9 @@ interface PopoverProps {
   open?: boolean
   /** Prevent opening the trigger while an action is unavailable. */
   disabled?: boolean
+  /** Whether closing the overlay restores focus to the trigger automatically. */
+  restoreFocus?: boolean
+  fitHeight?: boolean
 }
 
 /** 浮层与触发区之间的间距 */
@@ -82,7 +85,9 @@ export function Popover({
   flush,
   onOpenChange,
   open: controlledOpen,
-  disabled = false
+  disabled = false,
+  restoreFocus,
+  fitHeight = false
 }: PopoverProps): JSX.Element {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const requestedOpen = controlledOpen ?? uncontrolledOpen
@@ -98,7 +103,7 @@ export function Popover({
   const [pos, setPos] = useState<Position | null>(null)
   const triggerRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
-  const overlay = useOverlay({ open, present: motion.present, panelRef, triggerRef, onClose: () => setOpen(false) })
+  const overlay = useOverlay({ open, present: motion.present, panelRef, triggerRef, restoreFocus, onClose: () => setOpen(false) })
 
   // 打开时清掉上一次的定位，关闭则保留坐标供退出动画使用。
   // 避免在 effect 里同步 setState 触发级联渲染
@@ -129,18 +134,23 @@ export function Popover({
     if (!panel) return
 
     const rect = anchor.getBoundingClientRect()
-    const panelRect = panel.getBoundingClientRect()
     const vw = window.innerWidth
     const vh = window.innerHeight
+    const belowTop = rect.bottom + GAP
+    const aboveBottom = rect.top - GAP
+    const belowSpace = vh - MARGIN - belowTop
+    const aboveSpace = aboveBottom - MARGIN
+    if (fitHeight) panel.style.maxHeight = `${Math.max(aboveSpace, belowSpace, 0)}px`
+    else if (panel.style.maxHeight) panel.style.maxHeight = ''
+    const panelRect = panel.getBoundingClientRect()
 
     // 垂直：优先用请求的方向，该侧放不下且另一侧更宽裕时翻转
     let side = placement
-    const belowTop = rect.bottom + GAP
-    const aboveBottom = rect.top - GAP
-    const fitsBelow = belowTop + panelRect.height <= vh - MARGIN
-    const fitsAbove = aboveBottom - panelRect.height >= MARGIN
-    if (side === 'down' && !fitsBelow && fitsAbove) side = 'up'
-    else if (side === 'up' && !fitsAbove && fitsBelow) side = 'down'
+    const room = placement === 'down' ? belowSpace : aboveSpace
+    const otherRoom = placement === 'down' ? aboveSpace : belowSpace
+    if (panelRect.height > room && (panelRect.height <= otherRoom || (fitHeight && otherRoom > room))) {
+      side = placement === 'down' ? 'up' : 'down'
+    }
 
     let top = side === 'down' ? belowTop : aboveBottom - panelRect.height
     // 两侧都放不下时（面板比可用空间还高），贴边并允许内部滚动
@@ -153,7 +163,7 @@ export function Popover({
     left = Math.max(MARGIN, Math.min(left, vw - panelRect.width - MARGIN))
 
     setPos({ left, top, placement: side })
-  }, [placement, align, disabled, setOpen])
+  }, [placement, align, disabled, fitHeight, setOpen])
 
   // 打开后先量一次；面板尺寸可能因内容异步变化（列表加载完成），用 ResizeObserver 跟随
   useLayoutEffect(() => {

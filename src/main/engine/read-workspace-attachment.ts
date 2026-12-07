@@ -2,11 +2,12 @@ import * as fs from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { isAbsolute, join, posix, relative, sep, win32 } from 'node:path'
 import { imageEditBaseForChat, imageFeatureUnavailable, INVALID_IMAGE_EDIT_BASE, isImageReferenceMime, requireImageEditBaseAttachment } from '../../shared/model-kind'
-import type { EngineWorkspaceAttachmentInput } from '../../shared/ipc'
+import type { EngineWorkspaceAttachmentInput, EngineWorkspaceImageThumbnailInput, ImageThumbnailResult } from '../../shared/ipc'
 import { hasEncodedPathTraversal } from '../../shared/path-safety'
 import { assertAllowed } from '../fs/file-service'
+import { generateMainImageThumbnail, MAX_THUMBNAIL_OUTPUT_BYTES, readLocalFileThumbnail, thumbnailMimeForPath } from '../image-thumbnail'
 import { engineHost } from './host'
-import { engineIdentityOf, engineTargetError } from './protocol'
+import { engineIdentityOf, engineTargetError, normalizeEnginePath, remoteRequestError } from './protocol'
 import { validateRemoteWorkspaceRoot } from './remote-workspace'
 
 const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
@@ -123,6 +124,149 @@ export async function readWorkspaceAttachment(input: EngineWorkspaceAttachmentIn
   assertLive()
   const result = await readBoundAttachment({ ...input, path }, { baseUrl: snapshot.baseUrl, headers, signal }, assertLive)
   return result.bytes
+}
+
+const WORKSPACE_THUMB_MIMES = new Set(['image/webp', 'image/png', 'image/jpeg'])
+
+function parseHeaderPositiveInt(value: string | null): number | undefined {
+  if (!value || !/^\d+$/.test(value.trim())) return undefined
+  const parsed = Number(value.trim())
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+function isLegacyMissingWorkspaceThumbRoute(status: number, contentType: string, text: string): boolean {
+  if (status === 404) {
+    try {
+      const parsed = JSON.parse(text) as { code?: unknown } | null
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.code === 'number') return false
+    } catch { /* plain text 404 */ }
+    return true
+  }
+  if (status === 200 && contentType.includes('application/json')) {
+    // Real thumbnail routes return binary image bytes on HTTP 200, never JSON.
+    // A 200 JSON envelope with code 200/0 or without an error code indicates a fallback route on an older host/mock.
+    try {
+      const parsed = JSON.parse(text) as { code?: unknown } | null
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return true
+      if (typeof parsed.code !== 'number' || parsed.code === 200 || parsed.code === 0) return true
+    } catch { return true }
+  }
+  return false
+}
+
+/** Read a bounded thumbnail for a local or session-scoped workspace image attachment. */
+export async function readWorkspaceImageThumbnail(
+  input: EngineWorkspaceImageThumbnailInput,
+  callerSignal?: AbortSignal
+): Promise<ImageThumbnailResult> {
+  if (!input || typeof input !== 'object' || typeof input.path !== 'string' || !input.path.trim()) {
+    throw new Error('图片路径无效')
+  }
+  const signal = AbortSignal.any([
+    engineHost.requestSignal,
+    AbortSignal.timeout(30_000),
+    ...(callerSignal ? [callerSignal] : [])
+  ])
+
+  // Pure local file read (no sessionId): resolve inside allowed local roots and cache under userData.
+  if (!input.sessionId) {
+    signal.throwIfAborted()
+    const target = isAbsolute(input.path)
+      ? input.path
+      : input.workspaceRoot && isAbsolute(input.workspaceRoot)
+        ? join(input.workspaceRoot, relativeAttachmentPath(input.path))
+        : ''
+    if (!target) throw new Error('图片路径无法解析')
+    const canonical = await fs.realpath(assertAllowed(target))
+    if (input.workspaceRoot && isAbsolute(input.workspaceRoot)) {
+      const root = await fs.realpath(assertAllowed(input.workspaceRoot))
+      const rel = relative(root, canonical)
+      if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+        throw new Error('资料不属于原工作区')
+      }
+    }
+    return await readLocalFileThumbnail(canonical, signal)
+  }
+
+  if (!/^[a-zA-Z0-9_-]{1,160}$/.test(input.sessionId)) {
+    throw new Error('资料所属会话无效')
+  }
+  const snapshot = engineHost.getSnapshot()
+  const expected = input.expectedEngine ?? engineIdentityOf(snapshot)
+  const assertLive = (): void => {
+    signal.throwIfAborted()
+    const current = engineHost.getSnapshot()
+    const changed = engineTargetError(current, expected)
+    if (changed || current.phase !== 'ready') throw new Error(changed || '引擎尚未就绪，未读取缩略图')
+  }
+  assertLive()
+
+  const baseUrl = engineHost.baseUrl
+  const routePath = normalizeEnginePath('/workspace/file/thumbnail')
+  if (!baseUrl || remoteRequestError(expected.mode, 'GET', routePath)) {
+    throw new Error('无法连接图片所属引擎')
+  }
+
+  const headers = await untilAborted(engineHost.prepareRequestHeaders(baseUrl, 'general'), signal)
+  assertLive()
+  const query = new URLSearchParams({ sessionId: input.sessionId, path: input.path })
+  if (input.workspaceRoot) query.set('expectedRoot', input.workspaceRoot)
+  if (input.bindingEpoch) query.set('bindingEpoch', input.bindingEpoch)
+
+  const response = await fetch(`${baseUrl}${routePath}?${query}`, {
+    headers: { ...headers, Accept: 'image/webp, image/png, image/jpeg, application/json' },
+    signal,
+    redirect: 'error'
+  })
+  const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  if (response.ok && WORKSPACE_THUMB_MIMES.has(contentType)) {
+    const bytes = await responseBytes(response, MAX_THUMBNAIL_OUTPUT_BYTES, assertLive, '图片缩略图')
+    const width = parseHeaderPositiveInt(response.headers.get('x-image-width'))
+    const height = parseHeaderPositiveInt(response.headers.get('x-image-height'))
+    const thumbWidth = parseHeaderPositiveInt(response.headers.get('x-thumb-width')) ?? width ?? 0
+    const thumbHeight = parseHeaderPositiveInt(response.headers.get('x-thumb-height')) ?? height ?? 0
+    if (!bytes.byteLength || !width || !height) {
+      throw new Error('缩略图响应不完整，请重试')
+    }
+    assertLive()
+    return { bytes, mimeType: contentType, width, height, thumbWidth, thumbHeight }
+  }
+
+  const errorText = await response.text().catch(() => '')
+  assertLive()
+  if (isLegacyMissingWorkspaceThumbRoute(response.status, contentType, errorText)) {
+    // Compatibility fallback for older engines/mocks without /workspace/file/thumbnail:
+    // keep the raw read inside main and only deliver a bounded thumbnail to the renderer.
+    const mimeType = thumbnailMimeForPath(input.path)
+    if (!mimeType) throw new Error('此图片格式暂不支持生成缩略图，可选择查看原图')
+    const contentQuery = new URLSearchParams({ sessionId: input.sessionId, path: input.path })
+    const fallbackRes = await fetch(`${baseUrl}${normalizeEnginePath('/workspace/file/content')}?${contentQuery}`, {
+      headers: { ...headers, Accept: 'application/json' },
+      signal,
+      redirect: 'error'
+    })
+    const wire = await responseBytes(fallbackRes, Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 128 * 1024, assertLive, '图片附件')
+    const parsed = JSON.parse(Buffer.from(wire.buffer, wire.byteOffset, wire.byteLength).toString('utf8')) as {
+      code?: number
+      data?: { content?: unknown; encoding?: unknown; isBinary?: unknown; tooLarge?: unknown }
+    } | null
+    const data = parsed?.data
+    if ((parsed?.code !== 0 && parsed?.code !== 200) || !data || typeof data.content !== 'string' ||
+      (data.isBinary !== true && data.encoding !== 'base64') || data.tooLarge === true) {
+      throw new Error('图片附件不可用或超过读取限制')
+    }
+    const raw = Buffer.from(data.content, 'base64')
+    assertLive()
+    return await generateMainImageThumbnail(raw, mimeType, signal)
+  }
+
+  let message = ''
+  try {
+    const parsed = JSON.parse(errorText) as { message?: unknown } | null
+    if (typeof parsed?.message === 'string' && parsed.message.trim()) message = parsed.message.trim()
+  } catch { /* ignore */ }
+  if (response.status === 404) throw new Error('图片附件不可用')
+  throw new Error(message || `缩略图加载失败（HTTP ${response.status}）`)
 }
 
 interface AttachmentReadContext { baseUrl: string; headers: Record<string, string>; signal: AbortSignal; fetch?: typeof fetch }

@@ -43,7 +43,9 @@ export const IPC = {
     engineUpload: 'engine:upload',
     engineUploadAttachment: 'engine:upload-attachment',
     engineReadWorkspaceAttachment: 'engine:read-workspace-attachment',
+    engineReadWorkspaceImageThumbnail: 'engine:read-workspace-image-thumbnail',
     engineReadResultImage: 'engine:read-result-image',
+    engineReadResultImageThumbnail: 'engine:read-result-image-thumbnail',
     engineSaveWorkspaceFile: 'engine:save-workspace-file',
     engineAuthorizeMediaAsset: 'engine:authorize-media-asset',
     engineSaveMediaAsset: 'engine:save-media-asset',
@@ -672,6 +674,23 @@ export interface EngineResultImageInput {
   sha256: string
   size: number
   mimeType: string
+}
+
+export interface EngineWorkspaceImageThumbnailInput {
+  sessionId?: string
+  path: string
+  workspaceRoot?: string
+  bindingEpoch?: string
+  expectedEngine?: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
+}
+
+export interface ImageThumbnailResult {
+  bytes: Uint8Array<ArrayBuffer>
+  mimeType: string
+  width: number
+  height: number
+  thumbWidth: number
+  thumbHeight: number
 }
 
 /** A user-initiated save retains the original engine and session binding. */

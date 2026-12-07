@@ -24,6 +24,7 @@ export async function dispatchChatRequest(
     ...(remote && file.remoteUploadId ? { remoteUploadId: file.remoteUploadId } : { name: file.path, type: file.type }),
     displayName: file.name, size: file.size,
     ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
+    ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
     ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
     ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {})
   }))

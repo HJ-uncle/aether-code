@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { submitModelGatewayImport, type ModelGatewayImportResult } from '@renderer/core/engine/model-settings-request'
-import { getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
+import { applyGatewayImportSelection } from '@renderer/core/engine/model-store'
+import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import {
   buildModelGatewayImportRequest,
   formatModelGatewayImportError,
@@ -51,15 +52,17 @@ const formatLabel = (format: string): string => ({
 
 type ImportModel = ModelGatewayInput['models'][number]
 
-function ImportModelRow({ model, host, issue, checked, disabled, onToggle, onHost, initialHost, imagesOnly }: {
-  model: ImportModel; host: string | null; initialHost?: string | null; issue: string | null; checked: boolean; disabled: boolean; imagesOnly: boolean
+function ImportModelRow({ model, host, issue, checked, disabled, onToggle, onHost, initialHost, imagesOnly, removed }: {
+  model: ImportModel; host: string | null; initialHost?: string | null; issue: string | null; checked: boolean; disabled: boolean; imagesOnly: boolean; removed: boolean
   onToggle: (checked: boolean) => void; onHost: (host: string | null) => void
 }): JSX.Element {
   const labelId = useId(), issueId = useId(), image = isImageModel(model)
   return <div className="model-gateway-import__model-row">
     <label className="model-gateway-import__choice">
       <input type="checkbox" checked={checked} onChange={event => onToggle(event.currentTarget.checked)} />
-      <span>{model.displayName || model.modelId}{model.displayName && model.displayName !== model.modelId ? <> <span className="field__hint">{model.modelId}</span></> : null}</span>
+      <span>{model.displayName || model.modelId}{model.displayName && model.displayName !== model.modelId ? <> <span className="field__hint">{model.modelId}</span></> : null}
+        {removed ? <> <span className="field__hint">（已移除，勾选可恢复）</span></> : null}
+      </span>
     </label>
     {image && imagesOnly && <span className="field__hint">Images API</span>}
     {image && !imagesOnly && <Select className="model-gateway-import__route" panelClassName="model-form__popover" align="end"
@@ -77,6 +80,7 @@ function ImportModelRow({ model, host, issue, checked, disabled, onToggle, onHos
 interface ModelGatewayImportDialogProps {
   file: ModelGatewayImportFile
   savedModels: readonly EngineModel[]
+  removedGatewayModels: readonly EngineModel[]
   onChooseFile: () => void
   onChooseCatalog: () => void
   onClose: () => void
@@ -84,16 +88,19 @@ interface ModelGatewayImportDialogProps {
 }
 
 /** 文件、凭据和选择只存在于本弹窗的内存中，关闭即由 React 卸载清空。 */
-export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onChooseCatalog, onClose, onImported }: ModelGatewayImportDialogProps): JSX.Element {
+export function ModelGatewayImportDialog({ file, savedModels, removedGatewayModels, onChooseFile, onChooseCatalog, onClose, onImported }: ModelGatewayImportDialogProps): JSX.Element {
   const [parsedDocument, setDocument] = useState<ModelGatewayDocument | null>(null)
   const [credentials, setCredentials] = useState<ModelGatewayCredentials>({})
   const [insecureConsent, setInsecureConsent] = useState<Record<string, boolean>>({})
-  const [selection, setSelection] = useState<ModelGatewayModelSelection>({})
+  const [selectionEdits, setSelectionEdits] = useState<ReadonlyMap<string, boolean>>(() => new Map())
+  const [overwriteGateways, setOverwriteGateways] = useState<ReadonlySet<string>>(() => new Set())
   const [hostEdits, setHostEdits] = useState(() => new Map<string, string | null>())
   const [headerDrafts, setHeaderDrafts] = useState(() => new Map<string, Array<{ id: number; name: string; value: string }>>())
   const nextHeaderId = useRef(0)
-  const savedByKey = useMemo(() => new Map(savedModels.filter(model => model.provider.startsWith('gateway:'))
-    .map(model => [gatewayModelKey(model.provider.slice('gateway:'.length), model.modelId), model])), [savedModels])
+  const knownModels = useMemo(() => [...savedModels, ...removedGatewayModels], [savedModels, removedGatewayModels])
+  const savedByKey = useMemo(() => new Map(knownModels.filter(model => model.provider.startsWith('gateway:'))
+    .map(model => [gatewayModelKey(model.provider.slice('gateway:'.length), model.modelId), model])), [knownModels])
+  const removedKeys = useMemo(() => new Set(removedGatewayModels.map(model => gatewayModelKey(model.provider.slice('gateway:'.length), model.modelId))), [removedGatewayModels])
   const document = useMemo(() => parsedDocument && ({ ...parsedDocument, gateways: parsedDocument.gateways.map(gateway => ({ ...gateway,
     models: gateway.models.map(model => {
       const saved = savedByKey.get(gatewayModelKey(gateway.key, model.modelId))
@@ -115,7 +122,8 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
     setDocument(null)
     setCredentials({})
     setInsecureConsent({})
-    setSelection({})
+    setSelectionEdits(new Map())
+    setOverwriteGateways(new Set())
     setHostEdits(new Map())
     setHeaderDrafts(new Map())
     setCodexConfig(false)
@@ -144,11 +152,6 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
       setDocument(document)
       setCodexConfig(Boolean(parsed))
       if (parsed) setCredentials(parsed.credentials)
-      setSelection(Object.fromEntries(document.gateways.map(gateway => [
-        gateway.key,
-        (gateway.apiFormat === 'openai-responses' || isImagesOnlyGateway(gateway)) && !(engine.mode === 'remote' && gateway.baseUrl.startsWith('http:'))
-          ? gateway.models.map(model => model.modelId) : []
-      ])))
       setStatus(parsed && file.catalog?.status === 'loaded'
         ? `已读取 ${file.catalog.name}，共 ${document.gateways[0].models.length} 个可导入模型。`
         : parsed ? '已读取当前模型、网关和已有凭据。密钥不会显示，确认导入后才交给引擎保存。'
@@ -180,7 +183,34 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
     const edited = hostEdits.get(gatewayModelKey(key, model.modelId))
     return edited === undefined ? initialHost(key, model) : edited
   }
+  const selection: ModelGatewayModelSelection = Object.fromEntries((document?.gateways ?? []).map(gateway => {
+    const selectable = (gateway.apiFormat === 'openai-responses' || isImagesOnlyGateway(gateway)) &&
+      !(destination.engine.mode === 'remote' && gateway.baseUrl.startsWith('http:'))
+    return [gateway.key, selectable ? gateway.models.filter(model => {
+      const key = gatewayModelKey(gateway.key, model.modelId)
+      return selectionEdits.get(key) ?? !removedKeys.has(key)
+    }).map(model => model.modelId) : []]
+  }))
   const selectedGateways = document?.gateways.filter(gateway => selection[gateway.key]?.length) ?? []
+  const overwriteCandidates = new Map<string, EngineModel[]>()
+  for (const model of document ? savedModels : []) {
+    if (!model.provider.startsWith('gateway:')) continue
+    const key = model.provider.slice('gateway:'.length)
+    if (Object.hasOwn(selection, key) && selection[key].includes(model.modelId)) continue
+    const candidates = overwriteCandidates.get(key)
+    if (candidates) candidates.push(model)
+    else overwriteCandidates.set(key, [model])
+  }
+  const overwriteIds = [...overwriteGateways].flatMap(key => overwriteCandidates.get(key)?.map(model => model.id) ?? [])
+
+  const setChecks = (gatewayKey: string, ids: readonly string[], checked: boolean): void => {
+    setSelectionEdits(previous => {
+      const next = new Map(previous)
+      for (const id of ids) next.set(gatewayModelKey(gatewayKey, id), checked)
+      return next
+    })
+    setError(null)
+  }
   const importProblem = selectedGateways.map(gateway => gatewayHttpImportProblem(gateway, destination.engine.mode, insecureConsent)
     ?? gateway.models.filter(model => selection[gateway.key].includes(model.modelId) && isImageModel(model))
       .map(model => imageHostProblem(model.modelId, chosenHost(gateway.key, model), gateway.models)).find(Boolean)).find(Boolean)
@@ -192,12 +222,29 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
     setBusy(true)
     setError(null)
     try {
+      assertEngineSource(destination.source)
       const body = buildModelGatewayImportRequest(document, credentials, selection, insecureConsent, destination.engine.mode, hostEdits, headerDrafts)
+      const restoreKeys = new Set(Object.entries(body.models)
+        .flatMap(([key, ids]) => ids.map(id => gatewayModelKey(key, id)))
+        .filter(key => removedKeys.has(key)))
       // 引擎契约：原子导入网关和所选模型；不以多条 /models POST 模拟此接口。
-      const response = await submitModelGatewayImport(body, destination.engine, destination.source, savedModels)
+      const response = await submitModelGatewayImport(body, destination.engine, destination.source, knownModels)
+      assertEngineSource(destination.source)
       if (response.ok) {
+        const messages = [importNotice(response.data)]
+        if (overwriteIds.length || restoreKeys.size) {
+          try {
+            const result = applyGatewayImportSelection(destination.source, body.models, overwriteIds, restoreKeys, response.data?.models)
+            if (result.removed) messages.push(`已覆盖此客户端列表，移除 ${result.removed} 个旧模型。`)
+            if (result.restored) messages.push(`已恢复 ${result.restored} 个模型。`)
+            if (result.overwriteSkipped) messages.push('未能确认全部所选模型已保存，未覆盖旧模型。')
+            if (result.restoreSkipped) messages.push('部分所选模型未能恢复，未确认的记录仍保持移除。')
+          } catch {
+            messages.push('网关已导入，但本客户端未能保存列表的覆盖或恢复。')
+          }
+        }
         // 写入成功即关闭这份草稿；后续列表读取失败不能变成重新提交的入口。
-        onImported(importNotice(response.data))
+        onImported(messages.join(' '))
         return
       }
       if ([404, 40400, 501, 50100].includes(response.code)) {
@@ -222,7 +269,7 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
       footer={<>
         <button type="button" className="btn" disabled={busy} onClick={onClose}>取消</button>
         <button type="button" className="btn btn--primary" disabled={!canImport || busy} title={importProblem || undefined} onClick={() => void importSelected()}>
-          {busy ? '导入中…' : '导入所选模型'}
+          {busy ? '导入中…' : overwriteIds.length ? '导入并覆盖' : '导入所选模型'}
         </button>
       </>}
     >
@@ -281,8 +328,7 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
                   <span>已选 {selection[gateway.key]?.length ?? 0} / {gateway.models.length}</span>
                   <button type="button" className="btn btn--sm" onClick={() => {
                     const all = selection[gateway.key]?.length === gateway.models.length
-                    setSelection(previous => ({ ...previous, [gateway.key]: all ? [] : gateway.models.map(m => m.modelId) }))
-                    setError(null)
+                    setChecks(gateway.key, gateway.models.map(model => model.modelId), !all)
                   }}>{selection[gateway.key]?.length === gateway.models.length ? '取消全选' : '全选'}</button>
                 </div> : null}
                 <div className="model-gateway-import__model-list">
@@ -293,10 +339,8 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
                         const host = chosenHost(gateway.key, model)
                         return <ImportModelRow key={model.modelId} model={model} host={host} initialHost={initialHost(gateway.key, model)} imagesOnly={imagesOnly} issue={imageHostProblem(model.modelId, host, gateway.models)}
                           checked={selection[gateway.key]?.includes(model.modelId) ?? false} disabled={!supported || remoteHttp || engineChanged || busy}
-                          onToggle={checked => {
-                            setSelection(previous => ({ ...previous, [gateway.key]: checked ? [...(previous[gateway.key] ?? []), model.modelId] : (previous[gateway.key] ?? []).filter(id => id !== model.modelId) }))
-                            setError(null)
-                          }}
+                          removed={removedKeys.has(gatewayModelKey(gateway.key, model.modelId))}
+                          onToggle={checked => setChecks(gateway.key, [model.modelId], checked)}
                           onHost={value => { setHostEdits(previous => new Map(previous).set(gatewayModelKey(gateway.key, model.modelId), value)); setError(null) }}
                         />
                       })}
@@ -356,6 +400,29 @@ export function ModelGatewayImportDialog({ file, savedModels, onChooseFile, onCh
             </section>
           )
         })}
+        {overwriteCandidates.size ? <section className="model-gateway-import__gateway">
+          <fieldset disabled={busy || engineChanged || destination.file !== file} className="model-gateway-import__models">
+            <legend>覆盖旧模型（可选）</legend>
+            <div className="field__hint">只移除勾选的旧网关中未选入本次导入的模型。其他网关保留，引擎记录和密钥不会删除。</div>
+            <div className="model-gateway-import__model-list">
+              {[...overwriteCandidates].map(([key, candidates]) => <label key={key} className="model-gateway-import__choice">
+                <input type="checkbox" aria-label={`覆盖旧网关 ${key}`} checked={overwriteGateways.has(key)} onChange={event => {
+                  const checked = event.currentTarget.checked
+                  setOverwriteGateways(previous => {
+                    const next = new Set(previous)
+                    if (checked) next.add(key)
+                    else next.delete(key)
+                    return next
+                  })
+                  setError(null)
+                }} />
+                <span>{key} <span className="field__hint">· 将从此客户端移除 {candidates.length} 个旧模型</span>
+                  <br /><span className="field__hint">{candidates[0].baseUrl}</span>
+                </span>
+              </label>)}
+            </div>
+          </fieldset>
+        </section> : null}
         {engineChanged ? <div role="status" className="notice">引擎连接已变更，请重新选择配置文件后导入。</div> : null}
         {error ? <div role="alert" className="notice notice--error">{error}</div> : null}
       </div>

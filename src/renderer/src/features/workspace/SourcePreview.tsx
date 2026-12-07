@@ -7,7 +7,7 @@ import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { TextPreview } from '@renderer/core/editor/TextPreview'
 import { FilePreview } from '../editor/FilePreview'
-import { fileContentUrl } from '@renderer/core/workspace/file-content-bytes'
+import { fileContentBytes, fileContentUrl } from '@renderer/core/workspace/file-content-bytes'
 import { DocumentMenuProvider, useDocumentContextMenu } from '@renderer/core/editor/useDocumentContextMenu'
 import { resolveChatPath } from '../conversation/shared/chat-file-path'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
@@ -55,10 +55,21 @@ export function SessionSourceImageDialog({ source, sessionId, root, onClose, onA
 }): JSX.Element {
   const { file, error } = useSessionSourceFile(source, sessionId, root)
   const image = useMemo(() => file ? fileContentUrl(file, source.type) : null, [file, source.type])
+  const originalReference = useMemo(() => {
+    if (!file || file.tooLarge || (!source.sourceImage && !source.sourceAttachment)) return undefined
+    const bytes = fileContentBytes(file).slice().buffer
+    return {
+      bytes,
+      mimeType: source.type || 'image/png',
+      ...(source.sourceImage ? { source: source.sourceImage } : {}),
+      ...(source.sourceAttachment ? { sourceAttachment: source.sourceAttachment } : {})
+    }
+  }, [file, source.sourceImage, source.sourceAttachment, source.type])
   useEffect(() => () => image?.revoke(), [image])
   const index = images.findIndex(item => item.path === source.path)
   return <ImageViewerDialog src={image?.url ?? null} title={source.name} root={root} filePath={source.path}
     loadError={error || (file?.tooLarge ? '图片超过当前读取上限' : file && !image ? '图片内容无法读取' : undefined)}
+    originalReference={originalReference}
     onClose={onClose} onApply={onApply}
     positionLabel={images.length > 1 && index >= 0 ? `${index + 1} / ${images.length}` : undefined}
     onPrevious={onNavigate && images.length > 1 ? () => { if (index > 0) onNavigate(images[index - 1]) } : undefined}

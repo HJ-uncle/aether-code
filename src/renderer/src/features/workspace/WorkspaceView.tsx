@@ -14,6 +14,7 @@ import { fileContentBytes } from '@renderer/core/workspace/file-content-bytes'
 import { resourcePreviewEntries } from './resource-preview-policy'
 import { useRetainedPreviews } from '@renderer/core/editor/useRetainedPreviews'
 import type { TextPreviewReveal } from '@renderer/core/editor/TextPreview'
+import { attachmentIdentity } from '../conversation/shared/attachment-references'
 import { SourcePreview, useSessionSourceFile } from './SourcePreview'
 import { assertSessionFileTarget, paths, readLocalRecoveryFile, resolveSessionFilePath, workspaceRecoveryCandidates } from '@renderer/core/workspace/fs-client'
 import { GitPanel } from '../git/GitPanel'
@@ -741,7 +742,7 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
         <div className="work-sources__preview">
           {selected ? (
             <SourcePreview source={selected} root={root} sessionId={controller.activeTask?.id}
-              onAddFile={() => { controller.addMentions([{ source: 'file', origin: 'attachment', path: selected.path, displayText: selected.name }]) }}
+              onAddFile={() => { controller.addMentions([{ source: 'file', origin: 'attachment', path: selected.path, attachmentId: attachmentIdentity(selected), displayText: selected.name }]) }}
               onAddSelection={text => { controller.addMentions([{ source: 'file', origin: 'attachment', path: selected.path,
                 displayText: `${selected.name}（选区）`, content: text }]) }} />
           ) : (

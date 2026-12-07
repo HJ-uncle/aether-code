@@ -44,6 +44,7 @@ export type IconName =
   | 'terminal'
   | 'search'
   | 'chevron'
+  | 'chevrons-up-down'
   | 'copy'
   | 'chevron-up'
   | 'chevron-down'
@@ -282,6 +283,7 @@ const PATHS: Record<Exclude<IconName, OutlineOnlyIconName>, JSX.Element> = {
     </g>
   ),
   chevron: <path d="M7 10l5 5 5-5H7z" fill="currentColor" />,
+  'chevrons-up-down': <path d="M8 9l4-4 4 4m-8 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />,
   // mdi:crosshairs-gps —— 资源管理器的「定位当前文件」
   locate: <path d={MDI_LOCATE} fill="currentColor" />,
   'file-plus-outline': (

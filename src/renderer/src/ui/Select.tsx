@@ -18,8 +18,9 @@ export interface SelectOption {
   label: string
   /** Optional identity icon; text-only choices keep their compact alignment. */
   icon?: IconName
-  /** 次要说明：展示在选项下方，帮助区分相近选项 */
+  /** 次要说明，帮助区分相近选项。 */
   description?: string
+  accessibleLabel?: string
   /** Consecutive choices may share a visible, non-selectable menu heading. */
   group?: string
   /** Rich metadata stays beside the menu instead of crowding every option. */
@@ -54,6 +55,14 @@ function OptionButton({ detail, detailLabel, detailEnabled, ...props }: DetailOp
     : <DetailOption {...props} detail={detail} detailLabel={detailLabel} detailEnabled={detailEnabled} />
 }
 
+function revealWithin(item: HTMLElement, scroller: HTMLElement): void {
+  const row = item.getBoundingClientRect()
+  const top = scroller.getBoundingClientRect().top + scroller.clientTop
+  const bottom = top + scroller.clientHeight
+  if (row.top < top) scroller.scrollTop += row.top - top
+  else if (row.bottom > bottom) scroller.scrollTop += row.bottom - bottom
+}
+
 export interface SelectAction {
   id: string
   label: string
@@ -81,6 +90,7 @@ interface SelectProps {
   panelClassName?: string
   /** Actions share the menu's keyboard navigation without masquerading as values. */
   actions?: SelectAction[]
+  presentation?: 'default' | 'picker'
   /** Selection labels can be verbose in the menu while the trigger stays compact. */
   triggerLabel?: string
   triggerIcon?: IconName
@@ -114,6 +124,7 @@ export function Select({
   className,
   panelClassName,
   actions = [],
+  presentation = 'default',
   triggerLabel,
   triggerIcon,
   compactTriggerLabel,
@@ -124,8 +135,11 @@ export function Select({
   ariaInvalid
 }: SelectProps): JSX.Element {
   const current = options.find((option) => option.value === value)
+  const picker = presentation === 'picker'
+  const [keyboardNavigation, setKeyboardNavigation] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const optionsRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
   /** 键盘导航：下拉打开时 ↑↓ 移动高亮、Enter 选中（模式同 GitPickDialog） */
   const [activeIndex, setActiveIndex] = useState(-1)
@@ -136,6 +150,7 @@ export function Select({
   const changeOpen = useCallback(
     (next: boolean): void => {
       setOpen(next)
+      if (!next) setKeyboardNavigation(false)
       onOpenChange?.(next)
     },
     [onOpenChange]
@@ -174,12 +189,19 @@ export function Select({
         frame = requestAnimationFrame(focusItem)
         return
       }
-      item.scrollIntoView({ block: 'nearest' })
+      if (picker) {
+        const list = optionsRef.current
+        const menu = menuRef.current
+        if (list?.contains(item)) revealWithin(item, list)
+        if (menu && menu.scrollHeight > menu.clientHeight) revealWithin(item, menu)
+      } else {
+        item.scrollIntoView({ block: 'nearest' })
+      }
       item.focus({ preventScroll: true })
     }
     focusItem()
     return () => cancelAnimationFrame(frame)
-  }, [open, activeIndex, disabled, itemCount])
+  }, [open, activeIndex, disabled, itemCount, picker])
 
   const closeAndFocus = (): void => {
     changeOpen(false)
@@ -211,6 +233,10 @@ export function Select({
       return
     }
     if (itemCount === 0) return
+    if (picker && (
+      event.key === 'ArrowDown' || event.key === 'ArrowUp' ||
+      event.key === 'Enter' || event.key === ' ' || (open && (event.key === 'Home' || event.key === 'End'))
+    )) setKeyboardNavigation(true)
     if (!open) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
@@ -253,6 +279,7 @@ export function Select({
       detailEnabled={open && !disabled}
       type="button"
       role="menuitem"
+      aria-label={option.accessibleLabel}
       aria-current={option.value === value ? 'true' : undefined}
       data-select-index={index}
       tabIndex={index === activeIndex ? 0 : -1}
@@ -265,9 +292,19 @@ export function Select({
         <span className="select__item-head">{option.label}</span>
         {option.description ? <small className="select__item-desc">{option.description}</small> : null}
       </span>
-      <span className="select__check-slot" aria-hidden="true">{option.value === value ? <Icon name="check" size={16} className="select__check" /> : null}</span>
+      <span className="select__check-slot" aria-hidden="true">{option.value === value ? <Icon name="check" size={picker ? 14 : 16} className="select__check" /> : null}</span>
     </OptionButton>
   )
+  const choices = <>
+    {hint ? <div className="select__hint" role="status">{hint}</div> : null}
+    {optionGroups.map(({ label, start, choices }) => {
+      const rows = choices.map((option, offset) => optionButton(option, start + offset))
+      return label ? <div key={start} role="group" aria-label={label} className="select__option-group">
+        <div className="select__group-label" aria-hidden="true">{label}</div>
+        {rows}
+      </div> : rows
+    })}
+  </>
 
   return (
     <Popover
@@ -278,6 +315,7 @@ export function Select({
       width={width ?? 220}
       panelClassName={panelClassName}
       flush
+      fitHeight={picker}
       disabled={disabled}
       open={open}
       onOpenChange={changeOpen}
@@ -300,7 +338,7 @@ export function Select({
           {triggerIcon ? <Icon name={triggerIcon} size={15} className="select__trigger-icon" /> : null}
           <span className="select__value">{triggerLabel ?? current?.label ?? value}</span>
           {compactTriggerLabel ? <span className="select__compact-value" aria-hidden="true">{compactTriggerLabel}</span> : null}
-          <Icon name="chevron" size={16} className="select__caret" />
+          <Icon name={picker ? 'chevrons-up-down' : 'chevron'} size={16} className="select__caret" />
         </button>
       )}
     >
@@ -311,20 +349,12 @@ export function Select({
         className="select__panel"
         role="menu"
         aria-label={ariaLabel ?? title}
+        data-keyboard-navigation={picker ? keyboardNavigation : undefined}
+        onPointerMove={picker ? () => { if (keyboardNavigation) setKeyboardNavigation(false) } : undefined}
         onKeyDown={onKeyDown}
       >
-        {hint ? (
-          <div className="select__hint" role="status">
-            {hint}
-          </div>
-        ) : null}
-        {optionGroups.map(({ label, start, choices }) => {
-          const rows = choices.map((option, offset) => optionButton(option, start + offset))
-          return label ? <div key={start} role="group" aria-label={label} className="select__option-group">
-            <div className="select__group-label" aria-hidden="true">{label}</div>
-            {rows}
-          </div> : rows
-        })}
+        {picker ? <div ref={optionsRef} className="select__options">{choices}</div> : choices}
+        {picker && actions.length && (hint || options.length) ? <div className="select__separator" role="separator" /> : null}
         {actions.length ? (
           <div className="select__actions" role="group" aria-label="更多操作">
             {actions.map((action, index) => {

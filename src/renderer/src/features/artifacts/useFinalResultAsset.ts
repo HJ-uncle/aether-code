@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
-import { readResultImage, requestOrThrow } from '@renderer/core/engine/client'
+import { readResultImage, readResultImageThumbnail, requestOrThrow } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { subscribeSessionPreview, sessionPreviewRevision } from '@renderer/core/workbench/preview-request'
 import { decodeFinalResultAsset, MAX_FINAL_RESULT_ASSET_BYTES, type FinalResultAsset } from './final-result-asset'
-import { createResultImageThumbnail, supportsResultImageThumbnail, type ResultImageThumbnail } from './result-image-thumbnail'
+import { supportsResultImageThumbnail, type ResultImageThumbnail } from './result-image-thumbnail'
 
 interface CacheEntry { promise: Promise<FinalResultAsset>; size: number }
 const cache = new Map<string, CacheEntry>()
@@ -101,12 +101,13 @@ const THUMBNAIL_COUNT = 200, THUMBNAIL_BYTES = 48 * 1024 * 1024
 interface CachedThumbnail extends ResultImageThumbnail { url?: string; users: number; cached: boolean }
 const thumbnails = new Map<string, CachedThumbnail>()
 const authorizedThumbnails = new Map<string, string>()
+const inflightThumbnails = new Map<string, Promise<CachedThumbnail>>()
 let thumbnailBytes = 0, thumbnailSource = -1, thumbnailReads = 0
 const thumbnailQueue = new Set<() => void>()
 
 async function withThumbnailSlot<T>(signal: AbortSignal, load: () => Promise<T>): Promise<T> {
   signal.throwIfAborted()
-  if (thumbnailReads < 2) thumbnailReads++
+  if (thumbnailReads < 4) thumbnailReads++
   else await new Promise<void>((resolve, reject) => {
     const start = (): void => { thumbnailQueue.delete(start); signal.removeEventListener('abort', abort); resolve() }
     const abort = (): void => { thumbnailQueue.delete(start); reject(signal.reason) }
@@ -147,6 +148,7 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
   if (thumbnailSource !== source) {
     for (const [k, entry] of thumbnails) evictThumbnail(k, entry)
     authorizedThumbnails.clear()
+    inflightThumbnails.clear()
     thumbnailSource = source
   }
   const access = authorizedThumbnails.get(key)
@@ -154,39 +156,72 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
   if (hit) return hit
   if (!fetchMissing) return undefined
   const contentKey = JSON.stringify([source, result.sessionId, item.mimeType, item.size, item.sha256.replace(/^sha256:/i, '').toLowerCase()])
-  return withThumbnailSlot(signal, async () => {
-    const assertFresh = (): void => {
-      signal.throwIfAborted()
-      assertEngineSource(source)
-      if (key !== assetKey(result, item, source)) throw new Error('成果状态已变化，请重新打开')
+  let pending = inflightThumbnails.get(key)
+  if (!pending) {
+    const taskController = new AbortController()
+    pending = withThumbnailSlot(taskController.signal, async () => {
+      const assertFresh = (): void => {
+        assertEngineSource(source)
+        if (key !== assetKey(result, item, source)) throw new Error('成果状态已变化，请重新打开')
+      }
+      assertFresh()
+      const previous = authorizedThumbnails.get(key)
+      const cached = previous && cachedThumbnail(previous)
+      if (cached) return cached
+      // Matching hashes share display bytes only after each locator has passed its own authorized thumbnail read.
+      const loaded = await readResultImageThumbnail({
+        sessionId: result.sessionId,
+        runId: result.runId,
+        assetId: item.assetId,
+        mimeType: item.mimeType,
+        sha256: item.sha256,
+        size: item.size
+      })
+      assertFresh()
+      const shared = cachedThumbnail(contentKey)
+      const entry = shared ?? {
+        blob: new Blob([loaded.bytes], { type: loaded.mimeType }),
+        width: loaded.width,
+        height: loaded.height,
+        users: 0,
+        cached: true
+      }
+      if (!shared) { thumbnails.set(contentKey, entry); thumbnailBytes += entry.blob.size }
+      for (const [oldKey, oldEntry] of thumbnails) {
+        if (thumbnails.size <= THUMBNAIL_COUNT && thumbnailBytes <= THUMBNAIL_BYTES) break
+        evictThumbnail(oldKey, oldEntry)
+      }
+      authorizedThumbnails.delete(key)
+      authorizedThumbnails.set(key, contentKey)
+      if (authorizedThumbnails.size > 600) authorizedThumbnails.delete(authorizedThumbnails.keys().next().value!)
+      return entry
+    })
+    inflightThumbnails.set(key, pending)
+    const clearPending = (): void => {
+      if (inflightThumbnails.get(key) === pending) inflightThumbnails.delete(key)
     }
-    assertFresh()
-    const previous = authorizedThumbnails.get(key)
-    const cached = previous && cachedThumbnail(previous)
-    if (cached) return cached
-    // Matching hashes share display bytes only after each locator has passed its own authorized read.
-    const bytes = await readResultImage({ sessionId: result.sessionId, runId: result.runId, assetId: item.assetId,
-      mimeType: item.mimeType, sha256: item.sha256, size: item.size })
-    assertFresh()
-    const existing = cachedThumbnail(contentKey)
-    const image = existing ?? await createResultImageThumbnail(bytes, item.mimeType, signal)
-    assertFresh()
-    const shared = cachedThumbnail(contentKey)
-    const entry = shared ?? { ...image, users: 0, cached: true }
-    if (!shared) { thumbnails.set(contentKey, entry); thumbnailBytes += entry.blob.size }
-    for (const [oldKey, oldEntry] of thumbnails) {
-      if (thumbnails.size <= THUMBNAIL_COUNT && thumbnailBytes <= THUMBNAIL_BYTES) break
-      evictThumbnail(oldKey, oldEntry)
-    }
-    authorizedThumbnails.delete(key)
-    authorizedThumbnails.set(key, contentKey)
-    if (authorizedThumbnails.size > 600) authorizedThumbnails.delete(authorizedThumbnails.keys().next().value!)
-    return entry
+    pending.then(clearPending, clearPending)
+  }
+  return await new Promise<CachedThumbnail>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason)
+    if (signal.aborted) { onAbort(); return }
+    signal.addEventListener('abort', onAbort, { once: true })
+    pending!.then(
+      value => { signal.removeEventListener('abort', onAbort); resolve(value) },
+      error => { signal.removeEventListener('abort', onAbort); reject(error) }
+    )
   })
 }
 
+function formatThumbnailError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : ''
+  const stripped = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '').trim()
+  if (!stripped || /无法解码|无法生成缩略图|缩略图格式无效/.test(stripped)) return '图片暂时无法显示'
+  return stripped
+}
+
 export function useFinalResultThumbnail(result: FinalResult, item: FinalResultItem, fetchMissing: boolean): {
-  url?: string; width?: number; height?: number; error?: string; retry: () => void
+  url?: string; width?: number; height?: number; loading: boolean; error?: string; current: boolean; source: number; retry: () => void
 } {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(source, result.sessionId, item.path))
@@ -194,6 +229,7 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
   const key = assetKey(result, item, ownerSource)
   const [loaded, setLoaded] = useState<{ key: string; attempt: number; url?: string; width?: number; height?: number; error?: string }>()
   const held = useRef<CachedThumbnail | undefined>(undefined)
+  const current = source === ownerSource
   useEffect(() => () => {
     const entry = held.current
     if (entry) {
@@ -203,9 +239,9 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
     }
   }, [key, source, ownerSource, attempt])
   useEffect(() => {
-    if (source !== ownerSource || held.current) return
+    if (!current || held.current) return
     if (!supportsResultImageThumbnail(item.mimeType)) {
-      if (fetchMissing) setLoaded({ key, attempt, error: '此图片无法生成缩略图，可选择查看原图' })
+      if (fetchMissing) setLoaded({ key, attempt, error: '图片暂时无法显示' })
       return
     }
     const controller = new AbortController()
@@ -216,15 +252,25 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
       entry.url ??= URL.createObjectURL(entry.blob)
       setLoaded({ key, attempt, url: entry.url, width: entry.width, height: entry.height })
     }, error => {
-      if (!controller.signal.aborted) setLoaded({ key, attempt, error: error instanceof Error ? error.message : '缩略图暂时无法加载' })
+      if (!controller.signal.aborted) setLoaded({ key, attempt, error: formatThumbnailError(error) })
     })
     return () => controller.abort()
-  }, [key, source, ownerSource, attempt, fetchMissing])
+  }, [key, source, ownerSource, attempt, fetchMissing, current, item.mimeType])
   const retry = useCallback(() => {
     authorizedThumbnails.delete(key)
     setAttempt(n => n + 1)
   }, [key])
-  return { ...(source === ownerSource && loaded?.key === key && loaded.attempt === attempt ? loaded : {}), retry }
+  const settled = current && loaded?.key === key && loaded.attempt === attempt ? loaded : undefined
+  return {
+    url: settled?.url,
+    width: settled?.width,
+    height: settled?.height,
+    error: !current ? '交付物所属连接已变化，请重新打开本轮结果' : settled?.error,
+    loading: fetchMissing && current && !settled,
+    current,
+    source: ownerSource,
+    retry
+  }
 }
 
 // The conversation and its canvas often display the very same original. Share one Blob URL

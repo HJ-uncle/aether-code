@@ -141,6 +141,7 @@ export async function modelSettingsRequest<T>(
 }
 
 export interface ModelGatewayImportResult {
+  models?: Array<{ id: string; provider: string; modelId: string }>
   gateways: Array<{
     created: Array<{ modelId: string }>
     existing: Array<{ modelId: string }>

@@ -373,8 +373,8 @@ test('Work：纯文字模型委托出图、编辑和混图，画布与历史保�
       runId: first.runId,
       assetId: firstItem.assetId
     })
-    expect(recalled.imageInputs?.[1].sourceAttachment?.attachmentId).toBe(
-      third.imageInputs?.[1].sourceAttachment?.attachmentId
+    expect(recalled.imageInputs?.[1].sourceAttachment).toEqual(
+      third.imageInputs?.[1].sourceAttachment
     )
     expect(recalled.imageInputs?.[1].sourceImage).toBeUndefined()
     expect(
@@ -390,7 +390,7 @@ test('Work：纯文字模型委托出图、编辑和混图，画布与历史保�
     expect(upstream.imageCalls.map((x) => x.turn)).toEqual(['draw', 'edit', 'mix', 'reuse'])
     await expect(picker(w)).toContainText(chatModel)
     expect(issues()).toEqual([])
-    stage = '完整重启后打开原会话：旧底图和两次使用的素材快照保持独立来源，不重发出图'
+    stage = '完整重启后打开原会话：旧底图和两次使用的同一素材复用一张参考卡并连向各自输出，不重发出图'
     await app!.close()
     app = undefined
     const restored = await start()
@@ -400,20 +400,18 @@ test('Work：纯文字模型委托出图、编辑和混图，画布与历史保�
     await savedRow.locator('.work-sidebar__task').click()
     await showCanvas(restored)
     await board(restored).getByRole('button', { name: '适应全部', exact: true }).click()
-    await expect(tiles(restored, 'image')).toHaveCount(6)
+    await expect(tiles(restored, 'image')).toHaveCount(5)
     const restoredBoard = board(restored)
     const reuseId = await nodeId(restoredBoard.getByRole('group', {
       name: `图片：${recalled.items[0].name}`, exact: true
     }))
     const bottles = restoredBoard.getByRole('group', { name: '图片：瓶子.png', exact: true })
       .and(restoredBoard.locator('[data-image-role="input"]'))
-    await expect(bottles).toHaveCount(2)
-    const bottleIds = await bottles.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-node-id')))
-    expect(bottleIds).toContain(ids[3])
-    const reuseBottleId = bottleIds.find(id => id !== ids[3])
+    await expect(bottles).toHaveCount(1)
+    expect(await nodeId(bottles.first())).toBe(ids[3])
     const expectedEdges = [
       `${ids[0]}>${ids[1]}`, `${ids[1]}>${ids[2]}`, `${ids[3]}>${ids[2]}`,
-      `${ids[0]}>${reuseId}`, `${reuseBottleId}>${reuseId}`
+      `${ids[0]}>${reuseId}`, `${ids[3]}>${reuseId}`
     ].sort()
     await expect.poll(() => restoredBoard.locator('[data-canvas-edge]').evaluateAll(links =>
       links.map(edge => `${edge.getAttribute('data-from')}>${edge.getAttribute('data-to')}`).sort()
@@ -426,7 +424,6 @@ test('Work：纯文字模型委托出图、编辑和混图，画布与历史保�
         '207,233,236,255',
         '200,229,197,255',
         '220,207,232,255',
-        '248,230,186,255',
         '248,230,186,255',
         '232,207,207,255'
       ].sort()
@@ -540,7 +537,7 @@ test('Work：纯文字模型委托出图、编辑和混图，画布与历史保�
     const reusedDirect = await checkFile(restored, session, reusedDirectState, 5, upstream.bytes.reuse,
       [upstream.bytes.draw, upstream.bytes.bottle], fixture)
     expect(reusedDirect.imageInputs?.[0].sourceImage).toEqual({ runId: first.runId, assetId: firstItem.assetId })
-    expect(reusedDirect.imageInputs?.[1].sourceAttachment?.attachmentId).toBe(recalled.imageInputs?.[1].sourceAttachment?.attachmentId)
+    expect(reusedDirect.imageInputs?.[1].sourceAttachment).toEqual(third.imageInputs?.[1].sourceAttachment)
     expect(upstream.textCalls.filter(call => call.turn === 'directReuse')).toHaveLength(0)
     expect(directReuseCalls()).toHaveLength(1)
     expect(issues()).toEqual([])

@@ -22,6 +22,8 @@ import { canvasImageLinks, centerCamera, fitCamera, isRemovableImageFrame, isRem
 import { canvasEdgePath } from './canvas-edge'
 import { canvasCardViews, type CardView } from './canvas-viewport'
 import { CanvasMediaWorkflow } from './CanvasMediaWorkflow'
+import { canvasShortcutTitles, isMacPlatform } from './canvas-shortcuts'
+import { CanvasShortcutsPopover, type CanvasShortcutsCloseReason } from './CanvasShortcutsPopover'
 import './session-canvas.css'
 
 type Size = { width: number; height: number }
@@ -212,40 +214,27 @@ function imageSourceDescription(node: CanvasImage): string | undefined {
 
 type ImageDecoded = (node: CanvasImage, size: Size) => void
 
-const NodeImage = memo(function NodeImage({ node, lod, visible, onDecode }: {
-  node: CanvasImage; lod: 1 | 2; visible: boolean; onDecode: ImageDecoded
+const NodeImage = memo(function NodeImage({ node, visible, onDecode }: {
+  node: CanvasImage; visible: boolean; onDecode: ImageDecoded
 }): JSX.Element {
   const item = node.result.items[0]
-  const showOriginal = lod === 2 && visible
-  const thumbnail = useFinalResultThumbnail(node.result, item, !showOriginal)
-  const original = useFinalResultAsset(node.result, item, showOriginal)
-  const fullSrc = useFinalAssetUrl(original.asset)
-  const [failedOriginal, setFailedOriginal] = useState<string>()
+  const thumbnail = useFinalResultThumbnail(node.result, item, true)
   const [failedThumbnail, setFailedThumbnail] = useState<string>()
-  const originalFailed = Boolean(fullSrc && fullSrc === failedOriginal)
   const thumbnailFailed = Boolean(thumbnail.url && thumbnail.url === failedThumbnail)
-  const src = (showOriginal && !originalFailed ? fullSrc : undefined) ?? (!thumbnailFailed ? thumbnail.url : undefined)
-  const isOriginal = Boolean(src && src === fullSrc)
-  const image = useRef<HTMLImageElement>(null)
-  const measure = useCallback((element: HTMLImageElement): void => {
-    if (isOriginal) onDecode(node, { width: element.naturalWidth, height: element.naturalHeight })
-  }, [node, isOriginal, onDecode])
+  const src = !thumbnailFailed ? thumbnail.url : undefined
   useLayoutEffect(() => {
     if (thumbnail.width && thumbnail.height) onDecode(node, { width: thumbnail.width, height: thumbnail.height })
-    if (image.current?.complete) measure(image.current)
-  }, [node, onDecode, measure, src, thumbnail.width, thumbnail.height])
-  const failure = !src && (showOriginal ? original.error || (originalFailed && '图片暂时无法显示')
-    : thumbnail.error || (thumbnailFailed && '图片暂时无法显示'))
+  }, [node, onDecode, thumbnail.width, thumbnail.height])
+  const failure = !src && (thumbnail.error || (thumbnailFailed && '图片暂时无法显示'))
   return <div className="session-canvas__image-area">
     {failure ? <div className="session-canvas__image-state" role="status"><span>{failure}</span>
-      {visible && original.current && <button type="button" onClick={event => {
+      {visible && thumbnail.current && <button type="button" onClick={event => {
         retainCanvasCardFocus(event.currentTarget)
-        if (showOriginal) { setFailedOriginal(undefined); original.retry() }
-        else { setFailedThumbnail(undefined); thumbnail.retry() }
+        setFailedThumbnail(undefined)
+        thumbnail.retry()
       }}>重新加载图片</button>}</div>
-      : src ? <img ref={image} alt={item.name} src={src} data-canvas-image-quality={isOriginal ? 'original' : 'thumbnail'} draggable={false}
-        decoding="async" onError={() => { if (isOriginal) setFailedOriginal(src); else setFailedThumbnail(src) }}
-        onLoad={event => measure(event.currentTarget)} />
+      : src ? <img alt={item.name} src={src} data-canvas-image-quality="thumbnail" draggable={false}
+        decoding="async" onError={() => setFailedThumbnail(src)} />
       : <div className="session-canvas__image-state" role="status">{visible && '正在加载图片…'}</div>}
   </div>
 })
@@ -391,13 +380,13 @@ function RemoveButton({ onRemove, className }: { onRemove: () => void; className
   return <button type="button" className={className ? `session-canvas__node-action ${className}` : 'session-canvas__node-action'} aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
 }
 
-function ImageContents({ node, lod, visible, prewarm, onOpen, onDecode, onRemove, onMenu }: {
-  node: CanvasImage; lod: 1 | 2; visible: boolean; prewarm: boolean; onOpen: () => void;
+function ImageContents({ node, visible, prewarm, onOpen, onDecode, onRemove, onMenu }: {
+  node: CanvasImage; visible: boolean; prewarm: boolean; onOpen: () => void;
   onDecode: ImageDecoded; onRemove: () => void; onMenu: (el: HTMLElement) => void
 }): JSX.Element {
   const item = node.result.items[0]
   return <>
-    {prewarm ? <NodeImage key={imageKey(node)} node={node} lod={lod} visible={visible} onDecode={onDecode} /> : null}
+    {prewarm ? <NodeImage key={imageKey(node)} node={node} visible={visible} onDecode={onDecode} /> : null}
     {visible && <div className="session-canvas__floating-actions">
       <button type="button" className="session-canvas__glass-btn session-canvas__original" data-open-original aria-label={`查看原图：${item.name}`} title="查看原图" onClick={onOpen}><Icon name="magnify" size={14} /></button>
       <button type="button" className="session-canvas__glass-btn session-canvas__more" aria-haspopup="menu" aria-label={`图片操作：${item.name}`} title="图片操作" onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={15} /></button>
@@ -780,7 +769,7 @@ const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZo
     {node.kind === 'media' ? activatedMedia && <div className="session-canvas__media-content">
       <MediaContents key={mediaItemKey(node)} node={node} visible={visible && lod !== 0} mediaReady={mediaReady}
         onMeta={onMediaMeta} playback={playback} onPreview={mediaReady ? () => onOpenMedia(node) : undefined} onRemove={remove} onMenu={openMenu} />
-    </div> : lod !== 0 && (node.kind === 'image' ? <ImageContents node={node} lod={lod} visible={visible} prewarm={view.visibility > 0}
+    </div> : lod !== 0 && (node.kind === 'image' ? <ImageContents node={node} visible={visible} prewarm={view.visibility > 0}
       onOpen={() => onOpenImage(node.id)} onDecode={onDecode} onRemove={remove} onMenu={openMenu} />
       : node.kind === 'image-frame' ? (view.visibility > 0 && <FrameContents node={node} visible={visible} selected={selected && !multiSelected && visible}
         onRemove={isRemovableImageFrame(node) ? remove : undefined} />)
@@ -900,10 +889,15 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
 
   const marker = `canvas-arrow-${useId().replace(/[^a-z0-9_-]/gi, '')}`
   const links = useMemo(() => canvasImageLinks(state.nodes), [state.nodes])
+  const shortcutTitles = useMemo(() => canvasShortcutTitles(isMacPlatform()), [])
   const [menu, setMenu] = useState<CanvasMenu | null>(null)
   const menuSeq = useRef(0)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const shortcutsButton = useRef<HTMLButtonElement>(null)
+  const shortcutsOrigin = useRef<{ source: 'button' | 'keyboard'; element: HTMLElement | null }>({ source: 'button', element: null })
   const [toolMode, setToolMode] = useState<'pan' | 'select'>('pan')
   const [spaceHeld, setSpaceHeld] = useState(false)
+  const canvasRoot = useRef<HTMLElement>(null)
   const viewport = useRef<HTMLDivElement>(null), [size, setSize] = useState<Size>({ width: 0, height: 0 })
   const world = useRef<HTMLDivElement>(null), grid = useRef<HTMLDivElement>(null), marqueeRect = useRef<HTMLDivElement>(null)
   const inspector = useRef<HTMLElement>(null), zoomLabel = useRef<HTMLOutputElement>(null)
@@ -927,7 +921,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   const [undoBoard, setUndoBoard] = useState<CanvasBoard | null>(null)
   const [previousBoard, setPreviousBoard] = useState(board)
   if (previousBoard !== board) {
-    setPreviousBoard(board); setCardViews(new Map()); setDragging(false); setUndoBoard(null); setMenu(null); setExpandedId(null); setPendingWorkflowImport(null); setToolMode('pan'); setSpaceHeld(false); setWorkflowOpen(false); setWorkflowMounted(false); setMediaMeta({})
+    setPreviousBoard(board); setCardViews(new Map()); setDragging(false); setUndoBoard(null); setMenu(null); setShortcutsOpen(false); setExpandedId(null); setPendingWorkflowImport(null); setToolMode('pan'); setSpaceHeld(false); setWorkflowOpen(false); setWorkflowMounted(false); setMediaMeta({})
   }
   const activeMedia = openedMedia?.board === board && openedMedia.source === source && mediaReady
     ? state.nodes.find((node): node is CanvasMedia => node.kind === 'media' && node.id === openedMedia.id) : undefined
@@ -935,6 +929,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   const openMedia = useCallback((node: CanvasMedia): void => {
     if (mediaReady && source === getEngineSource()) {
       pauseCanvasMedia()
+      setShortcutsOpen(false)
       setOpenedMedia({ board, source, id: node.id })
     }
   }, [board, source, mediaReady, pauseCanvasMedia])
@@ -948,11 +943,35 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     : undefined
   if (menu?.board === board && (menu.kind === 'multi' ? !multiSelected : !menuTarget)) setMenu(null)
 
-  const focusWithoutSelect = (target: HTMLElement | null | undefined): void => {
+  const focusWithoutSelect = useCallback((target: HTMLElement | null | undefined): void => {
     if (!target) return
     suppressFocusSelect.current = true
     try { target.focus({ preventScroll: true }) } finally { suppressFocusSelect.current = false }
-  }
+  }, [])
+  const openShortcuts = useCallback((origin: 'button' | 'keyboard'): void => {
+    const active = document.activeElement
+    const returnTarget = origin === 'keyboard'
+      ? (active instanceof HTMLElement && canvasRoot.current?.contains(active) ? active : viewport.current)
+      : shortcutsButton.current
+    shortcutsOrigin.current = { source: origin, element: returnTarget }
+    setMenu(null)
+    setShortcutsOpen(true)
+  }, [])
+  const closeShortcuts = useCallback((reason: CanvasShortcutsCloseReason): void => {
+    setShortcutsOpen(false)
+    if (reason === 'outside') return
+    if (reason === 'toggle-button') {
+      focusWithoutSelect(shortcutsButton.current)
+      return
+    }
+    const { source: origin, element } = shortcutsOrigin.current
+    if (origin === 'keyboard') {
+      const reusable = element && element.isConnected && element.tabIndex >= 0 && element.getClientRects().length > 0 && !element.closest('[inert], [hidden], [aria-hidden="true"]')
+      focusWithoutSelect(reusable ? element : viewport.current)
+    } else {
+      focusWithoutSelect(shortcutsButton.current?.isConnected ? shortcutsButton.current : viewport.current)
+    }
+  }, [focusWithoutSelect])
   const paint = useCallback((next: Preview): void => {
     pending.current = next
     if (frame.current !== undefined) return
@@ -1088,9 +1107,13 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   const focusNode = useCallback((id: string): void => {
     if (!suppressFocusSelect.current && !gesture.current && !board.snapshot().selectedIds.includes(id)) board.select(id)
   }, [board])
-  const openImage = useCallback((id: string): void => setExpandedId(id), [])
+  const openImage = useCallback((id: string): void => {
+    setShortcutsOpen(false)
+    setExpandedId(id)
+  }, [])
   const openMenu = useCallback((node: MenuNode | null, x: number, y: number, anchor?: HTMLElement): void => {
     settle(true)
+    setShortcutsOpen(false)
     const seq = ++menuSeq.current
     if (!node) { setMenu({ board, kind: 'multi', x, y, seq }); return }
     if (!anchor) board.select(node.id)
@@ -1216,12 +1239,12 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
       if (currentIds.length >= 2 && node) {
         const bounds = nodeElement(node.id)?.getBoundingClientRect()
-        if (bounds) { event.preventDefault(); event.stopPropagation(); setMenu({ board, kind: 'multi', x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
+        if (bounds) { event.preventDefault(); event.stopPropagation(); setShortcutsOpen(false); setMenu({ board, kind: 'multi', x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
         return
       }
       if (node && (node.kind === 'image' || node.kind === 'media' || (node.kind === 'image-frame' && isRemovableImageFrame(node)))) {
         const bounds = nodeElement(node.id)?.getBoundingClientRect()
-        if (bounds) { event.preventDefault(); event.stopPropagation(); setMenu({ board, kind: 'single', node, x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
+        if (bounds) { event.preventDefault(); event.stopPropagation(); setShortcutsOpen(false); setMenu({ board, kind: 'single', node, x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
         return
       }
     }
@@ -1241,6 +1264,12 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     }
     if (event.code === 'Space' || event.key === ' ') {
       if (!event.repeat) setSpaceHeld(true)
+      event.preventDefault(); event.stopPropagation()
+      return
+    }
+    if (event.key === '?') {
+      if (shortcutsOpen) closeShortcuts('keyboard')
+      else openShortcuts('keyboard')
       event.preventDefault(); event.stopPropagation()
       return
     }
@@ -1272,7 +1301,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     else if (event.key === 'Enter' && currentIds.length === 1 && node) {
       const item = nodeElement(node.id)
       if (node.kind === 'note') item?.querySelector('textarea')?.focus({ preventScroll: true })
-      else if (node.kind === 'image') setExpandedId(node.id)
+      else if (node.kind === 'image') openImage(node.id)
       else if (node.kind === 'media') openMedia(node)
     } else return
     event.preventDefault(); event.stopPropagation()
@@ -1392,14 +1421,14 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     draw.current(pending.current)
   })
   const selectModeActive = toolMode === 'select' && !spaceHeld
-  return <section className="session-canvas" aria-label="AI 画布" onKeyDown={keys} onKeyUp={event => { if (event.code === 'Space' || event.key === ' ') setSpaceHeld(false) }}>
+  return <section ref={canvasRoot} className="session-canvas" aria-label="AI 画布" onKeyDown={keys} onKeyUp={event => { if (event.code === 'Space' || event.key === ' ') setSpaceHeld(false) }}>
     <div ref={viewport} className={`session-canvas__viewport${dragging ? ' is-dragging' : ''}${selectModeActive ? ' is-select-mode' : ''}`} data-testid="ai-canvas-viewport" tabIndex={0} aria-label="画布工作区"
       onPointerDown={start} onPointerMove={move} onPointerUp={e => end(e, false)} onPointerCancel={e => end(e, true)} onLostPointerCapture={e => end(e, true)}
       onDoubleClick={event => {
         const target = event.target
         if (spaceHeld || performance.now() < suppressDoubleClick.current || !(target instanceof Element) || !event.currentTarget.contains(target) || target.closest(interactive)) return
         const imgId = target.closest<HTMLElement>('[data-canvas-node="image"]')?.dataset.nodeId
-        if (imgId) { setExpandedId(imgId); return }
+        if (imgId) { openImage(imgId); return }
         const mediaId = target.closest<HTMLElement>('[data-canvas-node="media"]')?.dataset.nodeId
         if (mediaId) {
           const mediaNode = board.snapshot().nodes.find((n): n is CanvasMedia => n.kind === 'media' && n.id === mediaId)
@@ -1444,20 +1473,20 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
           panelRef={inspector} onClose={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }} />
       ))}
     <div className="session-canvas__tools" role="group" aria-label="画布工具">
-      <button type="button" className={toolMode === 'pan' ? 'is-active' : undefined} aria-label="平移模式" aria-pressed={toolMode === 'pan'} title="平移模式（H / 按住空格临时平移）" data-testid="canvas-mode-pan" onClick={() => { setToolMode('pan'); viewport.current?.focus({ preventScroll: true }) }}><Icon name="hand" size={15} /></button>
-      <button type="button" className={toolMode === 'select' ? 'is-active' : undefined} aria-label="框选模式" aria-pressed={toolMode === 'select'} title="框选模式（V / 按住 Shift 拖拽框选）" data-testid="canvas-mode-select" onClick={() => { setToolMode('select'); viewport.current?.focus({ preventScroll: true }) }}><Icon name="cursor-select" size={15} /></button>
+      <button type="button" className={toolMode === 'pan' ? 'is-active' : undefined} aria-label="平移模式" aria-pressed={toolMode === 'pan'} title={shortcutTitles.pan} data-testid="canvas-mode-pan" onClick={() => { setToolMode('pan'); viewport.current?.focus({ preventScroll: true }) }}><Icon name="hand" size={15} /></button>
+      <button type="button" className={toolMode === 'select' ? 'is-active' : undefined} aria-label="框选模式" aria-pressed={toolMode === 'select'} title={shortcutTitles.select} data-testid="canvas-mode-select" onClick={() => { setToolMode('select'); viewport.current?.focus({ preventScroll: true }) }}><Icon name="cursor-select" size={15} /></button>
       <span className="session-canvas__tools-sep" aria-hidden="true" />
       <button type="button" className="session-canvas__add" onClick={addNote} aria-label="添加便签" title="添加便签"><Icon name="file-plus-outline" size={16} /><span>添加便签</span></button>
       <button ref={workflowToggle} type="button" className={`session-canvas__add${workflowOpen ? ' is-active' : ''}`} onClick={() => toggleWorkflow()} aria-pressed={workflowOpen} aria-label="短片工作流" title="打开短片执行图与时间线" data-testid="toggle-canvas-workflow"><Icon name="sparkles" size={15} /><span>短片工作流</span></button>
       {state.nodes.length > 1 && <button type="button" aria-label="整理排列" title="自动排列画布上的全部内容" onClick={() => { board.arrange(); fit(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="sort" size={16} /></button>}
-      {undoBoard === board && <button type="button" aria-label="撤销移除" title="撤销移除" onClick={() => { undo(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="undo" size={16} /></button>}
+      {undoBoard === board && <button type="button" aria-label="撤销移除" title={shortcutTitles.undo} onClick={() => { undo(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="undo" size={16} /></button>}
     </div>
     {multiSelected && <div className="session-canvas__selection-bar" role="group" aria-label="多选批量操作" data-testid="canvas-selection-bar">
       <span className="session-canvas__selection-count" data-testid="canvas-selection-count">已选 {selectedIds.length} 项</span>
       <span className="session-canvas__tools-sep" aria-hidden="true" />
       <button type="button" className="session-canvas__selection-action" aria-label="整理所选" title="按连线上下文局部整理所选卡片" data-testid="canvas-arrange-selected" onClick={arrangeSelected}><Icon name="sort" size={15} /><span>整理所选</span></button>
       <button type="button" className="session-canvas__selection-action" aria-label="移除所选" title={removableSelectedCount ? `从画布移除所选的 ${removableSelectedCount} 项，可撤销` : '所选均为生成中的帧，无法移除'} data-testid="canvas-remove-selected" disabled={removableSelectedCount === 0} onClick={() => removeIds(selectedIds)}><Icon name="trash" size={14} /><span>移除所选</span></button>
-      <button type="button" aria-label="取消选择" title="取消选择（Esc）" onClick={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }}><Icon name="close" size={14} /></button>
+      <button type="button" aria-label="取消选择" title={shortcutTitles.clearSelection} onClick={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }}><Icon name="close" size={14} /></button>
     </div>}
     {workflowMounted && <CanvasMediaWorkflow key={JSON.stringify([source, sessionId])} open={workflowOpen} sessionId={sessionId} canvasImages={canvasImages} pendingImport={pendingWorkflowImport} onConsumedImport={() => setPendingWorkflowImport(null)} onClose={closeWorkflow} />}
     {expandedId && <CanvasImageViewer key={expandedId} board={board} initialId={expandedId} onClose={() => setExpandedId(null)} />}
@@ -1492,7 +1521,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
             hint: imageEditBaseStatus === 'checking' ? '正在确认' : imageEditBaseStatus === 'unavailable' ? '当前引擎未确认支持' : undefined,
             onSelect: () => { void onAttach(target.result, 'base') } },
           { id: 'to-workflow', label: '导入短片工作流', icon: <Icon name="sparkles" size={15} />, onSelect: () => { setPendingWorkflowImport(target); toggleWorkflow(true) } },
-          { id: 'view', label: '查看原图', icon: <Icon name="magnify" size={15} />, onSelect: () => setExpandedId(target.id) },
+          { id: 'view', label: '查看原图', icon: <Icon name="magnify" size={15} />, onSelect: () => openImage(target.id) },
           { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(target.id) }
         ] : target.kind === 'media' ? [
           { id: 'preview', label: '打开预览与下载', icon: <Icon name="magnify" size={15} />, disabled: !mediaReady, onSelect: () => openMedia(target) },
@@ -1506,10 +1535,18 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     {state.saveError && <div className="session-canvas__save-error"><Icon name="warning" size={14} /><span role="status">{state.saveError}</span>
       <button type="button" className="btn btn--sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} onClick={() => board.flush()}>{board.unsaved ? '重试保存' : '重新读取'}</button></div>}
     <div className="session-canvas__zoom" role="group" aria-label="画布视图">
-      <button ref={zoomOut} type="button" aria-label="缩小" title="缩小（−）" onClick={() => zoom(0.8)}><Icon name="minus" size={15} /></button>
+      <button ref={zoomOut} type="button" aria-label="缩小" title={shortcutTitles.zoomOut} onClick={() => zoom(0.8)}><Icon name="minus" size={15} /></button>
       <output ref={zoomLabel} aria-label="缩放比例" />
-      <button ref={zoomIn} type="button" aria-label="放大" title="放大（+）" onClick={() => zoom(1.25)}><Icon name="plus" size={15} /></button>
-      <button type="button" aria-label="适应全部" title="适应全部（0）" disabled={!state.nodes.length} onClick={fit}><Icon name="fit-screen" size={16} /></button>
+      <button ref={zoomIn} type="button" aria-label="放大" title={shortcutTitles.zoomIn} onClick={() => zoom(1.25)}><Icon name="plus" size={15} /></button>
+      <button type="button" aria-label="适应全部" title={shortcutTitles.fit} disabled={!state.nodes.length} onClick={fit}><Icon name="fit-screen" size={16} /></button>
+      <span className="session-canvas__tools-sep" aria-hidden="true" />
+      <CanvasShortcutsPopover
+        open={shortcutsOpen}
+        title={shortcutTitles.shortcuts}
+        triggerButtonRef={shortcutsButton}
+        onOpen={openShortcuts}
+        onClose={closeShortcuts}
+      />
     </div>
   </section>
 }

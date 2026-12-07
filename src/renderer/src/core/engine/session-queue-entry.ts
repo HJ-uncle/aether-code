@@ -47,7 +47,10 @@ export function queueEntryDraft(entry: NextTurnQueueEntry): SessionQueueDraft {
     ...(envelope.subagentModel ? { subagentModel: envelope.subagentModel } : {}),
     ...(envelope.utilityModel ? { utilityModel: envelope.utilityModel } : {}),
     attachments: envelope.attachments.map(file => ({ path: file.path, name: file.name, type: file.mime, size: file.bytes,
-      ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}), ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}), ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}) })) }
+      ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
+      ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
+      ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
+      ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}) })) }
 }
 
 export function editQueueDraft(entry: NextTurnQueueEntry, text: string, attachments: ChatAttachment[]): SessionQueueDraft {

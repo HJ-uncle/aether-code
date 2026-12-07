@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import type { ImageAssetLocator } from '@shared/final-result'
+import type { ImageAssetLocator, ImageSourceAttachment } from '@shared/final-result'
 import { Dialog } from '@renderer/ui/Dialog'
 import { getTopOverlayId } from '@renderer/ui/overlay'
 import { Icon } from '@renderer/ui/icons'
@@ -53,7 +53,7 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
   onPrevious?: () => void; onNext?: () => void; canPrevious?: boolean; canNext?: boolean
   onApply?: (file: File) => Promise<void>; root?: string | null; filePath?: string; loadError?: string; onRetry?: () => void
   imageIdentity?: string; immutableAssetKey?: string; positionLabel?: string; relatedControl?: ReactNode
-  originalReference?: { bytes: ArrayBuffer; mimeType: string; source: ImageAssetLocator }
+  originalReference?: { bytes: ArrayBuffer; mimeType: string; source?: ImageAssetLocator; sourceAttachment?: ImageSourceAttachment }
 }): JSX.Element {
   const conversation = useImageConversation()
   // Keep an export attached to the conversation that opened this viewer, even
@@ -260,7 +260,7 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
         const url = URL.createObjectURL(file), link = document.createElement('a')
         link.href = url; link.download = file.name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 60_000)
       } else if (action === 'apply' && onApply) { await onApply(file); toast.success('已应用到待发送图片') }
-      else if (action === 'reference' && receiver.current) { await receiver.current.addImage(file, undefined, original?.source); toast.success('已添加到当前会话') }
+      else if (action === 'reference' && receiver.current) { await receiver.current.addImage(file, undefined, original?.source, original?.sourceAttachment); toast.success('已添加到当前会话') }
       else throw new Error('当前没有可接收图片的会话')
       // A native save dialog can still be cancelled after download starts.
       if (action !== 'save') updateHistory(previous => ({ ...previous, exported: edit }))

@@ -51,7 +51,7 @@ import { buildConversationLink } from '@shared/conversation-link'
 import { resolveConversationReference } from '../conversation/conversation-reference'
 import { appendSessionMentions, workspaceReferenceMentions } from '../conversation/reference-draft'
 import { buildSessionAgentMessage } from '../agents/agent-collaboration'
-import { draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, mergeSessionAttachments, restoreImageEditBase, restoreSessionAttachments, sessionMessageAttachments } from '../composer/attachments'
+import { attachPublishedSources, draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, mergeSessionAttachments, publishedAttachmentSources, restoreImageEditBase, restoreSessionAttachments, sessionMessageAttachments } from '../composer/attachments'
 import { attachmentIdentity, reorderAttachments as orderAttachments } from '../conversation/shared/attachment-references'
 import { queuedDraft, useSessionNextTurnQueue } from '../conversation/next-turn-queue'
 import type { SessionQueueDraft } from '@shared/session-next-turn-api'
@@ -531,7 +531,9 @@ export function useSessionController() {
       ...(base ? { imageEditBase: base } : {}),
       ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}), ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
       attachments: sentAttachments.map(file => ({ path: file.path, name: file.name, type: file.type, size: file.size,
-        attachmentId: file.attachmentId, referenceLabel: file.referenceLabel, ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}) }))
+        attachmentId: file.attachmentId, referenceLabel: file.referenceLabel,
+        ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
+        ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}) }))
     }
     await nextTurnQueue.enqueue(submission)
     if (epoch !== getEngineSource()) return
@@ -798,13 +800,16 @@ export function useSessionController() {
     if (!task) return
     const key = `${source}\0${epoch}\0${observedId}`
     const seen = recoveredSources.current.get(key) ?? new Set<string>()
-    const incoming = sessionMessageAttachments(chat.messages).filter(file => !seen.has(file.path))
-    if (!incoming.length) return
+    const published = publishedAttachmentSources(chat.messages)
+    const discovered = sessionMessageAttachments(chat.messages)
+    const incoming = discovered.filter(file => !seen.has(file.path))
     for (const file of incoming) seen.add(file.path)
-    recoveredSources.current.set(key, seen)
+    if (incoming.length) recoveredSources.current.set(key, seen)
     // A queue/reconnect may publish attachments without passing sendTask. Import
-    // each receipt once so removing a resource is not undone by streaming frames.
-    const sources = mergeSessionAttachments(task.sources, incoming)
+    // each receipt once so removing a resource is not undone by streaming frames,
+    // while upgrading still-present resources with newly published sourceAttachment bindings.
+    const existing = attachPublishedSources(task.sources, published)
+    const sources = incoming.length ? mergeSessionAttachments(existing, incoming) : existing
     if (sources.length !== task.sources.length || sources.some((file, index) => file !== task.sources[index]))
       updateTask(observedId, { sources })
   }, [epoch, source, chat.sessionModel, chat.messages, updateTask])
@@ -1285,8 +1290,9 @@ export function useSessionController() {
     if (getSessionState(source).tasks.find(task => task.id === taskId)?.archived) return
     const original = recoverSessionTurn(messages, assistantId)
     if (!original) { setError('原始指令不可用，请回到最新消息后编辑'); return }
+    const files = attachPublishedSources(original.attachments, publishedAttachmentSources(messages))
     try {
-      refillTurnDraft(taskId, original, original.attachments, original.imageEditBase)
+      refillTurnDraft(taskId, original, files, original.imageEditBase)
     } catch (error) { setError(messageOf(error)) }
   }, [activeId, epoch, source, hasSessionWork, messages, restartPending, refillTurnDraft])
 
@@ -1299,7 +1305,7 @@ export function useSessionController() {
     assertTaskNotArchived(source, taskId)
     if (messageActionRef.current || restartPending) throw new Error('正在处理消息，请稍候')
     const draft = userMessageDraft(message.content)
-    const files = message.attachments ?? []
+    const files = attachPublishedSources(message.attachments ?? [], publishedAttachmentSources(messages))
     const refill = (): void => refillTurnDraft(taskId, draft, files, message.imageEditBase)
     if (action === 'add') { refill(); return true }
     if (!engineReady || !restored || !isHistoryReady(taskId)) throw new Error('会话历史尚未就绪，请稍后重试')
@@ -1323,7 +1329,7 @@ export function useSessionController() {
         const prepared = buildSessionAgentMessage(draft.text, draft.mentions)
         const retryTask = { ...task, resources: withDraftResourcePatch(task.resources, restoredResourcePatch(task.resources ?? {}, draft)) }
         const retryOptions = await optionsWithWorkspaceBinding(retryTask, await optionsFor(retryTask))
-        await chat.retryFrom(message, { ...retryOptions, attachments: message.attachments,
+        await chat.retryFrom(message, { ...retryOptions, attachments: files,
           ...(prepared.collaborators.length ? { collaborators: prepared.collaborators } : {}) }, resetHistoryStatus)
       } else if (action === 'delete') {
         await chat.deleteTurn(taskId, message, resetHistoryStatus)
@@ -1741,7 +1747,7 @@ export function useSessionController() {
   }, [epoch, source, activeId, selectedView, workspaceSelectionReason, selectWorkspace])
 
   const storeFiles = useCallback(
-    async (files: File[], referenceOnly = false, imageEdit?: { replacePath?: string; sourceImage?: ChatAttachment['sourceImage']; role?: 'base'; assertCurrent: () => void }): Promise<ChatAttachment[]> => {
+    async (files: File[], referenceOnly = false, imageEdit?: { replacePath?: string; sourceImage?: ChatAttachment['sourceImage']; sourceAttachment?: ChatAttachment['sourceAttachment']; role?: 'base'; assertCurrent: () => void }): Promise<ChatAttachment[]> => {
       if (!files.length) return []
       const selectingBase = imageEdit?.role === 'base'
       if (selectingBase && (!activeId || files.length !== 1 || referenceOnly || !isImageReferenceMime(files[0].type) || !files[0].size))
@@ -1834,6 +1840,7 @@ export function useSessionController() {
           const attachment: ChatAttachment = {
             attachmentId,
             ...(imageEdit?.sourceImage ? { sourceImage: imageEdit.sourceImage } : {}),
+            ...(imageEdit?.sourceAttachment ? { sourceAttachment: imageEdit.sourceAttachment } : {}),
             path: 'relativePath' in result ? result.relativePath : result.path,
             ...('remoteUploadId' in result ? { remoteUploadId: result.remoteUploadId } : {}),
             name: file.name,
@@ -1900,7 +1907,7 @@ export function useSessionController() {
     }
   }, [storeFiles, epoch, source, activeId])
 
-  const addImage = useCallback(async (file: File, replacePath?: string, sourceImage?: ChatAttachment['sourceImage']): Promise<void> => {
+  const addImage = useCallback(async (file: File, replacePath?: string, sourceImage?: ChatAttachment['sourceImage'], sourceAttachment?: ChatAttachment['sourceAttachment']): Promise<void> => {
     const assertCurrent = (): void => {
       assertEngineSource(epoch)
       if (selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId)
@@ -1909,7 +1916,7 @@ export function useSessionController() {
     assertCurrent()
     // Unlike the general file picker, an editor needs the real failure receipt
     // so it can keep its canvas open and retain the user's annotations.
-    await storeFiles([file], false, { replacePath, sourceImage, assertCurrent })
+    await storeFiles([file], false, { replacePath, sourceImage, sourceAttachment, assertCurrent })
     assertCurrent()
   }, [activeId, epoch, selectedView, source, storeFiles])
 
@@ -2034,7 +2041,7 @@ export function useSessionController() {
     if (epoch !== getEngineSource() || workspaceSelectionRef.current?.epoch === epoch) return
     const latest = getSessionDraft(source, activeId)
     const prefix = `${latest.text}${latest.text ? '\n\n' : ''}参考资料 `
-    const mention: Mention = { source: 'file', origin: 'attachment', displayText: attachment.name, path: attachment.path, textOffset: prefix.length }
+    const mention: Mention = { source: 'file', origin: 'attachment', displayText: attachment.name, path: attachment.path, attachmentId: attachmentIdentity(attachment), textOffset: prefix.length }
     setDraft(`${prefix}${mentionToken(mention)}：\n`, [...latest.mentions, mention])
   }, [source, activeId, epoch, setDraft])
 

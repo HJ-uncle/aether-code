@@ -6,8 +6,9 @@ import { prepareRemoteChatBody } from './remote-workspace'
 import { responseBytes, verifyChatImageEditBase } from './read-workspace-attachment'
 import { managementRequestSignal } from './request-timeout'
 import { engineTransportFailure } from './request-error'
+import { generateMainImageThumbnail, MAX_THUMBNAIL_OUTPUT_BYTES } from '../image-thumbnail'
 import { MAX_FINAL_RESULT_ASSET_BYTES } from '../../shared/final-result'
-import type { EngineRequestInput, EngineRequestResult, EngineResultImageInput, EngineUploadInput } from '../../shared/ipc'
+import type { EngineRequestInput, EngineRequestResult, EngineResultImageInput, EngineUploadInput, ImageThumbnailResult } from '../../shared/ipc'
 
 function buildQuery(query: EngineRequestInput['query']): string {
   if (!query) return ''
@@ -178,6 +179,95 @@ export async function readResultImage(input: EngineResultImageInput, ownerSignal
   }
   assertLive()
   return Uint8Array.from(bytes)
+}
+
+const THUMBNAIL_RESPONSE_MIMES = new Set(['image/webp', 'image/png', 'image/jpeg'])
+
+function parsePositiveHeaderInt(value: string | null): number | undefined {
+  if (!value || !/^\d+$/.test(value.trim())) return undefined
+  const parsed = Number(value.trim())
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}
+
+function isLegacyMissingThumbnailRoute(status: number, contentType: string, text: string): boolean {
+  if (status === 404) {
+    try {
+      const parsed = JSON.parse(text) as { code?: unknown } | null
+      // Real engine returns structured code 40400 when the asset is revoked or unauthorized.
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && typeof parsed.code === 'number') return false
+    } catch {
+      // Plain text or Fastify default 404 without our numeric business code.
+    }
+    return true
+  }
+  if (status === 200 && contentType.includes('application/json')) {
+    try {
+      const parsed = JSON.parse(text) as { code?: unknown } | null
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return true
+      if (typeof parsed.code !== 'number' || parsed.code === 200 || parsed.code === 0) return true
+    } catch {
+      return true
+    }
+  }
+  return false
+}
+
+export async function readResultImageThumbnail(input: EngineResultImageInput, ownerSignal: AbortSignal): Promise<ImageThumbnailResult> {
+  if (!input?.expectedEngine || ![input.sessionId, input.runId, input.assetId].every(value =>
+    typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\u0000-\u001f\u007f]/.test(value)) ||
+    typeof input.mimeType !== 'string' || !/^image\/[a-z\d.+-]+$/i.test(input.mimeType) ||
+    typeof input.sha256 !== 'string' || !/^(?:sha256:)?[a-f\d]{64}$/i.test(input.sha256) ||
+    !Number.isSafeInteger(input.size) || input.size < 0 || input.size > MAX_FINAL_RESULT_ASSET_BYTES) {
+    throw new Error('成果图片标识或大小无效')
+  }
+  const signal = AbortSignal.any([ownerSignal, engineHost.requestSignal, AbortSignal.timeout(30_000)])
+  const assertLive = (): void => {
+    signal.throwIfAborted()
+    const current = engineHost.getSnapshot()
+    const changed = engineTargetError(current, input.expectedEngine)
+    if (changed || current.phase !== 'ready') throw new Error(changed || '引擎尚未就绪，未读取缩略图')
+  }
+  assertLive()
+  const baseUrl = engineHost.baseUrl
+  const routePath = normalizeEnginePath('/conversation/result-asset/thumbnail')
+  if (!baseUrl || remoteRequestError(input.expectedEngine.mode, 'GET', routePath)) throw new Error('无法连接图片所属引擎')
+  const headers = await engineHost.prepareRequestHeaders(baseUrl, 'general')
+  assertLive()
+  const query = new URLSearchParams({ sessionId: input.sessionId, runId: input.runId, assetId: input.assetId })
+  const response = await fetch(`${baseUrl}${routePath}?${query}`, {
+    headers: { ...headers, Accept: 'image/webp, image/png, image/jpeg, application/json' },
+    signal,
+    redirect: 'error'
+  })
+  const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+  if (response.ok && THUMBNAIL_RESPONSE_MIMES.has(contentType)) {
+    const bytes = await responseBytes(response, MAX_THUMBNAIL_OUTPUT_BYTES, assertLive, '图片缩略图')
+    const width = parsePositiveHeaderInt(response.headers.get('x-image-width'))
+    const height = parsePositiveHeaderInt(response.headers.get('x-image-height'))
+    const thumbWidth = parsePositiveHeaderInt(response.headers.get('x-thumb-width')) ?? width ?? 0
+    const thumbHeight = parsePositiveHeaderInt(response.headers.get('x-thumb-height')) ?? height ?? 0
+    if (!bytes.byteLength || !width || !height) {
+      throw new Error('缩略图响应不完整，请重试')
+    }
+    assertLive()
+    return { bytes, mimeType: contentType, width, height, thumbWidth, thumbHeight }
+  }
+  const errorText = await response.text().catch(() => '')
+  assertLive()
+  if (isLegacyMissingThumbnailRoute(response.status, contentType, errorText)) {
+    // Compatibility fallback only for legacy engines/mocks that have not implemented
+    // the thumbnail route yet. The renderer still receives only a bounded thumbnail.
+    const original = await readResultImage(input, ownerSignal)
+    assertLive()
+    return await generateMainImageThumbnail(Buffer.from(original.buffer, original.byteOffset, original.byteLength), input.mimeType, signal)
+  }
+  let message = ''
+  try {
+    const parsed = JSON.parse(errorText) as { message?: unknown } | null
+    if (typeof parsed?.message === 'string' && parsed.message.trim()) message = parsed.message.trim()
+  } catch { /* ignore */ }
+  if (response.status === 404) throw new Error('成果图片不可用或已撤回')
+  throw new Error(message || `缩略图加载失败（HTTP ${response.status}）`)
 }
 
 /** Multipart bridge used by Skill/knowledge import UIs. */

@@ -7,7 +7,7 @@ export interface SessionQueueDraft {
   thinking: NextTurnQueueEnvelope['thinking']; subagentModel?: string; utilityModel?: string
   imageGenerationModelRef?: string; videoGenerationModelRef?: string; audioTtsModelRef?: string; audioTranscriptionModelRef?: string; audioMusicModelRef?: string
   imageEditBase?: NextTurnQueueEnvelope['imageEditBase']
-  attachments: { path: string; name: string; type: string; size: number; sourceImage?: import('./final-result').ImageAssetLocator; remoteUploadId?: string; attachmentId?: string; referenceLabel?: string }[]
+  attachments: { path: string; name: string; type: string; size: number; sourceImage?: import('./final-result').ImageAssetLocator; sourceAttachment?: import('./final-result').ImageSourceAttachment; remoteUploadId?: string; attachmentId?: string; referenceLabel?: string }[]
 }
 export type SessionQueueAction =
   | { kind: 'restart'; target: QueueContinuationTarget }

@@ -29,12 +29,12 @@ import type {
   StreamStartResult,
   TerminalCreateInput
 } from '../shared/ipc'
-import { engineRequest, engineUpload, readResultImage } from './engine/client'
+import { engineRequest, engineUpload, readResultImage, readResultImageThumbnail } from './engine/client'
 import { cancelRemoteAttachmentUpload, uploadRemoteAttachment } from './engine/upload-remote-attachment'
 import { saveWorkspaceFile } from './engine/save-workspace-file'
 import { authorizeMediaAsset, saveMediaAsset } from './engine/media-stream'
 import { cancelFfmpegInstall, installManagedFfmpeg, pickFfmpegDirectory } from './engine/ffmpeg-installer'
-import { readWorkspaceAttachment } from './engine/read-workspace-attachment'
+import { readWorkspaceAttachment, readWorkspaceImageThumbnail } from './engine/read-workspace-attachment'
 import { engineHost } from './engine/host'
 import { openEngineAdmin } from './engine/admin-window'
 import { StreamAcknowledgement } from './engine/stream-acknowledgement'
@@ -450,12 +450,28 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     try { return await readWorkspaceAttachment(input, controller.signal) }
     finally { event.sender.removeListener('destroyed', closed) }
   })
+  ipcMain.handle(IPC.invoke.engineReadWorkspaceImageThumbnail, async (event, input) => {
+    assertTrustedRenderer(event, '图片缩略图读取')
+    const controller = new AbortController()
+    const closed = (): void => controller.abort(new Error('读取缩略图的窗口已关闭'))
+    event.sender.once('destroyed', closed)
+    try { return await readWorkspaceImageThumbnail(input, controller.signal) }
+    finally { event.sender.removeListener('destroyed', closed) }
+  })
   ipcMain.handle(IPC.invoke.engineReadResultImage, async (event, input) => {
     assertTrustedRenderer(event, '成果图片读取')
     const controller = new AbortController()
     const closed = (): void => controller.abort(new Error('读取图片的窗口已关闭'))
     event.sender.once('destroyed', closed)
     try { return await readResultImage(input, controller.signal) }
+    finally { event.sender.removeListener('destroyed', closed) }
+  })
+  ipcMain.handle(IPC.invoke.engineReadResultImageThumbnail, async (event, input) => {
+    assertTrustedRenderer(event, '成果缩略图读取')
+    const controller = new AbortController()
+    const closed = (): void => controller.abort(new Error('读取缩略图的窗口已关闭'))
+    event.sender.once('destroyed', closed)
+    try { return await readResultImageThumbnail(input, controller.signal) }
     finally { event.sender.removeListener('destroyed', closed) }
   })
   ipcMain.handle(IPC.invoke.engineSaveWorkspaceFile, (event, input) => {
