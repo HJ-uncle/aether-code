@@ -56,10 +56,12 @@ test('出图模型委托与参考图编辑：离线参考区分输入框提交�
     await expect(video).toContainText('输入框 API 不控制播放或下载，也不提供音视频生成接口')
     const mediaCanvas = page.locator('main p').filter({ hasText: '收到已发布的分镜 MP4 和配音 WAV' })
     await expect(mediaCanvas).toContainText('定位到当前会话的媒体卡片')
-    await expect(mediaCanvas).toContainText('定位不会读取原件，只有预览或下载时才按需读取')
+    await expect(mediaCanvas).toContainText('可直接在画布上播放、拖动进度')
+    await expect(mediaCanvas).toContainText('未记录的提示词不从相邻消息推测')
+    await expect(mediaCanvas).toContainText('附加操作在悬停或键盘聚焦时显示')
     await expect(mediaCanvas).toContainText('「成果」列表不会默认打开排在第一位的媒体，点文件名即可预览')
     await expect(mediaCanvas).toContainText('关闭预览会停止播放，移除画布卡片不会删除')
-    await expect(mediaCanvas).toContainText('不代表模型生成、画布执行或剪辑合成')
+    await expect(mediaCanvas).toContainText('插件不能读取画布媒体详情、控制画布播放或运行短片工作流')
   } finally { await page.close() }
 })
 

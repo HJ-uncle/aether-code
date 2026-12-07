@@ -13,7 +13,8 @@ export const prompts = {
   draw: '生成一张小猫钓鱼图',
   edit: '把鱼改成乌龟',
   mix: '参考我给你的瓶子图，把瓶子放在小猫旁边，其他保持不变',
-  plain: '只用文字说明怎么教小猫钓鱼，不要生成图片。'
+  plain: '只用文字说明怎么教小猫钓鱼，不要生成图片。',
+  off: '请生成一张新图，看看未指定出图模型时会怎样。'
 } as const
 export type Turn = keyof typeof prompts
 export const digest = (data: Buffer): string => createHash('sha256').update(data).digest('hex')
@@ -314,11 +315,13 @@ export async function providers(
       const content =
         turn === 'afterSwitch'
           ? '可以继续。'
-          : turn === 'plain'
-            ? '先选安静的水边，再把鱼饵放入水中。'
-            : turn
-              ? '图片已准备好。'
-              : '小猫钓鱼'
+          : turn === 'off'
+            ? '没有选用出图模型。'
+            : turn === 'plain'
+              ? '先选安静的水边，再把鱼饵放入水中。'
+              : turn
+                ? '图片已准备好。'
+                : '小猫钓鱼'
       const id = 'fixture-' + textCalls.length,
         chunk = (delta: unknown, finish_reason: string | null): object => ({
           id,

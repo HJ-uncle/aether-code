@@ -136,6 +136,12 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   'fit-screen': 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
   hand: 'M18 11V6a1.5 1.5 0 0 0-3 0v3.5M15 9.5v-5a1.5 1.5 0 0 0-3 0v5M12 9.5v-4a1.5 1.5 0 0 0-3 0V12l-1.8-1.8a1.4 1.4 0 0 0-2 2l4.2 5.2A4.5 4.5 0 0 0 13 19h1a4.5 4.5 0 0 0 4.5-4.5V11',
   'cursor-select': 'M4 4h3M11 4h2M17 4h3v3M4 11v2M4 17v3h3M11 20h2M20 11v2M14 14l6 2.5-2.6 1.1L16.3 20 14 14Z',
+  pause: 'M7 5h3v14H7V5Zm7 0h3v14h-3V5Z',
+  'volume-high': 'M11 5 6 9H3v6h3l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7m2.8-9.8a9 9 0 0 1 0 12.6',
+  'volume-off': 'M11 5 6 9H3v6h3l5 4V5Zm5 4.5 5 5m0-5-5 5',
+  video: 'M4 6h11a2 2 0 0 1 2 2v1.6l3.5-2.1A.8.8 0 0 1 21.7 8.2v7.6a.8.8 0 0 1-1.2.7L17 14.4V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z',
+  music: 'M9 18V6l11-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm11-2a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
+  'grip-vertical': `${circle(9, 6, 1)}${circle(15, 6, 1)}${circle(9, 12, 1)}${circle(15, 12, 1)}${circle(9, 18, 1)}${circle(15, 18, 1)}`,
   engine: 'M6 6h12v12H6V6Zm3 3h6v6H9V9ZM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3',
   'alert-circle': `${circle(12, 12, 9)}M12 7v6m0 4h.01`,
 }

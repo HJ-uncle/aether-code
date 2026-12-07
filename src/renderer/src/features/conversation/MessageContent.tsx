@@ -90,7 +90,7 @@ export const MessageContent = memo(function MessageContent({
   // For image work, keep an explicit inspection open when the image arrives. With no
   // manual choice the running/settled default still collapses the completed process.
   const hasImageStep = processTools.some(tool =>
-    tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'transcribe_audio'
+    tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio'
   )
   const imageOutcome = hasImageStep ? imageProcessOutcome(processTools, message.run?.assistantMessageId === message.id ? message.run.imageBatch : undefined) : undefined
   const processScope = `${getEngineSource()}:${sessionId}:${processKey ?? message.id}`

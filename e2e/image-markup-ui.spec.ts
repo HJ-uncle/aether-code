@@ -118,14 +118,12 @@ const server = createServer((request, response) => { void (async () => {
 const editor = (): Locator => page.locator('.image-editor')
 const canvas = (): Locator => editor().locator('.image-editor__canvas')
 const work = (): Locator => page.locator('.work-view')
+const taskSeedKey = 'aether.e2e.image-markup.task-seed'
 
 async function seedTask(seed?: { text: string; mentions: Mention[]; attachments: ChatAttachment[]; sources?: ChatAttachment[] }): Promise<void> {
-  await page.evaluate(({ key, sessionId, title, now, modelId, workspaceRoot, seed }) => {
-    localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: seed.text, mentions: seed.mentions, createdAt: now,
-      updatedAt: now, workspacePath: workspaceRoot, modelId, attachments: seed.attachments, sources: seed.sources ?? [] }], activeTaskId: sessionId }))
-    localStorage.setItem('aether.app.mode', 'work')
-    localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
-  }, { key: storageKey, sessionId, title, now, modelId, workspaceRoot, seed: seed ?? { text: '', mentions: [], attachments: [] } })
+  const state = JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: seed?.text ?? '', mentions: seed?.mentions ?? [], createdAt: now,
+    updatedAt: now, workspacePath: workspaceRoot, modelId, attachments: seed?.attachments ?? [], sources: seed?.sources ?? [] }], activeTaskId: sessionId })
+  await page.evaluate(({ key, state }) => sessionStorage.setItem(key, state), { key: taskSeedKey, state })
   await page.reload(); await expect(work().getByRole('heading', { name: title, exact: true })).toBeVisible()
 }
 
@@ -343,6 +341,15 @@ test.describe.serial('图片标注与真实导出', () => {
     clipboardSnapshot = await app.evaluate(({ clipboard }) => ({ text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF(),
       image: clipboard.readImage().isEmpty() ? null : clipboard.readImage().toDataURL() }))
     await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await page.addInitScript(({ seedKey, stateKey }) => {
+      if (window !== window.top) return
+      const state = sessionStorage.getItem(seedKey)
+      if (state === null) return
+      localStorage.setItem(stateKey, state)
+      localStorage.setItem('aether.app.mode', 'work')
+      localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
+      sessionStorage.removeItem(seedKey)
+    }, { seedKey: taskSeedKey, stateKey: storageKey })
     const sources = await page.evaluate(({ width, height }) => {
       const makeImage = (corner: string): string => {
         const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height
@@ -424,6 +431,8 @@ test.describe.serial('图片标注与真实导出', () => {
     }))
     for (const appearance of ['light', 'dark'] as const) {
       await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+      await page.getByRole('menu', { name: '设置', exact: true })
+        .getByRole('menuitem', { name: /^打开设置(?:\s|$)/ }).click()
       const settings = page.getByRole('dialog', { name: '设置', exact: true })
       await settings.getByRole('tab', { name: '外观', exact: true }).click()
       await settings.getByRole('radio', { name: appearance === 'light' ? '浅色' : '深色', exact: true }).click()
@@ -528,6 +537,8 @@ test.describe.serial('图片标注与真实导出', () => {
     const beforeSavedAccent = savedAccent()
     try {
       await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+      await page.getByRole('menu', { name: '设置', exact: true })
+        .getByRole('menuitem', { name: /^打开设置(?:\s|$)/ }).click()
       const settings = page.getByRole('dialog', { name: '设置', exact: true })
       await settings.getByRole('tab', { name: '外观', exact: true }).click()
       const trigger = settings.getByRole('radio', { name: '自定义颜色', exact: true })
@@ -1005,6 +1016,8 @@ test.describe.serial('图片标注与真实导出', () => {
     await expect(input.locator('.mention-chip:not(.mention-chip--attachment) img')).toHaveCount(0)
     for (const appearance of ['light', 'dark'] as const) {
       await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+      await page.getByRole('menu', { name: '设置', exact: true })
+        .getByRole('menuitem', { name: /^打开设置(?:\s|$)/ }).click()
       const settings = page.getByRole('dialog', { name: '设置', exact: true })
       await settings.getByRole('tab', { name: '外观', exact: true }).click()
       await settings.getByRole('radio', { name: appearance === 'light' ? '浅色' : '深色', exact: true }).click()
@@ -1188,6 +1201,8 @@ test.describe.serial('图片标注与真实导出', () => {
     const restored = await savedDraft()
     for (const appearance of ['light', 'dark'] as const) {
       await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+      await page.getByRole('menu', { name: '设置', exact: true })
+        .getByRole('menuitem', { name: /^打开设置(?:\s|$)/ }).click()
       const settings = page.getByRole('dialog', { name: '设置', exact: true })
       await settings.getByRole('tab', { name: '外观', exact: true }).click()
       await settings.getByRole('radio', { name: appearance === 'light' ? '浅色' : '深色', exact: true }).click()
@@ -1204,6 +1219,8 @@ test.describe.serial('图片标注与真实导出', () => {
   test('浅深主题显示完整工具栏、画布与导出操作', async ({}, info) => {
     for (const appearance of ['light', 'dark'] as const) {
       await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+      await page.getByRole('menu', { name: '设置', exact: true })
+        .getByRole('menuitem', { name: /^打开设置(?:\s|$)/ }).click()
       const settings = page.getByRole('dialog', { name: '设置', exact: true })
       await settings.getByRole('tab', { name: '外观', exact: true }).click()
       await settings.getByRole('radio', { name: appearance === 'light' ? '浅色' : '深色', exact: true }).click()

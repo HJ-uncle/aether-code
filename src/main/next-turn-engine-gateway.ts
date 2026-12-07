@@ -134,7 +134,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       memory: memory === undefined ? { kind: 'inherit' } : { kind: 'override', scope: memory as 'off' | 'session' | 'global', version: 'work-recovery-v1' },
       security: { policy: 'engine-session' }, attachments: [],
     }
-    for (const key of ['subagentModel', 'utilityModel', 'imageGenerationModelRef', 'videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef'] as const) {
+    for (const key of ['subagentModel', 'utilityModel', 'imageGenerationModelRef', 'videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef'] as const) {
       if (config[key] !== undefined && typeof config[key] !== 'string') fail('原任务的模型配置无效')
       if (typeof config[key] === 'string' && config[key]) envelope[key] = config[key]
     }
@@ -238,6 +238,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       ...(submission.videoGenerationModelRef !== undefined ? { videoGenerationModelRef: submission.videoGenerationModelRef } : {}),
       ...(submission.audioTtsModelRef !== undefined ? { audioTtsModelRef: submission.audioTtsModelRef } : {}),
       ...(submission.audioTranscriptionModelRef !== undefined ? { audioTranscriptionModelRef: submission.audioTranscriptionModelRef } : {}),
+      ...(submission.audioMusicModelRef !== undefined ? { audioMusicModelRef: submission.audioMusicModelRef } : {}),
       ...(submission.subagentModel ? { subagentModel: submission.subagentModel } : {}), ...(submission.utilityModel ? { utilityModel: submission.utilityModel } : {}) }, submission.draft, scope)
     // Validate text/options before creating any immutable attachment snapshots.
     if (envelope.model.kind !== 'explicit' && !envelope.model.observedModelId && context.root.modelId) envelope.model.observedModelId = context.root.modelId
@@ -319,28 +320,38 @@ export class EngineQueueGateway implements QueueDispatchGateway {
   private async queueDelegatedMediaModel(
     facts: LeaseFacts,
     selected: string,
-    slot: 'video' | 'audio-tts' | 'audio-transcription'
+    slot: 'video' | 'audio-tts' | 'audio-transcription' | 'audio-music'
   ): Promise<void> {
     const data = await this.request<unknown>(facts, 'GET', '/models')
     const list = Array.isArray(data) ? data : data && typeof data === 'object' && 'models' in data ? data.models : null
-    const label = slot === 'video' ? '视频' : slot === 'audio-tts' ? '配音' : '音频转写'
+    const label = slot === 'video' ? '视频' : slot === 'audio-tts' ? '配音' : slot === 'audio-music' ? '音乐' : '音频转写'
     const unavailable = `排队时选择的${label}模型已不可用，请删除该消息并重新选择后排队`
     if (!Array.isArray(list)) fail(unavailable)
     type Row = { id?: unknown; modelKind?: unknown; mediaConfig?: unknown; isEnabled?: unknown; credentialStatus?: unknown }
     const records = list.filter((item): item is Row => item !== null && typeof item === 'object' && (item as Row).id === selected)
     const item = records[0]
     if (records.length !== 1 || !item || item.isEnabled === false || item.credentialStatus === 'unavailable') fail(unavailable)
-    const protocol = item.mediaConfig && typeof item.mediaConfig === 'object' && !Array.isArray(item.mediaConfig)
-      ? (item.mediaConfig as Record<string, unknown>).protocol : undefined
+    const cfg = item.mediaConfig && typeof item.mediaConfig === 'object' && !Array.isArray(item.mediaConfig)
+      ? (item.mediaConfig as Record<string, unknown>) : undefined
+    const protocol = cfg?.protocol
+    const operation = cfg?.operation
+    const isTranscription = protocol === 'openai-audio-transcription' || operation === 'audio-transcription'
+    const isMusic = protocol === 'fal-queue' || operation === 'text-to-music'
     const kindMatch = slot === 'video'
       ? item.modelKind === 'video'
       : slot === 'audio-tts'
-        ? item.modelKind === 'audio' && protocol !== 'openai-audio-transcription'
-        : item.modelKind === 'audio' && protocol === 'openai-audio-transcription'
+        ? item.modelKind === 'audio' && !isTranscription && !isMusic
+        : slot === 'audio-music'
+          ? item.modelKind === 'audio' && isMusic
+          : item.modelKind === 'audio' && isTranscription
     if (!kindMatch) fail(`原先选择的${label}模型连接类型已变更，消息尚未发送。`)
     const feature: ImageEngineFeature = slot === 'video'
       ? 'delegatedVideoGeneration'
-      : slot === 'audio-tts' ? 'delegatedAudioGeneration' : 'delegatedAudioTranscription'
+      : slot === 'audio-tts'
+        ? 'delegatedAudioGeneration'
+        : slot === 'audio-music'
+          ? 'delegatedAudioMusicGeneration'
+          : 'delegatedAudioTranscription'
     const capability = await this.port.request<Partial<Record<ImageEngineFeature, boolean>>>({
       method: 'GET', path: '/model-gateways/capabilities', expectedEngine: facts.target, toolProfile: this.profile
     }, this.controller.signal)
@@ -374,6 +385,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     if (envelope.videoGenerationModelRef) await this.queueDelegatedMediaModel(facts, envelope.videoGenerationModelRef, 'video')
     if (envelope.audioTtsModelRef) await this.queueDelegatedMediaModel(facts, envelope.audioTtsModelRef, 'audio-tts')
     if (envelope.audioTranscriptionModelRef) await this.queueDelegatedMediaModel(facts, envelope.audioTranscriptionModelRef, 'audio-transcription')
+    if (envelope.audioMusicModelRef) await this.queueDelegatedMediaModel(facts, envelope.audioMusicModelRef, 'audio-music')
 
     for (const file of envelope.attachments) {
       const bytes = await this.fileBytes(scope, file.path, file.bytes, paths)
@@ -398,6 +410,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     if (envelope.videoGenerationModelRef) body.videoGenerationModelRef = envelope.videoGenerationModelRef
     if (envelope.audioTtsModelRef) body.audioTtsModelRef = envelope.audioTtsModelRef
     if (envelope.audioTranscriptionModelRef) body.audioTranscriptionModelRef = envelope.audioTranscriptionModelRef
+    if (envelope.audioMusicModelRef) body.audioMusicModelRef = envelope.audioMusicModelRef
     if (envelope.imageEditBase) body.imageEditBase = envelope.imageEditBase
     if (envelope.subagentModel) body.subagentModel = envelope.subagentModel
     if (envelope.utilityModel) body.utilityModel = envelope.utilityModel
@@ -445,7 +458,8 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     for (const [field, slot, label] of [
       ['videoGenerationModelRef', 'video', '视频'],
       ['audioTtsModelRef', 'audio-tts', '配音'],
-      ['audioTranscriptionModelRef', 'audio-transcription', '音频转写']
+      ['audioTranscriptionModelRef', 'audio-transcription', '音频转写'],
+      ['audioMusicModelRef', 'audio-music', '音乐']
     ] as const) {
       if (body[field] !== undefined) {
         if (body.requiredModelKind === 'image' || !isImageConnectionRef(body[field])) fail(`排队消息的${label}连接无效，消息尚未发送。`)

@@ -1226,7 +1226,7 @@ export function toolStatusLabel(tool: ToolActivity): string {
   const commandFailure = commandFailureLabel(tool)
   if (commandFailure) return commandFailure
   if (tool.commandJob) return commandJobDisplayLabel(tool.commandJob)
-  if (tool.state === 'done' && (tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'transcribe_audio')) return '已完成'
+  if (tool.state === 'done' && (tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio')) return '已完成'
   if (tool.state === 'done' && tool.name === 'subagent_followup') return '已接纳'
   if (tool.state === 'done' && tool.name === 'subagent_wait') return '已读取'
   if (tool.subagent) return isSubagentNeedsUser(tool.subagent) ? '待回答' : STATUS_LABELS[tool.subagent.status]

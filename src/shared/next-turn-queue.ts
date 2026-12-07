@@ -74,6 +74,7 @@ export interface NextTurnQueueEnvelope {
   videoGenerationModelRef?: string
   audioTtsModelRef?: string
   audioTranscriptionModelRef?: string
+  audioMusicModelRef?: string
   imageEditBase?: ImageEditBase
   attachments: QueueAttachmentReceipt[]
 }

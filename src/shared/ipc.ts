@@ -502,6 +502,8 @@ export interface AppSettings {
   audioTtsDelegates: Record<string, string>
   /** 按引擎和账户保存用户手选的默认音频转写（STT）连接 ID（画布新建转写节点时预选）。 */
   audioTranscriptionDelegates: Record<string, string>
+  /** 按引擎和账户保存用户手选的默认音乐生成连接 ID。 */
+  audioMusicDelegates: Record<string, string>
   /**
    * 思考档位偏好（会话无关，跨会话沿用）。
    *
@@ -579,6 +581,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   videoDelegates: {},
   audioTtsDelegates: {},
   audioTranscriptionDelegates: {},
+  audioMusicDelegates: {},
   thinkingMode: 'low',
   lastFolder: '',
   appearance: 'system',

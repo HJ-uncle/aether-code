@@ -969,7 +969,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
 
     // Auto-arrange orders linked frames left-to-right with zero overlap.
     await board(restored).getByRole('button', { name: '整理排列', exact: true }).click()
-    const arrangedRects = await board(restored).evaluate((root) =>
+    const readCanvasRects = () => viewport(restored).evaluate((root) =>
       [...root.querySelectorAll<HTMLElement>('[data-node-id]')].map((el) => ({
         id: el.dataset.nodeId ?? '',
         x: parseFloat(el.style.left),
@@ -978,12 +978,17 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
         h: parseFloat(el.style.height)
       }))
     )
-    for (let i = 0; i < arrangedRects.length; i++) {
-      for (let j = i + 1; j < arrangedRects.length; j++) {
-        const a = arrangedRects[i], b = arrangedRects[j]
-        expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y).toBe(true)
+    const expectDisjoint = (rects: Awaited<ReturnType<typeof readCanvasRects>>) => {
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const a = rects[i], b = rects[j]
+          expect(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y,
+            `画布卡片不能重叠：${a.id} / ${b.id}`).toBe(true)
+        }
       }
     }
+    const arrangedRects = await readCanvasRects()
+    expectDisjoint(arrangedRects)
     const seqIds = await Promise.all(seq.items.map((item) => nodeId(originalNode(restored, item))))
     const rectById = new Map(arrangedRects.map((r) => [r.id, r]))
     expect(rectById.get(seqIds[0])!.x + rectById.get(seqIds[0])!.w).toBeLessThan(rectById.get(seqIds[1])!.x)
@@ -991,33 +996,60 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     expect(rectById.get(seqIds[1])!.x + rectById.get(seqIds[1])!.w).toBeLessThan(rectById.get(mergedId)!.x)
     expect(rectById.get(uploadedId)!.x + rectById.get(uploadedId)!.w).toBeLessThan(rectById.get(mergedId)!.x)
 
-    // Multi-select: toolbar select mode + Shift marquee, batch move, partial arrange, batch remove + undo.
-    await board(restored).getByRole('button', { name: '适应全部', exact: true }).click()
-    const selectModeBtn = board(restored).getByTestId('canvas-mode-select')
-    const panModeBtn = board(restored).getByTestId('canvas-mode-pan')
+    // Exercise both toolbar selection and the Shift shortcut in the default pan mode.
+    const canvas = board(restored)
+    const surface = viewport(restored)
+    const fitAll = canvas.getByRole('button', { name: '适应全部', exact: true })
+    const selectionBar = canvas.getByTestId('canvas-selection-bar')
+    const selectModeBtn = canvas.getByTestId('canvas-mode-select')
+    const panModeBtn = canvas.getByTestId('canvas-mode-pan')
+    const expectSelection = async (ids: readonly string[]): Promise<void> => {
+      await expect.poll(() => surface.locator('[data-node-id].is-selected').evaluateAll(elements =>
+        elements.map(el => el.getAttribute('data-node-id')).sort()
+      )).toEqual([...ids].sort())
+    }
+    const firstTwo = seqIds.slice(0, 2)
+    const marquee = async (shift: boolean): Promise<void> => {
+      const bounds = await Promise.all(firstTwo.map(id => tile(restored, id).boundingBox()))
+      if (!bounds[0] || !bounds[1]) throw new Error('Missing bounding boxes for marquee selection')
+      const [a, b] = bounds
+      const left = Math.min(a.x, b.x) - 8, top = Math.min(a.y, b.y) - 8
+      const right = Math.max(a.x + a.width, b.x + b.width) + 8, bottom = Math.max(a.y + a.height, b.y + b.height) + 8
+      expect(await surface.evaluate((el, point) => {
+        const hit = document.elementFromPoint(point.x, point.y)
+        return !!hit && el.contains(hit) && !hit.closest('[data-node-id],button,input,textarea')
+      }, { x: left, y: top }), '框选应从空白画布开始').toBe(true)
+      if (shift) await restored.keyboard.down('Shift')
+      try {
+        await restored.mouse.move(left, top)
+        await restored.mouse.down()
+        try {
+          await restored.mouse.move(right, bottom, { steps: 6 })
+          await expect(canvas.getByTestId('canvas-marquee')).toBeVisible()
+        } finally { await restored.mouse.up() }
+      } finally { if (shift) await restored.keyboard.up('Shift') }
+      await expectSelection(firstTwo)
+      await expect(selectionBar).toBeVisible()
+      await expect(promptBubble(restored)).toHaveCount(0)
+    }
+    await fitAll.click()
     await expect(panModeBtn).toHaveAttribute('aria-pressed', 'true')
     await selectModeBtn.click()
     await expect(selectModeBtn).toHaveAttribute('aria-pressed', 'true')
+    await marquee(false)
+    await panModeBtn.click()
+    await expect(panModeBtn).toHaveAttribute('aria-pressed', 'true')
+    await blank(restored)
+    await expectSelection([])
+    await marquee(true)
 
-    const s0Box = await tile(restored, seqIds[0]).boundingBox()
-    const s1Box = await tile(restored, seqIds[1]).boundingBox()
-    if (!s0Box || !s1Box) throw new Error('Missing bounding boxes for marquee selection')
-    const marqueeStartX = Math.min(s0Box.x, s1Box.x) - 10
-    const marqueeStartY = Math.min(s0Box.y, s1Box.y) - 10
-    const marqueeEndX = Math.max(s0Box.x + s0Box.width, s1Box.x + s1Box.width) + 10
-    const marqueeEndY = Math.max(s0Box.y + s0Box.height, s1Box.y + s1Box.height) + 10
-    await restored.mouse.move(marqueeStartX, marqueeStartY)
-    await restored.mouse.down()
-    await restored.mouse.move(marqueeEndX, marqueeEndY, { steps: 6 })
-    await expect(board(restored).getByTestId('canvas-marquee')).toBeVisible()
-    await restored.mouse.up()
-    await expect(board(restored).getByTestId('canvas-selection-bar')).toBeVisible()
-    await expect(promptBubble(restored)).toHaveCount(0)
-    const selectedIdsAfterMarquee = await board(restored).evaluate((root) =>
-      [...root.querySelectorAll<HTMLElement>('[data-node-id].is-selected')].map((el) => el.dataset.nodeId ?? '')
-    )
-    expect(selectedIdsAfterMarquee).toContain(seqIds[0])
-    expect(selectedIdsAfterMarquee).toContain(seqIds[1])
+    const tip = { x: 18, y: 18 }
+    const modifier = process.platform === 'darwin' ? 'Meta' : 'Control'
+    const third = tile(restored, seqIds[2])
+    await third.click({ position: tip, modifiers: [modifier] })
+    await expectSelection(seqIds)
+    await third.click({ position: tip, modifiers: [modifier] })
+    await expectSelection(firstTwo)
 
     // Drag one selected card -> all selected cards move together by the same world delta.
     const posBeforeBatchDrag = await Promise.all([position(tile(restored, seqIds[0])), position(tile(restored, seqIds[1]))])
@@ -1037,38 +1069,61 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     expect(Math.abs(d0x - d1x)).toBeLessThan(2)
     expect(Math.abs(d0y - d1y)).toBeLessThan(2)
 
-    // Partial arrange keeps unselected nodes untouched and keeps zero overlap.
-    const unselectedBefore = await position(tile(restored, mergedId))
-    await board(restored).getByTestId('canvas-arrange-selected').click()
-    if (!selectedIdsAfterMarquee.includes(mergedId)) {
-      expect(await position(tile(restored, mergedId))).toEqual(unselectedBefore)
-    }
+    await expectSelection(firstTwo)
+    await fitAll.click()
+    const first = tile(restored, firstTwo[0]), second = tile(restored, firstTwo[1])
+    await second.click({ position: tip })
+    await expectSelection([firstTwo[1]])
+    await expect(second).toBeFocused()
+    await restored.keyboard.press('Shift+ArrowDown')
+    await first.click({ position: tip, modifiers: [modifier] })
+    await expectSelection(firstTwo)
 
-    // Batch remove via multi-select context menu + undo restores all removed cards.
-    const countBeforeBatchRemove = await board(restored).locator('[data-node-id]').count()
-    await tile(restored, seqIds[0]).click({ button: 'right', position: { x: 18, y: 18 } })
+    const beforeLocalArrange = await readCanvasRects()
+    const unselectedBefore = beforeLocalArrange.filter(r => !firstTwo.includes(r.id))
+    expect(unselectedBefore.map(r => r.id)).toContain(mergedId)
+    const selectedBefore = beforeLocalArrange.filter(r => firstTwo.includes(r.id))
+    await canvas.getByTestId('canvas-arrange-selected').click()
+    await expect.poll(async () => (await readCanvasRects()).filter(r => firstTwo.includes(r.id))).not.toEqual(selectedBefore)
+    const locallyArranged = await readCanvasRects()
+    expect(locallyArranged.filter(r => !firstTwo.includes(r.id))).toEqual(unselectedBefore)
+    expectDisjoint(locallyArranged)
+    const localFirst = locallyArranged.find(r => r.id === firstTwo[0])!
+    const localSecond = locallyArranged.find(r => r.id === firstTwo[1])!
+    expect(localFirst.x + localFirst.w).toBeLessThan(localSecond.x)
+    await expectSelection(firstTwo)
+
+    await fitAll.click()
+    await first.click({ button: 'right', position: tip })
     const multiMenu = restored.getByRole('menu', { name: '画布多选操作', exact: true })
     await expect(multiMenu).toBeVisible()
+    await restored.keyboard.press('Escape')
+    await expect(multiMenu).toHaveCount(0)
+    await expectSelection(firstTwo)
+    await first.click({ button: 'right', position: tip })
     await multiMenu.getByRole('menuitem', { name: /从画布移除所选/ }).click()
-    await expect(board(restored).locator('[data-node-id]')).toHaveCount(
-      countBeforeBatchRemove - selectedIdsAfterMarquee.length
-    )
-    await board(restored).getByRole('button', { name: '撤销移除', exact: true }).click()
-    await expect(board(restored).locator('[data-node-id]')).toHaveCount(countBeforeBatchRemove)
+    await expect.poll(async () => (await readCanvasRects()).map(r => r.id)).toEqual(unselectedBefore.map(r => r.id))
+    await canvas.getByRole('button', { name: '撤销移除', exact: true }).click()
+    const originalIds = locallyArranged.map(r => r.id).sort()
+    await expect.poll(async () => (await readCanvasRects()).map(r => r.id).sort()).toEqual(originalIds)
+    await expectSelection(firstTwo)
 
-    // Switch back to pan mode, verify Shift+drag marquee still works and note textarea Ctrl+A doesn't select canvas cards.
-    await panModeBtn.click()
-    await expect(panModeBtn).toHaveAttribute('aria-pressed', 'true')
     await blank(restored)
-    await expect(board(restored).getByTestId('canvas-selection-bar')).toHaveCount(0)
-    await board(restored).getByRole('button', { name: '添加便签', exact: true }).click()
-    const noteBox = board(restored).locator('[data-canvas-node="note"] textarea').last()
-    await noteBox.fill('多选便签测试')
-    await noteBox.press('Control+a')
-    await expect(board(restored).getByTestId('canvas-selection-bar')).toHaveCount(0)
-    await board(restored).locator('[data-canvas-node="note"]').last().getByRole('button', { name: '从画布移除', exact: true }).click()
+    await expect(surface).toBeFocused()
+    await restored.keyboard.press(`${modifier}+a`)
+    await expectSelection(originalIds)
+    await restored.keyboard.press('Escape')
+    await expectSelection([])
+    await canvas.getByRole('button', { name: '添加便签', exact: true }).click()
+    const noteBox = canvas.locator('[data-canvas-node="note"] textarea').last()
+    const noteText = '多选便签测试'
+    await noteBox.fill(noteText)
+    await restored.keyboard.press(`${modifier}+a`)
+    await expect.poll(() => noteBox.evaluate(el => [el.selectionStart, el.selectionEnd])).toEqual([0, noteText.length])
+    await expect(selectionBar).toHaveCount(0)
+    await canvas.locator('[data-canvas-node="note"]').last().getByRole('button', { name: '从画布移除', exact: true }).click()
     await blank(restored)
-    await board(restored).getByRole('button', { name: '适应全部', exact: true }).click()
+    await fitAll.click()
 
     const sourceMsg = work(restored)
       .getByRole('article', { name: '用户消息', exact: true })

@@ -4,13 +4,13 @@
  *
  * Isolates AETHER_GLOBAL_DIR and disables host PATH/location discovery so the
  * banner genuinely starts in "FFmpeg 未就绪" state, then serves a local zip
- * containing verified FFmpeg/FFprobe binaries over loopback HTTP and clicks
- * "一键安装 FFmpeg", asserting live installation, disk artifacts, and immediate
- * engine recognition without restarting the app or engine.
+ * containing verified FFmpeg/FFprobe binaries over loopback HTTP. Checks that
+ * cancellation during download or verification leaves no installation behind,
+ * and that retry, manual detection and directory selection work without restart.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { execFile } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -82,6 +82,8 @@ test.describe('FFmpeg 一键安装与自动发现', () => {
   let globalDir = ''
   let mockServer: Server | null = null
   let mockOrigin = ''
+  let downloads = 0
+  let firstDownloadClosed = false
   let app: ElectronApplication | null = null
   let page: Page
 
@@ -106,7 +108,10 @@ test.describe('FFmpeg 一键安装与自动发现', () => {
           'content-type': 'application/zip',
           'content-length': String(zipBytes.length),
         })
-        res.end(zipBytes)
+        if (++downloads === 1) {
+          res.once('close', () => { firstDownloadClosed = !res.writableEnded })
+          res.write(zipBytes.subarray(0, 4096))
+        } else res.end(zipBytes)
         return
       }
       if (req.method === 'POST' && req.url === '/openai/v1/chat/completions') {
@@ -146,7 +151,7 @@ test.describe('FFmpeg 一键安装与自动发现', () => {
     delete env.AETHER_FFMPEG_PATH
     delete env.AETHER_FFPROBE_PATH
 
-    app = await launchBackgroundDesktop(root, entry, join(fixtureDir, 'profile'), env)
+    app = await launchBackgroundDesktop(root, entry, join(fixtureDir, 'profile'), env, join(__dirname, 'fixtures/ffmpeg-verification-gate.cjs'))
     page = await app.firstWindow()
     await page.setViewportSize({ width: 1440, height: 930 })
     await expect.poll(
@@ -160,6 +165,9 @@ test.describe('FFmpeg 一键安装与自动发现', () => {
 
   test.afterAll(async () => {
     if (app) {
+      await app.evaluate(({ app }) => {
+        (app as typeof app & { e2eReleaseFfmpegVerification?: () => void }).e2eReleaseFfmpegVerification?.()
+      }).catch(() => {})
       await app.close().catch(() => {})
       app = null
     }
@@ -171,7 +179,7 @@ test.describe('FFmpeg 一键安装与自动发现', () => {
     if (fixtureDir && existsSync(fixtureDir)) removeFixture(fixtureDir, fixturesDir)
   })
 
-  test('未配置 FFmpeg 时展示一键安装按钮，点击后自动下载解压并即时生效无需重启', async () => {
+  test('可取消下载和核验、重试安装，并即时检测本地 FFmpeg 目录', async () => {
     // 1. Add a lightweight mock chat model so we can open an active session & AI Canvas
     const settings = await settingsPage(page)
     await settings.getByRole('button', { name: '添加模型', exact: true }).click()
@@ -210,24 +218,93 @@ test.describe('FFmpeg 一键安装与自动发现', () => {
     await expect(workflow.getByTestId('ffmpeg-pick-directory')).toBeVisible()
     await expect(workflow.getByTestId('ffmpeg-recheck')).toBeVisible()
 
-    // 4. Click one-click install and wait until engine recognizes it live (no restart)
-    await workflow.getByTestId('ffmpeg-one-click-install').click()
-    await expect(workflow.getByTestId('ffmpeg-capability-badge')).toContainText('FFmpeg 就绪', { timeout: 60_000 })
-    await expect(workflow.getByTestId('ffmpeg-setup-banner')).toHaveCount(0)
+    const desktop = app!
+    const badge = workflow.getByTestId('ffmpeg-capability-badge')
+    const banner = workflow.getByTestId('ffmpeg-setup-banner')
+    const check = workflow.getByTestId('ffmpeg-recheck')
+    const pick = workflow.getByTestId('ffmpeg-pick-directory')
+    const install = workflow.getByTestId('ffmpeg-one-click-install')
+    const progress = workflow.getByTestId('ffmpeg-install-progress')
+    const cancel = workflow.getByTestId('ffmpeg-cancel-install')
+    const setupError = workflow.getByTestId('ffmpeg-install-error')
+    const managed = join(globalDir, 'tools', 'ffmpeg')
+    const ffName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+    const fpName = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'
+    const ffBin = join(managed, 'bin', ffName)
+    const fpBin = join(managed, 'bin', fpName)
+    const cfgPath = join(managed, 'config.json')
+    const installed = () => api<{ available: boolean; source?: string; ffmpegPath?: string }>(page, '/media/export/capabilities')
+    const choose = async (directory: string | null): Promise<void> => {
+      await desktop.evaluate(({ app, dialog }, selected) => {
+        const fixture = app as typeof app & { e2eFfmpegPicks: number }
+        fixture.e2eFfmpegPicks = 0
+        dialog.showOpenDialog = async () => {
+          ++fixture.e2eFfmpegPicks
+          return selected ? { canceled: false, filePaths: [selected] } : { canceled: true, filePaths: [] }
+        }
+      }, directory)
+      await pick.click()
+      await expect.poll(() => desktop.evaluate(({ app }) => (app as typeof app & { e2eFfmpegPicks: number }).e2eFfmpegPicks)).toBe(1)
+    }
+    const assertNothingInstalled = (): void => {
+      expect(existsSync(cfgPath)).toBe(false)
+      expect(existsSync(join(managed, 'bin'))).toBe(false)
+      expect(existsSync(managed) ? readdirSync(managed) : []).toEqual([])
+    }
 
-    // 5. Assert managed files and config.json exist on disk
-    const ffBin = join(globalDir, 'tools', 'ffmpeg', 'bin', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
-    const fpBin = join(globalDir, 'tools', 'ffmpeg', 'bin', process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe')
-    const cfgPath = join(globalDir, 'tools', 'ffmpeg', 'config.json')
-    expect(existsSync(ffBin)).toBe(true)
-    expect(existsSync(fpBin)).toBe(true)
-    expect(existsSync(cfgPath)).toBe(true)
+    await check.click()
+    await expect(page.getByText('仍未检测到可用的 FFmpeg。', { exact: true })).toBeVisible()
+    await expect(badge).toContainText('FFmpeg 未就绪')
+    await choose(null)
+    await expect(pick).toBeEnabled()
+    await expect(setupError).toHaveCount(0)
+    assertNothingInstalled()
+    await choose(join(fixtureDir, 'workspace'))
+    await expect(setupError).toContainText('在所选目录中未找到')
+    assertNothingInstalled()
+
+    await install.click()
+    await expect(progress).toContainText('正在下载 FFmpeg')
+    await expect.poll(() => downloads).toBe(1)
+    await cancel.click()
+    await expect.poll(() => firstDownloadClosed).toBe(true)
+    await expect(progress).toHaveCount(0)
+    await expect(install).toBeEnabled()
+    await expect(badge).toContainText('FFmpeg 未就绪')
+    assertNothingInstalled()
+
+    await install.click()
+    await expect(progress).toContainText('正在核验 H.264', { timeout: 60_000 })
+    await expect.poll(() => desktop.evaluate(({ app }) =>
+      typeof (app as typeof app & { e2eReleaseFfmpegVerification?: () => void }).e2eReleaseFfmpegVerification
+    )).toBe('function')
+    await cancel.click()
+    await expect(progress).toHaveCount(0)
+    await expect(badge).toContainText('FFmpeg 未就绪')
+    await expect(install).toBeEnabled()
+    expect(downloads).toBe(2)
+    assertNothingInstalled()
+
+    const localInstall = join(fixtureDir, 'pkg-stage', 'ffmpeg-mock-essentials')
+    await choose(localInstall)
+    await expect(badge).toContainText('FFmpeg 就绪', { timeout: 30_000 })
+    await expect(banner).toHaveCount(0)
+    expect(await installed()).toMatchObject({ available: true, source: 'configured', ffmpegPath: join(localInstall, 'bin', ffName) })
+    expect(downloads).toBe(2)
+    expect(existsSync(join(managed, 'bin'))).toBe(false)
+
+    writeFileSync(cfgPath, JSON.stringify({ ffmpegPath: ffBin, ffprobePath: fpBin }), 'utf8')
+    await workflow.getByRole('button', { name: '刷新工作流', exact: true }).click()
+    await expect(badge).toContainText('FFmpeg 未就绪')
+
+    await install.click()
+    await expect(badge).toContainText('FFmpeg 就绪', { timeout: 60_000 })
+    await expect(banner).toHaveCount(0)
+    expect(downloads).toBe(3)
     expect(statSync(ffBin).size).toBeGreaterThan(1024)
-
-    // 6. Confirm paired engine live capability endpoint agrees
-    const capData = await api<{ available: boolean; source?: string; ffmpegPath?: string }>(page, '/media/export/capabilities')
-    expect(capData.available).toBe(true)
-    expect(capData.source).toBe('configured')
-    expect(capData.ffmpegPath?.toLowerCase()).toBe(ffBin.toLowerCase())
+    expect(statSync(fpBin).size).toBeGreaterThan(1024)
+    expect(JSON.parse(readFileSync(cfgPath, 'utf8'))).toMatchObject({ ffmpegPath: ffBin, ffprobePath: fpBin })
+    expect(readdirSync(managed).sort()).toEqual(['bin', 'config.json'])
+    expect(await installed()).toMatchObject({ available: true, source: 'configured', ffmpegPath: ffBin })
   })
 })

@@ -1,5 +1,6 @@
 import type { AppSettings } from '../../../../shared/ipc'
 import {
+  isAudioMusicModel,
   isAudioTranscriptionModel,
   isAudioTtsModel,
   isImageModel,
@@ -7,18 +8,20 @@ import {
 } from '../../../../shared/model-kind'
 import type { EngineModel } from './models'
 
-export type MediaDelegateSlot = 'image' | 'video' | 'audio-tts' | 'audio-transcription'
+export type MediaDelegateSlot = 'image' | 'video' | 'audio-tts' | 'audio-transcription' | 'audio-music'
 export type MediaDelegateSettingsKey =
   | 'imageDelegates'
   | 'videoDelegates'
   | 'audioTtsDelegates'
   | 'audioTranscriptionDelegates'
+  | 'audioMusicDelegates'
 
 export const MEDIA_DELEGATE_SETTINGS_KEY: Record<MediaDelegateSlot, MediaDelegateSettingsKey> = {
   image: 'imageDelegates',
   video: 'videoDelegates',
   'audio-tts': 'audioTtsDelegates',
-  'audio-transcription': 'audioTranscriptionDelegates'
+  'audio-transcription': 'audioTranscriptionDelegates',
+  'audio-music': 'audioMusicDelegates'
 }
 
 function scopedDelegateRef(map: Record<string, string> | undefined, source: string): string | undefined {
@@ -84,12 +87,24 @@ export function canDelegateAudioTranscription(
   )
 }
 
+export function canDelegateAudioMusic(
+  model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig' | 'isEnabled' | 'credentialStatus'>
+): boolean {
+  return (
+    model.modelKind === 'audio' &&
+    isAudioMusicModel(model) &&
+    model.isEnabled === true &&
+    model.credentialStatus !== 'unavailable'
+  )
+}
+
 export function mediaDelegateSlotOf(
   model: Pick<EngineModel, 'modelId' | 'modelKind' | 'mediaConfig'>
 ): MediaDelegateSlot | null {
   if (isImageModel(model)) return 'image'
   if (isVideoModel(model)) return 'video'
   if (isAudioTranscriptionModel(model)) return 'audio-transcription'
+  if (isAudioMusicModel(model)) return 'audio-music'
   if (isAudioTtsModel(model)) return 'audio-tts'
   return null
 }
@@ -101,6 +116,7 @@ export function canDelegateMediaSlot(
   if (slot === 'image') return canDelegateImages(model)
   if (slot === 'video') return canDelegateVideo(model)
   if (slot === 'audio-tts') return canDelegateAudioTts(model)
+  if (slot === 'audio-music') return canDelegateAudioMusic(model)
   return canDelegateAudioTranscription(model)
 }
 
@@ -111,6 +127,7 @@ function matchesMediaSlot(
   if (slot === 'image') return isImageModel(model)
   if (slot === 'video') return isVideoModel(model)
   if (slot === 'audio-tts') return isAudioTtsModel(model)
+  if (slot === 'audio-music') return isAudioMusicModel(model)
   return isAudioTranscriptionModel(model)
 }
 
@@ -231,4 +248,20 @@ export function resolveAudioTranscriptionDelegate<T extends MediaCandidate>(
   models: readonly T[]
 ): T | undefined {
   return resolveMediaDelegate('audio-transcription', settings, source, models)
+}
+
+export function resolveDefaultAudioMusicModel<T extends MediaCandidate>(
+  settings: Pick<AppSettings, 'audioMusicDelegates'>,
+  source: string,
+  models: readonly T[]
+): T | undefined {
+  return resolveDefaultMediaModel('audio-music', settings, source, models)
+}
+
+export function resolveAudioMusicDelegate<T extends MediaCandidate>(
+  settings: Pick<AppSettings, 'audioMusicDelegates'>,
+  source: string,
+  models: readonly T[]
+): T | undefined {
+  return resolveMediaDelegate('audio-music', settings, source, models)
 }

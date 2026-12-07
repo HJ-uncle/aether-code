@@ -12,6 +12,7 @@ import type { queueSubmission as draft } from '../src/renderer/src/core/engine/s
 import { normalizeFinalResult } from '../src/shared/final-result'
 import { streamMediaDeliverableKind } from '../src/renderer/src/features/artifacts/final-result-preview-format'
 import { mimeFor, previewKindFor } from '../src/renderer/src/core/editor/preview'
+import { PREVIEW_FORMATS } from '../src/renderer/src/core/workbench/capabilities'
 
 const root = resolve(__dirname, '..')
 const scope: NextTurnQueueScope = {
@@ -179,27 +180,29 @@ test('远端只接收当前出图的连接引用；直出请求不携带普通�
   }
 })
 
-test('视频与音频（配音/转写）委派引用：直发、远端白名单、流式媒体交付物和音频预览识别', async () => {
+test('视频与音频（配音/转写/音乐）委派引用：直发、远端白名单、流式媒体交付物和音频预览识别', async () => {
   const options = {
     sessionId: scope.taskId,
     model: 'chat',
     videoGenerationModelRef: 'video-1',
     audioTtsModelRef: 'tts-1',
-    audioTranscriptionModelRef: 'stt-1'
+    audioTranscriptionModelRef: 'stt-1',
+    audioMusicModelRef: 'music-1'
   }
   let direct: Record<string, unknown> = {}
   await dispatchChatRequest(
     async (body) => {
       direct = body
     },
-    '帮我做一段视频并配音',
+    '帮我做一段视频并配音和背景音乐',
     options,
     true
   )
   expect(direct).toMatchObject({
     videoGenerationModelRef: 'video-1',
     audioTtsModelRef: 'tts-1',
-    audioTranscriptionModelRef: 'stt-1'
+    audioTranscriptionModelRef: 'stt-1',
+    audioMusicModelRef: 'music-1'
   })
 
   const context = {
@@ -215,7 +218,8 @@ test('视频与音频（配音/转写）委派引用：直发、远端白名单�
     expect(sanitized).toMatchObject({
       videoGenerationModelRef: 'video-1',
       audioTtsModelRef: 'tts-1',
-      audioTranscriptionModelRef: 'stt-1'
+      audioTranscriptionModelRef: 'stt-1',
+      audioMusicModelRef: 'music-1'
     })
     await expect(
       prepareRemoteChatBody({ ...direct, videoGenerationModelRef: 'bad ref' }, context)
@@ -226,6 +230,9 @@ test('视频与音频（配音/转写）委派引用：直发、远端白名单�
     await expect(
       prepareRemoteChatBody({ ...direct, audioTranscriptionModelRef: '' }, context)
     ).rejects.toThrow(/音频转写模型连接无效/)
+    await expect(
+      prepareRemoteChatBody({ ...direct, audioMusicModelRef: 'bad ref' }, context)
+    ).rejects.toThrow(/音乐模型连接无效/)
 
     await dispatchChatRequest(
       async (body) => {
@@ -238,6 +245,7 @@ test('视频与音频（配音/转写）委派引用：直发、远端白名单�
     expect(direct).not.toHaveProperty('videoGenerationModelRef')
     expect(direct).not.toHaveProperty('audioTtsModelRef')
     expect(direct).not.toHaveProperty('audioTranscriptionModelRef')
+    expect(direct).not.toHaveProperty('audioMusicModelRef')
   } finally {
     globalThis.fetch = original
   }
@@ -293,4 +301,6 @@ test('视频与音频（配音/转写）委派引用：直发、远端白名单�
   expect(previewKindFor('narration.mp3')).toBe('audio')
   expect(previewKindFor('clip.ogg')).toBe('audio')
   expect(previewKindFor('clip.m4a')).toBe('audio')
+  expect(PREVIEW_FORMATS).toContain('mp3')
+  expect(PREVIEW_FORMATS).toContain('wav')
 })

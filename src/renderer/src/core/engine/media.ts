@@ -70,6 +70,29 @@ export interface StructuredStoryboardOutput {
   scenes: StoryboardSceneItem[]
 }
 
+export interface MediaJobInputBinding {
+  port: 'first_frame' | 'last_frame' | 'audio_source'
+  assetId: string
+  sha256: string
+  mimeType: string
+  name: string
+}
+
+export interface FrozenMediaJobSnapshot {
+  modelRecordId: string
+  modelId: string
+  provider: string
+  modelUpdatedAt: number
+  baseUrl: string
+  protocol: string
+  operation: VideoOperation | AudioOperation
+  prompt?: string
+  params: Record<string, unknown>
+  inputs: MediaJobInputBinding[]
+  graphRevision?: number
+  nodeId?: string
+}
+
 export interface MediaJobRecord {
   jobId: string
   tenantId: string
@@ -79,9 +102,11 @@ export interface MediaJobRecord {
   status: MediaJobStatus
   idempotencyKey: string
   requestDigest: string
+  snapshot?: FrozenMediaJobSnapshot
   upstream?: {
     requestId?: string
     providerStatus?: string
+    lastUpstreamStatus?: string
     billingNote?: string
   }
   outputAssetId?: string
@@ -316,6 +341,14 @@ export async function listMediaJobs(sessionId: string): Promise<MediaJobRecord[]
     path: `/media/jobs?sessionId=${encodeURIComponent(sessionId)}`,
   })
   return unwrap(res, '未能读取媒体作业列表')
+}
+
+export async function getMediaJob(sessionId: string, jobId: string): Promise<MediaJobRecord> {
+  const res = await request<MediaJobRecord>({
+    method: 'GET',
+    path: `/media/jobs/${encodeURIComponent(jobId)}?sessionId=${encodeURIComponent(sessionId)}`,
+  })
+  return unwrap(res, '未能读取媒体作业详情')
 }
 
 export async function cancelMediaJob(sessionId: string, jobId: string): Promise<MediaJobRecord> {

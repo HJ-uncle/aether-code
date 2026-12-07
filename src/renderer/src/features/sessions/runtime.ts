@@ -8,12 +8,14 @@ import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
 import { INVALID_IMAGE_EDIT_BASE, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageRequestRequirement } from '@shared/model-kind'
 import {
+  resolveAudioMusicDelegate,
   resolveAudioTranscriptionDelegate,
   resolveAudioTtsDelegate,
   resolveImageDelegate,
   resolveVideoDelegate
 } from '@renderer/core/engine/image-delegate'
 import {
+  canOfferAudioMusicDelegation,
   canOfferAudioTranscriptionDelegation,
   canOfferAudioTtsDelegation,
   canOfferImageDelegation,
@@ -442,11 +444,14 @@ export function useSessionController() {
         ? resolveAudioTtsDelegate({ audioTtsDelegates: settings.audioTtsDelegates }, source, catalog.models) : undefined
       const sttCandidate = canDelegateMedia
         ? resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: settings.audioTranscriptionDelegates }, source, catalog.models) : undefined
-      const [delegate, videoDelegate, ttsDelegate, sttDelegate] = await Promise.all([
+      const musicCandidate = canDelegateMedia
+        ? resolveAudioMusicDelegate({ audioMusicDelegates: settings.audioMusicDelegates }, source, catalog.models) : undefined
+      const [delegate, videoDelegate, ttsDelegate, sttDelegate, musicDelegate] = await Promise.all([
         imageCandidate ? canOfferImageDelegation(epoch).then(ok => ok ? imageCandidate : undefined) : Promise.resolve(undefined),
         videoCandidate ? canOfferVideoDelegation(epoch).then(ok => ok ? videoCandidate : undefined) : Promise.resolve(undefined),
         ttsCandidate ? canOfferAudioTtsDelegation(epoch).then(ok => ok ? ttsCandidate : undefined) : Promise.resolve(undefined),
         sttCandidate ? canOfferAudioTranscriptionDelegation(epoch).then(ok => ok ? sttCandidate : undefined) : Promise.resolve(undefined),
+        musicCandidate ? canOfferAudioMusicDelegation(epoch).then(ok => ok ? musicCandidate : undefined) : Promise.resolve(undefined),
       ])
       return {
         sessionId: task.id,
@@ -454,6 +459,7 @@ export function useSessionController() {
         ...(videoDelegate ? { videoGenerationModelRef: videoDelegate.id } : {}),
         ...(ttsDelegate ? { audioTtsModelRef: ttsDelegate.id } : {}),
         ...(sttDelegate ? { audioTranscriptionModelRef: sttDelegate.id } : {}),
+        ...(musicDelegate ? { audioMusicModelRef: musicDelegate.id } : {}),
         ...(activeRun && !reference.model ? {} : requestModelFields(reference)),
         workspacePaths: task.workspacePath ? [task.workspacePath] : undefined,
         attachments: task.attachments,
@@ -469,7 +475,7 @@ export function useSessionController() {
         // admission. A cached legacy scope must not overwrite those settings.
       }
     },
-    [source, epoch, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, settings.imageDelegates, settings.videoDelegates, settings.audioTtsDelegates, settings.audioTranscriptionDelegates, activeId, sessionModelReady, resolvedModelId, requestModelId]
+    [source, epoch, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, settings.imageDelegates, settings.videoDelegates, settings.audioTtsDelegates, settings.audioTranscriptionDelegates, settings.audioMusicDelegates, activeId, sessionModelReady, resolvedModelId, requestModelId]
   )
 
   /**
@@ -521,6 +527,7 @@ export function useSessionController() {
       ...(options.videoGenerationModelRef ? { videoGenerationModelRef: options.videoGenerationModelRef } : {}),
       ...(options.audioTtsModelRef ? { audioTtsModelRef: options.audioTtsModelRef } : {}),
       ...(options.audioTranscriptionModelRef ? { audioTranscriptionModelRef: options.audioTranscriptionModelRef } : {}),
+      ...(options.audioMusicModelRef ? { audioMusicModelRef: options.audioMusicModelRef } : {}),
       ...(base ? { imageEditBase: base } : {}),
       ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}), ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
       attachments: sentAttachments.map(file => ({ path: file.path, name: file.name, type: file.type, size: file.size,

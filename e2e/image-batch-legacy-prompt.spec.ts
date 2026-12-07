@@ -5,7 +5,7 @@ import type { EngineFileChange } from '../src/shared/ipc'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatMessage, ToolActivity } from '../src/renderer/src/core/engine/useChat'
 import { replayMessages } from '../src/renderer/src/core/engine/chat-history'
-import { imageToolTiming, imageTurnDetails, imageUsedModel, legacyImagePrompt } from '../src/renderer/src/features/canvas/legacy-image-prompts'
+import { imageToolTiming, imageTurnDetails, imageUsedModel, legacyImagePrompt, mediaReceiptDetails } from '../src/renderer/src/features/canvas/legacy-image-prompts'
 
 const item: FinalResultItem = {
   id: 'p',
@@ -245,4 +245,123 @@ test('使用模型优先读持久化记录，旧图按直出与委托安全回�
     title: '模型 ID：shared-slug · 宿主模型：gpt-4.1'
   })
   expect(imageUsedModel(result, [directMsg], [])).toEqual({ label: 'gpt-image-1' })
+})
+
+test('视频与音频详情回执：提取提示词/台词、模型、参数与工具耗时，不串轮次', () => {
+  const videoItem: FinalResultItem = {
+    id: 'vid-1',
+    assetId: 'asset-vid-1',
+    mediaAssetId: 'ma-vid-1',
+    mediaJobId: 'job-vid-1',
+    kind: 'file',
+    name: '镜头1.mp4',
+    path: 'D:/project/media/shot1.mp4',
+    mimeType: 'video/mp4',
+    size: 20480,
+    sha256: 'b'.repeat(64)
+  }
+  const audioItem: FinalResultItem = {
+    id: 'aud-1',
+    assetId: 'asset-aud-1',
+    mediaAssetId: 'ma-aud-1',
+    mediaJobId: 'job-aud-1',
+    kind: 'file',
+    name: '旁白1.mp3',
+    path: 'D:/project/media/voice1.mp3',
+    mimeType: 'audio/mpeg',
+    size: 4096,
+    sha256: 'c'.repeat(64)
+  }
+  const musicItem: FinalResultItem = {
+    id: 'mus-1',
+    assetId: 'asset-mus-1',
+    mediaAssetId: 'ma-mus-1',
+    mediaJobId: 'job-mus-1',
+    kind: 'file',
+    name: '音乐1.mp3',
+    path: 'D:/project/media/music1.mp3',
+    mimeType: 'audio/mpeg',
+    size: 8192,
+    sha256: 'd'.repeat(64)
+  }
+  const mediaResult: FinalResult = {
+    ...result,
+    runId: 'run-media',
+    turnId: 'turn-media',
+    assistantMessageId: 'msg-media',
+    items: [videoItem, audioItem, musicItem]
+  }
+  const catalog = [
+    { id: 'vid-conn', modelId: 'fal-ai/veo3.1/image-to-video', displayName: 'Veo 图生视频' },
+    { id: 'aud-conn', modelId: 'eleven_multilingual_v2', displayName: 'ElevenLabs 配音' },
+    { id: 'mus-conn', modelId: 'minimax/music-3', displayName: 'minimax-music-3' }
+  ]
+  const mediaMsg: ChatMessage = {
+    ...message,
+    id: 'msg-media',
+    runId: 'run-media',
+    conversationId: 'turn-media',
+    finalResult: mediaResult,
+    run: {
+      ...run,
+      runId: 'run-media',
+      turnId: 'turn-media',
+      assistantMessageId: 'msg-media',
+      requestConfig: {
+        videoGenerationModelRef: 'vid-conn',
+        audioTtsModelRef: 'aud-conn',
+        audioMusicModelRef: 'mus-conn'
+      }
+    },
+    tools: [
+      {
+        id: 't-vid',
+        name: 'generate_video',
+        args: JSON.stringify({ prompt: '镜头缓推，暖色夕阳', aspect_ratio: '16:9', duration: '4s', resolution: '720p' }),
+        result: JSON.stringify({ jobId: 'job-vid-1', assetId: 'ma-vid-1', operation: 'video.image_to_video' }),
+        state: 'done',
+        durationMs: 12500
+      },
+      {
+        id: 't-aud',
+        name: 'generate_audio',
+        args: JSON.stringify({ text: '夜色温柔地降临。', voiceId: 'voice-zh-1', speed: 1.05 }),
+        result: JSON.stringify({ jobId: 'job-aud-1', assetId: 'ma-aud-1', operation: 'audio.tts' }),
+        state: 'done',
+        durationMs: 2100
+      },
+      {
+        id: 't-mus',
+        name: 'generate_music',
+        args: JSON.stringify({ prompt: 'warm lo-fi acoustic guitar', duration: '10s', output_format: 'mp3' }),
+        result: JSON.stringify({ jobId: 'job-mus-1', assetId: 'ma-mus-1', operation: 'audio.music' }),
+        state: 'done',
+        durationMs: 5300
+      }
+    ]
+  }
+
+  expect(mediaReceiptDetails([mediaMsg], mediaResult, videoItem, 'video', catalog)).toEqual({
+    prompt: '镜头缓推，暖色夕阳',
+    model: { label: 'Veo 图生视频', title: '模型 ID：fal-ai/veo3.1/image-to-video' },
+    operation: 'video.image_to_video',
+    toolDurationMs: 12500,
+    params: { aspect_ratio: '16:9', duration: '4s', resolution: '720p' }
+  })
+  expect(mediaReceiptDetails([mediaMsg], mediaResult, audioItem, 'audio', catalog)).toEqual({
+    prompt: '夜色温柔地降临。',
+    model: { label: 'ElevenLabs 配音', title: '模型 ID：eleven_multilingual_v2' },
+    operation: 'audio.tts',
+    toolDurationMs: 2100,
+    params: { voiceId: 'voice-zh-1', speed: 1.05 }
+  })
+  expect(mediaReceiptDetails([mediaMsg], mediaResult, musicItem, 'audio', catalog)).toEqual({
+    prompt: 'warm lo-fi acoustic guitar',
+    model: { label: 'minimax-music-3', title: '模型 ID：minimax/music-3' },
+    operation: 'audio.music',
+    toolDurationMs: 5300,
+    params: { duration: '10s', output_format: 'mp3' }
+  })
+  // Foreign session must not leak receipt details
+  expect(mediaReceiptDetails([mediaMsg], { ...mediaResult, sessionId: 'other-room' }, videoItem, 'video', catalog)).toEqual({})
 })

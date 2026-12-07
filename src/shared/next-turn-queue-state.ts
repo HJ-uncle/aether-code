@@ -371,6 +371,7 @@ export function assertQueueEnvelope(
       'videoGenerationModelRef',
       'audioTtsModelRef',
       'audioTranscriptionModelRef',
+      'audioMusicModelRef',
       'imageEditBase',
       'attachments'
     ],
@@ -402,7 +403,7 @@ export function assertQueueEnvelope(
     if (model.observedModelId !== undefined) string(model.observedModelId, 'observed model')
   }
   if (envelope.imageGenerationModelRef !== undefined && (!isImageConnectionRef(envelope.imageGenerationModelRef) || model.requiredModelKind === 'image')) fail('Invalid image tool connection for this queued turn')
-  for (const key of ['videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef'] as const) {
+  for (const key of ['videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef'] as const) {
     if (envelope[key] !== undefined && (!isImageConnectionRef(envelope[key]) || model.requiredModelKind === 'image')) fail('Invalid media tool connection for this queued turn')
   }
   const workspace = object(envelope.workspace, ['kind', 'identity'], 'workspace')

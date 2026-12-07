@@ -13,9 +13,27 @@ const MIME_EXTENSIONS: Record<string, string> = {
   'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/aac': 'aac', 'audio/flac': 'flac', 'audio/webm': 'webm'
 }
 
-export function publishedMediaFormat(item: Pick<FinalResultItem, 'kind' | 'mimeType'>): 'mp4' | 'wav' | undefined {
-  const format = MIME_EXTENSIONS[item.mimeType.toLowerCase()]
-  return item.kind === 'file' && (format === 'mp4' || format === 'wav') ? format : undefined
+const VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'ogv', 'mov'])
+const AUDIO_EXTENSIONS = new Set(['wav', 'mp3', 'ogg', 'm4a', 'aac', 'flac', 'webm'])
+
+export type PublishedMediaFormat =
+  | 'mp4' | 'm4v' | 'webm' | 'ogv' | 'mov'
+  | 'wav' | 'mp3' | 'ogg' | 'm4a' | 'aac' | 'flac'
+
+export function publishedMediaKind(item: Pick<FinalResultItem, 'kind' | 'mimeType'>): 'video' | 'audio' | undefined {
+  if (item.kind !== 'file') return undefined
+  const mime = item.mimeType.toLowerCase()
+  const ext = MIME_EXTENSIONS[mime]
+  if (!ext) return undefined
+  if (mime.startsWith('video/') && VIDEO_EXTENSIONS.has(ext)) return 'video'
+  if (mime.startsWith('audio/') && AUDIO_EXTENSIONS.has(ext)) return 'audio'
+  return undefined
+}
+
+export function publishedMediaFormat(item: Pick<FinalResultItem, 'kind' | 'mimeType'>): PublishedMediaFormat | undefined {
+  const kind = publishedMediaKind(item)
+  if (!kind) return undefined
+  return MIME_EXTENSIONS[item.mimeType.toLowerCase()] as PublishedMediaFormat | undefined
 }
 
 export function streamMediaDeliverableKind(item: Pick<FinalResultItem, 'mediaAssetId' | 'mimeType'>): 'video' | 'audio' | undefined {

@@ -1,6 +1,6 @@
 import type { ImageBatch, ImageBatchFrame } from '../../../../shared/root-run'
 import { imageInputsForItem, isGeneratedImageOutput, normalizeFinalResult, type FinalResult, type FinalResultItem } from '../../../../shared/final-result'
-import { publishedMediaFormat } from '../artifacts/final-result-preview-format'
+import { publishedMediaFormat, publishedMediaKind, type PublishedMediaFormat } from '../artifacts/final-result-preview-format'
 
 export interface CanvasPoint { x: number; y: number }
 interface Size { width: number; height: number }
@@ -22,7 +22,7 @@ export function isRemovableImageFrame(node: Pick<CanvasImageFrame, 'state'>): bo
 export function isRemovableNode(node: CanvasNode): boolean {
   return node.kind !== 'image-frame' || isRemovableImageFrame(node)
 }
-interface MediaReference { result: FinalResult; format: 'mp4' | 'wav' }
+interface MediaReference { result: FinalResult; format: PublishedMediaFormat; mediaKind: 'video' | 'audio' }
 export interface CanvasMedia extends CanvasBox, MediaReference { kind: 'media' }
 export type CanvasNode = CanvasNote | CanvasImage | CanvasImageFrame | CanvasMedia
 const frameKey = (runId: string, index: number): string => 'frame:' + index + ':' + runId
@@ -45,7 +45,26 @@ interface StoredBoard {
 }
 
 export const MIN_ZOOM = 0.05, MAX_ZOOM = 4, MAX_NOTE_LENGTH = 8192, MAX_CANVAS_NODES = 200
-const GAP = 20, ROW_GAP = 28, GROUP_GAP = 56, LINE_GAP = 72, NOTE_SIZE = { width: 240, height: 184 }, MEDIA_SIZE = { width: 236, height: 112 }
+const GAP = 20, ROW_GAP = 28, GROUP_GAP = 56, LINE_GAP = 72, NOTE_SIZE = { width: 240, height: 184 }, VIDEO_SIZE = { width: 288, height: 162 }, AUDIO_SIZE = { width: 320, height: 84 }
+
+function visualBoxSize(naturalWidth: number, naturalHeight: number, maxDim = 288, minDim = 112): Size {
+  const ratio = naturalWidth / naturalHeight
+  if (ratio >= 1) {
+    const width = clamp(Math.round(Math.min(maxDim, 196 * Math.sqrt(ratio))), 168, maxDim)
+    const height = clamp(Math.round(width / ratio), minDim, maxDim)
+    return { width, height }
+  }
+  const height = clamp(Math.round(Math.min(maxDim, 196 / Math.sqrt(ratio))), 168, maxDim)
+  const width = clamp(Math.round(height * ratio), minDim, maxDim)
+  return { width, height }
+}
+
+function mediaBoxSize(mediaKind: 'video' | 'audio', natural?: { width?: number; height?: number }): Size {
+  if (mediaKind === 'audio') return AUDIO_SIZE
+  const w = natural?.width, h = natural?.height
+  if (finite(w) && finite(h) && w > 0 && h > 0) return visualBoxSize(w, h, 304, 156)
+  return VIDEO_SIZE
+}
 const DEFAULT_CAMERA: CanvasCamera = { x: 0, y: 0, zoom: 1 }
 const fresh = (): CanvasSnapshot => ({ nodes: [], camera: DEFAULT_CAMERA, selection: null, selectedIds: [], reveal: 0, hiddenImages: [], manualCamera: false, omittedImages: 0, omittedMedia: 0, saveError: null })
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
@@ -96,9 +115,10 @@ function mediaReference(result: FinalResult, item: FinalResultItem, sessionId: s
   const owned = result.items.find(entry => entry.kind === item.kind && entry.id === item.id && entry.assetId === item.assetId && sameAssetContent(entry, item))
   if (!owned) return undefined
   const format = publishedMediaFormat(owned)
-  if (!format) return undefined
+  const mediaKind = publishedMediaKind(owned)
+  if (!format || !mediaKind) return undefined
   const scoped = normalizeFinalResult({ ...result, text: '', items: [owned], presentation: undefined, imageInputs: undefined, imageModel: undefined })
-  return scoped ? { result: scoped, format } : undefined
+  return scoped ? { result: scoped, format, mediaKind } : undefined
 }
 
 function confirmedMedia(result: FinalResult, item: FinalResultItem, publication: FinalResult | null): MediaReference | undefined {
@@ -987,7 +1007,7 @@ export class CanvasBoard {
       parents.push(parent)
     }
     const ratio = size && finite(size.width) && finite(size.height) && size.width > 0 && size.height > 0 ? size.width / size.height : 1.5
-    const dimensions = { width: clamp(190 * ratio, 156, 272), height: clamp(272 / ratio, 100, 190) + 34 }
+    const dimensions = { width: clamp(190 * ratio, 156, 272), height: clamp(272 / ratio, 108, 224) }
     const centerY = parents.reduce((sum, p) => sum + p.y + p.height / 2, 0) / Math.max(1, parents.length)
     const preferred = parents.length ? { x: Math.max(...parents.map(n => n.x + n.width)) + LINE_GAP, y: centerY - dimensions.height / 2 } : undefined
     const node: CanvasImage = existing ?? { kind: 'image', id: frameId ?? crypto.randomUUID(), ...this.freePoint(dimensions, preferred, nodes, !!preferred), ...dimensions, result: ref,
@@ -1035,7 +1055,23 @@ export class CanvasBoard {
     return images
   }
   private mediaNode(ref: MediaReference, nodes: readonly CanvasNode[]): CanvasMedia {
-    return { kind: 'media', id: crypto.randomUUID(), ...MEDIA_SIZE, ...this.freePoint(MEDIA_SIZE, undefined, nodes), ...ref }
+    const item = ref.result.items[0]
+    const dims = mediaBoxSize(ref.mediaKind, { width: item.width, height: item.height })
+    return { kind: 'media', id: crypto.randomUUID(), ...dims, ...this.freePoint(dims, undefined, nodes), ...ref }
+  }
+  /** Adapt a video or image card's aspect box to its decoded media dimensions without shifting its anchor. */
+  fitVisualAspect(id: string, naturalWidth: number, naturalHeight: number): void {
+    if (!finite(naturalWidth) || !finite(naturalHeight) || naturalWidth <= 0 || naturalHeight <= 0) return
+    const { nodes } = this.snapshot()
+    const index = nodes.findIndex(n => n.id === id && (n.kind === 'image' || (n.kind === 'media' && n.mediaKind === 'video')))
+    if (index < 0) return
+    const node = nodes[index]
+    if (node.kind !== 'image' && node.kind !== 'media') return
+    const nextSize = node.kind === 'media'
+      ? mediaBoxSize('video', { width: naturalWidth, height: naturalHeight })
+      : visualBoxSize(naturalWidth, naturalHeight, node.input ? 240 : 288, 112)
+    if (Math.abs(node.width - nextSize.width) <= 2 && Math.abs(node.height - nextSize.height) <= 2) return
+    this.update({ nodes: nodes.map((n, i) => i === index ? { ...node, width: nextSize.width, height: nextSize.height } : n) }, 'soon')
   }
   /** Project published originals without taking the selection, focus, tab, or user's camera. */
   syncPublications(history: CanvasPublicationHistory): void {

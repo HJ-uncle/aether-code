@@ -5,7 +5,8 @@
  * the actual Electron profile to verify isolation, restored camera geometry and the original files. */
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { createServer, type ServerResponse } from 'node:http'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -85,9 +86,9 @@ function png(landscape?: number): Buffer {
 }
 
 interface Snapshot { run?: { status: string; actualModelId?: string; modelId?: string; requestConfig?: { modelKind?: string } }; history: { metadata?: { finalResult?: FinalResult } }[] }
-function removeTestFixture(fixture: string): void {
+async function removeTestFixture(fixture: string): Promise<void> {
   if (lstatSync(fixture).isSymbolicLink() || dirname(realpathSync(fixture)) !== realpathSync(cwd) || !basename(fixture).startsWith('run-')) throw new Error('Unexpected fixture directory')
-  rmSync(fixture, { recursive: true, force: true, maxRetries: 5, retryDelay: 120 })
+  await rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
 }
 async function fetchEngine<T>(page: Page, path: string): Promise<T> {
   return page.evaluate(async path => {
@@ -181,7 +182,7 @@ test('Work Images 自定义请求头：手填和导入都能出图，任务导�
     const settings = await settingsPage(page)
     await settings.getByRole('button', { name: '添加模型', exact: true }).click()
     const add = page.getByRole('dialog', { name: '添加模型', exact: true })
-    await add.getByRole('radio', { name: '图像生成', exact: true }).click()
+    await add.getByRole('radio', { name: '图像', exact: true }).click()
     await add.getByRole('button', { name: '供应商', exact: true }).click(); await page.getByRole('menuitem', { name: '自定义', exact: true }).click()
     await add.getByRole('textbox', { name: '模型 ID' }).fill(manual.modelId); await add.getByRole('textbox', { name: '显示名称' }).fill(manual.name)
     await add.getByRole('textbox', { name: '接口地址' }).fill(baseUrl); await add.getByLabel('API Key', { exact: true }).fill(key)
@@ -231,7 +232,7 @@ test('Work Images 自定义请求头：手填和导入都能出图，任务导�
   } finally {
     try { await app?.close() } finally {
       serve.closeAllConnections(); if (serve.listening) await new Promise<void>(done => serve.close(() => done()))
-      removeTestFixture(fixture)
+      await removeTestFixture(fixture)
     }
   }
 })
@@ -274,7 +275,8 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
     const raw: unknown = JSON.parse(Buffer.concat(data).toString('utf8') || '{}'), body = object(raw) ? raw : {}
     const endpoint = req.url === responsesApi ? responsesApi : req.url === imagesApi ? imagesApi : 'unexpected'
     const text = endpoint === responsesApi ? responsesPrompt(body.input) : body.prompt
-    const prompt = (Object.keys(prompts) as Prompt[]).find(name => prompts[name] === text), direct = prompt === 'manual' || prompt === 'queueNext'
+    const normalizedText = typeof text === 'string' ? text.replace(/\r\n/g, '\n') : text
+    const prompt = (Object.keys(prompts) as Prompt[]).find(name => prompts[name] === normalizedText), direct = prompt === 'manual' || prompt === 'queueNext'
     const tools: unknown[] = Array.isArray(body.tools) ? body.tools : [], imageTool = object(tools[0]) && tools[0].type === 'image_generation' ? tools[0] : undefined
     const forcedImageTool = tools.length === 1 && !!imageTool && (body.tool_choice === 'required' || object(body.tool_choice) && body.tool_choice.type === 'image_generation')
     // Only report known model identifiers and header matches. Never put credentials in a failure artifact.
@@ -293,7 +295,7 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
     finishResponsesImage(res, prompt, prompt === 'bad' ? corrupt : prompt === 'canvasLeft' ? art[0].bytes : prompt === 'canvasRight' ? art[1].bytes : prompt === 'canvasNote' ? art[2].bytes : pixels, prompt === 'gateway' ? 'sse' : 'json')
   })().catch(() => { if (!res.headersSent) res.writeHead(500); res.end() }) })
   mkdirSync(cwd, { recursive: true }); const fixture = mkdtempSync(join(cwd, 'run-')), project = join(fixture, 'project'); mkdirSync(project)
-  let app: ElectronApplication | undefined, page: Page | undefined, session = '', stage = 'setup'
+  let app: ElectronApplication | undefined, page: Page | undefined, session = '', stage = 'setup', assertionsFailed = false
   const start = async (): Promise<Page> => {
     app = await launchBackgroundDesktop(root, entry, join(fixture, 'profile'), isolatedEnv(fixture, 'file'))
     page = await app.firstWindow()
@@ -367,7 +369,7 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
     await test.step(stage = '设置中单独添加不带 image 前缀的图像模型，保存前不向上游发请求', async () => {
       await settings.getByRole('button', { name: '添加模型', exact: true }).click()
       const add = p.getByRole('dialog', { name: '添加模型', exact: true })
-      await add.getByRole('radiogroup', { name: '模型类型', exact: true }).getByRole('radio', { name: '图像生成', exact: true }).click()
+      await add.getByRole('radiogroup', { name: '模型类型', exact: true }).getByRole('radio', { name: '图像', exact: true }).click()
       const provider = add.getByRole('button', { name: '供应商', exact: true }); await provider.click(); await p.getByRole('menuitem', { name: '自定义', exact: true }).click()
       await add.getByRole('textbox', { name: '模型 ID' }).fill(customModel); await add.getByRole('textbox', { name: '显示名称' }).fill(customName)
       await add.getByRole('textbox', { name: '接口地址' }).fill(origin); await add.getByLabel('API Key', { exact: true }).fill(manualKey)
@@ -599,6 +601,7 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
         deletedNodeDidNotRemoveOriginal:true, removedOnlyFromBoard:true, upstreamRequests:observed.slice(firstRequest) },null,2))
     })
   } catch (error) {
+    assertionsFailed = true
     mkdirSync(info.outputDir, { recursive: true })
     const activePage = page && !page.isClosed() ? page : undefined
     const activeId = activePage ? await work(activePage).locator('.work-sidebar__task-row[data-selected=true]').evaluateAll(rows => rows[0]?.getAttribute('data-task-id')).catch(() => undefined) : undefined
@@ -617,9 +620,14 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
     }
     writeFileSync(info.outputPath('image-generation-failure.json'), JSON.stringify({ stage, upstream: 'local fixture', receivedRequests, observed, run: current?.run?.status, publications: current ? manifests(current).length : undefined }, null, 2)); throw error
   } finally {
-    try { await app?.close() } finally {
-      serve.closeAllConnections(); if (serve.listening) await new Promise<void>(done => serve.close(() => done()))
-      removeTestFixture(fixture)
+    try {
+      try { await app?.close() } finally {
+        serve.closeAllConnections(); if (serve.listening) await new Promise<void>(done => serve.close(() => done()))
+      }
+      await removeTestFixture(fixture)
+    } catch (cleanupError) {
+      if (!assertionsFailed) throw cleanupError
+      await info.attach('fixture-cleanup-error', { body: String(cleanupError), contentType: 'text/plain' })
     }
   }
 })

@@ -230,7 +230,7 @@ const REMOTE_CHAT_ROUTES = [
   /^\/api\/v1\/skills\/imports(?:\/chunks)?(?:\/[a-zA-Z0-9_-]+)?(?:\/merge)?$/,
   /^\/api\/v1\/knowledge\/(documents|bases|search)$/,
   /^\/api\/v1\/memory\/(remember|nodes|link|consolidate)$/,
-  /^\/api\/v1\/media\/(?:assets\/(?:import-result|upload)|jobs(?:\/[a-zA-Z0-9_-]+\/cancel)?|graph\/execute|exports)$/,
+  /^\/api\/v1\/media\/(?:assets\/(?:import-result|upload)|jobs(?:\/[a-zA-Z0-9_-]+\/(?:cancel|reconcile))?|graph\/execute|exports)$/,
   /^\/api\/v1\/workspace\/(bind|file|file\/create|folder\/create|file\/trash|file\/move|file\/copy|search|search\/cancel)$/
 ]
 

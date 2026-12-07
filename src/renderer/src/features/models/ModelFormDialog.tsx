@@ -16,6 +16,7 @@ import {
   newModelCredentials,
   newModelOverrides,
   parseContextWindow,
+  videoEndpointProblem,
   type ModelFormState
 } from '@renderer/core/engine/model-form'
 import { addModel, getModelState, refreshModels, saveModel, useModels } from '@renderer/core/engine/model-store'
@@ -67,6 +68,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const { models, loading } = useModels()
   const conflictId = useId()
   const hostHintId = useId()
+  const videoTaskHintId = useId()
   const providerSelectId = useId()
   const modelIdInput = useRef<HTMLInputElement>(null)
   const displayNameInput = useRef<HTMLInputElement>(null)
@@ -92,6 +94,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const chatModel = kind === 'chat'
   const imageModel = kind === 'image'
   const videoModel = kind === 'video'
+  const videoTaskProblem = videoModel ? videoEndpointProblem(form) : undefined
   const audioModel = kind === 'audio'
   const responses = imageModel && form.imageHostModel !== null
   const images = imageModel && !responses
@@ -147,7 +150,8 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     'fal-ai/veo3.1',
     'fal-ai/veo3.1/first-last-frame-to-video',
     'eleven_multilingual_v2',
-    'whisper-1'
+    'whisper-1',
+    'minimax/music-3'
   ])
 
   const patch = (next: Partial<ModelFormState>): void => {
@@ -170,7 +174,11 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       if (!isEdit && next.audioProtocol && next.audioProtocol !== prev.audioProtocol && nextKind === 'audio') {
         const prevIsDefault = !prev.modelId.trim() || DEFAULT_MODEL_IDS_BY_KIND.has(prev.modelId.trim())
         if (prevIsDefault) {
-          draft.modelId = next.audioProtocol === 'openai-audio-transcription' ? 'whisper-1' : 'eleven_multilingual_v2'
+          draft.modelId = next.audioProtocol === 'fal-queue'
+            ? 'minimax/music-3'
+            : next.audioProtocol === 'openai-audio-transcription'
+              ? 'whisper-1'
+              : 'eleven_multilingual_v2'
         }
       }
       if (!isEdit && next.modelKind && nextKind !== modelKindOf(prev)) {
@@ -209,7 +217,13 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     const previousDefault = providerMeta?.baseUrl ?? ''
     const nextDefault = PROVIDERS.find((item) => item.value === value)?.baseUrl ?? ''
     setForm((prev) => {
-      const nextAudioProtocol = (value === 'openai' ? 'openai-audio-transcription' : 'elevenlabs-tts') as AudioProtocol
+      const nextAudioProtocol = (
+        value === 'fal'
+          ? 'fal-queue'
+          : value === 'openai'
+            ? 'openai-audio-transcription'
+            : 'elevenlabs-tts'
+      ) as AudioProtocol
       const modelIdIsDefault = !prev.modelId.trim() || DEFAULT_MODEL_IDS_BY_KIND.has(prev.modelId.trim())
       return {
         ...prev,
@@ -218,7 +232,15 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         ...(modelKindOf(prev) === 'audio'
           ? {
             audioProtocol: nextAudioProtocol,
-            ...(modelIdIsDefault ? { modelId: nextAudioProtocol === 'openai-audio-transcription' ? 'whisper-1' : 'eleven_multilingual_v2' } : {})
+            ...(modelIdIsDefault
+              ? {
+                modelId: nextAudioProtocol === 'fal-queue'
+                  ? 'minimax/music-3'
+                  : nextAudioProtocol === 'openai-audio-transcription'
+                    ? 'whisper-1'
+                    : 'eleven_multilingual_v2'
+              }
+              : {})
           }
           : {})
       }
@@ -302,13 +324,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         apiFormat: form.apiFormat
       })
       if (revision === testRevision.current && draftSource === getEngineSource()) {
-        if (result.voices?.length) {
-          setProbedVoices(result.voices)
-          const firstVoiceId = result.voices[0]?.voiceId
-          if (firstVoiceId) {
-            setForm(prev => prev.audioVoiceId.trim() ? prev : { ...prev, audioVoiceId: firstVoiceId })
-          }
-        }
+        if (result.voices) setProbedVoices(result.voices)
         setTestResult(modelConnectionFeedback(result, kind))
       }
     } catch (cause) {
@@ -475,7 +491,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
               : videoModel
                 ? '在画布视频节点中按选定帧生成视频片段，不混入普通对话默认模型。'
                 : audioModel
-                  ? '在画布旁白或音频节点中生成语音或执行转写，不混入普通对话默认模型。'
+                  ? '在对话或画布中生成语音、音乐或执行音频转写，不混入普通对话默认模型。'
                   : undefined
           }
         >
@@ -498,7 +514,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
               : videoModel
                 ? '首版支持 fal.ai 队列式视频生成；兼容网关可选「自定义」。'
                 : audioModel
-                  ? '支持 ElevenLabs 配音与 OpenAI 音频转写；兼容网关可选「自定义」。'
+                  ? '支持 ElevenLabs 配音、OpenAI 音频转写与 fal 队列音乐生成；兼容网关可选「自定义」。'
                   : providerMeta?.hint ?? (needsProvider ? '自建网关可选「自定义」。' : undefined)
           }
         >
@@ -527,16 +543,18 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
           />
         </SettingsRow>
         <SettingsRow
-          label={videoModel ? '端点 / 模型 ID' : '模型 ID'}
+          label={videoModel || (audioModel && form.audioProtocol === 'fal-queue') ? '端点 / 模型 ID' : '模型 ID'}
           description={
             imageModel
               ? '填写负责生成图片的模型 ID。'
               : videoModel
                 ? '填写视频端点 ID，如 fal-ai/veo3.1/image-to-video。'
                 : audioModel
-                  ? form.audioProtocol === 'elevenlabs-tts'
-                    ? '填写语音模型 ID，如 eleven_multilingual_v2。'
-                    : '填写音频转写模型 ID，如 whisper-1 或 gpt-4o-transcribe。'
+                  ? form.audioProtocol === 'fal-queue'
+                    ? '填写 fal 队列音乐模型 ID，如 minimax/music-3。'
+                    : form.audioProtocol === 'elevenlabs-tts'
+                      ? '填写语音模型 ID，如 eleven_multilingual_v2。'
+                      : '填写音频转写模型 ID，如 whisper-1 或 gpt-4o-transcribe。'
                   : undefined
           }
         >
@@ -544,7 +562,17 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
             ref={modelIdInput}
             className="field__input sg__input sg__input--wide"
             value={form.modelId}
-            placeholder={videoModel ? '例如 fal-ai/veo3.1/image-to-video' : audioModel ? '例如 eleven_multilingual_v2' : '供应商提供的模型 ID'}
+            placeholder={
+              videoModel
+                ? '例如 fal-ai/veo3.1/image-to-video'
+                : audioModel
+                  ? form.audioProtocol === 'fal-queue'
+                    ? '例如 minimax/music-3'
+                    : form.audioProtocol === 'openai-audio-transcription'
+                      ? '例如 whisper-1'
+                      : '例如 eleven_multilingual_v2'
+                  : '供应商提供的模型 ID'
+            }
             aria-label="模型 ID"
             aria-invalid={hasConflict || undefined}
             aria-describedby={hasConflict ? conflictId : undefined}
@@ -585,11 +613,13 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
             placeholder="对话模型 ID" onChange={event => patch({ imageHostModel: event.target.value })} onKeyDown={submitOnEnter} />
         </SettingsRow>}
         {videoModel && (
-          <SettingsRow label="协议与任务" description="先以图生视频 720p 短镜头起步；文生与首尾帧按端点真实参数校验。">
+          <SettingsRow label="协议与任务" description={<span id={videoTaskHintId}>{videoTaskProblem ?? '预设端点须与视频任务对应。自定义端点可手动选择任务。'}</span>}>
             <Select
               className="sg__select-field"
               panelClassName="model-form__popover"
               ariaLabel="视频任务"
+              ariaDescribedBy={videoTaskHintId}
+              ariaInvalid={Boolean(videoTaskProblem) || undefined}
               disabled={saving}
               value={form.videoOperation}
               options={[
@@ -606,7 +636,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
           </SettingsRow>
         )}
         {audioModel && (
-          <SettingsRow label="协议与任务" description="配音与转写使用独立协议，不混用参数。">
+          <SettingsRow label="协议与任务" description="配音、音乐生成与转写使用独立协议，不混用参数。">
             <Select
               className="sg__select-field"
               panelClassName="model-form__popover"
@@ -615,10 +645,11 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
               value={form.audioProtocol}
               options={[
                 { value: 'elevenlabs-tts', label: 'ElevenLabs · 语音合成（Speech）' },
-                { value: 'openai-audio-transcription', label: 'OpenAI · 音频转写（Transcriptions）' }
+                { value: 'openai-audio-transcription', label: 'OpenAI · 音频转写（Transcriptions）' },
+                { value: 'fal-queue', label: 'fal 队列 · 音乐生成（Text-to-Music）' }
               ]}
               onChange={(value) => {
-                if (value === 'elevenlabs-tts' || value === 'openai-audio-transcription') {
+                if (value === 'elevenlabs-tts' || value === 'openai-audio-transcription' || value === 'fal-queue') {
                   patch({ audioProtocol: value as AudioProtocol })
                 }
               }}
@@ -633,9 +664,11 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
               : videoModel
                 ? '填写 fal 队列服务前缀，例如 https://queue.fal.run。'
                 : audioModel
-                  ? form.audioProtocol === 'elevenlabs-tts'
-                    ? '填写 ElevenLabs API 前缀，例如 https://api.elevenlabs.io/v1。'
-                    : '填写支持 /audio/transcriptions 的 API 前缀，例如 https://api.openai.com/v1。'
+                  ? form.audioProtocol === 'fal-queue'
+                    ? '填写 fal 队列服务前缀，例如 https://queue.fal.run 或兼容的本机网关地址。'
+                    : form.audioProtocol === 'elevenlabs-tts'
+                      ? '填写 ElevenLabs API 前缀，例如 https://api.elevenlabs.io/v1。'
+                      : '填写支持 /audio/transcriptions 的 API 前缀，例如 https://api.openai.com/v1。'
                   : '支持公网、内网和本机的 http(s) 模型接口'
           }
         >
@@ -933,7 +966,57 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       })()}
 
       {audioModel && <SettingsGroup title="音频默认参数">
-        {form.audioProtocol === 'elevenlabs-tts' ? (
+        {form.audioProtocol === 'fal-queue' ? (
+          <>
+            <SettingsRow label="默认时长" description="可手填时长（如 10s、30s、60s）或点预设；留空由模型决定，对话调用时可按需覆盖。">
+              <PresetTextInput
+                ariaLabel="音乐默认时长"
+                value={form.audioDuration}
+                placeholder="留空不指定，例如 10s / 30s / 60s"
+                disabled={saving}
+                presets={[
+                  { value: '10s', label: '10s' },
+                  { value: '30s', label: '30s' },
+                  { value: '60s', label: '60s' }
+                ]}
+                onChange={(audioDuration) => patch({ audioDuration })}
+                onSubmit={submitOnEnter}
+              />
+            </SettingsRow>
+            <SettingsRow label="输出格式" description="可手填任意上游支持的音频格式（如 mp3、wav、flac）或点预设；留空由接口默认。">
+              <PresetTextInput
+                ariaLabel="音乐输出格式"
+                value={form.audioOutputFormat}
+                placeholder="留空不指定，例如 mp3 / wav / flac"
+                disabled={saving}
+                presets={[
+                  { value: 'mp3', label: 'mp3' },
+                  { value: 'wav', label: 'wav' },
+                  { value: 'flac', label: 'flac' }
+                ]}
+                onChange={(audioOutputFormat) => patch({ audioOutputFormat })}
+                onSubmit={submitOnEnter}
+              />
+            </SettingsRow>
+            <SettingsRow label="随机种子（可选）" description="固定 seed 可提高重现性；留空由供应商随机分配。">
+              <input
+                className="field__input sg__input sg__input--wide"
+                aria-label="音乐随机种子"
+                disabled={saving}
+                value={form.audioSeed}
+                placeholder="可选，例如 42"
+                onChange={(event) => patch({ audioSeed: event.target.value })}
+                onKeyDown={submitOnEnter}
+              />
+            </SettingsRow>
+            <ExtraParamsRow
+              value={form.mediaExtraParams}
+              disabled={saving}
+              placeholder='例如 {"audio_setting": {"sample_rate": 44100}}'
+              onChange={(mediaExtraParams) => patch({ mediaExtraParams })}
+            />
+          </>
+        ) : form.audioProtocol === 'elevenlabs-tts' ? (
           <>
             <SettingsRow
               label="默认音色 ID"

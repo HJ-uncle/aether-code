@@ -1,11 +1,14 @@
 // Exercise the user-visible default, the connection used on the wire, and optional-tool compatibility without a provider.
 import { expect, test } from '@playwright/test'
 import {
+  canDelegateAudioMusic,
   canDelegateAudioTranscription,
   canDelegateAudioTts,
   canDelegateVideo,
+  resolveAudioMusicDelegate,
   resolveAudioTranscriptionDelegate,
   resolveAudioTtsDelegate,
+  resolveDefaultAudioMusicModel,
   resolveDefaultAudioTranscriptionModel,
   resolveDefaultAudioTtsModel,
   resolveDefaultImageModel,
@@ -183,15 +186,32 @@ test('视频与音频（配音/转写）默认模型：独立手选、按创建�
     modelKind: 'audio',
     mediaConfig: { protocol: 'openai-audio-transcription', operation: 'audio-transcription' }
   })
-  const catalog = [chat, first, v2, v1, tts2, tts1, stt2, stt1]
+  const music1 = row('music-1', 1, {
+    provider: 'openai',
+    modelId: 'minimax/music-3',
+    modelKind: 'audio',
+    mediaConfig: { protocol: 'fal-queue', operation: 'text-to-music', duration: '10s' }
+  })
+  const music2 = row('music-2', 2, {
+    provider: 'fal',
+    modelId: 'minimax/music-3',
+    modelKind: 'audio',
+    mediaConfig: { protocol: 'fal-queue', operation: 'text-to-music' }
+  })
+  const catalog = [chat, first, v2, v1, tts2, tts1, stt2, stt1, music2, music1]
 
   expect(canDelegateVideo(v1)).toBe(true)
   expect(canDelegateAudioTts(tts1)).toBe(true)
   expect(canDelegateAudioTts(stt1)).toBe(false)
+  expect(canDelegateAudioTts(music1)).toBe(false)
   expect(canDelegateAudioTranscription(stt1)).toBe(true)
   expect(canDelegateAudioTranscription(tts1)).toBe(false)
+  expect(canDelegateAudioTranscription(music1)).toBe(false)
+  expect(canDelegateAudioMusic(music1)).toBe(true)
+  expect(canDelegateAudioMusic(tts1)).toBe(false)
+  expect(canDelegateAudioMusic(stt1)).toBe(false)
 
-  // 未显式选择时按创建时间稳定选最早项，且视频/配音/转写互不干扰
+  // 未显式选择时按创建时间稳定选最早项，且视频/配音/转写/音乐互不干扰
   expect(resolveDefaultVideoModel({ videoDelegates: {} }, 'remote', catalog)?.id).toBe('vid-1')
   expect(resolveVideoDelegate({ videoDelegates: {} }, 'remote', catalog)?.id).toBe('vid-1')
   expect(resolveDefaultAudioTtsModel({ audioTtsDelegates: {} }, 'remote', catalog)?.id).toBe('tts-1')
@@ -202,6 +222,8 @@ test('视频与音频（配音/转写）默认模型：独立手选、按创建�
   expect(
     resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: {} }, 'remote', catalog)?.id
   ).toBe('stt-1')
+  expect(resolveDefaultAudioMusicModel({ audioMusicDelegates: {} }, 'remote', catalog)?.id).toBe('music-1')
+  expect(resolveAudioMusicDelegate({ audioMusicDelegates: {} }, 'remote', catalog)?.id).toBe('music-1')
 
   // 手选优先且按账户/引擎隔离
   expect(resolveVideoDelegate({ videoDelegates: { remote: 'vid-2' } }, 'remote', catalog)?.id).toBe('vid-2')
@@ -210,6 +232,8 @@ test('视频与音频（配音/转写）默认模型：独立手选、按创建�
   expect(
     resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: { remote: 'stt-2' } }, 'remote', catalog)?.id
   ).toBe('stt-2')
+  expect(resolveAudioMusicDelegate({ audioMusicDelegates: { remote: 'music-2' } }, 'remote', catalog)?.id).toBe('music-2')
+  expect(resolveAudioMusicDelegate({ audioMusicDelegates: { remote: 'music-2' } }, 'other', catalog)?.id).toBe('music-1')
 
   // 原先手选的配音模型被编辑改为转写协议后，TTS 默认自动回退，不能误用转写模型
   const convertedToStt = {

@@ -79,7 +79,8 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   for (const [field, label] of [
     ['videoGenerationModelRef', '视频'],
     ['audioTtsModelRef', '配音'],
-    ['audioTranscriptionModelRef', '音频转写']
+    ['audioTranscriptionModelRef', '音频转写'],
+    ['audioMusicModelRef', '音乐']
   ] as const) {
     if (input[field] !== undefined) {
       if (clean.requiredModelKind === 'image' || !isImageConnectionRef(input[field])) throw new Error(`当前${label}模型连接无效，请在设置中重新选择。`)

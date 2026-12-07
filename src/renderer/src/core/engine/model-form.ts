@@ -10,6 +10,7 @@ import {
   isChatModel,
   isImageModel,
   modelKindOf,
+  VIDEO_ENDPOINT_BY_OPERATION,
   type AudioMediaConfig,
   type AudioProtocol,
   type ImageMediaConfig,
@@ -107,6 +108,8 @@ export interface ModelFormState {
   audioSpeed: string
   audioResponseFormat: string
   audioTimestamps: boolean | null
+  audioDuration: string
+  audioSeed: string
   // Image optional defaults (free-form & optional)
   imageAspectRatio: string
   imageSize: string
@@ -177,19 +180,27 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
         : ''
       : '256',
     videoProtocol: videoCfg?.protocol ?? 'fal-queue',
-    videoOperation: videoCfg?.operation ?? 'image-to-video',
+    videoOperation: videoCfg?.operation ?? (model ? falPresetOperation(model.provider, model.modelId) : undefined) ?? 'image-to-video',
     videoDuration: videoCfg?.duration ?? '',
     videoAspectRatio: videoCfg?.aspectRatio ?? '',
     videoResolution: videoCfg?.resolution ?? '',
     videoGenerateAudio: choice(videoCfg?.generateAudio),
     videoSeed: videoCfg?.seed !== undefined ? String(videoCfg.seed) : '',
-    audioProtocol: audioCfg?.protocol ?? (model?.provider === 'openai' ? 'openai-audio-transcription' : 'elevenlabs-tts'),
+    audioProtocol:
+      audioCfg?.protocol ??
+      (model?.provider === 'fal'
+        ? 'fal-queue'
+        : model?.provider === 'openai'
+          ? 'openai-audio-transcription'
+          : 'elevenlabs-tts'),
     audioVoiceId: audioCfg?.voiceId ?? '',
     audioOutputFormat: audioCfg?.outputFormat ?? '',
     audioLanguageCode: audioCfg?.languageCode ?? '',
     audioSpeed: audioCfg?.speed !== undefined ? String(audioCfg.speed) : '',
     audioResponseFormat: audioCfg?.responseFormat ?? '',
     audioTimestamps: choice(audioCfg?.timestamps),
+    audioDuration: audioCfg?.duration ?? '',
+    audioSeed: audioCfg?.seed !== undefined ? String(audioCfg.seed) : '',
     imageAspectRatio: imageCfg?.aspectRatio ?? '',
     imageSize: imageCfg?.size ?? '',
     imageQuality: imageCfg?.quality ?? '',
@@ -208,11 +219,28 @@ function parseOptionalSeed(raw: string, label: string): number | undefined {
   return seed
 }
 
+function falPresetOperation(provider: string, modelId: string): VideoOperation | undefined {
+  if (provider !== 'fal') return undefined
+  const id = modelId.trim()
+  return (Object.keys(VIDEO_ENDPOINT_BY_OPERATION) as VideoOperation[])
+    .find(operation => VIDEO_ENDPOINT_BY_OPERATION[operation] === id)
+}
+
+export function videoEndpointProblem(form: ModelFormState): string | undefined {
+  const presetOperation = falPresetOperation(form.provider, form.modelId)
+  if (presetOperation && presetOperation !== form.videoOperation) {
+    return `视频端点与所选任务不匹配。请使用 ${VIDEO_ENDPOINT_BY_OPERATION[form.videoOperation]}，或为该任务添加新模型。`
+  }
+  return undefined
+}
+
 export function buildMediaConfigFromForm(form: ModelFormState): MediaModelConfig | undefined {
   const kind = modelKindOf(form)
   if (kind === 'chat') return undefined
   const extraParams = parseMediaExtraParams(form.mediaExtraParams)
   if (kind === 'video') {
+    const endpointProblem = videoEndpointProblem(form)
+    if (endpointProblem) throw new Error(endpointProblem)
     const cfg: VideoMediaConfig = {
       protocol: form.videoProtocol,
       operation: form.videoOperation
@@ -242,6 +270,18 @@ export function buildMediaConfigFromForm(form: ModelFormState): MediaModelConfig
         }
         cfg.speed = Math.round(speed * 100) / 100
       }
+      if (extraParams) cfg.extraParams = extraParams
+      return cfg
+    }
+    if (form.audioProtocol === 'fal-queue') {
+      const cfg: AudioMediaConfig = {
+        protocol: 'fal-queue',
+        operation: 'text-to-music'
+      }
+      if (form.audioDuration.trim()) cfg.duration = form.audioDuration.trim()
+      if (form.audioOutputFormat.trim()) cfg.outputFormat = form.audioOutputFormat.trim()
+      const seed = parseOptionalSeed(form.audioSeed, '音乐随机种子')
+      if (seed !== undefined) cfg.seed = seed
       if (extraParams) cfg.extraParams = extraParams
       return cfg
     }

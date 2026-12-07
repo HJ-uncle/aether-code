@@ -197,12 +197,14 @@ export function AppearanceSettingsView(): JSX.Element {
                   </button>
                 )}
               >
-                <AccentColorPicker
-                  value={settings.customAccentColor}
-                  onPreview={(color) => previewRef.current?.preview(color)}
-                  onConfirm={confirmPicker}
-                  onCancel={cancelPicker}
-                />
+                {pickerOpen && (
+                  <AccentColorPicker
+                    value={settings.customAccentColor}
+                    onPreview={(color) => previewRef.current?.preview(color)}
+                    onConfirm={confirmPicker}
+                    onCancel={cancelPicker}
+                  />
+                )}
               </Popover>
             </div>
             {settings.accent === 'custom' && (

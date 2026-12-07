@@ -154,9 +154,9 @@ export const PROVIDERS: Array<{ value: string; label: string; hint: string; base
   {
     value: 'fal',
     label: 'fal.ai',
-    hint: '队列式视频生成（Veo 3.1 图生/文生/首尾帧）',
+    hint: '队列式视频与音乐生成（Veo 3.1 / MiniMax Music 等）',
     baseUrl: 'https://queue.fal.run',
-    kinds: ['video']
+    kinds: ['video', 'audio']
   },
   {
     value: 'elevenlabs',

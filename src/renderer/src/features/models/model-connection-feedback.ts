@@ -15,7 +15,7 @@ export function modelConnectionFeedback(result: TestResult, kindOrImage: boolean
     const fallback = kind === 'video'
       ? '未验证视频端点权限（未发起付费生成），可在画布节点中试运行。'
       : kind === 'audio'
-        ? '未验证语音/转写连接（未发起付费调用），可在任务执行时验证。'
+        ? '未验证音频连接（未发起付费调用），可在任务执行时验证。'
         : '未能查询模型资料，可在 Work 中尝试出图。'
     return { kind: 'info', message: result.error || fallback }
   }

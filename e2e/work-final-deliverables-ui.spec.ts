@@ -14,15 +14,17 @@ import { PDFDocument, StandardFonts } from 'pdf-lib'
 import type { RootRun } from '../src/shared/root-run'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
+import type { MediaJobRecord } from '../src/renderer/src/core/engine/media'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
-import { activeCanvas, board as canvasRegion, showCanvas } from './fixtures/work-ai-canvas'
+import { activeCanvas, board as canvasRegion, showCanvas, viewport as canvasViewport } from './fixtures/work-ai-canvas'
 
 const root = resolve(__dirname, '..'), fixtures = join(root, '.e2e-tmp')
 const token = 'disposable-final-delivery-token', sessionId = 'work-final-delivery-ui', modelId = 'final-delivery-fixture'
 const title = '最终交付附件列表', now = Date.now() - 10_000
 const names = { tiny: '透明像素.png', landscape: '横向设计稿.png', portrait: '竖向长图.png', broken: '损坏图片.png',
   xlsx: '项目明细.xlsx', docx: '项目说明.docx', pptx: '项目汇报.pptx', pdf: '交付摘要.pdf', mp4: '分镜样片', brokenMp4: '损坏的分镜.mp4',
-  canvasMp4: '最终镜头.mp4', canvasWav: '分镜旁白.wav' }
+  canvasMp4: '最终镜头.mp4', canvasWav: '分镜旁白.wav', alternateWav: '第二段旁白.wav',
+  retryMp4: '重试镜头.mp4', retryWav: '重试旁白.wav' }
 const otherSession = { sessionId: 'work-media-neighbor', title: '另一个会话', lastAt: now - 1000, messageCount: 1 }
 const officeIds = ['xlsx', 'docx', 'pptx', 'pdf'] as const
 const nonOfficeIds = ['tiny', 'landscape', 'portrait', 'broken'] as const
@@ -30,6 +32,11 @@ type AssetId = keyof typeof names
 type Asset = { name: string; bytes: Buffer; mimeType: string; kind: 'file' | 'image' }
 const assets = new Map<string, Asset>()
 const errors: string[] = [], reads: string[] = [], mutations: string[] = []
+const audioJobId = 'published-audio-detail', audioPrompt = '用温和、清晰的语气朗读分镜旁白。'
+const jobReads: string[] = []
+let waitForAudioBytes: Promise<void> | undefined, waitForAudioJob: Promise<void> | undefined
+const temporarilyUnavailable = new Set<string>()
+const mediaRetryGates = new Map<string, Promise<void>>()
 const run: RootRun = { schemaVersion: 1, runId: 'final-delivery-run', sessionId, turnId: 'final-delivery-turn',
   userMessageId: 'final-delivery-user', assistantMessageId: 'final-delivery-answer', seq: 1, version: 2,
   status: 'succeeded', modelId, pending: [], workspacePaths: [], createdAt: now, updatedAt: now + 100, finishedAt: now + 100 }
@@ -105,8 +112,29 @@ const server = createServer((request, response) => { void (async () => {
     const assetId = url.searchParams.get('assetId') ?? '', asset = assets.get(assetId)
     if (!asset || id !== sessionId || url.searchParams.get('runId') !== run.runId) throw new Error('Foreign or unknown result asset')
     reads.push(assetId)
+    if (assetId === 'canvasWav') await waitForAudioBytes
+    if (temporarilyUnavailable.has(assetId)) {
+      response.writeHead(503).end(JSON.stringify({ code: 503, message: '测试：媒体原件暂时无法读取', data: null }))
+      return
+    }
+    const gate = mediaRetryGates.get(assetId)
+    if (gate) await gate
     response.end(envelope({ content: asset.bytes.toString('base64'), isBinary: true, encoding: 'base64', totalSize: asset.bytes.length,
       mimeType: asset.mimeType, tooLarge: false, truncated: false })); return
+  }
+  if (path === `/api/v1/media/jobs/${audioJobId}`) {
+    if (id !== sessionId) throw new Error('Foreign media job detail')
+    jobReads.push(id)
+    await waitForAudioJob
+    const job: MediaJobRecord = {
+      jobId: audioJobId, sessionId, tenantId: 'final-delivery', kind: 'audio', operation: 'text-to-speech',
+      status: 'succeeded', idempotencyKey: 'delivery-audio', requestDigest: 'delivery-audio-snapshot',
+      createdAt: now, updatedAt: now + 100, finishedAt: now + 100,
+      snapshot: { modelRecordId: modelId, modelId: 'fixture-voice', provider: 'fixture', modelUpdatedAt: now,
+        baseUrl: 'http://127.0.0.1', protocol: 'fixture', operation: 'text-to-speech', prompt: audioPrompt,
+        params: { language_code: 'zh' }, inputs: [] }
+    }
+    response.end(envelope(job)); return
   }
   if (path === '/api/v1/workspace/file/content') throw new Error('Published assets must not read mutable workspace files')
   const rows = history(id), matching = id === sessionId ? run : null
@@ -292,7 +320,7 @@ async function recordStoryClip(): Promise<Buffer> {
   }))
 }
 
-function wavClip(): Buffer {
+function wavClip(frequency = 440): Buffer {
   const sampleRate = 8000
   const bytes = Buffer.alloc(44 + 2 * sampleRate * 2)
   bytes.write('RIFF', 0); bytes.writeUInt32LE(bytes.length - 8, 4)
@@ -302,15 +330,30 @@ function wavClip(): Buffer {
   bytes.writeUInt16LE(2, 32); bytes.writeUInt16LE(16, 34)
   bytes.write('data', 36); bytes.writeUInt32LE(bytes.length - 44, 40)
   for (let i = 0; i < sampleRate * 2; i++)
-    bytes.writeInt16LE(Math.round(5000 * Math.sin(2 * Math.PI * 440 * i / sampleRate)), 44 + 2 * i)
+    bytes.writeInt16LE(Math.round(5000 * Math.sin(2 * Math.PI * frequency * i / sampleRate)), 44 + 2 * i)
   return bytes
 }
 
-function mediaItem(id: 'mp4' | 'brokenMp4' | 'canvasMp4' | 'canvasWav', bytes: Buffer): FinalResultItem {
-  const name = names[id], mimeType = id === 'canvasWav' ? 'audio/x-wav' : 'video/mp4', kind = 'file'
+function mediaItem(id: 'mp4' | 'brokenMp4' | 'canvasMp4' | 'canvasWav' | 'alternateWav' | 'retryMp4' | 'retryWav', bytes: Buffer): FinalResultItem {
+  const audio = id === 'canvasWav' || id === 'alternateWav' || id === 'retryWav'
+  const name = names[id], mimeType = audio ? 'audio/x-wav' : 'video/mp4', kind = 'file'
   assets.set(id, { name, bytes, mimeType, kind })
   return { id, assetId: id, name, kind, mimeType,
-    path: `交付/${id}.${id === 'canvasWav' ? 'bin' : 'mp4'}`, size: bytes.length, sha256: hash(bytes) }
+    path: `交付/${id}.${audio ? 'bin' : 'mp4'}`, size: bytes.length, sha256: hash(bytes) }
+}
+
+async function dragPlayback(page: Page, slider: Locator, player: Locator, from: number, to: number): Promise<void> {
+  await expect(slider).toBeEnabled()
+  const box = await slider.boundingBox()
+  if (!box) throw new Error('The inline scrubber is not visible')
+  const y = box.y + box.height / 2
+  await page.mouse.move(box.x + box.width * from, y)
+  await page.mouse.down()
+  try {
+    await page.mouse.move(box.x + box.width * to, y, { steps: 8 })
+  } finally { await page.mouse.up() }
+  await expect.poll(() => player.evaluate((el: HTMLMediaElement, target) => el.seeking ? 1 : Math.abs(el.currentTime / el.duration - target), to))
+    .toBeLessThan(0.08)
 }
 
 function publishOnlyVideo(id: 'mp4' | 'brokenMp4', bytes: Buffer): void {
@@ -566,16 +609,24 @@ test.describe.serial('Work 最终交付附件列表', () => {
     } finally { result = originalResult }
   })
 
-  test('画布定位已发布的 MP4 和 WAV，按需预览，切换会话和重启后不串原件', async ({}, info) => {
+  test('画布展示已发布的 MP4 和 WAV，支持画布内直接播放、详情查看、弹窗另存，切换会话和重启后不串原件', async ({}, info) => {
     test.skip(!await page.evaluate(() => MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42001f')),
       '当前 Electron 不支持合成夹具所需的 H.264 MP4 编码')
     await closeWorkspace()
     const originalResult = result, clip = await recordStoryClip(), voice = wavClip()
-    const [mp4, wav] = [mediaItem('canvasMp4', clip), mediaItem('canvasWav', voice)]
+    const mp4 = mediaItem('canvasMp4', clip)
+    const wav = { ...mediaItem('canvasWav', voice), mediaJobId: audioJobId }
+    const secondWav = mediaItem('alternateWav', wavClip(660))
+    const mediaAssetIds = new Set([mp4.assetId, wav.assetId, secondWav.assetId])
     const historyButton = (name: string): Locator => page.getByRole('region', { name: '会话历史' }).getByRole('button', { name, exact: true })
     const mediaNodes = (): Locator => canvasRegion(page).locator('[data-canvas-node="media"]')
-    const mediaReads = (): string[] => reads.filter(id => id === mp4.assetId || id === wav.assetId)
+    const mediaReads = (): string[] => reads.filter(id => mediaAssetIds.has(id))
     const findMedia = (name: string): Locator => canvasRegion(page).getByRole('group', { name, exact: true })
+    const isPaused = (player: Locator): Promise<boolean> => player.evaluate(el => (el as HTMLMediaElement).paused)
+    const seconds = (player: Locator): Promise<number> => player.evaluate(el => (el as HTMLMediaElement).currentTime)
+    let releaseBytes = (): void => undefined, releaseJob = (): void => undefined
+    waitForAudioBytes = new Promise<void>(resolve => { releaseBytes = resolve })
+    waitForAudioJob = new Promise<void>(resolve => { releaseJob = resolve })
     const locate = async (id: 'canvasMp4' | 'canvasWav'): Promise<void> => {
       await row(id).getByRole('button', { name: `在画布中查看 ${names[id]}`, exact: true }).click()
       await activeCanvas(page)
@@ -600,26 +651,126 @@ test.describe.serial('Work 最终交付附件列表', () => {
       }).toEqual({ size: asset.size, sha256: asset.sha256 })
     }
     try {
-      result = { ...result, presentation: undefined, items: [mp4, wav, originalResult.items.find(item => item.id === 'pdf')!] }
+      result = { ...result, presentation: undefined, items: [mp4, wav, secondWav, originalResult.items.find(item => item.id === 'pdf')!] }
       await page.reload()
       await showCanvas(page)
-      await expect(mediaNodes()).toHaveCount(2)
-      await expect(canvasRegion(page).locator('[data-canvas-edge]')).toHaveCount(0)
-      await expect(canvasRegion(page).getByText(names.pdf, { exact: true })).toHaveCount(0)
-      await expect(canvasRegion(page).locator('video, audio')).toHaveCount(0)
-      expect(mediaReads()).toEqual([])
-      const savedIds = await mediaNodes().evaluateAll(nodes => nodes.map(node => node.getAttribute('data-node-id')))
+      const canvas = canvasRegion(page)
+      const fit = canvas.getByRole('button', { name: '适应全部', exact: true })
+      await expect(mediaNodes()).toHaveCount(3)
+      await expect(canvas.locator('[data-canvas-edge]')).toHaveCount(0)
+      await expect(canvas.getByText(names.pdf, { exact: true })).toHaveCount(0)
+      const nodeIds = (): Promise<Array<string | null>> => mediaNodes().evaluateAll(nodes => nodes.map(node => node.getAttribute('data-node-id')).sort())
+      const savedIds = await nodeIds()
       expect(savedIds.every(Boolean)).toBe(true)
-      expect(new Set(savedIds).size).toBe(2)
+      expect(new Set(savedIds).size).toBe(3)
 
       await closeWorkspace()
       await locate('canvasWav')
-      const voiceNode = findMedia(`音频：${wav.name}`)
+      await fit.click()
+      const voiceNode = findMedia(`音频：${wav.name}`), otherVoiceNode = findMedia(`音频：${secondWav.name}`)
+      const videoCard = findMedia(`视频：${mp4.name}`)
+      const inlineVideo = canvas.getByLabel(`画布视频：${mp4.name}`, { exact: true })
+      const inlineAudio = canvas.getByLabel(`画布音频：${wav.name}`, { exact: true })
+      const secondAudio = canvas.getByLabel(`画布音频：${secondWav.name}`, { exact: true })
+      const audioInspector = canvas.getByRole('region', { name: '音频提示词与详情', exact: true })
+      const mainPlay = voiceNode.getByRole('button', { name: `播放音频：${wav.name}`, exact: true })
+      const mainPause = voiceNode.getByRole('button', { name: `暂停音频：${wav.name}`, exact: true })
+      const audioSlider = voiceNode.getByRole('slider', { name: `调整音频进度：${wav.name}`, exact: true })
+      const videoSlider = videoCard.getByRole('slider', { name: `调整视频进度：${mp4.name}`, exact: true })
       await expect(voiceNode).toHaveClass(/is-selected/)
       await expect(voiceNode).toContainText('WAV ·')
-      expect(mediaReads()).toEqual([])
-      await info.attach('画布媒体卡片', { body: await canvasRegion(page).screenshot(), contentType: 'image/png' })
+      await expect(audioInspector.getByRole('status')).toHaveText('读取详情…')
+      await expect(audioSlider).toBeDisabled()
+      await expect(inlineAudio).toHaveCount(0)
+      expect(jobReads).toEqual([sessionId])
+
+      await mainPlay.click()
+      await otherVoiceNode.getByRole('button', { name: `播放音频：${secondWav.name}`, exact: true }).click()
+      await expect.poll(() => isPaused(secondAudio)).toBe(false)
+      await expect(otherVoiceNode).toHaveClass(/is-selected/)
+      releaseBytes(); releaseJob()
+      await expect.poll(() => inlineAudio.evaluate(el => (el as HTMLAudioElement).duration)).toBeCloseTo(2, 1)
+      await expect.poll(() => isPaused(inlineAudio)).toBe(true)
+      expect(await seconds(inlineAudio)).toBe(0)
+      await expect(canvas.getByText(audioPrompt, { exact: true })).toHaveCount(0)
+
+      await voiceNode.locator('.session-canvas__audio-name').click()
+      await expect(audioInspector).toContainText(audioPrompt)
+      const detail = (label: string) => audioInspector.locator(`dt:text-is(${JSON.stringify(label)}) + dd`)
+      await expect(detail('文件名')).toHaveText(wav.name)
+      await expect(detail('格式')).toHaveText('WAV')
+      await expect(detail('使用模型')).toHaveText('交付测试模型')
+      await expect(detail('使用模型').locator('[title]')).toHaveAttribute('title', '模型 ID：fixture-voice')
+      await expect(detail('任务类型')).toHaveText('文本配音')
+      await expect(detail('生成参数')).toHaveText('语言：zh')
+      expect(jobReads).toEqual([sessionId])
+      await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', {
+        configurable: true, value: async (text: string) => { document.documentElement.dataset.copiedPrompt = text }
+      }))
+      try {
+        const copy = audioInspector.getByRole('button', { name: '复制提示词', exact: true })
+        await copy.click()
+        await expect(copy).toHaveAttribute('title', '已复制')
+        await expect(page.locator('html')).toHaveAttribute('data-copied-prompt', audioPrompt)
+      } finally {
+        await page.evaluate(() => { Reflect.deleteProperty(navigator.clipboard, 'writeText'); delete document.documentElement.dataset.copiedPrompt })
+      }
+      await info.attach('画布媒体卡片', { body: await canvas.screenshot(), contentType: 'image/png' })
+
+      await mainPlay.click()
+      await expect.poll(() => seconds(inlineAudio)).toBeGreaterThan(0.10)
+      await expect.poll(() => isPaused(secondAudio)).toBe(true)
+      await mainPause.click()
+      await expect.poll(() => isPaused(inlineAudio)).toBe(true)
+      await dragPlayback(page, audioSlider, inlineAudio, 0.22, 0.68)
+      await audioSlider.press('End')
+      await expect.poll(() => seconds(inlineAudio)).toBeCloseTo(2, 1)
+      await audioSlider.press('Home')
+      await expect.poll(() => seconds(inlineAudio)).toBeCloseTo(0, 1)
+      await audioSlider.press('Escape')
+      await expect(audioInspector).toHaveCount(0)
+      await expect(canvasViewport(page)).toBeFocused()
+
+      await videoCard.hover()
+      await expect.poll(() => inlineVideo.evaluate(el => (el as HTMLVideoElement).videoWidth)).toBe(64)
+      await dragPlayback(page, videoSlider, inlineVideo, 0.75, 0.22)
+      await videoSlider.press('Home')
+      await expect.poll(() => seconds(inlineVideo)).toBeCloseTo(0, 1)
+      await videoCard.getByRole('button', { name: `静音：${mp4.name}`, exact: true }).click()
+      await expect.poll(() => inlineVideo.evaluate(el => (el as HTMLVideoElement).muted)).toBe(true)
+      await videoCard.getByRole('button', { name: `取消静音：${mp4.name}`, exact: true }).click()
+      await expect.poll(() => inlineVideo.evaluate(el => (el as HTMLVideoElement).muted)).toBe(false)
+      const videoPlay = videoCard.getByRole('button', { name: `播放视频：${mp4.name}`, exact: true })
+      const videoPause = videoCard.getByRole('button', { name: `暂停视频：${mp4.name}`, exact: true })
+      await videoPlay.click()
+      await expect.poll(() => isPaused(inlineVideo)).toBe(false)
+      await videoPause.click()
+      await expect.poll(() => isPaused(inlineVideo)).toBe(true)
+      await mainPlay.click()
+      await expect.poll(() => isPaused(inlineAudio)).toBe(false)
+      await videoCard.hover()
+      await videoPlay.click()
+      await expect.poll(() => isPaused(inlineVideo)).toBe(false)
+      await expect.poll(() => isPaused(inlineAudio)).toBe(true)
+      await mainPlay.click()
+      await expect.poll(() => isPaused(inlineAudio)).toBe(false)
+      await expect.poll(() => isPaused(inlineVideo)).toBe(true)
+      const removed = await inlineAudio.elementHandle()
+      if (!removed) throw Error('Missing inline narration player')
+      await voiceNode.getByRole('button', { name: '从画布移除', exact: true }).click()
+      await expect(mediaNodes()).toHaveCount(2)
+      await expect.poll(() => removed.evaluate(el => ({ attached: el.isConnected, paused: (el as HTMLAudioElement).paused })))
+        .toEqual({ attached: false, paused: true })
+      await removed.dispose()
+      await canvas.getByRole('button', { name: '撤销移除', exact: true }).click()
+      await expect(mediaNodes()).toHaveCount(3)
+      expect(await nodeIds()).toEqual(savedIds)
+      await voiceNode.locator('.session-canvas__audio-name').click()
+      await expect.poll(() => isPaused(inlineAudio)).toBe(true)
+      await mainPlay.click()
+      await expect.poll(() => isPaused(inlineAudio)).toBe(false)
       const audioDialog = await openFromCanvas(voiceNode, wav)
+      await expect.poll(() => isPaused(inlineAudio)).toBe(true)
       const audio = audioDialog.getByLabel(`播放音频：${wav.name}`, { exact: true })
       await expect.poll(() => audio.evaluate(element => (element as HTMLAudioElement).duration)).toBeCloseTo(2, 1)
       await saveOriginal(audioDialog, wav)
@@ -634,34 +785,58 @@ test.describe.serial('Work 最终交付附件列表', () => {
         return player.paused && !player.ended
       })).toBe(true)
       await playing.dispose()
-      expect(mediaReads()).toEqual([wav.assetId])
 
+      await mainPlay.click()
+      await expect.poll(() => isPaused(inlineAudio)).toBe(false)
+      const previousSessionPlayer = await inlineAudio.elementHandle()
+      if (!previousSessionPlayer) throw Error('Missing player before session switch')
+      const readsBeforeSwitch = mediaReads().length
       await historyButton(otherSession.title).click()
       await expect(page.getByRole('heading', { name: otherSession.title, exact: true })).toBeVisible()
       await showCanvas(page)
       await expect(canvasRegion(page).getByText('这张画布还是空的', { exact: true })).toBeVisible()
       await expect(mediaNodes()).toHaveCount(0)
-      expect(mediaReads()).toEqual([wav.assetId])
+      await expect.poll(() => previousSessionPlayer.evaluate(el => (el as HTMLAudioElement).paused)).toBe(true)
+      await previousSessionPlayer.dispose()
+      expect(mediaReads().length).toBe(readsBeforeSwitch)
 
+      // Restart Electron: node IDs persist, video card shows frameless live video + inspector + modal preview & save
       await app!.close(); app = undefined
       await launchDesktop()
       await historyButton(title).click()
       await expect(row('canvasMp4')).toBeVisible()
-      expect(mediaReads()).toEqual([wav.assetId])
       await locate('canvasMp4')
       const videoNode = findMedia(`视频：${mp4.name}`)
       await expect(videoNode).toHaveClass(/is-selected/)
       await expect(videoNode).toContainText('MP4 ·')
-      await expect(mediaNodes()).toHaveCount(2)
-      expect(await mediaNodes().evaluateAll(nodes => nodes.map(node => node.getAttribute('data-node-id')))).toEqual(savedIds)
-      expect(mediaReads()).toEqual([wav.assetId])
+      await expect(mediaNodes()).toHaveCount(3)
+      expect(await nodeIds()).toEqual(savedIds)
+      const hud = videoNode.locator('.session-canvas__video-hud')
+      const videoActions = videoNode.locator('.session-canvas__floating-actions')
+      await canvasViewport(page).focus()
+      await page.getByRole('tab', { name: 'AI 画布', exact: true }).hover()
+      await expect(hud).toHaveCSS('opacity', '0')
+      await expect(videoActions).toHaveCSS('pointer-events', 'none')
+      await videoNode.hover()
+      await expect(hud).toHaveCSS('opacity', '1')
+      await expect(videoActions).toHaveCSS('pointer-events', 'auto')
+      await page.getByRole('tab', { name: 'AI 画布', exact: true }).hover()
+      await canvasViewport(page).press('Tab')
+      await expect(videoNode).toBeFocused()
+      await expect(hud).toHaveCSS('opacity', '1')
+      const videoInspector = canvasRegion(page).getByRole('region', { name: '视频详情', exact: true })
+      await expect(videoInspector).toBeVisible()
+      await expect(videoInspector).toContainText(mp4.name)
+      await expect(videoInspector).toContainText('64 × 64')
+      const videoBorderWidth = await videoNode.evaluate(el => parseFloat(getComputedStyle(el).borderTopWidth))
+      expect(videoBorderWidth).toBe(0)
+
       const videoDialog = await openFromCanvas(videoNode, mp4)
       const video = videoDialog.getByLabel(`播放视频：${mp4.name}`, { exact: true })
       await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).videoWidth)).toBe(64)
       expectClipColor(await videoFrameAt(video, 0.25), 'red')
       expectClipColor(await videoFrameAt(video, 0.75), 'blue')
       await saveOriginal(videoDialog, mp4)
-      expect(mediaReads()).toEqual([wav.assetId, mp4.assetId])
       await videoDialog.getByRole('button', { name: '关闭', exact: true }).click()
       await expect(videoDialog).toHaveCount(0)
 
@@ -673,15 +848,16 @@ test.describe.serial('Work 最终交付附件列表', () => {
       const artifacts = page.getByRole('region', { name: '本会话成果', exact: true })
       const files = artifacts.getByRole('navigation', { name: '本轮交付物', exact: true })
       const voiceFile = files.getByRole('button', { name: wav.name, exact: true })
+      const readsBeforeArtifacts = mediaReads().length
       const assertNoAutomaticPreview = async (): Promise<void> => {
         await expect(artifactsTab).toHaveAttribute('aria-selected', 'true')
-        await expect(files.getByRole('button')).toHaveCount(3)
+        await expect(files.getByRole('button')).toHaveCount(4)
         await expect(files.locator('[aria-current]')).toHaveCount(0)
         await expect(artifacts.getByRole('status')).toHaveText('选择交付物以预览。')
         await expect(preview()).toHaveCount(0)
-        expect(mediaReads()).toEqual([wav.assetId, mp4.assetId])
       }
       await assertNoAutomaticPreview()
+      expect(mediaReads().length).toBe(readsBeforeArtifacts)
       await showCanvas(page)
       await artifactsTab.click()
       await assertNoAutomaticPreview()
@@ -690,8 +866,75 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(preview()).toHaveAttribute('data-final-result-asset', wav.assetId)
       await expect.poll(() => preview().getByLabel(`播放音频：${wav.name}`, { exact: true })
         .evaluate(element => (element as HTMLAudioElement).duration)).toBeCloseTo(2, 1)
-      expect(mediaReads()).toEqual([wav.assetId, mp4.assetId, wav.assetId])
-    } finally { result = originalResult }
+    } finally {
+      releaseBytes(); releaseJob()
+      waitForAudioBytes = waitForAudioJob = undefined
+      result = originalResult
+    }
+  })
+
+  test('画布音视频加载失败后可用键盘重试，读取期间焦点留在原卡片', async () => {
+    test.skip(!await page.evaluate(() => MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42001f')),
+      '当前 Electron 不支持合成夹具所需的 H.264 MP4 编码')
+    await closeWorkspace()
+    const originalResult = result
+    const video = mediaItem('retryMp4', await recordStoryClip())
+    const audio = mediaItem('retryWav', wavClip())
+    const entries = [
+      { item: video, type: '视频', retryLabel: '重新加载' },
+      { item: audio, type: '音频', retryLabel: '重试' }
+    ]
+    const releases: Array<() => void> = []
+    try {
+      for (const { item } of entries) temporarilyUnavailable.add(item.assetId)
+      result = { ...originalResult, presentation: undefined, items: [video, audio] }
+      await page.reload()
+      await showCanvas(page)
+      const canvas = canvasRegion(page)
+      await canvas.getByRole('button', { name: '适应全部', exact: true }).click()
+
+      for (const { item, type, retryLabel } of entries) {
+        const card = canvas.getByRole('group', { name: `${type}：${item.name}`, exact: true })
+        const player = card.getByLabel(`画布${type}：${item.name}`, { exact: true })
+        const retry = card.getByRole('button', { name: retryLabel, exact: true })
+        await expect(retry).toBeVisible()
+        await expect(card).toHaveAttribute('tabindex', '0')
+        await card.focus()
+        await page.keyboard.press('Tab')
+        await expect(retry).toBeFocused()
+
+        const countReads = (): number => reads.filter(id => id === item.assetId).length
+        const readsBeforeRetry = countReads()
+        let release = (): void => undefined
+        const gate = new Promise<void>(resolve => { release = resolve })
+        releases.push(release)
+        mediaRetryGates.set(item.assetId, gate)
+        temporarilyUnavailable.delete(item.assetId)
+        await page.keyboard.press('Enter')
+        await expect.poll(countReads).toBe(readsBeforeRetry + 1)
+        await expect(retry).toHaveCount(0)
+        await expect(player).toHaveCount(0)
+        await expect(card).toBeFocused()
+
+        release()
+        if (type === '视频') {
+          await expect.poll(() => player.evaluate(el => (el as HTMLVideoElement).videoWidth)).toBe(64)
+        } else {
+          await expect.poll(() => player.evaluate(el => (el as HTMLAudioElement).duration)).toBeCloseTo(2, 1)
+        }
+        await expect(card).toBeFocused()
+        await card.getByRole('button', { name: `播放${type}：${item.name}`, exact: true }).click()
+        await expect.poll(() => player.evaluate(el => (el as HTMLMediaElement).currentTime)).toBeGreaterThan(0.1)
+      }
+    } finally {
+      for (const release of releases) release()
+      for (const { item } of entries) {
+        mediaRetryGates.delete(item.assetId)
+        temporarilyUnavailable.delete(item.assetId)
+        assets.delete(item.assetId)
+      }
+      result = originalResult
+    }
   })
 
   test('同轮 28 张图只展示一张主图，缩略轨可滚到末图，办公交付仍保留', async ({}, info) => {

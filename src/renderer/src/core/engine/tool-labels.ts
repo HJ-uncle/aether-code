@@ -9,6 +9,7 @@ const TOOL_NAMES: Readonly<Record<string, string>> = {
   generate_image: '生成图片',
   generate_video: '生成视频',
   generate_audio: '生成配音',
+  generate_music: '生成音乐',
   transcribe_audio: '转写音频',
   office_document: '办公文档',
   office_inspect: '检查办公文档',

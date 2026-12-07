@@ -40,6 +40,7 @@ export async function dispatchChatRequest(
     ...(options.videoGenerationModelRef && !options.requiredModelKind ? { videoGenerationModelRef: options.videoGenerationModelRef } : {}),
     ...(options.audioTtsModelRef && !options.requiredModelKind ? { audioTtsModelRef: options.audioTtsModelRef } : {}),
     ...(options.audioTranscriptionModelRef && !options.requiredModelKind ? { audioTranscriptionModelRef: options.audioTranscriptionModelRef } : {}),
+    ...(options.audioMusicModelRef && !options.requiredModelKind ? { audioMusicModelRef: options.audioMusicModelRef } : {}),
     ...(options.imageEditBase !== undefined ? { imageEditBase: options.imageEditBase } : {}),
     knowledgeBases: options.knowledgeBases,
     skills: options.skills,

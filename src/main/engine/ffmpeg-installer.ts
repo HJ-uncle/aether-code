@@ -418,6 +418,7 @@ export async function installManagedFfmpeg(
         throw new Error('压缩包中未找到完整的 ffmpeg 与 ffprobe 可执行文件。')
       }
       const verified = await verifyFfmpegPair(located.ffmpegPath, located.ffprobePath)
+      controller.signal.throwIfAborted()
 
       const committed = commitBinariesAtomically(verified.ffmpegPath, verified.ffprobePath)
       logger.info(`[ffmpeg-installer] installed ${verified.ffmpegVersion} (${verified.videoEncoder}) to ${committed.ffmpegPath}`)

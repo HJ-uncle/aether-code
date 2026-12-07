@@ -202,6 +202,7 @@ export interface SendOptions {
   videoGenerationModelRef?: string
   audioTtsModelRef?: string
   audioTranscriptionModelRef?: string
+  audioMusicModelRef?: string
   imageEditBase?: ImageEditBase
   /** Knowledge-base IDs selected for this session; an empty array explicitly disables RAG. */
   knowledgeBases?: string[]
@@ -1076,6 +1077,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       if (body.videoGenerationModelRef) await requireImageFeature('delegatedVideoGeneration', renderSource)
       if (body.audioTtsModelRef) await requireImageFeature('delegatedAudioGeneration', renderSource)
       if (body.audioTranscriptionModelRef) await requireImageFeature('delegatedAudioTranscription', renderSource)
+      if (body.audioMusicModelRef) await requireImageFeature('delegatedAudioMusicGeneration', renderSource)
     }
     const protocol = await engine.getSubagentProtocol()
     if (!scopeIsCurrent(scope) || activeStreamRef.current !== streamId) {

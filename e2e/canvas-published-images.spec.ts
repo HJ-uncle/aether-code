@@ -461,3 +461,53 @@ test('自动整理按连线上下文从左到右分层排布，分支不重叠�
   expect(reopened.board.snapshot().fitLineageOnReveal).toBeUndefined()
   expect(reopened.board.snapshot().nodes).toEqual(nodes)
 })
+
+test('扩展视频/音频格式自动入画布，fitVisualAspect 按比例自适应并保留音频卡片尺寸', () => {
+  const { board, history } = create()
+  const extMedia = (id: string, name: string, mimeType: string): FinalResultItem => ({
+    id, assetId: id, kind: 'file', name, path: 'delivery/' + name, mimeType, size: 1024, sha256: 'f'.repeat(64)
+  })
+  const pub: FinalResult = {
+    ...draw,
+    items: [
+      draw.items[0],
+      extMedia('v-webm', 'shot.webm', 'video/webm'),
+      extMedia('v-mov', 'clip.mov', 'video/quicktime'),
+      extMedia('a-mp3', 'voice.mp3', 'audio/mpeg'),
+      extMedia('a-m4a', 'bgm.m4a', 'audio/mp4'),
+      extMedia('a-ogg', 'sfx.ogg', 'audio/ogg'),
+      extMedia('a-flac', 'master.flac', 'audio/flac'),
+      extMedia('doc-txt', 'readme.txt', 'text/plain')
+    ]
+  }
+  show(board, history, message(pub))
+  const nodes = mediaNodes(board)
+  expect(nodes.map(n => [n.mediaKind, n.format])).toEqual([
+    ['video', 'webm'],
+    ['video', 'mov'],
+    ['audio', 'mp3'],
+    ['audio', 'm4a'],
+    ['audio', 'ogg'],
+    ['audio', 'flac']
+  ])
+  const webmNode = nodes[0]
+  const movNode = nodes[1]
+  const mp3Node = nodes[2]
+  expect({ width: mp3Node.width, height: mp3Node.height }).toEqual({ width: 320, height: 84 })
+
+  // Portrait video adapts aspect ratio while preserving minimum width >= 156 for HUD usability
+  board.fitVisualAspect(movNode.id, 720, 1280)
+  const resizedMov = mediaNodes(board).find(n => n.id === movNode.id)!
+  expect(resizedMov.height).toBeGreaterThan(resizedMov.width)
+  expect(resizedMov.width).toBeGreaterThanOrEqual(156)
+
+  // Landscape video adapts aspect ratio
+  board.fitVisualAspect(webmNode.id, 1920, 1080)
+  const resizedWebm = mediaNodes(board).find(n => n.id === webmNode.id)!
+  expect(resizedWebm.width).toBeGreaterThan(resizedWebm.height)
+
+  // Audio node ignores fitVisualAspect
+  board.fitVisualAspect(mp3Node.id, 400, 400)
+  const afterAudio = mediaNodes(board).find(n => n.id === mp3Node.id)!
+  expect({ width: afterAudio.width, height: afterAudio.height }).toEqual({ width: 320, height: 84 })
+})

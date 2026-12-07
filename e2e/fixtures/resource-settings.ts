@@ -61,7 +61,10 @@ export class ResourceSettingsFixture {
   private sequence = 0
   private readonly server: Server
 
-  constructor({ canManageSkills = false }: { canManageSkills?: boolean } = {}) {
+  constructor({ canManageSkills = false, handleRequest }: {
+    canManageSkills?: boolean
+    handleRequest?: (receipt: ResourceReceipt, response: ServerResponse) => boolean
+  } = {}) {
     this.server = createServer((request, response) => { void (async () => {
       const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, method = request.method ?? 'GET'
       this.observeRequestHeaders?.(request.headers)
@@ -73,6 +76,7 @@ export class ResourceSettingsFixture {
       const parsed: unknown = !multipart && bytes.length ? JSON.parse(bytes.toString('utf8')) : {}
       if (!isRecord(parsed)) throw new Error('Mutation body must be a JSON object')
       const body = parsed, query = Object.fromEntries(url.searchParams), sessionId = query.sessionId ?? ''
+      if (handleRequest?.({ method, path, query, body }, response)) return
       const tracked = /^\/api\/v1\/(skills(?:\/|$)|knowledge\/|memory\/)/.test(path)
       if (tracked) this.receipts.push({ method, path, query, body })
       const skillCatalogue = path === '/api/v1/skills' && method === 'GET' && query.available === '1'

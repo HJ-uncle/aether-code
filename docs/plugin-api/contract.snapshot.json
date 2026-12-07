@@ -170,7 +170,7 @@
   "sources": {
     "engine/src/api/http/plugin-capability-stream.ts": "87c804b11f19b31c0f6c4a19a120db611bca4452a8657877ecfd575ff50aa5d9",
     "engine/src/api/http/root-agent-events.ts": "974aeac388ac79bae095a455b54454e76854ad527525eeaf8288ec594fc35bce",
-    "engine/src/api/http/routes/chat.ts": "2d4aa24a88b63ba8548f3720ce2d2709d35f79a01902d9a780bce706872e4389",
+    "engine/src/api/http/routes/chat.ts": "b7c69a0a9c66ce6f062c37842e1addbd82f4d2c6104edc0102343c4ac96446fa",
     "engine/src/api/http/routes/plugins.ts": "4b1d7519d56e90e34bfd3bfba284eee6ecc40b547b6b15a9c937360a2466db69",
     "engine/src/api/http/routes/tools.ts": "222dfb95769bcd1849bb67eeab0ee9bd96c226b8efdd0fcd92ac80ff51f26992",
     "engine/src/api/http/server.ts": "fc787b2b663c2b506c1eeca5b936e8e5bb5262043e05cd1b264220703caf9c1c",
@@ -230,13 +230,13 @@
     "engine/src/storage/root-admission/continuation.ts": "35b4ed738f11c25931bc6aa5a982c106857534752f4ceebcd963276b050c1ef7",
     "engine/src/storage/root-admission/plugin-owner.ts": "bdaa91bbc87e448893c2c5765c2322ddf2fb1624231e256be5b888e5d76c9257",
     "engine/src/storage/root-admission/server-seed.ts": "cb78fa334a0c6c46e4bb2a016dfee741dddc93f7cd8f9aac0f250b1673603a4c",
-    "engine/src/storage/root-runs/index.ts": "affe132a4bf9b8fee4480d0dfd8fbe45bd746d1d0ca7d7834dbf67534c37ec99",
+    "engine/src/storage/root-runs/index.ts": "4ed8b56ad02b860e9dfb3d75b2d92feed28bd7e2b11900c10bc327f13c635461",
     "engine/src/tools/management/approved-mutation.ts": "0cea8640c7fbf922beb3302395246f375cb1a4e386e48db084ea16129c6eb680",
-    "engine/src/tools/registry-factory.ts": "7f90476cf12e16e478bf702f268b8d5ba4f5ae309c1024b57f40f14e765a6bfb",
+    "engine/src/tools/registry-factory.ts": "bc792b4e958b4e3fe7342846dae3b0efba14ebc38888e552bc4afacaf9a43e57",
     "engine/src/tools/subagent/subagent-tool.ts": "15388ce291f87ff877fd51fe5701e06558c15f8513cf0568be044c251ec56fc9",
     "engine/src/tools/workbench/bridge.ts": "50ff627ad6a1de5624060bed0e12e5119eb9a63c6043057c40fe7f0e4d5320f9",
     "engine/src/workspace/manager.ts": "eae837133f03da57bb9d4a851f27cc79dfe999a9626adf410107b623b8188ce1",
-    "frontend/src/main/engine/protocol.ts": "5aa1b497a9c3f93a60713d882c2a512fdad08b4a287c886151e8ea41f758adac",
+    "frontend/src/main/engine/protocol.ts": "1b9c7589dfb15d4670c456643a5fb46cdb4703864cd44988aeac0f17be22beb4",
     "frontend/src/main/engine/request-timeout.ts": "4398ca5e51bfadd57958e4a6c6f280f0236fb197f8ee77c5a2c54cecdd1c3711",
     "frontend/src/main/index.ts": "43bea0e94e00bdb0c0b1fc9806b437efbf477f3261cba85936f5211f61e088bd",
     "frontend/src/main/ipc.ts": "370bf1c9626ce4a33527c3143456681f11fa7ec5cfbbf6092ee6ff6186a0f3f0",
@@ -265,7 +265,7 @@
     "frontend/src/renderer/src/features/browser/PluginBrowserSurface.tsx": "4d433e5b759f51545420c692ea00d454f88daf3e08e45f453b298ab186df4b2c",
     "frontend/src/renderer/src/features/composer/Composer.tsx": "dbfc13f699f6b126c8af4bb50247cc8121a0b61d22523dbd7eb33965e56b94d0",
     "frontend/src/renderer/src/features/conversation/extension-message-events.ts": "a754a84edc34589d35f9e2ca2b276d2c0ea135c4af98a6d1ae62d2f91a219306",
-    "frontend/src/renderer/src/features/conversation/MessageContent.tsx": "d84d56cf1a3286c1385eb7080f6d930915bdebc7ae2e3d7c6752a781b27c60de",
+    "frontend/src/renderer/src/features/conversation/MessageContent.tsx": "5a1cea2ec7995b37c584bc589c36e6f68f44bb07ba17067708293a4d8be3a851",
     "frontend/src/renderer/src/features/conversation/useExtensionMessageEvents.ts": "4c627c0682230a419c1813e56aed433198ad38b544e601874671b85f35b69f08",
     "frontend/src/renderer/src/features/conversation/useSessionProgressChanges.ts": "33fab6e4a5c241f1c1631eb07838c47f6d661d314deb942bd92af4d0b9e83015",
     "frontend/src/renderer/src/features/extensions/ExtensionPage.tsx": "4f87085e7ec170946d4546b3865cec5e70c85f20f344bcceaa05582876d6fd2c",
@@ -324,7 +324,7 @@
     "content/manifest.html": "401ecac3e551c8c0bd99da44d5899e9944d4f5df4686fef12f348c9383f69b92",
     "content/native.html": "48c41dca31f14791149443352e5bcf899855b675347ea053712addbd179134a8",
     "content/overview.html": "75411c26335e2f5c651d745bcb6964a29cb69955f495892850cbaeea818405c6",
-    "content/page.html": "dc32a9ecb3c7a410c8f6137c05416ba1c398ec4be4445d478be0b42fbd24d42e",
+    "content/page.html": "14d3bc1db250247ec320678b8bea0a6c465252e09a8610a3af5bc0592e58af44",
     "content/permissions.html": "634d15b3347c36c838e0ed7d329b60ad3ce55eef0bc4451f01c6abee9c749a6b",
     "content/platform.html": "069f4dd54fc13f1ab67b0086e8658df46f60223dcd393e79a5b89af779c134f8",
     "maintenance.html": "5fb487c8cb16ff6df3431b522147ac2dde885d6c8767acd5a4baf8440507bf4e",
@@ -337,5 +337,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "aaf4224e4c67d87eedee6c8b9bc81721b63205952791303ee8a3324a86dd9f6c"
   },
-  "reviewedAt": "2026-12-06T12:44:19.742Z"
+  "reviewedAt": "2026-12-06T18:36:06.416Z"
 }

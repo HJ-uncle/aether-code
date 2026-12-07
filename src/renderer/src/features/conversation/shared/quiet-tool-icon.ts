@@ -18,6 +18,7 @@ export function quietToolIcon(name: string): IconName {
     case 'generate_image': case 'workbench_render': case 'browser_screenshot': return 'image'
     case 'generate_video': return 'play'
     case 'generate_audio': case 'transcribe_audio': return 'list-play'
+    case 'generate_music': return 'music'
     default: return name.startsWith('browser_') ? 'eye-outline' : 'output'
   }
 }

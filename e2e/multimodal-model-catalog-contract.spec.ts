@@ -131,6 +131,48 @@ test('视频与音频表单构建 mediaConfig、支持自定义手填/留空/ext
   })
 
   expect(() => buildMediaConfigFromForm({ ...audioForm, audioSpeed: '5.5' })).toThrow(/0\.1 至 4\.0/)
+
+  const savedMusic = stubModel({
+    id: 'mus-1',
+    provider: 'openai',
+    modelId: 'minimax/music-3',
+    modelKind: 'audio',
+    baseUrl: 'http://127.0.0.1:8189',
+    mediaConfig: {
+      protocol: 'openai-audio-transcription',
+      operation: 'audio-transcription'
+    }
+  })
+  const musicForm = {
+    ...initialModelForm(savedMusic),
+    audioProtocol: 'fal-queue' as const,
+    audioDuration: '10s',
+    audioOutputFormat: 'mp3',
+    audioSeed: '7'
+  }
+  const musicUpdate = buildModelUpdate(savedMusic, musicForm)
+  expect(musicUpdate.mediaConfig).toEqual({
+    protocol: 'fal-queue',
+    operation: 'text-to-music',
+    duration: '10s',
+    outputFormat: 'mp3',
+    seed: 7
+  })
+})
+
+test('fal 预设端点不能保存为其他视频任务，自定义端点保留手选任务', () => {
+  const preset = stubModel({ provider: 'fal', modelKind: 'video', modelId: 'fal-ai/veo3.1' })
+  const form = initialModelForm(preset)
+  expect(form.videoOperation).toBe('text-to-video')
+  expect(buildMediaConfigFromForm(form)).toEqual({ protocol: 'fal-queue', operation: 'text-to-video' })
+  const wrongTask = { ...form, videoOperation: 'first-last-frame-to-video' as const }
+  expect(() => buildModelUpdate(preset, wrongTask)).toThrow('视频端点与所选任务不匹配')
+  expect(buildMediaConfigFromForm({ ...wrongTask, modelId: 'studio/custom-video' })).toEqual({
+    protocol: 'fal-queue', operation: 'first-last-frame-to-video'
+  })
+  expect(buildMediaConfigFromForm({ ...wrongTask, provider: 'custom' })).toEqual({
+    protocol: 'fal-queue', operation: 'first-last-frame-to-video'
+  })
 })
 
 test('连接探活反馈区分只读音色拉取、端点资料核验与未核验状态', () => {

@@ -111,6 +111,12 @@ export type IconName =
   | 'alert-circle'
   | 'hand'
   | 'cursor-select'
+  | 'pause'
+  | 'volume-high'
+  | 'volume-off'
+  | 'video'
+  | 'music'
+  | 'grip-vertical'
 
 /** mdi:crosshairs-gps —— 资源管理器「定位当前文件」，与 wuzu-client 同图标 */
 const MDI_LOCATE =
@@ -539,6 +545,40 @@ const PATHS: Record<Exclude<IconName, OutlineOnlyIconName>, JSX.Element> = {
       d="M4 4h3M11 4h2M17 4h3v3M4 11v2M4 17v3h3M11 20h2M20 11v2M14 14l6 2.5-2.6 1.1L16.3 20 14 14Z"
       fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"
     />
+  ),
+  pause: (
+    <path d="M6.5 5h3.5v14H6.5V5zm7.5 0h3.5v14H14V5z" fill="currentColor" />
+  ),
+  'volume-high': (
+    <path
+      d="M11 5 6 9H3v6h3l5 4V5zm4.5 3.5a5 5 0 0 1 0 7m2.8-9.8a9 9 0 0 1 0 12.6"
+      fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+    />
+  ),
+  'volume-off': (
+    <path
+      d="M11 5 6 9H3v6h3l5 4V5zm5 4.5 5 5m0-5-5 5"
+      fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+    />
+  ),
+  video: (
+    <path
+      d="M4 6h11a2 2 0 0 1 2 2v1.6l3.5-2.1A.8.8 0 0 1 21.7 8.2v7.6a.8.8 0 0 1-1.2.7L17 14.4V16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"
+      fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+    />
+  ),
+  music: (
+    <path
+      d="M9 18V6l11-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zm11-2a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z"
+      fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"
+    />
+  ),
+  'grip-vertical': (
+    <g fill="currentColor">
+      <circle cx="9" cy="6" r="1.4" /><circle cx="15" cy="6" r="1.4" />
+      <circle cx="9" cy="12" r="1.4" /><circle cx="15" cy="12" r="1.4" />
+      <circle cx="9" cy="18" r="1.4" /><circle cx="15" cy="18" r="1.4" />
+    </g>
   ),
   // mdi:engine —— 引擎管理
   engine: (

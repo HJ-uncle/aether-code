@@ -44,19 +44,23 @@ test('无效记录不能覆盖合法账户。启动可恢复其他有效设置�
   expect(mergeImageDelegateSettings(undefined, {}, false)).toEqual({})
 })
 
-test('视频、配音与转写默认设置复用同套隔离合并与校验规则', () => {
+test('视频、配音、转写与音乐默认设置复用同套隔离合并与校验规则', () => {
   const videoSaved = mergeMediaDelegateSettings({ '': 'vid-local', remote: 'vid-remote' }, {}, true, '视频模型')
   const ttsSaved = mergeMediaDelegateSettings({ remote: 'tts-1' }, {}, true, '配音模型')
   const sttSaved = mergeMediaDelegateSettings({ remote: 'stt-1' }, {}, true, '转写模型')
+  const musicSaved = mergeMediaDelegateSettings({ remote: 'music-1' }, {}, true, '音乐模型')
   const pref = {
     videoDelegates: videoSaved,
     audioTtsDelegates: ttsSaved,
-    audioTranscriptionDelegates: sttSaved
+    audioTranscriptionDelegates: sttSaved,
+    audioMusicDelegates: musicSaved
   }
   expect(mediaDelegateRef('video', pref, '')).toBe('vid-local')
   expect(mediaDelegateRef('video', pref, 'remote')).toBe('vid-remote')
   expect(mediaDelegateRef('audio-tts', pref, 'remote')).toBe('tts-1')
   expect(mediaDelegateRef('audio-transcription', pref, 'remote')).toBe('stt-1')
+  expect(mediaDelegateRef('audio-music', pref, 'remote')).toBe('music-1')
   expect(() => mergeMediaDelegateSettings('bad', {}, true, '视频模型')).toThrow(/视频模型设置格式无效/)
   expect(() => mergeMediaDelegateSettings({ remote: 'id\u0000' }, {}, true, '配音模型')).toThrow(/配音模型连接标识无效/)
+  expect(() => mergeMediaDelegateSettings({ remote: 'id\u0000' }, {}, true, '音乐模型')).toThrow(/音乐模型连接标识无效/)
 })

@@ -193,3 +193,103 @@ export function legacyImagePrompt(message: ChatMessage, item: FinalResultItem): 
     return undefined
   return args.prompt.trim() || undefined
 }
+
+export interface MediaReceiptMetadata {
+  prompt?: string
+  model?: { label: string; title?: string }
+  operation?: string
+  toolDurationMs?: number
+  params?: Record<string, unknown>
+}
+
+function findMediaToolReceipt(
+  messages: readonly ChatMessage[],
+  result: FinalResult,
+  item: FinalResultItem,
+  mediaKind: 'video' | 'audio'
+): { tool?: ToolActivity; latestRun?: RootRun } {
+  const group = messages.filter(message => message.role === 'assistant' &&
+    (message.conversationId ?? message.run?.turnId) === result.turnId &&
+    (message.runId ?? message.run?.runId) === result.runId &&
+    (!message.run || (message.run.sessionId === result.sessionId && message.run.turnId === result.turnId && message.run.runId === result.runId)))
+  const latestRun = group.reduce<RootRun | undefined>((run, { run: candidate }) =>
+    candidate && (!run || candidate.version > run.version) ? candidate : run, undefined)
+  const expectedNames = mediaKind === 'video'
+    ? new Set(['generate_video', 'create_video', 'video_generation'])
+    : new Set(['generate_audio', 'generate_music', 'text_to_speech', 'generate_speech', 'audio_generation'])
+  const allTools = group.flatMap(m => m.tools)
+  const exact = allTools.find(tool => {
+    if (tool.state !== 'done' || tool.error || tool.metadata?.success === false) return false
+    const out = objectFromJson(tool.result)
+    if (item.mediaJobId && out?.jobId === item.mediaJobId) return true
+    if (item.mediaAssetId && (out?.assetId === item.mediaAssetId || out?.mediaAssetId === item.mediaAssetId)) return true
+    if (out?.path && samePath(out.path, item.path)) return true
+    const changes = [...(tool.change ? [tool.change] : []), ...(tool.changes ?? [])]
+    if (changes.some(c => c.kind === 'write' && c.status !== 'reverted' && samePath(c.path, item.path))) return true
+    return false
+  })
+  if (exact) return { tool: exact, latestRun }
+  const byName = allTools.filter(tool =>
+    expectedNames.has(tool.name) && tool.state === 'done' && !tool.error && tool.metadata?.success !== false
+  )
+  return { tool: byName.length === 1 ? byName[0] : undefined, latestRun }
+}
+
+/** Extract prompt, model, operation and timing metadata for a published video/audio item from turn history. */
+export function mediaReceiptDetails(
+  messages: readonly ChatMessage[],
+  result: FinalResult,
+  item: FinalResultItem,
+  mediaKind: 'video' | 'audio',
+  models: readonly CanvasModelCatalogEntry[] = []
+): MediaReceiptMetadata {
+  const { tool, latestRun } = findMediaToolReceipt(messages, result, item, mediaKind)
+  const args = tool ? objectFromJson(tool.args) : undefined
+  const out = tool ? objectFromJson(tool.result) : undefined
+  const rawPrompt = mediaKind === 'audio'
+    ? (typeof args?.text === 'string' ? args.text : typeof args?.prompt === 'string' ? args.prompt : typeof args?.script === 'string' ? args.script : undefined)
+    : (typeof args?.prompt === 'string' ? args.prompt : undefined)
+  const prompt = rawPrompt && rawPrompt.length <= 32_000 ? rawPrompt.trim() || undefined : undefined
+
+  const req = latestRun?.requestConfig
+  const refId = mediaKind === 'video'
+    ? req?.videoGenerationModelRef
+    : tool?.name === 'generate_music'
+      ? (req?.audioMusicModelRef ?? req?.audioTtsModelRef)
+      : (req?.audioTtsModelRef ?? req?.audioMusicModelRef)
+  let model: { label: string; title?: string } | undefined
+  if (refId) {
+    const matched = models.find(m => m.id === refId)
+    if (matched) model = formatImageModelDisplay(matched.modelId, matched.displayName, matched.imageHostModel)
+  }
+  if (!model && typeof out?.modelId === 'string' && out.modelId.trim()) {
+    const matched = models.find(m => m.id === out.modelRecordId || m.modelId === out.modelId)
+    model = matched
+      ? formatImageModelDisplay(matched.modelId, matched.displayName, matched.imageHostModel)
+      : formatImageModelDisplay(out.modelId)
+  }
+
+  const operation = typeof args?.operation === 'string'
+    ? args.operation
+    : typeof out?.operation === 'string'
+      ? out.operation
+      : undefined
+  const toolDurationMs = tool?.durationMs && Number.isFinite(tool.durationMs) && tool.durationMs > 0
+    ? tool.durationMs
+    : undefined
+
+  const params: Record<string, unknown> = {}
+  if (args) {
+    for (const key of ['duration', 'durationSec', 'aspect_ratio', 'aspectRatio', 'resolution', 'voice_id', 'voiceId', 'output_format', 'language_code', 'speed', 'generate_audio', 'seed']) {
+      if (args[key] !== undefined && args[key] !== '') params[key] = args[key]
+    }
+  }
+
+  return {
+    ...(prompt ? { prompt } : {}),
+    ...(model ? { model } : {}),
+    ...(operation ? { operation } : {}),
+    ...(toolDurationMs ? { toolDurationMs } : {}),
+    ...(Object.keys(params).length ? { params } : {})
+  }
+}

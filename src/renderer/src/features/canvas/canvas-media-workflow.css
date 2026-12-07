@@ -88,64 +88,124 @@
   font-size: 12px;
 }
 
-/* ── Canvas Short-Film Workflow Drawer ──────────────────────────────────── */
+/* ── Apple HIG Right-Side Inspector Drawer for Short-Film Workflow ─────── */
 
 .canvas-workflow {
   position: absolute;
-  inset: 52px 12px 12px 12px;
-  z-index: var(--z-sticky);
+  top: 56px;
+  right: 14px;
+  bottom: 58px;
+  width: min(560px, calc(100% - 28px));
+  z-index: calc(var(--z-sticky) + 4);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--material-border);
   border-radius: var(--radius);
-  background: var(--material-bg-solid);
-  box-shadow: var(--shadow-card);
+  background: var(--material-bg-thick);
+  backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  box-shadow: var(--material-highlight), var(--material-shadow);
   overflow: hidden;
   min-width: 0;
   min-height: 0;
 }
 
+.canvas-workflow[hidden] {
+  display: none;
+}
+
+@container (max-width: 680px) {
+  .canvas-workflow {
+    left: 10px;
+    right: 10px;
+    bottom: 54px;
+    width: auto;
+  }
+}
+
 .canvas-workflow__header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  flex: none;
+}
+
+.canvas-workflow__header-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-surface);
-  flex: none;
+  gap: 8px;
+  min-width: 0;
 }
 
 .canvas-workflow__header-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 7px;
   min-width: 0;
 }
 
 .canvas-workflow__header-title strong {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--fg-strong);
+  letter-spacing: -0.01em;
+}
+
+.canvas-workflow__header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.canvas-workflow__icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.canvas-workflow__icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.canvas-workflow__icon-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
 }
 
 .canvas-workflow__badge {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: var(--radius-pill);
   font-size: 11px;
+  font-weight: 500;
   background: var(--bg-hover);
   color: var(--fg-muted);
 }
 
 .canvas-workflow__badge--warn {
-  background: color-mix(in srgb, var(--task-label-orange) 18%, transparent);
+  background: color-mix(in srgb, var(--task-label-orange) 16%, transparent);
   color: var(--task-label-orange);
 }
 
 .canvas-workflow__badge--ok {
-  background: color-mix(in srgb, var(--task-label-green) 18%, transparent);
+  background: color-mix(in srgb, var(--task-label-green) 16%, transparent);
   color: var(--task-label-green);
 }
 
@@ -154,54 +214,88 @@
   color: var(--danger-fg);
 }
 
+/* macOS Segmented Control */
 .canvas-workflow__tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--segmented-bg);
 }
 
 .canvas-workflow__tab {
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--fg-muted);
-  font-size: 12px;
-  font-weight: 500;
+  font: 12px/1.3 var(--font-ui);
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.canvas-workflow__tab:hover:not(.is-active) {
+  color: var(--fg);
+}
+
+.canvas-workflow__tab:focus-visible {
+  outline: 2px solid var(--list-focus-outline);
+  outline-offset: -2px;
 }
 
 .canvas-workflow__tab.is-active {
-  background: var(--bg-selected);
-  border-color: var(--border-strong);
+  background: var(--segmented-thumb);
   color: var(--fg-strong);
+  box-shadow: var(--segmented-shadow);
 }
 
 .canvas-workflow__body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px 14px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
+
+.canvas-workflow__panel,
+.canvas-workflow__fields {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-inline-size: 0;
+  gap: 14px;
+}
+
+.canvas-workflow__panel[hidden] { display: none; }
+.canvas-workflow__fields { margin: 0; padding: 0; border: 0; }
+.canvas-workflow__node-fields { gap: 10px; }
+.canvas-workflow__fields :is(input, select, textarea):disabled { opacity: 0.65; }
 
 .canvas-workflow__banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--bg-surface);
+  background: var(--bg-elevated);
   font-size: 12px;
   color: var(--fg);
 }
 
 .canvas-workflow__banner--warn {
-  border-color: color-mix(in srgb, var(--task-label-orange) 45%, var(--border));
-  background: color-mix(in srgb, var(--task-label-orange) 10%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--task-label-orange) 40%, var(--border));
+  background: color-mix(in srgb, var(--task-label-orange) 8%, var(--bg-elevated));
 }
 
 .canvas-workflow__ffmpeg-banner {
@@ -294,60 +388,116 @@
   gap: 6px;
 }
 
+.canvas-workflow__save-btn {
+  margin-left: auto;
+}
+
 .canvas-workflow__section-title {
-  margin: 0;
+  margin: 2px 0 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--fg-muted);
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.canvas-workflow__empty-card {
+  padding: 16px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: center;
 }
 
 .canvas-workflow__nodes {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  display: flex;
+  flex-direction: column;
   gap: 10px;
 }
 
 .canvas-workflow__node {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-elevated);
+  box-shadow: var(--shadow-inset);
   min-width: 0;
 }
 
 .canvas-workflow__node.is-stale {
-  border-color: color-mix(in srgb, var(--task-label-orange) 60%, var(--border));
+  border-color: color-mix(in srgb, var(--task-label-orange) 55%, var(--border));
+}
+
+.canvas-workflow__node.is-running {
+  border-color: var(--accent);
 }
 
 .canvas-workflow__node-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
+  min-width: 0;
+}
+
+.canvas-workflow__kind-pill {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.canvas-workflow__kind-pill--image {
+  background: color-mix(in srgb, var(--task-label-green) 16%, transparent);
+  color: var(--task-label-green);
+}
+
+.canvas-workflow__kind-pill--narration,
+.canvas-workflow__kind-pill--transcription {
+  background: color-mix(in srgb, var(--task-label-orange) 16%, transparent);
+  color: var(--task-label-orange);
+}
+
+.canvas-workflow__kind-pill--film {
+  background: var(--accent);
+  color: var(--accent-fg);
 }
 
 .canvas-workflow__node-head input {
   flex: 1;
   min-width: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
-  padding: 2px 6px;
+  border-radius: 7px;
+  padding: 3px 7px;
   background: transparent;
   color: var(--fg-strong);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
+.canvas-workflow__node-head input:hover {
+  background: var(--bg-hover);
+}
+
 .canvas-workflow__node-head input:focus {
-  border-color: var(--border-strong);
+  border-color: var(--accent);
   background: var(--bg-input);
   outline: none;
+}
+
+.canvas-workflow__field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
 }
 
 .canvas-workflow__field {
@@ -356,24 +506,122 @@
   gap: 4px;
   font-size: 11px;
   color: var(--fg-muted);
+  min-width: 0;
 }
 
 .canvas-workflow__field textarea,
 .canvas-workflow__field input,
-.canvas-workflow__field select {
+.canvas-workflow__field select,
+.canvas-workflow__inline-select {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 6px 8px;
+  padding: 6px 9px;
   background: var(--bg-input);
   color: var(--fg-strong);
   font: 12px/1.45 var(--font-ui);
 }
 
+.canvas-workflow__preset-controls {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.canvas-workflow__preset-controls input {
+  flex: 1;
+  min-width: 0;
+}
+
+.canvas-workflow__preset-select {
+  flex: none;
+}
+
+.canvas-workflow__preset-select .select__trigger {
+  min-width: 0;
+  min-height: 100%;
+  height: auto;
+  gap: 2px;
+  border-radius: 8px;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+
+.canvas-workflow__inline-select {
+  width: auto;
+  flex: 1;
+  min-width: min(100%, 140px);
+  padding: 4px 8px;
+}
+
+.canvas-workflow__field textarea:focus,
+.canvas-workflow__field input:focus,
+.canvas-workflow__field select:focus,
+.canvas-workflow__inline-select:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
 .canvas-workflow__field textarea {
-  min-height: 60px;
+  min-height: 58px;
   resize: vertical;
+}
+
+/* Collapsible advanced settings (Apple HIG disclosure group) */
+.canvas-workflow__advanced {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.canvas-workflow__advanced > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--fg-muted);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.canvas-workflow__advanced > summary::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.canvas-workflow__advanced[open] > summary::before { transform: rotate(45deg); }
+.canvas-workflow__advanced > summary > span:first-child { margin-inline-end: auto; }
+.canvas-workflow__advanced > summary::-webkit-details-marker { display: none; }
+
+.canvas-workflow__advanced > summary:hover {
+  color: var(--fg-strong);
+}
+
+.canvas-workflow__advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.canvas-workflow__node-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
 }
 
 .canvas-workflow__row {
@@ -394,22 +642,114 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-surface);
+  border-radius: 9px;
+  background: var(--bg-elevated);
   font-size: 12px;
 }
 
 .canvas-workflow__edge-builder {
+  margin: 0;
+  min-inline-size: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   align-items: end;
-  padding: 10px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-sm);
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+}
+
+.canvas-workflow__edge-item > span { min-width: 0; overflow-wrap: anywhere; }
+.canvas-workflow__edge-item > button { flex: none; }
+
+.canvas-workflow__edge-builder > button {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
+.canvas-workflow__edge-hint {
+  grid-column: 1 / -1;
+  font-size: 11px;
+  color: var(--danger-fg);
+}
+
+.canvas-workflow__timeline-config {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+}
+
+.canvas-workflow__timeline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.canvas-workflow__checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.canvas-workflow__track-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+}
+
+.canvas-workflow__track-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-workflow__track-bars {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+}
+
+.canvas-workflow__track-bar {
+  flex-basis: 0;
+  min-width: 0;
+  height: 26px;
+  line-height: 24px;
+  text-indent: 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
   background: var(--bg-surface);
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-workflow__track-bar.is-ready {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .canvas-workflow__timeline-list {
@@ -423,9 +763,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 9px 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   background: var(--bg-elevated);
   font-size: 12px;
 }
@@ -436,24 +776,47 @@
 }
 
 .canvas-workflow__drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 26px;
+  border-radius: 6px;
   cursor: grab;
   color: var(--fg-muted);
   user-select: none;
-  padding: 0 4px;
+}
+
+.canvas-workflow__drag-handle:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.canvas-workflow__slot-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-strong);
+}
+
+.canvas-workflow__compact-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--fg-muted);
 }
 
 .canvas-workflow__param-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .canvas-workflow__structured-preview {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 6px 8px;
-  border-radius: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   font-size: 11px;
@@ -473,40 +836,57 @@
 .canvas-workflow__reconcile-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
   border: 1px solid var(--danger-fg);
   background: var(--danger-soft);
   font-size: 12px;
 }
 
 .canvas-workflow__timeline-item input[type='number'] {
-  width: 78px;
+  width: 72px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 3px 6px;
+  border-radius: 7px;
+  padding: 4px 6px;
   background: var(--bg-input);
   color: var(--fg-strong);
   font-size: 12px;
 }
 
 .canvas-workflow__timeline-item select {
+  flex: 1;
+  min-width: min(100%, 150px);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 3px 6px;
+  border-radius: 7px;
+  padding: 4px 7px;
   background: var(--bg-input);
   color: var(--fg-strong);
   font-size: 12px;
 }
 
+.canvas-workflow__error-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--danger-soft);
+}
+
 .canvas-workflow__error {
-  padding: 6px 8px;
+  padding: 4px 6px;
   border-radius: 6px;
   background: var(--danger-soft);
   color: var(--danger-fg);
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.canvas-workflow__error-bar > .canvas-workflow__error {
+  padding: 2px 0;
+  background: transparent;
 }
 
 .work-artifacts-workspace__media-list {

@@ -2,9 +2,9 @@
 export type ModelKind = 'chat' | 'image' | 'video' | 'audio'
 
 export type VideoProtocol = 'fal-queue'
-export type AudioProtocol = 'elevenlabs-tts' | 'openai-audio-transcription'
+export type AudioProtocol = 'elevenlabs-tts' | 'openai-audio-transcription' | 'fal-queue'
 export type VideoOperation = 'image-to-video' | 'text-to-video' | 'first-last-frame-to-video'
-export type AudioOperation = 'text-to-speech' | 'audio-transcription'
+export type AudioOperation = 'text-to-speech' | 'audio-transcription' | 'text-to-music'
 export type VideoDuration = string
 export type VideoAspectRatio = string
 export type VideoResolution = string
@@ -33,6 +33,8 @@ export interface AudioMediaConfig {
   speed?: number
   responseFormat?: AudioTranscriptionFormat
   timestamps?: boolean
+  duration?: VideoDuration
+  seed?: number
   extraParams?: Record<string, unknown>
 }
 
@@ -136,14 +138,16 @@ export function isAudioModel(model: ModelIdentity): boolean {
   return modelKindOf(model) === 'audio'
 }
 
-export type AudioModelRole = 'tts' | 'transcription'
+export type AudioModelRole = 'tts' | 'transcription' | 'music'
 
 export function audioModelRole(
   model: ModelIdentity & { mediaConfig?: MediaModelConfig | null }
 ): AudioModelRole | null {
   if (!isAudioModel(model)) return null
   const cfg = model.mediaConfig as AudioMediaConfig | null | undefined
-  return cfg?.protocol === 'openai-audio-transcription' ? 'transcription' : 'tts'
+  if (cfg?.protocol === 'openai-audio-transcription' || cfg?.operation === 'audio-transcription') return 'transcription'
+  if (cfg?.protocol === 'fal-queue' || cfg?.operation === 'text-to-music') return 'music'
+  return 'tts'
 }
 
 export function isAudioTtsModel(
@@ -156,6 +160,12 @@ export function isAudioTranscriptionModel(
   model: ModelIdentity & { mediaConfig?: MediaModelConfig | null }
 ): boolean {
   return audioModelRole(model) === 'transcription'
+}
+
+export function isAudioMusicModel(
+  model: ModelIdentity & { mediaConfig?: MediaModelConfig | null }
+): boolean {
+  return audioModelRole(model) === 'music'
 }
 
 export function isMediaModel(model: ModelIdentity): boolean {
@@ -219,6 +229,7 @@ export type ImageEngineFeature =
   | 'delegatedVideoGeneration'
   | 'delegatedAudioGeneration'
   | 'delegatedAudioTranscription'
+  | 'delegatedAudioMusicGeneration'
   | 'imageReferenceEditing'
   | 'imageEditBase'
 export const imageFeatureUnavailable: Record<ImageEngineFeature, string> = {
@@ -226,6 +237,7 @@ export const imageFeatureUnavailable: Record<ImageEngineFeature, string> = {
   delegatedVideoGeneration: '当前引擎不支持在对话中调用视频生成工具。普通对话仍可使用；如需此功能，请更新配套引擎。',
   delegatedAudioGeneration: '当前引擎不支持在对话中调用配音生成工具。普通对话仍可使用；如需此功能，请更新配套引擎。',
   delegatedAudioTranscription: '当前引擎不支持在对话中调用音频转写工具。普通对话仍可使用；如需此功能，请更新配套引擎。',
+  delegatedAudioMusicGeneration: '当前引擎不支持在对话中调用音乐生成工具。普通对话仍可使用；如需此功能，请更新配套引擎。',
   imageReferenceEditing: '当前引擎不支持参考图编辑，请更新配套引擎后再试。',
   imageEditBase: '当前引擎不支持指定本轮底图，消息尚未发送。请更新配套引擎，或解除底图后按普通参考图发送。'
 }

@@ -33,7 +33,7 @@ export function imageProcessOutcome(tools: readonly ToolActivity[], batch?: Imag
     }
     return labels[images[0].state]
   }
-  const mediaTools = tools.filter(tool => tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'transcribe_audio')
+  const mediaTools = tools.filter(tool => tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio')
   if (mediaTools.length !== 1) return undefined
   const target = mediaTools[0]
   if (target.name === 'generate_video') {
@@ -45,6 +45,12 @@ export function imageProcessOutcome(tools: readonly ToolActivity[], batch?: Imag
   if (target.name === 'generate_audio') {
     const labels: Partial<Record<ToolActivity['state'], string>> = {
       done: '已生成配音', error: '配音生成失败', interrupted: '配音生成已中断', cancelled: '配音生成已取消', unknown: '配音结果待确认'
+    }
+    return labels[target.state]
+  }
+  if (target.name === 'generate_music') {
+    const labels: Partial<Record<ToolActivity['state'], string>> = {
+      done: '已生成音乐', error: '音乐生成失败', interrupted: '音乐生成已中断', cancelled: '音乐生成已取消', unknown: '音乐结果待确认'
     }
     return labels[target.state]
   }

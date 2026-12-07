@@ -8,6 +8,7 @@ import {
   canDelegateImages,
   canDelegateMediaSlot,
   mediaDelegateSlotOf,
+  resolveDefaultAudioMusicModel,
   resolveDefaultAudioTranscriptionModel,
   resolveDefaultAudioTtsModel,
   resolveDefaultImageModel,
@@ -121,6 +122,16 @@ const MEDIA_DELEGATE_COPY: Record<
     chooseAria: '设为默认转写模型',
     unavailableError: '此转写连接已不可用，请刷新后重新选择。',
     saveError: '未能保存默认转写模型，请重试。'
+  },
+  'audio-music': {
+    currentText: '默认音乐',
+    chooseText: '设为默认音乐',
+    currentTitle: '对话生成音乐时默认使用此连接',
+    chooseTitle: '将此连接设为默认音乐模型',
+    currentAria: '默认音乐模型',
+    chooseAria: '设为默认音乐模型',
+    unavailableError: '此音乐连接已不可用，请刷新后重新选择。',
+    saveError: '未能保存默认音乐模型，请重试。'
   }
 }
 
@@ -160,6 +171,9 @@ function mediaRouteLabel(model: EngineModel): string {
   }
   if (kind === 'audio') {
     const cfg = model.mediaConfig as AudioMediaConfig | null | undefined
+    if (cfg?.protocol === 'fal-queue' || cfg?.operation === 'text-to-music') {
+      return ['fal 队列 · 音乐生成', cfg?.duration, cfg?.outputFormat].filter(Boolean).join(' · ')
+    }
     if (cfg?.protocol === 'openai-audio-transcription') {
       return ['OpenAI 音频转写', cfg.responseFormat, cfg.timestamps ? '含时间戳' : ''].filter(Boolean).join(' · ')
     }
@@ -245,11 +259,13 @@ export function ModelsSettingsView(): JSX.Element {
   const defaultVideo = resolveDefaultVideoModel(settings, storage, models)
   const defaultAudioTts = resolveDefaultAudioTtsModel(settings, storage, models)
   const defaultAudioTranscription = resolveDefaultAudioTranscriptionModel(settings, storage, models)
+  const defaultAudioMusic = resolveDefaultAudioMusicModel(settings, storage, models)
   const defaultIdBySlot: Record<MediaDelegateSlot, string | undefined> = {
     image: defaultImage?.id,
     video: defaultVideo?.id,
     'audio-tts': defaultAudioTts?.id,
-    'audio-transcription': defaultAudioTranscription?.id
+    'audio-transcription': defaultAudioTranscription?.id,
+    'audio-music': defaultAudioMusic?.id
   }
   const delegateId = defaultImage?.id
   const canVerify = Boolean(ready && loaded && !error && defaultImage && canDelegateImages(defaultImage))
@@ -289,7 +305,8 @@ export function ModelsSettingsView(): JSX.Element {
   }
   const hasUsableAudio = Boolean(
     (defaultAudioTts && canDelegateMediaSlot(defaultAudioTts, 'audio-tts')) ||
-    (defaultAudioTranscription && canDelegateMediaSlot(defaultAudioTranscription, 'audio-transcription'))
+    (defaultAudioTranscription && canDelegateMediaSlot(defaultAudioTranscription, 'audio-transcription')) ||
+    (defaultAudioMusic && canDelegateMediaSlot(defaultAudioMusic, 'audio-music'))
   )
   const delegationNotice = canVerify && !loading ? validation?.error : undefined
   const [actionError, setActionError] = useState<string | null>(null)
@@ -407,7 +424,7 @@ export function ModelsSettingsView(): JSX.Element {
               ? '对话生成视频与画布新建视频节点时使用默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
               : '暂无可用的视频连接。默认设置已保留，请先处理连接状态。'
             : group.kind === 'audio' ? hasUsableAudio
-              ? '对话配音/转写与画布新建音频节点时分别使用对应默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
+              ? '对话配音、音乐生成、转写与画布新建音频节点时分别使用对应默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
               : '暂无可用的音频连接。默认设置已保留，请先处理连接状态。'
             : undefined}>
           {group.models.map((model) => model.provider.startsWith('gateway:') ? (

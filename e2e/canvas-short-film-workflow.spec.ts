@@ -5,7 +5,9 @@
  * HTTP Range streaming (aether-media://), native streaming Save-As, SQLite
  * persistence, and app reopen all run against the real built desktop and engine.
  */
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import type { ExportJobRecord, MediaAssetRecord, MediaNodeKind, SessionMediaGraph } from '../src/renderer/src/core/engine/media'
+import type { MediaModelConfig } from '../src/shared/model-kind'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -13,7 +15,7 @@ import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { launchBackgroundDesktop } from './fixtures/background-desktop'
-import { engine, entry, isolatedEnv, root, settingsPage } from './fixtures/embedded-gateway'
+import { engine, entry, filePicker, isolatedEnv, root, settingsPage } from './fixtures/embedded-gateway'
 import {
   api,
   initializeImageProfile,
@@ -28,16 +30,23 @@ import { showCanvas } from './fixtures/work-ai-canvas'
 const execFileAsync = promisify(execFile)
 const caseRoot = join(root, '.e2e-tmp', 'canvas-short-film')
 
-const FAKE_PNG_A = Buffer.concat([
-  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'),
-  Buffer.from('SHOT_ONE_RED_ORIGIN_FRAME_BYTES'),
-  Buffer.alloc(64, 0x31),
-])
-const FAKE_PNG_B = Buffer.concat([
-  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'),
-  Buffer.from('SHOT_TWO_BLUE_ORIGIN_FRAME_BYTES'),
-  Buffer.alloc(64, 0x62),
-])
+async function addNode(workflow: Locator, kind: MediaNodeKind, count: number): Promise<{ card: Locator; id: string }> {
+  const nodes = workflow.locator(`[data-workflow-node-kind="${kind}"]`)
+  await workflow.getByTestId(`add-node-${kind}`).click()
+  await expect(nodes).toHaveCount(count)
+  const id = await nodes.nth(count - 1).getAttribute('data-workflow-node-id')
+  if (!id) throw Error(`Missing ${kind} node identity`)
+  return { card: workflow.locator(`[data-workflow-node-id=${JSON.stringify(id)}]`), id }
+}
+
+async function connect(workflow: Locator, from: string, output: string, to: string, input: string, count: number): Promise<void> {
+  await workflow.getByTestId('edge-from-node').selectOption(from)
+  await workflow.getByTestId('edge-from-port').selectOption(output)
+  await workflow.getByTestId('edge-to-node').selectOption(to)
+  await workflow.getByTestId('edge-to-port').selectOption(input)
+  await workflow.getByTestId('add-media-edge').click()
+  await expect(workflow.locator('[data-workflow-edge-id]')).toHaveCount(count)
+}
 
 function sha256Hex(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex')
@@ -68,7 +77,7 @@ function findHostFfmpeg(): { ffmpegPath: string; ffprobePath: string } | null {
 async function synthesizeFixtureMedia(
   ffmpegPath: string,
   dir: string
-): Promise<{ redMp4: Buffer; blueMp4: Buffer; toneWav: Buffer }> {
+): Promise<{ redMp4: Buffer; blueMp4: Buffer; toneWav: Buffer; redPng: Buffer; bluePng: Buffer }> {
   const encoders = (await execFileAsync(ffmpegPath, ['-hide_banner', '-encoders'], { windowsHide: true })).stdout
   const vCodecArgs = /\blibx264\b/.test(encoders)
     ? ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20']
@@ -97,15 +106,21 @@ async function synthesizeFixtureMedia(
     '-c:a', 'pcm_s16le', tonePath,
   ], { windowsHide: true })
 
+  const frame = async (video: string, file: string): Promise<Buffer> => {
+    await execFileAsync(ffmpegPath, ['-y', '-hide_banner', '-loglevel', 'error', '-i', video, '-frames:v', '1', '-threads', '1', '-update', '1', file], { windowsHide: true })
+    return readFileSync(file)
+  }
   return {
     redMp4: readFileSync(redPath),
     blueMp4: readFileSync(bluePath),
     toneWav: readFileSync(tonePath),
+    redPng: await frame(redPath, join(dir, 'shot1-origin.png')),
+    bluePng: await frame(bluePath, join(dir, 'shot2-origin.png')),
   }
 }
 
-test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、流式拖播、原件另存与重开持久化', async () => {
-  test.setTimeout(240_000)
+test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、流式拖播、原件另存与重开持久化', async ({}, info) => {
+  test.setTimeout(480_000)
   expect(existsSync(engine) && existsSync(entry), '请先构建引擎与桌面客户端').toBe(true)
 
   const ffBins = findHostFfmpeg()
@@ -133,7 +148,7 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
     voicesProbed: 0,
     errors: [] as string[],
   }
-  let shot1Polls = 0
+  let finishFirstShot = false
   const upstream: Server = createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', c => chunks.push(c))
@@ -191,6 +206,12 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
       // OpenAI-compatible Audio Transcriptions (verbose_json with timestamps)
       if (req.method === 'POST' && req.url === '/openai/v1/audio/transcriptions') {
         observed.transcriptionCalls++
+        const fields = Object.fromEntries(Array.from(bodyStr.matchAll(/name="(model|response_format|timestamp_granularities\[\])"\r\n\r\n([^\r\n]+)/g), ([, key, value]) => [key, value]))
+        if (fields.model !== 'whisper-1' || fields.response_format !== 'verbose_json' || fields['timestamp_granularities[]'] !== 'segment') {
+          observed.errors.push('Transcription request did not ask for verbose_json with segment timestamps')
+          res.writeHead(400).end('Expected explicit transcription format and timestamps')
+          return
+        }
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
           text: '这是端到端短片中文旁白。',
           language: 'zh',
@@ -217,6 +238,11 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
       // ElevenLabs TTS generation
       if (req.method === 'POST' && req.url?.startsWith('/v1/text-to-speech/')) {
         observed.ttsSubmitCount++
+        if (new URL(req.url, 'http://127.0.0.1').pathname !== '/v1/text-to-speech/voice-zh-narrator') {
+          observed.errors.push('TTS request used an unexpected voice')
+          res.writeHead(404).end()
+          return
+        }
         try {
           const parsed = JSON.parse(bodyStr) as { text?: string }
           if (parsed.text) observed.narrationTexts.push(parsed.text)
@@ -225,7 +251,7 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
         return
       }
 
-      // fal.ai Veo 3.1 queue submit (Shot 2 completes immediately; Shot 1 completes on poll #2)
+      // Hold the first shot so the test can exercise the live jobs panel before export.
       if (req.method === 'POST' && req.url === '/fal-ai/veo3.1/image-to-video') {
         observed.falSubmitCount++
         const parsed = JSON.parse(bodyStr) as Record<string, unknown> & { prompt?: string; image_url?: string }
@@ -249,9 +275,8 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
         return
       }
       if (req.method === 'GET' && req.url === '/status/fal-shot-1') {
-        shot1Polls++
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
-          status: shot1Polls >= 2 ? 'COMPLETED' : 'IN_PROGRESS',
+          status: finishFirstShot ? 'COMPLETED' : 'IN_PROGRESS',
         }))
         return
       }
@@ -289,9 +314,13 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
   }
 
   let app: ElectronApplication | undefined
+  const desktopEvents: string[] = []
   const startDesktop = async (env: Record<string, string>): Promise<{ app: ElectronApplication; page: Page }> => {
     const launched = await launchBackgroundDesktop(root, entry, join(fixture, 'profile'), env)
     const page = await launched.firstWindow()
+    const child = launched.process()
+    page.on('crash', () => desktopEvents.push(`renderer crashed (Electron ${child.pid})`))
+    child.once('exit', (code, signal) => desktopEvents.push(`Electron ${child.pid}: exit ${code}, signal ${signal}`))
     await page.setViewportSize({ width: 1440, height: 930 })
     await expect.poll(
       () => page.evaluate(async () => {
@@ -367,6 +396,23 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
     await videoDialog.getByRole('button', { name: '保存', exact: true }).click()
     await expect(videoDialog).toBeHidden({ timeout: 15_000 })
 
+    const videoRow = settings.getByRole('group', { name: '模型 Veo 3.1 测试视频', exact: true })
+    await videoRow.getByRole('button', { name: '编辑', exact: true }).click()
+    const editVideo = page.getByRole('dialog', { name: '编辑模型', exact: true })
+    const videoTask = editVideo.getByRole('button', { name: '视频任务', exact: true })
+    await expect(editVideo.getByLabel('模型 ID', { exact: true })).toBeDisabled()
+    await videoTask.click()
+    await page.getByRole('menuitem', { name: 'fal 队列 · 文生视频', exact: true }).click()
+    await expect(videoTask).toHaveAttribute('aria-invalid', 'true')
+    await expect(editVideo).toContainText('视频端点与所选任务不匹配')
+    await expect(editVideo.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
+    await expect(editVideo.getByRole('button', { name: '测试连接', exact: true })).toBeDisabled()
+    await videoTask.click()
+    await page.getByRole('menuitem', { name: 'fal 队列 · 图生视频', exact: true }).click()
+    await expect(editVideo.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
+    await editVideo.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(editVideo).toBeHidden()
+
     // 2d. Audio model (ElevenLabs TTS) + read-only 「测试连接」 voice discovery & selection
     await settings.getByRole('button', { name: '添加模型', exact: true }).click()
     const audioDialog = page.getByRole('dialog', { name: '添加模型', exact: true })
@@ -376,11 +422,52 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
     await audioDialog.getByLabel('接口地址').fill(`${upstreamOrigin}/v1`)
     await audioDialog.getByLabel('API Key').fill('el-secret-key-e2e')
     await audioDialog.getByRole('button', { name: '测试连接', exact: true }).click()
-    await expect.poll(() => observed.voicesProbed, { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
     await expect(audioDialog.getByRole('status')).toContainText('2 个可用音色')
-    await expect(audioDialog.getByRole('button', { name: '默认音色', exact: true })).toContainText('中文旁白男声')
+    expect(observed.voicesProbed).toBe(1)
+    expect(observed.ttsSubmitCount).toBe(0)
+    const newVoiceId = audioDialog.getByLabel('默认音色 ID', { exact: true })
+    await expect(newVoiceId).toHaveValue('')
+    const voicePicker = audioDialog.getByRole('button', { name: '默认音色', exact: true })
+    await expect(voicePicker).toContainText('从已拉取音色选择')
+    await voicePicker.click()
+    const voices = page.getByRole('menu', { name: '默认音色', exact: true })
+    await expect(voices.getByRole('menuitem', { name: '中文旁白女声 (premade)', exact: true })).toBeVisible()
+    await voices.getByRole('menuitem', { name: '中文旁白男声 (premade)', exact: true }).click()
+    await expect(newVoiceId).toHaveValue('voice-zh-narrator')
     await audioDialog.getByRole('button', { name: '保存', exact: true }).click()
     await expect(audioDialog).toBeHidden({ timeout: 15_000 })
+
+    const readNarrationModel = async () => (await api<Array<{
+      id: string; modelId: string; mediaConfig?: MediaModelConfig | null
+    }>>(page, '/models')).find(model => model.modelId === 'eleven_multilingual_v2')
+    const savedNarrationModel = await readNarrationModel()
+    expect(savedNarrationModel?.mediaConfig).toMatchObject({ voiceId: 'voice-zh-narrator' })
+    const audioRow = settings.getByRole('group', { name: '模型 ElevenLabs 测试旁白', exact: true })
+    const audioEditButton = audioRow.getByRole('button', { name: '编辑', exact: true })
+    const editAudio = page.getByRole('dialog', { name: '编辑模型', exact: true })
+    const editVoiceId = editAudio.getByLabel('默认音色 ID', { exact: true })
+    const saveVoice = async () => {
+      await editAudio.getByRole('button', { name: '保存', exact: true }).click()
+      await expect(editAudio).toBeHidden({ timeout: 15_000 })
+    }
+    await audioEditButton.click()
+    await expect(editVoiceId).toHaveValue('voice-zh-narrator')
+    await editVoiceId.fill('')
+    await editAudio.getByRole('button', { name: '测试连接', exact: true }).click()
+    await expect(editAudio.getByRole('status')).toContainText('2 个可用音色')
+    await expect(editVoiceId).toHaveValue('')
+    expect(observed.voicesProbed).toBe(2)
+    expect(observed.ttsSubmitCount).toBe(0)
+    await saveVoice()
+    const clearedNarrationModel = await readNarrationModel()
+    expect(clearedNarrationModel?.id).toBe(savedNarrationModel?.id)
+    expect(clearedNarrationModel?.mediaConfig).toMatchObject({ protocol: 'elevenlabs-tts', operation: 'text-to-speech' })
+    expect(clearedNarrationModel?.mediaConfig).not.toHaveProperty('voiceId')
+
+    await audioEditButton.click()
+    await expect(editVoiceId).toHaveValue('')
+    await editVoiceId.fill('voice-zh-narrator')
+    await saveVoice()
 
     // 2e. Audio transcription model (OpenAI STT with timestamps)
     await settings.getByRole('button', { name: '添加模型', exact: true }).click()
@@ -392,6 +479,8 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
     await sttDialog.getByLabel('模型 ID').fill('whisper-1')
     await sttDialog.getByLabel('接口地址').fill(`${upstreamOrigin}/openai/v1`)
     await sttDialog.getByLabel('API Key').fill('stt-secret-key-e2e')
+    await sttDialog.getByLabel('转写返回格式').fill('verbose_json')
+    await sttDialog.getByRole('radiogroup', { name: '分段时间戳' }).getByRole('radio', { name: '开启', exact: true }).click()
     await sttDialog.getByRole('button', { name: '保存', exact: true }).click()
     await expect(sttDialog).toBeHidden({ timeout: 15_000 })
 
@@ -433,74 +522,194 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
     await expect(workflow).toBeVisible()
     await expect(workflow.getByTestId('ffmpeg-capability-badge')).toContainText('FFmpeg 就绪')
 
-    // Upload the two distinct original images into the active session media store via authorized IPC upload
-    const uploadPng = async (name: string, bytes: Buffer): Promise<{ assetId: string; sha256: string }> => {
-      return page.evaluate(async ({ sid, fileName, dataArr }) => {
-        const snap = await window.aether.engine.getSnapshot()
-        const res = await window.aether.engine.upload<{ assetId: string; sha256: string }>({
-          expectedEngine: snap,
-          path: `/media/assets/upload?sessionId=${encodeURIComponent(sid)}&kind=image&role=uploaded&name=${encodeURIComponent(fileName)}`,
-          fileName,
-          type: 'image/png',
-          data: new Uint8Array(dataArr),
-          fields: { sessionId: sid, kind: 'image', role: 'uploaded' },
-        })
-        if (!res.ok || !res.data) throw new Error(res.message || 'upload failed')
-        return res.data
-      }, { sid: sessionId, fileName: name, dataArr: [...bytes] })
+    const toggle = page.getByTestId('toggle-canvas-workflow')
+    const graphTab = workflow.getByTestId('workflow-tab-graph')
+    const timelineTab = workflow.getByTestId('workflow-tab-timeline')
+    const exportsTab = workflow.getByTestId('workflow-tab-exports')
+    const storedGraph = (): Promise<SessionMediaGraph> => api(page, `/media/graph?sessionId=${encodeURIComponent(sessionId)}`)
+    await expect(workflow).toBeFocused()
+    await graphTab.press('ArrowRight')
+    await expect(timelineTab).toBeFocused()
+    await expect(workflow.getByRole('tabpanel', { name: /时间线/ })).toBeVisible()
+    await timelineTab.press('End')
+    await expect(exportsTab).toBeFocused()
+    await expect(workflow.getByRole('tabpanel', { name: /成片与资产/ })).toContainText('尚未导出成片')
+    await exportsTab.press('Home')
+    await expect(graphTab).toBeFocused()
+
+    const sb1 = await addNode(workflow, 'storyboard', 1)
+    const sb2 = await addNode(workflow, 'storyboard', 2)
+    await sb1.card.getByLabel('分镜文本', { exact: true }).fill('FIRST_SHOT 红色开场镜头')
+    await sb2.card.getByLabel('分镜文本', { exact: true }).fill('SECOND_SHOT 蓝色主镜头')
+    const img1 = await addNode(workflow, 'image', 1)
+    const img2 = await addNode(workflow, 'image', 2)
+    for (const [node, index, buffer] of [[img1, 1, synth.redPng], [img2, 2, synth.bluePng]] as const) {
+      const chooser = await filePicker(page, node.card.getByRole('button', { name: '上传本地图片', exact: true }))
+      await chooser.setFiles({ name: `shot${index}-origin.png`, mimeType: 'image/png', buffer })
+      await expect(node.card.getByRole('img', { name: `shot${index}-origin.png` })).toBeVisible()
     }
+    const vid1 = await addNode(workflow, 'video', 1)
+    const vid2 = await addNode(workflow, 'video', 2)
+    for (const { card } of [vid1, vid2]) {
+      await card.getByLabel(/视频模型$/).selectOption(videoRec!.id)
+      await card.getByLabel(/视频任务$/).selectOption('image-to-video')
+    }
+    const nar = await addNode(workflow, 'narration', 1)
+    await nar.card.getByLabel(/音频模型$/).selectOption(audioRec!.id)
+    await nar.card.getByLabel(/旁白文案/).fill('这是端到端短片中文旁白。')
+    const stt = await addNode(workflow, 'transcription', 1)
+    await stt.card.getByLabel(/转写模型$/).selectOption(sttRec!.id)
+    const film = await addNode(workflow, 'film', 1)
+    const spare = await addNode(workflow, 'film', 2)
+    await spare.card.getByRole('button', { name: /删除/ }).click()
+    await expect(workflow.locator(`[data-workflow-node-id="${spare.id}"]`)).toHaveCount(0)
 
-    const img1 = await uploadPng('shot1-origin.png', FAKE_PNG_A)
-    const img2 = await uploadPng('shot2-origin.png', FAKE_PNG_B)
+    await workflow.getByTestId('edge-from-node').selectOption(sb1.id)
+    await workflow.getByTestId('edge-to-node').selectOption(vid1.id)
+    await expect(workflow.getByTestId('edge-to-port').locator('option[value="first_frame"][disabled]')).toHaveText(/不兼容/)
+    await connect(workflow, sb1.id, 'storyboard_text', vid1.id, 'prompt', 1)
+    await connect(workflow, img1.id, 'still_frame', vid1.id, 'first_frame', 2)
+    await connect(workflow, sb2.id, 'storyboard_text', vid2.id, 'prompt', 3)
+    await connect(workflow, img2.id, 'still_frame', vid2.id, 'first_frame', 4)
+    await connect(workflow, vid1.id, 'video_clip', film.id, 'video_clips', 5)
+    await connect(workflow, vid2.id, 'video_clip', film.id, 'video_clips', 6)
+    await connect(workflow, nar.id, 'audio_track', film.id, 'audio_tracks', 7)
+    await connect(workflow, nar.id, 'audio_track', stt.id, 'audio_source', 8)
+    const edges = workflow.locator('[data-workflow-edge-id]')
+    await edges.filter({ hasText: 'audio_source' }).getByRole('button', { name: '移除连线' }).click()
+    await expect(edges).toHaveCount(7)
+    await connect(workflow, nar.id, 'audio_track', stt.id, 'audio_source', 8)
 
-    // Save the 8-node executable graph with explicit timeline order:
-    // Slot 0 = vid2 (BLUE, 0..2000ms), Slot 1 = vid1 (RED, 500..2500ms); narration offset = 1000ms
-    const savedGraph = await api<{ revision: number }>(page, '/media/graph', 'PUT', {
-      sessionId,
-      expectedRevision: 0,
-      nodes: [
-        { id: 'sb1', kind: 'storyboard', label: '分镜 1', text: 'FIRST_SHOT 红色开场镜头' },
-        { id: 'sb2', kind: 'storyboard', label: '分镜 2', text: 'SECOND_SHOT 蓝色主镜头' },
-        { id: 'img1', kind: 'image', label: '静帧 1', assetId: img1.assetId },
-        { id: 'img2', kind: 'image', label: '静帧 2', assetId: img2.assetId },
-        { id: 'vid1', kind: 'video', label: '视频 1', modelRecordId: videoRec!.id, operation: 'image-to-video' },
-        { id: 'vid2', kind: 'video', label: '视频 2', modelRecordId: videoRec!.id, operation: 'image-to-video', params: { duration: '10s', extraParams: { motion_bucket_id: 127 } } },
-        { id: 'nar1', kind: 'narration', label: '中文旁白', modelRecordId: audioRec!.id, operation: 'text-to-speech', text: '这是端到端短片中文旁白。' },
-        { id: 'stt1', kind: 'transcription', label: '旁白转写', modelRecordId: sttRec!.id, operation: 'audio-transcription' },
-        { id: 'film1', kind: 'film', label: '最终短片' },
-      ],
-      edges: [
-        { id: 'e1', fromNodeId: 'sb1', fromPort: 'storyboard_text', toNodeId: 'vid1', toPort: 'prompt' },
-        { id: 'e2', fromNodeId: 'img1', fromPort: 'still_frame', toNodeId: 'vid1', toPort: 'first_frame' },
-        { id: 'e3', fromNodeId: 'sb2', fromPort: 'storyboard_text', toNodeId: 'vid2', toPort: 'prompt' },
-        { id: 'e4', fromNodeId: 'img2', fromPort: 'still_frame', toNodeId: 'vid2', toPort: 'first_frame' },
-        { id: 'e5', fromNodeId: 'vid1', fromPort: 'video_clip', toNodeId: 'film1', toPort: 'video_clips' },
-        { id: 'e6', fromNodeId: 'vid2', fromPort: 'video_clip', toNodeId: 'film1', toPort: 'video_clips' },
-        { id: 'e7', fromNodeId: 'nar1', fromPort: 'audio_track', toNodeId: 'film1', toPort: 'audio_tracks' },
-        { id: 'e8', fromNodeId: 'nar1', fromPort: 'audio_track', toNodeId: 'stt1', toPort: 'audio_source' },
-      ],
-      timeline: {
-        width: 640,
-        height: 360,
-        fps: 30,
-        includeClipAudio: false,
-        outputName: 'e2e-short-film.mp4',
-        clips: [
-          { slotId: 'slot-blue-first', nodeId: 'vid2', assetId: '', trimStartMs: 0, trimEndMs: 2000 },
-          { slotId: 'slot-red-second', nodeId: 'vid1', assetId: '', trimStartMs: 500, trimEndMs: 2500 },
-        ],
-        audioTracks: [
-          { trackId: 'tr-nar', nodeId: 'nar1', assetId: '', role: 'narration', offsetMs: 1000, volume: 1.0 },
-        ],
-      },
+    const summary = vid2.card.locator('summary').filter({ hasText: '高级参数与自定义 JSON' })
+    const json = vid2.card.getByRole('textbox', { name: /自定义额外参数/ })
+    await expect(json).toBeHidden()
+    await summary.click(); await expect(json).toBeVisible()
+    await summary.click(); await expect(json).toBeHidden()
+    await summary.click()
+    const duration = vid2.card.getByLabel(/时长$/)
+    const durationPresets = vid2.card.getByRole('button', { name: /时长预设$/ })
+    await durationPresets.press('ArrowDown')
+    const presetMenu = page.getByRole('menu', { name: /时长预设$/ })
+    await expect(presetMenu).toBeVisible()
+    await presetMenu.getByRole('menuitem', { name: '10s', exact: true }).click()
+    await expect(duration).toHaveValue('10s')
+    await expect(durationPresets).toBeFocused()
+    await durationPresets.click()
+    await presetMenu.getByRole('menuitem', { name: '跟随模型', exact: true }).click()
+    await expect(duration).toHaveValue('')
+    await duration.fill('10s')
+    const beforeInvalid = await storedGraph()
+    await json.fill('{')
+    await workflow.getByTestId('save-media-graph').click()
+    await expect(workflow.locator('.canvas-workflow__error-bar')).toContainText('JSON')
+    expect((await storedGraph()).revision).toBe(beforeInvalid.revision)
+    await workflow.getByRole('button', { name: '关闭短片工作流', exact: true }).click()
+    await expect(workflow).toBeHidden()
+    await expect(toggle).toBeFocused()
+    await toggle.press('Enter')
+    await expect(json).toHaveValue('{')
+    await workflow.getByRole('button', { name: '刷新工作流', exact: true }).click()
+    const discard = page.getByRole('dialog', { name: '放弃未保存的工作流修改？' })
+    await discard.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(json).toHaveValue('{')
+    await json.fill('{"motion_bucket_id":127}')
+    await workflow.getByTestId('save-media-graph').click()
+    await expect.poll(async () => (await storedGraph()).nodes.find(n => n.id === vid2.id)?.params)
+      .toMatchObject({ duration: '10s', extraParams: { motion_bucket_id: 127 } })
+
+    await timelineTab.click()
+    const clipRows = workflow.getByTestId('timeline-clips-list').locator('[data-timeline-slot-id]')
+    await expect(clipRows).toHaveCount(2)
+    const clipSource = (index: number): Locator => workflow.getByLabel(`槽位 ${index} 视频来源`, { exact: true })
+    await expect(clipSource(1)).toHaveValue(`node:${vid1.id}`)
+    await clipRows.nth(1).locator('[draggable="true"]').dragTo(clipRows.first(), { targetPosition: { x: 45, y: 14 } })
+    await expect(clipSource(1)).toHaveValue(`node:${vid2.id}`)
+    await workflow.getByRole('button', { name: '下移镜头 1', exact: true }).click()
+    await expect(clipSource(1)).toHaveValue(`node:${vid1.id}`)
+    const clipOrder = async () => (await storedGraph()).timeline.clips.map(clip => clip.nodeId)
+    await expect.poll(clipOrder).toEqual([vid1.id, vid2.id])
+    const beforeInvalidJson = await storedGraph()
+    await graphTab.click()
+    await json.fill('{')
+    await timelineTab.click()
+    await workflow.getByRole('button', { name: '上移镜头 2', exact: true }).click()
+    await expect(clipSource(1)).toHaveValue(`node:${vid2.id}`)
+    await expect(workflow.locator('.canvas-workflow__error-bar')).toContainText('JSON')
+    expect(await storedGraph()).toEqual(beforeInvalidJson)
+    await graphTab.click()
+    await expect(json).toHaveValue('{')
+    await json.fill('{"motion_bucket_id":127}')
+    await timelineTab.click()
+    const saveTimeline = workflow.getByRole('button', { name: '保存时间线', exact: true })
+    await saveTimeline.click()
+    await expect.poll(clipOrder).toEqual([vid2.id, vid1.id])
+    const beforeEmptySlot = await storedGraph()
+    await workflow.getByRole('button', { name: '+ 添加镜头槽位', exact: true }).click()
+    await expect(clipRows).toHaveCount(3)
+    await expect(clipSource(3)).toHaveValue('')
+    const newSlotId = await clipRows.nth(2).getAttribute('data-timeline-slot-id')
+    const timelineError = workflow.locator('.canvas-workflow__error-bar')
+    const exportTimeline = workflow.getByTestId('export-timeline-mp4')
+    await saveTimeline.click()
+    await expect(timelineError).toContainText('请为镜头 #3 选择视频来源')
+    await exportTimeline.click()
+    await expect(timelineError).toContainText('尚未生成或未选择视频')
+    expect(await storedGraph()).toEqual(beforeEmptySlot)
+    await workflow.getByRole('button', { name: '上移镜头 3', exact: true }).click()
+    await expect(clipRows.nth(1)).toHaveAttribute('data-timeline-slot-id', newSlotId!)
+    await clipSource(2).selectOption(`node:${vid1.id}`)
+    await saveTimeline.click()
+    await expect.poll(async () => (await storedGraph()).timeline.clips[1]).toMatchObject({ slotId: newSlotId, nodeId: vid1.id })
+    await clipRows.nth(1).getByRole('button', { name: '移除', exact: true }).click()
+    await expect(clipRows).toHaveCount(2)
+
+    await workflow.getByLabel('宽度 (px)', { exact: true }).fill('640')
+    await workflow.getByLabel('高度 (px)', { exact: true }).fill('360')
+    await workflow.getByLabel('帧率 (fps)', { exact: true }).fill('30')
+    await workflow.getByLabel('导出文件名', { exact: true }).fill('e2e-short-film.mp4')
+    const includeSound = workflow.getByRole('checkbox', { name: '混入视频原声', exact: true })
+    await includeSound.check(); await expect(includeSound).toBeChecked(); await includeSound.uncheck()
+    await clipRows.nth(1).getByLabel('入点(ms)', { exact: true }).fill('500')
+    await clipRows.nth(1).getByLabel('出点(ms)', { exact: true }).fill('400')
+    const beforeInvalidTimeline = await storedGraph()
+    await workflow.getByTestId('export-timeline-mp4').click()
+    await expect(workflow.locator('.canvas-workflow__error-bar')).toContainText('镜头 #2 的出点必须大于入点')
+    expect(await storedGraph()).toEqual(beforeInvalidTimeline)
+    await workflow.getByRole('button', { name: '清除错误提示', exact: true }).click()
+    await clipRows.first().getByLabel('出点(ms)', { exact: true }).fill('2000')
+    await clipRows.nth(1).getByLabel('出点(ms)', { exact: true }).fill('2500')
+    const bars = workflow.locator('.canvas-workflow__track-bar')
+    await expect(bars.first()).toHaveAttribute('title', /2\.0s$/)
+    await expect(bars.nth(1)).toHaveAttribute('title', /2\.0s$/)
+    const barWidths = await bars.evaluateAll(items => items.map(el => el.getBoundingClientRect().width))
+    expect(Math.abs(barWidths[0] - barWidths[1])).toBeLessThan(2)
+    await expect(workflow.getByText('约 4.0 秒', { exact: true })).toBeVisible()
+    const audioTracks = workflow.getByTestId('timeline-audio-list').locator('[data-timeline-track-id]')
+    await audioTracks.first().getByLabel('偏移(ms)', { exact: true }).fill('1000')
+    await audioTracks.first().getByLabel('入点(ms)', { exact: true }).fill('0')
+    await audioTracks.first().getByLabel('出点(ms)', { exact: true }).fill('1500')
+    await audioTracks.first().getByLabel('音量', { exact: true }).fill('1')
+    await workflow.getByRole('button', { name: '保存时间线', exact: true }).click()
+    await expect.poll(async () => (await storedGraph()).timeline).toMatchObject({
+      width: 640, height: 360, fps: 30, includeClipAudio: false, outputName: 'e2e-short-film.mp4',
+      clips: [{ nodeId: vid2.id, trimEndMs: 2000 }, { nodeId: vid1.id, trimStartMs: 500, trimEndMs: 2500 }],
+      audioTracks: [{ nodeId: nar.id, offsetMs: 1000, trimEndMs: 1500, volume: 1 }],
     })
-    expect(savedGraph.revision).toBe(1)
+    const bgmChooser = await filePicker(page, workflow.getByTestId('import-bgm-button'))
+    await bgmChooser.setFiles({ name: '背景音.wav', mimeType: 'audio/wav', buffer: synth.toneWav })
+    await expect(audioTracks).toHaveCount(2)
+    await expect(audioTracks.nth(1)).toContainText('背景音')
+    await audioTracks.nth(1).getByRole('button', { name: '移除', exact: true }).click()
+    await expect(audioTracks).toHaveCount(1)
 
-    // Re-open the workflow drawer so UI loads the saved graph and click 「执行依赖并导出成片」
-    await page.getByTestId('toggle-canvas-workflow').click()
-    await page.getByTestId('toggle-canvas-workflow').click()
-    await expect(workflow.getByTestId('run-node-film1')).toBeVisible({ timeout: 15_000 })
-    await workflow.getByTestId('run-node-film1').click()
+    await graphTab.click()
+    await workflow.getByTestId(`run-node-${film.id}`).click()
+    const activeJobsPanel = workflow.getByTestId('active-media-jobs-panel')
+    await expect(activeJobsPanel).toContainText('供应商处理中', { timeout: 30_000 })
+    await expect(vid1.card.getByLabel('节点名称', { exact: true })).toBeDisabled()
+    await activeJobsPanel.getByRole('button', { name: '刷新状态', exact: true }).click()
+    await expect(activeJobsPanel.getByRole('button', { name: '取消作业', exact: true }).first()).toBeEnabled()
+    finishFirstShot = true
 
     // Wait for automatic switch to 「成片与资产」 tab and fail fast if a workflow error banner appears
     await expect.poll(async () => {
@@ -518,11 +727,11 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
     expect(exportAssetId).toBeTruthy()
     expect(exportSha256).toHaveLength(64)
 
-    // Verify upstream received exact image SHA-256 bindings, Chinese narration text, and ZERO credentials on CDN download
+    // The original stills follow their edges, independently of the timeline order.
     expect(observed.falSubmitCount).toBe(2)
     expect(observed.ttsSubmitCount).toBe(1)
-    expect(observed.imageShaByReq['fal-shot-1']).toBe(sha256Hex(FAKE_PNG_A))
-    expect(observed.imageShaByReq['fal-shot-2']).toBe(sha256Hex(FAKE_PNG_B))
+    expect(observed.imageShaByReq['fal-shot-1']).toBe(sha256Hex(synth.redPng))
+    expect(observed.imageShaByReq['fal-shot-2']).toBe(sha256Hex(synth.bluePng))
     // Verify custom free-form parameters & extraParams merged and passed through without injecting unset generate_audio
     expect(observed.falPayloadsByReq['fal-shot-1']).toMatchObject({
       duration: '5s',
@@ -543,8 +752,8 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
 
     // Run transcription node on the generated narration audio & verify SRT subtitle output + live_tested upgrade
     await workflow.getByTestId('workflow-tab-graph').click()
-    await workflow.getByTestId('run-node-stt1').click()
-    const sttOut = workflow.getByTestId('transcription-output-stt1')
+    await workflow.getByTestId(`run-node-${stt.id}`).click()
+    const sttOut = workflow.getByTestId(`transcription-output-${stt.id}`)
     await expect(sttOut).toBeVisible({ timeout: 30_000 })
     await expect(sttOut).toContainText('这是端到端短片中文旁白。')
     await expect(sttOut).toContainText('-->')
@@ -555,7 +764,32 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
     expect(upgradedModels.find(m => m.id === audioRec!.id)?.verificationLevel).toBe('live_tested')
     expect(upgradedModels.find(m => m.id === sttRec!.id)?.verificationLevel).toBe('live_tested')
 
-    await workflow.getByTestId('workflow-tab-exports').click()
+    await timelineTab.click()
+    const narratorSource = workflow.getByLabel('音轨 1 来源', { exact: true })
+    const beforeEmptyTrack = await storedGraph()
+    const exportsPath = `/media/exports?sessionId=${encodeURIComponent(sessionId)}`
+    const beforeDirectExport = await api<ExportJobRecord[]>(page, exportsPath)
+    await narratorSource.selectOption('')
+    await saveTimeline.click()
+    await expect(timelineError).toContainText('请为音轨 #1 选择音频来源')
+    await exportTimeline.click()
+    await expect(timelineError).toContainText('尚未生成或未选择音频')
+    expect(await storedGraph()).toEqual(beforeEmptyTrack)
+    expect(await api<ExportJobRecord[]>(page, exportsPath)).toEqual(beforeDirectExport)
+    await narratorSource.selectOption(`node:${nar.id}`)
+    await workflow.getByLabel('导出文件名', { exact: true }).fill('e2e-timeline-export.mp4')
+    await exportTimeline.click()
+    await expect(exportsTab).toHaveAttribute('aria-selected', 'true', { timeout: 60_000 })
+    const directExport = workflow.locator('[data-media-asset-kind="video"]').filter({ hasText: 'e2e-timeline-export.mp4' })
+    await expect(directExport).toHaveCount(1)
+    const directAssetId = await directExport.getAttribute('data-media-asset-id')
+    expect(directAssetId).not.toBe(exportAssetId)
+    expect(await api<ExportJobRecord[]>(page, exportsPath)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: 'succeeded', outputAssetId: directAssetId }),
+    ]))
+    expect(observed.falSubmitCount).toBe(2)
+    expect(observed.ttsSubmitCount).toBe(1)
+    expect(observed.errors).toEqual([])
 
     // Verify aether-media:// streaming playback + seeking on the real HTMLVideoElement
     const videoEl = workflow.getByTestId(`media-video-${exportAssetId}`)
@@ -768,6 +1002,14 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
     await showCanvas(page3)
     await page3.getByTestId('toggle-canvas-workflow').click()
     await expect(page3.getByTestId('ffmpeg-capability-badge')).toContainText('FFmpeg 未就绪')
+    await page3.getByTestId('workflow-tab-timeline').click()
+    await expect(page3.getByTestId('export-timeline-mp4')).toBeDisabled()
+  } catch (error) {
+    await info.attach('short-film-diagnostics', {
+      body: JSON.stringify({ desktopEvents, upstreamErrors: observed.errors, falSubmits: observed.falSubmitCount, ttsSubmits: observed.ttsSubmitCount }),
+      contentType: 'application/json',
+    })
+    throw error
   } finally {
     await closeUpstream().catch(() => {})
     if (app) await app.close().catch(() => {})
