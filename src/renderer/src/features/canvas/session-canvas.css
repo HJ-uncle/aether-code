@@ -427,7 +427,7 @@
   line-height: 1.35;
 }
 .session-canvas__shortcuts-label {
-  color: var(--fg);
+  color: var(--fg-strong);
   min-width: 0;
 }
 .session-canvas__shortcuts-keys {
@@ -445,7 +445,7 @@
 }
 .session-canvas__shortcuts-plus, .session-canvas__shortcuts-sep {
   font-size: 10px;
-  color: var(--fg-muted);
+  color: var(--fg-faint);
   user-select: none;
 }
 .session-canvas__kbd {
@@ -455,13 +455,13 @@
   min-width: 20px;
   height: 20px;
   padding: 0 5px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius-check);
   background: var(--bg-control-subtle);
-  color: var(--fg-strong);
+  color: var(--fg-muted);
   font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1;
   white-space: nowrap;
 }
