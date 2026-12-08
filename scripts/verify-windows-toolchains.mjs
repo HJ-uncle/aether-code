@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isRetryableFsError, withFsRetry } from './fs-retry.mjs'
 
 const lock = JSON.parse(readFileSync(new URL('windows-toolchains.lock.json', import.meta.url), 'utf8'))
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -73,7 +74,14 @@ export function verifyWindowsToolchains(nodeDir, pythonDir, scratch) {
   } finally {
     const cleanup = realpathSync(probe)
     if (dirname(cleanup) !== parent || !basename(cleanup).startsWith('offline smoke ') || lstatSync(probe).isSymbolicLink()) throw new Error('Unexpected probe cleanup path')
-    rmSync(cleanup, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+    try {
+      withFsRetry(() => rmSync(cleanup, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }))
+    } catch (error) {
+      // 探测目录是可丢弃的临时产物：校验已经完成，残留句柄（异步回收站、后台 git maintenance）
+      // 不应把一次成功的校验变成构建失败。留在 .e2e-tmp 下，下次用新的 mkdtemp 目录。
+      if (!isRetryableFsError(error)) throw error
+      console.warn(`[toolchains] Probe directory left behind (${error.code}): ${cleanup}`)
+    }
   }
 }
 
