@@ -66,7 +66,7 @@ export function canvasShortcutGroups(mac = isMacPlatform()): readonly CanvasShor
         { id: 'multi-select', label: '追加框选 / 切换多选', combos: [[mod, '框选'], [mod, '点击']] },
         { id: 'select-all', label: '全选全部卡片', combos: [[mod, 'A']] },
         { id: 'nudge', label: '微调选中卡片（8px / 32px）', combos: [['方向键'], ['Shift', '方向键']] },
-        { id: 'remove-undo', label: '移除所选 / 撤销移除', combos: [['Delete'], [mod, 'Z']] },
+        { id: 'remove-undo', label: '移除所选 / 撤销移除', combos: [['Delete'], ['Backspace'], [mod, 'Z']] },
         { id: 'clear-selection', label: '取消选择', combos: [['Esc']] }
       ]
     },

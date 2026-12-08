@@ -233,6 +233,15 @@ export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
     keywords: ['security', 'permission', '安全', '权限']
   },
   {
+    key: 'aether.codegraph.index',
+    label: '代码图索引',
+    description: '管理当前工作区的代码图符号索引并查看索引状态。',
+    section: 'codegraph',
+    category: '高级 / 代码图',
+    scope: 'workspace',
+    keywords: ['codegraph', 'graph', 'index', 'symbol', '代码图', '代码索引', '符号', '调用链']
+  },
+  {
     key: 'aether.mcp.servers',
     label: 'MCP 服务',
     description: '管理可供智能体使用的 MCP 服务。',

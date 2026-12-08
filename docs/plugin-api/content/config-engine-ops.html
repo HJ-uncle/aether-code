@@ -106,7 +106,7 @@
   <li><strong>引擎监控（进页首采 + 手动刷新）</strong>：进入左侧主导航「引擎监控」时自动拉取一次，之后点<strong>「刷新监控数据」</strong>按需采样（健康状态复用 5 秒心跳）。页内展示 RSS 内存、主机资源、「进程读取 I/O」「进程写入 I/O」（文件/管道/设备读写，速率与 CPU 需连续两次采样计算，不含块设备物理磁盘吞吐）、后代进程树（最多 24 行），以及可展开的「运行时指标能力」（V8 堆、事件循环利用率与延迟）和「SQLite 内部占用与维护收据」。</li>
   <li><strong>打开独立管理后台</strong>：真实入口位于「设置 → 基础 → 引擎管理 → 当前连接 → 管理后台」，点击<strong>「打开管理后台」</strong>即可拉起独立运维窗口（不在左侧「引擎监控」内）。</li>
   <li><strong>14 项 RBAC 细粒度权限</strong>：管理后台内置 <code>super-admin</code>、<code>viewer</code>、<code>auditor</code> 等预设角色并支持自定义角色，提供 <strong>14 项</strong>细粒度权限，覆盖实例状态、运维指标、告警规则、管理员成员/角色/凭据、租户与主账号开通/配额/激活以及管理审计。</li>
-  <li><strong>告警规则与工具并发调优</strong>：管理后台支持维护最多 <strong>100 条</strong>带版本追踪的告警阈值规则（覆盖主机 CPU、内存、数据卷、引擎 RSS 与队列积压）。工具并发执行池上限（默认 <strong>8</strong>）支持通过服务端运维接口在线热调（<strong>1–64</strong>，仅当前进程内存生效，重启恢复；持久化请配置环境变量 <code>TOOL_CONCURRENCY_LIMIT</code>），当前桌面界面与管理后台暂不提供滑块入口。</li>
+  <li><strong>告警规则与工具并发调优</strong>：管理后台支持维护最多 <strong>100 条</strong>带版本追踪的告警阈值规则（覆盖主机 CPU、内存、数据卷、引擎 RSS 与队列积压）。工具并发执行池上限（默认 <strong>8</strong>）可通过服务端运维接口按 <strong>1–64</strong> 仅内存热调（重启恢复），也可通过设置接口持久化并热更新，或通过环境变量 <code>TOOL_CONCURRENCY_LIMIT</code> 持久化；当前桌面界面与管理后台暂不提供滑块入口。</li>
 </ul>
 
 <h2 id="graphics-and-diagnostics">图形容错、活动历史与诊断日志</h2>
@@ -126,7 +126,7 @@
     </tr>
     <tr>
       <td class="nowrap">活动与消息历史</td>
-      <td>底部状态栏右侧「进行中 / 消息」「消息历史」仅在有活跃项或通知时显示（空闲自动隐藏），随时可经顶部菜单「查看 → 活动与消息 / 消息历史」打开，查看活跃子代理、后台命令作业、Git 耗时操作、插件后台服务以及最近 <strong>100 条</strong>通知历史</td>
+      <td>底部状态栏右侧「进行中 / 消息」「消息历史」仅在有活跃项或通知时显示（空闲自动隐藏）；经顶部菜单「查看 → 活动与消息 / 消息历史」打开时，有内容则弹出面板查看活跃子代理、后台命令作业、Git 耗时操作、插件后台服务及最近 <strong>100 条</strong>通知，空闲时提示「暂无活动或消息 / 暂无消息历史」</td>
     </tr>
     <tr>
       <td class="nowrap">诊断摘要与日志目录</td>
@@ -162,18 +162,18 @@ node dist/admin-cli.js tenant list</code></pre>
   <tbody>
     <tr>
       <td class="nowrap"><code>admin</code></td>
-      <td><code>setup</code>、<code>create</code>、<code>status</code>、<code>show</code>、<code>list</code>、<code>audit</code>、<code>recover</code>、<code>rotate</code></td>
-      <td>管理员初始化、状态审计、紧急恢复与凭据轮换</td>
+      <td><code>setup</code>、<code>create [--out &lt;文件&gt;] [--name &lt;名&gt;]</code>、<code>status</code>、<code>show</code>、<code>list [--page N]</code>、<code>audit [--page N]</code>、<code>recover [owner|tenant]</code>、<code>rotate owner|tenant [--member &lt;ID&gt;]</code></td>
+      <td>管理员初始化、状态审计、紧急恢复与凭据轮换（所有库命令支持 <code>--data &lt;主库&gt;</code>，帮助用 <code>-h</code>/<code>--help</code>；退出码 <code>0</code> 成功、<code>1</code> 执行失败、<code>2</code> 参数错误）</td>
     </tr>
     <tr>
       <td class="nowrap"><code>tenant</code></td>
-      <td><code>init</code>、<code>list</code></td>
-      <td>多租户目录初始化与租户清单查询</td>
+      <td><code>init [--out &lt;文件&gt;]</code>、<code>list [--page N]</code></td>
+      <td>多租户目录初始化与租户清单查询（支持 <code>--data &lt;主库&gt;</code>）</td>
     </tr>
     <tr>
       <td class="nowrap"><code>data</code></td>
-      <td><code>paths</code>、<code>backup</code>、<code>backups</code>、<code>restore</code></td>
-      <td>查看数据目录路径、执行热备份与定点恢复</td>
+      <td><code>paths</code>、<code>backup</code>、<code>backups</code>、<code>restore [--from &lt;备份目录&gt;]</code></td>
+      <td>查看数据目录路径、执行热备份与校验恢复到新目录（不覆盖原库，支持 <code>--data &lt;主库&gt;</code>）</td>
     </tr>
     <tr>
       <td class="nowrap"><code>token</code></td>

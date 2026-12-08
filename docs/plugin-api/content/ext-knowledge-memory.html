@@ -248,7 +248,7 @@
     <tr>
       <td><code class="code-wrap">MEMORY_DECAY_THRESHOLD</code></td>
       <td><code>0.05</code></td>
-      <td>记忆时间衰减清理阈值，低于阈值的低活跃记忆将被弱化归档</td>
+      <td>记忆时间衰减候选阈值，低于阈值的低活跃记忆（排除 <code>preference</code> / <code>decision</code>）会记入遗忘候选日志与统计，不会自动删除或归档</td>
     </tr>
   </tbody>
 </table>

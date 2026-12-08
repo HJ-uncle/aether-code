@@ -30,6 +30,7 @@ import { DEFAULT_TERMINAL_PREFERENCES, getTerminalPreferences, onTerminalPrefere
 import { DEFAULT_GIT_AUTO_FETCH, DEFAULT_GIT_AUTO_FETCH_INTERVAL_MS, getGitPreferences, onGitPreferencesChanged } from '@renderer/core/git/git-pref'
 import { getUserKeybindingRules, onUserKeybindingsChanged } from '@renderer/core/platform/user-keybindings'
 import { DEFAULT_SETTINGS, type AppSettings } from '@shared/ipc'
+import { defaultGraphicsMode } from '@shared/graphics'
 import { useApp } from '@renderer/core/app-context'
 import { getSettingsDefinitions, onSettingsRegistryChanged, searchSettings, type SettingDefinition } from './settings-registry'
 import type { IconName } from '@renderer/ui/icons'
@@ -385,6 +386,9 @@ function getModifiedKeys(
   if (JSON.stringify(settings.searchExclude) !== JSON.stringify(DEFAULT_SETTINGS.searchExclude)) modified.add('search.exclude')
   if (settings.engineMode !== DEFAULT_SETTINGS.engineMode) modified.add('aether.engine.mode')
   if (settings.autoStartEngine !== DEFAULT_SETTINGS.autoStartEngine) modified.add('aether.engine.autoStart')
+  const graphicsDefault = defaultGraphicsMode(typeof navigator !== 'undefined' && /Win/i.test(navigator.platform) ? 'win32' : 'other')
+  if (settings.graphicsMode !== graphicsDefault) modified.add('aether.graphicsMode')
+  if (settings.visualEffects !== DEFAULT_SETTINGS.visualEffects) modified.add('aether.visualEffects')
   if (settings.appearance !== DEFAULT_SETTINGS.appearance) modified.add('aether.appearance.theme')
   if (settings.accent !== DEFAULT_SETTINGS.accent || settings.customAccentColor !== DEFAULT_SETTINGS.customAccentColor) modified.add('aether.appearance.accent')
   if (settings.showConversationUsage !== DEFAULT_SETTINGS.showConversationUsage) modified.add('aether.conversationUsage')

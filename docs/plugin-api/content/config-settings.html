@@ -1,7 +1,7 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>设置面板五大分组、17 个内置分区、38 项可检索设置与 5 种过滤语法</li>
+    <li>设置面板五大分组、17 个内置分区、39 项可检索设置与 5 种过滤语法</li>
     <li>外观、会话显示、模型委派与子代理并发的精确界面路径与生效方式</li>
     <li>文件/搜索排除规则界面边界、临时过滤用法与多实例命令行启动</li>
     <li><code>AE.md</code> / <code>AE.override.md</code> 落盘建议、合并顺序与热读取机制</li>
@@ -11,7 +11,7 @@
 <p>桌面端「设置」面板统一管理外观、引擎连接、模型委派、排除规则与扩展能力；项目指令文件则以自然语言向 AI 传达团队规范。编辑器、终端、Git、内置浏览器、快捷键与会话覆盖明细见 <a href="config-workbench.html">工作台偏好、快捷键与会话覆盖</a>。</p>
 
 <h2 id="settings-structure">设置面板五大分组与 17 个内置分区</h2>
-<p>可通过快捷键 <code>Ctrl+,</code>（macOS 为 <code>Cmd+,</code>）、左侧主导航底部的「设置」按钮，或顶部菜单栏「设置」打开设置面板。面板分为五大分组共 17 个内置分区；已安装插件声明的自定义设置会自动追加在「高级」分组下方。</p>
+<p>可通过快捷键 <code>Ctrl+,</code>（macOS 为 <code>Cmd+,</code>）、左侧主导航底部的「设置」按钮，或顶部菜单栏「设置」打开设置面板。面板分为五大分组共 17 个内置分区；已安装插件声明的自定义设置会自动追加到「高级」分组内。</p>
 
 <table>
   <thead>
@@ -51,7 +51,7 @@
 </table>
 
 <h3 id="settings-search-filters">设置检索过滤语法</h3>
-<p>顶部搜索框内置 <strong>38 项</strong>可检索设置（33 项核心设置 + 5 项浏览器设置），搜索栏右侧还提供「仅显示已修改设置」筛选开关（效果等价于 <code>@modified</code>）。搜索框支持关键词与 5 种前缀组合筛选：</p>
+<p>顶部搜索框内置 <strong>39 项</strong>可检索设置（34 项核心设置 + 5 项浏览器设置），搜索栏右侧还提供「仅显示已修改设置」开关（等价于 <code>@modified</code>，仅跟踪桌面端本地与浏览器偏好）。搜索框支持关键词与 5 种前缀组合筛选：</p>
 
 <table>
   <thead>
@@ -64,7 +64,7 @@
   <tbody>
     <tr>
       <td class="nowrap"><code>@modified</code></td>
-      <td>仅列出当前偏离默认值的设置项（对应搜索栏旁「仅显示已修改设置」开关）</td>
+      <td>仅列出当前偏离默认值的桌面本地与浏览器设置项（不含引擎远端配置）</td>
       <td><code>@modified</code></td>
     </tr>
     <tr>
@@ -74,7 +74,7 @@
     </tr>
     <tr>
       <td class="nowrap"><code>@workspace</code></td>
-      <td>仅筛选工作区相关设置项（文件与搜索排除）</td>
+      <td>仅筛选工作区相关设置项（文件排除、搜索排除与代码图索引）</td>
       <td><code>@workspace exclude</code></td>
     </tr>
     <tr>
@@ -194,14 +194,14 @@ aether-code
 # 每次生成一个全新的临时隔离实例（独立用户数据、设置、凭据与运行时）
 aether-code --new-instance
 
-# 启动具名隔离实例（1–64 位字母、数字、点、下划线或连字符），可反复复用
+# 启动具名隔离实例（首字符须为字母或数字，总长 1–64 位，可含点/下划线/连字符）；若同时传 --new-instance 则后者优先
 aether-code --aether-instance=review-sandbox</code></pre>
 
 <p>多实例运行时，每个实例的数据目录独立隔离在 <code>&lt;userData&gt;/instances/&lt;id&gt;/</code> 下，但共享跨进程端口租约机制，本机内置引擎会自动避让已占用端口，不会冲突。</p>
 
 <div class="callout">
   <p class="callout__title">运行边界提示</p>
-  <p>内置 TypeScript 语言服务（LSP）会在打开对应工作区时自动按需启动，无需手动开启。当前版本没有客户端在线自动更新器、界面多语言切换器、独立应用内网络代理界面或遥测开关。</p>
+  <p>右侧只读代码预览器不会自动启动跨文件 TypeScript 语言服务（LSP），需跳转定义或类型重构请配合外部 IDE。当前版本没有客户端在线自动更新器、界面多语言切换器、独立应用内网络代理界面或遥测开关。</p>
 </div>
 
 <h2 id="instruction-files">分层项目指令文件（AE.md / AGENTS.md）</h2>
@@ -209,7 +209,7 @@ aether-code --aether-instance=review-sandbox</code></pre>
 
 <div class="callout">
   <p class="callout__title">推荐文件落盘位置与生效方式</p>
-  <p>团队共享规范建议建在项目根目录 <code>AE.md</code>（或 <code>.ae/AE.md</code>）并提交 Git；个人覆盖文件须与主指令文件同目录（根目录配 <code>AE.override.md</code>，<code>.ae/</code> 配 <code>.ae/AE.override.md</code>）并加入 <code>.gitignore</code>；跨项目习惯写在 <code>~/.aether/AE.md</code>。保存后下一轮对话自动<strong>热读取</strong>，无需重启。</p>
+  <p>团队共享规范建议建在项目根目录 <code>AE.md</code>（或 <code>.ae/AE.md</code>）并提交 Git；个人覆盖文件与主文件同目录（根目录配 <code>AE.override.md</code>，<code>.ae/AE.override.md</code> 需 <code>.ae/AE.md</code> 存在才生效）并加入 <code>.gitignore</code>；跨项目习惯写 <code>~/.aether/AE.md</code>，保存后下一轮<strong>热读取</strong>。</p>
 </div>
 
 <h3 id="instruction-precedence">单目录查找优先级</h3>
@@ -224,10 +224,10 @@ aether-code --aether-instance=review-sandbox</code></pre>
 <p>面对 Monorepo 或多层子包仓库时，Aether 按「由外到内、局部细化」顺序叠加多份指令：</p>
 <ol>
   <li>用户全局目录 <code>~/.aether/</code> 下的指令文件；</li>
-  <li>项目 <code>.ae/</code> 目录（若存在 <code>.ae/AE.md</code>，读取 <code>.ae/AE.override.md</code> 或 <code>.ae/AE.md</code>，同时根目录仅继续查找后备文件，不再读取根目录的 <code>AE.md</code> 与 <code>AE.override.md</code>；若无 <code>.ae/AE.md</code>，则兼容检查 <code>.aether/AE.md</code> 再读取根目录最优先指令文件）；</li>
-  <li>从工作区根目录沿子目录路径向下，直至当前工作目录沿线的各层子目录指令文件（每层最多选一份，越靠近当前子目录越靠后）。</li>
+  <li>项目 <code>.ae/</code> 目录（只要 <code>.ae/AE.md</code> 存在——即使为空——便优先检查 <code>.ae/AE.override.md</code> 与 <code>.ae/AE.md</code>，同时屏蔽根目录 <code>AE.md</code> / <code>AE.override.md</code> 仅继续查后备文件；若无 <code>.ae/AE.md</code>，兼容查 <code>.aether/AE.md</code> 再读根目录）；</li>
+  <li>从工作区根目录沿子目录路径向下，直至当前工作目录沿线的各层子目录指令文件（每层最多选一份，越靠近当前子目录越靠后；配置摘要仅展示工作区根目录解析结果）。</li>
 </ol>
-<p>合并后的总字节上限由 <code>projectDocMaxBytes</code> 控制（配置范围 1 KiB–1 MiB，默认 <strong>32 KiB</strong>）。当累计字节触及上限时，会按 UTF-8 字节截断当前文件并停止加载后续层，建议将长操作手册拆分为按需加载的 <a href="ext-skills.html">Skills 技能</a>。</p>
+<p>合并后的正文总字节上限由 <code>projectDocMaxBytes</code> 控制（配置范围 1 KiB–1 MiB，默认 <strong>32 KiB</strong>，不含引擎注入的来源标题）。触及上限时按 UTF-8 字节截断并停止加载后续层，长手册建议拆分为 <a href="ext-skills.html">Skills 技能</a>。</p>
 <p>每次对话请求前都会<strong>热读取</strong>最新磁盘内容，修改保存后下一轮对话即刻生效，无需重启应用或引擎。</p>
 
 <pre><code class="language-markdown"># 团队工程约定

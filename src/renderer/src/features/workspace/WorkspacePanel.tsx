@@ -821,7 +821,7 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
   }
 
   if (!sessionId) {
-    return <div className="work-workspace-panel work-workspace-panel--empty"><Icon name="folder-outline" size={24} /><strong>任务工作区尚未就绪</strong><span>选择一个 Work 任务后，可以查看它的独立文件。</span></div>
+    return <div className="work-workspace-panel work-workspace-panel--empty"><Icon name="folder-outline" size={24} /><strong>任务工作区尚未就绪</strong><span>选择一个任务会话后，可以查看它的独立文件。</span></div>
   }
 
   return <section className="work-workspace-panel" aria-label="工作区文件" data-session-id={sessionId} data-view={searchVisible ? 'search' : 'files'}>

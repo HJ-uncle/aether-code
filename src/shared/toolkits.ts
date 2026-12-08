@@ -22,13 +22,13 @@ export const SESSION_TOOLKITS = [{
   name: '自动化',
   description: '查看和管理定时计划',
 }, {
-  id: MCP_MANAGEMENT_TOOLKIT,
-  name: 'MCP 管理',
-  description: '配置和测试 MCP 服务',
-}, {
   id: PLUGIN_MANAGEMENT_TOOLKIT,
   name: '插件管理',
   description: '创建和管理自定义插件',
+}, {
+  id: MCP_MANAGEMENT_TOOLKIT,
+  name: 'MCP 管理',
+  description: '配置和测试 MCP 服务',
 }] as const
 
 /** Versioned identities are admitted by the engine; text labels never grant tools. */

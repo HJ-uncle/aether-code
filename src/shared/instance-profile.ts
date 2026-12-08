@@ -17,6 +17,6 @@ export function parseLaunchInstance(
   if (!argument) return { mode: 'default', id: null }
   const value = argument.slice('--aether-instance='.length).trim()
   if (!INSTANCE_ID.test(value))
-    throw new Error('无效的引擎实例标识：只能使用字母、数字、点、下划线或短横线（最多 64 个字符）')
+    throw new Error('无效的引擎实例标识：须以字母或数字开头，仅可使用字母、数字、点、下划线或短横线（最多 64 个字符）')
   return { mode: 'named', id: value }
 }

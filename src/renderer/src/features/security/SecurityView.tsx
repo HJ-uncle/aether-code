@@ -183,7 +183,7 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
         </article>) : <ResourceSettingsEmpty icon="shield" loading={rulesLoading} title={rulesLoading ? '正在读取规则…' : rules.length ? '没有匹配的规则' : ready ? '暂无策略规则' : '等待引擎连接'} description={rules.length ? '试试其他关键词或动作。' : undefined} />}
       </div>
       <details className="resource-disclosure security-explanation"><summary>规则如何生效</summary><div>
-        <p>优先级数值越小越先匹配，命中第一条规则后生效。「*」匹配所有命令，参数支持正则表达式。</p>
+        <p>系统会聚合全部命中规则并按严格程度优先合并（拒绝 &gt; 询问 &gt; 放行），同动作内优先级数值越小越优先。「*」匹配所有命令，参数支持正则表达式。</p>
         <p>安全模式按规则执行；标准模式将「询问」转为放行、「拒绝」转为询问；完全访问让本会话的操作确认自动通过，提问仍需你回答。</p>
         <p>对话中的「完全访问并放行」会先切换本会话模式，再放行当前操作，不影响其他会话。单次批准的命令会加入会话白名单，相同参数不再重复询问。</p>
       </div></details>

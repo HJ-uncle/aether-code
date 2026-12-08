@@ -301,19 +301,48 @@ function ConfigFieldsTable({ summary }: { summary: EngineConfigSummary }): JSX.E
   </tbody></table></div>
 }
 
+function formatConfigSourceLabel(source: { file?: string; directory?: string; warning?: string; truncated?: boolean; [key: string]: unknown }): string {
+  const base = source.file || source.directory || '未命名来源'
+  const notes: string[] = []
+  if (typeof source.ruleCount === 'number') notes.push(`${source.ruleCount} 条规则`)
+  if (source.ignored === true) notes.push('已忽略')
+  if (source.truncated === true) notes.push('已截断')
+  if (source.warning) notes.push(`告警：${source.warning}`)
+  return notes.length ? `${base}（${notes.join('，')}）` : base
+}
+
 function ConfigProvenance({ summary }: { summary: EngineConfigSummary }): JSX.Element {
   const groups = [
     ['rules', summary.policy?.sources],
     ['agents', summary.agents?.sources],
     ['instructions', summary.instructions?.sources]
   ] as const
-  return <div className="engine-config__provenance">{groups.map(([label, sources]) => <div key={label}><strong>{label}</strong><span>{engineConfigSourceFiles(sources).map(source => source.file || source.directory || '未命名来源').join('、') || '无来源摘要'}</span></div>)}</div>
+  return <div className="engine-config__provenance">{groups.map(([label, sources]) => <div key={label}><strong>{label}</strong><span>{engineConfigSourceFiles(sources).map(formatConfigSourceLabel).join('、') || '无来源摘要'}</span></div>)}</div>
 }
 
 function ConfigDiagnostics({ summary }: { summary: EngineConfigSummary }): JSX.Element | null {
-  const diagnostics = Array.isArray(summary.effective?.environment?.diagnostics)
+  const envDiagnostics = Array.isArray(summary.effective?.environment?.diagnostics)
     ? summary.effective.environment.diagnostics
     : []
+  const sourceWarnings: EngineConfigDiagnostic[] = (
+    [
+      ['rules', summary.policy?.sources],
+      ['agents', summary.agents?.sources],
+      ['instructions', summary.instructions?.sources]
+    ] as const
+  ).flatMap(([scope, sources]) =>
+    engineConfigSourceFiles(sources)
+      .filter((source) => Boolean(source.warning || source.truncated))
+      .map((source) => ({
+        file: source.file || source.directory,
+        scope,
+        kind: source.warning ? 'source-warning' : 'source-truncated',
+        message: source.warning
+          ? `${scope}: ${source.file || source.directory || '未命名来源'} — ${source.warning}`
+          : `${scope}: ${source.file || source.directory || '未命名来源'} 已按上限截断`
+      }))
+  )
+  const diagnostics = [...envDiagnostics, ...sourceWarnings]
   if (diagnostics.length === 0) return null
   return <div className="engine-config__diagnostics" role="status">
     <strong>配置诊断</strong>

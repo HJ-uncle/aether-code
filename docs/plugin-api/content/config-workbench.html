@@ -25,7 +25,7 @@
   </thead>
   <tbody>
     <tr>
-      <td>字体<span class="cell-sub">搜索名「字体族」· <code>editor.fontFamily</code></span></td>
+      <td>字体<span class="cell-sub"><code>editor.fontFamily</code></span></td>
       <td><code class="code-wrap">'Cascadia Mono', 'JetBrains Mono', Consolas, monospace</code></td>
       <td>非空字符串，最长 256 字符；实时决定代码预览使用的等宽字体栈</td>
     </tr>
@@ -89,12 +89,12 @@
       <td>倍率 <code>1..2.5</code>（界面步进 <code>0.05</code>），实时生效</td>
     </tr>
     <tr>
-      <td>光标闪烁<span class="cell-sub"><code class="code-wrap">terminal.integrated.cursorBlinking</code></span></td>
+      <td>光标闪烁<span class="cell-sub">搜索名「终端光标闪烁」· <code class="code-wrap">terminal.integrated.cursorBlinking</code></span></td>
       <td class="nowrap"><code>true</code></td>
       <td>布尔开关；终端获得焦点时实时控制光标是否闪烁</td>
     </tr>
     <tr>
-      <td>滚动缓冲行数<span class="cell-sub"><code class="code-wrap">terminal.integrated.scrollback</code></span></td>
+      <td>滚动缓冲行数<span class="cell-sub">搜索名「终端滚动缓冲」· <code class="code-wrap">terminal.integrated.scrollback</code></span></td>
       <td class="nowrap"><code>5000</code> 行</td>
       <td>整数 <code>500..50000</code>（界面步进 <code>500</code>），超出旧行自动滚动丢弃</td>
     </tr>
@@ -121,13 +121,13 @@
       <td>实时生效；按间隔在后台静默执行 <code>git fetch</code>，断网时静默退避不弹窗</td>
     </tr>
     <tr>
-      <td>获取间隔<span class="cell-sub"><code class="code-wrap">git.autofetchInterval</code></span></td>
+      <td>获取间隔<span class="cell-sub">搜索名「自动获取间隔」· <code class="code-wrap">git.autofetchInterval</code></span></td>
       <td>设置 → 功能 → 源代码管理</td>
       <td class="nowrap">3 分钟</td>
       <td>实时生效；界面可填 <code>1..60</code> 分钟（内部钳制为 30 秒至 60 分钟）</td>
     </tr>
     <tr>
-      <td>默认地址<span class="cell-sub"><code>browser.homeUrl</code></span></td>
+      <td>默认地址<span class="cell-sub">搜索名「浏览器默认地址」· <code>browser.homeUrl</code></span></td>
       <td>设置 → 功能 → 浏览器<span class="cell-sub">打开网页</span></td>
       <td class="nowrap"><code>about:blank</code></td>
       <td>对新开标签生效；仅允许 <code>http:</code> / <code>https:</code> / <code>about:blank</code>，禁内嵌账密，最长 8192 字符；裸 <code>localhost</code> / <code>127.x</code> / <code>[::1]</code> 自动补 <code>http://</code>，其余裸域名补 <code>https://</code></td>
@@ -139,7 +139,7 @@
       <td>对新开标签生效（已打开标签请在浏览器工具栏调整）；范围 <code>0.25..3</code>（25%–300%），预设 50% / 75% / 100% / 125% / 150% / 200%</td>
     </tr>
     <tr>
-      <td>默认视口<span class="cell-sub"><code class="code-wrap">browser.defaultViewport</code></span></td>
+      <td>默认视口<span class="cell-sub">搜索名「默认浏览器视口」· <code class="code-wrap">browser.defaultViewport</code></span></td>
       <td>设置 → 功能 → 浏览器<span class="cell-sub">打开网页</span></td>
       <td class="nowrap">适应编辑区域<span class="cell-sub"><code>null</code></span></td>
       <td>对新开标签生效；设置页提供「适应编辑区域」「桌面 · 1280 × 800」「手机 · 390 × 844」3 项预设；如需自定义宽高（<code>240..3840</code>）与缩放因子（<code>1..3</code>），可写入 <code>browser-settings.json</code></td>
@@ -210,14 +210,14 @@
 <p>除上述 5 条带默认键位的命令外，所有无默认键位的内置命令（及已安装插件注册的命令）都可在「键盘」设置中绑定快捷键，以下为代表性内置命令分组（均以 <code>aether.*</code> 开头）：</p>
 <ul>
   <li><strong>引擎与核心视图</strong>：<code>aether.engine.{start,stop,restart}</code>（按 <code>engineReady</code> / <code>!engineBusy</code> 条件门控）、<code>aether.view.{security,codegraph}</code>、<code>aether.preferences.openKeybindings</code>、<code>aether.services.{activity,history}</code>。</li>
-  <li><strong>工作区与导航</strong>：<code>aether.workspace.{openLocal,reveal,home,toggle,conversation,files,canvas,deliverables,changes,sources,subagents,editor.wordWrap}</code>、<code>aether.agents.new</code>、<code>aether.automations.new</code>、<code>aether.plugins.{new,import,development}</code>、<code>aether.task.{openLink,export}</code>。</li>
-  <li><strong>终端、Git 与浏览器</strong>：<code>aether.terminal.{newLocal,rename,clear,addOutputToChat,reconnect,restart,close*}</code>、<code>aether.git.{open,refresh,stage*,unstage*,commit*,fetch,pull,push,sync,checkout,history}</code>、<code>aether.browser.{open,settings,newTab,localFile,localDirectory,back,forward,reload,stop,focusAddress,copyAddress,viewport*,zoom*,resetZoom}</code>。</li>
+  <li><strong>任务、工作区与预览</strong>：<code>aether.work.new</code>、<code>aether.workspace.{openLocal,reveal,home,toggle,closeTab,conversation,files,canvas,deliverables,changes,sources,subagents}</code>、<code>aether.workspace.editor.{find,selectAll,gotoLine,wordWrap,foldAll,unfoldAll,markdownView,fontSize*,refresh}</code>、<code>aether.agents.new</code>、<code>aether.automations.new</code>、<code>aether.plugins.{new,import,development}</code>、<code>aether.task.{openLink,export}</code>。</li>
+  <li><strong>终端、Git 与浏览器</strong>：<code>aether.terminal.{newLocal,copy,paste,selectAll,rename,clear,addOutputToChat,reconnect,restart,close*}</code>、<code>aether.git.{open,init,clone,refresh,stage*,unstage*,discardSelected,commit*,fetch,pull,push,sync,publish,checkout,history}</code>、<code>aether.browser.{open,settings,newTab,localFile,localDirectory,back,forward,reload,stop,focusAddress,copyAddress,viewport*,zoom*,resetZoom}</code>。</li>
   <li><strong>帮助与窗口</strong>：<code>aether.help.{docs,about,copyDiagnostics,openLogs}</code>、<code>aether.window.{minimize,maximize,close}</code>、<code>aether.app.quit</code>。</li>
 </ul>
 
 <h3 id="keybinding-rules">优先级、负向解绑与防误触规则</h3>
 <ul>
-  <li><strong>覆盖顺序</strong>：用户在界面录制的绑定始终优先于内置默认绑定；同一命令存在多条自定义规则时按后定义覆盖先定义匹配。</li>
+  <li><strong>覆盖顺序</strong>：用户在界面录制的绑定始终优先于内置默认绑定；每个命令保留一条自定义绑定，不同命令共享同一组合键时按后定义优先匹配。</li>
   <li><strong>解绑与重置</strong>：点击「清除键位」会在本地存储中写入负向屏蔽规则（以 <code>-</code> 前缀抑制默认绑定）；点击「重置」则清空该命令的自定义记录并恢复默认。</li>
   <li><strong>输入框保护</strong>：当焦点位于文本输入框或编辑区时，仅放行包含 <code>Ctrl</code>（macOS 为 <code>Cmd</code>）或 <code>Alt</code> 修饰键的组合键，防止普通字母键误触发命令。</li>
   <li><strong>录制交互</strong>：点击当前行键位按钮即就地进入行内录制态（显示「按下组合键…」），自动忽略单独按下的修饰键与功能锁键并在行下实时提示冲突，按 <kbd>Enter</kbd> 确认、<kbd>Esc</kbd> 取消。</li>
@@ -270,13 +270,13 @@
     <tr>
       <td class="nowrap">代码索引</td>
       <td>输入区齿轮 →「对话偏好」</td>
-      <td>查看当前绑定工作区代码图索引状态，并可一键触发重建</td>
+      <td>查看当前绑定工作区索引状态；未建库时点「建索引」、失败时点「重试 / 重新读取」，已建立后按钮禁用（强制重建请至「设置 → 高级 → 代码图」）</td>
       <td>状态由引擎实时提供，无本地偏好存储（详情见 <a href="ext-tools-cli.html#codegraph">代码图结构索引</a>）</td>
     </tr>
     <tr>
-      <td>知识库 / MCP / 技能附加</td>
+      <td>技能 / MCP / 知识库附加</td>
       <td>输入框键入 <code>/</code><span class="cell-sub">资源选择器</span></td>
-      <td>不在「对话偏好」内勾选；在输入框输入 <code>/</code> 按需选择知识库、MCP 或技能并附加到消息</td>
+      <td>按「技能 → MCP 服务 → 知识库」顺序展示；支持 <code>/skill</code> <code>/skills</code> <code>/技能</code> <code>/mcp</code> <code>/kb</code> <code>/knowledge</code> <code>/知识库</code> 筛选（仅附加资源，不执行 CLI 命令）</td>
       <td>发送当前消息时生效，仅作用于本轮或所附资源上下文，不改动全局启用列表</td>
     </tr>
   </tbody>

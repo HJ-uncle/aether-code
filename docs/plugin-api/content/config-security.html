@@ -105,14 +105,14 @@
     </tr>
     <tr>
       <td class="nowrap">字段长度限制</td>
-      <td><code>name</code> 1–128 字符，<code>command</code> / <code>commandPrefix</code> 1–96 字符，<code>commands</code> ≤ 32 项，<code>description</code> / <code>justification</code> ≤ 1024 字符，<code>argPattern</code> ≤ 2048 字符，<code>match</code> / <code>notMatch</code> 各最多 32 条（单条 ≤ 2048 字符）</td>
+      <td><code>name</code> 1–128 字符，<code>command</code> / <code>commandPrefix</code> 1–96 字符，<code>commands</code> 超过 32 项时静默截断至前 32 项，<code>description</code> / <code>justification</code> ≤ 1024 字符，<code>argPattern</code> ≤ 2048 字符，<code>match</code> / <code>notMatch</code> 各最多 32 条（单条 ≤ 2048 字符）</td>
     </tr>
   </tbody>
 </table>
 
 <h3 id="rules-self-test">规则字段与启动自检机制</h3>
-<p>每条规则用 <code>command</code>（默认 <code>*</code>，或单个命令名）、<code>commandPrefix</code> 或 <code>commands</code> 锁定目标程序，用可选正则 <code>argPattern</code> 匹配参数，并按整数 <code>priority</code>（<code>-10000..10000</code>，默认 <code>100</code>）升序排列。</p>
-<p>若规则提供 <code>match</code>（应当命中的正例）或 <code>notMatch</code>（不应当命中的反例），引擎会在加载时自动自检；任一样例不符合预期即拒绝加载该规则并记录诊断，避免写错正则误伤正常命令。</p>
+<p>每条规则按 <code>commands &gt; commandPrefix &gt; command</code>（默认 <code>*</code>）优先级锁定目标程序（<code>commandPrefix</code> 匹配精确命令名或 <code>前缀.</code> 形式），用可选正则 <code>argPattern</code> 匹配参数，并按整数 <code>priority</code>（<code>-10000..10000</code>，默认 <code>100</code>）升序排列。</p>
+<p>若规则提供 <code>match</code>（应当命中的正例）或 <code>notMatch</code>（不应当命中的反例），引擎会在加载时自动自检；任一样例不符合预期即静默跳过该条规则（文件级错误会在配置摘要中上报），避免写错正则误伤正常命令。</p>
 
 <pre><code class="language-json">{
   "version": 1,
@@ -169,7 +169,7 @@
 </div>
 
 <h2 id="network-policy">网络访问策略与 webFetch 配置</h2>
-<p>出站网络请求由两套互补机制保护：一是数据库托管的 <code>NetworkPolicy</code>（由管理员控制台或服务端管理接口维护，无环境变量覆盖入口，<code>full-access</code> 会话跳过），二是引擎工作目录下 <code>config/security.json</code> 中的 <code>webFetch</code> 配置。</p>
+<p>出站网络请求由两套互补机制保护：一是数据库托管的 <code>NetworkPolicy</code>（仅支持通过服务端安全接口维护，管理后台与环境变量均无编辑入口，<code>full-access</code> 会话跳过），二是引擎工作目录下 <code>config/security.json</code> 中的 <code>webFetch</code> 配置。</p>
 <p>当前桌面端设置页暂不提供 <code>NetworkPolicy</code> 或 <code>webFetch</code> 的图形编辑界面。若需调整外链抓取开关或域名黑白名单，可由管理员在服务端统一配置，或在引擎工作目录创建 <code>config/security.json</code>（每次抓取<strong>实时读取</strong>，无需重启引擎）：</p>
 
 <pre><code class="language-json">{

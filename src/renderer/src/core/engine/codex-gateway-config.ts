@@ -31,7 +31,7 @@ export function readActiveCodexGateway(source: string): ActiveCodexGateway {
     if (!fields || Object.keys(fields).length) throw new Error('此网关使用了环境变量请求头或额外查询参数，当前无法完整导入这类连接。')
   }
   if (provider.experimental_bearer_token === undefined) {
-    throw new Error('此文件没有可导入的 Bearer 凭据（experimental_bearer_token）。若凭据由环境变量或登录提供，请使用「添加模型」填写连接信息。')
+    throw new Error('此文件没有可导入的 Bearer 凭据（experimental_bearer_token）。若凭据由环境变量或登录提供，请改用「导入网关 JSON」或使用支持手动添加的协议配置连接信息。')
   }
   const headers = provider.http_headers === undefined ? {} : table(provider.http_headers)
   if (!headers) throw new Error('所选网关的 http_headers 必须是 TOML 表。')

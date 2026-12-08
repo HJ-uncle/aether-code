@@ -217,18 +217,18 @@ aether models export --from-sqlite ./data/agent.db --apply</code></pre>
   <tbody>
     <tr>
       <td class="nowrap">基础与退出</td>
-      <td><code>/help</code>、<code>/config</code>、<code>/cancel</code>、<code>/exit</code>、<code>/quit</code>、<code>:q</code></td>
+      <td><code>/help</code>、<code>/config [show]</code>、<code>/cancel</code>、<code>/exit</code>、<code>/quit</code>、<code>:q</code></td>
       <td>查看帮助、检视生效配置汇总、退出 CLI 会话（<code>/cancel</code> 同为退出命令；中止正在生成的回复或工具执行请按 <kbd>Ctrl</kbd>+<kbd>C</kbd>）</td>
     </tr>
     <tr>
       <td class="nowrap">模型管理</td>
-      <td><code>/models</code>、<code>/model</code>（支持 <code>add</code> / <code>configure</code> / <code>default</code>）</td>
-      <td>列出可用模型、切换当前模型，或新增、配置并设定默认模型</td>
+      <td><code>/models</code>、<code class="code-wrap">/model [show | &lt;模型ID&gt; | add | configure | default]</code></td>
+      <td>列出可用模型、查看或切换当前模型（传入模型 ID 即切当前会话模型），或新增、配置并设定默认模型</td>
     </tr>
     <tr>
       <td class="nowrap">环境与工作区</td>
-      <td><code>/engine</code>、<code>/workspace</code>（<code>list</code> / <code>use &lt;目录&gt;</code>）、<code>/session</code></td>
-      <td>查看引擎连接状态、查看工作区切换用法提示（<code>list</code> 仅输出用法说明，不列目录）或切换目录（<code>use</code>）、查看当前会话信息</td>
+      <td><code>/engine</code>、<code class="code-wrap">/workspace [show | list | use &lt;目录&gt;]</code>、<code>/session</code></td>
+      <td>查看引擎连接状态、查看当前绑定工作区（<code>show</code> 或无参）/ 切换用法提示（<code>list</code> 仅输出说明，不列目录）/ 切换目录（<code>use</code>）、查看当前会话信息</td>
     </tr>
     <tr>
       <td class="nowrap">后台作业</td>

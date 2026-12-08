@@ -318,7 +318,7 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
     try {
       if (!isSupportedFile(file)) throw new Error('仅支持 ZIP、TAR、TGZ、GZ 或 SKILL.md 文件')
       if (file.size === 0) throw new Error('不能导入空文件')
-      if (file.size > MAX_FILE_SIZE) throw new Error(`文件超过 20 MB 上限（当前 ${formatBytes(file.size)}），请使用分片上传`)
+      if (file.size > MAX_FILE_SIZE) throw new Error(`文件超过 20 MB 上传上限（当前 ${formatBytes(file.size)}），请精简技能包后重试`)
       const data = new Uint8Array(await file.arrayBuffer())
       if (!isCurrent()) return
       assertEngineSource(sourceEpoch)

@@ -33,9 +33,9 @@ export const SOURCE_CHANGE_CHOICES = ['pause', 'recheck', 'rebuild', 'skip'] as 
 export type SourceChangeChoice = typeof SOURCE_CHANGE_CHOICES[number]
 const sourceChangeLabels: Record<SourceChangeChoice, { label: string; description: string }> = {
   pause: { label: '暂停', description: '保留当前状态，等待你确认后再继续。' },
-  recheck: { label: '重新检查', description: '重新读取当前版本并停止本次写入。' },
-  rebuild: { label: '重新构建', description: '以当前源码版本重新生成候选结果。' },
-  skip: { label: '跳过', description: '跳过本次版本冲突检查；仅在引擎明确提供此选项时可用。' }
+  recheck: { label: '重新检查', description: '写入时中止本次写入并促使重新读取最新版本；构建时以最新源码重新执行命令。' },
+  rebuild: { label: '重新构建', description: '以当前源码版本重新生成候选结果或重新执行构建。' },
+  skip: { label: '跳过', description: '更新快照基线并继续本次写入或构建（写入落盘前仍会做终态校验）。' }
 }
 
 /** Public, bounded status for a source guard that is waiting for another

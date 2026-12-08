@@ -476,8 +476,8 @@ test.describe.serial('统一 Git 操作弹窗', () => {
       expect(actions).toEqual([])
     }
     for (const action of [
-      { group: '提交', label: '修补上次提交（amend）', title: '修补上次提交（amend）' },
-      { group: '提交', label: '撤销上次提交', title: '撤销上次提交' },
+      { group: '提交', label: '修补上一次提交（amend）', title: '修补上一次提交（amend）' },
+      { group: '提交', label: '撤销上一次提交', title: '撤销上一次提交' },
       { group: '拉取，推送', label: '强制推送（force-with-lease）', title: '强制推送' }
     ]) {
       await menuAction(action.group, action.label)

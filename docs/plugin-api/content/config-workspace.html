@@ -60,12 +60,12 @@
     <tr>
       <td class="nowrap"><strong>重新检查</strong><span class="cell-sub"><code>recheck</code></span></td>
       <td>写入与构建均提供</td>
-      <td>中止本次基于旧版本的写入并向模型返回版本冲突提示（<code>WRITE_VERSION_CONFLICT</code>），促使 AI 重新读取最新磁盘文件后再生成修改</td>
+      <td>写入阶段中止本次写入并返回版本冲突提示（<code>WRITE_VERSION_CONFLICT</code>），促使 AI 重读磁盘后再改；构建阶段则基于最新磁盘文件重新执行构建命令</td>
     </tr>
     <tr>
       <td class="nowrap"><strong>跳过</strong><span class="cell-sub"><code>skip</code></span></td>
       <td>写入与构建均提供</td>
-      <td>忽略本次告警、将快照基线更新为当前磁盘版本并<strong>继续执行写入</strong>；真正落盘前仍会做终态哈希复验以防新竞态</td>
+      <td>写入阶段更新快照基线并继续写入（落盘前仍做终态哈希复验）；构建阶段同样基于最新源码重新执行构建命令</td>
     </tr>
     <tr>
       <td class="nowrap"><strong>重新构建</strong><span class="cell-sub"><code>rebuild</code></span></td>

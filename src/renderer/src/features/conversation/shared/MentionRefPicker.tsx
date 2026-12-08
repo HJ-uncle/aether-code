@@ -61,7 +61,8 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
     .filter(reference => `${reference.label} ${reference.file.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))
     .map(reference => ({ id: `attachment:${reference.id}`, kind: 'attachment', reference })), [attachments, keyword, agentAlias])
   const historyOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null ? [] : historyImages
-    .map(reference => ({ id: `history-image:${reference.id}`, kind: 'history-image', reference })), [historyImages, agentAlias])
+    .filter(reference => `${reference.label} ${reference.file.name}`.toLowerCase().includes(keyword.trim().toLowerCase()))
+    .map(reference => ({ id: `history-image:${reference.id}`, kind: 'history-image', reference })), [historyImages, keyword, agentAlias])
   const fileOptions = useMemo<ReferenceOption[]>(() => agentAlias !== null ? [] : (keyword.trim() ? files.filtered : files.filtered.slice(0, 3))
     .map(entry => ({ id: `${entry.isDir ? 'dir' : 'file'}:${entry.path}`, kind: 'file', entry })), [files.filtered, agentAlias, keyword])
   const agentOptions = useMemo<ReferenceOption[]>(() => agents.filtered

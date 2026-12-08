@@ -1327,9 +1327,9 @@ export function GitChangesPanel(): JSX.Element {
         label: '提交',
         icon: 'check',
         items: [
-          { action: 'commitAmend', label: '修补上次提交（amend）' },
-          { action: 'undoCommit', label: '撤销上次提交' },
-          { action: 'commitEmpty', label: '空提交' }
+          { action: 'commitAmend', label: '修补上一次提交（amend）' },
+          { action: 'undoCommit', label: '撤销上一次提交' },
+          { action: 'commitEmpty', label: '空提交…' }
         ]
       },
       {
@@ -1527,13 +1527,13 @@ export function GitChangesPanel(): JSX.Element {
           return
         }
         case 'commitAmend': {
-          if (!(await confirmAction('将把暂存区改动并入上次提交，沿用原提交信息。这会改写最近一次提交。', '修补上次提交（amend）', '修补提交'))) return
+          if (!(await confirmAction('将把暂存区改动并入上一次提交，沿用原提交信息。这会改写最近一次提交。', '修补上一次提交（amend）', '修补提交'))) return
           const res = await commitAmend()
           if (!res.success) setNotice(res.error ?? '修补提交失败')
           return
         }
         case 'undoCommit': {
-          if (!(await confirmAction('确定撤销上次提交？提交内容会回到暂存区，不会丢失。', '撤销上次提交', '撤销提交'))) return
+          if (!(await confirmAction('确定撤销上一次提交？提交内容会回到暂存区，不会丢失。', '撤销上一次提交', '撤销提交'))) return
           const res = await undoCommit()
           if (!res.success) setNotice(res.error ?? '撤销提交失败')
           return

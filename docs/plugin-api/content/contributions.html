@@ -80,7 +80,7 @@
   ]
 }
 </code></pre>
-<p>快捷键仅在应用窗口活动时生效；<code>Ctrl</code> 在 macOS 自动映射为 Command、其他平台为 Control（不要填写 <code>Mod</code>）。通过顶部菜单<strong>「查看 → 命令面板」</strong>或 <kbd>Ctrl+Shift+P</kbd> 打开命令面板，插件命令按插件名称分组显示；建议保留菜单入口以避免快捷键冲突。</p>
+<p>快捷键仅在应用窗口活动时生效；<code>Ctrl</code> 在 macOS 自动映射为 Command、其他平台为 Control（不要填写 <code>Mod</code>）。通过顶部菜单<strong>「查看 → 命令面板」</strong>或 <kbd>Ctrl+Shift+P</kbd> 打开命令面板，插件命令以「插件名: 标题」显示（空检索时按「最近使用 / 其他命令」分组）；建议保留菜单入口以避免冲突。</p>
 <h2 id="menus">menus</h2>
 <p>将命令放到指定操作区域。必要字段：<code>id, title, location, command</code>。</p>
 <pre><code class="language-json">{ &quot;menus&quot;: [{ &quot;id&quot;: &quot;review-message&quot;, &quot;title&quot;: &quot;检查这条消息&quot;, &quot;location&quot;: &quot;message.actions&quot;, &quot;command&quot;: &quot;review&quot;, &quot;scope&quot;: &quot;session&quot; }] }

@@ -94,7 +94,7 @@
     </tr>
     <tr>
       <td class="nowrap"><code>Git</code></td>
-      <td>查看差异、按文件暂存或对未暂存文件逐块放弃更改、生成 AI 提交说明与查看泳道图（见 <a href="dev-workspace.html#git-scm">Git 源代码管理</a>）</td>
+      <td>查看差异、按文件暂存或在列表视图对未暂存文件逐块放弃更改、生成 AI 提交说明与查看泳道图（见 <a href="dev-workspace.html#git-scm">Git 源代码管理</a>）</td>
     </tr>
     <tr>
       <td class="nowrap">首页 / 网页与文件标签<span class="cell-sub">按需打开</span></td>
@@ -111,7 +111,7 @@
   <li><strong>模型选择器与安全模式</strong>：输入栏工具栏提供模型选择器（切换对话模型或图像模型）与权限下拉框（显示「安全模式 / 标准模式 / 完全访问」，详见 <a href="config-security.html">安全模式与策略规则</a>）。切至图像模型时，工具栏自动隐藏权限下拉框、「对话偏好」齿轮与「AI 润色」。</li>
   <li><strong>「对话偏好」弹窗</strong>：对话模式下点齿轮图标打开，内含 5 项控件——<strong>「本会话记忆」</strong>（三态下拉：本会话开启 / 本会话关闭 / 恢复默认）、<strong>「思考档位」</strong>（<code>Off</code> / <code>Low</code> / <code>High</code> / <code>Max</code>）、<strong>「显示思考」</strong>开关、<strong>「代码索引」</strong>状态/建库按钮（建索引 / 索引中… / 已建立 / 重试 / 重新读取）与<strong>「安全模式」</strong>下拉框（详见 <a href="config-workbench.html#session-overrides">会话级覆盖偏好</a>）。</li>
   <li><strong>输入 <code>/</code> 附加扩展资源</strong>：对话模式下键入 <code>/</code> 按顺序选择<strong>「技能」「MCP 服务」「知识库」</strong>附加到本轮（图像模式下禁用 <code>/</code>）。</li>
-  <li><strong>输入 <code>@</code> 精准引用</strong>：对话模式下键入 <code>@</code> 覆盖 6 类候选——<strong>「当前附件」「历史图片」「文件与目录」「协作 Agent」「内置工具包」「插件工具包」</strong>；图像模式下 <code>@</code> 仅展示图片候选（最多附 4 张参考图）。也可通过附件入口上传本地图片与文档。</li>
+  <li><strong>输入 <code>@</code> 精准引用</strong>：对话模式下键入 <code>@</code> 覆盖 6 类候选——<strong>「当前附件」「历史图片」「文件与目录」「协作 Agent」「内置工具包」「插件工具包」</strong>（空关键词时文件默认展示前 3 条，输入关键词实时筛选；可用 <code>@agent</code> / <code>@智能体</code> 仅筛选协作 Agent）；图像模式下 <code>@</code> 仅展示图片候选（最多附 4 张参考图）。也可通过附件入口上传本地图片与文档。</li>
 </ul>
 
 <h3 id="prompt-polish">内置「AI 润色」</h3>
@@ -162,6 +162,6 @@
     <strong>终端验证与排障</strong>：改动落盘后，切到右侧「终端」页签（<kbd>Ctrl</kbd>+<kbd>`</kbd>）或让 AI 运行类型检查与测试。遇到报错日志时，直接在终端右键「添加到当前会话」把日志发给 AI 定位，同时在右侧「工作区」只读预览相关文件。
   </li>
   <li>
-    <strong>Git 审查与提交</strong>：验证通过后，切到右侧「Git」页签逐文件查看差异；未暂存文件如需放弃局部改动可展开变更块逐块放弃，确认无误后按文件暂存、生成 AI 提交说明并提交。若想保留当前结论对比另一套方案，可在回复底部发起对话分支（见 <a href="collaboration.html">对话分支、下一步建议与交付</a>）。
+    <strong>Git 审查与提交</strong>：验证通过后，切到右侧「Git」页签逐文件查看差异；未暂存文件如需放弃局部改动可切到列表视图展开变更块逐块放弃，确认无误后按文件暂存、生成 AI 提交说明并提交。若想保留当前结论对比另一套方案，可在回复底部发起对话分支（见 <a href="collaboration.html">对话分支、下一步建议与交付</a>）。
   </li>
 </ol>

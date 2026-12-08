@@ -15,7 +15,7 @@
   <ol>
     <li><strong><code>~/.aether/aether.json</code> 的 <code>env</code> 块</strong>：仅支持白名单内的非密钥变量，改完后前往「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。</li>
     <li><strong>项目根目录 <code>.env</code> 文件</strong>：桌面端启动内置引擎时会读取当前项目根目录的 <code>.env</code>（不会覆盖已有系统环境变量），改完重启引擎生效。</li>
-    <li><strong>操作系统环境变量</strong>：改完需重启整个 Aether 桌面应用生效；独立 CLI 在当前终端 <code>export</code> / <code>$env:</code> 后直接运行即可生效。</li>
+    <li><strong>操作系统环境变量</strong>：改完需重启整个 Aether 桌面应用生效；独立 CLI 在当前终端 <code>export</code> / <code>$env:</code> 后直接运行即可生效（注：桌面内置宿主会强制覆盖 <code>AETHER_ENGINE_HOST</code> / <code>PORT</code> / <code>WORKSPACE_ROOT</code> / <code>ENCRYPTION_KEY</code> / <code>AETHER_INSTANCE_TOKEN</code> 及打包版 <code>QA_LOG_DIR</code>）。</li>
   </ol>
 </div>
 
@@ -167,7 +167,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code>ENCRYPTION_KEY</code></td>
       <td class="nowrap">需 64 位 Hex</td>
-      <td>AES-256-GCM 凭据加密主密钥（32 字节）；生产部署必须显式配置，长度不符直接拒绝启动</td>
+      <td>AES-256-GCM 凭据加密主密钥（32 字节）；未设置时带告警回退开发默认值，设置但长度不符时拒绝启动，生产部署必须显式配置</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_INSTANCE_TOKEN</code><br><code>AETHER_API_KEY</code></td>
@@ -226,13 +226,13 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     </tr>
     <tr>
       <td>通道基址与密钥</td>
-      <td>OpenAI 默认官方端点<br>Ollama 默认 <code>localhost:11434</code></td>
-      <td><code>OPENAI_*</code>、<code>ANTHROPIC_*</code>、<code>DEEPSEEK_*</code>、<code>OLLAMA_BASE_URL</code>、<code>GEMINI_API_KEY</code>、<code>DASHSCOPE_API_KEY</code>、<code>QWEN_API_KEY</code>（DeepSeek 基址仅在设置展示默认提示；桌面用户推荐在「设置 → 工作区 → 模型」录入）</td>
+      <td>OpenAI / DeepSeek 默认官方端点<br>Ollama 默认 <code>localhost:11434</code></td>
+      <td><code>OPENAI_*</code>、<code>ANTHROPIC_*</code>、<code>DEEPSEEK_*</code>（<code>DEEPSEEK_BASE_URL</code> 运行默认 <code>https://api.deepseek.com</code>）、<code>OLLAMA_BASE_URL</code>、<code>GEMINI_API_KEY</code>、<code>DASHSCOPE_API_KEY</code>、<code>QWEN_API_KEY</code>；桌面用户推荐在「设置 → 工作区 → 模型」录入</td>
     </tr>
     <tr>
       <td>DeepSeek 专有项</td>
       <td>自动思考 <code>true</code><br>强度 <code>medium</code></td>
-      <td><code>DEEPSEEK_AUTO_THINKING</code>、<code class="code-wrap">DEEPSEEK_THINKING_EFFORT</code>、<code class="code-wrap">DEEPSEEK_DEFAULT_JSON_MODE</code>、<code class="code-wrap">DEEPSEEK_INCLUDE_STREAM_USAGE</code>、<code class="code-wrap">DEEPSEEK_LOG_CACHE_HITS</code></td>
+      <td><code>DEEPSEEK_AUTO_THINKING</code>、<code class="code-wrap">DEEPSEEK_THINKING_EFFORT</code>、<code class="code-wrap">DEEPSEEK_DEFAULT_JSON_MODE</code>、<code class="code-wrap">DEEPSEEK_INCLUDE_STREAM_USAGE</code>、<code class="code-wrap">DEEPSEEK_LOG_CACHE_HITS</code>（当前仅作配置项记录，暂未由默认模型工厂从环境变量读取）</td>
     </tr>
     <tr>
       <td><code>REASONING_EFFORT</code><br><code>OSM_MODE</code></td>
@@ -290,7 +290,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code class="code-wrap">KNOWLEDGE_DATA_DIR</code><br><code class="code-wrap">KNOWLEDGE_OCR_LANGUAGE</code><br><code class="code-wrap">KNOWLEDGE_PDF_OCR_PAGES</code></td>
       <td>独立库<br><code>eng+chi_sim</code><br><code>3</code> 页</td>
-      <td>知识库存储目录与图片/PDF OCR 语言和页数上限（另支持 <code class="code-wrap">KNOWLEDGE_DB_USE_SHARED</code>）</td>
+      <td>知识库 SQLite <strong>文件路径</strong>（非目录）与图片/PDF OCR 语言和页数上限（另支持 <code class="code-wrap">KNOWLEDGE_DB_USE_SHARED</code>）</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_CRON_ENABLED</code><br><code>SKILLS_ROOT</code><br><code>MCP_CONFIG_PATH</code><br><code>BASH_PATH</code><br><code class="code-wrap">WEB_SEARCH_SERVER</code></td>
@@ -305,7 +305,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code>LOG_LEVEL</code><br><code>QA_LOG_ENABLED</code><br><code>QA_LOG_DIR</code></td>
       <td><code>info</code> / <code>false</code><br><code>./logs/qa</code></td>
-      <td>主日志级别（CLI 子进程默认 <code>warn</code>）与对话 QA 日志开关及目录（重启引擎生效）</td>
+      <td>主日志级别（CLI 子进程默认 <code>warn</code>）与对话 QA 日志开关及目录；<code>QA_LOG_ENABLED</code> 经设置接口支持热更新，其余两项需重启引擎生效</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_ENABLE_GPU</code></td>
@@ -395,7 +395,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code>--no-tools</code><br><code>--show-thinking</code><br><code>--json</code></td>
       <td>布尔开关</td>
-      <td>禁用工具调用、在标准错误流输出思考增量、或让 <code>models</code> 与 <code>models export</code> 以 JSON 格式输出</td>
+      <td>禁用工具调用、在标准错误流输出思考增量、或以 JSON 格式输出（<code>models</code> / <code>models export</code> 输出 JSON 对象，单次 <code>chat -p --json</code> 逐行输出 SSE 事件；退出码：<code>0</code> 成功、<code>1</code> 运行失败、<code>2</code> 参数错误）</td>
     </tr>
     <tr>
       <td><code>--instance-token</code><br><code>--api-key</code></td>

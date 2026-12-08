@@ -98,7 +98,7 @@ function emptyTimeline(): MediaTimelineState {
 }
 
 function normalizedTimelineValue(field: 'width' | 'height' | 'fps', value: number): number {
-  if (field === 'fps') return Math.min(60, Math.max(1, Math.round(value || 30)))
+  if (field === 'fps') return Math.min(60, Math.max(12, Math.round(value || 30)))
   const [fallback, max] = field === 'width' ? [1280, 1920] : [720, 1080]
   return Math.min(max, Math.max(160, Math.round((value || fallback) / 2) * 2))
 }
@@ -1329,7 +1329,7 @@ export function CanvasMediaWorkflow({
                   <button type="button" className="btn btn--sm" disabled={mutationBusy} onClick={() => void addNode('video')} data-testid="add-node-video">+ 视频镜头</button>
                   <button type="button" className="btn btn--sm" disabled={mutationBusy} onClick={() => void addNode('narration')} data-testid="add-node-narration">+ 旁白配音</button>
                   <button type="button" className="btn btn--sm" disabled={mutationBusy} onClick={() => void addNode('transcription')} data-testid="add-node-transcription">+ 音频转写</button>
-                  <button type="button" className="btn btn--sm" disabled={mutationBusy} onClick={() => void addNode('film')} data-testid="add-node-film">+ 成片节点</button>
+                  <button type="button" className="btn btn--sm" disabled={mutationBusy} onClick={() => void addNode('film')} data-testid="add-node-film">+ 成片合成</button>
                   <button type="button" className="btn btn--sm btn--primary canvas-workflow__save-btn" disabled={mutationBusy} onClick={() => void commitCurrentGraph()} data-testid="save-media-graph">
                     {saving ? <Spinner size={12} /> : null} 保存执行图
                   </button>
@@ -1342,7 +1342,7 @@ export function CanvasMediaWorkflow({
 
                 {nodes.length === 0 ? (
                   <div className="canvas-workflow__empty-card">
-                    <span>点击上方按钮添加「分镜」「静帧」「视频镜头」「旁白配音」或「成片节点」，即可搭建可执行短片流程。</span>
+                    <span>点击上方按钮添加「分镜」「静帧」「视频镜头」「旁白配音」「音频转写」或「成片合成」，即可搭建可执行短片流程。</span>
                   </div>
                 ) : (
                   <div className="canvas-workflow__nodes">
@@ -1483,7 +1483,7 @@ export function CanvasMediaWorkflow({
                       <span>帧率 (fps)</span>
                       <input
                         type="number"
-                        min={1}
+                        min={12}
                         max={60}
                         value={timeline.fps || ''}
                         onChange={e => updateTimelineSettings({ fps: Number(e.currentTarget.value) })}

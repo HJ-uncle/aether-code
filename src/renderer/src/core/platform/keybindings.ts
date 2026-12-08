@@ -101,10 +101,11 @@ export function getDefaultKeybinding(command: string): string | undefined {
   return bindings.find((item) => item.command === command)?.key
 }
 
-/** 把 key 串转成展示串（'ctrl+shift+p' → 'Ctrl+Shift+P'） */
+/** 把 key 串转成展示串（Windows/Linux: 'Ctrl+Shift+P'，macOS: 'Cmd+Shift+P'） */
 export function formatKeybinding(key: string): string {
   const { ctrl, alt, shift, key: name } = parseKeybinding({ key, command: '' }).parts
-  return [ctrl ? 'Ctrl' : '', alt ? 'Alt' : '', shift ? 'Shift' : '', name.toUpperCase()]
+  const isMac = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac')
+  return [ctrl ? (isMac ? 'Cmd' : 'Ctrl') : '', alt ? 'Alt' : '', shift ? 'Shift' : '', name.toUpperCase()]
     .filter(Boolean)
     .join('+')
 }
