@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
+import { RESULT_IMAGE_UNAVAILABLE_MESSAGE } from '@shared/ipc'
 import { readResultImage, readResultImageThumbnail, requestOrThrow } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { subscribeSessionPreview, sessionPreviewRevision } from '@renderer/core/workbench/preview-request'
@@ -102,6 +103,9 @@ interface CachedThumbnail extends ResultImageThumbnail { url?: string; users: nu
 const thumbnails = new Map<string, CachedThumbnail>()
 const authorizedThumbnails = new Map<string, string>()
 const inflightThumbnails = new Map<string, Promise<CachedThumbnail>>()
+// 「成果不可用」是引擎侧终态：撤销不会随重试恢复。记录后同一引擎源内不再
+// 重复请求，避免组件每次挂载都触发一轮 404；显式重试才清标记再试一次。
+const unavailableThumbnails = new Set<string>()
 let thumbnailBytes = 0, thumbnailSource = -1, thumbnailReads = 0
 const thumbnailQueue = new Set<() => void>()
 
@@ -149,11 +153,13 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
     for (const [k, entry] of thumbnails) evictThumbnail(k, entry)
     authorizedThumbnails.clear()
     inflightThumbnails.clear()
+    unavailableThumbnails.clear()
     thumbnailSource = source
   }
   const access = authorizedThumbnails.get(key)
   const hit = access && cachedThumbnail(access)
   if (hit) return hit
+  if (unavailableThumbnails.has(key)) throw new Error(RESULT_IMAGE_UNAVAILABLE_MESSAGE)
   if (!fetchMissing) return undefined
   const contentKey = JSON.stringify([source, result.sessionId, item.mimeType, item.size, item.sha256.replace(/^sha256:/i, '').toLowerCase()])
   let pending = inflightThumbnails.get(key)
@@ -176,6 +182,9 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
         mimeType: item.mimeType,
         sha256: item.sha256,
         size: item.size
+      }).catch(error => {
+        if (error instanceof Error && error.message === RESULT_IMAGE_UNAVAILABLE_MESSAGE) unavailableThumbnails.add(key)
+        throw error
       })
       assertFresh()
       const shared = cachedThumbnail(contentKey)
@@ -258,6 +267,7 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
   }, [key, source, ownerSource, attempt, fetchMissing, current, item.mimeType])
   const retry = useCallback(() => {
     authorizedThumbnails.delete(key)
+    unavailableThumbnails.delete(key)
     setAttempt(n => n + 1)
   }, [key])
   const settled = current && loaded?.key === key && loaded.attempt === attempt ? loaded : undefined

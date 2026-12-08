@@ -8,6 +8,7 @@ import { managementRequestSignal } from './request-timeout'
 import { engineTransportFailure } from './request-error'
 import { generateMainImageThumbnail, MAX_THUMBNAIL_OUTPUT_BYTES } from '../image-thumbnail'
 import { MAX_FINAL_RESULT_ASSET_BYTES } from '../../shared/final-result'
+import { RESULT_IMAGE_UNAVAILABLE_MESSAGE } from '../../shared/ipc'
 import type { EngineRequestInput, EngineRequestResult, EngineResultImageInput, EngineUploadInput, ImageThumbnailResult } from '../../shared/ipc'
 
 function buildQuery(query: EngineRequestInput['query']): string {
@@ -212,6 +213,14 @@ function isLegacyMissingThumbnailRoute(status: number, contentType: string, text
   return false
 }
 
+/**
+ * 成果被撤回后读取缩略图会稳定 404，这是预期状态而非故障。
+ * IPC 层据此把异常转成返回值，避免 Electron 对每次 reject 打印堆栈。
+ */
+export function isResultImageUnavailable(error: unknown): error is Error {
+  return error instanceof Error && error.message === RESULT_IMAGE_UNAVAILABLE_MESSAGE
+}
+
 export async function readResultImageThumbnail(input: EngineResultImageInput, ownerSignal: AbortSignal): Promise<ImageThumbnailResult> {
   if (!input?.expectedEngine || ![input.sessionId, input.runId, input.assetId].every(value =>
     typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\u0000-\u001f\u007f]/.test(value)) ||
@@ -266,7 +275,7 @@ export async function readResultImageThumbnail(input: EngineResultImageInput, ow
     const parsed = JSON.parse(errorText) as { message?: unknown } | null
     if (typeof parsed?.message === 'string' && parsed.message.trim()) message = parsed.message.trim()
   } catch { /* ignore */ }
-  if (response.status === 404) throw new Error('成果图片不可用或已撤回')
+  if (response.status === 404) throw new Error(RESULT_IMAGE_UNAVAILABLE_MESSAGE)
   throw new Error(message || `缩略图加载失败（HTTP ${response.status}）`)
 }
 
