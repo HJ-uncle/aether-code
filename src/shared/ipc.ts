@@ -690,6 +690,20 @@ export interface ImageThumbnailResult {
   thumbHeight: number
 }
 
+/**
+ * 缩略图读取的失败信封。成果被撤回/过期是预期状态，主进程用返回值而非 reject
+ * 表达它，避免 Electron 对每个被拒绝的 handler 打印堆栈；预加载层再还原成异常。
+ */
+export interface ImageThumbnailUnavailable {
+  unavailable: true
+  message: string
+}
+
+/** 主进程与渲染层共用的「成果已撤回/不可用」终态消息：渲染层据此识别并停止重试。 */
+export const RESULT_IMAGE_UNAVAILABLE_MESSAGE = '成果图片不可用或已撤回'
+
+export type ResultImageThumbnailResult = ImageThumbnailResult | ImageThumbnailUnavailable
+
 /** A user-initiated save retains the original engine and session binding. */
 export interface EngineFileSaveInput {
   expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>

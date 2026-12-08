@@ -40,6 +40,7 @@ import type {
   EngineWorkspaceImageThumbnailInput,
   EngineResultImageInput,
   ImageThumbnailResult,
+  ResultImageThumbnailResult,
   RemoteAttachmentInput,
   RemoteAttachmentResult,
   EngineRequestResult,
@@ -263,8 +264,13 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.engineReadWorkspaceImageThumbnail, input),
     readResultImage: (input: EngineResultImageInput): Promise<Uint8Array<ArrayBuffer>> =>
       ipcRenderer.invoke(IPC.invoke.engineReadResultImage, input),
-    readResultImageThumbnail: (input: EngineResultImageInput): Promise<ImageThumbnailResult> =>
-      ipcRenderer.invoke(IPC.invoke.engineReadResultImageThumbnail, input),
+    readResultImageThumbnail: async (input: EngineResultImageInput): Promise<ImageThumbnailResult> => {
+      const result: ResultImageThumbnailResult = await ipcRenderer.invoke(IPC.invoke.engineReadResultImageThumbnail, input)
+      // The main process reports expected "asset revoked" states as data so it
+      // does not log a handler stack; restore the rejection the renderer expects.
+      if ('unavailable' in result) throw new Error(result.message)
+      return result
+    },
     saveWorkspaceFile: (input: EngineFileSaveInput): Promise<EngineFileSaveResult> =>
       ipcRenderer.invoke(IPC.invoke.engineSaveWorkspaceFile, input),
     authorizeMediaAsset: (input: EngineMediaAuthorizeInput): Promise<EngineMediaAuthorizeResult> =>

@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { assertWindowsImageRuntimeFiles } from './image-runtime-files.mjs'
 import { prepareWindowsToolchains } from './prepare-windows-toolchains.mjs'
 import { verifyWindowsToolchains } from './verify-windows-toolchains.mjs'
+import { withFsRetry } from './fs-retry.mjs'
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const tempParent = join(appRoot, '.e2e-tmp', 'toolchains')
@@ -99,7 +100,7 @@ const nodeInfo = JSON.parse(run(nodeSource, ['-p', 'JSON.stringify({node:process
 if (nodeInfo.platform !== 'win32' || nodeInfo.arch !== 'x64' || nodeInfo.electron || Number(nodeInfo.node.split('.')[0]) < 22) fail('A standalone Windows x64 Node >=22 is required')
 
 // Only this generated directory may be replaced. Realpath containment is checked before deletion.
-if (existsSync(target)) { assertChild(realpathSync(stageParent), realpathSync(target)); rmSync(target, { recursive: true, force: true }) }
+if (existsSync(target)) { assertChild(realpathSync(stageParent), realpathSync(target)); withFsRetry(() => rmSync(target, { recursive: true, force: true })) }
 mkdirSync(target, { recursive: true })
 copyTree(join(engineRoot, 'dist'), join(target, 'dist'), (file, rel) =>
   !rel.split(sep).includes('__tests__') && !/\.(?:test|spec)\./.test(rel) && !/\.map$|\.d\.ts$/.test(rel))

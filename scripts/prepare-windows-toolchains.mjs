@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { withFsRetry } from './fs-retry.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const lock = JSON.parse(readFileSync(new URL('windows-toolchains.lock.json', import.meta.url), 'utf8'))
@@ -97,8 +98,8 @@ export async function prepareWindowsToolchains() {
     writeFileSync(join(appTools, 'toolchains.json'), JSON.stringify({ platform: 'win32-x64', ...lock }, null, 2) + '\n')
     // Node belongs to the paired engine; Python and Git remain available when a user switches engine versions.
     ownedDir(dirname(toolsTarget))
-    removeOwned(toolsTarget)
-    renameSync(appTools, toolsTarget)
+    // 删除与改名放在同一次重试里：上一次尝试可能只清掉了一半旧目录，重试时需先补删再改名。
+    withFsRetry(() => { removeOwned(toolsTarget); renameSync(appTools, toolsTarget) })
     return { nodeDir, nodeBinary: join(nodeDir, 'node.exe'), pythonDir: join(toolsTarget, 'python'), gitDir: join(toolsTarget, 'git'), cleanup() { removeOwned(work) } }
   } catch (error) {
     removeOwned(work)

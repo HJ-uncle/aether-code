@@ -510,7 +510,16 @@ export class EngineHost extends EventEmitter {
   ): Promise<EngineMeta> {
     const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(5000)])
     const meta = await probeEngineMeta(baseUrl, requestSignal, buildId, startupStage => this.patch({ startupStage }))
-    const headers = await this.prepareRequestHeaders(baseUrl)
+    let headers: Record<string, string>
+    try {
+      headers = await this.prepareRequestHeaders(baseUrl)
+    } catch (error) {
+      // 账号会话续期是可选叠加：离线、账号服务异常或登录已过期都不能让本机引擎
+      // 起不来，否则一次过期登录会永久卡死本机引擎。账号状态已由账号服务发布为
+      // expired/offline，用户可稍后重新登录；这里退回仅带实例令牌的握手。
+      logger.warn(`账号会话校验失败，改用实例令牌继续握手：${error instanceof Error ? error.message : String(error)}`)
+      headers = engineHeaders(this.instanceToken)
+    }
     await probeEngineTools(baseUrl, requestSignal, headers, false, () => this.patch({ startupStage: 'tools' }))
     return meta
   }

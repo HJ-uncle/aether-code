@@ -29,7 +29,7 @@ import type {
   StreamStartResult,
   TerminalCreateInput
 } from '../shared/ipc'
-import { engineRequest, engineUpload, readResultImage, readResultImageThumbnail } from './engine/client'
+import { engineRequest, engineUpload, isResultImageUnavailable, readResultImage, readResultImageThumbnail } from './engine/client'
 import { cancelRemoteAttachmentUpload, uploadRemoteAttachment } from './engine/upload-remote-attachment'
 import { saveWorkspaceFile } from './engine/save-workspace-file'
 import { authorizeMediaAsset, saveMediaAsset } from './engine/media-stream'
@@ -471,8 +471,16 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     const controller = new AbortController()
     const closed = (): void => controller.abort(new Error('读取缩略图的窗口已关闭'))
     event.sender.once('destroyed', closed)
-    try { return await readResultImageThumbnail(input, controller.signal) }
-    finally { event.sender.removeListener('destroyed', closed) }
+    try {
+      return await readResultImageThumbnail(input, controller.signal)
+    } catch (error) {
+      // Revoked/expired assets are an expected state. Electron logs a stack for
+      // every rejected ipcMain handler, so report this one as data instead.
+      if (isResultImageUnavailable(error)) return { unavailable: true, message: error.message }
+      throw error
+    } finally {
+      event.sender.removeListener('destroyed', closed)
+    }
   })
   ipcMain.handle(IPC.invoke.engineSaveWorkspaceFile, (event, input) => {
     const owner = assertTrustedRenderer(event, '成果下载')
