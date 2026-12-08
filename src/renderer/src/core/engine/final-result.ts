@@ -53,7 +53,13 @@ export function applyFinalResult(message: ChatMessage, raw: unknown): ChatMessag
   if (!result || message.role !== 'assistant' || message.runId !== result.runId ||
     message.conversationId !== result.turnId || message.run && message.run.sessionId !== result.sessionId) return message
   const previous = message.finalResult
-  if (previous && previous.publishedAt >= result.publishedAt) return message
+  if (previous && previous.publishedAt > result.publishedAt) return message
+  if (previous?.publishedAt === result.publishedAt) {
+    const nextAssets = new Set(result.items.map(item => item.assetId))
+    const cumulative = previous.items.every(item => nextAssets.has(item.assetId))
+    const mediaGrew = result.incremental === 'generated-media' && cumulative && result.items.length > previous.items.length
+    if (!mediaGrew) return message
+  }
   return { ...message, finalResult: result }
 }
 

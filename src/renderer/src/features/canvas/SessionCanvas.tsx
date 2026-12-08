@@ -18,7 +18,7 @@ import { useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail } from '
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { Dialog } from '@renderer/ui/Dialog'
 import { FinalResult as FinalResultPreview } from '../artifacts/FinalResult'
-import { canvasImageLinks, centerCamera, fitCamera, isRemovableImageFrame, isRemovableNode, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
+import { canvasImageLinks, centerCamera, fitCamera, isRemovableImageFrame, isRemovableMediaFrame, isRemovableNode, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasMediaFrame, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
 import { canvasEdgePath } from './canvas-edge'
 import { canvasCardViews, type CardView } from './canvas-viewport'
 import { CanvasMediaWorkflow } from './CanvasMediaWorkflow'
@@ -60,7 +60,7 @@ function selectMarquee(preview: Extract<Preview, { kind: 'marquee' }>): void {
   board.setSelection([...baseSelection, ...hits], hits.at(-1) ?? baseSelection.at(-1))
 }
 type CanvasMenu =
-  | { board: CanvasBoard; kind: 'single'; node: CanvasImage | CanvasImageFrame | CanvasMedia; x: number; y: number; anchor?: HTMLElement | null; seq: number }
+  | { board: CanvasBoard; kind: 'single'; node: CanvasImage | CanvasImageFrame | CanvasMediaFrame | CanvasMedia; x: number; y: number; anchor?: HTMLElement | null; seq: number }
   | { board: CanvasBoard; kind: 'multi'; x: number; y: number; seq: number }
 interface Gesture {
   id: number
@@ -274,11 +274,13 @@ function imageDetails(
     <li key={input.assetId}>{input.name}{input.sourceImage ? ' · 会话原图' : ''}</li>)}</ol> })
   else if (frame) rows.push({ label: '实际参考图', value: '未使用参考图' })
   const published = formatTimestamp(result.publishedAt)
-  if (published) rows.push({ label: '成果发布时间', value: published })
+  if (published) rows.push({ label: '成果清单更新时间', value: published })
   const answer = messages.find(message => message.id === result.assistantMessageId && message.finalResult?.sessionId === result.sessionId)
   const tool = answer && imageToolTiming(answer, item)
   const toolDuration = formatElapsedDuration(tool?.durationMs)
   if (toolDuration) rows.push({ label: tool?.batch ? '出图工具耗时（整批）' : '出图工具耗时', value: toolDuration })
+  const frameDuration = formatElapsedDuration(item.imageFrame?.durationMs)
+  if (frameDuration) rows.push({ label: '本帧请求耗时', value: <span title="从发起本帧出图请求到收齐原图并完成格式校验，不含参考图准备与写盘。">{frameDuration}</span> })
   const turn = imageTurnDetails(messages, result), duration = formatElapsedDuration(turn.durationMs)
   if (duration) rows.push({ label: '本轮耗时', value: duration })
   if (turn.tokens !== undefined) rows.push({ label: '本轮 Token',
@@ -368,11 +370,31 @@ function mediaDetails(
   return { rows, prompt, generated }
 }
 
+const mediaFrameLabel = { running: '正在生成', succeeded: '正在载入媒体', failed: '未能生成', cancelled: '已停止', interrupted: '生成已中断' } as const
+const mediaKindLabel = (kind: CanvasMediaFrame['mediaKind']): string => kind === 'video' ? '视频' : '音频'
+
+function mediaFrameDetails(node: CanvasMediaFrame): ImageDetailRow[] {
+  return [
+    { label: '类型', value: mediaKindLabel(node.mediaKind) },
+    { label: '状态', value: mediaFrameLabel[node.state] },
+    ...(node.error ? [{ label: '原因', value: node.error }] : [])
+  ]
+}
+
 function FrameContents({ node, visible, selected, onRemove }: { node: CanvasImageFrame; visible: boolean; selected: boolean; onRemove?: () => void }): JSX.Element {
   return <><div className="session-canvas__frame-body" title={node.error}>
     {node.state === 'running' || node.state === 'succeeded' ? <Spinner size={21}/> : <Icon name="image" size={22}/>}
     <span>{frameLabel[node.state]}</span>
   </div><div className="session-canvas__caption"><Icon name="image" size={14}/><span>第 {node.index} 帧</span>
+    {visible && onRemove && <RemoveButton className={selected ? undefined : 'session-canvas__more'} onRemove={onRemove} />}</div></>
+}
+
+function MediaFrameContents({ node, visible, selected, onRemove }: { node: CanvasMediaFrame; visible: boolean; selected: boolean; onRemove?: () => void }): JSX.Element {
+  const kind = mediaKindLabel(node.mediaKind), icon = node.mediaKind === 'video' ? 'video' : 'music'
+  return <><div className="session-canvas__frame-body" title={node.error}>
+    {node.state === 'running' || node.state === 'succeeded' ? <Spinner size={21}/> : <Icon name={icon} size={22}/>}
+    <span>{mediaFrameLabel[node.state]}</span>
+  </div><div className="session-canvas__caption"><Icon name={icon} size={14}/><span>{kind} · {mediaFrameLabel[node.state]}</span>
     {visible && onRemove && <RemoveButton className={selected ? undefined : 'session-canvas__more'} onRemove={onRemove} />}</div></>
 }
 
@@ -722,7 +744,7 @@ const CanvasLinks = memo(function CanvasLinks({ links, marker, register }: {
   </svg>
 })
 
-type MenuNode = CanvasImage | CanvasMedia | CanvasImageFrame
+type MenuNode = CanvasImage | CanvasMedia | CanvasImageFrame | CanvasMediaFrame
 const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZoom, selected, multiSelected, mediaReady, playback,
   register, onFocus, onOpenImage, onOpenMedia, onDecode, onMediaMeta, onRemove, onMenu, onPrepare }: {
   board: CanvasBoard; node: CanvasNode; view: CardView; frameZoom?: number; selected: boolean; multiSelected: boolean;
@@ -743,16 +765,20 @@ const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZo
     const rect = anchor.getBoundingClientRect()
     onMenu(node, rect.left, rect.bottom + 3, anchor)
   }
-  const canSingleMenu = node.kind === 'image' || node.kind === 'media' || (node.kind === 'image-frame' && isRemovableImageFrame(node))
+  const canSingleMenu = node.kind === 'image' || node.kind === 'media' ||
+    (node.kind === 'image-frame' && isRemovableImageFrame(node)) || (node.kind === 'media-frame' && isRemovableMediaFrame(node))
   const groupMenu = multiSelected && selected
   const style: CSSProperties & { '--canvas-zoom'?: number } = {
     left: node.x, top: node.y, width: node.width, height: node.height, '--canvas-zoom': frameZoom
   }
   return <article ref={saveElement} className={`session-canvas__node${selected ? ' is-selected' : ''}`} style={style} role="group" tabIndex={visible ? 0 : -1}
     aria-label={node.kind === 'image' ? `图片：${node.result.items[0].name}` : node.kind === 'image-frame' ? `第 ${node.index} 帧：${frameLabel[node.state]}`
-      : node.kind === 'media' ? `${node.mediaKind === 'video' ? '视频' : '音频'}：${node.result.items[0].name}` : '便签'}
+      : node.kind === 'media-frame' ? `${mediaKindLabel(node.mediaKind)}：${mediaFrameLabel[node.state]}`
+        : node.kind === 'media' ? `${node.mediaKind === 'video' ? '视频' : '音频'}：${node.result.items[0].name}` : '便签'}
     aria-description={node.kind === 'image' ? imageSourceDescription(node) : undefined} data-canvas-node={node.kind} data-node-id={node.id} data-canvas-lod={lod}
-    data-media-kind={node.kind === 'media' ? node.mediaKind : undefined}
+    data-media-kind={node.kind === 'media' || node.kind === 'media-frame' ? node.mediaKind : undefined}
+    data-media-tool-id={node.kind === 'media-frame' ? node.toolCallId : undefined}
+    data-media-status={node.kind === 'media-frame' ? node.state : undefined}
     data-frame-index={node.kind === 'image-frame' ? node.index : node.kind === 'image' ? node.result.items[0].imageFrame?.index : undefined}
     data-frame-status={node.kind === 'image-frame' ? node.state : node.kind === 'image' && node.result.items[0].imageFrame ? 'succeeded' : undefined}
     data-image-role={node.kind === 'image' ? node.input ? 'input' : 'output' : undefined}
@@ -773,7 +799,9 @@ const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZo
       onOpen={() => onOpenImage(node.id)} onDecode={onDecode} onRemove={remove} onMenu={openMenu} />
       : node.kind === 'image-frame' ? (view.visibility > 0 && <FrameContents node={node} visible={visible} selected={selected && !multiSelected && visible}
         onRemove={isRemovableImageFrame(node) ? remove : undefined} />)
-        : (view.visibility > 0 || editingNote) && <NoteContents board={board} node={node} selected={selected && !multiSelected && visible} visible={visible}
+        : node.kind === 'media-frame' ? (view.visibility > 0 && <MediaFrameContents node={node} visible={visible} selected={selected && !multiSelected && visible}
+          onRemove={isRemovableMediaFrame(node) ? remove : undefined} />)
+          : (view.visibility > 0 || editingNote) && <NoteContents board={board} node={node} selected={selected && !multiSelected && visible} visible={visible}
           onRemove={remove} onPrepare={onPrepare} />)}
   </article>
 })
@@ -938,8 +966,9 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const multiSelected = selectedIds.length >= 2
   const menuTarget = menu?.board === board && menu.kind === 'single'
-    ? state.nodes.find((n): n is CanvasImage | CanvasImageFrame | CanvasMedia =>
-      n.id === menu.node.id && (n.kind === 'image' || n.kind === 'media' || (n.kind === 'image-frame' && isRemovableImageFrame(n))))
+    ? state.nodes.find((n): n is CanvasImage | CanvasImageFrame | CanvasMediaFrame | CanvasMedia =>
+      n.id === menu.node.id && (n.kind === 'image' || n.kind === 'media' ||
+        (n.kind === 'image-frame' && isRemovableImageFrame(n)) || (n.kind === 'media-frame' && isRemovableMediaFrame(n))))
     : undefined
   if (menu?.board === board && (menu.kind === 'multi' ? !multiSelected : !menuTarget)) setMenu(null)
 
@@ -1242,7 +1271,8 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
         if (bounds) { event.preventDefault(); event.stopPropagation(); setShortcutsOpen(false); setMenu({ board, kind: 'multi', x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
         return
       }
-      if (node && (node.kind === 'image' || node.kind === 'media' || (node.kind === 'image-frame' && isRemovableImageFrame(node)))) {
+      if (node && (node.kind === 'image' || node.kind === 'media' ||
+        (node.kind === 'image-frame' && isRemovableImageFrame(node)) || (node.kind === 'media-frame' && isRemovableMediaFrame(node)))) {
         const bounds = nodeElement(node.id)?.getBoundingClientRect()
         if (bounds) { event.preventDefault(); event.stopPropagation(); setShortcutsOpen(false); setMenu({ board, kind: 'single', node, x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
         return
@@ -1308,7 +1338,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   }
   const { models } = useModels()
   const selectedNode = selectedIds.length === 1 ? state.nodes.find(n => n.id === selectedIds[0]) : undefined
-  const inspect = selectedNode?.kind === 'image-frame' || selectedNode?.kind === 'image' || selectedNode?.kind === 'media' ? selectedNode : undefined
+  const inspect = selectedNode?.kind === 'image-frame' || selectedNode?.kind === 'media-frame' || selectedNode?.kind === 'image' || selectedNode?.kind === 'media' ? selectedNode : undefined
   const inspectMediaJobId = inspect?.kind === 'media' ? inspect.result.items[0].mediaJobId : undefined
   const inspectJobKey = inspectMediaJobId ? JSON.stringify([source, sessionId, inspectMediaJobId]) : ''
   const inspectJobEntry = mediaReady && inspectJobKey ? jobCache[inspectJobKey] : undefined
@@ -1331,8 +1361,9 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   }, [inspectMediaJobId, inspectJobKey, sessionId, source, mediaReady])
 
   const inspectSize = inspect?.kind === 'image' ? imageMeasures.known.get(imageKey(inspect)) : undefined
-  const imageDetailsList = useMemo(() => inspect && inspect.kind !== 'media' ? imageDetails(inspect, inspectSize, messages, models) : [],
-    [inspect, inspectSize, messages, models])
+  const imageDetailsList = useMemo(() => inspect && (inspect.kind === 'image' || inspect.kind === 'image-frame')
+    ? imageDetails(inspect, inspectSize, messages, models) : [], [inspect, inspectSize, messages, models])
+  const mediaFrameDetailsList = useMemo(() => inspect?.kind === 'media-frame' ? mediaFrameDetails(inspect) : [], [inspect])
   const mediaInspectInfo = useMemo(() => inspect?.kind === 'media'
     ? mediaDetails(inspect, mediaMeta[mediaItemKey(inspect)], inspectJobEntry?.job, messages, models)
     : undefined, [inspect, mediaMeta, inspectJobEntry?.job, messages, models])
@@ -1439,7 +1470,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       <div ref={world} className="session-canvas__world">
         <CanvasLinks links={links} marker={marker} register={registerEdge} />
         {state.nodes.map(node => <CanvasNodeCard key={node.id} board={board} node={node} view={cardViews.get(node.id) ?? EMPTY_CARD_VIEW}
-          frameZoom={node.kind === 'image-frame' ? state.camera.zoom : undefined} selected={selectedSet.has(node.id)}
+          frameZoom={node.kind === 'image-frame' || node.kind === 'media-frame' ? state.camera.zoom : undefined} selected={selectedSet.has(node.id)}
           multiSelected={multiSelected && selectedSet.has(node.id)} mediaReady={mediaReady} playback={playback} register={registerNode}
           onFocus={focusNode} onOpenImage={openImage} onOpenMedia={openMedia} onDecode={onDecode} onMediaMeta={onMediaMeta}
           onRemove={remove} onMenu={openMenu} onPrepare={onPrepare} />)}
@@ -1461,6 +1492,16 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
           loading={inspectJobEntry?.status === 'loading'}
           details={mediaInspectInfo?.rows ?? []}
           text={mediaInspectInfo?.prompt}
+          panelRef={inspector}
+          onClose={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }} />
+      ) : inspect.kind === 'media-frame' ? (
+        <CanvasPromptInspector
+          key={inspect.id}
+          title={`${mediaKindLabel(inspect.mediaKind)}提示词与详情`}
+          detailsLabel={`${mediaKindLabel(inspect.mediaKind)}详情`}
+          details={mediaFrameDetailsList}
+          text={inspect.prompt}
+          emptyPromptText={`这个${mediaKindLabel(inspect.mediaKind)}生成任务没有保存可核对的提示词。`}
           panelRef={inspector}
           onClose={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }} />
       ) : (
@@ -1512,7 +1553,8 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       const target = menuTarget
       if (!target) return null
       return <ContextMenu key={menu.seq} x={menu.x} y={menu.y} anchor={menu.anchor ?? null}
-        ariaLabel={target.kind === 'image' ? '画布图片操作' : target.kind === 'media' ? (target.mediaKind === 'video' ? '画布视频操作' : '画布音频操作') : '画布帧操作'}
+        ariaLabel={target.kind === 'image' ? '画布图片操作' : target.kind === 'media' || target.kind === 'media-frame'
+          ? (target.mediaKind === 'video' ? '画布视频操作' : '画布音频操作') : '画布帧操作'}
         onClose={() => setMenu(null)}
         items={target.kind === 'image' ? [
           { id: 'attach', label: '加入会话', icon: <Icon name="plus" size={15} />, onSelect: () => { void onAttach(target.result) } },

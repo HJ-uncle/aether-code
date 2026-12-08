@@ -9,7 +9,7 @@ export interface ImageSourceAttachment { messageId: string; attachmentId: string
 export function isImageSourceAttachment(raw: unknown): raw is ImageSourceAttachment {
   return record(raw) && Object.keys(raw).length === 2 && identity(raw.messageId) && identity(raw.attachmentId) && raw.messageId.length <= 512 && raw.attachmentId.length <= 4096
 }
-export interface ImageFramePublication { index: number; prompt: string; inputAssetIds: string[] }
+export interface ImageFramePublication { index: number; prompt: string; inputAssetIds: string[]; durationMs?: number }
 export interface FinalResultItem {
   /** The dispatched prompt and ordered input snapshots for this output alone. */
   imageFrame?: ImageFramePublication
@@ -30,6 +30,8 @@ export interface FinalResultItem {
   /** Session media asset backing streaming playback for generated video/audio (> 32 MiB safe). */
   mediaAssetId?: string
   mediaJobId?: string
+  /** Exact ordinary-chat invocation that produced this media, including during replay. */
+  toolCallId?: string
   durationMs?: number
   width?: number
   height?: number
@@ -46,6 +48,8 @@ export interface FinalResult {
   schemaVersion: 1
   /** The engine created an original image for this turn. */
   presentation?: 'generated-image'
+  /** Verified per-file media publication, before the root's final delivery. */
+  incremental?: 'generated-media'
   sessionId: string
   turnId: string
   runId: string
@@ -104,6 +108,8 @@ export function normalizeFinalResult(value: unknown): FinalResult | undefined {
           typeof f.prompt !== 'string' || !f.prompt.trim() || f.prompt.length > 32000 || !Array.isArray(f.inputAssetIds) ||
           f.inputAssetIds.length > maxInputsPerFrame || !f.inputAssetIds.every(identity) || new Set(f.inputAssetIds).size !== f.inputAssetIds.length) return undefined
         indices.add(f.index); imageFrame = { index: f.index, prompt: f.prompt, inputAssetIds: [...f.inputAssetIds] }
+        if (f.durationMs !== undefined && (typeof f.durationMs !== 'number' || !Number.isFinite(f.durationMs) || f.durationMs <= 0)) return undefined
+        if (typeof f.durationMs === 'number') imageFrame.durationMs = f.durationMs
       } else if (!inputs) {
         unframedCount += 1
         if (unframedCount > 64) return undefined
@@ -111,6 +117,7 @@ export function normalizeFinalResult(value: unknown): FinalResult | undefined {
       if (inputs && item.kind !== 'image') return undefined
       if (item.mediaAssetId !== undefined && !identity(item.mediaAssetId)) return undefined
       if (item.mediaJobId !== undefined && !identity(item.mediaJobId)) return undefined
+      if (item.toolCallId !== undefined && !identity(item.toolCallId)) return undefined
       for (const metric of ['durationMs', 'width', 'height'] as const) {
         const val = item[metric]
         if (val !== undefined && (typeof val !== 'number' || !Number.isFinite(val) || val < 0)) return undefined
@@ -120,6 +127,7 @@ export function normalizeFinalResult(value: unknown): FinalResult | undefined {
         sha256: item.sha256, assetId: item.assetId, kind: item.kind as FinalResultItem['kind'],
         ...(item.mediaAssetId ? { mediaAssetId: String(item.mediaAssetId) } : {}),
         ...(item.mediaJobId ? { mediaJobId: String(item.mediaJobId) } : {}),
+        ...(item.toolCallId ? { toolCallId: String(item.toolCallId) } : {}),
         ...(typeof item.durationMs === 'number' ? { durationMs: item.durationMs } : {}),
         ...(typeof item.width === 'number' ? { width: item.width } : {}),
         ...(typeof item.height === 'number' ? { height: item.height } : {}),
@@ -152,6 +160,7 @@ export function normalizeFinalResult(value: unknown): FinalResult | undefined {
       ...(raw.imageHostModel !== undefined ? { imageHostModel: raw.imageHostModel.trim() } : {})
     }
   }
-  return { schemaVersion: 1, ...(value.presentation === 'generated-image' ? { presentation: value.presentation } : {}), sessionId: value.sessionId, turnId: value.turnId, runId: value.runId,
+  return { schemaVersion: 1, ...(value.presentation === 'generated-image' ? { presentation: value.presentation } : {}),
+    ...(value.incremental === 'generated-media' ? { incremental: value.incremental } : {}), sessionId: value.sessionId, turnId: value.turnId, runId: value.runId,
     assistantMessageId: value.assistantMessageId, text: value.text, items, ...(imageInputs?.length ? { imageInputs } : {}), ...(imageModel ? { imageModel } : {}), publishedAt: value.publishedAt }
 }

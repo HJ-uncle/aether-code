@@ -86,12 +86,12 @@ function imageGenerationReceipt(message: ChatMessage, item: FinalResultItem): To
   return tools.length === 1 ? tools[0] : undefined
 }
 
-export function imageToolTiming(message: ChatMessage, item: FinalResultItem): { durationMs: number; batch: boolean } | undefined {
+export function imageToolTiming(message: ChatMessage, item: FinalResultItem): { durationMs: number; frameDurationMs?: number; batch: boolean } | undefined {
   const receipt = imageGenerationReceipt(message, item)
   const duration = receipt?.durationMs
   if (!receipt || duration === undefined || !Number.isFinite(duration) || duration <= 0) return undefined
   const frames = objectFromJson(receipt.args)?.frames
-  return { durationMs: duration, batch: Array.isArray(frames) && frames.length > 1 }
+  return { durationMs: duration, ...(item.imageFrame?.durationMs !== undefined ? { frameDurationMs: item.imageFrame.durationMs } : {}), batch: Array.isArray(frames) && frames.length > 1 }
 }
 
 export function imageTurnDetails(messages: readonly ChatMessage[], result: FinalResult): {
@@ -200,6 +200,80 @@ export interface MediaReceiptMetadata {
   operation?: string
   toolDurationMs?: number
   params?: Record<string, unknown>
+}
+
+export type CanvasMediaToolState = 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
+export interface CanvasMediaTool {
+  runId: string
+  turnId: string
+  toolCallId: string
+  mediaKind: 'video' | 'audio'
+  state: CanvasMediaToolState
+  prompt?: string
+  error?: string
+  receipt: ToolActivity
+}
+
+const mediaToolNames = {
+  video: new Set(['generate_video', 'create_video', 'video_generation']),
+  audio: new Set(['generate_audio', 'generate_music', 'text_to_speech', 'generate_speech', 'audio_generation'])
+}
+const mediaToolSucceeded = (tool: ToolActivity): boolean => tool.state === 'done' && !tool.error && tool.metadata?.success !== false
+
+/** Ordinary chat tools only: child work and the separate media workflow have their own ownership. */
+export function canvasMediaTools(messages: readonly ChatMessage[], sessionId: string): CanvasMediaTool[] {
+  const result: CanvasMediaTool[] = []
+  for (const message of messages) {
+    if (message.role !== 'assistant' || message.run?.sessionId && message.run.sessionId !== sessionId) continue
+    const runId = message.runId ?? message.run?.runId, turnId = message.conversationId ?? message.run?.turnId
+    if (!runId || !turnId || message.run && (message.run.runId !== runId || message.run.turnId !== turnId)) continue
+    for (const tool of message.tools) {
+      if (tool.subagent || tool.subagentRef || tool.hidden) continue
+      const mediaKind = mediaToolNames.video.has(tool.name) ? 'video' : mediaToolNames.audio.has(tool.name) ? 'audio' : undefined
+      if (!mediaKind) continue
+      let state: CanvasMediaToolState = mediaToolSucceeded(tool) ? 'succeeded' : tool.state === 'cancelled' ? 'cancelled'
+        : tool.state === 'interrupted' ? 'interrupted' : tool.state === 'error' || tool.state === 'unknown' ? 'failed' : 'running'
+      if (state === 'running' || state === 'succeeded') {
+        if (message.run?.status === 'cancelled') state = 'cancelled'
+        else if (message.run?.status === 'interrupted') state = 'interrupted'
+        else if (message.run?.status === 'failed' || message.run?.status === 'succeeded') state = 'failed'
+      }
+      const args = objectFromJson(tool.args)
+      const rawPrompt = mediaKind === 'audio'
+        ? (typeof args?.text === 'string' ? args.text : typeof args?.prompt === 'string' ? args.prompt : typeof args?.script === 'string' ? args.script : undefined)
+        : (typeof args?.prompt === 'string' ? args.prompt : undefined)
+      const prompt = rawPrompt && rawPrompt.length <= 32_000 ? rawPrompt.trim() || undefined : undefined
+      const runError = typeof message.run?.error === 'string' ? message.run.error : message.run?.error?.message
+      const error = state === 'failed' || state === 'interrupted'
+        ? tool.error || (mediaToolSucceeded(tool) ? '工具已结束，未收到已发布媒体。' : tool.result) || runError || '媒体生成未完成。'
+        : state === 'cancelled' ? '媒体生成已停止。' : undefined
+      result.push({ runId, turnId, toolCallId: tool.id, mediaKind, state, receipt: tool, ...(prompt ? { prompt } : {}), ...(error ? { error } : {}) })
+    }
+  }
+  return result
+}
+
+/** A missing receipt can only fall back to an unambiguous, successful call in this run. */
+export function mediaPublicationToolCallId(tools: readonly CanvasMediaTool[], result: FinalResult, item: FinalResultItem): string | undefined {
+  if (item.toolCallId) return tools.some(tool => tool.runId === result.runId && tool.turnId === result.turnId && tool.toolCallId === item.toolCallId)
+    ? item.toolCallId : undefined
+  const candidates = tools.filter(tool => tool.runId === result.runId && tool.turnId === result.turnId &&
+    (tool.receipt.state === 'running' || mediaToolSucceeded(tool.receipt)) && (publishedMediaKindOf(item) === tool.mediaKind))
+  const exact = candidates.filter(tool => {
+    const source = tool.receipt
+    const output = source && objectFromJson(source.result)
+    if (item.mediaJobId && output?.jobId === item.mediaJobId) return true
+    if (item.mediaAssetId && (output?.assetId === item.mediaAssetId || output?.mediaAssetId === item.mediaAssetId)) return true
+    if (output?.path && samePath(output.path, item.path)) return true
+    return !!source && [...(source.change ? [source.change] : []), ...(source.changes ?? [])]
+      .some(change => change.kind === 'write' && change.status !== 'reverted' && samePath(change.path, item.path))
+  })
+  if (exact.length === 1) return exact[0].toolCallId
+  return exact.length || candidates.length !== 1 ? undefined : candidates[0].toolCallId
+}
+
+function publishedMediaKindOf(item: FinalResultItem): 'video' | 'audio' | undefined {
+  return item.mimeType.startsWith('video/') ? 'video' : item.mimeType.startsWith('audio/') ? 'audio' : undefined
 }
 
 function findMediaToolReceipt(

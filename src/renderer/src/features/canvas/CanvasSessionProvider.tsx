@@ -14,7 +14,7 @@ import type { SessionController } from '../sessions/session-presentation'
 import { getSessionState } from '../sessions/state'
 import { openAppSettings } from '../settings/app-settings-navigation'
 import type { RootRun } from '@shared/root-run'
-import { legacyImagePrompt } from './legacy-image-prompts'
+import { canvasMediaTools, legacyImagePrompt } from './legacy-image-prompts'
 import { type CanvasBoard, CanvasPublicationHistory, sessionCanvasBoard } from './canvas-board'
 
 interface CanvasActions {
@@ -51,13 +51,14 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
   const publicationHistory = useMemo(() => board && sessionId ? new CanvasPublicationHistory(sessionId) : null, [board, sessionId, source])
   const seenPlans = useMemo(() => new Map<string, number>(), [board])
   useLayoutEffect(() => {
-    if (!board || !publicationHistory || !controller.historyReady || !current()) return
+    if (!board || !publicationHistory || !controller.historyReady || !current() || !sessionId) return
     const runs = new Map<string, RootRun>()
     for (const message of controller.messages) {
       const run = message.run
       if (!run?.imageBatch || run.sessionId !== sessionId || (runs.get(run.runId)?.version ?? -1) >= run.version) continue
       runs.set(run.runId,run)
     }
+    board.syncMediaTools(canvasMediaTools(controller.messages, sessionId))
     if (publicationHistory.observe(controller.messages)) board.syncPublications(publicationHistory)
     for (const run of runs.values()) if (run.imageBatch && seenPlans.get(run.runId) !== run.version) {
       board.syncFrames(run.runId, run.imageBatch, run.status !== 'running' && run.status !== 'waiting'); seenPlans.set(run.runId, run.version)

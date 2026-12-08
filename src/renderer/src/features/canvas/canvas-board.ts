@@ -1,6 +1,7 @@
 import type { ImageBatch, ImageBatchFrame } from '../../../../shared/root-run'
 import { imageInputsForItem, isGeneratedImageOutput, isImageSourceAttachment, normalizeFinalResult, type FinalResult, type FinalResultItem, type ImageSourceAttachment } from '../../../../shared/final-result'
 import { publishedMediaFormat, publishedMediaKind, type PublishedMediaFormat } from '../artifacts/final-result-preview-format'
+import { mediaPublicationToolCallId, type CanvasMediaTool, type CanvasMediaToolState } from './legacy-image-prompts'
 
 export interface CanvasPoint { x: number; y: number }
 interface Size { width: number; height: number }
@@ -20,13 +21,24 @@ export interface CanvasImageFrame extends CanvasBox, ImageBatchFrame { kind: 'im
 export function isRemovableImageFrame(node: Pick<CanvasImageFrame, 'state'>): boolean {
   return node.state === 'failed' || node.state === 'cancelled' || node.state === 'skipped'
 }
+export interface CanvasMediaFrame extends CanvasBox {
+  kind: 'media-frame'
+  runId: string
+  toolCallId: string
+  mediaKind: 'video' | 'audio'
+  state: CanvasMediaToolState
+  prompt?: string
+  error?: string
+}
+export const isRemovableMediaFrame = (node: Pick<CanvasMediaFrame, 'state'>): boolean => node.state === 'failed' || node.state === 'cancelled' || node.state === 'interrupted'
 export function isRemovableNode(node: CanvasNode): boolean {
-  return node.kind !== 'image-frame' || isRemovableImageFrame(node)
+  return node.kind === 'image-frame' ? isRemovableImageFrame(node) : node.kind === 'media-frame' ? isRemovableMediaFrame(node) : true
 }
 interface MediaReference { result: FinalResult; format: PublishedMediaFormat; mediaKind: 'video' | 'audio' }
 export interface CanvasMedia extends CanvasBox, MediaReference { kind: 'media' }
-export type CanvasNode = CanvasNote | CanvasImage | CanvasImageFrame | CanvasMedia
+export type CanvasNode = CanvasNote | CanvasImage | CanvasImageFrame | CanvasMediaFrame | CanvasMedia
 const frameKey = (runId: string, index: number): string => 'frame:' + index + ':' + runId
+const mediaFrameKey = (runId: string, toolCallId: string): string => 'media-frame:' + runId + ':' + toolCallId
 interface CanvasSnapshot {
   nodes: readonly CanvasNode[]
   camera: CanvasCamera
@@ -885,6 +897,7 @@ export class CanvasBoard {
   private discarded = false
   private readFailed = false
   private projection: CanvasPublicationHistory | null = null
+  private mediaTools: readonly CanvasMediaTool[] = []
   private previewCache?: { nodes: readonly CanvasNode[]; images: readonly CanvasImage[] }
   private timer?: ReturnType<typeof setTimeout>
   get unsaved(): boolean { return this.dirty }
@@ -920,7 +933,7 @@ export class CanvasBoard {
     try {
       const payload = {
         v: 1,
-        nodes: state.nodes.filter(n => n.kind !== 'image-frame'),
+        nodes: state.nodes.filter(n => n.kind !== 'image-frame' && n.kind !== 'media-frame'),
         camera: state.camera,
         manualCamera: state.manualCamera,
         hiddenImages: state.hiddenImages,
@@ -958,7 +971,7 @@ export class CanvasBoard {
     }
   }
   discard(): void {
-    this.discarded = true; this.dirty = false; this.projection = null; this.previewCache = undefined; this.framePositions.clear()
+    this.discarded = true; this.dirty = false; this.projection = null; this.mediaTools = []; this.previewCache = undefined; this.framePositions.clear()
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
   }
@@ -1018,6 +1031,39 @@ export class CanvasBoard {
     if (revision <= this.consumedReveal || revision !== this.snapshot().reveal) return false
     this.consumedReveal = revision
     return true
+  }
+  syncMediaTools(tools: readonly CanvasMediaTool[]): void {
+    this.mediaTools = tools
+    const state = this.snapshot()
+    if (this.readFailed || this.discarded) return
+    let nodes = [...state.nodes]
+    const hidden = new Set(state.hiddenImages)
+    let changed = false, added = false
+    for (const tool of tools) {
+      const id = mediaFrameKey(tool.runId, tool.toolCallId), index = nodes.findIndex(node => node.kind === 'media-frame' && node.id === id)
+      const published = nodes.some(node => node.kind === 'media' && node.result.runId === tool.runId &&
+        mediaPublicationToolCallId(tools, node.result, node.result.items[0]) === tool.toolCallId)
+      if (published || hidden.has(id)) {
+        if (index >= 0) { nodes.splice(index, 1); changed = true }
+        continue
+      }
+      const old = nodes[index] as CanvasMediaFrame | undefined
+      if (old) {
+        if (old.state !== tool.state || old.prompt !== tool.prompt || old.error !== tool.error) {
+          nodes[index] = { ...old, state: tool.state, prompt: tool.prompt, error: tool.error }; changed = true
+        }
+      } else if (nodes.length < MAX_CANVAS_NODES) {
+        const dimensions = mediaBoxSize(tool.mediaKind), remembered = this.framePositions.get(id)
+        const point = remembered ?? this.freePoint(dimensions, undefined, nodes)
+        nodes.push({ kind: 'media-frame', id, runId: tool.runId, toolCallId: tool.toolCallId, mediaKind: tool.mediaKind,
+          state: tool.state, ...dimensions, ...point, ...(tool.prompt ? { prompt: tool.prompt } : {}), ...(tool.error ? { error: tool.error } : {}) })
+        changed = true; added = true
+      }
+    }
+    if (!changed) return
+    const pruned = pruneSelection(state, nodes)
+    this.update({ nodes, ...(pruned.selection !== state.selection || !sameIds(pruned.selectedIds, state.selectedIds) ? pruned : {}),
+      ...(added && !state.manualCamera && !state.selection ? { reveal: state.reveal + 1, fitLineageOnReveal: state.reveal + 1 } : {}) }, false)
   }
   /** Pending cards come from the live or restored run. Only published originals belong in local storage. */
   syncFrames(runId: string, batch: ImageBatch, terminal = false): void {
@@ -1294,12 +1340,21 @@ export class CanvasBoard {
       if (hidden.has(key) || placed.has(key)) continue
       const ref = mediaReference(result, item, this.sessionId)
       if (!ref) continue
-      if (nodes.length >= MAX_CANVAS_NODES) { omittedMedia++; continue }
       const savedMedia = droppedMedia.get(key)
+      const toolCallId = mediaPublicationToolCallId(this.mediaTools, result, item)
+      const frameIndex = toolCallId ? nodes.findIndex(node => node.kind === 'media-frame' && node.id === mediaFrameKey(result.runId, toolCallId)) : -1
+      const frame = frameIndex >= 0 ? nodes[frameIndex] as CanvasMediaFrame : undefined
       const nextMedia = savedMedia && sameAssetContent(savedMedia.result.items[0], ref.result.items[0])
         ? { kind: 'media' as const, id: savedMedia.id, x: savedMedia.x, y: savedMedia.y, width: savedMedia.width, height: savedMedia.height, ...ref }
+        : frame ? { kind: 'media' as const, id: frame.id, x: frame.x, y: frame.y,
+          ...mediaBoxSize(ref.mediaKind, { width: item.width, height: item.height }), ...ref }
         : this.mediaNode(ref, nodes)
-      nodes.push(nextMedia); placed.add(key)
+      if (frame) { nodes[frameIndex] = nextMedia; this.framePositions.delete(frame.id) }
+      else {
+        if (nodes.length >= MAX_CANVAS_NODES) { omittedMedia++; continue }
+        nodes.push(nextMedia)
+      }
+      placed.add(key)
     }
     const changed = nodes.length !== state.nodes.length || nodes.some((node, i) => state.nodes[i] !== node)
     if (!changed && state.omittedImages === omittedImages && state.omittedMedia === omittedMedia) { if (hadPreview) this.notify(); return }
@@ -1397,7 +1452,7 @@ export class CanvasBoard {
       const point = updates.get(node.id)
       if (!point || !finite(point.x) || !finite(point.y) || (node.x === point.x && node.y === point.y)) return node
       changed = true
-      if (node.kind === 'image-frame') this.rememberFramePosition(node.id, point)
+      if (node.kind === 'image-frame' || node.kind === 'media-frame') this.rememberFramePosition(node.id, point)
       return { ...node, x: point.x, y: point.y }
     })
     if (changed) this.update({ nodes: next, manualCamera: true })
@@ -1425,7 +1480,7 @@ export class CanvasBoard {
     const removedSet = new Set(items.map(item => item.node.id))
     const hidden = new Set(state.hiddenImages)
     for (const { node } of items) {
-      if (node.kind === 'image-frame') { hidden.add(node.id); this.framePositions.delete(node.id) }
+      if (node.kind === 'image-frame' || node.kind === 'media-frame') { hidden.add(node.id); this.framePositions.delete(node.id) }
       if (node.kind === 'media') hidden.add(mediaNodeKey(node))
       if (node.kind === 'image') {
         hidden.add(locatorKey(node.result.runId, node.result.items[0].assetId))
@@ -1449,7 +1504,7 @@ export class CanvasBoard {
     const seenImages = state.nodes.filter((n): n is CanvasImage => n.kind === 'image')
     for (const { node, index } of saved.items) {
       let restored = node
-      if (node.kind === 'image-frame') {
+      if (node.kind === 'image-frame' || node.kind === 'media-frame') {
         if (seenIds.has(node.id)) continue
       } else if (node.kind === 'media') {
         const key = mediaNodeKey(node), known = this.projection?.observedResult(node.result.assistantMessageId)
@@ -1506,7 +1561,7 @@ export class CanvasBoard {
     this.removed = null
     const hidden = new Set(state.hiddenImages)
     for (const { restored } of restorable) {
-      if (restored.kind === 'image-frame') { hidden.delete(restored.id); this.rememberFramePosition(restored.id, { x: restored.x, y: restored.y }) }
+      if (restored.kind === 'image-frame' || restored.kind === 'media-frame') { hidden.delete(restored.id); this.rememberFramePosition(restored.id, { x: restored.x, y: restored.y }) }
       if (restored.kind === 'media') hidden.delete(mediaNodeKey(restored))
       if (restored.kind === 'image') {
         hidden.delete(locatorKey(restored.result.runId, restored.result.items[0].assetId))
@@ -1535,7 +1590,7 @@ export class CanvasBoard {
     const arranged = nodes.map(node => {
       const point = positions.get(node.id)
       if (!point) return node
-      if (node.kind === 'image-frame') this.rememberFramePosition(node.id, point)
+      if (node.kind === 'image-frame' || node.kind === 'media-frame') this.rememberFramePosition(node.id, point)
       return { ...node, x: point.x, y: point.y }
     })
     this.update({ nodes: arranged, manualCamera: true })

@@ -1,7 +1,7 @@
 /** Real Electron: Office/PDF and MP4 cards, video playback and seeking, byte-exact downloads, and a large image gallery.
  * Other incidental files remain in the immutable manifest without becoming delivery cards. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
-import { createServer } from 'node:http'
+import { createServer, type ServerResponse } from 'node:http'
 import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -25,7 +25,7 @@ const title = '最终交付附件列表', now = Date.now() - 10_000
 const names = { tiny: '透明像素.png', landscape: '横向设计稿.png', portrait: '竖向长图.png', broken: '损坏图片.png',
   xlsx: '项目明细.xlsx', docx: '项目说明.docx', pptx: '项目汇报.pptx', pdf: '交付摘要.pdf', mp4: '分镜样片', brokenMp4: '损坏的分镜.mp4',
   canvasMp4: '最终镜头.mp4', canvasWav: '分镜旁白.wav', alternateWav: '第二段旁白.wav',
-  retryMp4: '重试镜头.mp4', retryWav: '重试旁白.wav' }
+  retryMp4: '重试镜头.mp4', retryWav: '重试旁白.wav', chatMp4: '普通对话镜头.mp4', chatWav: '普通对话旁白.wav' }
 const otherSession = { sessionId: 'work-media-neighbor', title: '另一个会话', lastAt: now - 1000, messageCount: 1 }
 const officeIds = ['xlsx', 'docx', 'pptx', 'pdf'] as const
 const nonOfficeIds = ['tiny', 'landscape', 'portrait', 'broken'] as const
@@ -61,6 +61,10 @@ const run: RootRun = { schemaVersion: 1, runId: 'final-delivery-run', sessionId,
   userMessageId: 'final-delivery-user', assistantMessageId: 'final-delivery-answer', seq: 1, version: 2,
   status: 'succeeded', modelId, pending: [], workspacePaths: [], createdAt: now, updatedAt: now + 100, finishedAt: now + 100 }
 let result: FinalResult, app: ElectronApplication | undefined, page: Page, fixture = '', downloadDirectory = ''
+// This test-local tail can exercise ordinary-chat tools without changing the
+// delivery history shared by the rest of this serial suite.
+let mediaHistoryTail: EngineHistoryRow[] = [], liveMediaHistory = false
+const openStreams = new Set<ServerResponse>()
 const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 
@@ -114,7 +118,8 @@ function history(id: string): EngineHistoryRow[] {
   if (id === otherSession.sessionId) return [{ id: 'other-request', role: 'user', content: otherSession.title, createdAt: otherSession.lastAt, conversationId: 'other-turn' }]
   return id !== sessionId ? [] : [
     { id: run.userMessageId, role: 'user', content: title, createdAt: now, conversationId: run.turnId, metadata: { rootRunId: run.runId } },
-    { id: run.assistantMessageId, role: 'assistant', content: result.text, createdAt: now + 100,
+    ...mediaHistoryTail,
+    { id: run.assistantMessageId, role: 'assistant', content: result.text, createdAt: now + 1000,
       conversationId: run.turnId, metadata: { rootRunId: run.runId, finalResult: result } }
   ]
 }
@@ -188,14 +193,22 @@ const server = createServer((request, response) => { void (async () => {
       conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })), messages: rows,
       loadedTurnIds: users.map(row => row.id), revision: 'final-delivery-history', mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' })); return
   }
-  if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
+  if (path === '/api/v1/chat/stream') {
+    if (liveMediaHistory && id === sessionId) {
+      response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+      response.flushHeaders(); openStreams.add(response); response.once('close', () => openStreams.delete(response)); return
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return
+  }
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'f'.repeat(64)}`, protocolVersion: 1,
       toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'final-delivery-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '交付测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
-    : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
-      history: rows, projection: [], run: matching, runs: matching ? [matching] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
-    : path === '/api/v1/chat/status' ? { running: false, finished: true, run: matching, lastEventId: null }
+    : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id,
+      source: liveMediaHistory && id === sessionId ? 'live' : 'persisted', eventId: liveMediaHistory && id === sessionId ? 'media-live:1' : null,
+      finished: !(liveMediaHistory && id === sessionId), history: rows, projection: [], run: matching, runs: matching ? [matching] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
+    : path === '/api/v1/chat/status' ? { running: liveMediaHistory && id === sessionId, finished: !(liveMediaHistory && id === sessionId), run: matching,
+      lastEventId: liveMediaHistory && id === sessionId ? 'media-live:1' : null }
     : path === '/api/v1/chat/runs' ? { runs: matching ? [matching] : [] }
     : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: 2 }, otherSession]
@@ -378,8 +391,8 @@ function wavClip(frequency = 440): Buffer {
   return bytes
 }
 
-function mediaItem(id: 'mp4' | 'brokenMp4' | 'canvasMp4' | 'canvasWav' | 'alternateWav' | 'retryMp4' | 'retryWav', bytes: Buffer): FinalResultItem {
-  const audio = id === 'canvasWav' || id === 'alternateWav' || id === 'retryWav'
+function mediaItem(id: 'mp4' | 'brokenMp4' | 'canvasMp4' | 'canvasWav' | 'alternateWav' | 'retryMp4' | 'retryWav' | 'chatMp4' | 'chatWav', bytes: Buffer): FinalResultItem {
+  const audio = id === 'canvasWav' || id === 'alternateWav' || id === 'retryWav' || id === 'chatWav'
   const name = names[id], mimeType = audio ? 'audio/x-wav' : 'video/mp4', kind = 'file'
   assets.set(id, { name, bytes, mimeType, kind })
   return { id, assetId: id, name, kind, mimeType,
@@ -651,6 +664,130 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect.poll(() => existsSync(target) ? readFileSync(target) : null).toEqual(bytes)
       expect(reads.filter(id => id === 'brokenMp4')).toEqual(['brokenMp4'])
     } finally { result = originalResult }
+  })
+
+  test('普通对话音视频工具从生成占位逐件原位发布，失败停止可见且重载不复活占位', async () => {
+    await closeWorkspace()
+    const originalResult = result, originalRunStatus = run.status
+    const video = { ...mediaItem('chatMp4', Buffer.from('Synthetic video bytes; playback is not required.')), toolCallId: 'video-call' }
+    const audio = { ...mediaItem('chatWav', wavClip()), toolCallId: 'audio-call' }
+    const identity = { rootRunId: run.runId, turnId: run.turnId }
+    const toolRows = (videoReceipt: EngineHistoryRow, audioReceipt: EngineHistoryRow): EngineHistoryRow[] => [
+      { id: 'chat-video-call-row', role: 'assistant', content: '', createdAt: now + 200, conversationId: run.turnId,
+        metadata: { ...identity, status: 'running' }, toolCall: { id: 'video-call', name: 'generate_video', args: { prompt: '一段普通对话视频' } } },
+      videoReceipt,
+      { id: 'chat-audio-call-row', role: 'assistant', content: '', createdAt: now + 400, conversationId: run.turnId,
+        metadata: { ...identity, status: 'running' }, toolCall: { id: 'audio-call', name: 'generate_audio', args: { text: '一段普通对话旁白' } } },
+      audioReceipt
+    ]
+    const running = (id: string, createdAt: number): EngineHistoryRow => ({ id: `${id}-running`, role: 'tool', toolCallId: id,
+      content: '', createdAt, conversationId: run.turnId, metadata: { ...identity, status: 'running' } })
+    const done = (id: string, createdAt: number): EngineHistoryRow => ({ id: `${id}-done`, role: 'tool', toolCallId: id,
+      content: '生成完成', createdAt, conversationId: run.turnId, success: true, metadata: identity })
+    const canvas = canvasRegion(page)
+    const node = (id: string): Locator => canvas.locator(`[data-node-id=${JSON.stringify(`media-frame:${run.runId}:${id}`)}]`)
+    const placement = async (id: string): Promise<{ id: string; x: string | null; y: string | null }> => {
+      const card = node(id)
+      await expect(card).toBeVisible()
+      return { id: (await nodeId(card)), x: await card.evaluate(el => el.style.left), y: await card.evaluate(el => el.style.top) }
+    }
+    const readsFor = (item: FinalResultItem): string[] => reads.filter(id => id === item.assetId)
+    const waitForChat = async (): Promise<void> => {
+      await expect(page.getByRole('article', { name: 'AI 回复', exact: true }).last()).toContainText(result.text)
+    }
+    const reloadCanvas = async (): Promise<void> => { await page.reload(); await waitForChat(); await showCanvas(page) }
+    const refreshCanvas = async (): Promise<void> => {
+      await page.getByRole('region', { name: '会话历史' }).getByRole('button', { name: otherSession.title, exact: true }).click()
+      await page.getByRole('region', { name: '会话历史' }).getByRole('button', { name: title, exact: true }).click()
+      await waitForChat()
+      await showCanvas(page)
+    }
+    try {
+      run.status = 'running'
+      liveMediaHistory = true
+      mediaHistoryTail = toolRows(running('video-call', now + 300), running('audio-call', now + 500))
+      result = { ...originalResult, presentation: undefined, items: [] }
+      await reloadCanvas()
+      const videoPlaceholder = canvas.getByRole('group', { name: '视频：正在生成', exact: true })
+      const audioPlaceholder = canvas.getByRole('group', { name: '音频：正在生成', exact: true })
+      await expect(videoPlaceholder).toHaveAttribute('data-media-tool-id', 'video-call')
+      await expect(videoPlaceholder).toHaveAttribute('data-media-status', 'running')
+      await expect(audioPlaceholder).toHaveAttribute('data-media-tool-id', 'audio-call')
+      await expect(audioPlaceholder).toHaveAttribute('data-media-status', 'running')
+      await expect(canvas.locator('[data-canvas-node="media-frame"]')).toHaveCount(2)
+      await expect(videoPlaceholder).not.toContainText('%')
+      await expect(audioPlaceholder).not.toContainText('%')
+      const videoPlacement = await placement('video-call'), audioPlacement = await placement('audio-call')
+      expect(readsFor(video)).toEqual([]); expect(readsFor(audio)).toEqual([])
+
+      await videoPlaceholder.focus()
+      await expect(videoPlaceholder).toHaveClass(/is-selected/)
+      result = { ...result, items: [video] }
+      await refreshCanvas()
+      const publishedVideo = canvas.getByRole('group', { name: `视频：${video.name}`, exact: true })
+      await expect(publishedVideo).toHaveAttribute('data-canvas-node', 'media')
+      await expect(publishedVideo).toHaveClass(/is-selected/)
+      await expect(publishedVideo.getByRole('button', { name: `预览 ${video.name}`, exact: true })).toBeEnabled()
+      await expect(audioPlaceholder).toHaveAttribute('data-media-status', 'running')
+      await expect(canvas.locator('[data-canvas-node="media-frame"]')).toHaveCount(1)
+      expect(await placement('video-call')).toEqual(videoPlacement)
+      expect(readsFor(video)).toEqual([video.assetId]); expect(readsFor(audio)).toEqual([])
+
+      result = { ...result, items: [video, audio] }
+      await refreshCanvas()
+      const publishedAudio = canvas.getByRole('group', { name: `音频：${audio.name}`, exact: true })
+      const player = canvas.getByLabel(`画布音频：${audio.name}`, { exact: true })
+      await expect(publishedAudio).toHaveAttribute('data-canvas-node', 'media')
+      await expect(player).toBeAttached()
+      await expect.poll(() => player.evaluate(el => (el as HTMLAudioElement).duration)).toBeCloseTo(2, 1)
+      await expect(canvas.locator('[data-canvas-node="media-frame"]')).toHaveCount(0)
+      expect(await placement('video-call')).toEqual(videoPlacement)
+      expect(await placement('audio-call')).toEqual(audioPlacement)
+      expect(readsFor(audio)).toEqual([audio.assetId])
+
+      mediaHistoryTail = toolRows(
+        { id: 'video-call-failed', role: 'tool', toolCallId: 'video-call', content: '测试：视频生成失败',
+          createdAt: now + 600, conversationId: run.turnId, error: '测试：视频生成失败', metadata: { ...identity, status: 'failed' } },
+        { id: 'audio-call-cancelled', role: 'tool', toolCallId: 'audio-call', content: '测试：用户停止音频生成',
+          createdAt: now + 700, conversationId: run.turnId, metadata: { ...identity, status: 'cancelled' } }
+      )
+      result = { ...result, items: [] }
+      await refreshCanvas()
+      const failed = canvas.getByRole('group', { name: '视频：未能生成', exact: true })
+      const stopped = canvas.getByRole('group', { name: '音频：已停止', exact: true })
+      await expect(failed).toHaveAttribute('data-media-status', 'failed')
+      await expect(failed.locator('[title="测试：视频生成失败"]')).toBeVisible()
+      await expect(stopped).toHaveAttribute('data-media-status', 'cancelled')
+      await expect(canvas.locator('[data-canvas-node="media"]')).toHaveCount(0)
+      expect(await nodeId(failed)).toBe(videoPlacement.id)
+      expect(await nodeId(stopped)).toBe(audioPlacement.id)
+
+      mediaHistoryTail = toolRows(done('video-call', now + 800), done('audio-call', now + 900))
+      result = { ...result, items: [video, audio] }
+      run.status = originalRunStatus
+      liveMediaHistory = false
+      for (const stream of openStreams) stream.end()
+      await reloadCanvas()
+      await expect(canvas.locator('[data-canvas-node="media-frame"]')).toHaveCount(0)
+      await expect(canvas.getByRole('group', { name: `视频：${video.name}`, exact: true })).toBeVisible()
+      await expect(canvas.getByRole('group', { name: `音频：${audio.name}`, exact: true })).toBeVisible()
+      await expect(canvas.getByLabel(`画布音频：${audio.name}`, { exact: true })).toBeAttached()
+      await expect(publishedAudio.getByRole('button', { name: `播放音频：${audio.name}`, exact: true })).toBeVisible()
+      expect(await nodeId(publishedVideo)).toBe(videoPlacement.id)
+      expect(await nodeId(publishedAudio)).toBe(audioPlacement.id)
+      await expect(publishedVideo).toHaveAttribute('data-canvas-node', 'media')
+      await expect(publishedAudio).toHaveAttribute('data-canvas-node', 'media')
+    } finally {
+      mediaHistoryTail = []
+      liveMediaHistory = false
+      for (const stream of openStreams) stream.end()
+      result = originalResult
+      run.status = originalRunStatus
+      await page.reload()
+      await expect(deliveries()).toBeVisible()
+      await expect(canvas.locator('[data-media-kind]')).toHaveCount(0)
+      assets.delete(video.assetId); assets.delete(audio.assetId)
+    }
   })
 
   test('画布展示已发布的 MP4 和 WAV，支持画布内直接播放、详情查看、弹窗另存，切换会话和重启后不串原件', async ({}, info) => {

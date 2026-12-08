@@ -138,7 +138,7 @@ aether models export --from-sqlite ./data/agent.db --apply</code></pre>
     <tr>
       <td><code>--cwd &lt;目录&gt;</code></td>
       <td><code>chat</code>（无 <code>--workspace</code> 参数）</td>
-      <td>指定当前会话绑定的工作区目录，默认当前目录</td>
+      <td>指定当前会话绑定的工作区目录，默认当前目录；配合 <code>--url</code> 连接远端引擎时原样透传远端路径，不按本机路径改写</td>
     </tr>
     <tr>
       <td><code>--profile &lt;档位&gt;</code></td>
@@ -218,7 +218,7 @@ aether models export --from-sqlite ./data/agent.db --apply</code></pre>
     <tr>
       <td class="nowrap">基础与退出</td>
       <td><code>/help</code>、<code>/config [show]</code>、<code>/cancel</code>、<code>/exit</code>、<code>/quit</code>、<code>:q</code></td>
-      <td>查看帮助、检视生效配置汇总、退出 CLI 会话（<code>/cancel</code> 同为退出命令；中止正在生成的回复或工具执行请按 <kbd>Ctrl</kbd>+<kbd>C</kbd>）</td>
+      <td>查看帮助、检视生效配置汇总、检查/中止任务或退出会话（空闲时输入 <code>/cancel</code> 仅提示当前无运行中任务，不会退出 CLI；中止正在生成的回复或工具执行请按 <kbd>Ctrl</kbd>+<kbd>C</kbd>，退出请用 <code>/exit</code>、<code>/quit</code> 或 <code>:q</code>）</td>
     </tr>
     <tr>
       <td class="nowrap">模型管理</td>
@@ -233,7 +233,7 @@ aether models export --from-sqlite ./data/agent.db --apply</code></pre>
     <tr>
       <td class="nowrap">后台作业</td>
       <td><code>/jobs</code>、<code>/job &lt;jobId&gt;</code>、<code class="code-wrap">/job-output &lt;jobId&gt; [--tail]</code>、<code>/job-cancel &lt;jobId&gt;</code></td>
-      <td>列举后台作业、查单个作业状态、读取或追踪日志输出、中止运行中作业</td>
+      <td>列举后台作业、查单个作业状态、读取或追踪日志输出、中止运行中作业（缺省参数时直接输出用法提示，不会误发给模型）</td>
     </tr>
   </tbody>
 </table>

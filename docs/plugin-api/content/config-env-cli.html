@@ -37,8 +37,8 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
   </thead>
   <tbody>
     <tr>
-      <td class="nowrap">启动期锁死键<span class="cell-sub">26+ 键</span></td>
-      <td><code>AUTH_ENABLED</code>、<code>JWT_SECRET</code>、<code>ENCRYPTION_KEY</code>、<code class="code-wrap">AETHER_RUNTIME_PROFILE</code>、<code class="code-wrap">AETHER_GLOBAL_DIR</code>、<code class="code-wrap">AETHER_INSTANCE_TOKEN</code>、<code class="code-wrap">ENABLE_LONG_TERM_MEMORY</code>、<code class="code-wrap">AETHER_CRON_ENABLED</code> 等</td>
+      <td class="nowrap">启动期锁死键<span class="cell-sub">34+ 键</span></td>
+      <td><code>AUTH_ENABLED</code>、<code>JWT_SECRET</code>、<code>ENCRYPTION_KEY</code>、<code class="code-wrap">AETHER_RUNTIME_PROFILE</code>、<code class="code-wrap">AETHER_PROJECT_CONFIG_MODE</code>、<code class="code-wrap">AETHER_WORKSPACE_RUNTIME</code>、<code class="code-wrap">DEFAULT_SECURITY_MODE</code>、<code>SUBAGENT_ENABLED</code> 等</td>
       <td>仅可由启动环境或托管策略提供；运行期修改会被直接拒绝，启动同步持久化配置时也会跳过这些键</td>
     </tr>
     <tr>
@@ -187,7 +187,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code class="code-wrap">DEFAULT_SECURITY_MODE</code></td>
       <td class="nowrap"><code>standard</code></td>
-      <td>默认会话安全模式（<code>safe</code> | <code>standard</code> | <code>full-access</code>，非法值回退 <code>safe</code>）；桌面端可在「设置 → 高级 → 安全」或对话输入区「访问权限」下拉框按会话实时切换</td>
+      <td>默认会话安全模式（<code>safe</code> | <code>standard</code> | <code>full-access</code>，非法值回退 <code>safe</code>，属启动期锁死键）；未受系统托管锁定时，可在「设置 → 高级 → 安全」或对话输入区「访问权限」下拉框按会话实时切换</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_WORKSPACE_RUNTIME</code><br><code class="code-wrap">AETHER_WORKSPACE_IMAGE</code><br><code class="code-wrap">AETHER_DOCKER_BINARY</code></td>
@@ -232,7 +232,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td>DeepSeek 专有项</td>
       <td>自动思考 <code>true</code><br>强度 <code>medium</code></td>
-      <td><code>DEEPSEEK_AUTO_THINKING</code>、<code class="code-wrap">DEEPSEEK_THINKING_EFFORT</code>、<code class="code-wrap">DEEPSEEK_DEFAULT_JSON_MODE</code>、<code class="code-wrap">DEEPSEEK_INCLUDE_STREAM_USAGE</code>、<code class="code-wrap">DEEPSEEK_LOG_CACHE_HITS</code>（当前仅作配置项记录，暂未由默认模型工厂从环境变量读取）</td>
+      <td><code>DEEPSEEK_AUTO_THINKING</code>、<code class="code-wrap">DEEPSEEK_THINKING_EFFORT</code>、<code class="code-wrap">DEEPSEEK_DEFAULT_JSON_MODE</code>、<code class="code-wrap">DEEPSEEK_INCLUDE_STREAM_USAGE</code>、<code class="code-wrap">DEEPSEEK_LOG_CACHE_HITS</code>（持久化设置优先，未持久化时自动回退读取对应环境变量）</td>
     </tr>
     <tr>
       <td><code>REASONING_EFFORT</code><br><code>OSM_MODE</code></td>
@@ -275,7 +275,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code class="code-wrap">TOOL_CONCURRENCY_LIMIT</code><br><code class="code-wrap">MAX_FILE_SIZE_BYTES</code></td>
       <td><code>8</code><br><code>67108864</code><br>（64 MiB）</td>
-      <td><code class="code-wrap">TOOL_CONCURRENCY_LIMIT</code> 经环境变量/配置要求 <code>&gt;= 1</code>（通过运行期热调接口时范围限 <code>1..64</code>）；后者为单文件读取上限（重启引擎生效）。子代理并发请在「设置 → 工作区 → 模型 → 子代理执行」热调</td>
+      <td><code class="code-wrap">TOOL_CONCURRENCY_LIMIT</code> 统一约束为 <code>1..64</code> 整数（支持环境变量与运行期接口热调，超界值会被校验拒绝或收敛至该范围）；后者为单文件读取上限（重启引擎生效）。子代理并发请在「设置 → 工作区 → 模型 → 子代理执行」热调</td>
     </tr>
     <tr>
       <td><code class="code-wrap">SQLITE_CACHE_KB</code><br><code class="code-wrap">SQLITE_MMAP_BYTES</code><br><code class="code-wrap">SQLITE_BUSY_TIMEOUT_MS</code></td>
@@ -345,7 +345,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code>--cwd &lt;目录&gt;</code></td>
       <td>当前工作目录</td>
-      <td>指定会话绑定的工作区根目录</td>
+      <td>指定会话绑定的工作区根目录；配合 <code>--url</code> 连接远端引擎时按原样透传远端路径，不按本机路径改写</td>
     </tr>
     <tr>
       <td><code>--data &lt;文件&gt;</code><span class="cell-sub">别名 <code>--db</code> / <code>--data-dir</code></span></td>

@@ -166,20 +166,22 @@ test('用户上传、其他助理或会话、未知或重复凭据、已记录�
   ).toBeUndefined()
 })
 
-test('出图工具耗时绑定实际回执，多帧只报告整批耗时', () => {
+test('出图工具耗时绑定实际回执，多帧同时报告各自的请求耗时', () => {
   expect(imageToolTiming({ ...message, tools: [{ ...tool, durationMs: 250 }] }, item)).toEqual({ durationMs: 250, batch: false })
-  const first = { ...item, imageFrame: { index: 1, prompt, inputAssetIds: [] } }
+  const first = { ...item, imageFrame: { index: 1, prompt, inputAssetIds: [], durationMs: 1200 } }
   const second = { ...item, id: 'q', assetId: 'q', path: 'D:/project/生成图片/two.png',
-    imageFrame: { index: 2, prompt: 'next', inputAssetIds: [] } }
+    imageFrame: { index: 2, prompt: 'next', inputAssetIds: [], durationMs: 1800 } }
   const batch = { ...result, items: [first, second] }
   const receipt = { ...tool, result: '两帧已完成。', durationMs: 3200,
     args: JSON.stringify({ frames: [{ prompt }, { prompt: 'next' }] }),
     changes: [change, { ...change, id: 'second-write', path: second.path }] }
   const answer = { ...message, finalResult: batch, run: { ...run, startedAt: 1000, finishedAt: 11000 }, tools: [receipt] }
-  for (const frame of batch.items) expect(imageToolTiming(answer, frame)).toEqual({ durationMs: 3200, batch: true })
+  for (const frame of batch.items) expect(imageToolTiming(answer, frame)).toEqual({ durationMs: 3200, frameDurationMs: frame.imageFrame.durationMs, batch: true })
+  expect(imageToolTiming(answer, first)).toMatchObject({ frameDurationMs: 1200 })
+  expect(imageToolTiming(answer, second)).toMatchObject({ frameDurationMs: 1800 })
   expect(imageTurnDetails([answer], batch)).toMatchObject({ durationMs: 10000, tokens: undefined })
   const missing = { ...answer, tools: [{ ...receipt, changes: [change] }] }
-  expect(imageToolTiming(missing, first)).toEqual({ durationMs: 3200, batch: true })
+  expect(imageToolTiming(missing, first)).toEqual({ durationMs: 3200, frameDurationMs: 1200, batch: true })
   expect(imageToolTiming(missing, second)).toBeUndefined()
   expect(imageToolTiming({ ...answer, tools: [receipt, { ...receipt, id: 'duplicate' }] }, first)).toBeUndefined()
   expect(imageToolTiming({ ...answer, tools: [{ ...receipt, durationMs: NaN }] }, first)).toBeUndefined()

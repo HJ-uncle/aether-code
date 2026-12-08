@@ -15,7 +15,7 @@
 <ul>
   <li><strong>界面切换（仅影响当前会话，立即生效）</strong>：在对话输入框底部点击「访问权限」下拉框（或点齿轮图标进入「对话偏好 → 安全模式」），也可在「设置 → 高级 → 安全 → 会话安全模式」切换。</li>
   <li><strong>配置文件 / 环境变量（设全局默认，需重启引擎生效）</strong>：在 <code>~/.aether/aether.json</code> 写入 <code>defaultSecurityMode</code>，或设置启动环境变量 <code>DEFAULT_SECURITY_MODE</code>（支持 <code>safe</code> / <code>standard</code> / <code>full-access</code>，拼写无效时自动回退为 <code>safe</code>）。</li>
-  <li><strong>优先级与权限</strong>：当前会话在界面手动选择的模式高于全局默认配置；家庭子账号始终强制锁定 <code>safe</code>。在开启多租户鉴权的远端引擎中，切换会话安全模式需 <code>admin</code> / <code>tenant-admin</code> 角色，而切换 <code>full-access</code>、修改全局策略规则或 <code>NetworkPolicy</code> 均需 <code>admin</code> 角色。</li>
+  <li><strong>优先级与权限</strong>：当前会话在界面手动选择的模式高于全局默认配置；若系统托管 <code>settings.json</code> 锁定了 <code>defaultSecurityMode</code>，运行期切换其他模式将被拒绝；家庭子账号始终强制锁定 <code>safe</code>。在开启多租户鉴权的远端引擎中，切换会话安全模式需 <code>admin</code> / <code>tenant-admin</code> 角色，而切换 <code>full-access</code>、修改全局策略规则或 <code>NetworkPolicy</code> 均需 <code>admin</code> 角色。</li>
 </ul>
 
 <pre><code class="language-json">{
@@ -112,7 +112,7 @@
 
 <h3 id="rules-self-test">规则字段与启动自检机制</h3>
 <p>每条规则按 <code>commands &gt; commandPrefix &gt; command</code>（默认 <code>*</code>）优先级锁定目标程序（<code>commandPrefix</code> 匹配精确命令名或 <code>前缀.</code> 形式），用可选正则 <code>argPattern</code> 匹配参数，并按整数 <code>priority</code>（<code>-10000..10000</code>，默认 <code>100</code>）升序排列。</p>
-<p>若规则提供 <code>match</code>（应当命中的正例）或 <code>notMatch</code>（不应当命中的反例），引擎会在加载时自动自检；任一样例不符合预期即静默跳过该条规则（文件级错误会在配置摘要中上报），避免写错正则误伤正常命令。</p>
+<p>若规则提供 <code>match</code>（应当命中的正例）或 <code>notMatch</code>（不应当命中的反例），引擎会在加载时自动自检；任一样例不符合预期、字段不合法或跨文件累计超出 512 条上限时，均跳过对应规则并在配置摘要的来源警告中记录具体原因，避免写错正则误伤正常命令。</p>
 
 <pre><code class="language-json">{
   "version": 1,

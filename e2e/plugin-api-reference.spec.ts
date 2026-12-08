@@ -47,7 +47,7 @@ test('出图模型委托与参考图编辑：离线参考区分输入框提交�
     await expect(canvas).toContainText('不能代用户指定底图')
     const batch = page.getByRole('row').filter({ hasText: '连续分镜出图' })
     await expect(batch).toContainText('一张主图和可滚动的缩略图')
-    await expect(batch).toContainText('出图工具耗时与本轮耗时分开显示')
+    await expect(batch).toContainText('本帧请求耗时、整批出图工具耗时与本轮耗时分开显示')
     await expect(batch).toContainText('Token 是本轮会话用量，可能含估算，不是单张图片的用量')
     const media = page.getByRole('row').filter({ hasText: 'MP4 / WAV 与文档交付' })
     await expect(media).toContainText('编码受支持的 MP4 和 WAV 可播放和拖动进度')
