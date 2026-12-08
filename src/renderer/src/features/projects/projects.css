@@ -102,7 +102,10 @@
 .work-project-task__menu { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius); color: var(--fg-muted); background: transparent; }
 .work-project-task__menu:hover,
 .work-project-task__menu[aria-expanded='true'] { color: var(--fg-strong); background: var(--bg-hover); }
-.work-project-task__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
+.work-project-task__title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; line-height: 20px; }
+.work-project-task__title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-project-task__fork-icon { flex: none; color: var(--fg-muted); }
+.work-project-task__fork-count { display: inline-flex; align-items: center; gap: 2px; flex: none; color: var(--fg-muted); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .work-project-task time { color: var(--fg-muted); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .work-project-task .work-status--done { color: var(--fg-muted); }
 .work-project-task .work-status--done > svg { color: var(--ok-fg); }
@@ -123,8 +126,9 @@
 .work-project-task:active,
 .work-project-detail__more:active { background: var(--accent-soft); }
 .work-projects button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.work-project-task-detail { display: grid; gap: 12px; max-width: 420px; }
+.work-project-task-detail { display: grid; gap: 10px; max-width: 420px; }
 .work-project-task-detail > strong { font-size: 13px; font-weight: 500; line-height: 1.6; }
+.work-project-task-detail__fork { margin: 0; color: var(--fg-muted); font-size: 12px; line-height: 1.5; }
 .work-project-task-detail > div { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--fg-muted); }
 .work-projects__empty,
 .work-projects__detail-empty { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: center; flex-direction: column; gap: 12px; padding: 32px; text-align: center; color: var(--fg-muted); }

@@ -1,0 +1,211 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>应用内知识库的创建、单轮最多 100 个资料范围的附加方式，以及文件大小与格式限制</li>
+    <li>扫描版 PDF 的自动 OCR 回退机制与页数、语言环境变量控制</li>
+    <li>长期记忆的运行环境前置条件、租户级双开关默认行为与单会话覆盖策略</li>
+    <li>记忆图谱的 6 种节点类型、6 种关联边类型、向量召回机制以及代码图速览</li>
+  </ul>
+</div>
+
+<h2 id="knowledge-base">应用内知识库（Knowledge Base）</h2>
+<p>应用内知识库用于沉淀项目规格书、接口手册、设计文档、表格与参考截图。你可以在<strong>「设置 → 高级 → 知识库」</strong>中创建多个按主题隔离的资料库并维护条目。</p>
+<p>在日常对话中，无需把整批文档手工复制进输入框——你可以直接为当前会话按需附加资料库或指定条目（单轮对话最多可附加 <strong>100</strong> 个资料范围），并通过工作台右侧的<strong>「资料」</strong>页签随时查看已挂载的资料清单与来源，详见 <a href="workflow.html">工作台与核心工作流</a>。</p>
+
+<h3 id="kb-limits-formats">上传限制与支持格式</h3>
+<table>
+  <thead>
+    <tr>
+      <th>类别</th>
+      <th>支持范围与上限</th>
+      <th>解析与索引方式</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>单文件上传上限</td>
+      <td><strong>2 MiB</strong></td>
+      <td>超过大小限制的文档建议先按章节拆分后再上传</td>
+    </tr>
+    <tr>
+      <td>纯文本条目上限</td>
+      <td><strong>1 MiB</strong></td>
+      <td>适用于直接在界面中粘贴或录入的文本知识条目</td>
+    </tr>
+    <tr>
+      <td>文本与源码格式</td>
+      <td><strong>30+</strong> 种常见纯文本、Markdown、配置与源码格式</td>
+      <td>直接提取正文并按语义切块建立索引</td>
+    </tr>
+    <tr>
+      <td>Office 与文档格式</td>
+      <td><code>.docx</code>、<code>.doc</code>、<code>.xlsx</code>、<code>.xls</code>、<code>.pdf</code></td>
+      <td>解析文档结构与表格内容；无文本层的 PDF 自动走 OCR 回退</td>
+    </tr>
+    <tr>
+      <td>图片格式</td>
+      <td><strong>7</strong> 种常见图片格式</td>
+      <td>上传后自动执行 OCR 识别提取图中文字用于检索</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="pdf-ocr-fallback">扫描版 PDF 自动 OCR 回退</h3>
+<p>上传 PDF 文档时，Aether 会优先提取内嵌文本层以获得最快速度和最高保真度。如果检测到该 PDF 为扫描件或不存在可用文本层，系统会自动回退到 OCR 识别流程：</p>
+<ul>
+  <li><strong>默认识别页数</strong>：默认识别前 <strong>3 页</strong>，在召回价值与处理耗时之间保持平衡。</li>
+  <li><strong>调整识别页数</strong>：通过环境变量 <code>KNOWLEDGE_PDF_OCR_PAGES</code> 可将回退识别页数调整为 <strong>1–10</strong> 页。</li>
+  <li><strong>调整识别语言</strong>：通过环境变量 <code>KNOWLEDGE_OCR_LANGUAGE</code> 控制 OCR 语言包组合，默认值为 <code>eng+chi_sim</code>（英文与简体中文混合识别）。</li>
+</ul>
+
+<div class="callout">
+  <p class="callout__title">提示</p>
+  <p>如果扫描版 PDF 页数较多，建议仅保留关键章节导出成独立文件，或先在本地做好文字识别再导入知识库，这样既能突破 10 页回退上限，也能减少低质量扫描噪点对检索精度的干扰。</p>
+</div>
+
+<h2 id="long-term-memory">长期记忆（Long-Term Memory）</h2>
+<p>与显式管理的知识库不同，长期记忆用于在持续协作中沉淀用户的沟通偏好、架构决策、踩坑教训与阶段里程碑，让模型在后续会话中不必反复从零解释背景。</p>
+
+<h3 id="memory-switches">启用层级与双开关模型</h3>
+<p>为了保证隐私可控、避免在未授权环境下悄悄积累跨项目记忆，长期记忆采用「运行环境前置条件 + 租户级双开关 + 会话级覆盖」三层控制：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>控制层级</th>
+      <th>配置项 / 入口</th>
+      <th>默认状态</th>
+      <th>说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>运行环境前置</td>
+      <td><code>ENABLE_LONG_TERM_MEMORY</code> 与 <code>full</code> 运行档案</td>
+      <td>需显式开启</td>
+      <td>必须在运行环境中启用 <code>ENABLE_LONG_TERM_MEMORY</code>，且当前运行档案为 <code>full</code>（参见 <a href="config-hierarchy.html">配置文件与生效优先级</a>）</td>
+    </tr>
+    <tr>
+      <td>全局总开关</td>
+      <td>「设置 → 高级 → 记忆」中的 <code>globalEnabled</code></td>
+      <td><strong>关闭</strong></td>
+      <td>控制整个工作区/租户是否允许读写长期记忆；关闭时所有会话均不启用</td>
+    </tr>
+    <tr>
+      <td>新会话默认开关</td>
+      <td>「设置 → 高级 → 记忆」中的 <code>sessionDefaultEnabled</code></td>
+      <td><strong>关闭</strong></td>
+      <td>在 <code>globalEnabled</code> 开启的前提下，决定新建会话默认是否继承启用记忆</td>
+    </tr>
+    <tr>
+      <td>单会话覆盖</td>
+      <td>会话级设置（开启 / 关闭 / 继承默认）</td>
+      <td>继承默认</td>
+      <td>单个会话可单独强制「开启」或「关闭」，兼顾敏感项目隔离与长期协作</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意</p>
+  <p>即使已在环境变量中打开 <code>ENABLE_LONG_TERM_MEMORY</code>，界面中的 <code>globalEnabled</code> 与 <code>sessionDefaultEnabled</code> <strong>默认仍均为关闭</strong>。你需要进入「设置 → 高级 → 记忆」按需打开对应开关，或在特定会话里手动覆盖开启，长期记忆才会实际生效。</p>
+</div>
+
+<h3 id="memory-graph-model">记忆图谱数据模型</h3>
+<p>长期记忆并非平铺的聊天日志，而是以结构化图谱形式组织，由 <strong>6 种记忆节点类型</strong>与 <strong>6 种关联边类型</strong>构成，便于在时间推移中追踪结论的演进与冲突。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>节点类型</th>
+      <th>中文含义</th>
+      <th>记录内容示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>preference</code></td>
+      <td>偏好</td>
+      <td>代码风格习惯、文档排版要求、回答详略偏好</td>
+    </tr>
+    <tr>
+      <td><code>decision</code></td>
+      <td>决策</td>
+      <td>已拍板的技术选型、接口命名约定、目录拆分方案</td>
+    </tr>
+    <tr>
+      <td><code>fact</code></td>
+      <td>事实</td>
+      <td>项目运行环境、依赖版本、固定域名或客观约束条件</td>
+    </tr>
+    <tr>
+      <td><code>lesson</code></td>
+      <td>教训</td>
+      <td>已排查过的线上问题根因、需要回避的配置陷阱</td>
+    </tr>
+    <tr>
+      <td><code>narrative</code></td>
+      <td>背景脉络</td>
+      <td>业务演进背景、跨迭代上下文与阶段性目标说明</td>
+    </tr>
+    <tr>
+      <td><code>milestone</code></td>
+      <td>里程碑</td>
+      <td>版本发布节点、关键重构完成状态或重要交付物归档</td>
+    </tr>
+  </tbody>
+</table>
+
+<table>
+  <thead>
+    <tr>
+      <th>关联边类型</th>
+      <th>中文含义</th>
+      <th>图谱语义</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>reinforces</code></td>
+      <td>强化</td>
+      <td>新观察或新结论进一步印证了已有记忆，提高可信度</td>
+    </tr>
+    <tr>
+      <td><code>contradicts</code></td>
+      <td>矛盾</td>
+      <td>新决策或新事实推翻了旧记忆，便于检索时识别过期结论</td>
+    </tr>
+    <tr>
+      <td><code>leads_to</code></td>
+      <td>推导 / 引发</td>
+      <td>记录因果或演进链条，例如某条教训促成了一项新决策</td>
+    </tr>
+    <tr>
+      <td><code>part_of</code></td>
+      <td>从属</td>
+      <td>将细粒度事实或任务归属到更大的项目背景或里程碑之下</td>
+    </tr>
+    <tr>
+      <td><code>similar_to</code></td>
+      <td>相似</td>
+      <td>连接不同会话中主题相近的经验，方便跨任务联想</td>
+    </tr>
+    <tr>
+      <td><code>tagged_with</code></td>
+      <td>标签关联</td>
+      <td>按主题标签聚合同类记忆，提升定向召回效率</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="memory-retrieval">检索排序与向量召回</h3>
+<p>当会话触发记忆召回时，系统并非简单按时间倒序截断，而是综合记忆的<strong>强度</strong>、<strong>重要度</strong>与<strong>时间衰减</strong>进行打分排序：被反复印证的高重要度决策会长期保持高权重，而久未触发的临时上下文则会自然衰减。</p>
+<p>在语义匹配层面，长期记忆优先利用嵌入向量（默认 <strong>1536 维</strong>，向量模型配置参见 <a href="models-overview.html">模型分类与角色分工</a>）计算语义相似度；当外部嵌入服务未配置或暂不可用时，会自动启用余弦回退策略完成召回，确保记忆检索链路保持可用。</p>
+
+<h2 id="code-graph">代码图（Code Graph）速览</h2>
+<p>面对模块众多、依赖交错的大型代码仓库，单靠关键字搜索往往难以看清改动的影响面。在<strong>「设置 → 高级 → 代码图」</strong>中，你可以查看并管理面向代码仓库的符号索引与调用关系图谱。</p>
+<ul>
+  <li><strong>符号与结构索引</strong>：提取函数、类、接口与模块定义位置，加速跨文件精确定位。</li>
+  <li><strong>调用链与影响面分析</strong>：协助模型沿上游调用方与下游被调方梳理依赖，在做重构规划、接口变更或故障溯源时降低遗漏风险。</li>
+  <li><strong>按需维护</strong>：可在设置页检查当前仓库的索引状态、触发刷新或在不需要时关闭索引。完整 7 项代码图操作与内置工具说明请参见 <a href="ext-tools-cli.html#codegraph">内置工具、代码图与 CLI 模式</a>。</li>
+</ul>

@@ -10,6 +10,7 @@ import { buildProjectGroups, isProjectTaskArchived, PROJECT_PREFERENCES_KEY, typ
 import { useProjectPreferences } from '../projects/useProjectPreferences'
 import { SidebarTask } from './SidebarTask'
 import { projectSidebarStatus, sortSessionSidebarTasks } from './sidebar-task'
+import { buildSessionForkIndex, type MessageRevealTarget } from './conversation-fork'
 import type { SessionTask } from './state'
 import type { SessionTaskActionController } from './useSessionTaskActions'
 import './sidebar-history.css'
@@ -36,13 +37,14 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
   controller: SessionTaskActionController
   selectedTaskId: string | null
   visible: boolean
-  onOpen: (id: string) => void
+  onOpen: (id: string, reveal?: MessageRevealTarget) => void
   /** Creates a task for a project path. null creates an independent task. */
   onCreateTask: (workspacePath: string | null) => void | Promise<void>
   /** Shares project names, pins, archives and sorting with the project page. */
   projectPreferencesKey?: string
 }): JSX.Element {
   const { ready } = controller
+  const forkIndex = useMemo(() => buildSessionForkIndex(tasks), [tasks])
   const [preferences, persistPreferences] = useProjectPreferences(projectPreferencesKey)
   const [renaming, setRenaming] = useState<ProjectGroup | null>(null)
   const mounted = useRef(true)
@@ -271,7 +273,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
           <div className="work-sidebar__project-content" data-collapsed={collapsed || undefined} inert={collapsed}>
             <div>
               {shownTasks.map(task => <SidebarTask key={task.id} task={task} controller={taskActions}
-                selected={task.id === selectedTaskId} onOpen={onOpen} />)}
+                selected={task.id === selectedTaskId} onOpen={onOpen} forkIndex={forkIndex} />)}
               {groupHasMore ? <button type="button" className="work-sidebar__project-more"
                 onClick={() => showMoreProjectTasks(viewKey, group.tasks.length)}>
                 展开显示
@@ -283,7 +285,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
             onClose={() => setProjectMenu(current => current?.id === projectMenu.id ? null : current)} /> : null}
         </section>
       }) : recentItems.slice(0, recentLimit).map(task => <SidebarTask key={task.id} task={task} controller={taskActions}
-        selected={task.id === selectedTaskId} onOpen={onOpen} />)}
+        selected={task.id === selectedTaskId} onOpen={onOpen} forkIndex={forkIndex} />)}
       {!items.length ? <p>{scope === 'recent' ? '开始后，任务会保存在这里。' : scope === 'projects' ? '暂无项目会话。' : '暂无归档任务。'}</p> : null}
       {hasMore ? <button type="button" className="work-sidebar__history-more"
         onClick={() => setRecentLimit(previous => Math.min(recentItems.length, previous + PAGE_SIZE))}>

@@ -31,8 +31,22 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.work-sidebar__task-fork-icon {
+  flex: 0 0 auto;
+  color: var(--fg-muted);
+}
+.work-sidebar__task-fork-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
 /* Status and pin share the trailing slot; keep title width stable on hover. */
-.work-sidebar__task:not(:has(.work-sidebar__task-status))::after {
+.work-sidebar__task:not(:has(.work-sidebar__task-status)):not(:has(.work-sidebar__task-fork-count))::after {
   content: '';
   flex: 0 0 var(--control-h-compact);
 }
@@ -66,7 +80,7 @@
   transition: opacity var(--motion-hover) var(--motion-ease);
 }
 .work-sidebar__task-row:is(:hover, :has(button:focus-visible)) .work-sidebar__task-actions { opacity: 1; pointer-events: auto; }
-.work-sidebar__task-row:is(:hover, :has(button:focus-visible)) .work-sidebar__task-status { opacity: 0; pointer-events: none; }
+.work-sidebar__task-row:is(:hover, :has(button:focus-visible)) :is(.work-sidebar__task-status, .work-sidebar__task-fork-count) { opacity: 0; pointer-events: none; }
 @media (hover: none) {
   /* Touch has no hover; keep both targets available without covering status. */
   .work-sidebar__task-actions {
@@ -77,8 +91,8 @@
     opacity: 1;
     pointer-events: auto;
   }
-  .work-sidebar__task-row:is(:hover, :has(button:focus-visible)) .work-sidebar__task-status { opacity: 1; pointer-events: auto; }
-  .work-sidebar__task:not(:has(.work-sidebar__task-status))::after { content: none; }
+  .work-sidebar__task-row:is(:hover, :has(button:focus-visible)) :is(.work-sidebar__task-status, .work-sidebar__task-fork-count) { opacity: 1; pointer-events: auto; }
+  .work-sidebar__task:not(:has(.work-sidebar__task-status)):not(:has(.work-sidebar__task-fork-count))::after { content: none; }
 }
 .work-sidebar__task-row .work-sidebar__task-actions button {
   display: inline-flex;

@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aether 插件参考 · 维护说明</title>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aether 文档中心 · 维护说明</title>
 <style>body{max-width:900px;margin:48px auto;padding:0 24px;font:16px/1.75 system-ui,sans-serif;color:CanvasText;background:Canvas;color-scheme:light dark}pre{padding:16px;background:color-mix(in srgb,CanvasText 6%,Canvas);overflow:auto}code{font-family:ui-monospace,monospace}a{color:LinkText}</style></head>
-<body><main><h1>维护 Aether 插件 API 参考</h1>
-<p>这是前端仓库内的独立静态 HTML 项目。公共内容唯一来源是 <code>content/*.html</code>，不再从 Markdown 构建。部署只需要 <code>dist/</code>；本说明、实现快照和检查脚本不会进入公开站点。</p>
+<body><main><h1>维护 Aether 文档中心</h1>
+<p>这是前端仓库内的独立静态 HTML 项目，包含五大顶部分栏：<strong>快速上手</strong>（<code>index.html</code> 首页）、<strong>模型</strong>、<strong>配置</strong>、<strong>能力扩展</strong>与 <strong>Aether 插件</strong>（入口 <code>plugin-overview.html</code>，保留既有 7 个 API 子页文件名与锚点）。公共内容唯一来源是 <code>content/*.html</code>，不再从 Markdown 构建。部署只需要 <code>dist/</code>；本说明、实现快照和检查脚本不会进入公开站点。</p>
 <h2 id="development">开发与构建</h2><p>在前端仓库根目录安装已有依赖后运行：</p>
 <pre><code>npm run docs:dev       # http://127.0.0.1:4177；修改内容后刷新
 npm run docs:build     # 生成 docs/plugin-api/dist/
@@ -12,7 +12,7 @@ npm run docs:test      # 真实浏览器交互与离线/窄屏检查
 npm run docs:package   # 打包可离线使用的纯 HTML 站点</code></pre>
 <p>也可以在本目录运行 <code>npm run build</code>、<code>npm run dev</code>、<code>npm run check</code>。依赖复用前端仓库的 Node 工具链，无单独的运行服务器或生产配置。构建后可直接打开 <a href="dist/index.html">dist/index.html</a>。</p>
 <h2 id="files">目录职责</h2><ul>
-<li><code>pages.mjs</code>：页面标题、分类、简介和输出文件名。</li>
+<li><code>pages.mjs</code>：顶部分栏（<code>sections</code>）、页面标题、分类、简介和输出文件名。</li>
 <li><code>content/*.html</code>：公开参考正文；标题使用稳定 id，保留既有深链接。</li>
 <li><code>template.html</code>、<code>assets/</code>：共用布局、主题、搜索与代码复制。</li>
 <li><code>scripts/build.mjs</code>：生成静态页面、页内目录、搜索索引和语法高亮。</li>
@@ -38,5 +38,70 @@ npm run docs:package   # 打包可离线使用的纯 HTML 站点</code></pre>
 <tr><td>示例与产物语义</td><td>引擎 <code>src/plugins/templates.ts</code>、<code>application.ts</code>、<code>artifacts.ts</code>；<code>docs/examples/workbench-extension/</code></td><td><a href="content/manifest.html">插件清单</a>及对应示例</td></tr>
 </tbody></table>
 <p>至少核对：完整参数和返回值、已声明与已授权权限、管理角色和会话确认、开发与发布差异、目标绑定、流式取消/背压、旧修订与连接切换、所有实际挂载、错误返回和仍存在的结构限制。当前只有一个默认界面；浏览器承载不等于浏览器控制，代码预览不等于全部编辑器，服务内存计时不等于持久后台调度。</p>
+<h2 id="typography-standards">排版规范与新增页面指引</h2>
+<p>为保证全站 5 大分栏在桌面（1440 / 1280 / 1024px）与窄屏（375px）、浅色与深色模式下保持一致可读性，<code>content/*.html</code> 与 <code>assets/styles.css</code> 须遵循以下约束；其中标明「门禁」的阈值已接入 <code>npm run docs:check</code> 或 <code>npm run docs:test</code> 自动校验。</p>
+<table>
+  <thead>
+    <tr>
+      <th>维度</th>
+      <th>建议标准</th>
+      <th>自动门禁阈值</th>
+      <th>编写约定</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>段落与导读</td>
+      <td>单段 ≤ 120 字；指南页顶部带 <code>.learn-card</code>（3–5 条）</td>
+      <td>单段 <code>&lt;p&gt;</code> ≤ 180 字；顶层连续 <code>&lt;p&gt;</code> ≤ 2 段；<code>.learn-card</code> 3–6 条且每条 ≤ 72 字</td>
+      <td>长说明拆成带 <code>&lt;strong&gt;</code> 引导词的列表或对照表；单元格多条事实用 <code>&lt;ul&gt;</code>；高危边界用 <code>.callout--pitfall</code></td>
+    </tr>
+    <tr>
+      <td>表格列宽</td>
+      <td>2–4 列，表头 ≤ 6 字，首列非代码 ≤ 8 字</td>
+      <td>每表 ≤ 5 列；<code>&lt;th&gt;</code> ≤ 12 展示宽度单位；1280 / 1440px 下表格无横向滚动条</td>
+      <td>表头不塞文件名或括号补充；短标签列加 <code>class="nowrap"</code>；中英主副标签用 <code>&lt;span class="cell-sub"&gt;</code></td>
+    </tr>
+    <tr>
+      <td>代码标识换行</td>
+      <td>表格短标识单行显示，超过 60 字改用独立代码块</td>
+      <td>表格 <code>&lt;td&gt;&lt;code&gt;</code> 未加 <code>code-wrap</code> 时 ≤ 36 字符，且渲染不折行</td>
+      <td>超长路径、正则或对象返回结构在 <code>&lt;td&gt;</code> 内显式加 <code>class="code-wrap"</code>；正文保持 <code>overflow-wrap: break-word</code></td>
+    </tr>
+    <tr>
+      <td>右侧目录标题</td>
+      <td><code>&lt;h2&gt;</code> ≤ 16 字，<code>&lt;h3&gt;</code> ≤ 14 字</td>
+      <td><code>h2/h3</code> ≤ 28 展示宽度单位，且无 ≥ 18 字符的连续英文/下划线词；右侧目录零横向溢出</td>
+      <td>超长环境变量或常量名不写进标题，改放在正文首句；每个 <code>h2/h3</code> 必须带唯一稳定 <code>id</code></td>
+    </tr>
+    <tr>
+      <td>卡片网格与样式</td>
+      <td><code>.card-grid</code> 优先偶数张，同行卡片字数对等</td>
+      <td><code>.card-grid</code> 2–6 张；眉标 ≤ 12 字、标题 ≤ 20 字、简介 ≤ 60 字；奇数末张桌面通栏；零内联 <code>style</code>、<code>styles.css</code> 零写死色值</td>
+      <td>所有颜色只定义在 <code>assets/tokens.css</code>（深浅双套）；四档视口（1440 / 1280 / 1024 / 375px）整页零横向溢出</td>
+    </tr>
+  </tbody>
+</table>
+<p>新增页面标准五步：1）在 <code>pages.mjs</code> 对应分栏登记路由与导航；2）按下方骨架新建 <code>content/&lt;slug&gt;.html</code>；3）仅使用已有语义类名（<code>.learn-card</code>、<code>.callout</code>、<code>.nowrap</code>、<code>.cell-sub</code>、<code>.code-wrap</code>），不写内联 <code>style</code>；4）执行 <code>npm run docs:build</code>、<code>npm run docs:check</code>（审阅后 <code>npm run docs:review</code>）与 <code>npm run docs:test</code>；5）在浅色 / 深色和 1280 / 375px 下抽查渲染效果。</p>
+<pre><code>&lt;div class="learn-card"&gt;
+  &lt;p class="learn-card__title"&gt;本页你将了解&lt;/p&gt;
+  &lt;ul&gt;
+    &lt;li&gt;要点一（一句话，≤ 55 字）&lt;/li&gt;
+    &lt;li&gt;要点二&lt;/li&gt;
+    &lt;li&gt;要点三&lt;/li&gt;
+  &lt;/ul&gt;
+&lt;/div&gt;
+&lt;p&gt;简短导语，点明本页解决的问题与适用范围（≤ 120 字）。&lt;/p&gt;
+&lt;h2 id="core-concepts"&gt;核心概念&lt;/h2&gt;
+&lt;table&gt;
+  &lt;thead&gt;&lt;tr&gt;&lt;th&gt;项目&lt;/th&gt;&lt;th&gt;说明&lt;/th&gt;&lt;th&gt;适用场景&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+  &lt;tbody&gt;
+    &lt;tr&gt;
+      &lt;td class="nowrap"&gt;&lt;code&gt;short.key&lt;/code&gt;&lt;span class="cell-sub"&gt;中文副标题&lt;/span&gt;&lt;/td&gt;
+      &lt;td&gt;一句话说明；长路径加 &lt;code class="code-wrap"&gt;/path/to/very/long/config.json&lt;/code&gt;。&lt;/td&gt;
+      &lt;td&gt;典型使用场景&lt;/td&gt;
+    &lt;/tr&gt;
+  &lt;/tbody&gt;
+&lt;/table&gt;</code></pre>
 <h2 id="evidence">证据和限制</h2><p>测试报告、截图、临时配置和隔离示例均放前端仓库 <code>.e2e-tmp/plugin-api-site/</code>。覆盖和指纹检查可发现遗漏与未审阅实现变动，不能证明所有业务语义正确；涉及真实模型、MCP、文件或权限行为的变更仍须跑相应测试。记录区分静态人工审阅、模拟、真实宿主和真实模型验证；没有运行的部分明确标记未验证。一次文档审阅不能作为此前业务测试通过的替代证据。</p>
 </main></body></html>

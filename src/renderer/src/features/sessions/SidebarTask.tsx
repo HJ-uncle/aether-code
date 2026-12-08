@@ -5,20 +5,22 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { useExtensionMenuItems } from '../extensions'
 import { extensionIcon } from '@renderer/app/navigation'
 import type { SessionTask } from './state'
+import { getForkChildren, resolveForkParent, type MessageRevealTarget, type SessionForkIndex } from './conversation-fork'
 import { SESSION_TASK_COLORS, sessionSidebarStatus } from './sidebar-task'
 import { useSessionTaskActions, type SessionTaskActionController } from './useSessionTaskActions'
 import './sidebar-task.css'
 
-export const SidebarTask = memo(function SidebarTask({ task, controller, selected, onOpen }: {
+export const SidebarTask = memo(function SidebarTask({ task, controller, selected, onOpen, forkIndex }: {
   task: SessionTask
   controller: SessionTaskActionController
   selected: boolean
-  onOpen: (id: string) => void
+  onOpen: (id: string, reveal?: MessageRevealTarget) => void
+  forkIndex?: SessionForkIndex
 }): JSX.Element {
   const [menuPosition, setMenuPosition] = useState<{ id: number; x: number; y: number } | null>(null)
   const menuSequence = useRef(0)
   const taskButtonRef = useRef<HTMLButtonElement>(null)
-  const { items, dialogs, busy } = useSessionTaskActions(task, controller)
+  const { items, dialogs, busy } = useSessionTaskActions(task, controller, { forkIndex, onOpenTask: onOpen })
   const pluginItems = useExtensionMenuItems('session.context', { sessionId: task.id, workspacePath: task.workspacePath, engineReady: controller.ready })
   const status = sessionSidebarStatus(task, controller.ready, busy === 'stop')
   const unread = task.status === 'done' && task.completionUnread === true
@@ -29,9 +31,18 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
     error: '失败', interrupted: '已中断', disconnected: '连接中断', stopped: '已停止'
   }
   const label = SESSION_TASK_COLORS.find(item => item.color === task.labelColor)?.label
+  const forkParent = forkIndex ? resolveForkParent(task, forkIndex) : null
+  const forkChildren = forkIndex ? getForkChildren(task.id, forkIndex) : []
   const description = [task.title, showStatus && statusLabel, task.pinned && '已置顶', label && `${label}标记`].filter(Boolean).join(' · ')
+  const forkTooltip = [
+    forkParent ? `分支自：${forkParent.parentTitle}${forkParent.parentTask ? '' : '（已删除）'}` : null,
+    forkChildren.length ? `包含 ${forkChildren.length} 个分支` : null
+  ].filter(Boolean).join(' · ')
+  const fullTitle = forkTooltip ? `${description}\n${forkTooltip}` : description
   return <div className={`work-sidebar__task-row${task.archived ? ' work-sidebar__archived-row' : ''}`} data-task-id={task.id}
     data-selected={selected || undefined} data-unread={unread || undefined} data-pinned={task.pinned || undefined}
+    data-fork-origin={task.forkedFrom?.sourceSessionId || undefined}
+    data-fork-count={forkChildren.length || undefined}
     data-menu-open={Boolean(menuPosition) || undefined}
     onContextMenu={event => {
       // Portaled menu events still bubble through React; only the actual task
@@ -50,11 +61,16 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
         setMenuPosition({ id: ++menuSequence.current, x: rect.left, y: rect.bottom + 4 })
       }
     }}>
-    <button ref={taskButtonRef} type="button" className="work-sidebar__task" title={description} aria-label={description}
+    <button ref={taskButtonRef} type="button" className="work-sidebar__task" title={fullTitle} aria-label={description}
       aria-haspopup="menu" aria-expanded={Boolean(menuPosition)} aria-keyshortcuts="Shift+F10"
       aria-current={selected ? 'true' : undefined} onClick={() => onOpen(task.id)}>
       {label ? <i className="work-task-label-dot" data-label-color={task.labelColor} aria-hidden="true" /> : null}
+      {forkParent ? <Icon name="source-branch" size={12} className="work-sidebar__task-fork-icon" aria-hidden="true" /> : null}
       <span className="work-sidebar__task-title">{task.title}</span>
+      {!showStatus && forkChildren.length > 0 ? <span className="work-sidebar__task-fork-count" aria-hidden="true">
+        <Icon name="source-branch" size={11} />
+        <span>{forkChildren.length}</span>
+      </span> : null}
       {showStatus ? <span className="work-sidebar__task-status" data-task-status={status.kind}
         data-text-status={Boolean(statusText[status.kind]) || undefined} role="img" aria-label={statusLabel} title={statusLabel}>
         {unread ? <i className="work-sidebar__completion-dot" aria-hidden="true" />

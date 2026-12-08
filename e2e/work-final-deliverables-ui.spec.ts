@@ -1274,16 +1274,16 @@ test.describe.serial('Work 最终交付附件列表', () => {
     }
   })
 
-  test('同轮 28 张图只展示一张主图，缩略轨可滚到末图，办公交付仍保留', async ({}, info) => {
+  test('同轮 205 帧可翻到末图并打开原图，办公交付仍保留', async ({}, info) => {
     await closeWorkspace()
-    const count = 28, width = 192, height = 108
+    const count = 205, width = 192, height = 108
     const batch: FinalResultItem[] = Array.from({ length: count }, (_, index) => {
       const id = `gallery-${index + 1}`, name = `生成图-${index + 1}.png`
       const bytes = png(width, height, [index + 1, 132, 156, 255])
       const asset: Asset = { name, bytes, mimeType: 'image/png', kind: 'image' }
       assets.set(id, asset)
       return { id, assetId: id, name, kind: asset.kind, mimeType: asset.mimeType, path: `交付/${name}`,
-        size: bytes.length, sha256: hash(bytes) }
+        size: bytes.length, sha256: hash(bytes), imageFrame: { index: index + 1, prompt: `分镜 ${index + 1}`, inputAssetIds: [] } }
     })
     result = { ...result, presentation: 'generated-image', items: [...batch, ...result.items.filter(item => item.kind === 'file')] }
     await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000))
@@ -1317,7 +1317,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
     const readsBeforeGallery = reads.length
     const screenshot = info.outputPath('final-delivery-large-gallery.png')
     await delivery.screenshot({ path: screenshot, animations: 'disabled' })
-    await info.attach('28 张图片的交付图集', { path: screenshot, contentType: 'image/png' })
+    await info.attach(`${count} 张图片的交付图集`, { path: screenshot, contentType: 'image/png' })
     // 会话图集浏览和切换期间只读缩略图，不触发任何原图读取
     expect(reads.slice(readsBeforeGallery)).toEqual([])
     expect(reads.filter(id => id.startsWith('gallery-'))).toEqual([])

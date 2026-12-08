@@ -19,6 +19,10 @@
 }
 </code></pre>
 <p>此例需要在清单中声明 <code>save</code> 工具。动作结果与错误由页面显示。</p>
+<div class="callout">
+  <p class="callout__title">提示：显式声明 <code>tools</code> 白名单</p>
+  <p>在 <code>contributes.pages</code> 中声明 <code>kind: "native"</code> 页面时，建议始终显式写出 <code>"tools": [...]</code>（无需调用工具时写 <code>"tools": []</code>），以确保按钮 <code>action.tool</code> 调用与权限校验行为明确可预期。</p>
+</div>
 <h2 id="components">组件目录</h2>
 <table>
 <thead>

@@ -1,0 +1,184 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>内置工具档位（<code>general</code> / <code>code</code>）、按需动态加载与文件安全读写/回收站删除规范</li>
+    <li>原生 Office 套件、视觉代理 OCR 回退、原档历史检索与 16 项浏览器自动化工具</li>
+    <li>代码图（CodeGraph）7 项操作、本地索引构建入口与调用链影响面分析能力</li>
+    <li>独立 <code>aether</code> CLI 终端模式、无头单次执行与 12 个交互斜杠命令速查</li>
+  </ul>
+</div>
+
+<p>除了通过 MCP、Skills 和插件接入外部生态，Aether 运行时本身已内置一套覆盖文件读写、办公文档处理、历史回溯、浏览器自动化与代码结构分析的核心工具集，并提供纯命令行终端（CLI）运行模式。</p>
+
+<h2 id="builtin-tools">内置工具体系与按需加载</h2>
+<p>为避免一次性把全部工具定义塞入模型上下文造成 Token 浪费，Aether 按任务性质将工具划分为 <code>general</code>（通用）与 <code>code</code>（研发）两套档位：核心高频工具默认常驻，其余 6 组专业工具套件由模型在需要时通过 <code>load_tools</code> 动态按需加载。</p>
+
+<h3 id="file-and-office-tools">安全文件操作与原生 Office 套件</h3>
+<table>
+  <thead>
+    <tr>
+      <th>工具域</th>
+      <th>核心能力与内置约束</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">文件读写与删除</td>
+      <td><code>read_file</code> 支持 <code>auto/full/summary/vision/ocr/exact</code> 模式及 UTF-16 列偏移；支持最多 <strong>16 个文件</strong>批量读写、基于 SHA-256 <code>expectedHash</code> 的乐观并发防覆盖校验；<code>delete_file</code> 跨平台严格移入系统回收站，绝不静默永久删除</td>
+    </tr>
+    <tr>
+      <td class="nowrap">原生 Office 套件</td>
+      <td>内置 <code>office_document</code> 与 <code>office_inspect</code>，原生读写 DOCX、XLSX（单表最高 10 万单元格、支持公式重算与每表 8 张图表）、PPTX（含备注与图表）及 PDF；单次批量检查最多 <strong>16 份</strong>、单文件上限 <strong>32 MiB</strong>，支持离屏 960×540 视觉渲染核对</td>
+    </tr>
+    <tr>
+      <td class="nowrap">视觉代理与 OCR</td>
+      <td>当主对话模型不支持直接看图时，可自动通过轻任务视觉代理模型理解截图；无视觉模型时自动回退至带文件头魔数校验的本地 Tesseract OCR</td>
+    </tr>
+    <tr>
+      <td class="nowrap">原始历史回溯</td>
+      <td><code>search_history</code> 可在当前租户与会话范围内检索压缩前的原始历史文本、分页读取原始工具参数 JSON（每页 2,000 字并附 SHA-256 校验）以及按索引定位历史图片</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="browser-automation">浏览器自动化套件（16 项工具）</h3>
+<p>在内置浏览器开启 AI 自动化许可后（见 <a href="dev-workspace.html#builtin-browser">内置浏览器</a>），模型可按需加载 16 项浏览器操作工具协同完成页面验收与调试：</p>
+<ul>
+  <li><strong>页面与标签管理</strong>：<code>browser_tabs</code>、<code>browser_open</code>、<code>browser_navigate</code>、<code>browser_set_viewport</code>、<code>browser_close</code>。</li>
+  <li><strong>元素交互与等待</strong>：<code>browser_snapshot</code>、<code>browser_click</code>、<code>browser_fill</code>、<code>browser_scroll</code>、<code>browser_press_key</code>、<code>browser_wait</code>。</li>
+  <li><strong>截图与运行观测</strong>：<code>browser_screenshot</code>、<code>browser_save_screenshot</code>、<code>browser_console</code>、<code>browser_network</code>、<code>browser_network_request</code>。</li>
+</ul>
+
+<div class="callout">
+  <p class="callout__title">提示：过期快照防误点保护</p>
+  <p>每次页面跳转都会刷新 <code>navigationId</code>；若模型试图对页面跳转前的旧元素引用执行点击或填写，工具会自动拦截并要求重新获取页面快照，避免误操作新页面。</p>
+</div>
+
+<h2 id="codegraph">代码图（CodeGraph）结构索引</h2>
+<p>面对跨几十个文件的重构或影响面排查，纯正则搜索很容易遗漏间接调用。Aether 内置面向当前工作区的只读代码图索引，在对话输入栏选项或「设置 → 高级 → 代码图」中即可一键建库并实时查看索引状态。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>操作名</th>
+      <th>查询目标</th>
+      <th>典型用途</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap"><code>status</code></td>
+      <td>当前工作区索引状态</td>
+      <td>查看是否已建库、已索引文件数与符号数</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>index</code></td>
+      <td>触发构建或增量更新</td>
+      <td>仓库结构大幅变动后刷新本地符号与调用关系</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>search</code></td>
+      <td>按符号名或关键词定位</td>
+      <td>快速找到函数、类、接口、类型所在的准确文件与行号</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>callers</code> / <code>callees</code></td>
+      <td>上游调用方 / 下游被调方</td>
+      <td>沿多跳调用链追踪入口来源与内部依赖</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>impact</code></td>
+      <td>变更影响面分析</td>
+      <td>评估修改某个公共函数或类型后会波及哪些模块</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>files</code></td>
+      <td>按模式列举已索引文件</td>
+      <td>按路径概览仓库模块划分与源码覆盖范围</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="cli-mode">独立 CLI 命令行模式</h2>
+<p>除图形桌面端外，Aether 还提供独立的 <code>aether</code> 命令行客户端，适合在 SSH 终端、CI 流水线或轻量脚本环境中直接与本地/远端引擎协作，并支持隐藏回显的安全密钥输入。</p>
+
+<h3 id="cli-subcommands">子命令与常用启动参数</h3>
+<pre><code class="language-bash"># 进入交互式终端对话
+aether chat --profile full --workspace .
+
+# 无头单次执行并输出结构化 JSON（适合脚本与 CI）
+aether chat -p "检查最近一次提交的潜在风险" --json --no-tools
+
+# 查看或从 SQLite 导出模型配置
+aether models
+aether models export --from-sqlite</code></pre>
+
+<table>
+  <thead>
+    <tr>
+      <th>参数</th>
+      <th>作用说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap"><code>-p</code> / <code>--prompt</code></td>
+      <td>以无头模式执行单次指令并在完成后退出</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>--profile</code> / <code>--runtime-profile</code></td>
+      <td>选择命名配置档案或 <code>full</code> / <code>cli-lite</code> 运行档案</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>--model-store</code> / <code>--config-profile</code></td>
+      <td>指定模型存储形态或覆盖当前加载的配置档案</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>--project-config</code></td>
+      <td>指定项目信任模式（<code>trusted</code> / <code>instructions-only</code> / <code>disabled</code>）</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>--url</code> / <code>--session</code></td>
+      <td>指定远端引擎地址或复用已有会话 ID 继续对话</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>--no-tools</code> / <code>--show-thinking</code> / <code>--json</code></td>
+      <td>禁用工具调用、终端内展示模型思考过程，或以 JSON 格式输出供管道解析</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="cli-slash-commands">交互模式斜杠命令（12 项）</h3>
+<p>进入交互式 CLI 后，可直接键入以下斜杠命令切换上下文、检查模型或管理后台作业：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>分类</th>
+      <th>斜杠命令</th>
+      <th>功能</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">基础与配置</td>
+      <td><code>/help</code>、<code>/config</code>、<code>/exit</code></td>
+      <td>查看命令帮助、检视生效配置汇总、退出终端会话</td>
+    </tr>
+    <tr>
+      <td class="nowrap">模型切换</td>
+      <td><code>/models</code>、<code>/model</code></td>
+      <td>列出可用模型清单或切换当前会话使用的模型</td>
+    </tr>
+    <tr>
+      <td class="nowrap">环境与会话</td>
+      <td><code>/engine</code>、<code>/workspace</code>、<code>/session</code></td>
+      <td>查看引擎连接状态、当前绑定工作区目录与会话信息</td>
+    </tr>
+    <tr>
+      <td class="nowrap">后台作业</td>
+      <td><code>/jobs</code>、<code>/job</code>、<code>/job-output</code>、<code>/job-cancel</code></td>
+      <td>列举后台作业、查看单个作业状态、读取输出日志或中止运行中作业</td>
+    </tr>
+  </tbody>
+</table>

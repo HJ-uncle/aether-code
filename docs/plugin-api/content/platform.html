@@ -82,7 +82,7 @@
 </code></pre>
 <a id="models"></a>
 <h2 id="models-list"><code>$AE.models.list()</code></h2>
-<p>列出已配置、已启用且可用于文本 AI 和 Agent 的对话模型。独立图像生成模型不会出现在此列表，独立视频与音频生成模型同样不会出现在此列表，用户可以在工作台或画布中选择它们执行对应生成任务。</p>
+<p>列出已配置、已启用且可用于文本 AI 和 Agent 的对话模型。独立图像生成模型不会出现在此列表，独立视频、音频与音乐生成模型同样不会出现在此列表，用户可以在工作台或画布中选择它们执行对应生成任务（详见 <a href="models-overview.html">模型分类与角色分工</a>）。</p>
 <pre><code class="language-ts">$AE.models.list(): Promise&lt;{
   models: Array&lt;{
     id: string; modelId: string; name: string; provider: string;
@@ -94,7 +94,10 @@
 }&gt;
 </code></pre>
 <p><strong>参数：</strong>无。<strong>权限：</strong><code>models.read</code>。</p>
-<p><strong>返回：</strong><code>id</code> 是平台模型配置 ID，<code>modelId</code> 是提供方模型名，<code>name</code> 是显示名称，<code>capabilities</code> 是宿主根据已配置模型和能力规则计算出的只读摘要，当前包含视觉、思考、工具调用、JSON 输出、流式用量和上下文窗口能力。列表不包含密钥、连接地址或其他凭据；能力未声明时会省略对应字段。建议将选中的 <code>id</code> 传给 AI 或 Agent，以区分同名模型配置，并在发送图片或启用思考前检查能力摘要。</p>
+<ul>
+  <li><strong>返回字段</strong>：<code>id</code> 为平台模型配置 ID（推荐传给 AI / Agent 以区分同名模型），<code>modelId</code> 为提供方模型名，<code>name</code> 为显示名称。</li>
+  <li><strong>能力摘要（<code>capabilities</code>）</strong>：只读摘要，包含视觉、思考、工具调用、JSON 输出、流式用量与上下文窗口（未声明字段会省略）；发图或启用思考前请先核对。列表不含密钥、连接地址或其他凭据。</li>
+</ul>
 <pre><code class="language-js">const { models } = await $AE.models.list();
 // 只展示这里返回的对话模型；若列表为空，请用户在设置中添加对话模型。
 </code></pre>
@@ -124,7 +127,13 @@
 }&gt;
 </code></pre>
 <p><strong>权限：</strong><code>ai.run</code>；只有调用模型目录时才另需 <code>models.read</code>。</p>
-<p><strong>参数：</strong><code>modelId</code> 接受已启用对话模型的配置 ID 或模型名，为 1–4,096 字符。传入独立图像生成模型会被拒绝，传入视频或音频生成模型同样会被拒绝；图片输入能力表示能读图。<code>prompt</code> 与 <code>messages</code> 至少提供一种；两者同时提供时，<code>prompt</code> 追加为最后一条用户消息。<code>messages.content</code> 可以是纯文本，也可以是 <code>text</code> 与 <code>image_url</code> 内容块；图片只接受 HTTPS 地址或受限的图片 Base64 data URL，单条最多 32 个内容块、单次图片内容总量最多 16 MiB。发送图片前应检查 <code>$AE.models.list()</code> 返回的 <code>capabilities.vision</code>；不支持视觉的模型会按适配器策略降级。<code>maxTokens</code> 为正整数，省略时沿用平台输出配置。<code>thinking</code> 只控制本次调用，省略时继承模型配置；设为 <code>false</code> 时关闭本次思考，不能同时传 <code>reasoningEffort</code>。<code>reasoningEffort</code> 可选 <code>low</code>、<code>medium</code>、<code>high</code>；<code>temperature</code> 范围为 0–2；<code>responseFormat</code> 可选 <code>text</code> 或 <code>json</code>，JSON 结果仍通过返回值的 <code>text</code> 字符串提供，宿主会校验最终结果必须是 JSON 对象。具体模型不支持某参数时由适配器按兼容策略处理。实际上下文和输出仍取决于所选模型。</p>
+<p><strong>参数说明：</strong></p>
+<ul>
+  <li><strong><code>modelId</code></strong>：已启用对话模型的配置 ID 或模型名（1–4,096 字符）。传入独立图像生成模型会被拒绝，传入视频、音频或音乐生成模型同样会被拒绝；图片输入能力表示能读图。</li>
+  <li><strong><code>prompt</code> 与 <code>messages</code></strong>：至少提供一种；同时提供时，<code>prompt</code> 追加为最后一条用户消息。<code>messages.content</code> 支持纯文本或 <code>text</code> / <code>image_url</code> 内容块（图片仅接受 HTTPS 地址或受限图片 Base64 data URL，单条最多 32 个内容块、单次图片总量最多 16 MiB）。发图前应检查 <code>models.list()</code> 的 <code>capabilities.vision</code>，不支持视觉的模型会按适配器策略降级。</li>
+  <li><strong>采样与思考控制</strong>：<code>maxTokens</code> 为正整数（省略沿用平台配置）；<code>thinking</code> 仅控制本次调用（设为 <code>false</code> 关闭思考，不能同时传 <code>reasoningEffort</code>）；<code>reasoningEffort</code> 可选 <code>low</code> / <code>medium</code> / <code>high</code>；<code>temperature</code> 范围 0–2。</li>
+  <li><strong><code>responseFormat</code></strong>：可选 <code>text</code> 或 <code>json</code>；JSON 结果仍通过返回值 <code>text</code> 字符串返回，宿主会校验其必须是合法 JSON 对象。模型不支持某参数时由适配器按兼容策略处理，实际上下文和输出取决于所选模型。</li>
+</ul>
 <p><strong>返回：</strong>完整可见正文、实际模型名称和 token 用量。空正文、输出截断或未完成的工具调用会报错，不会伪装成完整结果。此方法不自动读取会话，也不执行工具；需要工具循环时使用 <a href="#agents-run">agents.run</a>。模型调用产生正常费用。</p>
 <pre><code class="language-js">const { models } = await $AE.models.list();
 const model = models.find(item =&gt; item.capabilities.vision) ?? models[0];
@@ -156,9 +165,11 @@ type AetherPluginStreamEvent&lt;R = unknown&gt; =
   | { type: 'complete'; result: R }
   | { type: 'error'; error: { code: string; message: string } };
 </code></pre>
-<p><strong>权限与参数：</strong>与 <a href="#ai-run">ai.run</a> 相同；<code>AetherPluginAIInput</code>、<code>AetherPluginAIResult</code> 是生成的 <code>aether-sdk.d.ts</code> 中的输入和返回类型。<code>onEvent</code> 按顺序处理事件，可返回 Promise。文本事件只是增量，不是累计全文；单次 AI 不发工具事件，也不发模型内部推理。提供方未报告的用量字段缺省，不应当作零。</p>
-<p><strong>完成与失败：</strong><code>complete</code> 才表示成功，Promise 返回完整结果。错误发 <code>error</code> 并拒绝 Promise；取消、断线、超时或消费者异常也会拒绝，断线时可能收不到错误事件。不能把已经显示的部分正文当作完整结果。用 <code>AbortController.abort()</code> 停止；页面关闭或开发会话关闭也会取消其流式请求，普通后台 <code>agents.run</code> 不受页面流关闭影响。</p>
-<p><strong>接收节奏：</strong>SDK 按顺序等待每次 <code>onEvent</code> 完成，再推进接收。不因回调超过 30 秒、输出超过旧容量或事件数量而取消。Promise 等全部事件处理完成后才结束。需要停止时调用 <code>abort()</code>，页面关闭、权限撤销及连接断开也会结束请求。</p>
+<ul>
+  <li><strong>权限与参数</strong>：与 <a href="#ai-run">ai.run</a> 相同；<code>AetherPluginAIInput</code>、<code>AetherPluginAIResult</code> 是生成的 <code>aether-sdk.d.ts</code> 中的输入和返回类型。<code>onEvent</code> 按顺序处理事件，可返回 Promise；文本事件只是增量而非累计全文，单次 AI 不发工具事件和内部推理，提供方未报告的用量字段缺省，不应当作零。</li>
+  <li><strong>完成与失败</strong>：<code>complete</code> 才表示成功，Promise 返回完整结果；错误发 <code>error</code> 并拒绝 Promise，取消、断线、超时或消费者异常也会拒绝（断线时可能收不到错误事件），不能把部分正文当作完整结果。用 <code>AbortController.abort()</code> 停止；页面关闭或开发会话关闭会取消其流式请求，普通后台 <code>agents.run</code> 不受影响。</li>
+  <li><strong>接收节奏</strong>：SDK 按顺序等待每次 <code>onEvent</code> 完成再推进接收，不因回调超过 30 秒、输出容量或事件数量而取消；Promise 等全部事件处理完才结束。页面关闭、权限撤销及连接断开也会结束请求。</li>
+</ul>
 <pre><code class="language-js">const controller = new AbortController();
 const preview = document.createTextNode('');
 output.replaceChildren(preview);
@@ -207,7 +218,11 @@ type SessionMessage = {
 </code></pre>
 <p><strong>权限：</strong><code>session.read</code>；必须绑定会话。</p>
 <p><strong>参数：</strong><code>offset</code> 为从 0 开始的整数历史偏移，默认 <code>0</code>；<code>limit</code> 为正整数，默认 <code>50</code>。<code>ids</code> 每个为 1–4,096 字符，提供后优先于分页参数；只返回当前会话中找到的消息，缺失 ID 被忽略。</p>
-<p><strong>返回：</strong>分页时 <code>total</code> 是历史消息总数，<code>nextOffset: null</code> 表示结束；按 ID 读取时 <code>total</code> 是实际返回数量，<code>nextOffset</code> 恒为 <code>null</code>。<code>revision</code> 可能缺省。<code>content</code> 可能是内容块数组，附件信息可能在内容块或 <code>metadata</code> 中；不要把所有消息当成纯文本。返回值不包含模型请求的隐藏输入副本。</p>
+<ul>
+  <li><strong>分页与按 ID 读取</strong>：分页时 <code>total</code> 为历史消息总数，<code>nextOffset: null</code> 表示到达末尾；按 ID 读取时 <code>total</code> 为实际返回数，<code>nextOffset</code> 恒为 <code>null</code>。<code>revision</code> 可能缺省。</li>
+  <li><strong>消息内容结构</strong>：<code>content</code> 可能是内容块数组，附件信息可能位于内容块或 <code>metadata</code> 中，不要把所有消息当作纯文本；返回值不包含模型请求的隐藏输入副本。</li>
+  <li><strong>对话分支隔离</strong>：若绑定的是通过<a href="collaboration.html">对话分支</a>创建的子会话，读取到的是该分支独立拥有的历史快照，不会串读父会话或其他平行分支的新增消息。</li>
+</ul>
 <pre><code class="language-js">const page = await $AE.session.messages({ limit: 50 });
 const selected = await $AE.session.messages({ ids: selectedMessageIds });
 </code></pre>
@@ -233,8 +248,10 @@ const selected = await $AE.session.messages({ ids: selectedMessageIds });
 <pre><code class="language-js">const { content } = await $AE.skills.get({ id: skillId });
 </code></pre>
 <h2 id="agents">Agent</h2>
-<p>任务方法必须绑定会话，仅访问当前插件在该会话中创建的任务。<code>agents.tools()</code> 可在没有会话时查询基础工具目录。它们不提供平台全部 Agent 的目录，也不提供向运行中任务追加消息的方法。</p>
-<p>分析已经拿到的消息或文本，用 <a href="#ai-stream"><code>ai.stream()</code></a> 边生成边显示，或用 <a href="#ai-run"><code>ai.run()</code></a> 等待完整结果。需要模型读写工作区并连续调用工具时，用 <code>agents.stream()</code> 接收流式进度，或用 <code>agents.run()</code> 启动后台任务。会话消息先由插件代码读取，再作为任务上下文传入。</p>
+<ul>
+  <li><strong>会话作用域</strong>：任务方法必须绑定会话，仅访问当前插件在该会话中创建的任务。<code>agents.tools()</code> 可在没有会话时查询基础工具目录。它们不提供平台全部 Agent 的目录，也不提供向运行中任务追加消息的方法。</li>
+  <li><strong>与单次 AI 调用的分工</strong>：分析已经拿到的消息或文本，用 <a href="#ai-stream"><code>ai.stream()</code></a> 边生成边显示，或用 <a href="#ai-run"><code>ai.run()</code></a> 等待完整结果；需要模型读写工作区并连续调用工具时，用 <code>agents.stream()</code> 接收流式进度或用 <code>agents.run()</code> 启动后台任务。会话消息先由插件代码读取，再作为任务上下文传入。</li>
+</ul>
 <p>返回的任务快照使用以下结构；<code>result</code> 是当前结果摘要或已有部分输出，不是完整执行记录：</p>
 <pre><code class="language-ts">type AgentRun = {
   runId: string;
@@ -300,20 +317,32 @@ type AgentPending = {
 }): Promise&lt;AgentRun&gt;
 </code></pre>
 <p><strong>权限：</strong><code>agents.manage</code>，以及任务实际需要的其他平台能力；读取任务状态另需 <code>agents.read</code>。</p>
-<p><strong>参数：</strong><code>modelId</code> 接受已启用对话模型的配置 ID 或模型名，最长 256 字符。独立图像生成模型不能运行 Agent，视频和音频生成模型也不能运行 Agent。<code>task</code> 是非空需求；<code>description</code> 是可选的任务摘要。<code>resumeRunId</code> 必须属于当前插件与会话，是该 <code>childSessionId</code> 的最新执行，并处于 <code>succeeded</code>、<code>failed</code>、<code>cancelled</code>、<code>blocked</code> 或 <code>interrupted</code> 状态。同一子会话有活动执行时不能再次接续，也不能从过期执行分叉。有待答复的请求时，应先由用户答复或取消；不能用新任务跳过确认。</p>
-<p><strong>模型参数：</strong><code>thinking</code>、<code>reasoningEffort</code>、<code>temperature</code>（0–2）和 <code>maxTokens</code>（正整数，最多 1,000,000）只影响本次调用；实际输出仍受模型上下文和任务预算限制。续跑省略这些字段时继承原调用，显式传入则更新本次调用。模型不支持某参数时由适配器按兼容策略处理。</p>
-<p><strong>返回：</strong>任务接纳后的快照，返回不代表任务已完成。用 <code>runId</code> 查询后续状态。接续会创建新 <code>runId</code>，复用原 <code>childSessionId</code> 和上下文；要求原工作区仍匹配，可调整身份、提示词、挂载与工具配置，实际执行始终检查当前授权和用户禁用名单。</p>
-<p><strong>运行策略：</strong>不增加插件专属 Agent 并发配额或任务时限。Agent 复用平台工具注册、模型执行与安全检查。工作区变化、插件停用或撤销授权会阻止后续执行。调用使用正常模型额度。</p>
-<p><strong>配置故障：</strong>平台保存的模型凭据无法解密时，任务会失败，不会把配置当成未填写或自动改用其他模型。保留原配置并恢复原来的引擎加密配置；确实更换过加密配置时，需要由用户在模型设置中重新填写 API Key。插件不需要保存或处理模型密钥。</p>
-<p><strong>工具授权：</strong><code>agents.manage</code> 管理任务；<code>engine.tools</code> 开放下方六类、35 个内置工具，执行沿用绑定会话的安全策略。<code>agents.tools()</code> 返回准确名称、参数及可用性；未授权或已禁用的工具不会提供给模型。</p>
-<p>内置工具仅包含文件、命令、交互与计划、搜索、子代理、Skill。工具按需加载，检查 <code>available</code> 和 <code>reason</code> 了解当前授权与调用入口状态。Office、浏览器、工作台和成果工具不在插件 Agent 的内置范围中。</p>
-<p>插件 Agent 拥有独立的执行与会话记录，工作区继承绑定会话。其子代理遵循相同工具范围、用户禁用名单和当前授权。插件代码可直接使用已授权的 <code>$AE</code> 接口读取会话、知识库或设置，再把所需内容放入 <code>task</code>；这些接口不会自动包装成 Agent 工具。</p>
+<ul>
+  <li><strong>模型与需求</strong>：<code>modelId</code> 接受已启用对话模型的配置 ID 或模型名（最长 256 字符）；独立图像生成模型不能运行 Agent，视频、音频与音乐生成模型也不能运行 Agent。<code>task</code> 为非空需求，<code>description</code> 为可选任务摘要。</li>
+  <li><strong>续跑（<code>resumeRunId</code>）</strong>：必须属于当前插件与会话，且是该 <code>childSessionId</code> 的最新执行（处于 <code>succeeded</code>、<code>failed</code>、<code>cancelled</code>、<code>blocked</code> 或 <code>interrupted</code>）。同一子会话有活动执行时不能再次接续，也不能从过期执行分叉；有待答复的请求时应先由用户答复或取消，不能用新任务跳过确认。</li>
+  <li><strong>模型参数</strong>：<code>thinking</code>、<code>reasoningEffort</code>、<code>temperature</code>（0–2）和 <code>maxTokens</code>（正整数，最多 1,000,000）只影响本次调用；续跑省略时继承原调用，显式传入则更新本次调用。</li>
+  <li><strong>返回与运行策略</strong>：返回任务接纳后的快照（不代表已完成），后续用 <code>runId</code> 查询；续跑会生成新 <code>runId</code> 并复用原 <code>childSessionId</code>，要求原工作区仍匹配。不额外设插件专属并发或时限配额，复用平台模型执行与安全检查。</li>
+</ul>
+<div class="callout callout--pitfall">
+  <p class="callout__title">配置故障与工具边界</p>
+  <ul>
+    <li><strong>凭据解密失败</strong>：任务会直接失败，不会把配置当成未填写或自动改用其他模型；需恢复原加密配置或由用户在模型设置中重新填写 API Key。</li>
+    <li><strong>内置工具授权</strong>：<code>engine.tools</code> 开放下方六类、35 个内置工具（文件、命令、交互与计划、搜索、子代理、Skill），沿用绑定会话安全策略，不含 Office、浏览器、工作台和成果工具。</li>
+    <li><strong>独立执行上下文</strong>：插件 Agent 拥有独立执行记录与子会话，其子代理沿用相同工具范围与用户禁用名单；插件代码可直接调用已授权的 <code>$AE</code> 接口并把所需内容放进 <code>task</code>，这些接口不会自动包装成 Agent 工具。</li>
+  </ul>
+</div>
 <pre><code class="language-js">const run = await $AE.agents.run({ modelId, task: &#39;读取当前工作区的 README.md 并生成需求检查报告。&#39; });
 </code></pre>
 <h3 id="agents-configuration">身份、提示词与挂载</h3>
 <p><code>identity.name</code> 与 <code>identity.description</code> 设置身份；<code>systemPrompt</code> 设置专用指令；<code>task</code> 是本轮需求。提示词不授予权限。没有插件专属提示词长度限制。</p>
 <p><code>skillIds</code> 使用 <code>skills.list()</code> 返回的 ID，需要 <code>skills.read</code>；技能全文加载进系统上下文。<code>mcpServerIds</code> 使用 <code>mcp.list()</code> 返回的 ID，需要 <code>mcp.read</code>、<code>mcp.invoke</code>；使用服务器真实工具定义。不另限挂载数量或技能总字节数。脚本执行还需平台工具及对应安全策略。</p>
-<p>在 Windows x64 完整安装版的本地引擎中，已获准的技能可以直接运行 <code>python "$SKILLS_ROOT/my-skill/scripts/report.py"</code> 或 <code>node "$SKILLS_ROOT/my-skill/scripts/report.mjs"</code>。这两种调用不需要 Bash；绑定技能里的脚本仍必须位于该技能目录内。本地 stdio MCP 也可以使用安装包附带的 <code>npx</code>，离线运行需要先备好目标包。本机工作区工具需要 <code>git</code> 时，优先使用已选的 Git，没有时使用安装包自带的版本。远端引擎使用服务端提供的工具。</p>
+<div class="callout">
+  <p class="callout__title">本机随包工具链（Windows x64 完整安装版）</p>
+  <ul>
+    <li><strong>技能脚本</strong>：已获准技能可直接运行 <code>python "$SKILLS_ROOT/my-skill/scripts/report.py"</code> 或 <code>node "$SKILLS_ROOT/my-skill/scripts/report.mjs"</code>，无需 Bash；绑定技能里的脚本仍须位于该技能目录内。</li>
+    <li><strong>MCP 与 Git</strong>：本地 <code>stdio</code> MCP 可使用安装包附带的 <code>npx</code>（离线运行需先备好目标包）；工作区需要 <code>git</code> 时优先用已选 Git，缺失时回退到随包版本。远端引擎使用服务端提供的工具。</li>
+  </ul>
+</div>
 <p>显式数组选择挂载范围，<code>[]</code> 清空该类挂载。首次运行省略数组时不自动挂载外部 Skill 或 MCP；插件代码可先调用 <code>$AE.skills.list()</code>、<code>$AE.mcp.list()</code> 选择资源。续跑省略配置继承原任务；显式传入新配置会更新，不需要新建会话。撤权、停用和用户禁用始终优先。</p>
 <pre><code class="language-js">const run = await $AE.agents.run({
   modelId,
@@ -334,8 +363,13 @@ type AgentPending = {
   }&gt;;
 }&gt;
 </code></pre>
-<p><code>args</code> 接受与 run 相同的身份、提示词、<code>skillIds</code>、<code>mcpServerIds</code>、<code>disabledTools</code>、<code>customTools</code>。不接受任务或模型字段。可先查询、再把同一配置传给 run/stream。<code>enabled</code> 表示配置是否启用；<code>available</code> 表示当前授权和调用入口是否支持，不保证命令或语言服务等运行依赖已就绪；不可用原因在 <code>reason</code>。</p>
-<p>用户在插件管理 → 权限 → Agent 工具中可搜索和逐项开关。用户禁用名单独立保存；插件设置和请求不能把用户禁用的工具重新开启。工具开关控制准确的工具名：关闭 <code>write_file</code> 不会同时关闭 <code>execute_cmd</code>，也不改变插件代码通过 <code>$AE.workspace.write()</code> 或 Node 进行文件访问的权限。需要收回某类访问时，同时调整对应能力和工具。<code>disabledTools</code> 可追加本次任务不需要的工具，执行时同样拦截，不能用 <code>load_tools</code> 绕过。</p>
+<p><code>args</code> 接受与 <code>run</code> 相同的身份、提示词、<code>skillIds</code>、<code>mcpServerIds</code>、<code>disabledTools</code>、<code>customTools</code>（不接受任务或模型字段），可先查询再传给 <code>run</code> / <code>stream</code>。</p>
+<ul>
+  <li><strong>状态字段</strong>：<code>enabled</code> 表示配置是否启用；<code>available</code> 表示当前授权和调用入口是否支持（不保证命令或语言服务等运行依赖已就绪）；不可用原因在 <code>reason</code>。</li>
+  <li><strong>用户逐项禁用</strong>：在「插件管理 → 权限 → Agent 工具」可搜索并逐项开关；禁用名单独立保存，插件设置与请求均不能重新开启用户已禁用的工具。</li>
+  <li><strong>按精确工具名生效</strong>：关闭 <code>write_file</code> 不会同时关闭 <code>execute_cmd</code>，也不影响插件代码直接调用 <code>$AE.workspace.write()</code> 或 Node 文件访问；需收回某类访问时应同步调整对应能力与工具。</li>
+  <li><strong>请求级追加禁用</strong>：<code>disabledTools</code> 可追加本次任务不需要的工具，执行时同样拦截，不能通过 <code>load_tools</code> 绕过。</li>
+</ul>
 <pre><code class="language-js">const configuration = {
   disabledTools: ['execute_cmd', 'delete_file'],
   customTools: [{ name: 'inspect_requirement', tool: 'review' }]
@@ -362,9 +396,11 @@ const run = await $AE.agents.stream({ modelId, task: '审查需求并汇总结�
 <tr><td>Skill</td><td><code>list_skills</code>、<code>get_skill</code>、<code>run_skill_script</code></td></tr>
 </tbody></table>
 <h4 id="agents-file-reading">文件读取与续页</h4>
-<p>例如，用 <code>{"path":"."}</code> 调用 <code>list_files</code> 时，空目录是成功结果（0 项）。工具所属会话的默认私有暂存目录尚未创建时，也按 0 项读取；此次读取不会创建目录，也不会丢掉同次列出的项目文件。列表被截断不代表目录为空。指定的子目录不存在、所选项目已不可用或没有读取权限，仍会返回失败。</p>
-<p><code>read_file</code> 的 <code>mode: "full"</code> 从头读取，仍受输出预算限制，不能同时传入 <code>start_line</code>、<code>end_line</code> 或 <code>start_column</code>；即使显式传入 <code>start_line: 1</code> 也会返回 <code>FULL_READ_RANGE_CONFLICT</code>。读取指定范围或继续上一页时使用 <code>mode: "auto"</code>。</p>
-<p>文本、JSON、CSV 的源文分页回执提供 <code>hasMore</code>、<code>nextStartLine</code>、<code>nextStartColumn</code>。有下一页时原样使用这两个游标，并保留本次请求的 <code>end_line</code>；列号从 1 开始，按 UTF-16 计数，不自行按字节或字符数量换算。JSON、CSV 的源文片段不一定是完整的数据记录。</p>
+<ul>
+  <li><strong>目录列举（<code>list_files</code>）</strong>：例如用 <code>{"path":"."}</code> 调用时，空目录是成功结果（0 项）。工具所属会话的默认私有暂存目录尚未创建时，也按 0 项读取；此次读取不会创建目录，也不会丢掉同次列出的项目文件。列表被截断不代表目录为空；指定的子目录不存在、所选项目已不可用或没有读取权限，仍会返回失败。</li>
+  <li><strong>读取模式（<code>read_file</code>）</strong>：<code>mode: "full"</code> 从头读取，仍受输出预算限制，不能同时传入 <code>start_line</code>、<code>end_line</code> 或 <code>start_column</code>；即使显式传入 <code>start_line: 1</code> 也会返回 <code>FULL_READ_RANGE_CONFLICT</code>。读取指定范围或继续上一页时使用 <code>mode: "auto"</code>。</li>
+  <li><strong>源文分页游标</strong>：文本、JSON、CSV 的源文分页回执提供 <code>hasMore</code>、<code>nextStartLine</code>、<code>nextStartColumn</code>。有下一页时原样使用这两个游标，并保留本次请求的 <code>end_line</code>；列号从 1 开始，按 UTF-16 计数，不自行按字节或字符数量换算。JSON、CSV 的源文片段不一定是完整的数据记录。</li>
+</ul>
 <pre><code class="language-json">{
   "path": "src/report.js",
   "mode": "auto",
@@ -379,9 +415,16 @@ const run = await $AE.agents.stream({ modelId, task: '审查需求并汇总结�
   "start_column": 1,
   "end_line": 160
 }</code></pre>
-<p><code>hasMore: false</code>、<code>rangeIsComplete: true</code> 表示请求范围读完；只有 <code>contentIsComplete: true</code> 才表示整个文件读完。较大文件的第 1–1 行读完时，前两项可以成立，而 <code>contentIsComplete</code> 仍为 <code>false</code>。带行号的展示内容不是原始字节；需要原文精确编辑时使用 <code>mode: "exact"</code> 及其 <code>content</code>、完整文件版本 <code>expectedHash</code>。</p>
-<p>批读使用 <code>files: [{ path, ... }]</code>。某项出现上述模式冲突时，整批在读取任何文件前返回失败；其他项也没有执行。范围参数通过基本格式检查且完整错误回执能放入输出预算时，回执中的 <code>retryWith</code> 提供该冲突项的单文件 <code>auto</code> 参数，重试仍检查当前授权与目标范围；它不是整批的重试结果。输出预算较小时会使用更短的错误回执，不会截断参数后当作完整建议。</p>
-<p><strong>命令等待：</strong>模型可用 <code>wait_command({ jobId, waitMs?, cursor?, cursorOffset? })</code> 等待一个命令，或用 <code>wait_commands({ jobs, waitMs? })</code> 并发等待 1–8 个不同命令。默认等待 10 秒、最多 60 秒；批量共用同一截止时间，<code>waitMs: 0</code> 立即读取。超时仍返回真实运行状态，不取消或重新启动进程。每项结果与错误独立，全部正文共享一次调用的输出预算。继续读取时，把各项返回的 <code>nextCursor</code>、<code>nextOffset</code> 原样作为 <code>cursor</code>、<code>cursorOffset</code>；<code>hasMore</code> 表示还有输出。<code>nextOffset</code> 按 UTF-8 字节计数并保持字符边界，不自行按 JavaScript 字符长度换算。命令只在当前会话授权范围内读取，子代理进一步限定到自己的运行。</p>
+<ul>
+  <li><strong>范围与全量完成标志</strong>：<code>hasMore: false</code>、<code>rangeIsComplete: true</code> 表示请求范围读完；只有 <code>contentIsComplete: true</code> 才表示整个文件读完（例如较大文件的第 1–1 行读完时，前两项成立而 <code>contentIsComplete</code> 仍为 <code>false</code>）。带行号的展示内容不是原始字节，原文精确编辑请使用 <code>mode: "exact"</code> 及 <code>content</code>、<code>expectedHash</code>。</li>
+  <li><strong>批读冲突处理</strong>：批读使用 <code>files: [{ path, ... }]</code>。某项出现模式冲突时，整批在读取任何文件前返回失败，其他项也不执行；范围参数合法且预算充足时，错误回执中的 <code>retryWith</code> 提供该冲突项的单文件 <code>auto</code> 参数（非整批重试，仍检查授权与范围），预算不足时使用更短回执，不会截断参数。</li>
+</ul>
+<p><strong>命令等待（<code>wait_command</code> / <code>wait_commands</code>）：</strong></p>
+<ul>
+  <li><strong>等待参数</strong>：单命令用 <code>wait_command({ jobId, waitMs?, cursor?, cursorOffset? })</code>，并发等待 1–8 个不同命令用 <code>wait_commands({ jobs, waitMs? })</code>。默认等 10 秒、最多 60 秒；批量共用截止时间，<code>waitMs: 0</code> 立即读取；超时返回真实状态，不取消或重启进程。</li>
+  <li><strong>分页游标</strong>：每项结果与错误独立，正文共享本次调用输出预算。继续读取时把返回的 <code>nextCursor</code>、<code>nextOffset</code> 原样传回（<code>hasMore</code> 表示还有输出）；<code>nextOffset</code> 按 UTF-8 字节计数并保持字符边界，不要按 JavaScript 字符长度换算。</li>
+  <li><strong>权限范围</strong>：命令仅在当前会话授权范围内读取，子代理进一步限定到自己的运行。</li>
+</ul>
 <pre><code class="language-json">{
   "jobs": [
     { "jobId": "returned-build-job-id", "cursor": 0, "cursorOffset": 0 },
@@ -390,18 +433,22 @@ const run = await $AE.agents.stream({ modelId, task: '审查需求并汇总结�
   "waitMs": 10000
 }</code></pre>
 <p>以上是模型调用 <code>wait_commands</code> 的参数示例，两个 ID 必须来自已启动命令的真实回执。读取或等待成功表示取得状态，不能据此宣称命令执行成功；需检查各命令的终态和退出码。停止命令使用 <code>cancel_command</code>。</p>
-<p><code>execute_cmd</code> 的本次输出预算不足 1024 字符时会在启动前拒绝，避免执行后无法返回任务 ID。若进程已执行而日志读取失败，回执保留真实执行状态和文件变化，提示用 <code>command_output</code> 重读；此时不要重复执行原命令。</p>
-<p>用户在平台命令历史中手动重启已结束的后台任务时，会生成新的命令任务，并重新检查当前策略、工作区与环境，复用 <code>execute_cmd</code> 已支持的源码保护，同时记录可观察的文件变化。历史批准不会沿用；需要确认时界面显示原因，请回到当前会话重新执行并完成确认。命中源码保护的后台构建仍需改为前台执行，刷新列表或读取日志不会重新启动命令。插件不能通过额外参数代替用户批准。</p>
+<ul>
+  <li><strong>输出预算与日志兜底</strong>：<code>execute_cmd</code> 的本次输出预算不足 1024 字符时会在启动前拒绝，避免执行后无法返回任务 ID。若进程已执行而日志读取失败，回执保留真实执行状态和文件变化，提示用 <code>command_output</code> 重读，此时不要重复执行原命令。</li>
+  <li><strong>历史重启与源码保护</strong>：用户在命令历史中手动重启已结束的后台任务时，会生成新的命令任务并重新检查当前策略、工作区与环境，复用 <code>execute_cmd</code> 源码保护并记录文件变化；历史批准不沿用，需要确认时请回到当前会话重新执行。命中源码保护的后台构建仍需改为前台执行；刷新列表或读取日志不会重启命令，插件不能传额外参数代替用户批准。</li>
+</ul>
 <h3 id="agents-stream"><code>$AE.agents.stream(args, options?)</code> · 流式输出与进度</h3>
 <p>通过 <code>onEvent</code> 逐段接收 <code>text-delta</code> 正文和工具执行进度；本次流结束后，Promise 返回 <code>AgentRun</code>。参数、身份配置、挂载和权限与后台任务 <code>agents.run()</code> 相同；回调及取消方式与 <code>ai.stream()</code> 相同。</p>
 <pre><code class="language-ts">$AE.agents.stream(args: AetherPluginAgentInput,
   options?: AetherPluginStreamOptions&lt;AetherPluginAgentRun&gt;
 ): Promise&lt;AetherPluginAgentRun&gt;
 </code></pre>
-<p><code>started</code> 提供本段 <code>runId</code> 和 <code>childSessionId</code>；<code>text-delta</code> 是本次运行的可见正文，<code>tool-start</code> / <code>tool-end</code> 只包含工具名和进度，不包含参数、工具结果或内部推理。失败终态拒绝 Promise。最终 <code>result</code> 仍是任务快照中的有界摘要；需要完整本次显示正文时自行拼接增量。此接口启动或续跑任务，不能订阅一个已在运行的 <code>runId</code>。</p>
-<p><strong>用户确认与问答：</strong><code>pending</code> 事件包含 <code>{ type: 'pending', runId, childSessionId, pending: AgentPending }</code>。插件页面调用 <code>agents.stream()</code> 时，Aether 在插件页面外显示确认或问答卡；用户答复后继续同一个 Promise 和事件回调，开发者无需拼接第二次调用。后续 <code>started</code> 提供新 <code>runId</code>，<code>childSessionId</code> 不变。取消请使用同一个 <code>AbortController</code>，或保存最新 <code>runId</code> 调用 <code>agents.cancel()</code>。若收到源码正在变化的提示，插件宿主提供手动重新检查或停止，不自动替用户选择。</p>
-<p><strong>后台与 Node：</strong>后台 <code>agents.run()</code> 通过 <code>status()</code> 返回 <code>blocked</code> 和 <code>pending</code>；Node 的 <code>agents.stream()</code> 在本段等待用户时返回相同快照。因此 <code>complete</code> 表示这次调用结束，仍须检查 <code>result.status</code>；只有 <code>succeeded</code> 表示任务成功。Node 和插件脚本不能代替用户批准；需要交互的任务优先从插件页面调用 <code>agents.stream()</code>。页面的宿主确认流程不会把中间 <code>blocked</code> 当作最终结果发给页面回调。</p>
-<p>流式运行不设插件专属时限；关闭页面、停止、撤权或断开连接会取消本次 Agent，已完成的外部操作不会回滚。需要跨页面长时间运行时使用 <code>agents.run()</code> 并查询 <code>status()</code>。</p>
+<ul>
+  <li><strong>流式事件</strong>：<code>started</code> 提供本段 <code>runId</code> 和 <code>childSessionId</code>；<code>text-delta</code> 为本次运行的可见正文；<code>tool-start</code> / <code>tool-end</code> 仅含工具名与进度（不含参数、工具结果或内部推理）。失败终态拒绝 Promise，最终 <code>result</code> 仍是有界摘要；此接口用于启动或续跑，不能订阅已在运行的 <code>runId</code>。</li>
+  <li><strong>用户确认与问答（页面侧）</strong>：<code>pending</code> 事件包含 <code>{ type: 'pending', runId, childSessionId, pending: AgentPending }</code>。页面调用 <code>agents.stream()</code> 时，Aether 在页面外展示确认或问答卡；用户答复后沿同一个 Promise 和回调继续（后续 <code>started</code> 返回新 <code>runId</code>，<code>childSessionId</code> 不变）。取消请使用同一 <code>AbortController</code> 或最新 <code>runId</code>；收到源码变化提示时仅提供手动重新检查或停止，不自动代选。</li>
+  <li><strong>后台与 Node 侧</strong>：后台 <code>agents.run()</code> 通过 <code>status()</code> 返回 <code>blocked</code> 和 <code>pending</code>；Node 的 <code>agents.stream()</code> 遇到等待用户时返回相同快照。收到 <code>complete</code> 后仍须检查 <code>result.status</code>（仅 <code>succeeded</code> 表示成功）。Node 与插件脚本不能代替用户批准，需要交互的任务优先从页面调用 <code>agents.stream()</code>。</li>
+  <li><strong>取消与生命周期</strong>：不设插件专属时限；关闭页面、停止、撤权或断连会取消本次流式 Agent，已完成的外部操作不会回滚。需跨页面长时间运行时改用 <code>agents.run()</code> + <code>status()</code>。</li>
+</ul>
 <pre><code class="language-js">let runId;
 const run = await $AE.agents.stream({ modelId, task: '检查工作区并保存审查报告。' }, {
   signal: controller.signal,
@@ -467,7 +514,10 @@ run = await $AE.agents.run({
 <pre><code class="language-js">const stopped = await $AE.agents.cancel({ runId: run.runId });
 </code></pre>
 <h2 id="workspace">工作区</h2>
-<p>必须绑定会话。路径相对当前绑定工作区；SDK 拒绝越界路径，以及经符号链接或联接点访问文件。绝对路径也必须位于同一工作区。切换工作区后旧绑定不能继续使用。未选择项目的新会话使用自己的独立目录；重新打开的会话继续使用原先绑定的目录。插件应从当前会话的工作区读写文件。账号会话只能访问当前账号获准的工作区；桌面自管模式下，主账号可以使用用户通过目录选择器选定的本地项目，托管子账号仍只能访问自己的独立工作区。</p>
+<ul>
+  <li><strong>绑定与路径边界</strong>：必须绑定会话，路径相对当前工作区（绝对路径也必须位于同一工作区内）；SDK 拒绝越界路径以及经符号链接或联接点访问。切换工作区后旧绑定立即失效。</li>
+  <li><strong>会话目录与账号隔离</strong>：未选项目的新会话使用独立目录，重开会话沿用原绑定目录。账号会话仅能访问当前账号获准的工作区；桌面自管模式下主账号可用目录选择器选定本地项目，托管子账号仍仅限自己的独立工作区。</li>
+</ul>
 <h3 id="workspace-list"><code>$AE.workspace.list(args?)</code></h3>
 <p>读取工作区内一个目录的直接子项。</p>
 <pre><code class="language-ts">$AE.workspace.list(args?: { path?: string }): Promise&lt;{

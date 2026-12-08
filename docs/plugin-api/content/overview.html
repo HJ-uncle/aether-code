@@ -1,4 +1,12 @@
-<p>用插件扩展 Aether 的会话、工作区和界面，并调用平台已有的 AI、Agent、Skills、MCP 与知识库能力。本文对应 <code>apiVersion: 1</code>。</p>
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>Aether 插件 <code>apiVersion: 1</code> 的定位、调试流程与三类界面实现方式。</li>
+    <li>平台 API（Node 工具与页面通用）与页面 API（Webview 专属）的能力边界。</li>
+    <li>界面挂载点、JSON 原生组件与权限体系的快速入口。</li>
+  </ul>
+</div>
+<p>用插件扩展 Aether 的会话、工作区和界面，并调用平台已有的 AI、Agent、Skills、MCP 与知识库能力。本文对应 <code>apiVersion: 1</code>。如果你正在了解产品整体用法、模型接入或配置安全，可从顶部导航切换至 <a href="index.html">快速上手</a>、<a href="models-overview.html">模型</a>、<a href="config-hierarchy.html">配置</a> 或 <a href="ext-mcp.html">能力扩展</a>。</p>
 <p>Aether 使用一个默认界面。插件入口、会话、成果和工作区属于同一界面；本文的挂载位置不要求切换 Work 或 Code 模式。</p>
 <h2 id="get-started">开始使用</h2>
 <p>在「插件 → 开发模式」打开自己的插件目录，按需绑定会话和授权，修改后刷新即可调试。也可以在会话中添加 <code>@插件管理</code>，让 AI 从模板创建工程。</p>

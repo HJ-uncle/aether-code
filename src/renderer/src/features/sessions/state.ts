@@ -39,6 +39,17 @@ export interface SessionResources {
   /** Absence restores the engine selection; [] explicitly disables all toolkits. */
   toolkits?: string[]
 }
+export interface SessionTaskForkOrigin {
+  sourceSessionId: string
+  sourceTitle: string
+  sourceTurnId?: string
+  sourceRunId?: string
+  sourceAssistantMessageId?: string
+  mappedTurnId?: string
+  mappedRunId?: string
+  mappedAssistantMessageId?: string
+  forkedAt: number
+}
 export interface SessionTask {
   id: string
   title: string
@@ -69,6 +80,8 @@ export interface SessionTask {
   archivedAt?: number
   /** A real scheduler session can use a UUID rather than Work's client-generated prefix. */
   origin?: { kind: 'automation'; jobId: string; runId: string }
+  /** Provenance recorded when this session was forked from an assistant reply in another session. */
+  forkedFrom?: SessionTaskForkOrigin
 }
 export interface SessionArtifact {
   producerChildSessionId?: string
@@ -255,6 +268,7 @@ export function normalizeSessionState(value: unknown): SessionState {
           ...(typeof task.agentId === 'string' && task.agentId.trim() ? { agentId: task.agentId } : {}),
           ...(task.agentLocked === true ? { agentLocked: true } : {}),
           ...(storedAutomationOrigin(task.origin) ? { origin: { ...task.origin } } : {}),
+          ...(storedForkOrigin(task.forkedFrom) ? { forkedFrom: storedForkOrigin(task.forkedFrom) } : {}),
           ...(Array.isArray(task.mentions) ? { mentions: task.mentions.filter(isStoredMention) } : {}),
           ...(task.resources && typeof task.resources === 'object' ? {
             resources: {
@@ -306,6 +320,38 @@ function storedAutomationOrigin(value: unknown): value is NonNullable<SessionTas
     && typeof origin.runId === 'string' && origin.runId.trim().length > 0
 }
 
+function optionalForkString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return trimmed ? trimmed : undefined
+}
+
+function storedForkOrigin(value: unknown): SessionTaskForkOrigin | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const origin = value as Record<string, unknown>
+  const sourceSessionId = optionalForkString(origin.sourceSessionId)
+  if (!sourceSessionId) return undefined
+  const sourceTitle = optionalForkString(origin.sourceTitle) ?? '原会话'
+  const sourceTurnId = optionalForkString(origin.sourceTurnId)
+  const sourceRunId = optionalForkString(origin.sourceRunId)
+  const sourceAssistantMessageId = optionalForkString(origin.sourceAssistantMessageId)
+  const mappedTurnId = optionalForkString(origin.mappedTurnId)
+  const mappedRunId = optionalForkString(origin.mappedRunId)
+  const mappedAssistantMessageId = optionalForkString(origin.mappedAssistantMessageId)
+  const forkedAt = typeof origin.forkedAt === 'number' && Number.isFinite(origin.forkedAt) ? origin.forkedAt : 0
+  return {
+    sourceSessionId,
+    sourceTitle,
+    ...(sourceTurnId ? { sourceTurnId } : {}),
+    ...(sourceRunId ? { sourceRunId } : {}),
+    ...(sourceAssistantMessageId ? { sourceAssistantMessageId } : {}),
+    ...(mappedTurnId ? { mappedTurnId } : {}),
+    ...(mappedRunId ? { mappedRunId } : {}),
+    ...(mappedAssistantMessageId ? { mappedAssistantMessageId } : {}),
+    forkedAt
+  }
+}
+
 export function getSessionState(source: string): SessionState {
   const cached = states.get(source)
   if (cached) return cached
@@ -319,7 +365,16 @@ export function getSessionState(source: string): SessionState {
   return state
 }
 
-export function updateSessionState(source: string, update: (state: SessionState) => SessionState): void {
+export interface UpdateSessionStateOptions {
+  /** Set false when inserting an already-settled session (e.g. fork) that should not raise an unread badge. */
+  trackCompletion?: boolean
+}
+
+export function updateSessionState(
+  source: string,
+  update: (state: SessionState) => SessionState,
+  options?: UpdateSessionStateOptions
+): void {
   const original = getSessionState(source)
   const dirty = dirtyDrafts.get(source)
   // Structural writes include the latest draft, so sending/clearing a draft cannot
@@ -333,7 +388,7 @@ export function updateSessionState(source: string, update: (state: SessionState)
   } : original
   const updated = update(previous)
   let next = updated
-  if (updated.tasks !== previous.tasks) {
+  if (options?.trackCompletion !== false && updated.tasks !== previous.tasks) {
     const previousTasks = new Map(previous.tasks.map(task => [task.id, task]))
     const trackedTasks = updated.tasks.map(task => trackSessionTaskCompletion(previousTasks.get(task.id), task))
     if (trackedTasks.some((task, index) => task !== updated.tasks[index])) next = { ...updated, tasks: trackedTasks }

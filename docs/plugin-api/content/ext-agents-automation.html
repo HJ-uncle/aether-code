@@ -1,0 +1,222 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>Agent 的三种来源（内置角色、文件模板与应用内持久化管理）及项目级模板的安全限制</li>
+    <li>Agent 模板 JSON 的完整字段规范与可直接复用的示例</li>
+    <li>主会话并行编排子代理的并发控制、模型路由与三条硬性安全边界</li>
+    <li>自动化（Cron v2）的调度方式、执行目标、运行选项以及必须提前知晓的运行限制</li>
+  </ul>
+</div>
+
+<h2 id="agent-sources">Agent 的三种来源</h2>
+<p>自定义 Agent 允许你为特定角色固化提示词、模型偏好、工具白名单、关联技能、MCP 服务和知识库范围，使重复性专业任务（如安全审计、调研总结、文档校对）能够一键复用。Aether 中的 Agent 来自以下三种途径：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>来源类型</th>
+      <th>标识与位置</th>
+      <th>特点与加载限制</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>内置角色</strong></td>
+      <td><code>research</code>、<code>executor</code>、<code>general</code></td>
+      <td>开箱即用：<code>research</code> 专注只读调研与信息汇总，<code>executor</code> 负责可写执行与代码改动，<code>general</code> 面向通用协作任务</td>
+    </tr>
+    <tr>
+      <td><strong>文件模板</strong></td>
+      <td>用户级 <code>~/.aether/agents/&lt;id&gt;.json</code>（标识 <code>user:&lt;stem&gt;</code>）<br>项目级 <code>.ae/agents/&lt;id&gt;.json</code>（标识 <code>project:&lt;stem&gt;</code>）</td>
+      <td>单文件不超过 <strong>128 KB</strong>、最多加载 <strong>64</strong> 个文件；项目级模板仅在 <code>projectConfigMode</code> 为 <code>trusted</code> 时加载，且<strong>默认 <code>readOnly: true</code></strong> 以防止未经确认改写代码</td>
+    </tr>
+    <tr>
+      <td><strong>应用内持久化管理</strong></td>
+      <td>左侧主导航<strong>「Agent」</strong>页面</td>
+      <td>可视化创建、编辑、复制与复用自定义 Agent，适合不习惯手写 JSON 的成员快速维护</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>关于 <code>projectConfigMode</code> 的信任机制与项目级配置加载前提，可参考 <a href="config-hierarchy.html">配置文件与生效优先级</a>。</p>
+
+<h2 id="agent-schema">Agent 模板字段规范</h2>
+<p>无论是放在 <code>~/.aether/agents/</code> 还是 <code>.ae/agents/</code> 中的 JSON 模板，均使用同一套字段结构：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>字段</th>
+      <th>类型</th>
+      <th>说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>name</code></td>
+      <td>string</td>
+      <td>Agent 展示名称</td>
+    </tr>
+    <tr>
+      <td><code>description</code></td>
+      <td>string</td>
+      <td>职责简述，供用户在界面选择或由主会话按场景委派时识别</td>
+    </tr>
+    <tr>
+      <td><code>systemPrompt</code></td>
+      <td>string</td>
+      <td>角色核心系统提示词，定义身份、工作准则与输出结构</td>
+    </tr>
+    <tr>
+      <td><code>developerInstructions</code></td>
+      <td>string</td>
+      <td>附加开发/执行指令，用于补充项目约束或检查流程</td>
+    </tr>
+    <tr>
+      <td><code>model</code></td>
+      <td>string</td>
+      <td>首选模型标识；未指定时按模型解析优先级自动回退</td>
+    </tr>
+    <tr>
+      <td><code>reasoningEffort</code></td>
+      <td>string</td>
+      <td>推理思考强度档位（具体支持档位视所选模型能力而定）</td>
+    </tr>
+    <tr>
+      <td><code>temperature</code></td>
+      <td>number</td>
+      <td>采样温度，越低输出越确定</td>
+    </tr>
+    <tr>
+      <td><code>readOnly</code></td>
+      <td>boolean</td>
+      <td>是否以只读模式运行；项目级文件模板缺省时默认为 <code>true</code></td>
+    </tr>
+    <tr>
+      <td><code>skills</code></td>
+      <td>string[]</td>
+      <td>默认关联的技能名称列表（参见 <a href="ext-skills.html">Skills 技能与热重载</a>）</td>
+    </tr>
+    <tr>
+      <td><code>mcpServers</code></td>
+      <td>string[]</td>
+      <td>允许该 Agent 访问的 MCP 服务名称列表（参见 <a href="ext-mcp.html">MCP 服务接入</a>）</td>
+    </tr>
+    <tr>
+      <td><code>knowledgeBases</code></td>
+      <td>string[]</td>
+      <td>默认挂载的知识库标识列表（参见 <a href="ext-knowledge-memory.html">知识库与长期记忆</a>）</td>
+    </tr>
+    <tr>
+      <td><code>allowedTools</code></td>
+      <td>string[]</td>
+      <td>显式允许调用的工具白名单，用于收紧最小权限范围</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="agent-json-example">完整 Agent 模板示例</h3>
+<p>以下示例定义了一个用于仓库变更审查的只读项目级模板（可保存为 <code>.ae/agents/pr-reviewer.json</code>，加载后标识为 <code>project:pr-reviewer</code>）：</p>
+<pre><code class="language-json">{
+  "name": "变更审查助手",
+  "description": "只读审阅代码差异、核对发布清单并汇总潜在回归风险。",
+  "systemPrompt": "你是一名严谨的代码审查工程师，只输出经过代码实证支撑的缺陷与风险建议。",
+  "developerInstructions": "优先检查边界条件、权限校验与接口兼容性；不要尝试直接修改工作区文件。",
+  "model": "claude-sonnet-4-6",
+  "reasoningEffort": "medium",
+  "temperature": 0.2,
+  "readOnly": true,
+  "skills": ["release-check"],
+  "mcpServers": ["local-docs"],
+  "knowledgeBases": ["architecture-specs"],
+  "allowedTools": ["read_file", "grep", "glob", "get_skill"]
+}
+</code></pre>
+
+<h2 id="subagent-orchestration">多代理编排与子代理边界</h2>
+<p>面对需要并行探索多个模块或拆分调研与验证的复杂任务，主会话可以把子任务委派给多个子代理并行处理。执行期间，你可以在工作台右侧的<strong>「子代理」</strong>页签实时查看每个子代理的运行状态、进度与返回摘要。</p>
+<ul>
+  <li><strong>并发控制</strong>：单个引擎实例同时运行的子代理数量由环境变量 <code>SUBAGENT_CONCURRENCY_LIMIT</code> 控制，默认上限为 <strong>5</strong>。超出并发上限的委派请求会自动排队等待，避免同时占满模型配额与本机资源。</li>
+  <li><strong>模型解析</strong>：子代理所使用的模型遵循 6 级优先级路由规则，可针对调研、轻任务与主任务分别精细控制成本与速度，完整解析顺序见 <a href="models-overview.html">模型分类与角色分工</a>。</li>
+</ul>
+
+<h3 id="subagent-observatory">子代理观测台与多 Agent 协作</h3>
+<p>除由主会话自动派生只读或执行型子代理外，Aether 还提供可视化观测台与面向复杂任务的多成员协作能力：</p>
+<ul>
+  <li><strong>「子代理」观测台</strong>：支持在「本轮汇总」与「完整记录」两种视图间切换，实时查看每个子代理的工具调用与进度；支持直接向指定子代理附带附件追加追问，或一键中止仍在运行的子代理。</li>
+  <li><strong><code>@Agent</code> 自动续跑与协作成员</strong>：在对话中通过 <code>@</code> 点名指定自定义 Agent 或复用同一会话最多 <strong>8 名</strong>已协作角色时，系统会自动延续对应角色上下文；内置成员收件箱与计划依赖唤醒机制，便于多角色分工协同。</li>
+  <li><strong>有向无环图编排（Flows）</strong>：针对固定多阶段流水线（如「并行调研 → 汇总结论 → 校验输出」），引擎同时提供轻量 DAG Flows 编排能力，按节点依赖顺序自动推进并汇总结果。</li>
+</ul>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：子代理的三条硬性安全边界</p>
+  <p>为防止失控递归、权限放大与交互冲突，所有子代理在运行时都强制受以下约束限制，无法通过提示词绕过：</p>
+  <ul>
+    <li><strong>禁止递归派生</strong>：子代理不能继续创建孙代理，多代理拓扑严格保持「主会话 → 子代理」两层结构。</li>
+    <li><strong>禁用根会话专属工具</strong>：子代理不能调用 <code>ask_user</code>、<code>deliver_files</code> 或 <code>agent_*</code> 等仅主会话可用的工具；向用户提问、交付最终产物与再调度均由主会话统一把控。</li>
+    <li><strong>知识库权限收窄</strong>：子代理实际可见的知识库范围，始终是其模板配置与父会话当前授权范围的<strong>交集</strong>，不能越权读取父会话未挂载的资料。</li>
+  </ul>
+</div>
+
+<h2 id="automation-cron">自动化（Cron v2）</h2>
+<p>通过左侧主导航的<strong>「自动化」</strong>页面，你可以把周期性任务交给 Aether 按计划自动执行，例如每日早间汇总变更、定期执行只读健康巡检或按周整理项目周报。</p>
+
+<h3 id="schedule-modes">三种调度方式</h3>
+<table>
+  <thead>
+    <tr>
+      <th>调度类型</th>
+      <th>配置要素</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>interval</code></td>
+      <td>固定时间间隔</td>
+      <td>按固定周期轮询检查或定时汇总状态</td>
+    </tr>
+    <tr>
+      <td><code>calendar</code></td>
+      <td>指定时刻（<code>HH:mm</code>）、星期几与 IANA 时区（如 <code>Asia/Shanghai</code>）</td>
+      <td>贴近人类工作节奏的定时任务，例如每个工作日上午 09:00 生成巡检简报</td>
+    </tr>
+    <tr>
+      <td><code>legacy</code></td>
+      <td>标准 5 段 Cron 表达式 + IANA 时区</td>
+      <td>复用既有运维或脚本生态里的标准 Cron 调度表达式</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="execution-targets">三种执行目标与运行选项</h3>
+<p>每条自动化规则都需要明确执行上下文目标，并可按需定制运行参数：</p>
+<ul>
+  <li><strong>执行目标（3 种）</strong>：
+    <ul>
+      <li><code>session</code>：在指定的已有会话中续跑，直接沿用该会话的历史上下文；</li>
+      <li><code>standalone</code>：每次触发创建独立的新会话，互不污染上下文；</li>
+      <li><code>workspace</code>：绑定到指定工作区目录执行任务，便于对固定代码仓库做周期检查。</li>
+    </ul>
+  </li>
+  <li><strong>运行选项</strong>：
+    <ul>
+      <li><code>agentId</code>：指定执行该自动化任务的内置或自定义 Agent；</li>
+      <li><code>model</code> 与 <code>thinkingMode</code>：为定时任务单独指定模型与思考模式（参见 <a href="models-runtime.html">思考模式、上下文压缩与排障</a>）；</li>
+      <li>执行超时：限定单次运行的允许时长，防止任务长时间挂起；</li>
+      <li><code>notificationPolicy</code>：控制运行结果通知策略，支持 <code>all_runs</code>（每次运行通知）或 <code>silent</code>（静默运行）；</li>
+      <li><code>toolProfile</code>：选择任务工具档位，支持 <code>general</code>（通用）或 <code>code</code>（代码研发）。</li>
+    </ul>
+  </li>
+</ul>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：自动化（Cron v2）的当前运行边界</p>
+  <p>在依赖定时任务承担日常流程前，请务必了解以下四项明确限制：</p>
+  <ul>
+    <li><strong>重叠策略固定为 <code>skip</code></strong>：若上一轮任务尚未执行完成，到达下一触发时刻时会直接跳过本轮，不会并发堆叠多个实例。</li>
+    <li><strong>错过策略固定为 <code>skip</code></strong>：设备休眠、关机或应用未运行时错过的历史触发点，不会在重新开机后扎堆补跑。</li>
+    <li><strong>不支持立即手动试跑（<code>manualRun: false</code>）</strong>：当前版本未开放跳过计划的即时手动触发按钮；验证任务逻辑时，建议先在普通会话中使用相同 Agent 与工作区试跑确认。</li>
+    <li><strong>多租户鉴权远程引擎禁止激活（<code>authEnabledDispatch: false</code>）</strong>：当连接到启用了多租户鉴权的远程引擎时，调度器禁止激活定时任务，仅允许以暂停草稿状态保存配置。</li>
+  </ul>
+</div>

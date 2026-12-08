@@ -39,10 +39,10 @@ import {
   uploadAttachment
 } from '@renderer/core/engine/client'
 import { invalidateHistoryRuntimeCache } from '@renderer/core/engine/history-runtime-cache'
-import { clearKnowledgeBinding } from '@renderer/core/engine/knowledge'
+import { clearKnowledgeBinding, loadKnowledgeBinding, saveKnowledgeBinding } from '@renderer/core/engine/knowledge'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { forgetCanvasBoard } from '../canvas/canvas-board'
-import { removeSessionMeta } from '../history/session-meta'
+import { patchSessionMeta, removeSessionMeta } from '../history/session-meta'
 import { removePendingSession } from '../history/pending-sessions'
 import { allowRoot, bindSessionWorkspace, copyIntoWorkspace, pickFolder, sessionWorkspaceContext, stat } from '@renderer/core/workspace/fs-client'
 import { createPastedTextFile, isSupportedFile } from '@renderer/features/conversation/shared/useAttachments'
@@ -63,6 +63,7 @@ import { rootFollowupRun } from '../conversation/shared/root-followup'
 import { normalizeRunPending, type PendingInteraction } from '@renderer/core/engine/pending'
 import type { AgentCollaborator, SubagentRun } from '@shared/subagent'
 import { createSessionStatusDiscovery, pollSessionTaskStatuses, sessionTaskActivityFromRun, sessionTaskRunAdmitted, sessionTaskRunPatch } from './status-poller'
+import { buildForkedSessionTask, buildSessionForkIndex, forkOriginFromEngine, type ConversationForkAnchor, type ConversationForkResponse } from './conversation-fork'
 import { cancelSessionTask } from './task-cancel'
 import { recoverSessionTurn } from '../conversation/turn-recovery'
 import { continuationTarget, continuationObserved } from './task-restart'
@@ -288,6 +289,8 @@ export function useSessionController() {
   const taskDeletionsRef = useRef(new Map<string, Promise<void>>())
   const deletingTaskKeysRef = useRef(new Set<string>())
   const [deletingTaskKeys, setDeletingTaskKeys] = useState<ReadonlySet<string>>(() => new Set())
+  const forkingRef = useRef(false)
+  const [forking, setForking] = useState(false)
   const taskRevisionsRef = useRef(new Map<string, number>())
   const invalidateStatusProbe = (id: string): void => {
     taskRevisionsRef.current.set(id, (taskRevisionsRef.current.get(id) ?? 0) + 1)
@@ -373,6 +376,8 @@ export function useSessionController() {
     // follow that run, retaining a local unsent choice anchored to the same run.
     updateTask(activeId, { modelId: rememberedModelId })
   }, [activeId, sessionModelReady, epoch, rememberedModelId, updateTask])
+
+  const forkIndex = useMemo(() => buildSessionForkIndex(state.tasks), [state.tasks])
 
   const probeAuthorityRef = useRef({ selectedId: activeId, selectedLive: false })
   probeAuthorityRef.current = {
@@ -730,6 +735,14 @@ export function useSessionController() {
   }, [activeId, source, epoch, engineReady, resumeStream, isHistoryReady, historyAttempt])
 
   const restored = loaded?.source === source && loaded.epoch === epoch && loaded.id === activeId
+  useEffect(() => {
+    if (!activeId || !restored || !chat.forkOrigin || epoch !== getEngineSource()) return
+    const current = getSessionState(source).tasks.find(item => item.id === activeId)
+    if (!current || current.forkedFrom) return
+    const parentTask = getSessionState(source).tasks.find(item => item.id === chat.forkOrigin?.sourceSessionId)
+    const origin = forkOriginFromEngine(chat.forkOrigin, parentTask?.title)
+    if (origin) updateTask(activeId, { forkedFrom: origin })
+  }, [activeId, restored, chat.forkOrigin, epoch, source, updateTask])
   const previewReady = Boolean(chat.publishedRecovery?.source === epoch && chat.publishedRecovery.sessionId === activeId && chat.publishedRecovery.previewAvailable)
   const messages = restored || previewReady ? chat.messages : []
   const preparing = Boolean(activeId && pendingStart.current?.source === source && pendingStart.current.id === activeId)
@@ -978,6 +991,81 @@ export function useSessionController() {
     // rewriting Home would consume its session, attachments, or unsent text.
     return createTask(undefined, [], project.workspacePath)
   }, [createTask, epoch, source])
+
+  const forkSessionFromReply = useCallback(
+    async (taskId: string, anchor: ConversationForkAnchor): Promise<string> => {
+      if (!engineReady) throw new Error('引擎尚未就绪，请稍后再试')
+      if (epoch !== getEngineSource() || source !== getEngineStorageKey())
+        throw new Error('工作区连接已变化，请重试')
+      if (forkingRef.current) throw new Error('正在创建分支会话，请稍候')
+      flushSessionDrafts(source)
+      const sourceTask = getSessionState(source).tasks.find(item => item.id === taskId)
+      if (!sourceTask) throw new Error('原会话不存在')
+      if (!anchor.anchorMessageId && !anchor.anchorTurnId && !anchor.anchorRunId)
+        throw new Error('当前回复缺少可分支的会话标识')
+
+      forkingRef.current = true
+      setForking(true)
+      const targetSessionId = 'work-' + crypto.randomUUID()
+      const requestKey = crypto.randomUUID()
+      try {
+        const forked = await requestOrThrow<ConversationForkResponse>({
+          method: 'POST',
+          path: '/conversation/fork',
+          body: {
+            sourceSessionId: taskId,
+            targetSessionId,
+            sourceTitle: sourceTask.title,
+            ...(anchor.anchorMessageId ? { anchorMessageId: anchor.anchorMessageId } : {}),
+            ...(anchor.anchorTurnId ? { anchorTurnId: anchor.anchorTurnId } : {}),
+            ...(anchor.anchorRunId ? { anchorRunId: anchor.anchorRunId } : {}),
+            includeMetadata: {
+              workspace: true,
+              toolkits: true,
+              securityMode: true,
+              memorySettings: true
+            },
+            requestKey
+          }
+        })
+        assertEngineSource(epoch)
+        if (source !== getEngineStorageKey()) throw new Error('工作区连接已变化，请重试')
+        const latestSource = getSessionState(source).tasks.find(item => item.id === taskId) ?? sourceTask
+        const newTask = buildForkedSessionTask(latestSource, forked, Date.now())
+        try {
+          const inheritedThinking = loadSessionThinkingMode(taskId, source)
+          if (inheritedThinking) saveSessionThinkingMode(newTask.id, inheritedThinking, source)
+          const inheritedModel = loadSessionModelSelection(taskId, source)
+          if (inheritedModel) saveSessionModelSelection(newTask.id, { modelId: inheritedModel.modelId }, source)
+          const inheritedKnowledge = loadKnowledgeBinding(taskId, source)
+          if (inheritedKnowledge.length) saveKnowledgeBinding(newTask.id, inheritedKnowledge, source)
+          patchSessionMeta(newTask.id, {
+            name: newTask.title,
+            ...(newTask.workspacePath ? { workspacePath: newTask.workspacePath } : {})
+          })
+          if (newTask.workspacePath) rememberSessionWorkspace(source, newTask.workspacePath)
+        } catch {
+          /* Local UI preferences are advisory; the engine fork already succeeded. */
+        }
+        setError(null)
+        updateSessionState(
+          source,
+          previous => ({
+            ...previous,
+            tasks: [newTask, ...previous.tasks.filter(item => item.id !== newTask.id)],
+            activeTaskId: newTask.id
+          }),
+          { trackCompletion: false }
+        )
+        setHistoryAttempt(attempt => attempt + 1)
+        return newTask.id
+      } finally {
+        forkingRef.current = false
+        setForking(false)
+      }
+    },
+    [engineReady, epoch, source]
+  )
 
   const selectTask = useCallback(
     (id: string): void => {
@@ -2264,6 +2352,9 @@ export function useSessionController() {
     historyError: activeId ? chat.historyError : null,
     createTask,
     createProjectTask,
+    forkSessionFromReply,
+    forking,
+    forkIndex,
     selectTask,
     showHome,
     setDraft,

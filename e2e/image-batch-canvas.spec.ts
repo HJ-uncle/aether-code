@@ -143,6 +143,45 @@ test('旧会话：两轮已连线的原图即使没有帧号，重开后从画�
   const separate = imagePreviewReference(images, { runId: 'other', assetId: 'original' })!
   expect(imagePreviewTrail(images, separate.id).map((node) => node.result.runId)).toEqual(['other'])
 })
+test('205 帧可保留完整进度和交付，末帧仍匹配自己的参考图', () => {
+  const count = 205
+  const refs = Array.from({ length: count }, (_, i) => asset(`ref-${i + 1}`))
+  const batchItems = refs.map((ref, i) => ({
+    ...asset(`frame-${i + 1}`),
+    imageFrame: { index: i + 1, prompt: `frame ${i + 1}`, inputAssetIds: [ref.assetId] }
+  }))
+  const frames = batchItems.map(({ imageFrame }, i) => ({
+    index: imageFrame.index,
+    prompt: imageFrame.prompt,
+    state: i < 3 ? 'succeeded' : i === 3 ? 'running' : 'queued'
+  }))
+  const progress = normalizeImageBatch({ frames }, 'running')
+  expect(progress?.frames).toHaveLength(count)
+  expect(progress?.frames[3]).toMatchObject({ index: 4, state: 'running' })
+  expect(progress?.frames.at(-1)).toMatchObject({ index: count, state: 'queued' })
+  const stopped = normalizeImageBatch({ frames }, 'cancelled')
+  expect(stopped?.frames[2]).toMatchObject({ index: 3, state: 'succeeded' })
+  expect(stopped?.frames[3]).toMatchObject({ index: 4, state: 'cancelled' })
+  expect(stopped?.frames.at(-1)).toMatchObject({ index: count, state: 'skipped' })
+
+  const delivery = normalizeFinalResult({ ...result, items: batchItems, imageInputs: refs })
+  expect(delivery?.items).toEqual(batchItems)
+  expect(delivery?.imageInputs).toEqual(refs)
+  const { board, show } = setup()
+  show(delivery!)
+  expect(board.snapshot().nodes).toHaveLength(MAX_CANVAS_NODES)
+  const last = imagePreviewReference(board.previewImages(), { runId: result.runId, assetId: `frame-${count}` })
+  expect(last?.result.items[0].imageFrame).toEqual(batchItems.at(-1)?.imageFrame)
+  expect(last?.result.imageInputs).toEqual([refs.at(-1)])
+})
+
+test('普通交付物仍受原有数量限制', () => {
+  const attachments = Array.from({ length: 65 }, (_, i) => asset(`attachment-${i + 1}`))
+  const delivery = { ...result, presentation: undefined, imageInputs: undefined }
+  expect(normalizeFinalResult({ ...delivery, items: attachments.slice(0, 64) })?.items).toHaveLength(64)
+  expect(normalizeFinalResult({ ...delivery, items: attachments })).toBeUndefined()
+})
+
 test('无效的帧号、重复来源或跨池来源不能授权图片', () => {
   expect(normalizeFinalResult(result)?.items[2].imageFrame).toEqual(items[2].imageFrame)
   expect(normalizeFinalResult(result)?.imageModel).toBeUndefined()

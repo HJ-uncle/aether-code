@@ -255,6 +255,27 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(taskLists()).toHaveCount(0)
   })
 
+  test('同轮 205 帧从总进度继续到第 4 帧，不需要再次发送', async () => {
+    const count = 205, sentBefore = chats.length
+    const run = await begin('把 205 个分镜全部出图')
+    const publishProgress = (completed: number): void => {
+      current = { ...current, imageBatch: { frames: Array.from({ length: count }, (_, offset) => ({
+        index: offset + 1, prompt: `分镜 ${offset + 1}`,
+        state: offset < completed ? 'succeeded' : offset === completed ? 'running' : 'queued'
+      })) } }
+      transition(completed === count ? 'succeeded' : 'running')
+    }
+    const progress = turn(run).getByRole('status', { name: '图片生成进度', exact: true })
+    publishProgress(0)
+    await expect(progress).toHaveText(`正在生成第 1 帧 · 已完成 0 / ${count}`)
+    publishProgress(3)
+    await expect(progress).toHaveText(`正在生成第 4 帧 · 已完成 3 / ${count}`)
+    publishProgress(count)
+    await expect(progress).toHaveCount(0)
+    await expect(card(run)).toBeVisible()
+    expect(chats).toHaveLength(sentBefore + 1)
+  })
+
   test('单文件成果没有重复底栏，标题直达且待确认按钮完整可点击', async ({}, info) => {
     const run = { ...current }
     changes[0] = { ...changes[0], path: workspaceRoot + '/办公验收/第6轮/围棋Web项目介绍-客户版.pptx',

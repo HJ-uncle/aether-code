@@ -3,6 +3,7 @@ import { Icon, type IconName } from '@renderer/ui/icons'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import type { useSessionController } from './runtime'
 import type { SessionTask } from './state'
+import { getForkChildren, resolveForkParent, type MessageRevealTarget, type SessionForkIndex } from './conversation-fork'
 import { Composer } from '../composer/Composer'
 import { TaskStatus } from './TaskStatus'
 import './home.css'
@@ -28,7 +29,7 @@ export function Home({ controller, tasks, filter, onFilter, search, onSearch, on
   onFilter: (filter: HomeFilter) => void
   search: string
   onSearch: (search: string) => void
-  onOpenTask: (id: string) => void
+  onOpenTask: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
   const composerRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -82,7 +83,7 @@ export function Home({ controller, tasks, filter, onFilter, search, onSearch, on
           </div>}
           {filtered.length > 0 && <div className="work-recent__columns" aria-hidden="true"><span>任务</span><span>状态</span><span>更新时间</span></div>}
         </header>
-        {filtered.length ? <HomeTaskList key={`${filter}:${query}`} tasks={filtered} ready={controller.ready} onOpen={onOpenTask} />
+        {filtered.length ? <HomeTaskList key={`${filter}:${query}`} tasks={filtered} ready={controller.ready} forkIndex={controller.forkIndex} onOpen={onOpenTask} />
           : <div className="work-home__empty">
             <Icon name={tasks.length ? 'search' : 'chat'} size={24} />
             <strong>{tasks.length ? '没有匹配的任务' : '从一项新任务开始'}</strong>
@@ -94,7 +95,9 @@ export function Home({ controller, tasks, filter, onFilter, search, onSearch, on
   </div>
 }
 
-function HomeTaskList({ tasks, ready, onOpen }: { tasks: SessionTask[]; ready: boolean; onOpen: (id: string) => void }): JSX.Element {
+function HomeTaskList({ tasks, ready, forkIndex, onOpen }: {
+  tasks: SessionTask[]; ready: boolean; forkIndex: SessionForkIndex; onOpen: (id: string, reveal?: MessageRevealTarget) => void
+}): JSX.Element {
   const [page, setPage] = useState(0)
   const previousRef = useRef<HTMLButtonElement>(null)
   const nextRef = useRef<HTMLButtonElement>(null)
@@ -112,7 +115,7 @@ function HomeTaskList({ tasks, ready, onOpen }: { tasks: SessionTask[]; ready: b
   }, [current])
   return <>
     <ul className="work-task-list" data-paginated={pages > 1 || undefined}>
-      {tasks.slice(start, start + HOME_TASK_PAGE_SIZE).map(task => <li key={task.id}><HomeTaskRow task={task} ready={ready} onOpen={onOpen} /></li>)}
+      {tasks.slice(start, start + HOME_TASK_PAGE_SIZE).map(task => <li key={task.id}><HomeTaskRow task={task} ready={ready} forkIndex={forkIndex} onOpen={onOpen} /></li>)}
     </ul>
     {pages > 1 && <nav className="work-home__pagination" aria-label="最近任务分页">
       <span role="status" aria-live="polite">第 {current + 1} / {pages} 页</span>
@@ -128,17 +131,30 @@ function HomeTaskList({ tasks, ready, onOpen }: { tasks: SessionTask[]; ready: b
   </>
 }
 
-function HomeTaskRow({ task, ready, onOpen }: { task: SessionTask; ready: boolean; onOpen: (id: string) => void }): JSX.Element {
+function HomeTaskRow({ task, ready, forkIndex, onOpen }: {
+  task: SessionTask; ready: boolean; forkIndex: SessionForkIndex; onOpen: (id: string, reveal?: MessageRevealTarget) => void
+}): JSX.Element {
+  const forkParent = resolveForkParent(task, forkIndex)
+  const forkChildren = getForkChildren(task.id, forkIndex)
+  const subtitle = [
+    task.workspacePath ? projectName(task.workspacePath) : '独立任务',
+    forkParent ? `来自 ${forkParent.parentTitle}${forkParent.parentTask ? '' : '（已删除）'}` : null,
+    forkChildren.length ? `${forkChildren.length} 个分支` : null
+  ].filter(Boolean).join(' · ')
   const detail = useHoverDetail({ enabled: true, label: '任务详情', content: <div className="work-home-task-detail">
     <strong>{task.title}</strong>
     <p>{task.workspacePath || '独立任务'}</p>
+    {forkParent ? <p>分支自：{forkParent.parentTitle}{forkParent.parentTask ? '' : '（已删除）'}</p> : null}
+    {forkChildren.length > 0 ? <p>包含 {forkChildren.length} 个分支会话</p> : null}
     <div><TaskStatus task={task} ready={ready} /><span>更新于 {fullDateFormatter.format(task.updatedAt)}</span></div>
   </div> })
   return <>
     <button {...detail.triggerProps} type="button" className="work-task-row" data-task-id={task.id}
+      data-fork-origin={task.forkedFrom?.sourceSessionId || undefined}
+      data-fork-count={forkChildren.length || undefined}
       aria-label={`打开任务：${task.title}`} onClick={() => onOpen(task.id)}>
-      <Icon name="chat" size={16} />
-      <span className="work-task-row__name"><strong>{task.title}</strong><span>{task.workspacePath ? projectName(task.workspacePath) : '独立任务'}</span></span>
+      <Icon name={forkParent ? 'source-branch' : 'chat'} size={16} />
+      <span className="work-task-row__name"><strong>{task.title}</strong><span>{subtitle}</span></span>
       <TaskStatus task={task} ready={ready} />
       <time dateTime={new Date(task.updatedAt).toISOString()}>{dateFormatter.format(task.updatedAt)}</time>
       <Icon name="chevron-right" size={14} />

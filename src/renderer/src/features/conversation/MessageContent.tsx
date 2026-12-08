@@ -8,7 +8,7 @@ import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
-import { ContextMenu } from '@renderer/ui/ContextMenu'
+import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { ExtensionSlot, useExtensionMenuItems } from '../extensions'
 import { extensionIcon } from '@renderer/app/navigation'
 import { isEngineReady } from '@renderer/core/engine/source'
@@ -55,6 +55,7 @@ export interface MessageContentProps {
   showProcessing?: boolean
   userActions?: ReactNode
   replyActions?: ReactNode
+  replyMenuItems?: ContextMenuItem[]
   usage?: ReactNode
   footer?: ReactNode
   children?: ReactNode
@@ -64,13 +65,30 @@ export interface MessageContentProps {
 export const MessageContent = memo(function MessageContent({
   message, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange,
   revealTool = null, turnSegments, processKey, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
-  userActions, replyActions, usage, footer, children
+  userActions, replyActions, replyMenuItems, usage, footer, children
 }: MessageContentProps): JSX.Element {
   const extensionContext = { sessionId, workspacePath: fileContext.workspaceRoot, engineReady: active && isEngineReady(), messageId: message.id, messageRole: message.role }
   const pluginActions = useExtensionMenuItems('message.actions', extensionContext)
-  const [pluginMenu, setPluginMenu] = useState<{ x: number; y: number } | null>(null)
+  const [pluginMenu, setPluginMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null)
   useEffect(() => { setPluginMenu(null) }, [active, sessionId, message.id])
-  const pluginButton = active && !readOnly && pluginActions.length ? <button type="button" className="message__action" aria-label="消息插件操作" title="插件操作" aria-haspopup="menu" aria-expanded={Boolean(pluginMenu)} onClick={event => { const rect = event.currentTarget.getBoundingClientRect(); setPluginMenu({ x: rect.right, y: rect.bottom }) }}><Icon name="dots-horizontal" size={14} /></button> : null
+  const pluginMenuItems = useMemo<ContextMenuItem[]>(() => (
+    !readOnly
+      ? pluginActions.map(item => ({ ...item, icon: item.icon ? <Icon name={extensionIcon(item.icon)} size={14} /> : undefined }))
+      : []
+  ), [pluginActions, readOnly])
+  const assistantMenuItems = useMemo<ContextMenuItem[]>(() => {
+    const builtIn = replyMenuItems ?? []
+    if (!pluginMenuItems.length) return builtIn
+    if (!builtIn.length) return pluginMenuItems
+    return [
+      ...builtIn,
+      ...pluginMenuItems.map((item, index) => (index === 0 ? { ...item, separatorBefore: true } : item))
+    ]
+  }, [replyMenuItems, pluginMenuItems])
+  const hasBuiltInReplyMenu = Boolean(replyMenuItems?.length)
+  const pluginButton = active && !readOnly && pluginMenuItems.length ? <button type="button" className="message__action" aria-label="消息插件操作" title="插件操作" aria-haspopup="menu" aria-expanded={Boolean(pluginMenu)} onClick={event => { const anchor = event.currentTarget, rect = anchor.getBoundingClientRect(); setPluginMenu({ x: rect.right, y: rect.bottom, anchor }) }}><Icon name="dots-horizontal" size={14} /></button> : null
+  const assistantMenuButton = active && assistantMenuItems.length ? <button type="button" className="message__action" aria-label={hasBuiltInReplyMenu ? '更多回复操作' : '消息插件操作'} title={hasBuiltInReplyMenu ? '更多操作' : '插件操作'} aria-haspopup="menu" aria-expanded={Boolean(pluginMenu)} onClick={event => { const anchor = event.currentTarget, rect = anchor.getBoundingClientRect(); setPluginMenu({ x: rect.right, y: rect.bottom, anchor }) }}><Icon name="dots-horizontal" size={14} /></button> : null
+  const activeMenuItems = message.role === 'assistant' ? assistantMenuItems : pluginMenuItems
   const segments = useMemo(() => turnSegments ?? sessionMessageTimeline(message), [message, turnSegments])
   const processTools = useMemo(() => segments.flatMap(segment => segment.kind === 'tools' ? segment.tools : []), [segments])
   const collaborationMembership = useRef<SessionCollaborationMembership | undefined>(undefined)
@@ -252,19 +270,19 @@ export const MessageContent = memo(function MessageContent({
       )}
       {children}
       {active ? <ExtensionSlot location="message.inline" context={extensionContext} /> : null}
-      {message.role === 'assistant' && (usage || canCopy || replyActions || pluginButton) ? <div className="work-message__reply-actions">
+      {message.role === 'assistant' && (usage || canCopy || (!readOnly && replyActions) || assistantMenuButton) ? <div className="work-message__reply-actions">
         {usage}
-        {canCopy || replyActions || pluginButton ? <div className="work-message__reply-controls" role="group" aria-label="回复操作">
+        {canCopy || (!readOnly && replyActions) || assistantMenuButton ? <div className="work-message__reply-controls" data-menu-open={pluginMenu ? 'true' : undefined} role="group" aria-label="回复操作">
           {canCopy ? <button type="button" className="message__action" aria-label={copied ? '已复制回复' : '复制回复'} title={copied ? '已复制' : '复制回复'}
             onClick={() => { void navigator.clipboard.writeText(answerText).then(() => setCopied(true), error => toast.error(error instanceof Error ? error.message : String(error))) }}>
             <Icon name={copied ? 'check' : 'copy'} size={14} />
           </button> : null}
           {readOnly ? null : replyActions}
-          {pluginButton}
+          {assistantMenuButton}
         </div> : null}
       </div> : null}
       {message.role === 'assistant' ? footer : null}
-      {active && pluginMenu ? <ContextMenu x={pluginMenu.x} y={pluginMenu.y} anchor={article.current} items={pluginActions.map(item => ({ ...item, icon: item.icon ? <Icon name={extensionIcon(item.icon)} size={14} /> : undefined }))} onClose={() => setPluginMenu(null)} /> : null}
+      {active && pluginMenu && activeMenuItems.length ? <ContextMenu x={pluginMenu.x} y={pluginMenu.y} anchor={pluginMenu.anchor} items={activeMenuItems} onClose={() => setPluginMenu(null)} /> : null}
     </article>
   )
 })

@@ -1,0 +1,125 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>本地内置引擎与远端引擎的切换方式，以及离线 <code>.tgz</code> 运行包热切换流程</li>
+    <li>Windows 内置工具链兜底机制与引擎监控、管理员控制台（14 项 RBAC 与告警规则）</li>
+    <li>视觉特效 4 档、GPU 加速崩溃自动降级恢复、服务托盘与脱敏诊断摘要收集</li>
+    <li>策略 Dry-Run 预检、审计日志归档、冷历史压缩与离线运维命令速查</li>
+  </ul>
+</div>
+
+<p>Aether 桌面端内置一套完整的本地引擎宿主，同时也支持连接团队自建的远端引擎。本页涵盖引擎部署切换、运行包升级、资源监控、图形容错恢复以及运维排障工具。</p>
+
+<h2 id="engine-switch-and-runtime">内置引擎、远端连接与运行包切换</h2>
+<p>在「设置 → 引擎」中，你可以按使用场景在本地内置模式与远端连接模式之间自由切换：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>连接模式</th>
+      <th>核心配置项</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">本地内置引擎</td>
+      <td>监听端口、随应用自动启动、本地运行包版本</td>
+      <td>单机研发与离线使用，工作区文件与本地终端零延迟直连</td>
+    </tr>
+    <tr>
+      <td class="nowrap">远端引擎</td>
+      <td>服务地址、身份凭证、远端工作区路径</td>
+      <td>共享团队算力、多端同步历史，或连接高配服务器上的代码仓库</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="local-tgz-package">离线 .tgz 运行包热切换</h3>
+<p>需要升级或回退本地引擎版本时，不必重装整个桌面客户端。在「设置 → 引擎」的本地运行包管理区，你可以直接导入离线 <code>.tgz</code> 引擎包、一键激活切换版本或移除不再使用的旧包。</p>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">说明：当前版本无客户端在线自动更新</p>
+  <p>桌面端目前未内置静默在线自动升级器；客户端更新请使用官方新安装包覆盖安装，引擎侧升级则推荐直接通过上述离线 <code>.tgz</code> 运行包导入切换。</p>
+</div>
+
+<h3 id="bundled-toolchains">Windows 内置本地工具链兜底</h3>
+<p>在 Windows x64 环境下，Aether 桌面端自带精简版 <strong>Node.js</strong>、<strong>Python</strong>（含 Office 文档处理依赖）与 <strong>MinGit</strong> 运行时。仅当系统 <code>PATH</code> 缺少对应命令时，应用才会将其作为兜底追加到环境路径末尾，并自动跳过无效的 Windows Store Python 占位程序及当前目录同名文件劫持。</p>
+
+<h2 id="monitor-and-admin">引擎监控与管理员运维台</h2>
+<p>左侧主导航的「引擎监控」视图实时呈现宿主与引擎的健康状态，同时在授权环境下可一键拉起独立的「管理员控制台」窗口进行集中运维。</p>
+
+<ul>
+  <li><strong>实时指标面板</strong>：展示主机 CPU、内存、磁盘 I/O、数据卷占用、引擎进程 RSS、事件循环延迟与 SQLite 数据库健康状态。</li>
+  <li><strong>管理员角色与权限（14 项 RBAC）</strong>：运维台内置 <code>super-admin</code>、<code>viewer</code>、<code>auditor</code> 等预设角色并支持自定义细粒度角色，覆盖总览、租户、账号、会话、规则、日志与并发池 14 项独立权限。</li>
+  <li><strong>告警阈值规则与并发池调优</strong>：支持维护最多 <strong>100 条</strong>带版本追踪的告警规则（覆盖主机 CPU、内存、数据卷、引擎 RSS 与队列积压），并支持在线动态调节工具并发执行池上限（<strong>1–64</strong>）。</li>
+</ul>
+
+<h2 id="graphics-and-diagnostics">图形容错、服务托盘与诊断工具</h2>
+<p>面向长期桌面运行与复杂显卡驱动环境，Aether 内置了多层自愈与排障设施：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>能力模块</th>
+      <th>位置与行为</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">视觉效果与 GPU 加速</td>
+      <td>在「设置 → 外观」支持 4 档视觉效果（自动 / 完整 / 精简 / 纯色）与 3 档 GPU 模式（自动 / 启用 / 软件渲染）；若硬件渲染异常崩溃，下次启动会自动切换为软件渲染并记录恢复状态，支持一键重置</td>
+    </tr>
+    <tr>
+      <td class="nowrap">全局服务托盘</td>
+      <td>汇总当前活跃子代理、后台命令作业、Git 长时间操作、插件后台服务与系统通知，保留最近 <strong>100 条</strong>已读通知记录便于回溯</td>
+    </tr>
+    <tr>
+      <td class="nowrap">一键脱敏诊断摘要</td>
+      <td>通过「关于」弹窗可一键复制已自动脱敏的系统/引擎/连接诊断摘要，或直接打开本地日志文件夹协助排障</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="policy-audit-and-cold-archive">策略 Dry-Run、审计归档与离线运维命令</h2>
+<p>对于需要合规审计与长期稳定运行的部署，引擎提供以下治理与维护能力：</p>
+
+<ul>
+  <li><strong>策略 Dry-Run 预检</strong>：在不真实执行命令、也不产生审计日志噪音的前提下，模拟评估某项操作会命中哪条规则及最终判定结果，便于调整 <code>.ae/rules/*.json</code>（策略编写见 <a href="config-security.html">安全模式与策略规则</a>）。</li>
+  <li><strong>审计日志与冷历史归档</strong>：审计记录支持按策略保留与归档；历史会话数据支持压缩归档为带 SHA-256 完整性校验的 Gzip 冷归档（<code>aether-history-cold</code> v1），降低长期运行的数据库体积。</li>
+</ul>
+
+<h3 id="admin-cli-summary">离线运维命令组（admin-cli）</h3>
+<p>面向服务端管理员，引擎内置四组离线命令行运维工具，便于在无浏览器环境下完成初始化、备份与轮换：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>命令分组</th>
+      <th>常用子命令</th>
+      <th>核心用途</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap"><code>admin</code></td>
+      <td><code>setup</code>、<code>create</code>、<code>status</code>、<code>show</code>、<code>list</code>、<code>audit</code>、<code>recover</code>、<code>rotate</code></td>
+      <td>管理员初始化、状态审计、紧急恢复与凭据轮换</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>tenant</code></td>
+      <td><code>init</code>、<code>list</code></td>
+      <td>多租户目录初始化与租户清单查询</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>data</code></td>
+      <td><code>paths</code>、<code>backup</code>、<code>backups</code>、<code>restore</code></td>
+      <td>查看数据目录路径、执行热备份与定点恢复</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>token</code></td>
+      <td><code>status</code>、<code>show</code>、<code>generate</code></td>
+      <td>管理与重新生成服务端访问令牌</td>
+    </tr>
+  </tbody>
+</table>

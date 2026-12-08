@@ -1,0 +1,296 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>Aether 的统一配置契约与 <code>.ae/</code> 项目目录约定</li>
+    <li>六级配置从高到低的合并优先级，以及托管强制要求的不可覆盖语义</li>
+    <li><code>projectConfigMode</code> 三档项目信任模式与 <code>.ae/aether.json</code> 严格白名单</li>
+    <li><code>full</code> 与 <code>cli-lite</code> 两种运行档案的适用场景与能力差异</li>
+  </ul>
+</div>
+
+<p>Aether 通过分层配置体系在「团队统一治理」「项目级自定义」与「个人桌面偏好」之间建立清晰边界。每一层配置都有明确的作用范围与安全门控，避免未经审阅的仓库配置文件悄无声息地提升权限或改写运行环境。</p>
+
+<h2 id="config-contract">统一配置契约与目录约定</h2>
+<p>Aether 运行时使用统一的配置契约 <code>aether.engine.config</code>（v1）来描述模型存储、会话历史后端、项目文档限制与代理运行预算。无论是系统管理员下发的托管策略、用户全局配置，还是项目根目录下的局部配置，都遵循同一套结构化校验规则。</p>
+<p>在具体项目仓库中，Aether 的标准配置目录为 <code>.ae/</code>，用于存放项目配置文件 <code>.ae/aether.json</code>、策略规则 <code>.ae/rules/*.json</code> 与自定义代理模板 <code>.ae/agents/*.json</code>。为平滑迁移存量仓库，Aether 向下兼容读取历史 <code>.aether/</code> 目录；新建项目与后续维护请统一使用 <code>.ae/</code>。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>目录位置</th>
+      <th>作用域</th>
+      <th>典型文件与用途</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">系统托管目录</td>
+      <td class="nowrap">本机所有用户</td>
+      <td><code>settings.json</code>：由运维或企业管理工具下发的基线默认值与强制策略</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>~/.aether/</code></td>
+      <td class="nowrap">当前用户全局</td>
+      <td><code>aether.json</code>（全局配置）、<code>profiles/&lt;name&gt;.json</code>（命名档案）与全局指令文件</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>&lt;project&gt;/.ae/</code></td>
+      <td class="nowrap">单个代码仓库</td>
+      <td><code>aether.json</code>（白名单项目配置）、<code>rules/*.json</code>（安全策略）、<code>agents/*.json</code>（代理模板）</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="precedence-levels">六级配置优先级（从高到低）</h2>
+<p>当同一配置项在多个位置同时出现时，Aether 严格按以下六个层级由高到低解析并合并最终生效值：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>优先级</th>
+      <th>配置层级</th>
+      <th>路径或来源</th>
+      <th>合并与覆盖规则</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">1（最高）</td>
+      <td>托管 / 运维策略<span class="cell-sub">Managed / Operator</span></td>
+      <td>Windows：<code class="code-wrap">%PROGRAMDATA%\Aether\settings.json</code><br>macOS：<code class="code-wrap">/Library/Application Support/Aether/settings.json</code><br>Linux：<code>/etc/aether/settings.json</code></td>
+      <td>支持区分强制要求（<code>requirement</code>）与托管默认值（<code>default</code>）：前者不可被任何下层覆盖，后者允许被下层用户配置覆写。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">2</td>
+      <td>显式命令行参数与环境变量</td>
+      <td>启动进程时传入的 CLI 标志与环境变量</td>
+      <td>仅作用于当前启动的进程实例，优先级高于所有项目及用户配置文件，但不可突破托管强制要求。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">3</td>
+      <td class="nowrap">项目级配置</td>
+      <td>仓库根目录下的 <code>.ae/aether.json</code>（兼容 <code>.aether/aether.json</code>）</td>
+      <td>受 <code>projectConfigMode</code> 信任模式门控，且仅允许严格白名单内的字段生效。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">4</td>
+      <td>命名档案<span class="cell-sub">Profile</span></td>
+      <td><code class="code-wrap">~/.aether/profiles/&lt;name&gt;.json</code></td>
+      <td>用于在不同工作场景（如日常研发、代码审查、受限离线环境）之间快速成组切换参数。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">5</td>
+      <td class="nowrap">用户全局配置</td>
+      <td><code>~/.aether/aether.json</code></td>
+      <td>跨项目共享的个人默认配置，适合存放常用上下文预算与文档读取偏好。</td>
+    </tr>
+    <tr>
+      <td class="nowrap">6（最低）</td>
+      <td class="nowrap">内置默认值</td>
+      <td>Aether 平台内置</td>
+      <td>开箱即用的安全默认参数；在所有上层均未显式指定时生效。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <p class="callout__title">提示</p>
+  <p>你在桌面端设置面板中动态调整的运行期偏好，<strong>绝不会</strong>覆盖启动契约或托管层声明的强制要求（<code>requirement</code>）。当某项设置受托管策略锁定时，即使界面中尝试修改，实际执行仍会严格遵循上层强制约束。</p>
+</div>
+
+<h2 id="project-config-trust">项目信任模式与 .ae/aether.json 白名单</h2>
+<p>代码仓库往往来自外部协作者或第三方开源项目，直接执行其中的全部配置存在供应链风险。Aether 通过「信任模式门控 + 字段级白名单」双重机制约束项目级配置的能力边界。</p>
+
+<h3 id="project-config-modes">projectConfigMode 三种模式</h3>
+<p><code>projectConfigMode</code> 决定了打开工作区时，Aether 对项目配置（<code>.ae/aether.json</code>）、指令文件（<code>AE.md</code> / <code>AGENTS.md</code>）与规则/代理模板（<code>.ae/rules/*.json</code>、<code>.ae/agents/*.json</code>）的采信程度：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>模式</th>
+      <th>项目配置</th>
+      <th>指令文件</th>
+      <th>规则与代理模板</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>trusted</code></td>
+      <td>加载白名单内字段</td>
+      <td>读取并分层合并</td>
+      <td>全部加载（策略规则需通过启动自检）</td>
+      <td>团队内部或已完成安全审查的可信项目</td>
+    </tr>
+    <tr>
+      <td><code>instructions-only</code></td>
+      <td>忽略</td>
+      <td>仅读取说明与编码规范</td>
+      <td>忽略</td>
+      <td>需要了解项目约定，但不希望仓库修改运行参数或策略规则</td>
+    </tr>
+    <tr>
+      <td><code>disabled</code></td>
+      <td>忽略</td>
+      <td>忽略</td>
+      <td>忽略</td>
+      <td>临时打开陌生、不可信或待审计的外部仓库</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="project-config-whitelist">.ae/aether.json 严格白名单</h3>
+<p>即使仓库处于 <code>trusted</code> 模式，<code>.ae/aether.json</code> 也只能配置平台明确放行的白名单字段，确保项目级声明聚焦于协作预算、文档读取与存储偏好：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>白名单字段</th>
+      <th>说明与可选值</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>runtimeProfile</code></td>
+      <td>运行档案，可选 <code>full</code> 或 <code>cli-lite</code>。</td>
+    </tr>
+    <tr>
+      <td><code>modelStore</code> / <code>configStore</code></td>
+      <td>模型清单与配置存储后端偏好，用于在项目语境下匹配对应的存储形态。</td>
+    </tr>
+    <tr>
+      <td><code>historyBackend</code> / <code>sqliteMode</code></td>
+      <td>会话历史持久化方式与 SQLite 运行模式设置。</td>
+    </tr>
+    <tr>
+      <td><code>projectDocMaxBytes</code></td>
+      <td>分层项目指令文件合并后的总字节上限（默认 <code>32768</code>，即 32 KB）。</td>
+    </tr>
+    <tr>
+      <td><code>projectDocFallbackFilenames</code></td>
+      <td>当目录中不存在 <code>AE.md</code> 时按顺序查找的后备指令文件名数组。</td>
+    </tr>
+    <tr>
+      <td><code>osmMode</code></td>
+      <td>能力与方法论档位，可选 <code>off</code>、<code>balanced</code>、<code>methodology</code> 或 <code>max</code>。</td>
+    </tr>
+    <tr>
+      <td><code>agent</code></td>
+      <td>代理执行预算对象，允许配置 <code>maxIterations</code>、<code>tokenBudget</code>、<code>contextWindowBudget</code>、<code>historyMaxTokens</code> 与 <code>toolOutputMaxChars</code>。</td>
+    </tr>
+    <tr>
+      <td><code>env</code></td>
+      <td>受控的环境变量子集，仅允许传递非敏感、非高危的常规构建与语言环境标识。</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>下面是一个符合白名单约束的 <code>.ae/aether.json</code> 完整示例：</p>
+
+<pre><code class="language-json">{
+  "runtimeProfile": "full",
+  "modelStore": "sqlite",
+  "configStore": "file",
+  "historyBackend": "sqlite",
+  "sqliteMode": "wal",
+  "projectDocMaxBytes": 32768,
+  "projectDocFallbackFilenames": [
+    "AGENTS.md",
+    ".agents.md",
+    "CLAUDE.md"
+  ],
+  "osmMode": "balanced",
+  "agent": {
+    "maxIterations": 40,
+    "tokenBudget": 120000,
+    "contextWindowBudget": 160000,
+    "historyMaxTokens": 32000,
+    "toolOutputMaxChars": 24000
+  },
+  "env": {
+    "LANG": "zh_CN.UTF-8",
+    "FORCE_COLOR": "0"
+  }
+}</code></pre>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意</p>
+  <p>以下高危配置项<strong>严禁</strong>出现在项目级 <code>.ae/aether.json</code> 中——即便手动写入，校验器也会直接拒绝或忽略：</p>
+  <ul>
+    <li><strong>文件系统根路径覆盖</strong>（例如试图将工作区根目录重定向到仓库外部路径）；</li>
+    <li><strong>信任模式自提权</strong>（例如试图在仓库配置里自行将 <code>projectConfigMode</code> 改写为 <code>trusted</code>）；</li>
+    <li><strong>容器运行时切换</strong>（命令执行运行时仅可由运维在启动环境控制，详见 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>）；</li>
+    <li><strong>访问令牌或密钥</strong>（API Key、Bearer Token 等凭据不应写入受版本控制的项目文件）；</li>
+    <li><strong>Node 运行时标志</strong>（如 <code>NODE_OPTIONS</code> 等会影响进程加载与执行行为的标志）。</li>
+  </ul>
+</div>
+
+<h2 id="osm-mode">能力与方法论档位（osmMode）</h2>
+<p><code>osmMode</code>（对应环境变量 <code>OSM_MODE</code>）用于在「精简工具收敛」「放开工具与预算加倍」和「深度工程方法论」四档之间调节代理的能力边界与运行配额：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>档位</th>
+      <th>可用工具范围</th>
+      <th>预算倍率</th>
+      <th>方法论引导与目录</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap"><code>off</code></td>
+      <td>仅核心基础工具</td>
+      <td class="nowrap">×1</td>
+      <td>不注入方法论引导，不自动创建 <code>.ae/openspec/</code> 产物目录</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>balanced</code></td>
+      <td>开放全部授权工具</td>
+      <td class="nowrap">×2</td>
+      <td>迭代步数、Token 预算、历史与工具输出上限加倍；无额外方法论目录</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>methodology</code></td>
+      <td>开放全部授权工具</td>
+      <td class="nowrap">×2</td>
+      <td>在 <code>balanced</code> 基础上注入结构化工程方法论，并自动准备 <code>.ae/openspec/</code> 产物目录</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>max</code></td>
+      <td>开放全部授权工具</td>
+      <td class="nowrap">×5</td>
+      <td>全配额 5 倍扩展并保留方法论与 <code>.ae/openspec/</code> 目录，上下文压缩比例收紧至 <code>0.7</code> 以支持超长任务</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="runtime-profiles">运行档案（runtimeProfile）对比</h2>
+<p><code>runtimeProfile</code> 用于在「全功能桌面/服务端体验」与「轻量化低开销运行」之间切换基础设施能力：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>运行档案</th>
+      <th>默认适用环境</th>
+      <th>持久化存储</th>
+      <th>启用能力</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>full</code></td>
+      <td>桌面应用与完整服务端（默认）</td>
+      <td>SQLite 持久化存储</td>
+      <td>完整开启 SQLite 会话持久化、长期记忆图谱与 Cron 定时自动化调度。</td>
+    </tr>
+    <tr>
+      <td><code>cli-lite</code></td>
+      <td>轻量命令行与短生命周期任务</td>
+      <td>本地文件与 JSONL 日志</td>
+      <td>精简后台常驻服务，减少本地资源占用，不依赖完整数据库与常驻定时调度器。</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>确定好分层配置文件与信任模式后，可继续阅读 <a href="config-settings.html">桌面设置与指令文件</a> 了解图形化偏好与 <code>AE.md</code> 编写方式，或前往 <a href="config-security.html">安全模式与策略规则</a> 配置命令审批与网络边界。</p>

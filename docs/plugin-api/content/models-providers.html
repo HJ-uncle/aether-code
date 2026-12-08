@@ -1,0 +1,217 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>7 个内置供应商预设与本地 Ollama 的接入定位。</li>
+    <li>四种对话协议格式（<code>apiFormat</code>）以及图像、视频、音频模型的专用协议。</li>
+    <li>连接唯一键、API Key 长度、<code>headersOnly</code> 例外与修改 <code>baseUrl</code> 时的安全保护。</li>
+    <li>自定义请求头（<code>extraHeaders</code>）与媒体附加参数（<code>mediaExtraParams</code>）的严格校验规则。</li>
+    <li>静态凭证 <code>AES-256-GCM</code> 加密存储与解密失败时的 <code>unavailable</code> 降级行为。</li>
+  </ul>
+</div>
+
+<p>在「设置 → 模型」中，你可以逐条添加对话与多模态模型连接。本页汇总内置预设、接入协议、安全校验边界以及凭据加密策略，帮助你在配置自建代理或专用媒体服务时一次通过校验。</p>
+
+<h2 id="builtin-providers">内置供应商预设与本地 Ollama</h2>
+<p>Aether 内置 7 个供应商预设，并原生支持接入本机运行的 Ollama 服务：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>供应商标识</th>
+      <th>适用模型类别</th>
+      <th>常见用途与说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>deepseek</code></td>
+      <td><code>chat</code></td>
+      <td>接入 DeepSeek 对话与深度推理模型。</td>
+    </tr>
+    <tr>
+      <td><code>openai</code></td>
+      <td><code>chat</code>、<code>image</code>、<code>audio</code></td>
+      <td>支持 OpenAI 对话、图像生成与音频转写模型。</td>
+    </tr>
+    <tr>
+      <td><code>anthropic</code></td>
+      <td><code>chat</code></td>
+      <td>接入 Anthropic Claude 系列对话与代码协作模型。</td>
+    </tr>
+    <tr>
+      <td><code>qwen</code></td>
+      <td><code>chat</code></td>
+      <td>接入 DashScope / 通义千问系列模型。</td>
+    </tr>
+    <tr>
+      <td><code>fal</code></td>
+      <td><code>video</code>、<code>audio</code></td>
+      <td>通过异步队列协议接入视频生成与文生音乐模型。</td>
+    </tr>
+    <tr>
+      <td><code>elevenlabs</code></td>
+      <td><code>audio</code></td>
+      <td>接入 ElevenLabs 文本转语音（TTS）服务。</td>
+    </tr>
+    <tr>
+      <td><code>custom</code></td>
+      <td><code>chat</code>、<code>image</code>、<code>video</code>、<code>audio</code></td>
+      <td>通用自定义供应商，适合私有化部署、自建中转或兼容主流协议的第三方服务。</td>
+    </tr>
+    <tr>
+      <td>本地 Ollama</td>
+      <td><code>chat</code></td>
+      <td>通过环境变量 <code>OLLAMA_BASE_URL</code> 接入本机或局域网模型，默认地址为 <code>http://localhost:11434</code>。</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>若团队通过统一网关一次性管理大量模型，优先使用<a href="models-gateway.html">网关与 Codex 批量导入</a>，避免手动逐条录入。</p>
+
+<h2 id="api-formats">四种对话接口协议格式（apiFormat）</h2>
+<p>对话模型支持按上游接口形态显式选择 <code>apiFormat</code>，或交由系统按供应商自动推断：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th><code>apiFormat</code></th>
+      <th>适用协议</th>
+      <th>说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>auto</code></td>
+      <td>按供应商自动推断</td>
+      <td>根据内置供应商预设选择默认协议，常规官方接入保持此项即可。</td>
+    </tr>
+    <tr>
+      <td><code>openai</code></td>
+      <td>OpenAI Chat Completions 兼容</td>
+      <td>绝大多数兼容 Chat Completions 的第三方网关与推理框架使用此协议。</td>
+    </tr>
+    <tr>
+      <td><code>anthropic</code></td>
+      <td>Anthropic Messages</td>
+      <td>使用 <code>x-api-key</code> 与 Messages 消息结构，适用于 Claude 官方及兼容代理。</td>
+    </tr>
+    <tr>
+      <td><code>openai-responses</code></td>
+      <td>OpenAI Responses API</td>
+      <td>支持 Responses 流式事件与内置工具编排，也是 Codex 网关默认采用的协议。</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="media-protocols">图像、视频与音频协议明细</h2>
+<p>多模态模型连接按媒体类别与协议区分调用行为与必填项：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>模型类别</th>
+      <th>协议 / 模式</th>
+      <th>支持能力与配置要点</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>image</code></td>
+      <td>标准 <code>Images API</code></td>
+      <td>直接调用图像生成与编辑接口；这是唯一允许启用「仅使用自定义请求头（<code>headersOnly</code>）」而不填 API Key 的组合。</td>
+    </tr>
+    <tr>
+      <td><code>image</code></td>
+      <td><code>Responses 图像工具</code></td>
+      <td>通过对话模型的图像工具能力生成图片；必须指定一个非自身的宿主机对话模型（<code>imageHostModel</code>）。</td>
+    </tr>
+    <tr>
+      <td><code>video</code></td>
+      <td><code>fal-queue</code></td>
+      <td>异步队列式视频生成，支持 <code>image-to-video</code>（图生视频）、<code>text-to-video</code>（文生视频）与 <code>first-last-frame-to-video</code>（首尾帧生视频）。</td>
+    </tr>
+    <tr>
+      <td><code>audio</code></td>
+      <td><code>elevenlabs-tts</code></td>
+      <td>对应 <code>text-to-speech</code>（语音合成）；点击「测试连接」时调用免费音色列表接口，<strong>不产生计费</strong>。</td>
+    </tr>
+    <tr>
+      <td><code>audio</code></td>
+      <td><code>openai-audio-transcription</code></td>
+      <td>对应 <code>audio-transcription</code>（语音转写），将音频转为文本。</td>
+    </tr>
+    <tr>
+      <td><code>audio</code></td>
+      <td><code>fal-queue</code></td>
+      <td>对应 <code>text-to-music</code>（文生音乐），通过队列接口提交并轮询音乐产物。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <p class="callout__title">提示</p>
+  <p>为 <code>image</code> 模型选择 <code>Responses 图像工具</code>时，所选的 <code>imageHostModel</code> 必须是可用的对话模型且不能指向图像模型自身，否则保存校验会报错。各类槽位的默认指派机制见<a href="models-overview.html">模型分类与角色分工</a>。</p>
+</div>
+
+<h2 id="credentials-and-uniqueness">唯一性、密钥与地址变更保护</h2>
+<p>创建或编辑模型连接时，系统强制执行以下身份与凭证规则：</p>
+
+<ul>
+  <li><strong>连接唯一键</strong>：由 <code>(provider, modelId)</code> 组合唯一标识，且<strong>区分大小写</strong>。同一供应商下不允许重复注册完全相同的 <code>modelId</code>。</li>
+  <li><strong>API Key 长度要求</strong>：填写 API Key 时长度不得少于 <strong>16 个字符</strong>。</li>
+  <li><strong><code>headersOnly</code> 仅请求头模式</strong>：仅当模型类别为 <code>image</code> 且协议为标准 <code>Images API</code> 时，允许开启「仅使用自定义请求头（<code>headersOnly</code>）」跳过 API Key 必填限制；其他类别或协议必须提供有效 API Key。</li>
+  <li><strong>服务端凭证复用</strong>：克隆连接或复用已有连接凭证时，由服务端直接复制已加密的凭证记录，前端界面<strong>绝不回显明文</strong>。</li>
+</ul>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：修改 <code>baseUrl</code> 必须重新输入凭证</p>
+  <p>编辑已有模型连接并修改其 <code>baseUrl</code> 时，系统会要求重新填写 API Key（或对应自定义认证头）。这项保护用于防止你把原供应商的密钥无意间发送到新的第三方地址。</p>
+</div>
+
+<h2 id="extra-headers">自定义请求头（extraHeaders）校验规则</h2>
+<p>当上游网关需要额外租户标识、路由标签或专用鉴权头时，可通过 <code>extraHeaders</code> 附加自定义请求头。校验规则如下：</p>
+
+<ul>
+  <li><strong>数量上限</strong>：每个模型连接最多配置 <strong>16</strong> 条自定义请求头。</li>
+  <li><strong>键名格式与去重</strong>：键名按小写去重，必须匹配正则 <code>^[A-Za-z0-9][A-Za-z0-9-]{0,63}$</code>（由英文字母、数字与连字符组成，最长 64 字符，不能以连字符开头）。</li>
+  <li><strong>值长度与字符集</strong>：请求头值须为 1–4096 个可见字符，禁止包含换行或控制字符。</li>
+  <li><strong>保留安全头黑名单</strong>：禁止覆盖标准鉴权、连接控制、转发或平台内部请求头，包括但不限于：
+    <code>authorization</code>、<code>x-api-key</code>、<code>cookie</code>、<code>cookie2</code>、<code>host</code>、<code>content-type</code>、<code>content-length</code>、<code>content-encoding</code>、<code>transfer-encoding</code>、<code>connection</code>、<code>keep-alive</code>、<code>te</code>、<code>trailer</code>、<code>upgrade</code>、<code>expect</code>，以及 <code>forwarded</code>、<code>x-forwarded-*</code>、<code>x-aether-*</code>、<code>proxy-*</code>、<code>sec-*</code> 前缀。</li>
+</ul>
+
+<h2 id="media-extra-params">媒体附加参数（mediaExtraParams）校验规则</h2>
+<p>图像、视频与音频连接支持填写 <code>mediaExtraParams</code>，在调用媒体接口时透传上游支持的附加选项。为防止无效载荷或敏感字段误注入，系统执行以下校验：</p>
+
+<ul>
+  <li>必须是合法的 JSON 对象（以 <code>{ }</code> 包裹），不能是数组、字符串或数字。</li>
+  <li>顶层键最多 <strong>32</strong> 个，总体积不超过 <strong>16 KiB</strong>。</li>
+  <li>对象与数组嵌套深度不超过 <strong>4</strong> 层。</li>
+  <li>单个数组最多包含 <strong>64</strong> 项，单个字符串长度不超过 <strong>4096</strong> 字符。</li>
+  <li>拦截疑似密钥、原型污染或帧图片 URL 等保留字段（例如 <code>api_key</code>、<code>apikey</code>、<code>authorization</code>、<code>xi-api-key</code>、<code>image_url</code>、<code>first_frame_url</code>、<code>last_frame_url</code>、<code>file</code>、<code>__proto__</code>、<code>constructor</code>、<code>prototype</code>）。</li>
+</ul>
+
+<p>下面是一个符合校验规则的 <code>mediaExtraParams</code> 示例：</p>
+
+<pre><code class="language-json">{
+  "cfg_scale": 0.7,
+  "negative_prompt": "blurry, low contrast, watermark",
+  "num_inference_steps": 28,
+  "style_presets": [
+    "cinematic",
+    "soft-daylight"
+  ],
+  "camera": {
+    "motion": "slow-pan",
+    "fps": 24
+  }
+}</code></pre>
+
+<h2 id="credential-encryption">静态凭证加密与不可用降级</h2>
+<p>所有写入本地存储的 API Key 与敏感请求头均采用 <code>AES-256-GCM</code> 认证加密落盘，由环境变量 <code>ENCRYPTION_KEY</code> 保护。</p>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：解密失败不会静默切换模型计费</p>
+  <p>如果运行环境变更了 <code>ENCRYPTION_KEY</code> 或密文损坏导致凭证无法解密，对应模型连接会被标记为 <code>unavailable</code>，界面会明确提示凭证不可用。系统<strong>不会</strong>悄悄替你切换到其他模型继续发起调用与计费；请先核对密钥配置，或前往模型设置重新输入并保存 API Key。</p>
+</div>
+
+<p>常见连接异常与凭证恢复步骤参见<a href="models-runtime.html">思考模式、上下文压缩与排障</a>。</p>

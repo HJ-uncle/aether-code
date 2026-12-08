@@ -30,8 +30,34 @@
   margin: 0 0 var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
   color: var(--fg-muted);
   font-size: 12px;
+}
+.work-history-notice > span {
+  flex: 1;
+  min-width: 160px;
+}
+.work-history-notice[role='alert'] {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--border));
+  color: var(--danger-fg);
+}
+.work-history-notice .btn.btn--sm {
+  height: 27px;
+  min-height: 27px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+}
+.work-history-notice .btn.btn--sm:where(:not(.btn--primary, .btn--danger)) {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--fg);
+}
+.work-history-notice .btn.btn--sm:where(:not(.btn--primary, .btn--danger)):hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
 }
 
 .work-history-status {

@@ -1,0 +1,252 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>MCP（Model Context Protocol）的作用，以及用户全局与项目级双层配置文件的加载和覆盖规则</li>
+    <li><code>stdio</code>、<code>sse</code>、<code>http</code> 与 <code>streamableHttp</code> 四种传输方式及常用控制字段</li>
+    <li>在设置界面管理、导入导出 MCP 配置，以及 <code>safe</code> 安全模式与密钥隔离注意事项</li>
+    <li>MCP、Skills 与 Aether 插件各自的定位与选型建议</li>
+  </ul>
+</div>
+
+<h2 id="mcp-overview">什么是 MCP 与双层配置文件</h2>
+<p>MCP（Model Context Protocol）是一套开放的工具与资源接入协议。借助 MCP，你可以把外部数据库、知识文档平台、内部研发系统或自定义的本地命令行服务接入 Aether 的工具体系，让模型在对话与任务执行过程中直接调用这些外部能力，而无需为每个系统重新开发界面。</p>
+<p>Aether 支持按「用户全局 + 项目级」双层加载 MCP 配置，既便于保留个人常用工具，也能随代码仓库共享团队统一的只读查询或研发辅助服务。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>配置层级</th>
+      <th>默认路径与兼容路径</th>
+      <th>适用场景与覆盖优先级</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>环境变量指定</td>
+      <td><code>MCP_CONFIG_PATH</code></td>
+      <td>CI、容器或特殊本机环境下显式指定配置文件路径</td>
+    </tr>
+    <tr>
+      <td>项目级配置</td>
+      <td><code>&lt;project&gt;/.ae/mcp.json</code>（向下兼容 <code>.aether/mcp.json</code>、<code>mcp.config.json</code>）</td>
+      <td>随项目生效的专属服务；在项目受信任时加载，<strong>同名服务覆盖用户全局配置</strong></td>
+    </tr>
+    <tr>
+      <td>用户全局配置</td>
+      <td><code>~/.aether/mcp.json</code></td>
+      <td>个人跨项目复用的通用服务与本机凭证配置，作为基础层加载</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>双层合并以顶层对象 <code>mcpServers</code> 中的<strong>服务名称（键名）</strong>为合并粒度：不同名称的服务会并存，<strong>同名服务以项目级配置整体覆盖用户全局配置</strong>。因此，团队可以在项目仓库中为某个服务锁定特定版本或追加 <code>disabledTools</code> 限制，而无需改动开发者的全局配置。</p>
+
+<h2 id="transport-and-schema">四种传输方式与字段规范</h2>
+<p>每个 MCP 服务在 <code>mcpServers</code> 下对应一条配置对象，通过 <code>transportType</code> 声明通信方式。Aether 支持以下 4 种传输协议：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th><code>transportType</code></th>
+      <th>通信方式</th>
+      <th>核心连接字段</th>
+      <th>典型用途</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>stdio</code></td>
+      <td>本地子进程标准输入输出</td>
+      <td><code>command</code>、<code>args</code>、<code>env</code></td>
+      <td>本机运行的脚本、Node/Python CLI 或本地数据库只读代理</td>
+    </tr>
+    <tr>
+      <td><code>sse</code></td>
+      <td>远程 Server-Sent Events</td>
+      <td><code>url</code>、<code>headers</code></td>
+      <td>沿用传统 SSE 事件流协议的远程 MCP 网关</td>
+    </tr>
+    <tr>
+      <td><code>http</code></td>
+      <td>远程 HTTP 请求响应</td>
+      <td><code>url</code>、<code>headers</code></td>
+      <td>无状态或标准 HTTP 端点的轻量级远程 MCP 服务</td>
+    </tr>
+    <tr>
+      <td><code>streamableHttp</code></td>
+      <td>远程可流式传输 HTTP</td>
+      <td><code>url</code>、<code>headers</code></td>
+      <td>新一代远程 MCP 服务，支持按需流式返回与会话复用</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="field-reference">常用字段说明</h3>
+<table>
+  <thead>
+    <tr>
+      <th>字段</th>
+      <th>类型</th>
+      <th>适用范围</th>
+      <th>说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>transportType</code></td>
+      <td>string</td>
+      <td>全部</td>
+      <td>传输协议，取值 <code>stdio</code>、<code>sse</code>、<code>http</code> 或 <code>streamableHttp</code></td>
+    </tr>
+    <tr>
+      <td><code>command</code></td>
+      <td>string</td>
+      <td><code>stdio</code></td>
+      <td>要启动的可执行命令，例如 <code>npx</code>、<code>node</code> 或本机工具路径</td>
+    </tr>
+    <tr>
+      <td><code>args</code></td>
+      <td>string[]</td>
+      <td><code>stdio</code></td>
+      <td>传递给子进程的命令行参数数组</td>
+    </tr>
+    <tr>
+      <td><code>env</code></td>
+      <td>object</td>
+      <td><code>stdio</code></td>
+      <td>注入给本地子进程的环境变量键值对</td>
+    </tr>
+    <tr>
+      <td><code>url</code></td>
+      <td>string</td>
+      <td>远程传输</td>
+      <td>远程 MCP 服务的完整接入地址（优先使用 <code>https://</code>）</td>
+    </tr>
+    <tr>
+      <td><code>headers</code></td>
+      <td>object</td>
+      <td>远程传输</td>
+      <td>附加在远程请求中的自定义请求头，例如鉴权令牌</td>
+    </tr>
+    <tr>
+      <td><code>enabled</code></td>
+      <td>boolean</td>
+      <td>全部</td>
+      <td>单个服务的启停开关，设为 <code>false</code> 时保留配置但不建立连接</td>
+    </tr>
+    <tr>
+      <td><code>timeoutMs</code></td>
+      <td>number</td>
+      <td>全部</td>
+      <td>单次工具调用超时毫秒数；设为 <code>0</code> 表示不限制超时</td>
+    </tr>
+    <tr>
+      <td><code>disabledTools</code></td>
+      <td>string[]</td>
+      <td>全部</td>
+      <td>按工具名称精准屏蔽该服务暴露的高危或无用工具，模型将看不到这些工具</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="mcp-json-example">完整 <code>mcp.json</code> 配置示例</h3>
+<p>下面的示例同时展示了本地子进程服务、远程流式服务、远程 SSE 服务，以及 <code>enabled</code>、<code>timeoutMs</code> 与 <code>disabledTools</code> 的用法：</p>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "local-docs": {
+      "transportType": "stdio",
+      "command": "node",
+      "args": ["./tools/docs-mcp-server.mjs", "--readonly"],
+      "env": {
+        "DOCS_LOCALE": "zh-CN"
+      },
+      "enabled": true,
+      "timeoutMs": 30000,
+      "disabledTools": ["delete_document", "purge_index"]
+    },
+    "team-issue-tracker": {
+      "transportType": "streamableHttp",
+      "url": "https://mcp.example.internal/issues",
+      "headers": {
+        "Authorization": "Bearer YOUR_PERSONAL_TOKEN"
+      },
+      "enabled": true,
+      "timeoutMs": 60000,
+      "disabledTools": ["close_sprint"]
+    },
+    "legacy-metrics": {
+      "transportType": "sse",
+      "url": "https://mcp.example.internal/metrics/sse",
+      "headers": {
+        "X-Workspace": "analytics"
+      },
+      "enabled": false,
+      "timeoutMs": 0
+    },
+    "stateless-lookup": {
+      "transportType": "http",
+      "url": "https://mcp.example.internal/lookup",
+      "enabled": true,
+      "timeoutMs": 15000
+    }
+  }
+}
+</code></pre>
+
+<h2 id="ui-management">界面管理与导入导出</h2>
+<p>除了直接编辑 JSON 文件，你也可以在桌面端的<strong>「设置 → 高级 → MCP」</strong>中完成日常管理：</p>
+<ul>
+  <li><strong>可视化新增与编辑</strong>：按表单填写传输类型、命令或远程地址，保存后立即生效，无需记忆字段名。</li>
+  <li><strong>快速启停</strong>：对单个服务随时切换开关，排查故障或切换项目时不必删除原配置。</li>
+  <li><strong>查看已暴露工具列表</strong>：连接成功后可直接展开查看该 MCP 服务提供的全部工具名称与说明，便于对照挑选需要填入 <code>disabledTools</code> 的条目。</li>
+  <li><strong>一键 JSON 导入与导出</strong>：支持把当前服务列表导出为标准 JSON 文件发给协作者，或从已有配置文件一键导入合并，降低团队落地成本。</li>
+</ul>
+
+<div class="callout">
+  <p class="callout__title">提示</p>
+  <p>如果某个 MCP 服务暴露了数十个工具，建议用 <code>disabledTools</code> 关闭无关或写操作工具。精简工具面不仅能降低误操作风险，还能显著减少每轮对话的工具描述上下文开销。</p>
+</div>
+
+<h2 id="security-boundaries">安全模式与配置边界</h2>
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意</p>
+  <ul>
+    <li><strong><code>safe</code>（安全）会话模式拦截</strong>：在 <code>safe</code> 模式下，未受隔离的 MCP 外部扩展会被策略拦截，避免未经审查的外部调用触碰敏感环境；如需使用 MCP 工具，请先确认当前会话的安全模式与策略规则，详见 <a href="config-security.html">安全模式与策略规则</a>。</li>
+    <li><strong>项目级信任边界</strong>：项目目录中的 <code>.ae/mcp.json</code> 只有在项目处于受信任状态时才会生效（参见 <a href="config-hierarchy.html">配置文件与生效优先级</a>）。拉取陌生代码仓库后，请先审阅其中的 <code>command</code> 与 <code>url</code>，再决定是否信任项目。</li>
+    <li><strong>切勿提交明文密钥</strong>：远程服务的 <code>Authorization</code> Token 或数据库密码应保存在本机环境变量或用户全局 <code>~/.aether/mcp.json</code> 中，不要把真实密钥写入提交到 Git 仓库的项目级配置文件。</li>
+  </ul>
+</div>
+
+<h2 id="compare-extensions">MCP、Skills 与 Aether 插件怎么选</h2>
+<p>Aether 提供三种互补的扩展形态。着手扩展能力前，可先按业务目标选择最合适的机制：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>扩展形态</th>
+      <th>核心职责</th>
+      <th>典型场景</th>
+      <th>进一步阅读</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>MCP 服务</strong></td>
+      <td>接入外部工具与实时数据服务</td>
+      <td>查询内部数据库、操作工单系统、调用第三方或自建服务接口</td>
+      <td>本页</td>
+    </tr>
+    <tr>
+      <td><strong>Skills 技能</strong></td>
+      <td>封装可复用的任务工作流、领域规范与辅助脚本</td>
+      <td>标准化代码审查清单、文档生成模板、项目构建诊断步骤</td>
+      <td><a href="ext-skills.html">Skills 技能与热重载</a></td>
+    </tr>
+    <tr>
+      <td><strong>Aether 插件</strong></td>
+      <td>深度扩展应用界面、菜单、工作区页签、事件与后台服务</td>
+      <td>新增专属功能页面、挂载上下文菜单、订阅宿主事件并调用平台能力</td>
+      <td><a href="plugin-overview.html">Aether 插件 API 参考</a></td>
+    </tr>
+  </tbody>
+</table>

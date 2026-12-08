@@ -1,4 +1,4 @@
-import { type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
+import { Fragment, type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { EngineFileChange } from '@shared/ipc'
 import type { PendingInteraction } from '@renderer/core/engine/pending'
@@ -7,6 +7,7 @@ import { toast } from '@renderer/core/toast'
 import { getEngineSource, isEngineReady, getEngineStorageKey } from '@renderer/core/engine/source'
 import { changeSecurityMode } from '@renderer/core/engine/security-store'
 import { Icon } from '@renderer/ui/icons'
+import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { conversationFileLink } from './file-link-target'
 import { useFileLinkMenu } from './useFileLinkMenu'
@@ -47,10 +48,22 @@ import { ErrorNotice } from './ErrorNotice'
 import { recoverSessionTurn } from './turn-recovery'
 import { sessionTaskRestart, continuationTarget, type SessionTaskRestartPresentation } from '../sessions/task-restart'
 import { SessionRegenerateReplyButton, UserMessageActions } from '../sessions/UserMessageActions'
-import { getSessionState } from '../sessions/state'
+import {
+  buildConversationForkAnchor,
+  findForkOriginAnchorIndex,
+  findMessageIndexForReveal,
+  getForkChildren,
+  matchForkChildrenForMessage,
+  resolveForkParent,
+  revealTargetForBranch,
+  revealTargetForParent,
+  type ConversationForkAnchor,
+  type MessageRevealTarget
+} from '../sessions/conversation-fork'
+import { getSessionState, type SessionTask } from '../sessions/state'
 import { findSessionArtifact } from '../artifacts/artifact-utils'
 import { sessionFilePrefersPreview } from '../artifacts/file-change-presentation'
-import { type SessionController, type ActivitySelection, type ArtifactNavigation, EmptyState } from '../sessions/session-presentation'
+import { type SessionController, type ActivitySelection, type ArtifactNavigation, type ConversationRevealRequest, EmptyState } from '../sessions/session-presentation'
 import { SessionRunStatus } from './SessionFeedback'
 import { RootFollowupReceipt, useRootFollowupReceipts } from './RootFollowupReceipts'
 import { NextStepRecommendations } from './NextStepRecommendations'
@@ -123,6 +136,9 @@ export function Conversation({
   openActivity,
   activitySelection,
   onActivityRevealed,
+  messageReveal,
+  onMessageRevealed,
+  onOpenTask,
   openChange,
   onOpenArtifacts,
   onOpenFinalItem,
@@ -135,6 +151,9 @@ export function Conversation({
   openActivity: (toolId: string) => void
   activitySelection: ActivitySelection | null
   onActivityRevealed: (request: ActivitySelection) => void
+  messageReveal: ConversationRevealRequest | null
+  onMessageRevealed: (request: ConversationRevealRequest) => void
+  onOpenTask: (id: string, reveal?: MessageRevealTarget) => void
   openChange: (change: EngineFileChange) => void
   onOpenArtifacts: (request: ArtifactNavigation) => void
   onOpenFinalItem: (result: FinalResult, item: FinalResultItem) => void
@@ -233,9 +252,69 @@ export function Conversation({
     openArtifact(artifact?.id ?? `path:${path}`)
   })
   const respond = useCallback<SessionController['respond']>((...args) => controllerRef.current.respond(...args), [])
+  const waitForSourceChange = useCallback<SessionController['waitForSourceChange']>((...args) => controllerRef.current.waitForSourceChange(...args), [])
+  const assertPendingResponse = useCallback<SessionController['assertPendingResponse']>((...args) => controllerRef.current.assertPendingResponse(...args), [])
   const restartFailedTask = useCallback<SessionController['restartFailedTask']>((...args) => controllerRef.current.restartFailedTask(...args), [])
   const editSettledTurn = useCallback<SessionController['editSettledTurn']>((...args) => controllerRef.current.editSettledTurn(...args), [])
   const userMessageAction = useCallback<SessionController['userMessageAction']>((...args) => controllerRef.current.userMessageAction(...args), [])
+  const canRespond = !task.archived && controller.ready && controller.historyReady
+  const dockedPending = useMemo(() => {
+    if (task.archived || !controller.pending.length) return []
+    const seen = new Set<string>()
+    const items: PendingInteraction[] = []
+    for (const message of controller.messages) {
+      const list = message.interactions ?? (message.pending ? [message.pending] : [])
+      for (const item of list) {
+        if (!controller.pending.some(current =>
+          current.runId === item.runId &&
+          current.requestId === item.requestId &&
+          current.toolCallId === item.toolCallId
+        )) continue
+        const id = JSON.stringify([item.runId, item.requestId, item.toolCallId])
+        if (seen.has(id)) continue
+        seen.add(id)
+        items.push(item)
+      }
+    }
+    return items
+  }, [task.archived, controller.messages, controller.pending])
+  const pendingEntries = useMemo(() => {
+    const source = getEngineSource()
+    return dockedPending.map(item => ({
+      id: JSON.stringify([source, task.id, item.runId, item.requestId, item.toolCallId]),
+      item
+    }))
+  }, [dockedPending, task.id])
+  const [selectedPendingId, setSelectedPendingId] = useState<string | null>(null)
+  const [pendingCollapsed, setPendingCollapsed] = useState(false)
+  const seenPendingIds = useRef<Set<string>>(new Set())
+  useLayoutEffect(() => {
+    const currentIds = new Set(pendingEntries.map(entry => entry.id))
+    if (!currentIds.size) {
+      seenPendingIds.current = currentIds
+      setPendingCollapsed(false)
+      setSelectedPendingId(null)
+      return
+    }
+    let hasNew = false
+    for (const id of currentIds) {
+      if (!seenPendingIds.current.has(id)) {
+        hasNew = true
+        break
+      }
+    }
+    seenPendingIds.current = currentIds
+    if (hasNew) setPendingCollapsed(false)
+    if (selectedPendingId && !currentIds.has(selectedPendingId)) {
+      setSelectedPendingId(null)
+    }
+  }, [pendingEntries, selectedPendingId])
+  const activePendingIndex = useMemo(() => {
+    if (!pendingEntries.length) return -1
+    const index = selectedPendingId ? pendingEntries.findIndex(entry => entry.id === selectedPendingId) : -1
+    return index >= 0 ? index : 0
+  }, [pendingEntries, selectedPendingId])
+  const activePendingEntry = activePendingIndex >= 0 ? pendingEntries[activePendingIndex] : null
   const nextStepScope = nextStepScopeKey(controller.draftSource, task.id)
   const hasActiveQueuedTurns = visibleQueueEntries(controller.nextTurnQueue.state).length > 0
   const latestRecommendationMessageId = useMemo(() => {
@@ -332,9 +411,23 @@ export function Conversation({
     selection.all ? !selection.ids.has(group.id) : selection.ids.has(group.id)).map(group => group.id) : []),
   [selectMode, selectableGroups, selection])
   const turnUsage = useMemo(() => new Map(conversationGroups.map(group => [group.id, summarizeTurnUsage(group.messages)])), [conversationGroups])
+  const forkParent = useMemo(() => resolveForkParent(task, controller.forkIndex), [task, controller.forkIndex])
+  const forkChildren = useMemo(() => getForkChildren(task.id, controller.forkIndex), [task.id, controller.forkIndex])
+  const forkDividerGroupId = useMemo(() => {
+    if (!task.forkedFrom) return null
+    const index = findForkOriginAnchorIndex(controller.messages, task.forkedFrom)
+    if (index < 0) return null
+    const anchorMessageId = controller.messages[index].id
+    return conversationGroups.find(group => group.messages.some(message => message.id === anchorMessageId))?.id ?? null
+  }, [task.forkedFrom, controller.messages, conversationGroups])
+  const revealAttemptRef = useRef<{ revision: number; triedInitial: boolean; triedTurnIds: Set<string>; loading: boolean }>({
+    revision: -1, triedInitial: false, triedTurnIds: new Set(), loading: false
+  })
+  const highlightCleanupRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => { highlightCleanupRef.current?.() }, [])
   useLayoutEffect(() => {
-    if (activitySelection) pauseReading()
-  }, [activitySelection, pauseReading])
+    if (activitySelection || messageReveal) pauseReading()
+  }, [activitySelection, messageReveal, pauseReading])
   useEffect(() => {
     const container = scrollRef.current
     if (!activitySelection || !container || !active) return
@@ -394,16 +487,93 @@ export function Conversation({
     if (!reveal()) observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-motion-state'] })
     return () => { disposed = true; observer.disconnect() }
   }, [activitySelection, controller.messages, active, onActivityRevealed])
+  useEffect(() => {
+    const container = scrollRef.current
+    if (!messageReveal || !container || !active) return
+    if (controller.loading || !controller.historyReady || controller.displayHistoryLoading) return
+    if (revealAttemptRef.current.revision !== messageReveal.revision) {
+      revealAttemptRef.current = { revision: messageReveal.revision, triedInitial: false, triedTurnIds: new Set(), loading: false }
+    }
+    const attempt = revealAttemptRef.current
+    if (attempt.loading) return
+    const targetIndex = findMessageIndexForReveal(controller.messages, messageReveal)
+    if (targetIndex >= 0) {
+      const targetMessage = controller.messages[targetIndex]
+      const node = container.querySelector<HTMLElement>(
+        `.work-conversation__content > .work-conversation-turn > .work-message[data-message-id="${CSS.escape(targetMessage.id)}"]`
+      )
+      if (!node) return
+      pauseReading()
+      const targetRect = node.getBoundingClientRect()
+      const containerRect = container.getBoundingClientRect()
+      const offset = Math.max(24, Math.min(container.clientHeight * 0.25, 120))
+      container.scrollTop = Math.max(0, container.scrollTop + targetRect.top - containerRect.top - offset)
+      rememberNavigationAnchor(targetMessage.id, targetIndex === 0)
+      measureScrollPosition()
+      highlightCleanupRef.current?.()
+      node.dataset.forkHighlighted = 'true'
+      const timer = window.setTimeout(() => {
+        delete node.dataset.forkHighlighted
+      }, 2200)
+      highlightCleanupRef.current = () => {
+        window.clearTimeout(timer)
+        delete node.dataset.forkHighlighted
+      }
+      onMessageRevealed(messageReveal)
+      return
+    }
+    // Target is not yet in loaded messages. Load unloaded display history turns
+    // before concluding that the reply was removed.
+    if (!controller.displayTurns && controller.historyCompacted && !attempt.triedInitial && !controller.displayHistoryError) {
+      attempt.triedInitial = true
+      attempt.loading = true
+      void controller.loadDisplayTurn().finally(() => { attempt.loading = false })
+      return
+    }
+    if (controller.displayTurns && controller.displayLoadedTurnIds && !controller.displayHistoryError) {
+      const loadedSet = new Set(controller.displayLoadedTurnIds)
+      const preferred = messageReveal.turnId
+        ? controller.displayTurns.find(turn =>
+            (turn.conversationId === messageReveal.turnId || turn.userMessageId === messageReveal.turnId) &&
+            !loadedSet.has(turn.userMessageId) &&
+            !attempt.triedTurnIds.has(turn.userMessageId)
+          )
+        : undefined
+      const nextUnloaded = preferred ?? controller.displayTurns.find(turn =>
+        !loadedSet.has(turn.userMessageId) &&
+        !attempt.triedTurnIds.has(turn.userMessageId)
+      )
+      if (nextUnloaded) {
+        attempt.triedTurnIds.add(nextUnloaded.userMessageId)
+        attempt.loading = true
+        void controller.loadDisplayTurn(nextUnloaded.userMessageId).finally(() => { attempt.loading = false })
+        return
+      }
+    }
+    toast.info('目标回复已不存在，已为你定位到会话。')
+    onMessageRevealed(messageReveal)
+  }, [
+    messageReveal, active, controller.loading, controller.historyReady,
+    controller.displayHistoryLoading, controller.displayHistoryError,
+    controller.historyCompacted, controller.displayTurns, controller.displayLoadedTurnIds,
+    controller.messages, controller.loadDisplayTurn,
+    pauseReading, rememberNavigationAnchor, measureScrollPosition, onMessageRevealed
+  ])
   const restoredPosition = useRef(false)
   useLayoutEffect(() => {
     const element = scrollRef.current
     if (!element || controller.loading || restoredPosition.current) return
     restoredPosition.current = true
+    if (messageReveal) {
+      followRef.current = false
+      setFollowing(false)
+      return
+    }
     const stored = conversationPositions.get(positionKey)
     followRef.current = stored?.follow ?? true
     setFollowing(followRef.current)
     element.scrollTop = stored?.top ?? element.scrollHeight
-  }, [positionKey, controller.loading, controller.messages.length])
+  }, [positionKey, controller.loading, controller.messages.length, messageReveal])
   useLayoutEffect(() => () => {
     const element = scrollRef.current
     if (element) rememberConversationPosition(positionKey, { top: element.scrollTop, follow: followRef.current })
@@ -467,6 +637,14 @@ export function Conversation({
     if (controller.displayHistoryLoading) return
     void controller.loadDisplayTurn()
   }
+  const forkFromReply = useCallback(async (sourceTaskId: string, anchor: ConversationForkAnchor): Promise<void> => {
+    try {
+      await controller.forkSessionFromReply(sourceTaskId, anchor)
+      toast.success('已分支到新会话')
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : String(cause))
+    }
+  }, [controller.forkSessionFromReply])
   const toggleSelectMode = useCallback(() => {
     setSelectMode(!selectMode)
     setSelection({ all: !selectMode, ids: new Set() })
@@ -637,8 +815,10 @@ export function Conversation({
             const imageBatch = finalMessage?.run?.sessionId === task.id && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
             const complete = selectableGroupIds.has(group.id)
             const time = formatSessionConversationTime(sessionConversationStartedAt(group), conversationDate)
+            const showForkDivider = Boolean(forkParent && forkDividerGroupId === group.id)
             return (
-              <section key={group.id} data-turn-id={group.id} className={`work-conversation-turn${selectMode ? ' is-selectable' : ''}${selected ? ' is-selected' : ''}`}>
+              <Fragment key={group.id}>
+              <section data-turn-id={group.id} className={`work-conversation-turn${selectMode ? ' is-selectable' : ''}${selected ? ' is-selected' : ''}`}>
                 {time ? <div className="work-conversation-turn__timestamp"><time dateTime={time.dateTime} title={time.title}>{time.label}</time></div> : null}
                 <MotionPresence show={selectMode}>
                   <header className="work-conversation-turn__header">
@@ -654,7 +834,26 @@ export function Conversation({
                     <span className="work-conversation-turn__summary" title={sessionConversationSummary(group.messages)}>{sessionConversationSummary(group.messages)}</span>
                   </header>
                 </MotionPresence>
-                {conversationEntries.get(group.id)!.map(({ key, message, segments, processKey }) => (
+                {conversationEntries.get(group.id)!.map(({ key, message, segments, processKey }) => {
+                  const matchedBranches = !selectMode && message === finalMessage && forkChildren.length > 0
+                    ? matchForkChildrenForMessage(forkChildren, message)
+                    : []
+                  const branchFooter = matchedBranches.length > 0 ? (
+                    <ReplyBranchBadge branches={matchedBranches} onOpenTask={onOpenTask} />
+                  ) : null
+                  const recommendationFooter = !selectMode && message === finalMessage && message.id === latestRecommendationMessageId ? (
+                    <NextStepRecommendations
+                      snapshot={nextStepSnapshot}
+                      disabled={!controller.ready || !controller.historyReady || controller.uploading || controller.messageActionBusy}
+                      onSend={sendRecommendation}
+                      onEdit={editRecommendation}
+                      onRetry={retryRecommendation}
+                    />
+                  ) : null
+                  const combinedFooter = branchFooter && recommendationFooter
+                    ? <>{branchFooter}{recommendationFooter}</>
+                    : branchFooter ?? recommendationFooter ?? undefined
+                  return (
                   <SessionMessage
                     key={key}
                     message={message}
@@ -668,16 +867,15 @@ export function Conversation({
                     onFileContextMenu={fileLinkMenu.onContextMenu}
                     onFileKeyDown={fileLinkMenu.onKeyDown}
                     openFile={openActivityFile}
-                    respond={respond}
-                    waitForSourceChange={controller.waitForSourceChange}
-                    actionablePending={controller.pending}
-                    assertPendingResponse={controller.assertPendingResponse}
                     restartFailedTask={restartFailedTask}
                     restart={restartPresentations.get(message.id)}
                     canRestart={message.id === restartableMessageId && Boolean(message.run && continuationTarget(message.run))}
                     editSettledTurn={editSettledTurn}
                     userMessageAction={userMessageAction}
                     regenerateMessageId={message === finalMessage && !sessionMessageRunning(message) ? originalMessage?.id : undefined}
+                    forkAnchor={!selectMode && message === finalMessage && !sessionMessageRunning(message) ? buildConversationForkAnchor(message) : null}
+                    canFork={controller.ready && controller.historyReady && !controller.forking}
+                    onForkReply={forkFromReply}
                     showUserActions={!selectMode}
                     readOnly={Boolean(task.archived)}
                     showProcessing={processingFeedback && message === finalMessage}
@@ -686,22 +884,14 @@ export function Conversation({
                     taskId={task.id}
                     canRecover={!task.archived && message.id === recoverableMessageId}
                     canRetry={!task.archived && controller.ready && controller.historyReady && !controller.uploading && (!controller.messageActionBusy || controller.restartPending)}
-                    canRespond={!task.archived && controller.ready && controller.historyReady}
                     openChange={openChange}
-                    footer={!selectMode && message === finalMessage && message.id === latestRecommendationMessageId ? (
-                      <NextStepRecommendations
-                        snapshot={nextStepSnapshot}
-                        disabled={!controller.ready || !controller.historyReady || controller.uploading || controller.messageActionBusy}
-                        onSend={sendRecommendation}
-                        onEdit={editRecommendation}
-                        onRetry={retryRecommendation}
-                      />
-                    ) : undefined}
+                    footer={combinedFooter}
                     revealTool={activitySelection && (segments
                       ? segments.some(segment => segment.kind === 'tools' && segment.tools.some(tool => tool.id === activitySelection.toolId))
                       : message.tools.some(tool => tool.id === activitySelection.toolId)) ? activitySelection : null}
                   />
-                ))}
+                  )
+                })}
                 {followupReceipts.filter(item => group.messages.some(message => message.runId === item.rootRunId)).map(item =>
                   <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
                 {imageBatch && <ImageBatchProgress batch={imageBatch}/>}
@@ -720,6 +910,26 @@ export function Conversation({
                   }}
                   onShowChanges={() => onOpenArtifacts({ sessionId: task.id, turnScope: sessionProgressTurnScope(task.id, group) })} /> : null}
               </section>
+              {showForkDivider && forkParent ? (
+                <div className="work-fork-divider" role="separator" aria-label={`以上继承自「${forkParent.parentTitle}」，以下为本分支对话`}>
+                  <span className="work-fork-divider__line" aria-hidden="true" />
+                  <span className="work-fork-divider__content">
+                    <Icon name="source-branch" size={13} />
+                    <span>以上继承自「{forkParent.parentTitle}」{forkParent.parentTask ? '' : '（已删除）'}，以下为本分支对话</span>
+                    {forkParent.parentTask ? (
+                      <button
+                        type="button"
+                        className="work-fork-divider__link"
+                        onClick={() => onOpenTask(forkParent.parentTask!.id, revealTargetForParent(forkParent.origin))}
+                      >
+                        查看原会话
+                      </button>
+                    ) : null}
+                  </span>
+                  <span className="work-fork-divider__line" aria-hidden="true" />
+                </div>
+              ) : null}
+              </Fragment>
             )
           })}
           {receiptGroups.length ? <SessionProgressSync state={progress} /> : null}
@@ -727,9 +937,9 @@ export function Conversation({
         </div>
       </div>
       </div>
-      {selectionNotice ? <div className="chat__toast" role="status">{selectionNotice}</div> : null}
       <div className="work-conversation__footer">
         <div className="work-conversation__floating">
+          {selectionNotice ? <div className="chat__toast" role="status">{selectionNotice}</div> : null}
           <MotionPresence show={showLatest} asChild>
             <button className="work-follow-latest" type="button" disabled={controller.archiveLoading} onClick={latest}>
               <Icon name="chevron-down" size={14} />
@@ -751,15 +961,107 @@ export function Conversation({
             </div>
           </>
         ) : (
-          <ComposerV2
-            controller={controller}
-            statusTray={<SessionRunStatus controller={controller} openActivity={openActivity} docked />}
-            onPreserveReading={() => {
-              // A card or composer resize can briefly create a gap before the
-              // ResizeObserver catches up. Preserve intent, not that transient gap.
-              if (!followRef.current) pauseReading()
-            }}
-          />
+          <>
+            {pendingEntries
+              .filter(entry => Boolean(entry.item.sourceChange?.wait))
+              .map(entry => (
+                <SessionSourceChangeWaitPoller
+                  key={entry.id}
+                  pending={entry.item}
+                  sessionId={task.id}
+                  disabled={!active || !canRespond}
+                  respond={respond}
+                  waitForSourceChange={waitForSourceChange}
+                  assertPendingResponse={assertPendingResponse}
+                />
+              ))}
+            <ComposerV2
+              controller={controller}
+              statusTray={
+                <SessionRunStatus
+                  controller={controller}
+                  openActivity={openActivity}
+                  docked
+                  hasPending={pendingEntries.length > 0}
+                  pendingCollapsed={pendingCollapsed}
+                  pendingControls={
+                    pendingEntries.length > 0 ? (
+                      <>
+                        {pendingEntries.length > 1 ? (
+                          <div className="work-run-status__pager" role="group" aria-label="切换待处理请求">
+                            <button
+                              type="button"
+                              className="work-run-status__icon-btn"
+                              aria-label="上一项请求"
+                              title="上一项请求"
+                              disabled={activePendingIndex <= 0}
+                              onClick={() => {
+                                const prev = pendingEntries[activePendingIndex - 1]
+                                if (prev) {
+                                  setSelectedPendingId(prev.id)
+                                  setPendingCollapsed(false)
+                                }
+                              }}
+                            >
+                              <Icon name="chevron-left" size={13} />
+                            </button>
+                            <span className="work-run-status__pager-count" aria-live="polite">
+                              {activePendingIndex + 1} / {pendingEntries.length}
+                            </span>
+                            <button
+                              type="button"
+                              className="work-run-status__icon-btn"
+                              aria-label="下一项请求"
+                              title="下一项请求"
+                              disabled={activePendingIndex >= pendingEntries.length - 1}
+                              onClick={() => {
+                                const next = pendingEntries[activePendingIndex + 1]
+                                if (next) {
+                                  setSelectedPendingId(next.id)
+                                  setPendingCollapsed(false)
+                                }
+                              }}
+                            >
+                              <Icon name="chevron-right" size={13} />
+                            </button>
+                          </div>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="work-run-status__toggle"
+                          aria-expanded={!pendingCollapsed}
+                          aria-label={pendingCollapsed ? '展开确认面板' : '收起确认面板'}
+                          title={pendingCollapsed ? '展开确认面板' : '收起确认面板以查看对话'}
+                          onClick={() => setPendingCollapsed(value => !value)}
+                        >
+                          <Icon name={pendingCollapsed ? 'chevron-up' : 'chevron-down'} size={13} />
+                          <span>{pendingCollapsed ? '展开' : '收起'}</span>
+                        </button>
+                      </>
+                    ) : null
+                  }
+                  pendingPanel={
+                    activePendingEntry ? (
+                      <SessionPending
+                        key={activePendingEntry.id}
+                        pending={activePendingEntry.item}
+                        sessionId={task.id}
+                        disabled={!active || !canRespond}
+                        respond={respond}
+                        assertPendingResponse={assertPendingResponse}
+                        docked
+                      />
+                    ) : null
+                  }
+                />
+              }
+              onPreserveReading={() => {
+                // A card or composer resize can briefly create a gap before the
+                // ResizeObserver catches up. Preserve intent, not that transient gap.
+                if (!followRef.current) pauseReading()
+              }}
+            />
+          </>
         )}
       </div>
     </section>
@@ -778,16 +1080,15 @@ const SessionMessage = memo(function SessionMessage({
   onFileContextMenu,
   onFileKeyDown,
   openFile,
-  respond,
-  waitForSourceChange,
-  actionablePending,
-  assertPendingResponse,
   restartFailedTask,
   restart,
   canRestart,
   editSettledTurn,
   userMessageAction,
   regenerateMessageId,
+  forkAnchor,
+  canFork,
+  onForkReply,
   showUserActions,
   readOnly,
   messageActionBusy,
@@ -795,7 +1096,6 @@ const SessionMessage = memo(function SessionMessage({
   taskId,
   canRecover,
   canRetry,
-  canRespond,
   openChange,
   footer,
   showProcessing,
@@ -812,16 +1112,15 @@ const SessionMessage = memo(function SessionMessage({
   onFileContextMenu: (event: MouseEvent<HTMLElement>) => void
   onFileKeyDown: (event: KeyboardEvent<HTMLElement>) => void
   openFile: (path: string) => void
-  respond: SessionController['respond']
-  waitForSourceChange: SessionController['waitForSourceChange']
-  actionablePending: readonly PendingInteraction[]
-  assertPendingResponse: SessionController['assertPendingResponse']
   restartFailedTask: SessionController['restartFailedTask']
   restart?: SessionTaskRestartPresentation
   canRestart: boolean
   editSettledTurn: SessionController['editSettledTurn']
   userMessageAction: SessionController['userMessageAction']
   regenerateMessageId?: string
+  forkAnchor: ConversationForkAnchor | null
+  canFork: boolean
+  onForkReply: (taskId: string, anchor: ConversationForkAnchor) => Promise<void>
   showUserActions: boolean
   readOnly: boolean
   messageActionBusy: boolean
@@ -829,19 +1128,25 @@ const SessionMessage = memo(function SessionMessage({
   taskId: string
   canRecover: boolean
   canRetry: boolean
-  canRespond: boolean
   openChange: (change: EngineFileChange) => void
   footer?: JSX.Element
   showProcessing: boolean
   revealTool: ActivitySelection | null
 }): JSX.Element {
-  const pending = useMemo(() =>
-    (readOnly ? [] : message.interactions ?? (message.pending ? [message.pending] : [])).filter(item =>
-      actionablePending.some(current => current.runId === item.runId && current.requestId === item.requestId && current.toolCallId === item.toolCallId)),
-    [readOnly, message.interactions, message.pending, actionablePending])
   const imageTurn = message.run?.requestConfig?.modelKind === 'image'
   const notice = imageTurn && message.run?.status === 'cancelled' ? '已停止生成图片。' : message.error ||
     (imageTurn && message.run?.status === 'interrupted' ? '图片生成已中断。' : undefined)
+  const replyMenuItems = useMemo<ContextMenuItem[] | undefined>(() => {
+    if (!forkAnchor) return undefined
+    return [{
+      id: 'fork-session',
+      label: '分支到新会话',
+      title: '从此处创建独立的新会话，继承截至本条回复的对话历史',
+      icon: <Icon name="source-branch" size={14} />,
+      disabled: !canFork,
+      onSelect: () => { void onForkReply(taskId, forkAnchor) }
+    }]
+  }, [forkAnchor, canFork, onForkReply, taskId])
   return (
     <MessageContent
       message={message}
@@ -862,6 +1167,7 @@ const SessionMessage = memo(function SessionMessage({
       showProcessing={showProcessing}
       replyActions={showUserActions && !readOnly && regenerateMessageId ? <SessionRegenerateReplyButton taskId={taskId} messageId={regenerateMessageId}
         canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
+      replyMenuItems={replyMenuItems}
       userActions={showUserActions ? <UserMessageActions taskId={taskId} messageId={message.id} content={message.content}
         readOnly={readOnly} canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
     >
@@ -878,23 +1184,76 @@ const SessionMessage = memo(function SessionMessage({
           <Icon name="pencil" size={13} />{message.status === 'error' ? '编辑后重试' : '编辑后继续'}
         </button>
       </div> : null}
-      {pending.map((item) => (
-        <SessionPending
-          key={JSON.stringify([getEngineSource(), taskId, item.runId, item.requestId, item.toolCallId])}
-          pending={item}
-          sessionId={taskId}
-          disabled={!active || !canRespond}
-          respond={respond}
-          waitForSourceChange={waitForSourceChange}
-          assertPendingResponse={assertPendingResponse}
-        />
-      ))}
       {message.answered && <p className="work-note">已回复：{message.answered}</p>}
     </MessageContent>
   )
 })
 
-function SessionPending({
+function ReplyBranchBadge({
+  branches,
+  onOpenTask
+}: {
+  branches: readonly SessionTask[]
+  onOpenTask: (id: string, reveal?: MessageRevealTarget) => void
+}): JSX.Element {
+  const [menu, setMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null)
+  const items = useMemo<ContextMenuItem[]>(() => branches.map(branch => ({
+    id: `reply-branch:${branch.id}`,
+    label: branch.title,
+    hint: branch.archived ? '已归档' : undefined,
+    icon: <Icon name="source-branch" size={14} />,
+    onSelect: () => onOpenTask(branch.id, branch.forkedFrom ? revealTargetForBranch(branch.forkedFrom) : undefined)
+  })), [branches, onOpenTask])
+  if (branches.length === 1) {
+    const branch = branches[0]
+    return (
+      <div className="work-message__branch-badges" role="group" aria-label="从此回复创建的分支">
+        <button
+          type="button"
+          className="work-message__branch-chip"
+          title={`前往分支会话「${branch.title}」`}
+          onClick={() => onOpenTask(branch.id, branch.forkedFrom ? revealTargetForBranch(branch.forkedFrom) : undefined)}
+        >
+          <Icon name="source-branch" size={12} />
+          <span>分支：{branch.title}</span>
+        </button>
+      </div>
+    )
+  }
+  return (
+    <div className="work-message__branch-badges" role="group" aria-label="从此回复创建的分支">
+      <button
+        type="button"
+        className="work-message__branch-chip"
+        aria-haspopup="menu"
+        aria-expanded={Boolean(menu)}
+        title={`从此回复创建了 ${branches.length} 个分支，点击选择跳转`}
+        onClick={event => {
+          if (menu) { setMenu(null); return }
+          const anchor = event.currentTarget, rect = anchor.getBoundingClientRect()
+          setMenu({ x: rect.left, y: rect.bottom + 4, anchor })
+        }}
+      >
+        <Icon name="source-branch" size={12} />
+        <span>已分支出 {branches.length} 个会话</span>
+        <Icon name="chevron-down" size={11} />
+      </button>
+      {menu ? (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          anchor={menu.anchor}
+          items={items}
+          ariaLabel="此回复的分支会话"
+          onClose={() => setMenu(null)}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/** Keep automatic source-change wait polling alive even when paged or folded in the dock. */
+function SessionSourceChangeWaitPoller({
   pending,
   sessionId,
   disabled,
@@ -908,6 +1267,55 @@ function SessionPending({
   respond: SessionController['respond']
   waitForSourceChange: SessionController['waitForSourceChange']
   assertPendingResponse: SessionController['assertPendingResponse']
+}): null {
+  const source = getEngineSource()
+  const key = JSON.stringify([source, sessionId, pending.runId, pending.requestId, pending.toolCallId])
+  const wait = pending.sourceChange?.wait
+  const requestId = pending.requestId
+  const runId = pending.runId
+  useEffect(() => {
+    if (!wait || !requestId || !runId || disabled) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const isCurrent = (): boolean => Boolean(!stopped && !disabled &&
+      source === getEngineSource() && isEngineReady() && getSessionState(getEngineStorageKey()).activeTaskId === sessionId)
+    const poll = async (): Promise<void> => {
+      try {
+        const status = await waitForSourceChange({ sessionId, runId, requestId })
+        if (status.ready && isCurrent()) {
+          assertPendingResponse(requestId, runId)
+          await respond(requestId, ['recheck'])
+          return
+        }
+      } catch {
+        // The durable engine continuation may already have won the race, or
+        // the engine may be restarting. Keep waiting and let the next poll
+        // re-read the authoritative pending identity.
+      }
+      if (!stopped) {
+        timer = setTimeout(() => { void poll() }, Math.max(750, wait.pollMs))
+      }
+    }
+    void poll()
+    return () => { stopped = true; if (timer) clearTimeout(timer) }
+  }, [key, source, disabled, wait, requestId, runId, sessionId, waitForSourceChange, assertPendingResponse, respond])
+  return null
+}
+
+function SessionPending({
+  pending,
+  sessionId,
+  disabled,
+  respond,
+  assertPendingResponse,
+  docked = false
+}: {
+  pending: PendingInteraction
+  sessionId: string
+  disabled: boolean
+  respond: SessionController['respond']
+  assertPendingResponse: SessionController['assertPendingResponse']
+  docked?: boolean
 }): JSX.Element {
   const source = getEngineSource()
   const key = JSON.stringify([source, sessionId, pending.runId, pending.requestId, pending.toolCallId])
@@ -973,39 +1381,13 @@ function SessionPending({
       if (scope.current?.current) setSubmitting(null)
     }
   }
-  useEffect(() => {
-    const wait = pending.sourceChange?.wait
-    const requestId = pending.requestId
-    const runId = pending.runId
-    if (!wait || !requestId || !runId || disabled) return
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const poll = async (): Promise<void> => {
-      try {
-        const status = await waitForSourceChange({ sessionId, runId, requestId })
-        if (status.ready) {
-          if (!stopped) await reply(['recheck'])
-          return
-        }
-      } catch {
-        // The durable engine continuation may already have won the race, or
-        // the engine may be restarting. Keep the card and let the next poll
-        // re-read the authoritative pending identity.
-      }
-      if (!stopped) {
-        timer = setTimeout(() => { void poll() }, Math.max(750, wait.pollMs))
-      }
-    }
-    void poll()
-    return () => { stopped = true; if (timer) clearTimeout(timer) }
-  }, [key, disabled, pending.sourceChange?.wait, pending.requestId, pending.runId, sessionId, waitForSourceChange, reply])
   const submit = (): void => {
     if (isPermission || answers.some(answer => !answer)) return
     void reply(answers)
   }
   return (
     <form
-      className={`work-pending${isPermission ? ' work-pending--permission' : ' work-pending--question'}`}
+      className={`work-pending${isPermission ? ' work-pending--permission' : ' work-pending--question'}${docked ? ' work-pending--docked' : ''}`}
       aria-label={isPermission ? '操作确认' : '补充信息'}
       aria-busy={submitting !== null}
       onSubmit={(event) => {
@@ -1013,10 +1395,10 @@ function SessionPending({
         submit()
       }}
     >
-      {isPermission ? <PermissionCard pending={pending} blocked={blocked} submitting={submitting}
+      {isPermission ? <PermissionCard pending={pending} blocked={blocked} submitting={submitting} docked={docked}
         onReply={(values, fullAccess) => { void reply(values, fullAccess) }} /> : (
         <QuestionCard pending={pending} values={values} freeText={freeText} blocked={blocked}
-          submitting={submitting !== null}
+          submitting={submitting !== null} docked={docked}
           onSelect={(index, value, checked) => setValues(previous => previous.map((list, groupIndex) =>
             groupIndex !== index ? list : pending.groups[index].multiSelect
               ? checked ? [...list, value] : list.filter(item => item !== value)

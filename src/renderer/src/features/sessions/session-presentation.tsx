@@ -16,6 +16,14 @@ export type FinalSelection = { sessionId: string; runId: string; itemId: string;
 
 export type ActivitySelection = { taskId: string; toolId: string; revision: number }
 
+export type ConversationRevealRequest = {
+  taskId: string
+  assistantMessageId?: string
+  runId?: string
+  turnId?: string
+  revision: number
+}
+
 export function useSessionTools(messages: ChatMessage[]): ToolActivity[] {
   const previous = useRef<SessionToolSnapshot<ToolActivity> | undefined>(undefined)
   return useMemo(() => {

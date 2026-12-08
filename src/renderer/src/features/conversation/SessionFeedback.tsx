@@ -50,13 +50,17 @@ function useSessionRunFeedback(controller: SessionController) {
             : current?.content
               ? 'generating'
               : 'processing'
+  const pendingAsk = controller.pending.filter(item => item.kind === 'ask').length
+  const pendingSourceWait = controller.pending.filter(item => item.kind === 'permission' && Boolean(item.sourceChange?.wait)).length
+  const pendingPermission = controller.pending.filter(item => item.kind === 'permission' && !item.sourceChange?.wait).length
+  const waitingStatus = waiting ? sessionWaitingStatus(pendingAsk, pendingPermission, pendingSourceWait) : null
+  const isSourceWaitOnly = waiting && pendingSourceWait > 0 && pendingAsk === 0 && pendingPermission === 0
   const label = controller.stopping
     ? '正在停止任务…'
     : controller.launching
     ? '正在准备任务…'
-    : waiting
-      ? sessionWaitingStatus(controller.pending.filter(item => item.kind === 'ask').length,
-          controller.pending.filter(item => item.kind === 'permission').length).label
+    : waitingStatus
+      ? waitingStatus.label
       : compacting
         ? '正在自动压缩上下文…'
         : dependency
@@ -85,7 +89,8 @@ function useSessionRunFeedback(controller: SessionController) {
   const namePrefix = phase === 'tool' && subagentName
     ? undefined
     : subagentName || (controller.agentId && controller.agentIdentity.name)
-  return { active, waiting, phase, label, namePrefix, elapsed, seconds, running, dependency, sweep }
+  const waitingIcon = waitingStatus?.icon ?? 'chat'
+  return { active, waiting, waitingIcon, isSourceWaitOnly, phase, label, namePrefix, elapsed, seconds, running, dependency, sweep }
 }
 
 /** Root cancellation stays discoverable when the conversation pane is hidden. */
@@ -111,15 +116,25 @@ export function SessionRootStop({ controller, compact = false }: { controller: S
 export function SessionRunStatus({
   controller,
   openActivity,
-  docked = false
+  docked = false,
+  pendingPanel,
+  pendingControls,
+  hasPending = false,
+  pendingCollapsed = false
 }: {
   controller: SessionController
   openActivity?: (toolId: string) => void
   docked?: boolean
+  pendingPanel?: JSX.Element | null
+  pendingControls?: JSX.Element | null
+  hasPending?: boolean
+  pendingCollapsed?: boolean
 }): JSX.Element | null {
   const live = useSessionRunFeedback(controller)
-  const presence = useMotionPresence(live.active)
-  const feedback = useMotionValue(live.active ? live : null)
+  const dockedPending = docked && hasPending
+  const showTray = live.active || dockedPending
+  const presence = useMotionPresence(showTray)
+  const feedback = useMotionValue(showTray ? live : null)
   const activeFeedback = feedback ?? live
   const runningTool = activeFeedback.running
   const target = runningTool ? sessionToolTarget(runningTool, controller.workspacePath) : ''
@@ -138,13 +153,17 @@ export function SessionRunStatus({
   })
   if (!presence.present || !feedback) return null
 
-  const { waiting, elapsed, phase, label, namePrefix, dependency, sweep } = feedback
+  const { waiting, waitingIcon, isSourceWaitOnly, elapsed, phase, label, namePrefix, dependency, sweep } = feedback
   const detail = phase === 'stopping'
     ? '正在停止当前任务，已生成的内容会保留。'
     : phase === 'preparing'
       ? '正在连接任务会话，准备开始执行。'
       : phase === 'waiting'
-        ? '请回复上方的问题或确认请求，任务会继续执行。'
+        ? isSourceWaitOnly
+          ? '正在等待其他任务完成，完成后自动复核并继续。'
+          : docked
+            ? '请在下方处理当前确认或补充请求，任务会继续执行。'
+            : '请回复上方的问题或确认请求，任务会继续执行。'
         : phase === 'compacting'
           ? '正在整理上下文，完成后继续当前任务。'
           : dependency
@@ -163,13 +182,13 @@ export function SessionRunStatus({
     <div
       className={`work-run-status${docked ? ' work-run-status--docked' : ''}`}
       data-current-run-feedback={live.active ? 'true' : undefined}
-      data-state={waiting ? 'waiting' : 'running'}
+      data-state={waiting || dockedPending ? 'waiting' : 'running'}
       data-phase={phase}
       aria-label="Agent 执行反馈"
       title={!runningTool ? detail : undefined}
     >
       <span className="work-run-status__indicator" aria-hidden="true">
-        {waiting ? <Icon name="chat" size={14} /> : <Spinner size={13} />}
+        {waiting || dockedPending ? <Icon name={waitingIcon} size={14} /> : <Spinner size={13} />}
       </span>
       <div className="work-run-status__body" data-feedback-sweep={sweep}>
         {namePrefix ? <strong className="work-run-status__name" title={namePrefix}>{namePrefix}</strong> : null}
@@ -205,9 +224,12 @@ export function SessionRunStatus({
         ) : null}
       </div>
       <div className="work-run-status__controls">
-        <span className="work-run-status__elapsed" title="本轮累计用时（含等待）">
-          {elapsed}
-        </span>
+        {dockedPending ? pendingControls : null}
+        {live.active ? (
+          <span className="work-run-status__elapsed" title="本轮累计用时（含等待）">
+            {elapsed}
+          </span>
+        ) : null}
         <SessionRootStop controller={controller} compact />
       </div>
     </div>
@@ -217,10 +239,15 @@ export function SessionRunStatus({
     <>
       <div
         {...presence.motionProps}
-        className={`work-run-status-tray${docked ? ' work-run-status-tray--docked' : ''}`}
+        className={`work-run-status-tray${docked ? ' work-run-status-tray--docked' : ''}${dockedPending ? ' work-run-status-tray--pending' : ''}${dockedPending && pendingCollapsed ? ' is-collapsed' : ''}`}
       >
         <div className="work-run-status-tray__inner">
           {tray}
+          {dockedPending && !pendingCollapsed && pendingPanel ? (
+            <div className="work-pending-dock">
+              {pendingPanel}
+            </div>
+          ) : null}
         </div>
       </div>
       {tooltip}

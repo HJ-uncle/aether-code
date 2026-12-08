@@ -1,0 +1,107 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>运行中即时插话与持久化下轮排队队列的分工与编辑、暂停、排序操作</li>
+    <li>单条消息「文件还原 + 对话回滚」联合撤回，以及多粒度文件变更评审树</li>
+    <li>会话深链接（<code>aether://</code>）、任务管理操作与系统任务栏完成角标</li>
+    <li>全屏图片标注编辑器，以及 AI 画布多节点音视频短片工作流与 FFmpeg 自动安装</li>
+  </ul>
+</div>
+
+<p>在长任务推进与多模态创作过程中，你经常需要边跑边调整指令、精准撤回某轮改动、在图上圈出修改位置，或把多张分镜与配音合成完整短片。本页汇总这些进阶交互与创作工作流。</p>
+
+<h2 id="followup-and-queue">运行中插话与持久化排队队列</h2>
+<p>AI 正在执行耗时工具调用时，Aether 提供两种互不冲突的追加指令方式，按是否需要等待当前回合结束来选择：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>方式</th>
+      <th>触发时机</th>
+      <th>适用场景与控制能力</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">运行中即时插话</td>
+      <td>向当前正在运行的根回合即时补充一条指引，界面展示已收悉回执</td>
+      <td>发现方向微偏、需要立刻补充边界条件，但不想中止已经完成的半程工作</td>
+    </tr>
+    <tr>
+      <td class="nowrap">持久化下轮队列</td>
+      <td>暂存一条或多条待发送消息，等当前回合结束后按序自动发出</td>
+      <td>支持暂停/恢复自动发送、上移/下移排序、保留附件内联编辑文本、单条取消与一键清空</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="message-rollback-and-review">变更评审与整轮联合回滚</h2>
+<p>除在 Git 面板按文件撤销外，Aether 针对 AI 的每次写盘操作都维护了细粒度变更账本，让你能在「对话历史」与「工作区文件」之间保持完全同步的撤回能力。</p>
+
+<h3 id="single-turn-actions">单条消息操作与联合回滚</h3>
+<p>悬停在历史用户消息上即可呼出快捷操作栏，支持以下动作：</p>
+<ul>
+  <li><strong>文件还原 + 对话回滚</strong>：将工作区文件同步恢复到该轮执行前状态，并把对话历史精确回滚至该轮之前，适合某次尝试走了弯路后彻底重来。</li>
+  <li><strong>重试与从此处编辑重发</strong>：保留上下文直接重新生成回答，或修改原提示词后重新发起该轮执行。</li>
+  <li><strong>快捷复用与整理</strong>：支持一键把消息填回输入框、复制原文、多选消息导出，或删除单轮记录。</li>
+</ul>
+
+<h3 id="change-review-tree">多粒度文件变更评审树</h3>
+<p>在右侧「成果」页签的文件变更视图中，你可以按三种粒度审查 AI 的改动并做精细处置：</p>
+<ul>
+  <li><strong>三种视角切换</strong>：按「轮次」逐回合核对、按「净变更（net）」看从开始到现在的最终汇总差异，或按「单步操作（op）」追溯每次工具写入。</li>
+  <li><strong>逐文件保留或还原</strong>：支持按文件独立选择保留（接受基线）或还原，批量还原前提供预检摘要并在完成后给出还原报告。</li>
+</ul>
+
+<h2 id="session-management-and-deeplink">会话管理、深链接与任务栏提醒</h2>
+<ul>
+  <li><strong>任务管理操作套件</strong>：在工作台首页（含 5 个一键启动模板、状态与关键词筛选）或「项目」视图中，可对任务执行停止、重命名、置顶、颜色标签标记、加入引用、导出会话 JSON、归档/恢复与删除。</li>
+  <li><strong>会话深链接（<code>aether://</code>）</strong>：支持复制指向指定任务的 <code>aether://conversation/...</code> 系统协议链接（仅包含会话标识与来源参数，不含凭据和正文内容），从外部笔记或工单点击即可拉起 Aether 直达对应任务。</li>
+  <li><strong>多实例启动与任务栏角标</strong>：后台长任务完成且尚未查看时，系统任务栏 / Dock 会自动显示未读完成数量角标（支持高 DPI 与深浅外观）；需要隔离测试时，也可通过命令行 <code>--new-instance</code> 或 <code>--aether-instance=&lt;id&gt;</code> 启动互不干扰的独立实例。</li>
+</ul>
+
+<h2 id="image-annotator">全屏图片查看与标注编辑器</h2>
+<p>在对话消息、资料预览或 AI 画布中打开图片查看器后，可以直接对画面进行圈画批注并回传给 AI 指导改图，比纯文字描述位置更准确：</p>
+<ul>
+  <li><strong>浏览控制</strong>：支持全屏缩放、前后翻页切换同组图片以及旋转画面。</li>
+  <li><strong>标注工具集</strong>：内置移动、自由画笔、箭头、矩形、椭圆、文字输入与橡皮擦，可调颜色与线宽，并支持多步撤销 / 重做。</li>
+  <li><strong>导出或直接回传对话</strong>：标注完成后既可导出为本地 PNG，也可一键作为新附件送回当前对话输入框，直接让 AI 按箭头或红框位置定向修改。</li>
+</ul>
+
+<h2 id="media-studio-workflow">AI 画布音视频短片工作流</h2>
+<p>AI 画布不仅用于陈列图片和血缘连线，还内置了面向短片创作的多节点媒体工作流，让你在同一画布内完成从素材生成到成片导出的全链路制作（基础画布操作与生图规范见 <a href="multimedia.html">多模态创作与 AI 画布</a>）。</p>
+
+<h3 id="studio-views">三视图协同与多模态节点</h3>
+<table>
+  <thead>
+    <tr>
+      <th>画布视图</th>
+      <th>核心用途</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap">节点图（<code>graph</code>）</td>
+      <td>可视化串联文生视频、图生视频、首尾帧生视频、文本配音（TTS）、音频转写（STT）、音乐生成与对话节点，清晰追踪首帧/尾帧与音频输入连线</td>
+    </tr>
+    <tr>
+      <td class="nowrap">时间线（<code>timeline</code>）</td>
+      <td>将生成好的视频镜头与配音、配乐片段拖入多轨时间线，按需裁剪片段起止时间并调整拼接顺序</td>
+    </tr>
+    <tr>
+      <td class="nowrap">导出（<code>exports</code>）</td>
+      <td>配置输出分辨率与帧率并合成导出 MP4 成片；支持任务进度轮询、随时取消与状态对账</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="studio-limits-and-ffmpeg">成片导出规格与 FFmpeg 环境</h3>
+<ul>
+  <li><strong>时间线与画质上限</strong>：单次 MP4 时间线合成最多支持 <strong>32 个视频片段</strong>、<strong>8 条音轨</strong>、最长 <strong>10 分钟</strong>，最高输出 <strong>1080p / 60 fps</strong>。</li>
+  <li><strong>桌面端 FFmpeg 自动安装向导</strong>：导出短片依赖 FFmpeg。若本机尚未安装，客户端内置状态检测并支持<strong>一键自动下载安装桌面版 FFmpeg</strong>，也允许手动指定本机已有的 FFmpeg 目录。</li>
+</ul>
+
+<div class="callout">
+  <p class="callout__title">提示</p>
+  <p>短片节点的视频、配音、转写与配乐分别走对应的媒体委派槽位，使用前请先在「设置 → 模型」为各槽位绑定可用模型（详见 <a href="models-overview.html#media-slots">五项媒体委派槽位</a>）。</p>
+</div>

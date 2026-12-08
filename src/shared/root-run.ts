@@ -109,7 +109,7 @@ export type ImageFrameState = 'queued' | 'running' | 'succeeded' | 'failed' | 'c
 export interface ImageBatchFrame { index: number; prompt: string; state: ImageFrameState; useLastImage?: boolean; assetId?: string; error?: string }
 export interface ImageBatch { frames: ImageBatchFrame[] }
 export function normalizeImageBatch(raw: unknown, status: RootRunStatus): ImageBatch | undefined {
-  if (!raw || typeof raw !== 'object' || !('frames' in raw) || !Array.isArray(raw.frames) || !raw.frames.length || raw.frames.length > 3) return undefined
+  if (!raw || typeof raw !== 'object' || !('frames' in raw) || !Array.isArray(raw.frames) || !raw.frames.length) return undefined
   const frames: ImageBatchFrame[] = []
   for (const f of raw.frames) {
     if (!f || f.index !== frames.length + 1 || typeof f.prompt !== 'string' || !f.prompt.trim() || f.prompt.length > 32000 ||

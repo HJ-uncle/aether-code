@@ -6,6 +6,14 @@ import { Icon } from '@renderer/ui/icons'
 import { toast } from '@renderer/core/toast'
 import type { SessionTask, SessionTaskLabelColor } from './state'
 import { SESSION_TASK_COLORS } from './sidebar-task'
+import {
+  getForkChildren,
+  resolveForkParent,
+  revealTargetForBranch,
+  revealTargetForParent,
+  type MessageRevealTarget,
+  type SessionForkIndex
+} from './conversation-fork'
 import { sessionTaskCopyMenu } from '../conversation/conversation-reference'
 import { useSessionOpenWithMenu } from '../workspace/useSessionOpenWithMenu'
 import './sidebar-task.css'
@@ -30,6 +38,8 @@ export function useSessionTaskActions(task: SessionTask, controller: SessionTask
   showStop?: boolean
   onRename?: () => void
   extraItems?: ContextMenuItem[]
+  forkIndex?: SessionForkIndex
+  onOpenTask?: (id: string, reveal?: MessageRevealTarget) => void
 } = {}): { items: ContextMenuItem[]; dialogs: ReactNode; busy: Action | null } {
   const [renaming, setRenaming] = useState(false)
   const [labeling, setLabeling] = useState(false)
@@ -44,6 +54,55 @@ export function useSessionTaskActions(task: SessionTask, controller: SessionTask
     void operation().catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)))
       .finally(() => { busyRef.current = false; setBusy(null) })
   }
+  const forkItems: ContextMenuItem[] = []
+  if (options.forkIndex && options.onOpenTask) {
+    const openTask = options.onOpenTask
+    const parent = resolveForkParent(task, options.forkIndex)
+    if (parent) {
+      forkItems.push({
+        id: 'open-fork-parent',
+        label: parent.parentTask ? '前往原会话' : '原会话已删除',
+        hint: parent.parentTitle,
+        title: parent.parentTask
+          ? `跳转至原会话「${parent.parentTitle}」对应的分支回复`
+          : `原会话「${parent.parentTitle}」已被删除`,
+        icon: <Icon name="source-branch" size={14} />,
+        disabled: !parent.parentTask,
+        separatorBefore: true,
+        onSelect: () => {
+          if (parent.parentTask) openTask(parent.parentTask.id, revealTargetForParent(parent.origin))
+        }
+      })
+    }
+    const children = getForkChildren(task.id, options.forkIndex)
+    if (children.length === 1) {
+      const child = children[0]
+      forkItems.push({
+        id: 'open-fork-child',
+        label: '查看分支会话',
+        hint: child.title,
+        title: `跳转至分支会话「${child.title}」`,
+        icon: <Icon name="source-branch" size={14} />,
+        separatorBefore: forkItems.length === 0,
+        onSelect: () => openTask(child.id, child.forkedFrom ? revealTargetForBranch(child.forkedFrom) : undefined)
+      })
+    } else if (children.length > 1) {
+      forkItems.push({
+        id: 'open-fork-children',
+        label: `查看分支（${children.length}）`,
+        icon: <Icon name="source-branch" size={14} />,
+        separatorBefore: forkItems.length === 0,
+        children: children.map(child => ({
+          id: `open-fork-child:${child.id}`,
+          label: child.title,
+          hint: child.archived ? '已归档' : undefined,
+          icon: <Icon name="source-branch" size={14} />,
+          onSelect: () => openTask(child.id, child.forkedFrom ? revealTargetForBranch(child.forkedFrom) : undefined)
+        })),
+        onSelect: () => {}
+      })
+    }
+  }
   const items: ContextMenuItem[] = [
     ...(active && options.showStop !== false ? [{ id: 'stop', label: busy === 'stop' ? '正在停止…' : '停止任务',
       disabled: !controller.ready || busy !== null, onSelect: () => perform('stop', () => controller.stopTask(task.id)) }] : []),
@@ -51,6 +110,7 @@ export function useSessionTaskActions(task: SessionTask, controller: SessionTask
       onSelect: options.onRename ?? (() => setRenaming(true)) },
     { id: 'pin', label: task.pinned ? '取消置顶' : '置顶', onSelect: () => controller.setTaskPinned(task.id, !task.pinned) },
     { id: 'label', label: '颜色标记', onSelect: () => setLabeling(true) },
+    ...forkItems,
     ...(options.extraItems ?? []),
     { id: 'add-to-conversation', label: busy === 'reference' ? '正在添加…' : '添加到对话', separatorBefore: true,
       disabled: !controller.ready || busy !== null, onSelect: () => perform('reference', () => controller.addConversationReference(task.id)) },

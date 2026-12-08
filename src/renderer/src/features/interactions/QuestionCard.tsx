@@ -14,6 +14,7 @@ interface Props {
   onText: (index: number, value: string) => void
   onSkip?: () => void
   allowIncomplete?: boolean
+  docked?: boolean
 }
 
 /** The request keeps its answers in WorkPending so navigating questions never submits or loses a draft. */
@@ -26,7 +27,8 @@ export function QuestionCard({
   onSelect,
   onText,
   onSkip,
-  allowIncomplete = false
+  allowIncomplete = false,
+  docked = false
 }: Props): JSX.Element {
   const [active, setActive] = useState(0)
   const body = useRef<HTMLDivElement>(null)
@@ -40,6 +42,8 @@ export function QuestionCard({
   }, [active])
   const id = useId()
   const group = pending.groups[active]
+  const compactPills =
+    docked && Boolean(group?.options.length) && group.options.every((option) => !option.description)
   const answered = pending.groups.map((_, index) =>
     Boolean(values[index]?.length || freeText[index]?.trim())
   )
@@ -50,11 +54,13 @@ export function QuestionCard({
     if (body.current) body.current.scrollTop = 0
   }
   return (
-    <div className="work-question">
-      <header className="work-question__header">
-        <Icon name="chat-outline" size={16} />
-        <h3>需要你的意见</h3>
-      </header>
+    <div className={`work-question${docked ? ' work-question--docked' : ''}`}>
+      {!docked ? (
+        <header className="work-question__header">
+          <Icon name="chat-outline" size={16} />
+          <h3>需要你的意见</h3>
+        </header>
+      ) : null}
       {pending.groups.length > 1 ? (
         <div className="work-question__navigation" role="group" aria-label="问题导航">
           <div className="work-permission__segments">
@@ -80,43 +86,48 @@ export function QuestionCard({
           <legend ref={question} tabIndex={-1}>
             {group.question}
           </legend>
-          {group.options.length ? (
+          {group.options.length && (!docked || group.multiSelect) ? (
             <p className="work-question__hint">
-              {group.multiSelect ? '可多选' : '请选择一项'}
-              {group.allowInput ? ' · 可补充说明' : ''}
+              {docked
+                ? '可多选'
+                : `${group.multiSelect ? '可多选' : '请选择一项'}${group.allowInput ? ' · 可补充说明' : ''}`}
             </p>
           ) : null}
           <div className="work-question__body" ref={body}>
-            <div className="work-question__options">
-              {group.options.map((option) => (
-                <label
-                  className={`work-question__option${values[active]?.includes(option.value) ? ' is-selected' : ''}`}
-                  key={option.value}
-                >
-                  <input
-                    type={group.multiSelect ? 'checkbox' : 'radio'}
-                    name={`${pending.toolCallId}-${active}`}
-                    checked={values[active]?.includes(option.value) ?? false}
-                    onChange={(event) => onSelect(active, option.value, event.target.checked)}
-                  />
-                  <span className="work-question__option-copy">
-                    <strong>{option.label}</strong>
-                    {option.description ? <small>{option.description}</small> : null}
-                  </span>
-                </label>
-              ))}
-            </div>
+            {group.options.length ? (
+              <div className={`work-question__options${compactPills ? ' work-question__options--pills' : ''}`}>
+                {group.options.map((option) => (
+                  <label
+                    className={`work-question__option${values[active]?.includes(option.value) ? ' is-selected' : ''}`}
+                    key={option.value}
+                  >
+                    <input
+                      type={group.multiSelect ? 'checkbox' : 'radio'}
+                      name={`${pending.toolCallId}-${active}`}
+                      checked={values[active]?.includes(option.value) ?? false}
+                      onChange={(event) => onSelect(active, option.value, event.target.checked)}
+                    />
+                    <span className="work-question__option-copy">
+                      <strong>{option.label}</strong>
+                      {option.description ? <small>{option.description}</small> : null}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            ) : null}
             {group.allowInput ? (
               <label className="work-question__input">
-                <span>
-                  {group.options.length ? '补充说明' : '你的回答'}
-                  {group.options.length ? <small>可选</small> : null}
-                </span>
+                {!docked ? (
+                  <span>
+                    {group.options.length ? '补充说明' : '你的回答'}
+                    {group.options.length ? <small>可选</small> : null}
+                  </span>
+                ) : null}
                 <textarea
                   className="ui-input"
-                  rows={2}
+                  rows={docked ? 1 : 2}
                   aria-label={`补充回答：${group.question}`}
-                  placeholder="输入你的想法…"
+                  placeholder={docked ? (group.options.length ? '补充说明（可选）…' : '输入你的回答…') : '输入你的想法…'}
                   value={freeText[active] ?? ''}
                   onChange={(event) => onText(active, event.target.value)}
                 />

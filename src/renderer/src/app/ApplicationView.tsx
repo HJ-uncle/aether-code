@@ -13,6 +13,7 @@ import { requestSessionPreview } from '@renderer/core/workbench/preview-request'
 import { registerCommand, registerCommands } from '@renderer/core/platform/commands'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { Icon } from '@renderer/ui/icons'
+import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { IconButton, SectionHeading } from '@renderer/ui/ui-primitives'
 import { openAppSettings } from '../features/settings/app-settings-navigation'
 import { useSessionController } from '../features/sessions/runtime'
@@ -46,7 +47,8 @@ import { onSessionTerminalRequest } from '../features/terminal/terminal-navigati
 import { type SessionSubagentReveal, onSessionSubagentRequest } from '../features/collaboration/subagent-navigation'
 import { createLocalSession } from '../features/terminal/terminal-store'
 import { initialView, type ViewState, VIEW_KEY, type Page, type WorkspaceTab, NAVIGATION } from './navigation'
-import { type ActivitySelection, type FinalSelection, type SessionTask, type ArtifactNavigation, filename, useSessionTools } from '../features/sessions/session-presentation'
+import { type ActivitySelection, type ConversationRevealRequest, type FinalSelection, type SessionTask, type ArtifactNavigation, filename, useSessionTools } from '../features/sessions/session-presentation'
+import { getForkChildren, resolveForkParent, revealTargetForBranch, revealTargetForParent, type MessageRevealTarget } from '../features/sessions/conversation-fork'
 import { SessionRootStop } from '../features/conversation/SessionFeedback'
 import { Conversation } from '../features/conversation/ConversationView'
 import { SessionDivider } from '../ui/PaneDivider'
@@ -108,6 +110,12 @@ export function ApplicationView(): JSX.Element {
     // Completed navigation must not replay when history rows mount again.
     setActivitySelection(previous => previous === request ? null : previous)
   }, [])
+  const [messageReveal, setMessageReveal] = useState<ConversationRevealRequest | null>(null)
+  const messageRevealRevision = useRef(0)
+  const acknowledgeMessageReveal = useCallback((request: ConversationRevealRequest): void => {
+    setMessageReveal(previous => previous === request ? null : previous)
+  }, [])
+  const [branchMenu, setBranchMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null)
   const [changeSelection, setChangeSelection] = useState<SessionArtifactSelection | null>(null)
   const [finalSelection, setFinalSelection] = useState<FinalSelection | null>(null)
   const [automationRequest, setAutomationRequest] = useState<{ jobId: string; revision: number } | null>(null)
@@ -212,12 +220,18 @@ export function ApplicationView(): JSX.Element {
     setSelectedArtifact(null)
     setChangeSelection(null)
     setActivitySelection(null)
+    setBranchMenu(null)
     setConversationSelectMode(false)
+    setMessageReveal(previous => previous && previous.taskId === task?.id ? previous : null)
   }, [task?.id, browserSource, task?.workspacePath, setSelectedArtifact])
   useEffect(() => {
     // Leaving before the reveal animation finishes cancels that navigation;
     // returning to a completed turn must not revive the old live request.
-    if (view.page !== 'home') setActivitySelection(null)
+    if (view.page !== 'home') {
+      setActivitySelection(null)
+      setMessageReveal(null)
+      setBranchMenu(null)
+    }
   }, [view.page])
   useEffect(() => {
     try {
@@ -310,11 +324,14 @@ export function ApplicationView(): JSX.Element {
     setNavigationOpen(false)
     if (page === 'home') controller.showHome()
   }, [set, controller.showHome])
-  const openTask = useCallback((id: string): void => {
+  const openTask = useCallback((id: string, reveal?: MessageRevealTarget): void => {
     const requested = getExtensionNavigationRequest()
     if (requested) consumedExtensionRequest.current = `${requested.source}:${requested.revision}`
     switchingExtensionRequest.current = ''
     setExtensionTarget(null)
+    setBranchMenu(null)
+    const hasReveal = Boolean(reveal && (reveal.assistantMessageId || reveal.runId || reveal.turnId))
+    setMessageReveal(hasReveal ? { taskId: id, ...reveal, revision: ++messageRevealRevision.current } : null)
     controller.selectTask(id)
     setNavigationOpen(false)
     set({ page: 'home', pane: 'conversation' })
@@ -529,7 +546,16 @@ export function ApplicationView(): JSX.Element {
   const taskMenuActions = useSessionTaskActions(task ?? {
     id: '', title: '', status: 'draft', createdAt: 0, updatedAt: 0, draft: '',
     workspacePath: null, modelId: '', agentId: '', agentLocked: false, attachments: [], sources: []
-  }, controller, { showStop: true, onRename: () => setMenuDialogs('rename-task') })
+  }, controller, { showStop: true, onRename: () => setMenuDialogs('rename-task'), forkIndex: controller.forkIndex, onOpenTask: openTask })
+  const activeForkParent = useMemo(() => task ? resolveForkParent(task, controller.forkIndex) : null, [task, controller.forkIndex])
+  const activeForkChildren = useMemo(() => task ? getForkChildren(task.id, controller.forkIndex) : [], [task, controller.forkIndex])
+  const activeBranchMenuItems = useMemo<ContextMenuItem[]>(() => activeForkChildren.map(child => ({
+    id: `header-branch:${child.id}`,
+    label: child.title,
+    hint: child.archived ? '已归档' : undefined,
+    icon: <Icon name="source-branch" size={14} />,
+    onSelect: () => openTask(child.id, child.forkedFrom ? revealTargetForBranch(child.forkedFrom) : undefined)
+  })), [activeForkChildren, openTask])
   menuCommandsRef.current['aether.task.openLink'] = () => setMenuDialogs('conversation-link')
   menuCommandsRef.current['aether.task.export'] = () => { taskMenuActions.items.find(item => item.id === 'export')?.onSelect() }
   const projectPreferencesKey = sessionStorageKey('aether.work.projects.v1', getEngineStorageKey())
@@ -769,6 +795,56 @@ export function ApplicationView(): JSX.Element {
                     </button>
                     <span aria-hidden="true">/</span>
                     <h1 title={`会话：${task.title}\n项目目录：${task.workspacePath ? filename(task.workspacePath) : '独立任务'}`}>{task.title}</h1>
+                    {activeForkParent ? (
+                      <button
+                        type="button"
+                        className="work-task-heading__lineage"
+                        data-missing={!activeForkParent.parentTask || undefined}
+                        disabled={!activeForkParent.parentTask}
+                        aria-label={activeForkParent.parentTask
+                          ? `前往原会话：${activeForkParent.parentTitle}`
+                          : `原会话已删除：${activeForkParent.parentTitle}`}
+                        title={activeForkParent.parentTask
+                          ? `分支自「${activeForkParent.parentTitle}」，点击跳转至原回复`
+                          : `分支自「${activeForkParent.parentTitle}」（原会话已删除）`}
+                        onClick={() => {
+                          if (activeForkParent.parentTask) {
+                            openTask(activeForkParent.parentTask.id, revealTargetForParent(activeForkParent.origin))
+                          }
+                        }}
+                      >
+                        <Icon name="source-branch" size={13} />
+                        <span>来自：{activeForkParent.parentTitle}{activeForkParent.parentTask ? '' : '（已删除）'}</span>
+                      </button>
+                    ) : null}
+                    {activeForkChildren.length > 0 ? (
+                      <button
+                        type="button"
+                        className="work-task-heading__branches"
+                        aria-label={activeForkChildren.length === 1
+                          ? `查看分支会话：${activeForkChildren[0].title}`
+                          : `查看 ${activeForkChildren.length} 个分支会话`}
+                        aria-haspopup={activeForkChildren.length > 1 ? 'menu' : undefined}
+                        aria-expanded={activeForkChildren.length > 1 ? Boolean(branchMenu) : undefined}
+                        title={activeForkChildren.length === 1
+                          ? `查看分支会话「${activeForkChildren[0].title}」`
+                          : `此会话包含 ${activeForkChildren.length} 个分支，点击选择跳转`}
+                        onClick={event => {
+                          if (activeForkChildren.length === 1) {
+                            const child = activeForkChildren[0]
+                            openTask(child.id, child.forkedFrom ? revealTargetForBranch(child.forkedFrom) : undefined)
+                            return
+                          }
+                          if (branchMenu) { setBranchMenu(null); return }
+                          const anchor = event.currentTarget, rect = anchor.getBoundingClientRect()
+                          setBranchMenu({ x: rect.left, y: rect.bottom + 4, anchor })
+                        }}
+                      >
+                        <Icon name="source-branch" size={13} />
+                        <span>{activeForkChildren.length} 个分支</span>
+                        {activeForkChildren.length > 1 ? <Icon name="chevron-down" size={12} /> : null}
+                      </button>
+                    ) : null}
                     {controller.agentId ? (
                       <button
                         type="button"
@@ -798,6 +874,8 @@ export function ApplicationView(): JSX.Element {
                       onSelectConversation={() => conversationSelectionToggle.current?.()}
                       conversationSelected={conversationSelectMode}
                       conversationDisabled={controller.messages.length === 0}
+                      forkIndex={controller.forkIndex}
+                      onOpenTask={openTask}
                     />
                     <SessionRootStop key={task.id} controller={controller} />
                     <ResourceTabs
@@ -844,6 +922,9 @@ export function ApplicationView(): JSX.Element {
                   openActivity={openActivity}
                   activitySelection={activitySelection?.taskId === task.id ? activitySelection : null}
                   onActivityRevealed={acknowledgeActivityReveal}
+                  messageReveal={messageReveal?.taskId === task.id ? messageReveal : null}
+                  onMessageRevealed={acknowledgeMessageReveal}
+                  onOpenTask={openTask}
                   openChange={openChange}
                   openArtifact={openArtifact}
                   onOpenArtifacts={openSessionArtifacts}
@@ -851,6 +932,16 @@ export function ApplicationView(): JSX.Element {
                   selectionToggleRef={conversationSelectionToggle}
                   onSelectionModeChange={setConversationSelectMode}
                 />
+                {branchMenu && activeBranchMenuItems.length > 1 ? (
+                  <ContextMenu
+                    x={branchMenu.x}
+                    y={branchMenu.y}
+                    anchor={branchMenu.anchor}
+                    items={activeBranchMenuItems}
+                    ariaLabel="分支会话列表"
+                    onClose={() => setBranchMenu(null)}
+                  />
+                ) : null}
               </div>
               {workspaceMotion.present && (
                 <>

@@ -23,9 +23,12 @@
 <p><code>fileName</code> 是文件名，不能带目录；<code>content</code> 为字符串；<code>encoding</code> 为 <code>utf8</code>（默认）或 <code>base64</code>。返回 <code>{ saved, bytes? }</code>，取消时 <code>saved: false</code>，不返回本机路径。</p>
 <p>文件名的 UTF-8 长度最多 240 字节，不能含控制字符、Windows 非法字符或保留设备名，也不能以点或空格结尾。Base64 必须使用标准字符、补齐方式和规范编码。每个窗口同时只允许一个插件保存流程；保存前会再次确认页面有效。文件内容不另设插件专属容量上限。</p>
 <h2 id="services">services</h2>
-<p>管理本插件通过 <code>contributes.services</code> 声明的服务。会话作用域中运行或等待处理的服务显示在当前会话的「更多工作区」弹层中；点击弹层内的「查看服务历史」可查看完成、停止或失败的记录。没有运行中的服务时，历史入口仍然可用；重新打开弹层时默认显示当前工作区与进行中内容。未运行的 <code>idle</code> 服务不显示在这两个列表中，仍可通过 SDK 读取和启动。参数 <code>id</code> 使用 <code>contributes.services[].id</code>，不要传带平台前缀的快照 ID。</p>
-<p>服务实例遵循声明的 <code>scope</code>，全局服务可通过插件页面和 SDK 管理。服务历史按会话区分，历史摘要不等同于可继续操作的服务实例。底部「活动」显示当前会话运行或等待处理的服务及未读通知；底部「历史」保留已读通知，服务历史仍在会话内查看。</p>
-<p>工作区首页的「运行中」按类别汇总当前会话的活跃服务；服务没有打开页面时仍计入摘要。</p>
+<p>管理本插件通过 <code>contributes.services</code> 声明的服务。参数 <code>id</code> 使用清单里的 <code>contributes.services[].id</code>，不要传带平台前缀的快照 ID。</p>
+<ul>
+  <li><strong>运行中展示</strong>：会话作用域中运行或等待处理的服务会显示在当前会话的「更多工作区」弹层、底部「活动」以及工作区首页的「运行中」摘要（服务未打开页面时也会计入）。</li>
+  <li><strong>服务历史</strong>：点击弹层内「查看服务历史」可查看完成、停止或失败的记录；无运行中服务时入口仍可用，重开弹层默认回到当前工作区与进行中列表。服务历史按会话区分，历史摘要不等于可继续操作的实例；底部「历史」仅保留已读通知。</li>
+  <li><strong>未运行与全局服务</strong>：<code>idle</code> 服务不出现在上述列表中，仍可通过 SDK 读取和启动；全局服务通过插件页面和 SDK 管理。</li>
+</ul>
 <table>
 <thead>
 <tr>
@@ -66,7 +69,10 @@ await $AE.services.start(&#39;timer&#39;, { seconds: 60 })
 // 页面组件不再使用订阅时调用：
 unsubscribe()
 </code></pre>
-<p>快照包含 <code>id, pluginId, instanceId, revision, label, status, updatedAt</code>，以及可选 <code>detail, sessionId, notification</code>。<code>id</code> 是不透明实例标识。状态为 <code>idle / running / waiting / completed / stopped / error</code>。没有声明 <code>stopTool</code> 或 <code>statusTool</code> 时，对应操作失败。</p>
+<ul>
+  <li><strong>快照字段</strong>：包含 <code>id</code>（不透明实例标识）、<code>pluginId</code>、<code>instanceId</code>、<code>revision</code>、<code>label</code>、<code>status</code>、<code>updatedAt</code>，以及可选 <code>detail</code>、<code>sessionId</code>、<code>notification</code>。</li>
+  <li><strong>状态枚举</strong>：<code>idle</code> / <code>running</code> / <code>waiting</code> / <code>completed</code> / <code>stopped</code> / <code>error</code>。未声明 <code>stopTool</code> 或 <code>statusTool</code> 时，对应操作会失败。</li>
+</ul>
 <h2 id="dialog">ui.dialog(input)</h2>
 <p>显示原生消息或确认对话框。权限：<code>ui.dialogs</code>。</p>
 <p>原生对话框、系统通知与剪贴板均在当前连接的引擎上验证权限。如果服务要求跳转到另一个地址，桌面不会把登录凭据转发过去；请在「引擎管理」连接最终地址后重试。</p>
@@ -81,9 +87,11 @@ unsubscribe()
 <p>发送应用内通知并请求显示系统通知。权限：<code>ui.notifications</code>。</p>
 <pre><code class="language-js">const { shown } = await $AE.ui.notify({ title: &#39;处理完成&#39;, body: &#39;已生成 3 份报告&#39; })
 </code></pre>
-<p><code>title</code> 最多 120 字符，<code>body</code> 最多 2000 字符。返回 <code>{ shown }</code>，表示系统通知请求是否可显示，不代表用户已阅读。系统通知每插件每窗口最多 5 次/分钟。</p>
-<p>应用内通知在当前引擎的全局「活动」中显示，切换会话后仍可见，并共享未读、已读状态。发送通知的权限校验仍使用调用页面绑定的会话身份。系统通知不可用时，应用内通知仍会显示。</p>
-<p>已读通知进入底部「历史」，与完成服务的摘要合计最多在本地保留 100 条，摘要详情最多 1,024 字符。历史按引擎连接与账户隔离，切换会话或重载界面后仍可查看；未读通知保存在当前运行期间的内存中。</p>
+<ul>
+  <li><strong>参数与频率</strong>：<code>title</code> 最多 120 字符，<code>body</code> 最多 2000 字符。返回 <code>{ shown }</code> 表示系统通知请求是否可显示，不代表用户已阅读；系统通知每插件每窗口最多 5 次/分钟。</li>
+  <li><strong>应用内活动展示</strong>：通知显示在当前引擎的全局「活动」中，切换会话后仍可见并共享未读/已读状态；权限校验仍按调用页面绑定的会话身份。系统通知不可用时，应用内通知仍会显示。</li>
+  <li><strong>已读历史保留</strong>：已读通知进入底部「历史」，与完成服务的摘要合计最多本地保留 100 条（摘要详情最多 1,024 字符），按引擎连接与账户隔离，重载界面后仍可查看；未读通知保存在当前运行期内存中。</li>
+</ul>
 <h2 id="clipboard">ui.clipboard</h2>
 <p>读写系统文本剪贴板。权限：<code>ui.clipboard</code>。</p>
 <pre><code class="language-js">const { text } = await $AE.ui.clipboard.read()
@@ -103,12 +111,12 @@ await $AE.ui.clipboard.write(&#39;报告摘要&#39;)
 <tbody><tr>
 <td><code>ui.editor.get()</code></td>
 <td>无</td>
-<td><code>{ path, content, selectionText, range, readOnly }</code></td>
+<td><code class="code-wrap">{ path, content, selectionText, range, readOnly }</code></td>
 </tr>
 <tr>
 <td><code>ui.editor.reveal({ line, column? })</code></td>
 <td>从 1 开始的行列，列默认 1</td>
-<td>定位、滚动并聚焦；返回 <code>{ revealed: true, lineNumber, column }</code></td>
+<td>定位、滚动并聚焦；返回 <code class="code-wrap">{ revealed: true, lineNumber, column }</code></td>
 </tr>
 <tr>
 <td><code>ui.editor.replaceSelection(text)</code></td>
@@ -120,6 +128,10 @@ await $AE.ui.clipboard.write(&#39;报告摘要&#39;)
 await $AE.ui.editor.reveal({ line: 12, column: 1 })
 </code></pre>
 <p>菜单命令需要开菜单时的选区，读取 <a href="platform.html#context"><code>context().selectionText</code></a>；<code>editor.get()</code> 读取执行当时的实时选区。</p>
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：只读预览与修改方式</p>
+  <p>当前接入插件能力的代码预览为只读视图，调用 <code>ui.editor.replaceSelection()</code> 会直接报错。需要修改工作区文件内容时，请申请 <code>workspace.write</code> 权限并改用 <a href="platform.html#workspace-write"><code>$AE.workspace.write()</code></a>。</p>
+</div>
 <h2 id="composer">ui.composer</h2>
 <p>操作当前绑定会话的输入框。权限：<code>ui.composer</code>。</p>
 <table>
@@ -150,19 +162,84 @@ await $AE.ui.editor.reveal({ line: 12, column: 1 })
 // 在用户确认提交时调用；由输入框处理草稿，不要自行清空或重试。
 await $AE.ui.composer.submit()
 </code></pre>
-<p>若用户在工作台选择了图像生成模型，提交文字描述可以生成新图；用户也可先添加 PNG、JPEG、WebP 参考图再提交编辑要求（最多 4 张，单张上传不超过 20 MiB，参考图合计不超过 32 MiB）。在输入框键入 <kbd>@</kbd> 可选择当前附件或本会话的历史图片；仅列在历史中的图片不会随消息发送。引用本身不算编辑描述，请另写希望如何修改或组合。结果以新图片显示在该轮对话中。其他文件或资源引用需切回对话模型。只要配置了图像生成模型，设置中就有一个默认出图模型。首次添加时自动选定；用户可切换到其他连接。若默认连接不可用，会优先使用其余可用的图像连接；全部不可用时不调用出图工具。支持工具调用的普通对话模型可按需使用当前出图模型，输入框的主模型保持不变。主模型无需具备视觉能力；图像编辑使用用户提供的原图。正在出图时，提交新的描述会排到下一轮，不能更改已经发出的描述。插件不能用此动作绕过输入框限制，也不应在等待图片时反复提交。出图接口和调用模型由用户在模型设置或网关导入时确定；插件不能通过输入框替换它们。</p>
-<p>生成、编辑或合成的图片会自动出现在当前会话的 AI 画布，无需手动加入。编辑结果会显示与输入图片的连线：箭头从实际使用的底图和参考图指向新图；没有使用参考图的独立出图不会连到上一张。旧记录没有保存参考来源时也不会补画推测的连线。「在画布中查看」定位到对应图片。画布便签可以用当前选择的图像模型或默认出图模型准备草稿，准备动作不会提交请求。「加入会话」只把所选原图加入用户草稿，不会发送。配套引擎支持时，用户也可用「设为本轮底图」明确这一轮要改哪张原图。指定底图只更新草稿，不会发送；普通参考图不等于底图。如果底图原件失效，提交会被拦住，用户可重新指定或解除底图。插件没有读取或更改画布、设置当前出图模型或应用参考图的接口，也不能代用户指定底图。</p>
-<p>一次提交可要求最多 3 张图片，例如「画三帧连续动作：老人放下瓶子、起身、走向镜头」。连续帧按顺序使用刚生成的上一帧；独立图片没有前后依赖。每帧有自己的提示词。请求执行时会话显示进度，画布先显示占位，收到原图后原位替换。同轮交付多张图片时，会话用一张主图和可滚动的缩略图切换；缩略图在宽区域放右侧，在窄区域放下方。已经交付的原图可以在其余帧等待或失败时查看；部分成功时，会话显示实际数量，例如「已生成 1 / 3 张」。选中画布卡片可查看和复制提示词，还可查看已记录的模型、尺寸、格式、参考图和用量；出图工具耗时与本轮耗时分开显示，缺失的指标不显示。Token 是本轮会话用量，可能含估算，不是单张图片的用量。尚未提交的帧显示计划提示词。从会话或画布打开有关联的原图，可用左右按钮或方向键沿该分支查看上一张、下一张。从会话中实际用于本次生成的参考附件，也可打开与它有来源关系的图片。有多个直接来源或派生版本时，可用「关联图片」选择分支；选好后直接按方向键，就能沿同一分支往返。在画布上移除卡片不会删除会话里的原图及其来源关系。</p>
-<p>若会话中明确选择的模型已不可用，开始任务、发送新一轮或排到下一轮时，输入框会保留草稿并提示用户重新选择，不会改用其他模型。若该模型的密钥需要更新，用户可以在模型设置中修复原记录，也可以直接选择其他可用模型。若选中的目录包含引擎的会话存储目录，输入框也会保留草稿并提示用户更换工作区。插件收到派发回执后无需自动重试。提交按钮不可用或目标已关闭时，调用会报错。</p>
-<p>会话中的已发布 MP4 交付物、WAV 音频和办公文档各有「预览」和「下载」入口。编码受支持的 MP4 和 WAV 可以播放和拖动进度；下载保存的是发布时的原件，不是工作区里后来修改的文件。预览和下载的单件读取上限为 32 MiB。输入框 API 不控制播放或下载，也不提供音视频生成接口。</p>
-<p>例如，收到已发布的分镜 MP4 和配音 WAV 后，可点对应卡片的「画布」，定位到当前会话的媒体卡片。加载媒体按需进行；编码受支持时，用户可直接在画布上播放、拖动进度，也可选中媒体查看已记录的详情和提示词。未记录的提示词不从相邻消息推测。图片和视频的附加操作在悬停或键盘聚焦时显示。「成果」列表不会默认打开排在第一位的媒体，点文件名即可预览。关闭预览会停止播放，移除画布卡片不会删除会话中的发布原件。插件不能读取画布媒体详情、控制画布播放或运行短片工作流。</p>
-<p><code>insert</code> 不按光标位置插入。当前 API 不提供创建附件或自定义引用标签的方法。</p>
+<p><code>insert</code> 始终追加到末尾（不按光标位置插入）；当前 API 不提供创建附件或自定义引用标签的方法。</p>
+
+<h3 id="composer-validation">提交校验与异常恢复</h3>
+<ul>
+  <li><strong>模型不可用时保留草稿</strong>：若会话中明确选择的模型已不可用，开始任务、发送新一轮或排到下一轮时，输入框会保留草稿并提示用户重新选择，<strong>不会改用其他模型</strong>；密钥需更新时可在模型设置中修复原记录，或直接选择其他可用模型。</li>
+  <li><strong>目录冲突拦截</strong>：若选中的目录包含引擎的会话存储目录，输入框同样保留草稿并提示用户更换工作区。</li>
+  <li><strong>无需自动重试</strong>：插件收到派发回执后无需自动重试；提交按钮不可用或目标已关闭时调用会直接报错。</li>
+</ul>
+
+<h3 id="composer-media-boundaries">与出图、AI 画布及媒体交付的边界</h3>
+<p>完整的多模态创作流程见 <a href="multimedia.html">多模态创作与 AI 画布</a>。从插件侧调用 <code>ui.composer</code> 时，需明确以下宿主行为与接口边界：</p>
+<table>
+  <thead>
+    <tr>
+      <th>场景</th>
+      <th>宿主默认行为</th>
+      <th>插件边界</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>出图与参考图</strong></td>
+      <td>
+        <ul>
+          <li>选择图像生成模型可提交描述生图，或附加 PNG / JPEG / WebP 参考图（最多 4 张，单张 ≤ 20 MiB，合计 ≤ 32 MiB）；键入 <kbd>@</kbd> 可选当前附件或历史图片（仅列在历史中的图片不会随消息发送；引用本身不算编辑描述，需另写修改说明）。其他文件/资源引用需切回对话模型。</li>
+          <li>首次添加图像模型时自动选定为当前出图模型；默认连接不可用时回退至其余可用图像连接，全部不可用时不调用出图工具。支持工具调用的普通对话模型可按需委派当前出图模型，输入框的主模型保持不变且主模型无需具备视觉能力。</li>
+          <li>正在出图时新提交会排到下一轮，不能更改已发出的描述。</li>
+        </ul>
+      </td>
+      <td>插件不能绕过输入框限制，不应在等待图片时反复提交，也不能通过输入框替换用户在模型设置或网关导入中确定的出图接口和模型。</td>
+    </tr>
+    <tr>
+      <td><strong>AI 画布与底图</strong></td>
+      <td>
+        <ul>
+          <li>生成、编辑或合成的图片自动进入当前会话的 AI 画布，无需手动加入；编辑结果按实际使用的底图和参考图绘制连线，独立出图不会连到上一张（无来源记录的旧图不补画推测连线）。</li>
+          <li>「在画布中查看」定位对应图片；画布便签仅准备草稿不提交；「加入会话」只把所选原图加入用户草稿，不会发送。</li>
+          <li>配套引擎支持时，用户可用「设为本轮底图」指定本轮修改原图（只更新草稿不发送；普通参考图不等于底图）；若底图原件失效，提交会被拦住，需重新指定或解除底图。</li>
+        </ul>
+      </td>
+      <td>插件没有读取或更改画布、设置当前出图模型、应用参考图的接口，也不能代用户指定底图。</td>
+    </tr>
+    <tr>
+      <td><strong>连续分镜出图</strong></td>
+      <td>
+        <ul>
+          <li>未指定数量时默认生成 1 张图片；指定张数或按分镜连续出图时可顺序连续生成多张（不设每轮 3 张上限）：连续帧衔接刚生成的上一帧，独立图片没有前后依赖，每帧有自己的提示词（未提交帧显示计划提示词）。</li>
+          <li>执行时会话显示进度、画布先占位再原位替换；同轮多图以一张主图和可滚动的缩略图切换（宽屏在右侧、窄屏在下方），部分成功显示实际数量（如「已生成 1 / 3 张」）。</li>
+          <li>画布卡片展示提示词、模型、尺寸、格式、参考图与耗时（出图工具耗时与本轮耗时分开显示；Token 是本轮会话用量，可能含估算，不是单张图片的用量）。查看原图时可按方向键沿分支看上一张、下一张，多分支时通过「关联图片」切换后沿同一分支往返；在画布移除卡片不会删除原图及来源关系。</li>
+        </ul>
+      </td>
+      <td>同轮多图进度、分支浏览与画布卡片管理均由宿主直接控制，不向插件暴露写接口。</td>
+    </tr>
+    <tr>
+      <td><strong>MP4 / WAV 与文档交付</strong></td>
+      <td>
+        <ul>
+          <li>已发布 MP4 交付物、WAV 音频和办公文档提供「预览」和「下载」入口（单件读取上限为 32 MiB）；编码受支持的 MP4 和 WAV 可播放和拖动进度，下载保存的是发布时的原件而非工作区后续改动。</li>
+          <li>点击媒体卡片的「画布」可定位到当前会话的媒体卡片，按需加载后可直接在画布上播放、拖动进度并查看已记录详情（未记录的提示词不从相邻消息推测）；附加操作在悬停或键盘聚焦时显示。</li>
+          <li>「成果」列表不会默认打开排在第一位的媒体，点文件名即可预览；关闭预览会停止播放，移除画布卡片不会删除会话中的发布原件。</li>
+        </ul>
+      </td>
+      <td>输入框 API 不控制播放或下载，不提供音视频生成接口；插件不能读取画布媒体详情、控制画布播放或运行短片工作流。</td>
+    </tr>
+  </tbody>
+</table>
 <h2 id="page-environment">页面环境</h2>
-<p>页面不需要导入 SDK。脚本、样式内联，图片用 data URL 或页面生成的 blob；页面不直接请求外网，网络操作放到插件工具中。表单提交事件应调用 <code>event.preventDefault()</code>，再调用 SDK。</p>
-<p>页面在独立沙箱中运行，没有 Electron IPC、宿主组件或任意本地文件访问。平台内置浏览器的插件标签复用同一页面环境；普通 HTTP/HTTPS 标签不会注入 <code>$AE</code>，也不能通过输入插件页面地址获得身份。停用、修订替换或切换引擎后，旧页面和延迟回执会失效；页面关闭会释放事件订阅并取消页面拥有的流式请求。</p>
+<ul>
+  <li><strong>内联与网络限制</strong>：页面不需要导入 SDK。脚本、样式内联，图片用 data URL 或页面生成的 blob；页面不直接请求外网，网络操作放到插件工具中。表单提交事件应调用 <code>event.preventDefault()</code>，再调用 SDK。</li>
+  <li><strong>独立沙箱与生命周期</strong>：页面在独立沙箱中运行，没有 Electron IPC、宿主组件或任意本地文件访问。平台内置浏览器的插件标签复用同一页面环境；普通 HTTP/HTTPS 标签不会注入 <code>$AE</code>，也不能通过输入插件页面地址获得身份。停用、修订替换或切换引擎后，旧页面和延迟回执会失效；页面关闭会释放事件订阅并取消页面拥有的流式请求。</li>
+</ul>
 <p>主题自动同步 <code>color-scheme</code>、<code>data-appearance</code> 和以下 CSS 变量，切换主题不会重载页面：</p>
 <pre><code class="language-css">/* 示例：继承平台配色 */
 main { background: var(--bg-surface); color: var(--fg); }
 button { background: var(--accent); color: var(--accent-fg); }
 </code></pre>
-<p>可用变量：<code>--bg-app</code>、<code>--bg-surface</code>、<code>--bg-elevated</code>、<code>--bg-input</code>、<code>--bg-hover</code>、<code>--bg-active</code>、<code>--fg</code>、<code>--fg-strong</code>、<code>--fg-muted</code>、<code>--fg-faint</code>、<code>--accent</code>、<code>--accent-hover</code>、<code>--accent-fg</code>、<code>--accent-soft</code>、<code>--border</code>、<code>--border-strong</code>。</p>
+<ul>
+  <li><strong>背景</strong>：<code>--bg-app</code>、<code>--bg-surface</code>、<code>--bg-elevated</code>、<code>--bg-input</code>、<code>--bg-hover</code>、<code>--bg-active</code></li>
+  <li><strong>文字与强调</strong>：<code>--fg</code>、<code>--fg-strong</code>、<code>--fg-muted</code>、<code>--fg-faint</code>、<code>--accent</code>、<code>--accent-hover</code>、<code>--accent-fg</code>、<code>--accent-soft</code></li>
+  <li><strong>边框</strong>：<code>--border</code>、<code>--border-strong</code></li>
+</ul>

@@ -8,6 +8,7 @@ import { restoreProjectedTimeline } from './chat-snapshot-timeline'
 import { applyRootRuns } from './root-run-state'
 import { inspectStreamCursor } from '@shared/stream-event'
 import { normalizeFinalResult } from '@shared/final-result'
+import type { EngineForkOrigin } from '@renderer/features/sessions/conversation-fork'
 
 export interface ChatRecoverySnapshot {
   schemaVersion: 1
@@ -30,6 +31,8 @@ export interface ChatRecoverySnapshot {
   history: EngineHistoryRow[]
   /** The compact snapshot omits older JSONL rows; the archive route can expand them. */
   historyCompacted?: boolean
+  /** Engine-persisted branch provenance when this session was forked from another session. */
+  forkOrigin?: EngineForkOrigin
   todos: EngineTodo[]
   changes: EngineFileChange[]
   commandJobs?: CommandJobSnapshot[]

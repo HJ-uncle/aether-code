@@ -240,3 +240,193 @@
     display: none;
   }
 }
+
+/* Minimalist docked fusion inside the bottom composer top tray. */
+.work-pending.work-pending--question.work-pending--docked {
+  max-width: none;
+  margin-top: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.work-question--docked .work-question__header {
+  padding: 6px 14px 2px;
+  gap: 6px;
+}
+.work-question--docked .work-question__navigation {
+  padding: 4px 14px 6px;
+}
+.work-pending--docked .work-question--docked .work-permission__segments {
+  gap: 6px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.work-pending--docked .work-question--docked .work-permission__segments > button {
+  min-height: 24px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-elevated);
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+.work-pending--docked .work-question--docked .work-permission__segments > button:hover {
+  border-color: var(--border-strong);
+  color: var(--fg-strong);
+}
+.work-pending--docked .work-question--docked .work-permission__segments > button.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: var(--accent-soft);
+  color: var(--link-fg);
+  font-weight: 600;
+  box-shadow: none;
+}
+.work-pending--docked .work-question--docked legend {
+  padding: 6px 14px 6px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.work-pending--docked .work-question--docked .work-question__navigation + .work-question__fieldset legend {
+  padding-top: 2px;
+}
+.work-question--docked .work-question__hint {
+  padding: 0 14px 6px;
+  font-size: 11.5px;
+}
+.work-question--docked .work-question__body {
+  max-height: min(36vh, 276px, var(--pending-body-space, 276px));
+  padding: 0 14px 8px;
+}
+.work-question--docked .work-question__options {
+  gap: 6px;
+}
+.work-question--docked .work-question__options--pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.work-question--docked .work-question__option {
+  padding: 7px 11px;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 3px);
+  background: var(--bg-elevated);
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+}
+.work-question--docked .work-question__options--pills .work-question__option {
+  align-items: center;
+  padding: 5px 11px;
+}
+.work-question--docked .work-question__option + .work-question__option::before {
+  display: none;
+}
+.work-question--docked .work-question__option:hover:not(:has(input:disabled)) {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
+.work-question--docked .work-question__option.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--bg-elevated));
+}
+.work-question--docked .work-question__option.is-selected:hover:not(:has(input:disabled)) {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  background: color-mix(in srgb, var(--accent-soft) 84%, var(--bg-elevated));
+}
+.work-question--docked .work-question__option input {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  border-width: 1.5px;
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
+.work-question--docked .work-question__options--pills .work-question__option input {
+  margin-top: 0;
+}
+.work-question--docked .work-question__option input:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.work-question--docked .work-question__option input[type='checkbox']:checked::after {
+  width: 6px;
+  height: 3.5px;
+}
+.work-question--docked .work-question__option input[type='radio']:checked::after {
+  width: 5px;
+  height: 5px;
+}
+.work-question--docked .work-question__option-copy {
+  gap: 2px;
+}
+.work-question--docked .work-question__option strong {
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.work-question--docked .work-question__options--pills .work-question__option.is-selected strong {
+  color: var(--link-fg);
+}
+.work-question--docked .work-question__option small {
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.work-question--docked .work-question__input {
+  --input-bg: var(--bg-elevated);
+  --input-radius: calc(var(--radius) - 4px);
+  gap: 5px;
+  margin-top: 7px;
+}
+.work-question--docked .work-question__input:first-child {
+  margin-top: 0;
+}
+.work-question--docked .work-question__input > textarea {
+  min-height: 32px;
+  max-height: 112px;
+  padding: 6px 10px;
+  border-radius: calc(var(--radius) - 4px);
+  background: var(--bg-elevated);
+  resize: none;
+  font: 13px/1.45 var(--font-ui);
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+.work-question--docked .work-question__input > textarea:focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.work-question--docked .work-question__footer {
+  padding: 2px 14px 10px;
+  border-top: 0;
+}
+.work-question--docked .work-question__footer .btn {
+  height: 27px;
+  min-height: 27px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+}
+.work-question--docked .work-question__footer .btn:where(:not(.btn--primary, .btn--danger)) {
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+  color: var(--fg);
+}
+.work-question--docked .work-question__footer .btn:where(:not(.btn--primary, .btn--danger)):hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+.work-pending--question.work-pending--docked > .work-pending__error,
+.work-pending--question.work-pending--docked > .work-pending__status {
+  padding: 0 14px 8px;
+}

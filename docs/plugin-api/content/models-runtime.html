@@ -1,0 +1,132 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>四档思考模式（<code>off</code> / <code>low</code> / <code>high</code> / <code>max</code>）与底层推理档位的映射关系。</li>
+    <li>有效上下文预算的计算公式、压缩阈值与两阶段自动压缩流程。</li>
+    <li>首包前重试、备用模型降级（<code>LLM_FALLBACK_MODEL</code>）与连续失败上限的安全边界。</li>
+    <li>覆盖凭证失效、地址变更、请求头拦截、网关导入与插件模型隔离的故障排查速查表。</li>
+  </ul>
+</div>
+
+<p>配置好模型连接后，你可以在会话内按任务复杂度即时切换模型与思考深度。本页说明会话运行期间的推理档位、上下文压缩、容错边界与高频排障方法。</p>
+
+<h2 id="thinking-mode">四档思考模式（Thinking Mode）</h2>
+<p>Aether 在会话输入区提供四档思考模式切换，用于在响应速度、token 成本与复杂推理深度之间按需平衡。不同界面档位对应的底层推理参数如下：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>界面档位</th>
+      <th>显示名称</th>
+      <th>底层推理档位映射</th>
+      <th>适用场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>off</code></td>
+      <td>关闭</td>
+      <td><code>false</code>（关闭扩展思考）</td>
+      <td>简单查询、格式化改写、低延迟快速交互。</td>
+    </tr>
+    <tr>
+      <td><code>low</code></td>
+      <td>低</td>
+      <td><code>'low'</code>（轻度推理）</td>
+      <td>常规代码修改、短链路工具调用与日常问答。</td>
+    </tr>
+    <tr>
+      <td><code>high</code></td>
+      <td>高 / 自动</td>
+      <td>省略显式覆盖（交由模型按默认策略自适应）</td>
+      <td>大多数研发与分析任务的默认推荐档位。</td>
+    </tr>
+    <tr>
+      <td><code>max</code></td>
+      <td>最大</td>
+      <td><code>'high'</code>（深度推理）</td>
+      <td>复杂架构推演、跨文件疑难排错与高风险变更审查。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <p class="callout__title">提示</p>
+  <p>并非所有模型都支持思考模式切换。当所选模型未开放推理档位控制时，界面档位参数会被忽略，或仅按模型自身的原生推理行为执行。</p>
+</div>
+
+<h2 id="context-compaction">有效上下文预算与两阶段自动压缩</h2>
+<p>长对话与大段工具输出会持续消耗上下文空间。Aether 通过明确的有效预算上限与两阶段压缩机制，在不打断工作流的前提下维持长会话稳定性。</p>
+
+<h3 id="context-budget">有效上下文预算与触发阈值</h3>
+<ul>
+  <li><strong>默认预算常量</strong>：<code>DEFAULT_CONTEXT_WINDOW_BUDGET = 268,000</code> token。</li>
+  <li><strong>有效上下文上限</strong>：单次会话实际可用的上下文上限取三者最小值：<code>min(预算配置, 所选模型上下文窗口, 会话/项目显式上限)</code>。</li>
+  <li><strong>自动压缩阈值</strong>：由环境变量 <code>COMPRESS_THRESHOLD_RATIO</code> 控制，默认为 <strong>0.92</strong>（上下文占用达到有效上限 92% 时自动触发），硬上限为 <strong>0.95</strong>。</li>
+</ul>
+
+<h3 id="two-stage-compaction">两阶段压缩流程</h3>
+<p>触发压缩后，系统按由轻到重的顺序依次执行两个阶段：</p>
+
+<ol>
+  <li><strong>第一阶段：微压缩（Micro-Compact）</strong>：优先完整保留最近 <strong>10 轮</strong>交互内容，仅对较早轮次中的长工具输出做轻量折叠与裁剪，尽量避免额外模型调用与信息损失。</li>
+  <li><strong>第二阶段：LLM 摘要压缩</strong>：若微压缩后剩余空间仍不足，则启动最多 <strong>4 轮</strong>渐进式摘要，将早期对话与中间结论提炼为紧凑上下文。摘要模型优先使用环境变量 <code>LLM_SUMMARIZE_MODEL</code>，未配置时回退到当前主对话模型（<strong>不使用</strong>轻任务模型，参见<a href="models-overview.html">模型分类与角色分工</a>）。</li>
+</ol>
+
+<p>除达到阈值自动压缩外，系统还支持在回合结束后执行后台整理，你也可以在会话中随时手动触发压缩，提前释放上下文空间。</p>
+
+<h2 id="retry-and-fallback">重试、降级与连续失败保护边界</h2>
+<p>面对上游限流、短暂网络波动或异常工具循环，Aether 采取严格可预测的容错边界，避免静默拼串或失控消耗。</p>
+
+<h3 id="pre-first-token-retry">首包前重试</h3>
+<p>当请求因瞬时网络抖动、超时或上游限流失败时，系统最多自动重试 <strong>3 次</strong>，采用 <strong>1 秒 – 30 秒</strong>的指数退避策略。</p>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：重试与备用降级仅在首包前触发</p>
+  <p>自动重试与备用模型切换严格限定在<strong>首个输出分片返回之前</strong>。一旦模型已经开始向界面流式输出正文，中途断连将直接报告失败，不会静默重发或切到另一个模型，防止把两段不一致的回复拼接成错乱内容。</p>
+</div>
+
+<h3 id="fallback-model">备用模型降级</h3>
+<p>如果环境中配置了 <code>LLM_FALLBACK_MODEL</code>，当主模型在首包前重试耗尽仍不可用时，系统会先检查备用模型的上下文窗口是否能够容纳当前会话内容；只有在确认可容纳的条件下，才会切换到备用模型继续完成本轮请求。同样仅在首包前生效。</p>
+
+<h3 id="consecutive-failure-limit">连续失败保护</h3>
+<p>在长程多步工具调用或自动化执行场景中，可通过环境变量 <code>MAX_CONSECUTIVE_FAILURES</code> 设定连续失败次数上限，达到阈值即中止循环并提示人工介入。默认值为 <code>Infinity</code>（不设硬上限）。</p>
+
+<h2 id="troubleshooting">常见故障排查速查表</h2>
+
+<table>
+  <thead>
+    <tr>
+      <th>现象</th>
+      <th>常见原因</th>
+      <th>排查与处理建议</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>模型连接显示 <code>unavailable</code></td>
+      <td>环境变量 <code>ENCRYPTION_KEY</code> 发生变更，或本地加密凭证损坏导致 <code>AES-256-GCM</code> 解密失败。</td>
+      <td>系统不会静默切换到其他模型继续计费。请确认当前运行环境的 <code>ENCRYPTION_KEY</code> 未意外改动，或在「设置 → 模型」中重新输入并保存 API Key。</td>
+    </tr>
+    <tr>
+      <td>修改 <code>baseUrl</code> 后无法连接或保存报错</td>
+      <td>修改已有连接的地址会强制要求重新填写凭证；若改用明文 <code>http://</code>，可能触发了远程引擎或公网地址门控。</td>
+      <td>先重新输入凭证并保存；若目标为内网明文网关，确认正在使用本机桌面引擎、目标为回环或私网 IP 且已在窗口中显式确认 <code>allowInsecureHttp</code>，或改用 HTTPS（参见<a href="models-gateway.html">网关与 Codex 批量导入</a>）。</td>
+    </tr>
+    <tr>
+      <td>自定义请求头保存被拒</td>
+      <td>数量超过 <strong>16</strong> 条、键名不符合 <code>^[A-Za-z0-9][A-Za-z0-9-]{0,63}$</code>、存在忽略大小写重复的键，或试图覆盖保留安全头。</td>
+      <td>精简至 16 条以内并移除 <code>authorization</code>、<code>x-api-key</code>、<code>cookie</code>、<code>host</code>、<code>content-type</code>、<code>x-forwarded-*</code>、<code>x-aether-*</code>、<code>proxy-*</code>、<code>sec-*</code> 等保留字段（参见<a href="models-providers.html">供应商与媒体模型接入</a>）。</td>
+    </tr>
+    <tr>
+      <td>网关 JSON 批量导入失败</td>
+      <td>文件超过 <strong>512 KiB</strong>、存在未知字段或明文 API Key、网关数超出 <strong>1–32</strong>、单网关模型超过 <strong>200</strong> 个或总计超过 <strong>1000</strong> 个，或 <code>apiFormat</code> 与 <code>auth.type</code> 不匹配。</td>
+      <td>对照 <code>aether-model-gateways</code> v1 结构删去未知字段与明文密钥、拆分超大模型清单，并在导入向导中单独输入凭据（参见<a href="models-gateway.html">网关与 Codex 批量导入</a>）。</td>
+    </tr>
+    <tr>
+      <td>插件内读不到图像 / 视频 / 音频 / 音乐模型</td>
+      <td>属于平台安全与能力边界的<strong>设计隔离</strong>，并非模型丢失或配置损坏。插件仅能按授权访问开放的平台 AI 能力，不直接读取独立媒体模型连接与凭据。</td>
+      <td>无需重新添加模型；请查阅<a href="platform.html">平台 API</a>与<a href="permissions.html">权限说明</a>，了解插件可调用的接口范围与授权方式。</td>
+    </tr>
+  </tbody>
+</table>

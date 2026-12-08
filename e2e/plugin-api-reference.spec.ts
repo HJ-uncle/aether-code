@@ -27,7 +27,7 @@ test('出图模型委托与参考图编辑：离线参考区分输入框提交�
     await expect(page.getByText('传入独立图像生成模型会被拒绝', { exact: false })).toHaveCount(1)
     await expect(page.getByText('独立图像生成模型不能运行 Agent', { exact: false })).toHaveCount(1)
     await open(page, 'page.html')
-    const image = page.locator('main p').filter({ hasText: '选择了图像生成模型' })
+    const image = page.getByRole('row').filter({ hasText: '出图与参考图' })
     await expect(image).toContainText('当前出图模型')
     await expect(image).toContainText('输入框的主模型保持不变')
     await expect(image).toContainText('主模型无需具备视觉能力')
@@ -37,31 +37,30 @@ test('出图模型委托与参考图编辑：离线参考区分输入框提交�
     await expect(image).toContainText('引用本身不算编辑描述')
     await expect(image).toContainText('排到下一轮')
     await expect(image).toContainText('不应在等待图片时反复提交')
-    await expect(image).toContainText('插件不能通过输入框替换它们')
-    const canvas = page.locator('main p').filter({ hasText: 'AI 画布' })
-    await expect(canvas).toContainText('与输入图片的连线')
+    await expect(image).toContainText('不能通过输入框替换')
+    const canvas = page.getByRole('row').filter({ hasText: 'AI 画布与底图' })
+    await expect(canvas).toContainText('绘制连线')
     await expect(canvas).toContainText('「加入会话」只把所选原图加入用户草稿，不会发送')
-    await expect(canvas).toContainText('配套引擎支持时，用户也可用「设为本轮底图」')
-    await expect(canvas).toContainText('指定底图只更新草稿，不会发送；普通参考图不等于底图')
-    await expect(canvas).toContainText('如果底图原件失效，提交会被拦住')
+    await expect(canvas).toContainText('配套引擎支持时，用户可用「设为本轮底图」')
+    await expect(canvas).toContainText('只更新草稿不发送；普通参考图不等于底图')
+    await expect(canvas).toContainText('若底图原件失效，提交会被拦住')
     await expect(canvas).toContainText('不能代用户指定底图')
-    const batch = page.locator('main p').filter({ hasText: '每帧有自己的提示词' })
+    const batch = page.getByRole('row').filter({ hasText: '连续分镜出图' })
     await expect(batch).toContainText('一张主图和可滚动的缩略图')
     await expect(batch).toContainText('出图工具耗时与本轮耗时分开显示')
     await expect(batch).toContainText('Token 是本轮会话用量，可能含估算，不是单张图片的用量')
-    const video = page.locator('main p').filter({ hasText: '已发布 MP4 交付物' })
-    await expect(video).toContainText('编码受支持的 MP4 和 WAV 可以播放和拖动进度')
-    await expect(video).toContainText('下载保存的是发布时的原件')
-    await expect(video).toContainText('单件读取上限为 32 MiB')
-    await expect(video).toContainText('输入框 API 不控制播放或下载，也不提供音视频生成接口')
-    const mediaCanvas = page.locator('main p').filter({ hasText: '收到已发布的分镜 MP4 和配音 WAV' })
-    await expect(mediaCanvas).toContainText('定位到当前会话的媒体卡片')
-    await expect(mediaCanvas).toContainText('可直接在画布上播放、拖动进度')
-    await expect(mediaCanvas).toContainText('未记录的提示词不从相邻消息推测')
-    await expect(mediaCanvas).toContainText('附加操作在悬停或键盘聚焦时显示')
-    await expect(mediaCanvas).toContainText('「成果」列表不会默认打开排在第一位的媒体，点文件名即可预览')
-    await expect(mediaCanvas).toContainText('关闭预览会停止播放，移除画布卡片不会删除')
-    await expect(mediaCanvas).toContainText('插件不能读取画布媒体详情、控制画布播放或运行短片工作流')
+    const media = page.getByRole('row').filter({ hasText: 'MP4 / WAV 与文档交付' })
+    await expect(media).toContainText('编码受支持的 MP4 和 WAV 可播放和拖动进度')
+    await expect(media).toContainText('下载保存的是发布时的原件')
+    await expect(media).toContainText('单件读取上限为 32 MiB')
+    await expect(media).toContainText('输入框 API 不控制播放或下载，不提供音视频生成接口')
+    await expect(media).toContainText('定位到当前会话的媒体卡片')
+    await expect(media).toContainText('可直接在画布上播放、拖动进度')
+    await expect(media).toContainText('未记录的提示词不从相邻消息推测')
+    await expect(media).toContainText('附加操作在悬停或键盘聚焦时显示')
+    await expect(media).toContainText('「成果」列表不会默认打开排在第一位的媒体，点文件名即可预览')
+    await expect(media).toContainText('关闭预览会停止播放，移除画布卡片不会删除')
+    await expect(media).toContainText('插件不能读取画布媒体详情、控制画布播放或运行短片工作流')
   } finally { await page.close() }
 })
 
@@ -69,11 +68,13 @@ test('默认出图和自动画布：没有手选前置步骤，编辑记录按�
   const page = await browser.newPage({ javaScriptEnabled: false })
   try {
     await open(page, 'page.html')
-    const model = page.locator('main p').filter({ hasText: '首次添加时自动选定' })
+    const model = page.getByRole('row').filter({ hasText: '出图与参考图' })
+    await expect(model).toContainText('首次添加图像模型时自动选定')
     await expect(model).toContainText('全部不可用时不调用出图工具')
-    const canvas = page.locator('main p').filter({ hasText: '无需手动加入' })
+    const canvas = page.getByRole('row').filter({ hasText: 'AI 画布与底图' })
+    await expect(canvas).toContainText('无需手动加入')
     await expect(canvas).toContainText('独立出图不会连到上一张')
-    await expect(canvas).toContainText('「在画布中查看」定位到对应图片')
+    await expect(canvas).toContainText('「在画布中查看」定位对应图片')
     await expect(canvas).toContainText('「加入会话」只把所选原图加入用户草稿，不会发送')
   } finally { await page.close() }
 })
@@ -87,7 +88,7 @@ test('输入框提交的回执说明可通过离线深链查看，含模型失�
     const submit = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'ui.composer.submit()', exact: true }) })
     await expect(submit).toContainText('{ dispatched: true }')
     await expect(submit).toContainText('不是模型接收请求的回执')
-    const recovery = page.locator('main p').filter({ hasText: '模型已不可用' })
+    const recovery = page.locator('main li').filter({ hasText: '模型已不可用' })
     await expect(recovery).toContainText('保留草稿')
     await expect(recovery).toContainText('在模型设置中修复原记录')
     await expect(recovery).toContainText('重新选择')
@@ -105,13 +106,16 @@ test('模型清单导入在用户设置中确认，不扩展插件的模型读�
   } finally { await page.close() }
 })
 
-test('全部 HTML 离线可读，导航与页内链接有效，内容无需 JavaScript', async () => {
+test('全部 HTML 离线可读，5 分栏顶栏、导航与页内链接有效，内容无需 JavaScript', async () => {
   const context = await browser.newContext({ javaScriptEnabled: false })
   const page = await context.newPage()
   try {
-    for (const file of fs.readdirSync(site).filter(name => name.endsWith('.html'))) {
+    const htmlFiles = fs.readdirSync(site).filter(name => name.endsWith('.html'))
+    expect(htmlFiles.length).toBe(30)
+    for (const file of htmlFiles) {
       await open(page, file)
       await expect(page.locator('main h1')).toHaveCount(1)
+      await expect(page.locator('nav[aria-label="文档分区"] [aria-current="true"]')).toHaveCount(1)
       await expect(page.locator('nav[aria-label="文档导航"] [aria-current="page"]')).toHaveCount(1)
       const broken = await page.locator('a[href]').evaluateAll(links => links.flatMap(node => {
         const link = node as HTMLAnchorElement
@@ -121,13 +125,25 @@ test('全部 HTML 离线可读，导航与页内链接有效，内容无需 Java
       expect(broken).toEqual([])
     }
     await open(page)
+    const topNav = page.getByRole('navigation', { name: '文档分区', exact: true })
+    for (const [label, pattern] of [
+      ['快速上手', /index\.html$/],
+      ['模型', /models-overview\.html$/],
+      ['配置', /config-hierarchy\.html$/],
+      ['能力扩展', /ext-mcp\.html$/],
+      ['Aether 插件', /plugin-overview\.html$/]
+    ] as const) {
+      await topNav.getByRole('link', { name: label, exact: true }).click()
+      await expect(page).toHaveURL(pattern)
+      await expect(topNav.getByRole('link', { name: label, exact: true })).toHaveAttribute('aria-current', 'true')
+    }
     await page.getByRole('navigation', { name: '文档导航', exact: true }).getByRole('link', { name: '平台 API', exact: true }).click()
     await expect(page).toHaveURL(/platform\.html$/)
     await expect(page.locator('#agents-run')).toBeAttached()
   } finally { await context.close() }
 })
 
-test('搜索支持跨页 API、中文需求、键盘选择、空结果与关闭后恢复焦点', async () => {
+test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空结果与关闭后恢复焦点', async () => {
   const context = await browser.newContext()
   const page = await context.newPage()
   const errors: string[] = []
@@ -142,6 +158,11 @@ test('搜索支持跨页 API、中文需求、键盘选择、空结果与关闭�
     await input.fill('agents.run')
     await expect(dialog.locator('a[href]').filter({ hasText: 'agents.run' }).first()).toBeVisible()
     await expect(dialog.locator('a[href]').first()).toHaveAttribute('href', 'platform.html#agents-run')
+    await expect(dialog.locator('a[href]').first()).toContainText('Aether 插件')
+    await dialog.getByRole('button', { name: '仅快速上手', exact: true }).click()
+    await expect(dialog).toContainText(/没有|未找到/)
+    await dialog.getByRole('button', { name: '全部文档', exact: true }).click()
+    await expect(dialog.locator('a[href]').first()).toHaveAttribute('href', 'platform.html#agents-run')
     await page.keyboard.press('ArrowDown')
     await expect(input).toHaveAttribute('aria-activedescendant', 'search-result-1')
     await page.keyboard.press('ArrowUp')
@@ -151,6 +172,16 @@ test('搜索支持跨页 API、中文需求、键盘选择、空结果与关闭�
     await page.locator('#search-open').click()
     await input.fill('剪贴板')
     await expect(dialog.locator('a[href]').filter({ hasText: /剪贴板|clipboard/ }).first()).toBeVisible()
+    await input.fill('轻任务模型')
+    await expect(dialog.locator('a[href^="models-overview.html"]').first()).toBeVisible()
+    await input.fill('源码变更保护')
+    await expect(dialog.locator('a[href^="config-workspace.html"]').first()).toBeVisible()
+    await input.fill('家庭子账号')
+    await expect(dialog.locator('a[href^="config-account.html"]').first()).toBeVisible()
+    await input.fill('代码图')
+    await expect(dialog.locator('a[href^="ext-tools-cli.html"]').first()).toBeVisible()
+    await input.fill('短片工作流')
+    await expect(dialog.locator('a[href^="review-and-studio.html"]').first()).toBeVisible()
     await input.fill('zzzz-no-such-reference-598231')
     await expect(dialog).toContainText(/没有|未找到/)
     await page.keyboard.press('Escape')
@@ -251,6 +282,9 @@ test('深浅主题、窄屏导航、键盘焦点与缩放保持可读，生成�
     await page.setViewportSize({ width: 375, height: 812 })
     const menu = page.getByRole('button', { name: /文档导航|打开导航|展开导航/ })
     await menu.click()
+    const mobileSections = page.locator('#navigation-dialog').getByRole('navigation', { name: '文档分区', exact: true })
+    await expect(mobileSections).toBeVisible()
+    await expect(mobileSections.getByRole('link', { name: '模型', exact: true })).toBeVisible()
     const navigation = page.locator('#navigation-dialog').getByRole('navigation', { name: '文档导航', exact: true })
     await expect(navigation).toBeVisible()
     await page.keyboard.press('Escape')
@@ -263,11 +297,74 @@ test('深浅主题、窄屏导航、键盘焦点与缩放保持可读，生成�
   } finally { await context.close() }
 })
 
-test('逐帧出图与关联原图：单条消息的上限、等待和画布预览', async () => {
+test('逐帧出图与关联原图：单条消息的连续出图、等待和画布预览', async () => {
   const page = await browser.newPage()
   try {
     await open(page,'page.html')
-    const usage = page.locator('main p').filter({hasText:'一次提交可要求最多 3 张图片'})
-    for (const text of ['刚生成的上一帧','独立图片没有前后依赖','原位替换','计划提示词','上一张、下一张','已生成 1 / 3 张','关联图片','沿同一分支往返','移除卡片不会删除']) await expect(usage).toContainText(text)
+    const usage = page.getByRole('row').filter({ hasText: '连续分镜出图' })
+    for (const text of ['不设每轮 3 张上限','刚生成的上一帧','独立图片没有前后依赖','原位替换','计划提示词','上一张、下一张','已生成 1 / 3 张','关联图片','沿同一分支往返','移除卡片不会删除']) await expect(usage).toContainText(text)
   } finally { await page.close() }
+})
+
+test('全站排版渲染巡检：四档视口无横向溢出、表格短代码不折行、目录与卡片网格对齐', async () => {
+  const htmlFiles = fs.readdirSync(site).filter(name => name.endsWith('.html')).sort()
+  expect(htmlFiles.length).toBeGreaterThanOrEqual(30)
+  const viewports = [
+    { name: '1440', width: 1440, height: 900, desktop: true },
+    { name: '1280', width: 1280, height: 800, desktop: true },
+    { name: '1024', width: 1024, height: 800, desktop: false },
+    { name: '375', width: 375, height: 812, desktop: false }
+  ]
+  const issues: string[] = []
+  for (const vp of viewports) {
+    const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, reducedMotion: 'reduce' })
+    const page = await context.newPage()
+    try {
+      for (const file of htmlFiles) {
+        await open(page, file)
+        const result = await page.evaluate((isDesktop) => {
+          const findings: string[] = []
+          if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+            findings.push(`page overflow (${document.documentElement.scrollWidth} > ${window.innerWidth})`)
+          }
+          document.querySelectorAll('.prose td code').forEach((node) => {
+            if (node.classList.contains('code-wrap')) return
+            if (node.getClientRects().length > 1) {
+              findings.push(`broken table <code>: "${(node.textContent || '').trim()}"`)
+            }
+          })
+          if (isDesktop) {
+            document.querySelectorAll('.prose table').forEach((table, index) => {
+              const wrap = table.closest('.table-scroll') || table.parentElement
+              const cw = wrap ? wrap.clientWidth : table.clientWidth
+              if (table.scrollWidth > cw + 2) {
+                findings.push(`table[${index}] desktop overflow (${table.scrollWidth} > ${cw})`)
+              }
+            })
+            document.querySelectorAll('.page-outline a').forEach((link) => {
+              const el = link as HTMLElement
+              if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2) {
+                findings.push(`TOC link overflow: "${(el.textContent || '').trim()}"`)
+              }
+            })
+            document.querySelectorAll('.card-grid').forEach((grid, index) => {
+              const cards = [...grid.children] as HTMLElement[]
+              if (cards.length % 2 === 1 && cards.length >= 3) {
+                const gridRect = grid.getBoundingClientRect()
+                const lastRect = cards[cards.length - 1].getBoundingClientRect()
+                if (Math.abs(lastRect.width - gridRect.width) > 4) {
+                  findings.push(`card-grid[${index}] odd last card not full-width (${Math.round(lastRect.width)} vs ${Math.round(gridRect.width)})`)
+                }
+              }
+            })
+          }
+          return findings
+        }, vp.desktop)
+        for (const item of result) issues.push(`[${vp.name}] ${file}: ${item}`)
+      }
+    } finally {
+      await context.close()
+    }
+  }
+  expect(issues).toEqual([])
 })

@@ -460,16 +460,13 @@ test('Work live tail survives pending cards, viewport and composer changes while
 
   const beforePermission = await metrics()
   requestPermission()
-  const card = conversation().locator('.work-pending')
+  const card = conversation().locator('.work-conversation__footer .work-pending')
   await expect(card).toContainText('FOLLOW_SAFETY_CONFIRM')
+  await expect(conversation().locator('.work-conversation__scroll .work-pending')).toHaveCount(0)
   await expect(card.getByRole('button', { name: '拒绝', exact: true })).toBeEnabled()
-  await expect.poll(async () => (await metrics()).height).toBeGreaterThan(beforePermission.height + 40)
+  await expect.poll(async () => (await metrics()).client).toBeLessThan(beforePermission.client - 40)
   await expectBottom('permission-arrived')
-  const cardInside = await card.getByRole('button', { name: '允许执行', exact: true }).evaluate(button => {
-    const viewport = button.closest('.work-conversation__scroll')!.getBoundingClientRect(), rect = button.getBoundingClientRect()
-    return rect.top >= viewport.top && rect.bottom <= viewport.bottom
-  })
-  expect(cardInside, 'permission controls must be visible without another scroll').toBe(true)
+  await expect(card.getByRole('button', { name: '允许执行', exact: true })).toBeInViewport({ ratio: 1 })
 
   const beforeResize = await metrics()
   await setWindow(1120, 720)

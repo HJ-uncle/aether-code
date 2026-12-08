@@ -9,6 +9,7 @@ import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { getTopOverlayId } from '@renderer/ui/overlay'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import type { SessionTask } from '../sessions/state'
+import { buildSessionForkIndex, getForkChildren, resolveForkParent, type MessageRevealTarget, type SessionForkIndex } from '../sessions/conversation-fork'
 import { TaskStatus } from '../sessions/TaskStatus'
 import { ProjectNavigator } from './ProjectNavigator'
 import { useSessionTaskActions, type SessionTaskActionController } from '../sessions/useSessionTaskActions'
@@ -23,10 +24,11 @@ interface ProjectGroup extends SharedProjectGroup { matches: SessionTask[] }
 interface ProjectMenu { id: number; path: string; anchor: HTMLButtonElement; x: number; y: number }
 
 export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, source, remote, uploading }: {
-  tasks: SessionTask[]; ready: boolean; onOpenTask: (id: string) => void; onNewTask: (path: string) => Promise<void>
+  tasks: SessionTask[]; ready: boolean; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void; onNewTask: (path: string) => Promise<void>
   source: string; remote: boolean; uploading: boolean; controller: SessionTaskActionController
 }): JSX.Element {
   const storageKey = sessionStorageKey(PROJECT_PREFERENCES_KEY, source)
+  const forkIndex = useMemo(() => buildSessionForkIndex(tasks), [tasks])
   const [preferences, persist] = useProjectPreferences(storageKey)
   const [search, setSearch] = useState('')
   const [searchCollection, setSearchCollection] = useState<'projects' | 'independent' | null>(null)
@@ -222,10 +224,10 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
       </nav>
       {showIndependent ? <IndependentDetail tasks={independentMatches}
         total={scopedIndependent.length} archivedCount={archivedIndependent} ready={ready} query={query} scope={independentScope}
-        onScope={setIndependentScope} controller={controller} onOpenTask={onOpenTask} showDetail={mobileDetail}
+        onScope={setIndependentScope} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} showDetail={mobileDetail}
         onBack={() => { setMobileDetail(false); requestAnimationFrame(() => independentRef.current?.focus()) }} />
         : selected ? <ProjectDetail key={`${selected.path}:${filter}:${query}`} group={selected} ready={ready} query={query} showDetail={mobileDetail}
-        controller={controller} onOpenTask={onOpenTask} onPin={() => togglePin()} onMenu={anchor => {
+        controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} onPin={() => togglePin()} onMenu={anchor => {
           const rect = anchor.getBoundingClientRect(); openMenu(selected.path, anchor, { x: rect.right, y: rect.bottom + 4 })
         }} onBack={() => { setMobileDetail(false); setFocusRequest(value => value + 1) }} />
         : <div className="work-projects__detail-empty">
@@ -246,9 +248,9 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   </section>
 }
 
-function ProjectDetail({ group, ready, controller, query, showDetail, onOpenTask, onPin, onMenu, onBack }: {
-  group: ProjectGroup; ready: boolean; query: string; showDetail: boolean; onOpenTask: (id: string) => void; onPin: () => void
-  onMenu: (anchor: HTMLButtonElement) => void; onBack: () => void; controller: SessionTaskActionController
+function ProjectDetail({ group, ready, controller, forkIndex, query, showDetail, onOpenTask, onPin, onMenu, onBack }: {
+  group: ProjectGroup; ready: boolean; query: string; showDetail: boolean; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void; onPin: () => void
+  onMenu: (anchor: HTMLButtonElement) => void; onBack: () => void; controller: SessionTaskActionController; forkIndex: SessionForkIndex
 }): JSX.Element {
   const backRef = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
@@ -274,14 +276,14 @@ function ProjectDetail({ group, ready, controller, query, showDetail, onOpenTask
         <span>最近更新 {dateFormatter.format(group.updatedAt)}</span>
       </div>
     </header>
-    <TaskCollectionRows tasks={group.matches} ready={ready} controller={controller} onOpenTask={onOpenTask} />
+    <TaskCollectionRows tasks={group.matches} ready={ready} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} />
   </section>
 }
 
-function IndependentDetail({ tasks, total, archivedCount, ready, controller, query, scope, onScope, showDetail, onBack, onOpenTask }: {
-  tasks: SessionTask[]; total: number; archivedCount: number; ready: boolean; controller: SessionTaskActionController; query: string
+function IndependentDetail({ tasks, total, archivedCount, ready, controller, forkIndex, query, scope, onScope, showDetail, onBack, onOpenTask }: {
+  tasks: SessionTask[]; total: number; archivedCount: number; ready: boolean; controller: SessionTaskActionController; forkIndex: SessionForkIndex; query: string
   scope: 'current' | 'archived'; onScope: (scope: 'current' | 'archived') => void; showDetail: boolean
-  onBack: () => void; onOpenTask: (id: string) => void
+  onBack: () => void; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
   const backRef = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
@@ -303,14 +305,14 @@ function IndependentDetail({ tasks, total, archivedCount, ready, controller, que
         <span>{scope === 'archived' ? '已归档' : '活动会话优先'}</span>
       </div>
     </header>
-    <TaskCollectionRows key={`${scope}:${query}`} tasks={tasks} ready={ready} controller={controller} onOpenTask={onOpenTask}
+    <TaskCollectionRows key={`${scope}:${query}`} tasks={tasks} ready={ready} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask}
       empty={query ? '没有匹配的独立会话' : scope === 'archived' ? '没有已归档会话'
         : archivedCount ? '当前没有会话，可切换到“已归档会话”查看。' : '暂无独立会话'} />
   </section>
 }
 
-function TaskCollectionRows({ tasks, ready, controller, onOpenTask, empty }: {
-  tasks: SessionTask[]; ready: boolean; controller: SessionTaskActionController; onOpenTask: (id: string) => void; empty?: string
+function TaskCollectionRows({ tasks, ready, controller, forkIndex, onOpenTask, empty }: {
+  tasks: SessionTask[]; ready: boolean; controller: SessionTaskActionController; forkIndex: SessionForkIndex; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void; empty?: string
 }): JSX.Element {
   const [count, setCount] = useState(SESSION_TASK_PAGE_SIZE)
   const listRef = useRef<HTMLUListElement>(null)
@@ -324,7 +326,7 @@ function TaskCollectionRows({ tasks, ready, controller, onOpenTask, empty }: {
     <div className="work-project-detail__columns" aria-hidden="true"><span>会话</span><span>状态</span><span>更新时间</span></div>
     <div className="work-projects__task-scroll">
       <ul ref={listRef} className="work-project-detail__tasks">
-        {tasks.slice(0, count).map(task => <li key={task.id}><ProjectTask task={task} ready={ready} controller={controller} onOpen={onOpenTask} /></li>)}
+        {tasks.slice(0, count).map(task => <li key={task.id}><ProjectTask task={task} ready={ready} controller={controller} forkIndex={forkIndex} onOpen={onOpenTask} /></li>)}
       </ul>
       {!tasks.length && empty && <p className="work-independent-detail__empty" role="status">{empty}</p>}
       {tasks.length > count && <button type="button" className="work-project-detail__more"
@@ -335,18 +337,25 @@ function TaskCollectionRows({ tasks, ready, controller, onOpenTask, empty }: {
   </>
 }
 
-function ProjectTask({ task, ready, controller, onOpen }: {
-  task: SessionTask; ready: boolean; controller: SessionTaskActionController; onOpen: (id: string) => void
+function ProjectTask({ task, ready, controller, forkIndex, onOpen }: {
+  task: SessionTask; ready: boolean; controller: SessionTaskActionController; forkIndex: SessionForkIndex; onOpen: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
   const date = new Date(task.updatedAt)
-  const { items, dialogs } = useSessionTaskActions(task, controller)
+  const { items, dialogs } = useSessionTaskActions(task, controller, { forkIndex, onOpenTask: onOpen })
+  const forkParent = resolveForkParent(task, forkIndex)
+  const forkChildren = getForkChildren(task.id, forkIndex)
   const [menu, setMenu] = useState<{ id: number; x: number; y: number; anchor: HTMLElement; closing?: boolean } | null>(null)
   const menuSequence = useRef(0)
   const detail = useHoverDetail({ enabled: !menu, label: '任务详情', content: <div className="work-project-task-detail">
-    <strong>{task.title}</strong><div><TaskStatus task={task} ready={ready} /><span>更新于 {fullDateFormatter.format(date)}</span></div>
+    <strong>{task.title}</strong>
+    {forkParent ? <p className="work-project-task-detail__fork">分支自：{forkParent.parentTitle}{forkParent.parentTask ? '' : '（已删除）'}</p> : null}
+    {forkChildren.length > 0 ? <p className="work-project-task-detail__fork">包含 {forkChildren.length} 个分支会话</p> : null}
+    <div><TaskStatus task={task} ready={ready} /><span>更新于 {fullDateFormatter.format(date)}</span></div>
   </div> })
   return <>
     <div className="work-project-task-row" data-menu-open={Boolean(menu) || undefined}
+      data-fork-origin={task.forkedFrom?.sourceSessionId || undefined}
+      data-fork-count={forkChildren.length || undefined}
       onContextMenu={event => {
         if (!event.currentTarget.contains(event.target as Node)) return
         event.preventDefault(); event.stopPropagation()
@@ -365,7 +374,14 @@ function ProjectTask({ task, ready, controller, onOpen }: {
       <button {...detail.triggerProps} type="button" className="work-project-task" data-task-id={task.id}
         aria-label={`打开任务：${task.title}`} aria-haspopup="menu" aria-expanded={Boolean(menu && !menu.closing)} aria-keyshortcuts="Shift+F10"
         onClick={() => onOpen(task.id)}>
-        <span className="work-project-task__title">{task.title}</span><TaskStatus task={task} ready={ready} />
+        <span className="work-project-task__title">
+          {forkParent ? <Icon name="source-branch" size={13} className="work-project-task__fork-icon" aria-hidden="true" /> : null}
+          <span className="work-project-task__title-text">{task.title}</span>
+          {forkChildren.length > 0 ? <span className="work-project-task__fork-count" aria-hidden="true">
+            <Icon name="source-branch" size={11} />
+            <span>{forkChildren.length}</span>
+          </span> : null}
+        </span><TaskStatus task={task} ready={ready} />
         <time dateTime={date.toISOString()}>{dateFormatter.format(date)}</time>
       </button>
       <button type="button" className="work-project-task__menu" title="会话菜单" aria-label={`${task.title}的会话菜单`}

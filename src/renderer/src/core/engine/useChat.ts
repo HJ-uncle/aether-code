@@ -287,6 +287,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   isHistoryReady: (sessionId: string) => boolean
   /** The compact snapshot omitted older JSONL rows that can be loaded on demand. */
   historyCompacted: boolean
+  forkOrigin: ChatRecoverySnapshot['forkOrigin'] | null
   archiveRemaining: number | null
   archivePage: ArchivePageInfo | null
   archiveLoading: boolean
@@ -415,6 +416,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   }, [])
   const assignTodos = useCallback((groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]): Map<string, EngineTodo[]> => todoLedgerRef.current.assign(groups), [])
   const [historyCompacted, setHistoryCompacted] = useState(false)
+  const [forkOrigin, setForkOrigin] = useState<ChatRecoverySnapshot['forkOrigin'] | null>(null)
   const [archiveExpanded, setArchiveExpanded] = useState(false)
   const [archiveRemaining, setArchiveRemaining] = useState<number | null>(null)
   const [archivePage, setArchivePage] = useState<ArchivePageInfo | null>(null)
@@ -668,6 +670,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     setCommandJobs([])
     setTodos([])
     setHistoryCompacted(false)
+    setForkOrigin(null)
     resetDisplayHistory()
     setArchiveExpanded(false)
     archiveWindowRef.current = undefined
@@ -720,6 +723,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     setSessionModel(null)
     setCommandJobs([])
     setTodos([])
+    setForkOrigin(null)
     resetDisplayHistory()
     // Detach only: POST cancel would target the new server.
     if (oldStream) void engine.abortStream(oldStream)
@@ -1360,6 +1364,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       if (snapshot.source !== 'persisted' && snapshot.run) displayLiveTurnIdsRef.current.add(snapshot.run.userMessageId)
       setHistoryCompacted(Boolean(snapshot.historyCompacted) || snapshot.history.some(row =>
         row.role === 'system' && row.metadata?.isCompactSummary === true))
+      setForkOrigin(snapshot.forkOrigin ?? null)
       setArchiveExpanded(false)
       archiveWindowRef.current = undefined
       archiveLoadingRef.current = null
@@ -1996,6 +2001,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     dismissRecoveryNotice: () => setRecoveryNoticeState(null),
     isHistoryReady,
     historyCompacted: archiveExpanded ? (archiveRemaining ?? 0) > 0 : historyCompacted,
+    forkOrigin,
     archiveRemaining,
     archivePage,
     archiveLoading,

@@ -1,0 +1,183 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li><code>safe</code>、<code>standard</code> 与 <code>full-access</code> 三档会话安全模式的边界与适用场景</li>
+    <li><code>full-access</code> 模式下依然不可逾越的三条安全红线</li>
+    <li>项目级 <code>.ae/rules/*.json</code> 策略规则的加载门控、规模上限、自检样例与最严优先聚合原则</li>
+    <li><code>NetworkPolicy</code> 网络访问控制、SSRF 防护、DNS 缓存与外链抓取上限</li>
+  </ul>
+</div>
+
+<p>Aether 采用「会话安全模式 + 策略规则引擎 + 网络访问策略」三层防线来约束 AI 工具调用。你可以按会话风险灵活切换审批严格度，同时通过可审计的声明式规则把高危命令与敏感网络访问挡在执行之外。</p>
+
+<h2 id="security-modes">三档会话安全模式</h2>
+<p>每个会话都可以根据当前仓库的可信程度与任务性质选择安全模式，日常默认运行在 <code>standard</code> 档位：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>模式</th>
+      <th>默认行为与审批边界</th>
+      <th>扩展与网络约束</th>
+      <th>推荐场景</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td class="nowrap"><code>safe</code><span class="cell-sub">安全</span></td>
+      <td>严格限制在当前绑定工作区内；未知命令必须经过人工审批；宿主脚本解释器（如直接调用 Shell / Python / Node 脚本执行）不会被静默放行。</td>
+      <td>拦截未受隔离的 <code>skill</code>、<code>mcp</code>、<code>plugin</code> 外部扩展；启用 SSRF 私有 IP 访问拦截。</td>
+      <td>审查陌生代码库、处理高敏感资产或需要逐项人工把关的环境</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>standard</code><span class="cell-sub">标准，默认</span></td>
+      <td>工作区内的日常读写与常规安全命令自动放行；命中拒绝规则或检测到命令注入特征的操作会自动降级为人工审批（<code>ask</code>）。</td>
+      <td>按已授权的规则与网络策略放行受控扩展。</td>
+      <td>日常功能开发、问题排查与文档协作</td>
+    </tr>
+    <tr>
+      <td class="nowrap"><code>full-access</code><span class="cell-sub">完全访问</span></td>
+      <td>仅对<strong>当前会话</strong>自动批准工具确认提示，减少连续批量执行过程中的重复确认。</td>
+      <td>仍受底层策略红线、审计日志与源码保护协议约束。</td>
+      <td>完全受信任仓库中的自动化批处理、长流程重构或定时验证</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意</p>
+  <p>切换到 <code>full-access</code> 仅减少当前会话的常规工具确认弹窗，以下<strong>三条红线绝对不会被绕过</strong>：</p>
+  <ol>
+    <li><strong>主动提问仍会暂停</strong>：当 Agent 调用 <code>ask_user</code> 向你征询方案决策或补充信息时，会话依然会挂起等待人工回复；</li>
+    <li><strong>审计记录始终保留</strong>：所有工具调用与策略判定结果都会完整写入审计记录，无法静默关闭；</li>
+    <li><strong>底线防护不可跳过</strong>：高危删除防护与外部源码变更保护协议始终生效，详见 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>。</li>
+  </ol>
+</div>
+
+<h2 id="policy-rules">项目级与数据库策略规则（.ae/rules/*.json）</h2>
+<p>除了全局与用户级的数据库策略规则外，受信任的代码仓库还可以通过 <code>.ae/rules/*.json</code> 声明面向本项目的命令与操作细粒度规则，把团队禁令沉淀到版本库中。</p>
+
+<h3 id="rules-loading-limits">加载前置条件与规模限制</h3>
+<p>为防止恶意仓库通过规则文件消耗资源或绕过目录边界，项目策略规则受到严格的加载门控与容量约束：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>保护维度</th>
+      <th>硬性约束</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>信任前置条件</td>
+      <td>仅当 <code>projectConfigMode</code> 为 <code>trusted</code> 时才加载 <code>.ae/rules/*.json</code>（见 <a href="config-hierarchy.html">配置文件与生效优先级</a>）。</td>
+    </tr>
+    <tr>
+      <td>符号链接防护</td>
+      <td>禁止符号链接（symlink），指向仓库外部或间接链接的规则文件会被直接拒绝。</td>
+    </tr>
+    <tr>
+      <td>单文件体积上限</td>
+      <td>单个规则文件不得超过 <strong>128 KB</strong>。</td>
+    </tr>
+    <tr>
+      <td>规则文件数量上限</td>
+      <td>单个工作区最多加载 <strong>128</strong> 个规则文件。</td>
+    </tr>
+    <tr>
+      <td>规则总条数上限</td>
+      <td>所有项目规则文件汇总不得超过 <strong>512</strong> 条规则。</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="rules-self-test">规则结构与启动自检机制</h3>
+<p>编写正则表达式或命令前缀规则时，最常见的事故是匹配过宽误伤正常命令，或匹配过窄漏掉危险变体。为此，Aether 要求每条策略规则都必须附带 <code>match</code>（应当命中的正例）与 <code>notMatch</code>（不应当命中的反例）测试用例，并在加载阶段执行启动自检；任一自检未通过的规则都不会静默生效。</p>
+
+<pre><code class="language-json">{
+  "version": 1,
+  "rules": [
+    {
+      "id": "deny-force-push-main",
+      "action": "deny",
+      "pattern": "^git\\s+push\\s+.*(?:--force|-f).*(?:main|master)\\b",
+      "reason": "禁止向主干分支强制推送，请通过评审流程合并。",
+      "match": [
+        "git push --force origin main",
+        "git push -f origin master"
+      ],
+      "notMatch": [
+        "git push origin feature/docs-update",
+        "git status"
+      ]
+    },
+    {
+      "id": "ask-before-db-migrate",
+      "action": "ask",
+      "pattern": "^npm\\s+run\\s+db:migrate\\b",
+      "reason": "数据库迁移需要人工确认目标环境后再执行。",
+      "match": [
+        "npm run db:migrate",
+        "npm run db:migrate -- --env=staging"
+      ],
+      "notMatch": [
+        "npm run test",
+        "npm run build"
+      ]
+    }
+  ]
+}</code></pre>
+
+<h3 id="rules-aggregation">多源聚合原则：最严优先</h3>
+<p>当项目级 <code>.ae/rules/*.json</code> 与数据库 / 用户级策略规则同时存在时，策略引擎按<strong>最严优先</strong>原则对全部命中结果进行归并：</p>
+<p><code>deny &gt; ask &gt; allow</code></p>
+<ul>
+  <li>只要任一层级存在一条规则判定为 <code>deny</code>，操作即被彻底拦截，其他层级的 <code>allow</code> 或 <code>ask</code> 均不生效；</li>
+  <li>在无 <code>deny</code> 命中的前提下，只要任一层级要求 <code>ask</code>，系统就会弹出审批卡片等待人工确认，不会因另一层的 <code>allow</code> 而自动放行；</li>
+  <li>只有当所有命中规则均允许（且未触发当前安全模式的额外约束）时，操作才会自动执行。</li>
+</ul>
+
+<div class="callout">
+  <p class="callout__title">提示</p>
+  <p>排查「明明在项目规则里写了 <code>allow</code> 却仍弹出审批或被拒绝」时，请按顺序核对：1）<code>projectConfigMode</code> 是否已处于 <code>trusted</code>；2）规则的 <code>match</code> / <code>notMatch</code> 启动自检是否通过；3）数据库或用户级规则中是否存在更高严格度的 <code>deny</code> 或 <code>ask</code>。</p>
+</div>
+
+<h2 id="network-policy">网络访问策略（NetworkPolicy）</h2>
+<p>当内置工具、网页抓取或扩展发起外部网络请求时，<code>NetworkPolicy</code> 负责统一约束出站连接，防止敏感内网探测与异常大流量响应拖垮会话：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>策略项</th>
+      <th>能力说明与运行上限</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>协议白名单</td>
+      <td>仅允许白名单内的协议（如标准 <code>https:</code>），阻断非预期协议跳转。</td>
+    </tr>
+    <tr>
+      <td>域名与 CIDR 黑名单</td>
+      <td>按域名规则或 IP / CIDR 网段封禁指定目标，优先于常规放行规则。</td>
+    </tr>
+    <tr>
+      <td>可选域名白名单</td>
+      <td>在受控内网或合规环境中启用后，仅允许访问明确列出的受信主机。</td>
+    </tr>
+    <tr>
+      <td><code>blockPrivateIP</code></td>
+      <td>解析并拦截环回地址、链路本地地址与私有保留网段，有效防范内网 SSRF（在 <code>safe</code> 模式下默认开启）。</td>
+    </tr>
+    <tr>
+      <td>DNS 解析缓存</td>
+      <td>缓存 TTL 为 <strong>300 秒</strong>，在减少重复解析开销的同时保持对目标地址变更的及时响应。</td>
+    </tr>
+    <tr>
+      <td>外链抓取保护上限</td>
+      <td>单次外链抓取响应体积上限为 <strong>5 MB</strong>，单次请求超时上限为 <strong>30 秒</strong>，超限立即中止并返回明确提示。</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>如果团队还需要从宿主机执行环境与文件并发写保护层面加固安全，请继续阅读 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>；若需了解 MCP 外部服务的工具授权边界，可查看 <a href="ext-mcp.html">MCP 服务接入</a>。</p>

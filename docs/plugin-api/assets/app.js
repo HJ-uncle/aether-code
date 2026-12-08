@@ -2,6 +2,7 @@
   'use strict';
   const root = document.documentElement;
   const byId = id => document.getElementById(id);
+  const currentSectionId = document.body.dataset.section || '';
   const themeKey = 'aether-plugin-docs-theme';
   const themeToggle = byId('theme-toggle');
   const themeMenu = byId('theme-menu');
@@ -51,7 +52,10 @@
 
   const navigationOpen = byId('navigation-open');
   const navigationDialog = byId('navigation-dialog');
+  const topNav = document.querySelector('.site-header .top-nav');
   const navigation = byId('desktop-navigation').querySelector('nav');
+  const mobileSections = byId('mobile-sections-content');
+  if (topNav && mobileSections) mobileSections.append(topNav.cloneNode(true));
   byId('mobile-navigation-content').append(navigation.cloneNode(true));
   let navigationOpener;
   navigationOpen.hidden = false;
@@ -83,14 +87,24 @@
   const searchResults = byId('search-results');
   const searchStatus = byId('search-status');
   const searchEmpty = byId('search-empty');
+  const searchScopeButtons = [...searchDialog.querySelectorAll('[data-search-scope]')];
   const normalize = value => String(value || '').normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+  let searchScope = 'all';
   let searchIndex = [];
   let indexValid = true;
   try {
     const data = JSON.parse(byId('search-index').textContent);
     if (!Array.isArray(data)) throw new Error('Invalid search index');
     searchIndex = data.filter(item => item && ['title', 'section', 'href', 'text'].every(key => typeof item[key] === 'string') && /^[a-z0-9-]+\.html(?:#[^\s]*)?$/i.test(item.href))
-      .map(item => ({ ...item, titleSearch: normalize(item.title), sectionSearch: normalize(item.section), textSearch: normalize(item.text) }));
+      .map(item => ({
+        ...item,
+        sectionId: typeof item.sectionId === 'string' ? item.sectionId : '',
+        sectionLabel: typeof item.sectionLabel === 'string' ? item.sectionLabel : '',
+        titleSearch: normalize(item.title),
+        sectionSearch: normalize(item.section),
+        sectionLabelSearch: normalize(item.sectionLabel),
+        textSearch: normalize(item.text)
+      }));
   } catch { indexValid = false; }
   let searchOpener;
   let activeResult = 0;
@@ -129,17 +143,20 @@
     clearTimeout(searchTimer); searchTimer = undefined;
     const query = normalize(searchInput.value);
     const terms = query.split(' ').filter(Boolean).slice(0, 12);
-    const matched = query ? searchIndex.map((item, position) => {
+    const pool = searchScope === 'section' && currentSectionId
+      ? searchIndex.filter(item => item.sectionId === currentSectionId)
+      : searchIndex;
+    const matched = query ? pool.map((item, position) => {
       let score = 0;
       for (const term of terms) {
-        const title = item.titleSearch.includes(term), section = item.sectionSearch.includes(term), text = item.textSearch.includes(term);
-        if (!title && !section && !text) return null;
-        score += (title ? 10 : 0) + (section ? 18 : 0) + (text ? 1 : 0);
+        const title = item.titleSearch.includes(term), section = item.sectionSearch.includes(term), area = item.sectionLabelSearch.includes(term), text = item.textSearch.includes(term);
+        if (!title && !section && !area && !text) return null;
+        score += (title ? 10 : 0) + (section ? 18 : 0) + (area ? 4 : 0) + (text ? 1 : 0);
         if (item.sectionSearch === term || item.titleSearch === term) score += 25;
       }
       return { item, score, position };
     }).filter(Boolean).sort((a, b) => b.score - a.score || a.position - b.position).map(value => value.item)
-      : searchIndex.filter(item => !item.href.includes('#'));
+      : pool.filter(item => !item.href.includes('#'));
     const results = matched.slice(0, 30);
     searchResults.replaceChildren(); resultLinks = []; activeResult = 0;
     searchStatus.textContent = indexValid ? (query ? `${matched.length} 项结果${matched.length > 30 ? ' · 显示前 30 项' : ''}` : '快速访问') : '搜索暂不可用';
@@ -148,7 +165,9 @@
     for (const [index, result] of results.entries()) {
       const row = document.createElement('li'); row.setAttribute('role', 'presentation');
       const link = document.createElement('a'); link.className = 'search-result'; link.href = result.href; link.id = `search-result-${index}`; link.setAttribute('role', 'option'); link.tabIndex = -1;
-      const path = document.createElement('span'); path.className = 'search-result-path'; path.textContent = result.section ? result.title : '文档';
+      const path = document.createElement('span'); path.className = 'search-result-path';
+      const prefix = result.sectionLabel ? `${result.sectionLabel} · ` : '';
+      path.textContent = result.section ? `${prefix}${result.title}` : (result.sectionLabel || '文档');
       const title = document.createElement('span'); title.className = 'search-result-title'; title.append(highlighted(result.section || result.title, terms));
       const excerpt = document.createElement('span'); excerpt.className = 'search-result-excerpt';
       const plain = result.text.replace(/\s+/g, ' ').trim();
@@ -161,6 +180,16 @@
     }
     selectResult(0, false); searchResults.scrollTop = 0;
   }
+  searchScopeButtons.forEach(button => {
+    button.addEventListener('click', () => {
+      const next = button.dataset.searchScope === 'section' ? 'section' : 'all';
+      if (next === searchScope) return;
+      searchScope = next;
+      searchScopeButtons.forEach(item => item.setAttribute('aria-pressed', String(item.dataset.searchScope === searchScope)));
+      renderSearch();
+      searchInput.focus();
+    });
+  });
   function openSearch() {
     if (searchDialog.open) { searchInput.focus(); searchInput.select(); return; }
     closeTheme();
@@ -181,7 +210,6 @@
   function renderPending() { if (searchTimer) { clearTimeout(searchTimer); searchTimer = undefined; renderSearch(); } }
   searchDialog.querySelector('[data-close-search]').addEventListener('click', () => searchDialog.close());
   searchDialog.addEventListener('keydown', event => {
-    // Search inputs otherwise consume Escape to clear text before the dialog can close.
     if (event.key === 'Escape' && !event.isComposing) {
       event.preventDefault(); event.stopPropagation(); searchDialog.close();
     }
@@ -221,7 +249,14 @@
     const toolbar = document.createElement('div'); toolbar.className = 'code-toolbar';
     const language = document.createElement('span'); language.className = 'code-language';
     const value = [...code.classList].find(name => name.startsWith('language-'))?.slice(9) || 'text';
-    language.textContent = ({ js: 'JavaScript', javascript: 'JavaScript', ts: 'TypeScript', typescript: 'TypeScript', html: 'HTML', css: 'CSS', json: 'JSON', text: '文本', bash: 'Shell' })[value] || value;
+    language.textContent = ({
+      js: 'JavaScript', javascript: 'JavaScript',
+      ts: 'TypeScript', typescript: 'TypeScript',
+      html: 'HTML', css: 'CSS', json: 'JSON',
+      toml: 'TOML', ini: 'TOML', yaml: 'YAML', yml: 'YAML',
+      md: 'Markdown', markdown: 'Markdown',
+      text: '文本', bash: 'Shell', sh: 'Shell', shell: 'Shell'
+    })[value] || value;
     const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'copy-button'; copy.setAttribute('aria-label', '复制代码'); copy.innerHTML = `${copyIcon}<span>复制</span>`;
     let timer, copying = false;
     copy.addEventListener('click', async () => {

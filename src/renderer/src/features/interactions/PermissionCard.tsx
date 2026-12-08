@@ -5,6 +5,7 @@ import { Icon } from '@renderer/ui/icons'
 import { FileGlyph } from '../explorer/FileGlyph'
 import {
   permissionPresentation,
+  type PermissionField,
   type PermissionSection,
   type PermissionValueNode
 } from './permission-presentation'
@@ -19,6 +20,59 @@ interface Props {
   onReply: (values: string[], fullAccess?: boolean) => void
   allowFullAccess?: boolean
   allowAutomaticWait?: boolean
+  docked?: boolean
+}
+
+const GENERIC_SAFETY_FALLBACK = /^安全策略拦截了.+，是否允许执行？$/u
+const DOCKED_DEDUP_FIELD_LABELS = new Set(['文件路径', '目录路径', '网址'])
+const DOCKED_SOURCE_CHANGE_HIDDEN_FIELDS = new Set(['文件版本', '仅新建', '尾部换行'])
+
+function stripTrailingTarget(text: string, target: string, allowShort: boolean): string | null {
+  if (text === target) return ''
+  if (target.length < 6 && !allowShort) return null
+  const index = text.indexOf(target)
+  if (index === -1) return null
+  if (target.length < 6 && index > 0 && !/[\s：:]$/u.test(text.slice(0, index))) return null
+  const suffix = text.slice(index + target.length).trim()
+  if (suffix) return null
+  return text.slice(0, index).replace(/[\s：:]+$/u, '').trim()
+}
+
+function compactDockedReason(
+  reason: string | undefined,
+  commands: readonly PermissionSection[],
+  fields: readonly PermissionField[],
+  hasCommandArgs: boolean
+): string | undefined {
+  const text = reason?.trim()
+  if (!text || GENERIC_SAFETY_FALLBACK.test(text)) return undefined
+  for (const section of commands) {
+    const command = section.text?.trim()
+    if (!command) continue
+    const stripped = stripTrailingTarget(text, command, !hasCommandArgs)
+    if (stripped !== null) return stripped || undefined
+  }
+  for (const field of fields) {
+    if (!DOCKED_DEDUP_FIELD_LABELS.has(field.label) || field.previous !== undefined) continue
+    const target = field.value.trim()
+    if (!target) continue
+    const stripped = stripTrailingTarget(text, target, false)
+    if (stripped !== null) return stripped || undefined
+  }
+  return text
+}
+
+function sourceChangeBlockerText(blockers: NonNullable<NonNullable<PendingInteraction['sourceChange']>['wait']>['blockers']): string {
+  if (!blockers.length) return '当前占用'
+  if (blockers.some((item) => item.kind === 'command')) {
+    return blockers.length > 1 ? `${blockers.length} 个任务` : '其他命令'
+  }
+  return blockers.length > 1 ? `${blockers.length} 个会话` : '其他会话'
+}
+
+function dockedSourceChangeOptionTitle(description: string | undefined): string | undefined {
+  if (!description) return undefined
+  return description.replace(/；仅在引擎明确提供此选项时可用。?$/u, '。')
 }
 
 interface DetailPage {
@@ -205,7 +259,15 @@ function DetailContent({ section }: { section: PermissionSection }): JSX.Element
 }
 
 /** One inspector panel at a time keeps both navigation and the decision within reach. */
-export function PermissionCard({ pending, blocked, submitting, onReply, allowFullAccess = true, allowAutomaticWait = true }: Props): JSX.Element {
+export function PermissionCard({
+  pending,
+  blocked,
+  submitting,
+  onReply,
+  allowFullAccess = true,
+  allowAutomaticWait = true,
+  docked = false
+}: Props): JSX.Element {
   const presentation = useMemo(() => permissionPresentation(pending), [pending])
   const { models } = useModels()
   const titleId = useId(),
@@ -216,6 +278,9 @@ export function PermissionCard({ pending, blocked, submitting, onReply, allowFul
     const model = models.find((item) => item.id === value || item.modelId === value)
     return model?.displayName || model?.modelId || value
   }
+  const sourceChangeWait = pending.sourceChange?.wait
+  const waitingForExternalWriter = allowAutomaticWait && Boolean(sourceChangeWait)
+  const dockedSourceConflict = docked && Boolean(pending.sourceChange) && !waitingForExternalWriter
   const description = presentation.fields.find(
     (field) => field.label === '用途' && field.previous === undefined
   )
@@ -224,19 +289,41 @@ export function PermissionCard({ pending, blocked, submitting, onReply, allowFul
       ['模型', '温度', '版本', '运行环境'].includes(field.label) && field.previous === undefined
   )
   const fields = presentation.fields.filter(
-    (field) => field !== description && !metadata.includes(field)
+    (field) =>
+      field !== description &&
+      !metadata.includes(field) &&
+      !(dockedSourceConflict && field.previous === undefined && DOCKED_SOURCE_CHANGE_HIDDEN_FIELDS.has(field.label))
   )
   const commands = presentation.sections.filter((section) => section.id === 'command')
-  const resources = presentation.sections.filter((section) =>
+  const hasCommandArgs = presentation.sections.some(
+    (section) => section.id === 'command-arguments' && Boolean(section.items?.length)
+  )
+  const promotedConflictReason = dockedSourceConflict
+    ? presentation.sections.find((section) => section.id === 'reason')?.text?.trim()
+    : undefined
+  const rawReason = dockedSourceConflict
+    ? presentation.reason || promotedConflictReason
+    : presentation.reason
+  const reasonText = docked
+    ? compactDockedReason(rawReason, commands, fields, hasCommandArgs)
+    : presentation.reason
+  const visibleSections = dockedSourceConflict
+    ? presentation.sections.filter(
+        (section) =>
+          section.id !== 'file-operation' &&
+          !(promotedConflictReason && section.id === 'reason')
+      )
+    : presentation.sections
+  const resources = visibleSections.filter((section) =>
     ['skills', 'mcpServers', 'knowledgeBases'].includes(section.id)
   )
-  const instructions = presentation.sections.filter((section) => section.id === 'systemPrompt')
-  const tools = presentation.sections.filter((section) => section.id === 'allowedTools')
-  const extra = presentation.sections.filter(
+  const instructions = visibleSections.filter((section) => section.id === 'systemPrompt')
+  const tools = visibleSections.filter((section) => section.id === 'allowedTools')
+  const extra = visibleSections.filter(
     (section) => ![...commands, ...resources, ...instructions, ...tools].includes(section)
   )
   const pages: DetailPage[] = presentation.kind
-    ? presentation.sections
+    ? visibleSections
         .filter((section) => section.id !== 'command')
         .map((section) => ({
           id: section.id,
@@ -266,13 +353,26 @@ export function PermissionCard({ pending, blocked, submitting, onReply, allowFul
   const activePage =
     selectedPage === 'raw' || pages.some((page) => page.id === selectedPage)
       ? selectedPage
-      : (pages[0]?.id ?? null)
+      : docked
+        ? null
+        : (pages[0]?.id ?? null)
   const currentPage = pages.find((page) => page.id === activePage)
   usePendingCardBodySpace(panel, activePage)
-  const sourceChangeWait = pending.sourceChange?.wait
-  const waitingForExternalWriter = allowAutomaticWait && Boolean(sourceChangeWait)
+  const inlineDockedReason = docked && Boolean(reasonText)
+  const inlineDockedFields = docked && fields.length > 0 && fields.every((field) => field.previous === undefined)
+  const hasOverview = Boolean(
+    presentation.summary ||
+    description ||
+    fields.length ||
+    metadata.length ||
+    (!inlineDockedReason && reasonText) ||
+    commands.length
+  )
   const selectPage = (id: string): void => {
-    if (id === activePage) return
+    if (id === activePage) {
+      if (docked) setSelectedPage(null)
+      return
+    }
     setSelectedPage(id)
     // A previous long section must not leave the next section scrolled past its heading.
     if (panel.current) panel.current.scrollTop = 0
@@ -297,15 +397,20 @@ export function PermissionCard({ pending, blocked, submitting, onReply, allowFul
     </button>
   )
   if (waitingForExternalWriter) {
-    const blockerCount = sourceChangeWait?.blockers.length ?? 0
-    const blockerText = blockerCount > 1 ? `${blockerCount} 个会话` : '其他会话'
+    const blockerText = sourceChangeBlockerText(sourceChangeWait?.blockers ?? [])
     return (
-      <div className="work-permission work-permission--waiting" aria-labelledby={titleId}>
-        <header className="work-permission__header">
-          <Icon name="clock-outline" size={18} />
-          <h3 id={titleId}>源码保护</h3>
-          <span className="work-permission__state">自动继续</span>
-        </header>
+      <div
+        className={`work-permission work-permission--waiting${docked ? ' work-permission--docked' : ''}`}
+        aria-label={docked ? '源码保护' : undefined}
+        aria-labelledby={docked ? undefined : titleId}
+      >
+        {!docked ? (
+          <header className="work-permission__header">
+            <Icon name="clock-outline" size={18} />
+            <h3 id={titleId}>源码保护</h3>
+            <span className="work-permission__state">自动继续</span>
+          </header>
+        ) : null}
         <div className="work-permission__wait" role="status" aria-live="polite">
           <Icon name="sync" size={15} />
           <span>正在等待 {blockerText} 结束，完成后自动复核并继续。</span>
@@ -313,107 +418,119 @@ export function PermissionCard({ pending, blocked, submitting, onReply, allowFul
       </div>
     )
   }
+  const headingTitle = dockedSourceConflict ? `源码冲突 · ${presentation.title}` : presentation.title
   return (
-    <div className="work-permission" aria-labelledby={titleId}>
+    <div
+      className={`work-permission${docked ? ' work-permission--docked' : ''}`}
+      aria-labelledby={titleId}
+    >
       <header
         className={`work-permission__header${presentation.destructive ? ' is-destructive' : ''}`}
       >
         <Icon
           name={
-            presentation.destructive
-              ? 'trash'
-              : /^agent_(?:do_)?/.test(pending.toolName)
-                ? 'account-outline'
-                : presentation.kind === 'plugin'
-                  ? 'extensions'
-                  : presentation.kind === 'management'
-                    ? pending.toolName.startsWith('knowledge_')
-                      ? 'book-open'
-                      : pending.toolName.startsWith('skill_')
-                        ? 'package-variant-closed'
-                        : pending.toolName.startsWith('cron_')
-                          ? 'clock-outline'
-                          : pending.toolName.startsWith('mcp_')
-                            ? 'plug'
-                            : 'extensions'
-                    : 'shield'
+            dockedSourceConflict
+              ? 'alert-circle'
+              : presentation.destructive
+                ? 'trash'
+                : /^agent_(?:do_)?/.test(pending.toolName)
+                  ? 'account-outline'
+                  : presentation.kind === 'plugin'
+                    ? 'extensions'
+                    : presentation.kind === 'management'
+                      ? pending.toolName.startsWith('knowledge_')
+                        ? 'book-open'
+                        : pending.toolName.startsWith('skill_')
+                          ? 'package-variant-closed'
+                          : pending.toolName.startsWith('cron_')
+                            ? 'clock-outline'
+                            : pending.toolName.startsWith('mcp_')
+                              ? 'plug'
+                              : 'extensions'
+                      : 'shield'
           }
           size={18}
         />
-        <h3 id={titleId}>{presentation.title}</h3>
+        <h3 id={titleId}>{headingTitle}</h3>
+        {inlineDockedReason ? (
+          <p
+            className={`work-permission__reason${dockedSourceConflict || presentation.destructive ? ' work-permission__reason--neutral' : ''}`}
+            title={reasonText}
+          >
+            {reasonText}
+          </p>
+        ) : null}
         {!pages.length ? rawButton : null}
       </header>
-      <div className="work-permission__overview">
-        {presentation.summary ? (
-          <p className="work-permission__summary">{presentation.summary}</p>
-        ) : null}
-        {description ? <p className="work-permission__description">{description.value}</p> : null}
-        {fields.length ? (
-          <dl className="work-permission__fields">
-            {fields.map((field, index) => (
-              <div className="work-permission__field" key={field.label + index}>
-                <dt>{field.label}</dt>
-                <dd>
-                  {field.previous !== undefined ? (
-                    <span className="work-permission__previous">
-                      <span>原值</span>
-                      {field.label === '模型' ? modelLabel(field.previous) : field.previous}
-                    </span>
-                  ) : null}
-                  <span>{field.label === '模型' ? modelLabel(field.value) : field.value}</span>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
-        {metadata.length ? (
-          <dl className="work-permission__metadata">
-            {metadata.map((field) => (
-              <div key={field.label}>
-                <dt>{field.label}</dt>
-                <dd title={field.value}>
-                  {field.label === '模型' ? modelLabel(field.value) : field.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
-        {presentation.reason ? (
-          <p className="work-permission__reason">{presentation.reason}</p>
-        ) : null}
-        {commands.map((section) => (
-          <pre className="work-permission__command" aria-label={section.label} key={section.id}>
-            {section.text}
-          </pre>
-        ))}
-      </div>
+      {hasOverview ? (
+        <div className="work-permission__overview">
+          {presentation.summary ? (
+            <p className="work-permission__summary">{presentation.summary}</p>
+          ) : null}
+          {description ? <p className="work-permission__description">{description.value}</p> : null}
+          {fields.length ? (
+            <dl className={`work-permission__fields${inlineDockedFields ? ' work-permission__fields--inline' : ''}`}>
+              {fields.map((field, index) => (
+                <div className="work-permission__field" key={field.label + index}>
+                  <dt>{field.label}</dt>
+                  <dd>
+                    {field.previous !== undefined ? (
+                      <span className="work-permission__previous">
+                        <span>原值</span>
+                        {field.label === '模型' ? modelLabel(field.previous) : field.previous}
+                      </span>
+                    ) : null}
+                    <span>{field.label === '模型' ? modelLabel(field.value) : field.value}</span>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {metadata.length ? (
+            <dl className="work-permission__metadata">
+              {metadata.map((field) => (
+                <div key={field.label}>
+                  <dt>{field.label}</dt>
+                  <dd title={field.value}>
+                    {field.label === '模型' ? modelLabel(field.value) : field.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {!inlineDockedReason && reasonText ? (
+            <p className="work-permission__reason">{reasonText}</p>
+          ) : null}
+          {commands.map((section) => (
+            <pre className="work-permission__command" aria-label={section.label} key={section.id}>
+              {section.text}
+            </pre>
+          ))}
+        </div>
+      ) : null}
 
       {pages.length || activePage === 'raw' ? (
         <div className="work-permission__inspector">
           {pages.length ? (
             <div className="work-permission__detailbar" role="group" aria-label="配置详情">
-              {pages.length ? (
-                <div className="work-permission__segments">
-                  {pages.map((page) => (
-                    <button
-                      type="button"
-                      key={page.id}
-                      aria-label={page.label}
-                      aria-expanded={activePage === page.id}
-                      aria-controls={panelId}
-                      className={activePage === page.id ? 'is-selected' : ''}
-                      onClick={() => selectPage(page.id)}
-                    >
-                      {page.label}
-                      {page.count !== undefined ? (
-                        <span aria-hidden="true">{page.count}</span>
-                      ) : null}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <span className="work-permission__detailbar-label">操作详情</span>
-              )}
+              <div className="work-permission__segments">
+                {pages.map((page) => (
+                  <button
+                    type="button"
+                    key={page.id}
+                    aria-label={page.label}
+                    aria-expanded={activePage === page.id}
+                    aria-controls={panelId}
+                    className={activePage === page.id ? 'is-selected' : ''}
+                    onClick={() => selectPage(page.id)}
+                  >
+                    {page.label}
+                    {page.count !== undefined ? (
+                      <span aria-hidden="true">{page.count}</span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
               {rawButton}
             </div>
           ) : null}
@@ -464,18 +581,21 @@ export function PermissionCard({ pending, blocked, submitting, onReply, allowFul
           </button>
         ) : null}
         <div className="work-permission__decisions">
-          {options.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              className={`btn${option.value === 'approved' ? (presentation.destructive ? ' btn--danger' : ' btn--primary') : ''}`}
-              disabled={blocked}
-              title={option.description}
-              onClick={() => onReply([option.value])}
-            >
-              {option.value === 'approved' ? presentation.confirmLabel : option.label}
-            </button>
-          ))}
+          {options.map((option) => {
+            const primaryChoice = option.value === 'approved' || (dockedSourceConflict && option.value === 'recheck')
+            return (
+              <button
+                key={option.value}
+                type="button"
+                className={`btn${primaryChoice ? (presentation.destructive && option.value === 'approved' ? ' btn--danger' : ' btn--primary') : ''}`}
+                disabled={blocked}
+                title={dockedSourceConflict ? dockedSourceChangeOptionTitle(option.description) : option.description}
+                onClick={() => onReply([option.value])}
+              >
+                {option.value === 'approved' ? presentation.confirmLabel : option.label}
+              </button>
+            )
+          })}
         </div>
       </footer>
     </div>

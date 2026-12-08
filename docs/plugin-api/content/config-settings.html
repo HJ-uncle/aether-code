@@ -1,0 +1,175 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>Aether 桌面设置面板的五大分组、17 个内置分区与快速检索过滤语法</li>
+    <li>文件与搜索排除规则、快捷键定制（含负向解绑）、离线引擎导入与多实例启动</li>
+    <li><code>AE.md</code> 与 <code>AGENTS.md</code> 等分层项目指令文件的查找优先级、合并顺序与热读取机制</li>
+    <li>项目配置与插件事件钩子的职责边界</li>
+  </ul>
+</div>
+
+<p>桌面端设置面板汇集了日常工作区偏好、模型与扩展管理以及安全选项；而分层项目指令文件则负责向 AI 传递团队编码约定与任务背景。两者配合使用，可以让个人交互习惯与项目协作规范清晰分离。</p>
+
+<h2 id="settings-structure">设置面板五大分组与 17 个内置分区</h2>
+<p>Aether 桌面设置按使用频率与职责划分为五大分组，共包含 17 个内置分区。已安装的 Aether 插件如果声明了自定义配置项，也会在「高级」分组下方自动追加独立的插件设置分区。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>分组</th>
+      <th>内置分区（共 17 个）</th>
+      <th>主要覆盖内容</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>基础</code></td>
+      <td>账号、引擎管理、外观</td>
+      <td>登录态与账户信息、引擎连接与离线包导入、深浅主题与强调色切换</td>
+    </tr>
+    <tr>
+      <td><code>文本编辑器</code></td>
+      <td>编辑器、终端</td>
+      <td>代码字体、缩进、换行与编辑器行为，以及内置终端的外观和 Shell 偏好</td>
+    </tr>
+    <tr>
+      <td><code>工作区</code></td>
+      <td>模型、文件、搜索、键盘</td>
+      <td>默认模型选择、文件排除与保存行为、全局检索排除规则、快捷键绑定</td>
+    </tr>
+    <tr>
+      <td><code>功能</code></td>
+      <td>源代码管理、浏览器</td>
+      <td>Git 变更视图与提交辅助偏好、内置预览浏览器相关行为</td>
+    </tr>
+    <tr>
+      <td><code>高级</code></td>
+      <td>安全、代码图、MCP、技能、知识库、记忆（及已安装插件的独立分区）</td>
+      <td>会话安全模式、代码索引、MCP 服务、Skills 启停、资料库与长期记忆管理</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="settings-search-filters">设置检索过滤语法</h3>
+<p>设置面板顶部的搜索框既支持按名称或描述模糊查找，也支持使用前缀过滤器快速定位目标配置项：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>过滤前缀</th>
+      <th>作用</th>
+      <th>示例</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>@modified</code></td>
+      <td>仅显示当前已被修改、偏离默认值的设置项</td>
+      <td><code>@modified</code></td>
+    </tr>
+    <tr>
+      <td><code>@user</code></td>
+      <td>仅筛选用户级作用域的配置项</td>
+      <td><code>@user 字体</code></td>
+    </tr>
+    <tr>
+      <td><code>@workspace</code></td>
+      <td>仅筛选当前工作区级作用域的配置项</td>
+      <td><code>@workspace exclude</code></td>
+    </tr>
+    <tr>
+      <td><code>@id:&lt;标识&gt;</code></td>
+      <td>按配置项的唯一标识精确匹配</td>
+      <td><code>@id:files.exclude</code></td>
+    </tr>
+    <tr>
+      <td><code>@tag:&lt;标签&gt;</code></td>
+      <td>按预设分类标签过滤相关设置</td>
+      <td><code>@tag:security</code></td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="common-settings">常见工作区设置与运行边界</h2>
+
+<h3 id="exclude-patterns">文件与搜索排除规则</h3>
+<p><code>files.exclude</code>（控制资源管理器与文件浏览的隐藏模式）与 <code>search.exclude</code>（控制全局文本检索跳过路径）均支持<strong>用户级</strong>与<strong>工作区级</strong>两层配置。你可以把跨项目通用的系统临时目录放在用户级，把特定仓库的编译产物或快照目录配置在工作区级：</p>
+
+<pre><code class="language-json">{
+  "files.exclude": {
+    "**/.git": true,
+    "**/.DS_Store": true,
+    "**/dist": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/coverage": true,
+    "**/*.min.js": true
+  }
+}</code></pre>
+
+<h3 id="keybindings">快捷键定制与负向解绑</h3>
+<p>在「工作区 → 键盘」中，自定义快捷键遵循 <code>{ "key", "command", "when" }</code> 结构，其中 <code>when</code> 为可选的上下文条件表达式。若希望移除某条内置绑定（避免与系统或编辑器习惯冲突），可在 <code>command</code> 名称前加上负号 <code>-</code> 声明负向解绑规则：</p>
+
+<pre><code class="language-json">[
+  {
+    "key": "ctrl+shift+k",
+    "command": "-editor.action.deleteLines"
+  },
+  {
+    "key": "ctrl+alt+r",
+    "command": "workbench.action.reloadWindow",
+    "when": "editorTextFocus"
+  }
+]</code></pre>
+
+<h3 id="engine-and-instances">引擎管理与多实例运行</h3>
+<p>在离线或受控内网环境中，你可以打开「基础 → 引擎管理」，直接从本地磁盘导入 <code>.tgz</code> 格式的离线引擎包完成更新或版本切换，无需连接外部包仓库。</p>
+<p>桌面端默认使用单实例锁避免多窗口争抢状态。如果你需要同时打开多个相互隔离的桌面工作环境（例如同时连接不同引擎实例或隔离窗口状态），可以在命令行启动时传入 <code>--new-instance</code> 或指定具名实例标识 <code>--aether-instance=&lt;id&gt;</code>：</p>
+
+<pre><code class="language-bash"># 启动一个新的独立桌面实例
+aether --new-instance
+
+# 启动带有独立标识的命名实例，便于反复复用同一组窗口状态
+aether --aether-instance=review-sandbox</code></pre>
+
+<div class="callout">
+  <p class="callout__title">提示</p>
+  <p>Aether 桌面端内置的 TypeScript 语言服务（LSP）会在打开相关项目时自动按需启动，无需在设置面板中手动开启。此外，当前版本不提供独立的应用内网络代理配置界面，也不包含遥测开关。</p>
+</div>
+
+<h2 id="instruction-files">分层项目指令文件（AE.md / AGENTS.md）</h2>
+<p>项目指令文件用于以自然语言向 AI 阐明仓库架构、构建测试命令、代码风格和禁忌事项。只要 <code>projectConfigMode</code> 不为 <code>disabled</code>（即 <code>trusted</code> 或 <code>instructions-only</code> 模式，见 <a href="config-hierarchy.html">配置文件与生效优先级</a>），Aether 就会自动收集并注入这些指令。</p>
+
+<h3 id="instruction-precedence">单目录查找优先级</h3>
+<p>在同一目录内，Aether 按以下优先级由高到低选择生效的指令文件：</p>
+<ol>
+  <li><code>AE.override.md</code>：最高优先级，适合存放个人临时覆盖规则（通常可加入 <code>.gitignore</code>，避免污染团队公共配置）。</li>
+  <li><code>AE.md</code>：项目标准指令文件，推荐纳入版本控制供团队共享。</li>
+  <li><strong>后备文件名</strong>：当目录中不存在 <code>AE.override.md</code> 与 <code>AE.md</code> 时，默认依次兼容 <code>AGENTS.md</code>、<code>.agents.md</code>、<code>CLAUDE.md</code> 及其各自的 <code>.override.md</code> 覆盖变体（如 <code>AGENTS.override.md</code>）。后备清单可通过 <code>.ae/aether.json</code> 中的 <code>projectDocFallbackFilenames</code> 自定义。</li>
+</ol>
+
+<h3 id="instruction-merge">多层级合并顺序与热读取</h3>
+<p>在跨目录组织复杂仓库（如 Monorepo）时，Aether 会按「由外到内、逐步细化」的顺序将多份指令叠加提供给模型：</p>
+<ol>
+  <li>用户全局目录 <code>~/.aether/</code> 下的指令文件（个人跨项目通用要求）；</li>
+  <li>项目 <code>.ae/</code> 目录与工作区根目录下的指令文件（仓库级架构与工程约定）；</li>
+  <li>当前工作子目录路径沿线的指令文件（模块级专属规范）。</li>
+</ol>
+<p>合并后的指令总字节数受 <code>projectDocMaxBytes</code> 限制，默认为 <strong>32 KB</strong>。超过上限时应精简冗长说明或拆分为按需加载的技能（见 <a href="ext-skills.html">Skills 技能与热重载</a>）。</p>
+<p>Aether 在<strong>每次对话请求前都会热读取</strong>指令文件的最新内容——你在编辑器中修改并保存 <code>AE.md</code> 或 <code>AGENTS.md</code> 后，下一轮对话立即生效，无需重启应用或新建会话。</p>
+
+<pre><code class="language-markdown"># 团队工程约定
+
+## 必跑验证
+- 修改业务逻辑后运行单元测试与类型检查。
+- 涉及公共接口调整时同步更新对应参考文档。
+
+## 编码边界
+- 不直接硬编码主题颜色，统一使用设计令牌变量。
+- 不要在未确认的情况下删除用户既有数据文件。</code></pre>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意</p>
+  <p>Aether <strong>不支持</strong>在项目配置文件或指令文件中编写任意 Shell Hook 脚本（例如在工具执行前后隐式运行未授权的本地命令）。如果你需要监听会话生命周期、拦截工具调用或运行受控后台自动化逻辑，请使用带显式权限声明的 Aether 插件，参见 <a href="events.html">事件与后台任务</a> 与 <a href="permissions.html">权限管理</a>。</p>
+</div>

@@ -13,7 +13,7 @@
 | Agent、工具配置、技能、MCP、知识库、记忆与权限 | [工具配置与资源](docs/tool-profiles.md) |
 | 浏览器操作、AI 归属、停止与故障恢复 | [浏览器工作流](docs/browser-workflow-reliability.md) |
 | 默认只读预览、Office 限制与编辑器基础设施 | [编辑器与预览边界](docs/editor-code-oss.md) |
-| 插件公开能力与例子 | [插件 HTML 参考](docs/plugin-api/content/overview.html) |
+| 离线文档中心（快速上手、模型、配置、能力扩展与插件 API） | [Aether 文档中心](docs/plugin-api/content/learn.html) · [插件参考](docs/plugin-api/content/overview.html) |
 | 开发约定、测试和临时文件管理 | [AGENTS.md](AGENTS.md) |
 
 ## 当前功能
@@ -100,9 +100,9 @@ python -m venv .venv
 
 Git 面板、本地终端和本机引擎也可以使用安装包里的 Git。已在 PATH 选定 Git 时，优先使用该版本；没有可用的本机 Git 时，回退到随包的 MinGit。可离线建仓、查看差异、暂存和提交；访问远端时仍使用自己的账号或 SSH 密钥。Aether 不会修改系统 PATH。
 
-## 插件文档
+## 离线文档中心与插件文档
 
-公开 API 唯一内容源是 `docs/plugin-api/content/*.html`，导航是 `docs/plugin-api/pages.mjs`。插件可贡献页面、导航、工作区、服务、命令、菜单、视图、状态栏、设置等；支持范围、权限和限制以 HTML 参考为准。
+公开静态文档唯一内容源是 `docs/plugin-api/content/*.html`，顶部分栏与页面导航在 `docs/plugin-api/pages.mjs`（包含「快速上手」「模型」「配置」「能力扩展」「Aether 插件」五个分栏）。插件可贡献页面、导航、工作区、服务、命令、菜单、视图、状态栏、设置等；支持范围、权限和限制以 HTML 参考为准。
 
 ```bash
 npm run docs:dev
@@ -111,7 +111,7 @@ npm run docs:build
 npm run docs:test
 ```
 
-构建后可离线打开 `docs/plugin-api/dist/index.html`，不要手改生成产物。修改受监控实现后先人工审阅文档与实际行为，再运行 `npm run docs:review`；不能以自动更新快照代替审阅。详见[维护说明](docs/plugin-api/maintenance.html)。
+构建后可离线打开 `docs/plugin-api/dist/index.html`（插件 API 概览位于 `docs/plugin-api/dist/plugin-overview.html`），不要手改生成产物。修改受监控实现后先人工审阅文档与实际行为，再运行 `npm run docs:review`；不能以自动更新快照代替审阅。详见[维护说明](docs/plugin-api/maintenance.html)。
 
 ## 构建与测试
 

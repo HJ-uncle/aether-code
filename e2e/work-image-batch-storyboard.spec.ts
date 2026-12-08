@@ -693,18 +693,18 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(detailRow(details, '本轮 Token').locator('span')).toHaveAttribute('title', /可能包含估算/)
     await shot(w, '03-three-complete')
     await blank(w)
-    stage = '三张独立图没有父线，尝试第四张不会通知上游；查看器按实际来源翻页'
+    stage = '四张独立图突破三张限制按顺序连续出图且没有父线；查看器按实际来源翻页'
     await send(w, requests.independent)
     const independent = await collect(w, seq.runId)
-    expect(independent.items).toHaveLength(3)
-    for (const n of [1, 2, 3]) await wire('independent', n, [])
-    expect(upstream.wires.filter((r) => r.scenario === 'independent')).toHaveLength(3)
-    if (upstream.attempts.some((a) => a.id === 'scene-independent-fourth'))
-      expect(upstream.results.find((r) => r.id === 'scene-independent-fourth')?.text).toMatch(
-        /3|三/
-      )
+    expect(independent.items).toHaveLength(4)
+    expect(independent.items.map((item) => item.imageFrame?.index)).toEqual([1, 2, 3, 4])
+    for (const n of [1, 2, 3, 4]) await wire('independent', n, [])
+    expect(upstream.wires.filter((r) => r.scenario === 'independent')).toHaveLength(4)
+    for (const [i, item] of independent.items.entries()) {
+      await fetchFile(w, session, fixture, independent, item, source('independent', i + 1))
+    }
     await expect.poll(() => arrowLinks(w)).toEqual(links)
-    await expect(tiles(w, 'image')).toHaveCount(7)
+    await expect(tiles(w, 'image')).toHaveCount(8)
     await navigate(w, seq.items, independent.items[0])
     // Enter through the conversation itself. The original from the previous turn is also part of this four-picture lineage.
     const dialog = (item: FinalResultItem): Locator =>
@@ -798,7 +798,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
       )
       .click()
     await showCanvas(restored)
-    await expect(tiles(restored, 'image')).toHaveCount(8)
+    await expect(tiles(restored, 'image')).toHaveCount(9)
     await expect(unfinished(restored)).toHaveCount(0)
     await expect(place(restored, 2, 'failed')).toBeVisible()
     await expect(place(restored, 3, 'skipped')).toHaveCount(0)
@@ -1289,7 +1289,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
           storage: 'isolated SQLite',
           upstream: 'loopback HTTP',
           userMessagesInSequence: 1,
-          batchMaximum: 3,
+          uncappedBatchFrames: independent.items.length,
           directTwoFramePrompts: directPrompts,
           perFrameReferences: upstream.wires,
           sequenceSlots: slots,

@@ -270,8 +270,11 @@ try {
       `Install the paired engine's development dependencies before contract checking: ${error.message}`
     )
   }
-  const { pages } = await import(pathToFileURL(path.join(site, 'pages.mjs')).href)
+  const { pages, sections } = await import(pathToFileURL(path.join(site, 'pages.mjs')).href)
+  assert.ok(Array.isArray(sections) && sections.length, 'pages.mjs must export a nonempty sections array')
   assert.ok(Array.isArray(pages) && pages.length, 'pages.mjs must export a nonempty pages array')
+  const sectionIds = new Set(sections.map((section) => section.id))
+  assert.equal(sectionIds.size, sections.length, 'Duplicate section IDs')
   const expectedPages = [
     'overview',
     'manifest',
@@ -284,8 +287,8 @@ try {
   ]
   for (const id of expectedPages)
     assert.ok(
-      pages.some((page) => page.id === id),
-      `Missing reference page ${id}`
+      pages.some((page) => page.id === id && page.section === 'plugins'),
+      `Missing plugin reference page ${id}`
     )
   assert.equal(new Set(pages.map((page) => page.id)).size, pages.length, 'Duplicate page IDs')
   assert.equal(
@@ -293,13 +296,32 @@ try {
     pages.length,
     'Duplicate page output files'
   )
+  for (const section of sections) {
+    assert.ok(
+      pages.some((page) => page.section === section.id && page.file === section.homeFile),
+      `Section ${section.id} homeFile ${section.homeFile} must match a page in the same section`
+    )
+  }
   const documents = new Map(),
     byOutput = new Map(),
     examples = []
+  let totalJsonBlocks = 0
   const text = (node) =>
     node.nodeName === '#text' ? node.value : (node.childNodes ?? []).map(text).join('')
   const attr = (node, name) => node.attrs?.find((item) => item.name === name)?.value
+  const classList = (node) => (attr(node, 'class') ?? '').trim().split(/\s+/).filter(Boolean)
+  const displayUnits = (value) =>
+    [...value].reduce((sum, ch) => sum + (/[\x00-\x7f]/.test(ch) ? 0.55 : 1), 0)
+  const stylesSource = read(path.join(site, 'assets/styles.css'))
+  const rawStyleColors = stylesSource.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\s*\(|\bhsla?\s*\(/g) ?? []
+  assert.deepEqual(
+    rawStyleColors,
+    [],
+    `assets/styles.css must reference tokens from assets/tokens.css instead of raw colors: ${rawStyleColors.join(', ')}`
+  )
+  const layoutViolations = []
   for (const page of pages) {
+    assert.ok(sectionIds.has(page.section), `Page ${page.id} references unknown section ${page.section}`)
     assert.match(page.id, /^[a-z][a-z0-9-]*$/, 'Unsafe page ID')
     assert.match(page.file, /^[a-z][a-z0-9-]*\.html$/, 'Public pages must live at the output root')
     const relative = `content/${page.id}.html`,
@@ -312,6 +334,20 @@ try {
       /ai-agent-engine|\.e2e-tmp|\/api\/v\d|scripts\/(?:diagnostics|plugin)|src\/(?:plugins|renderer|main|shared)|[A-Z]:[\\/](?:dev|web)[\\/]|\bHTTP\s+API\b|\b(?:GET|POST|PUT|PATCH|DELETE)\s+\/(?:plugins|api)\b/i,
       `Internal engine paths/HTTP API leaked into ${relative}`
     )
+    let consecutiveParagraphs = 0
+    for (const child of parsed.childNodes ?? []) {
+      if (child.nodeName === '#text' && !child.value.trim()) continue
+      if (child.tagName === 'p') {
+        consecutiveParagraphs++
+        if (consecutiveParagraphs > 2) {
+          layoutViolations.push(
+            `${relative}: ${consecutiveParagraphs} consecutive top-level <p> blocks (max 2); break into list or callout: "${text(child).replace(/\s+/g, ' ').trim().slice(0, 36)}..."`
+          )
+        }
+      } else {
+        consecutiveParagraphs = 0
+      }
+    }
     const document = {
       ...page,
       relative,
@@ -322,15 +358,103 @@ try {
       blocks: [],
       codes: []
     }
-    const visit = (node) => {
+    const visit = (node, ancestors = []) => {
       const id = attr(node, 'id')
       if (id) {
         assert.ok(!document.anchors.has(id), `${relative}: duplicate anchor #${id}`)
         document.anchors.add(id)
       }
+      if (node.tagName && attr(node, 'style') !== undefined) {
+        layoutViolations.push(`${relative}: inline style attribute is forbidden on <${node.tagName}>`)
+      }
+      if (node.tagName === 'p' && !ancestors.includes('td') && !ancestors.includes('th')) {
+        const plain = text(node).replace(/\s+/g, ' ').trim()
+        if (plain.length > 180) {
+          layoutViolations.push(
+            `${relative}: paragraph length ${plain.length} exceeds 180 chars: "${plain.slice(0, 40)}..."`
+          )
+        }
+      }
       if (['h2', 'h3'].includes(node.tagName)) {
         assert.ok(id, `${relative}: heading requires an explicit id: ${text(node)}`)
-        document.headings.push({ id, text: text(node).trim() })
+        const headingText = text(node).replace(/\s+/g, ' ').trim()
+        document.headings.push({ id, text: headingText })
+        if (displayUnits(headingText) > 28) {
+          layoutViolations.push(
+            `${relative}: <${node.tagName} id="${id}"> is too long for TOC (${displayUnits(headingText).toFixed(1)} > 28 units): "${headingText}"`
+          )
+        }
+        const longToken = headingText.match(/[A-Za-z0-9_]{18,}/)
+        if (longToken) {
+          layoutViolations.push(
+            `${relative}: <${node.tagName} id="${id}"> contains long unbreakable token "${longToken[0]}" (max 17 chars); move identifier into body text`
+          )
+        }
+      }
+      if (node.tagName === 'table') {
+        let maxCols = 0
+        const scanTable = (item) => {
+          if (item.tagName === 'tr') {
+            const cols = (item.childNodes ?? []).filter(
+              (cell) => cell.tagName === 'th' || cell.tagName === 'td'
+            ).length
+            if (cols > maxCols) maxCols = cols
+          }
+          if (item.tagName === 'th') {
+            const headerText = text(item).replace(/\s+/g, ' ').trim()
+            if (displayUnits(headerText) > 12) {
+              layoutViolations.push(
+                `${relative}: <th> "${headerText}" exceeds 12 display units; keep headers concise and move details into preceding text`
+              )
+            }
+          }
+          for (const child of item.childNodes ?? []) scanTable(child)
+        }
+        scanTable(node)
+        if (maxCols > 5) {
+          layoutViolations.push(`${relative}: table has ${maxCols} columns (max 5)`)
+        }
+      }
+      const classes = node.tagName ? classList(node) : []
+      if (classes.includes('learn-card')) {
+        const items = []
+        const collectItems = (item) => {
+          if (item.tagName === 'li') items.push(text(item).replace(/\s+/g, ' ').trim())
+          for (const child of item.childNodes ?? []) collectItems(child)
+        }
+        collectItems(node)
+        if (items.length < 3 || items.length > 6) {
+          layoutViolations.push(`${relative}: .learn-card must have 3-6 bullets (found ${items.length})`)
+        }
+        for (const item of items) {
+          if (item.length > 72) {
+            layoutViolations.push(
+              `${relative}: .learn-card bullet exceeds 72 chars (${item.length}): "${item.slice(0, 36)}..."`
+            )
+          }
+        }
+      }
+      if (classes.includes('card-grid')) {
+        const cards = (node.childNodes ?? []).filter((child) => child.tagName)
+        if (cards.length < 2 || cards.length > 6) {
+          layoutViolations.push(`${relative}: .card-grid must contain 2-6 cards (found ${cards.length})`)
+        }
+        for (const card of cards) {
+          for (const child of card.childNodes ?? []) {
+            if (!child.tagName) continue
+            const childClasses = classList(child)
+            const plain = text(child).replace(/\s+/g, ' ').trim()
+            if (childClasses.includes('feature-card__eyebrow') && plain.length > 12) {
+              layoutViolations.push(`${relative}: card eyebrow exceeds 12 chars: "${plain}"`)
+            }
+            if (childClasses.includes('feature-card__title') && plain.length > 20) {
+              layoutViolations.push(`${relative}: card title exceeds 20 chars: "${plain}"`)
+            }
+            if (childClasses.includes('feature-card__desc') && plain.length > 60) {
+              layoutViolations.push(`${relative}: card description exceeds 60 chars (${plain.length}): "${plain}"`)
+            }
+          }
+        }
       }
       if (node.tagName === 'a' && attr(node, 'href') !== undefined)
         document.links.push(attr(node, 'href'))
@@ -341,6 +465,11 @@ try {
       if (node.tagName === 'code') {
         const value = text(node)
         document.codes.push(value)
+        if (ancestors.includes('td') && !classes.includes('code-wrap') && value.trim().length > 36) {
+          layoutViolations.push(
+            `${relative}: table <code> "${value.trim()}" exceeds 36 chars without class="code-wrap"`
+          )
+        }
         const language =
           /(?:^|\s)language-([\w-]+)/.exec(attr(node, 'class') ?? '')?.[1] ??
           attr(node, 'data-language')
@@ -353,17 +482,28 @@ try {
           }
           if (language === 'json') {
             block.value = JSON.parse(value)
-            examples.push(block)
+            totalJsonBlocks++
+            if (page.section === 'plugins') examples.push(block)
           }
           document.blocks.push(block)
         }
       }
-      for (const child of node.childNodes ?? []) visit(child)
+      const nextAncestors = node.tagName ? [...ancestors, node.tagName] : ancestors
+      for (const child of node.childNodes ?? []) visit(child, nextAncestors)
     }
     visit(parsed)
     documents.set(page.id, document)
     byOutput.set(page.file, document)
   }
+  assert.deepEqual(
+    layoutViolations,
+    [],
+    `Typography/layout standards violated:\n${layoutViolations.join('\n')}`
+  )
+  checked('Typography & layout standards (paragraphs, tables, TOC, cards, tokens)', {
+    pages: documents.size,
+    rawStyleColors: rawStyleColors.length
+  })
   let links = 0
   for (const document of documents.values()) {
     for (const href of document.links) {
@@ -391,19 +531,23 @@ try {
       }
       links++
     }
-    for (const block of document.blocks)
-      if (
-        record(block.value) &&
-        block.value.apiVersion !== undefined &&
-        block.value.runtime !== undefined &&
-        block.value.tools !== undefined
-      )
-        block.files = projectFiles(block, document.blocks)
+    if (document.section === 'plugins') {
+      for (const block of document.blocks)
+        if (
+          record(block.value) &&
+          block.value.apiVersion !== undefined &&
+          block.value.runtime !== undefined &&
+          block.value.tools !== undefined
+        )
+          block.files = projectFiles(block, document.blocks)
+    }
   }
   checked('HTML source, anchors, local links and strict JSON', {
+    sections: sections.length,
     pages: documents.size,
     links,
-    jsonBlocks: examples.length
+    jsonBlocks: totalJsonBlocks,
+    pluginJsonBlocks: examples.length
   })
   const initialSources = sourceFingerprints(),
     initialDocuments = documentFingerprints()

@@ -75,11 +75,13 @@ export function imageInputsForItem(result: FinalResult, item: FinalResultItem): 
 export function normalizeFinalResult(value: unknown): FinalResult | undefined {
   if (!record(value) || value.schemaVersion !== 1 || !identity(value.sessionId) || !identity(value.turnId) ||
     !identity(value.runId) || !identity(value.assistantMessageId) || typeof value.text !== 'string' ||
-    !Array.isArray(value.items) || value.items.length > 64 || typeof value.publishedAt !== 'number' ||
+    !Array.isArray(value.items) || typeof value.publishedAt !== 'number' ||
     !Number.isFinite(value.publishedAt) || value.publishedAt <= 0) return undefined
   const ids = new Set<string>(), assets = new Set<string>(), indices = new Set<number>()
+  const maxInputsPerFrame = 4
   const parse = (entries: unknown[], inputs = false): FinalResultItem[] | undefined => {
     const items: FinalResultItem[] = []
+    let unframedCount = 0
     for (const item of entries) {
       if (!record(item) || !identity(item.id) || !identity(item.assetId) || !identity(item.name) || !identity(item.path) ||
         !identity(item.mimeType) || !/^[a-z\d.+-]+\/[a-z\d.+-]+$/i.test(item.mimeType) ||
@@ -98,10 +100,13 @@ export function normalizeFinalResult(value: unknown): FinalResult | undefined {
       if (item.imageFrame !== undefined) {
         const f = item.imageFrame
         if (!record(f) || inputs || item.kind !== 'image' || value.presentation !== 'generated-image' ||
-          typeof f.index !== 'number' || !Number.isInteger(f.index) || f.index < 1 || f.index > 3 || indices.has(f.index) ||
+          typeof f.index !== 'number' || !Number.isSafeInteger(f.index) || f.index < 1 || indices.has(f.index) ||
           typeof f.prompt !== 'string' || !f.prompt.trim() || f.prompt.length > 32000 || !Array.isArray(f.inputAssetIds) ||
-          f.inputAssetIds.length > 4 || !f.inputAssetIds.every(identity) || new Set(f.inputAssetIds).size !== f.inputAssetIds.length) return undefined
+          f.inputAssetIds.length > maxInputsPerFrame || !f.inputAssetIds.every(identity) || new Set(f.inputAssetIds).size !== f.inputAssetIds.length) return undefined
         indices.add(f.index); imageFrame = { index: f.index, prompt: f.prompt, inputAssetIds: [...f.inputAssetIds] }
+      } else if (!inputs) {
+        unframedCount += 1
+        if (unframedCount > 64) return undefined
       }
       if (inputs && item.kind !== 'image') return undefined
       if (item.mediaAssetId !== undefined && !identity(item.mediaAssetId)) return undefined
@@ -128,7 +133,8 @@ export function normalizeFinalResult(value: unknown): FinalResult | undefined {
   const items = parse(value.items)
   if (!items) return undefined
   const rawInputs = value.imageInputs
-  if (rawInputs !== undefined && (value.presentation !== 'generated-image' || !Array.isArray(rawInputs) || rawInputs.length > (indices.size ? 12 : 4))) return undefined
+  const maxInputs = indices.size ? Math.max(12, indices.size * maxInputsPerFrame) : maxInputsPerFrame
+  if (rawInputs !== undefined && (value.presentation !== 'generated-image' || !Array.isArray(rawInputs) || rawInputs.length > maxInputs)) return undefined
   const imageInputs = Array.isArray(rawInputs) ? parse(rawInputs, true) : undefined
   if (rawInputs !== undefined && !imageInputs) return undefined
   const pool = new Set(imageInputs?.map(i => i.assetId))

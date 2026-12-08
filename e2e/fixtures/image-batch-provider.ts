@@ -8,7 +8,7 @@ export const batchChat = 'fixture-storyboard-chat',
 export const requests = {
   seed: '先画一张老人站在木桥上手持可乐的图。',
   sequence: '再出三个连贯动作：老人放下可乐，接着直起身，最后向镜头走来。请一次发给我。',
-  independent: '再画四张彼此独立的四季风景，每张不参考上一张；这一批先出能出的。',
+  independent: '再画四张彼此独立的四季风景，每张不参考上一张，四张全部按顺序生成。',
   failure: '出三个连贯画面，第一张爷爷招手，第二张向右转，第三张走到树旁。',
   direct: '参考上一张图，老人把可乐放下，然后走过来，两个画面。',
   branch: '把这两张参考图中的老人和春天的原野合在一张新的画面里。'
@@ -252,7 +252,7 @@ export async function storyboardProvider(): Promise<StoryboardProvider> {
           done = (v: string): boolean => tools.some((t) => t.tool_call_id === v)
         if (!done(id)) {
           if (slots.includes('generate_image')) {
-            const frames = scenes[scenario].slice(0, 3).map((prompt, n) => ({
+            const frames = scenes[scenario].map((prompt, n) => ({
               prompt,
               ...(scenario === 'sequence' || (scenario === 'failure' && n > 0)
                 ? { useLastImage: true }
@@ -266,23 +266,14 @@ export async function storyboardProvider(): Promise<StoryboardProvider> {
           } else if (slots.includes('load_tools') && !done(id + '-load'))
             call = { id: id + '-load', name: 'load_tools', args: { names: ['generate_image'] } }
           else throw Error('Missing generate_image for ' + scenario)
-        } else if (
-          scenario === 'independent' &&
-          !done(id + '-fourth') &&
-          slots.includes('generate_image')
-        )
-          call = {
-            id: id + '-fourth',
-            name: 'generate_image',
-            args: { prompt: scenes.independent[3] }
-          }
+        }
         if (call) attempts.push({ scenario, id: call.id, tool: call.name })
       }
       const text =
         scenario === 'failure'
           ? '第一张已保留，第二张未能完成。'
           : scenario === 'independent'
-            ? '本批生成三张独立风景图。'
+            ? '四张独立风景图已按顺序生成。'
             : scenario === 'sequence'
               ? '三个连贯动作画面已完成。'
               : scenario

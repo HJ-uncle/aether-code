@@ -1,0 +1,205 @@
+<div class="learn-card">
+  <p class="learn-card__title">本页你将了解</p>
+  <ul>
+    <li>Aether 中的四类模型（<code>chat</code>、<code>image</code>、<code>video</code>、<code>audio</code>）及其自动归类规则。</li>
+    <li>五项媒体委派槽位如何自动选路与故障回退。</li>
+    <li>轻任务模型（Utility Model）真正接管的 4 项功能，以及常被误解的 2 项边界。</li>
+    <li>子代理模型的六级路由优先级、上下文窗口约束与并发上限控制。</li>
+  </ul>
+</div>
+
+<p>Aether 将对话推理与多模态创作拆分为清晰的模型职责：主对话模型负责理解需求、编排工具与代码协作，专用媒体模型承接图像、视频与音频任务，轻任务模型分担高频辅助工作，子代理则按独立路由规则运行。</p>
+
+<h2 id="model-kinds">四类模型（ModelKind）</h2>
+<p>平台按能力将模型连接划分为四种类别。不同类别在设置界面中对应各自的协议参数，并参与不同的调度槽位。</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>类别</th>
+      <th>核心职责</th>
+      <th>典型场景与自动归类规则</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>chat</code></td>
+      <td>主对话、代码分析、工具调用与编排调度</td>
+      <td>承担会话主脑、视觉理解（具备 <code>vision</code> 能力时）以及向媒体模型委派任务。添加连接时若未显式指定类别，除内置图像模型 ID 外均默认归为 <code>chat</code>。</td>
+    </tr>
+    <tr>
+      <td><code>image</code></td>
+      <td>独立图像生成与参考图编辑</td>
+      <td>生成单图、多图分镜或基于底图局部修改。若未显式指定类别，模型 ID 匹配 <code>gpt-image*</code>、<code>dall-e-2</code>、<code>dall-e-3</code> 或 <code>chatgpt-image-latest</code> 时自动识别为 <code>image</code>。</td>
+    </tr>
+    <tr>
+      <td><code>video</code></td>
+      <td>独立视频生成</td>
+      <td>支持图生视频、文生视频与首尾帧生视频等异步队列生成流程。</td>
+    </tr>
+    <tr>
+      <td><code>audio</code></td>
+      <td>独立音频合成、转写与音乐生成</td>
+      <td>按具体接入协议覆盖文本转语音（TTS）、音频转写以及文生音乐三类子能力。</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>关于各供应商与媒体协议的具体接入方式，参见<a href="models-providers.html">供应商与媒体模型接入</a>；多模态创作工作流参见<a href="multimedia.html">多模态创作与 AI 画布</a>。</p>
+
+<h2 id="media-slots">五项媒体委派槽位</h2>
+<p>在「设置 → 模型 → 按用途指派」中，Aether 维护 5 个独立的媒体委派槽位，分别决定主对话模型调用对应媒体工具时默认落到哪一个连接：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>槽位标识</th>
+      <th>用途名称</th>
+      <th>对应模型类别</th>
+      <th>说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>image</code></td>
+      <td>图像生成</td>
+      <td><code>image</code></td>
+      <td>文生图、参考图编辑与分镜批量出图。</td>
+    </tr>
+    <tr>
+      <td><code>video</code></td>
+      <td>视频生成</td>
+      <td><code>video</code></td>
+      <td>图生视频、文生视频与首尾帧生视频。</td>
+    </tr>
+    <tr>
+      <td><code>audio-tts</code></td>
+      <td>语音合成</td>
+      <td><code>audio</code></td>
+      <td>将脚本文案合成为自然语音。</td>
+    </tr>
+    <tr>
+      <td><code>audio-transcription</code></td>
+      <td>语音转写</td>
+      <td><code>audio</code></td>
+      <td>将录音或音频文件转写为文字。</td>
+    </tr>
+    <tr>
+      <td><code>audio-music</code></td>
+      <td>音乐生成</td>
+      <td><code>audio</code></td>
+      <td>根据风格描述与时长生成配乐或歌曲。</td>
+    </tr>
+  </tbody>
+</table>
+
+<p>媒体槽位的运行时调度遵循以下规则：</p>
+<ul>
+  <li><strong>默认自动选用</strong>：某个槽位未手动指派时，系统自动选用该能力下最早配置的可用连接。</li>
+  <li><strong>不可用时尝试回退</strong>：若已指派的默认连接暂时不可用（例如凭证失效或连接状态异常），系统会尝试回退到同一能力下的其他可用连接，确保创作链路尽量不中断。</li>
+</ul>
+
+<h2 id="utility-model">轻任务模型（Utility Model）的真实适用范围</h2>
+<p>在「设置 → 模型 → 按用途指派」中，你可以指定一个轻任务模型，用于把高频、低复杂度的辅助任务与昂贵的旗舰主模型解耦，从而降低延迟与调用成本。</p>
+<p>轻任务模型可选范围是任意<strong>非网关</strong>（供应商标识不带 <code>gateway:</code> 前缀）的 <code>chat</code> 对话模型。</p>
+
+<h3 id="utility-model-features">真正使用轻任务模型的 4 项功能</h3>
+
+<table>
+  <thead>
+    <tr>
+      <th>功能</th>
+      <th>模型选择优先级</th>
+      <th>行为约束与兜底策略</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>输入区 AI 润色</td>
+      <td>轻任务模型 &gt; 当前会话模型 &gt; 默认对话模型</td>
+      <td>在发送前快速改写、补全或整理输入框提示词。</td>
+    </tr>
+    <tr>
+      <td>Git 提交信息生成</td>
+      <td>轻任务模型 &gt; 上次使用的模型</td>
+      <td>读取暂存区变更生成提交说明；若当前无任何可用模型，退回本地规则生成。</td>
+    </tr>
+    <tr>
+      <td>回答后的下一步建议</td>
+      <td>轻任务模型 &gt; 当前会话模型 &gt; 默认对话模型</td>
+      <td>固定使用 <code>temperature: 0</code>、最大输出 <code>2048</code> token，最多参考最近 5 轮对话。</td>
+    </tr>
+    <tr>
+      <td>视觉代理</td>
+      <td>轻任务模型 &gt; 环境变量 <code>VISION_PROXY_MODEL</code></td>
+      <td>要求所选模型具备视觉能力（<code>vision</code>）；若不具备或未配置，则回退到 OCR 文字识别。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：以下两项功能不走轻任务模型</p>
+  <p>调整轻任务模型不会影响这两类行为，排查效果或费用时请注意区分：</p>
+  <ul>
+    <li><strong>会话标题生成</strong>：直接采用本地首句截断（最多 52 字符），<strong>不调用</strong>任何大模型。</li>
+    <li><strong>上下文摘要压缩</strong>：优先使用环境变量 <code>LLM_SUMMARIZE_MODEL</code>；未配置时直接使用当前主对话模型，<strong>不走</strong>轻任务模型。压缩触发机制详见<a href="models-runtime.html">思考模式、上下文压缩与排障</a>。</li>
+  </ul>
+</div>
+
+<h3 id="auxiliary-env-models">引擎侧可选辅助模型环境变量</h3>
+<p>除界面可指派的轻任务模型外，运维或本机启动环境还可通过环境变量单独配置以下辅助模型：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>环境变量</th>
+      <th>用途</th>
+      <th>说明</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>LLM_SUMMARIZE_MODEL</code></td>
+      <td>上下文摘要压缩</td>
+      <td>上下文接近上限并进入摘要阶段时优先调用；未配置则使用当前主对话模型。</td>
+    </tr>
+    <tr>
+      <td><code>LLM_REVIEW_MODEL</code></td>
+      <td>代码与内容评审</td>
+      <td>用于自动化评审或审查流程的专用模型指定。</td>
+    </tr>
+    <tr>
+      <td><code>VISION_PROXY_MODEL</code></td>
+      <td>视觉代理兜底</td>
+      <td>轻任务模型未配置或不具备 <code>vision</code> 能力时作为视觉代理备选。</td>
+    </tr>
+    <tr>
+      <td><code>EMBEDDING_*</code></td>
+      <td>向量嵌入</td>
+      <td>用于知识库与长期记忆的语义检索，默认维度为 <code>1536</code>。详见<a href="ext-knowledge-memory.html">知识库与长期记忆</a>。</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="subagent-routing">子代理模型六级路由与并发控制</h2>
+<p>当主会话派发子代理执行并行调研、批量修改或专项审查任务时，子代理最终使用的对话模型按以下 6 级优先级从高到低依次解析，命中第一项有效配置即生效：</p>
+
+<ol>
+  <li>工具调用显式传入的 <code>model</code> 参数。</li>
+  <li>续跑任务（<code>continueTask</code>）沿用的历史子代理模型。</li>
+  <li>自定义 Agent 定义中指定的 <code>model</code>（参见<a href="ext-agents-automation.html">自定义 Agent 与自动化</a>）。</li>
+  <li>环境变量 <code>SUBAGENT_DEFAULT_MODEL</code>。</li>
+  <li>当前会话设置的子代理默认模型。</li>
+  <li>父会话当前正在使用的对话模型。</li>
+</ol>
+
+<p>子代理运行时还受两项资源边界约束：</p>
+<ul>
+  <li><strong>有效上下文窗口</strong>：取 <code>min(父会话预算, 子模型窗口)</code>，确保子代理既不会突破子模型自身上下文上限，也不会超出父会话的预算约束。</li>
+  <li><strong>并行数量上限</strong>：由环境变量 <code>SUBAGENT_CONCURRENCY_LIMIT</code> 控制，默认每个父会话最多并行 <strong>5</strong> 个子代理。该参数支持热更新；调低上限仅限制后续新派发的任务，不会中断已在运行的子代理。</li>
+</ul>
+
+<div class="callout">
+  <p class="callout__title">提示</p>
+  <p>完成角色分工规划后，可继续阅读<a href="models-providers.html">供应商与媒体模型接入</a>配置具体连接，或通过<a href="models-gateway.html">网关与 Codex 批量导入</a>一次性导入团队模型清单。</p>
+</div>

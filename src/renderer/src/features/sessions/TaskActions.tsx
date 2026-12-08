@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
 import { toast } from '@renderer/core/toast'
 import type { SessionTask } from './state'
+import type { MessageRevealTarget, SessionForkIndex } from './conversation-fork'
 import { TaskMenu } from './TaskMenu'
 import { useSessionTaskActions, type SessionTaskActionController } from './useSessionTaskActions'
 
@@ -13,7 +14,9 @@ export function TaskActions({
   showStop = true,
   onSelectConversation,
   conversationSelected = false,
-  conversationDisabled = false
+  conversationDisabled = false,
+  forkIndex,
+  onOpenTask
 }: {
   task: SessionTask
   controller: SessionTaskActionController
@@ -23,6 +26,8 @@ export function TaskActions({
   onSelectConversation?: () => void
   conversationSelected?: boolean
   conversationDisabled?: boolean
+  forkIndex?: SessionForkIndex
+  onOpenTask?: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(task.title)
@@ -30,6 +35,8 @@ export function TaskActions({
   const actions = useSessionTaskActions(task, controller, {
     showStop,
     onRename: () => setEditing(true),
+    forkIndex,
+    onOpenTask,
     extraItems: onSelectConversation ? [{ id: 'select-conversation',
       label: conversationSelected ? '退出选择对话' : '选择对话', separatorBefore: true,
       onSelect: onSelectConversation, disabled: conversationDisabled }] : []
