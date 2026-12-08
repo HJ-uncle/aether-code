@@ -19,7 +19,7 @@ const admissions = new Map<string, { admission: Record<string, unknown>; run: Ro
 const requests: Array<{ method: string; path: string; attempt: string | null; runStatus?: string }> = []
 const supplements: Array<{ input: Record<string, unknown>; runId: string; attempt: string | null }> = []
 const receipts = new Map<string, Record<string, unknown>>()
-let attempt = 'attempt-initial'
+let attempt = 'attempt-initial', rejectSupplement = false
 let current: RootRun | undefined, activeStream: ServerResponse | undefined
 let app: ElectronApplication | undefined, page: Page, fixture = ''
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
@@ -119,6 +119,7 @@ const server = createServer((request, response) => { void (async () => {
   if (path.endsWith('/messages') && request.method === 'POST' && current) {
     supplements.push({ input, runId: current.runId, attempt: url.searchParams.get('rootAttemptId') })
     if (current.status !== 'running' || url.searchParams.get('rootAttemptId') !== attempt) throw new Error('Supplement used an inactive or stale attempt')
+    if (rejectSupplement) { response.writeHead(409).end(JSON.stringify({ code: 409, message: '补充被测试服务拒绝', data: null })); return }
     const receipt = { messageId: `supplement-${supplements.length}`, rootRunId: current.runId, rootAttemptId: attempt,
       senderParticipantId: 'user', senderInvocationRunId: current.runId, recipientParticipantId: input.recipientParticipantId,
       requestKey: input.requestKey, payloadHash: createHash('sha256').update(String(input.message)).digest('hex'), payloadBytes: Buffer.byteLength(String(input.message)),
@@ -144,7 +145,7 @@ const server = createServer((request, response) => { void (async () => {
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1,
       toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'follow-fixture' }
-    : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '滚动测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
+    : path === '/api/v1/models' ? [{ id: 'waiting-followup-connection', modelId, provider: 'gateway:fixture', displayName: '滚动测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: matching ? 'live' : 'persisted', eventId: matching ? `${matching.runId}:${projection.length}` : null,
       finished: matching?.status !== 'running', projection: matching ? projection : [], history: matching ? history : [], run: matching,
       runs: matching ? roots : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
@@ -347,6 +348,42 @@ test('审批等待禁用立即补充，恢复后草稿只发一次且使用新 a
   expect(supplements).toHaveLength(1)
   expect(chats.filter(item => !record(item.toolResponse)).map(item => item.message)).toEqual(['启动审批等待补充的隔离验收', '开启新的独立一轮'])
   expect(chats).toHaveLength(3)
+  finishRun()
+})
+
+test('待发消息可立即补充：拒绝时保留，接纳后仅移除原版本', async ({}, info) => {
+  await work().getByRole('button', { name: '新任务', exact: true }).click()
+  const runBefore = roots.length, chatBefore = chats.length, supplementBefore = supplements.length
+  await work().getByRole('textbox', { name: '任务目标', exact: true }).fill('启动队列立即补充回归')
+  await work().getByRole('button', { name: '开始任务', exact: true }).click()
+  await expect(conversation()).toContainText(`FOLLOW_ACTIVE_${runBefore + 1}`)
+  await work().getByRole('button', { name: '发送方式', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^排到下一轮/ }).click()
+  const draft = '请先保留这个队列版本，再补充到当前任务。'
+  await composer().fill(draft)
+  await work().getByRole('button', { name: '排到下一轮', exact: true }).click()
+  const queue = conversation().getByRole('region', { name: '下一轮消息队列', exact: true })
+  await expect(queue).toBeVisible()
+  await queue.locator('.work-next-turn__summary').click()
+  const immediate = queue.getByRole('button', { name: '立即补充这条消息', exact: true })
+  await expect.poll(() => queue.locator('.work-next-turn__actions button').evaluateAll(buttons => buttons.map(button => button.getAttribute('aria-label')))).toEqual([
+    '上移待发消息', '下移待发消息', '立即补充这条消息', '编辑待发正文', '取消这条待发消息'
+  ])
+  await expect(immediate).toBeEnabled()
+  await page.screenshot({ path: info.outputPath('queue-immediate-middle.png') })
+  rejectSupplement = true
+  await immediate.click()
+  await expect(queue.getByRole('alert')).toContainText('补充被测试服务拒绝')
+  await expect(queue.locator('.work-next-turn__item')).toHaveCount(1)
+  expect(supplements).toHaveLength(supplementBefore + 1)
+  expect(chats).toHaveLength(chatBefore + 1)
+  rejectSupplement = false
+  await immediate.click()
+  await expect(queue).toHaveCount(0)
+  await expect.poll(() => supplements.length).toBe(supplementBefore + 2)
+  expect(supplements.at(-1)!.input).toMatchObject({ message: draft })
+  await expect(conversation().locator('.work-root-followup-receipt[data-delivery-state="pending"]')).toContainText(draft)
+  expect(chats).toHaveLength(chatBefore + 1)
   finishRun()
 })
 

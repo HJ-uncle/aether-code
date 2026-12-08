@@ -182,7 +182,7 @@ test('Work：纯文字模型委托出图、编辑和混图，画布与历史保�
     stage = '已有两条连接时恰一条为默认；手动切换到指定的同名连接'
     await expect(
       settings
-        .getByRole('region', { name: '图像生成模型', exact: true })
+        .getByRole('region', { name: '图像模型', exact: true })
         .locator('[aria-pressed="true"]')
     ).toHaveCount(1)
     if ((await active.getAttribute('aria-pressed')) !== 'true') await active.click()
@@ -435,7 +435,7 @@ test('Work：纯文字模型委托出图、编辑和混图，画布与历史保�
     await picker(restored).click()
     await restored
       .getByRole('menu', { name: '使用的模型' })
-      .getByRole('group', { name: '图像生成模型', exact: true })
+      .getByRole('group', { name: '图像模型', exact: true })
       .getByRole('menuitem', { name: /gateway:studio/ })
       .click()
     const [chooser] = await Promise.all([
@@ -511,7 +511,7 @@ test('Work：纯文字模型委托出图、编辑和混图，画布与历史保�
     await picker(restored).click()
     await restored
       .getByRole('menu', { name: '使用的模型' })
-      .getByRole('group', { name: '图像生成模型', exact: true })
+      .getByRole('group', { name: '图像模型', exact: true })
       .getByRole('menuitem', { name: /gateway:studio/ })
       .click()
     await board(restored).locator(`[data-node-id="${ids[0]}"]`).click({ button: 'right' })

@@ -37,10 +37,19 @@ export interface UsageFrame {
   reasoningTokens?: number
 }
 
+export interface UsageDetailBreakdownItem {
+  label: string
+  group: 'input' | 'output' | 'cache'
+  tokens: number
+  child?: boolean
+  title?: string
+  shareOf?: { tokens: number | null; label: string } | null
+}
+
 export interface UsageDetailRow {
   label: string
-  /** 输入与输出是同级主项；缓存命中属于输入下的构成明细，不单独参与加总。 */
-  group: 'input' | 'output' | 'cache'
+  /** 输入、输出、子代理是同级主项；缓存命中属于输入下的构成明细，不单独参与加总。 */
+  group: 'input' | 'output' | 'cache' | 'subagent'
   tokens: number
   /** 缩进的子项（输入的二级构成） */
   child?: boolean
@@ -51,8 +60,12 @@ export interface UsageDetailRow {
   /** Children name their own billing denominator. Null keeps a missing or
    * incomparable denominator distinct from a reported zero; top-level rows
    * omit this field and use the displayed total. */
-  shareOf?: { tokens: number; label: string } | null
+  shareOf?: { tokens: number | null; label: string } | null
+  /** 聚合项（如子代理）的可观测细分构成，供列表展开与悬停详情展示。 */
+  breakdown?: UsageDetailBreakdownItem[]
 }
+
+export const SUBAGENT_USAGE_NOTE = '子代理总消耗（含子代理输入、缓存与输出），主代理输入与输出不含此项。'
 
 export interface UsageTotal {
   /** 累计总 token（各轮 totalTokens 之和；引擎缺该字段时按输入+输出兜底） */
@@ -283,8 +296,14 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
       detail.unshift({ label: '主代理自身', group: 'input', tokens: total, subtotal: true,
         title: '主代理用量小计，输入明细可能未完整报告，不重复计入总用量。' })
     }
-    detail.push({ label: '子代理（已知用量）', group: 'output', tokens: children.total })
-    if (children.unknown > 0) detail.push({ label: `子代理用量缺失（${children.unknown} 个）`, group: 'output', tokens: 0, unknown: true })
+    detail.push({
+      label: '子代理（已知用量）',
+      group: 'subagent',
+      tokens: children.total,
+      title: children.title,
+      ...(children.breakdown.length ? { breakdown: children.breakdown } : {})
+    })
+    if (children.unknown > 0) detail.push({ label: `子代理用量缺失（${children.unknown} 个）`, group: 'subagent', tokens: 0, unknown: true })
     if (children.finishedAt && (endedAt === undefined || children.finishedAt > endedAt)) endedAt = children.finishedAt
   }
 
@@ -308,26 +327,135 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
   return result
 }
 
+export interface SubagentUsageSample {
+  usage: {
+    inputTokens?: number
+    outputTokens?: number
+    totalTokens?: number
+    cacheReadTokens?: number
+    unknown?: boolean
+  }
+  finishedAt?: number
+}
+
+export interface SubagentUsageSummary {
+  total: number
+  unknown: number
+  count: number
+  finishedAt?: number
+  breakdown: UsageDetailBreakdownItem[]
+  partialBreakdown: boolean
+  title: string
+}
+
+/** Aggregate deduplicated subagent usage samples into totals and optional input/cache/output breakdown. */
+export function summarizeSubagentUsage(
+  samples: Iterable<SubagentUsageSample>,
+  options?: { expectedCount?: number; authoritativeTotal?: number; authoritativeUnknown?: number }
+): SubagentUsageSummary {
+  let total = 0
+  let unknown = 0
+  let count = 0
+  let finishedAt: number | undefined
+  let inputTokens = 0
+  let outputTokens = 0
+  let cacheReadTokens = 0
+  let inputCount = 0
+  let outputCount = 0
+  let cacheReadCount = 0
+  let cacheCapped = false
+  for (const sample of samples) {
+    count++
+    const usage = sample.usage
+    const tokens = usage.totalTokens ?? (usage.inputTokens !== undefined && usage.outputTokens !== undefined
+      ? usage.inputTokens + usage.outputTokens : undefined)
+    if (usage.unknown || tokens === undefined || !Number.isFinite(tokens)) unknown++
+    // Unknown totals may still contain an observed lower bound; display that part without inventing zero usage.
+    if (tokens !== undefined && Number.isFinite(tokens) && tokens >= 0) total += tokens
+    const hasInput = typeof usage.inputTokens === 'number' && Number.isFinite(usage.inputTokens) && usage.inputTokens >= 0
+    if (hasInput) {
+      inputTokens += usage.inputTokens!
+      inputCount++
+    }
+    if (typeof usage.cacheReadTokens === 'number' && Number.isFinite(usage.cacheReadTokens) && usage.cacheReadTokens >= 0) {
+      if (hasInput) {
+        const capped = Math.min(usage.inputTokens!, usage.cacheReadTokens)
+        cacheReadTokens += capped
+        if (usage.cacheReadTokens > usage.inputTokens!) cacheCapped = true
+      } else {
+        cacheReadTokens += usage.cacheReadTokens
+      }
+      cacheReadCount++
+    }
+    if (typeof usage.outputTokens === 'number' && Number.isFinite(usage.outputTokens) && usage.outputTokens >= 0) {
+      outputTokens += usage.outputTokens
+      outputCount++
+    }
+    if (sample.finishedAt && (finishedAt === undefined || sample.finishedAt > finishedAt)) finishedAt = sample.finishedAt
+  }
+  const effectiveCount = Math.max(count, options?.expectedCount ?? 0)
+  const effectiveTotal = options?.authoritativeTotal ?? total
+  const effectiveUnknown = options?.authoritativeUnknown ?? unknown
+  const inputComplete = effectiveCount > 0 && inputCount === effectiveCount
+  const outputComplete = effectiveCount > 0 && outputCount === effectiveCount
+  const totalBasis: { tokens: number | null; label: string } = effectiveUnknown === 0
+    ? { tokens: effectiveTotal, label: '子代理用量' }
+    : { tokens: null, label: '子代理用量' }
+
+  const breakdown: UsageDetailBreakdownItem[] = []
+  if (inputCount > 0 && (inputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0)) {
+    const shareOf: { tokens: number | null; label: string } = inputComplete
+      ? totalBasis
+      : { tokens: null, label: '子代理用量' }
+    breakdown.push({
+      label: '输入 Input',
+      group: 'input',
+      tokens: inputTokens,
+      shareOf
+    })
+  }
+  if (cacheReadCount > 0 && cacheReadTokens > 0) {
+    const shareOf: { tokens: number | null; label: string } = inputComplete
+      ? { tokens: inputTokens, label: '子代理输入' }
+      : { tokens: null, label: '子代理输入' }
+    breakdown.push({
+      label: '缓存命中',
+      group: 'cache',
+      tokens: cacheReadTokens,
+      child: inputCount > 0,
+      shareOf,
+      ...(cacheCapped ? { title: '按各子代理输入上限展示，不重复计入子代理输入。' } : {})
+    })
+  }
+  if (outputCount > 0 && (outputTokens > 0 || inputTokens > 0)) {
+    const shareOf: { tokens: number | null; label: string } = outputComplete
+      ? totalBasis
+      : { tokens: null, label: '子代理用量' }
+    breakdown.push({
+      label: '输出 Output',
+      group: 'output',
+      tokens: outputTokens,
+      shareOf
+    })
+  }
+  const partialBreakdown = breakdown.length > 0 && (
+    (inputCount > 0 && inputCount < effectiveCount) ||
+    (outputCount > 0 && outputCount < effectiveCount)
+  )
+  const title = partialBreakdown
+    ? `${SUBAGENT_USAGE_NOTE}部分子代理未上报拆分明细，以下仅展示已上报部分。`
+    : SUBAGENT_USAGE_NOTE
+  return { total, unknown, count, finishedAt, breakdown, partialBreakdown, title }
+}
+
 /** Snapshots can appear in both replay and live data; count each run only once, never as context occupancy. */
-function subagentUsage(messages: ChatMessage[]): { total: number; unknown: number; count: number; finishedAt?: number } {
+function subagentUsage(messages: ChatMessage[]): SubagentUsageSummary {
   const runs = new Map<string, NonNullable<ChatMessage['tools'][number]['subagent']>>()
   for (const message of messages) for (const tool of message.tools) {
     const run = tool.subagent
     if (run && (!runs.has(run.runId) || runs.get(run.runId)!.lastSeq < run.lastSeq)) runs.set(run.runId, run)
   }
-  let total = 0
-  let unknown = 0
-  let finishedAt: number | undefined
-  for (const run of runs.values()) {
-    const usage = run.usage
-    const tokens = usage.totalTokens ?? (usage.inputTokens !== undefined && usage.outputTokens !== undefined
-      ? usage.inputTokens + usage.outputTokens : undefined)
-    if (usage.unknown || tokens === undefined) unknown++
-    // Unknown totals may still contain an observed lower bound; display that part without inventing zero usage.
-    if (tokens !== undefined) total += tokens
-    if (run.finishedAt && (finishedAt === undefined || run.finishedAt > finishedAt)) finishedAt = run.finishedAt
-  }
-  return { total, unknown, count: runs.size, finishedAt }
+  return summarizeSubagentUsage(runs.values())
 }
 
 /**

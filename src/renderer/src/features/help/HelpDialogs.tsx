@@ -19,12 +19,6 @@ function CopyButton({ content, label }: { content: string; label: string }): JSX
 export function HelpDialogs(): JSX.Element | null {
   const state = useSyncExternalStore(subscribeHelpDialogs, getHelpDialogState)
   if (!state) return null
-  if (state.kind === 'guide') {
-    return <Dialog title={state.title} width={760} className="modal--help" open onClose={closeHelpDialog}
-      footer={<CopyButton content={state.content} label="复制 Markdown" />}>
-      <pre className="help-document" tabIndex={0}>{state.content}</pre>
-    </Dialog>
-  }
   const summary = state.diagnostics ? formatApplicationDiagnostics(state.diagnostics) : null
   return <Dialog title="关于 Aether" width={560} className="modal--help" open onClose={closeHelpDialog}
     footer={summary ? <CopyButton content={summary} label="复制诊断摘要" /> : undefined}>

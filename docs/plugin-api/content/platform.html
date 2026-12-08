@@ -99,7 +99,7 @@
   <li><strong>能力摘要（<code>capabilities</code>）</strong>：只读摘要，包含视觉、思考、工具调用、JSON 输出、流式用量与上下文窗口（未声明字段会省略）；发图或启用思考前请先核对。列表不含密钥、连接地址或其他凭据。</li>
 </ul>
 <pre><code class="language-js">const { models } = await $AE.models.list();
-// 只展示这里返回的对话模型；若列表为空，请用户在设置中添加对话模型。
+// 只展示这里返回的对话模型；若列表为空，请用户在「设置 → 工作区 → 模型」（或顶部菜单「设置 → AI 与工具 → 模型」）添加对话模型。
 </code></pre>
 <a id="ai"></a>
 <h2 id="ai-run"><code>$AE.ai.run(args)</code> · 非流式生成</h2>
@@ -322,11 +322,12 @@ type AgentPending = {
   <li><strong>续跑（<code>resumeRunId</code>）</strong>：必须属于当前插件与会话，且是该 <code>childSessionId</code> 的最新执行（处于 <code>succeeded</code>、<code>failed</code>、<code>cancelled</code>、<code>blocked</code> 或 <code>interrupted</code>）。同一子会话有活动执行时不能再次接续，也不能从过期执行分叉；有待答复的请求时应先由用户答复或取消，不能用新任务跳过确认。</li>
   <li><strong>模型参数</strong>：<code>thinking</code>、<code>reasoningEffort</code>、<code>temperature</code>（0–2）和 <code>maxTokens</code>（正整数，最多 1,000,000）只影响本次调用；续跑省略时继承原调用，显式传入则更新本次调用。</li>
   <li><strong>返回与运行策略</strong>：返回任务接纳后的快照（不代表已完成），后续用 <code>runId</code> 查询；续跑会生成新 <code>runId</code> 并复用原 <code>childSessionId</code>，要求原工作区仍匹配。不额外设插件专属并发或时限配额，复用平台模型执行与安全检查。</li>
+  <li><strong>运行期审批边界</strong>：插件 Agent 触发文件写入或命令审批时，宿主会在插件页面外侧叠加审批卡片与「停止任务」按钮，且出于安全边界不提供「完全访问并放行」与「自动等待」选项。</li>
 </ul>
 <div class="callout callout--pitfall">
   <p class="callout__title">配置故障与工具边界</p>
   <ul>
-    <li><strong>凭据解密失败</strong>：任务会直接失败，不会把配置当成未填写或自动改用其他模型；需恢复原加密配置或由用户在模型设置中重新填写 API Key。</li>
+    <li><strong>凭据解密失败</strong>：任务会直接失败，不会把配置当成未填写或自动改用其他模型；需恢复原加密配置或由用户在「设置 → 工作区 → 模型」（或顶部菜单「设置 → AI 与工具 → 模型」）重新填写 API Key。</li>
     <li><strong>内置工具授权</strong>：<code>engine.tools</code> 开放下方六类、35 个内置工具（文件、命令、交互与计划、搜索、子代理、Skill），沿用绑定会话安全策略，不含 Office、浏览器、工作台和成果工具。</li>
     <li><strong>独立执行上下文</strong>：插件 Agent 拥有独立执行记录与子会话，其子代理沿用相同工具范围与用户禁用名单；插件代码可直接调用已授权的 <code>$AE</code> 接口并把所需内容放进 <code>task</code>，这些接口不会自动包装成 Agent 工具。</li>
   </ul>
@@ -366,7 +367,7 @@ type AgentPending = {
 <p><code>args</code> 接受与 <code>run</code> 相同的身份、提示词、<code>skillIds</code>、<code>mcpServerIds</code>、<code>disabledTools</code>、<code>customTools</code>（不接受任务或模型字段），可先查询再传给 <code>run</code> / <code>stream</code>。</p>
 <ul>
   <li><strong>状态字段</strong>：<code>enabled</code> 表示配置是否启用；<code>available</code> 表示当前授权和调用入口是否支持（不保证命令或语言服务等运行依赖已就绪）；不可用原因在 <code>reason</code>。</li>
-  <li><strong>用户逐项禁用</strong>：在「插件管理 → 权限 → Agent 工具」可搜索并逐项开关；禁用名单独立保存，插件设置与请求均不能重新开启用户已禁用的工具。</li>
+  <li><strong>用户逐项禁用</strong>：进入「插件 → 编辑插件 → 权限」并展开底部的「Agent 工具」折叠区（或「开发模式 → 权限 → Agent 工具」）可搜索并逐项开关；在列表页批量点「权限管理」选中多个插件时不显示该面板。禁用名单独立保存，插件设置与请求均不能重新开启用户已禁用的工具。</li>
   <li><strong>按精确工具名生效</strong>：关闭 <code>write_file</code> 不会同时关闭 <code>execute_cmd</code>，也不影响插件代码直接调用 <code>$AE.workspace.write()</code> 或 Node 文件访问；需收回某类访问时应同步调整对应能力与工具。</li>
   <li><strong>请求级追加禁用</strong>：<code>disabledTools</code> 可追加本次任务不需要的工具，执行时同样拦截，不能通过 <code>load_tools</code> 绕过。</li>
 </ul>
@@ -445,7 +446,7 @@ const run = await $AE.agents.stream({ modelId, task: '审查需求并汇总结�
 </code></pre>
 <ul>
   <li><strong>流式事件</strong>：<code>started</code> 提供本段 <code>runId</code> 和 <code>childSessionId</code>；<code>text-delta</code> 为本次运行的可见正文；<code>tool-start</code> / <code>tool-end</code> 仅含工具名与进度（不含参数、工具结果或内部推理）。失败终态拒绝 Promise，最终 <code>result</code> 仍是有界摘要；此接口用于启动或续跑，不能订阅已在运行的 <code>runId</code>。</li>
-  <li><strong>用户确认与问答（页面侧）</strong>：<code>pending</code> 事件包含 <code>{ type: 'pending', runId, childSessionId, pending: AgentPending }</code>。页面调用 <code>agents.stream()</code> 时，Aether 在页面外展示确认或问答卡；用户答复后沿同一个 Promise 和回调继续（后续 <code>started</code> 返回新 <code>runId</code>，<code>childSessionId</code> 不变）。取消请使用同一 <code>AbortController</code> 或最新 <code>runId</code>；收到源码变化提示时仅提供手动重新检查或停止，不自动代选。</li>
+  <li><strong>用户确认与问答（页面侧）</strong>：<code>pending</code> 事件包含 <code>{ type: 'pending', runId, childSessionId, pending: AgentPending }</code>。页面调用 <code>agents.stream()</code> 触发文件写、命令审批或问答时，宿主会在插件页面外侧叠加审批/问答卡片与「停止任务」按钮，且出于安全边界不提供「完全访问并放行」与「自动等待」选项；同一批次产生多项待处理请求时会逐项发出并在全部答复后继续执行（后续 <code>started</code> 返回新 <code>runId</code>，<code>childSessionId</code> 不变）。取消请使用同一 <code>AbortController</code> 或最新 <code>runId</code>；收到源码变化提示时仅提供手动重新检查或停止，不自动代选。</li>
   <li><strong>后台与 Node 侧</strong>：后台 <code>agents.run()</code> 通过 <code>status()</code> 返回 <code>blocked</code> 和 <code>pending</code>；Node 的 <code>agents.stream()</code> 遇到等待用户时返回相同快照。收到 <code>complete</code> 后仍须检查 <code>result.status</code>（仅 <code>succeeded</code> 表示成功）。Node 与插件脚本不能代替用户批准，需要交互的任务优先从页面调用 <code>agents.stream()</code>。</li>
   <li><strong>取消与生命周期</strong>：不设插件专属时限；关闭页面、停止、撤权或断连会取消本次流式 Agent，已完成的外部操作不会回滚。需跨页面长时间运行时改用 <code>agents.run()</code> + <code>status()</code>。</li>
 </ul>
@@ -631,7 +632,7 @@ type KnowledgeMatch = {
 <pre><code class="language-js">const { output } = await $AE.mcp.call({ serverId, tool: toolName, arguments: toolArgs });
 </code></pre>
 <h2 id="settings">插件设置</h2>
-<p>设置按插件和当前用户空间隔离，不含平台模型密钥或全局安全配置。已安装插件的设置会持久保存；开发预览的设置仅属于当前开发会话。</p>
+<p><code>$AE.settings</code> 用于读写本插件自有键值配置，按插件和当前用户空间隔离（不含平台模型密钥或全局安全配置），区别于负责在「设置 → 高级」挂载插件设置页的 <a href="contributions.html#settings"><code>contributes.settings</code></a>。已安装插件的设置持久保存；开发模式下仅驻留当前开发会话内存，关闭或切换工程后清空。</p>
 <h3 id="settings-get"><code>$AE.settings.get()</code></h3>
 <p>读取当前插件自己的设置对象。</p>
 <pre><code class="language-ts">$AE.settings.get(): Promise&lt;Args&gt;

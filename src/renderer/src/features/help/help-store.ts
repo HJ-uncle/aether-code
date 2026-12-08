@@ -1,9 +1,10 @@
 import { formatApplicationDiagnostics, type ApplicationDiagnostics } from '@shared/application-diagnostics'
-import type { HelpDocumentKind } from '@shared/ipc'
 
-export type HelpDialogState =
-  | { kind: 'guide'; title: string; content: string }
-  | { kind: 'about'; diagnostics: ApplicationDiagnostics | null; error: string | null }
+export type HelpDialogState = {
+  kind: 'about'
+  diagnostics: ApplicationDiagnostics | null
+  error: string | null
+}
 
 let current: HelpDialogState | null = null
 let generation = 0
@@ -18,13 +19,6 @@ export function subscribeHelpDialogs(listener: () => void): () => void {
 }
 export function getHelpDialogState(): HelpDialogState | null { return current }
 export function closeHelpDialog(): void { generation++; publish(null) }
-
-export async function openHelpGuide(kind: HelpDocumentKind): Promise<void> {
-  const request = ++generation
-  const result = await window.aether.application.openHelp(kind)
-  if (request !== generation || typeof result === 'boolean') return
-  publish({ kind: 'guide', title: result.title, content: result.content })
-}
 
 export async function openAboutDialog(): Promise<ApplicationDiagnostics> {
   const request = ++generation

@@ -27,8 +27,8 @@
 .work-next-turn__editor .input-composer__input { min-height: 36px; max-height: 120px; overflow: auto; padding: var(--space-2); }
 .work-next-turn__editor-actions { justify-content: flex-end; padding: 4px var(--space-2) var(--space-2); }
 .work-next-turn .btn.btn--sm { height: 27px; min-height: 27px; padding: 0 12px; border-radius: var(--radius-pill); font-size: 12px; font-weight: 500; }
-.work-next-turn .btn.btn--sm:where(:not(.btn--primary, .btn--danger)) { background: var(--bg-elevated); border-color: var(--border-strong); color: var(--fg); }
-.work-next-turn .btn.btn--sm:where(:not(.btn--primary, .btn--danger)):hover:not(:disabled) { background: var(--bg-hover); color: var(--fg-strong); }
+.work-next-turn .btn.btn--sm:where(:not(.btn--primary, .btn--danger)) { background: var(--bg-elevated); border-color: var(--border); color: var(--fg); }
+.work-next-turn .btn.btn--sm:where(:not(.btn--primary, .btn--danger)):hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-hover); color: var(--fg-strong); }
 .work-next-turn__footer .btn.btn--sm:where(:not(.btn--primary, .btn--danger)),
 .work-next-turn__editor-actions .btn.btn--sm:where(:not(.btn--primary, .btn--danger)) { background: transparent; border-color: transparent; color: var(--fg-muted); }
 .work-next-turn__footer .btn.btn--sm:where(:not(.btn--primary, .btn--danger)):hover:not(:disabled),

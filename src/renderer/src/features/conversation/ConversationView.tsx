@@ -1,7 +1,7 @@
 import { Fragment, type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { EngineFileChange } from '@shared/ipc'
-import type { PendingInteraction } from '@renderer/core/engine/pending'
+import { pendingKindLabel, type PendingInteraction } from '@renderer/core/engine/pending'
 import { useApp } from '@renderer/core/app-context'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, isEngineReady, getEngineStorageKey } from '@renderer/core/engine/source'
@@ -12,7 +12,7 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { conversationFileLink } from './file-link-target'
 import { useFileLinkMenu } from './useFileLinkMenu'
 import type { ChatFileContext } from './shared/chat-link'
-import { Composer as ComposerV2 } from '../composer/Composer'
+import { ConversationComposer as ComposerV2, useSessionRootFollowup } from '../composer/Composer'
 import { NextTurnQueuePanel } from './NextTurnQueue'
 import { visibleQueueEntries } from './next-turn-queue'
 import { SelectionCheckbox } from '../../ui/SelectionCheckbox'
@@ -162,6 +162,7 @@ export function Conversation({
 }): JSX.Element {
   const { engine, settings } = useApp()
   const task = controller.activeTask!
+  const rootFollowup = useSessionRootFollowup(controller)
   useExtensionMessageEvents(task.id, task.workspacePath, controller.messages, controller.ready && controller.historyReady, active)
   const taskRunning = controller.streaming || controller.launching || ['running', 'waiting'].includes(task.status)
   const processingFeedback = controller.ready && !controller.historyError && !controller.stopping && !controller.pending.length &&
@@ -257,7 +258,7 @@ export function Conversation({
   const restartFailedTask = useCallback<SessionController['restartFailedTask']>((...args) => controllerRef.current.restartFailedTask(...args), [])
   const editSettledTurn = useCallback<SessionController['editSettledTurn']>((...args) => controllerRef.current.editSettledTurn(...args), [])
   const userMessageAction = useCallback<SessionController['userMessageAction']>((...args) => controllerRef.current.userMessageAction(...args), [])
-  const canRespond = !task.archived && controller.ready && controller.historyReady
+  const canRespond = !task.archived && controller.ready && controller.historyReady && !controller.streaming
   const dockedPending = useMemo(() => {
     if (task.archived || !controller.pending.length) return []
     const seen = new Set<string>()
@@ -266,8 +267,6 @@ export function Conversation({
       const list = message.interactions ?? (message.pending ? [message.pending] : [])
       for (const item of list) {
         if (!controller.pending.some(current =>
-          current.runId === item.runId &&
-          current.requestId === item.requestId &&
           current.toolCallId === item.toolCallId
         )) continue
         const id = JSON.stringify([item.runId, item.requestId, item.toolCallId])
@@ -503,21 +502,28 @@ export function Conversation({
         `.work-conversation__content > .work-conversation-turn > .work-message[data-message-id="${CSS.escape(targetMessage.id)}"]`
       )
       if (!node) return
+      const turnNode = node.closest<HTMLElement>('.work-conversation-turn')
+      const highlightTarget = turnNode ?? node
       pauseReading()
-      const targetRect = node.getBoundingClientRect()
+      const nodeRect = node.getBoundingClientRect()
+      const turnRect = turnNode?.getBoundingClientRect()
       const containerRect = container.getBoundingClientRect()
       const offset = Math.max(24, Math.min(container.clientHeight * 0.25, 120))
-      container.scrollTop = Math.max(0, container.scrollTop + targetRect.top - containerRect.top - offset)
+      const scrollTargetTop = turnRect && nodeRect.top - turnRect.top <= container.clientHeight * 0.45
+        ? turnRect.top
+        : nodeRect.top
+      container.scrollTop = Math.max(0, container.scrollTop + scrollTargetTop - containerRect.top - offset)
       rememberNavigationAnchor(targetMessage.id, targetIndex === 0)
       measureScrollPosition()
       highlightCleanupRef.current?.()
-      node.dataset.forkHighlighted = 'true'
+      void highlightTarget.offsetWidth
+      highlightTarget.dataset.forkHighlighted = 'true'
       const timer = window.setTimeout(() => {
-        delete node.dataset.forkHighlighted
-      }, 2200)
+        delete highlightTarget.dataset.forkHighlighted
+      }, 2400)
       highlightCleanupRef.current = () => {
         window.clearTimeout(timer)
-        delete node.dataset.forkHighlighted
+        delete highlightTarget.dataset.forkHighlighted
       }
       onMessageRevealed(messageReveal)
       return
@@ -748,7 +754,7 @@ export function Conversation({
                   disabled={!selectableGroups.length} label="全选对话" onChange={toggleAll} />
                 <span>全选</span>
               </label>
-              <span className="work-conversation__selection-count" role="status" aria-live="polite">已选 {selectedGroups.length} 轮</span>
+              <span className={`work-conversation__selection-count${selectedGroups.length > 0 ? ' is-active' : ''}`} role="status" aria-live="polite">已选 {selectedGroups.length} 轮</span>
             </div>
             <div className="work-conversation__selection-actions">
               <button type="button" className="work-conversation__selection-button" disabled={selectedGroups.length === 0} onClick={copySelected}><Icon name="copy" size={14} />复制</button>
@@ -947,7 +953,7 @@ export function Conversation({
             </button>
           </MotionPresence>
         </div>
-        {!task.archived && <NextTurnQueuePanel key={`queue:${controller.draftSource}:${task.id}`} scopeKey={`${controller.draftSource}:${task.id}`} queue={controller.nextTurnQueue} />}
+        {!task.archived && <NextTurnQueuePanel key={`queue:${controller.draftSource}:${task.id}`} scopeKey={`${controller.draftSource}:${task.id}`} queue={controller.nextTurnQueue} rootFollowup={rootFollowup} />}
         <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
           source={getEngineSource()} connection={controller.historyRecovery}
           active={controller.streaming || ['running', 'waiting'].includes(task.status)}
@@ -977,6 +983,7 @@ export function Conversation({
               ))}
             <ComposerV2
               controller={controller}
+              rootFollowup={rootFollowup}
               statusTray={
                 <SessionRunStatus
                   controller={controller}
@@ -989,41 +996,29 @@ export function Conversation({
                       <>
                         {pendingEntries.length > 1 ? (
                           <div className="work-run-status__pager" role="group" aria-label="切换待处理请求">
-                            <button
-                              type="button"
-                              className="work-run-status__icon-btn"
-                              aria-label="上一项请求"
-                              title="上一项请求"
-                              disabled={activePendingIndex <= 0}
-                              onClick={() => {
-                                const prev = pendingEntries[activePendingIndex - 1]
-                                if (prev) {
-                                  setSelectedPendingId(prev.id)
-                                  setPendingCollapsed(false)
-                                }
-                              }}
-                            >
-                              <Icon name="chevron-left" size={13} />
-                            </button>
-                            <span className="work-run-status__pager-count" aria-live="polite">
-                              {activePendingIndex + 1} / {pendingEntries.length}
-                            </span>
-                            <button
-                              type="button"
-                              className="work-run-status__icon-btn"
-                              aria-label="下一项请求"
-                              title="下一项请求"
-                              disabled={activePendingIndex >= pendingEntries.length - 1}
-                              onClick={() => {
-                                const next = pendingEntries[activePendingIndex + 1]
-                                if (next) {
-                                  setSelectedPendingId(next.id)
-                                  setPendingCollapsed(false)
-                                }
-                              }}
-                            >
-                              <Icon name="chevron-right" size={13} />
-                            </button>
+                            {pendingEntries.map((entry, index) => {
+                              const selected = index === activePendingIndex
+                              const kindLabel = pendingKindLabel(entry.item)
+                              return (
+                                <button
+                                  key={entry.id}
+                                  type="button"
+                                  className={`work-run-status__pager-item${selected ? ' is-active' : ''}`}
+                                  aria-pressed={selected}
+                                  aria-label={`${index + 1}/${pendingEntries.length} ${kindLabel}`}
+                                  title={`${index + 1}/${pendingEntries.length} ${kindLabel}`}
+                                  onClick={() => {
+                                    setSelectedPendingId(entry.id)
+                                    setPendingCollapsed(false)
+                                  }}
+                                >
+                                  <span className="work-run-status__pager-num" aria-hidden="true">
+                                    <span className="work-run-status__pager-digit">{index + 1}</span>
+                                  </span>
+                                  <span aria-hidden="true">{kindLabel}</span>
+                                </button>
+                              )
+                            })}
                           </div>
                         ) : null}
                         <button
@@ -1034,8 +1029,9 @@ export function Conversation({
                           title={pendingCollapsed ? '展开确认面板' : '收起确认面板以查看对话'}
                           onClick={() => setPendingCollapsed(value => !value)}
                         >
+                          {/* 这一行已经压着标题、原因、分段与停止，文字标签会把右侧再撑宽一截，
+                              所以只留图标；可访问名与提示仍由 aria-label / title 给出。 */}
                           <Icon name={pendingCollapsed ? 'chevron-up' : 'chevron-down'} size={13} />
-                          <span>{pendingCollapsed ? '展开' : '收起'}</span>
                         </button>
                       </>
                     ) : null

@@ -1,18 +1,26 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>统一配置契约、目录布局与 <code>.ae/</code> 项目目录约定</li>
-    <li>六级合并顺序，以及托管 <code>settings.json</code> 的字段锁定规则</li>
-    <li><code>aether.json</code> 全字段对照、项目信任模式与三级 <code>env</code> 白名单</li>
-    <li><code>osmMode</code> 四档真实倍率差异与 <code>full</code> / <code>cli-lite</code> 档案对比</li>
+    <li>如何查看当前生效的配置来源，以及修改配置文件后的生效方式</li>
+    <li>六级配置合并顺序与托管 <code>settings.json</code> 的字段锁定规则</li>
+    <li><code>aether.json</code> 全字段与桌面设置对照、项目信任模式及 <code>env</code> 白名单</li>
+    <li><code>osmMode</code> 四档真实差异与 <code>cli-lite</code> / <code>full</code> 运行档案切换</li>
   </ul>
 </div>
 
-<p>Aether 通过分层配置体系在「企业统一治理」「项目级共享」与「个人桌面偏好」之间建立清晰边界。每一层都有明确的作用域与校验规则，未知字段会生成诊断提示并被忽略，避免仓库配置静默提权。</p>
+<p>Aether 将「企业统一治理」「项目级共享」与「个人桌面偏好」拆分到不同配置层。日常使用只需在桌面「设置」界面直接点选；需要跨项目复用、团队协作或精细控制引擎参数时，再通过配置文件补充。</p>
+
+<div class="callout">
+  <p class="callout__title">怎么查当前生效了哪份配置、改完如何生效</p>
+  <ul>
+    <li><strong>查看生效来源</strong>：打开「设置 → 基础 → 引擎管理 → 配置摘要 → 查看配置与来源」，可核对各字段来自哪一层以及是否被忽略或锁定。</li>
+    <li><strong>修改后如何生效</strong>：编辑 <code>aether.json</code>、命名档案或托管 <code>settings.json</code> 均在引擎启动时合并读取；改完前往「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」（或重启 Aether）生效。</li>
+  </ul>
+</div>
 
 <h2 id="config-contract">统一配置契约与目录约定</h2>
-<p>运行时使用统一配置契约 <code>aether.engine.config</code>（v1）描述运行档案、存储后端、安全边界、文档读取与代理预算。托管策略、命名档案、用户全局配置与项目配置共用同一套字段契约，仅按信任层级收紧可用字段。</p>
-<p>项目仓库标准配置目录为 <code>.ae/</code>，向下兼容历史 <code>.aether/</code> 目录；用户全局目录默认为 <code>~/.aether/</code>（可通过 <code>AETHER_GLOBAL_DIR</code> 重定向）。新建项目建议统一使用 <code>.ae/</code>。</p>
+<p>引擎使用统一配置契约 <code>aether.engine.config</code>（v1）描述运行档案、存储后端、安全边界、文档读取与代理预算。托管策略、命名档案、用户全局配置与项目配置共用同一套字段结构，未知字段会生成诊断提示并自动跳过。</p>
+<p>项目仓库标准配置目录为 <code>&lt;项目目录&gt;/.ae/</code>（向下兼容历史 <code>.aether/</code>）；用户全局目录默认为 <code>~/.aether/</code>（可通过 <code>AETHER_GLOBAL_DIR</code> 重定向）。新建项目建议统一使用 <code>.ae/</code>。</p>
 
 <table>
   <thead>
@@ -26,7 +34,7 @@
     <tr>
       <td class="nowrap">系统托管目录</td>
       <td class="nowrap">本机全部用户</td>
-      <td><code>settings.json</code>：运维下发的基线默认值与强制要求；按字段策略自动锁定，无需在 JSON 内拆分子块</td>
+      <td><code>settings.json</code>：运维下发的基线默认值与强制要求；按字段策略自动锁定，无需拆分子块</td>
     </tr>
     <tr>
       <td class="nowrap"><code>~/.aether/</code></td>
@@ -34,7 +42,7 @@
       <td><code>aether.json</code>（全局配置）、<code>profiles/&lt;name&gt;.json</code>（命名档案）、<code>mcp.json</code>、<code>agents/*.json</code>、<code>AE.md</code> 与 <code>state/</code></td>
     </tr>
     <tr>
-      <td class="nowrap"><code>&lt;project&gt;/.ae/</code></td>
+      <td class="nowrap"><code>&lt;项目目录&gt;/.ae/</code></td>
       <td class="nowrap">单个代码仓库</td>
       <td><code>aether.json</code>（白名单项目配置）、<code>rules/*.json</code>（命令策略）、<code>agents/*.json</code>（代理模板）、<code>mcp.json</code>、<code>skills/</code> 与 <code>AE.md</code></td>
     </tr>
@@ -58,7 +66,7 @@
       <td class="nowrap">1（最高）</td>
       <td>托管强制字段<span class="cell-sub">Managed Requirement</span></td>
       <td>Win：<code class="code-wrap">%PROGRAMDATA%\Aether\settings.json</code><br>macOS：<code class="code-wrap">/Library/Application Support/Aether/settings.json</code><br>Linux：<code>/etc/aether/settings.json</code></td>
-      <td>命中硬边界或运维必选字段时自动锁死，<strong>高于 CLI 与环境变量</strong>，任何下层与界面运行期偏好都无法改写</td>
+      <td>命中硬边界或运维必选字段时自动锁死，<strong>高于 CLI 与环境变量</strong>，任何下层配置与界面运行期偏好都无法改写</td>
     </tr>
     <tr>
       <td class="nowrap">2</td>
@@ -75,7 +83,7 @@
     <tr>
       <td class="nowrap">3</td>
       <td class="nowrap">项目级配置</td>
-      <td><code>.ae/aether.json</code>（兼容 <code>.aether/aether.json</code>）</td>
+      <td><code class="code-wrap">&lt;项目目录&gt;/.ae/aether.json</code><br>（兼容 <code>.aether/aether.json</code>）</td>
       <td>仅在 <code>projectConfigMode</code> 为 <code>trusted</code> 时加载，且只接受项目白名单内的字段</td>
     </tr>
     <tr>
@@ -105,105 +113,114 @@
 </div>
 
 <h2 id="aether-json-schema">aether.json 完整字段对照</h2>
-<p>下表列出 <code>aether.json</code>、命名档案及系统托管 <code>settings.json</code> 支持的全部字段。文件损坏或包含未声明键时会写入配置诊断并跳过非法键，不会导致进程崩溃。</p>
+<p>下表列出 <code>aether.json</code>、命名档案及托管 <code>settings.json</code> 支持的全部字段，并标明是否存在对应的桌面端界面入口及两边同时配置时的优先级。所有文件修改均需重启引擎生效。</p>
 
 <table>
   <thead>
     <tr>
       <th>字段</th>
       <th>默认值与取值</th>
-      <th>项目允许与托管级别</th>
+      <th>界面入口、作用域与托管</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td><code>runtimeProfile</code></td>
-      <td><code>cli-lite</code>（默认）| <code>full</code></td>
-      <td>项目允许；<strong>运维必选</strong>；决定存储与后台服务默认组合，桌面内置宿主自动按 <code>full</code> 启动</td>
+      <td><code>cli-lite</code>（默认）<br><code>full</code></td>
+      <td>无桌面开关（桌面内置宿主同样默认 <code>cli-lite</code>），写文件或环境变量后重启引擎生效。项目允许；<strong>运维必选</strong>；决定存储与后台常驻服务组合。</td>
     </tr>
     <tr>
       <td><code>configProfile</code></td>
-      <td>1–64 位 <code>A-Za-z0-9_-</code></td>
-      <td>仅用户/运维；托管默认；激活 <code class="code-wrap">~/.aether/profiles/&lt;name&gt;.json</code></td>
+      <td>1–64 位<br><code>A-Za-z0-9_-</code></td>
+      <td>无桌面开关，写文件或环境变量后重启引擎生效。仅用户/运维；托管默认；激活 <code class="code-wrap">~/.aether/profiles/<wbr>&lt;name&gt;.json</code>。</td>
     </tr>
     <tr>
       <td><code>modelStore</code></td>
-      <td><code>sqlite</code> | <code>file</code> | <code>file-fallback</code></td>
-      <td>项目允许；<strong>运维必选</strong>；<code>cli-lite</code> 默认 <code>file</code>，<code>full</code> 默认 <code>sqlite</code></td>
+      <td><code>sqlite</code> | <code>file</code><br><code>file-fallback</code></td>
+      <td>无桌面开关，修改后重启引擎生效。项目允许；<strong>运维必选</strong>；<code>cli-lite</code> 默认 <code>file</code>，<code>full</code> 默认 <code>sqlite</code>。</td>
     </tr>
     <tr>
       <td><code>configStore</code></td>
       <td><code>sqlite</code> | <code>file</code></td>
-      <td>项目允许；<strong>运维必选</strong>；<code>cli-lite</code> 默认 <code>file</code>，<code>full</code> 默认 <code>sqlite</code></td>
+      <td>无桌面开关，修改后重启引擎生效。项目允许；<strong>运维必选</strong>；<code>cli-lite</code> 默认 <code>file</code>，<code>full</code> 默认 <code>sqlite</code>。</td>
     </tr>
     <tr>
       <td><code>historyBackend</code></td>
       <td><code>sqlite</code> | <code>jsonl</code></td>
-      <td>项目允许；<strong>运维必选</strong>；<code>cli-lite</code> 默认 <code>jsonl</code>，<code>full</code> 默认 <code>sqlite</code></td>
+      <td>无桌面开关，修改后重启引擎生效。项目允许；<strong>运维必选</strong>；<code>cli-lite</code> 默认 <code>jsonl</code>，<code>full</code> 默认 <code>sqlite</code>。</td>
     </tr>
     <tr>
       <td><code>sqliteMode</code></td>
-      <td><code>persistent</code> | <code>memory</code></td>
-      <td>项目允许；<strong>运维必选</strong>；<code>cli-lite</code> 默认 <code>memory</code>（关联库仍持久化），<code>full</code> 默认 <code>persistent</code></td>
+      <td><code>persistent</code><br><code>memory</code></td>
+      <td>无桌面开关，修改后重启引擎生效。项目允许；<strong>运维必选</strong>；<code>cli-lite</code> 默认 <code>memory</code>（关联库仍持久化），<code>full</code> 默认 <code>persistent</code>。</td>
     </tr>
     <tr>
       <td><code>sqliteSchema</code></td>
-      <td><code>full</code> | <code class="code-wrap">coordination-only</code></td>
-      <td>仅用户/运维；<strong>运维必选</strong>；<code>cli-lite</code> 默认 <code class="code-wrap">coordination-only</code>，<code>full</code> 默认 <code>full</code></td>
+      <td><code>full</code><br><code>coordination-only</code></td>
+      <td>无桌面开关，修改后重启引擎生效。仅用户/运维；<strong>运维必选</strong>；<code>cli-lite</code> 默认 <code>coordination-only</code>，<code>full</code> 默认 <code>full</code>。</td>
     </tr>
     <tr>
-      <td><code class="code-wrap">projectConfigMode</code></td>
-      <td><code class="code-wrap">instructions-only</code>（默认）<br><code>trusted</code> | <code>disabled</code></td>
-      <td>仅用户/运维；<strong>硬边界</strong>；项目文件无法自提权</td>
+      <td><code>projectConfigMode</code></td>
+      <td><code>trusted</code>（默认）<br><code>instructions-only</code><br><code>disabled</code></td>
+      <td>无桌面开关，在 <code>~/.aether/aether.json</code> 或环境变量配置，重启引擎生效。仅用户/运维；<strong>硬边界</strong>；项目文件无法自提权。</td>
     </tr>
     <tr>
-      <td><code class="code-wrap">projectDocMaxBytes</code></td>
+      <td><code>projectDocMaxBytes</code></td>
       <td><code>1024..1048576</code><br>默认 <code>32768</code></td>
-      <td>项目允许；<strong>运维必选</strong>；分层指令文件合并后的总字节上限（1 KiB–1 MiB）</td>
+      <td>无桌面开关，修改后重启引擎生效。项目允许；<strong>运维必选</strong>；分层指令文件合并后的总字节上限（1 KiB–1 MiB）。</td>
     </tr>
     <tr>
       <td><code class="code-wrap">projectDocFallbackFilenames</code></td>
-      <td><code>AGENTS.md</code>、<code>.agents.md</code>、<code>CLAUDE.md</code></td>
-      <td>项目允许；<strong>运维必选</strong>；目录无 <code>AE.md</code> 时的后备 Markdown 文件名数组</td>
+      <td><code>AGENTS.md</code><br><code>.agents.md</code><br><code>CLAUDE.md</code></td>
+      <td>无桌面开关，修改后重启引擎生效。项目允许；<strong>运维必选</strong>；目录无 <code>AE.md</code> 时的后备指令文件名数组。</td>
     </tr>
     <tr>
-      <td><code class="code-wrap">defaultSecurityMode</code></td>
-      <td><code>standard</code>（默认）<br><code>safe</code> | <code>full-access</code></td>
-      <td>仅用户/运维；<strong>运维必选</strong>；默认会话安全模式，非法值回退 <code>safe</code></td>
+      <td><code>defaultSecurityMode</code></td>
+      <td><code>standard</code>（默认）<br><code>safe</code><br><code>full-access</code></td>
+      <td>界面可在「设置 → 高级 → 安全」或对话输入区「访问权限」按会话切换（当前会话实时生效，未受托管锁定时生效）。仅用户/运维；<strong>运维必选</strong>；非法值回退 <code>safe</code>。</td>
     </tr>
     <tr>
       <td><code>osmMode</code></td>
-      <td><code>balanced</code>（默认）<br><code>off</code> | <code>methodology</code> | <code>max</code></td>
-      <td>项目允许；托管默认；控制可用工具集、预算倍率与方法论目录</td>
+      <td><code>balanced</code>（默认）<br><code>off</code> | <code>max</code><br><code>methodology</code></td>
+      <td>无桌面开关，通过 <code>aether.json</code> 或 <code>OSM_MODE</code> 配置，重启引擎生效。项目允许；托管默认；控制可用工具集、预算倍率与方法论目录。</td>
     </tr>
     <tr>
       <td><code>skillsPath</code></td>
-      <td>目录路径（自动探测）</td>
-      <td>仅用户/运维；托管默认；覆盖技能根目录（映射到 <code>SKILLS_ROOT</code>）</td>
+      <td>目录路径<br>（自动探测）</td>
+      <td>无桌面开关，通过 <code>aether.json</code> 或 <code>SKILLS_ROOT</code> 配置，重启引擎生效。仅用户/运维；托管默认；覆盖技能根目录（映射到 <code>SKILLS_ROOT</code>）。</td>
     </tr>
     <tr>
       <td><code>agent.*</code></td>
-      <td><code class="code-wrap">contextWindowBudget</code>（268000）<br><code class="code-wrap">historyMaxTokens</code>（20000）<br><code class="code-wrap">toolOutputMaxChars</code>（4000）</td>
-      <td>项目允许；托管默认；<code>maxIterations</code> 与 <code>tokenBudget</code> 仅作遗留兼容，不再作全局硬上限</td>
+      <td>默认 <code>268000</code> /<br><code>20000</code> / <code>4000</code></td>
+      <td>无桌面开关，修改后重启引擎生效。含 <code>contextWindowBudget</code>、<code>historyMaxTokens</code>、<code>toolOutputMaxChars</code>；项目允许、托管默认（<code>maxIterations</code> / <code>tokenBudget</code> 仅遗留兼容）。</td>
     </tr>
     <tr>
       <td><code>agents.*</code></td>
-      <td><code>enabled</code>（<code>true</code>）、<code>defaultModel</code>、<code class="code-wrap">defaultReasoningEffort</code>、<code class="code-wrap">interruptionMessage</code></td>
-      <td>仅用户/运维；<code>agents.enabled</code> 属<strong>运维必选</strong>可禁建子代理，其余为托管默认</td>
+      <td><code>enabled</code>: <code>true</code><br>其余默认空</td>
+      <td>含 <code>enabled</code>、<code>defaultModel</code>、<code>defaultReasoningEffort</code>、<code>interruptionMessage</code>。界面另有「设置 → 工作区 → 模型 → 按用途指派 → 子代理」，但文件或 <code>SUBAGENT_DEFAULT_MODEL</code> <strong>优先于界面指派</strong>。仅用户/运维；<code>enabled</code> 属<strong>运维必选</strong>。</td>
     </tr>
     <tr>
       <td><code>env</code></td>
-      <td>字符串键值对象<br><code class="code-wrap">Record&lt;string, string&gt;</code></td>
-      <td>项目仅限 <strong>5 键</strong>；受三级白名单与黑名单约束，见下方白名单说明</td>
+      <td>字符串键值对象</td>
+      <td>无桌面界面，修改后重启引擎生效（类型 <code>Record&lt;string, string&gt;</code>）。项目仅限 <strong>5 键</strong>；受三级白名单与黑名单约束，见下方说明。</td>
     </tr>
   </tbody>
 </table>
 
+<p>下面是一个最小可用的用户全局配置 <code>~/.aether/aether.json</code> 示例，用于开启完整运行档案并收紧外部仓库信任策略（保存后重启引擎生效）：</p>
+
+<pre><code class="language-json">{
+  "runtimeProfile": "full",
+  "projectConfigMode": "instructions-only",
+  "defaultSecurityMode": "standard",
+  "osmMode": "balanced"
+}</code></pre>
+
 <h2 id="project-config-trust">项目信任模式与 .ae/aether.json 白名单</h2>
-<p>代码仓库可能来自外部协作者或开源社区，直接执行未审查配置存在供应链风险。Aether 通过「信任模式门控 + 字段白名单」控制仓库配置权限。</p>
+<p>代码仓库可能来自外部协作者或开源社区，直接加载未审查的仓库配置存在供应链风险。Aether 通过「信任模式门控 + 字段白名单」控制仓库配置的生效范围。</p>
 
 <h3 id="project-config-modes">projectConfigMode 三种模式</h3>
-<p>默认处于 <code>instructions-only</code>，可在用户配置、环境变量 <code>AETHER_PROJECT_CONFIG_MODE</code> 或 CLI 参数 <code>--project-config</code> 中调整：</p>
+<p>当前默认值为 <code>trusted</code>（向后兼容模式）。若常打开不可信外部仓库，建议在 <code>~/.aether/aether.json</code> 设为 <code>instructions-only</code> 或 <code>disabled</code>，或通过 <code>AETHER_PROJECT_CONFIG_MODE</code> / <code>--project-config</code> 指定，重启引擎生效：</p>
 
 <table>
   <thead>
@@ -217,18 +234,18 @@
   </thead>
   <tbody>
     <tr>
-      <td class="nowrap"><code>trusted</code></td>
+      <td class="nowrap"><code>trusted</code><span class="cell-sub">默认</span></td>
       <td>加载白名单内字段</td>
       <td>读取并分层合并</td>
       <td>加载 <code>.ae/rules/*.json</code> 与 <code>.ae/agents/*.json</code></td>
-      <td>团队内部或已完成审查的可信仓库</td>
+      <td>向后兼容默认模式；适合团队内部或已审查的可信仓库</td>
     </tr>
     <tr>
-      <td class="nowrap"><code>instructions-only</code><span class="cell-sub">默认</span></td>
+      <td class="nowrap"><code class="code-wrap">instructions-only</code></td>
       <td>忽略</td>
       <td>正常读取说明与编码规范</td>
       <td>忽略</td>
-      <td>参考项目约定，但不允许仓库改写运行参数或策略</td>
+      <td>需防外部仓库自动改写配置与策略，但仍希望参考 <code>AE.md</code> 规范</td>
     </tr>
     <tr>
       <td class="nowrap"><code>disabled</code></td>
@@ -241,8 +258,8 @@
 </table>
 
 <h3 id="project-config-whitelist">.ae/aether.json 严格白名单</h3>
-<p>即便仓库处于 <code>trusted</code> 模式，<code>.ae/aether.json</code> 也仅放行上表标注「项目允许 = 是」的字段，且 <code>env</code> 块只允许 5 个行为预算键：<code>CONTEXT_WINDOW_BUDGET</code>、<code>HISTORY_MAX_TOKENS</code>、<code>TOOL_OUTPUT_MAX_CHARS</code> 及遗留键 <code>MAX_ITERATIONS</code>、<code>TOKEN_BUDGET</code>。</p>
-<p>下面是一个符合真实校验规则的 <code>.ae/aether.json</code> 示例：</p>
+<p>即使处于 <code>trusted</code> 模式，<code>.ae/aether.json</code> 也仅放行上表「项目允许」的字段，且 <code>env</code> 块只允许 5 个预算键：<code>CONTEXT_WINDOW_BUDGET</code>、<code>HISTORY_MAX_TOKENS</code>、<code>TOOL_OUTPUT_MAX_CHARS</code> 及遗留键 <code>MAX_ITERATIONS</code>、<code>TOKEN_BUDGET</code>。</p>
+<p>下面是一个符合校验规则的项目级 <code>&lt;项目目录&gt;/.ae/aether.json</code> 示例（保存后重启引擎生效）：</p>
 
 <pre><code class="language-json">{
   "runtimeProfile": "full",
@@ -271,7 +288,7 @@
 <h3 id="env-block-boundaries">三级配置文件的 env 块边界</h3>
 <ul>
   <li><strong>项目级（5 键）</strong>：仅允许上述 5 个预算键；诸如 <code>LANG</code>、<code>PATH</code>、接口地址或密钥均会被直接剥离。</li>
-  <li><strong>用户 / 命名档案级（39 键）</strong>：允许存储后端、维护开关、文档限额、OSM、子代理、压缩比例、默认模型以及 5 个模型通道 <code>*_BASE_URL</code>；明令禁止根路径、认证密钥、容器运行时与 <code>NODE_OPTIONS</code> / <code>LD_PRELOAD</code> 等进程注入键。</li>
+  <li><strong>用户 / 命名档案级（39 键）</strong>：允许存储后端、维护开关、文档限额、OSM、子代理、压缩比例、默认模型以及 5 个模型通道 <code>*_BASE_URL</code>；禁止根路径、认证密钥、容器运行时与 <code>NODE_OPTIONS</code> / <code>LD_PRELOAD</code> 等进程注入键。</li>
   <li><strong>系统托管级（67 个有效键）</strong>：在用户白名单基础上额外允许端口/监听地址、认证与加密密钥、外部登录源配置、主流供应商 API Key、日志与知识库 OCR 开关；仍禁止重定向根目录（如 <code>WORKSPACE_ROOT</code>、<code>DATA_DIR</code>、<code>AETHER_ALLOWED_WORKSPACE_ROOTS</code>）与进程预加载钩子。</li>
 </ul>
 
@@ -281,7 +298,7 @@
 </div>
 
 <h2 id="project-agents-and-mcp">项目代理模板与配置文件家族</h2>
-<p>除 <code>aether.json</code> 与命令策略外，<code>.ae/</code> 与 <code>~/.aether/</code> 还可存放以下结构化配置文件：</p>
+<p>除 <code>aether.json</code> 与命令策略外，<code>&lt;项目目录&gt;/.ae/</code> 与 <code>~/.aether/</code> 还可存放以下结构化配置文件：</p>
 
 <table>
   <thead>
@@ -311,7 +328,8 @@
 </table>
 
 <h2 id="osm-mode">能力与方法论档位（osmMode）</h2>
-<p><code>osmMode</code>（对应环境变量 <code>OSM_MODE</code>，默认 <code>balanced</code>）调节代理的工具范围、历史与输出预算倍率以及工程方法论引导：</p>
+<p><code>osmMode</code> 调节代理的工具范围、历史与输出预算倍率以及工程方法论引导。桌面设置暂无图形开关，可在 <code>~/.aether/aether.json</code>（或项目 <code>.ae/aether.json</code>）中写入 <code>osmMode</code>，或设置环境变量 <code>OSM_MODE</code>，重启引擎生效。</p>
+<p><strong>选型建议</strong>：日常使用保持默认 <code>balanced</code> 即可；只需精简核心工具直出时选 <code>off</code>；只有需要完整工程方法论引导、并在大型任务中追求最大上下文压缩时，再切到 <code>methodology</code> 或 <code>max</code>。</p>
 
 <table>
   <thead>
@@ -325,13 +343,13 @@
   <tbody>
     <tr>
       <td class="nowrap"><code>off</code></td>
-      <td>收敛为 21 个核心基础工具</td>
+      <td>收敛为 21 项核心基础工具</td>
       <td class="nowrap">×1（历史 20K / 输出 4K）</td>
       <td>沿用默认压缩比 <code>0.92</code>；不注入方法论，不建 <code>.ae/openspec/</code></td>
     </tr>
     <tr>
       <td class="nowrap"><code>balanced</code><span class="cell-sub">默认</span></td>
-      <td>全部授权工具（含额外 19 项扩展工具）</td>
+      <td>21 项核心工具 + <strong>18 项</strong>扩展工具</td>
       <td class="nowrap">×2（历史 40K / 输出 8K）</td>
       <td>沿用默认压缩比 <code>0.92</code>；不注入方法论，不建 <code>.ae/openspec/</code></td>
     </tr>
@@ -356,31 +374,32 @@
 </div>
 
 <h2 id="runtime-profiles">运行档案（runtimeProfile）对比</h2>
-<p><code>runtimeProfile</code> 决定引擎启动时的默认存储后端与常驻维护服务组合。独立引擎默认采用 <code>cli-lite</code> 以保持轻量；桌面端内置宿主默认以 <code>full</code> 档案启动：</p>
+<p><code>runtimeProfile</code> 决定引擎启动时的默认存储后端与常驻维护服务组合。无论独立 CLI 还是桌面端内置宿主，均默认以 <code>cli-lite</code> 启动以减少本机内存与磁盘开销。</p>
+<p>如需在桌面端开启长期记忆、定时任务（Cron）或 SQLite 持久化，请在 <code>~/.aether/aether.json</code> 写入 <code>"runtimeProfile": "full"</code> 或设 <code>AETHER_RUNTIME_PROFILE=full</code>，再到「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。</p>
 
 <table>
   <thead>
     <tr>
       <th>能力维度</th>
-      <th><code>full</code>（完整）</th>
-      <th><code>cli-lite</code>（轻量）</th>
+      <th><code>cli-lite</code>（默认轻量）</th>
+      <th><code>full</code>（完整档案）</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td class="nowrap">模型与系统设置存储</td>
-      <td><code>modelStore: sqlite</code>、<code>configStore: sqlite</code></td>
       <td><code>modelStore: file</code>、<code>configStore: file</code>（明文 + 加密密钥文件）</td>
+      <td><code>modelStore: sqlite</code>、<code>configStore: sqlite</code></td>
     </tr>
     <tr>
       <td class="nowrap">会话历史与 SQLite</td>
-      <td><code>historyBackend: sqlite</code>、<code>sqliteMode: persistent</code>、<code>sqliteSchema: full</code></td>
       <td><code>historyBackend: jsonl</code>、<code>sqliteMode: memory</code>、<code>sqliteSchema: coordination-only</code></td>
+      <td><code>historyBackend: sqlite</code>、<code>sqliteMode: persistent</code>、<code>sqliteSchema: full</code></td>
     </tr>
     <tr>
       <td class="nowrap">长期记忆与定时调度</td>
-      <td>默认开启长期记忆、Cron 调度、审计维护与历史维护任务</td>
-      <td>默认关闭上述四类后台常驻任务，减少本机内存与磁盘开销</td>
+      <td>默认关闭长期记忆、Cron 调度、审计维护与历史维护四类后台常驻任务</td>
+      <td>默认开启上述四类后台常驻任务</td>
     </tr>
   </tbody>
 </table>

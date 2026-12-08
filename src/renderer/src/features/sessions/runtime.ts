@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useApp } from '@renderer/core/app-context'
-import { sessionTaskTitle } from './task-title'
+import { parseGeneratedSessionTitle, sessionTaskTitle, SESSION_TITLE_SYSTEM_PROMPT, sessionTitlePrompt } from './task-title'
+import { utilityChat } from '@renderer/core/engine/utility-chat'
 import { consumedSessionResourcePatch, sessionResourceSelection } from '../workspace/resource-selection'
-import { useChat, type ChatAttachment, type ChatMessage, type SendOptions } from '@renderer/core/engine/useChat'
+import { useChat, type ChatAttachment, type ChatMessage, type ChatSendAdmission, type SendOptions } from '@renderer/core/engine/useChat'
 import { attachmentSha256 } from '@renderer/core/engine/chat-send-request'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
@@ -22,7 +23,7 @@ import {
   canOfferVideoDelegation,
   requireImageFeature
 } from '@renderer/core/engine/model-settings-request'
-import { imageRequestRequirement, queueModelSelection, requestModelFields, resolveCatalogModel, resolveSubmissionModel } from '@renderer/core/engine/model-selection'
+import { imageRequestRequirement, queueModelSelection, requestModelFields, resolveCatalogModel, resolveSubmissionModel, resolveUtilityChatModel } from '@renderer/core/engine/model-selection'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from '@renderer/core/engine/chat-recovery'
 import {
   assertEngineSource,
@@ -562,6 +563,44 @@ export function useSessionController() {
         attachments: draftAttachmentsAfterSubmission(item.attachments, pendingAttachments, clearDraft), updatedAt: Date.now() } : item) }))
   }
 
+  const nameAdmittedTask = useCallback((id: string, text: string, mentions: readonly Mention[], admission: ChatSendAdmission, options: SendOptions): void => {
+    const current = (): boolean => epoch === getEngineSource() && source === getEngineStorageKey() && !deletingTaskKeysRef.current.has(`${source}\0${id}`)
+    if (!current()) return
+    const task = getSessionState(source).tasks.find(item => item.id === id)
+    if (!task || task.origin || task.forkedFrom) return
+    if (task.autoTitle !== 'eligible') {
+      if (task.autoTitle === undefined && admission.firstTurn && task.title === '新任务') {
+        updateTask(id, { title: sessionTaskTitle(text, mentions), autoTitle: 'settled' })
+      }
+      return
+    }
+
+    const userPrompt = admission.firstTurn ? sessionTitlePrompt(text, mentions) : ''
+    const catalog = getModelState()
+    const model = userPrompt ? resolveUtilityChatModel(catalog, [
+      options.utilityModel, options.modelRef || options.model || admission.run.modelId, settings.lastModelId, agentIdentity.model
+    ], { requireEnabled: true }) : undefined
+    const claim = { runId: admission.run.runId }
+    updateTask(id, {
+      autoTitle: model ? claim : 'settled',
+      ...(admission.firstTurn ? { title: sessionTaskTitle(text, mentions) } : {})
+    })
+    if (!model || !current()) return
+    const expectedEngine = getExpectedEngine()
+    const generate = async (): Promise<void> => {
+      let title: string | undefined
+      try {
+        const result = await utilityChat({ model, systemPrompt: SESSION_TITLE_SYSTEM_PROMPT, userPrompt, temperature: 0, maxTokens: 128, expectedEngine })
+        title = parseGeneratedSessionTitle(result.text)
+      } catch {
+        // An auxiliary request must not surface as a failure of the admitted chat.
+      }
+      if (!current() || getSessionState(source).tasks.find(item => item.id === id)?.autoTitle !== claim) return
+      updateTask(id, { autoTitle: 'settled', ...(title ? { title } : {}) })
+    }
+    void generate()
+  }, [epoch, source, updateTask, settings.lastModelId, agentIdentity.model])
+
   const sendTask = useCallback(
     async (task: SessionTask, text: string, mentions: Mention[] = task.mentions ?? [], mode: 'composer' | 'follow-up' | 'replay' = 'composer', collaborators?: AgentCollaborator[]): Promise<void> => {
       assertEngineSource(epoch)
@@ -636,8 +675,9 @@ export function useSessionController() {
         const sendOptions = await optionsWithWorkspaceBinding(sendTaskSnapshot, { ...selectedOptions, attachments: sentAttachments,
           ...(base ? { imageEditBase: base } : {}) })
         assertBaseCurrent()
-        const onAdmitted = (): void => {
+        const onAdmitted = (admission: ChatSendAdmission): void => {
           submission.admitted = true
+          if (mode === 'composer') nameAdmittedTask(task.id, text, mentions, admission, sendOptions)
           // A rejected request keeps its complete draft. Admission consumes only
           // the captured message; later edits and selections belong to the user.
           const current = getSessionState(source)
@@ -677,15 +717,8 @@ export function useSessionController() {
           ...previous,
           tasks: previous.tasks.map((item) => {
             if (item.id !== task.id) return item
-            // Draft/attachments were already cleared on admission; here we only fold
-            // the sent attachments into sources and refresh the title. Any text the
-            // user typed while the request was in flight is preserved as-is.
             return {
               ...item,
-              title:
-                item.title === '新任务'
-                  ? sessionTaskTitle(text, mentions)
-                  : item.title,
               sources: mergeSessionAttachments(item.sources, sentAttachments),
               updatedAt: Date.now()
             }
@@ -700,7 +733,7 @@ export function useSessionController() {
         if (preserveDraft) throw cause
       }
     },
-    [epoch, bindSessionWorkspace, chatSend, chat.sessionModel, hasSessionWork, optionsFor, optionsWithWorkspaceBinding, updateTask, source, selectedView]
+    [epoch, bindSessionWorkspace, chatSend, chat.sessionModel, hasSessionWork, nameAdmittedTask, optionsFor, optionsWithWorkspaceBinding, updateTask, source, selectedView]
   )
   const sendTaskRef = useRef(sendTask)
   useEffect(() => {
@@ -952,6 +985,7 @@ export function useSessionController() {
       const task: SessionTask = {
         id,
         title: sessionTaskTitle(draft, mentions),
+        autoTitle: 'eligible',
         draft,
         status: 'draft',
         createdAt: now,
@@ -1089,7 +1123,7 @@ export function useSessionController() {
       const next = title.trim().replace(/\s+/g, ' ').slice(0, 80)
       if (!next) throw new Error('任务名称不能为空')
       if (!getSessionState(source).tasks.some((task) => task.id === id)) return
-      updateTask(id, { title: next, updatedAt: Date.now() })
+      updateTask(id, { title: next, autoTitle: 'settled', updatedAt: Date.now() })
     },
     [source, updateTask]
   )

@@ -34,8 +34,8 @@ test('四类模型分组、身份寻址与聊天路由隔离保持严格边界',
 
   expect(groupModelsByKind(all).map(g => [g.kind, g.label, g.models.length])).toEqual([
     ['chat', '对话模型', 1],
-    ['image', '图像生成模型', 1],
-    ['video', '视频生成模型', 1],
+    ['image', '图像模型', 1],
+    ['video', '视频模型', 1],
     ['audio', '音频模型', 1]
   ])
 

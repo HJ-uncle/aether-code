@@ -9,13 +9,7 @@
 
 import type { GraphicsMode, VisualEffects } from './graphics'
 
-export type HelpDocumentKind = 'user-guide' | 'account-guide'
-export type HelpKind = HelpDocumentKind | 'plugin-api'
-export interface HelpDocument {
-  kind: HelpDocumentKind
-  title: string
-  content: string
-}
+export type HelpKind = 'docs'
 
 export const IPC = {
   /** 渲染进程 → 主进程（invoke） */

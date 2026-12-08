@@ -115,6 +115,14 @@ export const PERMISSION_OPTIONS: PendingOption[] = [
   { label: '拒绝', value: 'rejected' }
 ]
 
+/** 分段切换胶囊上的类型标签。
+ *  授权与源码冲突按请求性质区分；提问按是否允许多选区分，否则同一批里的多项提问
+ *  在胶囊上看起来完全一样，切换前无法分辨。混合分组只要有一组可多选就标「多选」。 */
+export function pendingKindLabel(pending: PendingInteraction): string {
+  if (pending.kind === 'ask') return pending.groups.some(group => group.multiSelect) ? '多选' : '单选'
+  return pending.sourceChange ? '源码' : '授权'
+}
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' ? (value as Record<string, unknown>) : null
 }
@@ -230,7 +238,7 @@ export function normalizePending(payload: ChatSsePayload): PendingInteraction | 
     // 真实的问题与选项都在 args 里，归一化成 ask，避免被套上「安全策略」的壳
     if (toolName === 'ask_user') {
       const args = asRecord(permission.args)
-      if (args && (args.question || args.options)) return askInteraction(toolCallId, args)
+      if (args && (args.question || args.options || Array.isArray(args.questions))) return askInteraction(toolCallId, args)
     }
 
     const description = readString(permission, 'description', 'question', 'message')

@@ -1,22 +1,22 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>会话文件树的常用操作、外部拖入预览与 17 款外部编辑器「打开方式」自动探测</li>
-    <li>只读 Monaco 代码预览、<code>Ctrl+L</code> 选区引用与 TypeScript LSP 实时诊断汇总</li>
-    <li>Office、PDF、音视频与通用二进制十六进制只读预览的格式范围和体积限制</li>
-    <li>工作区全文搜索、先预览再确认的批量替换，以及命令面板与快捷键录制器用法</li>
+    <li>右侧「工作区」文件树操作、外部本机文件预览与 17 款外部编辑器「打开方式」</li>
+    <li>轻量只读代码预览的阅读能力、<code>Ctrl+L</code> 选区引用条件与外部编辑配合</li>
+    <li>Office、PDF、音视频与十六进制对照视图的格式范围和容量上限</li>
+    <li>工作区全文搜索、排除规则设置、批量替换，以及命令面板与快捷键定制</li>
   </ul>
 </div>
 
-<p>Aether 将日常高频的文件浏览、多格式查阅、全文搜索与快捷指令都集成在统一工作区内。无论你是审查代码改动、核对办公交付物还是快速定位符号，都不必频繁切出桌面窗口。</p>
+<p>Aether 将日常高频的文件浏览、多格式只读查阅、全文搜索与快捷指令整合在统一工作区内。无论你是核对代码上下文、审阅办公交付物还是定位关键文本，都可以直接在右侧面板完成。</p>
 
 <h2 id="file-tree-and-open-with">工作区文件树与外部打开</h2>
-<p>右侧「工作区」页签与当前会话绑定的目录保持同步，支持虚拟滚动、单子目录自动折叠，并实时标示 Git 修改状态与被 <code>.gitignore</code> 忽略的条目。</p>
+<p>右侧「工作区」页签与当前会话绑定的目录保持同步，支持虚拟滚动、单子目录自动折叠，并实时标示 Git 状态与被 <code>.gitignore</code> 忽略的条目。</p>
 
 <ul>
-  <li><strong>常用文件操作</strong>：支持实时名称筛选、新建文件或文件夹、重命名、复制、删除至系统回收站、复制路径、在系统资源管理器中定位，以及多选文件直接加入对话引用；展开状态与滚动位置会按工作区记忆。</li>
-  <li><strong>外部文件拖入预览</strong>：把本机任意外部文件直接拖进右侧工作区，即可作为只读标签快速打开查阅，无需先手动拷贝进仓库。</li>
-  <li><strong>外部编辑器打开（Open With）</strong>：自动探测本机已安装的 <strong>17 款</strong>主流编辑器与 IDE 及系统文件管理器，一键在外部工具中打开当前工作区目录。</li>
+  <li><strong>顶栏与高频操作</strong>：工作区顶栏提供<strong>「搜索工作区内容」</strong>、<strong>「新建文件」</strong>、<strong>「新建文件夹」</strong>按钮及<strong>「筛选文件名（含子目录）…」</strong>输入框（筛选时自动跳过 <code>node_modules</code> 与 <code>.git</code>）。文件树右键支持重命名、复制、删除至系统回收站、复制路径、在系统资源管理器中定位，以及<strong>「添加到对话」</strong>引用整份文件。</li>
+  <li><strong>打开工作区外本机文件</strong>：将本机任意文件直接拖入右侧工作区，或点击顶部菜单<strong>「文件 → 工作区标签 → 打开本机文件（只读预览）…」</strong>，也可从右侧顶栏<strong>「更多工作区 → 打开文件…」</strong>打开只读标签，无需先拷贝进仓库。</li>
+  <li><strong>外部编辑器「打开方式」</strong>：自动探测本机已安装的 <strong>17 款</strong>主流编辑器、IDE 及系统文件管理器。在会话顶栏更多操作菜单（<code>...</code>）或对话文件链接右键菜单点击<strong>「打开方式」</strong>，即可一键在外部工具中打开目录或文件。</li>
 </ul>
 
 <table>
@@ -42,22 +42,22 @@
   </tbody>
 </table>
 
-<h2 id="code-preview-and-lsp">代码预览与 LSP 实时诊断</h2>
-<p>工作区中打开的源码与文本文件均运行在隔离的只读 Monaco 代码视图中，既保证流畅阅读，也避免手误改乱正在被 AI 编辑的文件。</p>
+<h2 id="code-preview-and-lsp">代码只读预览与阅读设置</h2>
+<p>工作区中打开的源码与文本文件运行在轻量级只读代码预览器中，专注清晰阅读与快速引用，避免手误改乱正在由 AI 编辑的文件。该预览器<strong>不会自动启动跨文件 TypeScript / JavaScript 语言服务（LSP）跳转定义或实时诊断</strong>。</p>
 
 <ul>
-  <li><strong>阅读与导航能力</strong>：支持语法高亮、页内查找、自动换行、代码折叠与展开、跳转指定行、括号匹配、符号跳转、智能选区、字号缩放，以及 Markdown 源码与渲染视图一键切换。</li>
-  <li><strong>一键引用代码到对话</strong>：选中任意代码行后按下 <kbd>Ctrl</kbd>+<kbd>L</kbd>（或右键菜单），即可把精确文件路径与行号区间直接插入底部输入框；未选中时默认引用当前整份文件。</li>
-  <li><strong>TypeScript / JavaScript LSP 桥接</strong>：桌面端内置项目级 TypeScript 语言服务桥接（本地与远端引擎均支持），提供悬停提示、跳转定义、查找引用、文档高亮、符号大纲、签名帮助与实时诊断，并自动合并多来源诊断去重后汇总到底部状态栏的错误/警告计数中。</li>
+  <li><strong>内置阅读能力</strong>：支持语法高亮、代码折叠与展开、页内查找、跳转指定行、自动换行、字体缩放，以及 Markdown 源码与渲染视图一键切换。</li>
+  <li><strong>选区引用与整文件引用</strong>：在预览区<strong>选中一段代码</strong>后，按下 <kbd>Ctrl</kbd>+<kbd>L</kbd>（或右键选「添加选区到对话」）可将精确文件路径与行号区间插入输入框；未选中文本时该快捷键不可用，若需引用整份文件请右键点击<strong>「添加到对话」</strong>。</li>
+  <li><strong>菜单入口与默认偏好</strong>：阅读控制位于顶部菜单<strong>「编辑」</strong>（查找、选择、转到）与<strong>「查看 → 预览」</strong>（刷新预览、切换自动换行、折叠/展开代码、切换 Markdown 源码/渲染、调整代码字体）。如需统一修改默认字体、字号与自动换行，请前往<strong>「设置 → 文本编辑器 → 文本编辑器」</strong>（实时生效，详见 <a href="config-workbench.html#editor-preferences">文本编辑器偏好</a>）。</li>
 </ul>
 
 <div class="callout">
-  <p class="callout__title">提示</p>
-  <p>需要修改文件内容时，可以直接在对话中引用目标行让 AI 实施并走差异审查，或通过「打开方式」在外部编辑器中修改；一旦检测到外部改动，Aether 的源码变更保护协议会在写盘前自动提醒，防止静默覆盖（详见 <a href="config-workspace.html">工作区与源码保护</a>）。</p>
+  <p class="callout__title">提示：代码编辑与深度语言服务配合</p>
+  <p>需要修改代码时，可直接引用目标行让 AI 实施并在「成果」或「Git」页签审查；若需跨文件跳转定义、实时类型诊断或手动深度重构，请通过「打开方式」在外部 IDE 中编辑。检测到外部改动后，Aether 的源码冲突保护会在 AI 写盘前主动提示（见 <a href="config-workspace.html">工作区与源码保护</a>）。</p>
 </div>
 
 <h2 id="rich-file-preview">多格式只读预览</h2>
-<p>除纯文本与源码外，右侧工作区内置了办公文档、多媒体与通用二进制文件的只读预览器，无需额外安装专业软件即可核对产物内容。</p>
+<p>除纯文本与源码外，右侧工作区内置了办公文档、图片、音视频与通用二进制文件的只读预览器，无需切换外部软件即可核对交付产物。</p>
 
 <table>
   <thead>
@@ -71,68 +71,73 @@
     <tr>
       <td class="nowrap">办公文档与 PDF</td>
       <td><code>PDF</code>、<code>DOCX</code>、<code>XLSX</code>、<code>PPTX</code></td>
-      <td>单文件上限 <strong>16 MB</strong>；XLSX 支持虚拟化表格与样式/图表渲染，PPTX 同步显示演讲者备注与图表</td>
+      <td>单文件上限 <strong>16 MB</strong>；PDF 支持只读翻页浏览，XLSX 支持虚拟化表格与样式/图表，PPTX 同步显示演讲者备注</td>
     </tr>
     <tr>
       <td class="nowrap">静态与动图</td>
       <td><code>PNG</code>、<code>JPG</code>、<code>GIF</code>、<code>WebP</code>、<code>BMP</code>、<code>ICO</code>、<code>AVIF</code>、<code>APNG</code></td>
-      <td>支持缩放、平移、适应窗口，以及一键打开全屏图片标注编辑器（见 <a href="review-and-studio.html">变更回滚与短片工作流</a>）</td>
+      <td>支持缩放、平移、适应窗口；点击<strong>「查看原图」</strong>可进入全屏查看与标注编辑器（见 <a href="review-and-studio.html#image-annotator">全屏图片标注</a>）</td>
     </tr>
     <tr>
       <td class="nowrap">视频与音频</td>
       <td>视频：<code>MP4</code>、<code>M4V</code>、<code>WebM</code>、<code>OGV</code>、<code>MOV</code><br>音频：<code>WAV</code>、<code>MP3</code>、<code>OGG</code>、<code>M4A</code>、<code>AAC</code>、<code>FLAC</code></td>
-      <td>工作区内直接播放与拖动进度条，关闭预览标签自动停止播放</td>
+      <td>工作区内直接播放与拖动进度条，关闭预览标签时自动停止播放</td>
     </tr>
     <tr>
       <td class="nowrap">其他二进制文件</td>
       <td>任意未识别二进制格式</td>
-      <td>自动展示前 <strong>16 KB</strong> 的 <code>xxd</code> 风格十六进制与 ASCII 转储，便于快速核对文件头</td>
+      <td>自动展示前 <strong>16 KB</strong> 的十六进制与文本对照视图，便于快速核对文件头信息</td>
     </tr>
   </tbody>
 </table>
 
 <h2 id="global-search-replace">工作区全文搜索与安全替换</h2>
-<p>工作区提供面向整仓代码的快速检索与批量替换能力，兼顾定位效率与落盘安全：</p>
+<p>点击右侧「工作区」顶栏的<strong>「搜索工作区内容」</strong>，或通过顶部菜单<strong>「编辑 → 查找 → 在工作区中查找 / 在工作区中替换」</strong>，即可在整仓范围内快速检索与批量替换：</p>
 
 <ul>
-  <li><strong>多维度精准检索</strong>：支持区分大小写（<code>Aa</code>）、全字匹配（<code>ab</code>）、正则表达式（<code>.*</code>），可分别填写包含/排除 Glob 规则，并一键开关是否套用 <code>search.exclude</code> 设置；支持上下键翻阅搜索历史与随时中止长搜索。</li>
-  <li><strong>分组跳转</strong>：命中结果按文件分组折叠展开，支持键盘上下键选择并回车直达目标代码行。</li>
-  <li><strong>先预览再确认的批量替换</strong>：展开替换栏并触发「全部替换」时，系统会先弹出确认摘要，列出受影响文件数与替换统计，经人工确认后才会真正写回磁盘。</li>
+  <li><strong>精准检索与过滤</strong>：支持区分大小写（<code>Aa</code>）、全字匹配（<code>ab</code>）、正则表达式（<code>.*</code>），上下键可翻阅搜索历史并随时中止长搜索。勾选<strong>「使用排除设置」</strong>或点击 <code>⋯</code>（切换文件过滤）即可填写临时的<strong>「包含 / 排除」</strong>目录规则。</li>
+  <li><strong>长期排除规则设置</strong>：点击搜索过滤区的<strong>「编辑搜索排除设置…」</strong>，可直达<strong>「设置 → 工作区 → 搜索」</strong>维护持久化搜索排除规则；若要调整文件树隐藏目录，请在<strong>「设置 → 工作区 → 文件」</strong>中配置（见 <a href="config-settings.html#exclude-patterns">文件与搜索排除规则</a>）。</li>
+  <li><strong>分组跳转与安全批量替换</strong>：命中结果按文件分组折叠展开，回车直达目标行；触发「全部替换」前会弹出确认摘要列出受影响文件数与替换次数，经人工确认后才会写回磁盘。</li>
 </ul>
 
 <h2 id="command-palette-keybindings">命令面板与快捷键录制</h2>
-<p>高频操作均可通过键盘快速触达，无需逐层翻找菜单：</p>
+<p>常用入口均提供默认快捷键，你也可以按个人习惯自定义按键绑定（完整默认表与冲突规则见 <a href="config-workbench.html#keybindings-reference">快捷键默认表与定制规则</a>）：</p>
 
 <table>
   <thead>
     <tr>
-      <th>工具</th>
+      <th>工具或入口</th>
       <th>默认快捷键</th>
-      <th>核心能力</th>
+      <th>菜单路径与核心能力</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td class="nowrap">命令面板</td>
       <td class="nowrap"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd></td>
-      <td>汇总全部内置命令与已启用插件命令；空输入置顶「最近使用」，支持模糊匹配、命中字符高亮与快捷键提示</td>
+      <td>顶部菜单「查看 → 命令面板」；汇总内置与插件命令，空输入置顶「最近使用」，支持模糊匹配</td>
     </tr>
     <tr>
       <td class="nowrap">设置中心</td>
       <td class="nowrap"><kbd>Ctrl</kbd>+<kbd>,</kbd></td>
-      <td>打开 5 大分组 17 项内置设置，支持 <code>@modified</code>、<code>@workspace</code> 等过滤语法（见 <a href="config-settings.html">桌面设置与指令</a>）</td>
+      <td>左侧底部「设置」；支持 <code>@modified</code>、<code>@user</code>、<code>@workspace</code>、<code>@id:</code>、<code>@tag:</code> 与「仅显示已修改设置」</td>
+    </tr>
+    <tr>
+      <td class="nowrap">模型设置</td>
+      <td class="nowrap"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd></td>
+      <td>直达「设置 → 工作区 → 模型」，添加供应商、配置媒体委派槽位与轻任务模型</td>
     </tr>
     <tr>
       <td class="nowrap">集成终端</td>
       <td class="nowrap"><kbd>Ctrl</kbd>+<kbd>`</kbd></td>
-      <td>快速唤起或聚焦当前工作区终端（详见 <a href="dev-workspace.html">终端、Git 与内置浏览器</a>）</td>
+      <td>快速唤起或聚焦右侧「终端」页签（详见 <a href="dev-workspace.html#integrated-terminal">集成终端</a>）</td>
     </tr>
     <tr>
-      <td class="nowrap">快捷键编辑器</td>
-      <td>设置内进入</td>
-      <td>按标题/分类/ID 搜索，支持点击录制组合键（<kbd>Enter</kbd> 确认、<kbd>Esc</kbd> 取消）、冲突检测提示、屏蔽默认绑定与一键重置</td>
+      <td class="nowrap">内置浏览器</td>
+      <td class="nowrap"><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd></td>
+      <td>打开内置多标签浏览器或切到右侧「浏览器」页签（详见 <a href="dev-workspace.html#builtin-browser">内置浏览器</a>）</td>
     </tr>
   </tbody>
 </table>
 
-<p>下一步可继续阅读 <a href="dev-workspace.html">终端、Git 与内置浏览器</a>，了解内置 Shell、块级 Git 提交流程与网页调试工具。</p>
+<p>如需录制或重置快捷键，可前往<strong>「设置 → 工作区 → 键盘」</strong>，或通过顶部菜单<strong>「设置 → 外观与键盘 → 键盘快捷键」</strong> / <strong>「帮助 → 键盘快捷键」</strong>打开快捷键编辑器（支持按名称搜索、点击录制组合键、冲突检测与一键重置）。下一步可继续阅读 <a href="dev-workspace.html">终端、Git 与内置浏览器</a>。</p>

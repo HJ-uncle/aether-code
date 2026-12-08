@@ -1,5 +1,27 @@
+.popover__panel:has(> .usage-popover__head) {
+  padding: 12px;
+  border-color: var(--border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
+}
+
+.popover__panel:has(> .usage-popover__head) .usage-popover__total {
+  margin: 6px 0 10px;
+}
+
+.popover__panel:has(> .usage-popover__head) .usage-detail {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
 .usage-detail--percentages {
   gap: 1px;
+  padding: 0;
+}
+
+.usage-detail--meta {
+  border-bottom-color: color-mix(in srgb, var(--border) 60%, transparent);
 }
 
 .usage-detail__row--interactive {
@@ -7,7 +29,9 @@
   min-height: 24px;
   margin-inline: -6px;
   padding: 3px 6px;
+  border: none;
   border-radius: var(--radius);
+  background: transparent;
   cursor: default;
 }
 
@@ -15,9 +39,20 @@
   padding-left: 19px;
 }
 
+.usage-detail__row--interactive.usage-detail__row--nested {
+  padding-left: 32px;
+}
+
 .usage-detail__row--interactive:hover,
 .usage-detail__row--interactive:focus-visible {
   background: var(--bg-hover);
+  border: none;
+}
+
+.hover-detail:has(> .hover-detail__content > .usage-detail-tip) {
+  border-color: var(--border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
 }
 
 .usage-detail__row--interactive:focus-visible {
@@ -76,6 +111,43 @@
   color: var(--fg-muted);
   font-size: 11px;
   line-height: 1.6;
+}
+
+.usage-detail-tip__breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.usage-detail-tip__item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.usage-detail-tip__item--child {
+  padding-left: 13px;
+}
+
+.usage-detail-tip__item--cache,
+.usage-detail-tip__item--cache .usage-detail-tip__item-value {
+  color: var(--usage-cache);
+}
+
+.usage-detail-tip__item-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.usage-detail-tip__item-value {
+  flex: 0 0 auto;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
 }
 
 .usage-detail-tip__note {

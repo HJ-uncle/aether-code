@@ -43,7 +43,7 @@ function toStreamMediaAsset(result: FinalResult, item: FinalResultItem, kind: 'v
 export function FinalDeliverables({ result, active = true, onOpenItem }: FinalDeliverablesProps): JSX.Element | null {
   const images = result.items.filter(item => isGeneratedImageOutput(result, item))
   const streamMedia = result.items.filter(item => !isGeneratedImageOutput(result, item) && Boolean(streamMediaDeliverableKind(item)))
-  const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && !streamMediaDeliverableKind(item) && (isOfficeDocument(item) || publishedMediaFormat(item)))
+  const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && !streamMediaDeliverableKind(item) && (item.kind === 'file' || isOfficeDocument(item) || publishedMediaFormat(item)))
   if (!images.length && !streamMedia.length && !files.length) return null
   return <section className="work-final-deliverables" aria-label="最终交付物" data-final-result-session={result.sessionId} data-final-result-run={result.runId}>
     <div className="work-final-deliverables__grid">

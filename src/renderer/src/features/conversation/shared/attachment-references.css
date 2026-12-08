@@ -27,9 +27,15 @@
 .attachment-strip__item--file .attach-chip { min-width: 0; }
 .attachment-strip__announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .attachment-ref-picker { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--menu-padding); }
+.work-completion-popover > .attachment-ref-picker {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
+  box-shadow: none;
+}
 .attachment-ref-picker__item { display: flex; align-items: center; gap: var(--menu-icon-gap); width: 100%; min-height: 46px; padding: var(--menu-row-padding); border: 0; border-radius: var(--menu-row-radius); background: transparent; color: var(--fg); text-align: left; cursor: pointer; }
-.attachment-ref-picker__item:hover { background: var(--menu-hover-bg); }
-.attachment-ref-picker__item.is-active { background: var(--menu-selected-bg); }
+.attachment-ref-picker__item:hover { background: var(--bg-elevated); }
+.attachment-ref-picker__item.is-active { background: var(--bg-elevated); }
 .attachment-ref-picker__preview { display: grid; place-items: center; flex: none; width: 32px; height: 32px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-hover); }
 .attachment-ref-picker__preview img { width: 100%; height: 100%; object-fit: cover; }
 .attachment-ref-picker__copy { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; }

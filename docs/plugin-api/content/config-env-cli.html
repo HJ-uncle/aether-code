@@ -1,17 +1,31 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>环境变量加载顺序、启动期锁死键、重启生效键与热生效键的边界</li>
-    <li>按网络目录、认证加密、模型上下文、后台维护与日志分类的完整变量速查</li>
-    <li><code>MAX_ITERATIONS</code>、<code>TOKEN_BUDGET</code> 等已退役遗留上限的真实行为</li>
-    <li>主命令行 <code>aether</code> 的全部启动选项与模型迁移参数速查</li>
+    <li>环境变量的 3 种写入途径、修改生效方式及与桌面设置的推荐分工</li>
+    <li>启动期锁死键、路径重启键、加密敏感键与运行期热生效键的边界</li>
+    <li>按网络存储、认证安全、模型上下文、运维与桌面分类的环境变量速查</li>
+    <li>主命令行 <code>aether</code> 的全部启动参数与模型迁移选项</li>
   </ul>
 </div>
 
-<p>在无界面服务端部署、自动化脚本或本地高级排障中，大部分运行行为都可通过启动环境变量与命令行参数精确控制。桌面端启动本地内置引擎时，也会显式透传 34 个受控启动环境变量。</p>
+<p><strong>日常使用 Aether 桌面端时，绝大多数模型、外观、安全与工具开关都可以直接在「设置」界面里点选，不需要碰环境变量。</strong>只有需要跨项目统一基线、无界面服务端部署，或精细调优引擎底层参数时，才需要配置环境变量或命令行参数。</p>
+
+<div class="callout">
+  <p class="callout__title">环境变量写在哪里、怎么生效（3 种途径）</p>
+  <ol>
+    <li><strong><code>~/.aether/aether.json</code> 的 <code>env</code> 块</strong>：仅支持白名单内的非密钥变量，改完后前往「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。</li>
+    <li><strong>项目根目录 <code>.env</code> 文件</strong>：桌面端启动内置引擎时会读取当前项目根目录的 <code>.env</code>（不会覆盖已有系统环境变量），改完重启引擎生效。</li>
+    <li><strong>操作系统环境变量</strong>：改完需重启整个 Aether 桌面应用生效；独立 CLI 在当前终端 <code>export</code> / <code>$env:</code> 后直接运行即可生效。</li>
+  </ol>
+</div>
+
+<pre><code class="language-bash"># 途径二示例：放在 &lt;项目目录&gt;/.env（保存后在引擎管理点「重启引擎」生效）
+AETHER_RUNTIME_PROFILE=full
+LLM_SUMMARIZE_MODEL=deepseek-chat
+CONTEXT_WINDOW_BUDGET=268000</code></pre>
 
 <h2 id="env-lifecycle">环境变量加载与保护边界</h2>
-<p>启动时，进程会读取工作区或当前目录的 <code>.env</code>（绝不覆盖进程已继承的环境变量），再合并配置文件、配置存储与受管策略。不同变量的修改生效方式分为四类：</p>
+<p>进程启动时读取工作区或当前目录的 <code>.env</code>（绝不覆盖进程已继承的系统环境变量），再按六级优先级合并配置文件与托管策略。桌面端启动本地内置引擎时，会显式透传受控的启动环境变量。不同变量的修改生效方式分为四类：</p>
 
 <table>
   <thead>
@@ -30,7 +44,7 @@
     <tr>
       <td class="nowrap">路径重启生效键<span class="cell-sub">10 键</span></td>
       <td><code>SKILLS_ROOT</code>、<code>MCP_CONFIG_PATH</code>、<code>WORKSPACE_ROOT</code>、<code>BASH_PATH</code>、<code>DATA_DIR</code>、<code>AETHER_GLOBAL_DIR</code> 等</td>
-      <td>运行期保存非空值后仅落盘持久化，<strong>下次重启生效</strong>；写入空值可清除持久化并恢复自动探测</td>
+      <td>运行期保存非空值后仅落盘持久化，<strong>下次重启引擎生效</strong>；写入空值可清除持久化并恢复自动探测</td>
     </tr>
     <tr>
       <td class="nowrap">加密敏感键<span class="cell-sub">4 键</span></td>
@@ -40,7 +54,7 @@
     <tr>
       <td class="nowrap">运行期热生效键</td>
       <td><code>CONTEXT_WINDOW_BUDGET</code>、<code>OSM_MODE</code>、<code class="code-wrap">TOOL_CONCURRENCY_LIMIT</code>、<code class="code-wrap">SUBAGENT_CONCURRENCY_LIMIT</code> 等</td>
-      <td>修改后立即作用于后续请求；其中 <code>SUBAGENT_CONCURRENCY_LIMIT</code> 仅调整当前进程内存上限（默认 <code>5</code>），重启恢复默认</td>
+      <td>通过界面或管理后台调整后立即作用于后续请求；其中 <code class="code-wrap">SUBAGENT_CONCURRENCY_LIMIT</code> 仅调整当前进程内存上限（默认 <code>5</code>），重启引擎恢复默认</td>
     </tr>
   </tbody>
 </table>
@@ -51,34 +65,36 @@
 </div>
 
 <h2 id="env-network-storage">网络监听、目录与存储变量</h2>
+<p>桌面端拉起内置本机引擎时，默认会强制绑定 <code>127.0.0.1</code> 并关闭登录鉴权（无需登录即可本机使用）；下表中的监听默认值适用于独立部署引擎。</p>
+
 <table>
   <thead>
     <tr>
       <th>环境变量</th>
       <th>默认值</th>
-      <th>作用与限制</th>
+      <th>作用、入口与生效方式</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td><code class="code-wrap">AETHER_ENGINE_HOST</code><br><code>HOST</code></td>
-      <td class="nowrap"><code>0.0.0.0</code></td>
-      <td>服务监听地址，前者优先于后者</td>
+      <td>独立 <code>0.0.0.0</code><br>桌面内置 <code>127.0.0.1</code></td>
+      <td>服务监听地址（前者优先于后者）；桌面内置引擎默认强制绑定 <code>127.0.0.1</code> 仅限本机访问</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_ENGINE_PORT</code><br><code>PORT</code></td>
       <td class="nowrap"><code>12323</code></td>
-      <td>服务监听端口，前者优先于后者</td>
+      <td>服务监听端口（前者优先于后者）；桌面端可在「设置 → 基础 → 引擎管理」配置首选端口</td>
     </tr>
     <tr>
       <td><code class="code-wrap">WORKSPACE_ROOT</code></td>
       <td class="nowrap"><code>./workspace</code></td>
-      <td>默认工作区根目录；桌面托管内置引擎模式下锁定为启动只读键</td>
+      <td>默认工作区根目录；桌面内置引擎模式下锁定为启动只读键</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_ALLOWED_WORKSPACE_ROOTS</code></td>
       <td class="nowrap">空</td>
-      <td>允许绑定的工作区根目录白名单（Windows 用 <code>;</code>，macOS/Linux 用 <code>:</code> 分隔）</td>
+      <td>允许绑定的工作区根目录白名单（Windows 用 <code>;</code>，macOS/Linux 用 <code>:</code> 分隔），重启引擎生效</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_WORKSPACE_BINDINGS_FILE</code></td>
@@ -88,12 +104,12 @@
     <tr>
       <td><code class="code-wrap">AETHER_GLOBAL_DIR</code></td>
       <td class="nowrap"><code>~/.aether</code></td>
-      <td>用户级全局配置、状态与托管工具根目录</td>
+      <td>用户级全局配置、状态与托管工具根目录，重启引擎生效</td>
     </tr>
     <tr>
       <td><code>DATA_DIR</code><br><code class="code-wrap">AETHER_ASSOCIATED_DB</code></td>
-      <td><code>./data/agent.db</code><br><code class="code-wrap">~/.aether/state/associations.db</code></td>
-      <td>主 SQLite 与协调关联 SQLite 文件路径</td>
+      <td><code>./data/agent.db</code><br><code class="code-wrap">~/.aether/state/<wbr>associations.db</code></td>
+      <td>主 SQLite 与协调关联 SQLite 文件路径，重启引擎生效</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_HISTORY_DATA_DIR</code><br><code class="code-wrap">AETHER_ROLLBACK_JOURNAL_FILE</code></td>
@@ -103,26 +119,26 @@
     <tr>
       <td><code class="code-wrap">AETHER_RUNTIME_PROFILE</code><br><code class="code-wrap">AETHER_CONFIG_PROFILE</code></td>
       <td><code>cli-lite</code><br>空</td>
-      <td>运行档案（<code>full</code> | <code>cli-lite</code>）与命名配置档案名（1–64 位 <code>A-Za-z0-9_-</code>）</td>
+      <td>运行档案（<code>cli-lite</code> | <code>full</code>，桌面内置宿主亦默认 <code>cli-lite</code>）与命名配置档案名（1–64 位 <code>A-Za-z0-9_-</code>）；无桌面开关，写配置或环境变量后重启引擎生效</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_MODEL_STORE</code><br><code class="code-wrap">AETHER_CONFIG_STORE</code><br><code class="code-wrap">HISTORY_BACKEND</code></td>
       <td class="nowrap">随运行档案</td>
-      <td>模型（<code>sqlite</code> | <code>file</code> | <code>file-fallback</code>）、配置（<code>sqlite</code> | <code>file</code>）与历史（<code>sqlite</code> | <code>jsonl</code>）后端</td>
+      <td>模型（<code>sqlite</code> | <code>file</code> | <code>file-fallback</code>）、配置（<code>sqlite</code> | <code>file</code>）与历史（<code>sqlite</code> | <code>jsonl</code>）后端，重启引擎生效</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_SQLITE_MODE</code><br><code class="code-wrap">AETHER_SQLITE_SCHEMA</code></td>
       <td class="nowrap">随运行档案</td>
-      <td>SQLite 持久化模式（<code>persistent</code> | <code>memory</code>）与建表范围（<code>full</code> | <code>coordination-only</code>）</td>
+      <td>SQLite 持久化模式（<code>persistent</code> | <code>memory</code>）与建表范围（<code>full</code> | <code>coordination-only</code>），重启引擎生效</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_PROJECT_CONFIG_MODE</code></td>
-      <td><code class="code-wrap">instructions-only</code></td>
-      <td>项目信任模式（<code>trusted</code> | <code>instructions-only</code> | <code>disabled</code>），属硬边界</td>
+      <td class="nowrap"><code>trusted</code></td>
+      <td>项目信任模式（<code>trusted</code> | <code>instructions-only</code> | <code>disabled</code>），属硬边界；如需防不可信仓库自动加载配置，可设为 <code>instructions-only</code> 或 <code>disabled</code> 并重启引擎</td>
     </tr>
     <tr>
       <td><code class="code-wrap">AETHER_PROJECT_DOC_MAX_BYTES</code><br><code class="code-wrap">AETHER_PROJECT_DOC_FALLBACK_FILENAMES</code></td>
-      <td><code>32768</code><br><code class="code-wrap">AGENTS.md,.agents.md,CLAUDE.md</code></td>
+      <td><code>32768</code><br><code>AGENTS.md</code>、<br><code>.agents.md</code>、<br><code>CLAUDE.md</code></td>
       <td>项目指令总字节上限（1 KiB–1 MiB）与逗号分隔的后备指令文件名</td>
     </tr>
   </tbody>
@@ -134,14 +150,14 @@
     <tr>
       <th>环境变量</th>
       <th>默认值</th>
-      <th>作用与限制</th>
+      <th>作用、界面入口与限制</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td><code>AUTH_ENABLED</code></td>
-      <td class="nowrap"><code>true</code></td>
-      <td>仅显式设为 <code>false</code> 时关闭鉴权；开启时禁止将命令运行时设为 <code>host</code></td>
+      <td>独立 <code>true</code><br>桌面内置 <code>false</code></td>
+      <td>独立部署默认开启鉴权（开启时禁止将命令运行时设为 <code>host</code>）；桌面端拉起内置本机引擎时强制设为 <code>false</code> 免登录使用</td>
     </tr>
     <tr>
       <td><code>JWT_SECRET</code></td>
@@ -154,7 +170,7 @@
       <td>AES-256-GCM 凭据加密主密钥（32 字节）；生产部署必须显式配置，长度不符直接拒绝启动</td>
     </tr>
     <tr>
-      <td><code>AETHER_INSTANCE_TOKEN</code> / <code>AETHER_API_KEY</code></td>
+      <td><code class="code-wrap">AETHER_INSTANCE_TOKEN</code><br><code>AETHER_API_KEY</code></td>
       <td class="nowrap">无</td>
       <td>服务端实例保护令牌与命令行连接已认证引擎使用的 API Key</td>
     </tr>
@@ -164,72 +180,84 @@
       <td>设为 <code>false</code> 关闭自助账号注册，仅允许管理员创建或通过受控 SSO 登录</td>
     </tr>
     <tr>
-      <td><code class="code-wrap">AETHER_ACCOUNT_PUBLIC_URL</code> / <code class="code-wrap">AETHER_ACCOUNT_PROVIDERS_JSON</code></td>
+      <td><code class="code-wrap">AETHER_ACCOUNT_PUBLIC_URL</code><br><code class="code-wrap">AETHER_ACCOUNT_PROVIDERS_JSON</code></td>
       <td class="nowrap">无</td>
       <td>外部 SSO 回调公开根 URL 与提供方配置 JSON（≤128 KiB，最多 32 个提供方，支持 OIDC / OAuth2 / 自定义凭证，非本机地址强制 HTTPS）</td>
     </tr>
     <tr>
-      <td><code>DEFAULT_SECURITY_MODE</code></td>
+      <td><code class="code-wrap">DEFAULT_SECURITY_MODE</code></td>
       <td class="nowrap"><code>standard</code></td>
-      <td>默认会话安全模式（<code>safe</code> | <code>standard</code> | <code>full-access</code>）；非法值回退 <code>safe</code></td>
+      <td>默认会话安全模式（<code>safe</code> | <code>standard</code> | <code>full-access</code>，非法值回退 <code>safe</code>）；桌面端可在「设置 → 高级 → 安全」或对话输入区「访问权限」下拉框按会话实时切换</td>
     </tr>
     <tr>
-      <td><code class="code-wrap">AETHER_WORKSPACE_RUNTIME</code> / <code class="code-wrap">AETHER_WORKSPACE_IMAGE</code> / <code class="code-wrap">AETHER_DOCKER_BINARY</code></td>
-      <td>鉴权开默认 <code>restricted-files</code>；关默认 <code>host</code></td>
-      <td>命令执行运行时、不可变 <code>sha256</code> Linux 镜像摘要与自定义 Docker 可执行路径（详见 <a href="config-workspace.html#workspace-runtime">容器隔离规格</a>）</td>
+      <td><code class="code-wrap">AETHER_WORKSPACE_RUNTIME</code><br><code class="code-wrap">AETHER_WORKSPACE_IMAGE</code><br><code class="code-wrap">AETHER_DOCKER_BINARY</code></td>
+      <td>鉴权开默认 <code>restricted-files</code><br>关默认 <code>host</code></td>
+      <td>命令执行运行时、不可变 <code>sha256</code> Linux 镜像摘要与自定义 Docker 路径（详见 <a href="config-workspace.html#workspace-runtime">容器隔离规格</a>）</td>
     </tr>
   </tbody>
 </table>
 
 <h2 id="env-model-context">模型、上下文压缩与子代理变量</h2>
+<p>桌面端推荐直接在<strong>设置 → 工作区 → 模型</strong>配置供应商密钥、默认主模型与按用途指派（实时生效）。当界面与环境变量同时存在时，各槽位的优先级如下表所示：</p>
+
 <table>
   <thead>
     <tr>
       <th>环境变量</th>
       <th>默认值</th>
-      <th>作用与限制</th>
+      <th>作用、界面入口与优先级</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td><code>LLM_PROVIDER</code> / <code>LLM_PRIMARY_MODEL</code></td>
-      <td><code>openai</code> / <code>deepseek-chat</code></td>
-      <td>默认对话提供商与主模型（辅助模型支持 <code>LLM_REVIEW_MODEL</code>、<code>LLM_SUMMARIZE_MODEL</code>、<code>VISION_PROXY_MODEL</code>）</td>
+      <td><code>LLM_PROVIDER</code><br><code class="code-wrap">LLM_PRIMARY_MODEL</code></td>
+      <td><code>openai</code><br><code>deepseek-chat</code></td>
+      <td>默认对话提供商与主模型。界面入口：<strong>设置 → 工作区 → 模型</strong>；<strong>界面选中的模型优先于此两项环境变量</strong></td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">VISION_PROXY_MODEL</code></td>
+      <td class="nowrap">未设置</td>
+      <td>无视觉能力主模型的视觉代理后备模型。界面对应<strong>设置 → 工作区 → 模型 → 按用途指派 → 轻任务</strong>；<strong>界面轻任务模型优先于 <code>VISION_PROXY_MODEL</code></strong></td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">LLM_SUMMARIZE_MODEL</code></td>
+      <td class="nowrap">未设置</td>
+      <td>上下文摘要压缩专用模型（未设置时使用当前主对话模型）。无桌面界面，可写 <code>~/.aether/aether.json</code> 的 <code>env</code> 块或项目 <code>.env</code>，重启引擎生效</td>
     </tr>
     <tr>
       <td>通道基址与密钥</td>
-      <td>OpenAI/DeepSeek 默认 DeepSeek；Ollama 默认 <code>localhost:11434</code></td>
-      <td><code>OPENAI_*</code>、<code>ANTHROPIC_*</code>、<code>DEEPSEEK_*</code>、<code>OLLAMA_BASE_URL</code>、<code>GEMINI_API_KEY</code>、<code>DASHSCOPE_API_KEY</code>、<code>QWEN_API_KEY</code></td>
+      <td>OpenAI / DeepSeek 默认 DeepSeek；Ollama 默认 <code>localhost:11434</code></td>
+      <td><code>OPENAI_*</code>、<code>ANTHROPIC_*</code>、<code>DEEPSEEK_*</code>、<code>OLLAMA_BASE_URL</code>、<code>GEMINI_API_KEY</code>、<code>DASHSCOPE_API_KEY</code>、<code>QWEN_API_KEY</code>；桌面用户推荐在「设置 → 工作区 → 模型」可视化录入</td>
     </tr>
     <tr>
       <td>DeepSeek 专有项</td>
-      <td>自动思考 <code>true</code>，强度 <code>medium</code></td>
-      <td><code>DEEPSEEK_AUTO_THINKING</code>、<code>DEEPSEEK_THINKING_EFFORT</code>、<code>DEEPSEEK_DEFAULT_JSON_MODE</code>、<code>DEEPSEEK_INCLUDE_STREAM_USAGE</code>、<code>DEEPSEEK_LOG_CACHE_HITS</code></td>
+      <td>自动思考 <code>true</code><br>强度 <code>medium</code></td>
+      <td><code>DEEPSEEK_AUTO_THINKING</code>、<code class="code-wrap">DEEPSEEK_THINKING_EFFORT</code>、<code class="code-wrap">DEEPSEEK_DEFAULT_JSON_MODE</code>、<code class="code-wrap">DEEPSEEK_INCLUDE_STREAM_USAGE</code>、<code class="code-wrap">DEEPSEEK_LOG_CACHE_HITS</code></td>
     </tr>
     <tr>
-      <td><code>REASONING_EFFORT</code> / <code>OSM_MODE</code></td>
-      <td><code>medium</code> / <code>balanced</code></td>
-      <td>默认推理强度（<code>low|medium|high</code>）与 OSM 能力档位（兼容别名 <code>SUPERPOWER_MODE</code>）</td>
+      <td><code>REASONING_EFFORT</code><br><code>OSM_MODE</code></td>
+      <td><code>medium</code><br><code>balanced</code></td>
+      <td>默认推理强度（<code>low|medium|high</code>，会话内可在「对话偏好」切换）与 OSM 能力档位（兼容别名 <code>SUPERPOWER_MODE</code>，无桌面开关，重启引擎生效）</td>
     </tr>
     <tr>
-      <td><code>CONTEXT_WINDOW_BUDGET</code></td>
+      <td><code class="code-wrap">CONTEXT_WINDOW_BUDGET</code></td>
       <td class="nowrap"><code>268000</code></td>
       <td>有效上下文窗口上限（与模型实际窗口取较小值，不受 OSM 放大）</td>
     </tr>
     <tr>
-      <td><code class="code-wrap">COMPRESS_THRESHOLD_RATIO</code> / <code class="code-wrap">AUTO_COMPACT_THRESHOLD_RATIO</code> / <code class="code-wrap">AUTO_COMPACT_TOKEN_LIMIT</code></td>
-      <td><code>0.92</code> / <code>0.92</code> / <code>500000</code></td>
+      <td><code class="code-wrap">COMPRESS_THRESHOLD_RATIO</code><br><code class="code-wrap">AUTO_COMPACT_THRESHOLD_RATIO</code><br><code class="code-wrap">AUTO_COMPACT_TOKEN_LIMIT</code></td>
+      <td><code>0.92</code> / <code>0.92</code><br><code>500000</code></td>
       <td>循环内与对话入口压缩触发阈值（上限 <code>0.95</code>；<code>osmMode=max</code> 覆写为 <code>0.7</code>）</td>
     </tr>
     <tr>
-      <td><code>HISTORY_MAX_TOKENS</code> / <code class="code-wrap">TOOL_OUTPUT_MAX_CHARS</code> / <code class="code-wrap">CODE_TOOL_OUTPUT_MAX_CHARS</code></td>
-      <td><code>20000</code> / <code>4000</code> / <code>65536</code></td>
+      <td><code class="code-wrap">HISTORY_MAX_TOKENS</code><br><code class="code-wrap">TOOL_OUTPUT_MAX_CHARS</code><br><code class="code-wrap">CODE_TOOL_OUTPUT_MAX_CHARS</code></td>
+      <td><code>20000</code> / <code>4000</code><br><code>65536</code></td>
       <td>历史消息预算与工具输出上限；前两项受 OSM 倍率放大，<code>CODE_*</code> 面向研发工具且不乘 OSM 倍率</td>
     </tr>
     <tr>
-      <td><code>SUBAGENT_ENABLED</code> / <code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code> / <code class="code-wrap">SUBAGENT_REASONING_EFFORT</code> / <code class="code-wrap">SUBAGENT_INTERRUPTION_MESSAGE</code></td>
-      <td><code>true</code> / 继承 / 继承 / 内置提示</td>
-      <td>控制是否允许新建子代理及其默认模型、思考强度与中断提示文案</td>
+      <td><code>SUBAGENT_ENABLED</code><br><code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code><br><code class="code-wrap">SUBAGENT_REASONING_EFFORT</code><br><code class="code-wrap">SUBAGENT_INTERRUPTION_MESSAGE</code></td>
+      <td><code>true</code> / 继承<br>继承 / 内置提示</td>
+      <td>子代理总开关、默认模型、思考强度与中断提示。其中 <code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code> 对应「设置 → 工作区 → 模型 → 按用途指派 → 子代理」，但<strong>环境变量 / <code>aether.json</code> 优先于界面全局指派</strong></td>
     </tr>
   </tbody>
 </table>
@@ -240,49 +268,49 @@
     <tr>
       <th>环境变量</th>
       <th>默认值</th>
-      <th>作用与限制</th>
+      <th>作用、入口与生效方式</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td><code>TOOL_CONCURRENCY_LIMIT</code> / <code>MAX_FILE_SIZE_BYTES</code></td>
-      <td><code>8</code> / <code>67108864</code>（64 MiB）</td>
-      <td>全局工具并发执行池上限（可在线调优 1–64）与单文件读取体积上限</td>
+      <td><code class="code-wrap">SUBAGENT_CONCURRENCY_LIMIT</code><br><code class="code-wrap">TOOL_CONCURRENCY_LIMIT</code><br><code class="code-wrap">MAX_FILE_SIZE_BYTES</code></td>
+      <td><code>5</code> / <code>8</code><br><code>67108864</code>（64 MiB）</td>
+      <td>子代理并发可在「设置 → 工作区 → 模型 → 子代理执行 → 子代理并发数量」实时热调（重启引擎恢复默认 <code>5</code>）；<code class="code-wrap">TOOL_CONCURRENCY_LIMIT</code>（1–64）仅管理员后台或服务端调优；后者为单文件读取上限</td>
     </tr>
     <tr>
-      <td><code>SQLITE_CACHE_KB</code> / <code>SQLITE_MMAP_BYTES</code> / <code>SQLITE_BUSY_TIMEOUT_MS</code></td>
-      <td><code>20000</code> / <code>268435456</code> / <code>5000</code></td>
-      <td>SQLite 缓存（20 MB）、内存映射（256 MiB）与锁等待超时（5 秒）</td>
+      <td><code>SQLITE_CACHE_KB</code><br><code>SQLITE_MMAP_BYTES</code><br><code class="code-wrap">SQLITE_BUSY_TIMEOUT_MS</code></td>
+      <td><code>20000</code><br><code>268435456</code><br><code>5000</code></td>
+      <td>SQLite 缓存（20 MB）、内存映射（256 MiB）与锁等待超时（5 秒），重启引擎生效</td>
     </tr>
     <tr>
-      <td><code class="code-wrap">ENABLE_LONG_TERM_MEMORY</code> / <code class="code-wrap">MEMORY_CONSOLIDATION_INTERVAL_HOURS</code> / <code class="code-wrap">MEMORY_DECAY_THRESHOLD</code></td>
-      <td><code>full: true</code> / <code>24</code> 小时 / <code>0.05</code></td>
-      <td>长期记忆总开关、巩固间隔与衰减阈值；向量服务可配 <code>EMBEDDING_BASE_URL</code> / <code>MODEL</code> / <code>API_KEY</code> / <code>DIMENSIONS</code>（1536）/ <code>SEND_DIMENSIONS</code></td>
+      <td><code class="code-wrap">ENABLE_LONG_TERM_MEMORY</code><br><code class="code-wrap">MEMORY_CONSOLIDATION_INTERVAL_HOURS</code><br><code class="code-wrap">MEMORY_DECAY_THRESHOLD</code></td>
+      <td><code>full: true</code><br><code>24</code> 小时 / <code>0.05</code></td>
+      <td>长期记忆总开关（需 <code>full</code> 运行档案，<code>cli-lite</code> 默认禁用）、巩固间隔与衰减阈值；开启后在「设置 → 高级 → 记忆」控制租户/会话开关。向量服务可配 <code>EMBEDDING_BASE_URL</code> / <code>MODEL</code> / <code>API_KEY</code> / <code>DIMENSIONS</code>（1536）/ <code>SEND_DIMENSIONS</code></td>
     </tr>
     <tr>
-      <td><code>KNOWLEDGE_DATA_DIR</code> / <code class="code-wrap">KNOWLEDGE_OCR_LANGUAGE</code> / <code class="code-wrap">KNOWLEDGE_PDF_OCR_PAGES</code></td>
-      <td>独立库 / <code>eng+chi_sim</code> / <code>3</code> 页</td>
+      <td><code class="code-wrap">KNOWLEDGE_DATA_DIR</code><br><code class="code-wrap">KNOWLEDGE_OCR_LANGUAGE</code><br><code class="code-wrap">KNOWLEDGE_PDF_OCR_PAGES</code></td>
+      <td>独立库<br><code>eng+chi_sim</code><br><code>3</code> 页</td>
       <td>知识库存储目录与图片/PDF OCR 语言和页数上限（另支持 <code>KNOWLEDGE_DB_USE_SHARED</code>）</td>
     </tr>
     <tr>
-      <td><code>AETHER_CRON_ENABLED</code> / <code>SKILLS_ROOT</code> / <code>MCP_CONFIG_PATH</code> / <code>BASH_PATH</code> / <code>WEB_SEARCH_SERVER</code></td>
-      <td><code>full: true</code> / 自动 / 自动 / 系统 bash / <code>127.0.0.1:8923</code></td>
-      <td>定时调度开关（仅本地默认无鉴权租户派发）、技能与 MCP 路径覆盖、技能脚本 Bash 路径及检索桥接地址</td>
+      <td><code class="code-wrap">AETHER_CRON_ENABLED</code><br><code>SKILLS_ROOT</code><br><code>MCP_CONFIG_PATH</code><br><code>BASH_PATH</code><br><code class="code-wrap">WEB_SEARCH_SERVER</code></td>
+      <td><code>full: true</code> / 自动<br>自动 / 系统 bash<br><code>127.0.0.1:8923</code></td>
+      <td>定时调度开关（需 <code>full</code> 档案，仅本地默认无鉴权租户派发）、技能与 MCP 路径覆盖、技能脚本 Bash 路径及检索桥接地址</td>
     </tr>
     <tr>
-      <td>审计与历史维护开关及配额</td>
-      <td><code>full: true</code>；审计放行 <code>30</code> 天 / 重要 <code>180</code> 天</td>
-      <td><code>AUDIT_MAINTENANCE_*</code>（含 <code>ARCHIVE_DIR</code>、<code>RETENTION_ALLOW_DAYS</code>、<code>RETENTION_IMPORTANT_DAYS</code>、<code>INTERVAL_MS</code>、<code>BATCH_SIZE</code> 250 / 4 MiB）与 <code>HISTORY_MAINTENANCE_*</code>（默认 30 秒延迟、每小时批处理 16 条 / 8 MiB）</td>
+      <td>审计归档与维护变量</td>
+      <td><code>full: true</code><br>放行 <code>30</code> 天<br>重要 <code>180</code> 天</td>
+      <td>归档目录与保留天数使用 <code>AUDIT_ARCHIVE_DIR</code>、<code class="code-wrap">AUDIT_RETENTION_ALLOW_DAYS</code>、<code class="code-wrap">AUDIT_RETENTION_IMPORTANT_DAYS</code>（无 <code>MAINTENANCE_</code> 前缀）；后台轮询使用 <code class="code-wrap">AUDIT_MAINTENANCE_ENABLED</code>、<code class="code-wrap">AUDIT_MAINTENANCE_INTERVAL_MS</code>、<code class="code-wrap">AUDIT_MAINTENANCE_BATCH_SIZE</code>（250 / 4 MiB）；历史维护使用 <code>HISTORY_MAINTENANCE_*</code>（30 秒延迟、每小时 16 条 / 8 MiB）</td>
     </tr>
     <tr>
-      <td><code>LOG_LEVEL</code> / <code>QA_LOG_ENABLED</code> / <code>QA_LOG_DIR</code></td>
-      <td><code>info</code> / <code>false</code> / <code>./logs/qa</code></td>
+      <td><code>LOG_LEVEL</code><br><code>QA_LOG_ENABLED</code><br><code>QA_LOG_DIR</code></td>
+      <td><code>info</code> / <code>false</code><br><code>./logs/qa</code></td>
       <td>主日志级别（CLI 子进程默认 <code>warn</code>）与对话 QA 日志开关及目录</td>
     </tr>
     <tr>
-      <td>桌面宿主专用环境变量</td>
+      <td>桌面宿主专用变量</td>
       <td>默认未设置</td>
-      <td><code>AETHER_ENABLE_GPU</code>（<code>0</code> 强制软渲 / <code>1</code> 强制硬加）、<code>AETHER_FFMPEG_PATH</code> / <code>AETHER_FFPROBE_PATH</code> / <code class="code-wrap">AETHER_FFMPEG_DOWNLOAD_URL</code>、<code>AETHER_IDE_REMOTE_INSTANCE_TOKEN</code>（配 <code>_URL</code>）、<code>AETHER_IDE_REMOTE_API_KEY</code> / <code>_BEARER_TOKEN</code>（配 <code>_AUTH_URL</code>）</td>
+      <td><code>AETHER_ENABLE_GPU</code>（<code>0</code> 软渲 / <code>1</code> 硬加，对应「设置 → 基础 → 外观 → 图形加速」且优先级更高）；<code class="code-wrap">AETHER_IDE_REMOTE_*</code>（<code>_INSTANCE_TOKEN</code> 配 <code>_URL</code>、<code>_API_KEY</code> / <code>_BEARER_TOKEN</code> 配 <code>_AUTH_URL</code>，对应「设置 → 基础 → 引擎管理 → 连接设置 → 高级设置」远端凭据）；<code class="code-wrap">AETHER_FFMPEG_PATH</code> / <code class="code-wrap">AETHER_FFPROBE_PATH</code> / <code class="code-wrap">AETHER_FFMPEG_DOWNLOAD_URL</code>。均为桌面主进程启动前生效</td>
     </tr>
   </tbody>
 </table>
@@ -331,7 +359,7 @@
     </tr>
     <tr>
       <td><code class="code-wrap">--project-config &lt;模式&gt;</code></td>
-      <td><code>trusted</code> | <code class="code-wrap">instructions-only</code> | <code>disabled</code></td>
+      <td><code>trusted</code>（默认）<br><code class="code-wrap">instructions-only</code> | <code>disabled</code></td>
       <td>设置本地引擎的项目配置信任模式（受托管硬边界约束）</td>
     </tr>
     <tr>

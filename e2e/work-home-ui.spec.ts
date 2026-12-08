@@ -1,7 +1,7 @@
 /** Real Electron + authenticated owned engine: Work home draft/template
  * retention, recent-task filters and search, true multipart upload + Enter
  * delivery, removal of the duplicate run-list entry, retained session navigation,
- * workspace ownership and light/dark responsive layouts. */
+ * workspace ownership, light/dark responsive layouts and automatic session titles. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,10 +12,12 @@ import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-hist
 import type { SessionState, SessionTask } from '../src/renderer/src/features/sessions/state'
 import type { ChatAttachment } from '../src/renderer/src/core/engine/useChat'
 import { engineStorageKey, sessionStorageKey } from '../src/renderer/src/core/engine/source'
+import { SESSION_TITLE_SYSTEM_PROMPT } from '../src/renderer/src/features/sessions/task-title'
 import { OUTLINE_ICON_PATHS } from '../src/renderer/src/ui/outline-icons'
+import { EngineCandidateFixture } from './fixtures/engine-candidate'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp', 'remove-run-list')
-const token = 'disposable-work-home-token', modelId = 'work-home-model'
+const token = 'disposable-work-home-token', modelId = 'work-home-model', utilityModelId = 'work-home-utility'
 const modelName = '面向文档研究与复杂推理的超长模型名称 · Professional Writing and Reasoning Edition'
 const workspaceRoot = '/remote/home-ui/project', homeId = 'work-home-6c9a5914-8bdb-4613-9801-051398088ede'
 const otherWorkspace = '/remote/home-ui/团队资料与项目成果/客户研究项目'
@@ -38,6 +40,18 @@ const attachments: ChatAttachment[] = [
 ]
 const errors: string[] = [], forbidden: string[] = [], chats: Record<string, unknown>[] = []
 const chatWorkspaces: Array<{ sessionId: string; root: string }> = []
+const titleRequests: Record<string, unknown>[] = []
+const titleResponses: Array<'finished' | 'closed'> = []
+const deletedSessions: string[] = []
+let projectDraftId = '', rejectChatOnce = false
+let holdChatReply: Promise<void> | undefined, holdTitleResponse: Promise<void> | undefined
+let titleResult: string | undefined
+
+function gate(): { promise: Promise<void>; release: () => void } {
+  let release = (): void => {}
+  const promise = new Promise<void>(resolve => { release = resolve })
+  return { promise, release }
+}
 const directoryReads: Array<{ sessionId: string; path: string }> = []
 const referenceFiles = new Map<string, string[]>()
 let genericSessionStorageKey = ''
@@ -69,6 +83,8 @@ function resetFixture(fixtureTasks: readonly SessionTask[] = tasks): void {
   closeLiveStreams(); streamRequests.length = 0
   generation++; runs.clear(); histories.clear(); admissions.clear(); bindings.clear(); uploads.length = 0; files.clear(); chats.length = 0; chatWorkspaces.length = 0; bindingEvents.length = 0
   bindingFault = undefined
+  titleRequests.length = 0; titleResponses.length = 0; deletedSessions.length = 0
+  projectDraftId = ''; rejectChatOnce = false; holdChatReply = undefined; holdTitleResponse = undefined; titleResult = undefined
   directoryReads.length = 0; referenceFiles.clear()
   bindings.set(homeId, workspaceRoot)
   for (const task of fixtureTasks) {
@@ -151,11 +167,16 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/chat' && request.method === 'POST') {
     const owner = String(input.sessionId)
-    if (!isHomeSession(owner) || typeof input.message !== 'string') throw new Error('Home delivery changed the draft owner')
+    if ((!isHomeSession(owner) && owner !== projectDraftId) || typeof input.message !== 'string') throw new Error('Home delivery changed the draft owner')
     chats.push(input)
     chatWorkspaces.push({ sessionId: owner, root: workspaceFor(owner) })
-    const at = Date.now(), run: RootRun = { schemaVersion: 1, runId: `home-send-${generation}`, sessionId: owner, turnId: `home-send-turn-${generation}`,
-      userMessageId: `home-send-user-${generation}`, assistantMessageId: `home-send-assistant-${generation}`, seq: 1, version: 1, status: 'running',
+    if (rejectChatOnce) {
+      rejectChatOnce = false
+      response.writeHead(400).end(JSON.stringify({ code: 40001, message: 'HOME_FIRST_MESSAGE_REJECTED', data: null })); return
+    }
+    const delivery = `${generation}-${chats.length}`
+    const at = Date.now(), run: RootRun = { schemaVersion: 1, runId: `home-send-${delivery}`, sessionId: owner, turnId: `home-send-turn-${delivery}`,
+      userMessageId: `home-send-user-${delivery}`, assistantMessageId: `home-send-assistant-${delivery}`, seq: tasks.length + chats.length, version: 1, status: 'running',
       modelId, pending: [], workspacePaths: [workspaceFor(owner)], createdAt: at, updatedAt: at, startedAt: at }
     const sentAttachments = Array.isArray(input.attachments) ? input.attachments.flatMap(value => record(value) && typeof value.name === 'string'
       ? [{ name: value.name, type: typeof value.type === 'string' ? value.type : 'text/plain', displayName: typeof value.displayName === 'string' ? value.displayName : undefined,
@@ -165,11 +186,19 @@ const server = createServer((request, response) => { void (async () => {
     const assistant: EngineHistoryRow = { id: run.assistantMessageId, role: 'assistant', content: 'HOME_SEND_OK：已收到任务与资料。',
       createdAt: at + 1, conversationId: run.turnId, metadata: { rootRunId: run.runId } }
     const terminal: RootRun = { ...run, status: 'succeeded', version: 2, updatedAt: at + 2, finishedAt: at + 2 }
-    runs.set(owner, [terminal]); histories.set(owner, [user, assistant])
-    if (record(input.admission)) admissions.set(String(input.admission.requestKey), { admission: input.admission, run: terminal })
+    const previousRuns = runs.get(owner) ?? [], previousRows = histories.get(owner) ?? []
+    const admission = record(input.admission) ? input.admission : undefined
+    const saveTurn = (root: RootRun, rows: EngineHistoryRow[]): void => {
+      runs.set(owner, [...previousRuns, root]); histories.set(owner, [...previousRows, ...rows])
+      if (admission) admissions.set(String(admission.requestKey), { admission, run: root })
+    }
+    const sendEvent = (payload: ChatSsePayload, index: number): void => {
+      response.write(`id: ${run.runId}:${index}\ndata: ${JSON.stringify(payload)}\n\n`)
+    }
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-    const events: ChatSsePayload[] = [{ run }, { userMessage: user }, { content: assistant.content }, { run: terminal }]
-    events.forEach((payload, index) => response.write(`id: ${run.runId}:${index + 1}\ndata: ${JSON.stringify(payload)}\n\n`))
+    saveTurn(run, [user]); sendEvent({ run }, 1); sendEvent({ userMessage: user }, 2)
+    if (holdChatReply) await holdChatReply
+    saveTurn(terminal, [user, assistant]); sendEvent({ content: assistant.content }, 3); sendEvent({ run: terminal }, 4)
     response.end('data: [DONE]\n\n'); return
   }
   if (path === '/api/v1/chat/stream') {
@@ -191,7 +220,25 @@ const server = createServer((request, response) => { void (async () => {
       preview: row.content, createdAt: row.createdAt })), messages: rows, loadedTurnIds: users.map(row => row.id),
       revision: `${generation}-${id}-${rows.length}`, mutationRevision: `${generation}`, backend: 'jsonl', completeness: 'complete' })); return
   }
-  if (path === '/api/v1/utility/chat' && request.method === 'POST') { response.end(envelope({ text: '[]' })); return }
+  if (path === '/api/v1/utility/chat' && request.method === 'POST') {
+    if (input.systemPrompt === SESSION_TITLE_SYSTEM_PROMPT) {
+      titleRequests.push(input)
+      response.once('close', () => titleResponses.push(response.writableFinished ? 'finished' : 'closed'))
+      const result = titleResult
+      if (holdTitleResponse) await holdTitleResponse
+      if (response.destroyed) return
+      if (result === undefined) response.end(JSON.stringify({ code: 50201, message: '模拟标题模型不可用', data: null }))
+      else response.end(envelope({ text: result }))
+    } else response.end(envelope({ text: '[]' }))
+    return
+  }
+  if (/^\/api\/v1\/sessions\/[^/]+$/.test(path) && request.method === 'DELETE' && url.searchParams.get('keepWorkspace') === 'true') {
+    const owner = decodeURIComponent(path.split('/').at(-1) ?? '')
+    deletedSessions.push(owner)
+    runs.delete(owner); histories.delete(owner)
+    for (const [key, value] of admissions) if (value.run.sessionId === owner) admissions.delete(key)
+    response.end(envelope({ deleted: true, sessionId: owner })); return
+  }
   if (['/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/cron/capabilities'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
@@ -199,7 +246,10 @@ const server = createServer((request, response) => { void (async () => {
   const active = current && ['running', 'waiting'].includes(current.status)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'work-home-fixture' }
-    : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: modelName, isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
+    : path === '/api/v1/models' ? [
+      { id: modelId, modelId, provider: 'openai', displayName: modelName, isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } },
+      { id: utilityModelId, modelId: utilityModelId, provider: 'openai', modelKind: 'chat', isEnabled: true }
+    ]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: current?.status === 'running' ? 'live' : 'persisted', eventId: current?.status === 'running' ? streamCursor(current) : null, finished: !active,
       history: rows, projection: [], run: current, runs: runs.get(id) ?? [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
     : path === '/api/v1/chat/status' ? { running: Boolean(active), finished: !active, run: current, lastEventId: current?.status === 'running' ? streamCursor(current) : null }
@@ -220,11 +270,20 @@ const server = createServer((request, response) => { void (async () => {
 
 const home = (): Locator => page.locator('.work-home')
 const composer = (): Locator => home().getByRole('textbox', { name: '任务目标', exact: true })
+const conversation = (): Locator => page.locator('.work-conversation')
+const conversationComposer = (): Locator => conversation().getByRole('textbox', { name: '继续对话', exact: true })
+const taskHeading = (): Locator => page.locator('.work-task-heading')
+const sidebarTask = (id: string): Locator => page.locator(`.work-sidebar__task-row[data-task-id="${id}"]`)
+const savedTask = async (id = homeId): Promise<SessionTask | undefined> => (await savedHome()).tasks.find(task => task.id === id)
+async function taskAction(name: string): Promise<void> {
+  await taskHeading().getByRole('button', { name: '任务更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name, exact: true }).click()
+}
 const recent = (): Locator => home().locator('.work-recent')
 const taskRows = (): Locator => recent().locator('.work-task-row')
 const taskSearch = (): Locator => recent().getByRole('searchbox', { name: '搜索 Work 任务', exact: true })
-async function savedHome(): Promise<SessionState> {
-  return page.evaluate(key => { window.dispatchEvent(new Event('blur')); return JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState }, storageKey)
+async function savedHome(key = storageKey): Promise<SessionState> {
+  return page.evaluate(key => { window.dispatchEvent(new Event('blur')); return JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState }, key)
 }
 async function seed(options: Partial<Pick<SessionState, 'homeDraft' | 'homeWorkspacePath' | 'homeAttachments' | 'homeMentions' | 'homeSources'>> = {}, workspaceHistory: WorkspaceHistoryEntry[] = [], fixtureTasks: readonly SessionTask[] = tasks): Promise<void> {
   resetFixture(fixtureTasks)
@@ -306,7 +365,7 @@ test.describe.serial('Work 首页', () => {
     workspaceHistoryKey = sessionStorageKey('aether.work.workspace-history.v1', source)
     foreignHistoryKey = sessionStorageKey('aether.work.workspace-history.v1', engineStorageKey({ mode: 'remote', baseUrl: 'http://127.0.0.1:65500' }))
     writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin, remoteWorkspaceRoot: legacyWorkspace,
-      autoStartEngine: true, lastFolder: '', lastModelId: modelId, appearance: 'light', thinkingMode: 'off' }))
+      autoStartEngine: true, lastFolder: '', lastModelId: modelId, utilityModelId, appearance: 'light', thinkingMode: 'off' }))
     const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
     for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY', 'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL'].includes(key.toUpperCase())) delete env[key]
     env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_IDE_REMOTE_INSTANCE_TOKEN_URL = origin; env.AETHER_GLOBAL_DIR = join(fixture, 'global')
@@ -652,20 +711,177 @@ test.describe.serial('Work 首页', () => {
     await expect(composer().locator('.mention-chip--attachment .mention-chip__label')).toHaveText('首页上传资料.txt')
     await composer().focus(); await composer().press('Control+End'); await composer().pressSequentially('请整理这份资料')
     await composer().press('Shift+Enter'); await composer().pressSequentially('保留关键结论')
-    expect(chats).toHaveLength(0)
+    const tail = '不发送给标题模型的末尾标记'
+    const authored = '请整理这份资料\n保留关键结论。' + '补充背景'.repeat(515) + tail
+    await page.keyboard.insertText('。' + '补充背景'.repeat(515) + tail)
+    expect(chats).toHaveLength(0); expect(titleRequests).toHaveLength(0)
     const pending = await savedHome()
-    await expect(home().getByRole('button', { name: '开始任务', exact: true })).toBeEnabled()
-    await composer().press('Enter')
-    await expect.poll(() => chats.length).toBe(1)
-    expect(chats[0].sessionId).toBe(homeId); expect(String(chats[0].message)).toContain('请整理这份资料\n保留关键结论')
-    expect(chats[0].attachments).toEqual(expect.arrayContaining([expect.objectContaining({ name: uploads[0].path })]))
-    await expect(page.locator('.work-conversation')).toContainText('HOME_SEND_OK')
-    await expect.poll(async () => (await savedHome()).tasks.find(task => task.id === homeId)?.sources.map(file => file.path))
-      .toEqual(expect.arrayContaining(pending.homeAttachments.map(file => file.path)))
-    const state = await savedHome(), created = state.tasks.find(task => task.id === homeId)
-    expect(state.activeTaskId).toBe(homeId); expect(created?.workspacePath).toBe(workspaceRoot)
-    expect(created?.sources.map(file => file.path)).toEqual(expect.arrayContaining(pending.homeAttachments.map(file => file.path)))
-    expect(state.homeDraft).toBe(''); expect(state.homeAttachments).toEqual([]); expect(chats).toHaveLength(1)
+    const reply = gate(), title = gate()
+    holdChatReply = reply.promise; holdTitleResponse = title.promise
+    titleResult = '整理资料关键结论'
+    try {
+      await expect(home().getByRole('button', { name: '开始任务', exact: true })).toBeEnabled()
+      await composer().press('Enter')
+      await expect.poll(() => titleRequests.length).toBe(1)
+      expect(chats).toHaveLength(1)
+      expect(chats[0].sessionId).toBe(homeId)
+      expect(String(chats[0].message)).toContain(authored)
+      expect(chats[0].attachments).toEqual(expect.arrayContaining([expect.objectContaining({ name: uploads[0].path })]))
+      expect(titleRequests[0]).toEqual({ model: utilityModelId, systemPrompt: SESSION_TITLE_SYSTEM_PROMPT,
+        userPrompt: authored.slice(0, 2000), temperature: 0, maxTokens: 128 })
+      expect(histories.get(homeId)?.map(row => row.role)).toEqual(['user'])
+      await expect(conversation()).not.toContainText('HOME_SEND_OK')
+      await expect(taskHeading().locator('h1')).not.toHaveText(titleResult)
+      reply.release()
+      await expect(conversation()).toContainText('HOME_SEND_OK')
+      await expect.poll(async () => (await savedTask())?.status).toBe('done')
+      await expect.poll(async () => (await savedTask())?.sources.map(file => file.path))
+        .toEqual(expect.arrayContaining(pending.homeAttachments.map(file => file.path)))
+      const before = await savedTask()
+      const rename = taskHeading().getByRole('textbox', { name: '任务名称', exact: true })
+      await taskAction('重命名任务')
+      await rename.fill('尚未提交的手动标题')
+      title.release()
+      await expect(taskHeading().locator('h1')).toHaveText(titleResult)
+      await expect(sidebarTask(homeId)).toContainText(titleResult)
+      await expect(rename).toHaveValue('尚未提交的手动标题')
+      await rename.press('Escape')
+      await expect(rename).toHaveCount(0)
+      const state = await savedHome(), created = state.tasks.find(task => task.id === homeId)
+      expect(state.activeTaskId).toBe(homeId)
+      expect(created).toMatchObject({ title: titleResult, workspacePath: workspaceRoot, updatedAt: before?.updatedAt })
+      expect(state.homeDraft).toBe(''); expect(state.homeAttachments).toEqual([])
+      await page.reload()
+      await expect(taskHeading().locator('h1')).toHaveText(titleResult)
+      await expect(conversation()).toContainText('HOME_SEND_OK')
+      expect(titleRequests).toHaveLength(1); expect(chats).toHaveLength(1)
+    } finally { reply.release(); title.release() }
+  })
+
+  test('自动标题：项目首发被拒不命名，重发接纳后生成失败保留本地标题', async () => {
+    const text = '请整理项目交付要求。' + '先梳理客户资料和背景。'.repeat(8)
+    await seed({ homeDraft: '首页保留的草稿' }, [], [{ ...tasks[4], workspacePath: otherWorkspace }])
+    await page.locator('.work-sidebar').getByTitle('项目', { exact: true }).click()
+    await page.locator(`.work-project-nav-item[data-project-path=${JSON.stringify(otherWorkspace)}]`).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '在此项目中新建任务', exact: true }).click()
+    await expect(taskHeading().locator('h1')).toHaveText('新任务')
+    projectDraftId = (await savedHome()).activeTaskId ?? ''
+    expect(projectDraftId).toMatch(/^work-/)
+    expect(titleRequests).toHaveLength(0)
+
+    rejectChatOnce = true
+    await conversationComposer().fill(text)
+    await conversationComposer().press('Enter')
+    await expect(page.getByText('HOME_FIRST_MESSAGE_REJECTED', { exact: true }).first()).toBeVisible()
+    expect(runs.has(projectDraftId)).toBe(false)
+    expect(titleRequests).toHaveLength(0)
+    expect(await savedTask(projectDraftId)).toMatchObject({ title: '新任务', draft: text, autoTitle: 'eligible' })
+
+    await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled()
+    await conversationComposer().press('Enter')
+    await expect(conversation()).toContainText('HOME_SEND_OK')
+    await expect.poll(async () => (await savedTask(projectDraftId))?.autoTitle).toBe('settled')
+    await expect(taskHeading().locator('h1')).toHaveText(text.slice(0, 52))
+    expect(chatWorkspaces).toEqual(Array.from({ length: 2 }, () => ({ sessionId: projectDraftId, root: otherWorkspace })))
+    expect(titleRequests.map(request => request.userPrompt)).toEqual([text])
+    expect((await savedHome()).homeDraft).toBe('首页保留的草稿')
+  })
+
+  test('自动标题：同名手动确认优先，下一轮不会再次请求标题', async () => {
+    const text = '核对交付范围与预算说明'
+    const title = gate()
+    holdTitleResponse = title.promise; titleResult = '不应覆盖手动标题'
+    try {
+      await composer().fill(text)
+      await composer().press('Enter')
+      await expect.poll(() => titleRequests.length).toBe(1)
+      await expect(conversation()).toContainText('HOME_SEND_OK')
+      await expect(taskHeading().locator('h1')).toHaveText(text)
+      expect((await savedTask())?.autoTitle).toMatchObject({ runId: expect.any(String) })
+      await taskAction('重命名任务')
+      const rename = taskHeading().getByRole('textbox', { name: '任务名称', exact: true })
+      await expect(rename).toHaveValue(text)
+      await rename.press('Enter')
+      await expect(rename).toHaveCount(0)
+      await expect.poll(async () => (await savedTask())?.autoTitle).toBe('settled')
+      title.release()
+      const followUp = '再提供一份简明摘要'
+      await conversationComposer().fill(followUp)
+      await conversationComposer().press('Enter')
+      await expect.poll(() => histories.get(homeId)?.filter(row => row.role === 'assistant').length).toBe(2)
+      await expect(conversation()).toContainText(followUp)
+      await expect(taskHeading().locator('h1')).toHaveText(text)
+      expect((await savedTask())?.title).toBe(text)
+      expect(titleRequests).toHaveLength(1)
+    } finally { title.release() }
+  })
+
+  test('自动标题：删除会话后，迟到的标题不会恢复原会话', async () => {
+    const title = gate()
+    holdTitleResponse = title.promise; titleResult = '已删除会话不能重新出现'
+    try {
+      await composer().fill('检查已完成的验收事项')
+      await composer().press('Enter')
+      await expect.poll(() => titleRequests.length).toBe(1)
+      await expect(conversation()).toContainText('HOME_SEND_OK')
+      await taskAction('删除任务')
+      await page.getByRole('dialog', { name: '删除任务', exact: true }).getByRole('button', { name: '删除', exact: true }).click()
+      await expect.poll(() => deletedSessions).toEqual([homeId])
+      await expect(sidebarTask(homeId)).toHaveCount(0)
+      title.release()
+      await expect(home()).toBeVisible()
+      expect(await savedTask()).toBeUndefined()
+      await page.reload()
+      await expect(home()).toBeVisible()
+      expect(await savedTask()).toBeUndefined()
+      expect(titleRequests).toHaveLength(1)
+    } finally { title.release() }
+  })
+
+  test('自动标题：切换引擎会取消旧请求，两边的会话标题互不影响', async () => {
+    const candidate = new EngineCandidateFixture()
+    const originalConnection = await page.evaluate(async () => {
+      const { preferredPort, remoteBaseUrl, remoteWorkspaceRoot, autoStartEngine } = await window.aether.settings.get()
+      return { engineMode: 'remote' as const, preferredPort, remoteBaseUrl, remoteWorkspaceRoot, autoStartEngine }
+    })
+    const text = '汇总原引擎上的项目验收事项'
+    const otherTitle = '另一个引擎上的同 ID 会话'
+    const title = gate()
+    holdTitleResponse = title.promise; titleResult = '旧引擎生成的标题'
+    try {
+      await candidate.start()
+      await composer().fill(text)
+      await composer().press('Enter')
+      await expect.poll(() => titleRequests.map(request => request.userPrompt)).toEqual([text])
+      await expect(conversation()).toContainText('HOME_SEND_OK')
+      const original = await savedTask()
+      expect(original).toMatchObject({ title: text, autoTitle: { runId: expect.any(String) } })
+      expect(titleResponses).toEqual([])
+
+      const candidateKey = sessionStorageKey('aether.work.state.v1', engineStorageKey({ mode: 'remote', baseUrl: candidate.origin }))
+      await page.evaluate(({ key, task }) => {
+        localStorage.setItem(key, JSON.stringify({ tasks: [task], activeTaskId: null }))
+      }, { key: candidateKey, task: { ...original, title: otherTitle, autoTitle: 'settled', workspacePath: null } })
+      const receipt = await page.evaluate(input => window.aether.engine.applyConnection(input), {
+        ...originalConnection, remoteBaseUrl: candidate.origin, remoteWorkspaceRoot: ''
+      })
+      expect(receipt).toMatchObject({ phase: 'ready', baseUrl: candidate.origin, instanceId: 'fixture-engine-b' })
+      await expect(sidebarTask(homeId)).toContainText(otherTitle)
+      await expect.poll(() => titleResponses).toEqual(['closed'])
+      title.release()
+
+      expect((await savedTask())?.title).toBe(text)
+      expect((await savedHome(candidateKey)).tasks.find(task => task.id === homeId)?.title).toBe(otherTitle)
+      expect(candidate.requests.filter(request => request.path === '/api/v1/utility/chat')).toHaveLength(0)
+    } finally {
+      title.release()
+      try {
+        const restored = await page.evaluate(input => window.aether.engine.applyConnection(input), { ...originalConnection, instanceToken: token })
+        expect(restored).toMatchObject({ phase: 'ready', baseUrl: originalConnection.remoteBaseUrl })
+      } finally { await candidate.close() }
+    }
+    await expect(sidebarTask(homeId)).toContainText(text)
+    expect(titleRequests).toHaveLength(1)
   })
 
   test('打开或刷新工作台不读通用工作区，输入 @ 只列当前会话的文件', async () => {

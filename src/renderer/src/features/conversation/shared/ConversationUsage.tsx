@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
-import { formatDuration, formatVisibleDuration, formatElapsedDuration, formatVisibleElapsedDuration, formatTimestamp, formatTokens, type UsageDetailRow } from './usage'
+import { formatDuration, formatVisibleDuration, formatElapsedDuration, formatVisibleElapsedDuration, formatTimestamp, formatTokens, type UsageDetailBreakdownItem, type UsageDetailRow } from './usage'
 import { usagePercentage } from './usage-percentage'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { useApp } from '@renderer/core/app-context'
@@ -32,41 +32,108 @@ export type TurnUsageInfo = {
  * 外观与顶部会话用量一致，那它就也得能点开 —— 长得一样却有的能点有的不能点，
  * 比不能点本身更让人困惑。明细由调用方传入本轮的汇总行。
  */
+const VISIBLE_USAGE_LABELS = new Set([
+  '累计输入 Prompt',
+  '缓存命中',
+  '输出 Completion',
+  '子代理（已知用量）',
+  '子代理'
+])
+
+interface DisplayUsageRow {
+  key: string
+  row: UsageDetailRow
+  displayLabel: string
+  detailLabel: string
+  indentLevel: 0 | 1 | 2
+}
+
+function breakdownItemToDisplayRow(parentLabel: string, item: UsageDetailBreakdownItem): DisplayUsageRow {
+  const detailLabel = `${parentLabel} · ${item.label}`
+  return {
+    key: `${parentLabel}:${item.label}`,
+    row: {
+      label: detailLabel,
+      group: item.group,
+      tokens: item.tokens,
+      child: true,
+      ...(item.title ? { title: item.title } : {}),
+      ...(item.shareOf !== undefined ? { shareOf: item.shareOf } : {})
+    },
+    displayLabel: item.label,
+    detailLabel,
+    indentLevel: item.child ? 2 : 1
+  }
+}
+
 function UsageBreakdown({ summary, total }: { summary: UsageDetailRow[]; total: number }): JSX.Element {
-  // Keep missing-counter metadata for accounting, but omit diagnostic rows from the user-facing breakdown.
-  const rows = summary.filter(row => !row.unknown).map(row => row.label === '子代理（已知用量）' ? { ...row, label: '子代理' } : row)
+  // Show only actual billing rows (input, cache hit, output, subagent + subagent breakdown) while keeping full accounting metadata in summary.
+  const displayRows: DisplayUsageRow[] = []
+  for (const rawRow of summary) {
+    if (rawRow.unknown || rawRow.subtotal || !VISIBLE_USAGE_LABELS.has(rawRow.label)) continue
+    const row = rawRow.label === '子代理（已知用量）' ? { ...rawRow, label: '子代理' } : rawRow
+    displayRows.push({
+      key: row.label,
+      row,
+      displayLabel: row.label,
+      detailLabel: row.label,
+      indentLevel: row.child ? 1 : 0
+    })
+    if (row.breakdown?.length) {
+      for (const item of row.breakdown) {
+        displayRows.push(breakdownItemToDisplayRow(row.label, item))
+      }
+    }
+  }
   return (
     <div className="usage-detail usage-detail--percentages">
-      {rows.map(row => (
-        <UsageBreakdownRow key={row.label} row={row} total={total} summary={summary} />
+      {displayRows.map(item => (
+        <UsageBreakdownRow key={item.key} item={item} total={total} summary={summary} />
       ))}
     </div>
   )
 }
 
-function UsageBreakdownRow({ row, total, summary }: { row: UsageDetailRow; total: number; summary: UsageDetailRow[] }): JSX.Element {
+function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; total: number; summary: UsageDetailRow[] }): JSX.Element {
+  const { row, displayLabel, detailLabel, indentLevel } = item
   const percentage = usagePercentage(row, total, summary)
   const tokensKnown = Number.isFinite(row.tokens) && row.tokens >= 0 && !row.unknown
   const { triggerProps, tooltip } = useHoverDetail<HTMLDivElement>({
     enabled: true,
     placement: 'side',
     sideAnchor: '.popover__panel',
-    label: `${row.label}用量详情`,
+    label: `${detailLabel}用量详情`,
     content: <div className="usage-detail-tip">
-      <div className="usage-detail-tip__label">{row.label}</div>
+      <div className="usage-detail-tip__label">{detailLabel}</div>
       <div className="usage-detail-tip__amount">{tokensKnown ? <>{row.tokens.toLocaleString('en-US')} <span>tokens</span></> : '用量未报告'}</div>
       {percentage.reason ? <p className="usage-detail-tip__note">{percentage.reason}</p> : <>
         <div className="usage-detail-tip__ratio">占{percentage.basisLabel === '已知总用量' ? '当前显示用量' : percentage.basisLabel} <strong>{percentage.value}</strong></div>
         <div className="usage-detail-tip__base">计算基数：{percentage.basisTokens?.toLocaleString('en-US')} tokens</div>
       </>}
+      {row.breakdown?.length ? (
+        <div className="usage-detail-tip__breakdown">
+          {row.breakdown.map(entry => (
+            <div key={entry.label} className={`usage-detail-tip__item${entry.child ? ' usage-detail-tip__item--child' : ''}${entry.group === 'cache' ? ' usage-detail-tip__item--cache' : ''}`}>
+              <span aria-hidden="true" className={`usage-detail__bar usage-detail__bar--${entry.group}`} />
+              <span className="usage-detail-tip__item-label">{entry.label}</span>
+              <span className="usage-detail-tip__item-value">{entry.tokens.toLocaleString('en-US')} tokens</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {row.title ? <p className="usage-detail-tip__note">{row.title}</p> : null}
     </div>
   })
+  const indentClass = indentLevel === 2
+    ? ' usage-detail__row--child usage-detail__row--nested'
+    : indentLevel === 1
+      ? ' usage-detail__row--child'
+      : ''
   return <>
-    <div {...triggerProps} tabIndex={0} role="group" aria-label={`${row.label}：${percentage.value}`}
-      className={`usage-detail__row usage-detail__row--interactive${row.child ? ' usage-detail__row--child' : ''}${row.group === 'cache' ? ' usage-detail__row--cache' : ''}${row.subtotal ? ' usage-detail__row--subtotal' : ''}`}>
+    <div {...triggerProps} tabIndex={0} role="group" aria-label={`${detailLabel}：${percentage.value}`}
+      className={`usage-detail__row usage-detail__row--interactive${indentClass}${row.group === 'cache' ? ' usage-detail__row--cache' : ''}${row.subtotal ? ' usage-detail__row--subtotal' : ''}`}>
       {row.subtotal ? null : <span aria-hidden="true" className={`usage-detail__bar usage-detail__bar--${row.group}`} />}
-      <span className="usage-detail__label">{row.label}</span>
+      <span className="usage-detail__label">{displayLabel}</span>
       <span className="usage-detail__value">{percentage.value}</span>
     </div>
     {tooltip}
@@ -127,7 +194,7 @@ export function TurnUsage({
       // 向上弹：每轮用量贴在消息流末尾，向下弹会盖住即将输入的区域
       placement="up"
       align="start"
-      width={268}
+      width={320}
       trigger={({ open }) => (
         <button
           type="button"
@@ -227,7 +294,7 @@ export function UsageMeter({
       label="会话用量明细"
       placement="down"
       align="end"
-      width={268}
+      width={320}
       trigger={({ open }) => (
         <button
           type="button"

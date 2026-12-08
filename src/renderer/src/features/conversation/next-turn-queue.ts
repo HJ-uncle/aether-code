@@ -1,10 +1,57 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SessionQueueAction, SessionQueueDraft, SessionQueueRead } from '@shared/session-next-turn-api'
-import type { NextTurnQueueState, QueueContinuationTarget } from '@shared/next-turn-queue'
+import type { NextTurnQueueEntry, NextTurnQueueState, QueueContinuationTarget } from '@shared/next-turn-queue'
 import { assertQueueState, sameQueueScope } from '@shared/next-turn-queue-state'
 import { assertEngineSource, getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
 import type { Mention } from './shared/mention-context'
 import { mentionToken } from './shared/mention-context'
+import { rootFollowupMessage } from './shared/root-followup'
+import { CONTROLLER_MESSAGE_BYTES } from '@renderer/core/engine/collaboration-contract'
+import type { RootRun } from '@shared/root-run'
+import { resolveCatalogModel, type ModelCatalog } from '@renderer/core/engine/model-selection'
+
+export interface QueuedRootFollowupContext {
+  run?: Pick<RootRun, 'modelId' | 'actualModelId' | 'requestConfig'> & { agentId?: string | null }
+  catalog?: ModelCatalog
+  thinkingMode?: boolean | 'low' | 'medium' | 'high' | 'off' | 'max'
+  memoryScope?: 'off' | 'session' | 'global'
+}
+
+/** Queue-only settings cannot be silently carried into the active root. */
+export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context: QueuedRootFollowupContext = {}): string {
+  if (entry.phase !== 'pending') return '这条消息已经在发送或核对中。'
+  const envelope = entry.envelope, run = context.run, config = run?.requestConfig
+  if (!envelope.draft.text.trim()) return '请先填写要补充的正文。'
+  if (envelope.attachments.length || envelope.imageEditBase) return '带附件或底图的消息请保留到下一轮发送。'
+  if (envelope.agent.collaborators.length || envelope.draft.mentions.some(item => item.source === 'agent') ||
+    envelope.agent.primaryAgentId !== (config?.agentId ?? null)) return '带协作 Agent 的消息请保留到下一轮发送。'
+  const sameIds = (left: readonly string[] | undefined, right: readonly string[] | undefined): boolean =>
+    JSON.stringify([...(left ?? [])].sort()) === JSON.stringify([...(right ?? [])].sort())
+  const resourceChanged = (['skills', 'mcpServers', 'knowledgeBases', 'toolkits'] as const).some(key => {
+    const selection = envelope.resources[key], current = config?.[key]
+    return selection ? selection.kind === 'inherit' ? current !== undefined
+      : selection.kind === 'none' ? current !== undefined && current.length > 0
+      : current === undefined || !sameIds(selection.ids, current) : false
+  })
+  if (envelope.draft.mentions.some(item => ['toolkit', 'skill', 'mcp', 'kb'].includes(item.source)) || resourceChanged) return '技能、MCP、知识库或工具包变更只能在下一轮生效。'
+  const queuedModel = envelope.model.kind === 'explicit' ? envelope.model.modelId : envelope.model.observedModelId
+  if (queuedModel !== undefined) {
+    const resolved = context.catalog ? resolveCatalogModel(context.catalog, queuedModel).model : undefined
+    const runningModel = run?.actualModelId ?? run?.modelId
+    if ((resolved?.modelId ?? queuedModel) !== runningModel) return '独立选择模型的消息请保留到下一轮发送。'
+  }
+  for (const key of ['subagentModel', 'utilityModel', 'imageGenerationModelRef', 'videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef'] as const) {
+    if (envelope[key] !== config?.[key]) return '独立选择模型的消息请保留到下一轮发送。'
+  }
+  const thinking = envelope.thinking.kind === 'inherit' ? undefined : envelope.thinking.kind === 'effort' ? envelope.thinking.effort : envelope.thinking.kind === 'off' ? false : true
+  const currentThinking = config?.thinkingMode ?? (context.thinkingMode === 'off' ? false : context.thinkingMode === 'max' ? 'high' : context.thinkingMode)
+  if (thinking !== currentThinking) return '独立思考设置只能在下一轮生效。'
+  if (envelope.memory.kind === 'override' && envelope.memory.scope !== (config?.memoryScope ?? context.memoryScope)) return '独立记忆设置只能在下一轮生效。'
+  let message: string
+  try { message = rootFollowupMessage(envelope.draft.text, envelope.draft.mentions, []) }
+  catch (cause) { return cause instanceof Error ? cause.message : '这条消息不能立即补充。' }
+  return new TextEncoder().encode(message).byteLength <= CONTROLLER_MESSAGE_BYTES ? '' : '正文转换后超过立即补充的长度限制，请缩短后再发送。'
+}
 
 /** Authored chips retain exact offsets; a pasted @ label never creates a collaborator. */
 export function queuedDraft(text: string, mentions: readonly Mention[], revision: number): SessionQueueDraft['draft'] {

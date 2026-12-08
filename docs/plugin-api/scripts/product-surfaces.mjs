@@ -73,9 +73,10 @@ export const PRODUCT_SURFACE_GROUPS = [
     id: 'models-catalog-routing',
     section: '模型',
     title: '模型分类、协议路由、验证态与轻任务',
-    pages: ['models-overview', 'models-providers', 'multimedia', 'collaboration'],
+    pages: ['models-overview', 'models-providers', 'multimedia', 'collaboration', 'learn', 'workflow'],
     files: [
       'frontend/src/shared/model-kind.ts',
+      'frontend/src/renderer/src/features/sessions/task-title.ts',
       'engine/src/core/model-kind.ts',
       'engine/src/core/model-capabilities/index.ts',
       'engine/src/core/llm-adapter/protocol.ts',

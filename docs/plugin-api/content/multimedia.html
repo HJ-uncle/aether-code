@@ -1,56 +1,56 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>直接调用图像生成模型与通过对话模型委派出图两条路径的区别</li>
-    <li>参考图数量、格式、容量限制，以及 <code>@</code> 引用和「设为本轮底图」的精准用法</li>
-    <li>无 3 张上限的分镜与连续多图生成机制、实时进度与缩略图条切换</li>
-    <li>AI 画布的自动落位、版本派生连线、关联图片分支、音视频播放与快捷键速查</li>
-    <li>视频、语音、音频转写与文生音乐等媒体能力及成果交付 32 MiB 单文件上限</li>
+    <li>直接选图像模型与对话模型委派出图的区别，以及媒体槽位设置路径</li>
+    <li>参考图规格、<code>@</code> 引用与「设为本轮底图」的界面操作方式</li>
+    <li>不设 3 张上限的连续分镜出图、实时进度与自适应缩略图条</li>
+    <li>AI 画布便签、来源连线、「关联图片」切换、200 节点上限与快捷键</li>
+    <li>视频与音频能力，以及 32 MiB 文件交付与 512 MiB 媒体资产的上限边界</li>
   </ul>
 </div>
 
-<h2 id="two-image-paths">两种出图路径</h2>
-<p>在 Aether 中生成图像，既可以面向单次精准出图直接调用图像模型，也可以在日常对话中让对话模型自动规划提示词并委派底层图像模型连续迭代。</p>
+<h2 id="two-image-paths">两种出图路径与模型设置</h2>
+<p>底部输入区的模型选择器仅展示「对话模型」和「图像模型」两类。你可以直接选图像模型直出单图，也可以用对话模型规划构图并按媒体委派槽位连续迭代。</p>
 
 <table>
   <thead>
     <tr>
       <th>出图路径</th>
-      <th>操作方式</th>
+      <th>界面操作与约束</th>
       <th>适用场景</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>直接选择图像生成模型</td>
-      <td>在会话输入栏的模型选择器中，直接选中一个独立的图像生成模型，发送画面描述或参考图指令</td>
-      <td>提示词已经明确、希望快速直出单张或多风格视觉稿、不需要对话模型代为展开文案</td>
+      <td class="nowrap">直接选择图像模型</td>
+      <td>在输入栏模型选择器选中「图像模型」下的独立模型发送描述；此路径<strong>仅接受图片附件引用</strong>，不可混附文档或知识库，且不提供「AI 润色」与「立即补充」</td>
+      <td>提示词已明确、希望快速直出视觉稿，无需对话模型代为展开方案</td>
     </tr>
     <tr>
-      <td>对话模型委派出图</td>
-      <td>保持使用常规对话模型，由 AI 根据上下文理解需求、润色画面描述，并通过内置图像生成委派按「媒体委派槽位」自动选定图像模型执行</td>
-      <td>需要先讨论构图与分镜脚本、基于多轮反馈连续修图、或把出图穿插在文案与代码任务之中</td>
+      <td class="nowrap">对话模型委派出图</td>
+      <td>保持常规对话模型，由 AI 理解上下文、润色提示词，并自动调用已设默认的图像模型生成画面</td>
+      <td>先讨论构图与分镜、基于多轮反馈连续修图，或在文案/代码任务中穿插出图</td>
     </tr>
   </tbody>
 </table>
 
 <div class="callout">
-  <p class="callout__title">提示</p>
-  <p>媒体委派槽位决定了对话模型在调用生图、生视频、语音与音乐能力时默认选用的模型。如何为各类媒体槽位绑定模型，请参见 <a href="models-overview.html">模型分类与角色分工</a> 与 <a href="models-providers.html">供应商与媒体模型接入</a>。</p>
+  <p class="callout__title">配置默认图像、视频与音频模型</p>
+  <p>打开<strong>「设置 → 工作区 → 模型」</strong>（快捷键 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>），在已添加的图像、视频或音频模型行直接点击<strong>「设为默认」</strong>、<strong>「设为默认配音」</strong>、<strong>「设为默认转写」</strong>或<strong>「设为默认音乐」</strong>即可完成指派并立即生效（详见 <a href="models-overview.html#media-slots">五项媒体委派槽位</a>）。</p>
 </div>
 
 <h2 id="reference-images-and-base">参考图上传、<code>@</code> 引用与指定底图</h2>
-<p>需要控制角色一致性、延续既有视觉风格，或针对已有图片做定向修改时，可以直接在输入区附加参考图。</p>
+<p>需要保持角色一致、延续视觉风格，或基于已有图片定向修改时，可直接在输入区附加参考图或从画布选取底图。</p>
 
 <h3 id="reference-limits">上传规格与 <code>@</code> 精准引用</h3>
 <ul>
   <li><strong>数量与格式</strong>：单轮对话最多附加 <strong>4 张</strong>参考图，支持 <code>PNG</code>、<code>JPEG</code>、<code>WebP</code> 格式。</li>
-  <li><strong>容量限制</strong>：单张参考图上传大小不超过 <strong>20 MiB</strong>，单轮所有参考图合计不超过 <strong>32 MiB</strong>。</li>
-  <li><strong>使用 <code>@</code> 引用图片</strong>：在输入框中键入 <code>@</code>，不仅能引用当前待发送的参考图附件，还可以直接引用同一会话历史中已经生成或上传过的图片，在提示词中清晰指代构图、主体角色、色调或版式，减少「第一张图 / 上面那张」之类的指代歧义。</li>
+  <li><strong>容量限制</strong>：单张参考图上传不超过 <strong>20 MiB</strong>，单轮所有参考图合计不超过 <strong>32 MiB</strong>。</li>
+  <li><strong>使用 <code>@</code> 引用图片</strong>：在输入框键入 <code>@</code>，既可引用当前待发送的参考图，也能引用同会话历史里已生成或上传的图片，准确指代主体角色、构图或配色，避免「上面那张」之类的歧义。</li>
 </ul>
 
 <h3 id="base-image-vs-reference">「设为本轮底图」与普通参考图的区别</h3>
-<p>上传或引用多张图片时，你可以将其中一张明确标记为<strong>「设为本轮底图」</strong>。它与普通参考图在创作意图与画布血缘上承担不同角色：</p>
+<p>标记底图有两个入口：直接在输入区已附加的图片缩略图上设置，或在右侧<strong>「AI 画布」</strong>右键点击图片卡片并选择<strong>「设为本轮底图」</strong>（同右键菜单还提供<strong>「加入会话」</strong>、<strong>「导入短片工作流」</strong>、<strong>「查看原图」</strong>与<strong>「从画布移除」</strong>）。</p>
 
 <table>
   <thead>
@@ -62,58 +62,58 @@
   </thead>
   <tbody>
     <tr>
-      <td>设为本轮底图</td>
-      <td>作为本轮定向编辑的母本，用于局部重绘、画面延展、替换背景或调整光影细节</td>
-      <td>保留构图与主体站位，仅将室内背景替换为黄昏海边，或在原图基础上调整服装材质</td>
+      <td class="nowrap">设为本轮底图</td>
+      <td>作为本轮定向编辑的母本，用于局部重绘、延展画面、替换背景或微调光影细节，并在画布绘制派生连线</td>
+      <td>保留构图与主体站位，仅将室内背景改为黄昏海边，或替换服装材质</td>
     </tr>
     <tr>
-      <td>普通参考图</td>
-      <td>提供视觉风格、角色外观特征、配色方案或需要融合进新画面的元素参考</td>
-      <td>参考图 A 的水彩笔触、参考图 B 的角色发型与图 C 的道具细节，共同生成全新场景</td>
+      <td class="nowrap">普通参考图</td>
+      <td>提供风格笔触、角色外观特征、配色方案或需融合进新画面的元素参考</td>
+      <td>结合图 A 的水彩质感、图 B 的角色造型与图 C 的道具细节重新构图</td>
     </tr>
   </tbody>
 </table>
 
 <div class="callout callout--pitfall">
   <p class="callout__title">注意</p>
-  <p>当你只是希望 AI 借鉴某张图的色调或角色风格来重新构图时，请保持它为普通参考图；只有确实要基于原图做定向改图或延展时，再点击「设为本轮底图」，以免新画面被原构图过度锁死，或产生不符合预期的版本派生连线。</p>
+  <p>仅希望借鉴风格或色调重新构图时，请保持图片为普通参考图；只有确定要基于原图做定向改图或延展时，再使用「设为本轮底图」，以免新画面被原构图锁死或产生多余派生连线。</p>
 </div>
 
 <h2 id="storyboard-and-batch">分镜与连续多图生成</h2>
-<p>面对连环分镜、角色三视图、多角度设定图或多套视觉提案，Aether 的对话模型支持在同一回合中按顺序连续多次调用图像生成，<strong>不设每轮 3 张上限</strong>。你可以直接提出 4 格、6 格甚至更多镜头的完整分镜需求。</p>
+<p>面对连环分镜、角色三视图或多角度视觉方案，对话模型可在同一回合按顺序连续多次调用出图，<strong>不设每轮 3 张上限</strong>，可直接提出 4 格、6 格或更多镜头的完整需求。</p>
 <ul>
-  <li><strong>实时进度与部分成功保留</strong>：连续出图期间，界面会实时展示当前完成进度与计数（例如 <code>已生成 1 / 3 张</code>）。如果其中某一张因模型限流或超时失败，Aether <strong>不会丢弃</strong>其余已经成功生成的图片，你只需针对缺失镜次单独补图即可。</li>
-  <li><strong>自适应缩略图条</strong>：当一组多图结果呈现时，会话内会提供便捷的缩略图条用于快速切换和细节对比；缩略图条会随窗口宽度自适应布局——<strong>宽屏时停靠在右侧，窄屏时自动切换到底部</strong>，保持主图视野清晰。</li>
+  <li><strong>实时进度与部分成功保留</strong>：连续出图期间界面实时显示完成计数（如 <code>已生成 1 / 3 张</code>）。若其中某张因限流或超时失败，已成功生成的图片<strong>不会丢失</strong>，只需针对缺失镜次单独补图即可。</li>
+  <li><strong>自适应缩略图条</strong>：多图结果呈现时会话内自动显示缩略图条，方便切换对比；<strong>宽屏停靠右侧，窄屏自动切到底部</strong>，保持主图视野清晰。</li>
 </ul>
 
 <h2 id="ai-canvas">AI 画布联动</h2>
-<p>右侧工作区的「AI 画布」将分散在长对话里的多媒体产出整理为可视化的二维创作空间，方便集中审阅、版本溯源与多媒体播放。</p>
+<p>右侧工作区的<strong>「AI 画布」</strong>将长对话中的图片、视频与音频整理到二维创作空间中，单画布最多展示 <strong>200 个节点</strong>（超出部分仍可在会话中查看，或随时点<strong>「重新放入」</strong>回到画布）。</p>
 
-<h3 id="canvas-lineage">自动落位、来源连线与「关联图片」分支</h3>
+<h3 id="canvas-lineage">自动落位、便签草稿与「关联图片」切换</h3>
 <ul>
-  <li><strong>自动落位与准确血缘</strong>：会话中新生成的图片、视频与音频成果会自动落位到 AI 画布中。凡是基于「设为本轮底图」或前序成果派生出的新版本，画布都会自动绘制清晰的<strong>来源连线箭头</strong>，直观标示演变路径。</li>
-  <li><strong>独立创作不误连</strong>：彼此没有派生关系的独立出图不会错误地串联到上一张图片之后，保持画布拓扑干净准确。</li>
-  <li><strong>关联图片分支切换</strong>：围绕同一母本衍生出多版修改时，可以通过「关联图片」快速查看并切换不同分支版本，清晰对比多条迭代路线。</li>
+  <li><strong>自动落位与准确血缘</strong>：会话生成的图、音、视频会自动落位画布；基于「设为本轮底图」或前序成果派生的新版本会自动绘制<strong>来源连线箭头</strong>，无派生关系的独立出图不会误连。</li>
+  <li><strong>「关联图片」分支往返</strong>：围绕同一母本衍生出多版修改时，双击画布图片卡片或右键点<strong>「查看原图」</strong>打开查看器，点击<strong>「关联图片」</strong>即可沿派生分支来回切换对比。</li>
+  <li><strong>画布便签直达出图</strong>：点击画布工具栏的<strong>「添加便签」</strong>可记录分镜脚本或灵感（单条上限 <strong>8,192 字</strong>）；选中便签后点击<strong>「准备出图」</strong>（或按 <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Enter</kbd>），即可把内容直接填入底部对话输入框。</li>
 </ul>
 
-<h3 id="canvas-playback-and-shortcuts">内置音视频播放与快捷键速查</h3>
+<h3 id="canvas-playback-and-shortcuts">原位音视频播放与画布快捷键</h3>
 <ul>
-  <li><strong>原位播放与进度拖拽</strong>：AI 画布内置媒体播放器，无需跳转外部软件即可直接播放并拖拽进度条预览 <code>mp4</code>、<code>webm</code>、<code>mov</code> 格式的视频，以及 <code>wav</code>、<code>mp3</code>、<code>m4a</code>、<code>ogg</code>、<code>flac</code> 格式的音频。</li>
-  <li><strong>快捷键速查表</strong>：在 AI 画布获得焦点时，按下 <kbd>?</kbd> 即可随时呼出画布快捷键速查表，快速查阅缩放、平移、选区与视图定位操作。</li>
+  <li><strong>原位播放与缩放</strong>：画布支持 <code>5%–400%</code> 平滑缩放，并内置播放器直接播放与拖拽预览 <code>mp4</code>、<code>webm</code>、<code>mov</code> 视频及 <code>wav</code>、<code>mp3</code>、<code>m4a</code>、<code>ogg</code>、<code>flac</code> 音频。</li>
+  <li><strong>常用画布快捷键</strong>：画布聚焦时按 <kbd>?</kbd> 打开快捷键速查表；按 <kbd>H</kbd> 或按住空格平移画布；按 <kbd>V</kbd> 或 <kbd>Shift</kbd>+拖拽框选；按 <kbd>0</kbd> 适应全部内容；按 <kbd>Delete</kbd> 移除选中卡片；按 <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>Z</kbd> 撤销移除。</li>
 </ul>
 
 <div class="callout">
   <p class="callout__title">提示</p>
-  <p>在 AI 画布中<strong>移除卡片仅清理画布上的排布</strong>，<strong>不会删除</strong>本地磁盘或原会话历史中的原始文件。需要圈画图片再让 AI 定向修改，或把多段视频与配音合成 MP4 成片时，请继续阅读 <a href="review-and-studio.html">变更评审、回滚与短片工作流</a>。</p>
+  <p>点击「从画布移除」或按 <kbd>Delete</kbd> <strong>仅移除画布排布，不会删除</strong>磁盘或原会话历史中的原始文件。需要圈画图片指导改图或把镜头合成 MP4 成片时，请继续阅读 <a href="review-and-studio.html">变更评审、回滚与短片工作流</a>。</p>
 </div>
 
-<h2 id="video-audio-and-deliverables">视频、音频与成果交付上限</h2>
-<p>除静态图像外，通过媒体委派槽位，Aether 在同一会话中还支持以下多模态创作与处理能力（具体模型配置与供应商参数详见 <a href="models-providers.html">供应商与媒体模型接入</a>）：</p>
+<h2 id="video-audio-and-deliverables">视频、音频与交付上限边界</h2>
+<p>在「设置 → 工作区 → 模型」绑定对应媒体默认模型后，同一会话还支持以下能力（参数细节见 <a href="models-providers.html">供应商与媒体模型接入</a>）：</p>
 <ul>
-  <li><strong>视频生成</strong>：支持图生视频、文生视频以及首尾帧生视频，可将 AI 画布中定稿的关键帧直接衔接为动态镜头。</li>
-  <li><strong>语音与音乐</strong>：支持文本转语音（TTS）、音频转写（将语音内容还原为文字）以及文生音乐，覆盖配音、会议记录与配乐需求。</li>
+  <li><strong>视频生成</strong>：支持图生视频、文生视频与首尾帧生视频，可将 AI 画布定稿的关键帧衔接为动态镜头。</li>
+  <li><strong>语音与音乐</strong>：支持文本配音（TTS）、音频转写（语音转文字）与文生音乐，覆盖旁白、记录整理与配乐需求。</li>
 </ul>
-<p>所有最终交付到右侧「成果」面板的文件——包括 MP4 视频、WAV 音频以及各类 Office 文档或报告——均支持集中预览与一键下载，单个成果文件的在线预览与下载上限为 <strong>32 MiB</strong>。</p>
+<p>请注意两类文件上限的区别：右侧<strong>「成果」</strong>页签的普通文件交付（文档、报告、单件导出）在线预览与下载上限为 <strong>32 MiB</strong>；而媒体资产库支持更大体积的单文件——图像 <strong>32 MiB</strong>、音频 <strong>128 MiB</strong>、视频 <strong>512 MiB</strong>，可在右侧「成果」页签的<strong>「音视频成果」</strong>视图中集中播放与查看。</p>
 
 <h3 id="multimedia-limits-summary">多模态格式与容量上限速查</h3>
 <table>
@@ -126,29 +126,29 @@
   </thead>
   <tbody>
     <tr>
-      <td>参考图上传</td>
+      <td class="nowrap">参考图上传</td>
       <td><code>PNG</code>、<code>JPEG</code>、<code>WebP</code></td>
-      <td>单轮最多 4 张；单张不超过 20 MiB；单轮合计不超过 32 MiB</td>
+      <td>单轮最多 4 张；单张 ≤ 20 MiB；单轮合计 ≤ 32 MiB</td>
     </tr>
     <tr>
-      <td>连续分镜出图</td>
-      <td>逐张连续调用，单张失败不影响已生成结果</td>
+      <td class="nowrap">连续分镜出图</td>
+      <td>按序连续调用，单张失败保留其余成功图片</td>
       <td>不设每轮 3 张上限</td>
     </tr>
     <tr>
-      <td>AI 画布视频播放</td>
-      <td><code>mp4</code>、<code>webm</code>、<code>mov</code></td>
-      <td>支持画布内原位播放与进度条拖拽</td>
+      <td class="nowrap">AI 画布与便签</td>
+      <td>支持 <code>mp4/webm/mov</code> 与 <code>wav/mp3/m4a/ogg/flac</code> 原位播放</td>
+      <td>单画布最多 200 个节点；单条便签 ≤ 8,192 字；缩放 5%–400%</td>
     </tr>
     <tr>
-      <td>AI 画布音频播放</td>
-      <td><code>wav</code>、<code>mp3</code>、<code>m4a</code>、<code>ogg</code>、<code>flac</code></td>
-      <td>支持画布内原位播放与进度条拖拽</td>
+      <td class="nowrap">「成果」普通交付</td>
+      <td>文档、表格、报告及通用交付文件在线预览与下载</td>
+      <td>单文件上限 32 MiB</td>
     </tr>
     <tr>
-      <td>「成果」面板交付</td>
-      <td>图片、MP4、WAV、Office 文档与文本报告等</td>
-      <td>单文件预览与下载上限为 32 MiB</td>
+      <td class="nowrap">「音视频成果」资产</td>
+      <td>在「成果」页签的「音视频成果」视图播放与管理</td>
+      <td>单文件上限：图像 32 MiB / 音频 128 MiB / 视频 512 MiB</td>
     </tr>
   </tbody>
 </table>

@@ -137,8 +137,9 @@ async function assertFooter(): Promise<void> {
   const [choices, a, b] = await Promise.all([menu().locator('.select__options').boundingBox(), add.boundingBox(), manage.boundingBox()])
   if (!choices || !a || !b) throw new Error('Missing picker geometry')
   expect(choices.y + choices.height).toBeLessThanOrEqual(a.y + 1)
-  expect(a.y + a.height).toBeLessThanOrEqual(b.y + 1)
-  expect(Math.abs(a.x - b.x)).toBeLessThan(1)
+  expect(choices.y + choices.height).toBeLessThanOrEqual(b.y + 1)
+  expect(Math.abs(a.y - b.y)).toBeLessThan(1)
+  expect(a.x + a.width).toBeLessThanOrEqual(b.x + 1)
 }
 async function selection(id: string): Promise<unknown> {
   return page.evaluate(({ key, id }) => JSON.parse(localStorage.getItem(key) ?? '{}')[id], {

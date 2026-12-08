@@ -1,102 +1,133 @@
-<p>在清单中声明需要的权限，由用户在插件管理中单独或批量授权。</p>
+<p>在清单 <code>permissions.requested</code> 中声明所需权限，再由用户在界面中显式授权后才会生效：</p>
+<ul>
+  <li><strong>单插件授权</strong>：左侧主导航点<strong>「插件」</strong>→<strong>「编辑插件」</strong>→<strong>「权限」</strong>页签。存在未保存草稿时开关置灰，须先点「保存草稿」；可逐项切换或点击「全部开启」「全部关闭」「刷新权限目录」，存在旧修订授权时可点「撤销旧版本授权」。</li>
+  <li><strong>批量授权</strong>：在插件列表工具栏点<strong>「权限管理」</strong>→ 勾选目标插件（或点「选择当前列表全部插件」）→ 批量切换权限开关 → 点<strong>「完成」</strong>。</li>
+  <li><strong>开发模式授权</strong>：在<strong>「插件 → 开发模式 → 权限」</strong>页签逐项开关（无全部开启/关闭按钮；同一工程刷新时保留仍声明的已授权项）。</li>
+</ul>
 <pre><code class="language-json">{ &quot;permissions&quot;: { &quot;requested&quot;: [&quot;session.read&quot;, &quot;models.read&quot;, &quot;ai.run&quot;] } }
 </code></pre>
 <table>
 <thead>
 <tr>
 <th>权限</th>
+<th>界面名称</th>
 <th>用途</th>
 </tr>
 </thead>
 <tbody><tr>
 <td><code>session.read</code></td>
+<td>读取当前会话</td>
 <td>读取绑定会话的消息</td>
 </tr>
 <tr>
 <td><code>models.read</code></td>
+<td>查看可用模型</td>
 <td>
   <ul>
     <li>列出平台可用于文本 AI 和 Agent 的对话模型，不列出独立图像、视频、音频及音乐生成模型。</li>
-    <li>用户在「设置 → 模型」勾选导入模型（Codex 清单中用户可只选其中几项），也可勾选覆盖旧网关或逐条移除（详见 <a href="models-gateway.html">网关与 Codex 批量导入</a>）；覆盖和移除仅改客户端列表，不删引擎连接或凭据。</li>
+    <li>用户在「设置 → 工作区 → 模型」勾选导入模型（Codex 清单中用户可只选其中几项），也可勾选覆盖旧网关或逐条移除（详见 <a href="models-gateway.html">网关与 Codex 批量导入</a>）；覆盖和移除仅改客户端列表，不删引擎连接或凭据。</li>
     <li>此权限不能读取配置文件、模型清单原文或网关凭据，也不能修改连接或代用户导入、覆盖或移除模型。</li>
   </ul>
 </td>
 </tr>
 <tr>
 <td><code>ai.run</code></td>
+<td>调用平台 AI</td>
 <td>调用平台模型，包括实时输出</td>
 </tr>
 <tr>
 <td><code>skills.read</code></td>
+<td>读取本地 Skills</td>
 <td>查看技能目录和说明</td>
 </tr>
 <tr>
 <td><code>agents.read</code></td>
+<td>查看 Agent</td>
 <td>查看本插件的 Agent 任务和工具目录</td>
 </tr>
 <tr>
 <td><code>agents.manage</code></td>
+<td>管理 Agent</td>
 <td>启动、继续、流式运行和取消这些 Agent 任务；挂载能力另需对应授权</td>
 </tr>
 <tr>
-<td><code>engine.tools</code></td><td>向插件 Agent 开放文件、命令、交互与计划、搜索、子代理、Skill 六类内置工具；沿用会话安全策略和用户逐工具禁用设置</td></tr><tr>
+<td><code>engine.tools</code></td>
+<td>使用基础 Agent 工具</td>
+<td>向插件 Agent 开放文件、命令、交互与计划、搜索、子代理、Skill 六类内置工具；沿用会话安全策略和用户逐工具禁用设置</td>
+</tr>
+<tr>
 <td><code>workspace.read</code></td>
+<td>读取工作区</td>
 <td>读取绑定工作区的目录和文本文件</td>
 </tr>
 <tr>
 <td><code>workspace.write</code></td>
+<td>修改工作区</td>
 <td>创建或修改绑定工作区的文件</td>
 </tr>
 <tr>
 <td><code>knowledge.read</code></td>
+<td>读取知识库</td>
 <td>查看、读取和搜索知识库</td>
 </tr>
 <tr>
 <td><code>knowledge.write</code></td>
+<td>写入知识库</td>
 <td>新增或更新知识内容</td>
 </tr>
 <tr>
 <td><code>mcp.read</code></td>
+<td>查看 MCP 服务</td>
 <td>查看可用 MCP 服务、工具名称和参数定义</td>
 </tr>
 <tr>
 <td><code>mcp.invoke</code></td>
+<td>调用 MCP 服务</td>
 <td>调用已启用 MCP 工具</td>
 </tr>
 <tr>
 <td><code>settings.read</code></td>
+<td>读取插件设置</td>
 <td>读取本插件设置</td>
 </tr>
 <tr>
 <td><code>settings.write</code></td>
+<td>修改插件设置</td>
 <td>保存本插件设置</td>
 </tr>
 <tr>
 <td><code>ui.dialogs</code></td>
+<td>显示对话框</td>
 <td>显示消息或确认对话框</td>
 </tr>
 <tr>
 <td><code>ui.notifications</code></td>
+<td>发送应用通知</td>
 <td>发送应用内及系统通知</td>
 </tr>
 <tr>
 <td><code>ui.clipboard</code></td>
+<td>访问剪贴板</td>
 <td>读写文本剪贴板</td>
 </tr>
 <tr>
 <td><code>ui.editor</code></td>
+<td>操作编辑器</td>
 <td>获取当前代码预览和定位行列</td>
 </tr>
 <tr>
 <td><code>ui.composer</code></td>
+<td>操作输入框</td>
 <td>读取、修改和提交当前输入框草稿</td>
 </tr>
 <tr>
 <td><code>events.subscribe</code></td>
+<td>订阅生命周期事件</td>
 <td>订阅事件，或运行声明的 hooks</td>
 </tr>
 <tr>
 <td><code>background.run</code></td>
+<td>运行后台任务</td>
 <td>运行声明的后台周期任务</td>
 </tr>
 </tbody></table>
@@ -104,7 +135,7 @@
 <h2 id="management-access">管理权限与能力授权</h2>
 <p>管理插件、授权插件能力、批准一次会话操作是三层不同的检查：</p>
 <ul>
-  <li><strong>管理角色</strong>：启用账户认证的部署要求当前账户具有 <code>admin</code> 或 <code>plugin-manager</code> 角色才能管理插件；关闭认证的本机部署允许本机身份管理。管理角色不会自动授予插件上述能力，能力开关也不会替代会话安全策略。</li>
+  <li><strong>管理角色</strong>：开启账户认证的部署要求当前账户具有 <code>admin</code> 或 <code>plugin-manager</code> 角色才能管理插件；设置环境变量 <code>AUTH_ENABLED=false</code> 的本机免鉴权模式允许本机身份管理。管理角色不会自动授予插件上述能力，能力开关也不会替代会话安全策略。</li>
   <li><strong>受管理子账号隔离</strong>：子账号中的插件 Agent 使用安全模式，只能在自己的工作区或服务允许且未被其他账号占用的项目内运行；主账号的完全访问和桌面服务默认权限不会传给子账号。</li>
   <li><strong>工作区边界示例</strong>：已获 <code>workspace.read</code> 授权的插件可调用 <code>$AE.workspace.read({ path: 'docs/requirements.md' })</code> 读取当前工作区内的文件，但无法通过更换路径读取主账号的私有工作区。</li>
 </ul>
@@ -120,7 +151,7 @@
 </div>
 <h2 id="agent-tool-controls">Agent 工具禁用与命令规则</h2>
 <ul>
-  <li><strong>用户逐项禁用</strong>：在插件管理的「权限 → Agent 工具」可按名称搜索并禁用工具，设置立即保存且升级版本仍保留；开发模式也支持独立的用户工具禁用设置。禁用在实际执行前复核，插件通过 <code>disabledTools</code> 只能追加禁用，不能覆盖用户选择。</li>
+  <li><strong>用户逐项禁用</strong>：须进入单个插件的<strong>「编辑插件 → 权限」</strong>（或<strong>「开发模式 → 权限」</strong>），展开底部的<strong>「Agent 工具」</strong>折叠区按名称搜索并逐项禁用（批量「权限管理」模式下不显示该面板）。设置立即保存且升级版本仍保留，禁用在实际执行前复核；插件通过 <code>disabledTools</code> 只能追加禁用，不能覆盖用户选择。</li>
   <li><strong>固定内置范围</strong>：插件 Agent 的内置范围固定为<a href="platform.html#engine-tool-catalogue">六类、35 个工具</a>。其他 <code>$AE</code> 能力供插件代码直接调用，授权后不会自动变成 Agent 工具；显式配置的 MCP 和本插件自定义工具分别按对应授权执行。</li>
   <li><strong>项目命令规则与硬边界</strong>：插件 Agent 的命令执行沿用当前会话的项目配置模式与安全策略。可信工作区可从 <code>.ae/rules</code> 加载项目级命令规则（仅加载指令或关闭项目配置时不加载），规则可影响普通命令的 <code>allow</code> / <code>ask</code> / <code>deny</code> 决策，但不能绕过删除、路径越界、注入检测和审批等硬边界；<code>engine.tools</code>、自定义工具和「完全访问并放行」都不改变这一点。</li>
 </ul>

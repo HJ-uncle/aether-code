@@ -43,7 +43,10 @@ export function QuestionCard({
   const id = useId()
   const group = pending.groups[active]
   const compactPills =
-    docked && Boolean(group?.options.length) && group.options.every((option) => !option.description)
+    docked
+    && Boolean(group?.options.length)
+    && group.options.length <= 6
+    && group.options.every((option) => option.label.length <= 24 && (option.description?.length ?? 0) <= 36)
   const answered = pending.groups.map((_, index) =>
     Boolean(values[index]?.length || freeText[index]?.trim())
   )

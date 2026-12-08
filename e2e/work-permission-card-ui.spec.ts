@@ -81,7 +81,7 @@ const commandScript = 'const reports = [];\n' + Array.from({ length: 60 }, (_, i
   '\nconsole.log(JSON.stringify({ reports, note: "原样保留分号 ; 和空格" }));\n// COMMAND_ARGV_END_完整脚本末尾'
 const commandArgvArgs = { command: 'node', args: ['-e', commandScript], cwd: 'mcp-test-server', timeoutMs: 120000,
   options: { keepOriginal: true, limits: { retries: 0, label: null }, destinations: ['第一处', '第二处'] } }
-type Scenario = 'create' | 'update' | 'delete' | 'command' | 'command-argv' | 'source-change' | 'source-change-wait' | 'questions' | 'single-question' | 'long-multi-question' | 'plugin-create' | 'plugin-update' | 'plugin-compact-update' | 'plugin-delete' | 'knowledge-create' | 'knowledge-import' | 'skill-create' | 'cron-create' | 'mcp-create'
+type Scenario = 'create' | 'update' | 'delete' | 'command' | 'command-argv' | 'source-change' | 'source-change-wait' | 'questions' | 'single-question' | 'long-multi-question' | 'multi-pending' | 'plugin-create' | 'plugin-update' | 'plugin-compact-update' | 'plugin-delete' | 'knowledge-create' | 'knowledge-import' | 'skill-create' | 'cron-create' | 'mcp-create'
 type Decision = 'approved' | 'rejected'
 const errors: string[] = [], forbidden: string[] = [], history: EngineHistoryRow[] = [], projection: ChatSsePayload[] = []
 const chats: Record<string, unknown>[] = [], decisions: Array<{ sessionId: string; runId: string; toolResponse: Record<string, unknown> }> = []
@@ -204,22 +204,63 @@ function publish(payload: ChatSsePayload): void {
   projection.push(payload)
   activeStream.write(`id: ${current.runId}:${projection.length}\ndata: ${JSON.stringify(payload)}\n\n`)
 }
+function pendingListFor(kind: Scenario, sequence: number): RootPending[] {
+  if (kind === 'multi-pending') {
+    const first: RootPending = {
+      requestId: `permission-request-${sequence}-1`,
+      toolCallId: `permission-tool-call-${sequence}-1`,
+      kind: 'permission',
+      status: 'pending',
+      toolName: 'execute_cmd',
+      args: { command: 'printf "multi-pending-fixture"', cwd: workspaceRoot },
+      description: '需要确认后运行诊断命令。'
+    }
+    const second: RootPending = {
+      requestId: `permission-request-${sequence}-2`,
+      toolCallId: `permission-tool-call-${sequence}-2`,
+      kind: 'ask',
+      status: 'pending',
+      toolName: 'ask_user',
+      args: {
+        questions: [
+          { header: '范围', question: '优先处理哪一部分？', options: [{ label: '接口层', description: '先补契约' }, { label: '界面层', description: '先调交互' }] },
+          { header: '验收', question: '是否顺带跑回归？', options: [{ label: '只跑单测' }, { label: '跑全量回归' }] }
+        ]
+      },
+      question: '优先处理哪一部分？（共 2 个问题）'
+    }
+    return [first, second]
+  }
+  return [pendingFor(kind, sequence)]
+}
+
 function requestPermission(): void {
   if (!current) throw new Error('Missing permission fixture root')
-  const pending = pendingFor(scenario, current.seq)
-  if (pending.kind === 'ask') publish({ ask_user: { toolCallId: pending.toolCallId, ...pending.args } })
-  else {
-    publish({ ask_user: { toolCallId: pending.toolCallId, question: pending.description, options: pending.options ?? ['approved', 'rejected'] } })
-    publish({ permissionRequest: { ...pending, requestId: pending.toolCallId } })
+  const items = pendingListFor(scenario, current.seq)
+  for (const pending of items) {
+    if (pending.kind === 'ask') {
+      publish({ ask_user: { toolCallId: pending.toolCallId, requestId: pending.requestId, ...pending.args } })
+      publish({ permissionRequest: { ...pending, requestId: pending.requestId } })
+    } else {
+      publish({ ask_user: { toolCallId: pending.toolCallId, question: pending.description, options: pending.options ?? ['approved', 'rejected'] } })
+      publish({ permissionRequest: { ...pending, requestId: pending.toolCallId } })
+    }
   }
-  publish({ run: updateRun({ status: 'waiting', pending: [pending] }) })
+  publish({ run: updateRun({ status: 'waiting', pending: items }) })
   activeStream!.end('data: [DONE]\n\n'); activeStream = undefined
 }
-function finishDecision(output: string): void {
+function finishDecision(requestId: string, output: string): void {
   if (!current || !activeStream) throw new Error('Missing decision stream')
-  const pending = current.pending[0]
-  publish({ run: updateRun({ status: 'running', pending: [{ ...pending, status: 'answered', output }] }) })
-  const text = `PERMISSION_FINISHED_${current.seq}：已记录${pending.kind === 'ask' ? '回答' : output === 'approved' ? '允许' : '拒绝'}，未执行真实操作。`
+  const answeredItem = current.pending.find(item => item.requestId === requestId) ?? current.pending[0]
+  const nextPending = current.pending.map(item => item.requestId === answeredItem.requestId ? { ...item, status: 'answered' as const, output } : item)
+  const stillWaiting = nextPending.some(item => item.status === 'pending')
+  if (stillWaiting) {
+    publish({ run: updateRun({ status: 'waiting', pending: nextPending }) })
+    activeStream.end('data: [DONE]\n\n'); activeStream = undefined
+    return
+  }
+  publish({ run: updateRun({ status: 'running', pending: nextPending }) })
+  const text = `PERMISSION_FINISHED_${current.seq}：已记录${answeredItem.kind === 'ask' ? '回答' : output === 'approved' ? '允许' : '拒绝'}，未执行真实操作。`
   const finalResult = { schemaVersion: 1 as const, sessionId: current.sessionId, turnId: current.turnId, runId: current.runId,
     assistantMessageId: current.assistantMessageId, text, publishedAt: Date.now(), items: [] }
   const assistant = history.find(row => row.id === current!.assistantMessageId)!
@@ -256,13 +297,13 @@ const server = createServer((request, response) => { void (async () => {
     chats.push(input)
     if (activeStream) throw new Error('Another chat was sent before the prior stream completed')
     if (record(input.toolResponse)) {
-      const result = input.toolResponse, pending = current?.pending[0]
+      const result = input.toolResponse, pending = current?.pending.find(item => item.status === 'pending' && item.requestId === result.requestId)
       if (!current || current.status !== 'waiting' || !expectedDecision || input.sessionId !== current.sessionId || input.runId !== current.runId ||
-        result.requestId !== pending?.requestId || result.runId !== current.runId || result.toolCallId !== pending.toolCallId ||
+        !pending || result.runId !== current.runId || result.toolCallId !== pending.toolCallId ||
         result.name !== pending.toolName || result.output !== expectedDecision) throw new Error(`Unexpected permission response: ${JSON.stringify(input)}`)
       decisions.push({ sessionId: current.sessionId, runId: current.runId, toolResponse: result }); audit.push('decision')
       response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }); activeStream = response
-      finishDecision(expectedDecision); expectedDecision = null; return
+      finishDecision(pending.requestId, expectedDecision); expectedDecision = null; return
     }
     if (typeof input.sessionId !== 'string' || input.message !== `PERMISSION_SCENARIO_${scenario}`) throw new Error('Unexpected initial message')
     const now = Date.now(), sequence = ++ordinal
@@ -1224,4 +1265,52 @@ test('Work：命令程序与每个启动参数分开呈现，完整脚本和嵌�
     expectUntouched()
     await decide(pending, 'approved', card().getByRole('button', { name: '允许执行', exact: true }))
     expect(decisions[0].toolResponse.name).toBe('execute_cmd'); expect(audit).toEqual(['decision'])
+})
+
+test('多项待处理请求使用分段胶囊分页器切换，且多题提问与授权各自独立提交', async () => {
+  await start('multi-pending', 'light', 1440)
+  const pager = footerDock().getByRole('group', { name: '切换待处理请求', exact: true })
+  const firstTab = pager.getByRole('button', { name: '1/2 授权', exact: true })
+  const secondTab = pager.getByRole('button', { name: '2/2 单选', exact: true })
+  await expect(firstTab).toHaveAttribute('aria-pressed', 'true')
+  await expect(secondTab).toHaveAttribute('aria-pressed', 'false')
+  await expect(card()).toHaveCount(1)
+  await shot('multi-pending-pager-permission')
+
+  await secondTab.click()
+  await expect(secondTab).toHaveAttribute('aria-pressed', 'true')
+  await expect(firstTab).toHaveAttribute('aria-pressed', 'false')
+  await expect(questionCard()).toHaveCount(1)
+  await expect(questionCard().locator('.work-question__options--pills')).toHaveCount(1)
+  await expect(questionTab('范围')).toHaveAttribute('aria-pressed', 'true')
+  await questionCard().getByRole('radio', { name: /^界面层/ }).click()
+  await questionCard().getByRole('button', { name: '下一题', exact: true }).click()
+  await expect(questionTab('验收')).toHaveAttribute('aria-pressed', 'true')
+  await questionCard().getByRole('radio', { name: /^只跑单测/ }).click()
+
+  const secondPending = current!.pending[1]
+  expectedDecision = '界面层,只跑单测'
+  await questionCard().getByRole('button', { name: '提交回复', exact: true }).click()
+  await expect.poll(() => decisions.length).toBe(1)
+  expect(decisions[0].toolResponse).toMatchObject({
+    requestId: secondPending.requestId,
+    toolCallId: secondPending.toolCallId,
+    name: 'ask_user',
+    output: '界面层,只跑单测'
+  })
+
+  await expect(pager).toHaveCount(0)
+  await expect(card()).toHaveCount(1)
+  const firstPending = current!.pending[0]
+  expectedDecision = 'approved'
+  await card().getByRole('button', { name: '允许执行', exact: true }).click()
+  await expect.poll(() => decisions.length).toBe(2)
+  expect(decisions[1].toolResponse).toMatchObject({
+    requestId: firstPending.requestId,
+    toolCallId: firstPending.toolCallId,
+    name: 'execute_cmd',
+    output: 'approved'
+  })
+  await expect(card()).toHaveCount(0)
+  await expect(questionCard()).toHaveCount(0)
 })

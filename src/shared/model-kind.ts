@@ -270,8 +270,8 @@ export function groupModelsByKind<T extends ModelIdentity>(models: readonly T[])
   }
   return [
     { kind: 'chat' as const, label: '对话模型', models: chat },
-    { kind: 'image' as const, label: '图像生成模型', models: image },
-    { kind: 'video' as const, label: '视频生成模型', models: video },
+    { kind: 'image' as const, label: '图像模型', models: image },
+    { kind: 'video' as const, label: '视频模型', models: video },
     { kind: 'audio' as const, label: '音频模型', models: audio }
   ].filter(group => group.models.length)
 }

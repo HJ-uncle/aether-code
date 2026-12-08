@@ -1,4 +1,4 @@
-import { IMAGE_ENGINE_UPDATE_REQUIRED, requiresImageEngineUpgrade, type ImageRequestRequirement } from '../../../../shared/model-kind'
+import { IMAGE_ENGINE_UPDATE_REQUIRED, modelKindOf, requiresImageEngineUpgrade, type ImageRequestRequirement } from '../../../../shared/model-kind'
 import { matchCatalogConnection, selectionValue } from '../../../../shared/model-catalog-identity'
 import type { QueueModelSelection } from '../../../../shared/next-turn-queue'
 import type { EngineModel } from './models'
@@ -29,6 +29,25 @@ export function resolveCatalogModel({ models, loaded }: ModelCatalog, reference:
     value: model ? (model.id === reference ? model.id : selectionValue(model, models)) : loaded || needsSelection ? '' : reference,
     unavailable: Boolean(reference && loaded && !model)
   }
+}
+
+export function resolveUtilityChatModel(
+  catalog: ModelCatalog,
+  candidates: readonly (string | undefined)[],
+  options?: { requireEnabled?: boolean }
+): string | undefined {
+  if (options?.requireEnabled && !catalog.loaded) return undefined
+  for (const raw of candidates) {
+    const candidate = raw?.trim()
+    if (!candidate) continue
+    const resolved = resolveCatalogModel(catalog, candidate)
+    if (resolved.model) {
+      if (modelKindOf(resolved.model) !== 'chat' || options?.requireEnabled && resolved.model.isEnabled === false) continue
+      return resolved.model.provider.startsWith('gateway:') ? resolved.model.id : resolved.value || resolved.model.modelId
+    }
+    if (!catalog.loaded && !resolved.unavailable) return candidate
+  }
+  return undefined
 }
 
 /** Ordinary chat requests retain their historical slug; gateway credentials are addressed by a separate record ID. */

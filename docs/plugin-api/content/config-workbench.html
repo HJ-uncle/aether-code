@@ -1,37 +1,38 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>文本编辑器 7 项与集成终端 5 项显示偏好的默认值与合法范围</li>
-    <li>Git 后台自动拉取与内置浏览器 5 项核心设置的详细行为</li>
-    <li>全部 5 条内置默认快捷键、可绑定命令分组及负向解绑规则</li>
-    <li>对话输入栏 7 项会话级覆盖偏好的隔离边界与记忆上限</li>
+    <li>文本编辑器 7 项与集成终端 5 项设置的界面路径、范围与生效方式</li>
+    <li>源代码管理 2 项与内置浏览器 5 项设置的真实控件名与持久化位置</li>
+    <li>全部 5 条内置默认快捷键、界面录制方式与负向解绑规则</li>
+    <li>工具栏与「对话偏好」弹窗的会话级覆盖项，以及 <code>/</code> 资源附加方式</li>
   </ul>
 </div>
 
-<p>除全局应用设置外，工作台内的代码预览编辑器、集成终端、源代码管理、内置浏览器、快捷键及单个会话的运行偏好均可独立调优，让个人操作手感与项目公共配置互不干扰。</p>
+<p>除全局应用设置外，工作台内的代码预览编辑器、集成终端、源代码管理、内置浏览器、快捷键及单个会话的运行偏好均可直接在桌面界面中调整，修改后立即生效且互不干扰项目公共配置。</p>
 
 <h2 id="editor-and-terminal">文本编辑器与集成终端偏好</h2>
-<p>以下设置位于「设置 → 文本编辑器」与「设置 → 终端」，修改后实时作用于所有已打开的编辑器预览与终端标签，并支持一键恢复默认。</p>
+<p>文本编辑器与集成终端偏好均保存在桌面端本地存储中（无需手动编辑配置文件），修改后<strong>实时生效</strong>于所有已打开的代码预览与终端标签，并支持在面板内一键恢复默认。</p>
 
 <h3 id="editor-preferences">文本编辑器（7 项）</h3>
+<p>界面路径：<strong>设置 → 文本编辑器 → 文本编辑器</strong>。</p>
 <table>
   <thead>
     <tr>
       <th>设置项与标识</th>
       <th>默认值</th>
-      <th>合法范围与行为</th>
+      <th>合法范围与生效说明</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>字体族<span class="cell-sub"><code>editor.fontFamily</code></span></td>
       <td><code class="code-wrap">'Cascadia Mono', 'JetBrains Mono', Consolas, monospace</code></td>
-      <td>非空字符串，最长 256 字符；决定代码预览使用的等宽字体栈</td>
+      <td>非空字符串，最长 256 字符；实时决定代码预览使用的等宽字体栈</td>
     </tr>
     <tr>
       <td>字号<span class="cell-sub"><code>editor.fontSize</code></span></td>
       <td class="nowrap"><code>13</code> px</td>
-      <td>整数 <code>10..32</code></td>
+      <td>整数 <code>10..32</code>，实时生效</td>
     </tr>
     <tr>
       <td>行高<span class="cell-sub"><code>editor.lineHeight</code></span></td>
@@ -46,12 +47,12 @@
     <tr>
       <td>缩进空格数<span class="cell-sub"><code>editor.tabSize</code></span></td>
       <td class="nowrap"><code>2</code></td>
-      <td>整数 <code>1..8</code>，控制制表符展开宽度</td>
+      <td>整数 <code>1..8</code>，实时控制制表符展开宽度</td>
     </tr>
     <tr>
       <td>自动换行<span class="cell-sub"><code>editor.wordWrap</code></span></td>
       <td class="nowrap"><code>off</code></td>
-      <td><code>off</code> | <code>on</code>；通过顶部菜单「切换自动换行」会同步修改此项</td>
+      <td><code>off</code> | <code>on</code>；通过顶部菜单「切换自动换行」也会同步修改此项</td>
     </tr>
     <tr>
       <td>显示小地图<span class="cell-sub"><code>editor.minimap.enabled</code></span></td>
@@ -62,34 +63,35 @@
 </table>
 
 <h3 id="terminal-preferences">集成终端（5 项）</h3>
+<p>界面路径：<strong>设置 → 文本编辑器 → 终端</strong>。</p>
 <table>
   <thead>
     <tr>
       <th>设置项与标识</th>
       <th>默认值</th>
-      <th>合法范围与行为</th>
+      <th>合法范围与生效说明</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>终端字体<span class="cell-sub"><code class="code-wrap">terminal.integrated.fontFamily</code></span></td>
       <td><code class="code-wrap">Consolas, "Cascadia Mono", monospace</code></td>
-      <td>最长 256 字符；同时作用于本地与远端 PTY 终端标签</td>
+      <td>最长 256 字符；实时作用于本地与远端 PTY 终端标签</td>
     </tr>
     <tr>
       <td>终端字号<span class="cell-sub"><code class="code-wrap">terminal.integrated.fontSize</code></span></td>
       <td class="nowrap"><code>12</code> px</td>
-      <td>整数 <code>8..32</code></td>
+      <td>整数 <code>8..32</code>，实时生效</td>
     </tr>
     <tr>
       <td>终端行高<span class="cell-sub"><code class="code-wrap">terminal.integrated.lineHeight</code></span></td>
       <td class="nowrap"><code>1.2</code></td>
-      <td>倍率 <code>1..2.5</code>（界面步进 <code>0.05</code>）</td>
+      <td>倍率 <code>1..2.5</code>（界面步进 <code>0.05</code>），实时生效</td>
     </tr>
     <tr>
       <td>光标闪烁<span class="cell-sub"><code class="code-wrap">terminal.integrated.cursorBlinking</code></span></td>
       <td class="nowrap"><code>true</code></td>
-      <td>布尔开关；终端获得焦点时控制光标是否闪烁</td>
+      <td>布尔开关；终端获得焦点时实时控制光标是否闪烁</td>
     </tr>
     <tr>
       <td>滚动缓冲行数<span class="cell-sub"><code class="code-wrap">terminal.integrated.scrollback</code></span></td>
@@ -99,61 +101,74 @@
   </tbody>
 </table>
 
-<h2 id="git-and-browser">Git 与内置浏览器设置</h2>
-<p>源代码管理与内置浏览器位于「设置 → 功能」分组；其中内置浏览器设置单独原子保存在桌面用户数据目录的 <code>browser-settings.json</code> 中。</p>
+<h2 id="git-and-browser">源代码管理与内置浏览器设置</h2>
+<p>源代码管理位于<strong>设置 → 功能 → 源代码管理</strong>（保存在桌面端本地存储，实时生效）；内置浏览器位于<strong>设置 → 功能 → 浏览器</strong>，按「打开网页」与「会话与 AI」两组展示，单独持久化在用户数据目录的 <code>browser-settings.json</code> 中，修改后实时生效。</p>
 
 <table>
   <thead>
     <tr>
-      <th>设置项与标识</th>
+      <th>控件名与标识</th>
+      <th>所在路径与分组</th>
       <th>默认值</th>
       <th>范围与生效细节</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>后台自动 Fetch<span class="cell-sub"><code>git.autofetch</code></span></td>
+      <td>自动获取远端更新<span class="cell-sub"><code>git.autofetch</code></span></td>
+      <td>设置 → 功能 → 源代码管理</td>
       <td class="nowrap"><code>true</code></td>
-      <td>按固定间隔在后台静默执行 <code>git fetch</code>；网络不可用时静默退避不弹窗</td>
+      <td>实时生效；按间隔在后台静默执行 <code>git fetch</code>，断网时静默退避不弹窗</td>
     </tr>
     <tr>
-      <td>自动 Fetch 间隔<span class="cell-sub"><code>git.autofetchInterval</code></span></td>
+      <td>获取间隔<span class="cell-sub"><code class="code-wrap">git.autofetchInterval</code></span></td>
+      <td>设置 → 功能 → 源代码管理</td>
       <td class="nowrap">3 分钟</td>
-      <td>界面输入 <code>1..60</code> 分钟（内部钳制为 30 秒至 60 分钟）</td>
+      <td>实时生效；界面可填 <code>1..60</code> 分钟（内部钳制为 30 秒至 60 分钟）</td>
     </tr>
     <tr>
-      <td>浏览器主页<span class="cell-sub"><code>browser.homeUrl</code></span></td>
+      <td>默认地址<span class="cell-sub"><code>browser.homeUrl</code></span></td>
+      <td>设置 → 功能 → 浏览器<span class="cell-sub">打开网页</span></td>
       <td class="nowrap"><code>about:blank</code></td>
-      <td>仅允许 <code>http:</code>、<code>https:</code> 或 <code>about:blank</code>，禁 URL 内嵌账密，最长 8192 字符；裸 <code>localhost</code> / <code>127.x</code> 自动补 <code>http://</code>，其余裸域名自动补 <code>https://</code></td>
+      <td>仅允许 <code>http:</code> / <code>https:</code> / <code>about:blank</code>，禁内嵌账密，最长 8192 字符；裸 <code>localhost</code> / <code>127.x</code> 自动补 <code>http://</code>，其余裸域名补 <code>https://</code></td>
     </tr>
     <tr>
-      <td>默认缩放比例<span class="cell-sub"><code>browser.zoomFactor</code></span></td>
+      <td>默认网页缩放<span class="cell-sub"><code>browser.zoomFactor</code></span></td>
+      <td>设置 → 功能 → 浏览器<span class="cell-sub">打开网页</span></td>
       <td class="nowrap"><code>1</code>（100%）</td>
-      <td>范围 <code>0.25..3</code>（25%–300%），预设档位 50% / 75% / 100% / 125% / 150% / 200%</td>
+      <td>实时生效；范围 <code>0.25..3</code>（25%–300%），预设 50% / 75% / 100% / 125% / 150% / 200%</td>
     </tr>
     <tr>
-      <td>默认视口模拟<span class="cell-sub"><code>browser.defaultViewport</code></span></td>
+      <td>默认视口<span class="cell-sub"><code class="code-wrap">browser.defaultViewport</code></span></td>
+      <td>设置 → 功能 → 浏览器<span class="cell-sub">打开网页</span></td>
       <td class="nowrap">自适应（<code>null</code>）</td>
       <td>可选预设「桌面 <code>1280×800</code>（1×）」「手机 <code>390×844</code>（2× 触控）」或自定义宽高 <code>240..3840</code>、缩放因子 <code>1..3</code></td>
     </tr>
     <tr>
-      <td>持久化会话数据<span class="cell-sub"><code>browser.persistSession</code></span></td>
+      <td>保存网页登录状态<span class="cell-sub"><code class="code-wrap">browser.persistSession</code></span></td>
+      <td>设置 → 功能 → 浏览器<span class="cell-sub">会话与 AI</span></td>
       <td class="nowrap"><code>true</code></td>
-      <td>开启使用持久 Cookie/存储分区，关闭改用临时内存分区（仅对新开标签生效）；面板提供「清除浏览器数据」按钮</td>
+      <td>开启使用持久 Cookie 与站点存储，关闭改用临时内存分区（对新开标签生效）；同组提供「清除浏览器数据…」按钮</td>
     </tr>
     <tr>
-      <td>允许 AI 操作网页<span class="cell-sub"><code>browser.aiEnabled</code></span></td>
+      <td>允许 AI 使用内置浏览器<span class="cell-sub"><code>browser.aiEnabled</code></span></td>
+      <td>设置 → 功能 → 浏览器<span class="cell-sub">会话与 AI</span></td>
       <td class="nowrap"><code>true</code></td>
-      <td>控制是否允许当前对话的 AI 读取页面内容、截图与执行浏览器自动化（见 <a href="ext-tools-cli.html#browser-automation">浏览器自动化套件</a>）</td>
+      <td>实时生效；控制是否允许 AI 读取页面内容、截图与执行浏览器自动化（见 <a href="ext-tools-cli.html#browser-automation">浏览器自动化套件</a>）</td>
     </tr>
   </tbody>
 </table>
 
 <h2 id="keybindings-reference">快捷键默认表与定制规则</h2>
-<p>在「设置 → 工作区 → 键盘」中可查看全部内置命令与已安装插件命令、交互录制新组合键或清除默认绑定。菜单栏提示会自动同步显示最新生效键位。</p>
+<p>快捷键配置入口位于<strong>设置 → 工作区 → 键盘</strong>，也可从顶部菜单<strong>设置 → 外观与键盘 → 键盘快捷键</strong>或<strong>帮助 → 键盘快捷键</strong>直接进入。所有自定义快捷键均在界面内交互录制、修改、解绑或重置，实时生效并同步刷新菜单栏提示。</p>
+
+<div class="callout">
+  <p class="callout__title">无需寻找或手改 keybindings.json</p>
+  <p>Aether 将自定义快捷键保存在桌面端本地存储中，<strong>没有单独供用户手改的 <code>keybindings.json</code> 文件</strong>。所有新增、覆盖、清除与恢复默认操作都在「键盘」设置界面完成。</p>
+</div>
 
 <h3 id="default-keybindings">内置默认快捷键（共 5 条）</h3>
-<p>下表列出默认快捷键，macOS 上 <code>Ctrl</code> 自动映射为 <code>Cmd</code>：</p>
+<p>下表列出默认注册的 5 条全局快捷键，macOS 上 <code>Ctrl</code> 自动映射为 <code>Cmd</code>：</p>
 <table>
   <thead>
     <tr>
@@ -192,80 +207,77 @@
 </table>
 
 <h3 id="customizable-commands">可自定义绑定的内置命令分组</h3>
-<p>除上述 5 条带默认键位的命令外，所有无默认键位的内置命令都可在「键盘」设置中绑定快捷键，均以 <code>aether.*</code> 开头：</p>
+<p>除上述 5 条带默认键位的命令外，所有无默认键位的内置命令（及已安装插件注册的命令）都可在「键盘」设置中绑定快捷键，内置命令均以 <code>aether.*</code> 开头：</p>
 <ul>
   <li><strong>引擎与核心视图</strong>：<code>aether.engine.{start,stop,restart}</code>（按 <code>engineReady</code> / <code>!engineBusy</code> 条件门控）、<code>aether.view.{security,codegraph}</code>、<code>aether.preferences.openKeybindings</code>、<code>aether.services.{activity,history}</code>。</li>
   <li><strong>工作区与导航</strong>：<code>aether.workspace.{openLocal,reveal,home,toggle,conversation,files,canvas,deliverables,changes,sources,subagents}</code>、<code>aether.agents.new</code>、<code>aether.automations.new</code>、<code>aether.plugins.{new,import,development}</code>、<code>aether.task.{openLink,export}</code>。</li>
   <li><strong>终端、Git 与浏览器</strong>：<code>aether.terminal.{newLocal,rename,clear,addOutputToChat,reconnect,restart,close*}</code>、<code>aether.git.{open,refresh,stage*,unstage*,commit*,fetch,pull,push,sync,checkout,history}</code>、<code>aether.browser.{open,settings,newTab,localFile,localDirectory,viewport*,zoom*}</code>。</li>
-  <li><strong>帮助与窗口</strong>：<code>aether.help.{userGuide,pluginApi,about,copyDiagnostics,openLogs}</code>、<code>aether.window.{minimize,maximize,close}</code>、<code>aether.app.quit</code>。</li>
+  <li><strong>帮助与窗口</strong>：<code>aether.help.{docs,about,copyDiagnostics,openLogs}</code>、<code>aether.window.{minimize,maximize,close}</code>、<code>aether.app.quit</code>。</li>
 </ul>
 
 <h3 id="keybinding-rules">优先级、负向解绑与防误触规则</h3>
 <ul>
-  <li><strong>规则结构与覆盖顺序</strong>：每条用户规则包含 <code>key</code>、<code>command</code> 与可选 <code>when</code>。用户规则始终优先于默认绑定，且多条用户规则按<strong>后定义覆盖先定义</strong>（逆序）匹配。</li>
-  <li><strong>负向解绑</strong>：点击「清除键位」会写入 <code>"-&lt;commandId&gt;"</code> 负规则屏蔽默认绑定；点击「重置」会移除该命令全部正/负规则恢复默认。</li>
+  <li><strong>覆盖顺序</strong>：用户在界面录制的绑定始终优先于内置默认绑定；同一命令存在多条自定义规则时按后定义覆盖先定义匹配。</li>
+  <li><strong>解绑与重置</strong>：点击「清除键位」会在本地存储中写入负向屏蔽规则（以 <code>-</code> 前缀抑制默认绑定）；点击「重置」则清空该命令的自定义记录并恢复默认。</li>
   <li><strong>输入框保护</strong>：当焦点位于文本输入框或编辑区时，仅放行包含 <code>Ctrl</code>（macOS 为 <code>Cmd</code>）或 <code>Alt</code> 修饰键的组合键，防止普通字母键误触发命令。</li>
-  <li><strong>录制交互</strong>：录制窗口会忽略单独按下的修饰键与功能锁键，实时检测冲突，按 <kbd>Enter</kbd> 确认、<kbd>Esc</kbd> 取消。</li>
+  <li><strong>录制交互</strong>：录制弹窗会忽略单独按下的修饰键与功能锁键，实时提示冲突，按 <kbd>Enter</kbd> 确认、<kbd>Esc</kbd> 取消。</li>
 </ul>
 
-<pre><code class="language-json">[
-  {
-    "key": "ctrl+alt+b",
-    "command": "-aether.browser.openToSide"
-  },
-  {
-    "key": "ctrl+alt+r",
-    "command": "aether.engine.restart",
-    "when": "!engineBusy"
-  }
-]</code></pre>
-
-<h2 id="session-overrides">会话级覆盖偏好（7 项）</h2>
-<p>在对话输入框下方的选项区，你可以只针对<strong>当前会话</strong>微调模型、思考深度、安全模式与扩展挂载，而不改动全局默认设置。客户端本地缓存按「引擎模式 + 服务地址 + 实例 + 账号」严格隔离，切换本地/远端引擎或切换账号时不会串味。</p>
+<h2 id="session-overrides">会话级覆盖偏好与资源附加</h2>
+<p>在对话输入区，你可以只针对<strong>当前会话</strong>调整模型、安全模式、思考档位与记忆开关，而不改动全局默认设置。会话偏好分两处操作：输入框下方工具栏直接显示常用切换，点击工具栏齿轮图标打开<strong>「对话偏好」</strong>弹窗可调整其余细项。</p>
+<p>客户端本地缓存按「引擎模式 + 服务地址 + 实例 + 账号」严格隔离，切换本地/远端引擎或切换账号时不会串味。</p>
 
 <table>
   <thead>
     <tr>
-      <th>会话偏好</th>
+      <th>控件与入口</th>
+      <th>所在位置</th>
       <th>可选值与继承逻辑</th>
-      <th>持久化位置与边界</th>
+      <th>持久化与生效边界</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td class="nowrap">会话安全模式</td>
-      <td><code>safe</code> | <code>standard</code> | <code>full-access</code></td>
-      <td>提交到引擎按会话持久化并本地镜像；引擎重启后自动尝试恢复上次选择（子账号锁定 <code>safe</code>）</td>
+      <td class="nowrap">模型选择器</td>
+      <td>对话输入区工具栏</td>
+      <td>任意已启用对话模型；未选时继承「设置 → 工作区 → 模型」默认主模型</td>
+      <td>实时生效；客户端按来源隔离缓存，LRU 最多保留 <strong>100</strong> 条会话记录</td>
     </tr>
     <tr>
-      <td class="nowrap">会话主模型</td>
-      <td>任意已启用对话模型；未设时继承全局默认模型</td>
-      <td>客户端按来源隔离缓存，LRU 最多保留 <strong>100</strong> 条会话记录</td>
+      <td class="nowrap">访问权限<span class="cell-sub">对话偏好中称「安全模式」</span></td>
+      <td>输入区工具栏下拉框<br>或「对话偏好」弹窗</td>
+      <td><code>safe</code> | <code>standard</code> | <code>full-access</code>（家庭子账号锁定 <code>safe</code>）</td>
+      <td>实时生效；引擎侧<strong>仅内存保存</strong>（重启引擎后清空），依靠桌面端本地镜像在连接恢复后自动重新提交</td>
+    </tr>
+    <tr>
+      <td class="nowrap">本会话记忆</td>
+      <td>输入区齿轮 →「对话偏好」</td>
+      <td>跟随全局默认（<code>null</code>）| 开启 | 关闭</td>
+      <td>实时生效；<strong>仅持久化在引擎侧</strong>，不影响其他会话或「设置 → 高级 → 记忆」全局开关</td>
     </tr>
     <tr>
       <td class="nowrap">思考档位</td>
-      <td><code>off</code> | <code>low</code> | <code>high</code> | <code>max</code>；未设时继承全局（默认 <code>low</code>）</td>
-      <td>LRU 最多保留 <strong>100</strong> 条，删除会话时同步清理；发送时按模型协议映射推理强度</td>
+      <td>输入区齿轮 →「对话偏好」</td>
+      <td><code>Off</code> | <code>Low</code> | <code>High</code> | <code>Max</code>；未设时继承全局（默认 <code>Low</code>）</td>
+      <td>实时生效；LRU 最多保留 <strong>100</strong> 条，删除会话时同步清理</td>
     </tr>
     <tr>
-      <td class="nowrap">显示思考过程</td>
+      <td class="nowrap">显示思考</td>
+      <td>输入区齿轮 →「对话偏好」</td>
       <td><code>false</code>（默认）| <code>true</code></td>
-      <td>纯前端展示开关，控制是否展开思考过程折叠块，不改变模型推理参数</td>
+      <td>实时生效；纯前端展示开关，控制是否展开思考过程折叠块，不改变模型推理参数</td>
     </tr>
     <tr>
-      <td class="nowrap">会话记忆覆盖</td>
-      <td>跟随全局默认（<code>null</code>）| 开启 | 关闭</td>
-      <td><strong>仅持久化在引擎侧</strong>，不影响其他会话或全局记忆开关</td>
+      <td class="nowrap">代码索引</td>
+      <td>输入区齿轮 →「对话偏好」</td>
+      <td>查看当前绑定工作区代码图索引状态，并可一键触发重建</td>
+      <td>状态由引擎实时提供，无本地偏好存储（详情见 <a href="ext-tools-cli.html#codegraph">代码图结构索引</a>）</td>
     </tr>
     <tr>
-      <td class="nowrap">绑定知识库</td>
-      <td>勾选多个知识库 ID，默认为空</td>
-      <td>仅附加到当前会话的检索上下文，不修改全局知识库列表</td>
-    </tr>
-    <tr>
-      <td class="nowrap">代码图索引</td>
-      <td>查看当前绑定工作区索引状态并一键触发重建</td>
-      <td>状态由引擎实时提供，无本地偏好存储（操作详见 <a href="ext-tools-cli.html#codegraph">代码图结构索引</a>）</td>
+      <td>知识库 / MCP / 技能附加</td>
+      <td>输入框键入 <code>/</code><span class="cell-sub">资源选择器</span></td>
+      <td>不在「对话偏好」内勾选；在输入框输入 <code>/</code> 按需选择知识库、MCP 或技能并附加到消息</td>
+      <td>发送当前消息时生效，仅作用于本轮或所附资源上下文，不改动全局启用列表</td>
     </tr>
   </tbody>
 </table>

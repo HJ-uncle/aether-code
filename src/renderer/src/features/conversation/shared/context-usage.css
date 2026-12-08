@@ -7,7 +7,9 @@
   max-width: none;
   box-sizing: border-box;
   padding: var(--space-3);
+  border-color: var(--border);
   border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
   line-height: 1.45;
   font-family: var(--font-ui);
   font-style: normal;
@@ -15,8 +17,8 @@
 }
 
 [data-appearance='light'] .git-stashcard.ctx-card {
-  /* White elevation keeps this readout distinct from disabled form controls. */
-  background: var(--bg-elevated);
+  /* Soft opaque elevation keeps this readout aligned with neighboring popovers. */
+  background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
   border-color: var(--border);
   box-shadow: var(--shadow-card);
 }
@@ -51,7 +53,7 @@
 .ctx-card__bar {
   position: relative;
   margin-top: var(--space-2);
-  height: 4px;
+  height: 6px;
   border-radius: var(--radius-pill);
   background: var(--bg-hover);
   overflow: hidden;

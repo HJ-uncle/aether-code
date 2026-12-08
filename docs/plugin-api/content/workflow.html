@@ -1,19 +1,19 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>Aether 统一默认界面的整体分区：左侧 6 个主导航入口与右侧 9 个内置工作区页签</li>
-    <li>会话输入栏的模型、思考模式、安全模式、<code>@</code> 引用与输入润色用法</li>
-    <li>如何在 AI 运行期间使用「执行中排队追问」连续安排下一步指令</li>
-    <li>输入栏上方的待处理交互托盘如何承接权限审批、工具提问与源码冲突确认</li>
-    <li>一个从需求探索到代码提交的完整日常开发闭环示例</li>
+    <li>左侧 6 个主导航入口、底部「设置」按钮与右侧 9 个内置工作区页签</li>
+    <li>输入栏模型切换、访问权限、对话偏好弹窗、AI 润色与 <code>/</code>、<code>@</code> 引用用法</li>
+    <li>后台自动生成会话标题的规则，以及运行中立即补充与「下一轮」队列控制</li>
+    <li>输入栏上方待处理托盘如何承接权限审批、AI 提问确认与源码冲突提示</li>
+    <li>从需求分析到右侧「Git」页签完成提交的完整日常开发闭环</li>
   </ul>
 </div>
 
 <h2 id="unified-layout">统一界面结构</h2>
-<p>Aether 采用单一默认界面设计，没有割裂的模式切换。无论当前任务是代码重构、脚本排障、文档撰写还是视觉创作，窗口都保持一致的空间心智模型：最左侧是全局主导航，中间为当前会话流与输入区，右侧为可随时展开与切换的工作区面板。</p>
+<p>Aether 采用单一默认界面设计，没有割裂的模式切换。无论当前任务是代码重构、脚本排障、文档撰写还是视觉创作，窗口都保持一致的三栏空间结构：最左侧是全局主导航，中间为会话消息流与输入区，右侧为可随时展开与切换的工作区面板。</p>
 
 <h3 id="primary-navigation">左侧主导航（6 个内置入口）</h3>
-<p>左侧主导航覆盖任务推进、项目管理、角色扩展与运行诊断等全局能力。除 6 个内置主入口外，底部还固定提供「设置」弹窗入口（管理模型、外观、快捷键与安全偏好，见 <a href="config-settings.html">桌面设置与指令文件</a>）以及内嵌「浏览器」入口，方便快速查阅文档或调试网页。</p>
+<p>左侧主导航覆盖任务推进、项目管理、角色扩展与运行诊断等全局能力。除 6 个内置主入口外，左侧栏底部固定提供「设置」按钮（快捷键 <kbd>Ctrl</kbd>+<kbd>,</kbd>，管理模型、外观、快捷键与安全偏好，见 <a href="config-settings.html">桌面设置与指令文件</a>）。内置浏览器不在左侧栏，可从右侧「浏览器」页签或 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd> 打开。</p>
 
 <table>
   <thead>
@@ -25,40 +25,40 @@
   </thead>
   <tbody>
     <tr>
-      <td><code>工作台</code></td>
-      <td>对话与当前任务主视图，承接会话历史、消息流与实时执行状态</td>
-      <td>发起新对话、切换历史会话、在单屏内与右侧工作区联动协作</td>
+      <td class="nowrap"><code>工作台</code></td>
+      <td>对话与当前任务主视图，承接会话列表、消息流与实时执行状态</td>
+      <td>发起新对话、切换历史会话、与右侧工作区同屏联动协作</td>
     </tr>
     <tr>
-      <td><code>项目</code></td>
-      <td>工作区项目管理与切换</td>
+      <td class="nowrap"><code>项目</code></td>
+      <td>工作区项目管理与目录切换</td>
       <td>添加本地项目目录、切换当前绑定工作区、管理多仓库上下文</td>
     </tr>
     <tr>
-      <td><code>Agent</code></td>
+      <td class="nowrap"><code>Agent</code></td>
       <td>自定义 Agent 角色管理</td>
       <td>查看内置角色、创建或编辑项目与个人专用 Agent 模板（见 <a href="ext-agents-automation.html">自定义 Agent 与自动化</a>）</td>
     </tr>
     <tr>
-      <td><code>插件</code></td>
+      <td class="nowrap"><code>插件</code></td>
       <td>插件安装、启用与权限管理</td>
       <td>安装或更新 Aether 插件、审阅并调整插件权限（见 <a href="permissions.html">权限管理</a>）</td>
     </tr>
     <tr>
-      <td><code>自动化</code></td>
+      <td class="nowrap"><code>自动化</code></td>
       <td>定时任务与执行记录</td>
-      <td>配置周期性巡检、日报汇总等定时自动化任务并回看历史执行日志</td>
+      <td>配置周期性巡检、日报汇总等定时自动化任务并回看执行日志</td>
     </tr>
     <tr>
-      <td><code>引擎监控</code></td>
+      <td class="nowrap"><code>引擎监控</code></td>
       <td>运行状态、资源与连接诊断</td>
-      <td>检查本地或远程引擎连接健康度、活跃会话状态与故障排查信息</td>
+      <td>检查本地或远端引擎健康度、活跃会话状态与故障排查信息</td>
     </tr>
   </tbody>
 </table>
 
 <h3 id="workspace-tabs">右侧工作区（9 个内置页签与插件扩展）</h3>
-<p>右侧工作区与当前会话强绑定，将 AI 的操作过程和产出以最适合阅读与交互的形态呈现出来。除以下 9 个内置页签外，已启用的 Aether 插件也可以向工作区注入自定义页签（开发者规范见 <a href="contributions.html">挂载区域</a>）。</p>
+<p>右侧工作区与当前会话绑定，将文件、命令、Git 与多模态产出集中在同一侧展示。顶栏提供「+」新建「首页」标签与「更多工作区」菜单（支持「打开文件…」和「新建网页」）；已启用的插件也可注入自定义页签（见 <a href="contributions.html">挂载区域</a>）。</p>
 
 <table>
   <thead>
@@ -69,100 +69,103 @@
   </thead>
   <tbody>
     <tr>
-      <td><code>首页</code></td>
+      <td class="nowrap"><code>首页</code></td>
       <td>汇总当前会话绑定的工作区状态、活跃运行服务与快捷入口，适合作为任务总览面板</td>
     </tr>
     <tr>
-      <td><code>成果</code></td>
-      <td>集中展示会话交付的图片、音视频、文档与结构化报告，支持在线预览、汇总核对与一键下载</td>
+      <td class="nowrap"><code>成果</code></td>
+      <td>集中展示文件改动评审树，以及会话产出的图片、音视频、文档与报告，支持预览与下载</td>
     </tr>
     <tr>
-      <td><code>工作区</code></td>
+      <td class="nowrap"><code>工作区</code></td>
       <td>浏览绑定项目的目录文件树，只读预览源码、Office、PDF 与音视频并支持全文搜索（见 <a href="workspace-tools.html">文件预览与效率工具</a>）</td>
     </tr>
     <tr>
-      <td><code>AI 画布</code></td>
-      <td>在无限画布上编排与播放多模态图、音、视频成果，通过来源连线追踪多版本演进（见 <a href="multimedia.html">多模态与 AI 画布</a>）</td>
+      <td class="nowrap"><code>AI 画布</code></td>
+      <td>在无限画布上编排与播放图、音、视频成果，追踪来源连线并进入短片工作流（见 <a href="multimedia.html">多模态与 AI 画布</a>）</td>
     </tr>
     <tr>
-      <td><code>资料</code></td>
+      <td class="nowrap"><code>资料</code></td>
       <td>查看与管理当前轮次及整场会话附加的知识库资料与参考文档（见 <a href="ext-knowledge-memory.html">知识库与长期记忆</a>）</td>
     </tr>
     <tr>
-      <td><code>浏览器</code></td>
-      <td>使用内置多标签浏览器调试网页、模拟移动视口与查看网络请求（见 <a href="dev-workspace.html#builtin-browser">内置浏览器</a>）</td>
+      <td class="nowrap"><code>浏览器</code></td>
+      <td>同时承载多标签内置网页与只读文件资源标签，支持视口模拟与网络检查（见 <a href="dev-workspace.html#builtin-browser">内置浏览器</a>）</td>
     </tr>
     <tr>
-      <td><code>子代理</code></td>
+      <td class="nowrap"><code>子代理</code></td>
       <td>实时追踪由主会话派生出的并行子代理任务进度、调用轨迹与返回结果（见 <a href="ext-agents-automation.html#subagent-observatory">子代理观测台</a>）</td>
     </tr>
     <tr>
-      <td><code>终端</code></td>
-      <td>内置多标签 PTY 终端与后台运行作业视图，直接运行构建、测试或把输出加入对话（见 <a href="dev-workspace.html#integrated-terminal">集成终端</a>）</td>
+      <td class="nowrap"><code>终端</code></td>
+      <td>内置「后台运行」作业面板与多标签「终端」，运行构建测试或把输出加入对话（见 <a href="dev-workspace.html#integrated-terminal">集成终端</a>）</td>
     </tr>
     <tr>
-      <td><code>源代码管理</code></td>
-      <td>展示 Git 变更、按块暂存、AI 提交说明与泳道提交图（见 <a href="dev-workspace.html#git-scm">Git 源代码管理</a>）</td>
+      <td class="nowrap"><code>Git</code></td>
+      <td>查看差异、按文件暂存或对未暂存文件逐块放弃更改、生成 AI 提交说明与查看泳道图（见 <a href="dev-workspace.html#git-scm">Git 源代码管理</a>）</td>
     </tr>
   </tbody>
 </table>
 
 <h2 id="composer-and-shortcuts">会话输入与快捷操作</h2>
-<p>对话区底部的输入栏是你指挥 Aether 的核心控制台。发送消息前，你可以在同一位置完成模型、安全策略与上下文素材的精细搭配。</p>
+<p>对话区底部的输入栏是你指挥 Aether 的核心控制台。发送消息前，你可以直接在工具栏或弹窗内完成模型、权限、偏好与上下文素材的搭配。</p>
 
-<h3 id="composer-controls">模型、思考模式、安全模式与上下文附加</h3>
+<h3 id="composer-controls">工具栏控件、对话偏好与 <code>/</code>、<code>@</code> 引用</h3>
 <ul>
-  <li><strong>切换对话模型</strong>：在同一会话中可随时切换不同对话或图像模型，无需另起新会话。</li>
-  <li><strong>调整思考模式</strong>：针对支持深度推理的模型，按任务复杂度开启或调节思考档位，平衡推理深度与响应速度，详见 <a href="models-runtime.html">思考模式、上下文压缩与排障</a>。</li>
-  <li><strong>切换会话安全模式</strong>：在「安全」「标准」「完全访问」三档之间即时切换当前会话的授权边界，详见 <a href="config-security.html">安全模式与策略规则</a>。</li>
-  <li><strong>附加知识库与参考图</strong>：为本轮对话挂载应用内知识库文档，或上传参考图用于视觉理解与图像创作。</li>
-  <li><strong>使用 <code>@</code> 精准引用</strong>：在输入框键入 <code>@</code>，可以快速检索并引用工作区内的指定源码文件，或直接引用会话历史中已经生成与上传过的图片，避免手打冗长路径或模糊描述。</li>
+  <li><strong>模型选择器与访问权限</strong>：输入栏工具栏直接可见模型选择器（可随时切换对话模型或图像模型）与<strong>「访问权限」</strong>下拉框（在「安全」「标准」「完全访问」三档间即时切换，详见 <a href="config-security.html">安全模式与策略规则</a>）。</li>
+  <li><strong>「对话偏好」弹窗</strong>：点击输入栏的齿轮图标打开「对话偏好」，按需开关<strong>「本会话记忆」</strong>、调节<strong>「思考档位」</strong>（<code>Off</code> / <code>Low</code> / <code>High</code> / <code>Max</code>）、开关<strong>「显示思考」</strong>与<strong>「代码索引」</strong>（详见 <a href="models-runtime.html">思考模式与排障</a> 与 <a href="config-workbench.html#session-overrides">会话级覆盖偏好</a>）。</li>
+  <li><strong>输入 <code>/</code> 附加扩展资源</strong>：在输入框键入 <code>/</code> 打开资源选择器，为本轮对话附加应用内知识库、技能（Skills）或 MCP 服务。</li>
+  <li><strong>输入 <code>@</code> 精准引用</strong>：在输入框键入 <code>@</code>，可快速检索并引用工作区文件、会话历史图片、协作 Agent 或内置工具包；也可通过附件入口上传本地参考图与文档。</li>
 </ul>
 
-<h3 id="prompt-polish">内置输入润色</h3>
-<p>当你只有零散想法、想把简短口语扩展成结构更清晰的任务描述时，可以点击输入栏的润色按钮。输入润色会调用已配置的轻任务模型对你当前的草稿进行改写与条理化，改写结果会直接回填到输入框，由你确认或微调后再发出。轻任务模型的配置方式与适用范围详见 <a href="models-overview.html">模型分类与角色分工</a>。</p>
+<h3 id="prompt-polish">内置「AI 润色」</h3>
+<p>当你只有零散想法、想把口语整理成清晰的任务描述时，点击输入栏的<strong>「AI 润色」</strong>按钮即可改写草稿。该按钮仅在选用对话模型时显示，调用已配置的轻任务模型生成条理化描述并直接<strong>替换当前草稿正文</strong>，供你确认或微调后再发出。轻任务模型可在「设置 → 工作区 → 模型 → 按用途指派 → 轻任务」配置（见 <a href="models-overview.html#utility-model">轻任务模型</a>）。</p>
 
-<h3 id="next-turn-queue">执行中排队追问（Next-Turn Queue）</h3>
-<p>在 AI 执行耗时较长的代码修改、测试验证或多图生成任务时，你不必守着屏幕等待本轮结束才能补充下一条指令。</p>
+<h3 id="automatic-session-title">自动会话标题</h3>
+<p>普通新会话先显示最多 52 字符的本地标题。首条消息被接纳后，Aether 在后台取去掉结构化引用的用户正文前 2,000 字符，生成同语言的单行标题（最多 50 字符）。标题生成不等待助手回复，请求不附带附件、引用内容或对话历史。</p>
+<p>生成成功后，标题会在会话页头和侧栏原地更新并保存。仅发送附件、无可用对话模型或生成失败时，保留本地标题；后续消息不会重试。手动修改的标题不会被覆盖。选模顺序见 <a href="models-overview.html#utility-model">轻任务模型</a>。</p>
+
+<h3 id="next-turn-queue">执行中补充与排队追问</h3>
+<p>AI 正在执行耗时修改、测试或多图生成任务时，你不必等待本轮结束就能安排后续指令，通过输入栏的<strong>「发送方式」</strong>按需二选一：</p>
 <ol>
-  <li>在 AI 仍在运行当前回合期间，直接在底部输入框输入下一条追问或补充要求并提交。</li>
-  <li>该消息会自动进入<strong>排队队列</strong>，清晰显示在当前待发送区域中，不会强行打断正在进行中的工具调用。</li>
-  <li>排队等待期间，你可以随时<strong>编辑</strong>队列里的消息内容，或直接<strong>取消</strong>某条排队指令。</li>
-  <li>一旦当前回合运行完成，Aether 会按顺序自动触发队列中的下一条消息继续执行。</li>
+  <li><strong>「立即补充」</strong>：沿用当前模型与配置把指令补充到运行中的任务；若补充遇到状态异常，可点<strong>「核对补充」</strong>或<strong>「查看详情」</strong>确认送达结果。当前轮次在生成图像、草稿指定了底图或任务正在等待确认时，不能立即补充。</li>
+  <li><strong>「排到下一轮」</strong>：把消息暂存到输入栏上方的<strong>「下一轮」</strong>队列条中，不打断正在进行的工具调用；当前回合结束后，系统会按顺序自动触发下一条消息。</li>
+  <li><strong>灵活管理「下一轮」队列</strong>：队列条支持<strong>「暂停待发 / 恢复待发」</strong>、异常时<strong>「核对并重试」</strong>、调整顺序（<strong>「上移 / 下移」</strong>）、<strong>「编辑待发正文」</strong>、<strong>「取消这条待发消息」</strong>与<strong>「清空待发」</strong>。</li>
+  <li><strong>临时转成即时补充</strong>：对纯文字且沿用当前任务配置的待发消息，可点<strong>「立即补充这条消息」</strong>；确认被当前任务接纳后才会移出队列。附带附件、协作 Agent 或不同模型/技能/MCP/知识库/工具包配置的消息会保留到下一轮，避免丢失设置。</li>
 </ol>
 
 <div class="callout">
   <p class="callout__title">提示</p>
-  <p>当你临时想到一个顺手要做的后续检查（例如「改完后帮我跑一遍类型检查并总结变更」）时，直接排队追问比等待结束再回头输入更连贯，也能避免打断 AI 正在写入文件的中间状态。</p>
+  <p>临时想到顺手要做的检查（如「改完后跑一遍类型检查并总结变更」）时，选择「排到下一轮」比干等结束更连贯，也能避免打断 AI 正在写入文件的中间状态。</p>
 </div>
 
 <h2 id="pending-interaction-tray">会话内嵌待处理交互托盘</h2>
-<p>在需要你拍板的时刻，Aether 不会用突兀的全屏弹窗遮挡你正在阅读的对话和代码差异。所有等待你响应的交互都会统一停靠在<strong>输入栏正上方的待处理交互托盘</strong>中：</p>
+<p>需要你拍板时，Aether 不会弹出遮挡阅读的全屏对话框，所有待确认请求都统一停靠在<strong>输入栏正上方的待处理交互托盘</strong>中：</p>
 <ul>
-  <li><strong>权限审批</strong>：当 AI 在「标准」安全模式下请求写入文件、执行命令或访问受限资源时，托盘会列出具体操作目标与命令内容，供你逐项允许或拒绝。</li>
-  <li><strong>工具提问（<code>ask_user</code>）</strong>：当 AI 在实现方案存在歧义、需要你确认产品取舍或补充参数时，会通过结构化提问卡片在托盘中收集你的选择。</li>
-  <li><strong>外部源码变更确认</strong>：当你或外部工具在会话进行期间改动了磁盘上的同一文件，Aether 在写回前会触发源码冲突保护确认，防止覆盖你的手动修改（机制详见 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>）。</li>
+  <li><strong>权限审批</strong>：在默认的「标准」模式下，工作区内普通文件写入会自动放行，命中风险命令或策略规则时会进入托盘确认；切到「安全」模式后，跨目录访问与未知命令都会严格询问，供你逐项允许或拒绝。</li>
+  <li><strong>AI 向你提问确认</strong>：当方案存在歧义、需要你确认产品取舍或补充参数时，AI 会通过结构化提问卡片在托盘中收集你的选择。</li>
+  <li><strong>外部源码变更确认</strong>：当你或外部编辑器在会话期间改动了同一文件，AI 写回前会触发源码冲突保护确认，避免覆盖你的手改代码（详见 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>）。</li>
 </ul>
 
 <div class="callout callout--pitfall">
   <p class="callout__title">注意</p>
-  <p>待处理交互托盘有未决事项时，当前回合会暂停在等待状态。如果你同时在右侧阅读代码或切去终端，记得回到托盘完成确认或拒绝，AI 才会继续往下执行。</p>
+  <p>待处理托盘有未决事项时，当前回合会暂停等待；同一批次包含多项审批或提问时，可在托盘底部状态行逐项切换并依次应答，全部确认后 AI 会继续执行。</p>
 </div>
 
 <h2 id="end-to-end-workflow">典型工作流示例：从需求到代码提交</h2>
-<p>下面以一个常见的功能改造任务为例，串联 Aether 的完整单屏协作闭环。</p>
+<p>下面以一个常见的功能改造任务为例，串联 Aether 的单屏协作闭环。</p>
 
 <ol>
   <li>
-    <strong>需求探索与范围界定</strong>：在「项目」中打开目标仓库，新建会话并保持「标准」安全模式。使用 <code>@</code> 引用关键入口文件，请 AI 先梳理调用链与改动方案；如有需要，将安全模式临时切到「安全」确保探索阶段只读不改。
+    <strong>需求探索与范围界定</strong>：在左侧「项目」打开目标仓库（或用顶部菜单「任务 → 项目与目录」切换），新建会话。用 <code>@</code> 引用关键文件让 AI 梳理调用链；若希望探索阶段只读不改，可先把输入栏「访问权限」临时切到「安全」。
   </li>
   <li>
-    <strong>分步实现与并行安排</strong>：确认方案后切回「标准」模式，让 AI 实施代码修改。当 AI 正在修改多个文件时，可以提前在输入栏排队一条「补充对应单元测试」的追问，同时在托盘中核对并放行文件写入请求。
+    <strong>分步实现与排队安排</strong>：确认方案后切回「标准」模式，让 AI 实施修改。AI 编辑多个文件期间，可在输入栏选「排到下一轮」提前加入「补充对应单元测试」，并在托盘中按需放行风险命令。
   </li>
   <li>
-    <strong>终端验证与排障</strong>：代码落盘后，切到右侧「终端」页签或直接让 AI 执行类型检查与自动化测试。遇到失败日志时，留在同一会话中继续定位修复，同时可在右侧「工作区」直接打开相关文件核对上下文。
+    <strong>终端验证与排障</strong>：改动落盘后，切到右侧「终端」页签（<kbd>Ctrl</kbd>+<kbd>`</kbd>）或让 AI 运行类型检查与测试。遇到报错日志时，直接在终端右键「添加到当前会话」把日志发给 AI 定位，同时在右侧「工作区」只读预览相关文件。
   </li>
   <li>
-    <strong>源代码管理审查与提交</strong>：验证全部通过后，切到右侧「源代码管理」页签，逐文件查看 Git 差异，挑选需要纳入本次提交的改动进行暂存，一键生成清晰的提交说明并完成提交。若想保留当前进展同时对比另一套实现思路，还可以在任意节点发起对话分支（详见 <a href="collaboration.html">对话分支、下一步建议与交付</a>）。
+    <strong>Git 审查与提交</strong>：验证通过后，切到右侧「Git」页签逐文件查看差异；未暂存文件如需放弃局部改动可展开变更块逐块放弃，确认无误后按文件暂存、生成 AI 提交说明并提交。若想保留当前结论对比另一套方案，可在回复底部发起对话分支（见 <a href="collaboration.html">对话分支、下一步建议与交付</a>）。
   </li>
 </ol>

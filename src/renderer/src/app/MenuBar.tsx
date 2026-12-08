@@ -227,7 +227,7 @@ export function MenuBar(): JSX.Element {
   ] })
   menus.push({ label: '窗口', items: [command('aether.window.minimize'), command('aether.window.maximize'), command('aether.window.close')] })
   menus.push({ label: '帮助', items: [
-    command('aether.help.userGuide'), command('aether.help.pluginApi'), command('aether.preferences.openKeybindings', '键盘快捷键'),
+    command('aether.help.docs'), command('aether.preferences.openKeybindings', '键盘快捷键'),
     external('monitor', '引擎监控', !application, () => application!.onPage('monitor'), true), setting('general', '连接设置'),
     group('engine', engine.snapshot.mode === 'remote' ? '引擎连接' : '引擎', [command('aether.engine.start', engine.snapshot.mode === 'remote' ? '连接引擎' : undefined), command('aether.engine.stop', engine.snapshot.mode === 'remote' ? '断开连接' : undefined), command('aether.engine.restart', engine.snapshot.mode === 'remote' ? '重新连接' : undefined)]),
     command('aether.help.openLogs', '打开本机日志目录', true), command('aether.help.copyDiagnostics', '复制脱敏诊断摘要'), command('aether.help.about', '关于 Aether', true)

@@ -3,13 +3,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-round);
   background: transparent;
-  color: var(--fg);
+  color: var(--fg-muted);
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
@@ -17,7 +17,12 @@
 .composer-options__trigger:hover:not(:disabled),
 .composer-options__trigger.is-open { background: var(--bg-hover); color: var(--fg-strong); }
 .composer-options__trigger:disabled { opacity: .62; cursor: default; }
-.popover__panel.composer-options-panel { max-width: calc(100vw - 16px); }
+.popover__panel.composer-options-panel {
+  max-width: calc(100vw - 16px);
+  border-color: var(--border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
+}
 
 /* Keep text fully opaque while the preference sheet slides into place. */
 :root .composer-options-panel[data-motion-state] { opacity: 1; transition-property: translate; }
@@ -26,7 +31,7 @@
   flex-direction: column;
   max-height: calc(100dvh - 24px);
   min-width: 0;
-  padding: 10px 14px;
+  padding: 10px 12px;
   overflow: hidden;
   color: var(--fg);
   font: 13px/1.4 var(--font-ui);
@@ -38,7 +43,7 @@
   flex: none;
   gap: 12px;
   min-height: 28px;
-  padding-bottom: 6px;
+  padding: 0 2px 6px;
   color: var(--fg-strong);
   font-size: 13px;
   font-weight: 600;
@@ -49,12 +54,12 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 28px;
-  height: 28px;
-  margin-right: -4px;
+  width: 26px;
+  height: 26px;
+  margin-right: -2px;
   padding: 0;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-pill);
   color: var(--fg-muted);
   background: transparent;
   cursor: pointer;
@@ -66,6 +71,9 @@
 /* Settings may scroll in a short window while the close and workspace actions
  * remain available. The extra inset leaves room for keyboard focus outlines. */
 .composer-options__settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-height: 0;
   margin-inline: -2px;
   padding-inline: 2px;
@@ -80,19 +88,11 @@
   align-items: center;
   gap: 2px 8px;
   min-width: 0;
-  padding-block: 8px;
+  padding: 8px 6px 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-panel) - 3px);
+  background: var(--bg-elevated);
   color: var(--fg-muted);
-}
-.composer-options__settings > .composer-options__row:first-child { padding-top: 2px; }
-.composer-options__settings > .composer-options__row ~ .composer-options__row::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  right: 0;
-  left: 24px;
-  height: 1px;
-  background: var(--border);
-  pointer-events: none;
 }
 .composer-options__row > svg { grid-row: 1; grid-column: 1; width: 16px; height: 16px; }
 .composer-options__text { display: contents; }
@@ -107,9 +107,8 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.composer-options__workspace { flex: none; margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--border); }
-.composer-options__workspace .composer-options__row { padding-block: 2px; }
-.composer-options__display-row > .toggle { grid-row: 1; grid-column: 3; justify-self: end; margin-right: 6px; }
+.composer-options__workspace { flex: none; margin-top: 6px; padding-top: 0; border-top: 0; }
+.composer-options__display-row > .toggle { grid-row: 1; grid-column: 3; justify-self: end; margin-right: 0; }
 .composer-options__dd { position: relative; grid-row: 1; grid-column: 3; min-width: 0; max-width: 184px; justify-self: end; }
 .composer-options__dd-btn {
   display: inline-flex;
@@ -118,22 +117,23 @@
   gap: 6px;
   min-height: 26px;
   max-width: 100%;
-  padding: 3px 6px;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
+  padding: 2px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
   color: var(--fg);
   font: 12px/1.5 var(--font-ui);
+  font-weight: 500;
   text-align: right;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 .composer-options__dd-btn > span { min-width: 0; overflow-wrap: anywhere; }
 .composer-options__dd-btn:hover:not(:disabled),
-.composer-options__dd-btn.is-open { background: var(--bg-hover); color: var(--fg-strong); }
+.composer-options__dd-btn.is-open { background: var(--bg-hover); border-color: var(--border-strong); color: var(--fg-strong); }
 .composer-options__dd-btn:disabled { opacity: .4; cursor: default; }
 .composer-options__dd-caret { flex: none; width: 16px; height: 16px; color: var(--fg-muted); }
-.composer-options__index-action { grid-row: 1; grid-column: 3; justify-self: end; min-width: 70px; justify-content: center; }
+.composer-options__index-action { grid-row: 1; grid-column: 3; justify-self: end; min-width: 70px; border-radius: var(--radius-pill); justify-content: center; }
 .composer-options__index-action:disabled { opacity: 1; color: var(--fg-muted); }
 .composer-options__index-action > svg { flex: none; width: 16px; height: 16px; }
 .composer-options__trigger:focus-visible,
@@ -141,42 +141,91 @@
 .composer-options__dd-btn:focus-visible,
 .composer-options__display-row > .toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+.popover__panel.popover__panel--flush:has(> .composer-options__dd-menu),
+.popover__panel.popover__panel--flush.composer-access-menu {
+  border-color: var(--border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
+  box-shadow: var(--material-shadow), var(--material-highlight);
+}
 .composer-options__dd-menu {
   display: flex;
   flex-direction: column;
-  gap: var(--menu-row-gap);
+  gap: 4px;
   max-height: calc(100dvh - 24px);
-  padding: var(--menu-padding);
+  padding: 7px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
 .composer-options__dd-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   flex: none;
   gap: var(--menu-icon-gap);
   width: 100%;
-  min-height: var(--menu-row-height);
-  padding: var(--menu-row-padding);
-  border: 0;
-  border-radius: var(--menu-row-radius);
+  min-height: auto;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-panel) - 3px);
   background: transparent;
   color: var(--fg-strong);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out);
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
 }
-.composer-options__dd-item:hover:not(:disabled) { background: var(--menu-hover-bg); }
-.composer-options__dd-item.is-active { background: var(--menu-selected-bg); }
+.composer-options__dd-item:hover:not(:disabled) { background: var(--menu-hover-bg); border-color: transparent; }
+.composer-options__dd-item.is-active { background: var(--bg-elevated); border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.composer-options__dd-item.is-active:hover:not(:disabled) { background: var(--bg-elevated); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .composer-options__dd-icon { flex: 0 0 16px; width: 16px; height: 16px; align-self: flex-start; margin-top: 2px; color: var(--fg-muted); }
-.composer-options__dd-check { display: inline-flex; flex: 0 0 16px; width: 16px; color: var(--accent); }
+.composer-options__dd-check { display: inline-flex; flex: 0 0 16px; width: 16px; align-self: flex-start; margin-top: 2px; color: var(--accent); }
 .composer-options__dd-item:focus-visible { outline: 1px solid var(--list-focus-outline); outline-offset: -1px; }
 .composer-options__dd-item:disabled { opacity: .45; cursor: default; }
 .composer-options__dd-text { display: flex; flex-direction: column; flex: 1; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.composer-options__dd-label { font-size: var(--menu-title-size); font-weight: 500; }
-.composer-options__dd-hint { color: var(--fg-muted); font-size: var(--menu-description-size); line-height: 1.5; }
+.composer-options__dd-label { font-size: 12px; font-weight: 500; line-height: 1.35; }
+.composer-options__dd-hint { color: var(--fg-muted); font-size: 11px; line-height: 1.35; }
+.composer-access-menu .select__panel {
+  gap: 4px;
+  padding: 7px;
+}
+.composer-access-menu .select__item {
+  align-items: flex-start;
+  gap: 8px;
+  min-height: auto;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-panel) - 3px);
+  background: transparent;
+  color: var(--fg);
+  transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+.composer-access-menu .select__item:hover,
+.composer-access-menu .select__item.is-highlight:not(.is-active) {
+  background: var(--menu-hover-bg);
+  border-color: transparent;
+}
+.composer-access-menu .select__item.is-active {
+  background: var(--bg-elevated);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+}
+.composer-access-menu .select__item.is-active:is(:hover, .is-highlight) {
+  background: var(--bg-elevated);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.composer-access-menu .select__item-head {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.composer-access-menu .select__item-desc {
+  font-size: 11px;
+  line-height: 1.35;
+}
+.composer-access-menu .select__check-slot {
+  align-self: flex-start;
+  margin-top: 2px;
+}
 .composer-options__error { padding: 0 0 8px 24px; color: var(--warn); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .composer-options__error button,
 .composer-options__summary button {

@@ -1,196 +1,217 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>7 个内置供应商预设与本地 Ollama 的接入定位。</li>
-    <li>四种对话协议格式（<code>apiFormat</code>）以及图像、视频、音频模型的专用协议。</li>
-    <li>连接唯一键、API Key 长度、<code>headersOnly</code> 例外与修改 <code>baseUrl</code> 时的安全保护。</li>
-    <li>自定义请求头（<code>extraHeaders</code>）与媒体附加参数（<code>mediaExtraParams</code>）的严格校验规则。</li>
-    <li>静态凭证 <code>AES-256-GCM</code> 加密存储与解密失败时的 <code>unavailable</code> 降级行为。</li>
+    <li>7 个内置供应商预设的界面添加路径，以及本地 Ollama 的双接入方式。</li>
+    <li>对话协议格式的手工表单选项，以及 Responses 协议的正确导入入口。</li>
+    <li>图像、视频、音频模型的专用协议、界面字段与零计费测试连接。</li>
+    <li>连接唯一键、密钥长度要求与仅 3 种地址变更重填凭证的保护规则。</li>
+    <li>自定义请求头、媒体附加参数校验规则，以及凭证加密与密钥恢复方法。</li>
   </ul>
 </div>
 
-<p>在「设置 → 模型」中，你可以逐条添加对话与多模态模型连接。本页汇总内置预设、接入协议、安全校验边界以及凭据加密策略，帮助你在配置自建代理或专用媒体服务时一次通过校验。</p>
+<p>打开「设置 → 工作区 → 模型」（或按 <code>Ctrl+Shift+M</code>，也可从顶部菜单「设置 → AI 与工具 → 模型」或输入区模型选择器底部「管理模型…」进入），点击「添加模型」即可逐条配置对话与多模态模型连接。</p>
 
-<h2 id="builtin-providers">内置供应商预设与本地 Ollama</h2>
-<p>Aether 内置 7 个供应商预设，并原生支持接入本机运行的 Ollama 服务：</p>
+<h2 id="builtin-providers">内置供应商与本地 Ollama</h2>
+<p>在「添加模型 → 基本信息」中，先选择「模型类型」（对话 / 图像 / 视频 / 音频），再从「供应商」下拉菜单选择内置预设：</p>
 
 <table>
   <thead>
     <tr>
-      <th>供应商标识</th>
-      <th>适用模型类别</th>
+      <th>界面供应商名称</th>
+      <th>适用模型类型</th>
       <th>常见用途与说明</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td><code>deepseek</code></td>
-      <td><code>chat</code></td>
+      <td><code>DeepSeek</code></td>
+      <td>对话</td>
       <td>接入 DeepSeek 对话与深度推理模型。</td>
     </tr>
     <tr>
-      <td><code>openai</code></td>
-      <td><code>chat</code>、<code>image</code>、<code>audio</code></td>
-      <td>支持 OpenAI 对话、图像生成与音频转写模型。</td>
+      <td><code>OpenAI 兼容</code></td>
+      <td>对话、图像、音频</td>
+      <td>接入 OpenAI 官方及兼容服务，覆盖对话、图像生成与音频转写。</td>
     </tr>
     <tr>
-      <td><code>anthropic</code></td>
-      <td><code>chat</code></td>
+      <td><code>Anthropic</code></td>
+      <td>对话</td>
       <td>接入 Anthropic Claude 系列对话与代码协作模型。</td>
     </tr>
     <tr>
-      <td><code>qwen</code></td>
-      <td><code>chat</code></td>
-      <td>接入 DashScope / 通义千问系列模型。</td>
+      <td><code>通义千问</code></td>
+      <td>对话</td>
+      <td>接入 DashScope / 通义千问系列对话模型。</td>
     </tr>
     <tr>
-      <td><code>fal</code></td>
-      <td><code>video</code>、<code>audio</code></td>
+      <td><code>fal.ai</code></td>
+      <td>视频、音频</td>
       <td>通过异步队列协议接入视频生成与文生音乐模型。</td>
     </tr>
     <tr>
-      <td><code>elevenlabs</code></td>
-      <td><code>audio</code></td>
-      <td>接入 ElevenLabs 文本转语音（TTS）服务。</td>
+      <td><code>ElevenLabs</code></td>
+      <td>音频</td>
+      <td>接入 ElevenLabs 语音合成（Speech）配音服务。</td>
     </tr>
     <tr>
-      <td><code>custom</code></td>
-      <td><code>chat</code>、<code>image</code>、<code>video</code>、<code>audio</code></td>
-      <td>通用自定义供应商，适合私有化部署、自建中转或兼容主流协议的第三方服务。</td>
-    </tr>
-    <tr>
-      <td>本地 Ollama</td>
-      <td><code>chat</code></td>
-      <td>通过环境变量 <code>OLLAMA_BASE_URL</code> 接入本机或局域网模型，默认地址为 <code>http://localhost:11434</code>。</td>
+      <td><code>自定义</code></td>
+      <td>对话、图像、视频、音频</td>
+      <td>适合私有化部署、中转服务或本机 Ollama 等通用自定义接入。</td>
     </tr>
   </tbody>
 </table>
 
-<p>若团队通过统一网关一次性管理大量模型，优先使用<a href="models-gateway.html">网关与 Codex 批量导入</a>，避免手动逐条录入。</p>
+<p>接入本机运行的 Ollama 有两种方式，普通用户优先推荐界面方式：</p>
+<ul>
+  <li><strong>方式一（推荐，界面最简接入）</strong>：在「设置 → 工作区 → 模型 → 添加模型」中，「模型类型」选「对话」，「供应商」选「自定义」，「接口地址」填写 <code>http://localhost:11434/v1</code>；API Key 须满 16 个字符，本机无鉴权时可填入任意 16 位占位字符（例如 <code>ollama-local-key1</code>），保存后<strong>立即生效</strong>。</li>
+  <li><strong>方式二（配置文件原生通道）</strong>：在 <code>~/.aether/aether.json</code> 的 <code>env</code> 块（或项目 <code>.env</code> / 系统环境变量）中同时设置 <code>LLM_PROVIDER</code>、<code>LLM_PRIMARY_MODEL</code> 与 <code>OLLAMA_BASE_URL</code>，改完后在「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。</li>
+</ul>
 
-<h2 id="api-formats">四种对话接口协议格式（apiFormat）</h2>
-<p>对话模型支持按上游接口形态显式选择 <code>apiFormat</code>，或交由系统按供应商自动推断：</p>
+<pre><code class="language-json">{
+  "env": {
+    "LLM_PROVIDER": "ollama",
+    "LLM_PRIMARY_MODEL": "qwen2.5-coder:14b",
+    "OLLAMA_BASE_URL": "http://localhost:11434"
+  }
+}</code></pre>
+
+<div class="callout">
+  <p class="callout__title">本地 Ollama 优先级与注意事项</p>
+  <p>仅设置 <code>OLLAMA_BASE_URL</code> <strong>不会</strong>自动切到 Ollama，必须同时指定 <code>LLM_PROVIDER</code> 与 <code>LLM_PRIMARY_MODEL</code>。你在界面主动选用的模型<strong>优先于</strong>上述默认环境变量配置。若团队需批量引入多个网关模型，请改用<a href="models-gateway.html">网关与 Codex 批量导入</a>。</p>
+</div>
+
+<h2 id="api-formats">对话接口协议格式</h2>
+<p>在「添加模型 / 编辑模型 → 连接 → API 格式」中，手工表单仅提供以下 3 项选择，保存后立即生效：</p>
 
 <table>
   <thead>
     <tr>
-      <th><code>apiFormat</code></th>
-      <th>适用协议</th>
-      <th>说明</th>
+      <th>界面选项</th>
+      <th>协议值</th>
+      <th>适用场景与说明</th>
     </tr>
   </thead>
   <tbody>
     <tr>
+      <td>自动识别</td>
       <td><code>auto</code></td>
-      <td>按供应商自动推断</td>
-      <td>根据内置供应商预设选择默认协议，常规官方接入保持此项即可。</td>
+      <td>按内置供应商预设自动推断协议，常规官方接入保持此项即可。</td>
     </tr>
     <tr>
+      <td>OpenAI</td>
       <td><code>openai</code></td>
-      <td>OpenAI Chat Completions 兼容</td>
-      <td>绝大多数兼容 Chat Completions 的第三方网关与推理框架使用此协议。</td>
+      <td>OpenAI Chat Completions 及绝大多数兼容推理框架与中转代理。</td>
     </tr>
     <tr>
+      <td>Anthropic</td>
       <td><code>anthropic</code></td>
-      <td>Anthropic Messages</td>
-      <td>使用 <code>x-api-key</code> 与 Messages 消息结构，适用于 Claude 官方及兼容代理。</td>
-    </tr>
-    <tr>
-      <td><code>openai-responses</code></td>
-      <td>OpenAI Responses API</td>
-      <td>支持 Responses 流式事件与内置工具编排，也是 Codex 网关默认采用的协议。</td>
-    </tr>
-  </tbody>
-</table>
-
-<h2 id="media-protocols">图像、视频与音频协议明细</h2>
-<p>多模态模型连接按媒体类别与协议区分调用行为与必填项：</p>
-
-<table>
-  <thead>
-    <tr>
-      <th>模型类别</th>
-      <th>协议 / 模式</th>
-      <th>支持能力与配置要点</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td><code>image</code></td>
-      <td>标准 <code>Images API</code></td>
-      <td>直接调用图像生成与编辑接口；这是唯一允许启用「仅使用自定义请求头（<code>headersOnly</code>）」而不填 API Key 的组合。</td>
-    </tr>
-    <tr>
-      <td><code>image</code></td>
-      <td><code>Responses 图像工具</code></td>
-      <td>通过对话模型的图像工具能力生成图片；必须指定一个非自身的宿主机对话模型（<code>imageHostModel</code>）。</td>
-    </tr>
-    <tr>
-      <td><code>video</code></td>
-      <td><code>fal-queue</code></td>
-      <td>异步队列式视频生成，支持 <code>image-to-video</code>（图生视频）、<code>text-to-video</code>（文生视频）与 <code>first-last-frame-to-video</code>（首尾帧生视频）。</td>
-    </tr>
-    <tr>
-      <td><code>audio</code></td>
-      <td><code>elevenlabs-tts</code></td>
-      <td>对应 <code>text-to-speech</code>（语音合成）；点击「测试连接」时调用免费音色列表接口，<strong>不产生计费</strong>。</td>
-    </tr>
-    <tr>
-      <td><code>audio</code></td>
-      <td><code>openai-audio-transcription</code></td>
-      <td>对应 <code>audio-transcription</code>（语音转写），将音频转为文本。</td>
-    </tr>
-    <tr>
-      <td><code>audio</code></td>
-      <td><code>fal-queue</code></td>
-      <td>对应 <code>text-to-music</code>（文生音乐），通过队列接口提交并轮询音乐产物。</td>
+      <td>Anthropic Messages 协议，使用 <code>x-api-key</code> 认证，适合 Claude 官方及兼容代理。</td>
     </tr>
   </tbody>
 </table>
 
 <div class="callout">
-  <p class="callout__title">提示</p>
-  <p>为 <code>image</code> 模型选择 <code>Responses 图像工具</code>时，所选的 <code>imageHostModel</code> 必须是可用的对话模型且不能指向图像模型自身，否则保存校验会报错。各类槽位的默认指派机制见<a href="models-overview.html">模型分类与角色分工</a>。</p>
+  <p class="callout__title">需要接入 openai-responses 协议？</p>
+  <p><code>openai-responses</code> 不在手工「添加模型」表单中提供。若上游服务或 Codex 使用 Responses 协议，请点击「设置 → 工作区 → 模型 → 导入网关」，通过原生网关 JSON 或 Codex <code>config.toml</code> 导入（详见<a href="models-gateway.html">网关与 Codex 批量导入</a>）。</p>
 </div>
 
-<h2 id="credentials-and-uniqueness">唯一性、密钥与地址变更保护</h2>
-<p>创建或编辑模型连接时，系统强制执行以下身份与凭证规则：</p>
+<h2 id="media-protocols">图像、视频与音频协议</h2>
+<p>添加多模态模型时，表单会根据所选「模型类型」展示对应的协议与认证控件：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>模型类型</th>
+      <th>界面配置项</th>
+      <th>可选值</th>
+      <th>能力与配置要点</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>图像</td>
+      <td>出图方式 /<br>密钥发送方式</td>
+      <td>图像接口（Images API）</td>
+      <td>直接调用图像生成与编辑接口；密钥发送方式支持 <code>Bearer</code>、<code>x-api-key</code>，以及 Images API 独有的「仅自定义请求头」。</td>
+    </tr>
+    <tr>
+      <td>图像</td>
+      <td>出图方式 /<br>调用模型</td>
+      <td>Responses 出图工具</td>
+      <td>借由对话模型的出图工具生成图片；须在「调用模型」输入框指定非自身的可用对话模型。</td>
+    </tr>
+    <tr>
+      <td>视频</td>
+      <td>协议与任务</td>
+      <td>fal 队列 · 图生视频<br>fal 队列 · 文生视频<br>fal 队列 · 首尾帧生视频</td>
+      <td>通过异步队列提交并轮询生成视频产物。</td>
+    </tr>
+    <tr>
+      <td>音频</td>
+      <td>协议与任务</td>
+      <td>ElevenLabs · 语音合成（Speech）</td>
+      <td>文本转语音配音，对应「设为默认配音」槽位。</td>
+    </tr>
+    <tr>
+      <td>音频</td>
+      <td>协议与任务</td>
+      <td>OpenAI · 音频转写（Transcriptions）</td>
+      <td>录音或音频文件转文字，对应「设为默认转写」槽位。</td>
+    </tr>
+    <tr>
+      <td>音频</td>
+      <td>协议与任务</td>
+      <td>fal 队列 · 音乐生成（Text-to-Music）</td>
+      <td>按风格描述与时长异步生成配乐，对应「设为默认音乐」槽位。</td>
+    </tr>
+  </tbody>
+</table>
+
+<div class="callout">
+  <p class="callout__title">测试连接不产生生成计费</p>
+  <p>在表单或模型列表行点击「测试连接」，系统仅发起只读连通性探测（例如校验认证或拉取免费音色列表），<strong>不会触发</strong>实际图像、视频或音频生成计费。将媒体模型设为默认槽位的方法见<a href="models-overview.html#media-slots">五项媒体委派槽位</a>。</p>
+</div>
+
+<h2 id="credentials-and-uniqueness">唯一性、密钥与地址变更</h2>
+<p>添加、复制或编辑模型连接时，系统执行以下身份与凭证保护规则：</p>
 
 <ul>
-  <li><strong>连接唯一键</strong>：由 <code>(provider, modelId)</code> 组合唯一标识，且<strong>区分大小写</strong>。同一供应商下不允许重复注册完全相同的 <code>modelId</code>。</li>
-  <li><strong>API Key 长度要求</strong>：填写 API Key 时长度不得少于 <strong>16 个字符</strong>。</li>
-  <li><strong><code>headersOnly</code> 仅请求头模式</strong>：仅当模型类别为 <code>image</code> 且协议为标准 <code>Images API</code> 时，允许开启「仅使用自定义请求头（<code>headersOnly</code>）」跳过 API Key 必填限制；其他类别或协议必须提供有效 API Key。</li>
-  <li><strong>服务端凭证复用</strong>：克隆连接或复用已有连接凭证时，由服务端直接复制已加密的凭证记录，前端界面<strong>绝不回显明文</strong>。</li>
+  <li><strong>连接唯一键</strong>：由 <code>(provider, modelId)</code> 组合唯一标识且<strong>区分大小写</strong>，同一供应商下不允许重复注册完全相同的 <code>modelId</code>。</li>
+  <li><strong>API Key 长度要求</strong>：填写 API Key 时不得少于 <strong>16 个字符</strong>。</li>
+  <li><strong>「仅自定义请求头」例外</strong>：仅当「模型类型 = 图像」且「出图方式 = 图像接口（Images API）」时，可将「密钥发送方式」选为「仅自定义请求头」跳过 API Key 必填限制；其余组合均须提供有效 API Key。</li>
+  <li><strong>复制连接沿用密文</strong>：在模型列表行点击「复制」，服务端可直接复用原连接的已加密密钥，界面<strong>绝不回显明文</strong>。</li>
 </ul>
 
 <div class="callout callout--pitfall">
-  <p class="callout__title">注意：修改 <code>baseUrl</code> 必须重新输入凭证</p>
-  <p>编辑已有模型连接并修改其 <code>baseUrl</code> 时，系统会要求重新填写 API Key（或对应自定义认证头）。这项保护用于防止你把原供应商的密钥无意间发送到新的第三方地址。</p>
+  <p class="callout__title">仅这 3 种修改接口地址场景要求重填凭证</p>
+  <ul>
+    <li><strong>强制重填凭证（仅 3 种情况）</strong>：① 通过「复制」新建副本并修改了接口地址；② 修改接口地址后直接点「测试连接」；③ 含自定义请求头的 Images API 图像模型修改了接口地址。</li>
+    <li><strong>可留空沿用原密钥</strong>：普通无自定义请求头的对话、视频或音频模型，直接「编辑 → 修改接口地址 → 保存」时可留空 API Key 沿用原密钥，但会重置连接验证状态。</li>
+  </ul>
 </div>
 
-<h2 id="extra-headers">自定义请求头（extraHeaders）校验规则</h2>
-<p>当上游网关需要额外租户标识、路由标签或专用鉴权头时，可通过 <code>extraHeaders</code> 附加自定义请求头。校验规则如下：</p>
+<h2 id="extra-headers">自定义请求头校验规则</h2>
+<p>手工配置自定义请求头的入口仅在「模型类型 = 图像」且「出图方式 = 图像接口（Images API）」时显示：在「连接」区域底部的「自定义请求头」点击「添加请求头」即可逐条添加。对话模型如需额外请求头，请改用<a href="models-gateway.html">导入网关</a>。</p>
 
 <ul>
-  <li><strong>数量上限</strong>：每个模型连接最多配置 <strong>16</strong> 条自定义请求头。</li>
-  <li><strong>键名格式与去重</strong>：键名按小写去重，必须匹配正则 <code>^[A-Za-z0-9][A-Za-z0-9-]{0,63}$</code>（由英文字母、数字与连字符组成，最长 64 字符，不能以连字符开头）。</li>
-  <li><strong>值长度与字符集</strong>：请求头值须为 1–4096 个可见字符，禁止包含换行或控制字符。</li>
-  <li><strong>保留安全头黑名单</strong>：禁止覆盖标准鉴权、连接控制、转发或平台内部请求头，包括但不限于：
-    <code>authorization</code>、<code>x-api-key</code>、<code>cookie</code>、<code>cookie2</code>、<code>host</code>、<code>content-type</code>、<code>content-length</code>、<code>content-encoding</code>、<code>transfer-encoding</code>、<code>connection</code>、<code>keep-alive</code>、<code>te</code>、<code>trailer</code>、<code>upgrade</code>、<code>expect</code>，以及 <code>forwarded</code>、<code>x-forwarded-*</code>、<code>x-aether-*</code>、<code>proxy-*</code>、<code>sec-*</code> 前缀。</li>
+  <li><strong>地址前置条件</strong>：配置自定义请求头时，接口地址必须是无查询参数与无内嵌凭据的 <code>https://</code> 地址，或本机回环 HTTP（<code>localhost</code> / <code>127.0.0.1</code> / <code>[::1]</code>）。</li>
+  <li><strong>数量上限</strong>：每个连接最多配置 <strong>16</strong> 条自定义请求头。</li>
+  <li><strong>键名格式与去重</strong>：键名按小写去重，须匹配 <code>^[A-Za-z0-9][A-Za-z0-9-]{0,63}$</code>（字母、数字与连字符，最长 64 字符，不能以连字符开头）。</li>
+  <li><strong>值限制</strong>：1–4096 个可见字符，禁止换行或控制字符。</li>
+  <li><strong>保留安全头黑名单</strong>：禁止覆盖 <code>authorization</code>、<code>x-api-key</code>、<code>cookie</code>、<code>cookie2</code>、<code>host</code>、<code>content-type</code>、<code>content-length</code>、<code>content-encoding</code>、<code>transfer-encoding</code>、<code>connection</code>、<code>keep-alive</code>、<code>te</code>、<code>trailer</code>、<code>upgrade</code>、<code>expect</code>，以及 <code>forwarded</code>、<code>x-forwarded-*</code>、<code>x-aether-*</code>、<code>proxy-*</code>、<code>sec-*</code> 前缀。</li>
 </ul>
 
-<h2 id="media-extra-params">媒体附加参数（mediaExtraParams）校验规则</h2>
-<p>图像、视频与音频连接支持填写 <code>mediaExtraParams</code>，在调用媒体接口时透传上游支持的附加选项。为防止无效载荷或敏感字段误注入，系统执行以下校验：</p>
+<h2 id="media-extra-params">媒体附加参数校验规则</h2>
+<p>在「添加模型 / 编辑模型」底部展开「图像默认参数 / 视频默认参数 / 音频默认参数」，在「自定义额外参数（JSON）」输入框中可填写透传给上游媒体接口的 JSON 对象，保存后立即生效。</p>
 
 <ul>
   <li>必须是合法的 JSON 对象（以 <code>{ }</code> 包裹），不能是数组、字符串或数字。</li>
-  <li>顶层键最多 <strong>32</strong> 个，总体积不超过 <strong>16 KiB</strong>。</li>
-  <li>对象与数组嵌套深度不超过 <strong>4</strong> 层。</li>
-  <li>单个数组最多包含 <strong>64</strong> 项，单个字符串长度不超过 <strong>4096</strong> 字符。</li>
-  <li>拦截疑似密钥、原型污染或帧图片 URL 等保留字段（例如 <code>api_key</code>、<code>apikey</code>、<code>authorization</code>、<code>xi-api-key</code>、<code>image_url</code>、<code>first_frame_url</code>、<code>last_frame_url</code>、<code>file</code>、<code>__proto__</code>、<code>constructor</code>、<code>prototype</code>）。</li>
+  <li>顶层键最多 <strong>32</strong> 个，总体积不超过 <strong>16 KiB</strong>，对象与数组嵌套深度不超过 <strong>4</strong> 层。</li>
+  <li>单个数组最多 <strong>64</strong> 项，单个字符串长度不超过 <strong>4096</strong> 字符。</li>
+  <li>拦截 12 个疑似密钥、原型污染或帧图片 URL 等保留字段（如 <code>api_key</code>、<code>apikey</code>、<code>authorization</code>、<code>xi-api-key</code>、<code>image_url</code>、<code>first_frame_url</code>、<code>last_frame_url</code>、<code>file</code>、<code>__proto__</code>、<code>constructor</code>、<code>prototype</code> 等）。</li>
 </ul>
 
-<p>下面是一个符合校验规则的 <code>mediaExtraParams</code> 示例：</p>
+<p>以下为符合校验规则的「自定义额外参数（JSON）」示例：</p>
 
 <pre><code class="language-json">{
   "cfg_scale": 0.7,
@@ -206,12 +227,17 @@
   }
 }</code></pre>
 
-<h2 id="credential-encryption">静态凭证加密与不可用降级</h2>
-<p>所有写入本地存储的 API Key 与敏感请求头均采用 <code>AES-256-GCM</code> 认证加密落盘，由环境变量 <code>ENCRYPTION_KEY</code> 保护。</p>
+<h2 id="credential-encryption">静态凭证加密与密钥更新</h2>
+<p>所有保存的 API Key 与敏感请求头均采用 <code>AES-256-GCM</code> 认证加密落盘。桌面端与独立部署环境的主密钥管理方式不同：</p>
+
+<ul>
+  <li><strong>桌面端本机引擎</strong>：加密密钥由系统安全存储自动生成与托管，普通用户<strong>无需也不应</strong>手动配置 <code>ENCRYPTION_KEY</code>。</li>
+  <li><strong>独立部署 / 远端引擎</strong>：运维人员可在启动环境变量或 <code>.env</code> 中配置 64 位十六进制 <code>ENCRYPTION_KEY</code>（<strong>禁止写入 <code>~/.aether/aether.json</code></strong>），变更后需重启引擎生效。</li>
+</ul>
 
 <div class="callout callout--pitfall">
-  <p class="callout__title">注意：解密失败不会静默切换模型计费</p>
-  <p>如果运行环境变更了 <code>ENCRYPTION_KEY</code> 或密文损坏导致凭证无法解密，对应模型连接会被标记为 <code>unavailable</code>，界面会明确提示凭证不可用。系统<strong>不会</strong>悄悄替你切换到其他模型继续发起调用与计费；请先核对密钥配置，或前往模型设置重新输入并保存 API Key。</p>
+  <p class="callout__title">模型行显示「密钥需更新」如何处理</p>
+  <p>若加密密钥变更或密文损坏导致凭证无法解密，对应模型行副标题会显示「密钥需更新」，右侧按钮会变为「更新密钥」，系统<strong>绝不会</strong>静默切到其他模型继续计费。请直接点击「更新密钥」重新填入 API Key 并保存即可恢复；远端引擎场景请同时核对服务端 <code>ENCRYPTION_KEY</code>。</p>
 </div>
 
-<p>常见连接异常与凭证恢复步骤参见<a href="models-runtime.html">思考模式、上下文压缩与排障</a>。</p>
+<p>更多连接异常与恢复步骤见<a href="models-runtime.html#troubleshooting">常见故障排查速查表</a>。</p>

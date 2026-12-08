@@ -1,24 +1,24 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>Aether 的产品定位，以及为什么采用统一默认界面而不是多模式切换</li>
-    <li>文档中心五大分栏的结构与阅读路线</li>
-    <li>从零完成首次对话、工作区绑定与安全配置的 5 分钟上手路径</li>
-    <li>支撑日常研发与多模态创作的四项核心设计原则</li>
+    <li>Aether 的统一默认界面结构，以及应用内随时打开文档中心的入口</li>
+    <li>文档中心五大分栏的组织方式与阅读路线</li>
+    <li>完成引擎核对、模型配置、目录绑定与权限选择的 5 分钟上手路径</li>
+    <li>三档访问权限的区别与支撑日常协作的四项核心设计原则</li>
   </ul>
 </div>
 
 <h2 id="what-is-aether">什么是 Aether</h2>
-<p>Aether 是面向开发者与创作者的桌面 AI 协作与开发环境。它把 AI 对话、本地代码工作区、多模态创作（图像、音频、视频）与插件生态整合在同一个统一默认界面中，让思考、编码、生图、调试与交付在同一条工作流里自然衔接。</p>
-<p>与将界面拆分成繁琐的「对话模式 / 编码模式」的做法不同，Aether 始终只有一个默认界面：左侧聚焦任务与对话，右侧工作区按需切换文件树、终端、源代码管理、AI 画布或成果视图。你不需要为了从写文档切到改代码而重新打开窗口，也不必在不同模式之间搬运上下文。</p>
+<p>Aether 是面向开发者与创作者的桌面 AI 协作与开发环境。它把 AI 对话、本地代码工作区、多模态创作（图像、音频、视频）与插件生态整合在同一个默认界面中，让思考、编码、生图、调试与交付在同一条工作流里自然衔接。</p>
+<p>与将界面拆分成「对话模式 / 编码模式」的做法不同，Aether 始终采用单一默认界面：左侧聚焦导航与任务，中间承接对话流，右侧按需切换文件树、终端、Git、AI 画布或成果视图。随时可从顶部菜单「帮助 → 文档中心」打开本指南。</p>
 
 <div class="callout">
   <p class="callout__title">提示</p>
-  <p>Aether 支持将不同能力的模型各司其职地组合在一起：对话与推理、图像生成、音视频生成，以及用于输入润色、提交信息生成、下一步建议与视觉代理的轻任务模型都可以独立配置与切换，详见 <a href="models-overview.html">模型分类与角色分工</a>。</p>
+  <p>对话推理、图像生成、音视频生成以及负责输入润色、自动标题、提交说明、下一步建议与视觉代理的轻任务模型均可独立配置。点击左侧底部「设置 → 工作区 → 模型」（或按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>）即可统一管理，详见 <a href="models-overview.html">模型分类与角色分工</a>。</p>
 </div>
 
 <h2 id="docs-map">文档中心导览</h2>
-<p>顶部导航将文档划分为 5 个主题分栏。你可以按从左到右的顺序系统阅读，也可以根据当前目标直接进入对应分栏。</p>
+<p>顶部导航将文档划分为 5 个主题分栏。你可以按从左到右的顺序系统阅读，也可以按当前任务直接进入对应分栏。</p>
 
 <div class="card-grid">
   <a class="feature-card" href="workflow.html">
@@ -34,7 +34,7 @@
   <a class="feature-card" href="config-hierarchy.html">
     <span class="feature-card__eyebrow">配置</span>
     <span class="feature-card__title">分层配置、安全与源码保护</span>
-    <span class="feature-card__desc">理解六级配置合并顺序、项目信任边界、三档会话安全模式、工作区绑定与外部修改冲突保护。</span>
+    <span class="feature-card__desc">理解六级配置合并顺序、项目信任边界、三档访问权限、工作区绑定与外部修改冲突保护。</span>
   </a>
   <a class="feature-card" href="ext-mcp.html">
     <span class="feature-card__eyebrow">能力扩展</span>
@@ -49,33 +49,33 @@
 </div>
 
 <h2 id="five-minute-quickstart">5 分钟上手路径</h2>
-<p>初次打开 Aether 时，按以下五个步骤即可快速进入高效的协作状态。</p>
+<p>初次打开 Aether 时，按以下五个步骤即可快速进入顺手的协作状态。</p>
 
 <ol>
   <li>
-    <strong>确认引擎就绪并配置至少一个对话模型</strong>：先在左下角或「引擎监控」确认引擎处于就绪状态，随后在设置中接入一个对话模型供应商，或通过网关清单批量导入已有配置。详见 <a href="models-providers.html">供应商与媒体模型接入</a> 与 <a href="models-gateway.html">网关与 Codex 批量导入</a>。
+    <strong>确认引擎就绪</strong>：点击左下角状态栏的「引擎：{状态}」（直达「设置 → 基础 → 引擎管理」），或打开左侧主导航「引擎监控」确认引擎已连接就绪。
   </li>
   <li>
-    <strong>打开或绑定一个本地项目目录</strong>：在「项目」视图选择本地代码仓库或素材文件夹，将工作区绑定到当前会话。绑定后，Aether 即可在该目录范围内读取代码、编辑文件、在终端运行命令并跟踪 Git 差异。详见 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>。
+    <strong>配置对话与辅助模型</strong>：按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> 或点左侧底部「设置 → 工作区 → 模型」添加至少一个对话模型，也支持通过网关清单批量导入。在同一页的「按用途指派 → 轻任务」中，可一并指定轻任务模型，用于输入润色、自动标题、下一步建议及视觉代理等辅助能力。详见 <a href="models-providers.html">供应商与媒体模型接入</a> 与 <a href="models-gateway.html">网关与 Codex 批量导入</a>。
   </li>
   <li>
-    <strong>按任务风险选择会话安全模式</strong>：Aether 默认以「标准」模式运行，常规工作区操作顺畅放行、命中风险策略时降级为人工确认；处理陌生仓库或高敏感任务时可切到「安全」模式收紧边界，在受信任环境中批量执行时可按需切到「完全访问」。详见 <a href="config-security.html">安全模式与策略规则</a>。
+    <strong>绑定本地项目目录</strong>：在左侧主导航「项目」中选择本地代码仓库或素材文件夹，或从顶部菜单「任务 → 项目与目录」打开并切换当前会话的工作区。绑定后，AI 即可读取目录文件、运行终端命令并配合右侧「Git」页签追踪改动。详见 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>。
   </li>
   <li>
-    <strong>联动右侧工作区多视图协同作业</strong>：在对话推进的同时，按需切换右侧的「工作区」「成果」「AI 画布」「终端」「源代码管理」等页签，直接审阅改动、运行测试或编排图片与音视频版本。详见 <a href="workflow.html">工作台与核心工作流</a> 与 <a href="multimedia.html">多模态创作与 AI 画布</a>。
+    <strong>按任务风险选择访问权限</strong>：在底部输入栏的「访问权限」下拉框中切换三档模式——<strong>「安全」</strong>严格限制在当前工作区内并对未知命令逐一询问；默认<strong>「标准」</strong>允许读写工作区外文件，遇到风险命令时弹出确认；<strong>「完全访问」</strong>对常规操作免确认，但 AI 发起的提问仍需你回答。详见 <a href="config-security.html">安全模式与策略规则</a>。
   </li>
   <li>
-    <strong>按需接入生态与定制能力</strong>：当任务需要外部数据源、团队专属流程或自定义界面时，可以逐步引入 <a href="ext-mcp.html">MCP 服务</a>、<a href="ext-skills.html">Skills 技能</a>、<a href="ext-agents-automation.html">自定义 Agent 与自动化</a>，或使用 <a href="plugin-overview.html">Aether 插件</a> 深度扩展工作区。
+    <strong>联动右侧工作区并按需扩展</strong>：对话推进时，按需切换右侧「工作区」「成果」「AI 画布」「终端」「Git」等页签审阅改动、运行命令或编排媒体素材；需要外部工具或团队流程时，再接入 <a href="ext-mcp.html">MCP 服务</a>、<a href="ext-skills.html">Skills 技能</a>、<a href="ext-agents-automation.html">自定义 Agent 与自动化</a> 或 <a href="plugin-overview.html">Aether 插件</a>。
   </li>
 </ol>
 
 <div class="callout callout--pitfall">
   <p class="callout__title">注意</p>
-  <p>在向陌生项目赋予高权限之前，建议先保持默认的「标准」安全模式，并确认工作区已绑定到正确的目标目录。如果仅需讨论架构或生成创意文案，也可以先不绑定本地目录，直接开始会话。</p>
+  <p>处理陌生仓库或高敏感目录时，建议先在输入栏「访问权限」切到「安全」模式并确认绑定目录无误。如果仅需头脑风暴或起草文案，也可以先不绑定本地目录，直接在「工作台」开始会话。</p>
 </div>
 
 <h2 id="core-principles">核心设计原则</h2>
-<p>Aether 在交互与运行时层面遵循四项一致原则，确保你在高自动化协作中依然拥有清晰的可控感。</p>
+<p>Aether 在界面交互与执行安全层面遵循四项一致原则，确保你在高自动化协作中依然拥有清晰的可控感。</p>
 
 <table>
   <thead>
@@ -87,23 +87,23 @@
   </thead>
   <tbody>
     <tr>
-      <td>工作区边界清晰</td>
-      <td>文件读写、命令执行与 Git 操作严格收敛在当前绑定的项目目录内，会话级配置与项目级信任边界分层隔离，防止越权影响其他目录。</td>
-      <td><a href="config-workspace.html">工作区与源码保护</a></td>
-    </tr>
-    <tr>
-      <td>审批与保护机制透明</td>
-      <td>权限审批、工具提问与外部源码冲突确认统一停靠在输入栏上方的待处理托盘中，每一步敏感动作都展示目标对象与风险说明，绝不静默覆盖你的手改代码。</td>
+      <td>权限与目录边界清晰</td>
+      <td>项目绑定将文件树、终端与 Git 收敛到目标目录；三档「访问权限」与项目策略规则明确控制跨目录读写与风险命令审批边界。</td>
       <td><a href="config-security.html">安全模式与规则</a></td>
     </tr>
     <tr>
-      <td>多模态与代码协作同屏联动</td>
-      <td>同一场会话既可以修改源码、跑通测试，也可以生成分镜图、音视频与交付文档，并在 AI 画布与成果页签中直接对比、回溯与导出。</td>
+      <td>审批与冲突保护透明</td>
+      <td>风险命令审批、AI 提问确认与外部源码冲突提示统一停靠在输入栏上方的待处理托盘中，每一步敏感动作都展示目标与说明，绝不静默覆盖你的手改代码。</td>
+      <td><a href="config-workspace.html">工作区与源码保护</a></td>
+    </tr>
+    <tr>
+      <td>代码与多模态同屏联动</td>
+      <td>同一场会话既可以修改源码、运行终端测试，也可以生成分镜图、音视频与交付文档，并在「AI 画布」与「成果」页签中直接对比、回溯与导出。</td>
       <td><a href="multimedia.html">多模态与 AI 画布</a></td>
     </tr>
     <tr>
-      <td>能力可分层扩展</td>
-      <td>从零代码的指令文件与 Skills 技能，到标准化 MCP 工具、自定义 Agent 与定时任务，再到拥有完整界面挂载能力的 Aether 插件，按需逐层增强而不增加上手负担。</td>
+      <td>能力按需逐层扩展</td>
+      <td>从零代码的指令文件与 Skills 技能，到标准化 MCP 工具、自定义 Agent 与定时任务，再到拥有界面挂载能力的 Aether 插件，按需叠加不增加上手门槛。</td>
       <td><a href="ext-skills.html">Skills 技能</a> / <a href="plugin-overview.html">Aether 插件</a></td>
     </tr>
   </tbody>
@@ -112,10 +112,10 @@
 <h2 id="next-steps">接下来阅读</h2>
 <p>完成首次配置后，可按需浏览「快速上手」分栏的其余六篇指南：</p>
 <ul>
-  <li><a href="workflow.html">工作台与核心工作流</a>：熟悉左侧主导航、右侧 9 个工作区页签与执行中排队追问。</li>
-  <li><a href="workspace-tools.html">文件预览、搜索与效率工具</a>：掌握多格式只读预览、LSP 诊断、全文替换与命令面板。</li>
-  <li><a href="dev-workspace.html">终端、Git 与内置浏览器</a>：在单屏内联动多标签终端、块级 Git 审查与网页调试。</li>
+  <li><a href="workflow.html">工作台与核心工作流</a>：熟悉左侧 6 项主导航、右侧 9 个工作区页签与执行中排队追问。</li>
+  <li><a href="workspace-tools.html">文件预览、搜索与效率工具</a>：掌握多格式只读预览、外部编辑器打开、全文替换与快捷键定制。</li>
+  <li><a href="dev-workspace.html">终端、Git 与内置浏览器</a>：在单屏内联动多标签终端、Git 差异提交与内置网页调试。</li>
   <li><a href="multimedia.html">多模态创作与 AI 画布</a>：掌握参考图、指定底图、连续分镜出图与画布联动。</li>
-  <li><a href="collaboration.html">对话分支、下一步建议与交付</a>：学会高效探索多条方案并安全审查与交付成果。</li>
-  <li><a href="review-and-studio.html">变更评审、回滚与短片工作流</a>：使用整轮联合回滚、图片标注与 AI 画布短片导出。</li>
+  <li><a href="collaboration.html">对话分支、下一步建议与交付</a>：学会分支探索多套方案、开关下一步建议并安全审查交付。</li>
+  <li><a href="review-and-studio.html">变更评审、回滚与短片工作流</a>：使用回退文件、变更评审树、图片标注与短片工作流导出。</li>
 </ul>

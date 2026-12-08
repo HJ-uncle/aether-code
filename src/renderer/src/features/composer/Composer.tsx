@@ -59,13 +59,55 @@ import { extensionIcon } from '@renderer/app/navigation'
 
 type SessionController = ReturnType<typeof useSessionController>
 
-export function Composer({
+export function Composer(props: {
+  controller: SessionController
+  home?: boolean
+  onPreserveReading?: () => void
+  statusTray?: ReactNode
+}): JSX.Element {
+  // The home composer has no running root; conversation uses the shared instance below.
+  const rootFollowup = useSessionRootFollowup(props.controller, true)
+  return <ComposerView {...props} rootFollowup={rootFollowup} />
+}
+
+export function useSessionRootFollowup(controller: SessionController, home = false) {
+  const awaitingAnswer = controller.pending.length > 0
+  const terminal = controller.currentRun && !['running', 'waiting'].includes(controller.currentRun.status)
+  const taskActive = !home && (controller.launching || controller.pendingInitialStart || !terminal &&
+    (controller.streaming || awaitingAnswer || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')))
+  const followupRun = useMemo(() => rootFollowupRun(controller.messages, controller.activeTask?.id ?? null, controller.workspaceRunId), [controller.messages, controller.activeTask?.id, controller.workspaceRunId])
+  const catalog = { models: controller.models, loaded: controller.modelReady }
+  const showsImages = (ref: string | undefined): boolean => {
+    const model = resolveCatalogModel(catalog, ref || '').model
+    return Boolean(model && isImageModel(model))
+  }
+  const currentSelection = controller.pickerModelId || controller.defaultModelId
+  const runningImage = taskActive && (controller.currentRun?.requestConfig?.modelKind === 'image' ||
+    showsImages(controller.currentRun?.modelId || currentSelection))
+  const rootWaiting = awaitingAnswer || followupRun?.status === 'waiting'
+  const rootAccepting = taskActive && !controller.stopping && !rootWaiting && !runningImage && followupRun?.status === 'running'
+  return { ...useRootFollowup({ sessionId: controller.activeTask?.id ?? null, rootRunId: followupRun?.runId,
+    source: getEngineSource(), active: rootAccepting, ready: controller.ready && controller.historyReady, toolProfile: 'general' }), active: rootAccepting, waiting: rootWaiting, run: followupRun, thinkingMode: controller.thinkingMode, catalog }
+}
+
+export function ConversationComposer({ rootFollowup, ...props }: {
+  controller: SessionController
+  rootFollowup: ReturnType<typeof useSessionRootFollowup>
+  onPreserveReading?: () => void
+  statusTray?: ReactNode
+}): JSX.Element {
+  return <ComposerView {...props} rootFollowup={rootFollowup} />
+}
+
+function ComposerView({
   controller,
+  rootFollowup,
   home = false,
   onPreserveReading,
   statusTray
 }: {
   controller: SessionController
+  rootFollowup: ReturnType<typeof useSessionRootFollowup>
   home?: boolean
   onPreserveReading?: () => void
   statusTray?: ReactNode
@@ -145,7 +187,6 @@ export function Composer({
   useEffect(() => {
     if (mentionQuery !== null && controller.resources.toolkits === undefined) controller.retryToolkitSelection()
   }, [mentionQuery !== null, controller.activeTask?.id, controller.draftSource, controller.retryToolkitSelection])
-  const followupRun = useMemo(() => rootFollowupRun(controller.messages, controller.activeTask?.id ?? null, controller.workspaceRunId), [controller.messages, controller.activeTask?.id, controller.workspaceRunId])
   // Approval pauses close the current controller attempt. Keep the draft until
   // the resumed run can supply a fresh target instead of posting to a dead one.
   const catalog = { models: controller.models, loaded: controller.modelReady }
@@ -156,10 +197,7 @@ export function Composer({
   const currentSelection = controller.pickerModelId || controller.defaultModelId
   const runningImage = taskActive && (controller.currentRun?.requestConfig?.modelKind === 'image' ||
     showsImages(controller.currentRun?.modelId || currentSelection))
-  const rootWaiting = awaitingAnswer || followupRun?.status === 'waiting'
-  const rootAccepting = taskActive && !controller.stopping && !rootWaiting && !runningImage && followupRun?.status === 'running'
-  const rootFollowup = useRootFollowup({ sessionId: controller.activeTask?.id ?? null, rootRunId: followupRun?.runId,
-    source: getEngineSource(), active: rootAccepting, ready: controller.ready && controller.historyReady, toolProfile: 'general' })
+  const rootAccepting = rootFollowup.active
   const immediateIntent = taskActive && imageEditBase === undefined && !runningImage && rootFollowup.delivery === 'current'
   const busy = controller.streaming || controller.uploading || controller.loading || !controller.historyReady || awaitingAnswer || controller.messageActionBusy || controller.workspaceSelectionBusy
   const queueIntent = !home && !immediateIntent && (taskActive || controller.nextTurnQueue.pendingCount > 0 || controller.nextTurnQueue.state?.entries.some(entry => ['dispatching', 'admission-unknown', 'accepted'].includes(entry.phase))) && !controller.pendingInitialStart
@@ -685,10 +723,10 @@ export function Composer({
             />
           </CompletionPopover>
       </InputComposer>
-      <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage} limitation={rootWaiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '正在确认当前任务是否可接收补充，草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending)}
+      <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage} limitation={rootFollowup.waiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '正在确认当前任务是否可接收补充，草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending)}
         onFocusInput={() => inputRef.current?.focus()}
         fallbackHint={imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
-          !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像生成模型，并在指令中使用图号。' :
+          !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像模型，并在指令中使用图号。' :
           queueIntent ? 'Enter 排到下一轮 · Shift + Enter 换行' : taskActive ? '任务正在准备，草稿会保留。' : imageMode ? 'Enter 生成图片 · Shift + Enter 换行' : 'Enter 发送 · Shift + Enter 换行')}
         footerAction={<>
           {home && controller.sources.length ? <button type="button" className="input-composer__history-button" onClick={references?.openSources}>资料 · {controller.sources.length}</button> : null}

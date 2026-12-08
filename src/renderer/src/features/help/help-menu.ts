@@ -1,12 +1,10 @@
 import { registerCommands } from '@renderer/core/platform/commands'
 import { toast } from '@renderer/core/toast'
-import { copyVisibleDiagnostics, openAboutDialog, openHelpGuide } from './help-store'
+import { copyVisibleDiagnostics, openAboutDialog } from './help-store'
 
 export { HelpDialogs } from './HelpDialogs'
 export const HELP_COMMANDS = {
-  userGuide: 'aether.help.userGuide',
-  accountGuide: 'aether.help.accountGuide',
-  pluginApi: 'aether.help.pluginApi',
+  docs: 'aether.help.docs',
   about: 'aether.help.about',
   copyDiagnostics: 'aether.help.copyDiagnostics',
   openLogs: 'aether.help.openLogs',
@@ -22,16 +20,10 @@ function visibleError(error: unknown, fallback: string): void {
 
 export function registerHelpCommands(): () => void {
   return registerCommands([
-    { id: HELP_COMMANDS.userGuide, title: '用户指南', category: '帮助',
-      run: () => openHelpGuide('user-guide').catch(error => visibleError(error, '用户指南暂时不可用。')) },
-    // There is no account-guide.md in this distribution. Do not substitute an
-    // invented document or enable a menu item which can never produce content.
-    { id: HELP_COMMANDS.accountGuide, title: '账号指南（当前版本未提供）', category: '帮助', enabled: () => false,
-      run: () => { toast.info('当前版本尚未提供账号指南。') } },
-    { id: HELP_COMMANDS.pluginApi, title: '插件 API 文档', category: '帮助',
+    { id: HELP_COMMANDS.docs, title: '文档中心', category: '帮助',
       run: async () => {
-        try { await window.aether.application.openHelp('plugin-api'); toast.info('已在系统浏览器中打开插件 API 文档。') }
-        catch (error) { visibleError(error, '插件 API 文档暂时不可用。') }
+        try { await window.aether.application.openHelp('docs'); toast.info('已在系统浏览器中打开文档中心。') }
+        catch (error) { visibleError(error, '文档中心暂时不可用。') }
       } },
     { id: HELP_COMMANDS.about, title: '关于 Aether', category: '帮助',
       run: () => openAboutDialog().then(() => undefined).catch(error => visibleError(error, '无法读取诊断信息。')) },

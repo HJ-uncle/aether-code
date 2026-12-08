@@ -162,7 +162,9 @@ export function SessionRunStatus({
         ? isSourceWaitOnly
           ? '正在等待其他任务完成，完成后自动复核并继续。'
           : docked
-            ? '请在下方处理当前确认或补充请求，任务会继续执行。'
+            ? pendingCollapsed
+              ? '请展开并处理当前确认或补充请求，任务会继续执行。'
+              : '请在上方处理当前确认或补充请求，任务会继续执行。'
             : '请回复上方的问题或确认请求，任务会继续执行。'
         : phase === 'compacting'
           ? '正在整理上下文，完成后继续当前任务。'
@@ -177,6 +179,21 @@ export function SessionRunStatus({
                   : feedback.seconds >= 15
                     ? '暂未收到回复内容，可以继续等待或停止任务。'
                     : '任务已发送，正在等待首个响应。'
+
+  const controls = (
+    <>
+      {dockedPending ? pendingControls : null}
+      {live.active ? (
+        <span className="work-run-status__elapsed" title="本轮累计用时（含等待）">
+          {elapsed}
+        </span>
+      ) : null}
+      <SessionRootStop controller={controller} compact />
+    </>
+  )
+  const stageTitle = dependency?.detail ?? (!runningTool ? detail : undefined)
+  const stageAriaLabel = dependency?.accessibleLabel ?? '任务运行状态'
+  const renderedPendingPanel = dockedPending && !pendingCollapsed ? pendingPanel : null
 
   const tray = (
     <div
@@ -197,8 +214,8 @@ export function SessionRunStatus({
           role="status"
           aria-live={live.active ? 'polite' : 'off'}
           aria-atomic="true"
-          aria-label={dependency?.accessibleLabel ?? '任务运行状态'}
-          title={dependency?.detail ?? (!runningTool ? detail : undefined)}
+          aria-label={stageAriaLabel}
+          title={stageTitle}
         >
           {label}
         </span>
@@ -224,13 +241,7 @@ export function SessionRunStatus({
         ) : null}
       </div>
       <div className="work-run-status__controls">
-        {dockedPending ? pendingControls : null}
-        {live.active ? (
-          <span className="work-run-status__elapsed" title="本轮累计用时（含等待）">
-            {elapsed}
-          </span>
-        ) : null}
-        <SessionRootStop controller={controller} compact />
+        {controls}
       </div>
     </div>
   )
@@ -242,12 +253,15 @@ export function SessionRunStatus({
         className={`work-run-status-tray${docked ? ' work-run-status-tray--docked' : ''}${dockedPending ? ' work-run-status-tray--pending' : ''}${dockedPending && pendingCollapsed ? ' is-collapsed' : ''}`}
       >
         <div className="work-run-status-tray__inner">
-          {tray}
-          {dockedPending && !pendingCollapsed && pendingPanel ? (
+          {/* The request card leads and the status row closes the tray: the decision
+              buttons stay directly under the content they belong to, while the pager
+              and run controls move with the status row instead of crowding the card. */}
+          {renderedPendingPanel ? (
             <div className="work-pending-dock">
-              {pendingPanel}
+              {renderedPendingPanel}
             </div>
           ) : null}
+          {tray}
         </div>
       </div>
       {tooltip}

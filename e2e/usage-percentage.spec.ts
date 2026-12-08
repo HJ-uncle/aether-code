@@ -159,7 +159,7 @@ test('negative counters in a contributing invocation cannot become valid through
 
 test('known subagent lower bounds contribute to the total while missing usage stays explicit', () => {
   const usage = sumUsage([message('parent', { promptTokens: 800, completionTokens: 200, cacheHitTokens: 400 }, [
-    child('known-child', { inputTokens: 400, outputTokens: 100 }),
+    child('known-child', { inputTokens: 400, cacheReadTokens: 250, outputTokens: 100 }),
     child('incomplete-child', { totalTokens: 250, unknown: true })
   ])])
   expect(usage).toMatchObject({ total: 1_750, parentTotal: 1_000, subagentTotal: 750, unknownSubagents: 1 })
@@ -167,6 +167,59 @@ test('known subagent lower bounds contribute to the total while missing usage st
   expect(percentage(usage, '子代理（已知用量）')).toEqual({ value: '42.9%', basisLabel: '已知总用量', basisTokens: 1_750 })
   expect(percentage(usage, '子代理用量缺失（1 个）')).toMatchObject({ value: '未知', basisLabel: '已知总用量' })
   expect(percentage(usage, '缓存命中')).toEqual({ value: '50%', basisLabel: '累计输入', basisTokens: 800 })
+  const subagentRow = detail(usage, '子代理（已知用量）')
+  expect(subagentRow.group).toBe('subagent')
+  expect(subagentRow.title).toContain('子代理总消耗')
+  expect(subagentRow.title).toContain('部分子代理未上报拆分明细')
+  expect(subagentRow.breakdown).toEqual([
+    { label: '输入 Input', group: 'input', tokens: 400, shareOf: { tokens: null, label: '子代理用量' } },
+    { label: '缓存命中', group: 'cache', tokens: 250, child: true, shareOf: { tokens: null, label: '子代理输入' } },
+    { label: '输出 Output', group: 'output', tokens: 100, shareOf: { tokens: null, label: '子代理用量' } }
+  ])
+})
+
+test('complete subagent breakdown carries child denominators and session anchor preserves breakdown from aligned runs', () => {
+  const fullChild = child('full-child', { inputTokens: 400, cacheReadTokens: 300, outputTokens: 100, totalTokens: 500 })
+  const single = sumUsage([message('parent', { promptTokens: 800, completionTokens: 200 }, [fullChild])])
+  const singleRow = detail(single, '子代理（已知用量）')
+  expect(singleRow.group).toBe('subagent')
+  expect(singleRow.title).toBe('子代理总消耗（含子代理输入、缓存与输出），主代理输入与输出不含此项。')
+  expect(singleRow.breakdown).toEqual([
+    { label: '输入 Input', group: 'input', tokens: 400, shareOf: { tokens: 500, label: '子代理用量' } },
+    { label: '缓存命中', group: 'cache', tokens: 300, child: true, shareOf: { tokens: 400, label: '子代理输入' } },
+    { label: '输出 Output', group: 'output', tokens: 100, shareOf: { tokens: 500, label: '子代理用量' } }
+  ])
+
+  const scalarAnchor = createSessionUsageAnchor([], { promptTokens: 800, completionTokens: 200, totalTokens: 1_000 }, { totalTokens: 500, count: 1, unknown: 0 })
+  const scalarSession = sessionUsageTotal([], scalarAnchor)
+  const scalarSubagent = detail(scalarSession, '子代理（已知用量）')
+  expect(scalarSubagent.group).toBe('subagent')
+  expect(scalarSubagent.title).toBe('子代理总消耗（含子代理输入、缓存与输出），主代理输入与输出不含此项。')
+  expect(scalarSubagent.breakdown).toBeUndefined()
+
+  const alignedAnchor = createSessionUsageAnchor(
+    [],
+    { promptTokens: 800, completionTokens: 200, totalTokens: 1_000 },
+    { totalTokens: 500, count: 1, unknown: 0 },
+    [fullChild.subagent!]
+  )
+  const alignedSession = sessionUsageTotal([], alignedAnchor)
+  const alignedSubagent = detail(alignedSession, '子代理（已知用量）')
+  expect(alignedSubagent.breakdown).toEqual([
+    { label: '输入 Input', group: 'input', tokens: 400, shareOf: { tokens: 500, label: '子代理用量' } },
+    { label: '缓存命中', group: 'cache', tokens: 300, child: true, shareOf: { tokens: 400, label: '子代理输入' } },
+    { label: '输出 Output', group: 'output', tokens: 100, shareOf: { tokens: 500, label: '子代理用量' } }
+  ])
+
+  const liveChild = child('live-child', { inputTokens: 200, cacheReadTokens: 100, outputTokens: 50, totalTokens: 250 })
+  const grownSession = sessionUsageTotal([message('live-parent', { promptTokens: 100, completionTokens: 50 }, [liveChild])], alignedAnchor)
+  const grownSubagent = detail(grownSession, '子代理（已知用量）')
+  expect(grownSubagent.tokens).toBe(750)
+  expect(grownSubagent.breakdown).toEqual([
+    { label: '输入 Input', group: 'input', tokens: 600, shareOf: { tokens: 750, label: '子代理用量' } },
+    { label: '缓存命中', group: 'cache', tokens: 400, child: true, shareOf: { tokens: 600, label: '子代理输入' } },
+    { label: '输出 Output', group: 'output', tokens: 150, shareOf: { tokens: 750, label: '子代理用量' } }
+  ])
 })
 
 test('authoritative totals can supply shares before history is loaded, but observed gaps remain unverified', () => {

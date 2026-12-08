@@ -1,8 +1,6 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { getMessageFinalResult } from '@renderer/core/engine/final-result'
 import { splitAssistantReasoning } from '@renderer/core/engine/assistant-reasoning'
-import { resolveCatalogModel, type ModelCatalog } from '@renderer/core/engine/model-selection'
-import { modelKindOf } from '@shared/model-kind'
 import { sessionConversationGroups } from './conversation-turns'
 import { sessionMessageRunning } from './tool-presentation'
 import { userMessageText } from './shared/mention-context'
@@ -280,26 +278,4 @@ export function extractCompletedNextStepContext(
     assistantResponse,
     previousRounds
   }
-}
-
-/**
- * 解析轻任务推荐模型标识。
- * 网关模型必须传记录 ID（`model.id`），否则引擎 resolveModelConfig 无法命中网关凭据；
- * 跳过图像/音视频等非对话模型，避免纯出图会话回退到不可用于文本生成的模型。
- */
-export function resolveRecommendationUtilityModel(
-  catalog: ModelCatalog,
-  candidates: readonly (string | undefined)[]
-): string | undefined {
-  for (const raw of candidates) {
-    const candidate = raw?.trim()
-    if (!candidate) continue
-    const resolved = resolveCatalogModel(catalog, candidate)
-    if (resolved.model) {
-      if (modelKindOf(resolved.model) !== 'chat') continue
-      return resolved.model.provider.startsWith('gateway:') ? resolved.model.id : resolved.value || resolved.model.modelId
-    }
-    if (!catalog.loaded && !resolved.unavailable) return candidate
-  }
-  return undefined
 }

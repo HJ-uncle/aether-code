@@ -18,7 +18,7 @@
   }
 }
 </code></pre>
-<p>此例需要在清单中声明 <code>save</code> 工具。动作结果与错误由页面显示。</p>
+<p>此例需要在清单中声明 <code>save</code> 工具。操作返回值会以格式化 JSON 显示在页面底部的只读结果区，出错时展示错误信息；修改原生页面 JSON 后，可在「插件 → 开发模式 → 界面预览」点击<strong>「重新读取本地插件」</strong>立即查看效果。</p>
 <div class="callout">
   <p class="callout__title">提示：显式声明 <code>tools</code> 白名单</p>
   <p>在 <code>contributes.pages</code> 中声明 <code>kind: "native"</code> 页面时，建议始终显式写出 <code>"tools": [...]</code>（无需调用工具时写 <code>"tools": []</code>），以确保按钮 <code>action.tool</code> 调用与权限校验行为明确可预期。</p>
@@ -98,7 +98,7 @@
 <td><code>label, action, variant?</code></td>
 </tr>
 </tbody></table>
-<p>所有组件可选 <code>id</code>。输入控件需要 <code>bind</code> 才能编辑；它是当前页面字段名，不是自动保存的配置键。</p>
+<p>所有组件可选 <code>id</code>。输入类控件（<code>input</code>、<code>textarea</code>、<code>select</code>、<code>checkbox</code>）未提供 <code>bind</code> 时会呈只读禁用态，<code>bind</code> 是当前页面字段名而非自动保存的配置键；<code>button</code> 未提供 <code>action</code> 时会置灰禁用。</p>
 <h2 id="bindings">字段绑定</h2>
 <p><code>bind</code> 在整个页面内必须唯一，使用字母开头的字母、数字、下划线，最多 64 字符，不使用 <code>constructor</code>、<code>prototype</code>。文本输入和下拉值为字符串，勾选值为布尔值。</p>
 <pre><code class="language-json">{ &quot;type&quot;: &quot;select&quot;, &quot;bind&quot;: &quot;format&quot;, &quot;label&quot;: &quot;格式&quot;, &quot;value&quot;: &quot;markdown&quot;, &quot;options&quot;: [
@@ -113,6 +113,6 @@
 </code></pre>
 <pre><code class="language-json">{ &quot;type&quot;: &quot;button&quot;, &quot;label&quot;: &quot;打开报告&quot;, &quot;action&quot;: { &quot;command&quot;: &quot;open-report&quot; } }
 </code></pre>
-<p>工具必须在页面 <code>tools</code> 白名单中，命令必须在本插件声明。<code>variant</code> 支持 <code>primary</code>、<code>secondary</code>、<code>danger</code>。动作执行期间控件暂时禁用。</p>
+<p>工具必须在页面 <code>tools</code> 白名单中，命令必须在本插件声明。<code>variant</code> 支持 <code>primary</code>、<code>secondary</code>、<code>danger</code>；未提供 <code>action</code> 的按钮会置灰禁用，动作执行期间控件暂时禁用，返回值以格式化 JSON 显示在页面底部只读结果区。</p>
 <h2 id="limits">限制</h2>
 <p>不附加固定层数、组件数、文本长度或选项数量限制；大型页面应根据实际渲染成本组织内容。不支持任意 React 模块、JSX、脚本或 HTML 属性注入；目前没有异步数据源、工具结果到组件属性的自动绑定。</p>

@@ -3,6 +3,8 @@ import { expect, test } from '@playwright/test'
 import { queueMentionToken, queueResourcesAfterDraftEdit } from '../src/shared/next-turn-queue-state'
 import type { NextTurnQueueEntry, NextTurnQueueEnvelope, QueueMention, QueueResourceSelection } from '../src/shared/next-turn-queue'
 import { editQueueDraft } from '../src/renderer/src/core/engine/session-queue-entry'
+import { queuedRootFollowupLimitation } from '../src/renderer/src/features/conversation/next-turn-queue'
+import type { EngineModel } from '../src/renderer/src/core/engine/models'
 
 type Draft = NextTurnQueueEnvelope['draft']
 type Resources = NextTurnQueueEnvelope['resources']
@@ -90,6 +92,64 @@ test('resource identities reject file fields, invalid offsets and malformed IDs 
       expect(() => queueResourcesAfterDraftEdit(plain, invalid, original)).toThrow()
     }
   }
+})
+
+test('only text that inherits the running root configuration can leave the queue as an immediate supplement', () => {
+  const entry: NextTurnQueueEntry = {
+    id: 'immediate-eligibility', revision: 1, createdAt: 1, updatedAt: 1, phase: 'pending',
+    envelope: {
+      draft: { text: '  请继续检查这个边界。  ', revision: 1, mentions: [] },
+      model: { kind: 'client-default' }, workspace: { kind: 'local-workspace', identity: 'fixture' },
+      agent: { primaryAgentId: null, collaborators: [] },
+      resources: { skills: { kind: 'inherit' }, mcpServers: { kind: 'inherit' }, knowledgeBases: { kind: 'inherit' }, toolkits: { kind: 'inherit' } },
+      thinking: { kind: 'inherit' }, memory: { kind: 'inherit' }, security: { policy: 'engine-session' }, attachments: []
+    }
+  }
+  expect(queuedRootFollowupLimitation(entry)).toBe('')
+  expect(queuedRootFollowupLimitation({ ...entry, phase: 'accepted' } as NextTurnQueueEntry)).toContain('已经在发送或核对中')
+  expect(queuedRootFollowupLimitation({ ...entry, envelope: { ...entry.envelope, draft: { ...entry.envelope.draft, text: '  ' } } })).toContain('填写')
+  expect(queuedRootFollowupLimitation({ ...entry, envelope: { ...entry.envelope, draft: { ...entry.envelope.draft, text: '请检查', mentions: [{ source: 'file', path: 'a.ts', displayText: 'a.ts', textOffset: 0 }] } } })).toBe('')
+  const incompatible: NextTurnQueueEnvelope[] = [
+    { ...entry.envelope, attachments: [{ kind: 'local-workspace', scope: { source: { mode: 'embedded', endpoint: '', accountId: null }, tenantId: 't', namespace: { id: 'n', generation: '1' }, owner: 'work', taskId: 'task' }, path: 'a.png', name: 'a.png', mime: 'image/png', bytes: 1, receiptId: 'receipt', sha256: 'a'.repeat(64) }] },
+    { ...entry.envelope, agent: { ...entry.envelope.agent, primaryAgentId: 'reviewer' } },
+    { ...entry.envelope, model: { kind: 'explicit', modelId: 'another-model' } },
+    { ...entry.envelope, model: { kind: 'client-default', observedModelId: 'previous-model' } },
+    { ...entry.envelope, thinking: { kind: 'off' } },
+    { ...entry.envelope, thinking: { kind: 'effort', effort: 'high' } },
+    { ...entry.envelope, resources: { ...entry.envelope.resources, skills: { kind: 'override', ids: ['another-skill'] } } },
+    { ...entry.envelope, memory: { kind: 'override', scope: 'session', version: '1' } },
+    { ...entry.envelope, draft: { ...entry.envelope.draft, text: 'a'.repeat(32769) } }
+  ]
+  for (const envelope of incompatible) expect(queuedRootFollowupLimitation({ ...entry, envelope })).not.toBe('')
+})
+
+test('the same running model remains eligible when its queued connection reference differs from the actual model ID', () => {
+  const connection: EngineModel = {
+    id: 'deepseek-connection', tenantId: 'fixture', provider: 'gateway:fixture', modelId: 'deepseek-v4.1-flash-1017',
+    apiKey: '', baseUrl: 'https://fixture.invalid', isEnabled: true, createdAt: 1, updatedAt: 1
+  }
+  const entry: NextTurnQueueEntry = {
+    id: 'same-model', revision: 1, createdAt: 1, updatedAt: 1, phase: 'pending',
+    envelope: {
+      draft: { text: '继续测试', revision: 1, mentions: [] }, model: { kind: 'explicit', modelId: connection.id },
+      workspace: { kind: 'local-workspace', identity: 'fixture' }, agent: { primaryAgentId: null, collaborators: [] },
+      resources: { skills: { kind: 'inherit' }, mcpServers: { kind: 'inherit' }, knowledgeBases: { kind: 'inherit' }, toolkits: { kind: 'inherit' } },
+      thinking: { kind: 'inherit' }, memory: { kind: 'inherit' }, security: { policy: 'engine-session' }, attachments: []
+    }
+  }
+  const catalog = { models: [connection], loaded: true }
+  expect(queuedRootFollowupLimitation(entry, { catalog, run: { modelId: connection.modelId } })).toBe('')
+  expect(queuedRootFollowupLimitation(entry, { catalog, run: { modelId: 'selected-alias', actualModelId: connection.modelId } })).toBe('')
+  expect(queuedRootFollowupLimitation({
+    ...entry, envelope: { ...entry.envelope, model: { kind: 'client-default', observedModelId: connection.id } }
+  }, { catalog, run: { modelId: connection.modelId } })).toBe('')
+  expect(queuedRootFollowupLimitation(entry, { catalog, run: { modelId: 'another-model' } })).toContain('独立选择模型')
+  expect(queuedRootFollowupLimitation({
+    ...entry, envelope: { ...entry.envelope, model: { kind: 'explicit', modelId: 'unresolved-connection' } }
+  }, { catalog, run: { modelId: connection.modelId } })).toContain('独立选择模型')
+  expect(queuedRootFollowupLimitation({
+    ...entry, envelope: { ...entry.envelope, utilityModel: 'another-utility' }
+  }, { catalog, run: { modelId: connection.modelId, requestConfig: { utilityModel: 'running-utility' } } })).toContain('独立选择模型')
 })
 
 for (const toolkitMode of ['absent', 'inherit'] as const) {

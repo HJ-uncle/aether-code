@@ -823,7 +823,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await picker(restored).click()
     await restored
       .getByRole('menu', { name: '使用的模型' })
-      .getByRole('group', { name: '图像生成模型', exact: true })
+      .getByRole('group', { name: '图像模型', exact: true })
       .getByRole('menuitem', { name: new RegExp(batchModel) })
       .click()
     await expect(picker(restored)).toContainText(batchModel)

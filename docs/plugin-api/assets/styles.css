@@ -53,8 +53,8 @@ kbd { display: inline-flex; justify-content: center; align-items: center; min-wi
 .sidebar-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 8px 18px 24px; font-size: 12px; font-weight: 650; color: var(--fg-muted); }
 .version-label { font-size: 10px; letter-spacing: .2px; font-weight: 600; padding: 2px 7px; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--bg-elevated); }
 .nav-group { margin-bottom: 22px; }
-.nav-group h2 { margin: 0 0 6px; padding: 0 8px 0 24px; font-size: 11px; font-weight: 650; color: var(--fg-faint); letter-spacing: .5px; text-transform: uppercase; }
-.nav-link { display: flex; align-items: center; min-height: 36px; margin: 2px 0; padding: 6px 14px 6px 24px; border-radius: 0 999px 999px 0; color: var(--fg-muted); font-size: 13.5px; line-height: 1.45; transition: background var(--duration-fast), color var(--duration-fast); }
+.nav-group h2 { margin: 0 0 6px; padding: 0 8px 0 24px; font-size: 11px; font-weight: 600; color: var(--nav-group-fg); letter-spacing: .6px; text-transform: uppercase; }
+.nav-link { display: flex; align-items: center; min-height: 36px; margin: 2px 0; padding: 6px 14px 6px 24px; border-radius: 0 999px 999px 0; color: var(--nav-link); font-size: 13.5px; font-weight: 500; line-height: 1.45; transition: background var(--duration-fast), color var(--duration-fast); }
 .nav-link:hover { background: var(--bg-hover); color: var(--fg-strong); }
 .nav-link.is-active, .nav-link[aria-current="page"] { background: var(--bg-selected); color: var(--accent); font-weight: 620; }
 .sidebar-footer { padding: 14px 8px 4px 24px; color: var(--fg-faint); font-size: 11px; }

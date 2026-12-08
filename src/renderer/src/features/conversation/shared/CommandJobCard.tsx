@@ -8,6 +8,8 @@ import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { cancelCommandJob, commandJobMissing, deleteCommandJob, ingestCommandJob, refreshCommandOutput, restartCommandJob, useCommandJob } from '@renderer/core/engine/command-job-store'
 import { MotionPresence, useMotionVisibility } from '@renderer/ui/MotionPresence'
 import { Icon } from '@renderer/ui/icons'
+import { Spinner } from '@renderer/ui/ui-primitives'
+import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { exportToolDiagnostics } from '@renderer/core/engine/tool-feedback'
 import { toast } from '@renderer/core/toast'
@@ -35,8 +37,6 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
   const [stopping, setStopping] = useState(false)
   const [copied, setCopied] = useState(false)
   const detailsId = useId()
-  // Source passed through node -e should not compete with its actual output.
-  const [commandOpen, setCommandOpen] = useState(false)
   const active = commandJobActive(job)
   const belongs = job.sessionId === sessionId
   const historyScope = useRef<{ current: boolean } | null>(null)
@@ -49,9 +49,15 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
   }, [sourceEpoch, sessionId, job.jobId, surfaceActive, visible])
   const commandText = commandJobInvocation(job)
   const commandPreview = commandText.replace(/\s+/g, ' ').trim()
-  const commandIsLong = commandPreview.length > 180
+  const commandSummary = commandPreview.length > 180 ? `${commandPreview.slice(0, 177)}…` : commandPreview
   const cancelledByStop = job.status === 'cancelled'
   const stopMessage = commandJobStopMessage(job)
+  const label = job.background ? '后台命令' : '执行命令'
+  const state = commandToolState(job)
+  const { triggerProps, tooltip } = useHoverDetail({
+    enabled: !servicePresentation && Boolean(commandPreview), label, preferredSide: 'above',
+    content: <div className="logline-hover__target">{commandText}</div>
+  })
   // Keep the engine receipt intact. Work only removes a confirmed stopped
   // background process from its live card area, including after a reload.
   // A background service that was interrupted or disappeared has no useful
@@ -69,6 +75,8 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
     result: cached?.output.entries.map(entry => entry.text).join('') ?? ''
   }
   const feedback = sessionToolFeedback(outcomeTool)
+  const statusLabel = feedback?.label ?? commandJobDisplayLabel(job)
+  const includeStatus = state !== 'done' || Boolean(feedback)
   useLayoutEffect(() => {
     if (!servicePresentation) return
     const node = cardRef.current
@@ -195,43 +203,40 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
       </section>
     </MotionPresence>
   }
-  const card = <section ref={cardRef} className="command-job-card" data-surface="work" data-job-id={job.jobId} data-status={job.status} aria-label="命令任务">
+  const card = <section ref={cardRef} className="logline-wrap compact-tool-row compact-tool-row--quiet command-job-card" data-surface="work" data-job-id={job.jobId} data-status={job.status} data-tool-state={state} aria-label="命令任务">
     <div className="command-job-card__head">
-      <button className="command-job-card__toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-        <strong>{job.background ? '后台命令' : '执行命令'}</strong>
-        <span className={`command-job-card__status${cancelledByStop ? ' command-job-card__status--stopped' : ''}`} role="status" aria-label="命令状态">
-          {feedback?.label ?? commandJobDisplayLabel(job)}
+      <button {...triggerProps} type="button" className="logline command-job-card__toggle" aria-label={`${open ? '收起' : '展开'} ${label}${commandSummary ? ` · ${commandSummary}` : ''} · ${statusLabel}`} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}>
+        <span className={`logline__icon logline__icon--${state}`} aria-hidden="true">
+          {state === 'running' ? <Spinner size={13} /> : <Icon size={13} name={state === 'waiting' ? 'clock-outline' : state === 'cancelled' ? 'stop' : state === 'unknown' ? 'info' : 'terminal'} />}
         </span>
+        <span className="logline__name">{label}</span>
+        <span className="logline__summary">{commandSummary}</span>
+        {includeStatus && !feedback?.routine ? <span className={`logline__status command-job-card__status${cancelledByStop ? ' command-job-card__status--stopped' : ''}`} role="status" aria-label="命令状态">{statusLabel}</span> : null}
+        <Icon name="chevron-right" size={12} className="logline__chevron" />
       </button>
-      {active && belongs && !readOnly ? <button className="subagent-card__stop" disabled={!ready || stopping || job.status === 'cancelling'} title="停止命令" onClick={() => { void stop() }}>{stopping || job.status === 'cancelling' ? '正在停止…' : '停止命令'}</button> : null}
+      {active && belongs && !readOnly ? <button className="command-job-card__stop" disabled={!ready || stopping || job.status === 'cancelling'} aria-label={stopping || job.status === 'cancelling' ? '正在停止命令' : '停止命令'} title={stopping || job.status === 'cancelling' ? '正在停止…' : '停止命令'} onClick={() => { void stop() }}><Icon name="stop" size={12} /></button> : null}
     </div>
-    <div className={`command-job-card__command${commandIsLong ? ' command-job-card__command--long' : ''}`}>
-      {commandIsLong ? (
-        <button type="button" className="command-job-card__command-toggle" aria-label={commandOpen ? '收起命令详情' : '展开完整命令'} aria-expanded={commandOpen} onClick={() => setCommandOpen(value => !value)}>
-          <code>{commandText}</code>
-          <span aria-hidden="true">{commandOpen ? '收起' : '展开'}</span>
-        </button>
-      ) : <code>{commandText}</code>}
-    </div>
-    {remoteReadOnly ? <div className="command-job-card__meta">远端命令任务</div> : null}
-    <div className="command-job-card__meta" title={job.cwd}>工作目录：{job.cwd}{cancelledByStop || job.exitCode === null ? '' : ` · 退出码 ${job.exitCode}`}{!cancelledByStop && job.signal ? ` · ${job.signal}` : ''}</div>
-    {job.ownerSessionId !== sessionId ? <div className="command-job-card__meta">子代理任务：{job.ownerRunId ?? job.ownerSessionId}</div> : null}
-    {job.changeTracking ? <div className="command-job-card__meta" role="note" title={job.changeTracking.note}>
-      {job.changeTracking.status === 'observing' ? '正在记录工作区文件变化' : `已记录 ${job.changeTracking.recordedCount ?? 0} 项文件变化`}
-      {job.changeTracking.status === 'partial' ? ' · 部分文件未纳入记录' : job.changeTracking.status === 'unavailable' ? ' · 记录不可用' : ''}
-      {(job.changeTracking.recordedCount ?? 0) > 0 ? ' · 请在改动中逐项确认回退' : ''}
-    </div> : null}
-    {stopMessage ? <div className="command-job-card__stop-reason" role="note">{stopMessage}</div> : null}
-    {cancelledByStop ? <details className="command-job-card__diagnostics">
-      <summary>停止详情</summary>
-      <div>退出码：{job.exitCode ?? '未提供'}{job.signal ? ` · 信号：${job.signal}` : ''}</div>
-      {job.error ? <div>{job.error.message}（{job.error.code}）</div> : null}
-    </details> : null}
-    {job.status === 'interrupted' ? <div className="command-job-card__meta">任务已中断，未自动重新执行。</div> : null}
-    {!belongs ? <div className="message__error" role="alert">命令任务不属于当前会话</div> : null}
-    {cancelError ? <div className="message__error" role="alert">{cancelError}</div> : null}
-    {outputError ? <div className="message__error" role="alert">{outputError}</div> : null}
-    <MotionPresence show={open}><div className="command-job-card__body">
+    {tooltip}
+    <MotionPresence show={open} id={detailsId}><div className="logline__detail command-job-card__body">
+      <div className="command-job-card__command"><code>{commandText}</code></div>
+      {remoteReadOnly ? <div className="command-job-card__meta">远端命令任务</div> : null}
+      <div className="command-job-card__meta" title={job.cwd}>工作目录：{job.cwd}{cancelledByStop || job.exitCode === null ? '' : ` · 退出码 ${job.exitCode}`}{!cancelledByStop && job.signal ? ` · ${job.signal}` : ''}</div>
+      {job.ownerSessionId !== sessionId ? <div className="command-job-card__meta">子代理任务：{job.ownerRunId ?? job.ownerSessionId}</div> : null}
+      {job.changeTracking ? <div className="command-job-card__meta" role="note" title={job.changeTracking.note}>
+        {job.changeTracking.status === 'observing' ? '正在记录工作区文件变化' : `已记录 ${job.changeTracking.recordedCount ?? 0} 项文件变化`}
+        {job.changeTracking.status === 'partial' ? ' · 部分文件未纳入记录' : job.changeTracking.status === 'unavailable' ? ' · 记录不可用' : ''}
+        {(job.changeTracking.recordedCount ?? 0) > 0 ? ' · 请在改动中逐项确认回退' : ''}
+      </div> : null}
+      {stopMessage ? <div className="command-job-card__stop-reason" role="note">{stopMessage}</div> : null}
+      {cancelledByStop ? <details className="command-job-card__diagnostics">
+        <summary>停止详情</summary>
+        <div>退出码：{job.exitCode ?? '未提供'}{job.signal ? ` · 信号：${job.signal}` : ''}</div>
+        {job.error ? <div>{job.error.message}（{job.error.code}）</div> : null}
+      </details> : null}
+      {job.status === 'interrupted' ? <div className="command-job-card__meta">任务已中断，未自动重新执行。</div> : null}
+      {!belongs ? <div className="message__error" role="alert">命令任务不属于当前会话</div> : null}
+      {cancelError ? <div className="message__error" role="alert">{cancelError}</div> : null}
+      {outputError ? <div className="message__error" role="alert">{outputError}</div> : null}
       <ToolOutcome tool={outcomeTool} />
       {cached?.output.truncated ? <div className="command-job-card__meta">较早输出已截断，仅显示最近保留的内容。</div> : null}
       {cached?.output.tail && !cached.output.truncated ? <div className="command-job-card__meta">仅显示最近输出，较早日志仍保留在磁盘。</div> : null}

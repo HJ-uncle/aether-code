@@ -65,7 +65,7 @@ function finishTool(success: boolean): void {
   const id = toolId(current.seq), output = success ? `LIFECYCLE_READ_${current.seq}_OK` : 'LIFECYCLE_FAILED_RECEIPT：fixture command returned exit code 1'
   history.push({ id: `result-${id}`, role: 'tool', toolCallId: id, content: output, success,
     conversationId: current.turnId, createdAt: Date.now(), metadata: { rootRunId: current.runId, turnId: current.turnId, success } })
-  publish({ toolEnd: { id, name: toolName(current.seq), output, success, finishedAt: Date.now() } })
+  publish({ toolEnd: { id, name: toolName(current.seq), output, success, metadata: { exitCode: success ? 0 : 1 }, finishedAt: Date.now() } })
 }
 function complete(): void {
   if (!current || current.status !== 'running') throw new Error('Only a running root may finish')
@@ -79,10 +79,11 @@ function complete(): void {
 }
 function requestPermission(): void {
   if (!current || current.status !== 'running') throw new Error('Expected a running root before permission')
-  const description = 'LIFECYCLE_PERMISSION：请拒绝这次测试操作，然后继续核对过程；fixture 不执行命令。'
-  publish({ ask_user: { toolCallId: 'lifecycle-permission-tool', question: description, options: ['approved', 'rejected'] } })
-  publish({ permissionRequest: { requestId: 'lifecycle-permission-tool', toolName: 'execute_command', args: { command: 'fixture-only' }, description } })
-  publish({ run: updateRun({ status: 'waiting', pending: [{ requestId: 'lifecycle-permission', toolCallId: 'lifecycle-permission-tool',
+  const commandApproval = current.seq === 2, toolCallId = commandApproval ? toolId(current.seq) : 'lifecycle-permission-tool'
+  const description = commandApproval ? 'LIFECYCLE_PERMISSION：批准后实际执行这条命令。' : 'LIFECYCLE_PERMISSION：请拒绝这次测试操作，然后继续核对过程；fixture 不执行命令。'
+  publish({ ask_user: { toolCallId, question: description, options: ['approved', 'rejected'] } })
+  publish({ permissionRequest: { requestId: toolCallId, toolName: 'execute_command', args: { command: 'fixture-only' }, description } })
+  publish({ run: updateRun({ status: 'waiting', pending: [{ requestId: 'lifecycle-permission', toolCallId,
     toolName: 'execute_command', kind: 'permission', args: { command: 'fixture-only' }, description, status: 'pending' }] }) })
   finishStream()
 }
@@ -133,8 +134,14 @@ const server = createServer((request, response) => { void (async () => {
     response.once('close', () => { if (activeStream === response) activeStream = undefined })
     if (record(input.toolResponse)) {
       if (!current || current.status !== 'waiting' || input.sessionId !== current.sessionId || input.runId !== current.runId ||
-        input.toolResponse.requestId !== 'lifecycle-permission' || input.toolResponse.output !== 'rejected') throw new Error('Unexpected permission response')
-      publish({ run: updateRun({ status: 'running', pending: current.pending.map(item => ({ ...item, status: 'answered', output: 'rejected' })) }) })
+        input.toolResponse.requestId !== 'lifecycle-permission' || !['approved', 'rejected'].includes(String(input.toolResponse.output))) throw new Error('Unexpected permission response')
+      const decision = String(input.toolResponse.output)
+      publish({ run: updateRun({ status: 'running', pending: current.pending.map(item => ({ ...item, status: 'answered', output: decision })) }) })
+      if (current.seq === 2) {
+        publish({ toolStart: { id: toolId(current.seq), name: 'execute_cmd', args: { command: 'cmd.exe', args: ['/d', '/s', '/c', commandScript] } } })
+        finishTool(false)
+        return
+      }
       const resumed = 'LIFECYCLE_RESUMED：已收到选择，原轮次继续执行。'
       archiveAssistant(`resumed-${current.runId}`, { content: resumed }); publish({ content: resumed })
       return
@@ -179,6 +186,9 @@ const server = createServer((request, response) => { void (async () => {
       conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })), messages: rows,
       loadedTurnIds: users.map(row => row.id), revision: `lifecycle-${rows.length}-${matching?.version ?? 0}`,
       mutationRevision: `lifecycle-mutation-${mutationRevision}`, backend: 'jsonl', completeness: 'complete' })); return
+  }
+  if (path === '/api/v1/utility/chat' && request.method === 'POST') {
+    response.end(envelope({ text: '[]' })); return
   }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
@@ -600,8 +610,22 @@ test('Work process folds on completion while conversation thinking visibility su
     await page.keyboard.press('Escape'); await expect(tooltip).toHaveCount(0)
     await activity.click(); await expectProcess(2, true); await expect(receipt(2)).toBeFocused()
     await expect(receipt(2).locator('.logline__summary')).toHaveText(commandInvocation.slice(0, 177) + '…')
+    requestPermission()
+    const dockedPending = page.locator('.work-pending-dock .work-pending')
+    await expect(dockedPending).toBeVisible()
+    await expect(dockedPending).toContainText('LIFECYCLE_PERMISSION')
+    await expect(page.locator('.work-pending')).toHaveCount(1)
+    await expect(turn(2).locator('.work-pending')).toHaveCount(0)
+    await expect(turn(2).locator('[data-work-tool-id="lifecycle-read-2"]')).toContainText('执行命令')
+    const approvalRequestCount = chats.length
+    await dockedPending.getByRole('button', { name: '允许执行', exact: true }).click()
+    await expect.poll(() => chats.length).toBe(approvalRequestCount + 1)
+    expect(chats[approvalRequestCount].toolResponse).toMatchObject({ requestId: 'lifecycle-permission', output: 'approved' })
+    await expect(page.locator('.work-pending')).toHaveCount(0)
+    await expect(receipt(2).locator('.compact-tool-row')).toHaveAttribute('data-tool-state', 'error')
+    await expect(receipt(2)).toContainText('命令已结束，退出码 1')
+    await expect(receipt(2).locator('.logline__summary')).toHaveText(commandInvocation.slice(0, 177) + '…')
     await toggle(2).click(); await expectProcess(2, false)
-    finishTool(false)
     await expect(toggle(2)).toContainText('1 步未通过')
     await expectProcess(2, false)
     complete()
@@ -645,7 +669,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expectProcess(4, false)
   })
   expect(roots.map(run => run.status)).toEqual(['succeeded', 'succeeded', 'succeeded', 'succeeded'])
-  expect(chats).toHaveLength(5)
+  expect(chats).toHaveLength(6)
   await test.step('regeneration confirms once, resends the original turn and preserves files and draft', async () => {
     const original = roots[2], later = roots[3]
     const composer = conversation().getByRole('textbox', { name: '继续对话', exact: true })
@@ -661,7 +685,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(confirmation).toContainText('文件保持原样')
     await confirmation.getByRole('button', { name: '取消', exact: true }).click()
     await expect(confirmation).toHaveCount(0)
-    expect(truncateCalls).toHaveLength(0); expect(chats).toHaveLength(5)
+    expect(truncateCalls).toHaveLength(0); expect(chats).toHaveLength(6)
     expect(roots.map(run => run.runId)).toEqual(['lifecycle-run-1', 'lifecycle-run-2', original.runId, later.runId])
     await expect.poll(() => composer.innerText()).toBe(draft)
 
@@ -670,12 +694,12 @@ test('Work process folds on completion while conversation thinking visibility su
     // A double click on one confirmation must still authorize just one replay.
     await confirmation.getByRole('button', { name: '重新生成', exact: true }).dblclick()
     await expect.poll(() => nextRun).toBe(5)
-    await expect.poll(() => chats.length).toBe(6)
+    await expect.poll(() => chats.length).toBe(7)
     expect(truncateCalls).toHaveLength(1)
     expect(truncateCalls[0]).toMatchObject({ sessionId: original.sessionId, messageId: original.userMessageId })
     expect(truncateCalls[0].removedIds).toContain(original.userMessageId)
     expect(truncateCalls[0].removedIds).toContain(later.userMessageId)
-    expect(chats[5]).toMatchObject({ sessionId: original.sessionId, message: prompts[2],
+    expect(chats[6]).toMatchObject({ sessionId: original.sessionId, message: prompts[2],
       attachments: [{ name: originalAttachment.name, type: originalAttachment.type }] })
     expect(history.filter(row => row.role === 'user').map(row => row.id)).toEqual(['lifecycle-user-1', 'lifecycle-user-2', 'lifecycle-user-5'])
     expect(roots.map(run => run.runId)).toEqual(['lifecycle-run-1', 'lifecycle-run-2', 'lifecycle-run-5'])
@@ -694,7 +718,7 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(turn(3).getByText(finalText(5), { exact: true })).toBeVisible()
     await expect(turn(3).locator('.work-message__process-toggle')).toHaveAttribute('aria-expanded', 'false')
     await expect.poll(() => composer.innerText()).toBe(draft)
-    expect(truncateCalls).toHaveLength(1); expect(chats).toHaveLength(6)
+    expect(truncateCalls).toHaveLength(1); expect(chats).toHaveLength(7)
     expect(fileReverts).toEqual([])
     expect(roots.map(run => run.status)).toEqual(['succeeded', 'succeeded', 'succeeded'])
   })

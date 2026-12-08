@@ -131,6 +131,9 @@
     .chat__nav-list,
     .tag-panel,
     .resource-picker,
+    .mention-ref-picker,
+    .attachment-ref-picker,
+    .work-agent-picker,
     .ui-surface--floating
   ),
 :root[data-visual-effects='solid']
@@ -166,6 +169,9 @@
     .chat__nav-list,
     .tag-panel,
     .resource-picker,
+    .mention-ref-picker,
+    .attachment-ref-picker,
+    .work-agent-picker,
     .ui-surface--floating
   ) {
   backdrop-filter: none !important;
@@ -210,6 +216,9 @@
       .chat__nav-list,
       .tag-panel,
       .resource-picker,
+      .mention-ref-picker,
+      .attachment-ref-picker,
+      .work-agent-picker,
       .ui-surface--floating
     ) {
     backdrop-filter: none !important;

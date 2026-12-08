@@ -174,6 +174,8 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href]').filter({ hasText: /剪贴板|clipboard/ }).first()).toBeVisible()
     await input.fill('轻任务模型')
     await expect(dialog.locator('a[href^="models-overview.html"]').first()).toBeVisible()
+    await input.fill('自动会话标题')
+    await expect(dialog.locator('a[href="workflow.html#automatic-session-title"]')).toBeVisible()
     await input.fill('源码变更保护')
     await expect(dialog.locator('a[href^="config-workspace.html"]').first()).toBeVisible()
     await input.fill('快捷键默认表')

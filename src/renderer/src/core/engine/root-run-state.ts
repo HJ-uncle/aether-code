@@ -137,13 +137,24 @@ export function applyRootRun(
       pending,
       answered: undefined,
       tools: message.tools.map(tool => {
-        if (tool.subagent || tool.commandJob) return tool
         const interaction = interactions.find(item => item.toolCallId === tool.id)
-        if (interaction?.status === 'pending') return { ...tool, state: run.status === 'waiting' ? 'waiting' : run.status === 'cancelled' ? 'cancelled' : 'interrupted' }
-        if (interaction?.status === 'answered' && tool.state === 'waiting') return {
-          ...tool, state: interaction.kind === 'ask' ? 'done' : interaction.output === 'rejected' ? 'cancelled' : run.status === 'running' ? 'running' : 'interrupted',
-          result: interaction.output ?? tool.result
+        if (interaction?.status === 'pending') return { ...tool, state: run.status === 'waiting' ? 'waiting' : run.status === 'cancelled' ? 'cancelled' : 'interrupted', hidden: tool.name === 'ask_user' ? true : tool.hidden }
+        if (interaction?.status === 'answered' && tool.state === 'waiting' && tool.finishedAt === undefined && !tool.subagent && !tool.commandJob) return {
+          ...tool,
+          state: interaction.kind === 'ask'
+            ? 'done'
+            : interaction.output === 'rejected'
+              ? 'cancelled'
+              : run.status === 'running'
+                ? 'running'
+                : run.status === 'waiting'
+                  ? 'waiting'
+                  : 'interrupted',
+          result: interaction.output ?? tool.result,
+          hidden: tool.name === 'ask_user' ? true : undefined
         }
+        if (interaction?.status === 'answered' && tool.hidden) return { ...tool, hidden: tool.name === 'ask_user' ? true : undefined }
+        if (tool.subagent || tool.commandJob) return tool
         if (tool.state === 'running' && run.status !== 'running' && run.status !== 'waiting') return {
           ...tool, state: run.status === 'cancelled' ? 'cancelled' : 'interrupted',
           error: tool.error ?? '工具未报告最终结果'

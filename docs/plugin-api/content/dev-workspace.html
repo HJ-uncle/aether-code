@@ -1,87 +1,86 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>多标签集成终端的进程保活、输出一键送入对话，以及独立「后台运行」作业面板</li>
-    <li>Git 源代码管理的块级（Hunk）暂存、AI 提交说明、SVG 泳道提交图与高阶分支操作</li>
-    <li>内置多标签浏览器的移动端视口模拟、本地静态目录预览与实时网络抓包检查器</li>
-    <li>前端开发与测试中如何让终端、Git 和浏览器与 AI 对话同屏联动</li>
+    <li>右侧「终端」页签下「后台运行」与多标签「终端」的分工及外观设置路径</li>
+    <li>右侧「Git」页签的差异审查、逐块放弃更改、AI 提交说明与泳道提交图</li>
+    <li>内置多标签浏览器的打开入口、视口模拟、本地目录预览与控制台/网络检查器</li>
+    <li>终端、源代码管理与浏览器相关设置在桌面设置中心的位置与生效方式</li>
   </ul>
 </div>
 
-<p>除文件浏览与代码预览外，Aether 右侧工作区还内置了完整的多标签终端、Git 源代码管理面板与多标签浏览器，覆盖「运行命令 → 调试页面 → 审查提交」全流程。</p>
+<p>除文件树与多格式预览外，Aether 右侧工作区内置了多标签终端、Git 面板与内置浏览器，让你在同一个窗口里完成「运行命令 → 调试页面 → 审查提交」全流程。</p>
 
 <h2 id="integrated-terminal">集成终端与后台命令作业</h2>
-<p>「终端」页签内置「交互终端」与「后台运行」两个子视图，分别面向你的手动命令行操作和 AI 启动的异步后台作业。</p>
+<p>切到右侧<strong>「终端」</strong>页签（快捷键 <kbd>Ctrl</kbd>+<kbd>`</kbd>），顶部包含<strong>「后台运行」</strong>与<strong>「终端」</strong>两个子页签，分别对应 AI 启动的异步后台作业和你的交互式命令行终端。</p>
 
-<h3 id="pty-terminal">多标签 PTY 终端（本地与远端一致）</h3>
+<h3 id="pty-terminal">多标签交互式命令行终端（PTY）</h3>
 <ul>
-  <li><strong>后台保活切换</strong>：无论连接本地内置引擎还是远端引擎，切换标签或切去其他工作区页签时，Shell 进程与滚动缓冲均保持存活不中断。</li>
-  <li><strong>常用终端操作</strong>：支持新建/重命名标签、清空输出、复制选区或保留输出、粘贴、全选、断线重连、重启终端，以及关闭当前/其他/全部标签。</li>
-  <li><strong>输出一键添加到对话</strong>：右键或通过终端菜单点击「将终端输出添加到对话」，可直接把报错堆栈或构建日志作为上下文发给 AI 排查，省去反复复制粘贴。</li>
-  <li><strong>外观与缓冲偏好</strong>：在「设置 → 终端」可实时调整字体、字号（8–32 px）、行高（1–2.5）、光标闪烁及滚动缓冲行数（500–50,000 行），并支持一键恢复默认。</li>
+  <li><strong>后台保活切换</strong>：无论连接本机引擎还是远端引擎，切换标签或切去其他工作区页签时，命令行进程（PTY 交互式终端）与滚动输出均保持存活不中断。</li>
+  <li><strong>常用终端操作</strong>：支持新建/重命名标签、清空输出、复制选区、粘贴、全选、断线重连、重启终端，以及关闭当前/其他/全部标签。</li>
+  <li><strong>输出一键发给 AI</strong>：选中或查看报错堆栈后，在终端内右键点击<strong>「添加到当前会话」</strong>，或点击顶部菜单<strong>「终端 → 将终端输出添加到对话」</strong>，直接把日志作为上下文填入对话排查。</li>
+  <li><strong>外观与缓冲设置</strong>：前往<strong>「设置 → 文本编辑器 → 终端」</strong>，可实时调整字体、字号（8–32 px）、行高（1–2.5）、光标闪烁与滚动缓冲行数（500–50,000 行），并支持一键恢复默认（详见 <a href="config-workbench.html#terminal-preferences">集成终端偏好</a>）。</li>
 </ul>
 
-<h3 id="background-jobs-view">后台运行作业视图</h3>
-<p>当 AI 通过后台模式启动开发服务器、长耗时构建或并行测试时，可在终端页签的「后台运行」视图集中管理全部活跃与历史作业：</p>
+<h3 id="background-jobs-view">「后台运行」作业视图</h3>
+<p>当 AI 在后台启动开发服务器、长耗时构建或并行测试时，可在右侧「终端」页签的<strong>「后台运行」</strong>子页签中集中查看所有活跃与历史作业：</p>
 <ul>
-  <li><strong>实时日志跟随</strong>：支持自动跟随最新输出、按锚点回看历史日志并清晰显示退出码与状态。</li>
-  <li><strong>可控生命周期</strong>：支持取消正在运行的后台进程、清理历史记录，或手动重启已结束的作业（手动重启会重新校验当前安全策略、工作区绑定与源码保护，不会沿用旧审批）。</li>
+  <li><strong>实时日志跟随</strong>：支持自动跟随最新输出、按锚点回看历史日志，并清晰标注运行状态与退出码。</li>
+  <li><strong>可控生命周期</strong>：支持取消正在运行的后台作业、清理历史记录，或手动重启已结束的作业（手动重启会重新校验当前访问权限、工作区绑定与源码保护，不会沿用旧审批）。</li>
 </ul>
 
 <h2 id="git-scm">Git 源代码管理</h2>
-<p>右侧「源代码管理」页签提供接近完整 IDE 体验的 Git 工作流，适合在 AI 改完代码后直接完成审查、分块暂存与分支同步。</p>
+<p>右侧<strong>「Git」</strong>页签（对应顶部菜单与设置分组中的「源代码管理」）提供完整的日常 Git 工作流，方便在 AI 改完代码后直接核对差异、暂存提交与同步分支。</p>
 
 <table>
   <thead>
     <tr>
       <th>功能域</th>
-      <th>已支持的操作与能力</th>
+      <th>界面位置与已支持能力</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td class="nowrap">仓库管理</td>
-      <td>自动发现多仓库并随时切换；支持初始化新仓库（<code>git init</code>）、带实时进度与取消按钮的 <code>git clone</code>，以及仓库锁异常恢复</td>
+      <td>自动发现工作区多仓库并在顶栏切换；支持初始化新仓库（<code>git init</code>）、带进度与取消按钮的克隆仓库（<code>git clone</code>），以及异常仓库锁恢复</td>
     </tr>
     <tr>
-      <td class="nowrap">差异与暂存</td>
-      <td>按文件或单个 Diff 块（Hunk）精准暂存、取消暂存与丢弃更改；查看并排/内联差异</td>
+      <td class="nowrap">差异、暂存与放弃</td>
+      <td>查看并排或内联差异；支持<strong>按文件或全部</strong>暂存与取消暂存（不支持按块暂存/取消暂存）。对<strong>未暂存文件</strong>可点「展开变更块（可逐块放弃）」→「放弃此变更块」精准丢弃局部修改</td>
     </tr>
     <tr>
       <td class="nowrap">提交与 AI 摘要</td>
-      <td>一键调用轻任务模型生成贴合改动的提交说明；支持普通提交、Amend 修改上次提交、撤销上次提交与允许空提交</td>
+      <td>一键调用轻任务模型生成贴合改动的提交说明；支持普通提交、修改上次提交（Amend）、撤销上次提交与允许空提交</td>
     </tr>
     <tr>
       <td class="nowrap">分支与远端同步</td>
-      <td>本地/远端分支检出、新建、重命名与删除；Fetch、Pull、Pull Rebase、Push、Force Push、Sync、Publish，以及分叉分支策略弹窗与 SSH 密钥口令交互弹窗</td>
+      <td>在分支与更多操作菜单中检出、新建、重命名与删除本地/远端分支；支持获取（Fetch）、拉取（Pull）、变基拉取（Pull Rebase）、推送、强制推送、同步与发布，遇分叉或 SSH 口令时弹窗引导</td>
     </tr>
     <tr>
       <td class="nowrap">高级操作与历史</td>
-      <td>Merge、Rebase、Cherry-pick、Revert 及中途终止；全套 Stash 与 Tags 管理；单文件 Blame、单文件历史与彩色多分支 <strong>SVG 泳道提交图</strong></td>
+      <td>支持合并（Merge）、变基（Rebase）、挑选提交（Cherry-pick）、还原提交（Revert）及中途终止；提供贮藏（Stash）与标签（Tags）管理、单文件逐行追溯（Blame）、单文件历史与彩色<strong>SVG 泳道提交图</strong></td>
     </tr>
   </tbody>
 </table>
 
 <div class="callout">
-  <p class="callout__title">提示：后台定时自动 Fetch</p>
-  <p>在「设置 → 源代码管理」中可开启后台定期 <code>git fetch</code>（间隔可设 1–60 分钟），自动感知远端新提交；网络不可用时会自动静默退避，不弹窗打扰。</p>
+  <p class="callout__title">提示：配置后台定时自动获取</p>
+  <p>前往<strong>「设置 → 功能 → 源代码管理」</strong>，开启<strong>「自动获取远端更新」</strong>并调整<strong>「获取间隔」</strong>（1–60 分钟），即可在后台定时同步远端提交状态；离线或网络异常时会自动静默退避，修改后即时生效（详见 <a href="config-workbench.html#git-and-browser">源代码管理设置</a>）。</p>
 </div>
 
-<h2 id="builtin-browser">内置浏览器与网络检查器</h2>
-<p>内置浏览器既可从左侧主导航独立打开，也可直接嵌在单个任务的右侧工作区页签中，方便在写代码、改样式或做网页调研时同屏预览。</p>
+<h2 id="builtin-browser">内置浏览器与检查器</h2>
+<p>内置多标签浏览器提供三个统一入口：在任务中点击右侧<strong>「浏览器」</strong>页签、按下快捷键 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>B</kbd>，或点击顶部菜单<strong>「查看 → 浏览器 → 打开内置浏览器」</strong>（当前无打开任务时会独立呈现，有任务时直接切到右侧「浏览器」页签）。</p>
 
-<h3 id="browser-features">多标签浏览、视口模拟与本地预览</h3>
+<h3 id="browser-features">多标签浏览、视口模拟与本地目录预览</h3>
 <ul>
-  <li><strong>多标签与导航控制</strong>：提供地址栏、前进/后退/刷新、主页配置与页面缩放比例调整；支持开关会话 Cookie 持久化与一键清理站点数据。</li>
-  <li><strong>多视口调试</strong>：可在「适应容器」「桌面视口」与「手机触控模拟」之间切换，直接验证移动端响应式排版与触控交互。</li>
-  <li><strong>本地静态文件与目录浏览</strong>：可直接打开授权工作区内的本地静态 HTML、媒体产物及本地目录索引页，用于验收构建输出。</li>
-  <li><strong>AI 自动化接管开关</strong>：在浏览器设置中可控制是否允许 AI 通过内置浏览器自动化工具协助点击、输入、截图与读取控制台/网络状态（详见 <a href="ext-tools-cli.html#browser-automation">浏览器自动化套件</a>）。</li>
+  <li><strong>多标签与本地静态预览</strong>：支持地址栏、前进/后退/刷新与多网页标签。预览本机构建产物时，可通过顶部菜单<strong>「查看 → 浏览器 → 在浏览器中打开本机文件… / 在浏览器中打开本机目录…」</strong>，或浏览器工具栏更多菜单中的<strong>「打开本地目录」</strong>直接浏览静态 HTML 与目录索引。</li>
+  <li><strong>视口与缩放调试</strong>：点击浏览器工具栏的<strong>「网页显示与检查」</strong>图标，可切换<strong>「视口」</strong>预设（<strong>适应区域</strong>、<strong>桌面 · 1280 × 800</strong>、<strong>手机 · 390 × 844</strong> 或<strong>自定义尺寸…</strong> 240–3840 像素），并可在 50%–200% 范围内调整<strong>「缩放」</strong>。</li>
+  <li><strong>浏览器设置与 AI 协助开关</strong>：前往<strong>「设置 → 功能 → 浏览器」</strong>，可统一配置<strong>「默认地址」</strong>、<strong>「默认网页缩放」</strong>、<strong>「默认视口」</strong>、<strong>「保存网页登录状态」</strong>、<strong>「允许 AI 使用内置浏览器」</strong>，以及点击<strong>「清除浏览器数据…」</strong>一键清理缓存与站点数据（AI 协助用法见 <a href="ext-tools-cli.html#browser-automation">浏览器自动化套件</a>）。</li>
 </ul>
 
-<h3 id="network-inspector">实时网络检查器</h3>
-<p>内置浏览器集成可拖拽高度的网络检查器，实时记录页面发起的请求，支持按资源类型筛选，并逐条查看请求头、响应状态码与耗时，便于前后端联调与接口排错。</p>
+<h3 id="network-inspector">控制台与网络检查器</h3>
+<p>在浏览器工具栏点击<strong>「网页显示与检查」</strong>后，底部提供<strong>「控制台」</strong>与<strong>「网络」</strong>两个检查器切换按钮。开启后可在可拖拽高度的底部面板中实时查看页面日志与报错，或按资源类型筛选网络请求并检查请求头、状态码与耗时，便于前后端联调。</p>
 
 <div class="callout callout--pitfall">
   <p class="callout__title">注意：普通网页与插件页面的安全边界</p>
-  <p>内置浏览器打开的普通 HTTP/HTTPS 网页与插件标签严格隔离：普通网页不会注入插件 <code>$AE</code> 接口，也不能访问本机任意文件系统。</p>
+  <p>内置浏览器打开的普通 HTTP/HTTPS 网页与插件页面严格隔离，无法访问插件宿主能力或本机任意文件系统。如需在插件里嵌入或扩展浏览器页面，详见 <a href="contributions.html">插件挂载区域与开发文档</a>。</p>
 </div>

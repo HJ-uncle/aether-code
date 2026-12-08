@@ -253,6 +253,13 @@ function newId(): string {
 
 // ==================== Hook ====================
 
+export interface ChatSendAdmission {
+  run: RootRun
+  firstTurn: boolean
+}
+
+type OnChatSendAdmitted = (admission: ChatSendAdmission) => void
+
 export interface ChatSessionModelContext {
   source: number
   sessionId: string
@@ -304,7 +311,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   todos: EngineTodo[]
   assignTodos: (groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]) => Map<string, EngineTodo[]>
   /** onAdmitted releases the composer; the returned promise still owns the full stream. */
-  send: (text: string, options: SendOptions, onAdmitted?: () => void) => Promise<void>
+  send: (text: string, options: SendOptions, onAdmitted?: OnChatSendAdmitted) => Promise<void>
   /** Exact selected-session admission gate, including synchronous dispatch and recovery. */
   hasSessionWork: (sessionId?: string | null) => boolean
   /**
@@ -403,6 +410,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [recoveryNoticeState, setRecoveryNoticeState] = useState<StreamRecoveryNotice | null>(null)
   const restoredSessionRef = useRef<string | null>(null)
+  const restoredEmptySessionRef = useRef<string | null>(null)
   const isHistoryReady = useCallback((sessionId: string): boolean => restoredSessionRef.current === sessionId && sourceRef.current === getEngineSource(), [])
   const [todos, setTodos] = useState<EngineTodo[]>([])
   const todoLedgerRef = useRef(new SessionTurnTodoLedger())
@@ -532,7 +540,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   const mountedRef = useRef(true)
   const stoppingRef = useRef<RecoveryScope | null>(null)
   const stoppingFlightRef = useRef<{ scope: RecoveryScope; promise: Promise<void> } | null>(null)
-  const outgoingSendRef = useRef<{ scope: RecoveryScope; streamId: string; knownRunIds: Set<string>; admitted: boolean; onAdmitted?: () => void } | null>(null)
+  const outgoingSendRef = useRef<{ scope: RecoveryScope; streamId: string; knownRunIds: Set<string>; firstTurn: boolean; admitted: boolean; onAdmitted?: OnChatSendAdmitted } | null>(null)
   const rejectedSendScopeRef = useRef<RecoveryScope | null>(null)
   const [stopping, setStopping] = useState(false)
   const [stopError, setStopError] = useState<string | null>(null)
@@ -600,7 +608,8 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     // Only a new, validated root on this submission's stream proves admission.
     // Keep stream completion separate so callers that await execution still do.
     submission.admitted = true
-    submission.onAdmitted?.()
+    restoredEmptySessionRef.current = null
+    submission.onAdmitted?.({ run, firstTurn: submission.firstTurn })
   }, [scopeIsCurrent])
   const recoverRef = useRef<(sessionId: string) => Promise<boolean>>(async () => false)
   const [publishedUsageRefresh] = useState(() => createPublishedUsageRefresh({
@@ -650,6 +659,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     invalidateRecovery()
     viewSessionRef.current = sessionId
     restoredSessionRef.current = null
+    restoredEmptySessionRef.current = null
     setHistoryError(null)
     consumedEventIdRef.current = null
     activeStreamRef.current = null
@@ -695,7 +705,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     }
   }, [invalidateRecovery])
 
-  const sendInternalRef = useRef<(text: string, options: SendOptions, onAdmitted?: () => void) => Promise<void>>(async () => {})
+  const sendInternalRef = useRef<(text: string, options: SendOptions, onAdmitted?: OnChatSendAdmitted) => Promise<void>>(async () => {})
 
   useEffect(() => subscribeEngineSource(() => {
     const oldStream = activeStreamRef.current
@@ -706,6 +716,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     viewSessionRef.current = null
     todoLedgerRef.current.reset()
     restoredSessionRef.current = null
+    restoredEmptySessionRef.current = null
     setHistoryError(null)
     activeRunIdRef.current = null
     consumedEventIdRef.current = null
@@ -1060,7 +1071,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   }, [flushStreamPatches, scheduleStreamPatch, recoveryLoop, recoveryScope, scopeIsCurrent, commandOwner, idleRootDiscovery, historyMutationGuard, publishedUsageRefresh, rejectOutgoingSend, acknowledgeOutgoingSend])
 
   /** 统一起流：设置激活流 ID 并发出请求 */
-  const runStream = useCallback(async (body: Record<string, unknown>, onAdmitted?: () => void) => {
+  const runStream = useCallback(async (body: Record<string, unknown>, onAdmitted?: OnChatSendAdmitted) => {
     assertEngineSource(renderSource)
     invalidateRecovery()
     const scope = recoveryScope(typeof body.sessionId === 'string' ? body.sessionId : '')
@@ -1070,7 +1081,11 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     activeSessionRef.current = typeof body.sessionId === 'string' ? body.sessionId : null
     viewSessionRef.current = activeSessionRef.current
     const newSubmission = typeof body.message === 'string' && !body.toolResponse
-    const submission = newSubmission ? { streamId, scope, knownRunIds: new Set(rootRunsRef.current.keys()), admitted: false, onAdmitted } : null
+    const submission = newSubmission ? {
+      streamId, scope, knownRunIds: new Set(rootRunsRef.current.keys()),
+      firstTurn: restoredEmptySessionRef.current === scope.sessionId && rootRunsRef.current.size === 0,
+      admitted: false, onAdmitted
+    } : null
     if (submission) outgoingSendRef.current = submission
     let dispatched = false
     try {
@@ -1122,7 +1137,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   }, [commandOwner, renderSource, invalidateRecovery, recoveryLoop, recoveryScope, scopeIsCurrent, rejectOutgoingSend])
 
   const send = useCallback(
-    async (text: string, options: SendOptions, onAdmitted?: () => void) => {
+    async (text: string, options: SendOptions, onAdmitted?: OnChatSendAdmitted) => {
       assertEngineSource(renderSource)
       const trimmed = text.trim()
       // Remote attachments are uploaded into the server session workspace by
@@ -1161,7 +1176,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   }, [])
 
   const sendInternal = useCallback(
-    async (text: string, options: SendOptions, onAdmitted?: () => void) => {
+    async (text: string, options: SendOptions, onAdmitted?: OnChatSendAdmitted) => {
       assertEngineSource(renderSource)
       const trimmed = text.trim()
       const attachments = options.attachments ?? []
@@ -1401,6 +1416,8 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       setRecoveryNoticeState(notice => snapshotRecoveryNotice(snapshot, notice))
       setStreaming((snapshot.executionRun ?? snapshot.run)?.status === 'running')
       restoredSessionRef.current = sessionId
+      restoredEmptySessionRef.current = !rootRunsRef.current.size && !snapshot.history.length && !snapshot.historyCompacted && !snapshot.forkOrigin
+        ? sessionId : null
       setDisplayRefreshVersion(value => value + 1)
       return { kind: 'restored', snapshot }
     } catch (cause) {

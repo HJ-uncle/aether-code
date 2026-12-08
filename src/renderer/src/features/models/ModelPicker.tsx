@@ -124,13 +124,13 @@ export function ModelPicker({
   const { options, selectableCount } = useMemo(() => {
     // Video and audio models run inside canvas media nodes and must not be mixed into the chat composer picker.
     const selectable = models.filter(model => isSelectableModel(model) && (modelKindOf(model) === 'chat' || modelKindOf(model) === 'image'))
-    const groups = groupModelsByKind(selectable), hasImageModels = groups.some(group => group.kind === 'image')
+    const groups = groupModelsByKind(selectable)
     const options: SelectOption[] = groups.flatMap(group => group.models.map(model => {
       const value = selectionValue(model, models)
       const label = displayName(model, model.modelId)
       const provider = providerName(model)
       return {
-        group: hasImageModels ? group.label : undefined,
+        group: group.label,
         value,
         label,
         description: provider.startsWith('gateway:') ? provider.slice('gateway:'.length) : provider,

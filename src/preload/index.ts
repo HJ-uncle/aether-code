@@ -18,7 +18,6 @@ import type { EngineDiagnostics, EngineDiagnosticsInput } from '../shared/engine
 import type { ApplicationDiagnostics } from '../shared/application-diagnostics'
 import type {
   AppSettings,
-  HelpDocument,
   HelpKind,
   OpenWithApp,
   OpenWithAppId,
@@ -164,7 +163,7 @@ const api = {
     quit: (): Promise<void> => ipcRenderer.invoke(IPC.invoke.appQuit),
     getDiagnostics: (): Promise<ApplicationDiagnostics> => ipcRenderer.invoke(IPC.invoke.appGetDiagnostics),
     openDiagnostics: (): Promise<boolean> => ipcRenderer.invoke(IPC.invoke.appOpenDiagnostics),
-    openHelp: (kind: HelpKind): Promise<HelpDocument | boolean> => ipcRenderer.invoke(IPC.invoke.appOpenHelp, kind)
+    openHelp: (kind: HelpKind = 'docs'): Promise<boolean> => ipcRenderer.invoke(IPC.invoke.appOpenHelp, kind)
   },
   pluginHost: {
     dialog: (identity, input) => ipcRenderer.invoke(PLUGIN_HOST_IPC.dialog, identity, input),

@@ -11,6 +11,8 @@ import type { NextTurnQueueEnvelope, NextTurnQueueScope, QueueContinuationTarget
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatMessage } from '../src/renderer/src/core/engine/useChat'
 import { applyRootRun, mergeRootRun } from '../src/renderer/src/core/engine/root-run-state'
+import { reducePayload } from '../src/renderer/src/core/engine/chat-payload'
+import { sessionMessageTimeline } from '../src/renderer/src/features/conversation/message-timeline'
 import { replayMessages } from '../src/renderer/src/core/engine/chat-history'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from '../src/renderer/src/core/engine/chat-recovery'
 import { sessionConversationGroups, sessionConversationEntries } from '../src/renderer/src/features/conversation/conversation-turns'
@@ -100,6 +102,138 @@ test('exact receipt accepts a new attempt on the same run and rejects latest-att
   expect(parseExactContinuation(accepted, scope, frozen)).toMatchObject({ status: 'accepted', receipt: { runId: 'root', attemptId: 'attempt-2', turnId: 'turn', userMessageId: 'user', assistantMessageId: 'new-assistant' } })
   expect(() => parseExactContinuation({ ...accepted, run: { ...accepted.run, attemptId: 'attempt-3' } }, scope, frozen)).toThrow()
   expect(() => parseExactContinuation({ ...accepted, receipt: { ...accepted.receipt, childRunId: 'foreign-child' } }, scope, frozen)).toThrow()
+})
+
+test('an inline permission keeps only its waiting tool at the original position', () => {
+  const rows = [
+    { id: 'user', role: 'user', content: '先读后写', conversationId: 'turn', metadata: { rootRunId: 'root' } },
+    { id: 'read-call', role: 'assistant', content: '', conversationId: 'turn', metadata: { rootRunId: 'root' }, toolCall: { id: 'read', name: 'read_file', args: { path: 'input.txt' } } },
+    { id: 'read-result', role: 'tool', toolCallId: 'read', content: '已读取', success: true, conversationId: 'turn', metadata: { rootRunId: 'root' } },
+    { id: 'command-call', role: 'assistant', content: '', conversationId: 'turn', metadata: { rootRunId: 'root' }, toolCall: { id: 'command', name: 'execute_cmd', args: { command: 'node', args: ['write.js'] } } }
+  ]
+  const run: RootRun = { ...initial(), assistantMessageId: 'assistant', status: 'waiting', version: 4, updatedAt: 4, finishedAt: undefined,
+    pending: [{ requestId: 'permission', toolCallId: 'command', toolName: 'execute_cmd', kind: 'permission', args: { command: 'node', args: ['write.js'] }, description: '请确认', status: 'pending' }] }
+  const messages = replayMessages(rows), waiting = applyRootRun(messages, run)
+  const timelineIds = (source: ChatMessage[]): string[] => source.flatMap(message => sessionMessageTimeline(message).flatMap(segment => segment.kind === 'tools' ? segment.tools.map(tool => tool.id) : []))
+  expect(timelineIds(waiting)).toEqual(['read', 'command'])
+  const assistant = waiting.find(message => message.role === 'assistant')!
+  expect(assistant.tools.find(tool => tool.id === 'command')).toMatchObject({ state: 'waiting' })
+  expect(assistant.tools.find(tool => tool.id === 'command')?.hidden).toBeUndefined()
+  expect(assistant.interactions).toHaveLength(1)
+  const answered = { ...run, status: 'running' as const, version: 5, pending: run.pending.map(item => ({ ...item, status: 'answered' as const, output: 'approved' })) }
+  const resumed = applyRootRun(waiting, answered)
+  expect(timelineIds(resumed)).toEqual(['read', 'command'])
+  expect(resumed.find(message => message.role === 'assistant')!.tools.find(tool => tool.id === 'command')).toMatchObject({ hidden: undefined })
+
+  const live = reducePayload(assistant, { permissionRequest: { requestId: 'command', toolName: 'execute_cmd', args: { command: 'node', args: ['write.js'] }, description: '请确认' } })
+  expect(timelineIds([live])).toEqual(['read', 'command'])
+  const started = reducePayload(live, { toolStart: { id: 'command', name: 'execute_cmd', args: { command: 'node', args: ['write.js'] } } })
+  expect(timelineIds([started])).toEqual(['read', 'command'])
+  expect(started.tools.find(tool => tool.id === 'command')).toMatchObject({ state: 'running', hidden: undefined })
+})
+
+test('answered runs and cold history preserve a real command result', () => {
+  const rows = [
+    { id: 'user', role: 'user', content: '执行命令', conversationId: 'turn', metadata: { rootRunId: 'root' } },
+    { id: 'command-call', role: 'assistant', content: '', conversationId: 'turn', metadata: { rootRunId: 'root' }, toolCall: { id: 'command', name: 'execute_cmd', args: { command: 'node', args: ['check.js'] } } }
+  ]
+  const waitingRun: RootRun = { ...initial(), assistantMessageId: 'assistant', status: 'waiting', version: 4, updatedAt: 4, finishedAt: undefined,
+    pending: [{ requestId: 'permission', toolCallId: 'command', toolName: 'execute_cmd', kind: 'permission', args: { command: 'node', args: ['check.js'] }, description: '请确认', status: 'pending' }] }
+  const answeredRun = (status: RootRun['status'], version: number): RootRun => ({ ...waitingRun, status, version, updatedAt: version,
+    pending: waitingRun.pending.map(item => ({ ...item, status: 'answered' as const, output: 'approved' })) })
+
+  for (const success of [false, true]) {
+    const waiting = applyRootRun(replayMessages(rows), waitingRun)
+    const approved = applyRootRun(waiting, answeredRun('running', 5))
+    const started = reducePayload(approved[0], { toolStart: { id: 'command', name: 'execute_cmd', args: { command: 'node', args: ['check.js'] } } })
+    const finished = reducePayload(started, { toolEnd: { id: 'command', name: 'execute_cmd', output: success ? '通过' : '失败', success, finishedAt: 8 } })
+    const expectedState = success ? 'done' : 'error'
+    expect(finished.tools[0]).toMatchObject({ state: expectedState, result: success ? '通过' : '失败' })
+    for (const [version, status] of [[6, 'running'], [7, 'succeeded'], [8, 'cancelled'], [9, 'interrupted']] as const) {
+      // Late root observations are not new tool results and must not erase its receipt.
+      expect(applyRootRun([finished], answeredRun(status, version))[0].tools[0]).toMatchObject({ state: expectedState, finishedAt: 8 })
+    }
+
+    const history = [...rows, { id: 'command-result', role: 'tool', toolCallId: 'command', content: success ? '通过' : '失败', success, conversationId: 'turn', createdAt: 8, metadata: { rootRunId: 'root' } }]
+    const restored = applyRootRun(replayMessages(history), answeredRun('running', 5))
+    const assistant = restored.find(message => message.role === 'assistant')!
+    expect(assistant.tools[0]).toMatchObject({ state: expectedState, result: success ? '通过' : '失败' })
+    expect(applyRootRun(restored, answeredRun('succeeded', 6)).find(message => message.role === 'assistant')!.tools[0]).toMatchObject({ state: expectedState })
+  }
+})
+
+test('permission decisions without a tool result retain their interrupted or rejected state', () => {
+  const message: ChatMessage = { id: 'assistant', role: 'assistant', content: '', thinking: '', tools: [{ id: 'command', name: 'execute_cmd', args: {}, state: 'waiting' }], items: [{ kind: 'tool', id: 'command' }], status: 'waiting', createdAt: 1, runId: 'root', conversationId: 'turn' }
+  const decision = (status: RootRun['status'], output: string): RootRun => ({ ...initial(), assistantMessageId: 'assistant', status, version: 5,
+    pending: [{ requestId: 'permission', toolCallId: 'command', toolName: 'execute_cmd', kind: 'permission', args: {}, status: 'answered', output }] })
+  expect(applyRootRun([message], decision('running', 'rejected'))[0].tools[0]).toMatchObject({ state: 'cancelled', result: 'rejected' })
+  expect(applyRootRun([message], decision('cancelled', 'approved'))[0].tools[0]).toMatchObject({ state: 'interrupted', result: 'approved' })
+  const running = { ...message, tools: [{ ...message.tools[0], state: 'running' as const }] }
+  expect(applyRootRun([running], { ...initial(), status: 'cancelled', version: 5 })[0].tools[0]).toMatchObject({ state: 'cancelled', error: '工具未报告最终结果' })
+  expect(applyRootRun([running], { ...initial(), status: 'interrupted', version: 5 })[0].tools[0]).toMatchObject({ state: 'interrupted', error: '工具未报告最终结果' })
+})
+
+test('multi-pending SSE frames accumulate all interactions and keep approved tools waiting until siblings finish', () => {
+  const base: ChatMessage = {
+    id: 'assistant-multi',
+    role: 'assistant',
+    content: '',
+    thinking: '',
+    tools: [
+      { id: 'cmd-1', name: 'execute_cmd', args: { command: 'echo hi' }, state: 'running' },
+      { id: 'ask-1', name: 'ask_user', args: { question: '选一个？', options: [{ label: 'A' }, { label: 'B' }] }, state: 'running' },
+      { id: 'ask-2', name: 'ask_user', args: { question: '多选？', options: [{ label: 'X' }, { label: 'Y' }], multiSelect: true }, state: 'running' }
+    ],
+    items: [
+      { kind: 'tool', id: 'cmd-1' },
+      { kind: 'tool', id: 'ask-1' },
+      { kind: 'tool', id: 'ask-2' }
+    ],
+    status: 'streaming',
+    createdAt: 1,
+    runId: 'root-multi',
+    turnId: 'turn-multi',
+    attemptId: 'attempt-1'
+  }
+  const afterCmdAlias = reducePayload(base, { ask_user: { toolCallId: 'cmd-1', question: '允许？', options: ['approved', 'rejected'] } })
+  const afterCmdPerm = reducePayload(afterCmdAlias, { permissionRequest: { requestId: 'cmd-1', toolCallId: 'cmd-1', toolName: 'execute_cmd', args: { command: 'echo hi' }, description: '允许执行命令？' } })
+  const afterAsk1 = reducePayload(afterCmdPerm, { ask_user: { toolCallId: 'ask-1', requestId: 'ask-1', question: '选一个？', options: [{ label: 'A' }, { label: 'B' }] } })
+  const afterAsk2 = reducePayload(afterAsk1, { ask_user: { toolCallId: 'ask-2', requestId: 'ask-2', question: '多选？', options: [{ label: 'X' }, { label: 'Y' }], multiSelect: true } })
+
+  expect(afterAsk2.interactions?.map(item => [item.toolCallId, item.kind])).toEqual([
+    ['cmd-1', 'permission'],
+    ['ask-1', 'ask'],
+    ['ask-2', 'ask']
+  ])
+  expect(afterAsk2.pending?.toolCallId).toBe('cmd-1')
+  expect(afterAsk2.tools.every(tool => tool.state === 'waiting')).toBe(true)
+  expect(afterAsk2.tools.find(tool => tool.id === 'cmd-1')?.hidden).toBeUndefined()
+  expect(afterAsk2.tools.filter(tool => tool.id !== 'cmd-1').every(tool => tool.hidden === true)).toBe(true)
+
+  const partialRun: RootRun = {
+    schemaVersion: 1,
+    runId: 'root-multi',
+    attemptId: 'attempt-1',
+    sessionId: 'task',
+    turnId: 'turn-multi',
+    userMessageId: 'user-multi',
+    assistantMessageId: 'assistant-multi',
+    status: 'waiting',
+    seq: 1,
+    version: 3,
+    createdAt: 1,
+    updatedAt: 3,
+    workspacePaths: ['D:/isolated'],
+    pending: [
+      { requestId: 'cmd-1', toolCallId: 'cmd-1', toolName: 'execute_cmd', kind: 'permission', args: { command: 'echo hi' }, description: '允许执行命令？', status: 'answered', output: 'approved' },
+      { requestId: 'ask-1', toolCallId: 'ask-1', toolName: 'ask_user', kind: 'ask', args: { question: '选一个？', options: [{ label: 'A' }, { label: 'B' }] }, question: '选一个？', status: 'pending' },
+      { requestId: 'ask-2', toolCallId: 'ask-2', toolName: 'ask_user', kind: 'ask', args: { question: '多选？', options: [{ label: 'X' }, { label: 'Y' }], multiSelect: true }, question: '多选？', status: 'pending' }
+    ]
+  }
+  const applied = applyRootRun([afterAsk2], partialRun)
+  expect(applied[0].tools.find(tool => tool.id === 'cmd-1')).toMatchObject({ state: 'waiting', hidden: undefined })
+  expect(applied[0].tools.find(tool => tool.id === 'ask-1')).toMatchObject({ state: 'waiting', hidden: true })
+  expect(applied[0].interactions?.filter(item => item.status === 'pending').map(item => item.requestId)).toEqual(['ask-1', 'ask-2'])
 })
 
 test('new attempt preserves partial output and user anchor; stale done cannot close the continued reply', () => {

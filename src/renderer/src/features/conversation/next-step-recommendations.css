@@ -26,8 +26,8 @@
 .next-step-recommendations__shell {
   min-height: 0;
   overflow: clip;
-  margin-inline: -14px -4px;
-  padding-inline: 14px 4px;
+  margin-inline: -4px;
+  padding-inline: 4px;
 }
 
 .next-step-recommendations__body {
@@ -50,11 +50,11 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--fg-faint);
-  font-size: 11px;
+  color: var(--fg-muted);
+  font-size: 11.5px;
   font-weight: 500;
   line-height: 1.4;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.01em;
   user-select: none;
 }
 
@@ -79,15 +79,15 @@
 .next-step-recommendations__collapse-inner {
   min-height: 0;
   overflow: clip;
-  margin-inline: -14px -4px;
-  padding-inline: 14px 4px;
+  margin-inline: -4px;
+  padding-inline: 4px;
 }
 
 .next-step-recommendations__list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-block: var(--space-1);
+  gap: 6px;
+  padding-block: 6px var(--space-1);
 }
 
 .next-step-row {
@@ -95,12 +95,16 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: 34px;
-  margin-left: -10px;
-  padding: 3px 6px 3px 10px;
-  border-radius: 10px;
+  min-height: 38px;
+  margin-left: 0;
+  padding: 5px 8px 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
   cursor: default;
-  transition: background var(--motion-hover) var(--motion-ease);
+  transition:
+    background var(--motion-hover) var(--motion-ease),
+    border-color var(--motion-hover) var(--motion-ease);
 }
 
 .next-step-recommendations[data-motion-state='open'] .next-step-row {
@@ -130,7 +134,8 @@
 
 .next-step-row:hover,
 .next-step-row:focus-within {
-  background: var(--bg-hover);
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
 }
 
 .next-step-row__title {
@@ -140,9 +145,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--fg);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: 1.45;
   letter-spacing: -0.01em;
   transition: color var(--motion-hover) var(--motion-ease);
 }
@@ -158,65 +163,29 @@
   align-items: center;
   justify-content: flex-end;
   flex: 0 0 auto;
-  min-width: 60px;
-  height: 28px;
+  min-width: 56px;
+  height: 26px;
 }
 
 .next-step-row__chevron {
-  position: absolute;
-  right: 6px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--fg-faint);
-  opacity: 0.35;
-  pointer-events: none;
-  transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-hover) var(--motion-ease);
+  display: none;
 }
 
 .next-step-row__actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  transition: opacity var(--motion-hover) var(--motion-ease), transform var(--motion-hover) var(--motion-ease);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .next-step-row__actions {
-    opacity: 0;
-    transform: translateX(3px);
-    pointer-events: none;
-  }
-
-  .next-step-row:hover .next-step-row__actions,
-  .next-step-row:focus-within .next-step-row__actions {
-    opacity: 1;
-    transform: translateX(0);
-    pointer-events: auto;
-  }
-
-  .next-step-row:hover .next-step-row__chevron,
-  .next-step-row:focus-within .next-step-row__chevron {
-    opacity: 0;
-    transform: translateX(3px);
-  }
-}
-
-@media (hover: none) {
-  .next-step-row__chevron {
-    display: none;
-  }
+  gap: 4px;
 }
 
 .next-step-row__action {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--fg-muted);
   cursor: pointer;
@@ -319,23 +288,28 @@
   display: inline-flex;
   align-items: center;
   height: 24px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
   color: var(--accent);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
+  transition:
+    background var(--motion-hover) var(--motion-ease),
+    border-color var(--motion-hover) var(--motion-ease),
+    color var(--motion-hover) var(--motion-ease);
 }
 
 .next-step-status__retry:hover:not(:disabled) {
   background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
 }
 
 .next-step-status__retry:active:not(:disabled) {
   background: var(--accent);
+  border-color: var(--accent);
   color: var(--accent-fg);
 }
 
@@ -352,19 +326,11 @@
 .hover-detail.next-step-preview-panel {
   padding: 12px 16px 14px;
   max-width: min(380px, calc(100vw - 32px));
-  border: 1px solid var(--material-border);
+  border: 1px solid var(--border);
   border-radius: var(--radius-panel);
-  background: var(--material-bg);
+  background: color-mix(in srgb, var(--bg-surface) 78%, var(--bg-app));
   box-shadow: var(--material-shadow), var(--material-highlight);
-  backdrop-filter: blur(calc(var(--material-blur) * 1.6)) saturate(180%);
-  -webkit-backdrop-filter: blur(calc(var(--material-blur) * 1.6)) saturate(180%);
   animation: next-step-popover-in var(--duration-fast) var(--motion-ease);
-}
-
-@supports not (backdrop-filter: blur(1px)) {
-  .hover-detail.next-step-preview-panel {
-    background: var(--material-bg-solid);
-  }
 }
 
 @keyframes next-step-popover-in {

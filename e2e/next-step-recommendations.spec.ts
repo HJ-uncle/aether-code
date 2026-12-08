@@ -5,13 +5,13 @@
 import { expect, test } from '@playwright/test'
 import type { ChatMessage } from '../src/renderer/src/core/engine/useChat'
 import type { EngineModel } from '../src/renderer/src/core/engine/models'
+import { resolveUtilityChatModel } from '../src/renderer/src/core/engine/model-selection'
 import {
   buildNextStepUserPrompt,
   extractCompletedNextStepContext,
   formatRecommendationDetail,
   isUnsentUserAction,
   parseNextStepRecommendationsStrict,
-  resolveRecommendationUtilityModel,
   stableNextStepAnswerKey
 } from '../src/renderer/src/features/conversation/next-step-recommendations'
 import {
@@ -123,7 +123,7 @@ test('extractCompletedNextStepContext collects up to 5 previous completed rounds
   expect(extractCompletedNextStepContext(imageTurn, 'session-1')).toBeNull()
 })
 
-test('resolveRecommendationUtilityModel prefers chat utility model and resolves gateway record id', () => {
+test('resolveUtilityChatModel prefers chat utility model and resolves gateway record id', () => {
   const models: EngineModel[] = [
     { id: 'gw-rec-1', tenantId: 't', provider: 'gateway:wuzu', modelId: 'gpt-4o-mini', modelKind: 'chat', isEnabled: true } as EngineModel,
     { id: 'img-rec-1', tenantId: 't', provider: 'openai', modelId: 'gpt-image-1', modelKind: 'image', isEnabled: true } as EngineModel,
@@ -131,9 +131,16 @@ test('resolveRecommendationUtilityModel prefers chat utility model and resolves 
   ]
   const catalog = { models, loaded: true }
 
-  expect(resolveRecommendationUtilityModel(catalog, ['deepseek-chat', 'gw-rec-1'])).toBe('deepseek-chat')
-  expect(resolveRecommendationUtilityModel(catalog, ['', 'gpt-image-1', 'gw-rec-1'])).toBe('gw-rec-1')
-  expect(resolveRecommendationUtilityModel(catalog, ['', 'gpt-image-1'])).toBeUndefined()
+  expect(resolveUtilityChatModel(catalog, ['deepseek-chat', 'gw-rec-1'])).toBe('deepseek-chat')
+  expect(resolveUtilityChatModel(catalog, ['', 'gpt-image-1', 'gw-rec-1'])).toBe('gw-rec-1')
+  expect(resolveUtilityChatModel(catalog, ['', 'gpt-image-1'])).toBeUndefined()
+  const disabled = { ...models[2], isEnabled: false }
+  const unavailable = { ...models[2], credentialStatus: 'unavailable' as const }
+  for (const chat of [disabled, unavailable]) {
+    expect(resolveUtilityChatModel({ ...catalog, models: [models[0], chat] }, [chat.id, 'gw-rec-1'],
+      { requireEnabled: true })).toBe('gw-rec-1')
+  }
+  expect(resolveUtilityChatModel({ models: [], loaded: false }, ['unknown'], { requireEnabled: true })).toBeUndefined()
 })
 
 test('formatRecommendationDetail splits inline numbered items and preserves code blocks', () => {

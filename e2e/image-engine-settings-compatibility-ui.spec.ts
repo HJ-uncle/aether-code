@@ -214,7 +214,8 @@ test('模型长列表独立滚动，菜单命令固定且最后一项仍可用�
   await expect(menu).toHaveCount(0)
   await expect(picker).toBeFocused()
 
-  await page.setViewportSize({ width: 350, height: 240 })
+  // 并排胶囊操作栏更紧凑，需要更矮视口才能触发外层面板滚动以验证 End 键滚入。
+  await page.setViewportSize({ width: 350, height: 180 })
   await page.addStyleTag({ content: '.model-picker.select { right: 10px; bottom: calc(50vh - 15px); }' })
   await picker.click()
   await expect(last).toBeFocused()

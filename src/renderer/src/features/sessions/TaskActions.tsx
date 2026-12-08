@@ -30,11 +30,15 @@ export function TaskActions({
   onOpenTask?: (id: string, reveal?: MessageRevealTarget) => void
 }): JSX.Element {
   const [editing, setEditing] = useState(false)
-  const [title, setTitle] = useState(task.title)
+  const [title, setTitle] = useState('')
   const [busy, setBusy] = useState(false)
+  const startRename = (): void => {
+    setTitle(task.title)
+    setEditing(true)
+  }
   const actions = useSessionTaskActions(task, controller, {
     showStop,
-    onRename: () => setEditing(true),
+    onRename: startRename,
     forkIndex,
     onOpenTask,
     extraItems: onSelectConversation ? [{ id: 'select-conversation',
@@ -43,8 +47,7 @@ export function TaskActions({
   })
   useEffect(() => {
     setEditing(false)
-    setTitle(task.title)
-  }, [task.id, task.title])
+  }, [task.id])
   const active = task.status === 'running' || task.status === 'waiting'
   const runAction = (action: () => Promise<unknown>): void => {
     if (busy) return
@@ -76,7 +79,7 @@ export function TaskActions({
           autoFocus
         />
       ) : !compact ? (
-        <button type="button" onClick={() => setEditing(true)} aria-label="重命名任务">
+        <button type="button" onClick={startRename} aria-label="重命名任务">
           重命名
         </button>
       ) : null}

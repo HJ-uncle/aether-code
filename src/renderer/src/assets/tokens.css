@@ -237,6 +237,8 @@
   --agent-identity-fg: #fff;
   /* 缓存复用使用柔和绿色，与输出的鲜绿色区分。 */
   --usage-cache: #86caa3;
+  /* 子代理总消耗使用琥珀色，与主代理输入（强调色）和输出（绿色）区分。 */
+  --usage-subagent: #f0a848;
   /* 语义色的低饱和大面积底：错误提示条、失败徽章等 */
   --danger-soft: rgba(241, 76, 76, 0.14);
   --ok-soft: rgba(50, 215, 75, 0.14);
@@ -429,6 +431,7 @@
   --agent-identity-bottom-lightness: 58%;
   --agent-identity-fg: #fff;
   --usage-cache: #4f8967;
+  --usage-subagent: #c97316;
   /* 浅色下软底的透明度要更低：同样的 alpha 在亮底上会显得脏 */
   --danger-soft: rgba(215, 0, 21, 0.08);
   --ok-soft: rgba(26, 127, 55, 0.1);

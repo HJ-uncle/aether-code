@@ -157,7 +157,7 @@ export const NextStepRecommendations = memo(function NextStepRecommendations({
                 {isLoading ? (
                   <span key="loading" className="next-step-status__shimmer">整理后续建议…</span>
                 ) : (
-                  <span key="ready" className="next-step-recommendations__label-text">下一步建议</span>
+                  <span key="ready" className="next-step-recommendations__label-text">下一步建议（悬停查看完整提示词）</span>
                 )}
               </div>
             )}

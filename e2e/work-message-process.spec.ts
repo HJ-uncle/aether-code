@@ -119,8 +119,10 @@ test('child full transcript keeps every prose segment in order and folds even li
   expect(transcript.flatMap(segment => segment.kind === 'answer' ? [segment.text] : [])).toEqual(['先核对输入。', '输入已确认，继续处理。'])
   expect(processTools(transcript)).toEqual([tool])
   expect(timeline).toEqual(original)
-  // The main conversation retains its live command card and final-answer rules.
-  expect(sessionMessagePresentation(timeline, undefined, false, true).some(segment => segment.kind === 'tool')).toBe(true)
+  // The main conversation keeps live commands inside the chronological process instead of detaching them.
+  const main = sessionMessagePresentation(timeline, undefined, false, true)
+  expect(main.map(segment => segment.kind)).toEqual(['process'])
+  expect(processTools(main)).toEqual([tool])
 })
 
 test('settled command outcomes share the existing process disclosure in original order', () => {
@@ -141,22 +143,45 @@ test('failed, stopped and interrupted owning turns also fold command records', (
   }
 })
 
-test('running and waiting roots retain their command cards even when a transcript segment has ended', () => {
-  const tools = [command('running'), command('failed')]
+test('running and waiting roots keep executed commands in chronological process order instead of detaching them below later steps', () => {
+  const batch3 = { ...command('succeeded', 'batch3'), changes: [fileChange(3)] }
+  const batch4 = { ...command('succeeded', 'batch4'), changes: [fileChange(4)] }
+  const batch5 = { ...command('succeeded', 'batch5'), changes: [fileChange(5)] }
+  const waitingBatch6: ToolActivity = { id: 'batch6', name: 'execute_cmd', args: '{"command":"batch6"}', result: '', state: 'waiting' }
   for (const rootStatus of ['running', 'waiting'] as const) {
-    const presentation = present(message('done', tools, rootStatus))
-    expect(presentation.map(segment => segment.kind)).toEqual(['tool', 'tool'])
-    expect(processTools(presentation)).toEqual([])
+    const source = message('done', [batch3, batch4, batch5, waitingBatch6], rootStatus)
+    source.items = [
+      { kind: 'content', text: '先执行前几批命令。' },
+      { kind: 'tool', id: batch3.id },
+      { kind: 'content', text: '继续执行第四批。' },
+      { kind: 'tool', id: batch4.id },
+      { kind: 'tool', id: batch5.id },
+      { kind: 'content', text: '准备执行第六批，等待确认。' },
+      { kind: 'tool', id: waitingBatch6.id }
+    ]
+    const presentation = present(source)
+    expect(presentation.map(segment => segment.kind)).toEqual(['process'])
+    expect(presentation[0]).toMatchObject({
+      kind: 'process',
+      segments: [
+        { kind: 'content', text: '先执行前几批命令。' },
+        { kind: 'tools', tools: [batch3] },
+        { kind: 'content', text: '继续执行第四批。' },
+        { kind: 'tools', tools: [batch4, batch5] },
+        { kind: 'content', text: '准备执行第六批，等待确认。' },
+        { kind: 'tools', tools: [waitingBatch6] }
+      ]
+    })
+    expect(processTools(presentation)).toEqual([batch3, batch4, batch5, waitingBatch6])
   }
 })
 
-test('legacy histories use message settlement and stale running job snapshots cannot bypass it', () => {
+test('legacy histories keep commands inside process across active and settled message states', () => {
   const tools = [command('running')]
-  for (const status of ['done', 'error', 'aborted', 'interrupted'] as const) {
-    expect(processTools(present(message(status, tools)))).toEqual(tools)
-  }
-  for (const status of ['streaming', 'waiting'] as const) {
-    expect(present(message(status, tools)).map(segment => segment.kind)).toEqual(['tool'])
+  for (const status of ['streaming', 'waiting', 'done', 'error', 'aborted', 'interrupted'] as const) {
+    const presentation = present(message(status, tools))
+    expect(presentation.map(segment => segment.kind)).toEqual(['process'])
+    expect(processTools(presentation)).toEqual(tools)
   }
 })
 

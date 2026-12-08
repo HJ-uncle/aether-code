@@ -25,8 +25,8 @@
 <h2 id="services">services</h2>
 <p>管理本插件通过 <code>contributes.services</code> 声明的服务。参数 <code>id</code> 使用清单里的 <code>contributes.services[].id</code>，不要传带平台前缀的快照 ID。</p>
 <ul>
-  <li><strong>运行中展示</strong>：会话作用域中运行或等待处理的服务会显示在当前会话的「更多工作区」弹层、底部「活动」以及工作区首页的「运行中」摘要（服务未打开页面时也会计入）。</li>
-  <li><strong>服务历史</strong>：点击弹层内「查看服务历史」可查看完成、停止或失败的记录；无运行中服务时入口仍可用，重开弹层默认回到当前工作区与进行中列表。服务历史按会话区分，历史摘要不等于可继续操作的实例；底部「历史」仅保留已读通知。</li>
+  <li><strong>运行中展示</strong>：会话作用域中运行或等待处理的服务会显示在当前会话顶栏「更多工作区」弹层的实时<strong>「正在进行」</strong>列表、底部状态栏<strong>「进行中 / 消息」</strong>与工作区首页的「运行中」摘要（服务未打开页面时也会计入）。</li>
+  <li><strong>活动与历史查看</strong>：「更多工作区」弹层仅展示实时「正在进行」列表（不含历史按钮）；完成、停止或失败的服务摘要与已读通知统一查看于底部状态栏<strong>「进行中 / 消息」</strong>（有实时项或通知时显示）和<strong>「消息历史」</strong>（空态自动隐藏），也可随时从顶部菜单<strong>「查看 → 活动与消息」</strong>与<strong>「查看 → 消息历史」</strong>打开。历史摘要不等于可继续操作的实例。</li>
   <li><strong>未运行与全局服务</strong>：<code>idle</code> 服务不出现在上述列表中，仍可通过 SDK 读取和启动；全局服务通过插件页面和 SDK 管理。</li>
 </ul>
 <table>
@@ -75,22 +75,22 @@ unsubscribe()
 </ul>
 <h2 id="dialog">ui.dialog(input)</h2>
 <p>显示原生消息或确认对话框。权限：<code>ui.dialogs</code>。</p>
-<p>原生对话框、系统通知与剪贴板均在当前连接的引擎上验证权限。如果服务要求跳转到另一个地址，桌面不会把登录凭据转发过去；请在「引擎管理」连接最终地址后重试。</p>
+<p>原生对话框、系统通知与剪贴板均在当前连接的引擎上验证权限。如果服务要求跳转到另一个地址，桌面不会把登录凭据转发过去；请在「设置 → 基础 → 引擎管理」（或顶部菜单「设置 → 账号与连接 → 引擎管理」、点击左下角状态栏 <code>引擎：…</code>）连接最终地址后重试。</p>
 <pre><code class="language-js">const { canceled } = await $AE.ui.dialog({
   kind: &#39;question&#39;, title: &#39;生成报告&#39;, message: &#39;现在生成当前会话报告？&#39;,
   buttons: [&#39;生成&#39;, &#39;取消&#39;]
 })
 </code></pre>
 <p><code>kind</code> 可为 <code>info</code>（默认）、<code>warning</code>、<code>error</code>、<code>question</code>；<code>title</code>、<code>message</code> 必填；<code>buttons</code> 默认 <code>[&#39;好&#39;]</code>，最多 4 个。返回 <code>{ response, canceled }</code>：<code>response</code> 是按钮索引，多个按钮时最后一个作为取消按钮。当前不提供文本输入框。</p>
-<p>标题为 1–120 字符，消息为 1–10000 字符，每个按钮文案为 1–40 字符。每个窗口同时只允许一个插件消息对话框；等待已有对话框关闭后再发起下一个。</p>
+<p>标题为 1–120 字符（宿主会自动加上 <code>&lt;插件 ID&gt; · </code> 前缀，无需在 <code>title</code> 中重复写入插件 ID），消息为 1–10000 字符，每个按钮文案为 1–40 字符。每个窗口同时只允许一个插件消息对话框；等待已有对话框关闭后再发起下一个。</p>
 <h2 id="notify">ui.notify(input)</h2>
 <p>发送应用内通知并请求显示系统通知。权限：<code>ui.notifications</code>。</p>
 <pre><code class="language-js">const { shown } = await $AE.ui.notify({ title: &#39;处理完成&#39;, body: &#39;已生成 3 份报告&#39; })
 </code></pre>
 <ul>
-  <li><strong>参数与频率</strong>：<code>title</code> 最多 120 字符，<code>body</code> 最多 2000 字符。返回 <code>{ shown }</code> 表示系统通知请求是否可显示，不代表用户已阅读；系统通知每插件每窗口最多 5 次/分钟。</li>
-  <li><strong>应用内活动展示</strong>：通知显示在当前引擎的全局「活动」中，切换会话后仍可见并共享未读/已读状态；权限校验仍按调用页面绑定的会话身份。系统通知不可用时，应用内通知仍会显示。</li>
-  <li><strong>已读历史保留</strong>：已读通知进入底部「历史」，与完成服务的摘要合计最多本地保留 100 条（摘要详情最多 1,024 字符），按引擎连接与账户隔离，重载界面后仍可查看；未读通知保存在当前运行期内存中。</li>
+  <li><strong>参数与频率</strong>：<code>title</code> 最多 120 字符（系统通知标题会由宿主自动加上 <code>&lt;插件 ID&gt; · </code> 前缀，无需重复写入），<code>body</code> 最多 2000 字符。返回 <code>{ shown }</code> 表示系统通知请求是否可显示，不代表用户已阅读；系统通知每插件每窗口最多 5 次/分钟。</li>
+  <li><strong>应用内活动展示</strong>：通知显示在当前引擎全局的底部状态栏<strong>「进行中 / 消息」</strong>（也可从顶部菜单<strong>「查看 → 活动与消息」</strong>打开），切换会话后仍可见并共享未读/已读状态；权限校验仍按调用页面绑定的会话身份。系统通知不可用时，应用内通知仍会显示。</li>
+  <li><strong>已读历史保留</strong>：已读通知与完成的服务摘要统一进入底部状态栏<strong>「消息历史」</strong>（空态自动隐藏，也可随时从顶部菜单<strong>「查看 → 消息历史」</strong>打开），合计最多本地保留 100 条（摘要详情最多 1,024 字符），按引擎连接与账户隔离，重载界面后仍可查看；未读通知保存在当前运行期内存中。</li>
 </ul>
 <h2 id="clipboard">ui.clipboard</h2>
 <p>读写系统文本剪贴板。权限：<code>ui.clipboard</code>。</p>

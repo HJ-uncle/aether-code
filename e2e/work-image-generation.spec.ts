@@ -207,7 +207,7 @@ test('Work Images 自定义请求头：手填和导入都能出图，任务导�
     const safe = (text: string) => { for (const value of [key, manualHeader, gatewayHeader]) expect(text.includes(value)).toBe(false) }
     for (const [index, model] of [manual, gateway].entries()) {
       const select = work(page).getByRole('button', { name: '使用的模型', exact: true }); await select.click()
-      const images = modelMenu(page).getByRole('group', { name: '图像生成模型', exact: true })
+      const images = modelMenu(page).getByRole('group', { name: '图像模型', exact: true })
       await modelOption(page, images, model.name).click()
       await editor(page).fill(`画一张绿色方格图 ${index + 1}`)
       await work(page).getByRole('button', { name: '生成图片', exact: true }).click()
@@ -304,7 +304,7 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
   }
   const chooseImage = async (p: Page, label: string, captureMenu = false): Promise<void> => {
     await work(p).getByRole('button', { name: '使用的模型', exact: true }).click()
-    const menu = modelMenu(p), chat = menu.getByRole('group', { name: '对话模型', exact: true }), images = menu.getByRole('group', { name: '图像生成模型', exact: true })
+    const menu = modelMenu(p), chat = menu.getByRole('group', { name: '对话模型', exact: true }), images = menu.getByRole('group', { name: '图像模型', exact: true })
     await expect(modelOption(p, chat, dialogModel)).toHaveCount(1)
     await expect(modelOption(p, images, dialogModel)).toHaveCount(0)
     await expect(images.getByRole('menuitem')).toHaveCount(imageIds.length + 1)
@@ -351,7 +351,7 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
     const p = await start(); const settings = await settingsPage(p)
     await test.step(stage = '从 Codex 配置勾选四个出图项，导入清单与保存结果都与可识图的对话模型分开', async () => {
       await (await filePicker(p, settings.getByRole('button', { name: '导入网关', exact: true }))).setFiles(config)
-      const preview = p.getByRole('dialog', { name: '导入网关', exact: true }), chat = preview.getByRole('group', { name: '对话模型', exact: true }), images = preview.getByRole('group', { name: '图像生成模型', exact: true })
+      const preview = p.getByRole('dialog', { name: '导入网关', exact: true }), chat = preview.getByRole('group', { name: '对话模型', exact: true }), images = preview.getByRole('group', { name: '图像模型', exact: true })
       await expect(chat.getByRole('checkbox')).toHaveCount(1); await expect(chat.getByRole('checkbox', { name: dialogModel, exact: true })).toBeChecked()
       await expect(images.getByRole('checkbox')).toHaveCount(4)
       for (const id of imageIds) {
@@ -374,7 +374,7 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
       await add.getByRole('textbox', { name: '模型 ID' }).fill(customModel); await add.getByRole('textbox', { name: '显示名称' }).fill(customName)
       await add.getByRole('textbox', { name: '接口地址' }).fill(origin); await add.getByLabel('API Key', { exact: true }).fill(manualKey)
       await add.getByRole('button', { name: '保存', exact: true }).click(); await expect(add).toHaveCount(0)
-      const configured = settings.getByRole('region', { name: '图像生成模型', exact: true })
+      const configured = settings.getByRole('region', { name: '图像模型', exact: true })
       const conversations = settings.getByRole('region', { name: '对话模型', exact: true })
       const gatewayRow = (region: Locator, id: string): Locator => region.getByRole('group', { name: `网关模型 ${id}（codex-images-test）`, exact: true })
       await expect(configured.getByRole('group')).toHaveCount(imageIds.length + 1)

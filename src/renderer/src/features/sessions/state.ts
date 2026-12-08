@@ -53,6 +53,7 @@ export interface SessionTaskForkOrigin {
 export interface SessionTask {
   id: string
   title: string
+  autoTitle?: 'eligible' | 'settled' | { runId: string }
   draft: string
   status: TaskStatus
   createdAt: number
@@ -249,6 +250,9 @@ export function normalizeSessionState(value: unknown): SessionState {
         .map((task) => ({
           id: task.id,
           title: task.title,
+          ...(task.autoTitle === 'eligible' && !task.origin && !task.forkedFrom && !task.activity
+            ? { autoTitle: 'eligible' as const }
+            : task.autoTitle !== undefined ? { autoTitle: 'settled' as const } : {}),
           createdAt: task.createdAt,
           draft: typeof task.draft === 'string' ? task.draft : '',
           updatedAt: typeof task.updatedAt === 'number' && Number.isFinite(task.updatedAt) ? task.updatedAt : task.createdAt,

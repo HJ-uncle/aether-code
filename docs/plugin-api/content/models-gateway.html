@@ -1,20 +1,28 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>原生模型网关批量导入文件（<code>aether-model-gateways</code> v1）的标准结构与字段约束。</li>
-    <li>文件体积、网关与模型数量上限、冲突检测以及 <code>created</code> / <code>existing</code> / <code>tombstoned</code> 合并语义。</li>
-    <li>明文 HTTP（<code>allowInsecureHttp</code>）的严格安全门控条件。</li>
-    <li>Codex <code>config.toml</code> 与模型目录清单（<code>model_catalog_json</code>）的导入范围、拒绝字段与自动分类规则。</li>
+    <li>网关导入当前支持的两类协议范围与完整界面导入步骤。</li>
+    <li>原生网关 JSON v1 的合法结构、规模限制与密钥轮换方法。</li>
+    <li>明文 HTTP 内网安全门控的放行条件与弹窗确认要求。</li>
+    <li>Codex 配置与模型清单的目录安全边界、支持字段与自动分类。</li>
   </ul>
 </div>
 
-<p>当团队通过统一企业网关提供多家上游模型，或者你已经在本机维护了 Codex 配置文件时，可以直接通过「设置 → 模型 → 导入网关」批量引入连接，而无需手工逐一录入。</p>
+<p>当团队通过统一企业网关分发模型清单，或你已在本地维护 Codex 配置文件时，可直接通过「导入网关」批量接入。导入完成后<strong>立即生效</strong>，无需重启引擎。</p>
 
-<h2 id="gateway-json-import">原生模型网关批量导入（aether-model-gateways v1）</h2>
-<p>原生网关导入使用无密钥的 JSON 描述文件：管理员可以安全地在团队内分发网关地址、接口协议、必填请求头名称与推荐模型清单；每位成员在导入向导中单独填入自己的 API Key 并加密保存。</p>
+<div class="callout">
+  <p class="callout__title">导入前必读：当前仅支持两类网关与界面操作路径</p>
+  <ul>
+    <li><strong>支持的两类网关</strong>：① <code>apiFormat: "openai-responses"</code> 且 <code>auth.type: "bearer"</code> 的网关；② 仅包含标准 Images API 图像模型（<code>modelKind: "image"</code> 且不含 <code>imageHostModel</code>）的网关（<code>apiFormat</code> 可为 <code>openai</code> 或 <code>anthropic</code>，<code>auth.type</code> 可选 <code>none</code> 配合 <code>requiredHeaders</code>）。常规 <code>openai</code> / <code>anthropic</code> 对话模型请走「添加模型」逐条配置。</li>
+    <li><strong>完整界面步骤</strong>：打开「设置 → 工作区 → 模型」（或按 <code>Ctrl+Shift+M</code>）→ 点「导入网关」→ 选择 <code>.json</code> 或 <code>.toml</code> 文件 → 勾选要导入的模型 → 填入「API Key（首次导入必填）」及所需「请求头 <code>&lt;name&gt;</code>（留空保留原值）」→ 点「导入所选模型」（勾选底部「覆盖旧模型（可选）」时按钮变为「导入并覆盖」）。</li>
+  </ul>
+</div>
 
-<h3 id="gateway-json-example">v1 JSON 文件示例</h3>
-<p>顶层通过 <code>kind: "aether-model-gateways"</code> 与 <code>schemaVersion: 1</code> 标识架构与版本，<code>gateways</code> 数组列出一个或多个网关定义，文件内<strong>不包含</strong>任何明文 API Key：</p>
+<h2 id="gateway-json-import">原生模型网关 JSON 导入</h2>
+<p>原生网关导入采用无密钥的 JSON 描述文件（<code>aether-model-gateways</code> v1）：管理员可将网关地址、接口协议、必填请求头名称与模型清单安全分发给团队；每位成员在导入弹窗中各自输入 API Key 并加密保存。</p>
+
+<h3 id="gateway-json-example">v1 JSON 配置示例</h3>
+<p>顶层通过 <code>kind: "aether-model-gateways"</code> 与 <code>schemaVersion: 1</code> 声明版本，<code>gateways</code> 数组列出合法的网关定义，文件内<strong>严禁包含</strong>任何明文 API Key：</p>
 
 <pre><code class="language-json">{
   "kind": "aether-model-gateways",
@@ -46,25 +54,28 @@
       ]
     },
     {
-      "key": "team-anthropic",
-      "name": "团队 Claude 网关",
-      "apiFormat": "anthropic",
-      "baseUrl": "https://claude-gateway.example.com/v1",
+      "key": "team-images",
+      "name": "团队图像网关",
+      "apiFormat": "openai",
+      "baseUrl": "https://images-gateway.example.com/v1",
       "auth": {
-        "type": "api-key"
+        "type": "none",
+        "requiredHeaders": [
+          "x-image-token"
+        ]
       },
       "models": [
         {
-          "modelId": "claude-sonnet-4-6",
-          "displayName": "Claude Sonnet 4.6",
-          "modelKind": "chat"
+          "modelId": "gpt-image-1",
+          "displayName": "团队标准出图",
+          "modelKind": "image"
         }
       ]
     }
   ]
 }</code></pre>
 
-<p>网关协议与鉴权类型必须显式匹配：<code>openai-responses</code> 仅允许 <code>auth.type: "bearer"</code>；<code>anthropic</code> 须使用 <code>auth.type: "api-key"</code>；<code>openai</code> 可选用 <code>bearer</code> 或 <code>none</code>。<code>baseUrl</code> 应填写服务前缀，不要包含具体调用端点（如 <code>/responses</code>）或查询参数。</p>
+<p>网关协议与鉴权类型必须匹配：<code>openai-responses</code> 仅允许 <code>auth.type: "bearer"</code>；纯标准图像网关的 <code>apiFormat</code> 可为 <code>openai</code> 或 <code>anthropic</code>，且允许 <code>auth.type: "none"</code> 配合 <code>requiredHeaders</code>。<code>baseUrl</code> 填写服务前缀，不要包含具体调用路径后缀或查询参数。</p>
 
 <h3 id="gateway-limits">结构校验与规模限制</h3>
 
@@ -81,8 +92,8 @@
       <td>单文件不超过 <strong>512 KiB</strong>。</td>
     </tr>
     <tr>
-      <td>网关数量（<code>gateways</code>）</td>
-      <td>必须包含 <strong>1–32</strong> 个网关；网关 <code>key</code> 仅限小写字母、数字和单连字符（最长 64 字符）。</td>
+      <td>网关数量</td>
+      <td><code>gateways</code> 必须包含 <strong>1–32</strong> 个网关；<code>key</code> 仅限小写字母、数字和单连字符（最长 64 字符）。</td>
     </tr>
     <tr>
       <td>模型数量上限</td>
@@ -90,11 +101,11 @@
     </tr>
     <tr>
       <td>严格 schema 校验</td>
-      <td>拒绝任何未定义的未知字段，防止拼写错误或过时版本字段被静默忽略。</td>
+      <td>拒绝任何未定义的未知字段，防止拼写错误或过时字段被静默忽略。</td>
     </tr>
     <tr>
       <td>禁止明文 API Key</td>
-      <td>导入 JSON 中<strong>严禁</strong>写入任何明文密钥；凭证必须在导入向导中单独输入并加密保存。</td>
+      <td>JSON 文件中严禁写入明文密钥；凭据必须在导入弹窗中单独填写并加密保存。</td>
     </tr>
     <tr>
       <td>供应商标识命名</td>
@@ -102,45 +113,54 @@
     </tr>
     <tr>
       <td>必填请求头声明</td>
-      <td><code>auth.requiredHeaders</code> 最多声明 16 个请求头名称，同样遵循保留安全头黑名单（见<a href="models-providers.html">供应商与媒体模型接入</a>）。</td>
+      <td><code>auth.requiredHeaders</code> 最多声明 16 个名称，遵循保留安全头黑名单（见<a href="models-providers.html#extra-headers">自定义请求头校验规则</a>）。</td>
     </tr>
   </tbody>
 </table>
 
-<h3 id="gateway-merge">冲突检测与合并语义</h3>
-<p>当重复导入同一个 <code>key</code> 的网关配置时，系统会在预览与写入阶段执行一致性核对：</p>
+<h3 id="gateway-merge">合并语义、删除与密钥轮换</h3>
+<p>重复导入同一个 <code>key</code> 的网关配置时，系统会在预览与写入阶段执行一致性核对：</p>
 <ul>
-  <li><strong>网关配置冲突校验</strong>：如果新文件中的 <code>baseUrl</code>、<code>apiFormat</code> 或鉴权配置与引擎中已存在的同名网关不一致，导入流程会提示冲突并要求明确处理，不会悄悄覆盖。</li>
-  <li><strong>模型状态合并</strong>：每个模型条目按三态管理——<code>created</code>（本次新建）、<code>existing</code>（复用已有连接）与 <code>tombstoned</code>（墓碑/隐藏，不再出现在可见列表中）。</li>
+  <li><strong>网关配置冲突校验</strong>：若新文件的 <code>baseUrl</code>、<code>apiFormat</code> 或鉴权方式与引擎中已有同名网关不一致，导入弹窗会提示冲突并要求明确处理，不会静默覆盖。</li>
+  <li><strong>三态模型合并</strong>：每个模型条目按 <code>created</code>（本次新建）、<code>existing</code>（复用已有连接）与 <code>tombstoned</code>（隐藏状态）管理。</li>
 </ul>
 
 <div class="callout">
-  <p class="callout__title">提示：移除可见模型不会删除已加密凭证</p>
-  <p>在客户端导入界面取消勾选、移除或覆盖旧模型时，仅调整客户端可见模型列表与状态标记，<strong>不会</strong>删除引擎里已加密保存的网关凭证。如需彻底清理或轮换密钥，请在模型设置中显式更新或删除对应凭据。</p>
+  <p class="callout__title">网关模型的删除、恢复与密钥轮换方法</p>
+  <ul>
+    <li><strong>列表按钮差异</strong>：网关导入的模型在「设置 → 工作区 → 模型」列表中<strong>没有「编辑」或「更新密钥」按钮</strong>，仅提供「测试连接」「删除」（媒体模型提供「设为默认」）。</li>
+    <li><strong>删除与恢复</strong>：点击「删除」仅从当前客户端列表隐藏该模型，<strong>不会</strong>删除引擎里已加密的网关密钥记录；再次点「导入网关」并重新勾选即可恢复显示。</li>
+    <li><strong>轮换密钥或更新请求头</strong>：再次点击「导入网关」，重新选择同 <code>key</code> 的配置文件，在弹窗中填入新的 API Key 或请求头值提交即可加密覆盖（留空的请求头会保留原值）。</li>
+  </ul>
 </div>
 
-<h2 id="insecure-http-gate">明文 HTTP（allowInsecureHttp）安全门控</h2>
+<h2 id="insecure-http-gate">明文 HTTP 内网安全门控</h2>
 <p>网关连接默认强制使用 <code>https://</code>，防止凭证与对话内容在传输链路中被窃听或篡改。</p>
 
 <div class="callout callout--pitfall">
-  <p class="callout__title">注意：明文 HTTP 仅限可信本机引擎接入内网地址</p>
+  <p class="callout__title">注意：明文 HTTP 仅限本机桌面引擎接入内网地址</p>
   <ul>
-    <li><strong>远程引擎完全禁止</strong>：当客户端连接到远程部署的引擎时，明文 HTTP 网关一律拒绝，无法绕过。</li>
-    <li><strong>本机桌面引擎的有限放行</strong>：只有同时满足以下全部条件时，才允许启用 <code>allowInsecureHttp</code>：
+    <li><strong>远端引擎完全禁止</strong>：当客户端连接到远端部署的引擎时，弹窗不提供明文 HTTP 勾选选项，明文网关一律拒绝。</li>
+    <li><strong>本机桌面引擎的有限放行</strong>：只有同时满足以下 3 个条件时才允许导入明文 HTTP 网关：
       <ol>
         <li>当前连接的是本机桌面引擎；</li>
-        <li>目标地址解析到回环地址（<code>localhost</code> / <code>127.0.0.1</code>）或内网私有 IP（公网 IP 一律拒绝）；</li>
-        <li>用户在当前导入窗口中<strong>显式勾选确认</strong>——配置文件里的 <code>allowInsecureHttp: true</code> 不能代替当前窗口的人工确认。</li>
+        <li>目标地址的所有 DNS 解析结果均落在回环地址（<code>localhost</code> / <code>127.0.0.1</code> / <code>[::1]</code>）或内网私有 IP 段（公网 IP 一律拒绝）；</li>
+        <li>在导入弹窗中手动勾选复选框「<strong>我信任此内网地址，允许通过 HTTP 明文发送网关凭据。</strong>」——配置文件中的 <code>allowInsecureHttp: true</code> 不能代替本次弹窗的人工勾选。</li>
       </ol>
     </li>
   </ul>
 </div>
 
-<h2 id="codex-import">Codex config.toml 与模型清单导入</h2>
-<p>如果你已经在本地使用 Codex，可以直接选择其 <code>config.toml</code> 完成导入；若配置中引用了 <code>model_catalog_json</code> 模型目录文件（文件体积上限 <strong>8 MiB</strong>），导入向导会自动读取目录并生成可选模型列表。</p>
+<h2 id="codex-import">Codex 配置与模型清单导入</h2>
+<p>如果你已在本地使用 Codex，可在「设置 → 工作区 → 模型 → 导入网关」中直接选择其 <code>config.toml</code> 完成导入。导入后网关标识自动添加 <code>codex-</code> 前缀（供应商标识保存为 <code>gateway:codex-&lt;providerId&gt;</code>）。</p>
+
+<div class="callout">
+  <p class="callout__title">model_catalog_json 目录安全边界与手动补选</p>
+  <p><code>model_catalog_json</code> 仅在位于 <code>config.toml</code> <strong>同一本地目录或其子目录内</strong>（且不经符号链接越界）时自动读取，体积上限 <strong>8 MiB</strong>。若清单在外部路径或自动读取失败，弹窗顶部会出现「选择模型清单」按钮，点击手动选取不超过 8 MiB 的 <code>.json</code> 文件即可继续。</p>
+</div>
 
 <h3 id="codex-toml-example">config.toml 配置示例</h3>
-<p>导入器会先解析当前激活的 <code>profile</code>（如果设置了顶层 <code>profile</code> 字段），允许 <code>[profiles.&lt;name&gt;]</code> 覆盖默认 <code>model</code>、<code>model_provider</code> 与 <code>model_catalog_json</code>：</p>
+<p>导入器先解析顶层激活的 <code>profile</code>，允许 <code>[profiles.&lt;name&gt;]</code> 覆盖默认 <code>model</code>、<code>model_provider</code> 与 <code>model_catalog_json</code>：</p>
 
 <pre><code class="language-toml">profile = "team"
 
@@ -177,41 +197,41 @@ X-Team-Code = "platform"</code></pre>
     <tr>
       <td>支持</td>
       <td><code>wire_api = "responses"</code></td>
-      <td>当前 Codex 网关导入仅支持 Responses 协议格式。</td>
+      <td>Codex 网关导入仅支持 Responses 协议格式。</td>
     </tr>
     <tr>
       <td>支持</td>
-      <td><code>experimental_bearer_token</code></td>
-      <td>读取作为网关初始 Bearer 凭据并在提交后加密保存。若原配置未提供该字段（如依赖登录态或环境变量），请改用「添加模型」手动录入。</td>
+      <td><code class="code-wrap">experimental_bearer_token</code></td>
+      <td>读取为网关初始 Bearer 凭据并加密保存；若原配置未提供该字段，可在导入弹窗手工填写或改用「添加模型」。</td>
     </tr>
     <tr>
       <td>支持</td>
       <td><code>http_headers</code></td>
-      <td>导入为静态自定义请求头，受相同的 16 条数量上限与安全头黑名单约束。</td>
+      <td>导入为静态自定义请求头，受 16 条上限与保留安全头黑名单约束。</td>
     </tr>
     <tr>
       <td>支持</td>
       <td><code>model_catalog_json</code></td>
-      <td>读取附带的模型目录 JSON，体积上限 <strong>8 MiB</strong>。</td>
+      <td>仅自动读取同目录或子目录内且不越界的 JSON 文件，上限 <strong>8 MiB</strong>；否则点「选择模型清单」手选。</td>
     </tr>
     <tr>
       <td>明确拒绝</td>
       <td><code>env_http_headers</code></td>
-      <td>拒绝依赖宿主环境变量动态注入请求头的配置，避免隐式泄露或跨环境漂移。</td>
+      <td>拒绝依赖宿主环境变量动态注入请求头，避免隐式泄露或跨环境漂移。</td>
     </tr>
     <tr>
       <td>明确拒绝</td>
       <td><code>query_params</code></td>
-      <td>拒绝通过 URL 查询参数传递鉴权或附加参数，避免密钥进入访问日志或被越权复用。</td>
+      <td>拒绝通过 URL 查询参数传递鉴权或附加参数，避免密钥进入访问日志。</td>
     </tr>
   </tbody>
 </table>
 
 <h3 id="codex-model-filtering">模型筛选与自动分类规则</h3>
-<p>加载 <code>config.toml</code> 与 <code>model_catalog_json</code> 后，导入向导按以下规则生成候选模型：</p>
+<p>读取 <code>config.toml</code> 与模型目录后，导入向导按以下规则生成候选列表：</p>
 <ul>
-  <li><strong>候选纳入规则</strong>：自动包含当前激活配置指定的 <code>model</code>，以及模型目录中满足 <code>supported_in_api !== false</code> 且 <code>visibility</code> 为默认（未指定）或 <code>list</code> 的条目；标记为 <code>hide</code>、<code>none</code> 或不支持接口调用的条目不会默认勾选。</li>
-  <li><strong>类别自动归类</strong>：当目录条目的 <code>output_modalities</code> 非空且全部为 <code>"image"</code> 时，自动归类为 <code>image</code>（图像模型）；其余对话/文本条目归类为 <code>chat</code>（对话模型）。</li>
+  <li><strong>候选纳入规则</strong>：自动包含当前激活配置指定的 <code>model</code>，以及目录中满足 <code>supported_in_api !== false</code> 且 <code>visibility</code> 为未指定或 <code>list</code> 的条目；标记为 <code>hide</code>、<code>none</code> 或不支持接口调用的条目不会默认勾选。</li>
+  <li><strong>类别自动归类</strong>：目录条目的 <code>output_modalities</code> 非空且全部为 <code>"image"</code> 时自动归类为 <code>image</code>（图像模型）；其余文本/对话条目归类为 <code>chat</code>（对话模型）。</li>
 </ul>
 
-<p>导入完成后，可在会话中输入框直接切换新模型，或继续查看<a href="models-runtime.html">思考模式、上下文压缩与排障</a>了解运行时调优与问题排查方法。</p>
+<p>导入完成后即可在对话输入区切换新模型；运行时思考档位、上下文压缩与常见报错处理见<a href="models-runtime.html">思考模式、上下文压缩与排障</a>。</p>

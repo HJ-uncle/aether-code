@@ -6,6 +6,7 @@ import {
   mergePending,
   normalizePending,
   normalizeRunPending,
+  pendingKindLabel,
   type PendingInteraction
 } from '../src/renderer/src/core/engine/pending'
 import { permissionPresentation } from '../src/renderer/src/features/interactions/permission-presentation'
@@ -90,6 +91,34 @@ test('source-change approvals keep engine choices and never expose full-access',
   } })).toBeNull()
 })
 
+test('pager labels tell single-select asks apart from multi-select asks', () => {
+  expect(pendingKindLabel(pending('execute_cmd', '确认运行命令'))).toBe('授权')
+  const sourceChange = normalizePending({ permissionRequest: {
+    requestId: 'source-label', toolName: 'write_file',
+    description: '写入期间检测到外部源码变化。', options: ['pause', 'recheck', 'rebuild', 'skip']
+  } })!
+  expect(pendingKindLabel(sourceChange)).toBe('源码')
+  const single = normalizePending({ ask_user: {
+    toolCallId: 'ask-single', question: '选择输出格式', options: [{ label: 'HTML' }, { label: 'PDF' }]
+  } })!
+  expect(single.multiSelect).toBe(false)
+  expect(pendingKindLabel(single)).toBe('单选')
+  const multi = normalizePending({ ask_user: {
+    toolCallId: 'ask-multi', question: '勾选检查范围', options: [{ label: '接口' }], multiSelect: true
+  } })!
+  expect(pendingKindLabel(multi)).toBe('多选')
+  // The top-level multiSelect only mirrors the first group, so a batch whose
+  // first question is single-select must still read as multi-select.
+  const mixed = normalizePending({ ask_user: {
+    toolCallId: 'ask-mixed', questions: [
+      { header: '格式', question: '选择输出格式', options: [{ label: 'HTML' }] },
+      { header: '范围', question: '勾选检查范围', options: [{ label: '接口' }], multiSelect: true }
+    ]
+  } })!
+  expect(mixed.multiSelect).toBe(false)
+  expect(pendingKindLabel(mixed)).toBe('多选')
+})
+
 test('source-change wait status is normalized into a bounded auto-continue state', () => {
   const wait = {
     mode: 'external-writer', startedAt: 100, pollMs: 2_000, stableWindowMs: 1_500,
@@ -151,6 +180,45 @@ test('ask_user remains an ordinary question and malformed permission args are ig
   expect(ask.kind).toBe('ask')
   expect(ask.args).toBeUndefined()
   expect(ask.question).toBe('选择格式')
+
+  // Multi-question ask_user emits both ask_user and permissionRequest frames with
+  // args.questions[] and no top-level question/options; both frames and durable
+  // recovery must stay kind='ask' instead of falling back to a security prompt.
+  const questions = [
+    { id: 'fmt', header: '格式', question: '选择输出格式', options: [{ label: 'HTML' }, { label: 'PDF' }] },
+    { id: 'scope', header: '范围', question: '勾选检查范围', options: [{ label: '接口' }, { label: '界面' }], multiSelect: true }
+  ]
+  const askFrame = normalizePending({
+    ask_user: { toolCallId: 'ask-batch', requestId: 'ask-batch', questions, question: '选择输出格式（共 2 个问题）' }
+  })!
+  const permissionAlias = normalizePending({
+    permissionRequest: {
+      requestId: 'ask-batch',
+      toolCallId: 'ask-batch',
+      toolName: 'ask_user',
+      description: '选择输出格式（共 2 个问题）',
+      args: { questions }
+    }
+  })!
+  expect(askFrame.kind).toBe('ask')
+  expect(permissionAlias.kind).toBe('ask')
+  expect(permissionAlias.groups.map(group => ({ tab: group.tab, question: group.question, multiSelect: group.multiSelect }))).toEqual([
+    { tab: '格式', question: '选择输出格式', multiSelect: false },
+    { tab: '范围', question: '勾选检查范围', multiSelect: true }
+  ])
+  expect(mergePending(askFrame, permissionAlias).kind).toBe('ask')
+  expect(mergePending(askFrame, permissionAlias).groups).toHaveLength(2)
+  const restoredBatch = normalizeRunPending({
+    requestId: 'ask-batch-req',
+    kind: 'ask',
+    toolCallId: 'ask-batch',
+    toolName: 'ask_user',
+    args: { questions },
+    question: '选择输出格式（共 2 个问题）',
+    status: 'pending'
+  }, 'run-ask-batch')!
+  expect(restoredBatch.kind).toBe('ask')
+  expect(restoredBatch.groups.map(group => group.tab)).toEqual(['格式', '范围'])
   for (const args of [null, [], ['invalid'], 'invalid', 42]) {
     expect(
       normalizePending({

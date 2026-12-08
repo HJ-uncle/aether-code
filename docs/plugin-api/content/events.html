@@ -92,8 +92,16 @@ const fileSubscription = await $AE.events.subscribe('file.changed', event =&gt; 
   }
 }
 </code></pre>
-<p>工具从 <code>args.event</code> 取得 <code>{ id, type, sessionId, payload, timestamp }</code>。按事件 ID 去重，避免事件处理再次无限触发同类操作。</p>
+<p>工具从 <code>args.event</code> 取得 <code>{ id, sequence, type, sessionId, payload, timestamp }</code>。按事件 ID 去重，避免事件处理再次无限触发同类操作。</p>
 <p>同一 hook/会话忙碌或 250ms 冷却未结束时会跳过，不排队补发；不附加固定并发数或普通 hook 执行时限。退出事件只有短暂收尾时间，不用于保存唯一业务数据。开发预览不自动注册 hooks。</p>
+<div class="callout">
+  <p class="callout__title">生效三步检查清单</p>
+  <ol>
+    <li>在插件编辑页依次点击<strong>「保存草稿」</strong>与<strong>「发布并启用」</strong>。</li>
+    <li>在插件列表页确认已开启该插件的<strong>「启用插件」</strong>开关。</li>
+    <li>进入<strong>「编辑插件 → 权限」</strong>（或列表页批量<strong>「权限管理」</strong>），为<strong>当前已发布修订</strong>开启<strong>「订阅生命周期事件」</strong>（<code>events.subscribe</code>）；重新发布新修订后须重新授权才会运行。</li>
+  </ol>
+</div>
 <h2 id="background">contributes.background</h2>
 <p>运行可在重启后恢复的周期工具。必要字段：<code>id, title, tool, intervalMs</code>；可选 <code>args, runOnStartup</code>。权限：<code>background.run</code>。</p>
 <pre><code class="language-json">{
@@ -106,7 +114,8 @@ const fileSubscription = await $AE.events.subscribe('file.changed', event =&gt; 
 <p><code>intervalMs</code> 为 1 秒至 7 天（毫秒）。后台任务独立于会话，不能声明 <code>scope: &quot;session&quot;</code> 或要求会话/工作区存在。工具实际调用的 AI、设置等能力仍需要各自权限。</p>
 <p>同一任务不重叠；不附加插件或账户的固定并发数。错过多个周期只补一次，任务应允许安全重试。发布、启用并授权后调度，开发预览不自动启动持久任务。</p>
 <ul>
+  <li><strong>生效三步检查</strong>：① 插件编辑页点<strong>「保存草稿」</strong>→<strong>「发布并启用」</strong>；② 列表页开启<strong>「启用插件」</strong>开关；③ 在<strong>「编辑插件 → 权限」</strong>（或批量<strong>「权限管理」</strong>）为<strong>当前已发布修订</strong>开启<strong>「运行后台任务」</strong>（<code>background.run</code>）——重新发布新修订后须重新授权才会继续调度。</li>
   <li><strong>引擎侧调度</strong>：后台任务由承载插件的引擎执行；桌面端仅查询当前连接引擎（查询失败或服务端重定向时不跟随，也不会把窗口留在托盘）。</li>
-  <li><strong>托盘与恢复</strong>：确认存在有效后台任务时，关闭窗口会转入托盘；桌面内置引擎随应用完全退出而停止，下次启动自动恢复；连接外部或远端引擎时，桌面退出不影响该引擎继续调度。</li>
+  <li><strong>系统托盘与恢复</strong>：存在运行中的后台插件任务时，关闭主窗口会转入系统托盘（悬停提示 <code>Aether · N 个后台插件任务</code>），托盘右键菜单提供<strong>「打开 Aether」「N 个后台插件任务」「刷新任务状态」「退出 Aether」</strong>。点击<strong>「退出 Aether」</strong>才会彻底退出桌面应用和内置引擎（下次启动自动恢复）；连接外部或远端引擎时，桌面退出不影响该引擎继续调度。</li>
   <li><strong>停止条件</strong>：停用、卸载插件或撤销权限会立即停止后续调度；后台任务不会唤醒已关机设备。</li>
 </ul>

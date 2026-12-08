@@ -12,6 +12,7 @@ import type { ChatSsePayload } from '../src/shared/ipc'
 import type { RootRun } from '../src/shared/root-run'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
+import { SESSION_TITLE_SYSTEM_PROMPT } from '../src/renderer/src/features/sessions/task-title'
 
 const root = resolve(__dirname, '..')
 const fixtureRoot = join(root, '.e2e-tmp')
@@ -147,6 +148,7 @@ const server = createServer((request, response) => {
     const input = record(parsed) ? parsed : {}
 
     if (path === '/api/v1/utility/chat' && request.method === 'POST') {
+      if (input.systemPrompt === SESSION_TITLE_SYSTEM_PROMPT) throw new Error('An existing session requested a new title')
       utilityRequests.push(input)
       if (holdUtilityResponse) await holdUtilityResponse
       if (utilityMode === 'fail-once' && !utilityFailedOnce) {

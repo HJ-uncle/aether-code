@@ -92,6 +92,13 @@ async function beginSelection(): Promise<void> {
   await work().getByRole('button', { name: '任务更多操作', exact: true }).click()
   await page.getByRole('menuitem', { name: '选择对话', exact: true }).click()
   await expect(toolbar()).toBeVisible()
+  await expect(toolbar()).toContainText('已选 3 轮')
+  await expect(all()).toBeChecked()
+  for (let index = 0; index < 3; index++) await expect(checkbox(index)).toBeChecked()
+}
+
+async function clearSelection(): Promise<void> {
+  if (await all().isChecked()) await all().uncheck()
   await expect(toolbar()).toContainText('已选 0 轮')
   for (let index = 0; index < 3; index++) await expect(checkbox(index)).not.toBeChecked()
 }
@@ -179,6 +186,8 @@ test.describe.serial('Work 对话多选', () => {
 
   test('原生复选框支持键盘和部分全选，正文与摘要点击不改变选择', async () => {
     await beginSelection()
+    await expect(action('复制')).toBeEnabled(); await expect(action('导出')).toBeEnabled()
+    await clearSelection()
     await expect(action('复制')).toBeDisabled(); await expect(action('导出')).toBeDisabled()
     await expect(all()).toHaveAttribute('type', 'checkbox')
     await expect(checkbox(0)).toHaveAttribute('type', 'checkbox')
@@ -206,23 +215,25 @@ test.describe.serial('Work 对话多选', () => {
     await expect(checkbox(1)).not.toBeChecked()
     await action('完成').focus(); await page.keyboard.press('Escape')
     await expect(toolbar()).toHaveCount(0)
-    await beginSelection(); await expect(action('复制')).toBeDisabled()
+    await beginSelection(); await expect(action('复制')).toBeEnabled()
     await action('完成').click(); await expect(toolbar()).toHaveCount(0)
   })
 
   test('复制只包含勾选的完整轮次并写入真实剪贴板', async () => {
-    await beginSelection(); await checkbox(0).check(); await checkbox(2).check()
+    await beginSelection(); await clearSelection(); await checkbox(0).check(); await checkbox(2).check()
     await app!.evaluate(({ clipboard }) => clipboard.writeText('SELECTION_CLIPBOARD_SENTINEL'))
     await action('复制').click()
-    const expected = [0, 2].flatMap(index => [`## 用户\n\n${prompts[index]}`, `## Agent\n\n${answers[index]}`]).join('\n\n---\n\n')
-    await expect.poll(async () => normalize(await app!.evaluate(({ clipboard }) => clipboard.readText()))).toBe(expected)
+    const expectedBody = [0, 2].flatMap(index => [`## 用户\n\n${prompts[index]}`, `## Agent\n\n${answers[index]}`]).join('\n\n---\n\n')
+    await expect.poll(async () => normalize(await app!.evaluate(({ clipboard }) => clipboard.readText()))).toContain(expectedBody)
     await expect(toolbar()).toHaveCount(0)
     const text = normalize(await app!.evaluate(({ clipboard }) => clipboard.readText()))
+    expect(text).toMatch(new RegExp(`^# ${title}\\n\\n- 工作目录：独立任务\\n- 导出时间：\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}\\n- 对话轮次：2\\n\\n---\\n\\n`))
+    expect(text.endsWith(expectedBody)).toBe(true)
     expect(text).not.toContain(prompts[1]); expect(text).not.toContain(answers[1]); expect(text).not.toContain('PROCESS_SOURCE_')
   })
 
   test('导出实际Markdown文件保留所选轮次和工具信息，且不退出选择', async () => {
-    await beginSelection(); await checkbox(1).check()
+    await beginSelection(); await clearSelection(); await checkbox(1).check()
     expect(existsSync(downloadPath)).toBe(false)
     await action('导出').click()
     await expect.poll(() => existsSync(downloadPath) ? normalize(readFileSync(downloadPath, 'utf8')) : '').toContain(answers[1])
@@ -238,25 +249,32 @@ test.describe.serial('Work 对话多选', () => {
     await expect(toolbar()).toHaveCount(0)
   })
 
-  test('760和560窄窗深浅色保持紧凑工具栏，选中只标记轮次头部', async ({}, info) => {
+  test('760和560窄窗深浅色保持全宽紧凑工具栏，选中标记整轮与轮次头部', async ({}, info) => {
     for (const width of [760, 560]) for (const appearance of ['light', 'dark']) {
       await app!.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 1000), width)
       await page.locator('html').evaluate((element, value) => element.setAttribute('data-appearance', value), appearance)
-      await beginSelection(); await settleLayout(width, 1000)
+      await beginSelection(); await clearSelection(); await settleLayout(width, 1000)
       const before = await bodyDecoration(2), header = turn(2).locator('.work-conversation-turn__header')
       const headerBefore = await header.evaluate(element => getComputedStyle(element).backgroundColor)
       await checkbox(2).check(); await settleLayout(width, 1000)
-      expect(await bodyDecoration(2)).toEqual(before)
+      const after = await bodyDecoration(2)
+      expect(after.background).not.toBe(before.background)
+      expect(after.background).not.toBe('rgba(0, 0, 0, 0)')
+      expect(after.border).not.toBe(before.border)
+      expect(after.border).not.toBe('rgba(0, 0, 0, 0)')
+      expect(after.shadow).toBe('none')
+      expect(after.outline).toBe('0px')
       await expect(header).not.toHaveCSS('background-color', headerBefore)
       await expect(toolbar().locator('.work-conversation__selection-count')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       await expect(toolbar()).toContainText('已选 1 轮')
       await checkbox(2).scrollIntoViewIfNeeded(); await settleLayout(width, 1000)
       const geometry = await conversation().evaluate(element => {
         const toolbar = element.querySelector('.work-conversation__select-bar')!, header = element.querySelector('.work-conversation-turn.is-selected .work-conversation-turn__header')!
-        const rect = (node: Element) => { const box = node.getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, height: box.height } }
-        return { width: innerWidth, toolbar: rect(toolbar), header: rect(header), overflow: toolbar.scrollWidth - toolbar.clientWidth,
+        const rect = (node: Element) => { const box = node.getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height } }
+        return { width: innerWidth, conversation: rect(element), toolbar: rect(toolbar), header: rect(header), overflow: toolbar.scrollWidth - toolbar.clientWidth,
           controls: [...toolbar.querySelectorAll('button, input')].map(rect) }
       })
+      expect(Math.abs(geometry.toolbar.width - geometry.conversation.width)).toBeLessThanOrEqual(1)
       expect(geometry.toolbar.height).toBeLessThanOrEqual(48); expect(geometry.header.height).toBeLessThanOrEqual(36)
       expect(geometry.overflow).toBeLessThanOrEqual(1)
       for (const control of geometry.controls) {

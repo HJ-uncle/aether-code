@@ -1,6 +1,6 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { SubagentRun } from '@shared/subagent'
-import { asUsageFrame, hasCompleteUsageDetails, hasUsageDenominatorGap, sumUsage, type UsageDetailRow, type UsageTotal } from './usage'
+import { asUsageFrame, hasCompleteUsageDetails, hasUsageDenominatorGap, SUBAGENT_USAGE_NOTE, summarizeSubagentUsage, sumUsage, type SubagentUsageSample, type UsageDetailRow, type UsageTotal } from './usage'
 
 export interface SessionSubagentUsage {
   totalTokens: number
@@ -19,7 +19,7 @@ export interface SessionUsageAnchor {
   alignedChildren?: ReadonlyMap<string, ChildUsageSnapshot>
 }
 
-interface ChildUsageSnapshot {
+interface ChildUsageSnapshot extends SubagentUsageSample {
   totalTokens: number
   unknown: boolean
   lastSeq: number
@@ -120,9 +120,34 @@ export function sessionUsageTotal(messages: ChatMessage[], anchor?: SessionUsage
       summary.unshift({ label: '主代理自身', group: 'input', tokens: parent.parentTotal, subtotal: true,
         title: '主代理用量小计，输入明细可能未完整报告，不重复计入总用量。' })
     }
-    summary.push({ label: '子代理（已知用量）', group: 'output', tokens: children.totalTokens })
+    const visibleSubagent = !anchor.publishedChildren && !anchor.children
+      ? visible.summary.find(row => row.label === '子代理（已知用量）')
+      : undefined
+    const alignedSubagent = !anchor.publishedChildren && anchor.alignedChildren !== undefined
+      ? summarizeSubagentUsage(
+        mergedChildSnapshots(messages, anchor.alignedChildren).values(),
+        {
+          expectedCount: children.count,
+          authoritativeTotal: children.totalTokens,
+          authoritativeUnknown: children.unknown
+        }
+      )
+      : undefined
+    const subagentTitle = alignedSubagent?.title ?? visibleSubagent?.title ?? SUBAGENT_USAGE_NOTE
+    const subagentBreakdown = alignedSubagent?.breakdown.length
+      ? alignedSubagent.breakdown
+      : visibleSubagent?.breakdown?.length
+        ? visibleSubagent.breakdown
+        : undefined
+    summary.push({
+      label: '子代理（已知用量）',
+      group: 'subagent',
+      tokens: children.totalTokens,
+      title: subagentTitle,
+      ...(subagentBreakdown ? { breakdown: subagentBreakdown } : {})
+    })
     if (children.unknown > 0) {
-      summary.push({ label: `子代理用量缺失（${children.unknown} 个）`, group: 'output', tokens: 0, unknown: true })
+      summary.push({ label: `子代理用量缺失（${children.unknown} 个）`, group: 'subagent', tokens: 0, unknown: true })
     }
   }
   const startedAt = earliest(anchor.visible.startedAt, visible.startedAt)
@@ -181,10 +206,31 @@ function childSnapshots(runs: Iterable<SubagentRun>): Map<string, ChildUsageSnap
     const usage = run.usage
     const tokens = usage.totalTokens ?? (usage.inputTokens !== undefined && usage.outputTokens !== undefined
       ? usage.inputTokens + usage.outputTokens : undefined)
-    snapshots.set(run.runId, { totalTokens: tokens === undefined ? 0 : nonnegative(tokens),
-      unknown: usage.unknown === true || tokens === undefined || !Number.isFinite(tokens), lastSeq: run.lastSeq })
+    snapshots.set(run.runId, {
+      totalTokens: tokens === undefined ? 0 : nonnegative(tokens),
+      unknown: usage.unknown === true || tokens === undefined || !Number.isFinite(tokens),
+      lastSeq: run.lastSeq,
+      usage,
+      ...(run.finishedAt !== undefined ? { finishedAt: run.finishedAt } : {})
+    })
   }
   return snapshots
+}
+
+function mergedChildSnapshots(
+  messages: ChatMessage[],
+  baseline: ReadonlyMap<string, ChildUsageSnapshot>
+): Map<string, ChildUsageSnapshot> {
+  const merged = new Map<string, ChildUsageSnapshot>(baseline)
+  const current = childSnapshots(messages.flatMap(message => message.tools.flatMap(tool => tool.subagent ? [tool.subagent] : [])))
+  for (const [runId, observed] of current) {
+    const previous = merged.get(runId)
+    if (previous && observed.lastSeq < previous.lastSeq) continue
+    if (!previous || observed.lastSeq > previous.lastSeq || observed.totalTokens > previous.totalTokens) {
+      merged.set(runId, observed)
+    }
+  }
+  return merged
 }
 
 function childGrowth(messages: ChatMessage[], baseline: ReadonlyMap<string, ChildUsageSnapshot>): {

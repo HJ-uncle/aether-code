@@ -8,16 +8,17 @@ import { createServer, type ServerResponse } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
+import type { SubagentRunV1 } from '../src/shared/subagent'
 import type { ChatSsePayload } from '../src/shared/ipc'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
-const token = 'usage-duration-token', model = 'usage-duration-model', now = Date.now()
-const settled = 'work-usage-three-turns', live = 'work-usage-live-turn', long = 'work-usage-long-turn', unknown = 'work-usage-unknown', partial = 'work-usage-partial'
-const titles = new Map([[settled, '三个简短回合'], [live, '继续执行的会话'], [long, '超过三十分钟的会话'], [unknown, '缺少计时的历史'], [partial, '部分计时的历史']])
+const token = 'usage-duration-token', model = 'usage-duration-model', longModel = 'deepseek-v4.1-flash-1017-extended-preview', now = Date.now()
+const settled = 'work-usage-three-turns', live = 'work-usage-live-turn', long = 'work-usage-long-turn', unknown = 'work-usage-unknown', partial = 'work-usage-partial', withSubagent = 'work-usage-subagent-turn'
+const titles = new Map([[settled, '三个简短回合'], [live, '继续执行的会话'], [long, '超过三十分钟的会话'], [unknown, '缺少计时的历史'], [partial, '部分计时的历史'], [withSubagent, '含子代理与长模型名']])
 const prompts = ['你是谁', '项目需要生成 Excel 和文档、PPT', '你好']
-const histories = new Map<string, EngineHistoryRow[]>(), roots = new Map<string, RootRun[]>()
+const histories = new Map<string, EngineHistoryRow[]>(), roots = new Map<string, RootRun[]>(), subagentRunsBySession = new Map<string, SubagentRunV1[]>()
 const errors: string[] = [], requests: string[] = []
 let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', source = ''
 let activeStream: ServerResponse | undefined, eventSequence = 0
@@ -50,7 +51,7 @@ function closeStream(): void {
 }
 
 function resetHistory(): void {
-  closeStream(); histories.clear(); roots.clear(); eventSequence = 0
+  closeStream(); histories.clear(); roots.clear(); subagentRunsBySession.clear(); eventSequence = 0
   for (const id of [settled, live, partial]) {
     // Nearly seven hours separate the first question from the last answer,
     // while each root really ran for ten seconds.
@@ -61,6 +62,35 @@ function resetHistory(): void {
   appendRun(long, 1, now - (31 * 60_000), now, 'succeeded')
   appendRun(unknown, 1, undefined, undefined, 'succeeded')
   appendRun(partial, 4, undefined, undefined, 'succeeded')
+  const start = now - 22_000, finish = now
+  const subRunRoot: RootRun = {
+    schemaVersion: 1, runId: `${withSubagent}-root-1`, sessionId: withSubagent,
+    turnId: `${withSubagent}-turn-1`, userMessageId: `${withSubagent}-user-1`, assistantMessageId: `${withSubagent}-assistant-1`,
+    seq: 1, version: 2, status: 'succeeded', modelId: longModel, pending: [],
+    createdAt: start, updatedAt: finish, startedAt: start, finishedAt: finish, workspacePaths: ['/remote/usage-test']
+  }
+  const childRun: SubagentRunV1 = {
+    schemaVersion: 1, tenantId: 'usage-duration-tenant', runId: `${withSubagent}-child-1`,
+    parentSessionId: withSubagent, rootSessionId: withSubagent, childSessionId: `${withSubagent}-child-session-1`,
+    parentConversationId: subRunRoot.turnId, parentMessageId: `${withSubagent}-call-1`, parentToolCallId: `${withSubagent}-tool-1`,
+    status: 'succeeded', task: '核对子代理明细', description: '子代理用量拆解', modelId: longModel, agentName: '执行', lastSeq: 2,
+    createdAt: start + 1000, startedAt: start + 1000, updatedAt: finish - 1000, finishedAt: finish - 1000, durationMs: 20_000,
+    usage: { inputTokens: 18_000, cacheReadTokens: 12_000, outputTokens: 2_000, totalTokens: 20_000 },
+    toolCalls: [], resultSummary: '子代理已完成'
+  }
+  const metadata = { rootRunId: subRunRoot.runId, turnId: subRunRoot.turnId }
+  roots.set(withSubagent, [subRunRoot])
+  subagentRunsBySession.set(withSubagent, [childRun])
+  histories.set(withSubagent, [
+    { id: subRunRoot.userMessageId, role: 'user', content: '核对子代理与长模型名', conversationId: subRunRoot.turnId, metadata, createdAt: start },
+    { id: childRun.parentMessageId, role: 'assistant', content: '', conversationId: subRunRoot.turnId, metadata, createdAt: start + 1000,
+      toolCall: { id: childRun.parentToolCallId, name: 'subagent_start', args: { task: childRun.task } } },
+    { id: `result-${childRun.runId}`, role: 'tool', content: childRun.resultSummary ?? '', conversationId: subRunRoot.turnId,
+      toolCallId: childRun.parentToolCallId, success: true, createdAt: finish - 1000, metadata: { ...metadata, subagent: childRun } },
+    { id: subRunRoot.assistantMessageId, role: 'assistant', content: '子代理与模型名校验完成。', modelId: longModel,
+      conversationId: subRunRoot.turnId, metadata, createdAt: finish,
+      usage: { promptTokens: 78_000, completionTokens: 2_000, totalTokens: 80_000, cacheHitTokens: 60_000 } }
+  ])
 }
 
 function finishLive(): void {
@@ -118,10 +148,17 @@ const server = createServer((request, response) => { void (async () => {
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1,
       toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'usage-duration' }
-    : path === '/api/v1/models' ? [{ id: model, modelId: model, provider: 'openai', displayName: '耗时核对模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
+    : path === '/api/v1/models' ? [
+      { id: model, modelId: model, provider: 'openai', displayName: '耗时核对模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } },
+      { id: longModel, modelId: longModel, provider: 'openai', displayName: longModel, isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }
+    ]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: run?.status === 'running' ? 'live' : 'persisted',
       eventId: run?.status === 'running' ? `${run.runId}:${eventSequence}` : null, finished: run?.status !== 'running',
-      history: rows, projection: [], run, runs: roots.get(id) ?? [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
+      history: rows, projection: [], run, runs: roots.get(id) ?? [], subagentRuns: subagentRunsBySession.get(id) ?? [], todos: [], changes: [], commandJobs: [],
+      ...(id === withSubagent ? {
+        sessionUsage: { promptTokens: 78_000, completionTokens: 2_000, totalTokens: 80_000, cacheHitTokens: 60_000 },
+        sessionSubagentUsage: { totalTokens: 20_000, count: 1, unknown: 0 }
+      } : {}) }
     : path === '/api/v1/chat/status' ? { running: run?.status === 'running', finished: run?.status !== 'running', run,
       lastEventId: run?.status === 'running' ? `${run.runId}:${eventSequence}` : null }
     : path === '/api/v1/chat/runs' ? { runs: roots.get(id) ?? [] }
@@ -214,11 +251,15 @@ async function expectPercentages(): Promise<void> {
   await expect(popover().locator('.usage-popover__total-value')).toHaveText('22k')
   await expect(popover().locator('.usage-popover__total-value')).toHaveAttribute('title', '22,000 tokens')
   for (const [label, percentage] of [
-    ['累计输入 Prompt', '95.5%'], ['输出 Completion', '4.5%'], ['系统提示词', '20%'],
-    ['对话历史', '40%'], ['缓存命中', '60%'], ['缓存未命中', '40%'], ['其中推理', '30%']
+    ['累计输入 Prompt', '95.5%'], ['缓存命中', '60%'], ['输出 Completion', '4.5%']
   ]) {
     await expect(detailRow(label)).toHaveAttribute('tabindex', '0')
     await expect(detailRow(label).locator('.usage-detail__value')).toHaveText(percentage)
+  }
+  for (const hiddenLabel of [
+    '系统提示词', '对话历史', '工具结果', '内置工具说明', 'MCP 工具说明', '技能 Prompt', '知识库 RAG', '缓存未命中', '其中推理'
+  ]) {
+    await expect(detailRow(hiddenLabel)).toHaveCount(0)
   }
 }
 
@@ -398,7 +439,7 @@ test.describe.serial('会话累计执行用时', () => {
       await page.keyboard.press('Escape')
       await expect(tip).toHaveCount(0); await expect(popover()).toBeVisible()
       await focusDetail('缓存命中', '12,600', '累计输入', '21,000', '60%')
-      await focusDetail('其中推理', '300', '累计输出', '1,000', '30%')
+      await focusDetail('输出 Completion', '1,000', '总用量', '22,000', '4.5%')
       await page.keyboard.press('Escape')
       await expect(popover()).toHaveCount(0)
       await expect(meter().locator('.usage-meter__tokens')).toHaveText('22k')
@@ -456,6 +497,164 @@ test.describe.serial('会话累计执行用时', () => {
     } finally {
       await app.evaluate(({ BrowserWindow }, saved) => {
         const window = BrowserWindow.getAllWindows()[0]
+        window.setContentSize(saved.content[0], saved.content[1])
+      }, original)
+      await page.keyboard.press('Escape'); await page.keyboard.press('Escape')
+    }
+  })
+
+  test('子代理独立配色并展示悬停口径与单轮明细，长模型名宽窗不截断且窄窗不溢出', async ({}, info) => {
+    if (!app) throw new Error('Missing Electron fixture')
+    const original = await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      return { content: window.getContentSize(), minimum: window.getMinimumSize() }
+    })
+    try {
+      await selectTask(withSubagent)
+      const footer = work().locator('.work-message__reply-actions').last()
+      const modelEl = footer.locator('.turn-usage__model')
+      await expect(modelEl).toHaveText(longModel)
+      const wideModelMetrics = await footer.evaluate(element => {
+        const modelNode = element.querySelector<HTMLElement>('.turn-usage__model')!
+        const spans = Array.from(element.querySelectorAll<HTMLElement>('.turn-usage__text > span'))
+        const tops = spans.map(node => node.getBoundingClientRect().top)
+        return {
+          width: modelNode.getBoundingClientRect().width,
+          truncated: modelNode.scrollWidth - modelNode.clientWidth,
+          lineSpread: Math.max(...tops) - Math.min(...tops),
+          rowOverflow: element.scrollWidth - element.clientWidth
+        }
+      })
+      expect(wideModelMetrics.width).toBeGreaterThan(160)
+      expect(wideModelMetrics.truncated).toBeLessThanOrEqual(1)
+      expect(wideModelMetrics.lineSpread).toBeLessThanOrEqual(2)
+      expect(wideModelMetrics.rowOverflow).toBeLessThanOrEqual(1)
+
+      const expectSubagentBreakdownRows = async (dialog: Locator, tag: string): Promise<void> => {
+        const outputRow = detailRow('输出 Completion', dialog)
+        const subagentRow = detailRow('子代理', dialog)
+        const subInputRow = dialog.locator('.usage-detail__row--interactive[aria-label^="子代理 · 输入 Input："]')
+        const subCacheRow = dialog.locator('.usage-detail__row--interactive[aria-label^="子代理 · 缓存命中："]')
+        const subOutputRow = dialog.locator('.usage-detail__row--interactive[aria-label^="子代理 · 输出 Output："]')
+        await expect(outputRow).toBeVisible()
+        await expect(subagentRow).toBeVisible()
+        await expect(subagentRow.locator('.usage-detail__value')).toHaveText('20%')
+        await expect(subInputRow).toBeVisible()
+        await expect(subInputRow.locator('.usage-detail__value')).toHaveText('90%')
+        await expect(subCacheRow).toBeVisible()
+        await expect(subCacheRow.locator('.usage-detail__value')).toHaveText('66.7%')
+        await expect(subOutputRow).toBeVisible()
+        await expect(subOutputRow.locator('.usage-detail__value')).toHaveText('10%')
+
+        const layout = await dialog.evaluate(container => {
+          const outputBar = container.querySelector('.usage-detail__bar--output')
+          const subagentBar = container.querySelector('.usage-detail__bar--subagent')
+          const subRow = container.querySelector<HTMLElement>('.usage-detail__row--interactive[aria-label^="子代理："]')
+          const inputRow = container.querySelector<HTMLElement>('.usage-detail__row--interactive[aria-label^="子代理 · 输入 Input："]')
+          const cacheRow = container.querySelector<HTMLElement>('.usage-detail__row--interactive[aria-label^="子代理 · 缓存命中："]')
+          const outRow = container.querySelector<HTMLElement>('.usage-detail__row--interactive[aria-label^="子代理 · 输出 Output："]')
+          return {
+            outputColor: outputBar ? getComputedStyle(outputBar).backgroundColor : '',
+            subagentColor: subagentBar ? getComputedStyle(subagentBar).backgroundColor : '',
+            subPad: subRow ? parseFloat(getComputedStyle(subRow).paddingLeft) : -1,
+            inputPad: inputRow ? parseFloat(getComputedStyle(inputRow).paddingLeft) : -1,
+            cachePad: cacheRow ? parseFloat(getComputedStyle(cacheRow).paddingLeft) : -1,
+            outPad: outRow ? parseFloat(getComputedStyle(outRow).paddingLeft) : -1,
+            rowGap: parseFloat(getComputedStyle(container.querySelector('.usage-detail--percentages')!).rowGap),
+            rowStyles: Array.from(container.querySelectorAll<HTMLElement>('.usage-detail__row--interactive')).map(row => {
+              const style = getComputedStyle(row)
+              return { background: style.backgroundColor, border: style.borderTopStyle, minHeight: parseFloat(style.minHeight) }
+            })
+          }
+        })
+        expect(layout.outputColor).not.toBe('')
+        expect(layout.subagentColor).not.toBe('')
+        expect(layout.subagentColor).not.toBe(layout.outputColor)
+        expect(layout.inputPad).toBeGreaterThan(layout.subPad)
+        expect(layout.cachePad).toBeGreaterThan(layout.inputPad)
+        expect(layout.outPad).toBe(layout.inputPad)
+        expect(layout.rowGap).toBeLessThanOrEqual(1)
+        for (const row of layout.rowStyles) {
+          expect(row.background).toBe('rgba(0, 0, 0, 0)')
+          expect(row.border).toBe('none')
+          expect(row.minHeight).toBeLessThanOrEqual(24)
+        }
+
+        await subagentRow.hover()
+        const tip = detailTip('子代理')
+        await expect(tip).toBeVisible()
+        await expect(tip.locator('.usage-detail-tip__amount')).toHaveText('20,000 tokens')
+        await expect(tip).toContainText(/占总用量\s*20%/)
+        await expect(tip).toContainText('计算基数：100,000 tokens')
+        await expect(tip).toContainText('输入 Input')
+        await expect(tip).toContainText('18,000 tokens')
+        await expect(tip).toContainText('缓存命中')
+        await expect(tip).toContainText('12,000 tokens')
+        await expect(tip).toContainText('输出 Output')
+        await expect(tip).toContainText('2,000 tokens')
+        await expect(tip).toContainText('子代理总消耗（含子代理输入、缓存与输出），主代理输入与输出不含此项。')
+        await expectSideDetail(tip, dialog)
+
+        await subCacheRow.hover()
+        const cacheTip = detailTip('子代理 · 缓存命中')
+        await expect(cacheTip).toBeVisible()
+        await expect(cacheTip.locator('.usage-detail-tip__amount')).toHaveText('12,000 tokens')
+        await expect(cacheTip).toContainText(/占子代理输入\s*66\.7%/)
+        await expect(cacheTip).toContainText('计算基数：18,000 tokens')
+        await expectSideDetail(cacheTip, dialog)
+
+        const path = info.outputPath(`subagent-usage-detail-${tag}.png`)
+        await page.screenshot({ path, animations: 'disabled' })
+        await info.attach(`子代理独立配色与明细 ${tag}`, { path, contentType: 'image/png' })
+      }
+
+      for (const appearance of ['light', 'dark'] as const) {
+        await setAppearance(appearance)
+        await footer.locator('.turn-usage__trigger').click()
+        const turnDialog = page.getByRole('dialog', { name: '本次问答用量', exact: true })
+        await expect(turnDialog).toBeVisible()
+        await expectSubagentBreakdownRows(turnDialog, `turn-${appearance}`)
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+        await expect(turnDialog).toHaveCount(0)
+
+        await meter().locator('button').click()
+        const sessionDialog = popover()
+        await expect(sessionDialog).toBeVisible()
+        await expectSubagentBreakdownRows(sessionDialog, `session-${appearance}`)
+        await page.keyboard.press('Escape')
+        await page.keyboard.press('Escape')
+        await expect(sessionDialog).toHaveCount(0)
+      }
+
+      await app.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0]
+        window.setMinimumSize(520, 600)
+        window.setContentSize(560, 900)
+      })
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(560)
+      await footer.scrollIntoViewIfNeeded()
+      const narrowMetrics = await footer.evaluate(element => {
+        const row = element.getBoundingClientRect()
+        const scroll = element.closest('.work-conversation__scroll')!
+        const spans = Array.from(element.querySelectorAll<HTMLElement>('.turn-usage__text > span'))
+        const tops = spans.map(node => node.getBoundingClientRect().top)
+        const controls = Array.from(element.querySelectorAll<HTMLElement>('.turn-usage, .message__action')).map(node => node.getBoundingClientRect())
+        return {
+          lineSpread: Math.max(...tops) - Math.min(...tops),
+          rowOverflow: element.scrollWidth - element.clientWidth,
+          scrollOverflow: scroll.scrollWidth - scroll.clientWidth,
+          controlsInside: controls.every(rect => rect.left >= row.left - 1 && rect.right <= row.right + 1 && rect.bottom <= row.bottom + 1)
+        }
+      })
+      expect(narrowMetrics.lineSpread).toBeLessThanOrEqual(2)
+      expect(narrowMetrics.rowOverflow).toBeLessThanOrEqual(1)
+      expect(narrowMetrics.scrollOverflow).toBeLessThanOrEqual(1)
+      expect(narrowMetrics.controlsInside).toBe(true)
+    } finally {
+      await app.evaluate(({ BrowserWindow }, saved) => {
+        const window = BrowserWindow.getAllWindows()[0]
+        window.setMinimumSize(saved.minimum[0], saved.minimum[1])
         window.setContentSize(saved.content[0], saved.content[1])
       }, original)
       await page.keyboard.press('Escape'); await page.keyboard.press('Escape')

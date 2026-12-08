@@ -9,8 +9,9 @@
 <p>用插件扩展 Aether 的会话、工作区和界面，并调用平台已有的 AI、Agent、Skills、MCP 与知识库能力。本文对应 <code>apiVersion: 1</code>。如果你正在了解产品整体用法、模型接入或配置安全，可从顶部导航切换至 <a href="index.html">快速上手</a>、<a href="models-overview.html">模型</a>、<a href="config-hierarchy.html">配置</a> 或 <a href="ext-mcp.html">能力扩展</a>。</p>
 <p>Aether 使用一个默认界面。插件入口、会话、成果和工作区属于同一界面；本文的挂载位置不要求切换 Work 或 Code 模式。</p>
 <h2 id="get-started">开始使用</h2>
-<p>在「插件 → 开发模式」打开自己的插件目录，按需绑定会话和授权，修改后刷新即可调试。也可以在会话中添加 <code>@插件管理</code>，让 AI 从模板创建工程。</p>
+<p>从左侧主导航点<strong>「插件」</strong>，或通过顶部菜单<strong>「工具 → 插件 → 管理插件 / 新建插件… / 导入插件… / 插件开发」</strong>进入插件管理。插件页右上角提供<strong>「AI 创建」「开发模式」「导入」「新建插件」</strong>四个入口，点「AI 创建」会自动在当前对话插入 <code>@插件管理</code> 并基于当前会话工作区生成工程。</p>
 <ul>
+<li><strong>四步上手闭环</strong>：导入或新建插件 → 保存草稿并点击「发布并启用」→ 在「权限」页签按需授权 → 从对话 <code>@</code> 或对应界面挂载区域打开使用。</li>
 <li><a href="manifest.html">插件文件与清单</a>：三个文件的完整示例、工具输入输出、调试与导入。</li>
 <li><a href="permissions.html">权限</a>：声明权限、用户授权和适用范围。</li>
 <li><a href="platform.html#agents-example">Agent 示例</a>：启动任务、读取状态、取消与接续，以及可用的基础工具范围。</li>
@@ -89,7 +90,7 @@
 </code></pre>
 <p>上述示例需要在清单申请 <code>skills.read</code>，并由用户授权。</p>
 <h2 id="page-api">页面 API</h2>
-<p>以下接口用于 Aether 承载的 Webview 插件页面，包括开发预览和内置浏览器中的插件标签。</p>
+<p>以下接口用于 Aether 承载的 Webview 插件页面，包括开发预览和内置浏览器中的插件标签（在已打开的 Webview 插件页右上角或开发模式顶部栏点<strong>「在浏览器中打开」</strong>图标即可在内置浏览器中打开）。</p>
 <table>
 <thead>
 <tr>
@@ -189,7 +190,7 @@
 </tr>
 <tr>
 <td><a href="contributions.html#services">services</a></td>
-<td>插件服务，以及会话工作区入口中的运行状态与服务历史</td>
+<td>插件服务，显示于会话顶栏「更多工作区」中的实时「正在进行」列表，以及底部状态栏「进行中 / 消息」与「消息历史」托盘</td>
 </tr>
 <tr>
 <td><a href="events.html#hooks">hooks</a></td>

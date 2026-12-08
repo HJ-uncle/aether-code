@@ -29,7 +29,7 @@ import type { FinalResult } from '../src/shared/final-result'
 
 const caseRoot = join(root, '.e2e-tmp', 'default-image-model')
 const group = (dialog: Locator): Locator =>
-  dialog.getByRole('region', { name: '图像生成模型', exact: true })
+  dialog.getByRole('region', { name: '图像模型', exact: true })
 const row = (dialog: Locator, name: string): Locator =>
   group(dialog)
     .getByRole('group', { name: `模型 ${imageModel}`, exact: true })

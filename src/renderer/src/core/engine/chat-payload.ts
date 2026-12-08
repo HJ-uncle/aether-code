@@ -91,14 +91,30 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
   // 若先走工具分支就不会生成待应答项，UI 又会卡住
   const pending = normalizePending(payload)
   if (pending) {
-    const merged = mergePending(message.pending, pending)
-    const sameInteraction = message.pending?.toolCallId === merged.toolCallId
+    const existing = message.interactions ?? (message.pending ? [message.pending] : [])
+    const existingIndex = existing.findIndex(item => item.toolCallId === pending.toolCallId)
+    const previous = existingIndex >= 0 ? existing[existingIndex] : undefined
+    const mergedBase = mergePending(previous, pending)
+    const merged = {
+      ...mergedBase,
+      status: mergedBase.status ?? previous?.status ?? ('pending' as const),
+      ...(previous?.runId && !mergedBase.runId ? { runId: previous.runId } : {}),
+      ...(previous?.requestId && !mergedBase.requestId ? { requestId: previous.requestId } : {})
+    }
+    const interactions = existingIndex >= 0
+      ? existing.map((item, index) => (index === existingIndex ? merged : item))
+      : [...existing, merged]
+    const nextPending = interactions.find(item => item.status !== 'answered') ?? merged
+    const sameInteraction = existingIndex >= 0
     const items = [...message.items]
     if (!sameInteraction) items.push({ kind: 'interaction' })
     return {
       ...message,
-      pending: merged,
+      interactions,
+      pending: nextPending,
       items,
+      tools: message.tools.map(tool => tool.id === merged.toolCallId
+        ? { ...tool, state: 'waiting' as const, hidden: tool.name === 'ask_user' ? true : tool.hidden } : tool),
       // 换了新的交互时清掉上一次的应答回显
       answered: sameInteraction ? message.answered : undefined
     }
@@ -123,8 +139,9 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
     const normalized = normalizeTool(raw)
     const tools = [...message.tools]
     const index = normalized.id ? tools.findIndex((tool) => tool.id === normalized.id) : -1
-    // ask_user 的呈现交给交互卡片，工具条目只做占位（保持 id 可被后续帧命中）
-    const hidden = normalized.name === 'ask_user' ? { hidden: true } : {}
+    // A fresh invocation can follow the durable answered run before that run
+    // frame reaches the renderer. Restore its receipt without waiting for it.
+    const hidden = { hidden: normalized.name === 'ask_user' ? true : undefined }
 
     if (kind === 'start') {
       const items = [...message.items]

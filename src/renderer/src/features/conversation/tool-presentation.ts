@@ -61,7 +61,7 @@ export function imageProcessOutcome(tools: readonly ToolActivity[], batch?: Imag
 }
 
 /** Image receipts retain their preview renderer inside the process disclosure;
- * only ongoing collaboration and persistent commands need standalone cards. */
+ * commands stay in chronological order inside the process rather than detaching below it. */
 export function sessionToolKind(tool: ToolActivity): SessionToolKind {
   // A live supplement receipt confirms queued input; only a real invocation
   // supplies the child identity and result needed for a separate agent card.
@@ -72,11 +72,10 @@ export function sessionToolKind(tool: ToolActivity): SessionToolKind {
   return 'compact'
 }
 
-export function isSessionStandaloneTool(tool: ToolActivity, turnRunning = true): boolean {
-  const kind = sessionToolKind(tool)
-  // Once the owning turn settles, command outcomes are process evidence.
-  // Keeping them standalone bypasses the user's collapsed process disclosure.
-  return kind === 'subagent' || kind === 'command' && turnRunning
+export function isSessionStandaloneTool(tool: ToolActivity, _turnRunning = true): boolean {
+  // Keep foreground and background commands inside the chronological process timeline
+  // while a turn is running or waiting so completed commands never detach below later steps.
+  return sessionToolKind(tool) === 'subagent'
 }
 
 /** Parent aggregation is valid only when the receipt names this child as its producer. */

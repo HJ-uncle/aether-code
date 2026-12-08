@@ -254,8 +254,13 @@
   padding: 6px 14px 2px;
   gap: 6px;
 }
+/* The first row of a docked question is the first thing the eye lands on after a
+   capsule switch, so it gets more air above it than the gaps between rows. Single
+   questions lead with the legend and multi-question batches lead with the
+   navigation, and both must start at the same inset or the title jumps when the
+   batch shape changes. */
 .work-question--docked .work-question__navigation {
-  padding: 4px 14px 6px;
+  padding: 10px 14px 6px;
 }
 .work-pending--docked .work-question--docked .work-permission__segments {
   gap: 6px;
@@ -289,7 +294,7 @@
   box-shadow: none;
 }
 .work-pending--docked .work-question--docked legend {
-  padding: 6px 14px 6px;
+  padding: 10px 14px 6px;
   font-size: 13px;
   line-height: 1.45;
 }
@@ -325,6 +330,16 @@
 .work-question--docked .work-question__options--pills .work-question__option {
   align-items: center;
   padding: 5px 11px;
+}
+.work-question--docked .work-question__options--pills .work-question__option-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 6px;
+}
+.work-question--docked .work-question__options--pills .work-question__option small {
+  font-size: 11px;
+  line-height: 1.4;
 }
 .work-question--docked .work-question__option + .work-question__option::before {
   display: none;

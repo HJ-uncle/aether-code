@@ -1,17 +1,26 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li><code>safe</code>、<code>standard</code>、<code>full-access</code> 三档安全模式与不可绕过红线</li>
-    <li>8 步命令安全判定顺序与 <code>standard</code> 模式下的规则降级机制</li>
-    <li><code>.ae/rules/*.json</code> 真实字段结构、规模限制、启动自检与最严聚合</li>
-    <li><code>NetworkPolicy</code>、<code>webFetch</code> 网络访问控制与策略 Dry-Run 预检</li>
+    <li>三档会话安全模式的界面切换路径、全局默认配置与优先级</li>
+    <li>不可绕过的安全红线，以及命令安全 8 步完整判定顺序</li>
+    <li><code>.ae/rules/*.json</code> 项目规则写法、规模上限、启动自检与聚合原则</li>
+    <li><code>NetworkPolicy</code> 生效边界与 <code>config/security.json</code> 的 <code>webFetch</code> 配置</li>
   </ul>
 </div>
 
-<p>Aether 采用「会话安全模式 + 命令策略引擎 + 网络访问策略」三层防线约束 AI 工具调用。日常开发可在不同会话按需切换审批严格度，同时用声明式规则与硬边界挡住高危删除、命令注入与内网探测。</p>
+<p>Aether 用「会话安全模式 + 命令策略引擎 + 网络访问策略」三层防线保护本地代码与系统环境。你可以按仓库可信度在界面随时切换审批严格度，也能通过配置文件与声明式规则统一收紧默认边界。</p>
 
-<h2 id="security-modes">三档会话安全模式</h2>
-<p>每个会话都可以按仓库可信度与任务风险独立切换安全模式，默认值为 <code>standard</code>（家庭子账号强制锁定 <code>safe</code>，不可放宽）：</p>
+<h2 id="security-modes">三档会话安全模式与切换方式</h2>
+<p>每个会话都可以独立选择安全模式，系统内置默认值为 <code>standard</code>（标准）。桌面端同时提供「当前会话即时切换」与「全局默认配置」两种入口：</p>
+<ul>
+  <li><strong>界面切换（仅影响当前会话，立即生效）</strong>：在对话输入框底部点击「访问权限」下拉框（或点齿轮图标进入「对话偏好 → 安全模式」），也可在「设置 → 高级 → 安全 → 会话安全模式」切换。</li>
+  <li><strong>配置文件 / 环境变量（设全局默认，需重启引擎生效）</strong>：在 <code>~/.aether/aether.json</code> 写入 <code>defaultSecurityMode</code>，或设置启动环境变量 <code>DEFAULT_SECURITY_MODE</code>（支持 <code>safe</code> / <code>standard</code> / <code>full-access</code>，拼写无效时自动回退为 <code>safe</code>）。</li>
+  <li><strong>优先级</strong>：当前会话在界面手动选择的模式高于全局默认配置；家庭子账号始终强制锁定 <code>safe</code>，任何入口都不可放宽。</li>
+</ul>
+
+<pre><code class="language-json">{
+  "defaultSecurityMode": "standard"
+}</code></pre>
 
 <table>
   <thead>
@@ -25,14 +34,14 @@
   <tbody>
     <tr>
       <td class="nowrap"><code>safe</code><span class="cell-sub">安全</span></td>
-      <td>严格限制在绑定工作区内；命中 <code>deny</code> 直接拒绝，未知命令人工审批；28 类宿主脚本解释器受保护，规则无法弱化为自动放行</td>
+      <td>严格限制在绑定工作区内；命中 <code>deny</code> 直接拒绝，未知命令人工审批；29 类宿主脚本解释器受保护，规则无法弱化为自动放行</td>
       <td>拦截未受隔离的外部扩展；强制开启 <code>blockPrivateIP</code> 拦截内网 SSRF</td>
       <td>审查陌生代码库、处理高敏感资产或家庭子账号场景</td>
     </tr>
     <tr>
       <td class="nowrap"><code>standard</code><span class="cell-sub">标准，默认</span></td>
       <td>常规工作区读写与安全命令放行；命中规则时自动柔和降级（<code>deny</code> 转为人工审批 <code>ask</code>，<code>ask</code> 提升为 <code>allow</code>），命令注入特征触发 <code>ask</code></td>
-      <td>按已授权的规则与网络策略放行受控扩展</td>
+      <td>按已授权的规则与网络策略放行受控扩展；<code>blockPrivateIP</code> 默认不强制拦截</td>
       <td>日常功能开发、问题排查与文档协作</td>
     </tr>
     <tr>
@@ -54,19 +63,24 @@
 </div>
 
 <h2 id="evaluation-order">命令安全 8 步判定顺序</h2>
-<p>每当 AI 准备执行终端或工具命令时，策略引擎严格按以下顺序逐级判定：</p>
+<p>每当 AI 准备执行终端或工具命令时，策略引擎按以下 8 步自上而下依次判定，命中即返回结果并写入审计：</p>
 <ol>
-  <li><strong>不可绕过硬删除拦截</strong>：检测到永久删除类命令或内联删除脚本时直接拒绝；</li>
-  <li><strong>已人工审批放行</strong>：本条指令已获用户显式确认时直接执行；</li>
-  <li><strong><code>full-access</code> 自动放行</strong>：直接执行并照常记入审计日志；</li>
-  <li><strong>命令注入特征扫描</strong>：发现管道注入或异常拼接时，<code>safe</code> 模式直接 <code>deny</code>，<code>standard</code> 模式转为 <code>ask</code>；</li>
-  <li><strong>数据库与项目规则聚合</strong>：汇总全局数据库规则（内置 20 条默认规则，支持在「设置 → 高级 → 安全」编辑、删除或重置）与受信任仓库的 <code>.ae/rules/*.json</code>；在 <code>standard</code> 模式下执行 <code>deny → ask</code>、<code>ask → allow</code> 的柔和降级；</li>
-  <li><strong><code>safe</code> 模式解释器防护</strong>：针对 28 类宿主脚本解释器（如直接调用 Shell / Python / Node / PowerShell 执行任意代码）强制阻断自动放行；</li>
-  <li><strong>路径越界与默认兜底</strong>：校验工作区根目录边界，未命中任何放行规则的未知命令在 <code>safe</code> 模式下要求审批。</li>
+  <li><strong>不可绕过硬删除拦截</strong>：检测到永久删除类命令、<code>git clean</code> 或脚本内联删除调用时，全模式直接拒绝；</li>
+  <li><strong>已人工审批放行</strong>：本条工具调用或相同命令已在本会话获用户显式确认时直接放行；</li>
+  <li><strong><code>full-access</code> 自动放行</strong>：当前会话处于完全访问模式时跳过后续策略检查，直接执行并记入审计；</li>
+  <li><strong>命令注入特征扫描</strong>：发现管道注入或异常元字符拼接时，<code>safe</code> 模式直接 <code>deny</code>（后台解释器启动除外），<code>standard</code> 模式降级为 <code>ask</code>；</li>
+  <li><strong>数据库与项目规则聚合</strong>：汇总全局数据库规则（内置 <strong>21 条</strong>默认规则）与受信任项目的 <code>.ae/rules/*.json</code>，按最严优先归并，并在 <code>standard</code> 模式下执行 <code>deny → ask</code>、<code>ask → allow</code> 降级；</li>
+  <li><strong><code>safe</code> 模式宿主解释器防护</strong>：针对 <strong>29 类</strong>宿主脚本解释器与包执行器（如 Shell、Python、Node、PowerShell）强制逐次 <code>ask</code> 确认，阻止 <code>allow</code> 规则弱化防护；</li>
+  <li><strong>路径穿越检测</strong>：扫描参数中指向工作区外的路径穿越片段，<code>safe</code> 模式触发 <code>ask</code> 人工确认，<code>standard</code> 模式放行；</li>
+  <li><strong>剩余数据库规则与默认兜底</strong>：未命中上述规则时按优先级补查数据库规则，仍无命中则在 <code>safe</code> 模式下默认 <code>ask</code>、在 <code>standard</code> 模式下默认 <code>allow</code>。</li>
 </ol>
 
-<h2 id="policy-rules">项目级与全局策略规则（.ae/rules/*.json）</h2>
-<p>除全局数据库策略（可在「设置 → 高级 → 安全」直接维护并一键执行 <strong>Dry-Run 预检</strong>，查看命中的规则、硬边界与最终决策而不写审计日志）外，受信任仓库可在 <code>.ae/rules/*.json</code> 中声明项目专属命令规则。</p>
+<h2 id="policy-rules">全局策略与项目级规则（.ae/rules）</h2>
+<p>命令策略由「全局数据库规则」与「项目级规则文件」共同构成。两者的维护方式分工明确，适用场景不同：</p>
+<ul>
+  <li><strong>桌面界面维护全局规则</strong>：打开「设置 → 高级 → 安全 → 策略规则」，可搜索、按动作筛选、修改已有规则动作（<code>allow</code> / <code>ask</code> / <code>deny</code>）、启停开关、查看详情、删除规则，或点击右上角「恢复默认规则」还原 21 条内置规则（界面修改立即生效，暂不支持在界面新增规则或试算预检）。</li>
+  <li><strong>项目文件新增自定义规则</strong>：在受信任代码仓库中创建 <code>.ae/rules/*.json</code>（例如 <code>.ae/rules/team.json</code>）编写项目专属规则，重启引擎或在项目重新加载规则时生效。</li>
+</ul>
 
 <h3 id="rules-loading-limits">加载前置条件与规模限制</h3>
 <table>
@@ -96,9 +110,9 @@
   </tbody>
 </table>
 
-<h3 id="rules-self-test">规则真实字段与启动自检机制</h3>
-<p>每条规则通过 <code>command</code>（默认 <code>*</code>，或单个命令名）、<code>commandPrefix</code> 或 <code>commands</code> 锁定目标程序，再用可选正则 <code>argPattern</code> 匹配参数，并按整数 <code>priority</code>（<code>-10000..10000</code>，默认 <code>100</code>）排序。</p>
-<p>若规则声明了 <code>match</code>（应当命中正例）或 <code>notMatch</code>（不应当命中反例），引擎会在加载期执行自检；只要任一样例与实际匹配结果不符，该规则会被拒绝并记录诊断，避免写错正则误伤正常命令。</p>
+<h3 id="rules-self-test">规则字段与启动自检机制</h3>
+<p>每条规则用 <code>command</code>（默认 <code>*</code>，或单个命令名）、<code>commandPrefix</code> 或 <code>commands</code> 锁定目标程序，用可选正则 <code>argPattern</code> 匹配参数，并按整数 <code>priority</code>（<code>-10000..10000</code>，默认 <code>100</code>）升序排列。</p>
+<p>若规则提供 <code>match</code>（应当命中的正例）或 <code>notMatch</code>（不应当命中的反例），引擎会在加载时自动自检；任一样例不符合预期即拒绝加载该规则并记录诊断，避免写错正则误伤正常命令。</p>
 
 <pre><code class="language-json">{
   "version": 1,
@@ -146,16 +160,29 @@
 <ul>
   <li>任一层级命中 <code>deny</code> 时，最终动作即为 <code>deny</code>（<code>standard</code> 模式下随后统一降级为 <code>ask</code> 弹窗确认，而 <code>safe</code> 模式直接阻断）；</li>
   <li>无 <code>deny</code> 命中时，只要任一层级要求 <code>ask</code>，即按 <code>ask</code> 处理（在 <code>safe</code> 模式下要求确认）；</li>
-  <li>只有全部命中规则均允许、且未触犯硬删除与解释器防护时，命令才会自动执行。</li>
+  <li>只有全部命中规则均允许、且未触犯硬删除与 29 类解释器防护时，命令才会自动执行。</li>
 </ul>
 
 <div class="callout">
-  <p class="callout__title">排查规则未生效的四个核对点</p>
-  <p>1）确认 <code>projectConfigMode</code> 为 <code>trusted</code>；2）用「设置 → 高级 → 安全」的 <strong>Dry-Run 预检</strong>输入目标命令，查看 <code>matchedRules</code> 与 <code>hardBoundary</code>；3）检查 <code>match</code> / <code>notMatch</code> 自检是否通过；4）核对当前会话处于 <code>safe</code> 还是会柔和降级的 <code>standard</code> 模式。</p>
+  <p class="callout__title">排查项目规则未生效的四个核对点</p>
+  <p>1）确认 <code>projectConfigMode</code> 已设为 <code>trusted</code>；2）在「设置 → 基础 → 引擎管理 → 查看配置与来源」核对规则文件是否已加载或存在诊断报错；3）检查 <code>match</code> / <code>notMatch</code> 自检样例是否通过；4）核对当前会话处于 <code>safe</code> 还是会柔和降级的 <code>standard</code> 模式。</p>
 </div>
 
-<h2 id="network-policy">网络访问策略（NetworkPolicy 与 webFetch）</h2>
-<p>出站网络访问由两套互补机制保护：一是数据库托管的 <code>NetworkPolicy</code>（无环境变量覆盖入口，<code>full-access</code> 会话跳过），二是外链抓取配置 <code>config/security.json</code> 中的 <code>webFetch</code> 选项：</p>
+<h2 id="network-policy">网络访问策略与 webFetch 配置</h2>
+<p>出站网络请求由两套互补机制保护：一是数据库托管的 <code>NetworkPolicy</code>（由管理员控制台或服务端管理接口维护，无环境变量覆盖入口，<code>full-access</code> 会话跳过），二是引擎工作目录下 <code>config/security.json</code> 中的 <code>webFetch</code> 配置。</p>
+<p>当前桌面端设置页暂不提供 <code>NetworkPolicy</code> 或 <code>webFetch</code> 的图形编辑界面。若需调整外链抓取开关或域名黑白名单，可由管理员在服务端统一配置，或在引擎工作目录创建 <code>config/security.json</code>（修改后重启引擎生效）：</p>
+
+<pre><code class="language-json">{
+  "webFetch": {
+    "enabled": true,
+    "allowListEnabled": false,
+    "allowList": ["docs.example.com"],
+    "blockListEnabled": true,
+    "blockList": ["localhost", "127.0.0.1", "10.", "172.16.", "192.168.", "::1"],
+    "allowedProtocols": ["https:", "http:"],
+    "maxContentLength": 50000
+  }
+}</code></pre>
 
 <table>
   <thead>
@@ -184,17 +211,17 @@
     <tr>
       <td class="nowrap"><code>blockPrivateIP</code></td>
       <td><code>true</code></td>
-      <td>内置完整 IPv4 / IPv6 私有与环回网段拦截（防范 SSRF）；非 <code>standard</code> / <code>safe</code> 模式下强制生效</td>
+      <td>内置 IPv4 / IPv6 私有与环回网段拦截（防范 SSRF）；<strong>仅在「安全」（<code>safe</code>）模式下强制生效</strong>，<code>standard</code> 默认不强制拦截，<code>full-access</code> 跳过网络策略校验</td>
     </tr>
     <tr>
-      <td class="nowrap">DNS 缓存与请求上限</td>
+      <td class="nowrap">DNS 缓存与上限</td>
       <td>TTL <strong>300 秒</strong></td>
       <td>单次响应体积上限 <strong>5 MiB</strong>（<code>maxResponseBytes</code>），请求超时上限 <strong>30 秒</strong>（<code>timeoutMs</code>）</td>
     </tr>
     <tr>
       <td class="nowrap"><code>webFetch</code> 配置</td>
       <td>正文上限 <strong>50,000</strong> 字符</td>
-      <td>在 <code>config/security.json</code> 中可单独开关 <code>enabled</code>、黑白名单与 <code>maxContentLength</code></td>
+      <td>在 <code>config/security.json</code> 中可单独调整 <code>enabled</code>、黑白名单与 <code>maxContentLength</code></td>
     </tr>
   </tbody>
 </table>

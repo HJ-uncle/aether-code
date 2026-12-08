@@ -162,3 +162,34 @@ test('窄窗口收拢菜单且内容不裁切，帮助关于读取真实诊断',
   await expect(about).not.toContainText('127.0.0.1')
   await windowSize(1440)
 })
+
+test('帮助菜单合并为单一「文档中心」入口并打开离线文档首页', async () => {
+  await page.locator('.menu-bar__menus').getByRole('button', { name: '帮助', exact: true }).click()
+  const helpMenu = page.getByRole('menu', { name: '帮助', exact: true })
+  await expect(helpMenu.getByRole('menuitem', { name: '文档中心', exact: true })).toBeVisible()
+  await expect(helpMenu.getByRole('menuitem', { name: '用户指南', exact: true })).toHaveCount(0)
+  await expect(helpMenu.getByRole('menuitem', { name: '插件 API 文档', exact: true })).toHaveCount(0)
+
+  await app!.evaluate(({ shell }) => {
+    const state = globalThis as { __origOpenPath?: typeof shell.openPath; __openedPaths?: string[] }
+    state.__origOpenPath = shell.openPath.bind(shell)
+    state.__openedPaths = []
+    shell.openPath = async (target: string) => {
+      state.__openedPaths!.push(target)
+      return ''
+    }
+  })
+  try {
+    await helpMenu.getByRole('menuitem', { name: '文档中心', exact: true }).click()
+    await expect(page.getByText('已在系统浏览器中打开文档中心。', { exact: true })).toBeVisible()
+    const openedPaths = await app!.evaluate(() => (globalThis as { __openedPaths?: string[] }).__openedPaths ?? [])
+    expect(openedPaths).toEqual([join(root, 'docs', 'plugin-api', 'dist', 'index.html')])
+  } finally {
+    await app!.evaluate(({ shell }) => {
+      const state = globalThis as { __origOpenPath?: typeof shell.openPath; __openedPaths?: string[] }
+      if (state.__origOpenPath) shell.openPath = state.__origOpenPath
+      delete state.__origOpenPath
+      delete state.__openedPaths
+    })
+  }
+})

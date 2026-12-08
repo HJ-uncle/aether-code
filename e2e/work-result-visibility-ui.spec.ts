@@ -213,6 +213,13 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     transition('waiting'); await expect(work().locator('.work-task-heading__actions')).toContainText('待处理')
     await expect(card(run)).toHaveCount(0); await expect(card(old)).toBeVisible()
     await expect(taskList(run)).toBeVisible()
+    const todos = taskList(run).locator('.work-progress-panel__todos')
+    await expect(todos).toBeHidden()
+    await expect(taskList(run).getByLabel('当前步骤', { exact: true })).toBeVisible()
+    await taskList(run).getByRole('button', { name: /任务清单/ }).click()
+    await expect(todos).toBeVisible()
+    await expect(taskList(run).getByLabel('当前步骤', { exact: true })).toHaveCount(0)
+    await expect(todos.locator('li')).toHaveCount(2)
     transition('running'); await expect(work().locator('.work-task-heading__actions')).toContainText('进行中')
     await expect(card(run)).toHaveCount(0)
     transition('succeeded'); await expect(card(run)).toBeVisible(); await expect(card(old)).toBeVisible()
@@ -299,6 +306,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
       if (await page.locator('html').getAttribute('data-appearance') !== theme) {
         await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+        await page.getByRole('menuitem', { name: /^打开设置/ }).click()
         const settings = page.getByRole('dialog', { name: '设置', exact: true })
         await settings.getByRole('tab', { name: '外观', exact: true }).click()
         await settings.getByRole('group', { name: '主题', exact: true }).getByRole('radio', { name: theme === 'dark' ? '深色' : '浅色', exact: true }).click()
@@ -369,7 +377,10 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     const originalAppearance = await page.locator('html').getAttribute('data-appearance')
     try {
       for (const appearance of ['light', 'dark'] as const) {
+        await app!.evaluate(({ BrowserWindow }, zoom) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(zoom), originalZoom)
+        await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(nativeScale, 5)
         await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+        await page.getByRole('menuitem', { name: /^打开设置/ }).click()
         const settings = page.getByRole('dialog', { name: '设置', exact: true })
         await settings.getByRole('tab', { name: '外观', exact: true }).click()
         await settings.getByRole('radio', { name: appearance === 'dark' ? '深色' : '浅色', exact: true }).click()
@@ -428,6 +439,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
       await app!.evaluate(({ BrowserWindow }, zoom) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(zoom), originalZoom)
       if (await page.locator('html').getAttribute('data-appearance') !== originalAppearance) {
         await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+        await page.getByRole('menuitem', { name: /^打开设置/ }).click()
         const settings = page.getByRole('dialog', { name: '设置', exact: true })
         await settings.getByRole('tab', { name: '外观', exact: true }).click()
         await settings.getByRole('radio', { name: originalAppearance === 'dark' ? '深色' : '浅色', exact: true }).click()

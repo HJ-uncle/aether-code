@@ -418,48 +418,72 @@ export function PermissionCard({
       </div>
     )
   }
+  const inlineDockedCommandBar = docked && commands.length === 1 && pages.length > 0
+  const detailBar = pages.length ? (
+    <div className="work-permission__detailbar" role="group" aria-label="配置详情">
+      <div className="work-permission__segments">
+        {pages.map((page) => (
+          <button
+            type="button"
+            key={page.id}
+            aria-label={page.label}
+            aria-expanded={activePage === page.id}
+            aria-controls={panelId}
+            className={activePage === page.id ? 'is-selected' : ''}
+            onClick={() => selectPage(page.id)}
+          >
+            {page.label}
+            {page.count !== undefined ? (
+              <span aria-hidden="true">{page.count}</span>
+            ) : null}
+          </button>
+        ))}
+      </div>
+      {rawButton}
+    </div>
+  ) : null
   const headingTitle = dockedSourceConflict ? `源码冲突 · ${presentation.title}` : presentation.title
   return (
     <div
       className={`work-permission${docked ? ' work-permission--docked' : ''}`}
       aria-labelledby={titleId}
     >
-      <header
-        className={`work-permission__header${presentation.destructive ? ' is-destructive' : ''}`}
-      >
-        <Icon
-          name={
-            dockedSourceConflict
-              ? 'alert-circle'
-              : presentation.destructive
-                ? 'trash'
-                : /^agent_(?:do_)?/.test(pending.toolName)
-                  ? 'account-outline'
-                  : presentation.kind === 'plugin'
-                    ? 'extensions'
-                    : presentation.kind === 'management'
-                      ? pending.toolName.startsWith('knowledge_')
-                        ? 'book-open'
-                        : pending.toolName.startsWith('skill_')
-                          ? 'package-variant-closed'
-                          : pending.toolName.startsWith('cron_')
-                            ? 'clock-outline'
-                            : pending.toolName.startsWith('mcp_')
-                              ? 'plug'
-                              : 'extensions'
-                      : 'shield'
-          }
-          size={18}
-        />
-        <h3 id={titleId}>{headingTitle}</h3>
-        {inlineDockedReason ? (
-          <p
-            className={`work-permission__reason${dockedSourceConflict || presentation.destructive ? ' work-permission__reason--neutral' : ''}`}
-            title={reasonText}
-          >
-            {reasonText}
-          </p>
-        ) : null}
+      <header className={`work-permission__header${presentation.destructive ? ' is-destructive' : ''}`}>
+        <div className="work-permission__header-main">
+          <Icon
+            name={
+              dockedSourceConflict
+                ? 'alert-circle'
+                : presentation.destructive
+                  ? 'trash'
+                  : /^agent_(?:do_)?/.test(pending.toolName)
+                    ? 'account-outline'
+                    : presentation.kind === 'plugin'
+                      ? 'extensions'
+                      : presentation.kind === 'management'
+                        ? pending.toolName.startsWith('knowledge_')
+                          ? 'book-open'
+                          : pending.toolName.startsWith('skill_')
+                            ? 'package-variant-closed'
+                            : pending.toolName.startsWith('cron_')
+                              ? 'clock-outline'
+                              : pending.toolName.startsWith('mcp_')
+                                ? 'plug'
+                                : 'extensions'
+                        : 'shield'
+            }
+            size={18}
+          />
+          <h3 id={titleId}>{headingTitle}</h3>
+          {inlineDockedReason ? (
+            <p
+              className={`work-permission__reason${dockedSourceConflict || presentation.destructive ? ' work-permission__reason--neutral' : ''}`}
+              title={reasonText}
+            >
+              {reasonText}
+            </p>
+          ) : null}
+        </div>
         {!pages.length ? rawButton : null}
       </header>
       {hasOverview ? (
@@ -468,7 +492,7 @@ export function PermissionCard({
             <p className="work-permission__summary">{presentation.summary}</p>
           ) : null}
           {description ? <p className="work-permission__description">{description.value}</p> : null}
-          {fields.length ? (
+          {!inlineDockedCommandBar && fields.length ? (
             <dl className={`work-permission__fields${inlineDockedFields ? ' work-permission__fields--inline' : ''}`}>
               {fields.map((field, index) => (
                 <div className="work-permission__field" key={field.label + index}>
@@ -501,39 +525,38 @@ export function PermissionCard({
           {!inlineDockedReason && reasonText ? (
             <p className="work-permission__reason">{reasonText}</p>
           ) : null}
-          {commands.map((section) => (
-            <pre className="work-permission__command" aria-label={section.label} key={section.id}>
-              {section.text}
-            </pre>
-          ))}
+          {inlineDockedCommandBar ? (
+            <div className="work-permission__command-bar">
+              <pre className="work-permission__command" aria-label={commands[0].label}>
+                {commands[0].text}
+              </pre>
+              {detailBar}
+            </div>
+          ) : (
+            commands.map((section) => (
+              <pre className="work-permission__command" aria-label={section.label} key={section.id}>
+                {section.text}
+              </pre>
+            ))
+          )}
+          {inlineDockedCommandBar && fields.length ? (
+            <dl className={`work-permission__fields work-permission__fields--command-meta${inlineDockedFields ? ' work-permission__fields--inline' : ''}`}>
+              {fields.map((field, index) => (
+                <div className="work-permission__field" key={field.label + index}>
+                  <dt>{field.label}</dt>
+                  <dd>
+                    <span>{field.label === '模型' ? modelLabel(field.value) : field.value}</span>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
         </div>
       ) : null}
 
-      {pages.length || activePage === 'raw' ? (
+      {(!inlineDockedCommandBar && pages.length) || (activePage && (currentPage || activePage === 'raw')) ? (
         <div className="work-permission__inspector">
-          {pages.length ? (
-            <div className="work-permission__detailbar" role="group" aria-label="配置详情">
-              <div className="work-permission__segments">
-                {pages.map((page) => (
-                  <button
-                    type="button"
-                    key={page.id}
-                    aria-label={page.label}
-                    aria-expanded={activePage === page.id}
-                    aria-controls={panelId}
-                    className={activePage === page.id ? 'is-selected' : ''}
-                    onClick={() => selectPage(page.id)}
-                  >
-                    {page.label}
-                    {page.count !== undefined ? (
-                      <span aria-hidden="true">{page.count}</span>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-              {rawButton}
-            </div>
-          ) : null}
+          {!inlineDockedCommandBar ? detailBar : null}
           {activePage && (currentPage || activePage === 'raw') ? (
             <div
               ref={panel}

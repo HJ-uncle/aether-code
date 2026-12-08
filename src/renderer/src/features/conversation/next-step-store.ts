@@ -2,12 +2,12 @@ import { useSyncExternalStore } from 'react'
 import { utilityChat } from '@renderer/core/engine/utility-chat'
 import { getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { getModelState } from '@renderer/core/engine/model-store'
+import { resolveUtilityChatModel } from '@renderer/core/engine/model-selection'
 import type { EngineRequestInput } from '@shared/ipc'
 import {
   buildNextStepUserPrompt,
   NEXT_STEP_SYSTEM_PROMPT,
   parseNextStepRecommendationsStrict,
-  resolveRecommendationUtilityModel,
   type NextStepRecommendation,
   type NextStepRecommendationContext
 } from './next-step-recommendations'
@@ -259,7 +259,7 @@ export function requestNextStepRecommendations(
   const flightKey = `${scopeKey}:${answerKey}`
   const run = (async () => {
     const requestEpoch = getEngineSource()
-    const model = resolveRecommendationUtilityModel(getModelState(), [
+    const model = resolveUtilityChatModel(getModelState(), [
       params.utilityModel,
       params.sessionModel,
       params.defaultModel

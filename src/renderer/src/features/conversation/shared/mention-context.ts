@@ -246,6 +246,17 @@ function locateMentions(
   return located
 }
 
+export function textWithoutMentionChips(text: string, mentions: readonly Mention[]): string {
+  let cursor = 0
+  const parts: string[] = []
+  for (const { start, end } of locateMentions(text, mentions, true)) {
+    parts.push(text.slice(cursor, start))
+    cursor = end
+  }
+  parts.push(text.slice(cursor))
+  return parts.join(' ')
+}
+
 /**
  * 组装最终发送文本：正文里的标签原位替换成原数据，末尾挂一行机器数据注释。
  *

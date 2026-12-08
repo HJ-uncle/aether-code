@@ -9,6 +9,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
+import { SESSION_TITLE_SYSTEM_PROMPT } from '../src/renderer/src/features/sessions/task-title'
 
 interface SessionStore {
   history: EngineHistoryRow[]
@@ -33,6 +34,7 @@ const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'conversation-fork-token', modelId = 'fork-test-model', workspaceRoot = '/remote/fork-workspace'
 const errors: string[] = []
 const forkCalls: Array<Record<string, unknown>> = []
+const titleRequests: Array<Record<string, unknown>> = []
 const sessions = new Map<string, SessionStore>()
 let nextRun = 0
 let app: ElectronApplication | undefined, page: Page, fixture = ''
@@ -69,6 +71,14 @@ const server = createServer((request, response) => { void (async () => {
   for await (const chunk of request) raw += chunk.toString()
   const parsed: unknown = raw ? JSON.parse(raw) : {}
   const input = record(parsed) ? parsed : {}
+
+  if (path === '/api/v1/utility/chat' && request.method === 'POST') {
+    if (input.systemPrompt === SESSION_TITLE_SYSTEM_PROMPT) {
+      titleRequests.push(input)
+      response.end(envelope({ text: '第一轮问题' }))
+    } else response.end(envelope({ text: '[]' }))
+    return
+  }
 
   if (path === '/api/v1/conversation/fork' && request.method === 'POST') {
     forkCalls.push(input)
@@ -406,6 +416,7 @@ test('forks from an earlier assistant reply without mutating source, and allows 
   await work().getByRole('textbox', { name: '任务目标', exact: true }).fill('第一轮问题')
   await work().getByRole('button', { name: '开始任务', exact: true }).click()
   await expect(conversation()).toContainText('REPLY_FOR_第一轮问题', { timeout: 20_000 })
+  await expect.poll(() => titleRequests.map(request => request.userPrompt)).toEqual(['第一轮问题'])
 
   const composer = conversation().getByRole('textbox', { name: '继续对话', exact: true })
   await composer.fill('第二轮问题')
@@ -512,4 +523,5 @@ test('forks from an earlier assistant reply without mutating source, and allows 
   await expect(missingOriginChip).toBeDisabled()
   await expect(conversation().locator('.work-fork-divider')).toContainText('以上继承自「第一轮问题」（已删除），以下为本分支对话')
   await expect(conversation().locator('.work-fork-divider__link')).toHaveCount(0)
+  expect(titleRequests.map(request => request.userPrompt)).toEqual(['第一轮问题'])
 })

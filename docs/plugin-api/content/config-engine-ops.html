@@ -1,55 +1,57 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>本地内置引擎与远端引擎切换、离线 <code>.tgz</code> 运行包校验与热切换规则</li>
+    <li>本地内置引擎与远端连接切换，以及「高级设置」内的离线 <code>.tgz</code> 运行包管理</li>
     <li>Windows 内置工具链兜底、托管 FFmpeg 与本机配置/日志目录速查</li>
-    <li>引擎监控、14 项 RBAC 管理员控制台、告警阈值与工具并发池调优</li>
-    <li>GPU 5 秒启动哨兵自动降级、策略 Dry-Run、归档维护与 <code>admin-cli</code> 命令</li>
+    <li>「引擎监控」按需采样、独立「管理后台」入口与 14 项 RBAC 运维能力</li>
+    <li>GPU 5 秒哨兵与「清除回退记录」、诊断日志入口及 <code>admin-cli</code> 命令用法</li>
   </ul>
 </div>
 
-<p>Aether 桌面端内置一套完整的本地引擎宿主，同时也支持连接团队自建的远端引擎。本页涵盖引擎部署切换、运行包升级、本机数据路径、资源监控、图形容错恢复以及离线运维工具。</p>
+<p>Aether 桌面端内置本地引擎宿主，也支持连接团队自建的远端引擎。本页整理引擎切换、离线运行包升级、本机数据路径、监控与管理后台、图形容错以及服务端离线运维命令的完整操作指引。</p>
 
 <h2 id="engine-switch-and-runtime">内置引擎、远端连接与运行包切换</h2>
-<p>在「设置 → 基础 → 引擎管理」中，你可以按使用场景在本地内置模式与远端连接模式之间自由切换：</p>
+<p>打开「设置 → 基础 → 引擎管理」，在「连接设置」区可在「本机引擎（推荐）」与「连接其他引擎」之间切换；在「当前连接 → 连接详情」可查看服务地址、版本与运行时来源，并执行「重启引擎」或「重新连接」。</p>
 
 <table>
   <thead>
     <tr>
       <th>连接模式</th>
-      <th>核心配置项</th>
+      <th>界面入口与核心配置项</th>
       <th>适用场景与端口机制</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td class="nowrap">本地内置引擎</td>
-      <td>首选端口（默认 <code>12323</code>）、随应用自动启动、本地运行包版本</td>
+      <td class="nowrap">本机引擎<span class="cell-sub">内置托管</span></td>
+      <td>展开「连接设置 → 高级设置」：启动应用时自动连接、首选端口（默认 <code>12323</code>）、本地运行包版本</td>
       <td>单机研发与离线使用；跨实例共享端口租约锁（TTL <strong>120 秒</strong>），首选端口被占用时自动顺延探测最多 <strong>100</strong> 个端口</td>
     </tr>
     <tr>
-      <td class="nowrap">远端引擎</td>
-      <td>服务地址、实例令牌 / API Key 或账号凭据、远端工作区路径</td>
-      <td>共享团队算力、多端同步历史，或连接高配服务器上的代码仓库（支持桌面环境变量注入远端凭据）</td>
+      <td class="nowrap">其他引擎<span class="cell-sub">远端连接</span></td>
+      <td>填写「服务地址」，展开「连接设置 → 高级设置」填写实例令牌 / API Key 等远端连接凭据</td>
+      <td>共享团队算力、多端同步历史，或连接高配服务器上的工作区（也支持通过桌面启动环境变量注入远端凭据）</td>
     </tr>
   </tbody>
 </table>
 
+<p>同页的「配置摘要 → 查看配置与来源」可直接查看当前引擎生效的配置字段、来源层级（含是否锁定）及项目规则/指令诊断，便于快速核对配置优先级。</p>
+
 <h3 id="local-tgz-package">离线 .tgz 运行包校验与热切换</h3>
-<p>升级或回退本地引擎版本时无需重装桌面端。在「设置 → 基础 → 引擎管理」的本地运行包管理区可直接导入离线 <code>.tgz</code> 运行包、一键切换激活版本或清理旧包（当前正在激活的运行包禁止删除）。</p>
+<p>升级或回退本地引擎版本时无需重装桌面端。进入「设置 → 基础 → 引擎管理 → 连接设置」，展开折叠区<strong>「高级设置」</strong>（选「本机引擎」模式），即可导入离线 <code>.tgz</code> 运行包、一键切换激活版本或清理旧包（当前激活版本禁止删除）。</p>
 <ul>
   <li><strong>平台与体积门禁</strong>：当前桌面导入校验目标平台为 <code>win32-x64</code>；压缩包体积上限 <strong>2 GiB</strong>，解压后总大小上限 <strong>8 GiB</strong>、文件总数上限 <strong>1,000,000</strong>，严禁包含任何符号链接。</li>
-  <li><strong>独立 Node 自检</strong>：导入时会验证运行包自带的独立 Node.js 运行时（要求主版本 <strong>≥ v22</strong>，自检超时 <strong>30 秒</strong>），未通过则自动回滚且不影响当前激活版本。</li>
+  <li><strong>三段自检探针与回滚</strong>：导入时先将客户端受信任的 Node.js（主版本 <strong>≥ v22</strong>，探针超时 <strong>5 秒</strong>）复制到运行包 <code>runtime/</code> 目录，随后对原生模块执行 <strong>30 秒</strong>自检探针，再对 TypeScript 语言服务执行 <strong>10 秒</strong>探针；任一探针失败即自动回滚，不影响当前激活版本。</li>
 </ul>
 
 <div class="callout callout--pitfall">
   <p class="callout__title">说明：当前版本无客户端在线自动更新</p>
-  <p>桌面端未内置静默在线自动升级器；客户端更新请使用官方新安装包覆盖安装，引擎侧升级推荐直接通过上述离线 <code>.tgz</code> 运行包导入切换。</p>
+  <p>桌面端未内置静默在线自动升级器；客户端更新请使用官方新安装包覆盖安装，本地引擎版本升级推荐在「设置 → 基础 → 引擎管理 → 连接设置 → 高级设置」导入离线 <code>.tgz</code> 运行包并切换。</p>
 </div>
 
 <h3 id="bundled-toolchains">Windows 内置本地工具链与托管 FFmpeg</h3>
 <p>在 Windows x64 环境下，桌面端内置精简版 <strong>Node.js</strong>、<strong>Python</strong>（含 Office 文档依赖）与 <strong>MinGit</strong>，按「用户系统 <code>PATH</code> 优先、内置工具链兜底追加、位于 <code>WindowsApps</code> 占位程序之前」的顺序装配，并设置 <code>NoDefaultCurrentDirectoryInExePath=1</code> 防止当前目录同名程序劫持。</p>
-<p>音视频处理工具 FFmpeg 按需托管安装在 <code>&lt;AETHER_GLOBAL_DIR&gt;/tools/ffmpeg/</code> 下（归档上限 <strong>512 MiB</strong>，支持通过 <code>AETHER_FFMPEG_PATH</code> / <code>AETHER_FFPROBE_PATH</code> 指定本机路径，或用 <code>AETHER_FFMPEG_DOWNLOAD_URL</code> 覆盖下载源，仅限 HTTPS 或本机回环地址）。</p>
+<p>FFmpeg 按需托管在 <code>&lt;AETHER_GLOBAL_DIR&gt;/tools/ffmpeg/</code>（归档上限 <strong>512 MiB</strong>）；可用 <code>AETHER_FFMPEG_PATH</code> / <code>AETHER_FFPROBE_PATH</code> 指定本机路径，或用 <code>AETHER_FFMPEG_DOWNLOAD_URL</code> 覆盖下载源（限 HTTPS 或本机回环，重启引擎生效）。</p>
 
 <h2 id="local-data-paths">本机数据、配置与日志目录速查</h2>
 <p>了解桌面端与引擎在本机落盘的文件位置，有助于备份、迁移与排障：</p>
@@ -93,51 +95,57 @@
   </tbody>
 </table>
 
-<h2 id="monitor-and-admin">引擎监控与管理员运维台</h2>
-<p>左侧主导航的「引擎监控」视图实时呈现宿主与引擎的健康状态，同时在授权环境下可一键拉起独立的「管理员控制台」窗口进行集中运维。</p>
+<h2 id="monitor-and-admin">引擎监控与管理后台</h2>
+<p>桌面端将「引擎监控」与「管理后台」分为两个独立入口，分别用于本机健康采样与多维度运维治理：</p>
 
 <ul>
-  <li><strong>实时指标面板</strong>：展示主机 CPU、内存、磁盘 I/O、数据卷占用、引擎进程 RSS、事件循环延迟与 SQLite 健康状态。</li>
-  <li><strong>管理员角色与权限（14 项 RBAC）</strong>：内置 <code>super-admin</code>、<code>viewer</code>、<code>auditor</code> 等预设角色并支持自定义细粒度角色，覆盖总览、租户、账号、会话、规则、日志与并发池 14 项独立权限。</li>
-  <li><strong>告警阈值规则与并发池调优</strong>：支持维护最多 <strong>100 条</strong>带版本追踪的告警规则（覆盖主机 CPU、内存、数据卷、引擎 RSS 与队列积压），并支持在线动态调节工具并发执行池上限（<strong>1–64</strong>，默认 <strong>8</strong>）。</li>
+  <li><strong>引擎监控（按需手动采样）</strong>：进入左侧主导航「引擎监控」后，点击<strong>「刷新监控数据」</strong>按需拉取一次健康快照（非后台持续实时轮询），展示引擎进程内存（RSS）、运行状态、事件循环延迟、SQLite 健康度与数据卷占用等指标（不包含磁盘 I/O 吞吐量）。</li>
+  <li><strong>打开独立管理后台</strong>：真实入口位于「设置 → 基础 → 引擎管理 → 当前连接 → 管理后台」，点击<strong>「打开管理后台」</strong>即可拉起独立运维窗口（不在左侧「引擎监控」内）。</li>
+  <li><strong>14 项 RBAC 细粒度权限</strong>：管理后台内置 <code>super-admin</code>、<code>viewer</code>、<code>auditor</code> 等预设角色并支持自定义角色，提供 <strong>14 项</strong>细粒度管理权限，覆盖总览、租户、账号、规则、告警、审计日志与系统维护等运维能力。</li>
+  <li><strong>告警规则与工具并发调优</strong>：支持维护最多 <strong>100 条</strong>带版本追踪的告警阈值规则（覆盖主机 CPU、内存、数据卷、引擎 RSS 与队列积压），并支持在线动态调节工具并发执行池上限（<strong>1–64</strong>，默认 <strong>8</strong>）。</li>
 </ul>
 
-<h2 id="graphics-and-diagnostics">图形容错、服务托盘与诊断工具</h2>
-<p>面向长期桌面运行与复杂显卡驱动环境，Aether 内置了多层自愈与排障设施：</p>
+<h2 id="graphics-and-diagnostics">图形容错、活动历史与诊断日志</h2>
+<p>面向长期桌面运行与复杂显卡驱动环境，Aether 在设置页、顶部菜单与底部状态栏内置了多项自愈与排障入口：</p>
 
 <table>
   <thead>
     <tr>
       <th>能力模块</th>
-      <th>位置与自愈 / 排障行为</th>
+      <th>界面入口与排障说明</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td class="nowrap">GPU 加速与 5 秒哨兵</td>
-      <td>在「设置 → 基础 → 外观」支持 4 档视觉效果（自动 / 完整 / 精简 / 纯色）与 3 档 GPU 模式（Windows 默认 <code>software</code>，macOS/Linux 默认 <code>auto</code>）；启动前 <strong>5 秒</strong>内若 GPU 进程崩溃，自动标记降级为软件渲染，支持在界面一键重置恢复记录</td>
+      <td>在「设置 → 基础 → 外观」支持 4 档视觉效果（自动 / 完整 / 精简 / <strong>实色</strong>，对应 <code>solid</code>）与 3 档 GPU 模式（Windows 默认 <code>software</code>，macOS / Linux 默认 <code>auto</code>，重启应用生效）；启动前 <strong>5 秒</strong>内若 GPU 进程崩溃，自动回退为软件渲染，修复驱动后可在同页点击<strong>「清除回退记录」</strong>重置，下次启动生效</td>
     </tr>
     <tr>
-      <td class="nowrap">全局服务托盘</td>
-      <td>汇总活跃子代理、后台命令作业、Git 长时间操作、插件后台服务与系统通知，保留最近 <strong>100 条</strong>已读通知记录便于回溯</td>
+      <td class="nowrap">活动与消息历史</td>
+      <td>点击底部状态栏右侧「进行中 / 消息」「消息历史」，或通过顶部菜单「查看 → 活动与消息 / 消息历史」，可查看活跃子代理、后台命令作业、Git 耗时操作、插件后台服务以及最近 <strong>100 条</strong>服务活动与通知历史</td>
     </tr>
     <tr>
-      <td class="nowrap">一键脱敏诊断摘要</td>
-      <td>通过「关于」弹窗可一键复制已自动脱敏的系统/引擎/连接诊断摘要，或直接打开本地日志文件夹协助排障</td>
+      <td class="nowrap">诊断摘要与日志目录</td>
+      <td>通过顶部菜单「帮助 → 关于 Aether」弹窗点击<strong>「复制诊断摘要」</strong>，可一键复制已自动脱敏的系统、引擎与连接摘要；如需打开本机日志文件，请点击顶部菜单独立入口<strong>「帮助 → 打开本机日志目录」</strong></td>
     </tr>
   </tbody>
 </table>
 
-<h2 id="policy-audit-and-cold-archive">策略 Dry-Run、审计归档与离线运维命令</h2>
-<p>对于需要合规审计与长期稳定运行的部署，引擎提供以下治理与维护能力：</p>
+<h2 id="policy-audit-and-cold-archive">审计归档与离线运维命令</h2>
+<p>面向长期运行与合规治理场景，引擎内置自动审计归档与历史冷归档机制，同时提供不依赖浏览器的离线运维命令行工具：</p>
 
 <ul>
-  <li><strong>策略 Dry-Run 预检</strong>：在「设置 → 高级 → 安全」中输入测试命令即可模拟评估命中的规则（<code>matchedRules</code>）、硬边界（<code>hardBoundary</code>）与最终判定，不真实执行也不写审计日志（详见 <a href="config-security.html#policy-rules">策略规则与自检</a>）。</li>
-  <li><strong>审计日志与冷历史归档</strong>：审计默认保留放行记录 <strong>30 天</strong>、重要决策 <strong>180 天</strong>并每小时按批（250 条 / 4 MiB）压缩归档；历史会话支持定期压缩为带 SHA-256 校验的 Gzip 冷归档（<code>aether-history-cold</code> v1），对应环境变量清单见 <a href="config-env-cli.html#env-maintenance-tools">维护与归档变量</a>。</li>
+  <li><strong>审计日志与冷历史归档</strong>：审计默认保留放行记录 <strong>30 天</strong>、重要决策 <strong>180 天</strong>并每小时按批（250 条 / 4 MiB）压缩归档；历史会话支持定期压缩为带 SHA-256 校验的 Gzip 冷归档（<code>aether-history-cold</code> v1），对应环境变量见 <a href="config-env-cli.html#env-maintenance-tools">维护与归档变量</a>。</li>
+  <li><strong>命令策略维护</strong>：全局策略编辑与项目级 <code>.ae/rules/*.json</code> 自检排查详见 <a href="config-security.html#policy-rules">全局策略与项目级规则</a>。</li>
 </ul>
 
 <h3 id="admin-cli-summary">离线运维命令组（admin-cli）</h3>
-<p>面向服务端管理员，引擎内置四组离线命令行运维工具，便于在无浏览器环境下完成初始化、备份与轮换：</p>
+<p>在无浏览器或需要脚本化运维的服务端部署中，可在引擎安装目录直接调用 <code>admin-cli</code> 完成管理员初始化、数据热备与令牌轮换：</p>
+
+<pre><code class="language-bash"># 在引擎安装目录执行：node dist/admin-cli.js &lt;分组&gt; &lt;操作&gt; [选项]
+node dist/admin-cli.js admin status
+node dist/admin-cli.js data backup
+node dist/admin-cli.js tenant list</code></pre>
 
 <table>
   <thead>
@@ -166,7 +174,12 @@
     <tr>
       <td class="nowrap"><code>token</code></td>
       <td><code>status</code>、<code>show</code>、<code>generate</code></td>
-      <td>管理与重新生成服务端访问令牌</td>
+      <td>管理与重新生成服务端访问令牌（桌面内置托管引擎模式下会被拒绝执行）</td>
     </tr>
   </tbody>
 </table>
+
+<div class="callout callout--pitfall">
+  <p class="callout__title">注意：token 子命令仅限独立服务端引擎</p>
+  <p>在桌面端内置托管引擎模式下运行 <code>node dist/admin-cli.js token ...</code> 会被直接拒绝，以防破坏桌面宿主自动托管的本地连接凭据；该子命令仅用于独立部署的服务端引擎。</p>
+</div>

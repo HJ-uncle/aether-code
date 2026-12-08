@@ -24,14 +24,16 @@
   height: 27px;
   min-height: 27px;
   padding: 0 12px;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   background: var(--bg-elevated);
   color: var(--fg);
   font-size: 12px;
   font-weight: 500;
+  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
 .session-connection-notice__row > .chat__toolbar-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
   background: var(--bg-hover);
   color: var(--fg-strong);
 }
