@@ -1,4 +1,4 @@
-<p><code>$AE</code> 由 Aether 注入受信插件页面和宿主启动的 Node 工具。以下方法在两者中通用，不需要插件保存模型密钥。普通网页和独立启动的 Node 程序没有此对象。</p>
+<p><code>$AE</code> 由 Aether 注入受信插件页面和宿主启动的 Node 工具。以下方法在两者中通用，不需要插件保存模型密钥。普通网页、编辑器「测试 → 运行测试」及独立 <code>npm test</code> 均不注入此对象；调试依赖 <code>$AE</code> 的工具请使用「开发模式」。</p>
 <table>
 <thead>
 <tr>
@@ -130,7 +130,7 @@
 <p><strong>参数说明：</strong></p>
 <ul>
   <li><strong><code>modelId</code></strong>：已启用对话模型的配置 ID 或模型名（1–4,096 字符）。传入独立图像生成模型会被拒绝，传入视频、音频或音乐生成模型同样会被拒绝；图片输入能力表示能读图。</li>
-  <li><strong><code>prompt</code> 与 <code>messages</code></strong>：至少提供一种；同时提供时，<code>prompt</code> 追加为最后一条用户消息。<code>messages.content</code> 支持纯文本或 <code>text</code> / <code>image_url</code> 内容块（图片仅接受 HTTPS 地址或受限图片 Base64 data URL，单条最多 32 个内容块、单次图片总量最多 16 MiB）。发图前应检查 <code>models.list()</code> 的 <code>capabilities.vision</code>，不支持视觉的模型会按适配器策略降级。</li>
+  <li><strong><code>prompt</code> 与 <code>messages</code></strong>：至少提供一种；同时提供时，<code>prompt</code> 追加为最后一条用户消息。<code>messages</code> 最多 100 条，每条 <code>content</code> 支持纯文本或 1–32 个 <code>text</code>（单块 ≤ 1,000,000 字符）/ <code>image_url</code> 内容块。图片仅接受 HTTPS 地址（≤ 4,096 字符）或 PNG/JPEG/JPG/WebP/GIF/AVIF Base64 data URL，单条 <code>image_url.url</code> ≤ 12 MiB + 256 字符、单次请求图片 URL 字符串总长 ≤ 16 MiB。发图前应检查 <code>models.list()</code> 的 <code>capabilities.vision</code>，不支持视觉的模型会按适配器策略降级。</li>
   <li><strong>采样与思考控制</strong>：<code>maxTokens</code> 为正整数（省略沿用平台配置）；<code>thinking</code> 仅控制本次调用（设为 <code>false</code> 关闭思考，不能同时传 <code>reasoningEffort</code>）；<code>reasoningEffort</code> 可选 <code>low</code> / <code>medium</code> / <code>high</code>；<code>temperature</code> 范围 0–2。</li>
   <li><strong><code>responseFormat</code></strong>：可选 <code>text</code> 或 <code>json</code>；JSON 结果仍通过返回值 <code>text</code> 字符串返回，宿主会校验其必须是合法 JSON 对象。模型不支持某参数时由适配器按兼容策略处理，实际上下文和输出取决于所选模型。</li>
 </ul>
@@ -320,9 +320,9 @@ type AgentPending = {
 <ul>
   <li><strong>模型与需求</strong>：<code>modelId</code> 接受已启用对话模型的配置 ID 或模型名（最长 256 字符）；独立图像生成模型不能运行 Agent，视频、音频与音乐生成模型也不能运行 Agent。<code>task</code> 为非空需求，<code>description</code> 为可选任务摘要。</li>
   <li><strong>续跑（<code>resumeRunId</code>）</strong>：必须属于当前插件与会话，且是该 <code>childSessionId</code> 的最新执行（处于 <code>succeeded</code>、<code>failed</code>、<code>cancelled</code>、<code>blocked</code> 或 <code>interrupted</code>）。同一子会话有活动执行时不能再次接续，也不能从过期执行分叉；有待答复的请求时应先由用户答复或取消，不能用新任务跳过确认。</li>
-  <li><strong>模型参数</strong>：<code>thinking</code>、<code>reasoningEffort</code>、<code>temperature</code>（0–2）和 <code>maxTokens</code>（正整数，最多 1,000,000）只影响本次调用；续跑省略时继承原调用，显式传入则更新本次调用。</li>
+  <li><strong>模型参数</strong>：<code>thinking</code>、<code>reasoningEffort</code>、<code>temperature</code>（0–2）和 <code>maxTokens</code>（正整数，最多 1,000,000）只影响本次调用；<code>thinking: false</code> 不能与 <code>reasoningEffort</code> 同时传入（会直接报错）。续跑省略时继承原调用，显式传 <code>thinking: false</code> 会清除继承的 <code>reasoningEffort</code>。</li>
   <li><strong>返回与运行策略</strong>：返回任务接纳后的快照（不代表已完成），后续用 <code>runId</code> 查询；续跑会生成新 <code>runId</code> 并复用原 <code>childSessionId</code>，要求原工作区仍匹配。不额外设插件专属并发或时限配额，复用平台模型执行与安全检查。</li>
-  <li><strong>运行期审批边界</strong>：插件 Agent 触发文件写入或命令审批时，宿主会在插件页面外侧叠加审批卡片与「停止任务」按钮，且出于安全边界不提供「完全访问并放行」与「自动等待」选项。</li>
+  <li><strong>运行期审批边界</strong>：后台 <code>agents.run()</code> 触发审批或提问时会停在 <code>blocked</code> 状态并通过 <code>status()</code> 返回 <code>pending</code>（<strong>不会</strong>叠加审批卡片）；只有页面侧流式调用 <a href="#agents-stream"><code>agents.stream()</code></a> 时，宿主才会在插件页面外侧叠加审批卡片与「停止任务」按钮，且不提供「完全访问并放行」与「自动等待」选项。</li>
 </ul>
 <div class="callout callout--pitfall">
   <p class="callout__title">配置故障与工具边界</p>
@@ -364,7 +364,7 @@ type AgentPending = {
   }&gt;;
 }&gt;
 </code></pre>
-<p><code>args</code> 接受与 <code>run</code> 相同的身份、提示词、<code>skillIds</code>、<code>mcpServerIds</code>、<code>disabledTools</code>、<code>customTools</code>（不接受任务或模型字段），可先查询再传给 <code>run</code> / <code>stream</code>。</p>
+<p><code>args</code> 接受与 <code>run</code> 相同的配置字段（不含任务和模型），可先查询再传给 <code>run</code> / <code>stream</code>。传非空 <code>skillIds</code> 另需 <code>skills.read</code>；传非空 <code>mcpServerIds</code> 另需 <code>mcp.read</code>、<code>mcp.invoke</code>、绑定会话及通过安全模式校验。</p>
 <ul>
   <li><strong>状态字段</strong>：<code>enabled</code> 表示配置是否启用；<code>available</code> 表示当前授权和调用入口是否支持（不保证命令或语言服务等运行依赖已就绪）；不可用原因在 <code>reason</code>。</li>
   <li><strong>用户逐项禁用</strong>：进入「插件 → 编辑插件 → 权限」并展开底部的「Agent 工具」折叠区（或「开发模式 → 权限 → Agent 工具」）可搜索并逐项开关；在列表页批量点「权限管理」选中多个插件时不显示该面板。禁用名单独立保存，插件设置与请求均不能重新开启用户已禁用的工具。</li>
@@ -381,7 +381,7 @@ const run = await $AE.agents.stream({ modelId, task: '审查需求并汇总结�
   onEvent(event) { if (event.type === 'text-delta') output.append(event.text); }
 });
 </code></pre>
-<p><code>customTools</code> 的 <code>tool</code> 引用当前插件 <code>manifest.tools</code> 已声明的本地 Node 工具，<code>name</code> 是提供给模型的名称。说明、参数和执行入口取自清单，不需重复编写 schema。名称须满足模型工具命名规则且不能冲突；执行使用相同插件版本、绑定会话、工作区和实时授权。工具返回的产物按正常插件产物处理。不接受可执行函数字符串。</p>
+<p><code>customTools</code> 的 <code>tool</code> 引用当前插件 <code>manifest.tools</code> 已声明的本地 Node 工具，<code>name</code> 是提供给模型的名称（须匹配 <code>/^[A-Za-z_][A-Za-z0-9_-]{0,63}$/</code>，禁止 <code>ae_</code> 前缀、保留名或与已有工具重名）。说明、参数和执行入口取自清单，执行复用相同插件版本、会话与实时授权；不接受可执行函数字符串。</p>
 <h4>插件代码与显式扩展</h4>
 <p><code>$AE.session</code>、<code>$AE.ai</code>、<code>$AE.workspace</code>、<code>$AE.knowledge</code>、<code>$AE.settings</code> 等接口继续供插件代码直接调用，并分别检查授权；授权不会自动向 Agent 注入 <code>ae_*</code> 工具。</p>
 <p>开发者可用 <code>mcpServerIds</code> 显式挂载外部 MCP，或用 <code>customTools</code> 挂载本插件声明的工具。这些是开发者选择的扩展，参数与执行仍按各自权限校验。</p>
@@ -574,7 +574,7 @@ type KnowledgeMatch = {
   query: string; limit?: number; knowledgeBaseIds?: string[];
 }): Promise&lt;{ results: KnowledgeMatch[] }&gt;
 </code></pre>
-<p><strong>权限：</strong><code>knowledge.read</code>。<strong>参数：</strong><code>query</code> 为非空文本；<code>limit</code> 为正整数，默认 <code>5</code>。<code>knowledgeBaseIds</code> 每个为 1–4,096 字符，可填知识库 ID 或文档 ID；省略时搜索当前用户空间的全部知识文档，空数组返回空结果。</p>
+<p><strong>权限：</strong><code>knowledge.read</code>。<strong>参数：</strong><code>query</code> 为非空文本；<code>limit</code> 为 1–100 的整数，默认 <code>5</code>。<code>knowledgeBaseIds</code> 每个为 1–4,096 字符，可填知识库 ID 或文档 ID；省略时搜索当前用户空间的全部知识文档，空数组返回空结果。</p>
 <p><strong>返回：</strong>匹配的文本片段，包含所属文档和知识库 ID。<code>score</code> 是检索得分，不是百分比或置信度；需要全文时用 <code>documentId</code> 调用 <code>get()</code>。</p>
 <pre><code class="language-js">const { results } = await $AE.knowledge.search({ query: &#39;验收标准&#39;, limit: 5 });
 </code></pre>
@@ -606,7 +606,7 @@ type KnowledgeMatch = {
 <pre><code class="language-js">await $AE.knowledge.update({ id: document.id, content: report, expectedRevision: document.revision });
 </code></pre>
 <h2 id="mcp">MCP</h2>
-<p>必须绑定会话，使用当前工作区可用的已启用服务。SDK 不暴露服务连接凭据，也不安装或启用新服务。</p>
+<p>必须绑定会话，使用当前工作区可用的已启用服务。SDK 不暴露服务连接凭据，也不安装或启用新服务；当前会话处于安全模式（<code>safe</code>）时，<code>mcp.tools()</code> 与 <code>mcp.call()</code> 会被拦截。</p>
 <h3 id="mcp-list"><code>$AE.mcp.list()</code></h3>
 <p>列出当前可用的 MCP 服务摘要。</p>
 <pre><code class="language-ts">$AE.mcp.list(): Promise&lt;{ servers: Array&lt;{ id: string; name: string; description: string }&gt; }&gt;

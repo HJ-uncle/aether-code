@@ -5,7 +5,7 @@
   console.log(event.sessionId, event.payload)
 })
 </code></pre>
-<p><code>eventName</code> 为下表名称或 <code>&quot;*&quot;</code>。<code>listener</code> 接收 <code>{ id, type, sessionId, payload, timestamp, sequence }</code>；<code>timestamp</code> 是毫秒时间戳，<code>payload</code> 是事件相关数据。订阅不附加固定数量限制；不再使用时取消订阅，页面销毁时会释放。</p>
+<p><code>eventName</code> 为下表名称或 <code>&quot;*&quot;</code>。<code>listener</code> 接收 <code>{ id, type, sessionId, payload, timestamp, sequence }</code>，其中 <code>timestamp</code> 为毫秒时间戳。SDK 每 1500ms 轮询拉取（单次最多 50 条），首次订阅可能回放近期缓冲事件；界面事件仅在存在订阅或 hooks 时才上报。</p>
 <h2 id="unsubscribe">events.unsubscribe(id)</h2>
 <p>释放订阅，不返回业务数据。</p>
 <pre><code class="language-js">await $AE.events.unsubscribe(subscription)
@@ -37,7 +37,7 @@
 </tr>
 <tr>
 <td><code>workspace.changed</code></td>
-<td>工作区上下文变化</td>
+<td>保留事件名（当前版本未触发；需感知工作区变化请订阅 <code>session.opened</code> / <code>session.changed</code> 并读取 <code>$AE.context().workspacePath</code>）</td>
 </tr>
 <tr>
 <td><code>file.changed</code></td>
@@ -93,13 +93,13 @@ const fileSubscription = await $AE.events.subscribe('file.changed', event =&gt; 
 }
 </code></pre>
 <p>工具从 <code>args.event</code> 取得 <code>{ id, sequence, type, sessionId, payload, timestamp }</code>。按事件 ID 去重，避免事件处理再次无限触发同类操作。</p>
-<p>同一 hook/会话忙碌或 250ms 冷却未结束时会跳过，不排队补发；不附加固定并发数或普通 hook 执行时限。退出事件只有短暂收尾时间，不用于保存唯一业务数据。开发预览不自动注册 hooks。</p>
+<p>同一 hook/会话忙碌或 250ms 冷却未结束时会跳过，不排队补发；不附加固定并发数或普通 hook 执行时限。<code>app.stopping</code> 退出宽限期仅 1000ms，不用于保存唯一业务数据。开发预览不自动注册 hooks。</p>
 <div class="callout">
   <p class="callout__title">生效三步检查清单</p>
   <ol>
     <li>在插件编辑页依次点击<strong>「保存草稿」</strong>与<strong>「发布并启用」</strong>。</li>
     <li>在插件列表页确认已开启该插件的<strong>「启用插件」</strong>开关。</li>
-    <li>进入<strong>「编辑插件 → 权限」</strong>（或列表页批量<strong>「权限管理」</strong>），为<strong>当前已发布修订</strong>开启<strong>「订阅生命周期事件」</strong>（<code>events.subscribe</code>）；重新发布新修订后须重新授权才会运行。</li>
+    <li>进入<strong>「编辑插件 → 权限」</strong>（或列表页批量<strong>「权限管理」</strong>）开启<strong>「订阅生命周期事件」</strong>（<code>events.subscribe</code>）。注意权限面板始终作用于最新草稿修订：先授权再发布同一修订无需重复授权，发布新修订后须重新授权；若存在未发布草稿时修改授权，会替换旧已发布修订的授权。</li>
   </ol>
 </div>
 <h2 id="background">contributes.background</h2>
@@ -114,8 +114,8 @@ const fileSubscription = await $AE.events.subscribe('file.changed', event =&gt; 
 <p><code>intervalMs</code> 为 1 秒至 7 天（毫秒）。后台任务独立于会话，不能声明 <code>scope: &quot;session&quot;</code> 或要求会话/工作区存在。工具实际调用的 AI、设置等能力仍需要各自权限。</p>
 <p>同一任务不重叠；不附加插件或账户的固定并发数。错过多个周期只补一次，任务应允许安全重试。发布、启用并授权后调度，开发预览不自动启动持久任务。</p>
 <ul>
-  <li><strong>生效三步检查</strong>：① 插件编辑页点<strong>「保存草稿」</strong>→<strong>「发布并启用」</strong>；② 列表页开启<strong>「启用插件」</strong>开关；③ 在<strong>「编辑插件 → 权限」</strong>（或批量<strong>「权限管理」</strong>）为<strong>当前已发布修订</strong>开启<strong>「运行后台任务」</strong>（<code>background.run</code>）——重新发布新修订后须重新授权才会继续调度。</li>
+  <li><strong>生效三步检查</strong>：① 插件编辑页点<strong>「保存草稿」</strong>→<strong>「发布并启用」</strong>；② 列表页开启<strong>「启用插件」</strong>开关；③ 在<strong>「编辑插件 → 权限」</strong>（或批量<strong>「权限管理」</strong>）开启<strong>「运行后台任务」</strong>（<code>background.run</code>）——先授权已保存草稿再发布同一修订无需重授，发布更新修订后须重新授权。</li>
   <li><strong>引擎侧调度</strong>：后台任务由承载插件的引擎执行；桌面端仅查询当前连接引擎（查询失败或服务端重定向时不跟随，也不会把窗口留在托盘）。</li>
-  <li><strong>系统托盘与恢复</strong>：存在运行中的后台插件任务时，关闭主窗口会转入系统托盘（悬停提示 <code>Aether · N 个后台插件任务</code>），托盘右键菜单提供<strong>「打开 Aether」「N 个后台插件任务」「刷新任务状态」「退出 Aether」</strong>。点击<strong>「退出 Aether」</strong>才会彻底退出桌面应用和内置引擎（下次启动自动恢复）；连接外部或远端引擎时，桌面退出不影响该引擎继续调度。</li>
-  <li><strong>停止条件</strong>：停用、卸载插件或撤销权限会立即停止后续调度；后台任务不会唤醒已关机设备。</li>
+  <li><strong>系统托盘与恢复</strong>：只要存在已启用且已授权的后台周期任务（无论处于 <code>scheduled</code>、<code>running</code> 还是 <code>error</code> 状态），关闭主窗口即会转入系统托盘（悬停提示 <code>Aether · N 个后台插件任务</code>），托盘右键菜单提供<strong>「打开 Aether」「N 个后台插件任务」「刷新任务状态」「退出 Aether」</strong>。点击<strong>「退出 Aether」</strong>才会彻底退出桌面应用和内置引擎（下次启动自动恢复）；连接外部或远端引擎时，桌面退出不影响该引擎继续调度。</li>
+  <li><strong>停止与排障</strong>：停用、卸载插件或撤销权限会立即停止后续调度；后台任务不会唤醒已关机设备。系统托盘仅展示任务计数与「刷新任务状态」，无独立后台日志面板——调试请使用开发模式/工具测试，或将最近运行状态写入 <code>$AE.settings</code> 以便在插件页面查看。</li>
 </ul>

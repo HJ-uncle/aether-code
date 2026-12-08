@@ -72,15 +72,15 @@
 <pre><code class="language-json">{ &quot;workspaceTabs&quot;: [{ &quot;id&quot;: &quot;quality&quot;, &quot;title&quot;: &quot;质量检查&quot;, &quot;page&quot;: &quot;main&quot;, &quot;scope&quot;: &quot;session&quot; }] }
 </code></pre>
 <h2 id="commands">commands</h2>
-<p>注册可从命令面板、菜单或快捷键执行的操作。必要字段：<code>id, title</code>，并在 <code>tool</code>、<code>page</code> 中二选一。可选 <code>args, shortcut</code>。</p>
+<p>注册可从命令面板、菜单或快捷键执行的操作。必要字段：<code>id, title</code>，并在 <code>tool</code>、<code>page</code> 中二选一。可选 <code>args</code>（仅对 <code>tool</code> 命令生效，<code>page</code> 命令忽略）与 <code>shortcut</code>。</p>
 <pre><code class="language-json">{
   &quot;commands&quot;: [
-    { &quot;id&quot;: &quot;review&quot;, &quot;title&quot;: &quot;检查当前目标&quot;, &quot;tool&quot;: &quot;review&quot;, &quot;shortcut&quot;: &quot;Mod+Shift+Y&quot; },
+    { &quot;id&quot;: &quot;review&quot;, &quot;title&quot;: &quot;检查当前目标&quot;, &quot;tool&quot;: &quot;review&quot;, &quot;shortcut&quot;: &quot;Ctrl+Shift+Y&quot; },
     { &quot;id&quot;: &quot;open&quot;, &quot;title&quot;: &quot;打开检查页面&quot;, &quot;page&quot;: &quot;main&quot; }
   ]
 }
 </code></pre>
-<p>快捷键仅在应用窗口活动时生效；<code>Mod</code> 对应 macOS 的 Command、其他平台的 Control。用户可通过顶部菜单<strong>「查看 → 命令面板」</strong>或快捷键 <kbd>Ctrl+Shift+P</kbd> 打开命令面板，插件命令按插件名称分组显示；建议保留菜单入口以避免快捷键冲突。</p>
+<p>快捷键仅在应用窗口活动时生效；<code>Ctrl</code> 在 macOS 自动映射为 Command、其他平台为 Control（不要填写 <code>Mod</code>）。通过顶部菜单<strong>「查看 → 命令面板」</strong>或 <kbd>Ctrl+Shift+P</kbd> 打开命令面板，插件命令按插件名称分组显示；建议保留菜单入口以避免快捷键冲突。</p>
 <h2 id="menus">menus</h2>
 <p>将命令放到指定操作区域。必要字段：<code>id, title, location, command</code>。</p>
 <pre><code class="language-json">{ &quot;menus&quot;: [{ &quot;id&quot;: &quot;review-message&quot;, &quot;title&quot;: &quot;检查这条消息&quot;, &quot;location&quot;: &quot;message.actions&quot;, &quot;command&quot;: &quot;review&quot;, &quot;scope&quot;: &quot;session&quot; }] }
@@ -171,16 +171,16 @@
 </code></pre>
 <p>设置数据使用 <a href="platform.html#settings"><code>$AE.settings</code></a> 保存；当前不是自动生成设置字段的 Schema。</p>
 <h2 id="editor-decorations">editorDecorations</h2>
-<p>在已接入的代码预览显示内容标记及提示。必要字段：<code>id, title, text</code>；可选 <code>pattern, tooltip, severity</code>。</p>
+<p>在已接入的代码预览显示内容标记及提示。必要字段：<code>id, title, text</code>（1–2000 字符）；可选 <code>pattern, tooltip</code>（≤ 4000 字符）与 <code>severity</code>。</p>
 <pre><code class="language-json">{ &quot;editorDecorations&quot;: [{ &quot;id&quot;: &quot;todo&quot;, &quot;title&quot;: &quot;待办&quot;, &quot;pattern&quot;: &quot;TODO&quot;, &quot;text&quot;: &quot;文件包含待办项&quot;, &quot;severity&quot;: &quot;info&quot; }] }
 </code></pre>
-<p><code>pattern</code> 为最长 200 字符的内容字面子串，<strong>不是文件 glob 或正则</strong>；每项最多标记 100 处。省略时只显示状态提示。<code>severity</code> 为 <code>info</code>、<code>warning</code> 或 <code>error</code>。</p>
+<p><code>pattern</code> 为最长 200 字符的<strong>不区分大小写字面子串</strong>（非文件 glob 或正则），每项最多标记 100 处；即使未命中或省略 <code>pattern</code>，底部 <code>text</code> 状态提示仍会显示。<code>severity</code> 为 <code>info</code>、<code>warning</code> 或 <code>error</code>。</p>
 <h2 id="services">services</h2>
 <p>声明插件服务条目。必要字段：<code>id, title, tool</code>；可选 <code>stopTool, statusTool, page, args</code>。</p>
 <ul>
-  <li><strong>运行中与历史展示</strong>：会话作用域的运行中/等待中服务显示在会话顶栏「更多工作区」的实时<strong>「正在进行」</strong>列表、底部状态栏<strong>「进行中 / 消息」</strong>与工作区首页「运行中」摘要（空分组自动隐藏）；已完成、停止或失败记录与已读通知统一在底部状态栏<strong>「消息历史」</strong>或顶部菜单<strong>「查看 → 活动与消息 / 消息历史」</strong>中查看。</li>
+  <li><strong>运行中展示</strong>：会话作用域的运行中/等待中服务显示在会话顶栏「更多工作区」的实时<strong>「正在进行」</strong>列表、底部状态栏<strong>「进行中 / 消息」</strong>与工作区首页「运行中」摘要（空分组自动隐藏）。</li>
+  <li><strong>结束记录与通知分离</strong>：底部<strong>「进行中 / 消息」</strong>展示活跃服务与未读通知，而<strong>「消息历史」</strong>（或顶部菜单<strong>「查看 → 消息历史」</strong>）<strong>仅保留通知记录</strong>；服务进入 <code>completed</code>、<code>stopped</code> 或 <code>error</code> 离开活动列表后无独立历史面板，如需留痕请在插件页面展示或调用 <a href="page.html#notify"><code>$AE.ui.notify</code></a>。</li>
   <li><strong>未运行与全局服务</strong>：<code>idle</code> 服务不进入上述列表，仍可通过 SDK 读取与启动；全局服务通过插件页面和 SDK 管理。</li>
-  <li><strong>通知分离</strong>：底部「进行中 / 消息」同时显示未读通知，「消息历史」保留已读通知与完成服务摘要；服务状态变化不会自动发通知，需要通知时调用 <a href="page.html#notify"><code>$AE.ui.notify</code></a>。</li>
 </ul>
 <pre><code class="language-json">{ &quot;services&quot;: [{ &quot;id&quot;: &quot;timer&quot;, &quot;title&quot;: &quot;计时器&quot;, &quot;tool&quot;: &quot;start_timer&quot;, &quot;stopTool&quot;: &quot;stop_timer&quot;, &quot;statusTool&quot;: &quot;timer_status&quot;, &quot;page&quot;: &quot;main&quot;, &quot;scope&quot;: &quot;session&quot; }] }
 </code></pre>
@@ -193,6 +193,6 @@
 <h2 id="background">background</h2>
 <p>声明可恢复的周期任务。定义与示例见 <a href="events.html#background">后台任务</a>。</p>
 <h2 id="icons">图标</h2>
-<p><code>navigation</code>、<code>workspaceTabs</code>、<code>statusBar</code> 支持 <code>puzzle</code>、<code>clock</code>、<code>clock-outline</code>、<code>activity</code>、<code>terminal</code>、<code>folder</code>、<code>file</code>、<code>bell</code>、<code>settings</code>、<code>globe</code>、<code>users</code>；未识别名称显示默认拼图图标。注意在左侧主导航中，<code>bell</code> 图标当前会回退渲染为 <code>info</code> 图标。</p>
+<p><code>navigation</code>、<code>workspaceTabs</code>、<code>statusBar</code> 支持 <code>puzzle</code>、<code>clock</code>、<code>clock-outline</code>、<code>activity</code>、<code>terminal</code>、<code>folder</code>、<code>file</code>、<code>bell</code>、<code>settings</code>、<code>globe</code>、<code>users</code>；未识别名称显示默认拼图图标。注意：<code>bell</code> 图标在以上三处图标挂载位置当前均映射渲染为 <code>info</code> 图标。</p>
 <h2 id="unsupported-regions">尚不能直接声明的区域</h2>
 <p>当前没有专用的对话多选、附件处理、工具结果渲染、子代理运行详情、项目详情、成果预览、浏览器网页工具栏、终端工具栏挂载声明。不要在 <code>location</code> 中填写自行命名的位置；未支持字段会被拒绝。</p>

@@ -168,8 +168,8 @@
 </table>
 
 <div class="callout">
-  <p class="callout__title">测试连接不产生生成计费</p>
-  <p>在表单或模型列表行点击「测试连接」，系统仅发起只读连通性探测（例如校验认证或拉取免费音色列表），<strong>不会触发</strong>实际图像、视频或音频生成计费。将媒体模型设为默认槽位的方法见<a href="models-overview.html#media-slots">五项媒体委派槽位</a>。</p>
+  <p class="callout__title">媒体模型测试连接不产生生成计费</p>
+  <p>手工模型可在添加/编辑表单底部点「测试连接」，网关模型可直接在列表行点「测试连接」。图像、视频与音频模型仅做只读连通性探测（如校验认证或拉取音色列表），<strong>不会触发</strong>生成计费；对话模型测试会发送一条短测试消息，可能产生少量费用。设置媒体默认槽位见<a href="models-overview.html#media-slots">五项媒体委派槽位</a>。</p>
 </div>
 
 <h2 id="credentials-and-uniqueness">唯一性、密钥与地址变更</h2>
@@ -194,21 +194,21 @@
 <p>手工配置自定义请求头的入口仅在「模型类型 = 图像」且「出图方式 = 图像接口（Images API）」时显示：在「连接」区域底部的「自定义请求头」点击「添加请求头」即可逐条添加。对话模型如需额外请求头，请改用<a href="models-gateway.html">导入网关</a>。</p>
 
 <ul>
-  <li><strong>地址前置条件</strong>：配置自定义请求头时，接口地址必须是无查询参数与无内嵌凭据的 <code>https://</code> 地址，或本机回环 HTTP（<code>localhost</code> / <code>127.0.0.1</code> / <code>[::1]</code>）。</li>
+  <li><strong>地址前置条件</strong>：配置自定义请求头时，接口地址必须是无查询参数、无 <code>#</code> 片段且无内嵌凭据的 <code>https://</code> 地址，或本机回环 HTTP（<code>localhost</code> / <code>127.0.0.1</code> / <code>[::1]</code>）。</li>
   <li><strong>数量上限</strong>：每个连接最多配置 <strong>16</strong> 条自定义请求头。</li>
   <li><strong>键名格式与去重</strong>：键名按小写去重，须匹配 <code>^[A-Za-z0-9][A-Za-z0-9-]{0,63}$</code>（字母、数字与连字符，最长 64 字符，不能以连字符开头）。</li>
-  <li><strong>值限制</strong>：1–4096 个可见字符，禁止换行或控制字符。</li>
+  <li><strong>值限制</strong>：1–4096 个字符，禁止控制字符、换行或非 HTTP 字符（如中文）。</li>
   <li><strong>保留安全头黑名单</strong>：禁止覆盖 <code>authorization</code>、<code>x-api-key</code>、<code>cookie</code>、<code>cookie2</code>、<code>host</code>、<code>content-type</code>、<code>content-length</code>、<code>content-encoding</code>、<code>transfer-encoding</code>、<code>connection</code>、<code>keep-alive</code>、<code>te</code>、<code>trailer</code>、<code>upgrade</code>、<code>expect</code>，以及 <code>forwarded</code>、<code>x-forwarded-*</code>、<code>x-aether-*</code>、<code>proxy-*</code>、<code>sec-*</code> 前缀。</li>
 </ul>
 
 <h2 id="media-extra-params">媒体附加参数校验规则</h2>
-<p>在「添加模型 / 编辑模型」底部展开「图像默认参数 / 视频默认参数 / 音频默认参数」，在「自定义额外参数（JSON）」输入框中可填写透传给上游媒体接口的 JSON 对象，保存后立即生效。</p>
+<p>在「添加模型 / 编辑模型」底部找到「图像默认参数 / 视频默认参数 / 音频默认参数」，在「自定义额外参数（JSON）」输入框中可填写透传给上游媒体接口的 JSON 对象，保存后立即生效。</p>
 
 <ul>
   <li>必须是合法的 JSON 对象（以 <code>{ }</code> 包裹），不能是数组、字符串或数字。</li>
-  <li>顶层键最多 <strong>32</strong> 个，总体积不超过 <strong>16 KiB</strong>，对象与数组嵌套深度不超过 <strong>4</strong> 层。</li>
+  <li>单个对象（含顶层与嵌套对象）最多 <strong>32</strong> 个键，总体积不超过 <strong>16 KiB</strong>，对象与数组嵌套深度不超过 <strong>4</strong> 层。</li>
   <li>单个数组最多 <strong>64</strong> 项，单个字符串长度不超过 <strong>4096</strong> 字符。</li>
-  <li>拦截 12 个疑似密钥、原型污染或帧图片 URL 等保留字段（如 <code>api_key</code>、<code>apikey</code>、<code>authorization</code>、<code>xi-api-key</code>、<code>image_url</code>、<code>first_frame_url</code>、<code>last_frame_url</code>、<code>file</code>、<code>__proto__</code>、<code>constructor</code>、<code>prototype</code> 等）。</li>
+  <li>拦截 11 个疑似密钥、原型污染或帧图片 URL 保留字段（<code>api_key</code>、<code>apikey</code>、<code>authorization</code>、<code>xi-api-key</code>、<code>image_url</code>、<code>first_frame_url</code>、<code>last_frame_url</code>、<code>file</code>、<code>__proto__</code>、<code>constructor</code>、<code>prototype</code>）。</li>
 </ul>
 
 <p>以下为符合校验规则的「自定义额外参数（JSON）」示例：</p>

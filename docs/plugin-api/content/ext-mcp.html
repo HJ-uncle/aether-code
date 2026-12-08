@@ -24,12 +24,12 @@
     <tr>
       <td>环境变量独占</td>
       <td><code>MCP_CONFIG_PATH</code> 指定的绝对或相对路径</td>
-      <td><strong>单文件独占模式</strong>：设置后仅读写该文件，<strong>不再合并</strong>用户全局与项目级文件；修改此环境变量需<strong>重启引擎</strong>生效</td>
+      <td><strong>单文件运行模式</strong>：设置后引擎运行与项目读写仅使用该文件，<strong>不再合并</strong>用户全局与项目级文件（注意界面「保存到：全局」仍写 <code>~/.aether/mcp.json</code>，运行期不合并）；改环境变量需<strong>重启引擎</strong></td>
     </tr>
     <tr>
       <td>项目级配置</td>
       <td>按 <code>&lt;项目&gt;/.ae/mcp.json</code> → <code class="code-wrap">&lt;项目&gt;/.aether/mcp.json</code> → <code class="code-wrap">&lt;项目&gt;/mcp.config.json</code> 顺序读取</td>
-      <td>未设 <code>MCP_CONFIG_PATH</code> 且项目处于 <code>trusted</code> 模式时加载；同名服务整项覆盖用户全局配置；界面保存「项目」固定写入 <code>&lt;项目&gt;/.ae/mcp.json</code>，<strong>下一轮对话</strong>生效</td>
+      <td>未设 <code>MCP_CONFIG_PATH</code> 时按项目自动加载（当前不受 <code>projectConfigMode</code> 门控，请先审查陌生仓库）；同名服务覆盖全局；界面保存「项目」写入 <code>&lt;项目&gt;/.ae/mcp.json</code>，<strong>下一轮对话</strong>生效</td>
     </tr>
     <tr>
       <td>用户全局配置</td>
@@ -42,7 +42,7 @@
 <p>默认双层合并以顶层对象 <code>mcpServers</code> 的<strong>服务标识（键名）</strong>为粒度：不同标识的服务并存，同名标识由项目级整项覆盖用户全局。修改环境变量 <code>MCP_CONFIG_PATH</code> 或 <code>AETHER_GLOBAL_DIR</code> 后须重启引擎；直接编辑 JSON 文件或在界面保存配置，则在<strong>下一轮对话</strong>按新配置生效。</p>
 
 <h2 id="transport-and-schema">四种传输方式与字段规范</h2>
-<p>每个 MCP 服务在 <code>mcpServers</code> 下对应一条对象配置，通过 <code>transportType</code> 声明协议类型。服务标识须符合正则 <code>^[a-z0-9][a-z0-9-_]*$</code>，单份 <code>mcp.json</code> 上限 <strong>2 MiB</strong>，最多配置 <strong>1,000</strong> 个服务器。</p>
+<p>每个 MCP 服务在 <code>mcpServers</code> 下对应一条对象配置，通过 <code>transportType</code> 声明协议类型。服务标识须符合正则 <code>^[a-z0-9][a-z0-9-_]*$</code>；经由 <code>@MCP 管理</code> 维护时校验单文件上限 <strong>2 MiB</strong>、最多 <strong>1,000</strong> 个服务器（手工编辑文件亦建议遵守）。</p>
 
 <table>
   <thead>
@@ -108,7 +108,7 @@
       <td><code>transportType</code></td>
       <td>string</td>
       <td>全部</td>
-      <td>取值 <code>stdio</code>、<code>sse</code>、<code>http</code> 或 <code>streamableHttp</code>；导入时兼容 <code>type</code> 与 <code>transport</code></td>
+      <td>取值 <code>stdio</code>、<code>sse</code>、<code>http</code> 或 <code>streamableHttp</code>；手写磁盘文件兼容 <code>transport</code>（不解析 <code>type</code>），界面「应用 JSON」兼容 <code>type</code> 与 <code>transport</code></td>
     </tr>
     <tr>
       <td><code>command</code></td>
@@ -144,7 +144,7 @@
       <td><code>enabled</code></td>
       <td>boolean</td>
       <td>全部</td>
-      <td>单个服务启停开关，设为 <code>false</code> 时保留配置但不连接；导入时兼容旧字段 <code>disabled</code></td>
+      <td>单个服务启停开关，设为 <code>false</code> 时保留配置但不连接；手写磁盘文件兼容旧字段 <code>disabled</code>（界面「应用 JSON」导入时仅认 <code>enabled</code>）</td>
     </tr>
     <tr>
       <td><code>timeoutMs</code></td>
@@ -214,9 +214,9 @@
 <h2 id="ui-management">界面管理、单工具开关与对话挂载</h2>
 <p>除直接编辑 <code>mcp.json</code> 外，推荐在桌面端<strong>「设置 → 高级 → MCP」</strong>中完成全流程管理；界面保存后会自动写回对应层级的 <code>mcp.json</code>，并在<strong>下一轮对话</strong>按新配置生效：</p>
 <ul>
-  <li><strong>新增与编辑服务器</strong>：点击右上角<strong>「新增服务器」</strong>（或点<strong>「刷新」</strong>读取磁盘变更），填写「显示名称」「标识」「连接方式」「保存到」（选「项目」写入 <code>&lt;项目&gt;/.ae/mcp.json</code>，选「全局」写入 <code>~/.aether/mcp.json</code>）、「启动命令」或「服务地址」「启动参数」「描述 · 可选」；展开<strong>「高级选项」</strong>可设置「环境变量（JSON）」或「请求头（JSON）」「禁用工具」「请求超时（毫秒）」。</li>
+  <li><strong>新增、编辑与删除服务器</strong>：点击右上角<strong>「新增服务器」</strong>（或点<strong>「刷新」</strong>同步磁盘变更），填写「显示名称」「标识」「连接方式」「保存到」（选「项目」写入 <code>&lt;项目&gt;/.ae/mcp.json</code>，选「全局」写入 <code>~/.aether/mcp.json</code>）、「启动命令」或「服务地址」「启动参数」「描述 · 可选」；展开<strong>「高级选项」</strong>可设置「环境变量（JSON）」或「请求头（JSON）」「禁用工具」「请求超时（毫秒）」。对已有服务点行末 <code>⋯</code> 可选<strong>「编辑」</strong>（编辑时锁定「标识」与「保存到」）或<strong>「删除」</strong>。</li>
   <li><strong>连通性测试与逐工具开关</strong>：点击服务行内的<strong>「测试」</strong>检查连接并拉取工具清单；展开<strong>「工具 N」</strong>即可逐条切换单个工具的启停开关，界面会自动将对应原始工具名写回 <code>disabledTools</code>，无需手工抄写。</li>
-  <li><strong>批量 JSON 导入与编辑</strong>：展开页面底部<strong>「JSON 配置」</strong>，先选「保存到」（项目或全局），可点<strong>「导入 JSON 文件」</strong>载入已有文件，或点<strong>「读取当前配置」</strong>将当前 JSON 载入文本框修改，确认后点<strong>「应用 JSON」</strong>落盘。界面不提供本地导出下载按钮，需备份或分享时点「读取当前配置」后直接复制文本框内容即可。</li>
+  <li><strong>批量 JSON 导入与合并</strong>：展开页面底部<strong>「JSON 配置」</strong>，先选「保存到」（项目或全局），可点<strong>「导入 JSON 文件」</strong>载入已有文件，或点<strong>「读取当前配置」</strong>载入文本框修改，确认后点<strong>「应用 JSON」</strong>按服务标识<strong>合并更新</strong>（从 JSON 中删去某项不会删除已有服务，需用行末 <code>⋯ → 删除</code>）。界面导出文本使用 <code>type</code> 字段，手工覆盖磁盘文件前请改回 <code>transportType</code>。</li>
   <li><strong>在对话中按需挂载</strong>：在对话输入框键入 <code>/</code>，从<strong>「MCP 服务」</strong>列表勾选当前会话需要的已启用服务；在 <code>general</code> 工具档位下键入 <code>@</code>，还可选用<strong>「MCP 管理」</strong>内置工具包让模型协助维护服务配置。</li>
 </ul>
 
@@ -230,7 +230,7 @@
   <p class="callout__title">注意</p>
   <ul>
     <li><strong><code>safe</code>（安全）会话模式拦截</strong>：在 <code>safe</code> 模式下，未受隔离的 MCP 外部扩展会被策略拦截；如需放行，请确认当前会话安全模式与策略规则，详见 <a href="config-security.html">安全模式与策略规则</a>。</li>
-    <li><strong>项目级信任边界</strong>：项目目录中的 <code>.ae/mcp.json</code> 等文件仅在 <code>projectConfigMode=trusted</code> 时加载（参见 <a href="config-hierarchy.html#project-config-trust">项目信任模式</a>）。拉取陌生仓库后，请先审阅其中的 <code>command</code> 与 <code>url</code> 再决定是否信任。</li>
+    <li><strong>项目级 MCP 加载边界</strong>：当前版本读取项目内 <code>.ae/mcp.json</code> <strong>不受 <code>projectConfigMode</code> 门控</strong>。打开陌生仓库前，请先审阅其中的 <code>command</code>、<code>args</code> 与 <code>url</code>，或通过 <code>MCP_CONFIG_PATH</code> 指定独立白名单文件隔离项目配置。</li>
     <li><strong>切勿提交明文密钥</strong>：远程服务的 <code>Authorization</code> 令牌或数据库密码应放在本机环境变量或用户全局 <code>~/.aether/mcp.json</code> 中，不要写入提交到 Git 的项目级配置。</li>
   </ul>
 </div>

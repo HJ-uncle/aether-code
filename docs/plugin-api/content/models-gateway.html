@@ -13,8 +13,8 @@
 <div class="callout">
   <p class="callout__title">导入前必读：当前仅支持两类网关与界面操作路径</p>
   <ul>
-    <li><strong>支持的两类网关</strong>：① <code>apiFormat: "openai-responses"</code> 且 <code>auth.type: "bearer"</code> 的网关；② 仅包含标准 Images API 图像模型（<code>modelKind: "image"</code> 且不含 <code>imageHostModel</code>）的网关（<code>apiFormat</code> 可为 <code>openai</code> 或 <code>anthropic</code>，<code>auth.type</code> 可选 <code>none</code> 配合 <code>requiredHeaders</code>）。常规 <code>openai</code> / <code>anthropic</code> 对话模型请走「添加模型」逐条配置。</li>
-    <li><strong>完整界面步骤</strong>：打开「设置 → 工作区 → 模型」（或按 <code>Ctrl+Shift+M</code>）→ 点「导入网关」→ 选择 <code>.json</code> 或 <code>.toml</code> 文件 → 勾选要导入的模型 → 填入「API Key（首次导入必填）」及所需「请求头 <code>&lt;name&gt;</code>（留空保留原值）」→ 点「导入所选模型」（勾选底部「覆盖旧模型（可选）」时按钮变为「导入并覆盖」）。</li>
+    <li><strong>支持的两类网关</strong>：① <code>apiFormat: "openai-responses"</code> 且 <code>auth.type: "bearer"</code> 的网关；② 仅含标准 Images API 图像模型（<code>modelKind: "image"</code> 且无 <code>imageHostModel</code>）的网关——其中 <code>openai</code> 允许 <code>auth.type: "bearer"</code> 或 <code>"none"</code>（配合 <code>requiredHeaders</code>），<code>anthropic</code> 仅允许 <code>auth.type: "api-key"</code>。常规对话模型请走「添加模型」逐条配置。</li>
+    <li><strong>完整界面步骤</strong>：打开「设置 → 工作区 → 模型」（或按 <code>Ctrl+Shift+M</code>）→ 点「导入网关」→ 选择 <code>.json</code> 或 <code>.toml</code> 文件 → 勾选要导入的模型 → 导入原生 <code>.json</code> 时填入「API Key（首次导入必填）」及所需「请求头 <code>&lt;name&gt;</code>（未配置时必填，留空保留原值）」（Codex <code>.toml</code> 自动读取文件内凭据）→ 点「导入所选模型」（勾选「覆盖旧模型（可选）」时按钮变为「导入并覆盖」）。</li>
   </ul>
 </div>
 
@@ -75,7 +75,7 @@
   ]
 }</code></pre>
 
-<p>网关协议与鉴权类型必须匹配：<code>openai-responses</code> 仅允许 <code>auth.type: "bearer"</code>；纯标准图像网关的 <code>apiFormat</code> 可为 <code>openai</code> 或 <code>anthropic</code>，且允许 <code>auth.type: "none"</code> 配合 <code>requiredHeaders</code>。<code>baseUrl</code> 填写服务前缀，不要包含具体调用路径后缀或查询参数。</p>
+<p>网关协议与鉴权类型必须匹配：<code>openai-responses</code> 仅允许 <code>auth.type: "bearer"</code>；纯标准图像网关中 <code>openai</code> 允许 <code>bearer</code> 或 <code>none</code>（配合 <code>requiredHeaders</code>），<code>anthropic</code> 仅允许 <code>api-key</code>。<code>baseUrl</code> 填服务前缀，不含路径后缀或查询参数。</p>
 
 <h3 id="gateway-limits">结构校验与规模限制</h3>
 
@@ -113,7 +113,7 @@
     </tr>
     <tr>
       <td>必填请求头声明</td>
-      <td><code>auth.requiredHeaders</code> 最多声明 16 个名称，遵循保留安全头黑名单（见<a href="models-providers.html#extra-headers">自定义请求头校验规则</a>）。</td>
+      <td><code>auth.requiredHeaders</code> 最多声明 16 个名称；<code>openai-responses</code> 拦截核心鉴权与转发保留头，纯图像网关适用完整<a href="models-providers.html#extra-headers">自定义请求头黑名单</a>。</td>
     </tr>
   </tbody>
 </table>
@@ -121,8 +121,8 @@
 <h3 id="gateway-merge">合并语义、删除与密钥轮换</h3>
 <p>重复导入同一个 <code>key</code> 的网关配置时，系统会在预览与写入阶段执行一致性核对：</p>
 <ul>
-  <li><strong>网关配置冲突校验</strong>：若新文件的 <code>baseUrl</code>、<code>apiFormat</code> 或鉴权方式与引擎中已有同名网关不一致，导入弹窗会提示冲突并要求明确处理，不会静默覆盖。</li>
-  <li><strong>三态模型合并</strong>：每个模型条目按 <code>created</code>（本次新建）、<code>existing</code>（复用已有连接）与 <code>tombstoned</code>（隐藏状态）管理。</li>
+  <li><strong>网关配置冲突校验</strong>：若新文件的 <code>baseUrl</code>、<code>apiFormat</code>、鉴权方式或 <code>openai-responses</code> 必填请求头与已有同名网关不一致，会直接拒绝本次导入并报错（不支持覆盖连接参数），须更换新的 <code>key</code> 或保持配置一致。</li>
+  <li><strong>三态模型合并</strong>：每个模型条目按 <code>created</code>（本次新建）、<code>existing</code>（复用已有连接）与 <code>tombstoned</code>（此前已在引擎删除，本次跳过）管理。</li>
 </ul>
 
 <div class="callout">
@@ -202,7 +202,7 @@ X-Team-Code = "platform"</code></pre>
     <tr>
       <td>支持</td>
       <td><code class="code-wrap">experimental_bearer_token</code></td>
-      <td>读取为网关初始 Bearer 凭据并加密保存；若原配置未提供该字段，可在导入弹窗手工填写或改用「添加模型」。</td>
+      <td>必填；读取为网关初始 Bearer 凭据并加密保存。若原配置缺少该字段会中止解析且 Codex 弹窗不支持补填密钥，请改用原生网关 JSON 导入。</td>
     </tr>
     <tr>
       <td>支持</td>
@@ -230,7 +230,7 @@ X-Team-Code = "platform"</code></pre>
 <h3 id="codex-model-filtering">模型筛选与自动分类规则</h3>
 <p>读取 <code>config.toml</code> 与模型目录后，导入向导按以下规则生成候选列表：</p>
 <ul>
-  <li><strong>候选纳入规则</strong>：自动包含当前激活配置指定的 <code>model</code>，以及目录中满足 <code>supported_in_api !== false</code> 且 <code>visibility</code> 为未指定或 <code>list</code> 的条目；标记为 <code>hide</code>、<code>none</code> 或不支持接口调用的条目不会默认勾选。</li>
+  <li><strong>候选纳入规则</strong>：自动包含当前激活配置指定的 <code>model</code>（只要 <code>supported_in_api !== false</code>），以及目录中满足 <code>supported_in_api !== false</code> 且 <code>visibility</code> 为未指定或 <code>list</code> 的条目；标记为 <code>hide</code>、<code>none</code> 或不支持接口调用的条目会被直接过滤，不出现在候选列表中。</li>
   <li><strong>类别自动归类</strong>：目录条目的 <code>output_modalities</code> 非空且全部为 <code>"image"</code> 时自动归类为 <code>image</code>（图像模型）；其余文本/对话条目归类为 <code>chat</code>（对话模型）。</li>
 </ul>
 

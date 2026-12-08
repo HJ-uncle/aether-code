@@ -26,7 +26,7 @@
 <p>管理本插件通过 <code>contributes.services</code> 声明的服务。参数 <code>id</code> 使用清单里的 <code>contributes.services[].id</code>，不要传带平台前缀的快照 ID。</p>
 <ul>
   <li><strong>运行中展示</strong>：会话作用域中运行或等待处理的服务会显示在当前会话顶栏「更多工作区」弹层的实时<strong>「正在进行」</strong>列表、底部状态栏<strong>「进行中 / 消息」</strong>与工作区首页的「运行中」摘要（服务未打开页面时也会计入）。</li>
-  <li><strong>活动与历史查看</strong>：「更多工作区」弹层仅展示实时「正在进行」列表（不含历史按钮）；完成、停止或失败的服务摘要与已读通知统一查看于底部状态栏<strong>「进行中 / 消息」</strong>（有实时项或通知时显示）和<strong>「消息历史」</strong>（空态自动隐藏），也可随时从顶部菜单<strong>「查看 → 活动与消息」</strong>与<strong>「查看 → 消息历史」</strong>打开。历史摘要不等于可继续操作的实例。</li>
+  <li><strong>活动与历史查看</strong>：「更多工作区」弹层仅展示实时「正在进行」列表（不含历史按钮）；底部状态栏<strong>「进行中 / 消息」</strong>展示活跃服务与未读通知（有实时项或通知时显示），<strong>「消息历史」</strong>仅保留通知记录（空态自动隐藏），也可随时从顶部菜单<strong>「查看 → 活动与消息」</strong>与<strong>「查看 → 消息历史」</strong>打开。服务结束、停止或出错离开活动列表后无独立历史面板，如需留痕请在插件页面展示或调用 <code>$AE.ui.notify()</code>。</li>
   <li><strong>未运行与全局服务</strong>：<code>idle</code> 服务不出现在上述列表中，仍可通过 SDK 读取和启动；全局服务通过插件页面和 SDK 管理。</li>
 </ul>
 <table>
@@ -70,7 +70,7 @@ await $AE.services.start(&#39;timer&#39;, { seconds: 60 })
 unsubscribe()
 </code></pre>
 <ul>
-  <li><strong>快照字段</strong>：包含 <code>id</code>（不透明实例标识）、<code>pluginId</code>、<code>instanceId</code>、<code>revision</code>、<code>label</code>、<code>status</code>、<code>updatedAt</code>，以及可选 <code>detail</code>、<code>sessionId</code>、<code>notification</code>。</li>
+  <li><strong>快照字段与工具回执</strong>：快照包含 <code>id</code>（不透明实例标识）、<code>pluginId</code>、<code>instanceId</code>、<code>revision</code>、<code>label</code>、<code>status</code>、<code>updatedAt</code>，以及可选 <code>detail</code>、<code>sessionId</code>、<code>notification</code>（快照列表同时包含 <code>ui.notify()</code> 写入的通知项，其 <code>notification: true</code>）。服务工具返回 <code>{ status?, detail?, completesAt? }</code>（<code>completesAt</code> 须在未来 7 天内）。</li>
   <li><strong>状态枚举</strong>：<code>idle</code> / <code>running</code> / <code>waiting</code> / <code>completed</code> / <code>stopped</code> / <code>error</code>。未声明 <code>stopTool</code> 或 <code>statusTool</code> 时，对应操作会失败。</li>
 </ul>
 <h2 id="dialog">ui.dialog(input)</h2>
@@ -88,9 +88,9 @@ unsubscribe()
 <pre><code class="language-js">const { shown } = await $AE.ui.notify({ title: &#39;处理完成&#39;, body: &#39;已生成 3 份报告&#39; })
 </code></pre>
 <ul>
-  <li><strong>参数与频率</strong>：<code>title</code> 最多 120 字符（系统通知标题会由宿主自动加上 <code>&lt;插件 ID&gt; · </code> 前缀，无需重复写入），<code>body</code> 最多 2000 字符。返回 <code>{ shown }</code> 表示系统通知请求是否可显示，不代表用户已阅读；系统通知每插件每窗口最多 5 次/分钟。</li>
-  <li><strong>应用内活动展示</strong>：通知显示在当前引擎全局的底部状态栏<strong>「进行中 / 消息」</strong>（也可从顶部菜单<strong>「查看 → 活动与消息」</strong>打开），切换会话后仍可见并共享未读/已读状态；权限校验仍按调用页面绑定的会话身份。系统通知不可用时，应用内通知仍会显示。</li>
-  <li><strong>已读历史保留</strong>：已读通知与完成的服务摘要统一进入底部状态栏<strong>「消息历史」</strong>（空态自动隐藏，也可随时从顶部菜单<strong>「查看 → 消息历史」</strong>打开），合计最多本地保留 100 条（摘要详情最多 1,024 字符），按引擎连接与账户隔离，重载界面后仍可查看；未读通知保存在当前运行期内存中。</li>
+  <li><strong>参数与频率</strong>：<code>title</code>（1–120 字符，系统通知会自动加上 <code>&lt;插件 ID&gt; · </code> 前缀）与 <code>body</code>（1–2000 字符）均为必填非空。每插件每窗口限 5 次/分钟：<strong>超过限额会直接抛错且不写入应用内通知</strong>；仅在系统通知不受支持时返回 <code>{ shown: false }</code> 且应用内通知仍正常显示（运行期应用内通知最多保留 64 条）。</li>
+  <li><strong>应用内活动展示</strong>：通知显示在当前引擎全局的底部状态栏<strong>「进行中 / 消息」</strong>（也可从顶部菜单<strong>「查看 → 活动与消息」</strong>打开），切换会话后仍可见并共享未读/已读状态；权限校验仍按调用页面绑定的会话身份。</li>
+  <li><strong>已读历史保留</strong>：已读通知统一进入底部状态栏<strong>「消息历史」</strong>（空态自动隐藏，也可随时从顶部菜单<strong>「查看 → 消息历史」</strong>打开），最多本地保留 100 条（摘要详情最多 1,024 字符），按引擎连接与账户隔离，重载界面后仍可查看；未读通知保存在当前运行期内存中。</li>
 </ul>
 <h2 id="clipboard">ui.clipboard</h2>
 <p>读写系统文本剪贴板。权限：<code>ui.clipboard</code>。</p>
@@ -133,7 +133,7 @@ await $AE.ui.editor.reveal({ line: 12, column: 1 })
   <p>当前接入插件能力的代码预览为只读视图，调用 <code>ui.editor.replaceSelection()</code> 会直接报错。需要修改工作区文件内容时，请申请 <code>workspace.write</code> 权限并改用 <a href="platform.html#workspace-write"><code>$AE.workspace.write()</code></a>。</p>
 </div>
 <h2 id="composer">ui.composer</h2>
-<p>操作当前绑定会话的输入框。权限：<code>ui.composer</code>。</p>
+<p>操作当前绑定会话的输入框。权限：<code>ui.composer</code>；必须绑定会话且当前存在唯一活跃输入框目标。</p>
 <table>
 <thead>
 <tr>
@@ -230,8 +230,9 @@ await $AE.ui.composer.submit()
 </table>
 <h2 id="page-environment">页面环境</h2>
 <ul>
-  <li><strong>内联与网络限制</strong>：页面不需要导入 SDK。脚本、样式内联，图片用 data URL 或页面生成的 blob；页面不直接请求外网，网络操作放到插件工具中。表单提交事件应调用 <code>event.preventDefault()</code>，再调用 SDK。</li>
-  <li><strong>独立沙箱与生命周期</strong>：页面在独立沙箱中运行，没有 Electron IPC、宿主组件或任意本地文件访问。平台内置浏览器的插件标签复用同一页面环境；普通 HTTP/HTTPS 标签不会注入 <code>$AE</code>，也不能通过输入插件页面地址获得身份。停用、修订替换或切换引擎后，旧页面和延迟回执会失效；页面关闭会释放事件订阅并取消页面拥有的流式请求。</li>
+  <li><strong>沙箱、CSP 与网络限制</strong>：页面在独立不透明源 iframe 中运行（<code>sandbox=&quot;allow-scripts allow-forms&quot;</code>），CSP 禁止 <code>connect-src</code>、<code>frame-src</code>、<code>worker-src</code>、<code>object-src</code> 与 <code>form-action</code>，因此无法使用 <code>localStorage</code>、<code>fetch</code> 或 Web Worker（持久数据请用 <code>$AE.settings</code>，网络请求放到 Node 工具）。脚本与样式须内联，图片用 data URL 或 blob；表单提交应调用 <code>event.preventDefault()</code>。</li>
+  <li><strong>注入对象与生命周期</strong>：宿主自动注入 <code>window.$AE</code>（兼容保留 <code>window.aetherPlugin</code> 旧版子集，不含 Electron IPC 或本机文件访问）。普通 HTTP/HTTPS 浏览器标签不会注入 <code>$AE</code>。<code>sessionId</code> 变化会重载页面，<code>workspacePath</code> 变化会中止进行中的流与事件订阅；触发审批弹层时 iframe 会临时置为 <code>inert</code>。停用、修订替换、切引擎或关闭页面均会释放订阅并取消流。</li>
+  <li><strong>桌面开发预览流程</strong>：① 进入「插件 → 开发模式」打开本机目录 → ② 在下方选择绑定的会话 → ③ 切到「界面预览」或点顶部「在浏览器中打开」联调 → ④ 修改源码后点顶部标题栏<strong>「重新读取本地插件」</strong>刷新生效。</li>
 </ul>
 <p>主题自动同步 <code>color-scheme</code>、<code>data-appearance</code> 和以下 CSS 变量，切换主题不会重载页面：</p>
 <pre><code class="language-css">/* 示例：继承平台配色 */

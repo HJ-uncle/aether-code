@@ -127,7 +127,7 @@
 
 <div class="callout callout--pitfall">
   <p class="callout__title">注意：重试与备用降级仅在首包前触发</p>
-  <p>自动重试与备用模型切换严格限定在<strong>首个输出分片返回之前</strong>。一旦正文已经开始流式输出，中途断连会直接报告失败，不会静默重发或切换模型，避免把两段不同回复拼接在一起。</p>
+  <p>自动重试与备用模型切换严格限定在<strong>首个输出分片返回之前</strong>。一旦任意输出分片（含思考内容、工具调用或正文）开始流式返回，中途断连会直接报告失败，不会静默重发或切换模型，避免把两段不同回复拼接在一起。</p>
 </div>
 
 <h3 id="fallback-model">备用模型降级</h3>
@@ -161,7 +161,7 @@
     <tr>
       <td>修改接口地址后保存或测试被拒</td>
       <td>触发了 3 类地址变更保护（复制并改地址、改地址直接测试连接、含自定义头图像模型改地址），或明文 HTTP 触发内网门控。</td>
-      <td>上述 3 类场景请重填 API Key；内网明文 HTTP 仅本机引擎 + 回环/私网 IP 可用，且须手动勾选弹窗中的内网信任复选框（见<a href="models-gateway.html#insecure-http-gate">明文 HTTP 内网安全门控</a>）。</td>
+      <td>场景 ①② 请重填 API Key；场景 ③ 须重新填写或移除原有自定义请求头（若同时保存了 API Key，也需一并重填或改为仅自定义请求头）。内网明文 HTTP 须本机引擎 + 回环/私网 IP 且勾选弹窗信任复选框（见<a href="models-gateway.html#insecure-http-gate">明文 HTTP 门控</a>）。</td>
     </tr>
     <tr>
       <td>自定义请求头保存被拒</td>

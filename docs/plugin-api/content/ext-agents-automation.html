@@ -38,17 +38,17 @@
   </tbody>
 </table>
 
-<p><strong>界面创建与维护步骤</strong>：进入左侧主导航<strong>「Agent」</strong>（或点击对话输入框中的<strong>「Agent」</strong>按钮）→ 点击<strong>「新建 Agent」</strong>，按三个页签完成配置后点击<strong>「保存 Agent」</strong>立即生效：</p>
+<p><strong>界面创建与维护步骤</strong>：进入左侧主导航<strong>「Agent」</strong>（或点击对话输入框中的<strong>「Agent」</strong>按钮）→ 点击<strong>「新建 Agent」</strong>（可直接选择<strong>「从模板开始」</strong>预设，工具权限还提供「默认助手」「全选工具」「仅对话」快捷预设），按三个页签配置后点击<strong>「保存 Agent」</strong>立即生效：</p>
 <ul>
-  <li><strong>「基础配置」</strong>：填写名称、用途、工作指令、首选模型与温度。</li>
+  <li><strong>「基础配置」</strong>：填写名称、用途、工作指令、首选模型与温度（<code>0–2</code>）。</li>
   <li><strong>「资源绑定」</strong>：勾选关联的技能、MCP 服务与知识库。</li>
   <li><strong>「工具权限」</strong>：按工具分组勾选允许调用的最小权限集。</li>
 </ul>
 
 <div class="callout">
   <p class="callout__title">界面自定义 Agent 与 JSON 文件模板的关系</p>
-  <p>界面「Agent」页面仅管理应用内持久化的自定义 Agent（不含复制按钮）；放在 <code>~/.aether/agents/</code>（受 <code>AETHER_GLOBAL_DIR</code> 影响）或 <code>&lt;项目&gt;/.ae/agents/</code> 的 JSON 模板不会显示在该列表中。</p>
-  <p>JSON 文件模板主要在对话输入框键入 <code>@</code> → <strong>「协作 Agent」</strong>或子代理委派时按需加载，并额外支持界面表单没有的 <code>developerInstructions</code>、<code>reasoningEffort</code> 与 <code>readOnly</code> 字段。</p>
+  <p>界面「Agent」页面仅管理应用内持久化的自定义 Agent（不含复制按钮）；放在 <code>~/.aether/agents/</code>（受 <code>AETHER_GLOBAL_DIR</code> 影响）或 <code>&lt;项目&gt;/.ae/agents/</code> 的 JSON 模板不会显示在该列表或输入框 <code>@</code> 选择器中。</p>
+  <p>JSON 文件模板（<code>user:&lt;id&gt;</code> / <code>project:&lt;id&gt;</code>）在模型调用 <code>subagent</code> / <code>subagent_start</code> 委派子代理时按需加载，并额外支持界面表单没有的 <code>developerInstructions</code>、<code>reasoningEffort</code> 与 <code>readOnly</code> 字段。</p>
 </div>
 
 <h2 id="agent-schema">文件模板 JSON 字段规范</h2>
@@ -71,7 +71,7 @@
     <tr>
       <td><code>description</code></td>
       <td>string</td>
-      <td>职责简述，供 <code>@</code> 选择或主会话按场景委派时识别</td>
+      <td>职责简述（≤ 1024 字符），供主会话按场景委派子代理时识别</td>
     </tr>
     <tr>
       <td><code>systemPrompt</code></td>
@@ -91,12 +91,12 @@
     <tr>
       <td><code>reasoningEffort</code></td>
       <td>string</td>
-      <td>推理思考强度档位，视所选模型能力而定（仅 JSON 模板支持）</td>
+      <td>推理思考强度，取值 <code>low</code> | <code>medium</code> | <code>high</code>，视所选模型能力而定（仅 JSON 模板支持）</td>
     </tr>
     <tr>
       <td><code>temperature</code></td>
       <td>number</td>
-      <td>采样温度，数值越低输出越确定</td>
+      <td>采样温度（范围 <code>0–2</code>），数值越低输出越确定</td>
     </tr>
     <tr>
       <td><code>readOnly</code></td>
@@ -147,15 +147,15 @@
 <h2 id="subagent-orchestration">多代理编排与并发控制</h2>
 <p>处理跨模块调研或并行验证任务时，主会话可将子任务委派给多个子代理并发执行。并发上限作用于<strong>单个父会话</strong>（默认上限 <strong>5</strong> 个），超出上限的委派请求自动排队等待；子代理模型选择遵循 6 级路由规则，详见 <a href="models-overview.html#subagent-routing">子代理模型六级路由</a>。</p>
 <ul>
-  <li><strong>界面临时热调节</strong>：在<strong>「设置 → 工作区 → 模型 → 子代理执行 → 子代理并发数量」</strong>中可直接调整上限，修改后<strong>实时热生效</strong>，但<strong>重启引擎后会恢复默认 5 个</strong>（或回到配置文件/环境变量值）。</li>
-  <li><strong>持久化全局配置</strong>：若需跨重启固定行为，可在用户级、命名档案级或托管级 <code>aether.json</code>（如 <code>~/.aether/aether.json</code>，<strong>项目级配置禁止设置</strong>）的 <code>agents</code> 块中配置，或写入 <code>.env</code> / 系统环境变量（需<strong>重启引擎</strong>生效）：<code>SUBAGENT_ENABLED</code>、<code>SUBAGENT_CONCURRENCY_LIMIT</code>、<code>SUBAGENT_DEFAULT_MODEL</code>、<code>SUBAGENT_REASONING_EFFORT</code>、<code>SUBAGENT_INTERRUPTION_MESSAGE</code>。</li>
+  <li><strong>界面临时热调节</strong>：在<strong>「设置 → 工作区 → 模型 → 子代理执行 → 子代理并发数量」</strong>可直接调整上限，<strong>实时热生效</strong>（调低不会中断正在运行的子代理），但仅存于当前进程内存，<strong>重启引擎后固定恢复默认 5 个</strong>（无对应的持久化环境变量）。</li>
+  <li><strong>持久化全局配置</strong>：若需跨重启固定子代理总开关、默认模型、思考强度或中断提示，可在用户级、命名档案级或托管级 <code>aether.json</code>（<strong>项目级禁止设置</strong>）的 <code>agents</code> 块配置 <code>enabled</code> / <code>defaultModel</code> / <code>defaultReasoningEffort</code> / <code>interruptionMessage</code>，或写入对应环境变量（<strong>重启引擎</strong>生效）：<code>SUBAGENT_ENABLED</code>、<code>SUBAGENT_DEFAULT_MODEL</code>、<code>SUBAGENT_REASONING_EFFORT</code>、<code>SUBAGENT_INTERRUPTION_MESSAGE</code>。</li>
 </ul>
 
 <h3 id="subagent-observatory">子代理观测台与多 Agent 协作</h3>
 <p>Aether 在右侧工作区提供可视化的子代理观测与多角色协同能力：</p>
 <ul>
   <li><strong>「子代理」观测台（面板标题「协作代理」）</strong>：列表按<strong>「待回答 / 进行中 / 已结束」</strong>分组展示。点开任意代理可查看其独立对话记录，点击顶部<strong>「代理信息」</strong>查看角色详情；运行中可点<strong>「停止本轮」</strong>，中断后可点<strong>「继续原任务」</strong>；底部可直接发送<strong>「补充要求」</strong>或<strong>「继续安排任务」</strong>，并支持<strong>「引用任务资料」</strong>。</li>
-  <li><strong><code>@Agent</code> 协作成员</strong>：在对话输入框键入 <code>@</code>，从<strong>「协作 Agent」</strong>选择自定义 Agent 或 JSON 文件模板；同一会话最多复用 <strong>8 名</strong>协作成员并延续各自上下文，内置成员收件箱与计划依赖唤醒机制。</li>
+  <li><strong><code>@Agent</code> 协作成员</strong>：在对话输入框键入 <code>@</code>，从<strong>「协作 Agent」</strong>选择 3 类内置角色或界面自定义 Agent（不含 JSON 文件模板）；单条消息最多附加 <strong>8 名</strong>协作成员并各自延续独立上下文，内置成员收件箱与计划依赖唤醒机制。</li>
   <li><strong>有向无环图编排（Flows）</strong>：针对固定多阶段流水线，引擎侧提供轻量 DAG Flows 节点编排能力；<strong>当前暂无桌面图形界面入口</strong>，属于引擎侧编排能力。</li>
 </ul>
 
@@ -165,7 +165,7 @@
   <ul>
     <li><strong>禁止递归派生</strong>：子代理不能继续创建孙代理，拓扑严格保持「主会话 → 子代理」两层结构。</li>
     <li><strong>禁用根会话专属工具</strong>：子代理不能调用 <code>ask_user</code>、<code>deliver_files</code> 或 <code>agent_*</code> 等仅主会话可用的工具；提问、产物交付与再调度统一由主会话把控。</li>
-    <li><strong>知识库权限收窄</strong>：子代理可见的知识库始终是模板配置与父会话当前授权范围的<strong>交集</strong>，不能越权读取未挂载资料。</li>
+    <li><strong>知识库权限收窄</strong>：模型自主委派子代理时，可见知识库收窄为模板与父会话授权范围的<strong>交集</strong>；用户通过 <code>@Agent</code> 显式点名协作时，可直接使用该自定义 Agent 预绑定的知识库。</li>
   </ul>
 </div>
 
@@ -212,7 +212,7 @@
       <li><strong>「每次新建项目聊天」</strong>（<code>workspace</code>）：通过<strong>「项目来源」</strong>下拉框选择<strong>一个已绑定工作区的既有会话</strong>，每次触发复用该会话绑定的工作区新建聊天（界面不支持直接挑选本地文件夹）。</li>
     </ul>
   </li>
-  <li><strong>「Agent」</strong>：选择承担任务的内置或自定义 Agent。自动化表单<strong>不提供独立的模型选择字段</strong>，执行模型由所选「Agent」配置或引擎默认模型决定。</li>
+  <li><strong>「Agent」</strong>：选择「引擎默认 Agent」或界面自定义 Agent（仅当运行目标为新建独立聊天或新建项目聊天时显示，选择「复用已有聊天」时自动隐藏；不含 3 类内置子代理角色）。表单<strong>无独立模型选择字段</strong>，执行模型由所选 Agent 或引擎默认模型决定。</li>
   <li><strong>「高级选项」</strong>（展开后可见）：配置<strong>「通知」</strong>（每次运行通知 <code>all_runs</code> 或静默 <code>silent</code>）、<strong>「思考档位」</strong>（详见 <a href="models-runtime.html">思考模式、上下文压缩与排障</a>）、<strong>「单次最长运行时间」</strong>、<strong>「工作工具」</strong>（<code>general</code> 或 <code>code</code>）与<strong>「说明」</strong>。</li>
 </ul>
 

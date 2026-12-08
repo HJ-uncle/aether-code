@@ -15,7 +15,7 @@
 <ul>
   <li><strong>完整上下文与默认继承</strong>：新分支会创建独立会话，复制截至该回复的完整对话历史，并默认继承原会话的<strong>工作区绑定、工具包、访问权限（安全模式）与本会话记忆</strong>设置，避免分叉时意外放宽权限或丢失环境上下文。</li>
   <li><strong>分支间互不干扰</strong>：创建后，原会话与分支会话各自独立演进，任何一方新增的追问、模型切换或偏好调整都不会影响另一方。</li>
-  <li><strong>血缘展示与快速往返</strong>：新分支会话顶栏会显示<strong>「分支自…」</strong>链接，点击即可直接跳回原回复位置；点击会话顶栏的任务更多操作菜单（<code>...</code>），还可选择<strong>「前往原会话」</strong>或<strong>「查看分支会话 / 查看分支（N）」</strong>在多条路线间自由切换。</li>
+  <li><strong>血缘展示与快速往返</strong>：新分支会话顶栏会显示<strong>「来自：&lt;原会话名&gt;」</strong>链接（悬停提示「分支自『…』」），点击即可直接跳回原回复位置；点击会话顶栏的任务更多操作菜单（<code>...</code>），还可选择<strong>「前往原会话」</strong>或<strong>「查看分支会话 / 查看分支（N）」</strong>在多条路线间自由切换。</li>
 </ul>
 
 <div class="callout callout--pitfall">
@@ -80,11 +80,11 @@
 
 <h3 id="code-review-and-rollback">变更审查、回退文件与 Git 提交</h3>
 <ul>
-  <li><strong>在「成果」页签多视角评审</strong>：打开右侧<strong>「成果」</strong>页签，可切换<strong>「本轮改动」「当前内容」「待确认改动」「修改记录」</strong>四种视角审阅 AI 的文件修改，并逐项选择保留或撤回改动。</li>
+  <li><strong>在「成果」页签多视角评审</strong>：在对话流点击改动摘要卡片、从顶部菜单点<strong>「查看 → 工作区 → 文件改动」</strong>，或当前无交付文件时切到右侧<strong>「成果」</strong>页签，即可进入文件改动评审树；可切换<strong>「当前内容」「待确认改动」「修改记录」</strong>（按单轮聚焦时还会出现<strong>「本轮改动」</strong>）并逐项保留或撤回。</li>
   <li><strong>一键「回退文件」联合撤回</strong>：若某轮尝试整体走了弯路，悬停在该条用户消息上点击<strong>「回退文件」</strong>，系统会先安全撤回 AI 产生的磁盘改动，确认全部成功后同步回滚对应对话并恢复原指令。</li>
   <li><strong>右侧「Git」页签审查与提交</strong>：切到右侧<strong>「Git」</strong>页签查看完整仓库差异，按文件暂存确认无误的修改（未暂存文件还可逐块放弃局部修改），一键生成 AI 提交说明并完成提交。</li>
 </ul>
 
 <h3 id="artifacts-delivery">「成果」页签集中预览与导出</h3>
-<p>当会话产出图片、音视频、Word / PDF / Markdown 报告或数据文件时，右侧<strong>「成果」</strong>页签会自动汇总交付清单。普通交付文件支持在线预览与一键下载（单文件上限 <strong>32 MiB</strong>）；大体积音视频资产则可在同页签的<strong>「音视频成果」</strong>视图中集中播放（详见 <a href="multimedia.html#video-audio-and-deliverables">视频、音频与交付上限边界</a>）。</p>
+<p>会话产出的图片、音视频、Word / PDF / Markdown 报告或数据文件会自动汇总到右侧<strong>「成果」</strong>页签，支持在线预览与一键下载（单文件 ≤ <strong>32 MiB</strong>、单轮最多 16 个且合计 ≤ 128 MiB）；并存音视频资产时可点顶栏按钮切至<strong>「音视频成果」</strong>集中播放（仅含音视频时自动展示，详见 <a href="multimedia.html#video-audio-and-deliverables">交付上限边界</a>）。</p>
 <p>如需掌握用户消息 6 项悬停操作、变更评审树细粒度撤回、会话深链接或全屏图片标注与短片工作流，请继续阅读 <a href="review-and-studio.html">变更评审、回滚与短片工作流</a>。</p>

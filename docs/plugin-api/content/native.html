@@ -18,7 +18,7 @@
   }
 }
 </code></pre>
-<p>此例需要在清单中声明 <code>save</code> 工具。操作返回值会以格式化 JSON 显示在页面底部的只读结果区，出错时展示错误信息；修改原生页面 JSON 后，可在「插件 → 开发模式 → 界面预览」点击<strong>「重新读取本地插件」</strong>立即查看效果。</p>
+<p>此例需要在清单中声明 <code>save</code> 工具。操作返回值会以格式化 JSON 显示在页面底部的只读结果区，出错时展示错误信息；修改原生页面 JSON 后，点击「插件 → 开发模式」顶部标题栏的<strong>「重新读取本地插件」</strong>即可立即查看效果。</p>
 <div class="callout">
   <p class="callout__title">提示：显式声明 <code>tools</code> 白名单</p>
   <p>在 <code>contributes.pages</code> 中声明 <code>kind: "native"</code> 页面时，建议始终显式写出 <code>"tools": [...]</code>（无需调用工具时写 <code>"tools": []</code>），以确保按钮 <code>action.tool</code> 调用与权限校验行为明确可预期。</p>
@@ -98,17 +98,17 @@
 <td><code>label, action, variant?</code></td>
 </tr>
 </tbody></table>
-<p>所有组件可选 <code>id</code>。输入类控件（<code>input</code>、<code>textarea</code>、<code>select</code>、<code>checkbox</code>）未提供 <code>bind</code> 时会呈只读禁用态，<code>bind</code> 是当前页面字段名而非自动保存的配置键；<code>button</code> 未提供 <code>action</code> 时会置灰禁用。</p>
+<p>所有组件可选 <code>id</code>（1–80 字符）。输入类控件（<code>input</code>、<code>textarea</code>、<code>select</code>、<code>checkbox</code>）未提供 <code>bind</code> 时会呈只读禁用态，<code>bind</code> 是当前页面字段名而非自动保存的配置键；<code>button</code> 未提供 <code>action</code> 时会置灰禁用。</p>
 <h2 id="bindings">字段绑定</h2>
-<p><code>bind</code> 在整个页面内必须唯一，使用字母开头的字母、数字、下划线，最多 64 字符，不使用 <code>constructor</code>、<code>prototype</code>。文本输入和下拉值为字符串，勾选值为布尔值。</p>
+<p><code>bind</code> 在整个页面内必须唯一，使用字母开头的字母、数字、下划线，最多 64 字符，不使用 <code>constructor</code>、<code>prototype</code>。文本输入和下拉值为字符串，勾选值为布尔值；初始 <code>value</code> 也接受有限数值。</p>
 <pre><code class="language-json">{ &quot;type&quot;: &quot;select&quot;, &quot;bind&quot;: &quot;format&quot;, &quot;label&quot;: &quot;格式&quot;, &quot;value&quot;: &quot;markdown&quot;, &quot;options&quot;: [
   { &quot;label&quot;: &quot;Markdown&quot;, &quot;value&quot;: &quot;markdown&quot; },
   { &quot;label&quot;: &quot;纯文本&quot;, &quot;value&quot;: &quot;text&quot; }
 ] }
 </code></pre>
-<p><code>value</code> 是初始值。<code>{ &quot;$field&quot;: &quot;format&quot; }</code> 在执行动作时替换为字段当前值，也可用于嵌套参数；不支持表达式计算或执行 JavaScript。</p>
+<p><code>value</code> 是初始值。<code>{ &quot;$field&quot;: &quot;format&quot; }</code> 必须为单键对象且引用同页已声明的 <code>bind</code>，在执行动作时替换为字段当前值，也可用于嵌套参数；不支持表达式计算或执行 JavaScript。</p>
 <h2 id="actions">动作</h2>
-<p><code>action</code> 在 <code>tool</code>、<code>command</code> 中二选一：</p>
+<p><code>action</code> 在 <code>tool</code>（1–32 字符）与 <code>command</code>（1–48 字符）中二选一，两者均可附带可选 <code>args</code> 与 <code>$field</code>（<code>command</code> 指向 <code>tool</code> 命令时生效，指向 <code>page</code> 命令时忽略 <code>args</code>）；<code>args</code> 禁止 <code>__proto__</code>、<code>constructor</code>、<code>prototype</code> 键名：</p>
 <pre><code class="language-json">{ &quot;type&quot;: &quot;button&quot;, &quot;label&quot;: &quot;生成报告&quot;, &quot;action&quot;: { &quot;tool&quot;: &quot;generate&quot;, &quot;args&quot;: { &quot;format&quot;: { &quot;$field&quot;: &quot;format&quot; } } } }
 </code></pre>
 <pre><code class="language-json">{ &quot;type&quot;: &quot;button&quot;, &quot;label&quot;: &quot;打开报告&quot;, &quot;action&quot;: { &quot;command&quot;: &quot;open-report&quot; } }

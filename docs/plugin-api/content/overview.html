@@ -9,14 +9,14 @@
 <p>用插件扩展 Aether 的会话、工作区和界面，并调用平台已有的 AI、Agent、Skills、MCP 与知识库能力。本文对应 <code>apiVersion: 1</code>。如果你正在了解产品整体用法、模型接入或配置安全，可从顶部导航切换至 <a href="index.html">快速上手</a>、<a href="models-overview.html">模型</a>、<a href="config-hierarchy.html">配置</a> 或 <a href="ext-mcp.html">能力扩展</a>。</p>
 <p>Aether 使用一个默认界面。插件入口、会话、成果和工作区属于同一界面；本文的挂载位置不要求切换 Work 或 Code 模式。</p>
 <h2 id="get-started">开始使用</h2>
-<p>从左侧主导航点<strong>「插件」</strong>，或通过顶部菜单<strong>「工具 → 插件 → 管理插件 / 新建插件… / 导入插件… / 插件开发」</strong>进入插件管理。插件页右上角提供<strong>「AI 创建」「开发模式」「导入」「新建插件」</strong>四个入口，点「AI 创建」会自动在当前对话插入 <code>@插件管理</code> 并基于当前会话工作区生成工程。</p>
+<p>从左侧主导航点<strong>「插件」</strong>，或通过顶部菜单<strong>「工具 → 插件 → 管理插件 / 新建插件… / 导入插件… / 插件开发」</strong>进入插件管理。右上角提供<strong>「AI 创建」「开发模式」「导入」「新建插件」</strong>四个入口；点「AI 创建」会跳转首页新任务草稿，自动插入 <code>@插件管理</code> 并勾选 <code>plugin-management</code> 工具包。</p>
 <ul>
-<li><strong>四步上手闭环</strong>：导入或新建插件 → 保存草稿并点击「发布并启用」→ 在「权限」页签按需授权 → 从对话 <code>@</code> 或对应界面挂载区域打开使用。</li>
-<li><a href="manifest.html">插件文件与清单</a>：三个文件的完整示例、工具输入输出、调试与导入。</li>
-<li><a href="permissions.html">权限</a>：声明权限、用户授权和适用范围。</li>
-<li><a href="platform.html#agents-example">Agent 示例</a>：启动任务、读取状态、取消与接续，以及可用的基础工具范围。</li>
+  <li><strong>开发与发布闭环</strong>：在「插件 → 开发模式」打开本机工程（支持实时预览与带 <code>$AE</code> 权限的本地运行），调试就绪后经「导入 / 新建插件 → 保存草稿 → 发布并启用 → 在『权限』页签授权」正式生效；已发布插件可直接在插件列表打开页面或由对话 <code>@</code> 调用。</li>
+  <li><a href="manifest.html">插件文件与清单</a>：三个文件的完整示例、工具输入输出、调试与导入。</li>
+  <li><a href="permissions.html">权限</a>：声明权限、用户授权和适用范围。</li>
+  <li><a href="platform.html#agents-example">Agent 示例</a>：启动任务、读取状态、取消与接续，以及可用的基础工具范围。</li>
 </ul>
-<p>验证页面插件时，除了工具的输入输出，还要实际走通点击、AI 返回、结果渲染和导出。默认脚手架的 Node 测试不覆盖页面；使用固定模型回复的测试也不能替代真实模型验证。</p>
+<p>验证页面插件时，除了工具输入输出，还要在开发预览中走通点击、AI 返回、渲染和导出。注意：编辑器「测试 → 运行测试」与独立 <code>npm test</code> <strong>均不注入 <code>$AE</code></strong>，依赖平台 API 的工具请使用「开发模式」联调。</p>
 <h2 id="capability-boundaries">选择合适的扩展方式</h2>
 <p>确定性业务逻辑放在 Node 工具；简单表单可使用工具页面或 JSON 原生组件；需要自定义交互、流式输出或下载时使用 Webview。插件 Agent 可组合<a href="platform.html#engine-tool-catalogue">六类内置工具</a>、授权的 Skills、MCP 和本插件工具，范围与主会话 Agent 并不相同。</p>
 <p>当前没有公开的浏览器控制、Office 编辑器、成果面板控制或平台管理 SDK。内置浏览器可以承载插件页面，但不会因此向插件授予普通网页或其他标签的控制权。文件读写使用已授权的工作区 API；具体编辑器交互以<a href="page.html#editor">代码预览接口</a>为准。</p>
@@ -190,7 +190,7 @@
 </tr>
 <tr>
 <td><a href="contributions.html#services">services</a></td>
-<td>插件服务，显示于会话顶栏「更多工作区」中的实时「正在进行」列表，以及底部状态栏「进行中 / 消息」与「消息历史」托盘</td>
+<td>插件服务，显示于会话顶栏「更多工作区」中的实时「正在进行」列表与底部状态栏「进行中 / 消息」托盘</td>
 </tr>
 <tr>
 <td><a href="events.html#hooks">hooks</a></td>

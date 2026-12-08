@@ -131,12 +131,12 @@
 <td>运行声明的后台周期任务</td>
 </tr>
 </tbody></table>
-<p>权限默认关闭。新增权限需要授权，发布新修订后需要重新授权；开发模式刷新同一个插件时，保留仍声明的已授权权限。停用、撤权和旧页面失效后，后续调用会被拒绝。</p>
+<p>权限默认关闭。单插件「编辑插件 → 权限」始终作用于最新草稿修订：先为已保存草稿授权再发布同一修订无需重复授权，发布更新修订后则需重新授权；若存在未发布草稿时修改授权，会替换旧已发布修订的授权。开发模式刷新同一插件时保留仍声明的已授权项；停用、撤权后后续调用将被拒绝。</p>
 <h2 id="management-access">管理权限与能力授权</h2>
 <p>管理插件、授权插件能力、批准一次会话操作是三层不同的检查：</p>
 <ul>
-  <li><strong>管理角色</strong>：开启账户认证的部署要求当前账户具有 <code>admin</code> 或 <code>plugin-manager</code> 角色才能管理插件；设置环境变量 <code>AUTH_ENABLED=false</code> 的本机免鉴权模式允许本机身份管理。管理角色不会自动授予插件上述能力，能力开关也不会替代会话安全策略。</li>
-  <li><strong>受管理子账号隔离</strong>：子账号中的插件 Agent 使用安全模式，只能在自己的工作区或服务允许且未被其他账号占用的项目内运行；主账号的完全访问和桌面服务默认权限不会传给子账号。</li>
+  <li><strong>管理角色</strong>：开启账户认证的部署要求当前账户具有 <code>admin</code> 或 <code>plugin-manager</code> 角色才能管理插件；设置环境变量 <code>AUTH_ENABLED=false</code> 的本机免鉴权模式允许本机未鉴权请求或 <code>tenant-admin</code> 角色管理。管理角色不会自动授予插件上述能力，能力开关也不会替代会话安全策略。</li>
+  <li><strong>安全模式与受管理子账号隔离</strong>：会话处于安全模式（<code>safe</code>，含全部受管理子账号）时会拦截 <code>plugin</code>、<code>mcp</code> 与 <code>skill</code> 扩展工具，且默认 <code>safe</code> 模式禁止运行插件应用。子账号中的插件 Agent 仅能在自己的工作区或服务允许且未被其他账号占用的项目内运行；主账号的完全访问和桌面服务默认权限不会传给子账号。</li>
   <li><strong>工作区边界示例</strong>：已获 <code>workspace.read</code> 授权的插件可调用 <code>$AE.workspace.read({ path: 'docs/requirements.md' })</code> 读取当前工作区内的文件，但无法通过更换路径读取主账号的私有工作区。</li>
 </ul>
 <h2 id="session-approval">会话操作确认</h2>
@@ -147,11 +147,12 @@
 </ul>
 <div class="callout callout--pitfall">
   <p class="callout__title">Node 工具的系统边界</p>
-  <p>权限开关约束 <code>$AE</code> 平台接口。Node 工具是本机代码，权限开关不限制 Node 自身的系统权限；仅运行可信来源的 Node 插件。</p>
+  <p>权限开关约束 <code>$AE</code> 平台接口。Node 工具子进程虽启用最小环境变量白名单、<code>--disable-proto=throw</code> 与 <code>--no-addons</code> 加固，但仍是本机代码（具备本机文件系统与网络访问能力，并非操作系统沙箱）；仅运行可信来源的 Node 插件。</p>
 </div>
 <h2 id="agent-tool-controls">Agent 工具禁用与命令规则</h2>
 <ul>
   <li><strong>用户逐项禁用</strong>：须进入单个插件的<strong>「编辑插件 → 权限」</strong>（或<strong>「开发模式 → 权限」</strong>），展开底部的<strong>「Agent 工具」</strong>折叠区按名称搜索并逐项禁用（批量「权限管理」模式下不显示该面板）。设置立即保存且升级版本仍保留，禁用在实际执行前复核；插件通过 <code>disabledTools</code> 只能追加禁用，不能覆盖用户选择。</li>
   <li><strong>固定内置范围</strong>：插件 Agent 的内置范围固定为<a href="platform.html#engine-tool-catalogue">六类、35 个工具</a>。其他 <code>$AE</code> 能力供插件代码直接调用，授权后不会自动变成 Agent 工具；显式配置的 MCP 和本插件自定义工具分别按对应授权执行。</li>
-  <li><strong>项目命令规则与硬边界</strong>：插件 Agent 的命令执行沿用当前会话的项目配置模式与安全策略。可信工作区可从 <code>.ae/rules</code> 加载项目级命令规则（仅加载指令或关闭项目配置时不加载），规则可影响普通命令的 <code>allow</code> / <code>ask</code> / <code>deny</code> 决策，但不能绕过删除、路径越界、注入检测和审批等硬边界；<code>engine.tools</code>、自定义工具和「完全访问并放行」都不改变这一点。</li>
+  <li><strong>项目命令规则与硬边界</strong>：插件 Agent 的命令执行沿用当前会话的项目配置模式与安全策略。在标准模式下，可信工作区可从 <code>.ae/rules</code> 加载项目级命令规则（仅加载指令或关闭项目配置时不加载），规则可影响普通命令的 <code>allow</code> / <code>ask</code> / <code>deny</code> 决策，但不能绕过硬编码高危删除命令拦截、路径越界、注入检测和审批等硬边界（<code>engine.tools</code> 与自定义工具同样受此约束）。</li>
+  <li><strong>「完全访问并放行」的实际边界</strong>：主账号选择「完全访问并放行」后，引擎仍保留硬编码高危删除命令拦截，以及插件权限开关、参数与角色校验；但会跳过工作区路径限制、常规操作审批、<code>.ae/rules</code> 与注入检测（受管理子账号无法启用完全访问）。</li>
 </ul>

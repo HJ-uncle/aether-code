@@ -24,7 +24,7 @@
   <a class="feature-card" href="workflow.html">
     <span class="feature-card__eyebrow">快速上手</span>
     <span class="feature-card__title">工作台、多模态与协作交付</span>
-    <span class="feature-card__desc">掌握统一界面布局、右侧 9 个工作区页签、参考图与 AI 画布创作，以及对话分支与下一步建议。</span>
+    <span class="feature-card__desc">掌握统一界面布局、右侧 7 个固定功能页签及首页/网页/文件标签、参考图与 AI 画布创作。</span>
   </a>
   <a class="feature-card" href="models-overview.html">
     <span class="feature-card__eyebrow">模型</span>
@@ -62,7 +62,7 @@
     <strong>绑定本地项目目录</strong>：在左侧主导航「项目」中选择本地代码仓库或素材文件夹，或从顶部菜单「任务 → 项目与目录」打开并切换当前会话的工作区。绑定后，AI 即可读取目录文件、运行终端命令并配合右侧「Git」页签追踪改动。详见 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>。
   </li>
   <li>
-    <strong>按任务风险选择访问权限</strong>：在底部输入栏的「访问权限」下拉框中切换三档模式——<strong>「安全」</strong>严格限制在当前工作区内并对未知命令逐一询问；默认<strong>「标准」</strong>允许读写工作区外文件，遇到风险命令时弹出确认；<strong>「完全访问」</strong>对常规操作免确认，但 AI 发起的提问仍需你回答。详见 <a href="config-security.html">安全模式与策略规则</a>。
+    <strong>按任务风险选择访问权限</strong>：在底部输入栏权限下拉框（显示当前档位，未选时显示「访问权限」）切换三档模式——<strong>「安全模式」</strong>严格限定在当前工作区内，直接阻断跨目录路径、禁止类规则与外部扩展，仅对需要确认的命令询问；默认<strong>「标准模式」</strong>允许读写工作区外文件、自动放行常规安全命令并将禁止规则降级为弹窗确认；<strong>「完全访问」</strong>对常规操作免确认，但硬删除拦截与 AI 主动提问仍会生效。详见 <a href="config-security.html">安全模式与策略规则</a>。
   </li>
   <li>
     <strong>联动右侧工作区并按需扩展</strong>：对话推进时，按需切换右侧「工作区」「成果」「AI 画布」「终端」「Git」等页签审阅改动、运行命令或编排媒体素材；需要外部工具或团队流程时，再接入 <a href="ext-mcp.html">MCP 服务</a>、<a href="ext-skills.html">Skills 技能</a>、<a href="ext-agents-automation.html">自定义 Agent 与自动化</a> 或 <a href="plugin-overview.html">Aether 插件</a>。
@@ -71,7 +71,7 @@
 
 <div class="callout callout--pitfall">
   <p class="callout__title">注意</p>
-  <p>处理陌生仓库或高敏感目录时，建议先在输入栏「访问权限」切到「安全」模式并确认绑定目录无误。如果仅需头脑风暴或起草文案，也可以先不绑定本地目录，直接在「工作台」开始会话。</p>
+  <p>处理陌生仓库或高敏感目录时，建议先在输入栏切到「安全模式」并确认绑定目录无误。如果仅需头脑风暴或起草文案，也可以先不绑定本地目录，直接在「工作台」开始会话。</p>
 </div>
 
 <h2 id="core-principles">核心设计原则</h2>
@@ -112,7 +112,7 @@
 <h2 id="next-steps">接下来阅读</h2>
 <p>完成首次配置后，可按需浏览「快速上手」分栏的其余六篇指南：</p>
 <ul>
-  <li><a href="workflow.html">工作台与核心工作流</a>：熟悉左侧 6 项主导航、右侧 9 个工作区页签与执行中排队追问。</li>
+  <li><a href="workflow.html">工作台与核心工作流</a>：熟悉左侧 6 项主导航、右侧工作区页签结构与执行中排队追问。</li>
   <li><a href="workspace-tools.html">文件预览、搜索与效率工具</a>：掌握多格式只读预览、外部编辑器打开、全文替换与快捷键定制。</li>
   <li><a href="dev-workspace.html">终端、Git 与内置浏览器</a>：在单屏内联动多标签终端、Git 差异提交与内置网页调试。</li>
   <li><a href="multimedia.html">多模态创作与 AI 画布</a>：掌握参考图、指定底图、连续分镜出图与画布联动。</li>
