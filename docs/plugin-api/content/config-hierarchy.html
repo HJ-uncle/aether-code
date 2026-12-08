@@ -89,7 +89,7 @@
     <tr>
       <td class="nowrap">4</td>
       <td>命名档案<span class="cell-sub">Profile</span></td>
-      <td><code class="code-wrap">~/.aether/profiles/&lt;name&gt;.json</code></td>
+      <td><code class="code-wrap">~/.aether/profiles/&lt;name&gt;.json</code><span class="cell-sub">兼容 <code class="code-wrap">~/.aether/&lt;name&gt;.config.json</code></span></td>
       <td>通过 <code>AETHER_CONFIG_PROFILE</code>、<code>configProfile</code> 或 CLI <code>--config-profile</code> 激活；档案名须为 1–64 位字母、数字、<code>_</code> 或 <code>-</code></td>
     </tr>
     <tr>
@@ -109,7 +109,7 @@
 
 <div class="callout">
   <p class="callout__title">托管字段锁定分级</p>
-  <p>在托管 <code>settings.json</code> 中，两类字段会自动锁定：<strong>硬边界</strong>（<code>projectConfigMode</code> 与容器运行时/镜像）及<strong>运维必选</strong>（运行档案、存储、文档限额、默认安全模式、子代理开关）。其余为托管默认值。</p>
+  <p>在托管 <code>settings.json</code> 中，两类配置会自动锁定：<strong>硬边界</strong>（顶层 <code>projectConfigMode</code>，以及 <code>env</code> 块中的容器运行时 <code>AETHER_WORKSPACE_RUNTIME</code> 与镜像 <code>AETHER_WORKSPACE_IMAGE</code>）及<strong>运维必选</strong>（运行档案、存储、文档限额、默认安全模式、子代理开关）。其余为托管默认值。</p>
 </div>
 
 <h2 id="aether-json-schema">aether.json 完整字段对照</h2>
@@ -202,7 +202,7 @@
     <tr>
       <td><code>env</code></td>
       <td>字符串键值对象</td>
-      <td>无桌面界面，修改后重启引擎生效（类型 <code>Record&lt;string, string&gt;</code>）。项目仅限 <strong>5 键</strong>；受三级白名单与黑名单约束，见下方说明。</td>
+      <td>无桌面界面，修改后重启引擎生效（类型 <code>Record&lt;string, string&gt;</code>）。项目仅限 <strong>5 键</strong>；托管层容器运行时与镜像亦须写在此块中，受三级白名单与黑名单约束。</td>
     </tr>
   </tbody>
 </table>
@@ -289,8 +289,9 @@
 <ul>
   <li><strong>项目级（5 键）</strong>：仅允许上述 5 个预算键；诸如 <code>LANG</code>、<code>PATH</code>、接口地址或密钥均会被直接剥离。</li>
   <li><strong>用户 / 命名档案级（39 键）</strong>：允许存储后端、维护开关、文档限额、OSM、子代理、压缩比例、默认模型以及 5 个模型通道 <code>*_BASE_URL</code>；禁止根路径、认证密钥、容器运行时与 <code>NODE_OPTIONS</code> / <code>LD_PRELOAD</code> 等进程注入键。</li>
-  <li><strong>系统托管级（67 个有效键）</strong>：在用户白名单基础上额外允许端口/监听地址、认证与加密密钥、外部登录源配置、主流供应商 API Key、日志与知识库 OCR 开关；仍禁止重定向根目录（如 <code>WORKSPACE_ROOT</code>、<code>DATA_DIR</code>、<code>AETHER_ALLOWED_WORKSPACE_ROOTS</code>）与进程预加载钩子。</li>
+  <li><strong>系统托管级（72 个有效键）</strong>：在用户白名单基础上额外允许端口/监听地址、认证与加密密钥、外部登录源配置、主流供应商 API Key、容器运行时/镜像、日志与知识库 OCR 开关；仍禁止重定向根目录（如 <code>WORKSPACE_ROOT</code>、<code>DATA_DIR</code>、<code>AETHER_ALLOWED_WORKSPACE_ROOTS</code>）与进程预加载钩子。</li>
 </ul>
+<p>若发现写入 <code>env</code> 块的变量未生效，可在「设置 → 基础 → 引擎管理 → 配置摘要 → 查看配置与来源 → 配置诊断」直接核对是否命中拒绝或剥离记录。</p>
 
 <div class="callout callout--pitfall">
   <p class="callout__title">禁止写入项目配置的高危项</p>
@@ -349,7 +350,7 @@
     </tr>
     <tr>
       <td class="nowrap"><code>balanced</code><span class="cell-sub">默认</span></td>
-      <td>21 项核心工具 + <strong>18 项</strong>扩展工具</td>
+      <td>全部授权工具（与 <code>methodology</code> / <code>max</code> 相同）</td>
       <td class="nowrap">×2（历史 40K / 输出 8K）</td>
       <td>沿用默认压缩比 <code>0.92</code>；不注入方法论，不建 <code>.ae/openspec/</code></td>
     </tr>
@@ -363,7 +364,7 @@
       <td class="nowrap"><code>max</code></td>
       <td>全部授权工具</td>
       <td class="nowrap">×4（历史 80K / 输出 16K）</td>
-      <td>遗留 <code>tokenBudget</code> 倍率为 ×5；压缩阈值直接覆写为 <strong><code>0.7</code></strong> 以提前压缩，保留方法论与 <code>.ae/openspec/</code></td>
+      <td>遗留 <code>tokenBudget</code> 倍率 ×5；循环内压缩阈值（<code class="code-wrap">COMPRESS_THRESHOLD_RATIO</code>）覆写为 <strong><code>0.7</code></strong>（不影响回合后 <code class="code-wrap">AUTO_COMPACT_THRESHOLD_RATIO</code>），保留方法论与 <code>.ae/openspec/</code></td>
     </tr>
   </tbody>
 </table>

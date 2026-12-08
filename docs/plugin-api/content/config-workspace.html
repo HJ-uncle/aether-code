@@ -11,12 +11,12 @@
 <p>安全模式与策略规则解决的是「允许 AI 做什么」，而工作区绑定、源码变更保护与执行运行时解决的是「文件改动落在哪、手动修改如何不被覆盖、命令运行在什么隔离层」。这三道机制共同构成 Aether 的物理安全边界。</p>
 
 <h2 id="workspace-binding">会话工作区绑定与租户隔离</h2>
-<p>对日常使用桌面内置引擎的个人用户，<strong>无需配置任何参数</strong>：在左侧「项目」视图或顶部菜单选择本地文件夹打开，当前会话就会自动绑定到该目录。切换到新目录时，旧目录中正在运行的终端与命令作业会自动终止，避免后台残留任务误改原项目。</p>
+<p>对日常使用桌面内置引擎的个人用户，<strong>无需配置任何参数</strong>：在左侧「项目」视图（或「任务 → 项目与目录」）选择本地文件夹打开，当前会话就会自动绑定到该目录。切换到新目录时，旧目录中正在运行的终端与命令作业会自动终止，避免后台残留任务误改原项目。</p>
 
 <h3 id="session-cas">带 epoch 的并发校验绑定（session-cas）</h3>
 <p>为防止多标签切换或请求延迟导致旧指令落到新目录，工作区绑定采用带 UUID <code>epoch</code> 的比较并交换校验机制（<code>session-cas</code>）：</p>
 <ul>
-  <li>每次绑定或切换工作区都会生成全新 UUID <code>epoch</code>，绑定记录持久化在 <code>AETHER_WORKSPACE_BINDINGS_FILE</code>（默认位于数据目录同级 <code>workspace-bindings.json</code>）；</li>
+  <li>每次绑定或切换工作区都会生成全新 UUID <code>epoch</code>；绑定记录路径可由进程启动环境变量 <code>AETHER_WORKSPACE_BINDINGS_FILE</code> 指定（禁止写入系统托管 <code>settings.json</code>），未设置时优先落在数据目录同级 <code>workspace-bindings.json</code>，无数据目录时回退至 <code>&lt;工作区根目录&gt;/.aether-workspace-bindings.json</code>；</li>
   <li>会话发出的文件读写与工具执行请求均携带当前 <code>epoch</code>，落盘前会与最新绑定状态比对；</li>
   <li>一旦工作区已切换，携带旧 <code>epoch</code> 的并发请求会被立即拒绝，杜绝跨目录误写。</li>
 </ul>
@@ -24,7 +24,7 @@
 <h3 id="tenant-isolation">目录白名单与零重叠租户隔离</h3>
 <p>在多租户或远端共享服务端部署中，运维人员可通过进程启动环境变量 <code>AETHER_ALLOWED_WORKSPACE_ROOTS</code> 限定允许绑定的工作区根目录白名单，多路径按系统分隔符拼接（Linux / macOS 用 <code>:</code>，Windows 用 <code>;</code>）。白名单之外或试图经由符号链接逃逸的路径都会被直接拒绝。</p>
 <ul>
-  <li><strong>生效范围与配置位置</strong>：个人桌面单机免鉴权模式（<code>AUTH_ENABLED=false</code>）下不会触发该白名单；该变量<strong>禁止写入系统托管 <code>settings.json</code></strong>，仅能通过进程启动环境变量配置并<strong>重启引擎生效</strong>。</li>
+  <li><strong>生效范围与配置位置</strong>：仅在<strong>桌面端内置本机无鉴权模式</strong>（桌面托管且 <code>AUTH_ENABLED=false</code>）下豁免白名单，独立部署即使关闭鉴权仍强制校验；该变量<strong>禁止写入系统托管 <code>settings.json</code></strong>，仅能通过进程启动环境变量配置并<strong>重启引擎生效</strong>。</li>
   <li><strong>零重叠租户隔离</strong>：多租户环境下，不同租户的工作区目录必须完全独立，既不能共享同一目录，也不允许父子目录嵌套，从文件系统边界上彻底隔离源码与产物。</li>
 </ul>
 
@@ -55,17 +55,17 @@
     <tr>
       <td class="nowrap"><strong>暂停</strong><span class="cell-sub"><code>pause</code></span></td>
       <td>写入与构建均提供</td>
-      <td>暂停当前处理并保留磁盘现状，方便先在编辑器或 Git 面板核对差异</td>
+      <td>中断本次写入或构建并关闭冲突卡片，保留磁盘现状，方便先核对差异后再重新发指令</td>
     </tr>
     <tr>
       <td class="nowrap"><strong>重新检查</strong><span class="cell-sub"><code>recheck</code></span></td>
       <td>写入与构建均提供</td>
-      <td>重新扫描当前磁盘文件内容并刷新冲突比对结果，再决定后续操作</td>
+      <td>中止本次基于旧版本的写入并向模型返回版本冲突提示（<code>WRITE_VERSION_CONFLICT</code>），促使 AI 重新读取最新磁盘文件后再生成修改</td>
     </tr>
     <tr>
       <td class="nowrap"><strong>跳过</strong><span class="cell-sub"><code>skip</code></span></td>
       <td>写入与构建均提供</td>
-      <td>跳过受影响步骤继续后续操作；真正落盘前仍会做终态哈希校验</td>
+      <td>忽略本次告警、将快照基线更新为当前磁盘版本并<strong>继续执行写入</strong>；真正落盘前仍会做终态哈希复验以防新竞态</td>
     </tr>
     <tr>
       <td class="nowrap"><strong>重新构建</strong><span class="cell-sub"><code>rebuild</code></span></td>
@@ -77,7 +77,7 @@
 
 <div class="callout">
   <p class="callout__title">协作建议</p>
-  <p>准备在外部终端执行 <code>git rebase</code>、切分支或全仓格式化前，建议等当前 AI 回复结束；若中途弹出冲突确认卡片，先点「暂停」核对差异，再点「重新检查」恢复最为稳妥。</p>
+  <p>准备在外部终端执行 <code>git rebase</code>、切分支或全仓格式化前，建议等当前 AI 回复结束；若中途弹出冲突确认卡片，想让 AI 立即读取最新磁盘文件重写请点「重新检查」，想先人工核对差异再决定请点「暂停」，确认可直接落盘再点「跳过」。</p>
 </div>
 
 <h2 id="workspace-runtime">命令执行运行时与容器隔离</h2>
@@ -115,19 +115,19 @@
 </table>
 
 <h3 id="docker-runtime-limits">Docker 运行时配置示例与硬编码限额</h3>
-<p>启用 <code>AETHER_WORKSPACE_RUNTIME=docker</code> 时，必须同时配置含 64 位小写 <code>sha256</code> 摘要的 <code>AETHER_WORKSPACE_IMAGE</code>（需已预拉取到本机，运行期固定 <code>--pull=never</code>），必要时可配 <code>AETHER_DOCKER_BINARY</code> 指定 Docker 可执行路径。</p>
-<p>写入系统托管 <code>settings.json</code> 时会被强制锁定且高于启动环境变量，未托管时由进程启动环境变量生效（各平台托管文件路径与合并顺序见 <a href="config-hierarchy.html#precedence-levels">六级配置优先级</a>）：</p>
+<p>启用 <code>AETHER_WORKSPACE_RUNTIME=docker</code> 必须同时指定含 64 位小写 <code>sha256</code> 摘要且已预拉取的 <code>AETHER_WORKSPACE_IMAGE</code>（固定 <code>--pull=never</code>）；自定义 Docker 路径请用启动环境变量 <code>AETHER_DOCKER_BINARY</code>（不在托管白名单内）。</p>
+<p>运行时与镜像写入系统托管 <code>settings.json</code> 时会被强制锁定且高于启动环境变量，未托管时由进程启动环境变量生效（各平台托管文件路径与合并顺序见 <a href="config-hierarchy.html#precedence-levels">六级配置优先级</a>）：</p>
 
 <pre><code class="language-json">{
   "env": {
     "AETHER_WORKSPACE_RUNTIME": "docker",
-    "AETHER_WORKSPACE_IMAGE": "registry.example.com/aether/dev-sandbox@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    "AETHER_DOCKER_BINARY": "docker"
+    "AETHER_WORKSPACE_IMAGE": "registry.example.com/aether/dev-sandbox@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   }
 }</code></pre>
 
 <pre><code class="language-bash"># 仅限进程启动环境变量（禁止写入系统托管 settings.json），修改后重启引擎生效
 export AETHER_ALLOWED_WORKSPACE_ROOTS="/srv/workspaces/team-a:/srv/workspaces/team-b"
+export AETHER_DOCKER_BINARY="docker"
 
 # 若未使用系统托管 settings.json，也可直接通过启动环境变量启用 Docker 运行时
 export AETHER_WORKSPACE_RUNTIME="docker"

@@ -15,7 +15,7 @@
 <ul>
   <li><strong>界面切换（仅影响当前会话，立即生效）</strong>：在对话输入框底部点击「访问权限」下拉框（或点齿轮图标进入「对话偏好 → 安全模式」），也可在「设置 → 高级 → 安全 → 会话安全模式」切换。</li>
   <li><strong>配置文件 / 环境变量（设全局默认，需重启引擎生效）</strong>：在 <code>~/.aether/aether.json</code> 写入 <code>defaultSecurityMode</code>，或设置启动环境变量 <code>DEFAULT_SECURITY_MODE</code>（支持 <code>safe</code> / <code>standard</code> / <code>full-access</code>，拼写无效时自动回退为 <code>safe</code>）。</li>
-  <li><strong>优先级</strong>：当前会话在界面手动选择的模式高于全局默认配置；家庭子账号始终强制锁定 <code>safe</code>，任何入口都不可放宽。</li>
+  <li><strong>优先级与权限</strong>：当前会话在界面手动选择的模式高于全局默认配置；家庭子账号始终强制锁定 <code>safe</code>。在开启多租户鉴权的远端引擎中，切换会话安全模式需 <code>admin</code> / <code>tenant-admin</code> 角色，而切换 <code>full-access</code>、修改全局策略规则或 <code>NetworkPolicy</code> 均需 <code>admin</code> 角色。</li>
 </ul>
 
 <pre><code class="language-json">{
@@ -40,7 +40,7 @@
     </tr>
     <tr>
       <td class="nowrap"><code>standard</code><span class="cell-sub">标准，默认</span></td>
-      <td>常规工作区读写与安全命令放行；命中规则时自动柔和降级（<code>deny</code> 转为人工审批 <code>ask</code>，<code>ask</code> 提升为 <code>allow</code>），命令注入特征触发 <code>ask</code></td>
+      <td>常规读写与安全命令放行（允许读写绑定工作区外的本机路径，多租户场景仍保跨租户隔离）；命中规则时柔和降级（<code>deny → ask</code>、<code>ask → allow</code>），命令注入特征触发 <code>ask</code></td>
       <td>按已授权的规则与网络策略放行受控扩展；<code>blockPrivateIP</code> 默认不强制拦截</td>
       <td>日常功能开发、问题排查与文档协作</td>
     </tr>
@@ -56,7 +56,7 @@
 <div class="callout callout--pitfall">
   <p class="callout__title">即使切到 full-access 也绝对不可绕过的底线</p>
   <ol>
-    <li><strong>高危硬删除拦截（最高优先级）</strong>：即便处于 <code>full-access</code> 或已点击同意，系统仍无条件阻断 <code>rm</code>、<code>unlink</code>、<code>rmdir</code>、<code>shred</code>、<code>del</code>、<code>erase</code>、<code>rd</code>、<code>Remove-Item</code>、<code>git clean</code> 以及内联脚本中的 <code>fs.rm</code> / <code>os.remove</code> / <code>shutil.rmtree</code> 等永久删除命令；</li>
+    <li><strong>高危硬删除拦截（最高优先级）</strong>：即便处于 <code>full-access</code> 或已点击同意，系统仍无条件阻断 <code>rm</code>、<code>unlink</code>、<code>rmdir</code>、<code>shred</code>、<code>del</code>、<code>erase</code>、<code>rd</code>、<code>Remove-Item</code>、<code>Remove-ItemProperty</code>、<code>ri</code>、<code>git clean</code> 以及内联脚本中的 <code>fs.rm</code> / <code>os.remove</code> / <code>shutil.rmtree</code> 等永久删除命令；</li>
     <li><strong>主动提问仍会暂停</strong>：Agent 调用 <code>ask_user</code> 征询方案决策或补充信息时，会话依然挂起等待回复；</li>
     <li><strong>审计记录与源码保护始终生效</strong>：所有调用判定都会写入审计记录，且外部源码变更保护协议独立运行（见 <a href="config-workspace.html#source-change-protocol">源码变更保护协议</a>）。</li>
   </ol>
@@ -71,15 +71,15 @@
   <li><strong>命令注入特征扫描</strong>：发现管道注入或异常元字符拼接时，<code>safe</code> 模式直接 <code>deny</code>（后台解释器启动除外），<code>standard</code> 模式降级为 <code>ask</code>；</li>
   <li><strong>数据库与项目规则聚合</strong>：汇总全局数据库规则（内置 <strong>21 条</strong>默认规则）与受信任项目的 <code>.ae/rules/*.json</code>，按最严优先归并，并在 <code>standard</code> 模式下执行 <code>deny → ask</code>、<code>ask → allow</code> 降级；</li>
   <li><strong><code>safe</code> 模式宿主解释器防护</strong>：针对 <strong>29 类</strong>宿主脚本解释器与包执行器（如 Shell、Python、Node、PowerShell）强制逐次 <code>ask</code> 确认，阻止 <code>allow</code> 规则弱化防护；</li>
-  <li><strong>路径穿越检测</strong>：扫描参数中指向工作区外的路径穿越片段，<code>safe</code> 模式触发 <code>ask</code> 人工确认，<code>standard</code> 模式放行；</li>
-  <li><strong>剩余数据库规则与默认兜底</strong>：未命中上述规则时按优先级补查数据库规则，仍无命中则在 <code>safe</code> 模式下默认 <code>ask</code>、在 <code>standard</code> 模式下默认 <code>allow</code>。</li>
+  <li><strong>路径穿越检测</strong>：扫描参数中固定敏感路径片段（如 <code>..</code>、<code>/etc/</code>、<code>/root/</code>、<code>C:\Windows\System32</code>；不做动态工作区越界判定），<code>safe</code> 模式触发 <code>ask</code>，<code>standard</code> 模式放行；</li>
+  <li><strong>剩余数据库规则与默认兜底</strong>：未命中上述规则时按优先级补查数据库规则，仍无命中则在 <code>safe</code> 下默认 <code>ask</code>、<code>standard</code> 下默认 <code>allow</code>（注：仅在禁用或删除第 21 条内置兜底规则 <code>default-ask</code> 后才会落入第 7、8 步）。</li>
 </ol>
 
 <h2 id="policy-rules">全局策略与项目级规则（.ae/rules）</h2>
 <p>命令策略由「全局数据库规则」与「项目级规则文件」共同构成。两者的维护方式分工明确，适用场景不同：</p>
 <ul>
   <li><strong>桌面界面维护全局规则</strong>：打开「设置 → 高级 → 安全 → 策略规则」，可搜索、按动作筛选、修改已有规则动作（<code>allow</code> / <code>ask</code> / <code>deny</code>）、启停开关、查看详情、删除规则，或点击右上角「恢复默认规则」还原 21 条内置规则（界面修改立即生效，暂不支持在界面新增规则或试算预检）。</li>
-  <li><strong>项目文件新增自定义规则</strong>：在受信任代码仓库中创建 <code>.ae/rules/*.json</code>（例如 <code>.ae/rules/team.json</code>）编写项目专属规则，重启引擎或在项目重新加载规则时生效。</li>
+  <li><strong>项目文件新增自定义规则</strong>：在受信任代码仓库中创建 <code>.ae/rules/*.json</code>（例如 <code>.ae/rules/team.json</code>）编写项目专属规则；引擎在每次命令判定时<strong>实时加载</strong>磁盘规则，保存即生效，无需重启引擎。</li>
 </ul>
 
 <h3 id="rules-loading-limits">加载前置条件与规模限制</h3>
@@ -105,7 +105,7 @@
     </tr>
     <tr>
       <td class="nowrap">字段长度限制</td>
-      <td><code>name</code> 1–128 字符，<code>commands</code> ≤ 32 项，<code>argPattern</code> 正则 ≤ 2048 字符，<code>match</code> / <code>notMatch</code> 各最多 32 条（单条 ≤ 2048 字符）</td>
+      <td><code>name</code> 1–128 字符，<code>command</code> / <code>commandPrefix</code> 1–96 字符，<code>commands</code> ≤ 32 项，<code>description</code> / <code>justification</code> ≤ 1024 字符，<code>argPattern</code> ≤ 2048 字符，<code>match</code> / <code>notMatch</code> 各最多 32 条（单条 ≤ 2048 字符）</td>
     </tr>
   </tbody>
 </table>
@@ -170,7 +170,7 @@
 
 <h2 id="network-policy">网络访问策略与 webFetch 配置</h2>
 <p>出站网络请求由两套互补机制保护：一是数据库托管的 <code>NetworkPolicy</code>（由管理员控制台或服务端管理接口维护，无环境变量覆盖入口，<code>full-access</code> 会话跳过），二是引擎工作目录下 <code>config/security.json</code> 中的 <code>webFetch</code> 配置。</p>
-<p>当前桌面端设置页暂不提供 <code>NetworkPolicy</code> 或 <code>webFetch</code> 的图形编辑界面。若需调整外链抓取开关或域名黑白名单，可由管理员在服务端统一配置，或在引擎工作目录创建 <code>config/security.json</code>（修改后重启引擎生效）：</p>
+<p>当前桌面端设置页暂不提供 <code>NetworkPolicy</code> 或 <code>webFetch</code> 的图形编辑界面。若需调整外链抓取开关或域名黑白名单，可由管理员在服务端统一配置，或在引擎工作目录创建 <code>config/security.json</code>（每次抓取<strong>实时读取</strong>，无需重启引擎）：</p>
 
 <pre><code class="language-json">{
   "webFetch": {
@@ -178,7 +178,7 @@
     "allowListEnabled": false,
     "allowList": ["docs.example.com"],
     "blockListEnabled": true,
-    "blockList": ["localhost", "127.0.0.1", "10.", "172.16.", "192.168.", "::1"],
+    "blockList": ["localhost", "127.0.0.1", "0.0.0.0", "10.", "172.16.", "192.168.", "::1"],
     "allowedProtocols": ["https:", "http:"],
     "maxContentLength": 50000
   }
@@ -206,7 +206,7 @@
     <tr>
       <td class="nowrap">可选域名白名单</td>
       <td><code>allowListEnabled: false</code></td>
-      <td>开启后仅放行 <code>allowDomains</code> 列出的受信主机，适合高合规内网环境</td>
+      <td>开启且 <code>allowDomains</code> 非空时仅放行所列受信主机（列表为空时不拦截），适合高合规内网环境</td>
     </tr>
     <tr>
       <td class="nowrap"><code>blockPrivateIP</code></td>
@@ -221,7 +221,7 @@
     <tr>
       <td class="nowrap"><code>webFetch</code> 配置</td>
       <td>正文上限 <strong>50,000</strong> 字符</td>
-      <td>在 <code>config/security.json</code> 中可单独调整 <code>enabled</code>、黑白名单与 <code>maxContentLength</code></td>
+      <td>实时读取 <code>config/security.json</code>；<code>enabled</code>、黑白名单与 <code>allowedProtocols</code> <strong>仅在 <code>safe</code> 模式下生效</strong>，非 <code>safe</code> 模式仅应用 <code>maxContentLength</code></td>
     </tr>
   </tbody>
 </table>

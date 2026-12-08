@@ -1491,9 +1491,13 @@
 .work-run-status-tray--docked {
   margin-inline: -14px;
 }
+/* The docked tray is rendered inside the composer shell, so it must not paint a
+   second surface: its own fill turned the whole band into a gray slab against
+   the composer underneath, and the command box and pager then each added yet
+   another shade inside it. Only hairlines separate card, status row and composer. */
 .work-run-status-tray--docked > .work-run-status-tray__inner {
   border-radius: calc(var(--radius-panel) - 1px) calc(var(--radius-panel) - 1px) 0 0;
-  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
+  background: transparent;
 }
 .work-run-status-tray:not(.work-run-status-tray--docked) {
   margin: 0 var(--work-content-inset) var(--space-2);
@@ -1634,7 +1638,6 @@
   scrollbar-width: none;
   padding: 3px;
   border-radius: var(--radius-pill);
-  background: var(--bg-hover);
   /* Only the selected capsule carries a fill; the track stays a hairline outline
      so it reads as navigation instead of another button beside 收起/停止. */
   box-shadow: inset 0 0 0 1px var(--border);

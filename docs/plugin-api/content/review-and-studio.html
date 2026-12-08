@@ -29,8 +29,8 @@
     </tr>
     <tr>
       <td class="nowrap">排到下一轮</td>
-      <td>暂存到输入栏上方的<strong>「下一轮」</strong>队列条，当前回合结束后按顺序自动发出</td>
-      <td>支持<strong>「暂停待发 / 恢复待发」</strong>、<strong>「核对并重试」</strong>、<strong>「上移 / 下移」</strong>、<strong>「立即补充这条消息」</strong>、<strong>「编辑待发正文」</strong>、<strong>「取消这条待发消息」</strong>与<strong>「清空待发」</strong></td>
+      <td>暂存到输入栏上方的<strong>「下一轮」</strong>队列条（单会话上限 <strong>100 条</strong>），当前回合结束后按顺序自动发出</td>
+      <td>支持<strong>「暂停待发 / 恢复待发」</strong>、<strong>「核对并重试」</strong>、<strong>「上移待发消息 / 下移待发消息」</strong>、<strong>「立即补充这条消息」</strong>、<strong>「编辑待发正文」</strong>、<strong>「取消这条待发消息」</strong>与<strong>「清空待发」</strong></td>
     </tr>
   </tbody>
 </table>
@@ -47,32 +47,32 @@
 </ul>
 
 <h3 id="change-review-tree">右侧「成果」页签的文件变更评审树</h3>
-<p>打开右侧<strong>「成果」</strong>页签，通过顶部视角下拉框可在 <strong>4 种视角</strong>之间切换审查 AI 的文件修改：</p>
+<p>点击对话流中的文件改动摘要卡片、从顶部菜单点<strong>「查看 → 工作区 → 文件改动」</strong>，或在无其他交付文件时直接切到右侧<strong>「成果」</strong>页签，即可通过顶部视角下拉框审查 AI 的文件修改：</p>
 <ul>
-  <li><strong>四种评审视角</strong>：<strong>「本轮改动」</strong>（按回合核对）、<strong>「当前内容」</strong>（查看累计至今的净改动）、<strong>「待确认改动」</strong>（集中检查尚未拍板的变更）与<strong>「修改记录」</strong>（按单次写入步骤回溯）。</li>
-  <li><strong>保留或撤回改动</strong>：支持按文件或按项点击<strong>「保留此改动 / 保留待确认改动」</strong>，或点击<strong>「撤回此改动 / 撤回待确认改动 / 撤回本轮成果」</strong>。这些按钮<strong>仅撤回文件改动，不会删除对话历史</strong>。</li>
+  <li><strong>评审视角</strong>：常规提供<strong>「待确认改动」</strong>（查看尚未拍板的累计净改动）、<strong>「当前内容」</strong>（直接预览磁盘上当前文件全文）与<strong>「修改记录」</strong>（按单次写入步骤回溯）；从单轮改动摘要进入聚焦视图时，还会额外显示<strong>「本轮改动」</strong>。</li>
+  <li><strong>保留或撤回改动</strong>：右侧评审树支持按文件或全局点击<strong>「保留此改动 / 保留待确认改动」</strong>与<strong>「撤回此改动 / 撤回待确认改动」</strong>；对话流内的改动摘要卡片则提供<strong>「撤回本轮成果」</strong>。这些操作<strong>仅撤回文件改动，不会删除对话历史</strong>。</li>
 </ul>
 
 <h2 id="session-management-and-deeplink">任务管理、深链接与任务栏提醒</h2>
 <ul>
   <li><strong>首页模板与状态筛选</strong>：工作台首页提供 5 个一键模板——<strong>「开始一个任务」</strong>、<strong>「调研一个主题」</strong>、<strong>「起草一份文档」</strong>、<strong>「分析资料」</strong>、<strong>「整理行动计划」</strong>；任务列表支持按<strong>「全部 / 进行中 / 需要处理 / 已完成」</strong>及关键词筛选。</li>
-  <li><strong>任务更多操作菜单</strong>：点击任务右侧 <code>...</code> 或会话顶栏更多菜单，可执行<strong>停止任务、重命名任务、置顶/取消置顶、颜色标记、添加到对话、复制会话链接、打开方式、导出任务、归档/恢复任务、删除任务</strong>。</li>
-  <li><strong>打开会话深链接</strong>：点击「复制会话链接」会生成 <code>aether://conversation/...</code> 链接（不含凭据与正文）；收到链接后，可直接点击拉起，或通过顶部菜单<strong>「文件 → 打开任务 → 从会话链接打开…」</strong>打开（仅限当前连接与账号下的会话）。</li>
+  <li><strong>任务更多操作菜单</strong>：点击左侧任务列表 <code>...</code> 或会话顶栏更多菜单，可执行重命名任务、置顶/取消置顶、颜色标记、添加到对话、<strong>「复制 → 复制会话链接」</strong>、打开方式、导出任务、归档/恢复任务、删除任务（<strong>「停止任务」</strong>仅显示在左侧任务列表 <code>...</code> 菜单中）。</li>
+  <li><strong>打开会话深链接</strong>：复制的 <code>aether://conversation/...</code> 链接不含凭据与正文；已安装打包版的默认实例支持直接点击链接系统唤起，也可通过顶部菜单<strong>「文件 → 打开任务 → 从会话链接打开…」</strong>打开（仅限当前连接与账号下的会话）。</li>
   <li><strong>任务栏角标与多实例</strong>：后台长任务完成且未查看时，系统任务栏 / Dock 会显示未读完成角标；隔离环境测试时可用命令行 <code>--new-instance</code> 或 <code>--aether-instance=&lt;id&gt;</code> 启动独立实例（详见 <a href="config-settings.html#engine-and-instances">多实例启动</a>）。</li>
 </ul>
 
 <h2 id="image-annotator">全屏图片查看与标注编辑器</h2>
-<p>在对话消息、右侧「工作区」预览点击<strong>「查看原图」</strong>，或在「AI 画布」双击图片卡片即可进入全屏查看与标注器：</p>
+<p>在对话消息、输入区草稿或「AI 画布」点击<strong>「查看原图」</strong>（画布亦可双击图片卡片），或在右侧「工作区」图片预览点击<strong>「标注图片」</strong>，即可进入全屏查看与标注器：</p>
 <ul>
-  <li><strong>浏览与标注工具</strong>：支持缩放、翻页、旋转与「关联图片」分支切换；内置移动、自由画笔、箭头、矩形、椭圆、文字输入与橡皮擦，可调颜色与线宽并支持撤销/重做。</li>
-  <li><strong>底部操作按钮</strong>：标注完成后，通过查看器底部的<strong>「复制图片」</strong>、<strong>「引用到会话」</strong>（将圈画后的图片直接加入对话输入框指导 AI 改图）、<strong>「应用编辑」</strong>或<strong>「另存为」</strong>（快捷键 <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>S</kbd>）完成输出。</li>
+  <li><strong>浏览与标注工具</strong>：支持缩放、翻页、旋转与「关联图片」分支切换；内置移动、<strong>画笔</strong>、箭头、矩形、椭圆、<strong>文字</strong>与橡皮擦，可调颜色与线宽并支持撤销/重做。</li>
+  <li><strong>底部操作按钮</strong>：标注完成后，通过查看器底部的<strong>「复制图片」</strong>、<strong>「引用到会话」</strong>（将圈画后的图片加入对话输入框指导 AI 改图）、<strong>「应用编辑」</strong>（仅打开未发送的输入区草稿图片时出现，写回草稿）或<strong>「另存为」</strong>（快捷键 <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>S</kbd>）完成输出。</li>
 </ul>
 
 <h2 id="media-studio-workflow">AI 画布短片工作流</h2>
 <p>在右侧<strong>「AI 画布」</strong>工具栏点击<strong>「短片工作流」</strong>，或右键画布图片卡片点击<strong>「导入短片工作流」</strong>，即可进入多节点音视频短片制作空间（基础画布操作见 <a href="multimedia.html#ai-canvas">AI 画布联动</a>）。</p>
 
 <h3 id="studio-views">三个视图与六类节点</h3>
-<p>短片工作流支持<strong>「分镜」「静帧」「视频镜头」「旁白配音」「音频转写」「成片合成」</strong>六类节点，并通过顶部三个视图衔接全流程：</p>
+<p>短片工作流支持<strong>「分镜」「静帧」「视频镜头」「旁白配音」「音频转写」「成片合成」</strong>六类有向无环节点（单图上限 <strong>200 个节点 / 400 条连线</strong>）；背景音乐无需节点，直接在「时间线」点击<strong>「+ 导入背景音」</strong>添加。顶部三个视图衔接全流程：</p>
 
 <table>
   <thead>
@@ -88,23 +88,23 @@
     </tr>
     <tr>
       <td class="nowrap">时间线</td>
-      <td>将生成好的视频镜头与旁白、配乐片段编排到多轨时间线，按需裁剪起止点并调整衔接顺序</td>
+      <td>编排视频镜头、旁白与通过「+ 导入背景音」加入的配乐，按需裁剪起止点，并直接配置输出分辨率、帧率与触发 MP4 成片导出</td>
     </tr>
     <tr>
       <td class="nowrap">成片与资产</td>
-      <td>配置分辨率与帧率并合成导出 MP4 成片；查看导出进度、随时取消，遇异常中断进入<strong>「待人工核对 / 待核对」</strong>状态供人工确认恢复</td>
+      <td>集中播放、核对与下载已导出的 MP4 成片及归档媒体资产；上游异步生成作业由顶部状态横幅统一展示进度，支持「取消作业」，异常中断进入「待人工核对」后可点「续查状态」或「确认失败」</td>
     </tr>
   </tbody>
 </table>
 
 <h3 id="studio-limits-and-ffmpeg">成片导出规格与 FFmpeg 向导</h3>
 <ul>
-  <li><strong>时间线与画质上限</strong>：单次 MP4 合成最多支持 <strong>32 个视频片段</strong>、<strong>8 条音轨</strong>、总时长最长 <strong>10 分钟</strong>，最高输出 <strong>1080p / 60 fps</strong>。</li>
-  <li><strong>本机 FFmpeg 安装向导</strong>：导出短片依赖 FFmpeg 与 FFprobe。若未检测到可用环境，向导会提供<strong>「一键安装 FFmpeg」</strong>、<strong>「选择已有目录」</strong>、<strong>「重新检测」</strong>与<strong>「取消安装」</strong>四个按钮，按提示即可完成配置。</li>
+  <li><strong>时间线与画质上限</strong>：单次 MP4 合成最多支持 <strong>32 个视频片段</strong>、<strong>8 条音轨</strong>、总时长最长 <strong>10 分钟</strong>；输出宽高须为偶数（宽 <code>160–1920</code>、高 <code>160–1080</code>），帧率 <code>12–60 fps</code>（最高 <strong>1080p / 60 fps</strong>）。</li>
+  <li><strong>本机 FFmpeg 安装向导</strong>：导出短片依赖 FFmpeg 与 FFprobe。未检测到可用环境时，向导初始显示<strong>「一键安装 FFmpeg」</strong>、<strong>「选择已有目录」</strong>与<strong>「重新检测」</strong>三个按钮；开始一键安装后显示<strong>「取消安装」</strong>。</li>
   <li><strong>远端引擎环境要求</strong>：若当前连接的是远端引擎，无法由本机向导代装，需在远端主机自行安装包含 H.264 与 AAC 编码器的 FFmpeg 及 FFprobe 后，回到界面点击<strong>「重新检测」</strong>。</li>
 </ul>
 
 <div class="callout">
   <p class="callout__title">提示</p>
-  <p>短片工作流的视频、配音、转写与音乐节点分别使用对应的媒体委派模型，开始前请先前往<strong>「设置 → 工作区 → 模型」</strong>（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>）完成默认模型指派（详见 <a href="models-overview.html#media-slots">五项媒体委派槽位</a>）。</p>
+  <p>短片工作流的静帧、视频镜头、旁白配音与音频转写分别调用对应的媒体委派模型（背景音乐可在会话中由文生音乐生成后经「+ 导入背景音」加入），开始前请先在<strong>「设置 → 工作区 → 模型」</strong>（<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd>）完成默认模型指派（详见 <a href="models-overview.html#media-slots">五项媒体委派槽位</a>）。</p>
 </div>

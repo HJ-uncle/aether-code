@@ -11,7 +11,7 @@
 <h2 id="knowledge-base">应用内知识库（Knowledge Base）</h2>
 <p>应用内知识库用于沉淀项目规格书、接口手册、设计文档、表格与参考截图。所有维护操作均在<strong>「设置 → 高级 → 知识库」</strong>完成，改动保存后即时生效：</p>
 <ul>
-  <li><strong>知识库管理与测试</strong>：页面顶部可切换<strong>「当前知识库」</strong>，点击<strong>「新建知识库」「编辑知识库」「删除知识库」「刷新」</strong>维护资料库，并可通过<strong>「检索测试」</strong>直接验证召回效果。</li>
+  <li><strong>知识库管理与测试</strong>：页面顶部可切换<strong>「当前知识库」</strong>，点击<strong>「新建知识库」「刷新」</strong>，选中具体知识库后点顶部 <code>⋯</code> 菜单可执行<strong>「编辑知识库」「删除知识库」</strong>，并通过<strong>「检索测试」</strong>直接验证召回效果。</li>
   <li><strong>文档导入与维护</strong>：点击<strong>「导入文档」</strong>支持上传「文件」（≤ <strong>2 MiB</strong>）或粘贴「文本」（≤ <strong>1 MiB</strong>）；文档列表每行支持<strong>「查看详情」「编辑」「删除」</strong>。</li>
   <li><strong>在对话中挂载</strong>：在对话输入框键入 <code>/</code>，从<strong>「知识库」</strong>列表按<strong>知识库整体</strong>勾选挂载（单轮最多挂载 <strong>100</strong> 个知识库，不支持单条文档粒度挂载）；也可在自定义 Agent 的<strong>「资源绑定 → 知识库」</strong>预绑定，详见 <a href="ext-agents-automation.html#agent-sources">自定义 Agent 与自动化</a>。</li>
 </ul>
@@ -44,7 +44,7 @@
     <tr>
       <td>文本与源码格式</td>
       <td><strong>30+</strong> 种纯文本、Markdown、配置与源码</td>
-      <td>直接提取正文并按语义切块建立索引</td>
+      <td>按段落与约 500 词（50 词重叠）切块，建立 SQLite FTS5 全文索引并支持 <code>LIKE</code> 回退（不依赖向量嵌入）</td>
     </tr>
     <tr>
       <td>Office 与文档</td>
@@ -97,7 +97,7 @@
       <td>租户级双开关</td>
       <td>「设置 → 高级 → 记忆 → 使用偏好」（多租户需管理员）：<strong>全局记忆</strong>（<code>globalEnabled</code>）与<strong>默认开启会话记忆</strong>（<code class="code-wrap">sessionDefaultEnabled</code>）</td>
       <td>均默认<strong>关闭</strong></td>
-      <td>两项开关<strong>相互独立、非主从关系</strong>，改动即时生效。关闭「全局记忆」<strong>不会</strong>禁用会话记忆；两者都开时新记忆优先写入当前会话范围；点<strong>「重新读取记忆偏好」</strong>可刷新状态</td>
+      <td>两项开关<strong>相互独立、非主从关系</strong>，改动即时生效。关闭「全局记忆」<strong>不会</strong>禁用会话记忆；两者都开时新记忆优先写入当前会话范围；仅当偏好未加载、出错或功能被禁用时显示<strong>「重新读取记忆偏好」</strong></td>
     </tr>
     <tr>
       <td>单会话覆盖</td>
@@ -108,7 +108,7 @@
   </tbody>
 </table>
 
-<p>要查看或手工维护记忆内容，请进入<strong>「设置 → 高级 → 记忆 → 记忆条目」</strong>：页面支持<strong>「刷新」「新建记忆」</strong>、在<strong>「全局记忆 / 会话记忆」</strong>间切换视图、<strong>「搜索记忆」「按类型筛选」</strong>，以及对单条记忆执行<strong>「查看详情」「编辑」「删除」</strong>。</p>
+<p>要查看或手工维护记忆内容，请进入<strong>「设置 → 高级 → 记忆 → 记忆条目」</strong>：支持<strong>「刷新」「新建记忆」</strong>、在<strong>「全局记忆 / 会话记忆」</strong>间切换（查看「会话记忆」需先选择或填入会话 ID）、<strong>「搜索记忆」「按类型筛选」</strong>，以及对单条执行<strong>「查看详情」「编辑」「删除」</strong>。</p>
 
 <div class="callout callout--pitfall">
   <p class="callout__title">注意</p>
@@ -203,7 +203,7 @@
 </table>
 
 <h3 id="memory-retrieval">检索排序、向量召回与整理配置</h3>
-<p>会话触发记忆召回时，系统综合记忆的<strong>强度</strong>、<strong>重要度</strong>与<strong>时间衰减</strong>打分排序：被反复印证的高重要度决策保持高权重，久未触发的临时信息自然衰减。语义匹配优先使用嵌入向量（默认 <strong>1536 维</strong>）；当嵌入服务未配置或暂不可用时自动启用余弦回退策略保障检索可用。</p>
+<p>会话触发记忆召回时，系统按「直接命中 → 重要度 → 时间戳 → 强度 → ID」顺序确定性排序，时间衰减由后台周期整理统一执行。嵌入服务可用时优先做向量语义检索（默认 <strong>1536 维</strong>；若 SQLite 向量距离不可用或无命中则回退内存余弦计算）；嵌入未配置或失败时回退 SQL <code>LIKE</code> 关键词检索。</p>
 <p>向量嵌入与记忆后台整理通过环境变量配置（写入 <code>.env</code> 或系统环境变量，修改后需<strong>重启引擎</strong>生效；敏感凭据 <code>EMBEDDING_API_KEY</code> 禁止写入 <code>aether.json</code>）：</p>
 
 <table>
@@ -237,17 +237,17 @@
     </tr>
     <tr>
       <td><code class="code-wrap">EMBEDDING_SEND_DIMENSIONS</code></td>
-      <td>引擎默认</td>
+      <td><code>false</code></td>
       <td>控制嵌入请求体是否显式附带 <code>dimensions</code> 参数，兼容不支持该字段的服务端</td>
     </tr>
     <tr>
       <td><code class="code-wrap">MEMORY_CONSOLIDATION_INTERVAL_HOURS</code></td>
-      <td>引擎默认</td>
+      <td><code>24</code></td>
       <td>后台记忆整理与归并任务的执行间隔（单位：小时）</td>
     </tr>
     <tr>
       <td><code class="code-wrap">MEMORY_DECAY_THRESHOLD</code></td>
-      <td>引擎默认</td>
+      <td><code>0.05</code></td>
       <td>记忆时间衰减清理阈值，低于阈值的低活跃记忆将被弱化归档</td>
     </tr>
   </tbody>

@@ -104,7 +104,7 @@
   </thead>
   <tbody>
     <tr>
-      <td>颜色主题<span class="cell-sub"><code class="code-wrap">aether.appearance.theme</code></span></td>
+      <td>主题<span class="cell-sub">搜索名「颜色主题」· <code class="code-wrap">aether.appearance.theme</code></span></td>
       <td>设置 → 基础 → 外观</td>
       <td class="nowrap"><code>system</code></td>
       <td><strong>实时生效</strong>；可选 <code>system</code>（跟随系统）、<code>dark</code>、<code>light</code></td>
@@ -113,7 +113,7 @@
       <td>强调色<span class="cell-sub"><code class="code-wrap">aether.appearance.accent</code></span></td>
       <td>设置 → 基础 → 外观</td>
       <td class="nowrap"><code>blue</code></td>
-      <td><strong>实时生效</strong>；6 种预设（<code>blue</code> / <code>purple</code> / <code>pink</code> / <code>orange</code> / <code>green</code> / <code>graphite</code>）或 <code>custom</code> 自定义 <code>#RRGGBB</code>（默认 <code>#4b95f1</code>）</td>
+      <td><strong>实时生效</strong>；6 种预设（<code>blue</code> / <code>purple</code> / <code>pink</code> / <code>orange</code> / <code>green</code> / <code>graphite</code>）或 <code>custom</code> 自定义 <code>#RGB</code> / <code>#RRGGBB</code>（默认 <code>#4b95f1</code>）</td>
     </tr>
     <tr>
       <td>图形加速<span class="cell-sub"><code class="code-wrap">aether.graphicsMode</code></span></td>
@@ -143,7 +143,7 @@
       <td>默认与委派模型<span class="cell-sub"><code>aether.models.default</code></span></td>
       <td>设置 → 工作区 → 模型</td>
       <td class="nowrap">跟随引擎默认</td>
-      <td><strong>实时生效</strong>；可设定默认主模型与「按用途指派」（子代理、轻任务、5 类媒体委派）。注意 <code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code> 优先于界面子代理指派，而界面轻任务模型优先于 <code class="code-wrap">VISION_PROXY_MODEL</code></td>
+      <td><strong>实时生效</strong>；可在「按用途指派」设定子代理与轻任务模型，并在图片/视频/音频分组中指派 5 类媒体委派。注意 <code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code> 优先于界面子代理指派，界面轻任务优先于 <code class="code-wrap">VISION_PROXY_MODEL</code></td>
     </tr>
     <tr>
       <td>子代理并发数量<span class="cell-sub"><code class="code-wrap">aether.subagents.concurrency</code></span></td>
@@ -155,11 +155,11 @@
 </table>
 
 <h3 id="exclude-patterns">文件与搜索排除规则</h3>
-<p>文件排除（<code>files.exclude</code>）在「设置 → 工作区 → 文件」维护，搜索排除（<code>search.exclude</code>）在「设置 → 工作区 → 搜索」维护。两边都支持新增/删除模式、勾选启用或停用，以及以 <code>!</code> 开头的反排除写法，修改后写入本机用户设置文件并<strong>实时生效</strong>。</p>
+<p>文件排除（<code>files.exclude</code>）在「设置 → 工作区 → 文件」维护，搜索排除（<code>search.exclude</code>）在「设置 → 工作区 → 搜索」维护。两边均支持新增/删除模式及右侧开关切换「已排除 / 不排除」，写入本机用户设置并<strong>实时生效</strong>。</p>
 <ul>
   <li><strong>默认 <code>files.exclude</code>（6 项）</strong>：<code>**/.git</code>、<code>**/.svn</code>、<code>**/.hg</code>、<code>**/.jj</code>、<code>**/.DS_Store</code>、<code>**/Thumbs.db</code>。</li>
   <li><strong>默认 <code>search.exclude</code>（3 项）</strong>：<code>**/node_modules</code>、<code>**/bower_components</code>、<code>**/*.code-search</code>。</li>
-  <li><strong>叠加与反排除规则</strong>：全文检索会自动合并两张表（同名模式以 <code>search.exclude</code> 为准）。界面中停用某条规则或填写 <code>!模式</code>（在配置结构中对应设为 <code>false</code>）可显式放行，例如把 <code>**/node_modules</code> 放回检索范围；目录命中时整棵子树都会跳过。</li>
+  <li><strong>叠加与显式放行</strong>：全文检索会自动合并两张表（同名模式以 <code>search.exclude</code> 为准）。不支持 <code>!</code> 前缀反排除语法；如需把已排除项（如 <code>**/node_modules</code>）重新放回检索范围，请将该条规则右侧开关切为「不排除」（配置中对应设为 <code>false</code>）。目录命中排除时整棵子树都会跳过。</li>
 </ul>
 
 <div class="callout">
@@ -187,14 +187,15 @@
 <p>在「设置 → 基础 → 引擎管理」可切换本地内置引擎与远端引擎、配置首选端口（默认 <code>12323</code>）、导入本地 <code>.tgz</code> 离线运行包，或在「配置摘要 → 查看配置与来源」排查配置层级（运维详情见 <a href="config-engine-ops.html">引擎管理、运维监控与故障恢复</a>）。</p>
 <p>桌面端默认启用单实例锁，避免多窗口争抢数据目录：不带参数直接启动桌面客户端可执行文件（或双击图标）始终回到默认实例。如需同时并行多个完全隔离的环境，可在终端启动桌面客户端时传入多实例参数：</p>
 
-<pre><code class="language-bash"># 不带参数启动：打开或唤起已运行的默认桌面实例
-aether
+<pre><code class="language-bash"># 以下参数传给桌面端可执行文件（如 aether-code），勿与独立引擎 CLI 命令 aether 混淆
+# 不带参数启动：打开或唤起已运行的默认桌面实例
+aether-code
 
 # 每次生成一个全新的临时隔离实例（独立用户数据、设置、凭据与运行时）
-aether --new-instance
+aether-code --new-instance
 
 # 启动具名隔离实例（1–64 位字母、数字、点、下划线或连字符），可反复复用
-aether --aether-instance=review-sandbox</code></pre>
+aether-code --aether-instance=review-sandbox</code></pre>
 
 <p>多实例运行时，每个实例的数据目录独立隔离在 <code>&lt;userData&gt;/instances/&lt;id&gt;/</code> 下，但共享跨进程端口租约机制，本机内置引擎会自动避让已占用端口，不会冲突。</p>
 
@@ -208,7 +209,7 @@ aether --aether-instance=review-sandbox</code></pre>
 
 <div class="callout">
   <p class="callout__title">推荐文件落盘位置与生效方式</p>
-  <p>团队共享规范建议建在项目根目录 <code>AE.md</code>（或 <code>.ae/AE.md</code>）并提交 Git；个人临时偏好建在 <code>AE.override.md</code> 并加入 <code>.gitignore</code>；跨项目个人习惯写在 <code>~/.aether/AE.md</code>。所有指令文件在保存后下一轮对话自动<strong>热读取</strong>，无需重启引擎或应用。</p>
+  <p>团队共享规范建议建在项目根目录 <code>AE.md</code>（或 <code>.ae/AE.md</code>）并提交 Git；个人覆盖文件须与主指令文件同目录（根目录配 <code>AE.override.md</code>，<code>.ae/</code> 配 <code>.ae/AE.override.md</code>）并加入 <code>.gitignore</code>；跨项目习惯写在 <code>~/.aether/AE.md</code>。保存后下一轮对话自动<strong>热读取</strong>，无需重启。</p>
 </div>
 
 <h3 id="instruction-precedence">单目录查找优先级</h3>
@@ -223,7 +224,7 @@ aether --aether-instance=review-sandbox</code></pre>
 <p>面对 Monorepo 或多层子包仓库时，Aether 按「由外到内、局部细化」顺序叠加多份指令：</p>
 <ol>
   <li>用户全局目录 <code>~/.aether/</code> 下的指令文件；</li>
-  <li>项目 <code>.ae/</code> 目录（若存在 <code>.ae/AE.md</code>，读取 <code>.ae/AE.override.md</code> 或 <code>.ae/AE.md</code>，同时根目录仅继续查找后备文件，不再重复读取根目录 <code>AE.md</code>；若无 <code>.ae/AE.md</code>，则兼容检查 <code>.aether/AE.md</code> 再读取根目录最优先指令文件）；</li>
+  <li>项目 <code>.ae/</code> 目录（若存在 <code>.ae/AE.md</code>，读取 <code>.ae/AE.override.md</code> 或 <code>.ae/AE.md</code>，同时根目录仅继续查找后备文件，不再读取根目录的 <code>AE.md</code> 与 <code>AE.override.md</code>；若无 <code>.ae/AE.md</code>，则兼容检查 <code>.aether/AE.md</code> 再读取根目录最优先指令文件）；</li>
   <li>从工作区根目录沿子目录路径向下，直至当前工作目录沿线的各层子目录指令文件（每层最多选一份，越靠近当前子目录越靠后）。</li>
 </ol>
 <p>合并后的总字节上限由 <code>projectDocMaxBytes</code> 控制（配置范围 1 KiB–1 MiB，默认 <strong>32 KiB</strong>）。当累计字节触及上限时，会按 UTF-8 字节截断当前文件并停止加载后续层，建议将长操作手册拆分为按需加载的 <a href="ext-skills.html">Skills 技能</a>。</p>

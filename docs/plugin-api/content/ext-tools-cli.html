@@ -14,7 +14,7 @@
 <p>为控制每轮对话的工具定义上下文开销，Aether 按三层机制组织内置工具：</p>
 <ul>
   <li><strong>两套工具档位（<code>code</code> / <code>general</code>）</strong>：按研发或通用任务性质区分默认常驻的核心高频工具。</li>
-  <li><strong>19 类动态按需加载工具</strong>：核心工具之外的 <strong>19 类</strong>非核心内置工具，由模型在识别到任务需要时调用 <code>load_tools</code> 自动按需加载，无需用户手动干预。</li>
+  <li><strong>19 类动态按需加载目录</strong>：全部已注册内置工具按 <strong>19 类</strong>（加兜底 <code>Other</code> 类）归档；首轮默认暴露当前档位核心工具，其余档位允许的内置工具由模型调用 <code>load_tools</code> 按需加载，无需用户干预。</li>
   <li><strong>6 组 <code>@</code> 手动内置工具包</strong>：在 <code>general</code> 工具档位下，用户可在对话输入框键入 <code>@</code>，从<strong>「内置工具包」</strong>分组手动开启 <strong>6 组</strong>管理工具包（如<strong>「Skill 管理」「MCP 管理」</strong>等），让模型协助管理平台配置。</li>
 </ul>
 
@@ -33,7 +33,7 @@
     </tr>
     <tr>
       <td class="nowrap">原生 Office 套件</td>
-      <td>内置 <code>office_document</code>、<code>office_inspect</code> 与环境诊断工具 <code>office_environment</code>（核验本机文档渲染与转换依赖），原生读写 DOCX、XLSX（单表最高 10 万单元格、公式重算、每表 8 张图表）、PPTX（含备注与图表）及 PDF；单次批量检查最多 <strong>16 份</strong>、单文件上限 <strong>32 MiB</strong>，支持离屏 960×540 视觉渲染核对；<code>general</code> 档位常用于文档交付，<code>code</code> 档位同样可按需加载</td>
+      <td><code>general</code> 档位提供 <code>office_document</code>、<code>office_inspect</code> 与环境诊断 <code>office_environment</code>，<code>code</code> 档位仅开放只读 <code>office_inspect</code>。支持 DOCX、XLSX（整工作簿最高 10 万单元格、公式重算、每表 8 张图表）、PPTX（含备注与图表）及 PDF（支持新建与只读检查，不支持原地修改已有 PDF）；批量检查最多 <strong>16 份</strong>、单文件上限 <strong>32 MiB</strong>。离屏 960×540 视觉渲染核对由桌面端 <code>workbench_render</code>（配视觉模型）独立提供</td>
     </tr>
     <tr>
       <td class="nowrap">视觉代理与 OCR</td>
@@ -47,7 +47,7 @@
 </table>
 
 <h3 id="browser-automation">浏览器自动化套件（16 项工具）</h3>
-<p>启用 AI 操作内置浏览器需完成两步界面授权（详见 <a href="dev-workspace.html#builtin-browser">内置浏览器</a>）：先前往<strong>「设置 → 功能 → 浏览器 → 允许 AI 使用内置浏览器」</strong>开启总开关（即时生效）；再在右侧工作区<strong>「浏览器」</strong>页签中打开目标标签页的标签页菜单，点击<strong>「添加到当前会话」</strong>授权当前页面。授权后模型可按需加载以下 16 项工具：</p>
+<p>内置浏览器总开关（<strong>「设置 → 功能 → 浏览器 → 允许 AI 使用内置浏览器」</strong>）默认开启且即时生效；具体页面还需在右侧工作区网页标签上右键（或按 <kbd>Shift</kbd>+<kbd>F10</kbd>）打开标签页菜单点击<strong>「添加到当前会话」</strong>授权（本地文件页与插件页不可授权给 AI，详见 <a href="dev-workspace.html#builtin-browser">内置浏览器</a>）。授权后模型可按需加载以下 16 项工具：</p>
 <ul>
   <li><strong>页面与标签管理</strong>：<code>browser_tabs</code>、<code>browser_open</code>、<code>browser_navigate</code>、<code>browser_set_viewport</code>、<code>browser_close</code>。</li>
   <li><strong>元素交互与等待</strong>：<code>browser_snapshot</code>、<code>browser_click</code>、<code>browser_fill</code>、<code>browser_scroll</code>、<code>browser_press_key</code>、<code>browser_wait</code>。</li>
@@ -98,8 +98,8 @@
     </tr>
     <tr>
       <td class="nowrap"><code>files</code></td>
-      <td>返回全部已索引文件清单</td>
-      <td>不接受路径或通配符过滤参数，直接列出已索引源码覆盖范围</td>
+      <td>返回已索引文件清单</td>
+      <td>支持按 <code>query</code>（不区分大小写的路径子串，非通配符）过滤及 <code>limit</code> 限条（默认 <strong>20</strong>，上限 <strong>100</strong>）</td>
     </tr>
   </tbody>
 </table>
@@ -116,7 +116,7 @@
 <pre><code class="language-bash"># 交互模式：指定运行档案、命名配置档案、工具档位与工作目录
 aether chat --runtime-profile full --config-profile team-dev --profile code --cwd .
 
-# 无头单次执行并禁用工具（注意 --json 仅适用于 aether models，不可用于 chat）
+# 无头单次执行并禁用工具（注意 --json 仅适用于 models / models export，不可用于 chat）
 aether chat -p "检查最近一次提交的潜在风险" --no-tools
 
 # 以 JSON 格式查看模型清单
@@ -192,13 +192,13 @@ aether models export --from-sqlite ./data/agent.db --apply</code></pre>
     </tr>
     <tr>
       <td><code>--json</code></td>
-      <td><strong>仅 <code>aether models</code> 有效</strong></td>
-      <td>以 JSON 格式输出模型清单；对 <code>aether chat -p</code> 无效</td>
+      <td><strong><code>aether models</code> 与 <code>models export</code></strong></td>
+      <td>以 JSON 格式输出模型清单或迁移报告；对 <code>aether chat -p</code> 无效</td>
     </tr>
     <tr>
       <td><code class="code-wrap">--from-sqlite &lt;路径&gt;</code><br><code>--apply</code> / <code>--dry-run</code></td>
-      <td><strong>仅 <code>aether models export</code></strong></td>
-      <td>必传 SQLite 数据库路径；默认 <code>--dry-run</code> 仅预览，加 <code>--apply</code> 才写入 <code>~/.aether/models.json</code></td>
+      <td><strong>仅 <code>aether models export</code></strong><span class="cell-sub">别名 <code>models migrate</code></span></td>
+      <td>必传 SQLite 路径；默认 <code>--dry-run</code> 仅预览，加 <code>--apply</code> 写入 <code>~/.aether/models.json</code>（两者互斥，不可与 <code>--url</code> 混用）</td>
     </tr>
   </tbody>
 </table>
@@ -218,7 +218,7 @@ aether models export --from-sqlite ./data/agent.db --apply</code></pre>
     <tr>
       <td class="nowrap">基础与退出</td>
       <td><code>/help</code>、<code>/config</code>、<code>/cancel</code>、<code>/exit</code>、<code>/quit</code>、<code>:q</code></td>
-      <td>查看帮助、检视生效配置汇总、中止当前回复或工具执行、退出 CLI 会话</td>
+      <td>查看帮助、检视生效配置汇总、退出 CLI 会话（<code>/cancel</code> 同为退出命令；中止正在生成的回复或工具执行请按 <kbd>Ctrl</kbd>+<kbd>C</kbd>）</td>
     </tr>
     <tr>
       <td class="nowrap">模型管理</td>
@@ -228,7 +228,7 @@ aether models export --from-sqlite ./data/agent.db --apply</code></pre>
     <tr>
       <td class="nowrap">环境与工作区</td>
       <td><code>/engine</code>、<code>/workspace</code>（<code>list</code> / <code>use &lt;目录&gt;</code>）、<code>/session</code></td>
-      <td>查看引擎连接状态、列举或切换绑定工作区目录、查看当前会话信息</td>
+      <td>查看引擎连接状态、查看工作区切换用法提示（<code>list</code> 仅输出用法说明，不列目录）或切换目录（<code>use</code>）、查看当前会话信息</td>
     </tr>
     <tr>
       <td class="nowrap">后台作业</td>

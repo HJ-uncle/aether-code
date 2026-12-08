@@ -575,9 +575,12 @@
   background: transparent;
   box-shadow: none;
 }
+/* Same first-row inset as the docked question card. One batch can hold both kinds
+   of card, so the title must not jump when a capsule switches between them — and
+   4px left the title almost touching the tray's top hairline. */
 .work-permission--docked .work-permission__header {
   flex-wrap: nowrap;
-  padding: 4px 14px 6px;
+  padding: 10px 14px 6px;
   gap: 8px;
 }
 .work-permission--docked .work-permission__header-main > svg {

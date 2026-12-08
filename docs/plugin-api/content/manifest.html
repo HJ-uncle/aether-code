@@ -83,7 +83,7 @@
 <tr>
 <td><code>id</code></td>
 <td>是</td>
-<td>1–48 位小写字母、数字、单连字符；首尾为字母或数字</td>
+<td>1–48 位小写字母、数字、单连字符；首尾为字母或数字，禁止连续 <code>--</code>（清单采用严格校验，拒绝未声明的未知字段；必填文本去首尾空白后不可为空）</td>
 </tr>
 <tr>
 <td><code>name</code></td>
@@ -131,7 +131,7 @@
 </thead>
 <tbody><tr>
 <td><code>name</code></td>
-<td>本地工具名：小写字母开头，允许数字和下划线，最多 32 字符</td>
+<td>本地工具名：小写字母开头，允许数字和下划线，最多 32 字符，同插件内必须唯一</td>
 </tr>
 <tr>
 <td><code>description</code></td>
@@ -139,7 +139,7 @@
 </tr>
 <tr>
 <td><code>entry</code></td>
-<td>包内 <code>.mjs</code> 入口路径</td>
+<td>包内 <code>.mjs</code> 入口路径，最多 300 字符</td>
 </tr>
 <tr>
 <td><code>inputSchema</code></td>
@@ -173,18 +173,18 @@
 </ul>
 <h2 id="development-and-distribution">调试与分发</h2>
 <ul>
-  <li><strong>开发模式</strong>：进入「插件 → 开发模式」，填写<strong>「引擎所在电脑的工程目录」</strong>（连接远端引擎时填写远端主机路径）并点击<strong>「打开开发工程」</strong>。顶部栏提供「在浏览器中打开」（仅 Webview）、「切换工程」与「重新读取本地插件」（源码变化而未刷新时会拒绝运行旧快照）；下方可在「开发模式绑定会话」中选择会话或点「刷新可绑定会话」。内置<strong>「界面预览」「工具测试」「权限」</strong>三个页签，在「工具测试」中点<strong>「运行本地代码」</strong>；<code>kind: "tool"</code> 页面仅在「工具测试」运行，不在「界面预览」渲染表单。</li>
+  <li><strong>开发模式</strong>：仅支持<strong>本机桌面托管回环引擎</strong>且具备本机管理员身份（远端引擎请改用「导入」）。进入「插件 → 开发模式」，填写本机工程目录并点<strong>「打开开发工程」</strong>；顶部栏提供「在浏览器中打开」（仅 Webview）、「切换工程」与「重新读取本地插件」（源码变化而未刷新时会拒绝运行旧快照），下方可选择「开发模式绑定会话」或点「刷新可绑定会话」。含 <code>contributes.pages</code> 时显示<strong>「界面预览」「工具测试」「权限」</strong>三页签（纯工具插件仅显示「工具测试」「权限」），在「工具测试」点<strong>「运行本地代码」</strong>；<code>kind: "tool"</code> 页面仅在「工具测试」运行，不在「界面预览」渲染表单。</li>
   <li><strong>导入插件</strong>：点击「插件 → 导入」，支持<strong>「GitHub」「本地目录」「ZIP 文件」</strong>三种来源，以及<strong>「Aether 原生插件」</strong>与<strong>「remark · Markdown 处理插件」</strong>两种格式（remark 格式安装时拉取依赖并禁用 npm 安装脚本；导出 ZIP 仅支持无 <code>node_modules</code> 的原生插件）。先点<strong>「预览插件」</strong>确认清单，再点<strong>「安装插件」</strong>；ZIP 批量导入支持「选择 ZIP」「导入所选（N）」，单次最多 20 个、单个 ≤ 20 MiB、总计 ≤ 50 MiB，支持根目录直接含 <code>aether-plugin.json</code> 或 <code>plugins/*.zip</code> 组合包。</li>
-  <li><strong>新建、编辑、发布与列表管理</strong>：在插件列表页可执行「启用插件」开关、「编辑插件」「删除插件」「多选」「权限管理」「刷新插件」。编辑页顶部提供<strong>「导出插件 ZIP」</strong>（须先保存草稿且无未保存修改）、<strong>「保存草稿」「发布并启用」</strong>，下方分为「概览」「工具清单」「源文件」「测试」（点「运行测试」）、「权限」「版本」六个页签。</li>
+  <li><strong>新建、编辑、发布与列表管理</strong>：在插件列表页可执行「启用插件」开关、「编辑插件」「删除插件」「多选」「权限管理」「刷新插件」。编辑页顶部提供<strong>「导出插件 ZIP」</strong>（导出已保存的当前草稿修订，须先保存且无未保存修改）、<strong>「保存草稿」「发布并启用」</strong>，下方分为「概览」「工具清单」「源文件」「测试」（点「运行测试」；注意此处不注入 <code>$AE</code> 且不绑定会话，测平台 API 请用「开发模式」）、「权限」「版本」六个页签。</li>
 </ul>
 <p>导入得到草稿，发布后才会启用当前修订，且须为该修订授权所需权限。已发布页面可从插件列表直接打开；要让主会话 Agent 调用插件工具，需在该会话中选用对应插件。安装、发布、启用、权限授权和会话选用分别生效，打开页面不会自动将工具加入会话。</p>
 <h2 id="file-constraints">文件约束</h2>
 <ul>
   <li><strong>编码与打包范围</strong>：文件使用 UTF-8，路径使用 <code>/</code> 分隔的包内相对路径。源码文件数、单文件、工程和页面大小不设插件专属上限；不包含凭据、缓存、数据库、<code>node_modules</code> 以及 <code>.git</code>、<code>.staging</code>、<code>.versions</code> 等内部目录。Webview 的脚本和样式内联，第三方依赖需预先打包进自包含文件。</li>
-  <li><strong>支持扩展名与路径规则</strong>：源码支持 <code>.mjs .js .cjs .json .md .txt .svg .html .css .yaml .yml .csv</code> 和 <code>.d.ts</code>，工具入口必须是 <code>.mjs</code>。路径最多 300 字符，不允许绝对路径、反斜杠、目录穿越、冒号、Windows 保留名称或仅大小写不同的重复文件，内容不得含 NUL。</li>
-  <li><strong>落盘目录与开发白名单</strong>：已安装插件存于引擎数据目录旁的 <code>plugins/tenant-&lt;哈希&gt;/&lt;pluginId&gt;/</code> 目录。开发模式可打开的目录受环境变量 <code>AETHER_DEV_PLUGIN_ROOTS</code> 限制（未设时回退 <code>AETHER_ALLOWED_WORKSPACE_ROOTS</code>），路径禁止符号链接或目录联接，修改环境变量后需重启引擎。</li>
-  <li><strong>子进程环境变量隔离</strong>：Node 工具子进程采用最小环境变量集合，仅透传必要系统目录与语言变量，会剥离 <code>NODE_OPTIONS</code>、API Key 等宿主环境变量，工具不应依赖读取宿主 <code>.env</code>。</li>
+  <li><strong>支持扩展名与路径规则</strong>：源码支持 <code>.mjs .js .cjs .json .md .txt .svg .html .css .yaml .yml .csv</code> 和 <code>.d.ts</code>，工具入口必须是 <code>.mjs</code>。路径最多 300 字符，不允许绝对路径、反斜杠、目录穿越、冒号、Windows 保留名称、<code>__proto__</code> / <code>prototype</code> / <code>constructor</code> 段、尾随点或空格、<code>&lt; &gt; " | ? *</code> 或仅大小写不同的重复文件，内容不得含 NUL。</li>
+  <li><strong>落盘目录与开发白名单</strong>：已安装插件存于引擎数据文件所在目录下的 <code>plugins/tenant-&lt;哈希&gt;/&lt;pluginId&gt;/</code>。开发模式白名单由 <code>AETHER_DEV_PLUGIN_ROOTS</code> 控制（Windows 用 <code>;</code>、macOS/Linux 用 <code>:</code> 分隔）：未设置时回退 <code>AETHER_ALLOWED_WORKSPACE_ROOTS</code>（二者均未设则允许本机管理员目录），显式设为空字符串 <code>""</code> 则拒绝所有目录且不回退；禁止符号链接或目录联接，改后需<strong>重启桌面应用</strong>生效。</li>
+  <li><strong>子进程环境变量隔离</strong>：Node 工具子进程采用最小白名单（Windows 仅透传 <code>SystemRoot</code>、<code>WINDIR</code>、<code>TEMP</code>、<code>TMP</code>；macOS/Linux 仅透传 <code>TMPDIR</code>、<code>LANG</code>、<code>LC_ALL</code>，不透传 <code>PATH</code>、<code>NODE_OPTIONS</code> 及任何密钥），工具不应依赖读取宿主 <code>.env</code>。</li>
   <li><strong><code>inputSchema</code> 校验范围</strong>：支持常用类型、枚举、必填、范围和组合校验；不支持 <code>$ref</code>、正则 <code>pattern</code>、<code>patternProperties</code>、<code>format</code>、<code>uniqueItems: true</code> 或异步校验，复杂业务校验写在工具入口中。</li>
   <li><strong>Schema 结构上限</strong>：根类型必须为 <code>object</code>，序列化后最多 64 KiB；JSON 结构最多 4096 个值、24 层深度，子 Schema 最多 256 个、16 层深度；单个组合最多 8 个分支、累计最多 32 个，单个 <code>enum</code> 最多 64 个值。校验不自动转换类型、填充默认值或删除额外参数。</li>
-  <li><strong>运行配额与日志预览</strong>：Node 工具和工程测试默认不强加执行时限、V8 内存、输入输出字节配额。运行中日志使用磁盘缓冲，返回的 <code>stderr</code> 为最多 64 KiB 尾部预览（<code>stderrTruncated: true</code> 表示省略了更早日志，不影响完整结果）。独立工程测试可设置 <code>AETHER_PLUGIN_TEST_TIMEOUT_MS</code>（正整数毫秒）限定运行时间，省略或 0 不附加时限。</li>
+  <li><strong>运行配额与日志预览</strong>：Node 工具和工程测试默认不强加执行时限、V8 内存、输入输出字节配额。运行中日志使用磁盘缓冲，返回的 <code>stderr</code> 为最多 64 KiB 尾部预览（<code>stderrTruncated: true</code> 表示省略了更早日志，不影响完整结果）。仅独立 <code>npm test</code> 支持设置 <code>AETHER_PLUGIN_TEST_TIMEOUT_MS</code>（非负整数毫秒）限定运行时间，省略或 <code>0</code> 不附加时限。</li>
 </ul>

@@ -39,7 +39,7 @@
     <tr>
       <td>图像模型<br><code>image</code></td>
       <td>独立图像生成与参考图编辑</td>
-      <td>同时出现在设置列表与输入区模型选择器。模型 ID 匹配 <code>gpt-image*</code>、<code>dall-e-2</code>、<code>dall-e-3</code> 或 <code>chatgpt-image-latest</code> 时自动归类。</td>
+      <td>同时出现在设置列表与输入区模型选择器。模型 ID 匹配 <code>gpt-image</code> / <code>gpt-image-*</code>、<code>dall-e-2</code>、<code>dall-e-3</code> 或 <code>chatgpt-image-latest</code> 时自动归类。</td>
     </tr>
     <tr>
       <td>视频模型<br><code>video</code></td>
@@ -175,12 +175,12 @@
 
 <pre><code class="language-json">{
   "env": {
-    "LLM_SUMMARIZE_MODEL": "deepseek-chat:deepseek",
+    "LLM_SUMMARIZE_MODEL": "deepseek-chat",
     "VISION_PROXY_MODEL": "gpt-4o-mini:openai"
   }
 }</code></pre>
 
-<p>知识库与长期记忆的语义检索使用向量嵌入模型，桌面端暂未提供图形配置页，需在项目 <code>.env</code> 或系统环境变量中配置（<code>EMBEDDING_BASE_URL</code> 也允许写入 <code>aether.json</code>）。<strong>所有密钥类变量（如 <code>EMBEDDING_API_KEY</code>）严禁写入 <code>aether.json</code>。</strong></p>
+<p>长期记忆的语义检索使用向量嵌入模型（知识库采用全文关键词检索，不依赖向量嵌入），桌面端暂未提供图形配置页，需在项目 <code>.env</code> 或系统环境变量中配置（<code>EMBEDDING_BASE_URL</code> 也允许写入 <code>aether.json</code>）。<strong>所有密钥类变量（如 <code>EMBEDDING_API_KEY</code>）严禁写入 <code>aether.json</code>。</strong></p>
 
 <pre><code class="language-ini">EMBEDDING_BASE_URL=https://api.openai.com/v1
 EMBEDDING_MODEL=text-embedding-3-small
@@ -202,13 +202,13 @@ EMBEDDING_SEND_DIMENSIONS=false</code></pre>
       <td><code class="code-wrap">LLM_SUMMARIZE_MODEL</code></td>
       <td>上下文摘要压缩</td>
       <td><code>aether.json</code> / <code>.env</code> / 系统</td>
-      <td>可选。填 <code>模型ID</code> 或 <code>模型ID:供应商</code>；未配置时用当前主对话模型。</td>
+      <td>可选。填已配置的 <code>模型ID</code>（不支持 <code>模型ID:供应商</code> 后缀）；未配置时用当前主对话模型。</td>
     </tr>
     <tr>
       <td><code class="code-wrap">VISION_PROXY_MODEL</code></td>
       <td>视觉代理备选</td>
       <td><code>aether.json</code> / <code>.env</code> / 系统</td>
-      <td>可选。仅当界面未指定「轻任务」模型时生效；格式同上。</td>
+      <td>可选。仅当界面未指定「轻任务」模型时生效；支持填 <code>模型ID</code> 或 <code>模型ID:供应商</code>。</td>
     </tr>
     <tr>
       <td><code class="code-wrap">EMBEDDING_BASE_URL</code></td>
@@ -258,7 +258,7 @@ EMBEDDING_SEND_DIMENSIONS=false</code></pre>
 
 <p>子代理运行时还受两项资源上限约束：</p>
 <ul>
-  <li><strong>有效上下文窗口</strong>：取 <code>min(父会话预算, 子模型窗口)</code>，避免突破子模型或父会话任一侧上限。</li>
+  <li><strong>有效上下文窗口</strong>：同时受全局上下文预算、父会话窗口与子模型窗口约束（取较小值），避免突破任一侧上限。</li>
   <li><strong>子代理并发数量上限</strong>：在「设置 → 工作区 → 模型 → 子代理执行 → 子代理并发数量」调整。预设提供 <code>1 个</code> 至 <code>16 个</code>（默认 <code>5 个（默认）</code>），右侧输入框支持填写自定义正整数，回车或失焦后<strong>立即热生效</strong>，调低上限不会中断正在运行的子代理。</li>
   <li><strong>持久化边界</strong>：桌面端<strong>不支持</strong>通过环境变量或 <code>aether.json</code> 持久化该并发上限；修改仅在当前引擎运行期间有效，重启引擎或应用后恢复为默认 <strong>5</strong> 个。</li>
 </ul>
