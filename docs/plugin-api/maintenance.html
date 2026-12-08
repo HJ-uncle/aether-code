@@ -16,14 +16,61 @@ npm run docs:package   # 打包可离线使用的纯 HTML 站点</code></pre>
 <li><code>content/*.html</code>：公开参考正文；标题使用稳定 id，保留既有深链接。</li>
 <li><code>template.html</code>、<code>assets/</code>：共用布局、主题、搜索与代码复制。</li>
 <li><code>scripts/build.mjs</code>：生成静态页面、页内目录、搜索索引和语法高亮。</li>
-<li><code>scripts/check.mjs</code>、<code>contract.snapshot.json</code>：实现与文档的交叉检查及经审阅指纹。</li>
+<li><code>scripts/product-surfaces.mjs</code>：五大分栏中 4 个非插件分栏的 15 组产品能力契约面映射表（仅收纳小体量、低误报的注册/契约/常量模块，并与候选文档页绑定）。</li>
+<li><code>scripts/check.mjs</code>、<code>contract.snapshot.json</code>：实现与文档的交叉检查、产品契约面分组提示及经审阅指纹。</li>
 <li><code>dist/</code>：可部署成品；不要直接编辑。</li></ul>
-<h2 id="change-review">功能变更必须同步</h2><ol>
-<li>修改实现和对应 HTML。检查方法签名、入参、返回值、权限、适用位置、运行限制及完整例子。</li>
-<li>运行 <code>npm run docs:check</code>。源码变化会被指出，尚未新增的接口也不能遗漏。</li>
-<li>完成实际代码与文档交叉审阅，确认仅优化内部实现时公开契约仍未变化。</li>
-<li>显式运行 <code>npm run docs:review</code> 记录确认；该命令不是自动生成文档，也不能替代审阅。</li>
-<li>运行 <code>npm run docs:check</code>、<code>npm run docs:test</code> 和变更对应的业务测试。前端 <code>npm run build</code> 已包含同步检查。</li></ol>
+<h2 id="change-review">功能变更与文档同步核对机制</h2>
+<p>为避免新增桌面功能、模型参数、配置项或引擎工具后长期漏写文档，文档站对「插件 API（自动发现 + 全量枚举校验）」与「其余四大分栏（15 组产品能力契约面映射）」执行统一的同步核对门禁。</p>
+
+<h3 id="sync-triggers">四个触发时点</h3>
+<table>
+  <thead>
+    <tr>
+      <th>阶段</th>
+      <th>触发时点</th>
+      <th>执行动作</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>T1 设计期</td>
+      <td>需求评审、方案设计或开始实现前</td>
+      <td>在改动计划中写明「文档影响面」（受影响文档页、是否新增专题页，或注明「纯内部实现，无对外变更」）</td>
+    </tr>
+    <tr>
+      <td>T2 构建期</td>
+      <td>本地运行 <code>npm run build</code> 或 <code>npm run docs:check</code></td>
+      <td>检测插件宿主源码与 <code>scripts/product-surfaces.mjs</code> 中 15 组契约文件的哈希变化；变动时按能力组输出「变动的契约文件 → 建议核对的文档页」并阻断构建</td>
+    </tr>
+    <tr>
+      <td>T3 审阅提交期</td>
+      <td>提交代码 / PR 评审 / 交付收口</td>
+      <td>先修改受影响的 <code>content/*.html</code>（必要时更新 <code>pages.mjs</code> 与搜索用例），对照下方核对清单完成人工交叉审阅后，显式运行 <code>npm run docs:review</code>、<code>npm run docs:check</code>、<code>npm run docs:test</code></td>
+    </tr>
+    <tr>
+      <td>T4 发版收口期</td>
+      <td>正式打包或里程碑合入前</td>
+      <td>使用配对引擎源码完整运行 <code>docs:check</code> 与 <code>docs:test</code>，抽检本周期新增菜单、设置项、工具与 CLI 参数是否全部入档</td>
+    </tr>
+  </tbody>
+</table>
+
+<h3 id="sync-responsibilities">责任项与例外处理</h3>
+<ul>
+  <li><strong>功能实现者（前端开发者 / AI 协作者）</strong>：在同一变更中更新对应 <code>content/*.html</code>、内链、<code>pages.mjs</code> 与站内搜索验证；严禁未经审阅直接运行 <code>npm run docs:review</code> 消红，严禁手改 <code>dist/</code> 或把未实现规划写成可用功能。</li>
+  <li><strong>引擎变更方（同级 <code>ai-agent-engine</code>）</strong>：修改配置白名单、内置工具、CLI 参数、安全策略或配额常量时，在变更说明中标注影响的文档分栏，并与前端仓库配对跑通 <code>docs:check</code>。</li>
+  <li><strong>代码审阅者 / 发布负责人</strong>：凡提交只改动 <code>contract.snapshot.json</code> 而未改任何 <code>content/*.html</code>，须确认说明中已写明「无对外行为变更」；新增一级功能模块时确认其注册/契约文件已补充到 <code>scripts/product-surfaces.mjs</code>。</li>
+  <li><strong>纯内部重构例外</strong>：契约文件变动但不影响用户可见行为时，先核对目标文档页确认无需修改，再显式运行 <code>npm run docs:review</code>，并在提交说明写明 <code>docs-sync: reviewed &lt;页名&gt;, no user-visible behavior change</code>。</li>
+  <li><strong>映射表收口原则（宁缺勿噪）</strong>：<code>scripts/product-surfaces.mjs</code> 仅纳入小体量纯契约、注册表或常量文件，不纳入大型运行时实现或 <code>.tsx</code> UI 组件；同一参数前后端不重复监控；新增对外配置/命令/限额常量时优先抽成独立 <code>*-contract.ts</code> / <code>*-preferences.ts</code> 小文件并登记到映射表。</li>
+</ul>
+
+<h3 id="sync-checklist">功能变更与文档同步核对清单</h3>
+<ol>
+  <li><strong>触发判定（命中任一条即须更新文档）</strong>：新增/改名/移除界面入口（主导航、工作区页签、设置分组与设置项、快捷键、菜单、CLI 参数或斜杠命令）；新增/调整配置项、环境变量、模型/媒体能力、内置工具、代码图操作或插件接口；变更默认值、硬上限、安全权限边界或降级策略；下线或暂未开放某项界面入口。</li>
+  <li><strong>内容准确性核对</strong>：界面名称、快捷键、参数名、默认值与上限与源码一致；前置条件与限制写清；未将规划能力写成可用功能；未泄露内部源码路径、脚本或内部 HTTP 接口。</li>
+  <li><strong>导航、内链与排版核对</strong>：新增专题页已在 <code>pages.mjs</code> 登记并补齐互链；既有页面文件名与 <code>h2/h3</code> 锚点未被误删；通过 <code>#typography-standards</code> 排版门禁；新增核心能力模块的契约文件已登记到 <code>scripts/product-surfaces.mjs</code>。</li>
+  <li><strong>验证收口</strong>：先改正文，再运行 <code>npm run docs:review</code> 显式更新基线，随后确认 <code>npm run docs:check</code>（含配对引擎源码）与 <code>npm run docs:test</code> 全部通过；核心新功能词在 E2E 中补充站内搜索断言。</li>
+</ol>
 <p>检查默认使用同级 <code>ai-agent-engine</code> 仓库及其依赖，可用 <code>AETHER_ENGINE_SOURCE_DIR</code> 指定。缺少配对源码时检查失败，独立 HTML 构建仍可使用。检查不启动真实引擎，不读取用户数据库或密钥。</p>
 <h2 id="review-map">人工交叉审阅地图</h2>
 <p>下表中的引擎路径相对同级 <code>ai-agent-engine</code>，前端路径相对本仓库。源码地图只放本维护页和引擎内部维护文档，不复制到公开正文。审阅以当前实现为准，不能凭旧容量数字、工具名称存在或类型声明推断实际可用性。</p>

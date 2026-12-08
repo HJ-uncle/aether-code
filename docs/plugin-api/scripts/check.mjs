@@ -11,6 +11,7 @@ import { createRequire } from 'node:module'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { fingerprintDifferences } from './contract.mjs'
+import { PRODUCT_SURFACE_GROUPS, formatProductSurfaceDrift } from './product-surfaces.mjs'
 
 const site = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const frontend = path.resolve(site, '../..')
@@ -98,6 +99,32 @@ function sourceFingerprints() {
         /["'`][^"'`\n]*\/plugins(?:[/?"'`])/.test(source) ||
         hostCalls.test(source)
       if (pluginModule || integration) files[`${name}/${relative}`] = hash(file)
+    }
+  }
+  return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)))
+}
+
+function productSurfaceFingerprints(pageIds) {
+  const seenGroupIds = new Set()
+  const files = {}
+  for (const group of PRODUCT_SURFACE_GROUPS) {
+    assert.ok(group.id && !seenGroupIds.has(group.id), `Duplicate or missing product surface group id: ${group.id}`)
+    seenGroupIds.add(group.id)
+    assert.ok(Array.isArray(group.pages) && group.pages.length > 0, `Product surface group ${group.id} must map at least one doc page`)
+    assert.ok(Array.isArray(group.files) && group.files.length > 0, `Product surface group ${group.id} must map at least one contract file`)
+    for (const pageId of group.pages) {
+      assert.ok(pageIds.has(pageId), `Product surface group ${group.id} references unknown doc page: ${pageId}`)
+    }
+    for (const entry of group.files) {
+      const match = /^(frontend|engine)\/(.+)$/.exec(entry)
+      assert.ok(match, `Product surface entry must start with frontend/ or engine/: ${entry}`)
+      const root = match[1] === 'frontend' ? frontend : engine
+      const target = path.resolve(root, match[2])
+      assert.ok(
+        target.startsWith(root + path.sep) && fs.existsSync(target) && fs.statSync(target).isFile(),
+        `Missing product surface contract file in group ${group.id}: ${entry}`
+      )
+      files[entry] = hash(target)
     }
   }
   return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)))
@@ -549,12 +576,19 @@ try {
     jsonBlocks: totalJsonBlocks,
     pluginJsonBlocks: examples.length
   })
+  const pageIds = new Set(pages.map((page) => page.id))
   const initialSources = sourceFingerprints(),
+    initialProductSurfaces = productSurfaceFingerprints(pageIds),
     initialDocuments = documentFingerprints()
+  checked('Product capability surface mappings exist and match public pages', {
+    groups: PRODUCT_SURFACE_GROUPS.length,
+    files: Object.keys(initialProductSurfaces).length
+  })
   if (!accept && fs.existsSync(snapshotFile)) {
     const previous = JSON.parse(read(snapshotFile))
     report.unreviewed = {
       sources: fingerprintDifferences(previous.sources, initialSources),
+      productSurfaces: fingerprintDifferences(previous.productSurfaces ?? {}, initialProductSurfaces),
       documents: fingerprintDifferences(previous.documents, initialDocuments)
     }
   }
@@ -724,6 +758,7 @@ try {
   )
 
   const sources = sourceFingerprints(),
+    productSurfaces = productSurfaceFingerprints(pageIds),
     documentsFingerprint = documentFingerprints()
   assert.deepEqual(
     sources,
@@ -731,12 +766,23 @@ try {
     'Source files changed during verification; rerun against a stable tree'
   )
   assert.deepEqual(
+    productSurfaces,
+    initialProductSurfaces,
+    'Product surface contract files changed during verification; rerun against a stable tree'
+  )
+  assert.deepEqual(
     documentsFingerprint,
     initialDocuments,
     'Documentation changed during verification; rerun after editing completes'
   )
-  const current = { version: 1, inventory, sources, documents: documentsFingerprint }
-  report.fingerprints = { sources, documents: documentsFingerprint }
+  const current = {
+    version: 1,
+    inventory,
+    sources,
+    productSurfaces,
+    documents: documentsFingerprint
+  }
+  report.fingerprints = { sources, productSurfaces, documents: documentsFingerprint }
   if (accept) {
     fs.writeFileSync(
       snapshotFile,
@@ -744,6 +790,7 @@ try {
     )
     checked('Explicitly accepted reviewed source/document fingerprints', {
       sources: Object.keys(sources).length,
+      productSurfaces: Object.keys(productSurfaces).length,
       documents: Object.keys(documentsFingerprint).length
     })
   } else {
@@ -759,16 +806,34 @@ try {
     )
     const changes = {
       sources: fingerprintDifferences(previous.sources, sources),
+      productSurfaces: fingerprintDifferences(previous.productSurfaces ?? {}, productSurfaces),
       documents: fingerprintDifferences(previous.documents, documentsFingerprint)
     }
     report.unreviewed = changes
-    const pending = [
-      ...changes.sources.map((change) => `${change.change}: ${change.file}`),
-      ...changes.documents.map((change) => `${change.change}: docs/plugin-api/${change.file}`)
-    ]
+    const sectionsOut = []
+    if (changes.sources.length) {
+      sectionsOut.push(
+        'Plugin API & host contract changes:\n' +
+          changes.sources.map((change) => `  ${change.change}: ${change.file}`).join('\n')
+      )
+    }
+    if (changes.productSurfaces.length) {
+      sectionsOut.push(
+        'Product capability docs review required:\n' +
+          formatProductSurfaceDrift(changes.productSurfaces).join('\n')
+      )
+    }
+    if (changes.documents.length) {
+      sectionsOut.push(
+        'Documentation files changed:\n' +
+          changes.documents
+            .map((change) => `  ${change.change}: docs/plugin-api/${change.file}`)
+            .join('\n')
+      )
+    }
     assert.ok(
-      !pending.length,
-      `Plugin API changes need documentation review:\n${pending.join('\n')}\nUpdate the affected HTML, then use --accept-reviewed only after review. Default check never rewrites the baseline.`
+      !sectionsOut.length,
+      `Documentation changes need review:\n${sectionsOut.join('\n')}\nReview the listed pages, update affected HTML if user-visible behavior changed, then run: npm run docs:review (default check never rewrites the baseline).`
     )
     assert.deepEqual(
       previous.inventory,
@@ -777,24 +842,33 @@ try {
     )
     checked('Reviewed source/document fingerprints unchanged', {
       sources: Object.keys(sources).length,
+      productSurfaces: Object.keys(productSurfaces).length,
       documents: Object.keys(documentsFingerprint).length
     })
   }
   report.status = 'passed'
   console.log(
-    `Plugin HTML contract: passed (${pageMethods.length} SDK methods, ${contract.inventory.contributions.length} contributions, ${contract.inventory.permissions.length} permissions).`
+    `Docs & Plugin HTML contract: passed (${pageMethods.length} SDK methods, ${contract.inventory.contributions.length} contributions, ${contract.inventory.permissions.length} permissions, ${PRODUCT_SURFACE_GROUPS.length} surface groups / ${Object.keys(productSurfaces).length} contract files).`
   )
 } catch (error) {
   report.error = error instanceof Error ? error.message : String(error)
-  console.error(`Plugin HTML contract: failed\n${report.error}`)
+  console.error(`Docs & Plugin HTML contract: failed\n${report.error}`)
   if (
-    report.unreviewed?.sources.length &&
-    !report.error.includes('Plugin API changes need documentation review')
+    (report.unreviewed?.sources.length || report.unreviewed?.productSurfaces?.length) &&
+    !report.error.includes('Documentation changes need review')
   ) {
-    console.error(
-      'Unreviewed source files:\n' +
-        report.unreviewed.sources.map((change) => `${change.change}: ${change.file}`).join('\n')
-    )
+    if (report.unreviewed?.sources.length) {
+      console.error(
+        'Unreviewed plugin source files:\n' +
+          report.unreviewed.sources.map((change) => `${change.change}: ${change.file}`).join('\n')
+      )
+    }
+    if (report.unreviewed?.productSurfaces?.length) {
+      console.error(
+        'Unreviewed product capability surfaces:\n' +
+          formatProductSurfaceDrift(report.unreviewed.productSurfaces).join('\n')
+      )
+    }
   }
   process.exitCode = 1
 } finally {

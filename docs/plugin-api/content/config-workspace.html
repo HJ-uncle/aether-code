@@ -1,44 +1,44 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>会话如何通过带 <code>epoch</code> 的并发校验机制（<code>session-cas</code>）绑定唯一工作区并实现租户零重叠隔离</li>
-    <li>独立于安全模式运行的源码变更保护协议（Source Change Protocol）及四项交互决策</li>
-    <li>运维级命令执行运行时 <code>AETHER_WORKSPACE_RUNTIME</code> 的三种模式对比与选型红线</li>
+    <li>带 <code>epoch</code> 校验的会话工作区绑定（<code>session-cas</code>）与零重叠租户隔离</li>
+    <li>独立于安全模式的源码变更保护协议与 4 项交互处置动作</li>
+    <li><code>AETHER_WORKSPACE_RUNTIME</code> 三种模式的启动红线与选型边界</li>
+    <li><code>docker</code> 隔离运行时的必填 <code>sha256</code> 镜像摘要与硬编码容器限额</li>
   </ul>
 </div>
 
-<p>安全模式与策略规则解决的是「允许 AI 做什么」，而工作区绑定、源码变更保护与执行运行时解决的是「写操作落在哪里、外部改动如何不被覆盖、命令究竟在什么隔离层运行」。这三项基础设施共同构成 Aether 的运行时物理边界。</p>
+<p>安全模式与策略规则解决的是「允许 AI 做什么」，而工作区绑定、源码变更保护与执行运行时解决的是「写操作落在哪里、外部改动如何不被覆盖、命令究竟在什么隔离层运行」。这三项机制共同构成 Aether 的物理安全边界。</p>
 
 <h2 id="workspace-binding">会话工作区绑定与租户隔离</h2>
 
 <h3 id="session-cas">带 epoch 的并发校验绑定（session-cas）</h3>
-<p>在 Aether 中，每个会话都绑定到一个唯一确定的本地工作区根目录。为防止多标签切换或网络延迟引发的竞态写入，工作区绑定采用带 UUID <code>epoch</code> 的比较并交换校验机制（<code>session-cas</code>）：</p>
+<p>每个会话都绑定到唯一确定的本地工作区根目录。为防止多标签切换或网络延迟引发的竞态写入，工作区绑定采用带 UUID <code>epoch</code> 的比较并交换校验机制（<code>session-cas</code>）：</p>
 <ul>
-  <li>每次绑定或切换工作区都会生成全新的 UUID <code>epoch</code>；</li>
+  <li>每次绑定或切换工作区都会生成全新的 UUID <code>epoch</code>，绑定状态持久化到 <code>AETHER_WORKSPACE_BINDINGS_FILE</code>（默认位于数据目录同级 <code>workspace-bindings.json</code>）；</li>
   <li>会话发出的文件读写与工具执行请求都会携带当前 <code>epoch</code>，并在落盘前与最新绑定状态比对；</li>
-  <li>若用户在请求执行期间切换了工作区，携带旧 <code>epoch</code> 的并发请求会被立即拒绝，杜绝把变更误写入切换前旧目录的风险。</li>
+  <li>若用户在执行期间切换了工作区，携带旧 <code>epoch</code> 的并发请求会被立即拒绝，杜绝误写旧目录。</li>
 </ul>
 
 <h3 id="tenant-isolation">根目录白名单与零重叠租户隔离</h3>
-<p>在共享或托管部署场景下，运维人员可以通过环境变量 <code>AETHER_ALLOWED_WORKSPACE_ROOTS</code> 显式限定允许会话绑定的工作区根目录白名单。任何不在白名单树下的路径（包括尝试通过相对路径或符号链接逃逸的路径）都会被直接拦截。</p>
-<p>同时，多租户环境下系统强制要求不同租户的工作区路径保持<strong>零重叠</strong>——两个租户既不能共享同一目录，也不允许出现父子目录嵌套关系，从而在文件系统边界上彻底隔离各租户的源码与构建产物。</p>
+<p>运维人员可通过环境变量 <code>AETHER_ALLOWED_WORKSPACE_ROOTS</code> 限定允许会话绑定的工作区根目录白名单，多个路径按操作系统路径分隔符拼接（Linux / macOS 用 <code>:</code>，Windows 用 <code>;</code>）。不在白名单树下或试图经由符号链接逃逸的路径都会被直接拦截。</p>
+<p>在多租户部署中，系统强制要求不同租户的工作区路径保持<strong>零重叠</strong>——两个租户既不能共享同一目录，也不允许父子目录嵌套，从文件系统边界上彻底隔离各租户源码与产物。</p>
 
 <h2 id="source-change-protocol">源码变更保护协议（Source Change Protocol）</h2>
 
 <h3 id="why-source-change">为什么需要源码变更保护</h3>
-<p>日常开发中，你经常会与 AI 在同一个仓库里并行协作：例如在 AI 分析或准备修改文件的同时，你手动编辑了其中几行代码，或者在外部终端运行了 <code>git checkout</code>、<code>git pull</code> 或格式化工具。如果系统此时直接把旧上下文生成的补丁写入磁盘，就会悄无声息地覆盖你刚刚保存的改动。</p>
-<p>源码变更保护协议正是为此设计的底线机制。它<strong>独立于任何会话安全模式</strong>——哪怕当前会话已切换为 <code>full-access</code>（见 <a href="config-security.html">安全模式与策略规则</a>），只要检测到磁盘源码被外部修改，保护协议依然会强制触发。</p>
+<p>日常开发中，你经常会与 AI 在同一个仓库并行协作：例如 AI 分析或准备写文件时，你手动修改了代码，或在外部终端跑了 <code>git checkout</code>、<code>git pull</code> 或格式化工具。若直接写入旧上下文补丁，就会静默覆盖你刚保存的改动。</p>
+<p>源码变更保护协议正是为此设计的底线机制。它<strong>独立于任何会话安全模式</strong>——即便当前会话处于 <code>full-access</code>（见 <a href="config-security.html#security-modes">三档会话安全模式</a>），只要检测到磁盘源码已被外部改写，协议仍会强制触发。</p>
 
 <h3 id="source-change-workflow">快照校验与终态复验流程</h3>
 <ol>
-  <li><strong>事前内容哈希快照</strong>：在发起文件写入或构建操作前，系统会为最多 <strong>512</strong> 个相关文件记录内容哈希快照。</li>
-  <li><strong>执行前冲突检测</strong>：在真正落盘或触发构建前，再次计算目标文件的当前磁盘哈希；只要发现任一文件已被外部进程或人工修改，立即挂起后续动作。</li>
-  <li><strong>弹出 <code>source_change</code> 交互卡片</strong>：会话输入栏上方会弹出 <code>source_change</code> 交互卡片，清晰提示发生外部变更的文件范围，由你决定下一步处置方式。</li>
-  <li><strong>提交前终态复验</strong>：即便你选择了 <code>skip</code>，系统在最终把内容提交写入磁盘前仍会再做一次终态哈希校验，防止在你点击确认到实际落盘的极短时间窗内发生新的竞态覆盖。</li>
+  <li><strong>事前内容哈希快照</strong>：在发起文件写入或构建前，为最多 <strong>512</strong> 个相关文件记录内容哈希快照；</li>
+  <li><strong>执行前冲突检测</strong>：真正落盘或触发构建前，再次计算目标文件磁盘哈希，发现任一文件被外部修改立即挂起；</li>
+  <li><strong>弹出 <code>source_change</code> 交互卡片</strong>：输入栏上方弹出卡片展示外部变更的文件范围，等待你决定处置动作；</li>
+  <li><strong>提交前终态复验</strong>：即便选择了 <code>skip</code>，最终写入磁盘前仍会再做一次终态哈希校验，防止确认到落盘之间出现新的竞态覆盖。</li>
 </ol>
 
 <h3 id="source-change-actions">source_change 卡片可选动作</h3>
-
 <table>
   <thead>
     <tr>
@@ -49,74 +49,82 @@
   </thead>
   <tbody>
     <tr>
-      <td><code>pause</code></td>
+      <td class="nowrap"><code>pause</code></td>
       <td>写入与构建场景</td>
-      <td>立即暂停当前操作并保持磁盘现状，便于你先在编辑器或 Git 面板中查看外部差异。</td>
+      <td>立即暂停当前操作并保持磁盘现状，便于先在编辑器或 Git 面板核对外部差异</td>
     </tr>
     <tr>
-      <td><code>recheck</code></td>
+      <td class="nowrap"><code>recheck</code></td>
       <td>写入与构建场景</td>
-      <td>重新扫描当前磁盘文件状态并刷新比对结果，确认冲突已手动处理后再继续。</td>
+      <td>重新扫描磁盘文件状态并刷新比对结果，确认冲突已处理后再继续</td>
     </tr>
     <tr>
-      <td><code>skip</code></td>
+      <td class="nowrap"><code>skip</code></td>
       <td>写入与构建场景</td>
-      <td>跳过本次变更提醒并继续尝试执行；最终落盘前仍会执行终态校验，避免二次竞态覆盖。</td>
+      <td>跳过本次变更提醒并继续尝试执行；最终落盘前仍会执行终态校验</td>
     </tr>
     <tr>
-      <td><code>rebuild</code></td>
+      <td class="nowrap"><code>rebuild</code></td>
       <td>仅构建场景额外提供</td>
-      <td>放弃基于旧源码的构建状态，以磁盘上的最新文件内容重新触发构建。</td>
+      <td>放弃基于旧源码的构建状态，以磁盘最新文件内容重新触发构建</td>
     </tr>
   </tbody>
 </table>
 
 <div class="callout">
-  <p class="callout__title">提示</p>
-  <p>当你准备在外部终端执行 <code>git rebase</code>、分支切换或全量代码格式化时，建议先等待当前 AI 轮次完成；若中途弹出 <code>source_change</code> 卡片，优先点击 <code>pause</code> 核对变更，再通过 <code>recheck</code> 恢复执行是最稳妥的做法。</p>
+  <p class="callout__title">协作建议</p>
+  <p>准备在外部终端执行 <code>git rebase</code>、分支切换或全仓格式化前，建议先等待当前 AI 轮次结束；若中途弹出 <code>source_change</code> 卡片，优先点击 <code>pause</code> 核对差异，再用 <code>recheck</code> 恢复最为稳妥。</p>
 </div>
 
 <h2 id="workspace-runtime">运维级命令执行运行时</h2>
-<p><code>AETHER_WORKSPACE_RUNTIME</code> 决定了 AI 工具在底层以何种隔离级别访问工作区与运行命令。该参数<strong>仅由管理员或运维人员在启动环境中配置</strong>，严禁通过项目级 <code>.ae/aether.json</code> 或前端会话设置自行切换（参见 <a href="config-hierarchy.html">配置文件与生效优先级</a>）。</p>
+<p><code>AETHER_WORKSPACE_RUNTIME</code> 决定了 AI 工具底层运行命令的隔离层级，属于<strong>硬边界</strong>配置——仅可由管理员在启动环境或系统托管 <code>settings.json</code> 中指定，项目配置与前端设置无法改写。</p>
 
 <table>
   <thead>
     <tr>
       <th>运行时模式</th>
-      <th>命令执行能力</th>
-      <th>隔离要求与边界</th>
+      <th>默认条件</th>
+      <th>隔离边界与限制</th>
       <th>适用环境</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td><code>restricted-files</code></td>
-      <td>禁用宿主 Shell 命令执行</td>
-      <td>启用身份认证时的<strong>默认选项</strong>；仅开放受限工作区内的文件读写能力，最小化攻击面。</td>
+      <td class="nowrap"><code>restricted-files</code></td>
+      <td>开启鉴权时默认</td>
+      <td>彻底禁用宿主 Shell 命令执行，仅允许受限工作区内的文件读写</td>
       <td>开启多用户鉴权的共享环境或高合规托管部署</td>
     </tr>
     <tr>
-      <td><code>docker</code></td>
-      <td>在隔离容器内执行命令</td>
-      <td>要求镜像使用不可变的 <code>sha256</code> 摘要锁定（禁止仅靠浮动标签拉取），并拒绝符号链接越界挂载宿主机目录。</td>
-      <td>既需要运行编译 / 测试命令，又要求与宿主机隔离的团队共享环境</td>
+      <td class="nowrap"><code>docker</code></td>
+      <td>运维显式启用</td>
+      <td>在无网络、只读根文件系统的非特权容器内执行命令；强制要求本地预拉取的不可变 <code>sha256</code> Linux 镜像（<code>--pull=never</code>）并拒绝符号链接越界挂载</td>
+      <td>需要编译/测试命令且必须与宿主机隔离的团队共享环境</td>
     </tr>
     <tr>
-      <td><code>host</code></td>
-      <td>直接在宿主机本机执行</td>
-      <td>无容器隔离层，依赖会话安全模式、策略规则与本机系统账户权限。</td>
-      <td>仅适用于单用户、未开启多租户鉴权的本地桌面开发环境</td>
+      <td class="nowrap"><code>host</code></td>
+      <td>仅 <code>AUTH_ENABLED=false</code> 时默认</td>
+      <td>直接在宿主机执行，依赖会话安全模式与策略规则；<strong>开启鉴权时配置 <code>host</code> 会直接启动失败</strong></td>
+      <td>单用户、无多租户鉴权的本地桌面开发环境</td>
     </tr>
   </tbody>
 </table>
 
-<p>在服务端或受控容器环境中启动时，运维可通过环境变量同时锁定允许的工作区根路径与执行运行时：</p>
+<h3 id="docker-runtime-limits">Docker 运行时必填参数与硬编码限额</h3>
+<p>启用 <code>AETHER_WORKSPACE_RUNTIME=docker</code> 时，必须同时配置 <code>AETHER_WORKSPACE_IMAGE</code>（可选 <code>AETHER_DOCKER_BINARY</code>）。镜像值须含 64 位小写 <code>sha256</code> 摘要且已预存在本机，运行期固定 <code>--pull=never</code>。</p>
+<p>每个命令容器都会强制套用以下不可放宽的安全与资源参数：</p>
+<ul>
+  <li><strong>进程与权限隔离</strong>：<code>--rm</code>、<code>--init</code>、<code>--network=none</code>、<code>--read-only</code>、<code>--cap-drop=ALL</code>、<code>--security-opt=no-new-privileges</code>、<code>--user=10001:10001</code>；</li>
+  <li><strong>资源配额限制</strong>：<code>--pids-limit=256</code>、<code>--memory=1g</code>、<code>--memory-swap=1g</code>、<code>--cpus=2</code>、<code>--ulimit=nofile=1024:1024</code>；</li>
+  <li><strong>受限挂载布局</strong>：当前工作区绑定挂载至 <code>/workspace</code>；<code>/tmp</code> 使用 128 MiB <code>noexec</code> 内存盘，<code>/home/aether</code> 使用 256 MiB 内存盘。</li>
+</ul>
 
-<pre><code class="language-bash"># 仅允许绑定指定工作区根路径，并在容器隔离模式下运行命令
+<pre><code class="language-bash"># Linux / macOS 示例：锁定工作区根目录白名单、启用 Docker 运行时并固定不可变 Linux 镜像摘要
 export AETHER_ALLOWED_WORKSPACE_ROOTS="/srv/workspaces/team-a:/srv/workspaces/team-b"
-export AETHER_WORKSPACE_RUNTIME="docker"</code></pre>
+export AETHER_WORKSPACE_RUNTIME="docker"
+export AETHER_WORKSPACE_IMAGE="registry.example.com/aether/dev-sandbox@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"</code></pre>
 
 <div class="callout callout--pitfall">
-  <p class="callout__title">注意</p>
-  <p>凡是启用了身份认证或多租户访问的部署，切勿将 <code>AETHER_WORKSPACE_RUNTIME</code> 放宽为 <code>host</code>。采用 <code>docker</code> 运行时，请始终通过不可变 <code>sha256</code> 摘要固定受信基础镜像，防止上游镜像标签漂移引入未经审计的变更。</p>
+  <p class="callout__title">选型红线</p>
+  <p>凡是启用身份认证或多租户访问的服务端部署，一律禁止设为 <code>host</code>（系统启动自检会直接拒绝）。使用 <code>docker</code> 模式前，请先在宿主机离线或预拉取对应 <code>sha256</code> 摘要的 Linux 镜像，不要依赖浮动标签。</p>
 </div>

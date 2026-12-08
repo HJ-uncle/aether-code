@@ -111,7 +111,7 @@ test('全部 HTML 离线可读，5 分栏顶栏、导航与页内链接有效，
   const page = await context.newPage()
   try {
     const htmlFiles = fs.readdirSync(site).filter(name => name.endsWith('.html'))
-    expect(htmlFiles.length).toBe(30)
+    expect(htmlFiles.length).toBe(32)
     for (const file of htmlFiles) {
       await open(page, file)
       await expect(page.locator('main h1')).toHaveCount(1)
@@ -176,6 +176,10 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href^="models-overview.html"]').first()).toBeVisible()
     await input.fill('源码变更保护')
     await expect(dialog.locator('a[href^="config-workspace.html"]').first()).toBeVisible()
+    await input.fill('快捷键默认表')
+    await expect(dialog.locator('a[href^="config-workbench.html"]').first()).toBeVisible()
+    await input.fill('启动期锁死键')
+    await expect(dialog.locator('a[href^="config-env-cli.html"]').first()).toBeVisible()
     await input.fill('家庭子账号')
     await expect(dialog.locator('a[href^="config-account.html"]').first()).toBeVisible()
     await input.fill('代码图')
@@ -308,7 +312,7 @@ test('逐帧出图与关联原图：单条消息的连续出图、等待和画�
 
 test('全站排版渲染巡检：四档视口无横向溢出、表格短代码不折行、目录与卡片网格对齐', async () => {
   const htmlFiles = fs.readdirSync(site).filter(name => name.endsWith('.html')).sort()
-  expect(htmlFiles.length).toBeGreaterThanOrEqual(30)
+  expect(htmlFiles.length).toBeGreaterThanOrEqual(32)
   const viewports = [
     { name: '1440', width: 1440, height: 900, desktop: true },
     { name: '1280', width: 1280, height: 800, desktop: true },
@@ -368,3 +372,22 @@ test('全站排版渲染巡检：四档视口无横向溢出、表格短代码�
   }
   expect(issues).toEqual([])
 })
+
+test('产品能力契约面分组映射：变动时按能力组定向提示对应文档页并处理已移除条目', async () => {
+  const { PRODUCT_SURFACE_GROUPS, formatProductSurfaceDrift } = await import(
+    pathToFileURL(path.join(root, 'docs/plugin-api/scripts/product-surfaces.mjs')).href
+  )
+  expect(PRODUCT_SURFACE_GROUPS.length).toBeGreaterThanOrEqual(14)
+  const output = formatProductSurfaceDrift([
+    { file: 'engine/src/cli/args.ts', change: 'changed' },
+    { file: 'frontend/src/shared/account.ts', change: 'changed' },
+    { file: 'engine/src/removed/legacy.ts', change: 'removed' }
+  ]).join('\n')
+  expect(output).toContain('[能力扩展 · 内置工具、浏览器自动化、代码图与 CLI]')
+  expect(output).toContain('docs/plugin-api/content/ext-tools-cli.html')
+  expect(output).toContain('[配置 · 账号体系、传输信任与家庭子账号]')
+  expect(output).toContain('docs/plugin-api/content/config-account.html')
+  expect(output).toContain('[已移除映射条目]')
+  expect(output).toContain('removed: engine/src/removed/legacy.ts')
+})
+

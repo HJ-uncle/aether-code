@@ -1,23 +1,23 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li><code>safe</code>、<code>standard</code> 与 <code>full-access</code> 三档会话安全模式的边界与适用场景</li>
-    <li><code>full-access</code> 模式下依然不可逾越的三条安全红线</li>
-    <li>项目级 <code>.ae/rules/*.json</code> 策略规则的加载门控、规模上限、自检样例与最严优先聚合原则</li>
-    <li><code>NetworkPolicy</code> 网络访问控制、SSRF 防护、DNS 缓存与外链抓取上限</li>
+    <li><code>safe</code>、<code>standard</code>、<code>full-access</code> 三档安全模式与不可绕过红线</li>
+    <li>8 步命令安全判定顺序与 <code>standard</code> 模式下的规则降级机制</li>
+    <li><code>.ae/rules/*.json</code> 真实字段结构、规模限制、启动自检与最严聚合</li>
+    <li><code>NetworkPolicy</code>、<code>webFetch</code> 网络访问控制与策略 Dry-Run 预检</li>
   </ul>
 </div>
 
-<p>Aether 采用「会话安全模式 + 策略规则引擎 + 网络访问策略」三层防线来约束 AI 工具调用。你可以按会话风险灵活切换审批严格度，同时通过可审计的声明式规则把高危命令与敏感网络访问挡在执行之外。</p>
+<p>Aether 采用「会话安全模式 + 命令策略引擎 + 网络访问策略」三层防线约束 AI 工具调用。日常开发可在不同会话按需切换审批严格度，同时用声明式规则与硬边界挡住高危删除、命令注入与内网探测。</p>
 
 <h2 id="security-modes">三档会话安全模式</h2>
-<p>每个会话都可以根据当前仓库的可信程度与任务性质选择安全模式，日常默认运行在 <code>standard</code> 档位：</p>
+<p>每个会话都可以按仓库可信度与任务风险独立切换安全模式，默认值为 <code>standard</code>（家庭子账号强制锁定 <code>safe</code>，不可放宽）：</p>
 
 <table>
   <thead>
     <tr>
       <th>模式</th>
-      <th>默认行为与审批边界</th>
+      <th>命令与规则行为</th>
       <th>扩展与网络约束</th>
       <th>推荐场景</th>
     </tr>
@@ -25,41 +25,50 @@
   <tbody>
     <tr>
       <td class="nowrap"><code>safe</code><span class="cell-sub">安全</span></td>
-      <td>严格限制在当前绑定工作区内；未知命令必须经过人工审批；宿主脚本解释器（如直接调用 Shell / Python / Node 脚本执行）不会被静默放行。</td>
-      <td>拦截未受隔离的 <code>skill</code>、<code>mcp</code>、<code>plugin</code> 外部扩展；启用 SSRF 私有 IP 访问拦截。</td>
-      <td>审查陌生代码库、处理高敏感资产或需要逐项人工把关的环境</td>
+      <td>严格限制在绑定工作区内；命中 <code>deny</code> 直接拒绝，未知命令人工审批；28 类宿主脚本解释器受保护，规则无法弱化为自动放行</td>
+      <td>拦截未受隔离的外部扩展；强制开启 <code>blockPrivateIP</code> 拦截内网 SSRF</td>
+      <td>审查陌生代码库、处理高敏感资产或家庭子账号场景</td>
     </tr>
     <tr>
       <td class="nowrap"><code>standard</code><span class="cell-sub">标准，默认</span></td>
-      <td>工作区内的日常读写与常规安全命令自动放行；命中拒绝规则或检测到命令注入特征的操作会自动降级为人工审批（<code>ask</code>）。</td>
-      <td>按已授权的规则与网络策略放行受控扩展。</td>
+      <td>常规工作区读写与安全命令放行；命中规则时自动柔和降级（<code>deny</code> 转为人工审批 <code>ask</code>，<code>ask</code> 提升为 <code>allow</code>），命令注入特征触发 <code>ask</code></td>
+      <td>按已授权的规则与网络策略放行受控扩展</td>
       <td>日常功能开发、问题排查与文档协作</td>
     </tr>
     <tr>
       <td class="nowrap"><code>full-access</code><span class="cell-sub">完全访问</span></td>
-      <td>仅对<strong>当前会话</strong>自动批准工具确认提示，减少连续批量执行过程中的重复确认。</td>
-      <td>仍受底层策略红线、审计日志与源码保护协议约束。</td>
-      <td>完全受信任仓库中的自动化批处理、长流程重构或定时验证</td>
+      <td>仅对<strong>当前会话</strong>跳过常规命令审批与网络策略拦截，减少连续批处理时的重复确认</td>
+      <td>仍受硬删除拦截、主动提问、审计日志与源码保护协议约束</td>
+      <td>完全受信任仓库中的自动化重构、长流程验证</td>
     </tr>
   </tbody>
 </table>
 
 <div class="callout callout--pitfall">
-  <p class="callout__title">注意</p>
-  <p>切换到 <code>full-access</code> 仅减少当前会话的常规工具确认弹窗，以下<strong>三条红线绝对不会被绕过</strong>：</p>
+  <p class="callout__title">即使切到 full-access 也绝对不可绕过的底线</p>
   <ol>
-    <li><strong>主动提问仍会暂停</strong>：当 Agent 调用 <code>ask_user</code> 向你征询方案决策或补充信息时，会话依然会挂起等待人工回复；</li>
-    <li><strong>审计记录始终保留</strong>：所有工具调用与策略判定结果都会完整写入审计记录，无法静默关闭；</li>
-    <li><strong>底线防护不可跳过</strong>：高危删除防护与外部源码变更保护协议始终生效，详见 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>。</li>
+    <li><strong>高危硬删除拦截（最高优先级）</strong>：即便处于 <code>full-access</code> 或已点击同意，系统仍无条件阻断 <code>rm</code>、<code>unlink</code>、<code>rmdir</code>、<code>shred</code>、<code>del</code>、<code>erase</code>、<code>rd</code>、<code>Remove-Item</code>、<code>git clean</code> 以及内联脚本中的 <code>fs.rm</code> / <code>os.remove</code> / <code>shutil.rmtree</code> 等永久删除命令；</li>
+    <li><strong>主动提问仍会暂停</strong>：Agent 调用 <code>ask_user</code> 征询方案决策或补充信息时，会话依然挂起等待回复；</li>
+    <li><strong>审计记录与源码保护始终生效</strong>：所有调用判定都会写入审计记录，且外部源码变更保护协议独立运行（见 <a href="config-workspace.html#source-change-protocol">源码变更保护协议</a>）。</li>
   </ol>
 </div>
 
-<h2 id="policy-rules">项目级与数据库策略规则（.ae/rules/*.json）</h2>
-<p>除了全局与用户级的数据库策略规则外，受信任的代码仓库还可以通过 <code>.ae/rules/*.json</code> 声明面向本项目的命令与操作细粒度规则，把团队禁令沉淀到版本库中。</p>
+<h2 id="evaluation-order">命令安全 8 步判定顺序</h2>
+<p>每当 AI 准备执行终端或工具命令时，策略引擎严格按以下顺序逐级判定：</p>
+<ol>
+  <li><strong>不可绕过硬删除拦截</strong>：检测到永久删除类命令或内联删除脚本时直接拒绝；</li>
+  <li><strong>已人工审批放行</strong>：本条指令已获用户显式确认时直接执行；</li>
+  <li><strong><code>full-access</code> 自动放行</strong>：直接执行并照常记入审计日志；</li>
+  <li><strong>命令注入特征扫描</strong>：发现管道注入或异常拼接时，<code>safe</code> 模式直接 <code>deny</code>，<code>standard</code> 模式转为 <code>ask</code>；</li>
+  <li><strong>数据库与项目规则聚合</strong>：汇总全局数据库规则（内置 20 条默认规则，支持在「设置 → 高级 → 安全」编辑、删除或重置）与受信任仓库的 <code>.ae/rules/*.json</code>；在 <code>standard</code> 模式下执行 <code>deny → ask</code>、<code>ask → allow</code> 的柔和降级；</li>
+  <li><strong><code>safe</code> 模式解释器防护</strong>：针对 28 类宿主脚本解释器（如直接调用 Shell / Python / Node / PowerShell 执行任意代码）强制阻断自动放行；</li>
+  <li><strong>路径越界与默认兜底</strong>：校验工作区根目录边界，未命中任何放行规则的未知命令在 <code>safe</code> 模式下要求审批。</li>
+</ol>
+
+<h2 id="policy-rules">项目级与全局策略规则（.ae/rules/*.json）</h2>
+<p>除全局数据库策略（可在「设置 → 高级 → 安全」直接维护并一键执行 <strong>Dry-Run 预检</strong>，查看命中的规则、硬边界与最终决策而不写审计日志）外，受信任仓库可在 <code>.ae/rules/*.json</code> 中声明项目专属命令规则。</p>
 
 <h3 id="rules-loading-limits">加载前置条件与规模限制</h3>
-<p>为防止恶意仓库通过规则文件消耗资源或绕过目录边界，项目策略规则受到严格的加载门控与容量约束：</p>
-
 <table>
   <thead>
     <tr>
@@ -69,39 +78,40 @@
   </thead>
   <tbody>
     <tr>
-      <td>信任前置条件</td>
-      <td>仅当 <code>projectConfigMode</code> 为 <code>trusted</code> 时才加载 <code>.ae/rules/*.json</code>（见 <a href="config-hierarchy.html">配置文件与生效优先级</a>）。</td>
+      <td class="nowrap">信任前置条件</td>
+      <td>仅当 <code>projectConfigMode</code> 为 <code>trusted</code> 时加载 <code>.ae/rules/*.json</code>（见 <a href="config-hierarchy.html#project-config-trust">项目信任模式</a>）</td>
     </tr>
     <tr>
-      <td>符号链接防护</td>
-      <td>禁止符号链接（symlink），指向仓库外部或间接链接的规则文件会被直接拒绝。</td>
+      <td class="nowrap">符号链接防护</td>
+      <td>禁止符号链接（symlink），目录或规则文件为符号链接时直接拒绝</td>
     </tr>
     <tr>
-      <td>单文件体积上限</td>
-      <td>单个规则文件不得超过 <strong>128 KB</strong>。</td>
+      <td class="nowrap">体积与数量上限</td>
+      <td>单文件 ≤ <strong>128 KiB</strong>，单工作区最多 <strong>128</strong> 个文件，汇总最多 <strong>512</strong> 条规则</td>
     </tr>
     <tr>
-      <td>规则文件数量上限</td>
-      <td>单个工作区最多加载 <strong>128</strong> 个规则文件。</td>
-    </tr>
-    <tr>
-      <td>规则总条数上限</td>
-      <td>所有项目规则文件汇总不得超过 <strong>512</strong> 条规则。</td>
+      <td class="nowrap">字段长度限制</td>
+      <td><code>name</code> 1–128 字符，<code>commands</code> ≤ 32 项，<code>argPattern</code> 正则 ≤ 2048 字符，<code>match</code> / <code>notMatch</code> 各最多 32 条（单条 ≤ 2048 字符）</td>
     </tr>
   </tbody>
 </table>
 
-<h3 id="rules-self-test">规则结构与启动自检机制</h3>
-<p>编写正则表达式或命令前缀规则时，最常见的事故是匹配过宽误伤正常命令，或匹配过窄漏掉危险变体。为此，Aether 要求每条策略规则都必须附带 <code>match</code>（应当命中的正例）与 <code>notMatch</code>（不应当命中的反例）测试用例，并在加载阶段执行启动自检；任一自检未通过的规则都不会静默生效。</p>
+<h3 id="rules-self-test">规则真实字段与启动自检机制</h3>
+<p>每条规则通过 <code>command</code>（默认 <code>*</code>，或单个命令名）、<code>commandPrefix</code> 或 <code>commands</code> 锁定目标程序，再用可选正则 <code>argPattern</code> 匹配参数，并按整数 <code>priority</code>（<code>-10000..10000</code>，默认 <code>100</code>）排序。</p>
+<p>若规则声明了 <code>match</code>（应当命中正例）或 <code>notMatch</code>（不应当命中反例），引擎会在加载期执行自检；只要任一样例与实际匹配结果不符，该规则会被拒绝并记录诊断，避免写错正则误伤正常命令。</p>
 
 <pre><code class="language-json">{
   "version": 1,
   "rules": [
     {
-      "id": "deny-force-push-main",
+      "name": "deny-force-push-main",
       "action": "deny",
-      "pattern": "^git\\s+push\\s+.*(?:--force|-f).*(?:main|master)\\b",
-      "reason": "禁止向主干分支强制推送，请通过评审流程合并。",
+      "command": "git",
+      "argPattern": "^push\\s+.*(?:--force|-f).*(?:main|master)\\b",
+      "priority": 10,
+      "enabled": true,
+      "justification": "禁止向主干分支强制推送，请走评审合并流程。",
+      "description": "拦截向 main 或 master 的强推命令",
       "match": [
         "git push --force origin main",
         "git push -f origin master"
@@ -112,72 +122,81 @@
       ]
     },
     {
-      "id": "ask-before-db-migrate",
+      "name": "ask-before-db-migrate",
       "action": "ask",
-      "pattern": "^npm\\s+run\\s+db:migrate\\b",
-      "reason": "数据库迁移需要人工确认目标环境后再执行。",
+      "commands": ["npm", "pnpm"],
+      "argPattern": "^run\\s+db:migrate\\b",
+      "priority": 50,
+      "justification": "数据库迁移需要人工确认目标环境后再执行。",
       "match": [
         "npm run db:migrate",
-        "npm run db:migrate -- --env=staging"
+        "pnpm run db:migrate -- --env=staging"
       ],
       "notMatch": [
         "npm run test",
-        "npm run build"
+        "pnpm run build"
       ]
     }
   ]
 }</code></pre>
 
 <h3 id="rules-aggregation">多源聚合原则：最严优先</h3>
-<p>当项目级 <code>.ae/rules/*.json</code> 与数据库 / 用户级策略规则同时存在时，策略引擎按<strong>最严优先</strong>原则对全部命中结果进行归并：</p>
+<p>当全局数据库规则与项目级 <code>.ae/rules/*.json</code> 同时命中同一条命令时，策略引擎按<strong>最严动作 → 优先级升序 → 数据库先于项目</strong>的顺序归并：</p>
 <p><code>deny &gt; ask &gt; allow</code></p>
 <ul>
-  <li>只要任一层级存在一条规则判定为 <code>deny</code>，操作即被彻底拦截，其他层级的 <code>allow</code> 或 <code>ask</code> 均不生效；</li>
-  <li>在无 <code>deny</code> 命中的前提下，只要任一层级要求 <code>ask</code>，系统就会弹出审批卡片等待人工确认，不会因另一层的 <code>allow</code> 而自动放行；</li>
-  <li>只有当所有命中规则均允许（且未触发当前安全模式的额外约束）时，操作才会自动执行。</li>
+  <li>任一层级命中 <code>deny</code> 时，最终动作即为 <code>deny</code>（<code>standard</code> 模式下随后统一降级为 <code>ask</code> 弹窗确认，而 <code>safe</code> 模式直接阻断）；</li>
+  <li>无 <code>deny</code> 命中时，只要任一层级要求 <code>ask</code>，即按 <code>ask</code> 处理（在 <code>safe</code> 模式下要求确认）；</li>
+  <li>只有全部命中规则均允许、且未触犯硬删除与解释器防护时，命令才会自动执行。</li>
 </ul>
 
 <div class="callout">
-  <p class="callout__title">提示</p>
-  <p>排查「明明在项目规则里写了 <code>allow</code> 却仍弹出审批或被拒绝」时，请按顺序核对：1）<code>projectConfigMode</code> 是否已处于 <code>trusted</code>；2）规则的 <code>match</code> / <code>notMatch</code> 启动自检是否通过；3）数据库或用户级规则中是否存在更高严格度的 <code>deny</code> 或 <code>ask</code>。</p>
+  <p class="callout__title">排查规则未生效的四个核对点</p>
+  <p>1）确认 <code>projectConfigMode</code> 为 <code>trusted</code>；2）用「设置 → 高级 → 安全」的 <strong>Dry-Run 预检</strong>输入目标命令，查看 <code>matchedRules</code> 与 <code>hardBoundary</code>；3）检查 <code>match</code> / <code>notMatch</code> 自检是否通过；4）核对当前会话处于 <code>safe</code> 还是会柔和降级的 <code>standard</code> 模式。</p>
 </div>
 
-<h2 id="network-policy">网络访问策略（NetworkPolicy）</h2>
-<p>当内置工具、网页抓取或扩展发起外部网络请求时，<code>NetworkPolicy</code> 负责统一约束出站连接，防止敏感内网探测与异常大流量响应拖垮会话：</p>
+<h2 id="network-policy">网络访问策略（NetworkPolicy 与 webFetch）</h2>
+<p>出站网络访问由两套互补机制保护：一是数据库托管的 <code>NetworkPolicy</code>（无环境变量覆盖入口，<code>full-access</code> 会话跳过），二是外链抓取配置 <code>config/security.json</code> 中的 <code>webFetch</code> 选项：</p>
 
 <table>
   <thead>
     <tr>
       <th>策略项</th>
-      <th>能力说明与运行上限</th>
+      <th>默认值</th>
+      <th>行为与运行上限</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>协议白名单</td>
-      <td>仅允许白名单内的协议（如标准 <code>https:</code>），阻断非预期协议跳转。</td>
+      <td class="nowrap"><code>allowedProtocols</code></td>
+      <td><code>https:</code>、<code>http:</code></td>
+      <td>阻断 <code>file:</code>、<code>gopher:</code> 等非白名单协议跳转</td>
     </tr>
     <tr>
-      <td>域名与 CIDR 黑名单</td>
-      <td>按域名规则或 IP / CIDR 网段封禁指定目标，优先于常规放行规则。</td>
+      <td class="nowrap">黑名单与 CIDR</td>
+      <td>默认开启；含云元数据域名</td>
+      <td><code>denyDomains</code> 默认封禁 <code>metadata.google.internal</code> 与 <code>metadata.aws.internal</code>；支持 <code>denyCidrs</code> 网段封禁</td>
     </tr>
     <tr>
-      <td>可选域名白名单</td>
-      <td>在受控内网或合规环境中启用后，仅允许访问明确列出的受信主机。</td>
+      <td class="nowrap">可选域名白名单</td>
+      <td><code>allowListEnabled: false</code></td>
+      <td>开启后仅放行 <code>allowDomains</code> 列出的受信主机，适合高合规内网环境</td>
     </tr>
     <tr>
-      <td><code>blockPrivateIP</code></td>
-      <td>解析并拦截环回地址、链路本地地址与私有保留网段，有效防范内网 SSRF（在 <code>safe</code> 模式下默认开启）。</td>
+      <td class="nowrap"><code>blockPrivateIP</code></td>
+      <td><code>true</code></td>
+      <td>内置完整 IPv4 / IPv6 私有与环回网段拦截（防范 SSRF）；非 <code>standard</code> / <code>safe</code> 模式下强制生效</td>
     </tr>
     <tr>
-      <td>DNS 解析缓存</td>
-      <td>缓存 TTL 为 <strong>300 秒</strong>，在减少重复解析开销的同时保持对目标地址变更的及时响应。</td>
+      <td class="nowrap">DNS 缓存与请求上限</td>
+      <td>TTL <strong>300 秒</strong></td>
+      <td>单次响应体积上限 <strong>5 MiB</strong>（<code>maxResponseBytes</code>），请求超时上限 <strong>30 秒</strong>（<code>timeoutMs</code>）</td>
     </tr>
     <tr>
-      <td>外链抓取保护上限</td>
-      <td>单次外链抓取响应体积上限为 <strong>5 MB</strong>，单次请求超时上限为 <strong>30 秒</strong>，超限立即中止并返回明确提示。</td>
+      <td class="nowrap"><code>webFetch</code> 配置</td>
+      <td>正文上限 <strong>50,000</strong> 字符</td>
+      <td>在 <code>config/security.json</code> 中可单独开关 <code>enabled</code>、黑白名单与 <code>maxContentLength</code></td>
     </tr>
   </tbody>
 </table>
 
-<p>如果团队还需要从宿主机执行环境与文件并发写保护层面加固安全，请继续阅读 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>；若需了解 MCP 外部服务的工具授权边界，可查看 <a href="ext-mcp.html">MCP 服务接入</a>。</p>
+<p>审计日志的保留天数与后台归档维护变量见 <a href="config-env-cli.html#env-maintenance-tools">并发、记忆、知识库与维护变量</a>；宿主机与容器隔离红线请继续阅读 <a href="config-workspace.html">工作区绑定、源码保护与执行边界</a>。</p>

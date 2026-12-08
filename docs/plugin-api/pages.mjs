@@ -161,7 +161,7 @@ export const pages = [
     section: 'config',
     file: 'config-hierarchy.html',
     title: '配置文件与生效优先级',
-    summary: '六级配置合并顺序、项目级 .ae/aether.json 信任白名单、运行档案与能力档位。',
+    summary: '六级配置合并顺序、托管锁死规则、.ae/aether.json 完整字段与白名单、命名档案、osmMode 与运行档案。',
     group: '配置体系',
     label: '配置文件与优先级'
   },
@@ -170,16 +170,34 @@ export const pages = [
     section: 'config',
     file: 'config-settings.html',
     title: '桌面设置与指令文件',
-    summary: '设置面板五大分组与检索过滤、编辑器与终端偏好、快捷键定制及 AE.md / AGENTS.md 分层指令。',
+    summary: '设置面板五大分组与检索过滤、外观与对话偏好、文件与搜索排除、多实例启动及 AE.md / AGENTS.md 分层指令。',
     group: '配置体系',
     label: '桌面设置与指令'
+  },
+  {
+    id: 'config-workbench',
+    section: 'config',
+    file: 'config-workbench.html',
+    title: '工作台偏好、快捷键与会话覆盖',
+    summary: '编辑器、终端、Git 与内置浏览器设置明细，内置默认快捷键与定制规则，以及 7 项会话级覆盖偏好。',
+    group: '配置体系',
+    label: '工作台与快捷键'
+  },
+  {
+    id: 'config-env-cli',
+    section: 'config',
+    file: 'config-env-cli.html',
+    title: '环境变量、运行期参数与 CLI',
+    summary: '分类环境变量速查、启动锁定与热生效边界、已退役遗留上限说明，以及主 CLI 命令行启动参数全表。',
+    group: '配置体系',
+    label: '环境变量与 CLI'
   },
   {
     id: 'config-security',
     section: 'config',
     file: 'config-security.html',
     title: '安全模式与策略规则',
-    summary: '安全、标准与完全访问三档会话模式、.ae/rules 项目策略规则、最严优先聚合与网络防护。',
+    summary: '三档会话模式与硬删除红线、.ae/rules 规则完整结构与启动自检、全局策略试算、双网络策略及审计保留。',
     group: '安全与边界',
     label: '安全模式与规则'
   },
@@ -188,7 +206,7 @@ export const pages = [
     section: 'config',
     file: 'config-workspace.html',
     title: '工作区绑定、源码保护与执行边界',
-    summary: '会话工作区绑定与隔离、外部修改源码冲突保护协议以及运维级命令执行运行时。',
+    summary: '会话工作区并发校验与跨平台白名单、外部修改源码冲突保护协议，以及 Docker 容器隔离规格与执行边界。',
     group: '安全与边界',
     label: '工作区与源码保护'
   },
@@ -197,7 +215,7 @@ export const pages = [
     section: 'config',
     file: 'config-account.html',
     title: '账号体系与家庭子账号',
-    summary: '本地无鉴权与多租户 SSO 登录、恢复密钥与设备会话管理，以及家庭子账号安全隔离。',
+    summary: '本地无鉴权与多租户 SSO 配置、恢复密钥与 10 分钟重认证、内网 HTTP 信任规则以及家庭子账号安全隔离。',
     group: '账号与运维',
     label: '账号与家庭子账号'
   },
@@ -206,7 +224,7 @@ export const pages = [
     section: 'config',
     file: 'config-engine-ops.html',
     title: '引擎管理、运维监控与故障恢复',
-    summary: '本地与远端引擎切换、离线 .tgz 运行包、监控与 RBAC 运维台、GPU 容错与离线命令。',
+    summary: '端口租约与远端引擎、离线 .tgz 运行包限制、GPU 崩溃回退、本机数据路径地图、RBAC 运维台与离线命令。',
     group: '账号与运维',
     label: '引擎与运维恢复'
   },
