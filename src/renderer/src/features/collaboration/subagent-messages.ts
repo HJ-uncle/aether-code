@@ -79,6 +79,22 @@ export function sessionSubagentMessages(rows: readonly EngineHistoryRow[], visib
   return messages
 }
 
+/** Replaying an unchanged archive still creates objects. Retain only the exact
+ * same message at the same position so memoized rows survive manual refreshes. */
+export function reuseSessionSubagentMessages(
+  rows: readonly EngineHistoryRow[],
+  previousRows?: readonly EngineHistoryRow[],
+  previousMessages?: readonly ChatMessage[]
+): ChatMessage[] {
+  if (previousRows === rows && previousMessages) return [...previousMessages]
+  const messages = sessionSubagentMessages(rows)
+  if (!previousMessages) return messages
+  return messages.map((message, index) => {
+    const previous = previousMessages[index]
+    return previous?.id === message.id && JSON.stringify(previous) === JSON.stringify(message) ? previous : message
+  })
+}
+
 /** Keep raw cancellation diagnostics for copying while the notice is readable. */
 export function sessionSubagentErrorText(message: ChatMessage): string | undefined {
   return message.status === 'aborted' && message.error === 'cancelled' ? '任务已取消。' : message.error

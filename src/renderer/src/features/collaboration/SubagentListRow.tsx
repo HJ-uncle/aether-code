@@ -1,4 +1,4 @@
-import type { JSX } from 'react'
+import { useEffect, useState, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import type { SessionSubagentGroup, sessionSubagentStats } from './subagents'
 import { sessionSubagentTiming } from './subagent-timing'
@@ -14,9 +14,18 @@ interface SubagentListRowProps {
   tone: 'waiting' | 'active' | 'error' | 'complete'
   onOpen: () => void
   rowRef: (node: HTMLButtonElement | null) => void
+  active?: boolean
 }
 
-export function SubagentListRow({ group, stats, now, status, task, role, tone, onOpen, rowRef }: SubagentListRowProps): JSX.Element {
+export function SubagentListRow({ group, stats, now: settledAt, status, task, role, tone, onOpen, rowRef, active = true }: SubagentListRowProps): JSX.Element {
+  const [now, setNow] = useState(settledAt)
+  useEffect(() => {
+    setNow(Date.now())
+    if (!active || !group.active) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [group, group.active, active])
+
   const timing = sessionSubagentTiming(group.latest, now)
 
   return <button ref={rowRef} type="button" className="work-subagents__row"

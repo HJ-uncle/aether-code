@@ -255,7 +255,10 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(rich.getByRole('button', { name: '显示思考', exact: true })).toHaveCount(0)
     const tool = rich.locator('.work-tool-activity')
     await expect(tool).toHaveCount(1)
-    // Opening a process reveals its newest step; each receipt still collapses independently.
+    // Opening a process mounts its receipts; each receipt still opens on demand.
+    await expect(tool.locator('.compact-tool-row > button')).toHaveAttribute('aria-expanded', 'false')
+    await expect(tool.locator('.logline__detail')).toHaveCount(0)
+    await tool.locator('.compact-tool-row > button').click()
     await expect(tool.locator('.compact-tool-row > button')).toHaveAttribute('aria-expanded', 'true')
     await expect(tool.locator('.logline__detail')).toContainText('TOOL_OUTPUT_BEGIN')
     await expect(rich.locator('.work-message__thinking')).toHaveCount(0)
@@ -341,6 +344,21 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(message('long-answer')).toContainText('LONG_ANSWER_END')
     await expect(transcript().getByRole('button', { name: /加载更早消息|加载较新消息/ })).toHaveCount(0)
     await expect(transcript().locator('.work-message__process-toggle[aria-expanded="true"]')).toHaveCount(0)
+  })
+
+  test('手动刷新保留相同历史消息及已展开过程', async () => {
+    await selectChild('A')
+    const rich = message('rich-answer')
+    await rich.getByRole('button', { name: '展开过程', exact: true }).click()
+    await rich.locator('.compact-tool-row > button').click()
+    await expect(rich.locator('.logline__detail')).toContainText('TOOL_OUTPUT_BEGIN')
+    await refreshChild(childA)
+    await expect(message('history-0')).toContainText('HISTORY_000')
+    await expect(message('long-answer')).toContainText('LONG_ANSWER_END')
+    await expect(rich.getByRole('button', { name: '收起过程', exact: true })).toBeVisible()
+    await expect(rich.locator('.logline__detail')).toContainText('TOOL_OUTPUT_BEGIN')
+    await rich.getByRole('button', { name: '收起过程', exact: true }).click()
+    await expect(rich.locator('.logline__detail')).toHaveCount(0)
   })
 
   test('完整历史刷新失败保留已读内容，明确重试后补齐新正文', async () => {

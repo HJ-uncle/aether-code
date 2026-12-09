@@ -157,13 +157,18 @@ const back = (): Locator => panel().getByRole('button', { name: '返回子代理
 async function openList(): Promise<void> {
   const tab = workspace().getByRole('tab', { name: '子代理', exact: true })
   if (await tab.isVisible()) await tab.click()
-  else { await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click(); await page.getByRole('menuitem', { name: '子代理', exact: true }).click() }
+  else {
+    await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()
+    await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
+    await work().getByRole('tabpanel', { name: '工作区首页', exact: true }).getByRole('button', { name: /^子代理 / }).click()
+  }
   await expect(panel()).toBeVisible()
   if (await back().isVisible()) await back().click()
   await expect(rows()).toHaveCount(4)
 }
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
   await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^打开设置/ }).click()
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
   await settings.getByRole('tab', { name: '外观', exact: true }).click()
   await settings.getByRole('radio', { name: appearance === 'dark' ? '深色' : '浅色', exact: true }).click()
@@ -339,6 +344,27 @@ test.describe.serial('协作代理列表', () => {
     await expect.poll(async () => Number(await elapsed.getAttribute('data-duration-ms')), { timeout: 5000 }).toBeGreaterThan(before + 500)
     await expect(row(1).locator('.work-subagents__row-duration')).toHaveAttribute('data-duration-ms', '133000')
     await expect(row(3).locator('.work-subagents__row-duration')).toHaveAttribute('data-duration-ms', '133000')
+    const settled = await row(1).elementHandle()
+    if (!settled) throw new Error('Missing completed subagent row')
+    const changes = await settled.evaluate(async element => {
+      let count = 0
+      const observer = new MutationObserver(records => { count += records.length })
+      observer.observe(element, { subtree: true, childList: true, attributes: true, characterData: true })
+      try {
+        const active = element.parentElement?.querySelector('[data-agent-status="running"]')
+        const duration = active?.querySelector('.work-subagents__row-duration')
+        const before = Number(duration?.getAttribute('data-duration-ms'))
+        const deadline = performance.now() + 5000
+        while (Number(duration?.getAttribute('data-duration-ms')) < before + 1000 && performance.now() < deadline) {
+          await new Promise<void>(resolve => setTimeout(resolve, 50))
+        }
+        if (Number(duration?.getAttribute('data-duration-ms')) < before + 1000) throw new Error('Running duration stopped')
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+        return count
+      } finally { observer.disconnect() }
+    })
+    expect(changes).toBe(0)
+    await settled.dispose()
   })
 
   test('悬浮与键盘焦点不弹出遮挡卡片，完整任务保留在可访问说明中', async ({}, info) => {
@@ -449,15 +475,31 @@ test.describe.serial('协作代理列表', () => {
     await expect(instruction.locator('.message__bubble-content')).toHaveText(instructions[1])
     await instruction.getByRole('button', { name: '收起用户消息', exact: true }).click()
     await expect(instruction).not.toContainText('LONG_INSTRUCTION_END')
+    await setWindow(1440, 900)
+    await work().getByRole('button', { name: '对话偏好', exact: true }).click()
+    const preferences = page.getByRole('dialog', { name: '对话偏好', exact: true })
+    const showThinking = preferences.getByRole('switch', { name: '显示思考', exact: true })
+    await showThinking.click()
+    await expect(showThinking).toBeChecked()
+    await preferences.getByRole('button', { name: '关闭对话偏好', exact: true }).click()
     const process = answer.getByRole('button', { name: '展开过程', exact: true })
     await process.click()
     const reasoningRow = answer.locator('.work-message__thinking .logline')
-    await expect(reasoningRow).toHaveAttribute('aria-expanded', 'false')
+    await expect(reasoningRow).toHaveAttribute('aria-expanded', 'true')
+    await expect(answer.locator('.logline__detail pre')).toHaveText(reasoning)
     await reasoningRow.focus(); await page.keyboard.press('Enter')
+    await expect(reasoningRow).toHaveAttribute('aria-expanded', 'false')
+    await expect(answer.locator('.logline__detail pre')).toHaveCount(0)
+    await page.keyboard.press('Enter')
+    await expect(reasoningRow).toHaveAttribute('aria-expanded', 'true')
     await expect(answer.locator('.logline__detail pre')).toHaveText(reasoning)
     await page.screenshot({ path: info.outputPath('subagent-detail-expanded-process.png'), animations: 'disabled' })
     await answer.getByRole('button', { name: '收起过程', exact: true }).click()
     await expect(answer.locator('.logline__detail pre')).toHaveCount(0)
+    await work().getByRole('button', { name: '对话偏好', exact: true }).click()
+    await showThinking.click()
+    await expect(showThinking).not.toBeChecked()
+    await preferences.getByRole('button', { name: '关闭对话偏好', exact: true }).click()
     await back().click(); await expect(row(1)).toBeFocused()
   })
 

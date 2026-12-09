@@ -10,7 +10,7 @@ import { Icon } from '@renderer/ui/icons'
 import type { ChatFileContext } from '../conversation/shared/chat-link'
 import { getSessionMeta } from '../history/session-meta'
 import { loadFullSessionSubagentTranscript, SessionTranscriptSupersededError, type SessionTranscriptWindow } from './subagent-transcript'
-import { sessionSubagentErrorText, sessionSubagentMessages } from './subagent-messages'
+import { reuseSessionSubagentMessages, sessionSubagentErrorText } from './subagent-messages'
 import { sessionMessageTimeline } from '../conversation/message-timeline'
 import { MessageContent } from '../conversation/MessageContent'
 import { SubagentInstruction } from './SubagentInstruction'
@@ -25,12 +25,15 @@ export interface SubagentTranscriptMemory {
   loaded?: boolean
   expanded: Map<string, number>
   opened: Set<string>
+  rows?: SessionTranscriptWindow['rows']
+  messages?: ChatMessage[]
 }
 export function newSessionSubagentTranscriptMemory(): SubagentTranscriptMemory {
   return { scrollTop: 0, expanded: new Map(), opened: new Set() }
 }
 
 const EMPTY_ROWS: NonNullable<SessionTranscriptWindow['rows']> = []
+const EMPTY_MESSAGES: ChatMessage[] = []
 
 const TranscriptMessage = memo(function TranscriptMessage({ message, name, isRunning, fileContext, active }: {
   message: ChatMessage; name: string; isRunning: boolean; fileContext: ChatFileContext; active: boolean
@@ -106,13 +109,16 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
       const previous = memory.window
       const next = await loadFullSessionSubagentTranscript({ source, parentSessionId, childSessionId, runId, subagentProtocol }, input => request({ ...input, expectedEngine }), current)
       if (!current()) return
+      const messages = reuseSessionSubagentMessages(next.rows, memory.rows, memory.messages)
+      memory.rows = next.rows
+      memory.messages = messages
       memory.window = next
       memory.loaded = true
       onHistoryLoaded?.()
       // Disclosure keys follow replayed message IDs, which may be synthetic;
       // retain them for this bounded child conversation, not raw archive IDs.
       if (memory.expanded.size || memory.opened.size) {
-        const keys = new Set(sessionSubagentMessages(next.rows).map(message => message.id))
+        const keys = new Set(messages.map(message => message.id))
         for (const key of memory.expanded.keys()) if (!keys.has(key)) memory.expanded.delete(key)
         for (const key of memory.opened) if (!keys.has(key)) memory.opened.delete(key)
       }
@@ -171,7 +177,7 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
   const rows = memory.window?.rows ?? EMPTY_ROWS
   // Opening an instruction or receiving a live token must not replay every
   // historical tool. Completed assistant rows also retain stable memo props.
-  const messages = useMemo(() => sessionSubagentMessages(rows), [rows])
+  const messages = memory.rows === rows && memory.messages ? memory.messages : EMPTY_MESSAGES
   const senderNames = useMemo(() => new Map(getSubagentRuns(parentSessionId).map(run => [run.childSessionId, run.agentName?.trim() || ''])), [parentSessionId, refreshKey, messages])
   const lastAssistant = useMemo(() => messages.findLast(item => item.role === 'assistant'), [messages])
   const liveMessage = useMemo(() => memory.window ? sessionSubagentLiveMessage(liveRun, childSessionId, messages) : undefined, [memory.window, liveRun, childSessionId, messages])

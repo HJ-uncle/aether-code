@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
@@ -8,7 +8,7 @@ import { SessionUserMessageBody } from '../conversation/MessageContent'
 import type { SubagentTranscriptMemory } from './SubagentTranscript'
 import { sessionSubagentInstructionParts, sessionSubagentInstructionPreview, sessionSubagentInstructionTime } from './subagent-instruction'
 
-export function SubagentInstruction({ message, memory, redraw, fileContext, senderLabel }: {
+export const SubagentInstruction = memo(function SubagentInstruction({ message, memory, redraw, fileContext, senderLabel }: {
   message: ChatMessage
   memory: SubagentTranscriptMemory
   redraw: () => void
@@ -18,7 +18,9 @@ export function SubagentInstruction({ message, memory, redraw, fileContext, send
   const container = useRef<HTMLElement>(null)
   const collapseTop = useRef<number | null>(null)
   const id = `agent-user-${useId().replace(/:/g, '')}`
-  const open = memory.opened.has(message.id)
+  // The memoized row still needs React state for its own disclosure; the
+  // external set only retains it when the transcript is remounted.
+  const [open, setOpen] = useState(() => memory.opened.has(message.id))
   const [detailTab, setDetailTab] = useState<'context' | 'original'>('context')
   const presentation = useMemo(() => {
     const parts = sessionSubagentInstructionParts(message.content)
@@ -39,6 +41,7 @@ export function SubagentInstruction({ message, memory, redraw, fileContext, send
         collapseTop.current = scroll.getBoundingClientRect().top
       memory.opened.delete(key)
     } else memory.opened.add(key)
+    setOpen(memory.opened.has(message.id))
     redraw()
   }
   useLayoutEffect(() => {
@@ -91,6 +94,7 @@ export function SubagentInstruction({ message, memory, redraw, fileContext, send
           // Keyboard focus on a clipped chip must reveal it before interaction.
           if (hasReferences && preview.truncated && !open && event.target instanceof HTMLElement && event.target.closest('.mention-chip')) {
             memory.opened.add(message.id)
+            setOpen(true)
             redraw()
           }
         }}>
@@ -98,4 +102,4 @@ export function SubagentInstruction({ message, memory, redraw, fileContext, send
       </div>
     </div>
   </article>
-}
+})

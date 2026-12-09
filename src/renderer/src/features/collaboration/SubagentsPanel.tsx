@@ -271,7 +271,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
   const trimTranscriptWindows = (): void => trimSessionSubagentTranscriptWindows(memoryBySession,
     panelActive && selected ? memory.transcripts.get(selected.key) : undefined)
   trimTranscriptWindows()
-  const timingActive = panelActive && (selected ? selected.active : groups.some(group => group.active))
+  const timingActive = panelActive && Boolean(selected?.active)
   useEffect(() => {
     if (!timingActive) return
     setNow(Date.now())
@@ -453,12 +453,12 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
     }
   }
   const renderRow = (group: SessionSubagentGroup): JSX.Element => {
-    const stats = sessionSubagentStats(group, now)
+    const stats = sessionSubagentStats(group)
     const status = toolStatusLabel(group.latest)
     const task = sessionSubagentTaskSummary(group) || currentAction(group)
     const role = builtinAgentName(group.latest.subagent?.continuation?.builtinRole)
     const tone = stats.status === 'queued' || isSubagentNeedsUser(group.latest.subagent) ? 'waiting' : group.active ? 'active' : ['failed', 'error', 'interrupted', 'blocked'].includes(stats.status) ? 'error' : 'complete'
-    return <SubagentListRow key={group.key} group={group} stats={stats} now={now} status={status} task={task} role={role} tone={tone}
+    return <SubagentListRow key={group.key} group={group} stats={stats} now={now} active={panelActive} status={status} task={task} role={role} tone={tone}
       onOpen={() => openDetail(group)}
       rowRef={node => { if (node) rowRefs.current.set(group.key, node); else rowRefs.current.delete(group.key) }} />
   }
