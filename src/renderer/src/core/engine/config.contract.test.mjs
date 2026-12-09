@@ -65,3 +65,72 @@ test('contract warnings are only raised for incompatible advertised descriptors'
   assert.match(api.engineConfigContractWarning({ launchContract: { configContract: { id: 'aether.engine.config', version: 2, schema: 'aether://config-contract/v2' } } }), /不支持的配置合同版本/)
   assert.equal(api.engineConfigContractWarning({ workspace: { scope: 'engine' } }), undefined)
 })
+
+test('config file client reads and saves user/project aether.json and propagates structured validation issues', async () => {
+  const requests = []
+  let nextResponse = {
+    ok: true,
+    code: 200,
+    message: 'ok',
+    data: {
+      scope: 'user',
+      file: '/tmp/aether.json',
+      exists: true,
+      canEdit: true,
+      projectConfigMode: 'trusted',
+      effective: true,
+      config: { osmMode: 'balanced' },
+      parseError: null,
+      redactedEnvKeys: [],
+      allowedKeys: ['osmMode'],
+      allowedAgentKeys: ['contextWindowBudget'],
+      allowedAgentsKeys: ['enabled'],
+      allowedEnvKeys: ['REASONING_EFFORT'],
+      diagnostics: []
+    }
+  }
+  const api = load({
+    './client': {
+      request: async (input) => {
+        requests.push(input)
+        return nextResponse
+      },
+      requestOrThrow: async () => ({})
+    },
+    './source': {
+      getEngineSource: () => 9,
+      assertEngineSource: (source) => assert.equal(source, 9)
+    }
+  })
+
+  const loaded = await api.getEngineConfigFile('user', { sessionId: 'sess-1' })
+  assert.equal(loaded.file, '/tmp/aether.json')
+  assert.deepEqual(requests[0], {
+    method: 'GET',
+    path: '/config/file',
+    query: { scope: 'user', sessionId: 'sess-1' }
+  })
+
+  nextResponse = {
+    ok: false,
+    code: 400,
+    message: 'env.OPENAI_API_KEY is forbidden',
+    data: {
+      issues: [{ path: 'env.OPENAI_API_KEY', code: 'forbidden-env-key', message: '不允许写入凭据环境变量' }]
+    }
+  }
+  await assert.rejects(
+    () => api.saveEngineConfigFile({ scope: 'user', rawText: '{"env":{"OPENAI_API_KEY":"x"}}' }),
+    (err) => {
+      assert.equal(err.name, 'EngineConfigFileError')
+      assert.equal(err.code, 400)
+      assert.deepEqual(err.issues, [{ path: 'env.OPENAI_API_KEY', code: 'forbidden-env-key', message: '不允许写入凭据环境变量' }])
+      return true
+    }
+  )
+  assert.deepEqual(requests[1], {
+    method: 'PUT',
+    path: '/config/file',
+    body: { scope: 'user', rawText: '{"env":{"OPENAI_API_KEY":"x"}}' }
+  })
+})

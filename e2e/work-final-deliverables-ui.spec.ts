@@ -120,7 +120,8 @@ function history(id: string): EngineHistoryRow[] {
     { id: run.userMessageId, role: 'user', content: title, createdAt: now, conversationId: run.turnId, metadata: { rootRunId: run.runId } },
     ...mediaHistoryTail,
     { id: run.assistantMessageId, role: 'assistant', content: result.text, createdAt: now + 1000,
-      conversationId: run.turnId, metadata: { rootRunId: run.runId, finalResult: result } }
+      conversationId: run.turnId, metadata: { rootRunId: run.runId, turnId: run.turnId,
+        ...(liveMediaHistory && result.incremental === 'generated-media' ? {} : { finalResult: result }) } }
   ]
 }
 const server = createServer((request, response) => { void (async () => {
@@ -205,7 +206,8 @@ const server = createServer((request, response) => { void (async () => {
       toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'final-delivery-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '交付测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id,
-      source: liveMediaHistory && id === sessionId ? 'live' : 'persisted', eventId: liveMediaHistory && id === sessionId ? 'media-live:1' : null,
+      source: liveMediaHistory && id === sessionId ? 'live' : 'persisted',
+      eventId: liveMediaHistory && id === sessionId ? 'media-live:1' : null,
       finished: !(liveMediaHistory && id === sessionId), history: rows, projection: [], run: matching, runs: matching ? [matching] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
     : path === '/api/v1/chat/status' ? { running: liveMediaHistory && id === sessionId, finished: !(liveMediaHistory && id === sessionId), run: matching,
       lastEventId: liveMediaHistory && id === sessionId ? 'media-live:1' : null }
@@ -1411,6 +1413,90 @@ test.describe.serial('Work 最终交付附件列表', () => {
     }
   })
 
+  test('运行中的图片和音视频直接入视野，上翻时保持阅读位置', async () => {
+    await closeWorkspace()
+    const originalResult = result, originalStatus = run.status
+    const image = { id: 'live-image', assetId: 'landscape', name: names.landscape, kind: 'image' as const,
+      mimeType: 'image/png', path: '交付/live.png', size: 10, sha256: hash(Buffer.from('live image')), imageFrame: { index: 1, prompt: '实时图片', inputAssetIds: [] } }
+    const audio = { ...mediaItem('chatWav', wavClip()), mediaAssetId: 'live-audio' }
+    const video = { ...mediaItem('chatMp4', Buffer.from('fixture video')), mediaAssetId: 'live-video' }
+    const delivery = page.getByRole('region', { name: '最终交付物', exact: true })
+    const scroller = page.locator('.work-conversation__scroll')
+    const settle = async (): Promise<void> => { await scroller.evaluate(element => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))) }
+    try {
+      run.status = 'running'
+      liveMediaHistory = true
+      result = { ...originalResult, text: '', presentation: undefined, incremental: 'generated-media', items: [] }
+      await page.reload()
+      await expect.poll(() => openStreams.size).toBeGreaterThan(0)
+      result = { ...result, presentation: 'generated-image', items: [image] }
+      for (const stream of openStreams) {
+        stream.write(`id: media-live:2\ndata: ${JSON.stringify({ finalResult: result })}\n\n`)
+        stream.write(`id: media-live:3\ndata: ${JSON.stringify({ run })}\n\n`)
+      }
+      await expect(delivery.locator('figure[data-final-result-kind="image"]')).toHaveAttribute('data-final-result-item', image.id)
+      await expect(delivery).toBeInViewport()
+      await settle()
+      await scroller.evaluate(element => {
+        const content = element.querySelector<HTMLElement>('.work-conversation__content')
+        if (!content) throw new Error('Missing conversation content')
+        for (let index = 0; index < 10; index++) {
+          const filler = document.createElement('p')
+          filler.dataset.fixtureFiller = 'true'
+          filler.style.height = '120px'
+          filler.textContent = `阅读上下文 ${index}`
+          content.prepend(filler)
+        }
+        element.scrollTop = element.scrollHeight
+      })
+      await settle()
+      await scroller.hover()
+      await page.mouse.wheel(0, -600)
+      await expect(page.getByRole('button', { name: '回到最新', exact: true })).toBeVisible()
+      const before = await scroller.evaluate(element => element.scrollTop)
+      result = { ...result, items: [image, audio] }
+      for (const stream of openStreams) stream.write(`id: media-live:4\ndata: ${JSON.stringify({ finalResult: result })}\n\n`)
+      await expect(delivery.locator(`[data-media-asset-id="${audio.mediaAssetId}"]`)).toBeAttached()
+      await settle()
+      expect(await scroller.evaluate(element => element.scrollTop)).toBe(before)
+      await page.getByRole('button', { name: '回到最新', exact: true }).click()
+      await expect(delivery).toBeInViewport()
+      result = { ...result, items: [image, audio, video] }
+      for (const stream of openStreams) stream.write(`id: media-live:5\ndata: ${JSON.stringify({ finalResult: result })}\n\n`)
+      await expect(delivery.locator(`[data-media-asset-id="${video.mediaAssetId}"]`)).toBeAttached()
+      await expect(delivery.locator('.media-asset-player')).toHaveCount(1)
+      await expect(delivery).toBeInViewport()
+    } finally {
+      liveMediaHistory = false
+      for (const stream of openStreams) stream.end()
+      result = originalResult
+      run.status = originalStatus
+      await page.reload()
+    }
+  })
+
+  test('多项流式音视频只展示一个播放器，展开后可切换', async () => {
+    await closeWorkspace()
+    const originalResult = result
+    const video = { ...mediaItem('chatMp4', Buffer.from('fixture video')), mediaAssetId: 'fixture-video' }
+    const audio = { ...mediaItem('chatWav', wavClip()), mediaAssetId: 'fixture-audio' }
+    try {
+      result = { ...result, items: [video, audio] }
+      await page.reload()
+      const delivery = deliveries()
+      const player = delivery.locator('.work-final-deliverables__media')
+      await expect(player).toHaveCount(1)
+      await expect(player).toHaveAttribute('data-final-result-item', audio.id)
+      await expect(delivery.getByRole('button', { name: video.name, exact: true })).toBeHidden()
+      await delivery.getByText('音视频 2 项', { exact: true }).click()
+      await delivery.getByRole('button', { name: video.name, exact: true }).click()
+      await expect(player).toHaveAttribute('data-final-result-item', video.id)
+      await expect(player).toHaveCount(1)
+    } finally {
+      result = originalResult
+    }
+  })
+
   test('同轮 205 帧可翻到末图并打开原图，办公交付仍保留', async ({}, info) => {
     await closeWorkspace()
     const count = 205, width = 192, height = 108
@@ -1429,13 +1515,13 @@ test.describe.serial('Work 最终交付附件列表', () => {
     const delivery = deliveries(), main = delivery.locator('figure[data-final-result-kind="image"]')
     const rail = delivery.getByRole('group', { name: '批量图片缩略图', exact: true })
     const selected = rail.locator('button[aria-pressed="true"]')
-    const first = batch[0], last = batch[count - 1]
+    const last = batch[count - 1]
     const lastThumb = rail.getByRole('button', { name: `查看第 ${count} 张：${last.name}`, exact: true })
     await expect(delivery.locator('article')).toHaveCount(officeIds.length)
     await expect(row('pdf').getByRole('button', { name: `预览 ${names.pdf}`, exact: true })).toBeEnabled()
     await expect(rail.getByRole('button')).toHaveCount(count)
-    await expect(main).toHaveCount(1); await expect(main).toHaveAttribute('data-final-result-item', first.id)
-    await expect(main.getByText(`1 / ${count}`, { exact: true })).toBeVisible()
+    await expect(main).toHaveCount(1); await expect(main).toHaveAttribute('data-final-result-item', last.id)
+    await expect(main.getByText(`${count} / ${count}`, { exact: true })).toBeVisible()
     await expect(selected).toHaveCount(1)
     await expect(rail).toHaveCSS('flex-direction', 'column')
     await rail.scrollIntoViewIfNeeded()

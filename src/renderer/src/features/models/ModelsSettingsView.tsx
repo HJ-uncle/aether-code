@@ -23,7 +23,7 @@ import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
 import { SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import { ModelFormDialog } from './ModelFormDialog'
-import { modelConnectionError, modelConnectionFeedback, type ModelConnectionFeedback } from './model-connection-feedback'
+import { GATEWAY_BATCH_TEST_CONCURRENCY, modelConnectionError, modelConnectionFeedback, runWithConcurrency, type ModelConnectionFeedback } from './model-connection-feedback'
 import { ModelGatewayImportDialog } from './ModelGatewayImportDialog'
 import { readGatewayImportFile, readPickedModelCatalog, type ModelGatewayImportFile } from './model-gateway-import-file'
 import { SubagentConcurrencySetting } from './SubagentConcurrencySetting'
@@ -183,30 +183,21 @@ function mediaRouteLabel(model: EngineModel): string {
   return ''
 }
 
-function GatewayModelRow({ model, children }: { model: EngineModel; children?: ReactNode }): JSX.Element {
+function GatewayModelRow({ model, children, onEdit, onDelete, batchTesting, state, onTest }: {
+  model: EngineModel; children?: ReactNode; onEdit?: () => void; onDelete: () => void
+  batchTesting: boolean
+  state: { kind: 'idle' | 'testing' } | ModelConnectionFeedback
+  onTest: () => void
+}): JSX.Element {
   const name = model.displayName?.trim() || model.modelId
   const kind = modelKindOf(model)
   const resultId = useId()
-  const testing = useRef(false)
-  const [state, setState] = useState<{ kind: 'idle' | 'testing' } | ModelConnectionFeedback>({ kind: 'idle' })
-  const test = async (): Promise<void> => {
-    if (testing.current) return
-    testing.current = true
-    setState({ kind: 'testing' })
-    try {
-      const result = await testModel(model)
-      setState(modelConnectionFeedback(result, kind))
-    } catch (cause) {
-      setState(modelConnectionError(cause))
-    } finally {
-      testing.current = false
-    }
-  }
   const result = 'message' in state ? state : null
   const slot = mediaDelegateSlotOf(model)
   const unavailable = slot ? mediaUnavailableReason(model, slot) : undefined
   return (
     <SettingsRow
+      testing={state.kind === 'testing'}
       ariaLabel={`网关模型 ${name}（${model.provider.slice('gateway:'.length)}）`}
       label={<>
         <ModelRowLabel model={model} />
@@ -220,8 +211,12 @@ function GatewayModelRow({ model, children }: { model: EngineModel; children?: R
       </>}
     >
       {children}
+      {onEdit ? <button type="button" className="btn btn--sm" aria-label={`编辑网关模型 ${name}`}
+        disabled={batchTesting} title="编辑此模型的上下文、输出上限与能力参数，不改变所属网关的地址和凭据" onClick={onEdit}>编辑</button> : null}
+      <button type="button" className="btn btn--sm" aria-label={`删除网关模型 ${name}`} title="从此客户端移除该模型"
+        disabled={batchTesting} onClick={onDelete}>删除</button>
       <button type="button" className="btn btn--sm" aria-label={`测试网关模型 ${name}`} aria-describedby={result ? resultId : undefined}
-        disabled={state.kind === 'testing'} title={kind !== 'chat' ? '仅做只读连接探测，不发起付费生成' : '连接地址和凭据由所属网关统一管理'} onClick={() => void test()}>
+        disabled={state.kind === 'testing' || batchTesting} title={kind !== 'chat' ? '仅做只读连接探测，不发起付费生成' : '会向供应商发送一条测试消息，可能产生费用'} onClick={onTest}>
         {state.kind === 'testing' ? '测试中…' : '测试连接'}
       </button>
     </SettingsRow>
@@ -342,6 +337,74 @@ export function ModelsSettingsView(): JSX.Element {
   )
   const delegationNotice = canVerify && !loading ? validation?.error : undefined
   const [actionError, setActionError] = useState<string | null>(null)
+  const [gatewayTests, setGatewayTests] = useState<Record<string, { kind: 'idle' | 'testing' } | ModelConnectionFeedback>>({})
+  const gatewayTestInFlight = useRef(new Set<string>())
+  const batchLock = useRef(false)
+  const batchSource = useRef(engineSource)
+  const [batchTesting, setBatchTesting] = useState(false)
+  const [batchSummary, setBatchSummary] = useState<string | null>(null)
+  const gatewayChatModels = models.filter(model => model.provider.startsWith('gateway:') && isChatModel(model))
+
+  useEffect(() => {
+    gatewayTestInFlight.current.clear()
+    batchLock.current = false
+    batchSource.current = engineSource
+    setBatchTesting(false)
+    setGatewayTests({})
+    setBatchSummary(null)
+  }, [engineSource])
+
+  const testGateway = async (id: string): Promise<ModelConnectionFeedback | null> => {
+    if (gatewayTestInFlight.current.has(id)) return null
+    const source = engineSource
+    gatewayTestInFlight.current.add(id)
+    setGatewayTests(previous => ({ ...previous, [id]: { kind: 'testing' } }))
+    try {
+      assertEngineSource(source)
+      const model = getModelState().models.find(row => row.id === id && row.provider.startsWith('gateway:'))
+      if (!model) throw new Error('此模型已移除，请刷新后重试。')
+      const result = modelConnectionFeedback(await testModel(model), modelKindOf(model))
+      if (source === getEngineSource()) setGatewayTests(previous => ({ ...previous, [id]: result }))
+      return result
+    } catch (cause) {
+      const result = modelConnectionError(cause)
+      if (source === getEngineSource()) setGatewayTests(previous => ({ ...previous, [id]: result }))
+      return result
+    } finally {
+      gatewayTestInFlight.current.delete(id)
+    }
+  }
+
+  const testAllGateways = async (): Promise<void> => {
+    if (batchLock.current || !gatewayChatModels.length) return
+    batchLock.current = true
+    setBatchTesting(true)
+    setBatchSummary(null)
+    setActionError(null)
+    const source = engineSource
+    batchSource.current = source
+    const targets = gatewayChatModels.map(model => model.id)
+    try {
+      // Keep up to 10 tests in flight at once; as soon as one completes, immediately start the next.
+      const completed = await runWithConcurrency(
+        targets,
+        GATEWAY_BATCH_TEST_CONCURRENCY,
+        testGateway,
+        () => source === getEngineSource()
+      )
+      const results = completed.filter((result): result is ModelConnectionFeedback => result !== null)
+      if (source !== getEngineSource()) return
+      const succeeded = results.filter(result => result.kind === 'ok').length
+      const failed = results.filter(result => result.kind === 'error').length
+      const unverified = results.length - succeeded - failed
+      setBatchSummary(`已测试 ${results.length} 个网关对话模型：${succeeded} 个连接正常，${failed} 个失败${unverified ? `，${unverified} 个未完成核验` : ''}。详细结果见对应模型。`)
+    } finally {
+      if (batchSource.current === source) {
+        batchLock.current = false
+        setBatchTesting(false)
+      }
+    }
+  }
 
   useEffect(() => {
     if (ready && !loaded && !loading) void refresh()
@@ -448,12 +511,17 @@ export function ModelsSettingsView(): JSX.Element {
         />
         <input ref={catalogFileInput} className="model-gateway-import__input" type="file" hidden
           accept=".json,application/json" aria-label="选择 Codex 模型清单文件" onChange={event => { void handleCatalogFile(event) }} />
-        <button type="button" className="btn" disabled={!ready || loading} onClick={() => { setVerificationAttempt(attempt => attempt + 1); void refresh() }}>
+        <button type="button" className="btn" aria-label="一键测试连接" disabled={!ready || loading || batchTesting || !gatewayChatModels.length}
+          title={`最多同时测试 ${GATEWAY_BATCH_TEST_CONCURRENCY} 个网关对话模型，完成一个立即补测下一个；会向供应商发送测试消息，可能产生费用`} onClick={() => void testAllGateways()}>
+          {batchTesting ? '正在测试…' : '一键测试连接'}
+        </button>
+        <button type="button" className="btn" disabled={!ready || loading || batchTesting} onClick={() => { setVerificationAttempt(attempt => attempt + 1); void refresh() }}>
           刷新
         </button>
       </div>
 
       {importNotice ? <div className="notice notice--ok" role="status">{importNotice}</div> : null}
+      {batchSummary ? <div className="notice" role="status">{batchSummary}</div> : null}
       {delegateError ? <div className="notice notice--error" role="alert">{delegateError}</div> : null}
       {delegationNotice ? <div className="notice" role="status">{delegationNotice}</div> : null}
       {loadNotice ? <div className="notice">{loadNotice}</div> : null}
@@ -476,11 +544,12 @@ export function ModelsSettingsView(): JSX.Element {
               : '暂无可用的音频连接。默认设置已保留，请先处理连接状态。'
             : undefined}>
           {group.models.map((model) => model.provider.startsWith('gateway:') ? (
-            <GatewayModelRow key={`${engineSource}:${model.id}`} model={model}>
+            <GatewayModelRow key={`${engineSource}:${model.id}`} model={model}
+              state={gatewayTests[model.id] ?? { kind: 'idle' }} batchTesting={batchTesting}
+              onTest={() => void testGateway(model.id)}
+              onEdit={isChatModel(model) ? () => { setBatchSummary(null); setEditing(model.id) } : undefined}
+              onDelete={() => void deleteGatewayModel(model)}>
               {mediaChoice(model)}
-              <button type="button" className="btn btn--sm" disabled={!ready || !!busyId || delegateBusy}
-                aria-label={`删除网关模型 ${model.displayName?.trim() || model.modelId}`} title="从此客户端移除该模型"
-                onClick={() => void deleteGatewayModel(model)}>删除</button>
             </GatewayModelRow>
           ) : (
             <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={(() => {

@@ -59,6 +59,7 @@ export class ResourceSettingsFixture {
   heldMemory: { response: ServerResponse; record: MemoryRecord } | null = null
   origin = ''
   private sequence = 0
+  private runtimeReads = 0
   private readonly server: Server
 
   constructor({ canManageSkills = false, handleRequest }: {
@@ -239,6 +240,15 @@ export class ResourceSettingsFixture {
       if (tracked) throw new Error(`Unexpected resource operation: ${method} ${path}`)
       if (path === '/api/v1/workspace/bind' && method === 'POST') { response.end(envelope({ workspaceRoot: resourceWorkspace, bindingEpoch: 'resource-settings', contractVersion: 2 })); return }
       if (['/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/browser/hosts', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/cron/capabilities'].includes(path)) { response.writeHead(404).end(envelope(null)); return }
+      // Cached runtime read used by the monitor's event-loop trend. A moving
+      // utilization keeps the trend honest instead of drawing one flat line.
+      if (path === '/api/v1/performance/runtime' && method === 'GET') {
+        const read = ++this.runtimeReads
+        response.end(envelope({ schemaVersion: 1, instanceId: 'resource-settings-fixture', pid: 100, sampledAt: Date.now(), uptimeMs: 3_600_000 + read * 5000,
+          collection: { minIntervalMs: 5000, idleTimeoutMs: 15000, delayResolutionMs: 20 },
+          memory: { rssBytes: 300_000_000, heapUsedBytes: 60_000_000, heapTotalBytes: 90_000_000, heapLimitBytes: 4_000_000_000, externalBytes: 2_000_000, arrayBuffersBytes: 1_000_000 },
+          eventLoop: { state: 'available', intervalMs: 5000, utilization: 0.02 + (read % 7) * 0.012, delay: { meanMs: 1.2, p95Ms: 2.4, maxMs: 4.1 } } })); return
+      }
       if (method === 'HEAD' && path === '/admin/') { response.statusCode = 401; response.end(); return } // The pre-panel engine gates this URL.
       if (method !== 'GET') throw new Error(`Unexpected application mutation: ${method} ${path}`)
       if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }

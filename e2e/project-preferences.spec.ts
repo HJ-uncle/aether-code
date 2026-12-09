@@ -33,7 +33,7 @@ test('legacy pins and mixed separators normalize without folding case-sensitive 
   const storageKey = key()
   entries.set(storageKey, JSON.stringify(['D:\\projects\\alpha\\', 'D:/projects/alpha', '/remote/Alpha/', '/remote/alpha', '', null]))
   expect(readProjectPreferences(storageKey)).toEqual({ pinnedPaths: ['D:/projects/alpha', '/remote/Alpha', '/remote/alpha'],
-    archivedPaths: [], names: {}, selectedPath: null, selectedCollection: 'projects', sort: 'recent' })
+    registeredPaths: [], archivedPaths: [], names: {}, selectedPath: null, selectedCollection: 'projects', sort: 'recent' })
   expect(normalizeProjectPath('/')).toBe('/')
   expect(normalizeProjectPath('D:\\projects\\alpha\\')).toBe('D:/projects/alpha')
 })
@@ -44,7 +44,7 @@ test('partial edits merge with the latest stored preferences and preserve other 
   const earlier = readProjectPreferences(storageKey)
   entries.set(storageKey, JSON.stringify({ ...earlier, archivedPaths: ['/beta'], selectedPath: '/beta', selectedCollection: 'independent' }))
   const latest = patchProjectPreferences(storageKey, current => ({ pinnedPaths: [...current.pinnedPaths, '/beta'] }))
-  expect(latest).toEqual({ pinnedPaths: ['/alpha', '/beta'], archivedPaths: ['/beta'], names: { '/alpha': 'Alpha workspace' },
+  expect(latest).toEqual({ registeredPaths: [], pinnedPaths: ['/alpha', '/beta'], archivedPaths: ['/beta'], names: { '/alpha': 'Alpha workspace' },
     sort: 'name', selectedPath: '/beta', selectedCollection: 'independent' })
   expect(projectDisplayName('/alpha/', latest)).toBe('Alpha workspace')
   expect(projectDisplayName('/parent/unknown', latest)).toBe('unknown')
@@ -128,6 +128,25 @@ test('archive projection combines project and task archives without changing run
   expect(buildProjectGroups(tasks, restored, 'current').map(group => group.tasks.map(task => task.id))).toEqual([['running'], ['current']])
   expect(buildProjectGroups(tasks, restored, 'archived').map(group => group.tasks.map(task => task.id))).toEqual([['archived'], ['archived-beta']])
   expect(active.status).toBe('running'); expect(active.archived).toBeUndefined(); expect(individuallyArchived.archived).toBe(true)
+})
+
+test('registered paths stay available without sessions and preserve their usable path spelling', () => {
+  const storageKey = key()
+  const driveRoot = 'D:\\'
+  const preferences = patchProjectPreferences(storageKey, { registeredPaths: [driveRoot, 'D:/', '/remote/team/', '/remote/team',
+    '/remote/Team', '/remote/removed', './invalid', '/remote/../invalid'], archivedPaths: ['/remote/removed'] })
+  expect(preferences.registeredPaths).toEqual([driveRoot, '/remote/team/', '/remote/Team', '/remote/removed'])
+  expect(JSON.parse(entries.get(storageKey)!).registeredPaths).toEqual(preferences.registeredPaths)
+  expect(readProjectPreferences(key()).registeredPaths).toEqual([])
+  const tasks = [task('existing', '/remote/team')]
+  const include = { includeRegistered: true }
+  expect(buildProjectGroups(tasks, preferences, 'current').map(group => group.path)).toEqual(['/remote/team'])
+  const current = buildProjectGroups(tasks, preferences, 'current', include)
+  expect(current.map(group => group.path).sort()).toEqual(['/remote/Team', '/remote/team', 'D:'])
+  expect(current.find(group => group.path === 'D:')).toMatchObject({ directory: driveRoot, tasks: [], updatedAt: 0 })
+  expect(current.filter(group => group.path === '/remote/team').map(group => group.tasks.map(item => item.id))).toEqual([['existing']])
+  expect(buildProjectGroups([], preferences, 'archived', include)).toMatchObject([{ path: '/remote/removed', archived: true, tasks: [] }])
+  expect(buildProjectGroups([], preferences, 'all', include)).toHaveLength(4)
 })
 
 test('project recency uses every task and pins override ordering without changing task pins', () => {

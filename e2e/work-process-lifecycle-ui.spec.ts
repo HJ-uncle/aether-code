@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
+import { normalizeTurnOutputMetrics, TURN_OUTPUT_METRICS_SCHEMA_VERSION } from '../src/shared/turn-output'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
@@ -38,6 +39,8 @@ const finalText = (ordinal: number): string => `LIFECYCLE_FINAL_${ordinal}：这
 const commandScript = `npm test -- ${'--project=running-command-evidence '.repeat(10)}LIFECYCLE_COMMAND_TAIL`
 const commandInvocation = `cmd.exe /d /s /c ${JSON.stringify(commandScript)}`
 const toolName = (ordinal: number): string => ordinal === 2 ? 'execute_cmd' : 'read_file'
+const deferredId = 'lifecycle-deferred-1'
+let releaseDeferredResult: (() => void) | undefined
 
 function publish(payload: ChatSsePayload): void {
   if (!current) throw new Error('Missing owned root run')
@@ -77,15 +80,28 @@ function complete(): void {
   publish({ content: text }); publish({ usage }); publish({ finalResult })
   publish({ run: updateRun({ status: 'succeeded', finishedAt: now }) }); finishStream()
 }
-function requestPermission(): void {
+function requestPermission(withDeferred = false): void {
   if (!current || current.status !== 'running') throw new Error('Expected a running root before permission')
   const commandApproval = current.seq === 2, toolCallId = commandApproval ? toolId(current.seq) : 'lifecycle-permission-tool'
-  const description = commandApproval ? 'LIFECYCLE_PERMISSION：批准后实际执行这条命令。' : 'LIFECYCLE_PERMISSION：请拒绝这次测试操作，然后继续核对过程；fixture 不执行命令。'
+  const description = commandApproval ? 'LIFECYCLE_PERMISSION：批准后实际执行这条命令。' : 'LIFECYCLE_PERMISSION：请处理这次测试操作，然后继续核对过程；fixture 不执行命令。'
   publish({ ask_user: { toolCallId, question: description, options: ['approved', 'rejected'] } })
   publish({ permissionRequest: { requestId: toolCallId, toolName: 'execute_command', args: { command: 'fixture-only' }, description } })
-  publish({ run: updateRun({ status: 'waiting', pending: [{ requestId: 'lifecycle-permission', toolCallId,
-    toolName: 'execute_command', kind: 'permission', args: { command: 'fixture-only' }, description, status: 'pending' }] }) })
+  if (withDeferred) {
+    archiveAssistant('lifecycle-deferred-call', { toolCall: { id: deferredId, name: 'execute_cmd', args: { command: 'fixture-deferred' } } })
+    publish({ toolStart: { id: deferredId, name: 'execute_cmd', args: { command: 'fixture-deferred' } } })
+    publish({ toolResult: { toolCallId: deferredId, status: 'waiting', finishedAt: Date.now(),
+      metadata: { status: 'waiting', deferred: true, waitingReason: 'batch_waiting' } } })
+  }
+  publish({ run: updateRun({ status: 'waiting', deferredToolCallIds: withDeferred ? [deferredId] : undefined,
+    pending: [{ requestId: 'lifecycle-permission', toolCallId,
+      toolName: 'execute_command', kind: 'permission', args: { command: 'fixture-only' }, description, status: 'pending' }] }) })
   finishStream()
+}
+function finishDeferred(): void {
+  history.push({ id: 'lifecycle-deferred-result', role: 'tool', toolCallId: deferredId, content: 'LIFECYCLE_DEFERRED_DONE', success: true,
+    conversationId: current!.turnId, metadata: { rootRunId: current!.runId, turnId: current!.turnId, success: true } })
+  publish({ toolEnd: { id: deferredId, name: 'execute_cmd', output: 'LIFECYCLE_DEFERRED_DONE', success: true, finishedAt: Date.now() } })
+  releaseDeferredResult?.(); releaseDeferredResult = undefined
 }
 
 const server = createServer((request, response) => { void (async () => {
@@ -137,6 +153,18 @@ const server = createServer((request, response) => { void (async () => {
         input.toolResponse.requestId !== 'lifecycle-permission' || !['approved', 'rejected'].includes(String(input.toolResponse.output))) throw new Error('Unexpected permission response')
       const decision = String(input.toolResponse.output)
       publish({ run: updateRun({ status: 'running', pending: current.pending.map(item => ({ ...item, status: 'answered', output: decision })) }) })
+      if (current.seq === 1) {
+        if (decision === 'rejected') {
+          const metadata = { status: 'cancelled', success: false, notExecuted: true, notExecutedReason: 'sibling_rejected' }
+          history.push({ id: 'lifecycle-deferred-result', role: 'tool', toolCallId: deferredId, content: '', success: false,
+            conversationId: current.turnId, metadata: { rootRunId: current.runId, turnId: current.turnId, ...metadata } })
+          publish({ toolResult: { toolCallId: deferredId, output: '', ...metadata, metadata } })
+        } else {
+          publish({ toolStart: { id: deferredId, name: 'execute_cmd', args: { command: 'fixture-deferred' } } })
+          await new Promise<void>(resolve => { releaseDeferredResult = resolve })
+          finishDeferred()
+        }
+      }
       if (current.seq === 2) {
         publish({ toolStart: { id: toolId(current.seq), name: 'execute_cmd', args: { command: 'cmd.exe', args: ['/d', '/s', '/c', commandScript] } } })
         finishTool(false)
@@ -192,6 +220,21 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
+  }
+  const outputRun = path.match(/^\/api\/v1\/chat\/runs\/([^/]+)\/output-metrics$/)
+  if (request.method === 'PUT' && outputRun) {
+    const runId = decodeURIComponent(outputRun[1])
+    const index = roots.findIndex(run => run.runId === runId && run.sessionId === sessionId)
+    const previous = roots[index]
+    if (!previous) { response.writeHead(404).end(envelope(null)); return }
+    const metrics = record(input.metrics) ? normalizeTurnOutputMetrics({ ...input.metrics,
+      schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer' }) : undefined
+    if (!metrics) { response.writeHead(400).end(envelope(null)); return }
+    const run = { ...previous, outputMetrics: { ...previous.outputMetrics, ...metrics },
+      version: previous.version + 1, updatedAt: Date.now() }
+    roots[index] = run
+    if (current?.runId === runId && current.sessionId === sessionId) current = run
+    response.end(envelope({ run })); return
   }
   if (request.method !== 'GET' && path !== '/api/v1/workspace/bind') throw new Error(`Unexpected fixture mutation ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
@@ -431,6 +474,7 @@ test.afterEach(async ({}, info) => {
   expect(errors).toEqual([])
 })
 test.afterAll(async () => {
+  releaseDeferredResult?.()
   try {
     try {
       if (app && originalClipboard) await app.evaluate(({ clipboard, nativeImage }, saved) => {
@@ -486,15 +530,33 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(thinking(1)).toBeVisible()
     await expect(turn(1).locator('.logline__detail--thinking')).toContainText('LIFECYCLE_THINKING_1')
 
-    requestPermission()
+    requestPermission(true)
     const pending = conversation().locator('.work-pending')
-    await expect(pending).toContainText('LIFECYCLE_PERMISSION')
+    const deferred = turn(1).locator(`[data-work-tool-id="${deferredId}"]`)
+    await expect(pending).toContainText('fixture-only')
     await expect(processing).toHaveCount(0)
     await expectProcess(1, true); await expect(thinking(1)).toBeVisible()
-    await pending.getByRole('button', { name: '拒绝', exact: true }).click()
+    await expect(deferred).toHaveCount(1)
+    await expect(deferred.locator('.compact-tool-row')).toHaveAttribute('data-tool-state', 'waiting')
+    await expect(deferred).toContainText('待继续')
+    await expect(toggle(1)).not.toContainText('步未通过')
+    await deferred.locator('button.logline').click()
+    await expect(deferred.locator('.work-tool-outcome')).toHaveText('等待同批提问或确认完成后继续执行')
+    await expect(deferred).not.toContainText(/复制诊断|诊断详情/)
+    await deferred.locator('button.logline').click()
+    await pending.getByRole('button', { name: '允许执行', exact: true }).click()
     await expect.poll(() => chats.length).toBe(2)
-    expect(chats[1].toolResponse).toMatchObject({ requestId: 'lifecycle-permission', output: 'rejected' })
+    expect(chats[1].toolResponse).toMatchObject({ requestId: 'lifecycle-permission', output: 'approved' })
     await expect(pending).toHaveCount(0)
+    await expect(deferred).toHaveCount(1)
+    await expect(deferred.locator('.compact-tool-row')).toHaveAttribute('data-tool-state', 'running')
+    await expect(deferred).toContainText('运行中')
+    releaseDeferredResult?.()
+    await expect(deferred.locator('.compact-tool-row')).toHaveAttribute('data-tool-state', 'done')
+    await deferred.locator('button.logline').click()
+    await expect(deferred.locator('.logline__detail')).toContainText('LIFECYCLE_DEFERRED_DONE')
+    await deferred.locator('button.logline').click()
+    await expect(toggle(1)).not.toContainText('步未通过')
     const resumed = turn(1).locator('.work-message__process-note').filter({ hasText: 'LIFECYCLE_RESUMED' })
     await expect(resumed).toHaveCount(1)
     await expect(resumed).toContainText('LIFECYCLE_RESUMED：已收到选择，原轮次继续执行。')
@@ -523,9 +585,15 @@ test('Work process folds on completion while conversation thinking visibility su
     await expect(turn(1).locator('.turn-usage')).toHaveCount(1)
     await expect(footer.locator('.turn-usage')).toHaveCount(1)
     await expect(footer.locator('.turn-usage__value')).toHaveText('1.5M')
-    await expect(footer.locator('.turn-usage__model')).toHaveText(modelId)
+    await expect(footer.locator('.turn-usage__unit')).toHaveText('tokens')
     const metadataLines = await footer.locator('.turn-usage__text > span').evaluateAll(elements => elements.map(element => element.getBoundingClientRect().top))
     expect(Math.max(...metadataLines) - Math.min(...metadataLines)).toBeLessThanOrEqual(2)
+    await footer.locator('.turn-usage__trigger').click()
+    const detail = page.getByRole('dialog', { name: '本次问答用量', exact: true, includeHidden: true })
+    await expect(detail).toBeVisible()
+    await expect(detail.locator('.usage-detail__row--model .usage-detail__value')).toHaveText(modelId)
+    await page.keyboard.press('Escape')
+    await expect(detail).toHaveCount(0)
     const copy = footer.getByRole('button', { name: '复制回复', exact: true })
     await expect(copy).toBeVisible()
     const placement = await footer.evaluate(element => {
@@ -613,7 +681,7 @@ test('Work process folds on completion while conversation thinking visibility su
     requestPermission()
     const dockedPending = page.locator('.work-pending-dock .work-pending')
     await expect(dockedPending).toBeVisible()
-    await expect(dockedPending).toContainText('LIFECYCLE_PERMISSION')
+    await expect(dockedPending).toContainText('fixture-only')
     await expect(page.locator('.work-pending')).toHaveCount(1)
     await expect(turn(2).locator('.work-pending')).toHaveCount(0)
     await expect(turn(2).locator('[data-work-tool-id="lifecycle-read-2"]')).toContainText('执行命令')

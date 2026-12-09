@@ -122,7 +122,7 @@ export function cacheDisplayHistory(sessionId: string, page: DisplayHistoryPage,
 function preserveToolEvidence(preferred: ToolActivity, fallback?: ToolActivity, live = false): ToolActivity {
   if (!fallback) return preferred
   const settled = ['done', 'error', 'cancelled', 'interrupted'].includes(preferred.state)
-  if (live) return preferred.result === '[tool result cleared]' && settled
+  if (live) return preferred.result === '[tool result cleared]' && settled && preferred.result !== fallback.result
     ? { ...preferred, result: fallback.result } : preferred
   return { ...fallback, ...preferred,
     result: preferred.result === '[tool result cleared]' ? fallback.result : preferred.result,
@@ -134,7 +134,8 @@ function restoreLivePrefix(complete: ChatMessage[], present: ChatMessage[]): Cha
   const seenTools = new Set(present.flatMap(message => message.tools).map(tool => tool.id))
   let prefixed = false
   return present.map(message => {
-    const observed = { ...message, tools: message.tools.map(tool => preserveToolEvidence(tool, evidence.get(tool.id), true)) }
+    const tools = message.tools.map(tool => preserveToolEvidence(tool, evidence.get(tool.id), true))
+    const observed = tools.every((tool, index) => tool === message.tools[index]) ? message : { ...message, tools }
     if (prefixed || message.role !== 'assistant') return observed
     const anchor = message.items.find(item => item.kind === 'tool' && evidence.has(item.id))
     if (!anchor || anchor.kind !== 'tool') return observed
@@ -157,6 +158,56 @@ function restoreLivePrefix(complete: ChatMessage[], present: ChatMessage[]): Cha
     return { ...observed, content: content ? `${content}${observed.content ? '\n\n' + observed.content : ''}` : observed.content,
       thinking: thinking + observed.thinking, tools: [...prefixTools, ...observed.tools], items: [...items, ...observed.items] }
   })
+}
+
+type DisplayTurnProjection = {
+  id: string
+  live: boolean
+  present: ChatMessage[]
+  runs: RootRun[]
+  messages: ChatMessage[]
+}
+
+// Page updates retain unchanged bodies. Tie reuse to the body so a rollback,
+// replacement page, or session switch cannot retain an obsolete projection.
+const turnProjections = new WeakMap<ChatMessage[], DisplayTurnProjection>()
+
+function projectDisplayTurn(id: string, stored: ChatMessage[], present: ChatMessage[], live: boolean, runs: RootRun[]): ChatMessage[] {
+  const previous = turnProjections.get(stored)
+  if (previous && previous.id === id && previous.live === live &&
+    previous.present.length === present.length && present.every((message, index) => message === previous.present[index]) &&
+    previous.runs.length === runs.length && runs.every((run, index) => run === previous.runs[index])) return previous.messages
+
+  const complete = runs.length ? applyRootRuns(stored, runs) : stored
+  let messages = complete
+  if (live && present.length) {
+    // A live projection is tied to its stream cursor; disk may already be ahead.
+    // Restore a missing old prefix only before its earliest observed tool.
+    messages = restoreLivePrefix(complete, present)
+    for (const message of complete) if (message.finalResult) messages = applyHistoryFinalResult(messages, message.finalResult)
+    if (!present.some(message => message.role === 'user' && message.id === id)) messages = [complete[0], ...messages]
+  } else if (present.length) {
+    const presentById = new Map(present.map(message => [message.id, message]))
+    const presentTools = new Map(present.flatMap(message => message.tools).map(tool => [tool.id, tool]))
+    messages = complete.map(message => {
+      const observed = presentById.get(message.id)
+      const observedResult = observed?.finalResult
+      const finalResult = observedResult && observedResult.runId === message.runId && observedResult.turnId === message.conversationId &&
+        (!message.finalResult || observedResult.publishedAt > message.finalResult.publishedAt) ? observedResult : message.finalResult
+      return { ...message, ...(observed ? { run: observed.run ?? message.run, pending: observed.pending, interactions: observed.interactions,
+        status: observed.status, error: observed.error, answered: observed.answered } : {}),
+        finalResult,
+        tools: message.tools.map(tool => {
+          const observedTool = presentTools.get(tool.id)
+          // Preserve current file-review and child/job state while taking the
+          // full historical body from the complete-turn display response.
+          return observedTool ? preserveToolEvidence({ ...observedTool,
+            result: tool.result === '[tool result cleared]' ? observedTool.result : tool.result }, tool) : tool
+        }) }
+    })
+  }
+  turnProjections.set(stored, { id, live, present, runs, messages })
+  return messages
 }
 
 /** A display read cannot replace a live turn or write back into its reducer state. */
@@ -216,34 +267,7 @@ export function mergeDisplayHistory(cache: DisplayHistoryCache | null, current: 
       if (!cache.invalidatedTurnIds.has(id) || live) result.push(...present)
       continue
     }
-    const complete = applyRootRuns(stored, runsByUser.get(id) ?? [])
-    if (live && present.length) {
-      // A live projection is tied to its stream cursor; disk may already be ahead.
-      // Restore a missing old prefix only before its earliest observed tool.
-      if (!present.some(message => message.role === 'user' && message.id === id)) result.push(complete[0])
-      let restored = restoreLivePrefix(complete, present)
-      for (const message of complete) if (message.finalResult) restored = applyHistoryFinalResult(restored, message.finalResult)
-      result.push(...restored)
-    } else {
-      const presentById = new Map(present.map(message => [message.id, message]))
-      const presentTools = new Map(present.flatMap(message => message.tools).map(tool => [tool.id, tool]))
-      result.push(...complete.map(message => {
-        const previous = presentById.get(message.id)
-        const observedResult = previous?.finalResult
-        const finalResult = observedResult && observedResult.runId === message.runId && observedResult.turnId === message.conversationId &&
-          (!message.finalResult || observedResult.publishedAt > message.finalResult.publishedAt) ? observedResult : message.finalResult
-        return { ...message, ...(previous ? { run: previous.run ?? message.run, pending: previous.pending, interactions: previous.interactions,
-          status: previous.status, error: previous.error, answered: previous.answered } : {}),
-          finalResult,
-          tools: message.tools.map(tool => {
-            const observed = presentTools.get(tool.id)
-            // Preserve current file-review and child/job state while taking the
-            // full historical body from the complete-turn display response.
-            return observed ? preserveToolEvidence({ ...observed,
-              result: tool.result === '[tool result cleared]' ? observed.result : tool.result }, tool) : tool
-          }) }
-      }))
-    }
+    result.push(...projectDisplayTurn(id, stored, present, live, runsByUser.get(id) ?? []))
   }
   // Newly admitted optimistic/live turns can legitimately precede index refresh.
   result.push(...unowned)

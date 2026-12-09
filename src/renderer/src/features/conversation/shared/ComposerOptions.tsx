@@ -161,13 +161,13 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
   return (
     <>
     <Select
-      className="composer-access-picker"
+      className={`composer-access-picker${mode === 'full-access' ? ' is-full-access' : ''}`}
       panelClassName="composer-access-menu"
       ariaLabel={`切换本会话访问权限：${secDescriptor?.label ?? '尚未确认'}`}
       title={secSummary}
       triggerLabel={loading ? '读取权限…' : secDescriptor?.label ?? '访问权限'}
       value={mode ?? ''}
-      options={MODE_DESCRIPTORS.map(item => ({ value: item.value, label: item.label, ...SECURITY_MENU[item.value] }))}
+      options={MODE_DESCRIPTORS.map(item => ({ value: item.value, label: item.label, ...SECURITY_MENU[item.value], ...(item.value === 'full-access' ? { tone: 'warning' as const } : {}) }))}
       onChange={pickSecurity}
       disabled={!ready || loading || !sessionId}
       placement="up"

@@ -121,6 +121,11 @@ function history(id: string): EngineHistoryRow[] {
   rows.push({ id: run.assistantMessageId, role: 'assistant', content: '已读取源码、目录和办公文档，并核对命令记录。', createdAt: now + 21,
     conversationId: run.turnId, metadata })
   rows.splice(rows.length - 1, 0,
+    { id: 'call-command-not-executed', role: 'assistant', content: '', createdAt: now + 20, conversationId: run.turnId, metadata,
+      toolCall: { id: 'command-not-executed', name: 'execute_cmd', args: { command: 'fixture-never-started' } } },
+    { id: 'result-command-not-executed', role: 'tool', toolCallId: 'command-not-executed', content: '', success: false,
+      createdAt: now + 20, conversationId: run.turnId, metadata: { ...metadata, status: 'cancelled', success: false, notExecuted: true, notExecutedReason: 'sibling_rejected' } },
+
     { id: 'call-command-receipt', role: 'assistant', content: '', createdAt: now + 20, conversationId: run.turnId, metadata,
       toolCall: { id: 'command-receipt', name: 'execute_cmd', args: { command: receiptJob.command, args: receiptJob.args } } },
     { id: 'result-command-receipt', role: 'tool', toolCallId: 'command-receipt', content: JSON.stringify(firstCommandReceipt), success: true,
@@ -555,6 +560,17 @@ test('列出文件区分空目录、找不到目录和其他错误，旧回执�
     await toggle.click()
     await expect(target.locator('.logline__detail')).toContainText(listingReceipts.find(r => r.id === id)!.output)
   }
+})
+
+test('未执行的命令显示中性回执，不计入失败或提供诊断', async () => {
+  await collapseToolRows()
+  const row = page.locator('[data-work-tool-id="command-not-executed"]'), toggle = row.locator('button.logline')
+  await expect(row.locator('[data-tool-state]')).toHaveAttribute('data-tool-state', 'cancelled')
+  await expect(toggle).toContainText('未执行')
+  await expect(page.locator('.work-message__process-toggle')).not.toContainText('2 步未通过')
+  await toggle.click()
+  await expect(row.locator('.work-tool-outcome')).toHaveText('前序确认未通过，这一步未执行')
+  await expect(row).not.toContainText(/复制诊断|诊断详情|已中断/)
 })
 
 test('历史会话列出自己的默认目录是正常空目录，没有失败状态或诊断', async () => {

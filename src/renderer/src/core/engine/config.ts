@@ -1,4 +1,4 @@
-import { requestOrThrow } from './client'
+import { request, requestOrThrow } from './client'
 import { assertEngineSource, getEngineSource } from './source'
 export const AETHER_CONFIG_CONTRACT_ID = 'aether.engine.config'
 export const AETHER_CONFIG_CONTRACT_VERSION = 1
@@ -230,6 +230,127 @@ export function engineConfigValueLabel(value: unknown): string {
   } catch {
     return String(value)
   }
+}
+
+export type EditableAetherConfigScope = 'user' | 'project'
+
+export interface AetherConfigValidationIssue {
+  path: string
+  code: string
+  message: string
+}
+
+export interface EngineConfigFileResponse {
+  scope: EditableAetherConfigScope
+  file: string
+  exists: boolean
+  canEdit: boolean
+  projectConfigMode: string
+  effective: boolean
+  config: Record<string, unknown>
+  parseError: string | null
+  redactedEnvKeys: string[]
+  allowedKeys: string[]
+  allowedAgentKeys: string[]
+  allowedAgentsKeys: string[]
+  allowedEnvKeys: string[]
+  diagnostics: EngineConfigDiagnostic[]
+}
+
+export interface SaveEngineConfigFileInput {
+  scope: EditableAetherConfigScope
+  sessionId?: string
+  rawText?: string
+  config?: Record<string, unknown>
+}
+
+export interface SaveEngineConfigFileResponse {
+  scope: EditableAetherConfigScope
+  file: string
+  exists: boolean
+  canEdit: boolean
+  projectConfigMode: string
+  effective: boolean
+  config: Record<string, unknown>
+  parseError: string | null
+  redactedEnvKeys: string[]
+  changed: boolean
+  requiresRestart: boolean
+  restartKeys: string[]
+  diagnostics: EngineConfigDiagnostic[]
+}
+
+export class EngineConfigFileError extends Error {
+  constructor(
+    message: string,
+    readonly code: number,
+    readonly issues: AetherConfigValidationIssue[] = []
+  ) {
+    super(message)
+    this.name = 'EngineConfigFileError'
+  }
+}
+
+function readValidationIssues(data: unknown): AetherConfigValidationIssue[] {
+  if (!record(data) || !Array.isArray(data.issues)) return []
+  return data.issues
+    .filter(record)
+    .map((issue) => ({
+      path: typeof issue.path === 'string' ? issue.path : '',
+      code: typeof issue.code === 'string' ? issue.code : 'invalid',
+      message: typeof issue.message === 'string' ? issue.message : '配置项无效'
+    }))
+}
+
+export async function getEngineConfigFile(
+  scope: EditableAetherConfigScope,
+  options: EngineConfigRequestOptions = {}
+): Promise<EngineConfigFileResponse> {
+  const source = getEngineSource()
+  const sessionId = options.sessionId?.trim()
+  const result = await request<EngineConfigFileResponse>({
+    method: 'GET',
+    path: '/config/file',
+    query: { scope, ...(sessionId ? { sessionId } : {}) }
+  })
+  assertEngineSource(source)
+  if (!result.ok || !result.data) {
+    throw new EngineConfigFileError(
+      result.code === 404
+        ? '当前引擎暂不支持在线编辑 aether.json，请更新配套引擎后重试。'
+        : result.message || '无法读取 aether.json 配置文件。',
+      result.code,
+      readValidationIssues(result.data)
+    )
+  }
+  return result.data
+}
+
+export async function saveEngineConfigFile(
+  input: SaveEngineConfigFileInput
+): Promise<SaveEngineConfigFileResponse> {
+  const source = getEngineSource()
+  const sessionId = input.sessionId?.trim()
+  const result = await request<SaveEngineConfigFileResponse>({
+    method: 'PUT',
+    path: '/config/file',
+    body: {
+      scope: input.scope,
+      ...(sessionId ? { sessionId } : {}),
+      ...(input.rawText !== undefined ? { rawText: input.rawText } : { config: input.config })
+    }
+  })
+  assertEngineSource(source)
+  if (!result.ok || !result.data) {
+    throw new EngineConfigFileError(
+      result.code === 404
+        ? '当前引擎暂不支持在线保存 aether.json，请更新配套引擎后重试。'
+        : result.message || '保存 aether.json 失败。',
+      result.code,
+      readValidationIssues(result.data)
+    )
+  }
+  return result.data
 }
 
 export function engineConfigSourceFiles(sources: unknown): EngineConfigSourceFile[] {

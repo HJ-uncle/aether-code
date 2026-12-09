@@ -9,17 +9,10 @@ export interface ProjectNavigationItem {
   pinned: boolean
 }
 
-const ROW_HEIGHT = 64
+/** Keep this in step with .work-project-nav-item's height in projects.css. */
+const ROW_HEIGHT = 44
 const VIRTUAL_THRESHOLD = 100
 const OVERSCAN = 5
-
-function parentPath(path: string): string {
-  const trimmed = path.replace(/[\\/]+$/, '')
-  const separator = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
-  if (separator < 0) return path
-  if (separator === 0 || separator === 2 && /^[a-z]:/i.test(trimmed)) return trimmed.slice(0, separator + 1)
-  return trimmed.slice(0, separator)
-}
 
 export function ProjectNavigator({ items, selectedPath, onSelect, onOpen, onMenu, focusRequest }: {
   items: ProjectNavigationItem[]
@@ -154,9 +147,8 @@ export function ProjectNavigator({ items, selectedPath, onSelect, onOpen, onMenu
             event.preventDefault(); event.stopPropagation()
             onMenu(item.path, event.currentTarget, { x: event.clientX, y: event.clientY })
           }}>
-          <Icon name="folder-outline" size={20} />
-          <span className="work-project-nav-item__copy"><span className="work-project-nav-item__name">{item.name}</span>
-            <span className="work-project-nav-item__path">{parentPath(item.path)}</span></span>
+          <Icon name="folder-outline" size={18} />
+          <span className="work-project-nav-item__copy"><span className="work-project-nav-item__name">{item.name}</span></span>
           {item.pinned && <Icon name="pin" size={12} className="work-project-nav-item__pin" />}
           <span className="work-project-nav-item__count" aria-hidden="true">{item.taskCount}</span>
         </button>

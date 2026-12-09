@@ -406,7 +406,7 @@ export function replayMessages(rows: EngineHistoryRow[]): ChatMessage[] {
       message.tools.push(tool)
       rowItems.push({ kind: 'tool', id: tool.id })
       if (tool.id) openTools.set(tool.id, { message, index: message.tools.length - 1 })
-      if (tool.name === 'subagent_start') {
+      if (tool.name === 'subagent_start' || tool.name === 'subagent_followup') {
         const anchors = subagentAnchors.get(tool.id) ?? []
         anchors.push({ row, message, index: message.tools.length - 1 })
         subagentAnchors.set(tool.id, anchors)
@@ -496,6 +496,7 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
 export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
   const normalized = normalizeTool(raw)
   const name = normalized.name || previous.name
+  const waiting = !normalized.subagent && toolResultState(raw, name) === 'waiting'
   const commandJob = name === 'execute_cmd' ? normalized.commandJob ? mergeCommandJob(previous.commandJob, normalized.commandJob) : previous.commandJob : undefined
   const subagent = normalized.subagent
     ? mergeSubagentRun(previous.subagent, normalized.subagent)
@@ -511,7 +512,7 @@ export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
     error: commandJob ? commandJob.error?.message : subagent?.error?.message ?? normalized.error,
     durationMs: normalized.durationMs ?? previous.durationMs,
     startedAt: normalized.startedAt ?? previous.startedAt,
-    finishedAt: normalized.finishedAt ?? previous.finishedAt,
+    finishedAt: waiting ? undefined : normalized.finishedAt ?? previous.finishedAt,
     metadata: normalized.metadata ?? previous.metadata,
     change: (normalized.metadata?.change as ToolActivity['change']) ?? previous.change,
     changes: mergeFileChanges(previous.change, previous.changes, normalized.metadata?.change, normalized.metadata?.changes, normalized.commandJob?.changes),

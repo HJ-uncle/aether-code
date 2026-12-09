@@ -1,5 +1,6 @@
 /** 网关导入的纯函数契约：本地严格校验、模型选择和凭据边界。不读取真实配置、不调用引擎。 */
 import { expect, test } from '@playwright/test'
+import { gatewayModelKey } from '../src/renderer/src/core/engine/image-model-routing'
 import {
   MODEL_GATEWAY_FILE_LIMIT_BYTES,
   buildModelGatewayImportRequest,
@@ -59,6 +60,33 @@ test.describe('网关导入本地校验', () => {
       expect(() => build(document, 'x-TEAM', apiKey)).toThrow('重复')
       expect(() => build(document, 'Authorization', apiKey)).toThrow('不能')
       expect(() => build({ ...document, gateways: [{ ...gateway, models: [image, { modelId: 'plain-chat' }] }] }, 'X-Workspace', apiKey)).toThrow('只能为 Images API')
+    }
+  })
+
+  test('选中对话模型的上下文窗口按 K 精确转为 token，未选草稿不进入请求', () => {
+    const selected = { 'work-gateway': ['Model-A'] }
+    const edits = new Map([
+      [gatewayModelKey('work-gateway', 'Model-A'), ' 123.456 '],
+      // An invalid draft belongs to an unselected model and must not block this import.
+      [gatewayModelKey('work-gateway', 'model-a'), 'not-a-number'],
+      [gatewayModelKey('other-gateway', 'Model-A'), '512']
+    ])
+    const body = buildModelGatewayImportRequest(fixture(), {}, selected, {}, 'embedded', new Map(), new Map(), edits)
+    expect(body.document.gateways[0].models).toEqual([{ modelId: 'Model-A', displayName: '大小写敏感 A', contextWindow: 123456 }])
+    edits.set(gatewayModelKey('work-gateway', 'Model-A'), '128')
+    expect(buildModelGatewayImportRequest(fixture(), {}, selected, {}, 'embedded', new Map(), new Map(), edits)
+      .document.gateways[0].models[0].contextWindow).toBe(128000)
+  })
+
+  test('上下文窗口拒绝非法值，空输入与显式清空均不提交覆盖', () => {
+    const selected = { 'work-gateway': ['Model-A'] }
+    const key = gatewayModelKey('work-gateway', 'Model-A')
+    const build = (value: string) => buildModelGatewayImportRequest(
+      fixture(), {}, selected, {}, 'embedded', new Map(), new Map(), new Map([[key, value]])
+    )
+    for (const value of ['', '   ']) expect(build(value).document.gateways[0].models[0]).not.toHaveProperty('contextWindow')
+    for (const value of ['0', '-1', '1.2345', '1e3', '128K', 'abc', '9007199254740.992']) {
+      expect(() => build(value)).toThrow('上下文窗口须为正数')
     }
   })
 
@@ -193,6 +221,67 @@ test.describe('网关导入本地校验', () => {
   test('文件大小在本地限制为 512 KiB', () => {
     expect(() => parseModelGatewayFileText(' '.repeat(MODEL_GATEWAY_FILE_LIMIT_BYTES + 1))).toThrow('512 KiB')
     expect(() => parseModelGatewayFileText('{broken')).toThrow('有效的 JSON')
+  })
+
+  test('网关 JSON 支持对话模型 maxOutputTokens、capabilities、默认温度、默认思考强度与 extraParams，并拒绝非法或敏感键', () => {
+    const draft = parseModelGatewayFileText(JSON.stringify({
+      kind: 'aether-model-gateways',
+      schemaVersion: 1,
+      gateways: [{
+        key: 'team-gw',
+        name: 'Team Gateway',
+        apiFormat: 'openai-responses',
+        baseUrl: 'https://gateway.example.invalid/v1',
+        auth: { type: 'bearer' },
+        models: [{
+          modelId: 'gpt-5.2',
+          maxOutputTokens: 32768,
+          capabilities: { vision: true, thinking: true, toolCalling: false, streamUsage: false },
+          defaultTemperature: 0.4,
+          defaultReasoningEffort: 'high',
+          extraParams: { top_p: 0.9 }
+        }]
+      }]
+    }))
+    const built = buildModelGatewayImportRequest(
+      draft,
+      { 'team-gw': { apiKey: 'test-key' } },
+      { 'team-gw': ['gpt-5.2'] }
+    )
+    expect(built.document.gateways[0].models[0]).toEqual({
+      modelId: 'gpt-5.2',
+      maxOutputTokens: 32768,
+      capabilities: { vision: true, thinking: true, toolCalling: false, streamUsage: false },
+      defaultTemperature: 0.4,
+      defaultReasoningEffort: 'high',
+      extraParams: { top_p: 0.9 }
+    })
+
+    expect(() => parseModelGatewayFileText(JSON.stringify({
+      kind: 'aether-model-gateways',
+      schemaVersion: 1,
+      gateways: [{
+        key: 'team-gw',
+        name: 'Team Gateway',
+        apiFormat: 'openai-responses',
+        baseUrl: 'https://gateway.example.invalid/v1',
+        auth: { type: 'bearer' },
+        models: [{ modelId: 'gpt-5.2', extraParams: { api_key: 'bad' } }]
+      }]
+    }))).toThrow('保留字段')
+
+    expect(() => parseModelGatewayFileText(JSON.stringify({
+      kind: 'aether-model-gateways',
+      schemaVersion: 1,
+      gateways: [{
+        key: 'team-gw',
+        name: 'Team Gateway',
+        apiFormat: 'openai-responses',
+        baseUrl: 'https://gateway.example.invalid/v1',
+        auth: { type: 'bearer' },
+        models: [{ modelId: 'gpt-image-1', modelKind: 'image', maxOutputTokens: 4096 }]
+      }]
+    }))).toThrow('仅对话模型')
   })
 })
 

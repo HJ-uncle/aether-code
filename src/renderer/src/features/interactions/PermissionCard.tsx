@@ -11,6 +11,7 @@ import {
 } from './permission-presentation'
 import { groupAgentTools } from '../agents/agent-tool-groups'
 import { usePendingCardBodySpace } from './usePendingCardBodySpace'
+import { isCommandExecutionTool } from './tool-permission-presentation'
 import './permission-card.css'
 
 interface Props {
@@ -273,6 +274,7 @@ export function PermissionCard({
   const titleId = useId(),
     panelId = useId()
   const [selectedPage, setSelectedPage] = useState<string | null>(null)
+  const [detailsExpanded, setDetailsExpanded] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
   const modelLabel = (value: string): string => {
     const model = models.find((item) => item.id === value || item.modelId === value)
@@ -358,8 +360,9 @@ export function PermissionCard({
         : (pages[0]?.id ?? null)
   const currentPage = pages.find((page) => page.id === activePage)
   usePendingCardBodySpace(panel, activePage)
-  const inlineDockedReason = docked && Boolean(reasonText)
-  const inlineDockedFields = docked && fields.length > 0 && fields.every((field) => field.previous === undefined)
+  const compactDockedCommand = docked && isCommandExecutionTool(pending.toolName) && commands.length === 1
+  const inlineDockedReason = docked && !compactDockedCommand && Boolean(reasonText)
+  const inlineDockedFields = docked && !compactDockedCommand && fields.length > 0 && fields.every((field) => field.previous === undefined)
   const hasOverview = Boolean(
     presentation.summary ||
     description ||
@@ -391,7 +394,10 @@ export function PermissionCard({
       title="完整参数"
       aria-expanded={activePage === 'raw'}
       aria-controls={panelId}
-      onClick={() => selectPage('raw')}
+      onClick={() => {
+        if (compactDockedCommand) setDetailsExpanded(true)
+        selectPage('raw')
+      }}
     >
       <Icon name="dots-horizontal" size={18} />
     </button>
@@ -418,7 +424,11 @@ export function PermissionCard({
       </div>
     )
   }
-  const inlineDockedCommandBar = docked && commands.length === 1 && pages.length > 0
+  const inlineDockedCommandBar = docked && !compactDockedCommand && commands.length === 1 && pages.length > 0
+  const commandArguments = presentation.sections
+    .filter(section => section.id === 'command-arguments')
+    .flatMap(section => section.items ?? [])
+    .join(' ')
   const detailBar = pages.length ? (
     <div className="work-permission__detailbar" role="group" aria-label="配置详情">
       <div className="work-permission__segments">
@@ -443,6 +453,105 @@ export function PermissionCard({
     </div>
   ) : null
   const headingTitle = dockedSourceConflict ? `源码冲突 · ${presentation.title}` : presentation.title
+  if (compactDockedCommand) {
+    return (
+      <div className="work-permission work-permission--docked work-permission--compact-command" aria-labelledby={titleId}>
+        <header className="work-permission__header">
+          <div className="work-permission__header-main">
+            <Icon name="shield" size={18} />
+            <h3 id={titleId}>{headingTitle}</h3>
+          </div>
+        </header>
+        <div className="work-permission__command-bar">
+          <pre
+            className="work-permission__command"
+            aria-label={commands[0].label}
+            title={`${commands[0].text}${commandArguments ? ` ${commandArguments}` : ''}`}
+          >
+            {commands[0].text}{commandArguments ? ` ${commandArguments}` : ''}
+          </pre>
+          <div className="work-permission__command-tools">
+            <button
+              type="button"
+              className="work-permission__details-toggle"
+              aria-expanded={detailsExpanded}
+              aria-controls={`${panelId}-details`}
+              onClick={() => {
+                setDetailsExpanded(value => !value)
+                if (detailsExpanded) setSelectedPage(null)
+              }}
+            >
+              查看命令详情
+              <Icon name={detailsExpanded ? 'chevron-up' : 'chevron-down'} size={12} />
+            </button>
+            {!pages.length ? rawButton : null}
+          </div>
+          <div className="work-permission__decisions">
+            {options.map(option => (
+              <button
+                key={option.value}
+                type="button"
+                className={`btn${option.value === 'approved' ? ' btn--primary' : ''}`}
+                disabled={blocked}
+                title={option.description}
+                onClick={() => onReply([option.value])}
+              >
+                {option.value === 'approved' ? presentation.confirmLabel : option.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {detailsExpanded ? (
+          <section id={`${panelId}-details`} className="work-permission__command-details" aria-label="命令详情">
+            {reasonText ? <p className="work-permission__reason">{reasonText}</p> : null}
+            {presentation.sections.filter(section => section.id === 'description').map(section => (
+              <p className="work-permission__reason" key={section.id}>{section.text}</p>
+            ))}
+            {fields.length ? (
+              <dl className="work-permission__fields">
+                {fields.map((field, index) => (
+                  <div className="work-permission__field" key={field.label + index}>
+                    <dt>{field.label}</dt>
+                    <dd><span>{field.value}</span></dd>
+                  </div>
+                ))}
+              </dl>
+            ) : null}
+            {detailBar}
+            {activePage && (currentPage || activePage === 'raw') ? (
+              <div ref={panel} id={panelId} className="work-permission__body" role="region" aria-label="操作详情" tabIndex={0}>
+                {activePage === 'raw' ? (
+                  <pre className="work-permission__raw">{presentation.raw}</pre>
+                ) : currentPage?.sections.map(section => (
+                  <section className="work-permission__section" key={section.id} aria-label={section.label}>
+                    <DetailContent section={section} />
+                  </section>
+                ))}
+              </div>
+            ) : null}
+            {canGrantFullAccess ? (
+              <div className="work-permission__access-options">
+                <div id={`${panelId}-access`} className="work-permission__access-detail">
+                  <p>仅对本会话生效：放行当前操作，后续操作确认自动通过；提问仍需回答，可读写工作区外文件。</p>
+                  <button
+                    type="button"
+                    className="work-permission__access"
+                    disabled={blocked}
+                    aria-label="本会话改为完全访问并放行"
+                    title="仅对本会话生效：放行当前操作，后续操作确认自动通过；提问仍需回答，可读写工作区外文件"
+                    onClick={() => onReply(['approved'], true)}
+                  >
+                    <Icon name="shield" size={14} />
+                    {submitting === 'full-access' ? '切换并放行中…' : '完全访问并放行'}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
+      </div>
+    )
+  }
   return (
     <div
       className={`work-permission${docked ? ' work-permission--docked' : ''}`}

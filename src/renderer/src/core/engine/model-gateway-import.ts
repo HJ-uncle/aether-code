@@ -1,9 +1,11 @@
 import type { EngineMode } from '@shared/ipc'
 import type { CodexCatalogModel } from '../../../../shared/codex-model-catalog'
-import { isImageModel, type ModelKind } from '../../../../shared/model-kind'
+import { isChatModel, isImageModel, type ModelKind } from '../../../../shared/model-kind'
 import { gatewayModelKey, imageHostProblem } from './image-model-routing'
 import { readActiveCodexGateway } from './codex-gateway-config'
 import { imageHeaderLimit, requestHeaderName, requestHeaderValue } from './model-request-headers'
+import { parseChatExtraParams, parseContextWindow } from './model-form'
+import type { ModelReasoningEffort } from './models'
 
 /**
  * 网关导入文件的本地、无副作用解析。这里的约束与引擎 v1 契约保持一致：
@@ -22,6 +24,13 @@ export interface ModelGatewayDocument {
   schemaVersion: 1
   gateways: ModelGatewayInput[]
 }
+export interface ModelGatewayModelCapabilitiesInput {
+  vision?: boolean
+  thinking?: boolean
+  toolCalling?: boolean
+  streamUsage?: boolean
+}
+
 export interface ModelGatewayInput {
   key: string
   name: string
@@ -29,7 +38,18 @@ export interface ModelGatewayInput {
   baseUrl: string
   allowInsecureHttp?: boolean
   auth: { type: ModelGatewayAuthType; requiredHeaders?: string[] }
-  models: Array<{ modelId: string; displayName?: string; modelKind?: ModelKind; imageHostModel?: string | null }>
+  models: Array<{
+    modelId: string
+    displayName?: string
+    modelKind?: ModelKind
+    imageHostModel?: string | null
+    contextWindow?: number
+    maxOutputTokens?: number
+    capabilities?: ModelGatewayModelCapabilitiesInput
+    defaultTemperature?: number
+    defaultReasoningEffort?: ModelReasoningEffort
+    extraParams?: Record<string, unknown>
+  }>
 }
 export interface ModelGatewaySecrets {
   apiKey?: string
@@ -38,6 +58,7 @@ export interface ModelGatewaySecrets {
 export type ModelGatewayCredentials = Record<string, ModelGatewaySecrets>
 export type ModelGatewayModelSelection = Record<string, string[]>
 export type GatewayImageHostEdits = ReadonlyMap<string, string | null>
+export type GatewayContextWindowEdits = ReadonlyMap<string, string>
 export type GatewayHeaderDraft = ReadonlyMap<string, readonly { name: string; value: string }[]>
 export interface ModelGatewayImportRequest {
   document: ModelGatewayDocument
@@ -64,6 +85,9 @@ export function formatModelGatewayImportError(message: string, stage: 'draft' | 
   }
   if (detail.includes('新建网关必须提供凭据')) return '首次导入这个网关需要填写 API Key。'
   if (detail.includes('Admin role required')) return '当前账户没有导入网关的权限，请使用管理员账户。'
+  if (stage === 'submitted' && /contextWindow|maxOutputTokens|defaultTemperature|defaultReasoningEffort|extraParams|capabilities|不支持字段/u.test(detail)) {
+    return '当前引擎不支持保存部分网关模型能力参数。请更新配套引擎，或移除高级能力配置后重试。'
+  }
   return detail || '未能完成导入，请稍后重试。'
 }
 
@@ -76,11 +100,24 @@ export class ModelGatewayImportError extends Error {
 
 const formats = new Set<ModelGatewayApiFormat>(['openai-responses', 'openai', 'anthropic'])
 const authTypes = new Set<ModelGatewayAuthType>(['bearer', 'api-key', 'none'])
+const reasoningEfforts = new Set<ModelReasoningEffort>(['low', 'medium', 'high'])
 const objectKeys = {
   root: ['kind', 'schemaVersion', 'gateways'],
   gateway: ['key', 'name', 'apiFormat', 'baseUrl', 'allowInsecureHttp', 'auth', 'models'],
   auth: ['type', 'requiredHeaders'],
-  model: ['modelId', 'displayName', 'modelKind', 'imageHostModel']
+  model: [
+    'modelId',
+    'displayName',
+    'modelKind',
+    'imageHostModel',
+    'contextWindow',
+    'maxOutputTokens',
+    'capabilities',
+    'defaultTemperature',
+    'defaultReasoningEffort',
+    'extraParams'
+  ],
+  capabilities: ['vision', 'thinking', 'toolCalling', 'streamUsage']
 }
 
 function object(value: unknown, allowed: string[], path: string): Record<string, unknown> {
@@ -189,6 +226,9 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
     if (/\s/.test(modelId)) throw new ModelGatewayImportError('模型 ID 不能包含空白字符。', `${path}.models[${modelIndex}].modelId`)
     if (modelSet.has(modelId)) throw new ModelGatewayImportError('与同一网关下其他模型重复。', `${path}.models[${modelIndex}].modelId`)
     modelSet.add(modelId)
+    if (model.contextWindow !== undefined && (!Number.isSafeInteger(model.contextWindow) || (model.contextWindow as number) <= 0)) {
+      throw new ModelGatewayImportError('必须为正的安全整数 token 数。', `${path}.models[${modelIndex}].contextWindow`)
+    }
     if (model.displayName !== undefined && (typeof model.displayName !== 'string' || !model.displayName.trim()
       || model.displayName.trim().length > 128 || /[\u0000-\u001f\u007f]/.test(model.displayName))) {
       throw new ModelGatewayImportError('填写时须为 1–128 个字符，不能包含控制字符。', `${path}.models[${modelIndex}].displayName`)
@@ -197,13 +237,81 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
     if (modelKind !== undefined && modelKind !== 'chat' && modelKind !== 'image' && modelKind !== 'video' && modelKind !== 'audio') {
       throw new ModelGatewayImportError('模型类型必须是 chat、image、video 或 audio。', `${path}.models[${modelIndex}].modelKind`)
     }
+    const chat = isChatModel({ modelId, modelKind })
     const image = isImageModel({ modelId, modelKind })
     const host = model.imageHostModel
     if (host !== undefined && (!image || (host !== null && typeof host !== 'string'))) {
       throw new ModelGatewayImportError('仅图像模型可设置调用模型 ID 或 null。', `${path}.models[${modelIndex}].imageHostModel`)
     }
-    return { modelId, ...(modelKind ? { modelKind } : image ? { modelKind: 'image' } : {}), ...(model.displayName !== undefined ? { displayName: model.displayName.trim() } : {}),
-      ...(host === null || typeof host === 'string' ? { imageHostModel: host } : {}) }
+    if (model.contextWindow !== undefined && !chat) {
+      throw new ModelGatewayImportError('仅对话模型可设置上下文窗口。', `${path}.models[${modelIndex}].contextWindow`)
+    }
+    if (model.maxOutputTokens !== undefined) {
+      if (!chat) {
+        throw new ModelGatewayImportError('仅对话模型可设置单次最大输出。', `${path}.models[${modelIndex}].maxOutputTokens`)
+      }
+      if (!Number.isSafeInteger(model.maxOutputTokens) || (model.maxOutputTokens as number) <= 0 || (model.maxOutputTokens as number) > 10_000_000) {
+        throw new ModelGatewayImportError('必须为 1–10000000 之间的正整数 token 数。', `${path}.models[${modelIndex}].maxOutputTokens`)
+      }
+    }
+    let capabilities: ModelGatewayModelCapabilitiesInput | undefined
+    if (model.capabilities !== undefined) {
+      if (!chat) {
+        throw new ModelGatewayImportError('仅对话模型可设置能力开关。', `${path}.models[${modelIndex}].capabilities`)
+      }
+      const capObj = object(model.capabilities, objectKeys.capabilities, `${path}.models[${modelIndex}].capabilities`)
+      const parsedCaps: ModelGatewayModelCapabilitiesInput = {}
+      for (const capKey of ['vision', 'thinking', 'toolCalling', 'streamUsage'] as const) {
+        if (capObj[capKey] === undefined) continue
+        if (typeof capObj[capKey] !== 'boolean') {
+          throw new ModelGatewayImportError('能力开关必须是布尔值。', `${path}.models[${modelIndex}].capabilities.${capKey}`)
+        }
+        parsedCaps[capKey] = capObj[capKey]
+      }
+      if (Object.keys(parsedCaps).length) capabilities = parsedCaps
+    }
+    if (model.defaultTemperature !== undefined) {
+      if (!chat) {
+        throw new ModelGatewayImportError('仅对话模型可设置默认温度。', `${path}.models[${modelIndex}].defaultTemperature`)
+      }
+      if (typeof model.defaultTemperature !== 'number' || !Number.isFinite(model.defaultTemperature) || model.defaultTemperature < 0 || model.defaultTemperature > 2) {
+        throw new ModelGatewayImportError('默认温度须为 0 至 2 之间的数字。', `${path}.models[${modelIndex}].defaultTemperature`)
+      }
+    }
+    if (model.defaultReasoningEffort !== undefined) {
+      if (!chat) {
+        throw new ModelGatewayImportError('仅对话模型可设置默认思考强度。', `${path}.models[${modelIndex}].defaultReasoningEffort`)
+      }
+      if (typeof model.defaultReasoningEffort !== 'string' || !reasoningEfforts.has(model.defaultReasoningEffort as ModelReasoningEffort)) {
+        throw new ModelGatewayImportError('默认思考强度须为 low、medium 或 high。', `${path}.models[${modelIndex}].defaultReasoningEffort`)
+      }
+    }
+    let extraParams: Record<string, unknown> | undefined
+    if (model.extraParams !== undefined) {
+      if (!chat) {
+        throw new ModelGatewayImportError('仅对话模型可设置附加请求参数。', `${path}.models[${modelIndex}].extraParams`)
+      }
+      if (!model.extraParams || typeof model.extraParams !== 'object' || Array.isArray(model.extraParams)) {
+        throw new ModelGatewayImportError('附加请求参数必须是对象。', `${path}.models[${modelIndex}].extraParams`)
+      }
+      try {
+        extraParams = parseChatExtraParams(JSON.stringify(model.extraParams)) ?? undefined
+      } catch (err) {
+        throw new ModelGatewayImportError(err instanceof Error ? err.message : '附加请求参数无效。', `${path}.models[${modelIndex}].extraParams`)
+      }
+    }
+    return {
+      modelId,
+      ...(modelKind ? { modelKind } : image ? { modelKind: 'image' } : {}),
+      ...(model.displayName !== undefined ? { displayName: model.displayName.trim() } : {}),
+      ...(host === null || typeof host === 'string' ? { imageHostModel: host } : {}),
+      ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow as number } : {}),
+      ...(model.maxOutputTokens !== undefined ? { maxOutputTokens: model.maxOutputTokens as number } : {}),
+      ...(capabilities ? { capabilities } : {}),
+      ...(model.defaultTemperature !== undefined ? { defaultTemperature: model.defaultTemperature as number } : {}),
+      ...(model.defaultReasoningEffort !== undefined ? { defaultReasoningEffort: model.defaultReasoningEffort as ModelReasoningEffort } : {}),
+      ...(extraParams ? { extraParams } : {})
+    }
   })
   for (const [modelIndex, model] of models.entries()) {
     const issue = imageHostProblem(model.modelId, model.imageHostModel, models)
@@ -357,7 +465,8 @@ export function buildModelGatewayImportRequest(
   insecureConsent: Record<string, boolean> = {},
   mode: EngineMode = 'embedded',
   imageHostEdits: GatewayImageHostEdits = new Map(),
-  headerDrafts: GatewayHeaderDraft = new Map()
+  headerDrafts: GatewayHeaderDraft = new Map(),
+  contextWindowEdits: GatewayContextWindowEdits = new Map()
 ): ModelGatewayImportRequest {
   const draft = parseModelGatewayDraft(document)
   const gateways: ModelGatewayInput[] = []
@@ -377,13 +486,17 @@ export function buildModelGatewayImportRequest(
     const included = new Set(ids)
     const selectedModels = gateway.models.filter(model => included.has(model.modelId)).map(model => {
       const host = imageHostEdits.get(gatewayModelKey(gateway.key, model.modelId))
+      const context = contextWindowEdits.get(gatewayModelKey(gateway.key, model.modelId)) ?? ''
+      const contextWindow = context.trim() ? parseContextWindow(context) : null
+      if (contextWindow !== null && !isChatModel(model)) throw new ModelGatewayImportError('仅对话模型可设置上下文窗口。', model.modelId)
+      const withContext = contextWindow === null ? model : { ...model, contextWindow }
       if (host !== undefined && isImageModel(model)) {
         const problem = imageHostProblem(model.modelId, host, gateway.models)
         if (problem) throw new ModelGatewayImportError(problem, model.modelId)
-        return { ...model, imageHostModel: host }
+        return { ...withContext, imageHostModel: host }
       }
-      if (model.modelKind !== 'chat' || isImageModel({ modelId: model.modelId })) return model
-      const { modelKind: _redundant, ...chat } = model
+      if (model.modelKind !== 'chat' || isImageModel({ modelId: model.modelId })) return withContext
+      const { modelKind: _redundant, ...chat } = withContext
       return chat
     })
     const additions = headerDrafts.get(gateway.key) ?? []

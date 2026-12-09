@@ -160,11 +160,28 @@ export function useSessionNextTurnQueue(taskId: string | null, source: number, r
     return commit({ kind: 'edit-draft', expectedRevision: read.state.revision, operationId: crypto.randomUUID(), id, entryRevision, draft })
   }
   const restart = useCallback((target: QueueContinuationTarget) => commit({ kind: 'restart', target }), [commit])
+  const assertIdle = useCallback(async (): Promise<void> => {
+    if (busy.current || attempt.current) throw new Error('下一轮消息仍在发送或核对，请完成后再切换工作区。')
+    await assertSessionNextTurnQueueIdle(taskId, source)
+    if (busy.current || attempt.current) throw new Error('下一轮消息仍在发送或核对，请完成后再切换工作区。')
+  }, [taskId, source])
   const currentRead = readOwner.current?.taskId === taskId && readOwner.current.source === source ? read : null
-  return { state: currentRead?.state ?? null, error: error ?? currentRead?.dispatchError ?? null, saving, ready: Boolean(currentRead), enqueue, mutate, editDraft,
+  return { state: currentRead?.state ?? null, error: error ?? currentRead?.dispatchError ?? null, saving, ready: Boolean(currentRead), assertIdle, enqueue, mutate, editDraft,
     restart,
     reconcile: (retryIfAbsent = false) => commit({ kind: 'reconcile', retryIfAbsent }), refresh,
     pendingCount: currentRead?.state.entries.filter(entry => entry.phase === 'pending' && !entry.envelope.recovery).length ?? 0 }
 }
+/** Reads any session's queue, not just the currently rendered conversation. */
+export async function assertSessionNextTurnQueueIdle(taskId: string | null, source: number): Promise<void> {
+  if (!taskId) return
+  assertEngineSource(source)
+  const response = await window.aether.workQueue.invoke({ taskId, expectedEngine: getExpectedEngine(), action: { kind: 'read' } })
+  assertEngineSource(source)
+  if (!response.ok) throw new Error(response.message || '无法确认下一轮消息，请稍后重试。')
+  if (response.value.state.entries.some(entry => entry.phase !== 'terminal')) {
+    throw new Error('请先处理或移除待发送、正在核对的下一轮消息，再切换工作区。')
+  }
+}
+
 export type NextTurnQueue = ReturnType<typeof useSessionNextTurnQueue>
 export function visibleQueueEntries(state: NextTurnQueueState | null) { return state?.entries.filter(entry => entry.phase !== 'terminal' && !entry.envelope.recovery) ?? [] }

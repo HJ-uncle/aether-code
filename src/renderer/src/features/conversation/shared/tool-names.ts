@@ -50,7 +50,7 @@ export function toolPathArg(argsJson: string): string | null {
  * args 不是合法 JSON（截断或格式化过）时退回原文首行。
  */
 export function toolParamSummary(argsJson: string, toolName?: string): string {
-  if (toolName === 'subagent_wait') return subagentWaitSummary(argsJson)
+  if (toolName === 'subagent_wait' || toolName === 'subagent_cancel') return subagentWaitSummary(argsJson)
   if (!argsJson) return ''
   const command = commandInvocation(argsJson)
   if (command) return condense(command)

@@ -114,3 +114,35 @@ test('legacy separately indexed supplements keep their live body only for the ex
   expect(mergeDisplayHistory(cache, current, live, [{ ...run, turnId: 'unrelated-turn' }])
     .find(message => message.id === 'supplement-answer')?.content).toBe('cached supplement reply')
 })
+
+test('display history reuses an off-tail turn until its run or archived body actually changes', () => {
+  const old = snapshot(published.items)
+  const tail = { ...run, runId: 'tail-run', turnId: 'tail-turn', userMessageId: 'tail-user',
+    assistantMessageId: 'tail-answer', status: 'running' as const, seq: 2 }
+  const rows = [...old.history,
+    { id: tail.userMessageId, role: 'user', content: 'New turn', conversationId: tail.turnId },
+    { id: tail.assistantMessageId, role: 'assistant', content: 'Archived tail', conversationId: tail.turnId }]
+  const page = { schemaVersion: 1 as const, grouping: 'root' as const,
+    turns: [run, tail].map(root => ({ userMessageId: root.userMessageId, conversationId: root.turnId, preview: root.turnId })),
+    messages: rows, loadedTurnIds: [run.userMessageId, tail.userMessageId], revision: 'display', mutationRevision: 'same',
+    backend: 'jsonl' as const, completeness: 'complete' as const }
+  const cached = cacheDisplayHistory(run.sessionId, page)
+  const live = new Set([tail.userMessageId])
+  const resident = [...restoreChatSnapshot(old).messages, ...replayMessages(rows.slice(-2))]
+  const before = mergeDisplayHistory(cached, resident, live, [run, tail])
+  const current = resident.map(message => message.id === tail.assistantMessageId ? { ...message, content: 'Current tail' } : message)
+  const after = mergeDisplayHistory(cached, current, live, [run, tail])
+  expect(after[0]).toBe(before[0])
+  expect(after[1]).toBe(before[1])
+  expect(after.at(-1)?.content).toBe('Current tail')
+  expect(after.at(-1)).not.toBe(before.at(-1))
+
+  const tailRefresh = cacheDisplayHistory(run.sessionId, { ...page, messages: rows.slice(-2), loadedTurnIds: [tail.userMessageId] }, cached)
+  expect(mergeDisplayHistory(tailRefresh, current, live, [run, tail])[1]).toBe(after[1])
+  expect(mergeDisplayHistory(tailRefresh, current, live, [{ ...run, version: run.version + 1 }, tail])[1]).not.toBe(after[1])
+  const recalled = cacheDisplayHistory(run.sessionId, { ...page, mutationRevision: 'rollback',
+    messages: [...snapshot([]).history, ...rows.slice(-2)] }, tailRefresh)
+  const changed = mergeDisplayHistory(recalled, current, live, [run, tail])
+  expect(changed[1]).not.toBe(after[1])
+  expect(changed[1].finalResult?.items).toEqual([])
+})

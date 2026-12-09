@@ -15,26 +15,36 @@ export interface SessionConversationGroup {
 
 /** Supplements keep their physical rows, but belong to the original admission
  * for selection, navigation, usage and presentation. Unowned rows stay visible. */
-export function sessionConversationGroups(messages: ChatMessage[]): SessionConversationGroup[] {
+export function sessionConversationGroups(messages: ChatMessage[], previous?: SessionConversationGroup[]): SessionConversationGroup[] {
   const groups: SessionConversationGroup[] = []
+  let admission: ChatMessage | undefined
   for (const [index, message] of messages.entries()) {
     const identity = message.conversationId ? `conversation:${message.conversationId}`
       : message.runId ? `run:${message.runId}` : undefined
-    const previous = groups.at(-1)
-    const admission = previous?.messages.find(item => item.role === 'user')
+    const last = groups.at(-1)
     const assistantBelongsToPrevious = message.role === 'assistant' && Boolean(admission) &&
-      (!identity || !previous?.identity || identity === previous.identity)
-    const sameIdentity = message.role !== 'user' && Boolean(previous && identity && previous.identity === identity)
-    if (previous && (sameIdentity || assistantBelongsToPrevious || isRootFollowupFor(message, admission))) {
-      previous.messages.push(message)
-      previous.endIndex = index + 1
-      if (!previous.identity && identity) previous.identity = identity
+      (!identity || !last?.identity || identity === last.identity)
+    const sameIdentity = message.role !== 'user' && Boolean(last && identity && last.identity === identity)
+    if (last && (sameIdentity || assistantBelongsToPrevious || isRootFollowupFor(message, admission))) {
+      last.messages.push(message)
+      last.endIndex = index + 1
+      if (!last.identity && identity) last.identity = identity
       continue
     }
+    admission = message.role === 'user' ? message : undefined
     const id = message.role === 'user' ? `message:${message.id}` : identity ? `turn:${identity}` : `message:${message.id}`
     groups.push({ id, identity, messages: [message], startIndex: index, endIndex: index + 1, order: groups.length + 1 })
   }
-  return groups
+  if (!previous) return groups
+  let unchanged = groups.length === previous.length
+  for (const [index, group] of groups.entries()) {
+    const prior = previous[index]
+    if (prior && prior.id === group.id && prior.identity === group.identity &&
+      prior.startIndex === group.startIndex && prior.endIndex === group.endIndex &&
+      group.messages.every((message, i) => message === prior.messages[i])) groups[index] = prior
+    else unchanged = false
+  }
+  return unchanged ? previous : groups
 }
 
 export interface SessionConversationEntry {
@@ -44,20 +54,41 @@ export interface SessionConversationEntry {
   processKey?: string
 }
 
-/** A legacy server indexes each supplement separately. A snapshot row is not
- * proof that all its archived tools/body have been loaded for export. */
-export function sessionConversationComplete(group: SessionConversationGroup, index: readonly DisplayHistoryTurn[] | null | undefined, loaded: readonly string[]): boolean {
-  if (!index) return true
-  const admission = group.messages.find(message => message.role === 'user')
-  const ids = new Set(group.messages.filter(message => message.role === 'user').map(message => message.id))
-  return index.filter(turn => ids.has(turn.userMessageId) || admission?.conversationId && turn.conversationId === admission.conversationId)
-    .every(turn => loaded.includes(turn.userMessageId))
+/** A snapshot row does not prove the archived body has been loaded. Legacy
+ * history can also index supplements under the original conversation ID. */
+export function sessionMissingDisplayTurns(index: readonly DisplayHistoryTurn[] | null | undefined, loaded: readonly string[]) {
+  if (!index) return null
+  const loadedIds = new Set(loaded)
+  const users = new Set<string>(), conversations = new Set<string>()
+  for (const turn of index) {
+    if (loadedIds.has(turn.userMessageId)) continue
+    users.add(turn.userMessageId)
+    if (turn.conversationId) conversations.add(turn.conversationId)
+  }
+  return { users, conversations }
 }
+
+export function sessionConversationComplete(group: SessionConversationGroup, missing: ReturnType<typeof sessionMissingDisplayTurns>): boolean {
+  if (!missing) return true
+  const admission = group.messages.find(message => message.role === 'user')
+  return !(admission?.conversationId && missing.conversations.has(admission.conversationId)) &&
+    !group.messages.some(message => message.role === 'user' && missing.users.has(message.id))
+}
+
+const entryCache = new WeakMap<SessionConversationGroup, { fileContext?: ChatFileContext; entries: SessionConversationEntry[] }>()
 
 /** One process disclosure spans the same root's assistant segments. The final
  * segment still owns status, interactions and final results; raw rows are never
  * rewritten, so copying/exporting a turn retains all original user input. */
 export function sessionConversationEntries(group: SessionConversationGroup, fileContext?: ChatFileContext): SessionConversationEntry[] {
+  const cached = entryCache.get(group)
+  if (cached && cached.fileContext === fileContext) return cached.entries
+  const entries = buildConversationEntries(group, fileContext)
+  entryCache.set(group, { fileContext, entries })
+  return entries
+}
+
+function buildConversationEntries(group: SessionConversationGroup, fileContext?: ChatFileContext): SessionConversationEntry[] {
   const admission = group.messages.find(message => message.role === 'user')
   const lastAssistant = group.messages.findLast(message => message.role === 'assistant')
   const hasFollowups = group.messages.some(message => isRootFollowupFor(message, admission))

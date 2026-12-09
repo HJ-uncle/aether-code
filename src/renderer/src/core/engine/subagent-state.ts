@@ -1221,7 +1221,17 @@ export function isSubagentNeedsUser(run: SubagentRun | undefined): boolean {
   return run?.status === 'blocked' && (run.stopReason === 'needs_user' || run.error?.code === 'NEEDS_USER')
 }
 
+export function isDeferredTool(tool: ToolActivity): boolean {
+  return tool.state === 'waiting' && tool.metadata?.deferred === true
+}
+
+export function isNotExecutedTool(tool: ToolActivity): boolean {
+  return tool.metadata?.notExecuted === true
+}
+
 export function toolStatusLabel(tool: ToolActivity): string {
+  if (isDeferredTool(tool)) return '待继续'
+  if (isNotExecutedTool(tool)) return '未执行'
   if (tool.subagentDeletion) return '记录已删除'
   const commandFailure = commandFailureLabel(tool)
   if (commandFailure) return commandFailure
@@ -1242,7 +1252,7 @@ export function subagentStatusLabel(status: SubagentRunStatus): string {
   return STATUS_LABELS[status]
 }
 
-/** Historical child status requires evidence; ordinary legacy tools keep their existing compatibility. */
+/** Child dispatch status requires evidence; ordinary legacy tools keep their existing compatibility. */
 export function toolResultState(raw: unknown, name: string): ToolActivity['state'] {
   const r = record(raw) ?? {}
   const nested = record(r.metadata) ?? {}
@@ -1264,7 +1274,7 @@ export function toolResultState(raw: unknown, name: string): ToolActivity['state
   )
     return 'error'
   if (success === true) return 'done'
-  return name === 'subagent' ? 'unknown' : 'done'
+  return name === 'subagent' || name === 'subagent_start' ? 'unknown' : 'done'
 }
 
 /** Own snapshots by the dispatch ID, including events arriving after a later parent turn starts. */

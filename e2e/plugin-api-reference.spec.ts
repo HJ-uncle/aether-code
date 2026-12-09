@@ -178,6 +178,10 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href="workflow.html#automatic-session-title"]')).toBeVisible()
     await input.fill('源码变更保护')
     await expect(dialog.locator('a[href^="config-workspace.html"]').first()).toBeVisible()
+    await input.fill('打开新工作区')
+    await expect(dialog.locator('a[href="config-workspace.html#workspace-recovery"]')).toBeVisible()
+    await input.fill('添加工作区')
+    await expect(dialog.locator('a[href="config-workspace.html#add-workspace"]')).toBeVisible()
     await input.fill('快捷键默认表')
     await expect(dialog.locator('a[href^="config-workbench.html"]').first()).toBeVisible()
     await input.fill('启动期锁死键')
@@ -195,6 +199,108 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(page.locator('#search-open')).toBeFocused()
     await expect(page.locator('body')).not.toHaveAttribute('data-search-open', 'true')
     expect(errors).toEqual([])
+  } finally { await context.close() }
+})
+
+test('交互状态契约：链接、卡片、按钮、选中与键盘焦点互不干扰', async () => {
+  const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' })
+  const page = await context.newPage()
+  const tokenColor = (name: string) => page.evaluate(token => {
+    const canvas = document.createElement('canvas')
+    const brush = canvas.getContext('2d')!
+    brush.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(token).trim()
+    brush.fillRect(0, 0, 1, 1)
+    const [r, g, b, a] = brush.getImageData(0, 0, 1, 1).data
+    return a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${a / 255})`
+  }, name)
+  const visibleFocus = async (selector: string) => {
+    const target = page.locator(selector).first()
+    await expect(target).toBeFocused()
+    expect(await target.evaluate(node => node.matches(':focus-visible'))).toBe(true)
+    const outline = await target.evaluate(node => {
+      const style = getComputedStyle(node)
+      return { style: style.outlineStyle, width: parseFloat(style.outlineWidth), color: style.outlineColor }
+    })
+    expect(outline.style).not.toBe('none')
+    expect(outline.width).toBeGreaterThan(0)
+    expect(outline.color).toBe(await tokenColor('--focus'))
+    return target
+  }
+  try {
+    await open(page, 'index.html')
+    const inline = page.locator('.prose p a').first()
+    await inline.hover()
+    await expect.poll(() => inline.evaluate(node => getComputedStyle(node).textDecorationLine)).toContain('underline')
+
+    const card = page.locator('.prose a.feature-card').first()
+    await card.hover()
+    await expect.poll(() => card.evaluate(node => getComputedStyle(node).textDecorationLine)).toBe('none')
+    await expect.poll(() => card.evaluate(node => getComputedStyle(node).borderTopColor)).toBe(await tokenColor('--accent'))
+    for (const decoration of await card.locator('*').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).textDecorationLine))) {
+      expect(decoration).toBe('none')
+    }
+
+    const pagination = page.locator('.page-link').first()
+    await pagination.hover()
+    await expect.poll(() => pagination.evaluate(node => getComputedStyle(node).textDecorationLine)).toBe('none')
+
+    const footer = page.locator('.document-footer a').first()
+    const footerDefault = await footer.evaluate(node => getComputedStyle(node).color)
+    await footer.hover()
+    await expect.poll(() => footer.evaluate(node => getComputedStyle(node).color)).toBe(await tokenColor('--accent-hover'))
+    expect(footerDefault).not.toBe(await tokenColor('--accent-hover'))
+    expect(await footer.evaluate(node => getComputedStyle(node).textDecorationLine)).toBe('none')
+
+    for (const selector of ['.site-header .top-nav-link[aria-current="true"]', '#desktop-navigation .nav-link[aria-current="page"]']) {
+      const selected = page.locator(selector).first()
+      await expect(selected).toBeVisible()
+      await selected.hover()
+      await expect.poll(() => selected.evaluate(node => getComputedStyle(node).color)).toBe(await tokenColor('--accent'))
+      expect(await selected.evaluate(node => getComputedStyle(node).backgroundColor)).toBe(await tokenColor('--bg-selected'))
+    }
+    const currentSection = page.locator('.page-outline a[aria-current="location"]').first()
+    await expect(currentSection).toBeVisible()
+    await currentSection.hover()
+    await expect.poll(() => currentSection.evaluate(node => getComputedStyle(node).color)).toBe(await tokenColor('--accent'))
+
+    await page.keyboard.press('Control+k')
+    const dialog = page.getByRole('dialog', { name: /搜索/ })
+    await expect(dialog).toBeVisible()
+    const input = dialog.locator('#search-input')
+    await visibleFocus('#search-input')
+    await input.fill('agents.run')
+    const result = dialog.locator('.search-result[aria-selected="true"]').first()
+    await expect(result).toBeVisible()
+    await result.hover()
+    await expect.poll(() => result.evaluate(node => getComputedStyle(node).backgroundColor)).toBe(await tokenColor('--bg-selected'))
+    const scope = dialog.locator('.search-scope-btn[aria-pressed="true"]')
+    await scope.hover()
+    await expect.poll(() => scope.evaluate(node => getComputedStyle(node).color)).toBe(await tokenColor('--accent'))
+    expect(await scope.evaluate(node => getComputedStyle(node).backgroundColor)).toBe(await tokenColor('--bg-elevated'))
+    await page.keyboard.press('Escape')
+
+    await page.getByRole('button', { name: /主题|外观/ }).click()
+    await page.getByRole('menuitemradio', { name: /深色/ }).click()
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.appearance)).toBe('dark')
+    await footer.hover()
+    await expect.poll(() => footer.evaluate(node => getComputedStyle(node).color)).toBe(await tokenColor('--accent-hover'))
+    await page.keyboard.press('Control+k')
+    await visibleFocus('#search-input')
+    await page.keyboard.press('Escape')
+
+    await open(page, 'manifest.html')
+    const copy = page.locator('.copy-button').first()
+    await copy.evaluate(node => { (node as HTMLElement).dataset.state = 'success' })
+    await copy.hover()
+    await expect.poll(() => copy.evaluate(node => getComputedStyle(node).color)).toBe(await tokenColor('--success'))
+    await copy.evaluate(node => { (node as HTMLElement).dataset.state = 'error' })
+    await expect.poll(() => copy.evaluate(node => getComputedStyle(node).color)).toBe(await tokenColor('--danger'))
+
+    const code = page.locator('.code-block pre[tabindex="0"]').first()
+    await code.focus()
+    await page.keyboard.press('Shift')
+    const focusedCode = await visibleFocus('.code-block pre[tabindex="0"]')
+    expect(parseFloat(await focusedCode.evaluate(node => getComputedStyle(node).outlineOffset))).toBeLessThan(0)
   } finally { await context.close() }
 })
 

@@ -1,10 +1,12 @@
 import type { SessionTask } from '../sessions/state'
 import { sortSessionSidebarTasks } from '../sessions/sidebar-task'
+import { validSessionWorkspacePath } from '../workspace/workspace-history'
 
 export const PROJECT_PREFERENCES_KEY = 'aether.work.projects.v1'
 const preferencesEvent = 'aether:project-preferences'
 
 export interface ProjectPreferences {
+  registeredPaths: string[]
   pinnedPaths: string[]
   archivedPaths: string[]
   names: Record<string, string>
@@ -15,6 +17,7 @@ export interface ProjectPreferences {
 export type ProjectPreferencesChange = Partial<ProjectPreferences> | ((current: ProjectPreferences) => Partial<ProjectPreferences>)
 export interface ProjectGroup {
   path: string
+  directory: string
   name: string
   tasks: SessionTask[]
   updatedAt: number
@@ -31,7 +34,16 @@ function normalizePreferences(value: unknown): ProjectPreferences {
   const record = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
   const paths = (items: unknown): string[] => Array.isArray(items)
     ? [...new Set(items.filter((item): item is string => typeof item === 'string' && Boolean(item.trim())).map(normalizeProjectPath))] : []
+  const registered = new Map<string, string>()
+  if (Array.isArray(record.registeredPaths)) {
+    for (const path of record.registeredPaths) {
+      if (typeof path !== 'string' || !validSessionWorkspacePath(path)) continue
+      const key = normalizeProjectPath(path)
+      if (!registered.has(key)) registered.set(key, path)
+    }
+  }
   return {
+    registeredPaths: [...registered.values()],
     pinnedPaths: paths(Array.isArray(value) ? value : record.pinnedPaths),
     archivedPaths: paths(record.archivedPaths),
     names: record.names && typeof record.names === 'object' && !Array.isArray(record.names)
@@ -111,7 +123,10 @@ export function isProjectTaskArchived(task: Pick<SessionTask, 'workspacePath' | 
   return Boolean(task.archived || task.workspacePath && preferences.archivedPaths.includes(normalizeProjectPath(task.workspacePath)))
 }
 
-export function buildProjectGroups(tasks: readonly SessionTask[], preferences: ProjectPreferences, scope: 'current' | 'archived' | 'all'): ProjectGroup[] {
+export function buildProjectGroups(
+  tasks: readonly SessionTask[], preferences: ProjectPreferences, scope: 'current' | 'archived' | 'all',
+  { includeRegistered = false }: { includeRegistered?: boolean } = {}
+): ProjectGroup[] {
   const byPath = new Map<string, SessionTask[]>()
   for (const task of tasks) {
     if (!task.workspacePath || scope !== 'all' && isProjectTaskArchived(task, preferences) !== (scope === 'archived')) continue
@@ -121,8 +136,15 @@ export function buildProjectGroups(tasks: readonly SessionTask[], preferences: P
     else byPath.set(path, [task])
   }
   const pinned = new Set(preferences.pinnedPaths), archived = new Set(preferences.archivedPaths)
+  const registered = includeRegistered
+    ? new Map(preferences.registeredPaths.map(directory => [normalizeProjectPath(directory), directory]))
+    : new Map<string, string>()
+  for (const path of registered.keys()) {
+    if (!byPath.has(path) && (scope === 'all' || archived.has(path) === (scope === 'archived'))) byPath.set(path, [])
+  }
   return [...byPath].map(([path, items]): ProjectGroup => ({
-    path, name: projectDisplayName(path, preferences), tasks: sortSessionSidebarTasks(items),
+    path, directory: registered.get(path) ?? items[0]?.workspacePath ?? path,
+    name: projectDisplayName(path, preferences), tasks: sortSessionSidebarTasks(items),
     // A pinned old session must not make its project appear older than its
     // other sessions; this also matches the sidebar's run-start ordering.
     updatedAt: items.reduce((latest, task) => Math.max(latest, task.updatedAt, task.runStartedAt ?? 0), 0),

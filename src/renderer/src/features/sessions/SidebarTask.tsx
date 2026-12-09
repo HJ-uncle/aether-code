@@ -10,12 +10,16 @@ import { SESSION_TASK_COLORS, sessionSidebarStatus } from './sidebar-task'
 import { useSessionTaskActions, type SessionTaskActionController } from './useSessionTaskActions'
 import './sidebar-task.css'
 
-export const SidebarTask = memo(function SidebarTask({ task, controller, selected, onOpen, forkIndex }: {
+export const SESSION_WORKSPACE_DRAG_MIME = 'application/x-aether-session-workspace'
+
+export const SidebarTask = memo(function SidebarTask({ task, controller, selected, onOpen, forkIndex, onDragStart, onDragEnd }: {
   task: SessionTask
   controller: SessionTaskActionController
   selected: boolean
   onOpen: (id: string, reveal?: MessageRevealTarget) => void
   forkIndex?: SessionForkIndex
+  onDragStart?: (id: string) => void
+  onDragEnd?: () => void
 }): JSX.Element {
   const [menuPosition, setMenuPosition] = useState<{ id: number; x: number; y: number } | null>(null)
   const menuSequence = useRef(0)
@@ -63,6 +67,14 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
     }}>
     <button ref={taskButtonRef} type="button" className="work-sidebar__task" title={fullTitle} aria-label={description}
       aria-haspopup="menu" aria-expanded={Boolean(menuPosition)} aria-keyshortcuts="Shift+F10"
+      draggable={Boolean(onDragStart)}
+      onDragStart={event => {
+        if (!onDragStart) return
+        event.dataTransfer.setData(SESSION_WORKSPACE_DRAG_MIME, JSON.stringify({ id: task.id }))
+        event.dataTransfer.effectAllowed = 'move'
+        onDragStart(task.id)
+      }}
+      onDragEnd={() => onDragEnd?.()}
       aria-current={selected ? 'true' : undefined} onClick={() => onOpen(task.id)}>
       {label ? <i className="work-task-label-dot" data-label-color={task.labelColor} aria-hidden="true" /> : null}
       {forkParent ? <Icon name="source-branch" size={12} className="work-sidebar__task-fork-icon" aria-hidden="true" /> : null}

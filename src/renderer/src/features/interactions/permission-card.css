@@ -815,6 +815,129 @@
 .work-permission--docked .work-permission__access:active:not(:disabled) {
   background: color-mix(in srgb, var(--warn) 28%, transparent);
 }
+/* Routine command approval keeps the decision beside the command. Rules,
+   arguments and session-wide access stay available without competing with it. */
+.work-permission--compact-command .work-permission__header {
+  padding-bottom: 4px;
+}
+.work-permission--compact-command .work-permission__command-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin: 0 14px 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.work-permission--compact-command .work-permission__command {
+  min-width: 0;
+  max-height: 68px;
+  margin: 0;
+  padding: 5px 0;
+  overflow: hidden;
+  color: var(--fg-strong);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-permission--compact-command .work-permission__command-tools {
+  display: flex;
+  align-items: center;
+}
+.work-permission--compact-command .work-permission__details-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 27px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.work-permission--compact-command .work-permission__details-toggle:hover {
+  color: var(--fg-strong);
+}
+.work-permission--compact-command .work-permission__details-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+  border-radius: var(--radius);
+}
+.work-permission--compact-command .work-permission__decisions {
+  gap: 8px;
+}
+.work-permission--compact-command .work-permission__decisions > .btn {
+  height: 27px;
+  min-height: 27px;
+  padding: 0 13px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 500;
+}
+.work-permission--compact-command .work-permission__decisions > .btn:last-child {
+  box-sizing: border-box;
+  flex: 0 0 82px;
+  width: 82px;
+  min-width: 82px;
+  padding-inline: 8px;
+}
+.work-permission--compact-command .work-permission__command-details {
+  display: grid;
+  gap: 8px;
+  padding: 0 14px 10px;
+}
+.work-permission--compact-command .work-permission__reason {
+  margin: 0;
+  color: var(--fg-muted);
+  background: transparent;
+  font-size: 11.5px;
+}
+.work-permission--compact-command .work-permission__fields {
+  margin: 0;
+}
+.work-permission--compact-command .work-permission__body {
+  max-height: min(36vh, 276px, var(--pending-body-space, 276px));
+  margin-top: 0;
+  overflow: auto;
+}
+.work-permission--compact-command .work-permission__access-options {
+  padding-top: 5px;
+  border-top: 1px solid var(--border);
+}
+.work-permission--compact-command .work-permission__access-detail {
+  display: grid;
+  gap: 6px;
+  padding: 2px 0 0;
+}
+.work-permission--compact-command .work-permission__access-detail > p {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.work-permission--compact-command .work-permission__access {
+  justify-self: start;
+  min-height: 27px;
+  padding: 3px 8px;
+  background: transparent;
+  color: var(--warn-action-fg);
+}
+@container work-permission (max-width: 560px) {
+  .work-permission--compact-command .work-permission__command-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .work-permission--compact-command .work-permission__command-tools {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .work-permission--compact-command .work-permission__decisions {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}
 .work-pending--permission.work-pending--docked > .work-pending__error,
 .work-pending--permission.work-pending--docked > .work-pending__status {
   padding: 0 14px 8px;

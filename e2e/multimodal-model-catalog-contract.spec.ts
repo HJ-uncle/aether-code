@@ -7,7 +7,7 @@ import { matchCatalogConnection, selectionValue } from '../src/shared/model-cata
 import { buildMediaConfigFromForm, buildModelUpdate, initialModelForm, newModelOverrides } from '../src/renderer/src/core/engine/model-form'
 import { imageSettingsProtocol } from '../src/renderer/src/core/engine/model-settings-request'
 import { resolveSubmissionModel, UnavailableSessionModelError } from '../src/renderer/src/core/engine/model-selection'
-import { modelConnectionFeedback } from '../src/renderer/src/features/models/model-connection-feedback'
+import { GATEWAY_BATCH_TEST_CONCURRENCY, modelConnectionFeedback, runWithConcurrency } from '../src/renderer/src/features/models/model-connection-feedback'
 import type { EngineModel } from '../src/renderer/src/core/engine/models'
 
 function stubModel(overrides: Partial<EngineModel>): EngineModel {
@@ -203,4 +203,70 @@ test('连接探活反馈区分只读音色拉取、端点资料核验与未核�
     kind: 'info',
     message: '该视频端点无只读模型探测接口'
   })
+})
+
+test('一键测试滑动并发池：最多 10 并发，完成一个立即补位，中止后停止派发', async () => {
+  expect(GATEWAY_BATCH_TEST_CONCURRENCY).toBe(10)
+
+  const items = Array.from({ length: 13 }, (_, index) => index + 1)
+  const resolvers = new Map<number, () => void>()
+  const started: number[] = []
+  let active = 0
+  let maxActive = 0
+
+  const pending = runWithConcurrency(items, GATEWAY_BATCH_TEST_CONCURRENCY, item => new Promise<number>(resolve => {
+    started.push(item)
+    active += 1
+    maxActive = Math.max(maxActive, active)
+    resolvers.set(item, () => {
+      active -= 1
+      resolve(item * 10)
+    })
+  }))
+
+  await expect.poll(() => started.length).toBe(10)
+  expect(active).toBe(10)
+  expect(maxActive).toBe(10)
+  expect(started).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+
+  // Finish just one slow/fast item; the 11th must start immediately while the other 9 stay in flight.
+  resolvers.get(3)?.()
+  await expect.poll(() => started.length).toBe(11)
+  expect(started[10]).toBe(11)
+  expect(active).toBe(10)
+  expect(maxActive).toBe(10)
+
+  // Finish two more; items 12 and 13 backfill immediately without waiting for the remaining ones.
+  resolvers.get(1)?.()
+  resolvers.get(11)?.()
+  await expect.poll(() => started.length).toBe(13)
+  expect(started.slice(11)).toEqual([12, 13])
+  expect(active).toBe(10)
+  expect(maxActive).toBe(10)
+
+  for (const [id, finish] of resolvers) {
+    if (id !== 1 && id !== 3 && id !== 11) finish()
+  }
+  const results = await pending
+  expect(results.sort((a, b) => a - b)).toEqual(items.map(item => item * 10))
+  expect(active).toBe(0)
+
+  // Stopping mid-run prevents dispatching queued items.
+  let keepGoing = true
+  const abortedStarted: number[] = []
+  const abortedResolvers: Array<() => void> = []
+  const abortedRun = runWithConcurrency(
+    [1, 2, 3, 4, 5],
+    2,
+    item => new Promise<number>(resolve => {
+      abortedStarted.push(item)
+      abortedResolvers.push(() => resolve(item))
+    }),
+    () => keepGoing
+  )
+  await expect.poll(() => abortedStarted.length).toBe(2)
+  keepGoing = false
+  for (const finish of abortedResolvers) finish()
+  expect(await abortedRun).toEqual([1, 2])
+  expect(abortedStarted).toEqual([1, 2])
 })

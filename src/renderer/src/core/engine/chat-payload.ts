@@ -146,7 +146,12 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
     if (kind === 'start') {
       const items = [...message.items]
       if (index >= 0) {
-        tools[index] = { ...tools[index], ...normalized, state: 'running', ...hidden }
+        const previous = tools[index]
+        const metadata = { ...previous.metadata, ...normalized.metadata }
+        // A resumed invocation reuses its original row, not its parked receipt.
+        for (const key of ['deferred', 'notExecuted', 'notExecutedReason', 'waitingReason']) delete metadata[key]
+        tools[index] = { ...previous, ...normalized, state: 'running', metadata,
+          finishedAt: undefined, error: undefined, ...hidden }
       } else {
         const id = normalized.id || (receipt?.fallbackId ?? newId())
         tools.push({

@@ -47,11 +47,11 @@ export function EngineRuntimeHealth({ snapshot, refreshRef, onCollecting, refres
         : value?.message || (value?.phase === 'loading' ? '正在读取引擎运行时指标…' : value?.cached ? '本次请求已完成，引擎返回同一采样时间的缓存样本。' : sample ? warming ? '内存数据已可用；此引擎的事件循环指标仍在建立基线。' : '已读取本次运行时样本。' : '尚无样本，请点击刷新按钮。')
   const displaySample = open && sample
   const numberMs = (number: number | undefined) => number === undefined ? '需再次刷新' : `${number.toFixed(1)} ms`
-  return <details className="engine-resource__runtime engine-runtime" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="engine-disclosure engine-runtime" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><span>运行时指标能力</span>{open ?
       <EngineMonitorRefreshButton label="刷新运行时指标" busy={refreshing}
         disabled={!active} onRefresh={() => samplerRef.current?.retry()} /> : <small>展开查看</small>}</summary>
-    <div className="engine-runtime__body" aria-label="引擎运行时指标" data-runtime-state={!active ? 'paused' : value?.phase ?? 'idle'}>
+    <div className="engine-runtime__body engine-disclosure__body" aria-label="引擎运行时指标" data-runtime-state={!active ? 'paused' : value?.phase ?? 'idle'}>
       <p className="engine-runtime__status" role="status">{message}</p>
       {displaySample ? <>
         <dl className="engine-runtime__stats">

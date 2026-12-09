@@ -37,6 +37,7 @@ import {
   getEngineStorageKey,
   getEngineSource,
   getExpectedEngine,
+  isEngineReady,
   isRemoteEngine,
   sessionStorageKey
 } from '@renderer/core/engine/source'
@@ -52,7 +53,7 @@ import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { forgetCanvasBoard } from '../canvas/canvas-board'
 import { patchSessionMeta, removeSessionMeta } from '../history/session-meta'
 import { removePendingSession } from '../history/pending-sessions'
-import { allowRoot, bindSessionWorkspace, copyIntoWorkspace, pickFolder, sessionWorkspaceContext, stat } from '@renderer/core/workspace/fs-client'
+import { allowRoot, bindSessionWorkspace, copyIntoWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat } from '@renderer/core/workspace/fs-client'
 import { createPastedTextFile, isSupportedFile } from '@renderer/features/conversation/shared/useAttachments'
 import { mentionToken, userMessageDraft, type Mention } from '@renderer/features/conversation/shared/mention-context'
 import { buildConversationLink } from '@shared/conversation-link'
@@ -61,7 +62,7 @@ import { appendSessionMentions, workspaceReferenceMentions } from '../conversati
 import { buildSessionAgentMessage } from '../agents/agent-collaboration'
 import { attachPublishedSources, draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, mergeSessionAttachments, publishedAttachmentSources, restoreImageEditBase, restoreSessionAttachments, sessionMessageAttachments } from '../composer/attachments'
 import { attachmentIdentity, reorderAttachments as orderAttachments } from '../conversation/shared/attachment-references'
-import { queuedDraft, useSessionNextTurnQueue, visibleQueueEntries } from '../conversation/next-turn-queue'
+import { assertSessionNextTurnQueueIdle, queuedDraft, useSessionNextTurnQueue, visibleQueueEntries } from '../conversation/next-turn-queue'
 import type { SessionQueueDraft } from '@shared/session-next-turn-api'
 import { ATTACHMENTS_DIRECTORY } from '@shared/attachments'
 import { loadSessionThinkingMode, saveSessionThinkingMode, type SessionThinkingMode } from '../conversation/shared/session-thinking-store'
@@ -89,6 +90,7 @@ import { editResourceBindings, hasNonResourceContent, resourceBindingEdits, rest
 import { sameToolkits, parseSessionToolkits, withToolkitSelection } from '@shared/toolkits'
 import { rememberSessionWorkspace, validSessionWorkspacePath, sessionWorkspaceChoices } from '../workspace/workspace-history'
 import { sessionWorkspacePathKey } from '../workspace/workspace-history'
+import { normalizeProjectPath, PROJECT_PREFERENCES_KEY, readProjectPreferences } from '../projects/project-preferences'
 import { planSessionWorkspaceTransfer, remapSessionWorkspaceDraft, workspaceTransferRelativePath } from '../workspace/workspace-transfer'
 import {
   flushSessionDrafts,
@@ -323,6 +325,7 @@ export function useSessionController() {
   const workspaceSelectionRef = useRef<{ source: string; epoch: number; activeId: string | null } | null>(null)
   const [workspaceSelection, setWorkspaceSelection] = useState<{ source: string; epoch: number; activeId: string | null } | null>(null)
   const workspaceSendRef = useRef(new Set<string>())
+  const workspaceRebindRef = useRef<{ source: string; epoch: number; id: string; revision: number } | null>(null)
   const [historyAttempt, setHistoryAttempt] = useState(0)
   const [toolkitSelectionAttempt, setToolkitSelectionAttempt] = useState(0)
   const retryToolkitSelection = useCallback(() => setToolkitSelectionAttempt(value => value + 1), [])
@@ -735,6 +738,7 @@ export function useSessionController() {
       if (workspaceSendRef.current.has(workspaceSendKey)) return
       workspaceSendRef.current.add(workspaceSendKey)
       try {
+        if (workspaceRebindRef.current?.epoch === epoch && workspaceRebindRef.current.id === task.id) throw new Error('工作区正在切换，请稍后发送。')
         selectedOptions = await optionsFor(task)
         if (base) {
           requireImageEditBaseRoute(selectedOptions.requiredModelKind, selectedOptions.imageGenerationModelRef)
@@ -743,7 +747,11 @@ export function useSessionController() {
         assertEngineSource(epoch)
         if (getSessionState(source).activeTaskId !== task.id) return
         assertBaseCurrent()
-        if (task.workspacePath) await bindSessionWorkspace(task.id, task.workspacePath)
+        const latestWorkspace = getSessionState(source).tasks.find(item => item.id === task.id)?.workspacePath
+        if (latestWorkspace !== task.workspacePath) throw new Error('任务工作区已变化，请核对后重新发送。')
+        if (latestWorkspace) await bindSessionWorkspace(task.id, latestWorkspace)
+        if (getSessionState(source).tasks.find(item => item.id === task.id)?.workspacePath !== task.workspacePath)
+          throw new Error('任务工作区已变化，请核对后重新发送。')
       } finally { workspaceSendRef.current.delete(workspaceSendKey) }
       // Deleting while the binding request is in flight must not let its late
       // continuation send a new first message into the just-deleted session.
@@ -1063,7 +1071,7 @@ export function useSessionController() {
   ])
 
   const createTask = useCallback(
-    async (text?: string, mentions: Mention[] = [], projectPath?: string): Promise<string | undefined> => {
+    async (text?: string, mentions: Mention[] = [], projectPath?: string, draftId?: string): Promise<string | undefined> => {
       flushSessionDrafts(source)
       if (workspaceSelectionRef.current?.epoch === epoch) {
         setError('正在切换工作区，请稍后开始任务。')
@@ -1122,7 +1130,7 @@ export function useSessionController() {
       const initialModel = fromHome ? submissionReference!.value
         : current.homeModelId || canonicalModelId(settings.lastModelId)
       const draft = text ?? ''
-      const id = (fromHome ? current.homeSessionId : null) ?? 'work-' + crypto.randomUUID()
+      const id = (fromHome ? current.homeSessionId : draftId) ?? 'work-' + crypto.randomUUID()
       const now = Date.now()
       const task: SessionTask = {
         id,
@@ -1168,18 +1176,101 @@ export function useSessionController() {
     [source, epoch, settings.lastModelId, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, canonicalModelId, updateMediaSelections]
   )
 
-  const createProjectTask = useCallback(async (path: string): Promise<string | undefined> => {
-    if (epoch !== getEngineSource() || source !== getEngineStorageKey())
+  const moveTaskWorkspace = useCallback(async (id: string, root: string): Promise<void> => {
+    if (!isEngineReady() || epoch !== getEngineSource() || source !== getEngineStorageKey()) throw new Error('引擎连接已变化，请重新拖放会话。')
+    if (workspaceSelectionRef.current?.epoch === epoch || workspaceRebindRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后重试。')
+    if (!validSessionWorkspacePath(root)) throw new Error('请输入有效的绝对目录路径。')
+    const task = getSessionState(source).tasks.find(item => item.id === id)
+    if (!task || task.archived || !task.workspacePath) throw new Error('此会话不在可切换的项目中，请刷新后重试。')
+    if (normalizeProjectPath(task.workspacePath) === normalizeProjectPath(root)) return
+    if (deletingTaskKeysRef.current.has(`${source}\0${id}`) || forkingRef.current || messageActionRef.current?.taskId === id) throw new Error('会话正在处理，请稍后切换工作区。')
+    if (activeId === id) {
+      if (!restored || !isHistoryReady(id) || hasSessionWork(id) || restartPending || pending.length || uploadCountRef.current || stoppingTaskIdsRef.current.has(id))
+        throw new Error('请等待当前会话的执行、审批、上传或历史处理完成后再切换工作区。')
+      if (workspaceSendRef.current.has(JSON.stringify([source, epoch, id])) || pendingStart.current?.source === source && pendingStart.current.id === id)
+        throw new Error('消息正在准备发送，请完成后再切换工作区。')
+    }
+    if (['running', 'waiting'].includes(task.status) || task.activity && ['running', 'waiting'].includes(task.activity.status))
+      throw new Error('会话正在运行或等待审批，完成后才能切换工作区。')
+    const revision = (taskRevisionsRef.current.get(id) ?? 0) + 1
+    taskRevisionsRef.current.set(id, revision)
+    const operation = { source, epoch, id, revision }
+    workspaceRebindRef.current = operation
+    try {
+      await assertSessionNextTurnQueueIdle(id, epoch)
+      if (activeId === id) {
+        const snapshot = await requestOrThrow<ChatRecoverySnapshot>({ method: 'GET', path: '/chat/snapshot', query: { sessionId: id } })
+        if (epoch !== getEngineSource() || workspaceRebindRef.current !== operation) throw new Error('会话或引擎连接已变化，请重新切换工作区。')
+        const recovered = restoreChatSnapshot(snapshot)
+        const activeRun = [...(snapshot.runs ?? []), ...(snapshot.run ? [snapshot.run] : [])].find(run => ['running', 'waiting'].includes(run.status))
+        if (activeRun || recovered.messages.some(message => message.interactions?.some(interaction => interaction.status === 'pending')))
+          throw new Error('会话仍有执行或待审批操作，完成后才能切换工作区。')
+      }
+      if (!isRemoteEngine()) {
+        await allowRoot(root)
+        if (!(await stat(root)).isDirectory) throw new Error('工作区必须是可访问的目录。')
+      }
+      if (workspaceRebindRef.current !== operation) throw new Error('工作区切换已变化，请重新操作。')
+      const binding = await bindSessionWorkspace(id, root, { verifyReceipt: true, rebind: true })
+      if (workspaceRebindRef.current !== operation || epoch !== getEngineSource() || source !== getEngineStorageKey()) throw new Error('会话或引擎连接已变化，请重新核对工作区。')
+      if (isRemoteEngine() && !binding.epoch) throw new Error('引擎未提供工作区绑定版本，请升级引擎后重试。')
+      invalidateSessionFileTarget(id)
+      updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(item => item.id === id && item.workspacePath === task.workspacePath ? { ...item, workspacePath: binding.root } : item) }))
+      rememberSessionWorkspace(source, binding.root)
+      setError(null)
+      if (getSessionState(source).activeTaskId === id) {
+        await resumeStream(id)
+        setHistoryAttempt(attempt => attempt + 1)
+      }
+    } finally {
+      if (workspaceRebindRef.current === operation) workspaceRebindRef.current = null
+    }
+  }, [activeId, epoch, hasSessionWork, isHistoryReady, pending.length, restartPending, restored, resumeStream, source])
+
+  const createWorkspaceTask = useCallback(async (path: string, isCurrentView: () => boolean): Promise<string | undefined> => {
+    const assertCurrent = (): void => {
+      if (!isEngineReady() || epoch !== getEngineSource() || source !== getEngineStorageKey() ||
+        !isCurrentView() || selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId)
+        throw new Error('当前会话或引擎连接已变化，请重新选择工作区。')
+      if (workspaceSelectionRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后重试。')
+      if (uploadCountRef.current) throw new Error('资料仍在上传，请完成后再新建任务。')
+    }
+    assertCurrent()
+    if (!validSessionWorkspacePath(path)) throw new Error('请输入有效的绝对目录路径。')
+    const id = 'work-' + crypto.randomUUID()
+    const remote = isRemoteEngine()
+    if (!remote) {
+      await allowRoot(path)
+      assertCurrent()
+      if (!(await stat(path)).isDirectory) throw new Error('工作区必须是可访问的目录。')
+      assertCurrent()
+    }
+    const binding = await bindSessionWorkspace(id, path, { verifyReceipt: true })
+    assertCurrent()
+    if (remote && !binding.epoch) throw new Error('远端引擎未提供工作区绑定版本，请升级远端引擎后重试。')
+    setError(null)
+    const created = await createTask(undefined, [], binding.root, id)
+    if (created && epoch === getEngineSource() && source === getEngineStorageKey()) rememberSessionWorkspace(source, binding.root)
+    return created
+  }, [activeId, createTask, epoch, selectedView, source])
+
+  const createProjectTask = useCallback(async (path: string, isCurrentView: () => boolean): Promise<string | undefined> => {
+    if (epoch !== getEngineSource() || source !== getEngineStorageKey() || !isCurrentView())
       throw new Error('工作区连接已变化，请重新打开项目菜单。')
+    const key = normalizeProjectPath(path)
+    const preferences = readProjectPreferences(sessionStorageKey(PROJECT_PREFERENCES_KEY, source))
+    if (preferences.archivedPaths.includes(key)) throw new Error('请先恢复项目再新建会话。')
+    const registered = preferences.registeredPaths.find(root => normalizeProjectPath(root) === key)
+    if (registered) return createWorkspaceTask(registered, isCurrentView)
     const project = path && getSessionState(source).tasks.find(task => !task.archived && task.workspacePath &&
-      sessionWorkspacePathKey(task.workspacePath) === sessionWorkspacePathKey(path))
+      normalizeProjectPath(task.workspacePath) === key)
     if (!project || !project.workspacePath)
       throw new Error('此项目已不在当前列表中，请重新选择项目。')
     setError(null)
     // An explicit project starts a fresh unsent draft. Reusing or temporarily
     // rewriting Home would consume its session, attachments, or unsent text.
     return createTask(undefined, [], project.workspacePath)
-  }, [createTask, epoch, source])
+  }, [createTask, createWorkspaceTask, epoch, source])
 
   const forkSessionFromReply = useCallback(
     async (taskId: string, anchor: ConversationForkAnchor): Promise<string> => {
@@ -1336,6 +1427,7 @@ export function useSessionController() {
         throw new Error(result.message || '删除任务失败，请重试')
       }
       const wasActive = getSessionState(source).activeTaskId === id
+      chat.turnOutputRecorder.deleteSession(source, id).catch(() => {})
       removeSessionTask(source, id)
       const deletedScope = nextStepScopeKey(source, id, epoch)
       observedRunningRecommendationsRef.current.delete(deletedScope)
@@ -1943,6 +2035,8 @@ export function useSessionController() {
   const respond = useCallback(
     async (requestId: string, values: string[]): Promise<void> => {
       if (!activeTask || !restored) return
+      if (workspaceRebindRef.current?.epoch === epoch && workspaceRebindRef.current.id === activeTask.id)
+        throw new Error('工作区正在切换，请稍后再处理此请求。')
       assertTaskNotArchived(source, activeTask.id)
       invalidateStatusProbe(activeTask.id)
       setError(null)
@@ -1955,7 +2049,7 @@ export function useSessionController() {
         throw cause
       }
     },
-    [activeTask, restored, chatRespond, optionsFor, optionsWithWorkspaceBinding, source]
+    [activeTask, restored, chatRespond, optionsFor, optionsWithWorkspaceBinding, source, epoch]
   )
 
   const assertPendingResponse = useCallback((requestId: string, runId: string): void => {
@@ -2466,6 +2560,8 @@ export function useSessionController() {
     get homeDraft() { return getSessionDraft(source, null).text },
     get draft() { return getSessionDraft(source, activeId).text },
     attachments: activeTask?.attachments ?? state.homeAttachments,
+    messages,
+    turnOutputRecorder: chat.turnOutputRecorder,
     sources: activeTask?.sources ?? state.homeSources,
     workspacePath: activeTask ? activeTask.workspacePath : state.homeWorkspacePath,
     agentId,
@@ -2494,7 +2590,6 @@ export function useSessionController() {
     setMediaDelegate,
     mediaScopeKey: currentMediaScopeKey,
     models,
-    messages,
     commandJobs: restored || previewReady ? chat.commandJobs.filter(job => job.sessionId === activeId) : [],
     // Match the transcript scope before showing lifetime totals from useChat.
     sessionUsage: restored || previewReady ? chat.sessionUsage : null,
@@ -2554,6 +2649,7 @@ export function useSessionController() {
     historyError: activeId ? chat.historyError : null,
     createTask,
     createProjectTask,
+    createWorkspaceTask,
     forkSessionFromReply,
     forking,
     forkIndex,
@@ -2583,6 +2679,7 @@ export function useSessionController() {
     chooseWorkspace,
     clearWorkspace,
     selectWorkspace,
+    moveTaskWorkspace,
     addFiles,
     addImage,
     setCanvasImageEditBase,

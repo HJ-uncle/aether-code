@@ -139,10 +139,18 @@ function ModelDetails({ model }: { model: EngineModel }): JSX.Element {
   const capabilities = { ...model.capabilities, ...model.resolvedCapabilities }
   const configuredWindow = positiveNumber(capabilities.contextWindow)
   const effectiveWindow = positiveNumber(model.effectiveContextWindow)
+  const maxOutput = positiveNumber(capabilities.maxOutputTokens)
   const facts: Array<[string, string]> = []
   const tokens = (value: number): string => `${value.toLocaleString('en-US')} tokens`
   if (effectiveWindow) facts.push([configuredWindow === effectiveWindow ? '上下文' : '有效上下文', tokens(effectiveWindow)])
   if (configuredWindow && configuredWindow !== effectiveWindow) facts.push([effectiveWindow ? '模型上下文' : '上下文', tokens(configuredWindow)])
+  if (maxOutput) facts.push(['最大输出', tokens(maxOutput)])
+  if (typeof capabilities.defaultTemperature === 'number' && Number.isFinite(capabilities.defaultTemperature)) {
+    facts.push(['默认温度', String(capabilities.defaultTemperature)])
+  }
+  if (capabilities.defaultReasoningEffort) {
+    facts.push(['默认思考强度', { low: '低', medium: '中', high: '高' }[capabilities.defaultReasoningEffort]])
+  }
   if (model.apiFormat) facts.push(['接口格式', { auto: '自动识别', openai: 'OpenAI 兼容', anthropic: 'Anthropic', 'openai-responses': 'OpenAI Responses' }[model.apiFormat]])
   if (model.version?.trim()) facts.push(['版本', model.version.trim()])
   return <div className="model-picker-detail">

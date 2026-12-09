@@ -1,7 +1,6 @@
 import { createGitStore, type GitStore } from './git-store-instance'
 import { captureSessionGitTarget } from './git-target'
 import { getEngineSource, sessionStorageKey } from '../engine/source'
-import { bindSessionWorkspace } from '../workspace/fs-client'
 
 interface Entry {
   store: GitStore
@@ -32,7 +31,6 @@ export function sessionGitStoreFor(
     identity: () => JSON.stringify([getEngineSource(), sessionId, cwd, repositoryPath]),
     captureTarget: async () => {
       if (source !== getEngineSource()) throw new Error('Git 连接已变化，请在当前任务重试')
-      if (cwd) await bindSessionWorkspace(sessionId, cwd)
       if (source !== getEngineSource()) throw new Error('Git 连接已变化，请在当前任务重试')
       // The authenticated binding is authoritative; the saved directory is a
       // recovery hint and can differ from the engine's scratch workspace.

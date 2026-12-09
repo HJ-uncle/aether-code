@@ -115,6 +115,51 @@
   <p><code>openai-responses</code> 不在手工「添加模型」表单中提供。若上游服务或 Codex 使用 Responses 协议，请点击「设置 → 工作区 → 模型 → 导入网关」，通过原生网关 JSON 或 Codex <code>config.toml</code> 导入（详见<a href="models-gateway.html">网关与 Codex 批量导入</a>）。</p>
 </div>
 
+<h2 id="chat-capabilities-and-params">对话模型能力开关与运行参数</h2>
+<p>在「添加模型 / 编辑模型 → 能力与运行参数」中，普通对话模型与网关导入的对话模型均可单独配置以下能力开关和默认运行参数，保存后<strong>立即生效</strong>：</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>界面字段</th>
+      <th>可选值与范围</th>
+      <th>运行时行为与优先级</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>能力开关（4 项）</td>
+      <td>默认 / 开启 / 关闭</td>
+      <td>覆盖 <code>vision</code>（图片输入）、<code>thinking</code>（思考模式）、<code>toolCalling</code>（工具调用）与 <code>streamUsage</code>（流式用量统计）。关闭 <code>toolCalling</code> 后不再向该模型下发工具定义；关闭 <code>streamUsage</code> 可兼容拒收 <code>stream_options</code> 的代理。</td>
+    </tr>
+    <tr>
+      <td>上下文窗口</td>
+      <td>正数（单位 <code>K</code>）</td>
+      <td><code>1 K = 1000 token</code>，留空恢复自动识别；用于请求预算与压缩，不扩大上游真实容量。</td>
+    </tr>
+    <tr>
+      <td>单次最大输出</td>
+      <td>正整数 token<br>（1–10,000,000）</td>
+      <td>留空时不强行限制输出长度（Responses 等协议省略 <code>max_output_tokens</code>）；填写后按此上限发送。</td>
+    </tr>
+    <tr>
+      <td>默认温度</td>
+      <td><code>0</code> 至 <code>2</code></td>
+      <td>留空跟随模型默认；优先级为代理显式温度 &gt; 模型默认温度 &gt; 适配层默认。不支持温度的推理模型与原生思考模式会自动忽略。</td>
+    </tr>
+    <tr>
+      <td>默认思考强度</td>
+      <td>自动 / 低 / 中 / 高</td>
+      <td>仅在模型支持且开启思考、本轮未手动切换思考档位时生效（高于全局 <code>REASONING_EFFORT</code>）。</td>
+    </tr>
+    <tr>
+      <td>附加请求参数<br>（JSON）</td>
+      <td>JSON 对象<br>≤ 32 键、≤ 16 KiB</td>
+      <td>透传非敏感扩展字段（如 <code>top_p</code>）；禁止覆盖 <code>api_key</code>、<code>authorization</code>、<code>model</code>、<code>messages</code>、<code>input</code>、<code>stream</code>、<code>tools</code>、<code>system</code>、<code>instructions</code> 等保留键。</td>
+    </tr>
+  </tbody>
+</table>
+
 <h2 id="media-protocols">图像、视频与音频协议</h2>
 <p>添加多模态模型时，表单会根据所选「模型类型」展示对应的协议与认证控件：</p>
 
@@ -169,7 +214,8 @@
 
 <div class="callout">
   <p class="callout__title">媒体模型测试连接不产生生成计费</p>
-  <p>手工模型可在添加/编辑表单底部点「测试连接」，网关模型可直接在列表行点「测试连接」。图像、视频与音频模型仅做只读连通性探测（如校验认证或拉取音色列表），<strong>不会触发</strong>生成计费；对话模型测试会发送一条短测试消息，可能产生少量费用。设置媒体默认槽位见<a href="models-overview.html#media-slots">五项媒体委派槽位</a>。</p>
+  <p>手工模型可在添加/编辑表单底部点「测试连接」，网关模型可直接在列表行点「测试连接」。图像、视频与音频模型仅做只读连通性探测（如校验认证或拉取音色列表），<strong>不会触发</strong>生成计费；对话模型会发送短流式请求，可能产生少量费用。设置媒体默认槽位见<a href="models-overview.html#media-slots">五项媒体委派槽位</a>。</p>
+  <p>对话模型使用所选连接的地址、模型 ID、协议、凭据和请求头，收到有效文本且流正常结束才通过；空白正文、断流或回复被截断均判为失败。工具调用兼容性需在工作台另行验证。</p>
 </div>
 
 <h2 id="credentials-and-uniqueness">唯一性、密钥与地址变更</h2>

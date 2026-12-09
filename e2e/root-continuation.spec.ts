@@ -10,7 +10,9 @@ import { NextTurnQueueMutationService } from '../src/main/next-turn-queue-servic
 import type { NextTurnQueueEnvelope, NextTurnQueueScope, QueueContinuationTarget } from '../src/shared/next-turn-queue'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatMessage } from '../src/renderer/src/core/engine/useChat'
-import { applyRootRun, mergeRootRun } from '../src/renderer/src/core/engine/root-run-state'
+import { applyRootRun, mergeRootRun, normalizeRootRun } from '../src/renderer/src/core/engine/root-run-state'
+import { isDeferredTool, isNotExecutedTool, toolStatusLabel } from '../src/renderer/src/core/engine/subagent-state'
+import { sessionToolFeedback } from '../src/renderer/src/features/conversation/tool-feedback'
 import { reducePayload } from '../src/renderer/src/core/engine/chat-payload'
 import { sessionMessageTimeline } from '../src/renderer/src/features/conversation/message-timeline'
 import { replayMessages } from '../src/renderer/src/core/engine/chat-history'
@@ -167,10 +169,37 @@ test('permission decisions without a tool result retain their interrupted or rej
   const decision = (status: RootRun['status'], output: string): RootRun => ({ ...initial(), assistantMessageId: 'assistant', status, version: 5,
     pending: [{ requestId: 'permission', toolCallId: 'command', toolName: 'execute_cmd', kind: 'permission', args: {}, status: 'answered', output }] })
   expect(applyRootRun([message], decision('running', 'rejected'))[0].tools[0]).toMatchObject({ state: 'cancelled', result: 'rejected' })
-  expect(applyRootRun([message], decision('cancelled', 'approved'))[0].tools[0]).toMatchObject({ state: 'interrupted', result: 'approved' })
+  expect(applyRootRun([message], decision('cancelled', 'approved'))[0].tools[0]).toMatchObject({ state: 'cancelled', result: 'approved' })
   const running = { ...message, tools: [{ ...message.tools[0], state: 'running' as const }] }
   expect(applyRootRun([running], { ...initial(), status: 'cancelled', version: 5 })[0].tools[0]).toMatchObject({ state: 'cancelled', error: '工具未报告最终结果' })
   expect(applyRootRun([running], { ...initial(), status: 'interrupted', version: 5 })[0].tools[0]).toMatchObject({ state: 'interrupted', error: '工具未报告最终结果' })
+})
+
+test('deferred siblings restore in place and settle as not executed without becoming interruptions', () => {
+  const message: ChatMessage = { id: 'assistant', role: 'assistant', content: '', thinking: '', status: 'waiting', createdAt: 1,
+    runId: 'root', conversationId: 'turn', tools: [{ id: 'later', name: 'execute_cmd', args: { original: true }, state: 'unknown' }],
+    items: [{ kind: 'tool', id: 'later' }] }
+  const run: RootRun = { ...initial(), assistantMessageId: 'assistant', status: 'waiting', deferredToolCallIds: ['later'], pending: [], version: 4 }
+  const waiting = applyRootRun([message], run)
+  expect(waiting[0].tools[0]).toMatchObject({ state: 'waiting', metadata: { deferred: true, waitingReason: 'batch_waiting' } })
+  expect(isDeferredTool(waiting[0].tools[0])).toBe(true)
+  expect(toolStatusLabel(waiting[0].tools[0])).toBe('待继续')
+  expect(sessionToolFeedback(waiting[0].tools[0])).toMatchObject({ kind: 'deferred', label: '待继续' })
+  const received = reducePayload(waiting[0], { toolResult: { toolCallId: 'later', status: 'waiting', finishedAt: 99,
+    metadata: { status: 'waiting', deferred: true, waitingReason: 'batch_waiting' } } })
+  expect(received.tools[0].finishedAt).toBeUndefined()
+  const started = reducePayload(received, { toolStart: { id: 'later', name: 'execute_cmd', args: { original: true } } })
+  expect(started.tools).toHaveLength(1)
+  expect(started.tools[0]).toMatchObject({ state: 'running', finishedAt: undefined, error: undefined })
+  expect(started.tools[0].metadata).not.toMatchObject({ deferred: true, waitingReason: 'batch_waiting' })
+  for (const status of ['cancelled', 'succeeded', 'failed', 'interrupted'] as const) {
+    expect(applyRootRun(waiting, { ...run, status, version: 5 })[0].tools[0]).toMatchObject({ state: 'cancelled',
+      metadata: { notExecuted: true, notExecutedReason: status === 'cancelled' ? 'run_cancelled' : 'run_ended' } })
+    expect(isNotExecutedTool(applyRootRun(waiting, { ...run, status, version: 5 })[0].tools[0])).toBe(true)
+    expect(toolStatusLabel(applyRootRun(waiting, { ...run, status, version: 5 })[0].tools[0])).toBe('未执行')
+    expect(sessionToolFeedback(applyRootRun(waiting, { ...run, status, version: 5 })[0].tools[0])).toMatchObject({ kind: 'not-executed', label: '未执行' })
+  }
+  expect(normalizeRootRun({ ...run, deferredToolCallIds: ['later', 7] })?.deferredToolCallIds).toBeUndefined()
 })
 
 test('multi-pending SSE frames accumulate all interactions and keep approved tools waiting until siblings finish', () => {

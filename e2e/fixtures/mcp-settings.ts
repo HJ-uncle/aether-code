@@ -77,10 +77,11 @@ export class McpSettingsFixture {
       const sessionHistory = sessionRun ? history : []
       if (path === '/api/v1/workspace/directory') this.workspaceReads.push(sessionId)
       if (path.startsWith('/api/v1/mcp/')) {
-        this.requests.push({ method, path, query: Object.fromEntries(url.searchParams), body })
-        if (url.searchParams.get('path') !== mcpSettingsWorkspace &&
-          !(method === 'GET' && path === '/api/v1/mcp/servers' && !url.searchParams.has('path')))
-          throw new Error('MCP request lost the selected remote workspace')
+        const query = Object.fromEntries(url.searchParams)
+        this.requests.push({ method, path, query, body })
+        if (query.path !== undefined || query.sessionId !== mcpSettingsTask.id ||
+          query.workspaceRoot !== mcpSettingsWorkspace || query.bindingEpoch !== 'mcp-settings')
+          throw new Error('MCP request lost the selected session workspace binding')
         const scope = url.searchParams.get('scope') ?? 'project'
         if (!['project', 'global'].includes(scope)) throw new Error('Unexpected MCP scope')
         if (path === '/api/v1/mcp/config/export' && method === 'GET') {

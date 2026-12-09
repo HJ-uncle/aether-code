@@ -65,6 +65,8 @@ import { usePublishServiceTrayContext } from '@renderer/features/services/tray-c
 import { publishApplicationMenu, type ApplicationMenuState } from './application-menu-state'
 import { useSessionTaskActions } from '../features/sessions/useSessionTaskActions'
 import { PromptDialog } from '../ui/PromptDialog'
+import { pickFolder } from '@renderer/core/workspace/fs-client'
+import { WorkspacePathDialog } from '../features/workspace/WorkspacePathDialog'
 import { readProjectPreferences, patchProjectPreferences, normalizeProjectPath, projectDisplayName, buildProjectGroups } from '../features/projects/project-preferences'
 import { openExternalSessionPathResource } from '../features/workspace/resource-store'
 import { confirmDialog } from '../ui/ConfirmDialog'
@@ -124,6 +126,18 @@ export function ApplicationView(): JSX.Element {
   const [compactNavigation, setCompactNavigation] = useState(window.innerWidth <= 1160)
   const [singlePane, setSinglePane] = useState(window.innerWidth <= 990)
   const [navigationOpen, setNavigationOpen] = useState(false)
+  const conversationActive = !singlePane || !view.workspace || view.pane === 'conversation'
+  const workspaceOpenScope = useMemo(() => ({ page: view.page, taskId: task?.id, epoch: browserSource,
+    source: controller.draftSource, conversationActive }), [view.page, task?.id, browserSource, controller.draftSource, conversationActive])
+  type WorkspaceOpenRequest = { id: number; scope: typeof workspaceOpenScope }
+  const [workspaceDialog, setWorkspaceDialog] = useState<WorkspaceOpenRequest | null>(null)
+  const workspaceOpenScopeRef = useRef<typeof workspaceOpenScope | null>(null)
+  const openingWorkspace = useRef<WorkspaceOpenRequest | null>(null)
+  const workspaceOpenSequence = useRef(0)
+  useLayoutEffect(() => {
+    workspaceOpenScopeRef.current = workspaceOpenScope
+    return () => { workspaceOpenScopeRef.current = null; openingWorkspace.current = null }
+  }, [workspaceOpenScope])
   const set = useCallback((patch: Partial<ViewState>): void => {
     if (patch.tab) selectWorkspaceTab(patch.tab)
     setView(previous => ({ ...previous, ...patch }))
@@ -383,14 +397,46 @@ export function ApplicationView(): JSX.Element {
     setSearch('')
     setFilter('all')
   }, [set, controller.showHome])
-  const newProjectTask = useCallback(async (path: string): Promise<void> => {
-    const id = await controller.createProjectTask(path)
-    if (!id) throw new Error('资料仍在上传，请完成后再新建任务。')
+  const revealWorkspaceTask = useCallback((id: string, origin: typeof workspaceOpenScope): void => {
+    if (origin.epoch !== getEngineSource() || origin.source !== getEngineStorageKey() ||
+      workspaceOpenScopeRef.current?.page !== origin.page || getSessionState(origin.source).activeTaskId !== id) return
     setNavigationOpen(false)
     set({ page: 'home', pane: 'conversation', workspace: false })
     setSearch('')
     setFilter('all')
-  }, [set, controller.createProjectTask])
+  }, [set])
+  const newProjectTask = useCallback(async (path: string): Promise<void> => {
+    const scope = workspaceOpenScopeRef.current
+    if (!scope) return
+    const id = await controller.createProjectTask(path, () => workspaceOpenScopeRef.current === scope)
+    if (!id) throw new Error('暂时无法新建会话，请稍后重试。')
+    revealWorkspaceTask(id, scope)
+  }, [controller.createProjectTask, revealWorkspaceTask])
+  const confirmWorkspaceOpen = useCallback(async (request: WorkspaceOpenRequest, path: string): Promise<void> => {
+    const current = (): boolean => openingWorkspace.current === request && workspaceOpenScopeRef.current === request.scope
+    if (!current()) return
+    const id = await controller.createWorkspaceTask(path, current)
+    if (!id) throw new Error('暂时无法新建会话，请稍后重试。')
+    revealWorkspaceTask(id, request.scope)
+  }, [controller.createWorkspaceTask, revealWorkspaceTask])
+  const openNewWorkspace = useCallback((): void => {
+    const scope = workspaceOpenScopeRef.current
+    if (!scope || scope.page !== 'home' || !scope.taskId || !scope.conversationActive ||
+      (!controller.remote && openingWorkspace.current) || !isEngineReady() ||
+      scope.epoch !== getEngineSource() || scope.source !== getEngineStorageKey()) return
+    const request = { id: ++workspaceOpenSequence.current, scope }
+    openingWorkspace.current = request
+    if (controller.remote) { setWorkspaceDialog(request); return }
+    void (async () => {
+      const path = await pickFolder()
+      if (path) await confirmWorkspaceOpen(request, path)
+    })().catch((cause: unknown) => {
+      if (openingWorkspace.current === request && scope.epoch === getEngineSource())
+        toast.error(cause instanceof Error ? cause.message : '未能打开工作区，请重试。')
+    }).finally(() => {
+      if (openingWorkspace.current === request) openingWorkspace.current = null
+    })
+  }, [confirmWorkspaceOpen, controller.remote])
   useEffect(() => subscribeAutomationEditor(jobId => {
     setAutomationRequest({ jobId, revision: ++automationRequestRevision.current })
     setNavigationOpen(false)
@@ -587,7 +633,10 @@ export function ApplicationView(): JSX.Element {
     hasSources: Boolean(task?.sources.length), hasArtifacts: controller.artifacts.length > 0,
     hasSubagents: Boolean(controller.publishedFixedChildren), hasTerminals: view.workspace && view.tab === 'terminal',
     conversationSelected: conversationSelectMode, tasks: controller.tasks, taskActions: task ? taskMenuActions.items : [], project,
-    onPage: navigate, onNewTask: newTask, onNewProjectTask: newProjectTask, onOpenTask: openTask, onOpenConversation: openConversation,
+    onPage: navigate, onNewTask: newTask, onOpenTask: openTask, onOpenConversation: openConversation,
+    onNewProjectTask: path => { void newProjectTask(path).catch((cause: unknown) => {
+      toast.error(cause instanceof Error ? cause.message : '暂时无法新建会话，请稍后重试。')
+    }) },
     onWorkspace: openWorkspace, onWorkspaceOverview: openWorkspaceOverview,
     onConversation: () => set({ page: 'home', pane: 'conversation' }), onToggleNavigation: () => compactNavigation ? setNavigationOpen(!navigationOpen) : set({ collapsed: !view.collapsed }),
     onSelectConversation: () => conversationSelectionToggle.current?.(),
@@ -764,6 +813,7 @@ export function ApplicationView(): JSX.Element {
           selectedTaskId={view.page === 'home' ? task?.id ?? null : null}
           visible={compactNavigation ? navigationOpen : !view.collapsed} onOpen={openTask}
           onCreateTask={path => path ? newProjectTask(path) : newTask()}
+          onMoveTask={controller.moveTaskWorkspace}
           projectPreferencesKey={sessionStorageKey('aether.work.projects.v1', getEngineStorageKey())} />
         <div className="work-sidebar__bottom">
           <button
@@ -918,13 +968,14 @@ export function ApplicationView(): JSX.Element {
                 <Conversation
                   key={`${getEngineSource()}:${task.id}`}
                   controller={controller}
-                  active={!singlePane || !view.workspace || view.pane === 'conversation'}
+                  active={conversationActive}
                   openActivity={openActivity}
                   activitySelection={activitySelection?.taskId === task.id ? activitySelection : null}
                   onActivityRevealed={acknowledgeActivityReveal}
                   messageReveal={messageReveal?.taskId === task.id ? messageReveal : null}
                   onMessageRevealed={acknowledgeMessageReveal}
                   onOpenTask={openTask}
+                  onNewWorkspace={openNewWorkspace}
                   openChange={openChange}
                   openArtifact={openArtifact}
                   onOpenArtifacts={openSessionArtifacts}
@@ -987,7 +1038,7 @@ export function ApplicationView(): JSX.Element {
         ) : view.page === 'projects' ? (
           <Projects key={getEngineStorageKey()} source={getEngineStorageKey()}
             tasks={controller.tasks} ready={controller.ready} controller={controller} onOpenTask={openTask} onNewTask={newProjectTask}
-            remote={controller.remote} uploading={controller.uploading} />
+            remote={controller.remote} uploading={controller.uploading} workspaceHistory={controller.workspaceHistory} />
         ) : view.page === 'monitor' ? (
           <EngineMonitorView tasks={controller.tasks} />
         ) : view.page === 'plugins' ? (
@@ -1027,6 +1078,12 @@ export function ApplicationView(): JSX.Element {
     </CanvasSessionProvider>
     </ToolImageGalleryProvider></ImageConversationProvider>
     {menuDialogsHost}
+    {workspaceDialog?.scope === workspaceOpenScope && controller.ready && <WorkspacePathDialog
+      key={workspaceDialog.id} action="打开新工作区" history={controller.workspaceHistory}
+      onConfirm={path => confirmWorkspaceOpen(workspaceDialog, path)} onClose={() => {
+        if (openingWorkspace.current === workspaceDialog) openingWorkspace.current = null
+        setWorkspaceDialog(previous => previous === workspaceDialog ? null : previous)
+      }} />}
     </>
   )
 }

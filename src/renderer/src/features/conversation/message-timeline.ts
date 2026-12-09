@@ -215,7 +215,7 @@ function projectPathTarget(value: string, workspacePath?: string | null): string
 
 /** Show recognizable work targets without flashing partial JSON during argument streaming. */
 export function sessionToolTarget(tool: ToolActivity, workspacePath?: string | null, full = false): string {
-  if (tool.name === 'subagent_wait') return subagentWaitSummary(tool.args)
+  if (tool.name === 'subagent_wait' || tool.name === 'subagent_cancel') return subagentWaitSummary(tool.args)
   // The executable alone is often only cmd.exe or PowerShell. The invocation
   // keeps its separate argv so readers can identify what actually ran.
   const invocation = tool.commandJob ? commandJobInvocation(tool.commandJob)

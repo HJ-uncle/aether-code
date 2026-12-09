@@ -84,6 +84,17 @@ test('ordinary successful codegraph exports keep the operation as well as the pa
   expect(exported).toContain('status · .（成功）')
 })
 
+test('subagent_start exports structured child details instead of falling back to raw diagnostics', () => {
+  const startedRun = toSubagentView(run({ resultSummary: '已核对两个模块。', durationMs: 2500 }))
+  const exported = serializeMessages([{
+    id: 'msg-start', role: 'assistant', content: '', thinking: '', items: [], status: 'done', createdAt: 1,
+    tools: [{ id: 'dispatch-start', name: 'subagent_start', args: JSON.stringify({ task: '核对接口' }), result: '', state: 'done', subagent: startedRun }]
+  }])
+  expect(exported).toContain('目标任务：核对接口')
+  expect(exported).toContain('已核对两个模块。')
+  expect(exported).toContain('耗时：2.5s')
+})
+
 test('page parser preserves exact UTF-8 ranges, empty results and final versus partial output', () => {
   const expected = { runId: 'child-run', resultRef: ref, resultHash: hash, offset: 0, limitBytes: 8, totalBytes: 10, kind: 'partial' as const }
   const page = { ...expected, encoding: 'utf8', resultKind: 'partial', text: '记忆', hasMore: true, nextOffset: 6 }

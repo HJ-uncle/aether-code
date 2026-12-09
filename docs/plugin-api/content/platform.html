@@ -387,7 +387,7 @@ const run = await $AE.agents.stream({ modelId, task: '审查需求并汇总结�
 <p>开发者可用 <code>mcpServerIds</code> 显式挂载外部 MCP，或用 <code>customTools</code> 挂载本插件声明的工具。这些是开发者选择的扩展，参数与执行仍按各自权限校验。</p>
 <h4 id="engine-tool-catalogue">六类内置工具 · 35 个</h4>
 <p>以下为插件 Agent 的完整内置范围。<code>engine.tools</code> 授权后按需加载，用户仍可逐项禁用。工具目录以 <code>agents.tools()</code> 返回的实际状态为准；主会话 Agent 的工具配置与本表不同。</p>
-<p>已授权、未禁用工具且未挂载扩展的新任务，首轮向模型提供 18 个工具定义；其余通过 <code>load_tools</code> 按需加载。续跑历史、禁用设置与显式扩展会影响本轮实际定义数量。</p>
+<p>已授权、未禁用工具且未挂载扩展的新任务，首轮向模型提供 17 个工具定义；其余通过 <code>load_tools</code> 按需加载。续跑历史、禁用设置与显式扩展会影响本轮实际定义数量。</p>
 <table><thead><tr><th>类别</th><th>工具名称</th></tr></thead><tbody>
 <tr><td>文件</td><td><code>read_file</code>、<code>write_file</code>、<code>edit_file</code>、<code>list_files</code>、<code>delete_file</code>、<code>create_dir</code></td></tr>
 <tr><td>命令</td><td><code>execute_cmd</code>、<code>command_output</code>、<code>wait_command</code>、<code>wait_commands</code>、<code>cancel_command</code></td></tr>

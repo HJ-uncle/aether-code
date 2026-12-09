@@ -261,6 +261,14 @@
   --git-ref-remote: #b180d7;
   --git-ref-tag: #e2c08d;
 
+  /* 引擎监控趋势线：六条曲线需要彼此可辨，且在深色底上保持同亮度档。 */
+  --monitor-cpu: #4b95f1;
+  --monitor-memory: #bf5af2;
+  --monitor-read: #59c2d6;
+  --monitor-write: #ff9f0a;
+  --monitor-loop: #32d74b;
+  --monitor-heartbeat: #32d74b;
+
   /* 安全/不可用表面：用于禁用态、只读区、代码块底 */
   --bg-inset: rgba(0, 0, 0, 0.22);
 
@@ -451,6 +459,14 @@
   --git-ref-head: #0969da;
   --git-ref-remote: #8250df;
   --git-ref-tag: #9a6700;
+
+  /* 引擎监控趋势线的浅色版本：浅底上需要压深一档才有足够对比。 */
+  --monitor-cpu: #0071e3;
+  --monitor-memory: #8944ab;
+  --monitor-read: #0a7ea4;
+  --monitor-write: #c76a00;
+  --monitor-loop: #1a7f37;
+  --monitor-heartbeat: #1a7f37;
 
   --bg-inset: rgba(0, 0, 0, 0.05);
 

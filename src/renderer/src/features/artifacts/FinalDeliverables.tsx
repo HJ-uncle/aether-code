@@ -18,6 +18,7 @@ import { useDocumentContextMenu, type DocumentMenuOptions } from '@renderer/core
 export interface FinalDeliverablesProps {
   result: FinalResult
   active?: boolean
+  live?: boolean
   onOpenItem?: (result: FinalResult, item: FinalResultItem) => void
 }
 
@@ -40,21 +41,35 @@ function toStreamMediaAsset(result: FinalResult, item: FinalResultItem, kind: 'v
   }
 }
 
-export function FinalDeliverables({ result, active = true, onOpenItem }: FinalDeliverablesProps): JSX.Element | null {
+function StreamMediaGallery({ result, items, active }: { result: FinalResult; items: FinalResultItem[]; active: boolean }): JSX.Element | null {
+  const [selectedId, setSelectedId] = useState<string>()
+  const latest = items.at(-1)
+  const item = items.find(candidate => candidate.assetId === selectedId) ?? latest
+  if (!item || !latest) return null
+  const kind = streamMediaDeliverableKind(item)!
+  return <div className="work-final-deliverables__media" data-final-result-item={item.id}>
+    {active ? <MediaAssetPlayer key={item.mediaAssetId} sessionId={result.sessionId} asset={toStreamMediaAsset(result, item, kind)} /> : null}
+    {items.length > 1 ? <details>
+      <summary>音视频 {items.length} 项</summary>
+      <div role="group" aria-label="切换音视频">
+        {items.map(candidate => <button key={candidate.assetId} type="button" aria-pressed={item.assetId === candidate.assetId}
+          onClick={() => setSelectedId(candidate === latest ? undefined : candidate.assetId)}>{candidate.name}</button>)}
+      </div>
+    </details> : null}
+  </div>
+}
+
+export function FinalDeliverables({ result, active = true, live = false, onOpenItem }: FinalDeliverablesProps): JSX.Element | null {
   const images = result.items.filter(item => isGeneratedImageOutput(result, item))
   const streamMedia = result.items.filter(item => !isGeneratedImageOutput(result, item) && Boolean(streamMediaDeliverableKind(item)))
-  const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && !streamMediaDeliverableKind(item) && (item.kind === 'file' || isOfficeDocument(item) || publishedMediaFormat(item)))
+  const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && !streamMediaDeliverableKind(item) && (isOfficeDocument(item) || publishedMediaFormat(item)))
   if (!images.length && !streamMedia.length && !files.length) return null
-  return <section className="work-final-deliverables" aria-label="最终交付物" data-final-result-session={result.sessionId} data-final-result-run={result.runId}>
+  return <section className="work-final-deliverables" aria-label="最终交付物" data-final-result-session={result.sessionId} data-final-result-run={result.runId} data-live-media={live && (images.length > 0 || streamMedia.length > 0) ? [...images, ...streamMedia].map(item => item.assetId).join(' ') : undefined}>
     <div className="work-final-deliverables__grid">
       {images.length ? <GeneratedImageGallery key={JSON.stringify([result.sessionId, result.runId])}
         result={result} items={images} active={active} /> : null}
-      {streamMedia.map(item => {
-        const kind = streamMediaDeliverableKind(item)!
-        return <div key={JSON.stringify([result.sessionId, result.runId, item.id, item.mediaAssetId])} className="work-final-deliverables__media" data-final-result-item={item.id}>
-          <MediaAssetPlayer sessionId={result.sessionId} asset={toStreamMediaAsset(result, item, kind)} />
-        </div>
-      })}
+      {streamMedia.length ? <StreamMediaGallery key={JSON.stringify([result.sessionId, result.runId])}
+        result={result} items={streamMedia} active={active} /> : null}
       {files.map(item => <FinalDeliverable key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
         result={result} item={item} active={active} onOpenItem={onOpenItem} />)}
     </div>

@@ -9,11 +9,14 @@ import type { RootRun } from '../src/shared/root-run'
 import type { CommandJobSnapshot } from '../src/shared/command-job'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
+import type { SessionState } from '../src/renderer/src/features/sessions/state'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'composer-context-token', model = 'composer-context-model', now = Date.now() - 10_000
 const taskA = 'work-composer-a', taskB = 'work-composer-b', taskHeld = 'work-composer-held'
 const taskDraft = 'work-composer-draft', draftRoot = '/remote/chosen-draft-workspace'
+const recoveryRoot = '/remote/recovery-project', unavailableRoot = '/remote/unavailable-project'
+const oldDraft = '保留在原会话的未发送草稿'
 const staleRoot = 'D:/stale-local-selection/not-the-remote-workspace'
 const actualRoot = `/remote/actual-project/${'很长的项目工作区目录名-'.repeat(12)}final-project`
 const roots = new Map([[taskA, actualRoot], [taskB, '/remote/actual-task-b'], [taskHeld, '/remote/late-task-path']])
@@ -27,6 +30,12 @@ const usage = { currentPromptTokens: 113_300, contextWindow: 256_000, promptToke
 let codeBootstrapSession: string | undefined
 let held: { response: ServerResponse; body: string } | undefined, holdDirectory = false
 let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = ''
+let workspaceUnavailable = false
+let holdNewWorkspace = false
+let heldWorkspaceOpen: { response: ServerResponse; body: string } | undefined
+const isRecoveryBinding = (sessionId: string, path: string, profile: string): boolean =>
+  profile === 'general' && /^work-[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(sessionId) &&
+  [draftRoot, recoveryRoot, unavailableRoot].includes(path)
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const runs = new Map<string, RootRun>([...roots.keys()].map(id => [id, {
   schemaVersion: 1, runId: `root-${id}`, sessionId: id, turnId: `turn-${id}`, userMessageId: `user-${id}`,
@@ -63,6 +72,11 @@ function releaseDirectory(): void {
   held?.response.end(held.body)
   held = undefined
 }
+function releaseWorkspaceOpen(): void {
+  holdNewWorkspace = false
+  heldWorkspaceOpen?.response.end(heldWorkspaceOpen.body)
+  heldWorkspaceOpen = undefined
+}
 const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname
   const id = url.searchParams.get('sessionId') ?? '', run = runs.get(id), rows = history(id)
@@ -86,6 +100,22 @@ const server = createServer((request, response) => { void (async () => {
       (codeBootstrapSession ? sessionId === codeBootstrapSession && (profile === 'code' || profile === 'general')
         : profile === 'code' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(sessionId))
     bindings.push({ sessionId, workspaceRoot, profile, bootstrap })
+    if (sessionId.startsWith('work-home-') && workspaceRoot === draftRoot) {
+      roots.set(sessionId, workspaceRoot)
+      response.end(envelope({ workspaceRoot })); return
+    }
+    if (isRecoveryBinding(sessionId, workspaceRoot, profile)) {
+      if (workspaceRoot === unavailableRoot) {
+        response.writeHead(403).end(JSON.stringify({ code: 403, message: '所选目录暂不可用', data: null })); return
+      }
+      roots.set(sessionId, workspaceRoot)
+      const reply = envelope({ workspaceRoot, bindingEpoch: `binding-${sessionId}` })
+      if (holdNewWorkspace) {
+        if (heldWorkspaceOpen) throw new Error('Expected only one pending workspace open')
+        heldWorkspaceOpen = { response, body: reply }; return
+      }
+      response.end(reply); return
+    }
     if (bootstrap) {
       codeBootstrapSession = sessionId
       response.end(envelope({ workspaceRoot })); return
@@ -100,6 +130,9 @@ const server = createServer((request, response) => { void (async () => {
   if (request.method !== 'GET') { response.writeHead(404).end(envelope(null)); return }
   if (path === '/api/v1/workspace/directory') {
     directoryReads.push(id)
+    if (id === taskA && workspaceUnavailable) {
+      response.writeHead(409).end(JSON.stringify({ code: 409, message: 'Bound workspace is no longer available', data: null })); return
+    }
     const body = envelope({ root: roots.get(id) ?? '/remote/configured-default', bindingEpoch: `binding-${id}`, entries: [] })
     if (id === taskHeld && holdDirectory) {
       if (held) throw new Error('Expected one coalesced held directory request')
@@ -173,7 +206,7 @@ async function selectTask(id: string): Promise<void> {
   await expect(work().getByRole('heading', { name: titles.get(id)!, exact: true })).toBeVisible()
 }
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
-  await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '设置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
   await settings.getByRole('tab', { name: '外观', exact: true }).click()
   await settings.getByRole('radio', { name: appearance === 'light' ? '浅色' : '深色', exact: true }).click()
@@ -184,11 +217,15 @@ async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
 async function displayBoundary(): Promise<number> {
   // The Code root-list response completes its existing bootstrap bind. Do not
   // absorb a later Work mutation into a new baseline or wait for polling idle.
-  await expect.poll(() => bindings.every(binding => binding.bootstrap && directoryReads.includes(binding.sessionId))).toBe(true)
+  await expect.poll(() => bindings.filter(binding => binding.bootstrap).every(binding => directoryReads.includes(binding.sessionId))).toBe(true)
   return bindings.length
 }
-async function seed(activeTaskId: string | null = taskA, homeWorkspacePath: string | null = null): Promise<void> {
-  const tasks = [...titles].map(([id, title]) => ({ id, title, status: id === taskDraft ? 'draft' : runs.get(id)?.status === 'running' ? 'running' : 'done', draft: '', createdAt: now, updatedAt: now,
+function sessionState(): Promise<SessionState> {
+  return page.evaluate(key => JSON.parse(localStorage.getItem(key)!) as SessionState, storageKey)
+}
+async function seed(activeTaskId: string | null = taskA, homeWorkspacePath: string | null = null, taskADraft = ''): Promise<void> {
+  const tasks = [...titles].map(([id, title]) => ({ id, title, status: id === taskDraft ? 'draft' : runs.get(id)?.status === 'running' ? 'running' : 'done',
+    draft: id === taskA ? taskADraft : '', createdAt: now, updatedAt: now,
     workspacePath: id === taskDraft ? draftRoot : staleRoot, modelId: model, attachments: [], sources: [] }))
   await page.evaluate(({ key, tasks, activeTaskId, homeWorkspacePath }) => {
     localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId, homeWorkspacePath, homeDraft: '' }))
@@ -222,6 +259,8 @@ test.describe.serial('Work 输入区上下文', () => {
   })
   test.afterEach(async ({}, info) => {
     releaseDirectory()
+    releaseWorkspaceOpen()
+    workspaceUnavailable = false
     if (info.status !== info.expectedStatus && page && !page.isClosed()) {
       const path = info.outputPath('composer-context-failure.png')
       await page.screenshot({ path }); await info.attach('失败时页面', { path, contentType: 'image/png' })
@@ -239,6 +278,8 @@ test.describe.serial('Work 输入区上下文', () => {
     await info.attach('context-geometry', { path: geometryPath, contentType: 'application/json' })
     expect(mutations).toEqual([]); expect(errors).toEqual([])
     for (const binding of bindings) {
+      if (binding.sessionId.startsWith('work-home-') && binding.workspaceRoot === draftRoot) continue
+      if (isRecoveryBinding(binding.sessionId, binding.workspaceRoot, binding.profile)) continue
       expect(binding).toMatchObject({ sessionId: codeBootstrapSession, workspaceRoot: '/remote/configured-default', bootstrap: true })
       expect(['code', 'general']).toContain(binding.profile)
     }
@@ -299,6 +340,98 @@ test.describe.serial('Work 输入区上下文', () => {
       expect(bindings).toHaveLength(initialBindings)
     }
     await setWindow(1440, 900)
+  })
+
+  test('原工作区不可用时可重试，或不经工作台直接打开新目录的独立会话', async ({}, info) => {
+    workspaceUnavailable = true
+    await seed(taskA)
+    const trigger = context().getByRole('button', { name: '当前工作区：原工作区不可用', exact: true })
+    await expect(trigger).toBeVisible()
+    await trigger.click()
+    await expect(popup()).toContainText('Bound workspace is no longer available')
+    await expect(popup()).toContainText(staleRoot)
+    await expect(popup()).toContainText('原会话及其工作区绑定不会改变')
+    const retry = popup().getByRole('button', { name: '重试原工作区', exact: true })
+    await expect(retry).toBeFocused()
+    const reads = directoryReads.length
+    await retry.click()
+    await expect(retry).toBeVisible()
+    await expect.poll(() => directoryReads.length).toBeGreaterThan(reads)
+    expect(mutations).toEqual([])
+    const failedPath = info.outputPath('workspace-unavailable.png')
+    await page.screenshot({ path: failedPath, animations: 'disabled' }); await info.attach('原工作区不可用', { path: failedPath, contentType: 'image/png' })
+    workspaceUnavailable = false
+    await retry.click()
+    const recovered = context().getByRole('button', { name: `当前工作区：${actualRoot}`, exact: true })
+    await expect(recovered).toBeVisible()
+    workspaceUnavailable = true
+    await seed(taskA, null, oldDraft)
+    const conversation = work().locator('.work-conversation')
+    await expect(conversation).toContainText(finalText)
+    const { tasks: originalTasks } = await sessionState()
+    const initialBindings = bindings.length
+    await page.evaluate(() => {
+      const observer = new MutationObserver(records => {
+        const openedHome = records.some(record => Array.from(record.addedNodes).some(node =>
+          node instanceof Element && (node.matches('.work-home') || node.querySelector('.work-home'))))
+        if (openedHome) document.documentElement.dataset.workspaceRecoveryMountedHome = 'true'
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    })
+    const picker = page.getByRole('dialog', { name: '打开新工作区', exact: true })
+    const pathInput = picker.getByRole('textbox', { name: '远端工作区路径', exact: true })
+    const confirm = picker.getByRole('button', { name: '打开', exact: true })
+    const openPicker = async (): Promise<void> => {
+      await trigger.click()
+      await popup().getByRole('button', { name: '打开新工作区', exact: true }).click()
+      await expect(picker).toBeVisible()
+      await expect(popup()).toHaveCount(0)
+    }
+    const expectOriginal = async (): Promise<void> => {
+      await expect(conversation).toContainText(finalText)
+      const saved = await sessionState()
+      expect(saved.activeTaskId).toBe(taskA)
+      expect(saved.tasks).toHaveLength(originalTasks.length)
+      expect(saved.tasks.find(task => task.id === taskA)).toMatchObject({ workspacePath: staleRoot, draft: oldDraft })
+    }
+    await openPicker()
+    await picker.getByRole('combobox', { name: '最近使用的工作区', exact: true }).selectOption(draftRoot)
+    await expect(pathInput).toHaveValue(draftRoot)
+    await picker.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(picker).toHaveCount(0)
+    await expectOriginal()
+    expect(bindings.slice(initialBindings).filter(binding => !binding.bootstrap)).toEqual([])
+
+    await openPicker()
+    await pathInput.fill(unavailableRoot)
+    await confirm.click()
+    await expect(picker.getByRole('alert')).toContainText('所选目录暂不可用')
+    await expectOriginal()
+
+    holdNewWorkspace = true
+    await pathInput.fill(recoveryRoot)
+    await confirm.click()
+    await expect.poll(() => Boolean(heldWorkspaceOpen)).toBe(true)
+    await expectOriginal()
+    releaseWorkspaceOpen()
+    await expect(picker).toHaveCount(0)
+    await expect(context().getByRole('button', { name: `当前工作区：${recoveryRoot}`, exact: true })).toBeVisible()
+    await expect.poll(async () => (await sessionState()).tasks.length).toBe(originalTasks.length + 1)
+    const saved = await sessionState()
+    expect(saved.activeTaskId).not.toBe(taskA)
+    expect(saved.tasks.find(task => task.id === saved.activeTaskId)).toMatchObject({
+      status: 'draft', workspacePath: recoveryRoot, draft: '', attachments: [], sources: []
+    })
+    expect(bindings.slice(initialBindings).filter(binding => !binding.bootstrap).map(({ workspaceRoot, sessionId }) => [workspaceRoot, sessionId])).toEqual([
+      [unavailableRoot, expect.not.stringMatching(new RegExp(`^${taskA}$`))], [recoveryRoot, saved.activeTaskId]
+    ])
+    await expect(page.locator('html')).not.toHaveAttribute('data-workspace-recovery-mounted-home', 'true')
+    await selectTask(taskA)
+    await expect(trigger).toBeVisible()
+    await expect(conversation).toContainText(finalText)
+    expect((await sessionState()).tasks.find(task => task.id === taskA)).toMatchObject({ workspacePath: staleRoot, draft: oldDraft })
+    expect(roots.get(taskA)).toBe(actualRoot)
+    expect(mutations).toEqual([])
   })
 
   test('切换任务后迟到的旧工作区响应不会覆盖当前任务', async () => {
@@ -362,9 +495,9 @@ test.describe.serial('Work 输入区上下文', () => {
     await expect(picker.locator('.work-workspace-picker__current p')).toHaveText(chosen)
     await page.keyboard.press('Escape')
     await seed(null, null)
-    await expect(context().getByRole('button', { name: '当前工作区：/remote/configured-default', exact: true })).toBeVisible()
-    await context().getByRole('button', { name: '当前工作区：/remote/configured-default', exact: true }).click()
-    await expect(picker.locator('.work-workspace-picker__current p')).toHaveText('/remote/configured-default')
+    await expect(context().getByRole('button', { name: '当前工作区：默认工作区', exact: true })).toBeVisible()
+    await context().getByRole('button', { name: '当前工作区：默认工作区', exact: true }).click()
+    await expect(picker.locator('.work-workspace-picker__current p')).toHaveText('引擎会为这个任务创建独立目录。')
     await expect(picker.getByRole('button', { name: '使用默认工作区', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await page.keyboard.press('Escape')
     await seed(taskDraft)
@@ -395,7 +528,7 @@ test.describe.serial('Work 输入区上下文', () => {
         await expect(card.locator('.ctx-card__tokens')).toContainText('256k')
         await expect(card.locator('.ctx-card__tokens-label')).toHaveText('使用 / 上限')
         await expect(card.locator('.ctx-card__exact-tokens')).toContainText('256,000 tokens')
-        await expect(card.locator('.ctx-card__source-hint')).toHaveText('模型统计 · 最近一次请求输入')
+        await expect(card.locator('.ctx-card__source-hint')).toHaveCount(0)
         await expect(card.getByRole('status')).toHaveText('按需自动压缩 · 非累计计费用量')
         const text = await card.innerText()
         expect(text.match(/113,300/g)).toHaveLength(1)

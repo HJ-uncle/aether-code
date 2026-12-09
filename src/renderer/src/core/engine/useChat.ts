@@ -28,7 +28,7 @@ import { createRecoveryLoop, createRecoverySingleFlight, durableCancelBody, reco
   sameRecoveryScope, type RecoveryLease, type RecoveryOutcome, type RecoveryRestoreResult, type RecoveryScope, type RecoveryState } from './chat-recovery-loop'
 import type { EngineFileChange, EngineTodo, StreamEvent } from '@shared/ipc'
 import * as engine from './client'
-import { assertEngineSource, getEngineSource, isEngineReady, isRemoteEngine, subscribeEngineSource } from './source'
+import { assertEngineSource, getEngineSource, getEngineStorageKey, isEngineReady, isRemoteEngine, subscribeEngineSource } from './source'
 import { getRevertReport, revertConversationFrom, subscribeReverts } from './change-revert'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import {
@@ -50,6 +50,7 @@ import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjecte
 import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-request'
 import { requireImageProtocol, requireImageFeature } from './model-settings-request'
 import { imageEditBaseForChat, type ImageEditBase } from '@shared/model-kind'
+import { TurnOutputMetricsRecorder } from '@renderer/features/conversation/turn-output-metrics'
 
 
 // ==================== 模型 ====================
@@ -371,6 +372,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
    * 返回 true 表示该会话确有进行中的流且已成功挂接；false 表示无需恢复。
    */
   resumeStream: (sessionId: string) => Promise<boolean>
+  turnOutputRecorder: TurnOutputMetricsRecorder
 } {
   // Work is the sole mounted chat owner after Code mode removal. Keep the
   // optional argument for callers compiled against the older hook contract,
@@ -550,6 +552,24 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   const [snapshotReads] = useState(() => createRecoverySingleFlight<RecoveryRestoreResult<ChatRecoverySnapshot>>())
   const [idleRootDiscovery] = useState(createIdleRootDiscovery)
   const [historyMutationGuard] = useState(createHistoryMutationGuard)
+  const [turnOutputRecorder] = useState(() => new TurnOutputMetricsRecorder())
+  const forgetTurnOutputFrom = useCallback((sessionId: string, message: ChatMessage): void => {
+    const target = [...rootRunsRef.current.values()].find(run => run.sessionId === sessionId &&
+      (message.conversationId ? run.turnId === message.conversationId : run.runId === message.runId))
+    if (!target) return
+    for (const run of rootRunsRef.current.values()) {
+      if (run.sessionId !== sessionId || run.seq < target.seq || !run.turnId) continue
+      turnOutputRecorder.delete({ source: getEngineStorageKey(), sessionId, turnId: run.turnId }).catch(() => {})
+    }
+  }, [turnOutputRecorder])
+  useEffect(() => {
+    turnOutputRecorder.observe(messages, [...rootRunsRef.current.values()], performance.now())
+  }, [messages, streaming, turnOutputRecorder])
+  useEffect(() => {
+    if (!streaming) return
+    const timer = window.setInterval(() => turnOutputRecorder.sampleAll(performance.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [streaming, turnOutputRecorder])
   const [recoveryLoop] = useState(() => createRecoveryLoop({
     attempt: lease => recoveryAttemptRef.current(lease),
     isScopeCurrent: scope => mountedRef.current && sourceRef.current === getEngineSource() &&
@@ -562,8 +582,8 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   const scopeIsCurrent = useCallback((scope: RecoveryScope): boolean => mountedRef.current &&
     sourceRef.current === getEngineSource() && sameRecoveryScope(scope, recoveryScope(viewSessionRef.current ?? '')), [recoveryScope])
   const invalidateRecovery = useCallback((): void => {
+    turnOutputRecorder.invalidate()
     viewEpochRef.current++
-    historyRequestRef.current++
     recoveryLoop.cancel()
     snapshotReads.clear()
     idleRootDiscovery.clear()
@@ -579,7 +599,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     outgoingSendRef.current = null
     rejectedSendScopeRef.current = null
     if (mountedRef.current) { setStopping(false); setStopError(null) }
-  }, [recoveryLoop, snapshotReads, idleRootDiscovery])
+  }, [recoveryLoop, snapshotReads, idleRootDiscovery, turnOutputRecorder])
   const hasSessionWork = useCallback((sessionId = viewSessionRef.current): boolean => {
     if (!sessionId || sessionId !== viewSessionRef.current) return false
     const scope = recoveryScope(sessionId)
@@ -978,6 +998,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       if (run && run.sessionId === activeSessionRef.current) {
         flushStreamPatches()
         const merged = mergeRootRun(rootRunsRef.current.get(run.runId), run)
+        turnOutputRecorder.bind(getEngineStorageKey(), merged)
         rootRunsRef.current.set(run.runId, merged)
         displayLiveTurnIdsRef.current.add(merged.userMessageId)
         activeRunIdRef.current = run.runId
@@ -1106,6 +1127,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       return
     }
     dispatched = true
+    if (newSubmission) turnOutputRecorder.request(getEngineStorageKey(), scope.sessionId)
     const result = await engine.startStream({
       ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}),
       streamId,
@@ -1747,6 +1769,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
           assertEngineSource(source)
           if (!result.ok) throw new Error(result.message || '引擎侧历史删除失败')
           invalidateHistoryRuntimeCache(sessionId)
+          turnOutputRecorder.deleteSession(getEngineStorageKey(), sessionId).catch(() => {})
         }
         if (!scopeIsCurrent(scope)) return
         rootRunsRef.current.clear()
@@ -1821,6 +1844,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         assertEngineSource(source)
         if (!result.ok) throw new Error(result.message || '引擎侧删除失败')
         invalidateHistoryRuntimeCache(sessionId)
+        turnOutputRecorder.delete({ source: getEngineStorageKey(), sessionId, turnId }).catch(() => {})
         if (scopeIsCurrent(scope)) setSessionModel(null)
         onHistoryChanged?.()
         if (!scopeIsCurrent(scope)) return
@@ -1857,6 +1881,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         })
         assertEngineSource(source)
         if (!result.ok) throw new Error(result.message || '引擎侧截断失败')
+        forgetTurnOutputFrom(sessionId, userMessage)
         invalidateHistoryRuntimeCache(sessionId)
         if (scopeIsCurrent(scope)) setSessionModel(null)
         onHistoryChanged?.()
@@ -1903,6 +1928,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
           })
           assertEngineSource(source)
           if (!result.ok) throw new Error(result.message || '引擎侧截断失败')
+          forgetTurnOutputFrom(options.sessionId, userMessage)
           invalidateHistoryRuntimeCache(options.sessionId)
           if (scopeIsCurrent(scope)) setSessionModel(null)
           onHistoryChanged?.()
@@ -1962,6 +1988,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         if (!report) return false
         historyRemoved = true
         assertEngineSource(source)
+        forgetTurnOutputFrom(sessionId, userMessage)
         invalidateHistoryRuntimeCache(sessionId)
         if (scopeIsCurrent(scope)) setSessionModel(null)
         onHistoryChanged?.()
@@ -1995,6 +2022,8 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
 
   const displayMessages = useMemo(() => mergeDisplayHistory(displayHistory, messages,
     displayLiveTurnIdsRef.current, [...rootRunsRef.current.values()]), [displayHistory, messages])
+  const displayLoadedTurnIds = useMemo(() => displayHistory?.page.turns
+    .filter(turn => displayHistory.bodies.has(turn.userMessageId)).map(turn => turn.userMessageId) ?? [], [displayHistory])
 
   return {
     messages: displayMessages,
@@ -2025,7 +2054,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     archiveError,
     loadArchive,
     displayTurns: displayHistory?.page.turns ?? null,
-    displayLoadedTurnIds: displayHistory?.page.turns.filter(turn => displayHistory.bodies.has(turn.userMessageId)).map(turn => turn.userMessageId) ?? [],
+    displayLoadedTurnIds,
     displayHistoryLoading,
     displayHistoryError,
     displayHistoryCompleteness: displayHistory?.page.completeness ?? null,
@@ -2055,7 +2084,8 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     pauseQueue: async () => {},
     reconcileQueue: async () => {},
     retargetQueuedModel: async () => {},
-    resumeStream
+    resumeStream,
+    turnOutputRecorder
   }
 }
 

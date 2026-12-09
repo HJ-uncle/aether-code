@@ -67,3 +67,27 @@ test('provider call ID reuse cannot attach a result to a different parent messag
   expect(messages[1].tools[0].subagent).toBeUndefined()
   expect(messages[1].tools[0].state).toBe('unknown')
 })
+
+test('subagent_followup anchors completed child notifications the same way as subagent_start', () => {
+  const followup: EngineHistoryRow = {
+    id: 'followup-row', role: 'assistant', content: '继续补充要求。',
+    conversationId: 'turn', metadata: meta,
+    toolCall: { id: 'followup-tool', name: 'subagent_followup', args: { runId: 'prev-run', message: '补充图表' } }
+  }
+  const followupAdmission: EngineHistoryRow = {
+    id: 'followup-admission', role: 'tool', toolCallId: 'followup-tool',
+    content: JSON.stringify({ action: 'started', state: 'admitted', runId: 'child-run-2', childSessionId: 'child' }),
+    success: true, conversationId: 'turn', metadata: meta
+  }
+  const resumedRun: SubagentRunV1 = {
+    ...run, runId: 'child-run-2', parentMessageId: 'followup-row', parentToolCallId: 'followup-tool',
+    resultSummary: '已补充图表。'
+  }
+  const messages = replayMessages([followup, followupAdmission, notice(resumedRun), final])
+  expect(messages).toHaveLength(1)
+  expect(messages[0].tools).toHaveLength(1)
+  expect(messages[0].tools[0]).toMatchObject({
+    id: 'followup-tool', name: 'subagent_followup', state: 'done',
+    result: '已补充图表。', subagent: { runId: 'child-run-2' }
+  })
+})

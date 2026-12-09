@@ -2,6 +2,7 @@ import { normalizeImageBatch, normalizeRootRunActivity, normalizeRootRunCompacti
 import type { ChatMessage } from './useChat'
 import { normalizeRunPending } from './pending'
 import { mergeContinuationAssistantSegments } from './chat-timeline'
+import { normalizeTurnOutputMetrics } from '@shared/turn-output'
 
 const statuses: RootRunStatus[] = ['running', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted']
 export function normalizeRootRun(raw: unknown): RootRun | undefined {
@@ -10,6 +11,8 @@ export function normalizeRootRun(raw: unknown): RootRun | undefined {
   if (run.schemaVersion !== 1 || !run.runId || !run.sessionId || !run.turnId || !run.userMessageId ||
     !statuses.includes(run.status) || !Number.isInteger(run.version) || !Array.isArray(run.pending)) return undefined
   return { ...run, imageBatch: normalizeImageBatch(run.imageBatch, run.status), requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
+    outputMetrics: normalizeTurnOutputMetrics(run.outputMetrics),
+    deferredToolCallIds: Array.isArray(run.deferredToolCallIds) && run.deferredToolCallIds.every(id => typeof id === 'string') ? [...run.deferredToolCallIds] : undefined,
     activity: run.status === 'running' ? normalizeRootRunActivity(run.activity) : undefined }
 }
 export function rootStatus(status: RootRunStatus): ChatMessage['status'] {
@@ -81,6 +84,7 @@ export function applyRootRun(
     if (message === rootAssistant || !ownsAssistant(message)) continue
     for (const tool of message.tools) if (!historicalToolOwners.has(tool.id)) historicalToolOwners.set(tool.id, message)
   }
+  const deferredIds = new Set(run.deferredToolCallIds ?? [])
   const interactions = run.pending.map(item => normalizeRunPending(item, run.runId)).filter(item => item !== null)
   const boundaries = new Map<ChatMessage, ChatMessage | undefined>()
   let nextUser: ChatMessage | undefined
@@ -149,12 +153,22 @@ export function applyRootRun(
                 ? 'running'
                 : run.status === 'waiting'
                   ? 'waiting'
-                  : 'interrupted',
+                  : run.status === 'cancelled'
+                    ? 'cancelled'
+                    : 'interrupted',
           result: interaction.output ?? tool.result,
           hidden: tool.name === 'ask_user' ? true : undefined
         }
         if (interaction?.status === 'answered' && tool.hidden) return { ...tool, hidden: tool.name === 'ask_user' ? true : undefined }
         if (tool.subagent || tool.commandJob) return tool
+        const deferred = deferredIds.has(tool.id) || tool.state === 'waiting' && tool.metadata?.deferred === true
+        if (deferred && run.status !== 'running' && (tool.state === 'waiting' || tool.state === 'unknown')) return {
+          ...tool,
+          state: run.status === 'waiting' ? 'waiting' : 'cancelled',
+          metadata: { ...tool.metadata, ...(run.status === 'waiting'
+            ? { deferred: true, waitingReason: 'batch_waiting' }
+            : { notExecuted: true, notExecutedReason: run.status === 'cancelled' ? 'run_cancelled' : 'run_ended' }) }
+        }
         if (tool.state === 'running' && run.status !== 'running' && run.status !== 'waiting') return {
           ...tool, state: run.status === 'cancelled' ? 'cancelled' : 'interrupted',
           error: tool.error ?? '工具未报告最终结果'

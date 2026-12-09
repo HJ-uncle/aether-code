@@ -63,6 +63,7 @@ type SessionController = ReturnType<typeof useSessionController>
 export function Composer(props: {
   controller: SessionController
   home?: boolean
+  onNewWorkspace?: () => void
   onPreserveReading?: () => void
   statusTray?: ReactNode
 }): JSX.Element {
@@ -94,6 +95,7 @@ export function useSessionRootFollowup(controller: SessionController, home = fal
 export function ConversationComposer({ rootFollowup, ...props }: {
   controller: SessionController
   rootFollowup: ReturnType<typeof useSessionRootFollowup>
+  onNewWorkspace?: () => void
   onPreserveReading?: () => void
   statusTray?: ReactNode
 }): JSX.Element {
@@ -104,12 +106,14 @@ function ComposerView({
   controller,
   rootFollowup,
   home = false,
+  onNewWorkspace,
   onPreserveReading,
   statusTray
 }: {
   controller: SessionController
   rootFollowup: ReturnType<typeof useSessionRootFollowup>
   home?: boolean
+  onNewWorkspace?: () => void
   onPreserveReading?: () => void
   statusTray?: ReactNode
 }): JSX.Element {
@@ -737,6 +741,7 @@ function ComposerView({
             sessionId={controller.activeTask?.id ?? null} selectedPath={controller.workspacePath}
             runId={controller.workspaceRunId} draft={home || controller.activeTask?.status === 'draft'}
             ready={controller.ready} active={true} remote={controller.remote}
+            onNewWorkspace={onNewWorkspace}
             selection={home || controller.activeTask?.status === 'draft' ? {
               history: controller.workspaceHistory,
               busy: controller.workspaceSelectionBusy,

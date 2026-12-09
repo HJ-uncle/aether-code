@@ -1,6 +1,6 @@
-/** New isolated Work regression: cancellation expires approval UI and queued writes.
+/** Cancellation keeps a pending decision actionable and expires queued writes.
  * Uses real Electron clicks, HTTP/SSE and durable root snapshots. The fixture keeps
- * cancelled pending history intact, so hiding old cards cannot depend on erasing it.
+ * cancelled pending history intact, so only an explicit decision can continue it.
  * No production profile, model, command execution, old E2E or export is involved. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
@@ -48,10 +48,11 @@ function requestPermission(): void {
   if (!current) throw new Error('Missing fixture root')
   const ordinal = current.seq, toolCallId = `cancel-tool-${ordinal}`
   const description = `CANCEL_PERMISSION_${ordinal}：此隔离夹具不会执行任何真实命令。`
+  const command = `fixture-only-${ordinal}`
   publish({ ask_user: { toolCallId, question: description, options: ['approved', 'rejected'] } })
-  publish({ permissionRequest: { requestId: toolCallId, toolName: 'execute_command', args: { command: 'fixture-only' }, description } })
+  publish({ permissionRequest: { requestId: toolCallId, toolName: 'execute_command', args: { command }, description } })
   publish({ run: updateRun({ status: 'waiting', pending: [{ requestId: `cancel-permission-${ordinal}`, toolCallId,
-    toolName: 'execute_command', kind: 'permission', args: { command: 'fixture-only' }, description, status: 'pending' }] }) })
+    toolName: 'execute_command', kind: 'permission', args: { command }, description, status: 'pending' }] }) })
   activeStream!.end('data: [DONE]\n\n'); activeStream = undefined
 }
 function finishRun(): void {
@@ -95,7 +96,7 @@ const server = createServer((request, response) => { void (async () => {
     if (record(input.toolResponse)) {
       const toolResponse = input.toolResponse
       const pending = current?.pending.find(item => item.requestId === toolResponse.requestId)
-      if (!current || current.status !== 'waiting' || input.sessionId !== current.sessionId || input.runId !== current.runId ||
+      if (!current || !['waiting', 'cancelled'].includes(current.status) || input.sessionId !== current.sessionId || input.runId !== current.runId ||
         pending?.status !== 'pending' || toolResponse.output !== 'rejected') throw new Error('Expired or unexpected permission response')
       publish({ run: updateRun({ status: 'running', pending: current.pending.map(item => ({ ...item, status: 'answered', output: 'rejected' })) }) })
       appendContent(`\n\nCANCEL_RESUMED_${current.seq}：只恢复当前运行。`)
@@ -196,8 +197,10 @@ const send = (): Locator => conversation().locator('.work-send')
 const cards = (): Locator => conversation().locator('.work-pending')
 const stop = (): Locator => work().getByRole('button', { name: '停止任务', exact: true }).filter({ hasText: /^停止任务$/ })
 const permissions = (): Locator => conversation().getByRole('button', { name: /^切换本会话访问权限：/ })
-async function expectCancelledUi(): Promise<void> {
-  await expect(cards()).toHaveCount(0)
+async function expectCancelledUi(busy = false): Promise<void> {
+  await expect(cards()).toHaveCount(1)
+  await expect(cards().locator('.work-permission__command')).toHaveText(/fixture-only-[13]/)
+  await expect(cards()).toHaveAttribute('aria-busy', String(busy))
   await expect(work().getByRole('button', { name: '停止任务', exact: true })).toHaveCount(0)
   await expect(conversation().locator('.input-composer__followup')).not.toContainText('请先处理上方确认')
   await expect(send()).toHaveAttribute('aria-label', '发送')
@@ -244,14 +247,14 @@ test.afterAll(async () => {
   }
 })
 
-test('取消撤下旧审批并保留草稿，新 root 不继承旧请求，排队的旧权限写入也失效', async ({}, info) => {
+test('取消保留待决策并保留草稿，新 root 不继承旧请求，排队的旧权限写入也失效', async ({}, info) => {
   await work().getByRole('button', { name: '新任务', exact: true }).click()
   await work().getByRole('textbox', { name: '任务目标', exact: true }).fill('取消等待审批的隔离验收')
   await work().getByRole('button', { name: '开始任务', exact: true }).click()
   await expect(conversation()).toContainText('CANCEL_ACTIVE_1')
   requestPermission()
   await expect(cards()).toHaveCount(1)
-  await expect(cards()).toContainText('CANCEL_PERMISSION_1')
+  await expect(cards().locator('.work-permission__command')).toHaveText('fixture-only-1')
   const draft = '停止后保留这份草稿，作为同一会话的下一轮。'
   await composer().fill(draft)
   await expect(conversation().locator('.input-composer__followup')).toContainText('请先处理上方确认')
@@ -259,12 +262,18 @@ test('取消撤下旧审批并保留草稿，新 root 不继承旧请求，排�
   await expect.poll(() => current?.status).toBe('cancelled')
   await expectCancelledUi()
   await expect(composer()).toHaveText(draft)
-  await expect(send()).toBeEnabled()
+  await expect(send()).toBeDisabled()
   expect(roots[0].pending).toMatchObject([{ requestId: 'cancel-permission-1', status: 'pending' }])
   expect(chats.filter(item => record(item.toolResponse))).toEqual([])
   expect(securityWrites).toEqual([])
   await page.screenshot({ path: info.outputPath('cancelled-draft-retained.png') })
 
+  await cards().getByRole('button', { name: '拒绝', exact: true }).click()
+  await expect(conversation()).toContainText('CANCEL_RESUMED_1')
+  await expect(cards()).toHaveCount(0)
+  finishRun()
+  await expect(conversation()).toContainText('CANCEL_FINISHED_1')
+  await expect(send()).toBeEnabled()
   await composer().press('Enter')
   await expect(conversation()).toContainText('CANCEL_ACTIVE_2')
   await expect(cards()).toHaveCount(0)
@@ -272,12 +281,12 @@ test('取消撤下旧审批并保留草稿，新 root 不继承旧请求，排�
   expect(roots[1].sessionId).toBe(roots[0].sessionId)
   requestPermission()
   await expect(cards()).toHaveCount(1)
-  await expect(cards()).toContainText('CANCEL_PERMISSION_2')
-  await expect(cards()).not.toContainText('CANCEL_PERMISSION_1')
+  await expect(cards().locator('.work-permission__command')).toHaveText('fixture-only-2')
   await cards().getByRole('button', { name: '拒绝', exact: true }).click()
   await expect(conversation()).toContainText('CANCEL_RESUMED_2')
   await expect(cards()).toHaveCount(0)
   expect(chats.filter(item => record(item.toolResponse))).toMatchObject([
+    { runId: 'cancel-run-1', toolResponse: { requestId: 'cancel-permission-1', output: 'rejected' } },
     { runId: 'cancel-run-2', toolResponse: { requestId: 'cancel-permission-2', output: 'rejected' } },
   ])
   expect(securityWrites).toEqual([])
@@ -289,7 +298,7 @@ test('取消撤下旧审批并保留草稿，新 root 不继承旧请求，排�
   await composer().press('Enter')
   await expect(conversation()).toContainText('CANCEL_ACTIVE_3')
   requestPermission()
-  await expect(cards()).toContainText('CANCEL_PERMISSION_3')
+  await expect(cards().locator('.work-permission__command')).toHaveText('fixture-only-3')
   holdNextSecurityWrite = true
   await expect(permissions()).toHaveAttribute('aria-label', '切换本会话访问权限：安全模式')
   await permissions().click()
@@ -299,19 +308,22 @@ test('取消撤下旧审批并保留草稿，新 root 不继承旧请求，排�
   expect(releaseSecurityWrite).toBeDefined()
   // This click really enters the card handler. Its full-access write queues
   // behind the separately requested standard-mode PUT held by the fixture.
+  await cards().getByRole('button', { name: '查看命令详情', exact: true }).click()
   await cards().getByRole('button', { name: '本会话改为完全访问并放行', exact: true }).click()
   await expect(cards()).toHaveAttribute('aria-busy', 'true')
   await expect(cards()).toContainText('正在切换权限并放行当前操作')
   expect(securityWrites).toHaveLength(1)
   await stop().click()
   await expect.poll(() => current?.status).toBe('cancelled')
-  await expectCancelledUi()
+  await expectCancelledUi(true)
   releaseSecurityWrite!()
+  await expect(cards()).toHaveAttribute('aria-busy', 'false')
   // Loading ends only after the queued continuation settles, so this is a
   // readiness signal rather than an arbitrary delay before checking no PUT.
   await expect(permissions()).toBeEnabled()
   expect(securityWrites.map(item => item.mode)).toEqual(['standard'])
   expect(chats.filter(item => record(item.toolResponse))).toMatchObject([
+    { runId: 'cancel-run-1', toolResponse: { requestId: 'cancel-permission-1', output: 'rejected' } },
     { runId: 'cancel-run-2', toolResponse: { requestId: 'cancel-permission-2', output: 'rejected' } },
   ])
   expect(cancellations.map(item => item.runId)).toEqual(['cancel-run-1', 'cancel-run-3'])

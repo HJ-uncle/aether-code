@@ -1,7 +1,7 @@
 import { memo, useId, useLayoutEffect, useRef, type JSX, type ReactNode } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
-import { toolStatusLabel } from '@renderer/core/engine/subagent-state'
+import { isNotExecutedTool, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { toolFailureMessage } from '@renderer/core/engine/tool-feedback'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
@@ -98,7 +98,7 @@ export const CompactToolRow = memo(function CompactToolRow({
     </>
   })
   const dot = state === 'running' ? 'running' : state === 'done' ? 'done'
-    : state === 'error' || state === 'interrupted' ? 'error' : state === 'waiting' ? 'waiting' : 'neutral'
+    : (state === 'error' || state === 'interrupted') && !isNotExecutedTool(tool) ? 'error' : state === 'waiting' ? 'waiting' : 'neutral'
   const openPath = async (): Promise<void> => {
     if (!openablePath) return
     try {

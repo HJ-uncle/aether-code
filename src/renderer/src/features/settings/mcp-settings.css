@@ -194,7 +194,8 @@
   font-family: var(--font-ui);
   cursor: pointer;
 }
-.mcp-json__disclosure:hover { background: var(--bg-hover); }
+.mcp-json__disclosure:hover strong { color: var(--fg-strong); }
+.mcp-json__disclosure:hover > svg:last-child { color: var(--accent); }
 .mcp-json__disclosure > svg { flex: none; }
 .mcp-json__disclosure > span { display: grid; flex: 1; gap: 3px; }
 .mcp-json__disclosure strong { color: var(--fg); font-size: 13px; font-weight: 500; }
@@ -203,20 +204,6 @@
 .mcp-json__toolbar { justify-content: space-between; flex-wrap: wrap; padding: 12px 0; gap: 10px; }
 .mcp-json__scope { display: flex; align-items: center; gap: 8px; color: var(--fg-muted); font-size: 12px; }
 .mcp-json__scope .select__trigger { width: 108px; }
-.settings-view--mcp .mcp-json__editor {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 180px;
-  height: 220px;
-  padding: 12px;
-  resize: vertical;
-  border-radius: var(--radius-lg);
-  background: var(--bg-surface);
-  color: var(--fg);
-  font: 12px/1.65 var(--font-mono);
-  tab-size: 2;
-}
 .mcp-json__footer { justify-content: space-between; flex-wrap: wrap; margin-top: 12px; gap: 10px; }
 .mcp-json__footer p { margin: 0; color: var(--fg-muted); font-size: 11px; line-height: 1.5; }
 .mcp-json__footer .btn { margin-left: auto; }

@@ -10,6 +10,7 @@ import { SettingsContent, SettingsGroup, SettingsDisclosure, Toggle } from './Se
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
+import { JsonCodeEditor } from '@renderer/ui/JsonCodeEditor'
 import { Popover } from '@renderer/ui/Popover'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Select } from '@renderer/ui/Select'
@@ -219,8 +220,7 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
             <button type="button" className="btn" disabled={jsonBusy} onClick={() => void exportJson()}>读取当前配置</button>
           </div>
         </div>
-        <textarea className="ui-input mcp-json__editor" value={jsonText} disabled={jsonBusy} onChange={event => setJsonText(event.target.value)}
-          spellCheck={false} aria-label="MCP JSON 配置" />
+        <JsonCodeEditor value={jsonText} onChange={setJsonText} disabled={jsonBusy} ariaLabel="MCP JSON 配置" className="mcp-json__editor" />
         <div className="mcp-json__footer">
           <p>支持标准 mcpServers JSON；校验通过后保存。</p>
           <button type="button" className="btn btn--primary" disabled={jsonBusy || !jsonText.trim()} onClick={() => void importJson()}>{jsonBusy ? '处理中…' : '应用 JSON'}</button>

@@ -86,7 +86,7 @@ export function serializeMessages(selected: readonly ChatMessage[]): string {
             const summary = tool.args ? toolParamSummary(tool.args, tool.name) : ''
             const details = tool.commandJob
               ? exportCommandJob(tool.commandJob)
-              : tool.name === 'subagent'
+              : tool.name === 'subagent' || tool.name === 'subagent_start' || (tool.name === 'subagent_followup' && Boolean(tool.subagent))
                 ? exportSubagentDetails(tool)
                 : exportToolDiagnostics(tool)
             return `- ${toolDisplayName(tool.name)}${summary ? `：${summary}` : ''}（${state}）${details ? `\n\n${details}\n` : ''}`

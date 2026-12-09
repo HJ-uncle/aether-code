@@ -40,7 +40,8 @@ export function SettingsRow({
   description,
   children,
   onClick,
-  ariaLabel
+  ariaLabel,
+  testing
 }: {
   label: ReactNode
   description?: ReactNode
@@ -48,6 +49,7 @@ export function SettingsRow({
   /** 整行可点（如配合 Toggle 使用时点行即切换） */
   onClick?: () => void
   ariaLabel?: string
+  testing?: boolean
 }): JSX.Element {
   const body = (
     <>
@@ -78,7 +80,7 @@ export function SettingsRow({
     )
   }
   return (
-    <div className="sg__row" role={ariaLabel ? 'group' : undefined} aria-label={ariaLabel}>
+    <div className="sg__row" role={ariaLabel ? 'group' : undefined} aria-label={ariaLabel} data-testing={testing || undefined}>
       {body}
     </div>
   )

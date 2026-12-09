@@ -22,13 +22,12 @@ function useImageInView(target: RefObject<HTMLElement | null>, active: boolean, 
 }
 
 export function GeneratedImageGallery({ result, items, active }: { result: FinalResult; items: FinalResultItem[]; active: boolean }): JSX.Element | null {
-  const [selectedId, setSelectedId] = useState(items[0]?.assetId)
+  const [selectedId, setSelectedId] = useState<string>()
   const selectedIndex = items.findIndex(item => item.assetId === selectedId)
-  const index = Math.max(0, selectedIndex)
+  const index = selectedIndex < 0 ? items.length - 1 : selectedIndex
   const selected = items[index]
   const rail = useRef<HTMLDivElement>(null)
   if (!selected) return null
-  if (selectedIndex < 0) setSelectedId(selected.assetId)
   const batch = items.length > 1
   const move = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !active) return

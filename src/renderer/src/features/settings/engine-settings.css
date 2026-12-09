@@ -20,8 +20,14 @@
 .sg__disclosure-summary::-webkit-details-marker {
   display: none;
 }
-.sg__disclosure-summary:hover {
-  background: var(--bg-hover);
+.sg__disclosure-summary:hover .sg__disclosure-title {
+  color: var(--fg-strong);
+}
+.sg__disclosure-summary:hover .sg__row-label {
+  color: color-mix(in srgb, var(--fg-strong) 75%, var(--accent));
+}
+.sg__disclosure-summary:hover .sg__disclosure-chevron {
+  border-color: var(--accent);
 }
 .sg__disclosure-summary:focus-visible {
   outline: 2px solid var(--accent);
@@ -143,6 +149,7 @@
 .engine-config__content { display: block !important; }
 .engine-config__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .engine-config__toolbar .sg__note { margin: 0; }
+.engine-config__content > .sg__disclosure { border-top: 0; }
 .engine-config__body { display: grid; gap: 14px; padding-top: 4px; }
 .engine-config__table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .engine-config__table { width: 100%; border-collapse: collapse; font-size: 11px; white-space: nowrap; }
@@ -156,6 +163,17 @@
 .engine-config__provenance span { min-width: 0; overflow-wrap: anywhere; }
 .engine-config__diagnostics { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--fg-muted); font-size: 12px; }
 .engine-config__diagnostics ul { margin: 0; padding-left: 20px; }
+.engine-config-editor__header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.engine-config-editor__header-actions { display: flex; align-items: center; gap: 8px; }
+.engine-config-editor__body { display: grid; gap: 10px; }
+.engine-config-editor__meta { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12px; }
+.engine-config-editor__path { min-width: 0; color: var(--fg-muted); font-family: var(--font-mono); font-size: 11px; overflow-wrap: anywhere; user-select: text; }
+.engine-config-editor__badge { flex: none; padding: 2px 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--fg-muted); background: var(--bg-inset); font-size: 11px; }
+.engine-config-editor__editor { min-height: 220px; height: 260px; }
+.engine-config-editor__actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.engine-config-editor__issues { margin: 6px 0 0; padding-left: 18px; }
+.engine-config-editor__saved { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.engine-config-editor__schema { margin-top: 4px; }
 @container settings-body (max-width: 620px) {
   .settings-view--engine .sg__row:has(.sg__input--wide), .settings-view--engine .sg__row:has(.engine-runtime__select) { grid-template-columns: minmax(0, 1fr); }
   .settings-view--engine .sg__row:has(.sg__input--wide) .sg__row-control, .settings-view--engine .settings-view__token-field, .settings-view--engine .sg__input--wide { width: 100%; }

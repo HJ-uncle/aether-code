@@ -1,4 +1,13 @@
 .work-composer-workspace { display: flex; align-items: center; gap: 2px; }
+.work-composer-workspace__details > p { white-space: normal; overflow-wrap: anywhere; user-select: text; }
+.work-composer-workspace__recovery { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.work-composer-workspace__recovery > small { color: var(--fg-muted); overflow-wrap: anywhere; user-select: text; }
+.work-composer-workspace__recovery > p { margin: 0; color: var(--fg-muted); }
+.work-composer-workspace__recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.work-composer-workspace__recovery-actions > button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 5px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-pill); color: var(--fg); background: var(--bg-elevated); }
+.work-composer-workspace__recovery-actions > button:hover:not(:disabled) { background: var(--bg-hover); }
+.work-composer-workspace__recovery-actions > button:disabled { color: var(--fg-faint); cursor: default; }
+.work-composer-workspace__recovery-actions > button:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: 1px; }
 .work-composer-workspace__popover, .work-composer-workspace__popover > .popover__trigger { min-width: 0; max-width: 100%; }
 .work-composer-workspace__clear { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-pill); color: var(--fg-muted); background: transparent; }
 .work-composer-workspace__clear:hover:not(:disabled) { color: var(--fg); background: var(--bg-hover); }

@@ -10,12 +10,13 @@ import {
 import {
   initialModelForm,
   findModelConflict,
+  buildChatCapabilityPatch,
   buildMediaConfigFromForm,
   buildModelUpdate,
   draftModelCredentials,
   newModelCredentials,
   newModelOverrides,
-  parseContextWindow,
+  validateChatCapabilityForm,
   videoEndpointProblem,
   type ModelFormState
 } from '@renderer/core/engine/model-form'
@@ -58,6 +59,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const [existingToEdit, setExistingToEdit] = useState<EngineModel | undefined>()
   const editingModel = model ?? existingToEdit
   const isEdit = Boolean(editingModel)
+  const gatewayChat = Boolean(editingModel?.provider.startsWith('gateway:') && modelKindOf(editingModel) === 'chat')
   const copySource = editingModel ? undefined : copyFrom
   const isCopy = Boolean(copySource)
   // 复制模式的密钥沿用来源记录，凭据校验与测试都应以来源为基准。
@@ -287,18 +289,23 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     } catch {
       return '接口地址格式不正确'
     }
+    if (gatewayChat) {
+      try { validateChatCapabilityForm(form) }
+      catch (error) { return error instanceof Error ? error.message : '能力与参数配置无效' }
+      return null
+    }
     try {
       draftModelCredentials(form, credentialModel)
       if (copySource && !form.apiKey.trim() && !form.headersOnly && normalizeEndpoint(form.baseUrl) !== normalizeEndpoint(copySource.baseUrl)) {
         return '复制模型时修改了接口地址，请重新填写 API Key。'
       }
-      if (chatModel) parseContextWindow(form.contextWindow)
+      if (chatModel) validateChatCapabilityForm(form)
       else buildMediaConfigFromForm(form)
     } catch (error) {
       return error instanceof Error ? error.message : '连接配置无效'
     }
     return null
-  }, [form, credentialModel, copySource, identityHint, chatModel, hostProblem])
+  }, [form, credentialModel, copySource, identityHint, chatModel, gatewayChat, hostProblem])
 
   const runTest = async (): Promise<void> => {
     if (validation) {
@@ -389,7 +396,13 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     setError(null)
     try {
       if (usesHeaders) assertEngineSource(draftSource)
-      if (isEdit) {
+      if (gatewayChat) {
+        const capabilities = buildChatCapabilityPatch(editingModel!, form)
+        if (Object.keys(capabilities).length) {
+          const updated = await saveModel(editingModel!, { capabilityOverrides: capabilities })
+          onSaved?.(updated)
+        } else onSaved?.(editingModel!)
+      } else if (isEdit) {
         const updated = await saveModel(editingModel!, buildModelUpdate(editingModel!, form))
         onSaved?.(updated)
       } else {
@@ -418,7 +431,9 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         // Refresh only for recovery; this never retries or converts POST into PUT.
         void refreshModels()
       } else {
-        setError(err instanceof Error ? err.message : String(err))
+        setError(gatewayChat && err instanceof Error && /不支持的网关模型更新|MODEL_GATEWAY_UNSUPPORTED|not found/i.test(err.message)
+          ? '当前引擎不支持编辑网关模型的能力与参数配置。请更新配套引擎后重试。'
+          : err instanceof Error ? err.message : String(err))
       }
     } finally {
       saveInFlight.current = false
@@ -434,6 +449,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       footer={
         <>
           <div className="model-form__secondary-actions">
+            {!gatewayChat ? <>
             <button
               type="button"
               className="btn"
@@ -455,6 +471,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
             {chatModel && <button type="button" className="btn" disabled={saving || Boolean(identityHint)} title={identityHint ?? '根据模型资料推断，不调用供应商'} onClick={() => void runDetect()}>
               检测能力
             </button>}
+            </> : null}
           </div>
           <div className="model-form__primary-actions">
             <button type="button" className="btn" onClick={onClose}>
@@ -474,6 +491,18 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       }
       onClose={onClose}
     >
+      {gatewayChat ? (
+        <ChatCapabilitiesGroup
+          form={form}
+          saving={saving}
+          reportedToolCalling={reportedToolCalling}
+          headerNote={`${editingModel?.displayName?.trim() || editingModel?.modelId} · ${editingModel?.provider.replace(/^gateway:/, '')}（仅编辑此模型的能力与运行参数，不改变所属网关的地址和凭据）`}
+          onPatch={patch}
+          onSubmit={submitOnEnter}
+        />
+      ) : null}
+      {gatewayChat && error ? <div role="alert" className="notice notice--error">{error}</div> : null}
+      {!gatewayChat ? <>
       <SettingsGroup title="基本信息">
         {isCopy ? (
           <SettingsContent>
@@ -756,60 +785,15 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         </SettingsContent>}
       </SettingsGroup>
 
-      {chatModel && <SettingsGroup title="能力">
-        <SettingsRow
-          label="支持图片输入"
-          description="默认跟随模型能力；开启或关闭会保存为人工设置"
-        >
-          <div role="group" aria-label="图片输入能力">
-            <Segmented
-              disabled={saving}
-              options={[
-                { value: 'default', label: '默认' },
-                { value: 'on', label: '开启' },
-                { value: 'off', label: '关闭' }
-              ]}
-              value={form.vision === null ? 'default' : form.vision ? 'on' : 'off'}
-              onChange={(value) => patch({ vision: value === 'default' ? null : value === 'on' })}
-            />
-          </div>
-        </SettingsRow>
-        <SettingsRow
-          label="思考模式"
-          description="默认跟随模型；开启时按供应商支持的方式请求推理。"
-        >
-          <div role="group" aria-label="思考能力">
-            <Segmented
-              disabled={saving}
-              options={[
-                { value: 'default', label: '默认' },
-                { value: 'on', label: '开启' },
-                { value: 'off', label: '关闭' }
-              ]}
-              value={form.thinking === null ? 'default' : form.thinking ? 'on' : 'off'}
-              onChange={(value) =>
-                patch({ thinking: value === 'default' ? null : value === 'on' ? true : false })
-              }
-            />
-          </div>
-        </SettingsRow>
-        {editingModel && (
-          <SettingsRow label="工具调用" description="这是引擎报告的模型能力，不是开关，也不代表已验证供应商。">
-            <span>{reportedToolCalling === undefined ? '引擎未报告' : reportedToolCalling ? '引擎报告支持' : '引擎报告不支持'}</span>
-          </SettingsRow>
-        )}
-        <SettingsRow
-          label="上下文窗口"
-          description="留空自动识别。1 K = 1000 token，最多三位小数；这是模型能处理的上下文范围，不是单次输出上限。"
-        >
-          <ContextWindowInput
-            value={form.contextWindow}
-            disabled={saving}
-            onChange={(contextWindow) => patch({ contextWindow })}
-            onSubmit={submitOnEnter}
-          />
-        </SettingsRow>
-      </SettingsGroup>}
+      {chatModel && (
+        <ChatCapabilitiesGroup
+          form={form}
+          saving={saving}
+          reportedToolCalling={editingModel ? reportedToolCalling : undefined}
+          onPatch={patch}
+          onSubmit={submitOnEnter}
+        />
+      )}
 
       {imageModel && <SettingsGroup title="图像默认参数">
         <SettingsRow label="默认画幅" description="可自由填写画幅（如 16:9、21:9）或点下方预设；留空由模型决定。">
@@ -1196,7 +1180,197 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
           {error ? <div role="alert" className="notice notice--error">{error}</div> : null}
         </div>
       ) : null}
+      </> : null}
     </Dialog>
+  )
+}
+
+interface ChatCapabilitiesGroupProps {
+  form: ModelFormState
+  saving: boolean
+  reportedToolCalling?: boolean
+  headerNote?: string
+  onPatch: (next: Partial<ModelFormState>) => void
+  onSubmit: (event: KeyboardEvent<HTMLInputElement>) => void
+}
+
+function ChatCapabilitiesGroup({
+  form,
+  saving,
+  reportedToolCalling,
+  headerNote,
+  onPatch,
+  onSubmit
+}: ChatCapabilitiesGroupProps): JSX.Element {
+  const toolCallingHint =
+    reportedToolCalling === undefined
+      ? '默认跟随模型能力；关闭后不再向模型下发工具定义。'
+      : reportedToolCalling
+        ? '当前引擎推断支持；选「关闭」可禁止该模型调用工具。'
+        : '当前引擎推断不支持；若上游代理支持工具调用，可手动选「开启」。'
+
+  return (
+    <SettingsGroup
+      title="能力与运行参数"
+      footer="上下文窗口以 K 为单位（1 K = 1000 token）；单次最大输出、默认温度和附加参数留空时恢复模型或适配层默认，不会扩大上游实际容量。"
+    >
+      {headerNote ? (
+        <SettingsContent>
+          <p className="sg__note">{headerNote}</p>
+        </SettingsContent>
+      ) : null}
+      <SettingsRow
+        label="支持图片输入"
+        description="默认跟随模型能力；开启或关闭会保存为人工设置"
+      >
+        <div role="group" aria-label="图片输入能力">
+          <Segmented
+            disabled={saving}
+            options={[
+              { value: 'default', label: '默认' },
+              { value: 'on', label: '开启' },
+              { value: 'off', label: '关闭' }
+            ]}
+            value={form.vision === null ? 'default' : form.vision ? 'on' : 'off'}
+            onChange={(value) => onPatch({ vision: value === 'default' ? null : value === 'on' })}
+          />
+        </div>
+      </SettingsRow>
+      <SettingsRow
+        label="思考模式"
+        description="默认跟随模型；开启时按供应商支持的方式请求推理。"
+      >
+        <div role="group" aria-label="思考能力">
+          <Segmented
+            disabled={saving}
+            options={[
+              { value: 'default', label: '默认' },
+              { value: 'on', label: '开启' },
+              { value: 'off', label: '关闭' }
+            ]}
+            value={form.thinking === null ? 'default' : form.thinking ? 'on' : 'off'}
+            onChange={(value) =>
+              onPatch({ thinking: value === 'default' ? null : value === 'on' })
+            }
+          />
+        </div>
+      </SettingsRow>
+      <SettingsRow label="工具调用" description={toolCallingHint}>
+        <div role="group" aria-label="工具调用能力">
+          <Segmented
+            disabled={saving}
+            options={[
+              { value: 'default', label: '默认' },
+              { value: 'on', label: '开启' },
+              { value: 'off', label: '关闭' }
+            ]}
+            value={form.toolCalling === null ? 'default' : form.toolCalling ? 'on' : 'off'}
+            onChange={(value) => onPatch({ toolCalling: value === 'default' ? null : value === 'on' })}
+          />
+        </div>
+      </SettingsRow>
+      <SettingsRow
+        label="流式用量统计"
+        description="OpenAI 兼容接口流式返回时是否请求 usage；若代理拒绝 stream_options 可设为关闭。"
+      >
+        <div role="group" aria-label="流式用量统计">
+          <Segmented
+            disabled={saving}
+            options={[
+              { value: 'default', label: '默认' },
+              { value: 'on', label: '开启' },
+              { value: 'off', label: '关闭' }
+            ]}
+            value={form.streamUsage === null ? 'default' : form.streamUsage ? 'on' : 'off'}
+            onChange={(value) => onPatch({ streamUsage: value === 'default' ? null : value === 'on' })}
+          />
+        </div>
+      </SettingsRow>
+      <SettingsRow
+        label="上下文窗口"
+        description="留空自动识别。1 K = 1000 token，最多三位小数；这是模型能处理的上下文范围，不是单次输出上限。"
+      >
+        <ContextWindowInput
+          value={form.contextWindow}
+          disabled={saving}
+          onChange={(contextWindow) => onPatch({ contextWindow })}
+          onSubmit={onSubmit}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="单次最大输出（tokens）"
+        description="留空时由模型或适配层自行决定（Responses 等协议省略 max_output_tokens）；填写后按此上限发送。"
+      >
+        <PresetTextInput
+          ariaLabel="单次最大输出"
+          value={form.maxOutputTokens}
+          placeholder="留空不限，例如 8192 / 32768 / 64000"
+          disabled={saving}
+          presets={[
+            { value: '4096', label: '4096' },
+            { value: '8192', label: '8192' },
+            { value: '16384', label: '16384' },
+            { value: '32768', label: '32768' },
+            { value: '64000', label: '64000' },
+            { value: '128000', label: '128000' }
+          ]}
+          onChange={(maxOutputTokens) => onPatch({ maxOutputTokens })}
+          onSubmit={onSubmit}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="默认温度"
+        description="0–2 之间的小数；留空跟随模型默认。不支持采样温度的推理模型与原生思考模式会自动忽略。"
+      >
+        <PresetTextInput
+          ariaLabel="默认温度"
+          value={form.defaultTemperature}
+          placeholder="留空默认，例如 0 / 0.3 / 0.7 / 1"
+          disabled={saving}
+          presets={[
+            { value: '0', label: '0' },
+            { value: '0.3', label: '0.3' },
+            { value: '0.7', label: '0.7' },
+            { value: '1', label: '1' }
+          ]}
+          onChange={(defaultTemperature) => onPatch({ defaultTemperature })}
+          onSubmit={onSubmit}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="默认思考强度"
+        description="仅在模型支持且开启思考、本轮未手动切换档位时生效。"
+      >
+        <div role="group" aria-label="默认思考强度">
+          <Segmented<'' | 'low' | 'medium' | 'high'>
+            disabled={saving}
+            options={[
+              { value: '', label: '自动' },
+              { value: 'low', label: '低' },
+              { value: 'medium', label: '中' },
+              { value: 'high', label: '高' }
+            ]}
+            value={form.defaultReasoningEffort}
+            onChange={(defaultReasoningEffort) => onPatch({ defaultReasoningEffort })}
+          />
+        </div>
+      </SettingsRow>
+      <SettingsRow
+        label="附加请求参数（JSON）"
+        description="选填。透传给模型请求体的非敏感扩展字段（如 top_p、presence_penalty）；禁止覆盖鉴权、model、messages 或 tools。"
+      >
+        <textarea
+          className="field__input sg__input sg__input--wide media-extra-params-input"
+          aria-label="附加请求参数 JSON"
+          rows={3}
+          disabled={saving}
+          value={form.chatExtraParams}
+          placeholder='例如 {"top_p": 0.9}'
+          spellCheck={false}
+          onChange={(event) => onPatch({ chatExtraParams: event.target.value })}
+        />
+      </SettingsRow>
+    </SettingsGroup>
   )
 }
 

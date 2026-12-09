@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp/application-menu')
-let app: ElectronApplication | undefined, page: Page, profile = ''
+let app: ElectronApplication | undefined, page: Page, profile = '', documentationUrl = ''
 const errors: string[] = []
 
 async function windowSize(width: number): Promise<void> {
@@ -49,7 +49,15 @@ test.afterEach(async ({}, info) => {
 })
 
 test.afterAll(async () => {
-  try { await app?.close() } finally {
+  try {
+    await app?.close()
+    if (documentationUrl) {
+      await expect.poll(async () => {
+        try { await fetch(documentationUrl, { signal: AbortSignal.timeout(1000) }); return true }
+        catch { return false }
+      }).toBe(false)
+    }
+  } finally {
     if (profile) {
       const target = resolve(profile)
       if (dirname(target) !== fixtureRoot || !basename(target).startsWith('profile-')) throw new Error('Unsafe menu fixture cleanup')
@@ -163,33 +171,40 @@ test('窄窗口收拢菜单且内容不裁切，帮助关于读取真实诊断',
   await windowSize(1440)
 })
 
-test('帮助菜单合并为单一「文档中心」入口并打开离线文档首页', async () => {
+test('帮助菜单提供「打开 Aether 文档」并通过本机服务打开首页', async () => {
   await page.locator('.menu-bar__menus').getByRole('button', { name: '帮助', exact: true }).click()
   const helpMenu = page.getByRole('menu', { name: '帮助', exact: true })
-  await expect(helpMenu.getByRole('menuitem', { name: '文档中心', exact: true })).toBeVisible()
+  await expect(helpMenu.getByRole('menuitem', { name: '打开 Aether 文档', exact: true })).toBeVisible()
+  await expect(helpMenu.getByRole('menuitem', { name: '文档中心', exact: true })).toHaveCount(0)
   await expect(helpMenu.getByRole('menuitem', { name: '用户指南', exact: true })).toHaveCount(0)
   await expect(helpMenu.getByRole('menuitem', { name: '插件 API 文档', exact: true })).toHaveCount(0)
 
   await app!.evaluate(({ shell }) => {
-    const state = globalThis as { __origOpenPath?: typeof shell.openPath; __openedPaths?: string[] }
-    state.__origOpenPath = shell.openPath.bind(shell)
-    state.__openedPaths = []
-    shell.openPath = async (target: string) => {
-      state.__openedPaths!.push(target)
-      return ''
-    }
+    const state = globalThis as { __origOpenExternal?: typeof shell.openExternal; __openedUrls?: string[] }
+    state.__origOpenExternal = shell.openExternal.bind(shell)
+    state.__openedUrls = []
+    shell.openExternal = async (target: string) => { state.__openedUrls!.push(target) }
   })
   try {
-    await helpMenu.getByRole('menuitem', { name: '文档中心', exact: true }).click()
-    await expect(page.getByText('已在系统浏览器中打开文档中心。', { exact: true })).toBeVisible()
-    const openedPaths = await app!.evaluate(() => (globalThis as { __openedPaths?: string[] }).__openedPaths ?? [])
-    expect(openedPaths).toEqual([join(root, 'docs', 'plugin-api', 'dist', 'index.html')])
+    await helpMenu.getByRole('menuitem', { name: '打开 Aether 文档', exact: true }).click()
+    await expect(page.getByText('已在系统浏览器中打开 Aether 文档。', { exact: true })).toBeVisible()
+    const openedUrls = await app!.evaluate(() => (globalThis as { __openedUrls?: string[] }).__openedUrls ?? [])
+    expect(openedUrls).toHaveLength(1)
+    documentationUrl = openedUrls[0]
+    const url = new URL(documentationUrl)
+    expect(url.protocol).toBe('http:')
+    expect(url.hostname).toBe('127.0.0.1')
+    expect(url.pathname).toBe('/docs/')
+    const response = await fetch(url)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toContain('text/html')
+    expect(await response.text()).toContain('Aether')
   } finally {
     await app!.evaluate(({ shell }) => {
-      const state = globalThis as { __origOpenPath?: typeof shell.openPath; __openedPaths?: string[] }
-      if (state.__origOpenPath) shell.openPath = state.__origOpenPath
-      delete state.__origOpenPath
-      delete state.__openedPaths
+      const state = globalThis as { __origOpenExternal?: typeof shell.openExternal; __openedUrls?: string[] }
+      if (state.__origOpenExternal) shell.openExternal = state.__origOpenExternal
+      delete state.__origOpenExternal
+      delete state.__openedUrls
     })
   }
 })

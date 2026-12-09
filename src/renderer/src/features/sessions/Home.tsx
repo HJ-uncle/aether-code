@@ -19,7 +19,6 @@ const TEMPLATES: Array<{ title: string; icon: IconName; text: string }> = [
 ]
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const fullDateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short' })
-const projectName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) || path
 const HOME_TASK_PAGE_SIZE = 5
 
 export function Home({ controller, tasks, filter, onFilter, search, onSearch, onOpenTask }: {
@@ -136,11 +135,8 @@ function HomeTaskRow({ task, ready, forkIndex, onOpen }: {
 }): JSX.Element {
   const forkParent = resolveForkParent(task, forkIndex)
   const forkChildren = getForkChildren(task.id, forkIndex)
-  const subtitle = [
-    task.workspacePath ? projectName(task.workspacePath) : '独立任务',
-    forkParent ? `来自 ${forkParent.parentTitle}${forkParent.parentTask ? '' : '（已删除）'}` : null,
-    forkChildren.length ? `${forkChildren.length} 个分支` : null
-  ].filter(Boolean).join(' · ')
+  // The row keeps only what separates tasks at a glance; where a task lives and
+  // how it branched stay one hover away so identical titles remain tellable apart.
   const detail = useHoverDetail({ enabled: true, label: '任务详情', content: <div className="work-home-task-detail">
     <strong>{task.title}</strong>
     <p>{task.workspacePath || '独立任务'}</p>
@@ -153,11 +149,9 @@ function HomeTaskRow({ task, ready, forkIndex, onOpen }: {
       data-fork-origin={task.forkedFrom?.sourceSessionId || undefined}
       data-fork-count={forkChildren.length || undefined}
       aria-label={`打开任务：${task.title}`} onClick={() => onOpen(task.id)}>
-      <Icon name={forkParent ? 'source-branch' : 'chat'} size={16} />
-      <span className="work-task-row__name"><strong>{task.title}</strong><span>{subtitle}</span></span>
+      <span className="work-task-row__name">{task.title}</span>
       <TaskStatus task={task} ready={ready} />
       <time dateTime={new Date(task.updatedAt).toISOString()}>{dateFormatter.format(task.updatedAt)}</time>
-      <Icon name="chevron-right" size={14} />
     </button>
     {detail.tooltip}
   </>

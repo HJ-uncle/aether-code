@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import type { FsEntry } from '@shared/ipc'
-import { assertSessionFileTarget, bindSessionWorkspace, captureSessionFileTarget, copy, createFile, createFolder, invalidateSessionFileTarget, paths, readDir, rename, stat, trash, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
+import { assertSessionFileTarget, captureSessionFileTarget, copy, createFile, createFolder, invalidateSessionFileTarget, paths, readDir, rename, stat, trash, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { captureSessionGitTarget } from '@renderer/core/git/git-target'
 import { createGitClient } from '@renderer/core/git/git-client'
 import { changeCode, changeCodeClass, changeTitle, normalizeGitPath } from '@renderer/core/git/git-format'
@@ -289,7 +289,6 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
     selectionAnchor.current = null
     if (!sessionId) return () => { cancelled = true }
     const resolveTarget = async (): Promise<void> => {
-      if (workspaceRoot) await bindSessionWorkspace(sessionId, workspaceRoot)
       const nextTarget = await captureSessionFileTarget(sessionId, workspaceRoot)
       if (!current()) return
       setResolved({ target: nextTarget, requestKey })

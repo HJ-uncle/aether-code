@@ -214,3 +214,73 @@ test('复制模型预填来源配置，留空密钥时提交 copyFromId 由引�
   ])
   expect((writes[0].body as CreateModelInput).apiKey).toBeUndefined()
 })
+
+test('网关对话模型可编辑能力开关、输出上限、默认温度、思考强度与附加参数，且不改动网关连接凭据', async ({ page }) => {
+  const gatewayModel: EngineModel = {
+    id: 'gw-chat-1',
+    tenantId: 'fixture',
+    provider: 'gateway:team',
+    modelId: 'gpt-5.2',
+    modelKind: 'chat',
+    apiKey: '',
+    baseUrl: 'https://gateway.example.invalid/v1',
+    apiFormat: 'openai-responses',
+    displayName: '团队 GPT-5.2',
+    isEnabled: true,
+    capabilities: { vision: true, thinking: true, toolCalling: true, streamUsage: true },
+    capabilityOverrides: { contextWindow: 128_000 },
+    createdAt: 1,
+    updatedAt: 1
+  }
+  const writes: EngineRequestInput[] = []
+  let current = gatewayModel
+  await page.exposeFunction('fixtureRequest', (request: EngineRequestInput) => {
+    const { method, path, body } = request
+    if (method === 'GET' && path === '/settings') return { ok: true, data: {} }
+    if (method === 'GET' && path === '/models') return { ok: true, data: [current] }
+    writes.push(request)
+    if (method === 'PUT' && path === '/models/gw-chat-1') {
+      const patch = body as UpdateModelInput
+      current = {
+        ...current,
+        capabilityOverrides: {
+          ...(current.capabilityOverrides ?? {}),
+          ...(patch.capabilityOverrides as Record<string, unknown>)
+        } as EngineModel['capabilityOverrides']
+      }
+      return { ok: true, data: current }
+    }
+    throw Error(`Unexpected gateway form request: ${method} ${path}`)
+  })
+  await page.setContent('<!doctype html><html lang="zh-CN" data-appearance="light"><body><main id="settings"></main></body></html>')
+  await page.addStyleTag({ content: css })
+  await page.addScriptTag({ content: script })
+  await page.getByRole('button', { name: '编辑网关模型 团队 GPT-5.2', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '编辑模型', exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByLabel('API Key')).toHaveCount(0)
+  await dialog.getByRole('group', { name: '工具调用能力' }).getByRole('radio', { name: '关闭', exact: true }).click()
+  await dialog.getByRole('group', { name: '流式用量统计' }).getByRole('radio', { name: '关闭', exact: true }).click()
+  await dialog.getByRole('textbox', { name: '单次最大输出' }).fill('32768')
+  await dialog.getByRole('textbox', { name: '默认温度' }).fill('0.3')
+  await dialog.getByRole('group', { name: '默认思考强度' }).getByRole('radio', { name: '高', exact: true }).click()
+  await dialog.getByRole('textbox', { name: '附加请求参数 JSON' }).fill('{"top_p": 0.9}')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([
+    expect.objectContaining({
+      method: 'PUT',
+      path: '/models/gw-chat-1',
+      body: {
+        capabilityOverrides: {
+          toolCalling: false,
+          streamUsage: false,
+          maxOutputTokens: 32768,
+          defaultTemperature: 0.3,
+          defaultReasoningEffort: 'high',
+          extraParams: { top_p: 0.9 }
+        }
+      }
+    })
+  ])
+})

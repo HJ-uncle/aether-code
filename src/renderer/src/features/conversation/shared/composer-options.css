@@ -213,6 +213,20 @@
   background: var(--bg-elevated);
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
 }
+.composer-access-picker.is-full-access .select__value,
+.composer-access-menu .select__item.is-warning .select__item-icon,
+.composer-access-menu .select__item.is-warning .select__item-head,
+.composer-access-menu .select__item.is-warning .select__check {
+  color: var(--warn-action-fg);
+}
+.composer-access-menu .select__item.is-warning.is-active {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 40%, var(--border));
+}
+.composer-access-menu .select__item.is-warning.is-active:is(:hover, .is-highlight) {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+}
 .composer-access-menu .select__item-head {
   font-size: 12px;
   font-weight: 500;

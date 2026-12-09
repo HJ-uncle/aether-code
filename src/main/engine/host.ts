@@ -8,7 +8,7 @@ import { parseSseBlock } from './sse'
 import type { EngineSnapshot, StreamEvent } from '../../shared/ipc'
 import { formatEngineStartupStage } from '../../shared/ipc'
 import { isExplicitRequestRejection } from '../../shared/stream-event'
-import type { EngineHealthDiagnostics } from '../../shared/engine-diagnostics'
+import type { EngineHealthDiagnostics, EngineHealthProbe } from '../../shared/engine-diagnostics'
 import { getSettings } from '../settings-store'
 import { logger } from './logger'
 import { recordNativeDiagnostic } from '../native-diagnostics'
@@ -85,6 +85,7 @@ export class EngineHost extends EventEmitter {
   private healthLastSuccessAt: number | null = null
   private healthLastCheckedAt: number | null = null
   private healthLastLatencyMs: number | null = null
+  private healthHistory: EngineHealthProbe[] = []
   private healthCheckOwner: AbortController | null = null
   private remoteReconnectTimer: ReturnType<typeof setTimeout> | null = null
   private remoteReconnectAttempt = 0
@@ -109,6 +110,7 @@ export class EngineHost extends EventEmitter {
   getHealthDiagnostics(): Omit<EngineHealthDiagnostics, 'activeStreams'> {
     return {
       source: 'desktop-http-probe',
+      history: this.healthHistory.map(probe => ({ ...probe })),
       lastSuccessAt: this.healthLastSuccessAt,
       lastCheckedAt: this.healthLastCheckedAt,
       lastLatencyMs: this.healthLastLatencyMs,
@@ -607,6 +609,7 @@ export class EngineHost extends EventEmitter {
   private startHealthWatch(): void {
     this.stopHealthWatch()
     this.healthFailures = 0
+    this.healthHistory = []
     this.healthLastSuccessAt = Date.now()
     // A successful handshake already checked /health and the instance id.
     // Keep the initial freshness truthful before the first interval fires.
@@ -674,6 +677,7 @@ export class EngineHost extends EventEmitter {
     const current = (): boolean => isHealthProbeCurrent(lease, this.generation, this.transportController, this.snapshot)
     const startedAt = performance.now()
     let endpoint: 'health' | 'meta' = 'health'
+    let recordProbe = false
     try {
       const signal = AbortSignal.any([transport.signal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)])
       const health = await fetch(`${baseUrl}/health`, { signal, redirect: 'error' })
@@ -685,6 +689,7 @@ export class EngineHost extends EventEmitter {
       const meta = parseEngineMeta(await response.json(), snapshot.buildId ?? undefined)
       if (meta.instanceId !== instanceId) throw new Error('引擎实例已变化')
       if (current()) {
+        recordProbe = true
         const previousFailures = this.healthFailures
         this.healthFailures = 0
         this.healthLastSuccessAt = Date.now()
@@ -706,6 +711,7 @@ export class EngineHost extends EventEmitter {
       // Account changes abort the old transport without changing generation.
       // Its abort/late response must never make the new identity look unhealthy.
       if (!current()) return
+      recordProbe = true
       this.healthLastCheckedAt = Date.now()
       this.healthLastLatencyMs = performance.now() - startedAt
       const reason = error instanceof Error ? error.message : String(error)
@@ -741,6 +747,16 @@ export class EngineHost extends EventEmitter {
         }
       }
     } finally {
+      if (recordProbe && this.healthLastCheckedAt !== null) {
+        const ok = this.healthFailures === 0
+        this.healthHistory.push({
+          checkedAt: this.healthLastCheckedAt,
+          latencyMs: ok ? this.healthLastLatencyMs : null,
+          ok,
+          consecutiveFailures: this.healthFailures
+        })
+        if (this.healthHistory.length > 60) this.healthHistory.splice(0, this.healthHistory.length - 60)
+      }
       if (this.healthCheckOwner === transport) this.healthCheckOwner = null
     }
   }
@@ -810,8 +826,12 @@ export class EngineHost extends EventEmitter {
           this.emit('stream', { streamId, type: 'snapshot-required', reason: 'retention-gap' } satisfies StreamEvent)
           return
         }
+        const requestId = res.headers.get('x-request-id')
+        const safeRequestId = requestId && /^(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?:req|request)[_-][a-z0-9_-]{8,64})$/i.test(requestId) ? requestId : undefined
+        recordNativeDiagnostic('engine-stream-http-rejected', { mode: snapshot.mode, status: res.status, requestId: safeRequestId })
+        const message = envelope.message || `引擎流式请求失败：HTTP ${res.status}`
         this.emit('stream', { streamId, type: 'error', status: res.status, code: envelope.code,
-          message: envelope.message || `SSE 请求失败：HTTP ${res.status}`,
+          message: safeRequestId ? `${message}\n引擎响应请求 ID：${safeRequestId}` : message,
           requestRejected: isExplicitRequestRejection(res.status, envelope.code) } satisfies StreamEvent)
         return
       }

@@ -1,8 +1,23 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
-import { collectEngineConfigFields, engineConfigContractWarning, engineConfigSourceFiles, engineConfigValueLabel, getEngineConfig, type EngineConfigDiagnostic, type EngineConfigSummary } from '@renderer/core/engine/config'
+import {
+  EngineConfigFileError,
+  collectEngineConfigFields,
+  engineConfigContractWarning,
+  engineConfigSourceFiles,
+  engineConfigValueLabel,
+  getEngineConfig,
+  getEngineConfigFile,
+  saveEngineConfigFile,
+  type AetherConfigValidationIssue,
+  type EditableAetherConfigScope,
+  type EngineConfigDiagnostic,
+  type EngineConfigFileResponse,
+  type EngineConfigSummary
+} from '@renderer/core/engine/config'
 import { sameRemoteService } from '@shared/remote-service-url'
 import { accountConnectionIssue, connectionDescription, connectionLabel, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
+import { JsonCodeEditor } from '@renderer/ui/JsonCodeEditor'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { accountErrorMessage } from '../account/account-errors'
 import { publishAccountState, refreshAccount, requestAccountOnboarding, useAccount } from '../account/account-store'
@@ -10,7 +25,7 @@ import { openAppSettings } from './app-settings-navigation'
 import { EngineCredentialFields, type SecretDraft } from './EngineCredentialFields'
 import { EngineLocalRuntimeSettings } from './EngineLocalRuntimeSettings'
 import { connectionEditor, useConnectionEditor } from './engine-connection-editor'
-import { SettingsContent, SettingsDisclosure, SettingsGroup, SettingsRow, Toggle } from './SettingsGroup'
+import { Segmented, SettingsContent, SettingsDisclosure, SettingsGroup, SettingsRow, Toggle } from './SettingsGroup'
 import './engine-settings.css'
 import './settings-pages.css'
 
@@ -234,7 +249,7 @@ export function EngineSettingsView(): JSX.Element {
         </div>
         {configError && <p className="engine-connection__error" role="alert">{configError}</p>}
         {configLoading && !configSummary ? <p className="sg__note">正在读取当前 workspace 的配置摘要…</p> : null}
-        {configSummary ? <SettingsDisclosure title="查看配置与来源" description="workspace、字段值与 rules / agents / instructions 来源" defaultOpen>
+        {configSummary ? <SettingsDisclosure title="查看配置与来源" description="workspace、字段值与 rules / agents / instructions 来源">
           <div className="engine-config__body">
             {configContractWarning && <p className="sg__note" role="status">配置合同警告：{configContractWarning}</p>}
             <dl className="kv engine-connection__kv">
@@ -251,6 +266,15 @@ export function EngineSettingsView(): JSX.Element {
         </SettingsDisclosure> : (!configLoading && !configError ? <p className="sg__note">引擎尚未就绪，暂无配置摘要。</p> : null)}
       </SettingsContent>
     </SettingsGroup>
+    <AetherConfigFileEditor
+      ready={configReady}
+      engineTargetKey={engineTargetKey}
+      sessionId={workspaceSettings.lastSessionId.trim() || undefined}
+      isExternal={isExternal}
+      restartDisabled={busy || dirty || switching}
+      onSaved={() => setConfigRefresh(value => value + 1)}
+      onRestart={() => void lifecycle('restart')}
+    />
     <form data-testid="engine-connection-draft" aria-label="连接设置" noValidate onSubmit={event => { event.preventDefault(); if (action === 'apply' && !closing) void apply() }}>
       <SettingsGroup title="连接设置">
         <div role="radiogroup" aria-label="引擎来源" className="engine-connection__choices">
@@ -350,4 +374,341 @@ function ConfigDiagnostics({ summary }: { summary: EngineConfigSummary }): JSX.E
       {diagnostic.message || `${diagnostic.kind || 'diagnostic'}: ${diagnostic.key || 'unknown'}`}
     </li>)}</ul>
   </div>
+}
+
+interface AetherConfigFileEditorProps {
+  ready: boolean
+  engineTargetKey: string
+  sessionId?: string
+  isExternal: boolean
+  restartDisabled: boolean
+  onSaved: () => void
+  onRestart: () => void
+}
+
+function formatConfigJson(config: Record<string, unknown>): string {
+  return JSON.stringify(config, null, 2)
+}
+
+function AetherConfigFileEditor({
+  ready,
+  engineTargetKey,
+  sessionId,
+  isExternal,
+  restartDisabled,
+  onSaved,
+  onRestart
+}: AetherConfigFileEditorProps): JSX.Element {
+  const [scope, setScope] = useState<EditableAetherConfigScope>('user')
+  const [reloadVersion, setReloadVersion] = useState(0)
+  const [loadState, setLoadState] = useState<{
+    key: string
+    file?: EngineConfigFileResponse
+    error?: string
+  }>()
+  const [draft, setDraft] = useState('{}')
+  const [baseline, setBaseline] = useState('{}')
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveIssues, setSaveIssues] = useState<AetherConfigValidationIssue[]>([])
+  const [saveSuccess, setSaveSuccess] = useState<{
+    message: string
+    requiresRestart: boolean
+    restartKeys: string[]
+  } | null>(null)
+
+  const requestKey = `${engineTargetKey}:${sessionId ?? ''}:${scope}:${reloadVersion}`
+  const loading = ready && loadState?.key !== requestKey
+  const fileInfo = ready && loadState?.key === requestKey ? loadState.file : undefined
+  const loadError = ready && loadState?.key === requestKey ? loadState.error ?? '' : ''
+
+  useEffect(() => {
+    if (!ready) return
+    let active = true
+    setSaveError(null)
+    setSaveIssues([])
+    setSaveSuccess(null)
+    void getEngineConfigFile(scope, { sessionId })
+      .then((file) => {
+        if (!active) return
+        const formatted = formatConfigJson(file.config)
+        setLoadState({ key: requestKey, file })
+        setDraft(formatted)
+        setBaseline(formatted)
+      })
+      .catch((cause) => {
+        if (!active) return
+        setLoadState({
+          key: requestKey,
+          error: cause instanceof Error ? cause.message : '无法读取 aether.json 配置文件。'
+        })
+      })
+    return () => {
+      active = false
+    }
+  }, [ready, scope, sessionId, requestKey])
+
+  const dirty = draft !== baseline
+  const readOnly = !ready || loading || !fileInfo || !fileInfo.canEdit
+
+  const formatDraft = (): void => {
+    setSaveError(null)
+    setSaveIssues([])
+    try {
+      const trimmed = draft.trim()
+      const parsed = trimmed ? JSON.parse(trimmed) : {}
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setSaveError('aether.json 顶层必须是 JSON 对象（以 { } 包裹）。')
+        return
+      }
+      setDraft(JSON.stringify(parsed, null, 2))
+    } catch {
+      setSaveError('JSON 语法无效，请检查括号、引号和逗号后再格式化。')
+    }
+  }
+
+  const handleSave = async (): Promise<void> => {
+    if (saving || readOnly) return
+    setSaveError(null)
+    setSaveIssues([])
+    setSaveSuccess(null)
+    try {
+      const trimmed = draft.trim()
+      const parsed = trimmed ? JSON.parse(trimmed) : {}
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        setSaveError('aether.json 顶层必须是 JSON 对象（以 { } 包裹）。')
+        return
+      }
+    } catch {
+      setSaveError('JSON 语法无效，请修正后再保存。')
+      return
+    }
+    setSaving(true)
+    try {
+      const result = await saveEngineConfigFile({ scope, sessionId, rawText: draft })
+      const formatted = formatConfigJson(result.config)
+      setDraft(formatted)
+      setBaseline(formatted)
+      setLoadState((previous) =>
+        previous?.key === requestKey && previous.file
+          ? {
+              ...previous,
+              file: {
+                ...previous.file,
+                exists: result.exists,
+                effective: result.effective,
+                projectConfigMode: result.projectConfigMode,
+                config: result.config,
+                parseError: result.parseError,
+                redactedEnvKeys: result.redactedEnvKeys,
+                diagnostics: result.diagnostics
+              }
+            }
+          : previous
+      )
+      setSaveSuccess({
+        message: result.changed ? 'aether.json 已保存。' : '配置内容无变化，已保持原文件。',
+        requiresRestart: result.requiresRestart,
+        restartKeys: result.restartKeys
+      })
+      onSaved()
+    } catch (cause) {
+      if (cause instanceof EngineConfigFileError) {
+        setSaveError(cause.message)
+        setSaveIssues(cause.issues)
+      } else {
+        setSaveError(cause instanceof Error ? cause.message : '保存 aether.json 失败。')
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <SettingsGroup
+      title="配置文件（aether.json）"
+      ariaLabel="配置文件（aether.json）"
+      footer="管理员托管策略（settings.json）保持只读。模型的上下文、输出上限、默认温度与能力参数请在「模型」设置中逐个配置。"
+    >
+      <SettingsContent className="engine-config__content">
+        <div className="engine-config-editor__header">
+          <div role="group" aria-label="配置文件作用域">
+            <Segmented<EditableAetherConfigScope>
+              disabled={!ready || saving}
+              value={scope}
+              options={[
+                { value: 'user', label: '用户级（全局）' },
+                { value: 'project', label: '项目级（工作区）' }
+              ]}
+              onChange={(nextScope) => setScope(nextScope)}
+            />
+          </div>
+          <div className="engine-config-editor__header-actions">
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => openAppSettings('models')}
+            >
+              前往模型配置
+            </button>
+            <button
+              type="button"
+              className="btn btn--sm"
+              disabled={!ready || loading || saving}
+              onClick={() => setReloadVersion((value) => value + 1)}
+            >
+              {loading ? '读取中…' : '重新读取'}
+            </button>
+          </div>
+        </div>
+
+        {!ready ? (
+          <p className="sg__note">引擎尚未就绪，暂无法编辑 aether.json。</p>
+        ) : loadError ? (
+          <p className="engine-connection__error" role="alert">{loadError}</p>
+        ) : fileInfo ? (
+          <div className="engine-config-editor__body">
+            <div className="engine-config-editor__meta">
+              <code className="engine-config-editor__path" title={fileInfo.file}>{fileInfo.file}</code>
+              <span className="engine-config-editor__badge">
+                {fileInfo.exists ? '已存在' : '尚未创建，保存后自动生成'}
+              </span>
+            </div>
+
+            {scope === 'project' && !fileInfo.effective ? (
+              <div className="notice" role="status">
+                当前项目配置模式为「{fileInfo.projectConfigMode}」，项目级 aether.json 保存后不会自动生效。
+              </div>
+            ) : null}
+
+            {!fileInfo.canEdit ? (
+              <div className="notice" role="status">
+                当前账户权限为只读，无法保存 aether.json 修改。
+              </div>
+            ) : null}
+
+            {fileInfo.parseError ? (
+              <div className="notice notice--error" role="alert">
+                原文件解析失败：{fileInfo.parseError}
+              </div>
+            ) : null}
+
+            {fileInfo.redactedEnvKeys.length > 0 ? (
+              <div className="notice" role="status">
+                已隐藏不允许写入配置文件的环境变量键：{fileInfo.redactedEnvKeys.join('、')}。保存后这些键不会被保留。
+              </div>
+            ) : null}
+
+            <JsonCodeEditor
+              className="engine-config-editor__editor"
+              ariaLabel="aether.json 编辑器"
+              testId="aether-config-editor"
+              disabled={readOnly || saving}
+              value={draft}
+              onChange={(nextValue) => {
+                setDraft(nextValue)
+                if (saveError) setSaveError(null)
+                if (saveIssues.length) setSaveIssues([])
+                if (saveSuccess) setSaveSuccess(null)
+              }}
+            />
+
+            <div className="engine-config-editor__actions">
+              <button
+                type="button"
+                className="btn btn--sm"
+                disabled={readOnly || saving}
+                onClick={formatDraft}
+              >
+                格式化 JSON
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm"
+                disabled={readOnly || saving || !dirty}
+                onClick={() => {
+                  setDraft(baseline)
+                  setSaveError(null)
+                  setSaveIssues([])
+                }}
+              >
+                还原修改
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm btn--primary"
+                data-testid="aether-config-save"
+                disabled={readOnly || saving || (!dirty && fileInfo.exists && !fileInfo.parseError)}
+                onClick={() => void handleSave()}
+              >
+                {saving ? '保存中…' : '保存配置'}
+              </button>
+            </div>
+
+            {saveError ? (
+              <div className="notice notice--error" role="alert">
+                <div>{saveError}</div>
+                {saveIssues.length > 0 ? (
+                  <ul className="engine-config-editor__issues">
+                    {saveIssues.map((issue, index) => (
+                      <li key={`${issue.path}:${issue.code}:${index}`}>
+                        {issue.path ? <code>{issue.path}</code> : null}
+                        {issue.path ? '：' : ''}
+                        {issue.message}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            ) : null}
+
+            {saveSuccess ? (
+              <div className="notice notice--ok engine-config-editor__saved" role="status">
+                <span>
+                  {saveSuccess.message}
+                  {saveSuccess.requiresRestart
+                    ? saveSuccess.restartKeys.length > 0
+                      ? ` 涉及启动期字段（${saveSuccess.restartKeys.join('、')}），需重启引擎生效。`
+                      : ' 重启引擎后可确保全部配置生效。'
+                    : ''}
+                </span>
+                {saveSuccess.requiresRestart ? (
+                  <button
+                    type="button"
+                    className="btn btn--sm"
+                    disabled={restartDisabled}
+                    onClick={onRestart}
+                  >
+                    {isExternal ? '重新连接' : '重启引擎'}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <SettingsDisclosure
+              title="允许配置的字段说明"
+              description={scope === 'project' ? '项目级允许的顶层与 agent 字段（不含 env 与 agents）' : '用户级允许的顶层、agent、agents 与安全 env 字段'}
+            >
+              <dl className="kv engine-connection__kv engine-config-editor__schema">
+                <dt>顶层字段</dt>
+                <dd>{fileInfo.allowedKeys.join(', ') || '—'}</dd>
+                <dt>agent 字段</dt>
+                <dd>{fileInfo.allowedAgentKeys.join(', ') || '—'}</dd>
+                {scope === 'user' ? (
+                  <>
+                    <dt>agents 字段</dt>
+                    <dd>{fileInfo.allowedAgentsKeys.join(', ') || '—'}</dd>
+                    <dt>允许的 env 键</dt>
+                    <dd>{fileInfo.allowedEnvKeys.join(', ') || '—'}</dd>
+                  </>
+                ) : null}
+              </dl>
+            </SettingsDisclosure>
+          </div>
+        ) : (
+          <p className="sg__note">正在读取配置文件…</p>
+        )}
+      </SettingsContent>
+    </SettingsGroup>
+  )
 }

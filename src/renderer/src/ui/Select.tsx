@@ -31,8 +31,8 @@ export interface SelectOption {
   secondary?: boolean
   /** Optional non-selectable status row (skipped by keyboard navigation). */
   disabled?: boolean
-  /** Optional status tone for stale/invalid entries. */
-  tone?: 'danger'
+  /** Optional status tone for stale/invalid entries or elevated-risk choices. */
+  tone?: 'danger' | 'warning'
   /** Custom selection handler that bypasses primary onChange. */
   onSelect?: () => void
   /** Rich metadata stays beside the menu instead of crowding every option. */
@@ -318,7 +318,7 @@ export function Select({
         data-media-selected={isSecondarySelected ? 'true' : undefined}
         data-select-index={index}
         tabIndex={!option.disabled && index === activeIndex ? 0 : -1}
-        className={`select__item${isPrimarySelected ? ' is-active' : ''}${isSecondarySelected ? ' is-secondary-active' : ''}${option.disabled ? ' is-disabled' : ''}${option.tone === 'danger' ? ' is-danger' : ''}${index === activeIndex ? ' is-highlight' : ''}`}
+        className={`select__item${isPrimarySelected ? ' is-active' : ''}${isSecondarySelected ? ' is-secondary-active' : ''}${option.disabled ? ' is-disabled' : ''}${option.tone ? ` is-${option.tone}` : ''}${index === activeIndex ? ' is-highlight' : ''}`}
         onFocus={() => { if (!option.disabled) setActiveIndex(index) }}
         onClick={() => choose(option)}
       >

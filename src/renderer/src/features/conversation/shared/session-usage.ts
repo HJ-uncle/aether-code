@@ -15,7 +15,6 @@ export interface SessionUsageAnchor {
   children?: SessionSubagentUsage
   visible: UsageTotal
   visibleParent: Record<string, number>
-  visibleChildCount: number
   alignedChildren?: ReadonlyMap<string, ChildUsageSnapshot>
 }
 
@@ -54,14 +53,15 @@ export function createSessionUsageAnchor(
   // Live stores can be newer than the snapshot cursor, while old history can
   // be older than authoritative child billing. Pair the baseline with the
   // server's exact run selection instead of either independently sampled view.
-  const alignedChildren = publishedChildren || alignedChildRuns === undefined ? undefined : childSnapshots(alignedChildRuns)
+  // A zero-run scalar is the only legacy snapshot with provably empty coverage.
+  const coveredRuns = alignedChildRuns ?? (childUsage?.count === 0 && childUsage.totalTokens === 0 && childUsage.unknown === 0 ? [] : undefined)
+  const alignedChildren = publishedChildren || coveredRuns === undefined ? undefined : childSnapshots(coveredRuns)
   return {
     ...(publishedChildren ? { publishedChildren } : {}),
     ...(parentUsage ? { parent: parentUsage } : {}),
     ...(childUsage ? { children: childUsage } : {}),
     visible,
     visibleParent: visibleParentUsage(messages),
-    visibleChildCount: childCount(messages),
     ...(alignedChildren === undefined ? {} : { alignedChildren })
   }
 }
@@ -95,15 +95,8 @@ export function sessionUsageTotal(messages: ChatMessage[], anchor?: SessionUsage
       count: anchor.children.count + alignedGrowth.count,
       unknown: Math.max(0, anchor.children.unknown + alignedGrowth.unknown)
     }
-    : anchor.children
-    ? {
-      totalTokens: anchor.children.totalTokens + Math.max(0, visible.subagentTotal - anchor.visible.subagentTotal),
-      count: Math.max(0, anchor.children.count + childCount(messages) - anchor.visibleChildCount),
-      // A previously unknown run can become known without waiting for another
-      // server snapshot. Its known lower bound remains part of totalTokens.
-      unknown: Math.max(0, anchor.children.unknown + visible.unknownSubagents - anchor.visible.unknownSubagents)
-    }
-    : { totalTokens: visible.subagentTotal, count: childCount(messages), unknown: visible.unknownSubagents }
+    // Without a coverage list, newly loaded details may already be billed in the scalar.
+    : anchor.children ?? { totalTokens: visible.subagentTotal, count: childCount(messages), unknown: visible.unknownSubagents }
   const summary: UsageDetailRow[] = parent.summary.map(row => {
     if (!anchor.parent || !row.child) return row
     const side = row.group === 'output' ? 'output' : 'input'

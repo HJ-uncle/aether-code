@@ -7,13 +7,15 @@ const PRESETS = ['128', '256', '512', '1000']
 interface ContextWindowInputProps {
   value: string
   disabled: boolean
+  ariaLabel?: string
   onChange: (value: string) => void
-  onSubmit: (event: KeyboardEvent<HTMLInputElement>) => void
+  onSubmit?: (event: KeyboardEvent<HTMLInputElement>) => void
 }
 
 export function ContextWindowInput({
   value,
   disabled,
+  ariaLabel = '上下文窗口',
   onChange,
   onSubmit
 }: ContextWindowInputProps): JSX.Element {
@@ -55,7 +57,7 @@ export function ContextWindowInput({
     } else if (event.key === 'Tab') {
       setOpen(false)
     } else {
-      onSubmit(event)
+      onSubmit?.(event)
     }
   }
 
@@ -76,7 +78,7 @@ export function ContextWindowInput({
             ref={inputRef}
             className="field__input context-window-input__value ui-input--compact"
             role="combobox"
-            aria-label="上下文窗口"
+            aria-label={ariaLabel}
             aria-description="单位 K，1 K = 1000 token。可自由输入或用方向键选择预设，留空自动识别"
             aria-autocomplete="none"
             aria-expanded={expanded}

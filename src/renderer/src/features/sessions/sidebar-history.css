@@ -68,6 +68,11 @@
   transition: background var(--motion-hover) var(--motion-ease);
 }
 .work-sidebar__project-heading-row:is(:hover, :has(button:focus-visible)) { background: var(--bg-hover); }
+.work-sidebar__project-heading-row[data-workspace-drop-target] {
+  background: var(--bg-active);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.work-sidebar__project-heading-row[data-workspace-drop-target] .work-sidebar__project-heading { color: var(--fg-strong); }
 .work-sidebar__project-heading:hover,
 .work-sidebar__project-heading:focus-visible { color: var(--fg); }
 .work-sidebar__project-heading:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

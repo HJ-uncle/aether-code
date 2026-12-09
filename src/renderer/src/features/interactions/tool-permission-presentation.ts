@@ -12,6 +12,10 @@ const labels: Record<string, string> = {
 }
 const fileTools = new Set(['read_file', 'write_file', 'edit_file', 'delete_file', 'create_dir'])
 
+export function isCommandExecutionTool(toolName: string): boolean {
+  return ['execute_cmd', 'execute_command', 'run_command'].includes(toolName)
+}
+
 function scalar(value: unknown): string | undefined {
   if (value === null) return 'null'
   return ['string', 'number', 'boolean'].includes(typeof value) ? String(value) || '（空）' : undefined
@@ -39,7 +43,7 @@ export function appendToolPresentation(presentation: PermissionPresentation, pen
   }
   const boolean = (value: unknown): string | undefined => typeof value === 'boolean' ? value ? '是' : '否' : undefined
   const milliseconds = (value: unknown): string | undefined => typeof value === 'number' ? `${value} 毫秒` : undefined
-  if (pending.toolName === 'execute_cmd') {
+  if (isCommandExecutionTool(pending.toolName)) {
     presentation.kind = 'tool'
     if (typeof args.command === 'string') {
       consumed.add('command')

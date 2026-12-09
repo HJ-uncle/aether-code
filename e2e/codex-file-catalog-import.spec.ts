@@ -61,18 +61,54 @@ async function verify(source: 'sample' | 'field', catalog: Catalog, info: TestIn
   const credential = randomBytes(32).toString('hex'), prompt = `核对本轮模型 ${randomBytes(8).toString('hex')}`
   const receipt = '本机上游回执：已由所选的非默认模型完成。'
   const calls: { correctModel: boolean; authenticated: boolean; endpoint: boolean; matchingTurn: boolean }[] = []
+  const tests: { model?: string; authenticated: boolean; endpoint: boolean; streaming: boolean; short: boolean; noTools: boolean }[] = []
+  let releaseTests: (() => void) | undefined
+  const pendingTests = new Set<() => void>()
   const provider = createServer((req, res) => { void (async () => {
     const call = { correctModel: false, authenticated: req.headers.authorization === `Bearer ${credential}` && req.headers['x-fixture'] === 'catalog-work',
       endpoint: req.method === 'POST' && req.url === '/responses', matchingTurn: false }
-    calls.push(call) // Also count an unreadable request; a later correct turn must not hide an earlier attempt.
     let raw = ''; for await (const chunk of req) raw += chunk
-    const body = JSON.parse(raw || '{}') as { model?: string; input?: unknown; stream?: boolean }
+    const body = JSON.parse(raw || '{}') as { model?: string; input?: unknown; instructions?: string; stream?: boolean; max_output_tokens?: number; tools?: unknown[] }
+    const serializedInput = JSON.stringify(body.input ?? '')
+    const isProbeText = Array.isArray(body.input) && body.input.some(item =>
+      typeof item === 'object' && item !== null && 'content' in item &&
+      Array.isArray((item as { content?: unknown }).content) &&
+      (item as { content: unknown[] }).content.some(part =>
+        typeof part === 'object' && part !== null && (part as { text?: unknown }).text === 'Say "hello" and nothing else.'
+      )
+    )
+    const probe = body.stream === true && isProbeText && !serializedInput.includes(prompt)
+    // Connection checks are short streaming calls. Keep them separate from a Work turn
+    // so a later successful turn cannot disguise a missing or failed connection test.
+    if (probe) {
+      const test = { model: body.model, authenticated: call.authenticated, endpoint: call.endpoint, streaming: true,
+        short: body.max_output_tokens === undefined, noTools: !body.tools?.length }
+      tests.push(test)
+      if (releaseTests) await new Promise<void>(done => {
+        pendingTests.add(done)
+        releaseTests = () => { for (const release of pendingTests) release(); pendingTests.clear() }
+      })
+      const ok = test.authenticated && test.endpoint && test.streaming && test.short && test.noTools && body.model !== sampleThird
+      if (!ok) {
+        res.writeHead(503, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'Synthetic upstream unavailable for this model' } }))
+        return
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+      const send = (event: { type: string; [key: string]: unknown }) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+      send({ type: 'response.output_text.delta', delta: 'hello' })
+      send({ type: 'response.completed', response: { model: body.model, status: 'completed', output: [], usage: { input_tokens: 1, output_tokens: 1 } } }); res.end()
+      return
+    }
+    calls.push(call) // Also count an unreadable request; a later correct turn must not hide an earlier attempt.
     call.correctModel = body.model === alternative.slug
     call.matchingTurn = body.stream === true && JSON.stringify(body.input ?? '').includes(prompt)
-    if (Object.values(call).some(value => !value)) { res.writeHead(400).end(); return }
+    const auxiliary = body.instructions?.startsWith('aether:session-title:v1') === true ||
+      body.instructions?.includes('你是 AI 工作与编程会话的下一步建议生成器。') === true
+    // Title and suggestion calls share the selected model but are not additional Work turns.
+    if (Object.values(call).some(value => !value) || (!call.matchingTurn && !auxiliary)) { res.writeHead(400).end(); return }
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     const send = (event: { type: string; [key: string]: unknown }) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-    send({ type: 'response.output_text.delta', delta: receipt })
+    send({ type: 'response.output_text.delta', delta: call.matchingTurn ? receipt : 'Synthetic auxiliary reply' })
     send({ type: 'response.completed', response: { model: alternative.slug, status: 'completed', output: [], usage: { input_tokens: 4, output_tokens: 6 } } }); res.end()
   })().catch(() => { if (!res.headersSent) res.writeHead(500); res.end() }) })
   mkdirSync(runs, { recursive: true }); const fixture = mkdtempSync(join(runs, `run-${source}-`))
@@ -154,31 +190,130 @@ async function verify(source: 'sample' | 'field', catalog: Catalog, info: TestIn
     const activeChoice = catalog.choices.find(row => row.slug === active)!
     const thirdChoice = catalog.choices.find(row => row.slug === sampleThird)!
     let engineCatalog = saved
-    if (source === 'sample') await test.step('覆盖同一网关的旧模型，并手动移除另一条，不改动保留模型和引擎记录', async () => {
+    if (source === 'sample') await test.step('按模型导入上下文窗口，覆盖旧网关但不重置未填写的覆盖', async () => {
       await openConfig(config)
-      await saveSubset(catalog.choices, [active, alternative.slug, sampleThird], '已导入 2 个新模型')
-      await expect(savedRow(activeChoice)).toBeVisible()
+      const context = preview().getByRole('combobox', { name: `${alternative.slug} 上下文窗口`, exact: true })
+      await context.fill('128')
+      // A draft for a model excluded from this import must neither fail nor reach the engine.
+      await preview().getByRole('combobox', { name: `${active} 上下文窗口`, exact: true }).fill('invalid-unselected-draft')
+      await bySlug(group(), active).uncheck()
+      await saveSubset(catalog.choices, [alternative.slug, sampleThird], '已导入 1 个新模型')
+      await expect(savedRow(activeChoice)).toHaveCount(0)
       await expect(savedRow(thirdChoice)).toBeVisible()
       engineCatalog = await gatewayModels(page)
       expect(engineCatalog.find(row => row.modelId === alternative.slug)?.id).toBe(saved[0].id)
 
       await openConfig(config)
-      await bySlug(group(), active).uncheck()
-      await preview().getByRole('checkbox', { name: '覆盖旧网关 codex-custom', exact: true }).check()
-      await trust().check()
-      await preview().getByRole('button', { name: '导入并覆盖', exact: true }).click()
-      await expect(preview()).toHaveCount(0)
-      await expect(settings.getByRole('status').filter({ hasText: '移除 1 个旧模型' })).toBeVisible()
-      await expect(savedRow(activeChoice)).toHaveCount(0)
+      await expect(preview().getByRole('combobox', { name: `${alternative.slug} 上下文窗口`, exact: true })).toHaveValue('128')
+      await saveSubset(catalog.choices, [alternative.slug, sampleThird], '已确认 2 个已有模型。')
       await expect(savedRow(alternative)).toBeVisible()
+      const persisted = await page.evaluate(async modelId => {
+        const response = await window.aether.engine.request<Array<{ modelId: string; capabilityOverrides?: { contextWindow?: number } }>>({
+          method: 'GET', path: '/models', expectedEngine: await window.aether.engine.getSnapshot()
+        })
+        if (!response.ok || !Array.isArray(response.data)) throw new Error(`Cannot read imported model (${response.code})`)
+        return response.data.find(row => row.modelId === modelId)?.capabilityOverrides?.contextWindow ?? null
+      }, alternative.slug)
+      expect(persisted).toBe(128000)
+    })
+    const readModelCapabilities = () => page.evaluate(async () => {
+      const response = await window.aether.engine.request<Array<{ id: string; modelId: string; capabilityOverrides?: { contextWindow?: number } }>>({
+        method: 'GET', path: '/models', expectedEngine: await window.aether.engine.getSnapshot()
+      })
+      if (!response.ok || !Array.isArray(response.data)) throw new Error(`Cannot read model capabilities (${response.code})`)
+      return response.data.map(row => ({ id: row.id, modelId: row.modelId, contextWindow: row.capabilityOverrides?.contextWindow ?? null }))
+    })
+    await test.step('编辑指定网关对话模型的上下文窗口，清空恢复自动且不影响同网关模型', async () => {
+      const savedTarget = (await gatewayModels(page)).find(row => row.modelId === alternative.slug)!
+      const savedOther = (await gatewayModels(page)).find(row => row.modelId === (source === 'sample' ? sampleThird : active))!
+      await savedRow(alternative).getByRole('button', { name: `编辑网关模型 ${alternative.display}`, exact: true }).click()
+      let form = page.getByRole('dialog', { name: '编辑模型', exact: true })
+      const input = form.getByRole('combobox', { name: '上下文窗口', exact: true })
+      await expect(input).toHaveValue(source === 'sample' ? '128' : '')
+      await expect(form).toContainText(alternative.display)
+      await expect(form.getByRole('textbox', { name: '模型 ID', exact: true })).toHaveCount(0)
+      await expect(form.getByRole('textbox', { name: '接口地址', exact: true })).toHaveCount(0)
+      await input.fill('123.456')
+      await form.getByRole('button', { name: '保存', exact: true }).click()
+      await expect(form).toHaveCount(0)
+      await expect.poll(async () => (await readModelCapabilities()).find(row => row.id === savedTarget.id)?.contextWindow).toBe(123456)
+      expect((await readModelCapabilities()).find(row => row.id === savedOther.id)?.contextWindow ?? null).toBeNull()
 
+      await savedRow(alternative).getByRole('button', { name: `编辑网关模型 ${alternative.display}`, exact: true }).click()
+      form = page.getByRole('dialog', { name: '编辑模型', exact: true })
+      await form.getByRole('combobox', { name: '上下文窗口', exact: true }).fill('')
+      await form.getByRole('button', { name: '保存', exact: true }).click()
+      await expect(form).toHaveCount(0)
+      await expect.poll(async () => (await readModelCapabilities()).find(row => row.id === savedTarget.id)?.contextWindow ?? null).toBeNull()
+      expect((await readModelCapabilities()).find(row => row.id === savedOther.id)?.contextWindow ?? null).toBeNull()
+
+      await savedRow(alternative).getByRole('button', { name: `编辑网关模型 ${alternative.display}`, exact: true }).click()
+      form = page.getByRole('dialog', { name: '编辑模型', exact: true })
+      await expect(form.getByRole('combobox', { name: '上下文窗口', exact: true })).toHaveValue('')
+      await form.getByRole('combobox', { name: '上下文窗口', exact: true }).fill('64')
+      await form.getByRole('button', { name: '保存', exact: true }).click()
+      await expect(form).toHaveCount(0)
+      await expect.poll(async () => (await readModelCapabilities()).find(row => row.id === savedTarget.id)?.contextWindow).toBe(64000)
+    })
+    if (source === 'sample') await test.step('一键测试仅覆盖网关对话模型，逐行反馈部分成功并恢复按钮', async () => {
+      const ordinaryModel = 'fixture-ordinary-chat-not-in-batch'
+      const imageModel = 'fixture-image-not-in-batch'
+      await page.evaluate(async ({ ordinaryModel, imageModel, origin }) => {
+        for (const model of [
+          { modelId: ordinaryModel, displayName: '批量之外的普通对话', modelKind: 'chat' },
+          { modelId: imageModel, displayName: '批量之外的图像模型', modelKind: 'image' }
+        ]) {
+          const response = await window.aether.engine.request({ method: 'POST', path: '/models', expectedEngine: await window.aether.engine.getSnapshot(),
+            body: { ...model, provider: 'openai', apiFormat: 'openai', baseUrl: `${origin}/unused/v1`, apiKey: 'fixture-only-unused-key' } })
+          if (!response.ok) throw new Error(`Cannot seed non-target model (${response.code})`)
+        }
+      }, { ordinaryModel, imageModel, origin })
+      await settings.getByRole('button', { name: '刷新', exact: true }).click()
+      const batch = settings.getByRole('button', { name: '一键测试连接', exact: true })
+      await expect(batch).toBeEnabled()
+      releaseTests = () => { for (const release of pendingTests) release(); pendingTests.clear() }
+      await batch.click()
+      await expect(batch).toBeDisabled()
+      for (const row of [alternative, thirdChoice]) {
+        const groupRow = savedRow(row)
+        await expect(groupRow).toHaveAttribute('data-testing', 'true')
+        await expect(groupRow.getByRole('button', { name: `测试网关模型 ${row.display}`, exact: true })).toBeDisabled()
+      }
+      await expect.poll(() => tests.map(row => row.model).sort()).toEqual([alternative.slug, sampleThird].sort())
+      expect(calls).toEqual([])
+      releaseTests?.()
+      releaseTests = undefined
+      await expect(batch).toBeEnabled()
+      await expect(savedRow(alternative).getByRole('status').filter({ hasText: '连接正常' })).toBeVisible()
+      await expect(savedRow(thirdChoice).getByRole('alert')).toContainText('Synthetic upstream unavailable')
+      for (const row of [alternative, thirdChoice]) {
+        await expect(savedRow(row)).not.toHaveAttribute('data-testing', 'true')
+        await expect(savedRow(row).getByRole('button', { name: `测试网关模型 ${row.display}`, exact: true })).toBeEnabled()
+      }
+      expect(tests).toHaveLength(2)
+      expect(tests.map(row => row.model).sort()).toEqual([alternative.slug, sampleThird].sort())
+      expect(tests.every(row => row.authenticated && row.endpoint && row.streaming && row.short && row.noTools)).toBe(true)
+      expect(tests.some(row => row.model === ordinaryModel || row.model === imageModel || row.model === active)).toBe(false)
+      expect(calls).toEqual([])
+    })
+    if (source === 'sample') await test.step('手动移除另一条，不改动保留模型和引擎记录', async () => {
+      engineCatalog = await gatewayModels(page)
       await savedRow(thirdChoice).getByRole('button', { name: `删除网关模型 ${thirdChoice.display}`, exact: true }).click()
       await page.getByRole('dialog', { name: '删除网关模型', exact: true }).getByRole('button', { name: '删除', exact: true }).click()
       await expect(savedRow(thirdChoice)).toHaveCount(0)
       expect(await gatewayModels(page)).toEqual(engineCatalog)
+      const removedId = engineCatalog.find(row => row.modelId === sampleThird)?.id
+      expect(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)
+        .filter(([key]) => key.startsWith('aether:removed-gateway-models')))))
+        .toEqual({ 'aether:removed-gateway-models': JSON.stringify([removedId]) })
     })
     await test.step('完全重启后，同一子集不重复导入，移除的模型仍不显示', async () => {
       await app!.close(); app = undefined; const restarted = await launch(); expect(restarted).not.toBe(firstInstance)
+      expect(await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)
+        .filter(([key]) => key.startsWith('aether:removed-gateway-models')))))
+        .toEqual({ 'aether:removed-gateway-models': JSON.stringify([engineCatalog.find(row => row.modelId === sampleThird)?.id]) })
+      await expect.poll(async () => (await readModelCapabilities()).find(row => row.modelId === alternative.slug)?.contextWindow).toBe(64000)
+      expect((await readModelCapabilities()).find(row => row.modelId === (source === 'sample' ? sampleThird : active))?.contextWindow ?? null).toBeNull()
       expect(await gatewayModels(page)).toEqual(engineCatalog); const before = choosers
       await expect(savedRow(alternative)).toBeVisible()
       if (source === 'sample') {
@@ -187,10 +322,11 @@ async function verify(source: 'sample' | 'field', catalog: Catalog, info: TestIn
       }
       await openConfig(config); await checkPreview(); expect(choosers - before).toBe(1)
       if (source === 'sample') {
-        await expect(bySlug(group(), active)).not.toBeChecked()
         await expect(bySlug(group(), sampleThird)).not.toBeChecked()
       }
       await saveSubset(catalog.choices, pick, `已确认 ${pick.length} 个已有模型。`); expect(await gatewayModels(page)).toEqual(engineCatalog); expect(calls).toEqual([])
+      // Blank import inputs mean "leave unchanged", not "reset to automatic".
+      expect((await readModelCapabilities()).find(row => row.modelId === alternative.slug)?.contextWindow).toBe(64000)
       await settings.screenshot({ path: info.outputPath(`${source}-reimported.png`) })
     })
     await test.step('Work 选择非默认项，核对本机上游的实际模型和会话回执', async () => {
@@ -205,12 +341,17 @@ async function verify(source: 'sample' | 'field', catalog: Catalog, info: TestIn
       await expect.poll(() => page.evaluate(async id => {
         const snap = await window.aether.engine.request<{ run?: { modelId: string; actualModelId: string; status: string } }>({ method: 'GET', path: `/chat/snapshot?sessionId=${encodeURIComponent(id)}`, expectedEngine: await window.aether.engine.getSnapshot() }); return snap.ok ? snap.data?.run : null
       }, id)).toMatchObject({ actualModelId: alternative.slug, modelId: saved.find(row => row.modelId === alternative.slug)?.id, status: 'succeeded' })
-      expect(calls).toEqual([{ correctModel: true, authenticated: true, matchingTurn: true, endpoint: true }])
+      expect(calls).toEqual([
+        { correctModel: true, authenticated: true, matchingTurn: false, endpoint: true },
+        { correctModel: true, authenticated: true, matchingTurn: true, endpoint: true },
+        { correctModel: true, authenticated: true, matchingTurn: false, endpoint: true }
+      ])
       await answer.screenshot({ path: info.outputPath(`${source}-work-reply.png`) })
       writeFileSync(info.outputPath(`${source}-catalog-check.json`), JSON.stringify({ source, catalogRows: catalog.raw, selectable: catalog.choices.length,
         saved: pick.length, retainedOldId: source === 'field' ? true : null, selectableAfterRestart: catalog.choices.length, actualWorkModel: alternative.slug, localUpstreamCalls: calls.length }, null, 2))
     })
   } finally {
+    if (page && !page.isClosed()) await page.screenshot({ path: info.outputPath(`${source}-final.png`) })
     try { await app?.close() } finally {
       provider.closeAllConnections(); if (provider.listening) await new Promise<void>(done => provider.close(() => done()))
       if (lstatSync(fixture).isSymbolicLink() || dirname(realpathSync(fixture)) !== realpathSync(runs) || !basename(fixture).startsWith(`run-${source}-`)) throw new Error('Unexpected fixture location; refusing cleanup.')

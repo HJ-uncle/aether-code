@@ -2,7 +2,7 @@
  * while the last assistant retains final identity and partial archives keep all source rows intact. */
 import { expect, test } from '@playwright/test'
 import type { ChatMessage, ToolActivity } from '../src/renderer/src/core/engine/useChat'
-import { sessionConversationEntries, sessionConversationGroups } from '../src/renderer/src/features/conversation/conversation-turns'
+import { sessionConversationComplete, sessionConversationEntries, sessionConversationGroups, sessionMissingDisplayTurns } from '../src/renderer/src/features/conversation/conversation-turns'
 
 const tool: ToolActivity = { id: 'read-input', name: 'read_file', args: '{"path":"input.txt"}', result: 'input contents', state: 'done' }
 function message(id: string, role: ChatMessage['role'], text: string, overrides: Partial<ChatMessage> = {}): ChatMessage {
@@ -100,4 +100,39 @@ test('unfinished turns retain last-assistant status and waiting user-only rows s
   }
   const messages = [admission(), followup()]
   expect(sessionConversationEntries(sessionConversationGroups(messages)[0]).map(entry => entry.message)).toEqual(messages)
+})
+
+test('streaming reuses completed groups and timelines, but a real update invalidates only its own group', () => {
+  const nextUser = message('next-user', 'user', '另一项任务', { runId: 'next-root', conversationId: 'next-turn' })
+  const tail = message('tail', 'assistant', '正在生成', { runId: 'next-root', conversationId: 'next-turn', status: 'streaming' })
+  const messages = [admission(), operation(), nextUser, tail]
+  const before = sessionConversationGroups(messages)
+  const oldEntries = sessionConversationEntries(before[0])
+  const tailEntries = sessionConversationEntries(before[1])
+  const updatedTail = { ...tail, content: '正在生成新文本', items: [{ kind: 'content' as const, text: '正在生成新文本' }] }
+  const after = sessionConversationGroups([...messages.slice(0, -1), updatedTail], before)
+  expect(after[0]).toBe(before[0])
+  expect(sessionConversationEntries(after[0])).toBe(oldEntries)
+  expect(after[1]).not.toBe(before[1])
+  expect(sessionConversationEntries(after[1])).not.toBe(tailEntries)
+  expect(sessionConversationEntries(after[1])[1].segments?.[0]).toMatchObject({ text: '正在生成新文本' })
+  expect(sessionConversationGroups(after.flatMap(group => group.messages), after)).toBe(after)
+
+  const updatedTool = { ...messages[1], tools: [{ ...tool, result: 'updated receipt' }] }
+  const withReceipt = sessionConversationGroups([messages[0], updatedTool, nextUser, updatedTail], after)
+  expect(sessionConversationEntries(withReceipt[0])).not.toBe(oldEntries)
+  expect(withReceipt[1]).toBe(after[1])
+  expect(sessionConversationEntries(withReceipt[0])[1].segments?.[0]).toMatchObject({ tools: [{ result: 'updated receipt' }] })
+})
+
+test('indexed completeness includes legacy supplements, but not unrelated or unindexed turns', () => {
+  const [group, optimistic] = sessionConversationGroups([admission(), progress(), message('new-user', 'user', 'New', { conversationId: 'new-turn' })])
+  const index = [{ userMessageId: 'user', conversationId: 'turn', preview: '' },
+    { userMessageId: 'supplement', conversationId: 'turn', preview: '' },
+    { userMessageId: 'unrelated', conversationId: 'other', preview: '' }]
+  expect(sessionConversationComplete(group, sessionMissingDisplayTurns(index, ['user']))).toBe(false)
+  expect(sessionConversationComplete(group, sessionMissingDisplayTurns(index, ['user', 'supplement']))).toBe(true)
+  expect(sessionConversationComplete(optimistic, sessionMissingDisplayTurns(index, []))).toBe(true)
+  const withoutConversationId = [{ userMessageId: 'user', preview: '' }]
+  expect(sessionConversationComplete(group, sessionMissingDisplayTurns(withoutConversationId, []))).toBe(false)
 })

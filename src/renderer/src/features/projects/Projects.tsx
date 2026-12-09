@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { getEngineSource, getEngineStorageKey, sessionStorageKey } from '@renderer/core/engine/source'
+import { getEngineSource, getEngineStorageKey, isEngineReady, sessionStorageKey } from '@renderer/core/engine/source'
+import { pickFolder, stat } from '@renderer/core/workspace/fs-client'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Select } from '@renderer/ui/Select'
@@ -14,7 +15,9 @@ import { TaskStatus } from '../sessions/TaskStatus'
 import { ProjectNavigator } from './ProjectNavigator'
 import { useSessionTaskActions, type SessionTaskActionController } from '../sessions/useSessionTaskActions'
 import { SESSION_TASK_PAGE_SIZE } from '../sessions/view-performance'
-import { buildProjectGroups, PROJECT_PREFERENCES_KEY, type ProjectGroup as SharedProjectGroup } from './project-preferences'
+import { WorkspacePathDialog } from '../workspace/WorkspacePathDialog'
+import { validSessionWorkspacePath } from '../workspace/workspace-history'
+import { buildProjectGroups, normalizeProjectPath, PROJECT_PREFERENCES_KEY, readProjectPreferences, type ProjectGroup as SharedProjectGroup } from './project-preferences'
 import { useProjectPreferences } from './useProjectPreferences'
 import './projects.css'
 
@@ -23,9 +26,9 @@ const fullDateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', 
 interface ProjectGroup extends SharedProjectGroup { matches: SessionTask[] }
 interface ProjectMenu { id: number; path: string; anchor: HTMLButtonElement; x: number; y: number }
 
-export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, source, remote, uploading }: {
+export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, source, remote, uploading, workspaceHistory }: {
   tasks: SessionTask[]; ready: boolean; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void; onNewTask: (path: string) => Promise<void>
-  source: string; remote: boolean; uploading: boolean; controller: SessionTaskActionController
+  source: string; remote: boolean; uploading: boolean; controller: SessionTaskActionController; workspaceHistory: readonly { path: string }[]
 }): JSX.Element {
   const storageKey = sessionStorageKey(PROJECT_PREFERENCES_KEY, source)
   const forkIndex = useMemo(() => buildSessionForkIndex(tasks), [tasks])
@@ -37,18 +40,21 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const [menu, setMenu] = useState<ProjectMenu | null>(null)
   const menuSequence = useRef(0)
   const [renaming, setRenaming] = useState<ProjectGroup | null>(null)
+  const [addingRemote, setAddingRemote] = useState<{ id: number; epoch: number } | null>(null)
+  const addWorkspaceSequence = useRef(0)
+  const [addingLocal, setAddingLocal] = useState(false)
   const busy = useRef(false)
   const mounted = useRef(true)
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const [mobileDetail, setMobileDetail] = useState(false)
   const [focusRequest, setFocusRequest] = useState(0)
   const [recoverFocus, setRecoverFocus] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const allProjectsRef = useRef<HTMLButtonElement>(null)
   const independentRef = useRef<HTMLButtonElement>(null)
-  const groups = useMemo(() => buildProjectGroups(tasks, preferences, 'all'), [tasks, preferences])
-  const currentGroups = useMemo(() => buildProjectGroups(tasks, preferences, 'current'), [tasks, preferences])
-  const scopedGroups = useMemo(() => filter === 'archived' ? buildProjectGroups(tasks, preferences, 'archived') : currentGroups, [tasks, preferences, filter, currentGroups])
+  const groups = useMemo(() => buildProjectGroups(tasks, preferences, 'all', { includeRegistered: true }), [tasks, preferences])
+  const currentGroups = useMemo(() => buildProjectGroups(tasks, preferences, 'current', { includeRegistered: true }), [tasks, preferences])
+  const scopedGroups = useMemo(() => filter === 'archived' ? buildProjectGroups(tasks, preferences, 'archived', { includeRegistered: true }) : currentGroups, [tasks, preferences, filter, currentGroups])
   const query = search.trim().toLocaleLowerCase()
   const filtered = useMemo(() => scopedGroups.flatMap((group): ProjectGroup[] => {
     if (filter === 'pinned' && !group.pinned) return []
@@ -131,12 +137,40 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
       .catch((error: unknown) => toast.error(error instanceof Error ? error.message : '操作失败，请重试。'))
       .finally(() => { busy.current = false })
   }
+  const isCurrent = (epoch: number): boolean => mounted.current && isEngineReady() &&
+    source === getEngineStorageKey() && epoch === getEngineSource()
+  const registerWorkspace = (path: string, epoch: number): void => {
+    if (!isCurrent(epoch)) return
+    if (!validSessionWorkspacePath(path)) throw new Error('请选择有效的工作区目录。')
+    const key = normalizeProjectPath(path)
+    const archived = readProjectPreferences(storageKey).archivedPaths.includes(key)
+    persist(current => ({ registeredPaths: [...current.registeredPaths, path], selectedPath: key, selectedCollection: 'projects' }))
+    setSearch('')
+    setSearchCollection(null)
+    setFilter(archived ? 'archived' : 'all')
+    setMobileDetail(true)
+  }
+  const addWorkspace = (): void => {
+    const epoch = getEngineSource()
+    if (!ready || !isCurrent(epoch) || addingLocal) return
+    if (remote) { setAddingRemote({ id: ++addWorkspaceSequence.current, epoch }); return }
+    setAddingLocal(true)
+    void (async () => {
+      const path = await pickFolder()
+      if (!path || !isCurrent(epoch)) return
+      if (!(await stat(path)).isDirectory) throw new Error('工作区必须是可访问的目录。')
+      registerWorkspace(path, epoch)
+    })().catch((cause: unknown) => {
+      if (isCurrent(epoch)) toast.error(cause instanceof Error ? cause.message : '未能添加工作区，请重试。')
+    }).finally(() => { if (mounted.current) setAddingLocal(false) })
+  }
+  const newTaskBlocked = (group: SharedProjectGroup): string | undefined =>
+    group.archived ? '请先恢复项目' : uploading ? '资料上传中' : !ready ? '等待连接' : undefined
   const menuProject = menu && groups.find(project => project.path === menu.path)
   const menuItems: ContextMenuItem[] = menuProject ? [
     { id: 'view', label: '查看项目', icon: <Icon name="folder-outline" size={16} />, onSelect: () => { selectProject(menuProject.path); setMobileDetail(true) } },
-    { id: 'new', label: '在此项目中新建任务', icon: <Icon name="plus" size={16} />, disabled: !ready || uploading || menuProject.archived,
-      hint: menuProject.archived ? '请先恢复项目' : uploading ? '资料上传中' : !ready ? '等待连接' : undefined,
-      onSelect: () => perform(async () => onNewTask(menuProject.path)) },
+    { id: 'new', label: '在此项目中新建任务', icon: <Icon name="plus" size={16} />, disabled: Boolean(newTaskBlocked(menuProject)),
+      hint: newTaskBlocked(menuProject), onSelect: () => perform(async () => onNewTask(menuProject.path)) },
     { id: 'pin', label: menuProject.pinned ? '取消置顶项目' : '置顶项目', icon: <Icon name="pin" size={16} />, separatorBefore: true,
       onSelect: () => togglePin(menuProject) },
     { id: 'rename', label: '修改显示名称', icon: <Icon name="pencil" size={16} />, onSelect: () => setRenaming({ ...menuProject, matches: menuProject.tasks }) },
@@ -145,13 +179,13 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
     { id: 'copy-name', label: '复制项目名称', icon: <Icon name="copy" size={16} />, separatorBefore: true,
       onSelect: () => perform(async () => { await navigator.clipboard.writeText(menuProject.name); toast.success('已复制项目名称') }) },
     { id: 'copy-path', label: '复制项目路径', icon: <Icon name="copy" size={16} />,
-      onSelect: () => perform(async () => { await navigator.clipboard.writeText(menuProject.path); toast.success('已复制项目路径') }) },
+      onSelect: () => perform(async () => { await navigator.clipboard.writeText(menuProject.directory); toast.success('已复制项目路径') }) },
     { id: 'folder', label: '在文件夹中打开', icon: <Icon name="folder-outline" size={16} />, disabled: remote,
       hint: remote ? '远端目录' : undefined, title: remote ? '远端项目不能通过本机文件管理器打开' : undefined,
       onSelect: () => perform(async assertCurrent => {
         if (remote) throw new Error('远端项目不能通过本机文件管理器打开')
-        await window.aether.fs.allowRoot(menuProject.path); assertCurrent()
-        await window.aether.system.openWith(menuProject.path, 'file-explorer')
+        await window.aether.fs.allowRoot(menuProject.directory); assertCurrent()
+        await window.aether.system.openWith(menuProject.directory, 'file-explorer')
       }) },
     { id: 'archive', label: menuProject.archived ? '恢复项目' : '归档项目', icon: <Icon name={menuProject.archived ? 'undo' : 'archive'} size={16} />, separatorBefore: true,
       onSelect: () => perform(async assertCurrent => {
@@ -177,17 +211,23 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
         <p className="work-projects__summary">{groups.length} 个项目<span>·</span>{total} 项任务
           {independentTasks.length > 0 && <><span>·</span>{currentIndependent.length} 个独立会话</>}</p>
       </div>
-      {(groups.length > 0 || independentTasks.length > 0) && <label className="work-projects__search ui-input-shell">
-        <Icon name="search" size={16} />
-        <input ref={searchRef} className="ui-input-field" type="search" aria-label="搜索项目或任务"
-          placeholder="搜索项目或任务" value={search} onChange={event => { setSearch(event.target.value); setSearchCollection(null); setMobileDetail(previous => onlyIndependent && previous) }}
-          onKeyDown={event => {
-            if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); clearSearch() }
-          }} />
-        {search && <button type="button" className="work-projects__clear" aria-label="清除搜索" onClick={clearSearch}>
-          <Icon name="close" size={14} />
-        </button>}
-      </label>}
+      <div className="work-projects__header-actions">
+        {(groups.length > 0 || independentTasks.length > 0) && <label className="work-projects__search ui-input-shell">
+          <Icon name="search" size={16} />
+          <input ref={searchRef} className="ui-input-field" type="search" aria-label="搜索项目或任务"
+            placeholder="搜索项目或任务" value={search} onChange={event => { setSearch(event.target.value); setSearchCollection(null); setMobileDetail(previous => onlyIndependent && previous) }}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); clearSearch() }
+            }} />
+          {search && <button type="button" className="work-projects__clear" aria-label="清除搜索" onClick={clearSearch}>
+            <Icon name="close" size={14} />
+          </button>}
+        </label>}
+        <button type="button" className="btn btn--primary" disabled={!ready || addingLocal} title={!ready ? '等待引擎连接' : undefined}
+          onClick={addWorkspace}>
+          <Icon name="plus" size={16} aria-hidden="true" />{addingLocal ? '正在添加…' : '添加工作区'}
+        </button>
+      </div>
     </header>
     {groups.length > 0 || independentTasks.length > 0 ? <div className="work-projects__body">
       <nav className="work-projects__navigation" aria-label="浏览项目">
@@ -227,7 +267,8 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
         onScope={setIndependentScope} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} showDetail={mobileDetail}
         onBack={() => { setMobileDetail(false); requestAnimationFrame(() => independentRef.current?.focus()) }} />
         : selected ? <ProjectDetail key={`${selected.path}:${filter}:${query}`} group={selected} ready={ready} query={query} showDetail={mobileDetail}
-        controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} onPin={() => togglePin()} onMenu={anchor => {
+        controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} onPin={() => togglePin()}
+        onNewTask={() => perform(async () => onNewTask(selected.path))} newTaskBlocked={newTaskBlocked(selected)} onMenu={anchor => {
           const rect = anchor.getBoundingClientRect(); openMenu(selected.path, anchor, { x: rect.right, y: rect.bottom + 4 })
         }} onBack={() => { setMobileDetail(false); setFocusRequest(value => value + 1) }} />
         : <div className="work-projects__detail-empty">
@@ -235,8 +276,12 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
         </div>}
     </div> : <div className="work-projects__empty">
       <Icon name="folder-outline" size={32} /><h2>将相关工作放在一起</h2>
-      <p>开始任务时选择工作目录，同一目录的任务会自动归集到这里。</p>
+      <p>先添加一个工作区，或在新建任务时选择目录。同一目录的任务会归集到这里。</p>
     </div>}
+    {remote && ready && addingRemote?.epoch === getEngineSource() && <WorkspacePathDialog
+      key={addingRemote.id} action="添加工作区" history={workspaceHistory}
+      onConfirm={path => registerWorkspace(path, addingRemote.epoch)}
+      onClose={() => setAddingRemote(previous => previous === addingRemote ? null : previous)} />}
     {menu && menuProject && <ContextMenu key={menu.id} x={menu.x} y={menu.y} anchor={menu.anchor} items={menuItems}
       onClose={() => setMenu(current => current?.id === menu.id ? null : current)} />}
     {renaming && <PromptDialog title="修改项目显示名称" label="项目名称" initialValue={renaming.name} confirmLabel="保存"
@@ -248,9 +293,10 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   </section>
 }
 
-function ProjectDetail({ group, ready, controller, forkIndex, query, showDetail, onOpenTask, onPin, onMenu, onBack }: {
+function ProjectDetail({ group, ready, controller, forkIndex, query, showDetail, onOpenTask, onNewTask, newTaskBlocked, onPin, onMenu, onBack }: {
   group: ProjectGroup; ready: boolean; query: string; showDetail: boolean; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void; onPin: () => void
-  onMenu: (anchor: HTMLButtonElement) => void; onBack: () => void; controller: SessionTaskActionController; forkIndex: SessionForkIndex
+  onNewTask: () => void; newTaskBlocked?: string; onMenu: (anchor: HTMLButtonElement) => void; onBack: () => void
+  controller: SessionTaskActionController; forkIndex: SessionForkIndex
 }): JSX.Element {
   const backRef = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
@@ -262,7 +308,7 @@ function ProjectDetail({ group, ready, controller, forkIndex, query, showDetail,
       <button ref={backRef} type="button" className="work-project-detail__back" onClick={onBack}><Icon name="chevron-left" size={16} />返回项目</button>
       <div className="work-project-detail__identity">
         <span className="work-project-detail__icon"><Icon name="folder-outline" size={24} /></span>
-        <div><h2>{group.name}</h2><p title={group.path}>{group.path}</p></div>
+        <div><h2>{group.name}</h2><p title={group.directory}>{group.directory}</p></div>
         <button type="button" className="work-project-detail__pin" aria-label={group.pinned ? '取消置顶项目' : '置顶项目'}
           title={group.pinned ? '取消置顶项目' : '置顶项目'} aria-pressed={group.pinned} onClick={onPin}>
           <Icon name="pin" size={16} />
@@ -273,10 +319,13 @@ function ProjectDetail({ group, ready, controller, forkIndex, query, showDetail,
       <div className="work-project-detail__metadata">
         <span>{query ? `${group.matches.length} 项匹配任务` : `${group.tasks.length} 项任务`}</span>
         {group.archived && <span>已归档</span>}
-        <span>最近更新 {dateFormatter.format(group.updatedAt)}</span>
+        {group.updatedAt > 0 && <span>最近更新 {dateFormatter.format(group.updatedAt)}</span>}
+        <button type="button" className="btn work-project-detail__new" disabled={Boolean(newTaskBlocked)} title={newTaskBlocked} onClick={onNewTask}>
+          <Icon name="plus" size={14} aria-hidden="true" />新建会话
+        </button>
       </div>
     </header>
-    <TaskCollectionRows tasks={group.matches} ready={ready} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} />
+    <TaskCollectionRows tasks={group.matches} ready={ready} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} empty="暂无会话" />
   </section>
 }
 

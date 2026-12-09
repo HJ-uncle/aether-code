@@ -85,25 +85,29 @@ export async function sessionWorkspaceQuery(sessionId?: string | null, workspace
  * panel follows the same session workspace instead of silently showing the
  * engine's generated `work-home-*` directory.
  */
-export async function bindSessionWorkspace(sessionId: string, workspaceRoot: string): Promise<SessionWorkspaceContext> {
+export async function bindSessionWorkspace(sessionId: string, workspaceRoot: string, { verifyReceipt = false, rebind = false } = {}): Promise<SessionWorkspaceContext> {
   const target = { source: getEngineSource(), expectedEngine: getExpectedEngine() }
   const id = sessionId.trim()
   const root = workspaceRoot.trim()
   if (!id) throw new Error('工作区会话无效')
   if (!root || !/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(root)) throw new Error('工作区目录无效')
-  const key = JSON.stringify([target.source, target.expectedEngine, id, root])
+  const key = JSON.stringify([target.source, target.expectedEngine, id, root, verifyReceipt, rebind])
   const existing = sessionBindingRequests.get(key)
   if (existing) return existing
 
   const operation = (async (): Promise<SessionWorkspaceContext> => {
-    await sessionRequest(id, target, {
+    if (rebind) sessionDirectoryRequests.delete(JSON.stringify([target.source, target.expectedEngine, id]))
+    const receipt = await sessionRequest<{ workspaceRoot?: string; bindingEpoch?: string }>(id, target, {
       method: 'POST',
-      path: '/workspace/bind',
+      path: rebind ? '/workspace/rebind' : '/workspace/bind',
       body: { sessionId: id, workspaceRoot: root }
     })
     sessionTargetRequests.delete(JSON.stringify([target.source, target.expectedEngine, id]))
-    assertEngineSource(target.source)
-    return readSessionWorkspaceContext(id, target, root)
+    const context = await readSessionWorkspaceContext(id, target, root)
+    if (verifyReceipt && (receipt?.workspaceRoot !== context.root ||
+      receipt.bindingEpoch !== undefined && receipt.bindingEpoch !== context.epoch))
+      throw new Error('引擎未确认所选工作区，请重新选择目录。')
+    return context
   })()
   sessionBindingRequests.set(key, operation)
   try {

@@ -6,12 +6,14 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { subagentWaitSummary } from '../src/renderer/src/features/conversation/shared/subagent-wait-summary'
 
-test('single and batch waits count only complete, distinct targets', () => {
+test('single, batch, and all-target waits/cancels summarize only valid selectors', () => {
   expect(subagentWaitSummary('{"runId":"legacy-run","timeoutMs":0}')).toBe('1 个任务')
+  expect(subagentWaitSummary('{"all":true,"timeoutMs":30000}')).toBe('当前全部任务')
   for (let count = 1; count <= 8; count++) {
     expect(subagentWaitSummary(JSON.stringify({ runIds: Array.from({ length: count }, (_, index) => `run-${index}`) }))).toBe(`${count} 个任务`)
   }
-  for (const args of [{}, { runIds: [] }, { runIds: ['one', 'one'] }, { runIds: ['one', ' one '] }, { runIds: ['one', 2] },
+  for (const args of [{}, { all: false }, { all: true, runId: 'one' }, { all: true, runIds: ['one'] },
+    { runIds: [] }, { runIds: ['one', 'one'] }, { runIds: ['one', ' one '] }, { runIds: ['one', 2] },
     { runIds: ['', 'two'] }, { runIds: ['one'], runId: 'two' }, { runIds: 'one' }, { runId: null }, { runId: '  ' },
     { runIds: Array.from({ length: 9 }, (_, index) => `run-${index}`) }, null, []]) {
     expect(subagentWaitSummary(JSON.stringify(args)), JSON.stringify(args)).toBe('')
@@ -115,5 +117,23 @@ test.describe('wait header DOM', () => {
       await expect(page.locator('.logline__summary')).toHaveCount(0)
       await expect(page.locator('.compact-tool-row > button')).not.toContainText('private-child-id')
     }
+  })
+
+  test('all:true wait and cancel rows display 当前全部任务 without exposing IDs', async () => {
+    await render({ name: 'subagent_wait', args: '{"all":true,"timeoutMs":30000}', state: 'done', result: '{}' })
+    await expect(page.locator('.logline__name')).toHaveText('等待子代理')
+    await expect(page.locator('.logline__summary')).toHaveText('当前全部任务')
+
+    await render({ name: 'subagent_cancel', args: '{"all":true}', state: 'done', result: '{}' })
+    await expect(page.locator('.logline__name')).toHaveText('取消子代理')
+    await expect(page.locator('.logline__summary')).toHaveText('当前全部任务')
+
+    await render({ name: 'subagent_cancel', args: '{"runIds":["child-1","child-2"]}', state: 'done', result: '{}' })
+    await expect(page.locator('.logline__summary')).toHaveText('2 个任务')
+
+    const exported = await page.evaluate(value => (window as unknown as { exportWait: (tool: unknown) => string }).exportWait(value), {
+      id: 'cancel-all', name: 'subagent_cancel', state: 'done', args: '{"all":true}', result: '{}',
+    })
+    expect(exported).toContain('取消子代理：当前全部任务')
   })
 })

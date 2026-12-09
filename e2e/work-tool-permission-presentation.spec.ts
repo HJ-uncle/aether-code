@@ -31,6 +31,16 @@ test('execute_cmd keeps the program, ordered argv and working directory separate
   expect(section(result, 'arguments')).toBeUndefined()
 })
 
+test('command aliases share the same structured presentation without changing the response tool name', () => {
+  for (const toolName of ['execute_cmd', 'execute_command', 'run_command']) {
+    const result = render(toolName, { command: 'node', args: ['--version'], cwd: 'fixture' })
+    expect(result.kind).toBe('tool')
+    expect(section(result, 'command')).toEqual({ id: 'command', label: '程序', text: 'node', code: true })
+    expect(section(result, 'command-arguments')).toMatchObject({ items: ['--version'] })
+    expect(result.fields).toEqual([{ label: '工作目录', value: 'fixture' }])
+  }
+})
+
 test('execute_cmd distinguishes missing, empty and malformed argv without adding defaults', () => {
   const missing = render('execute_cmd', { command: 'node' })
   expect(missing.fields).toEqual([])

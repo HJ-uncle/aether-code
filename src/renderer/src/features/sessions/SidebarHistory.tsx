@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type JSX } from 'react'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
@@ -6,7 +6,7 @@ import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
-import { buildProjectGroups, isProjectTaskArchived, PROJECT_PREFERENCES_KEY, type ProjectPreferences } from '../projects/project-preferences'
+import { buildProjectGroups, isProjectTaskArchived, normalizeProjectPath, PROJECT_PREFERENCES_KEY, type ProjectGroup, type ProjectPreferences } from '../projects/project-preferences'
 import { useProjectPreferences } from '../projects/useProjectPreferences'
 import { SidebarTask } from './SidebarTask'
 import { projectSidebarStatus, sortSessionSidebarTasks } from './sidebar-task'
@@ -19,10 +19,11 @@ const PAGE_SIZE = 6
 const RECENT_INITIAL_SIZE = 12
 const scopes = ['recent', 'projects', 'archived'] as const
 type Scope = typeof scopes[number]
-type ProjectGroup = { key: string; name: string; tasks: SessionTask[]; pinned: boolean; archived: boolean }
+type SidebarProjectGroup = ProjectGroup | { key: '__independent__'; name: string; tasks: SessionTask[]; pinned: false; archived: false }
+const groupKey = (group: SidebarProjectGroup): string => 'path' in group ? group.path : group.key
 
-function groupTasksByProject(tasks: readonly SessionTask[], preferences: ProjectPreferences, scope: 'current' | 'archived'): ProjectGroup[] {
-  const groups = buildProjectGroups(tasks, preferences, scope).map(group => ({ ...group, key: group.path }))
+function groupTasksByProject(tasks: readonly SessionTask[], preferences: ProjectPreferences, scope: 'current' | 'archived'): SidebarProjectGroup[] {
+  const groups = buildProjectGroups(tasks, preferences, scope, { includeRegistered: scope === 'current' })
   const independent = sortSessionSidebarTasks(tasks.filter(task => !task.workspacePath && Boolean(task.archived) === (scope === 'archived')))
   // Independent sessions stay last in both collections, keeping project work primary.
   return independent.length ? [...groups, { key: '__independent__', name: '独立会话', tasks: independent, pinned: false, archived: false }] : groups
@@ -32,7 +33,7 @@ function scopeLabel(scope: Scope): string {
   return scope === 'recent' ? '最近任务' : scope === 'projects' ? '项目会话' : '归档任务'
 }
 
-export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onOpen, onCreateTask, projectPreferencesKey = PROJECT_PREFERENCES_KEY }: {
+export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onOpen, onCreateTask, onMoveTask, projectPreferencesKey = PROJECT_PREFERENCES_KEY }: {
   tasks: readonly SessionTask[]
   controller: SessionTaskActionController
   selectedTaskId: string | null
@@ -40,13 +41,21 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
   onOpen: (id: string, reveal?: MessageRevealTarget) => void
   /** Creates a task for a project path. null creates an independent task. */
   onCreateTask: (workspacePath: string | null) => void | Promise<void>
+  /** Moves the execution workspace without changing the session identity. */
+  onMoveTask: (id: string, workspacePath: string) => void | Promise<void>
   /** Shares project names, pins, archives and sorting with the project page. */
   projectPreferencesKey?: string
 }): JSX.Element {
   const { ready } = controller
   const forkIndex = useMemo(() => buildSessionForkIndex(tasks), [tasks])
   const [preferences, persistPreferences] = useProjectPreferences(projectPreferencesKey)
-  const [renaming, setRenaming] = useState<ProjectGroup | null>(null)
+  const [renaming, setRenaming] = useState<SidebarProjectGroup | null>(null)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
+  const [moving, setMoving] = useState(false)
+  const draggedTaskId = useRef<string | null>(null)
+  const moveBusy = useRef(false)
+  const currentTasks = useRef(tasks)
+  useLayoutEffect(() => { currentTasks.current = tasks }, [tasks])
   const mounted = useRef(true)
   const preferencesKeyRef = useRef(projectPreferencesKey)
   useLayoutEffect(() => { preferencesKeyRef.current = projectPreferencesKey }, [projectPreferencesKey])
@@ -101,7 +110,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     if (nextScope !== 'recent') {
       const group = lists[nextScope].find(candidate => candidate.tasks.some(task => task.id === selectedTaskId))
       if (group) {
-        selectedProjectKey = nextScope + ':' + group.key
+        selectedProjectKey = nextScope + ':' + groupKey(group)
         index = group.tasks.findIndex(task => task.id === selectedTaskId)
       }
     } else index = recentItems.findIndex(task => task.id === selectedTaskId)
@@ -116,7 +125,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     if (nextScope !== 'recent' && selectedProjectKey) {
       // Status polling must preserve a project the user deliberately folded.
       // Only navigation to a different session should reveal its group again.
-      const selectionKey = nextScope + ':' + selectedTaskId
+      const selectionKey = selectedProjectKey + ':' + selectedTaskId
       if (projectSelection.current !== selectionKey) {
         reveal.current = selectedTaskId
         setCollapsedProjects(previous => {
@@ -151,14 +160,6 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     reveal.current = null
   }, [scope, recentLimit, projectLimits, collapsedProjects, visible, selectedTaskId, projectGroups, recentItems, archivedItems])
 
-  const selectScope = (next: Scope): void => {
-    if (next === scope) return
-    if (scrollRef.current) positions.current[scope] = scrollRef.current.scrollTop
-    reveal.current = null
-    setProjectMenu(null)
-    setScope(next)
-  }
-
   const toggleProject = (key: string): void => setCollapsedProjects(previous => {
     const next = new Set(previous)
     if (next.has(key)) next.delete(key); else next.add(key)
@@ -171,13 +172,27 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
       ? previous.pinnedPaths.filter(path => path !== key) : [...previous.pinnedPaths, key] }))
   }
 
-  const toggleProjectArchive = async (group: ProjectGroup): Promise<void> => {
+  const clearDrag = (): void => {
+    draggedTaskId.current = null
+    setDropTarget(null)
+  }
+
+  const selectScope = (next: Scope): void => {
+    if (next === scope) return
+    clearDrag()
+    if (scrollRef.current) positions.current[scope] = scrollRef.current.scrollTop
+    reveal.current = null
+    setProjectMenu(null)
+    setScope(next)
+  }
+
+  const toggleProjectArchive = async (group: SidebarProjectGroup): Promise<void> => {
     const source = getEngineSource()
     if (!group.archived && !await confirmDialog({ title: '归档项目',
       body: `归档“${group.name}”后，可在“归档”中查看和恢复。已有任务与磁盘文件会保留，正在进行的任务不受影响。`, confirmText: '归档' })) return
     if (!mounted.current || source !== getEngineSource() || preferencesKeyRef.current !== projectPreferencesKey) return
-    persistPreferences(previous => ({ archivedPaths: group.archived ? previous.archivedPaths.filter(path => path !== group.key)
-      : [...previous.archivedPaths, group.key] }))
+    persistPreferences(previous => ({ archivedPaths: group.archived ? previous.archivedPaths.filter(path => path !== groupKey(group))
+      : [...previous.archivedPaths, groupKey(group)] }))
     setProjectMenu(null)
   }
 
@@ -190,19 +205,46 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     void Promise.resolve(onCreateTask(workspacePath)).catch(error => toast.error(error instanceof Error ? error.message : '无法新建会话，请重试。'))
   }
 
-  const menuItems = (group: ProjectGroup): ContextMenuItem[] => {
-    const viewKey = scope + ':' + group.key
+  const moveTask = async (id: string, group: ProjectGroup): Promise<void> => {
+    if (moveBusy.current) return
+    const task = currentTasks.current.find(item => item.id === id)
+    if (!task || !task.workspacePath || task.status === 'running' || task.status === 'waiting' ||
+      normalizeProjectPath(task.workspacePath) === group.path || group.archived || scope !== 'projects') return
+    const sourceDirectory = task.workspacePath
+    moveBusy.current = true
+    setMoving(true)
+    try {
+      const confirmed = await confirmDialog({
+        title: '切换主工作区',
+        body: `将“${task.title}”的主工作区从\n${sourceDirectory}\n切换到\n${group.directory}\n\n保留原会话 ID、历史和草稿。只切换后续执行的目录，不搬迁任何文件。`,
+        confirmText: '切换工作区'
+      })
+      if (!confirmed || !mounted.current) return
+      const latest = currentTasks.current.find(item => item.id === id)
+      if (!latest || latest.workspacePath !== sourceDirectory || latest.status === 'running' || latest.status === 'waiting') return
+      await onMoveTask(id, group.directory)
+    } catch (error) {
+      if (mounted.current) toast.error(error instanceof Error ? error.message : '无法切换工作区，请重试。')
+    } finally {
+      clearDrag()
+      if (mounted.current) setMoving(false)
+      moveBusy.current = false
+    }
+  }
+
+  const menuItems = (group: SidebarProjectGroup): ContextMenuItem[] => {
+    const viewKey = scope + ':' + groupKey(group)
     const collapsed = collapsedProjects.has(viewKey)
     const pinned = group.pinned
     const hasMore = group.tasks.length > (projectLimits[viewKey] ?? PAGE_SIZE)
     return [
       { id: 'new', label: '新建会话', icon: <Icon name="plus" size={14} />, disabled: group.archived,
-        hint: group.archived ? '请先恢复项目' : undefined, onSelect: () => createTask(group.key === '__independent__' ? null : group.key) },
-      ...(group.key === '__independent__' ? [] : [
-        { id: 'pin', label: pinned ? '取消置顶项目' : '置顶项目', icon: <Icon name={pinned ? 'pin' : 'pin-outline'} size={14} />, onSelect: () => toggleProjectPin(group.key) },
+        hint: group.archived ? '请先恢复项目' : undefined, onSelect: () => createTask(groupKey(group) === '__independent__' ? null : groupKey(group)) },
+      ...(groupKey(group) === '__independent__' ? [] : [
+        { id: 'pin', label: pinned ? '取消置顶项目' : '置顶项目', icon: <Icon name={pinned ? 'pin' : 'pin-outline'} size={14} />, onSelect: () => toggleProjectPin(groupKey(group)) },
         { id: 'rename', label: '修改显示名称', icon: <Icon name="pencil" size={14} />, onSelect: () => setRenaming(group) },
-        ...(preferences.names[group.key] ? [{ id: 'reset-name', label: '恢复目录名称', icon: <Icon name="undo" size={14} />,
-          onSelect: () => persistPreferences(previous => { const names = { ...previous.names }; delete names[group.key]; return { names } }) }] : []),
+        ...(preferences.names[groupKey(group)] ? [{ id: 'reset-name', label: '恢复目录名称', icon: <Icon name="undo" size={14} />,
+          onSelect: () => persistPreferences(previous => { const names = { ...previous.names }; delete names[groupKey(group)]; return { names } }) }] : []),
         { id: 'archive', label: group.archived ? '恢复项目' : '归档项目', icon: <Icon name={group.archived ? 'undo' : 'archive'} size={14} />,
           onSelect: () => { void toggleProjectArchive(group) } }
       ]),
@@ -229,29 +271,72 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
       aria-label={scopeLabel(scope)} tabIndex={0}
       onScroll={event => { positions.current[scope] = event.currentTarget.scrollTop }}>
       {scope !== 'recent' ? projectGroups.map(group => {
-        const viewKey = scope + ':' + group.key
+        const viewKey = scope + ':' + groupKey(group)
+        const project = 'path' in group ? group : null
+        const targetPath = project?.path ?? null
+        const acceptsDrop = (event: DragEvent<HTMLDivElement>): boolean => {
+          if (!project || scope !== 'projects' || moving || moveBusy.current ||
+            !event.dataTransfer.types.includes('application/x-aether-session-workspace')) return false
+          const id = draggedTaskId.current
+          const task = id ? currentTasks.current.find(item => item.id === id) : null
+          return Boolean(task?.workspacePath && task.status !== 'running' && task.status !== 'waiting' &&
+            normalizeProjectPath(task.workspacePath) !== project.path)
+        }
+        const readDroppedId = (event: DragEvent<HTMLDivElement>): string | null => {
+          const raw = event.dataTransfer.getData('application/x-aether-session-workspace')
+          if (!raw) return null
+          try {
+            const value: unknown = JSON.parse(raw)
+            const id = value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' ? value.id : null
+            return id && currentTasks.current.some(task => task.id === id) ? id : null
+          } catch { return null }
+        }
         const collapsed = collapsedProjects.has(viewKey)
         const groupLimit = projectLimits[viewKey] ?? PAGE_SIZE
         const shownTasks = group.tasks.slice(0, groupLimit)
         const groupHasMore = group.tasks.length > groupLimit
         const status = projectSidebarStatus(group.tasks, ready, { includeArchived: scope === 'archived' })
-        const headingId = panelId + '-' + group.key.replace(/[^a-zA-Z0-9_-]/g, '-')
-        return <section key={group.key} className="work-sidebar__project-group" data-project-key={group.key}
+        const headingId = panelId + '-' + groupKey(group).replace(/[^a-zA-Z0-9_-]/g, '-')
+        return <section key={groupKey(group)} className="work-sidebar__project-group" data-project-key={groupKey(group)}
           data-collapsed={collapsed || undefined} aria-labelledby={headingId}>
-          <div className="work-sidebar__project-heading-row" onContextMenu={event => {
+          <div className="work-sidebar__project-heading-row" data-workspace-drop-target={dropTarget === targetPath || undefined}
+            onDragEnter={event => {
+              if (!project || !acceptsDrop(event)) return
+              event.preventDefault()
+              setDropTarget(project.path)
+            }}
+            onDragOver={event => {
+              if (!project || !acceptsDrop(event)) return
+              event.preventDefault()
+              event.dataTransfer.dropEffect = 'move'
+              if (dropTarget !== project.path) setDropTarget(project.path)
+            }}
+            onDragLeave={event => {
+              if (project && !event.currentTarget.contains(event.relatedTarget as Node | null))
+                setDropTarget(current => current === project.path ? null : current)
+            }}
+            onDrop={event => {
+              if (!project || !acceptsDrop(event)) return
+              event.preventDefault()
+              event.stopPropagation()
+              const id = readDroppedId(event)
+              clearDrag()
+              if (id) void moveTask(id, project)
+            }}
+            onContextMenu={event => {
             event.preventDefault(); event.stopPropagation()
-            setProjectMenu({ key: group.key, id: ++menuSequence.current, x: event.clientX, y: event.clientY, anchor: projectHeadingRefs.current[group.key] })
+            setProjectMenu({ key: groupKey(group), id: ++menuSequence.current, x: event.clientX, y: event.clientY, anchor: projectHeadingRefs.current[groupKey(group)] })
           }}>
-            <button type="button" ref={element => { projectHeadingRefs.current[group.key] = element }} id={headingId}
+            <button type="button" ref={element => { projectHeadingRefs.current[groupKey(group)] = element }} id={headingId}
               className="work-sidebar__project-heading" aria-expanded={!collapsed}
               aria-label={group.name + '，' + group.tasks.length + ' 个会话' + (collapsed ? '，已收起' : '，已展开') + (status ? '，' + status.detail : '')}
-              title={(group.key === '__independent__' ? '没有绑定项目目录的会话' : group.key) + (status ? '\n' + status.detail : '')}
+              title={(groupKey(group) === '__independent__' ? '没有绑定项目目录的会话' : groupKey(group)) + (status ? '\n' + status.detail : '')}
               onClick={() => toggleProject(viewKey)}
               onKeyDown={event => {
               if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
               event.preventDefault(); event.stopPropagation()
               const rect = event.currentTarget.getBoundingClientRect()
-              setProjectMenu({ key: group.key, id: ++menuSequence.current, x: rect.left, y: rect.bottom + 4, anchor: event.currentTarget })
+              setProjectMenu({ key: groupKey(group), id: ++menuSequence.current, x: rect.left, y: rect.bottom + 4, anchor: event.currentTarget })
               }}>
               <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={13} aria-hidden="true" />
               <Icon name="folder-outline" size={14} aria-hidden="true" />
@@ -266,22 +351,25 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
               </span> : null}
             </button>
             {!group.archived && <button type="button" className="work-sidebar__project-create" title="在此项目中新建会话" aria-label={'在' + group.name + '中新建会话'}
-              onClick={event => { event.stopPropagation(); createTask(group.key === '__independent__' ? null : group.key) }}>
+              onClick={event => { event.stopPropagation(); createTask(groupKey(group) === '__independent__' ? null : groupKey(group)) }}>
               <Icon name="plus" size={15} />
             </button>}
           </div>
           <div className="work-sidebar__project-content" data-collapsed={collapsed || undefined} inert={collapsed}>
             <div>
               {shownTasks.map(task => <SidebarTask key={task.id} task={task} controller={taskActions}
-                selected={task.id === selectedTaskId} onOpen={onOpen} forkIndex={forkIndex} />)}
+                selected={task.id === selectedTaskId} onOpen={onOpen} forkIndex={forkIndex}
+                onDragStart={scope === 'projects' && !group.archived && !moving && Boolean(task.workspacePath) && task.status !== 'running' && task.status !== 'waiting'
+                  ? id => { draggedTaskId.current = id; setDropTarget(null) } : undefined}
+                onDragEnd={clearDrag} />)}
               {groupHasMore ? <button type="button" className="work-sidebar__project-more"
                 onClick={() => showMoreProjectTasks(viewKey, group.tasks.length)}>
                 展开显示
               </button> : null}
             </div>
           </div>
-          {projectMenu?.key === group.key ? <ContextMenu key={projectMenu.id} x={projectMenu.x} y={projectMenu.y}
-            anchor={projectHeadingRefs.current[group.key]} items={menuItems(group)}
+          {projectMenu?.key === groupKey(group) ? <ContextMenu key={projectMenu.id} x={projectMenu.x} y={projectMenu.y}
+            anchor={projectHeadingRefs.current[groupKey(group)]} items={menuItems(group)}
             onClose={() => setProjectMenu(current => current?.id === projectMenu.id ? null : current)} /> : null}
         </section>
       }) : recentItems.slice(0, recentLimit).map(task => <SidebarTask key={task.id} task={task} controller={taskActions}
@@ -294,7 +382,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     </div>
     {renaming && <PromptDialog title="修改项目显示名称" label="项目名称" initialValue={renaming.name} confirmLabel="保存"
       validate={value => !value ? '项目名称不能为空' : value.length > 80 ? '项目名称不能超过 80 个字符' : null}
-      onConfirm={value => persistPreferences(previous => ({ names: { ...previous.names, [renaming.key]: value } }))}
+      onConfirm={value => persistPreferences(previous => ({ names: { ...previous.names, [groupKey(renaming)]: value } }))}
       onClose={() => setRenaming(null)} />}
   </section>
 }

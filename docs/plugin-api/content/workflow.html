@@ -31,8 +31,8 @@
     </tr>
     <tr>
       <td class="nowrap"><code>项目</code></td>
-      <td>工作区项目管理与目录切换</td>
-      <td>添加本地项目目录、切换当前绑定工作区、管理多仓库上下文</td>
+      <td>保存工作区和管理项目会话</td>
+      <td>点「添加工作区」保存本机或远端目录，之后按项目开启独立会话；空闲会话可拖到另一项目标题改绑目录，保留原会话 ID、历史与草稿（见 <a href="config-workspace.html#switch-workspace">同会话拖拽改绑</a>）</td>
     </tr>
     <tr>
       <td class="nowrap"><code>Agent</code></td>
@@ -110,6 +110,7 @@
 <ul>
   <li><strong>模型选择器与安全模式</strong>：输入栏工具栏提供模型选择器（主分区切换对话模型或图像模型；已配置视频、配音或音乐模型时，下方同步显示独立分组，仅覆盖本会话对应媒体生成而不改变主对话模型，排入「下一轮」队列时会冻结当时所选连接）与权限下拉框（显示「安全模式 / 标准模式 / 完全访问」，详见 <a href="config-security.html">安全模式与策略规则</a>）。切至图像模型时，工具栏自动隐藏权限下拉框、「对话偏好」齿轮与「AI 润色」。</li>
   <li><strong>「对话偏好」弹窗</strong>：对话模式下点齿轮图标打开，内含 5 项控件——<strong>「本会话记忆」</strong>（三态下拉：本会话开启 / 本会话关闭 / 恢复默认）、<strong>「思考档位」</strong>（<code>Off</code> / <code>Low</code> / <code>High</code> / <code>Max</code>）、<strong>「显示思考」</strong>开关、<strong>「代码索引」</strong>状态/建库按钮（建索引 / 索引中… / 已建立 / 重试 / 重新读取）与<strong>「安全模式」</strong>下拉框（详见 <a href="config-workbench.html#session-overrides">会话级覆盖偏好</a>）。</li>
+  <li><strong>恢复或改绑工作区</strong>：遇到「原工作区不可用」时，可重试原目录，或点<a href="config-workspace.html#workspace-recovery">「打开新工作区」</a>进入独立新会话；若要保留原会话 ID、历史与草稿，可在「项目」中拖会话到另一项目标题，<a href="config-workspace.html#switch-workspace">显式改绑同一会话</a>。</li>
   <li><strong>输入 <code>/</code> 附加扩展资源</strong>：对话模式下键入 <code>/</code> 按顺序选择<strong>「技能」「MCP 服务」「知识库」</strong>附加到本轮（图像模式下禁用 <code>/</code>）。</li>
   <li><strong>输入 <code>@</code> 精准引用</strong>：对话模式下键入 <code>@</code> 覆盖 6 类候选——<strong>「当前附件」「历史图片」「文件与目录」「协作 Agent」「内置工具包」「插件工具包」</strong>（空关键词时文件默认展示前 3 条，输入关键词实时筛选；可用 <code>@agent</code> / <code>@智能体</code> 仅筛选协作 Agent）；图像模式下 <code>@</code> 仅展示图片候选（最多附 4 张参考图）。也可通过附件入口上传本地图片与文档。</li>
 </ul>
@@ -130,6 +131,14 @@
   <li><strong>临时转成即时补充</strong>：对纯文字且完全沿用当前任务配置的待发消息，可点<strong>「立即补充这条消息」</strong>；确认被当前任务接纳后才移出队列。若附带附件、协作 Agent、底图、资源/模型改动或单轮思考/记忆覆盖，则会保留到下一轮执行。</li>
 </ol>
 
+<h3 id="turn-output-measurement">「本次问答」输出测量</h3>
+<p>开启<a href="config-settings.html#common-settings">「显示会话用量」</a>后，可通过每轮回答的<strong>「本次问答」</strong>弹层查看首次 Token 等待和平均 Token 速度；输出期间，外部用量按钮显示动态估算 Token/秒。</p>
+<ul>
+  <li><strong>测量口径</strong>：首次 Token 等待从客户端发出请求计到首段可见正文出现；工具前后的可见过程正文和最终回答均参与测量，思考、工具参数与工具结果不计入。Token 速度按可见正文估算，不是模型逐字报告的精确 Token 数；任务耗时包含工具执行与人工等待，平均速度只累计有效输出间隔。</li>
+  <li><strong>随历史保存</strong>：标量测量随引擎会话中的问答运行记录保存，不保存问答正文。首字与终态各提交一次，重开应用后从会话历史恢复；本机缓存用于旧记录和旧引擎回退。</li>
+  <li><strong>记录生命周期</strong>：重新生成不继承上一轮测量；删除问答或会话、截断与回退会随历史清理对应记录。旧字符测量仍按字符口径展示，没有原始测量的历史不补造数值。</li>
+</ul>
+
 <div class="callout">
   <p class="callout__title">提示</p>
   <p>临时想到顺手要做的检查（如「改完后跑一遍类型检查并总结变更」）时，选择「排到下一轮」比干等结束更连贯，也能避免打断 AI 正在写入文件的中间状态。</p>
@@ -146,6 +155,7 @@
 <div class="callout callout--pitfall">
   <p class="callout__title">注意</p>
   <p>待处理托盘有未决事项时，当前回合会暂停等待；同一批次包含多项审批或提问时，可在托盘底部状态行逐项切换并依次应答，全部确认后 AI 会继续执行。</p>
+  <p>同批中尚未启动的其他工具显示「待继续」，不计入未通过步数。回答后按原调用继续，并按当时安全模式重新检查；若前序确认被拒绝，未启动的步骤显示「未执行」，不会误报为执行中断，也不提供复制诊断。</p>
 </div>
 
 <h2 id="end-to-end-workflow">典型工作流示例：从需求到代码提交</h2>
@@ -153,7 +163,7 @@
 
 <ol>
   <li>
-    <strong>需求探索与范围界定</strong>：在左侧「项目」打开目标仓库（或用顶部菜单「任务 → 项目与目录」切换），新建会话。用 <code>@</code> 引用关键文件让 AI 梳理调用链；若希望探索阶段只读不改，可先把输入栏「访问权限」临时切到「安全」。
+    <strong>需求探索与范围界定</strong>：在「项目」中选择目标仓库；目录还不在列表里时，先<a href="config-workspace.html#add-workspace">添加工作区</a>，再从该项目新建会话。用 <code>@</code> 引用关键文件让 AI 梳理调用链；若只想探索不改动，可先把输入栏「访问权限」切到「安全模式」。
   </li>
   <li>
     <strong>分步实现与排队安排</strong>：确认方案后切回「标准」模式，让 AI 实施修改。AI 编辑多个文件期间，可在输入栏选「排到下一轮」提前加入「补充对应单元测试」，并在托盘中按需放行风险命令。

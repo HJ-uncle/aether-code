@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore, type JSX } from 'react'
+import type { TurnOutputIdentity, TurnOutputMetrics, TurnOutputMetricsRecorder, TurnOutputPresentation } from '../turn-output-metrics'
+import type { TurnOutputMetrics as SyncedTurnOutputMetrics } from '@shared/turn-output'
 import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
@@ -140,6 +142,18 @@ function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; to
   </>
 }
 
+function turnOutputSeconds(ms: number): string {
+  return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} 秒`
+}
+
+function turnOutputSpeed(value: number): string {
+  return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} Token/秒`
+}
+
+function legacyTurnOutputSpeed(value: number): string {
+  return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} 字符/秒`
+}
+
 export function TurnUsage({
   tokens,
   summary,
@@ -147,7 +161,8 @@ export function TurnUsage({
   startedAt,
   endedAt,
   model,
-  streaming
+  streaming,
+  turnOutput
 }: {
   tokens: number
   summary: UsageDetailRow[]
@@ -161,8 +176,38 @@ export function TurnUsage({
   model?: string
   /** 是否仍在输出：进行中用「当前时刻」估算已用时长 */
   streaming: boolean
+  turnOutput?: {
+    recorder: TurnOutputMetricsRecorder
+    identity: TurnOutputIdentity
+    runId?: string
+    synced?: SyncedTurnOutputMetrics
+  }
 }): JSX.Element | null {
   const { settings } = useApp()
+  const recorder = turnOutput?.recorder
+  const { source, sessionId, turnId } = turnOutput?.identity ?? {}
+  const identity = useMemo(() => source !== undefined && sessionId !== undefined && turnId !== undefined
+    ? { source, sessionId, turnId } : undefined, [source, sessionId, turnId])
+  const runId = turnOutput?.runId ?? ''
+  const subscribe = useMemo(() => (listener: () => void) => recorder && identity
+    ? recorder.subscribe(identity, listener) : () => {}, [recorder, identity])
+  useSyncExternalStore(subscribe, () => recorder && identity ? recorder.snapshot(identity) : 0, () => 0)
+  const [restored, setRestored] = useState<TurnOutputMetrics | undefined>()
+  const synced = turnOutput?.synced
+  useEffect(() => {
+    let active = true
+    setRestored(undefined)
+    if (recorder && identity && !synced) void recorder.read(identity).then(value => { if (active) setRestored(value) })
+    return () => { active = false }
+  }, [recorder, identity, synced])
+  const stored = synced && identity ? { ...synced, ...identity, runId } : restored
+  const output: TurnOutputPresentation = recorder && identity
+    ? recorder.presentation({ ...identity, runId }, stored)
+    : {}
+  const legacyAverage = !synced && restored && 'sampleCharacters' in restored && restored.sampleCharacters && restored.sampleDurationMs
+    ? restored.sampleCharacters * 1000 / restored.sampleDurationMs : undefined
+  const hasOutput = output.firstOutputMs !== undefined || output.liveTokensPerSecond !== undefined ||
+    output.averageTokensPerSecond !== undefined || legacyAverage !== undefined
   // 进行中时 endedAt 还没有：需要一个随渲染推进的值来累计已用时长
   const [now, setNow] = useState(() => Date.now())
 
@@ -175,10 +220,11 @@ export function TurnUsage({
   const duration = settings.showConversationUsage
     ? formatDuration(startedAt, streaming ? now : endedAt)
     : formatVisibleDuration(startedAt, streaming ? now : endedAt)
+  const fallbackDuration = formatVisibleDuration(startedAt, streaming ? now : endedAt)
   const stamp = formatTimestamp(askedAt)
 
   if (!settings.showConversationUsage) {
-    if (!duration) return null
+    if (!fallbackDuration) return null
     return (
       <div className="turn-usage turn-usage--duration-only" aria-label={`本轮使用时间 ${duration}`} title="本轮累计执行用时">
         <Icon name="clock-outline" size={13} className="turn-usage__duration-icon" aria-hidden="true" />
@@ -186,6 +232,8 @@ export function TurnUsage({
       </div>
     )
   }
+
+  if (!tokens && !summary.length && !hasOutput) return null
 
   return (
     <Popover
@@ -203,10 +251,13 @@ export function TurnUsage({
         >
           <Icon name="model" size={16} />
           <span className="turn-usage__text">
-            <span className="turn-usage__value">{formatTokens(tokens)}</span>
-            <span className="turn-usage__unit">tokens</span>
+            {output.liveTokensPerSecond !== undefined ? (
+              <span className="turn-usage__value" title="按可见正文估算，不是模型逐字返回的精确 Token 计数">≈ {turnOutputSpeed(output.liveTokensPerSecond)}</span>
+            ) : <>
+              <span className="turn-usage__value">{formatTokens(tokens)}</span>
+              <span className="turn-usage__unit">tokens</span>
+            </>}
             {duration ? <span className="turn-usage__time">{duration}</span> : null}
-            {model ? <span className="turn-usage__model">{model}</span> : null}
           </span>
         </button>
       )}
@@ -220,13 +271,15 @@ export function TurnUsage({
         <span className="usage-popover__total-unit">tokens</span>
         {duration ? <span className="usage-popover__meta">耗时 {duration}</span> : null}
       </div>
-      {model ? (
+      {model || hasOutput || stamp || duration ? (
         <div className="usage-detail usage-detail--meta">
-          <div className="usage-detail__row usage-detail__row--model">
-            <Icon name="model" size={16} className="usage-detail__icon" />
-            <span className="usage-detail__label">模型</span>
-            <span className="usage-detail__value">{model}</span>
-          </div>
+          {model ? (
+            <div className="usage-detail__row usage-detail__row--model">
+              <Icon name="model" size={16} className="usage-detail__icon" />
+              <span className="usage-detail__label">模型</span>
+              <span className="usage-detail__value">{model}</span>
+            </div>
+          ) : null}
           {stamp ? (
             <div className="usage-detail__row">
               <Icon name="clock-outline" size={16} className="usage-detail__icon" />
@@ -241,9 +294,37 @@ export function TurnUsage({
               <span className="usage-detail__value">{duration}</span>
             </div>
           ) : null}
+          {output.firstOutputMs !== undefined ? (
+            <div className="usage-detail__row">
+              <Icon name="clock-outline" size={16} className="usage-detail__icon" />
+              <span className="usage-detail__label">首次 Token 等待</span>
+              <span className="usage-detail__value">{turnOutputSeconds(output.firstOutputMs)}</span>
+            </div>
+          ) : null}
+          {output.liveTokensPerSecond !== undefined ? (
+            <div className="usage-detail__row">
+              <Icon name="sync" size={16} className="usage-detail__icon" />
+              <span className="usage-detail__label">实时 Token 速度</span>
+              <span className="usage-detail__value" title="按可见正文估算，不是模型逐字返回的精确 Token 计数">≈ {turnOutputSpeed(output.liveTokensPerSecond)}</span>
+            </div>
+          ) : null}
+          {output.averageTokensPerSecond !== undefined ? (
+            <div className="usage-detail__row">
+              <Icon name="sync" size={16} className="usage-detail__icon" />
+              <span className="usage-detail__label">平均 Token 速度</span>
+              <span className="usage-detail__value" title="按可见正文估算的 Token 数除以有效输出时长">≈ {turnOutputSpeed(output.averageTokensPerSecond)}</span>
+            </div>
+          ) : null}
+          {legacyAverage !== undefined ? (
+            <div className="usage-detail__row">
+              <Icon name="sync" size={16} className="usage-detail__icon" />
+              <span className="usage-detail__label">平均字符速度</span>
+              <span className="usage-detail__value">{legacyTurnOutputSpeed(legacyAverage)}</span>
+            </div>
+          ) : null}
         </div>
       ) : null}
-      <UsageBreakdown summary={summary} total={tokens} />
+      {model || hasOutput ? <UsageBreakdown summary={summary} total={tokens} /> : null}
     </Popover>
   )
 }

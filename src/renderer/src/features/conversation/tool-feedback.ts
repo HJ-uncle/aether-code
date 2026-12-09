@@ -1,12 +1,13 @@
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import type { RootRun } from '@shared/root-run'
 import type { ChatFileContext } from './shared/chat-link'
+import { isDeferredTool, isNotExecutedTool } from '@renderer/core/engine/subagent-state'
 import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePath } from '../workspace/workspace-history'
 
 export interface SessionToolFeedback {
   label: string
   detail: string
-  kind: 'check' | 'command' | 'operation' | 'empty-directory' | 'missing-directory'
+  kind: 'check' | 'command' | 'operation' | 'empty-directory' | 'missing-directory' | 'deferred' | 'not-executed'
   /** 命令已跑完、仅退出码非零：属于正常迭代，过程行不必另外提示。
    * 未启动/超时/被终止等真实异常不带这个标记，仍要显示。 */
   routine?: boolean
@@ -119,6 +120,12 @@ export function directoryListingFeedback(tool: DisplayListing, state = tool.stat
 /** Work describes the outcome of this step without changing the engine's
  * failure evidence or promoting a failed command into a failed root task. */
 export function sessionToolFeedback(tool: ToolActivity, state = tool.state): SessionToolFeedback | null {
+  if (isDeferredTool({ ...tool, state })) return { kind: 'deferred', label: '待继续', detail: '等待同批提问或确认完成后继续执行' }
+  if (isNotExecutedTool(tool)) {
+    const reason = tool.metadata?.notExecutedReason
+    return { kind: 'not-executed', label: '未执行', detail: reason === 'sibling_rejected' ? '前序确认未通过，这一步未执行'
+      : reason === 'user_input_pending' ? '已有新消息，这一步未执行' : '这一步尚未执行' }
+  }
   const listing = directoryListingFeedback(tool, state)
   if (listing) return listing
   if (state !== 'error' && state !== 'interrupted') return null

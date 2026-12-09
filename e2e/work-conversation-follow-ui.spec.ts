@@ -461,6 +461,8 @@ test('Work live tail survives pending cards, viewport and composer changes while
   const beforePermission = await metrics()
   requestPermission()
   const card = conversation().locator('.work-conversation__footer .work-pending')
+  await expect(card.locator('.work-permission__command')).toHaveText('fixture-only')
+  await card.getByRole('button', { name: '查看命令详情', exact: true }).click()
   await expect(card).toContainText('FOLLOW_SAFETY_CONFIRM')
   await expect(conversation().locator('.work-conversation__scroll .work-pending')).toHaveCount(0)
   await expect(card.getByRole('button', { name: '拒绝', exact: true })).toBeEnabled()

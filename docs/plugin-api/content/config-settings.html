@@ -25,7 +25,7 @@
     <tr>
       <td class="nowrap"><code>基础</code></td>
       <td>个人账号、引擎管理、外观</td>
-      <td>登录态与家庭子账号、本地/远端引擎与配置摘要、会话显示、主题强调色与图形加速</td>
+      <td>登录态与家庭子账号、本地/远端引擎、配置摘要与 <code>aether.json</code> 在线编辑、会话显示、主题强调色与图形加速</td>
     </tr>
     <tr>
       <td class="nowrap"><code>文本编辑器</code></td>
@@ -131,7 +131,7 @@
       <td>显示会话用量<span class="cell-sub"><code class="code-wrap">aether.conversationUsage</code></span></td>
       <td>设置 → 基础 → 引擎管理 → 会话显示</td>
       <td class="nowrap"><code>true</code></td>
-      <td><strong>实时生效</strong>；控制会话顶部与每轮回复的 Token 与模型用量展示，关闭后仅保留超 30 分钟运行耗时</td>
+      <td><strong>实时生效</strong>；控制会话顶部与每轮回复的 Token、模型用量及「本次问答」输出测量展示（首次 Token 等待、实时/平均估算 Token 速度），无独立开关；关闭后仅保留超 30 分钟运行耗时。测量口径与历史保存见<a href="workflow.html#turn-output-measurement">「本次问答」输出测量</a></td>
     </tr>
     <tr>
       <td>下一步建议<span class="cell-sub"><code class="code-wrap">aether.nextStepRecommendations</code></span></td>

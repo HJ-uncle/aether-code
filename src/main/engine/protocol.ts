@@ -231,7 +231,7 @@ const REMOTE_CHAT_ROUTES = [
   /^\/api\/v1\/knowledge\/(documents|bases|search)$/,
   /^\/api\/v1\/memory\/(remember|nodes|link|consolidate)$/,
   /^\/api\/v1\/media\/(?:assets\/(?:import-result|upload)|jobs(?:\/[a-zA-Z0-9_-]+\/(?:cancel|reconcile))?|graph\/execute|exports)$/,
-  /^\/api\/v1\/workspace\/(bind|file|file\/create|folder\/create|file\/trash|file\/move|file\/copy|search|search\/cancel)$/
+  /^\/api\/v1\/workspace\/(bind|rebind|file|file\/create|folder\/create|file\/trash|file\/move|file\/copy|search|search\/cancel)$/
 ]
 
 /** Conversation execution uses server-side workspace paths, never the local IDE root. */
@@ -327,6 +327,7 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   ) return null
   // Truncation only removes engine-owned conversation rows. It is the remote
   // counterpart of retrying a turn; no local workspace path is resolved here.
+  if (method === 'PUT' && /^\/api\/v1\/chat\/runs\/[^/]+\/output-metrics$/.test(pathname)) return null
   if (method === 'POST' && pathname === '/api/v1/conversation/truncate') return null
   if (method === 'POST' && pathname === '/api/v1/conversation/rollback') return null
   if (method === 'POST' && pathname === '/api/v1/conversation/fork') return null

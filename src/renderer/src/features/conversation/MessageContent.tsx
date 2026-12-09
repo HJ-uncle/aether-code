@@ -4,14 +4,14 @@ import type { FinalResult } from '@shared/final-result'
 import type { ChatAttachment, ChatMessage } from '@renderer/core/engine/useChat'
 import { isImageAttachment } from '@renderer/core/engine/chat-attachments'
 import { finalAnswerForMessage, getMessageFinalResult } from '@renderer/core/engine/final-result'
-import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
+import { getEngineSource, getExpectedEngine, isEngineReady } from '@renderer/core/engine/source'
+import { isNotExecutedTool } from '@renderer/core/engine/subagent-state'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { ExtensionSlot, useExtensionMenuItems } from '../extensions'
 import { extensionIcon } from '@renderer/app/navigation'
-import { isEngineReady } from '@renderer/core/engine/source'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { AttachmentChip, type AttachmentPreview } from './shared/AttachmentChip'
 import { SentAttachmentPreview } from './shared/SentAttachmentPreview'
@@ -116,7 +116,7 @@ export const MessageContent = memo(function MessageContent({
     tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio'
   )
   const imageOutcome = hasImageStep ? imageProcessOutcome(processTools, message.run?.assistantMessageId === message.id ? message.run.imageBatch : undefined) : undefined
-  const failedSteps = processTools.filter(tool => ['error', 'interrupted'].includes(sessionActivityState(tool))).length
+  const failedSteps = processTools.filter(tool => ['error', 'interrupted'].includes(sessionActivityState(tool)) && !isNotExecutedTool(tool)).length
   const failedStepLabel = failedSteps ? `${failedSteps} 步未通过` : undefined
   const processScope = `${getEngineSource()}:${sessionId}:${processKey ?? message.id}`
   const processPhase = turnRunning ? 'running' : 'settled'

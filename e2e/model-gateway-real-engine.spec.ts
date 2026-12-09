@@ -37,7 +37,7 @@ const upstreamKey = 'synthetic-gateway-credential', modelId = 'synthetic-respons
 let fixture = '', workspace = '', profile = '', origin = '', upstreamOrigin = '', sessionId = '', engineLog = ''
 let port = 0, runner: ChildProcess | undefined, runnerClosed: Promise<unknown> | undefined, runnerStartedAt = 0
 let app: ElectronApplication | undefined, page: Page, modelRef = '', turn = 0, verified = false
-const requests: Array<{ model?: string; input?: unknown[] }> = []
+const requests: Array<{ model?: string; input?: unknown[]; stream: boolean }> = []
 const geminiRequests: Array<{ messages?: Array<{role?: string; tool_call_id?: string; content?: string; tool_calls?: Array<{id: string; extra_content?: {google?: {thought_signature?: string}}}>}> }> = []
 let holdNextStream: Promise<void> | undefined, releaseNextStream = () => {}
 const providerErrors: string[] = [], rendererErrors: string[] = []
@@ -87,8 +87,17 @@ const upstream = createHttpsServer(tls, (request, response) => { void (async () 
     const body = JSON.parse(raw) as {model?: string; stream?: boolean; messages?: Array<{role?: string; tool_call_id?: string; content?: string}>}
     if (body.model !== geminiModelId) {
       expect(body.model).toBe('legacy-manual-model')
-      expect(body.stream === undefined || body.stream === false).toBe(true)
-      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({model: body.model, choices: [{message: {role: 'assistant', content: 'legacy test'}, finish_reason: 'stop'}], usage: {prompt_tokens: 3, completion_tokens: 1}}))
+      expect(body.stream).toBe(true)
+      response.writeHead(200, {'content-type': 'text/event-stream'}).end(
+        `data: ${JSON.stringify({model: body.model, choices: [{delta: {content: 'legacy test'}, finish_reason: null}]})}\n\n` +
+        `data: ${JSON.stringify({model: body.model, choices: [{delta: {}, finish_reason: 'stop'}], usage: {prompt_tokens: 3, completion_tokens: 1}})}\n\ndata: [DONE]\n\n`)
+      return
+    }
+    if (!body.stream) {
+      response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({
+        model: body.model, choices: [{message: {role: 'assistant', content: 'Synthetic task title'}, finish_reason: 'stop'}],
+        usage: {prompt_tokens: 3, completion_tokens: 1},
+      }))
       return
     }
     geminiRequests.push(body)
@@ -107,21 +116,21 @@ const upstream = createHttpsServer(tls, (request, response) => { void (async () 
   }
   const body = JSON.parse(raw) as { model?: string; stream?: boolean; input?: unknown[] }
   if (body.model === modelId && request.headers['x-fixture-team'] !== 'synthetic-team') throw new Error('Declared additional header was not used')
-  if (body.stream && turn === 1 && requests.length === 1) {
+  if (body.stream && turn === 1 && requests.filter(request => request.stream).length === 1) {
     const executionRoot = upstreamText(body.input).match(/"relativePathRoot":"([^"]+)"/)?.[1]
     if (!executionRoot) throw new Error('Real work session has no execution root')
     mkdirSync(executionRoot, { recursive: true })
     writeFileSync(join(executionRoot, 'evidence.txt'), 'SYNTHETIC_FILE_CONTENT\n')
   }
-  requests.push({ model: body.model, input: body.input })
+  requests.push({ model: body.model, input: body.input, stream: body.stream === true })
   const text = upstreamText(body.input), output = Array.isArray(body.input) ? body.input.filter(item => item && typeof item === 'object' && (item as {type?: string}).type === 'function_call_output') : []
   if (output.length) expect(output[0]).toMatchObject({ call_id: 'read-fixture-call' })
-  const call = body.stream && turn === 1 && !output.length && requests.filter(request => request.input && upstreamText(request.input).includes('读取 evidence.txt')).length === 1
-  if (body.stream && turn === 1 && !call && !text.includes('SYNTHETIC_FILE_CONTENT')) {
+  const call = body.stream && turn === 1 && !output.length && requests.filter(request => request.stream && request.input && upstreamText(request.input).includes('读取 evidence.txt')).length === 1
+  if (body.stream && turn > 0 && !call && !text.includes('SYNTHETIC_FILE_CONTENT')) {
     if (!output.length) throw new Error('Tool output was not returned through function_call_output')
   }
   if (!body.stream) {
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ model: modelId, status: 'completed', output_text: 'hello', output: [], usage: { input_tokens: 4, output_tokens: 1 } }))
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ model: modelId, status: 'completed', output_text: 'Synthetic task title', output: [], usage: { input_tokens: 4, output_tokens: 1 } }))
     return
   }
   response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
@@ -275,7 +284,7 @@ test.describe.serial('真实 Responses 网关', () => {
     turn += 1
     await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('保持当前任务运行。')
     await work().getByRole('button', { name: '发送', exact: true }).click()
-    await expect.poll(() => requests.length).toBe(4)
+    await expect.poll(() => requests.filter(request => request.stream).length).toBe(4)
     await work().getByRole('button', { name: '发送方式', exact: true }).click()
     await page.getByRole('menuitem', { name: /^排到下一轮/ }).click()
     await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('排队保持网关模型。')
@@ -311,7 +320,7 @@ test.describe.serial('真实 Responses 网关', () => {
     await settingsForManual().getByRole('tab', { name: '模型', exact: true }).click()
     await settingsForManual().getByRole('button', { name: '添加模型', exact: true }).click()
     const geminiForm = page.getByRole('dialog', { name: '添加模型', exact: true })
-    await geminiForm.getByRole('button', { name: '服务商', exact: true }).click()
+    await geminiForm.getByRole('button', { name: '供应商', exact: true }).click()
     await page.getByRole('menuitem', { name: /^OpenAI 兼容/ }).click()
     await geminiForm.getByRole('textbox', { name: '显示名称', exact: true }).fill('AIGW Gemini 测试')
     await geminiForm.getByRole('textbox', { name: '模型 ID', exact: true }).fill(geminiModelId)
@@ -341,7 +350,7 @@ test.describe.serial('真实 Responses 网关', () => {
     await settingsForManual().getByRole('tab', { name: '模型', exact: true }).click()
     await settingsForManual().getByRole('button', { name: '添加模型', exact: true }).click()
     let form = page.getByRole('dialog', { name: '添加模型', exact: true })
-    await form.getByRole('button', { name: '服务商', exact: true }).click()
+    await form.getByRole('button', { name: '供应商', exact: true }).click()
     await page.getByRole('menuitem', { name: /^OpenAI 兼容/ }).click()
     await form.getByRole('textbox', { name: '显示名称', exact: true }).fill('旧手动模型')
     await form.getByRole('textbox', { name: '模型 ID', exact: true }).fill('legacy-manual-model')

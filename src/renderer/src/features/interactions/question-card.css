@@ -208,6 +208,19 @@
   font-size: 12px;
   font-weight: 500;
 }
+.work-question .work-question__footer .work-question__next {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.work-question .work-question__footer .work-question__next:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent);
+}
+.work-question .work-question__footer .work-question__next:active:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+}
 .work-pending--question > .work-pending__error,
 .work-pending--question > .work-pending__status {
   margin: 0;

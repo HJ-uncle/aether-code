@@ -4,7 +4,7 @@
     <li>四档思考模式（Off / Low / High / Max）的界面入口与配置关系。</li>
     <li>单模型上下文窗口、全局预算配置及两阶段自动压缩的触发规则。</li>
     <li>首包前重试、备用模型降级与连续失败保护的生效前提和配置位置。</li>
-    <li>覆盖密钥更新、地址变更、请求头拦截与网关导入的故障排查表。</li>
+    <li>覆盖密钥更新、地址变更、请求头拦截、网关批量测试与导入的故障排查表。</li>
   </ul>
 </div>
 
@@ -15,7 +15,7 @@
 
 <ul>
   <li><strong>会话级切换入口</strong>：点击对话输入框底部工具栏的齿轮按钮「对话偏好」，在「思考档位」下拉菜单中选择 <code>Off</code>、<code>Low</code>（<strong>默认</strong>）、<code>High</code> 或 <code>Max</code>；同面板还提供「显示思考」开关。按会话切换，<strong>下一次发送生效</strong>。</li>
-  <li><strong>模型级开关入口</strong>：打开「设置 → 工作区 → 模型 → 编辑模型 → 能力 → 思考模式」，可选「默认 / 开启 / 关闭」（保存即生效）。若设为「关闭」或模型本身不支持思考，则会话内无法开启。</li>
+  <li><strong>模型级开关与默认强度</strong>：打开「设置 → 工作区 → 模型 → 编辑模型 → 能力与运行参数」，可分别设置「思考模式」（默认 / 开启 / 关闭）与「默认思考强度」（自动 / 低 / 中 / 高），保存即生效。若思考模式设为「关闭」或模型本身不支持思考，则会话内无法开启。</li>
 </ul>
 
 <table>
@@ -56,19 +56,19 @@
 </table>
 
 <div class="callout">
-  <p class="callout__title">界面档位与 REASONING_EFFORT 的优先级关系</p>
-  <p>界面选 <code>Off</code>、<code>Low</code> 或 <code>Max</code> 时，<strong>直接以界面为准</strong>；仅选 <code>High</code> 时读取 <code>REASONING_EFFORT</code>（可选 <code>low</code> / <code>medium</code> / <code>high</code>，默认 <code>medium</code>）。</p>
-  <p>如需调整 <code>High</code> 档对应力度，可在 <code>~/.aether/aether.json</code> 的 <code>env</code> 块或 <code>.env</code> 中写入 <code>REASONING_EFFORT</code>，并重启引擎生效。</p>
+  <p class="callout__title">界面档位、模型默认强度与 REASONING_EFFORT 的优先级关系</p>
+  <p>界面选 <code>Off</code>、<code>Low</code> 或 <code>Max</code> 时，<strong>直接以界面为准</strong>；仅在界面选 <code>High</code> 或未显式指定档位时，依次读取「模型默认思考强度」→ 全局 <code>REASONING_EFFORT</code>（可选 <code>low</code> / <code>medium</code> / <code>high</code>，默认 <code>medium</code>）。</p>
+  <p>如需调整全局默认值，可在「设置 → 基础 → 引擎管理 → 配置文件（aether.json）」的用户级 <code>env</code> 块或 <code>.env</code> 中写入 <code>REASONING_EFFORT</code>，并重启引擎生效。</p>
 </div>
 
 <h2 id="context-compaction">上下文预算与两阶段自动压缩</h2>
 <p>长对话与大段工具输出会持续消耗上下文空间。Aether 通过明确的有效预算上限与两阶段自动压缩机制，在不中断工作流的前提下保持长会话稳定。</p>
 
-<h3 id="context-budget">上下文窗口与全局预算配置</h3>
+<h3 id="context-budget">上下文窗口、单次输出上限与全局预算</h3>
 <ul>
-  <li><strong>界面调整单模型窗口（立即生效）</strong>：打开「设置 → 工作区 → 模型 → 添加模型 / 编辑模型 → 能力 → 上下文窗口」，单位为 <code>K</code>（新建模型默认 <code>256</code>，即 256,000 token；留空由系统自动识别）。</li>
-  <li><strong>配置文件调整全局预算（重启引擎生效）</strong>：默认全局预算为 <strong>268,000</strong> token。可在 <code>~/.aether/aether.json</code>（或受信任项目的 <code>.ae/aether.json</code>）中配置 <code>agent.contextWindowBudget</code> 或 <code>env.CONTEXT_WINDOW_BUDGET</code>，亦支持项目 <code>.env</code> 或系统环境变量。</li>
-  <li><strong>三者取最小值</strong>：实际有效上下文上限取 <code>min(全局预算配置, 模型上下文窗口, 单次请求预算)</code>，三者中较小的一项生效。</li>
+  <li><strong>界面调整单模型窗口与输出上限（立即生效）</strong>：打开「设置 → 工作区 → 模型 → 添加模型 / 编辑模型 → 能力与运行参数」，可分别配置「上下文窗口」（单位 <code>K</code>，新建默认 <code>256</code>，留空自动识别）与「单次最大输出（tokens）」（留空时由适配层省略或按默认策略处理，不强行设低上限）。网关对话模型同样支持在编辑弹窗中调整。</li>
+  <li><strong>配置文件调整全局预算（重启引擎生效）</strong>：默认全局预算为 <strong>268,000</strong> token。可在「设置 → 基础 → 引擎管理 → 配置文件（aether.json）」中编辑用户级 <code>~/.aether/aether.json</code> 或受信任项目 <code>.ae/aether.json</code> 的 <code>agent.contextWindowBudget</code>，亦支持 <code>.env</code> 或系统环境变量。</li>
+  <li><strong>三者取最小值</strong>：实际有效上下文上限取 <code>min(全局预算配置, 模型上下文窗口, 单次请求预算)</code>，三者中较小的一项生效；手动填写更大的模型窗口或输出上限不能扩大上游模型的真实能力。</li>
 </ul>
 
 <pre><code class="language-json">{
@@ -138,6 +138,12 @@
 <p>多步工具调用或自动化执行场景中，可通过 <code>MAX_CONSECUTIVE_FAILURES</code> 设定连续失败次数上限，达到阈值即中止循环。默认不限制（<code>Infinity</code>），仅建议用于自动化测试或限流排查；该变量同样<strong>不能写入 <code>aether.json</code></strong>，仅支持在 <code>.env</code> 或进程环境变量配置并重启引擎生效。</p>
 
 <h2 id="troubleshooting">常见故障排查速查表</h2>
+<p>使用第三方代理时，先核对模型 ID、接口地址、API 格式和凭据。「测试连接」使用所选连接验证短流式文本回复，收到有效文本且正常结束才通过；工具调用及结果回传仍需在工作台另行验证。遇到 HTTP 400 时，查看任务的诊断详情；如果其中有引擎响应请求 ID，可用于关联日志，但它不一定是上游请求 ID。分享诊断前请去除凭据。</p>
+
+<div class="callout">
+  <p class="callout__title">网关对话模型支持一键测试连接</p>
+  <p>在「设置 → 工作区 → 模型」点击「一键测试连接」，会以最多 10 个并发的滑动队列测试网关对话模型（任意一个完成后立即补位测试下一个），并在各模型行显示结果。测试会发起<strong>真实模型调用，可能产生上游计费</strong>；它只检查连接与模型响应，不修改上下文窗口、API Key 或请求头。</p>
+</div>
 
 <table>
   <thead>
@@ -154,8 +160,8 @@
       <td>手动添加的模型直接点击该行右侧「更新密钥」，重填 API Key 并保存；远端引擎请先核对服务端启动环境变量 <code>ENCRYPTION_KEY</code>。</td>
     </tr>
     <tr>
-      <td>网关模型没有「编辑」或「更新密钥」</td>
-      <td>网关导入的模型由网关配置统一管理，不支持单条表单编辑。</td>
+      <td>网关模型不能修改连接参数或密钥</td>
+      <td>网关导入的模型由网关配置统一管理；对话模型「编辑」仅调整能力开关与运行参数，不改变连接地址和密钥。</td>
       <td>在「设置 → 工作区 → 模型」点击「导入网关」，重新选择同 <code>key</code> 配置文件，填入新 API Key 或请求头提交覆盖即可。</td>
     </tr>
     <tr>

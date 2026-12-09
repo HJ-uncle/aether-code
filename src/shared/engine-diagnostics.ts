@@ -100,7 +100,16 @@ export interface EngineSqliteStorageSnapshot {
   maintenance: { pending: number; committed: number; invalidated: number; other: number } | null
 }
 
+export interface EngineHealthProbe {
+  checkedAt: number
+  latencyMs: number | null
+  ok: boolean
+  consecutiveFailures: number
+}
+
 export interface EngineHealthDiagnostics {
+  /** Bounded host-owned probe history; opening the monitor adds no heartbeat. */
+  history: EngineHealthProbe[]
   /** Desktop-owned identity-checked HTTP probes, not a runtime heartbeat metric. */
   source?: 'desktop-http-probe'
   lastSuccessAt: number | null
@@ -115,8 +124,10 @@ export interface EngineHealthDiagnostics {
 }
 
 export interface EngineDiagnosticsInput {
-  /** Explicit user action: bypass cached samples, while sharing in-flight work. */
+  /** Explicit user action: refresh both resource and storage samples. */
   refresh?: boolean
+  /** Visible-page ticks must not turn into repeated directory/SQLite scans. */
+  refreshResources?: boolean
   refreshStorage?: boolean
 }
 

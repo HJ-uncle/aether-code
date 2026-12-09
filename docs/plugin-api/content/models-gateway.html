@@ -2,6 +2,7 @@
   <p class="learn-card__title">本页你将了解</p>
   <ul>
     <li>网关导入当前支持的两类协议范围与完整界面导入步骤。</li>
+    <li>逐个设置对话模型上下文窗口，以及重导入和编辑时的保留规则。</li>
     <li>原生网关 JSON v1 的合法结构、规模限制与密钥轮换方法。</li>
     <li>明文 HTTP 内网安全门控的放行条件与弹窗确认要求。</li>
     <li>Codex 配置与模型清单的目录安全边界、支持字段与自动分类。</li>
@@ -43,7 +44,19 @@
         {
           "modelId": "gpt-5.2",
           "displayName": "GPT-5.2",
-          "modelKind": "chat"
+          "modelKind": "chat",
+          "maxOutputTokens": 32768,
+          "capabilities": {
+            "vision": true,
+            "thinking": true,
+            "toolCalling": true,
+            "streamUsage": true
+          },
+          "defaultTemperature": 0.4,
+          "defaultReasoningEffort": "medium",
+          "extraParams": {
+            "top_p": 0.9
+          }
         },
         {
           "modelId": "gpt-image-1",
@@ -118,6 +131,14 @@
   </tbody>
 </table>
 
+<h3 id="gateway-context-window">网关对话模型的能力与运行参数</h3>
+<p>导入弹窗支持按 <code>K</code> 填写上下文窗口，网关 JSON 的对话模型条目也支持 <code>maxOutputTokens</code>、<code>capabilities</code>、<code>defaultTemperature</code>、<code>defaultReasoningEffort</code> 与 <code>extraParams</code>。</p>
+<ul>
+  <li><strong>重导入保留手动设置</strong>：再次导入同一模型时，未在导入表单或新 JSON 中改动的手动覆盖项会予以保留，不会无故清空。</li>
+  <li><strong>单独编辑与恢复默认</strong>：导入后点击该模型行的「编辑」，可修改上下文窗口、单次最大输出、四项能力开关、默认温度、默认思考强度与附加请求参数 JSON；连接地址与密钥仍由网关统一管理。将字段清空或切回「默认 / 自动」并保存即可恢复自动识别。</li>
+  <li><strong>实际有效上限</strong>：手动填写的上下文与输出上限仍受引擎预算及上游模型真实能力约束，详见<a href="models-providers.html#chat-capabilities-and-params">对话模型能力开关与运行参数</a>与<a href="models-runtime.html#context-budget">上下文窗口与全局预算配置</a>。</li>
+</ul>
+
 <h3 id="gateway-merge">合并语义、删除与密钥轮换</h3>
 <p>重复导入同一个 <code>key</code> 的网关配置时，系统会在预览与写入阶段执行一致性核对：</p>
 <ul>
@@ -128,7 +149,7 @@
 <div class="callout">
   <p class="callout__title">网关模型的删除、恢复与密钥轮换方法</p>
   <ul>
-    <li><strong>列表按钮差异</strong>：网关导入的模型在「设置 → 工作区 → 模型」列表中<strong>没有「编辑」或「更新密钥」按钮</strong>，仅提供「测试连接」「删除」（媒体模型提供「设为默认」）。</li>
+    <li><strong>列表按钮差异</strong>：网关导入的模型在「设置 → 工作区 → 模型」列表中提供「测试连接」「删除」（媒体模型提供「设为默认」）；对话模型另有「编辑」，用于调整能力开关与运行参数，不改变网关地址，也<strong>不提供「更新密钥」</strong>。</li>
     <li><strong>删除与恢复</strong>：点击「删除」仅从当前客户端列表隐藏该模型，<strong>不会</strong>删除引擎里已加密的网关密钥记录；再次点「导入网关」并重新勾选即可恢复显示。</li>
     <li><strong>轮换密钥或更新请求头</strong>：再次点击「导入网关」，重新选择同 <code>key</code> 的配置文件，在弹窗中填入新的 API Key 或请求头值提交即可加密覆盖（留空的请求头会保留原值）。</li>
   </ul>

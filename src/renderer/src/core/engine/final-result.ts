@@ -16,10 +16,11 @@ export function getMessageFinalResult(message: ChatMessage, sessionId: string): 
 /** During a batch the engine publishes verified originals separately from the final answer. */
 export function getPublishedImageFrames(message: ChatMessage, sessionId: string): FinalResult | undefined {
   const result = message.finalResult, run = message.run
-  if (!result || !run || message.role !== 'assistant' || result.presentation !== 'generated-image' || result.sessionId !== sessionId || run.sessionId !== sessionId ||
+  if (!result || !run || message.role !== 'assistant' || (result.presentation !== 'generated-image' && result.incremental !== 'generated-media') || result.sessionId !== sessionId || run.sessionId !== sessionId ||
     run.runId !== result.runId || run.turnId !== result.turnId || run.assistantMessageId !== result.assistantMessageId || message.id !== result.assistantMessageId ||
     message.runId !== result.runId || message.conversationId !== result.turnId) return undefined
-  const items = result.items.filter(item => item.kind === 'image' && item.imageFrame)
+  const items = result.items.filter(item => (item.kind === 'image' && item.imageFrame) ||
+    (result.incremental === 'generated-media' && item.mediaAssetId && /^(audio|video)\//i.test(item.mimeType)))
   return items.length ? { ...result, items, text: '' } : undefined
 }
 

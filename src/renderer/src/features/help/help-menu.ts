@@ -20,10 +20,10 @@ function visibleError(error: unknown, fallback: string): void {
 
 export function registerHelpCommands(): () => void {
   return registerCommands([
-    { id: HELP_COMMANDS.docs, title: '文档中心', category: '帮助',
+    { id: HELP_COMMANDS.docs, title: '打开 Aether 文档', category: '帮助',
       run: async () => {
-        try { await window.aether.application.openHelp('docs'); toast.info('已在系统浏览器中打开文档中心。') }
-        catch (error) { visibleError(error, '文档中心暂时不可用。') }
+        try { await window.aether.application.openHelp('docs'); toast.info('已在系统浏览器中打开 Aether 文档。') }
+        catch (error) { visibleError(error, 'Aether 文档暂时不可用。') }
       } },
     { id: HELP_COMMANDS.about, title: '关于 Aether', category: '帮助',
       run: () => openAboutDialog().then(() => undefined).catch(error => visibleError(error, '无法读取诊断信息。')) },

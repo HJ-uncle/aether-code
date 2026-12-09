@@ -44,7 +44,7 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
   const prompt = `请回复本轮网关验收回执，编号 ${randomBytes(6).toString('hex')}。`
   const receipt = '本机网关验收回执：已收到本轮请求。'
   let confirmedWorkTurns = 0
-  const calls: Array<{ url?: string; method?: string; model?: string; authenticated: boolean }> = []
+  const calls: Array<{ url?: string; method?: string; model?: string; stream: boolean; authenticated: boolean }> = []
   const upstream = createServer((request, response) => {
     let text = ''
     request.setEncoding('utf8').on('data', part => { text += part }).on('end', () => {
@@ -55,22 +55,18 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
         hasPrompt = JSON.stringify(body.input ?? '').includes(prompt)
       } catch { /* Malformed provider requests are rejected below. */ }
       const authenticated = request.headers.authorization === `Bearer ${token}` && request.headers['x-test-scope'] === 'loopback'
-      calls.push({ url: request.url, method: request.method, model, authenticated })
+      calls.push({ url: request.url, method: request.method, model, stream, authenticated })
       const ok = authenticated && request.method === 'POST' && request.url === '/responses' && model === modelId
-      if (ok && stream && hasPrompt) {
-        confirmedWorkTurns++
+      if (ok && stream) {
+        if (hasPrompt) confirmedWorkTurns++
         response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
         const emit = (event: { type: string; [key: string]: unknown }) => response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-        emit({ type: 'response.output_text.delta', delta: receipt })
+        emit({ type: 'response.output_text.delta', delta: hasPrompt ? receipt : 'connection ok' })
         emit({ type: 'response.completed', response: { model, status: 'completed', output: [], usage: { input_tokens: 4, output_tokens: 6 } } })
         response.end()
         return
       }
-      response.writeHead(ok && !stream ? 200 : 400, { 'content-type': 'application/json' }).end(JSON.stringify(ok && !stream
-        ? { id: 'resp-local', object: 'response', model: modelId, status: 'completed', output_text: 'ok',
-          output: [{ id: 'msg-local', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', annotations: [], text: 'ok' }] }],
-          usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } }
-        : { error: { message: 'Invalid fixture provider request' } }))
+      response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'Invalid fixture provider request' } }))
     })
   })
   let app: ElectronApplication | undefined
@@ -158,7 +154,7 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
       await expect(connected).toBeVisible()
       await expect(settings.getByRole('alert').filter({ hasText: '连接正常' })).toHaveCount(0)
       await settings.screenshot({ path: info.outputPath('gateway-imported.png') })
-      expect(calls).toEqual([{ url: '/responses', method: 'POST', model: modelId, authenticated: true }])
+      expect(calls).toEqual([{ url: '/responses', method: 'POST', model: modelId, stream: true, authenticated: true }])
     })
     await test.step('完全重启，再次确认同一文件；网关及模型 ID 不变、没有重复记录', async () => {
       const firstInstance = await page.evaluate(async () => (await window.aether.engine.getSnapshot()).instanceId)
@@ -170,7 +166,7 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
       await (await choose()).setFiles(config)
       await expect(trust()).not.toBeChecked(); await trust().check(); await submit().click()
       await expect(preview()).toHaveCount(0)
-      await expect(settings.getByRole('status').filter({ hasText: '1 个模型已存在，未重复添加。' })).toBeVisible()
+      await expect(settings.getByRole('status').filter({ hasText: '已确认 1 个已有模型。' })).toBeVisible()
       await expect(settings.getByRole('button', { name: `测试网关模型 ${modelId}` })).toHaveCount(1)
       await settings.screenshot({ path: info.outputPath('gateway-reimported.png') })
       expect(await gatewayModels(page)).toEqual(saved)
@@ -262,7 +258,7 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
       const firstInstance = await page.evaluate(async () => (await window.aether.engine.getSnapshot()).instanceId)
       expect(firstInstance).toBeTruthy()
       let first: SavedModel | undefined
-      for (const status of ['已导入 1 个新模型', '1 个模型已存在，未重复添加。']) {
+      for (const status of ['已导入 1 个新模型', '已确认 1 个已有模型。']) {
         if (first) {
           await app!.close(); app = undefined
           page = await launch(field, 'sqlite'); settings = await settingsPage(page)
@@ -325,8 +321,16 @@ for (const backend of ['file', 'sqlite'] as const) test(`${backend}：一个旧�
       const emit = (event: { type: string; [key: string]: unknown }) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
       emit({ type: 'response.output_text.delta', delta: receipt }); emit({ type: 'response.completed', response: { model: modelId, status: 'completed', output: [], usage: { input_tokens: 4, output_tokens: 6 } } }); res.end(); return
     }
-    if (req.method === 'POST' && req.url === '/legacy/v1/chat/completions' && req.headers.authorization === `Bearer ${repairedToken}` && body.model === legacyModel && !body.stream) {
-      requests.push('repaired'); res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id: 'repair-test', model: legacyModel, object: 'chat.completion', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }] })); return
+    if (req.method === 'POST' && req.url === '/responses' && req.headers.authorization === `Bearer ${gatewayToken}` && req.headers['x-test-scope'] === 'loopback' && !body.stream && body.model === modelId) {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        id: 'fixture-utility', model: modelId, status: 'completed',
+        output_text: 'Synthetic task title', output: [], usage: { input_tokens: 1, output_tokens: 1 },
+      })); return
+    }
+    if (req.method === 'POST' && req.url === '/legacy/v1/chat/completions' && req.headers.authorization === `Bearer ${repairedToken}` && body.model === legacyModel && body.stream) {
+      requests.push('repaired'); res.writeHead(200, { 'content-type': 'text/event-stream' }).end(
+        `data: ${JSON.stringify({ id: 'repair-test', model: legacyModel, object: 'chat.completion.chunk', choices: [{ index: 0, delta: { content: 'ok' } }] })}\n\n` +
+        `data: ${JSON.stringify({ id: 'repair-test', model: legacyModel, object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`); return
     }
     requests.push('unexpected'); res.writeHead(400).end()
   })().catch(() => { requests.push('unexpected'); if (!res.headersSent) res.writeHead(500); res.end() }) })
@@ -430,7 +434,7 @@ for (const backend of ['file', 'sqlite'] as const) test(`${backend}：一个旧�
       await settings.screenshot({ path: info.outputPath(`mixed-${backend}-model-settings.png`), mask: [settings.locator('.sg__row-desc').filter({ hasText: / · key / })] })
       await settings.getByRole('button', { name: '刷新', exact: true }).click(); await expect(settings.getByRole('button', { name: '刷新', exact: true })).toBeEnabled()
       await expect(legacyRow()).toContainText('密钥需更新'); await expect(gatewayRow()).toBeVisible()
-      await importConfig('1 个模型已存在，未重复添加。'); expect(await gatewayModels(page)).toEqual([initialGateway]); expect(await catalog()).toEqual(before)
+      await importConfig('已确认 1 个已有模型。'); expect(await gatewayModels(page)).toEqual([initialGateway]); expect(await catalog()).toEqual(before)
       expect(requests).toEqual([])
     })
     await test.step('重导后，显式选中网关并核对上游、会话回执与保存的模型身份', async () => {

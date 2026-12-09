@@ -2,6 +2,7 @@ import type {
   CreateModelInput,
   EngineModel,
   ModelCapabilities,
+  ModelReasoningEffort,
   CapabilityOverridePatch,
   ModelApiFormat,
   UpdateModelInput
@@ -70,6 +71,76 @@ export function parseMediaExtraParams(raw: string): Record<string, unknown> | un
   return obj
 }
 
+const FORBIDDEN_CHAT_EXTRA_PARAM_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+  'api_key',
+  'apikey',
+  'authorization',
+  'x-api-key',
+  'xi-api-key',
+  'model',
+  'messages',
+  'input',
+  'stream',
+  'tools',
+  'system',
+  'instructions'
+])
+
+export function parseChatExtraParams(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(trimmed)
+  } catch {
+    throw new Error('附加请求参数须为合法的 JSON 对象（例如 {"top_p": 0.9}）。')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('附加请求参数必须是 JSON 对象（以 { } 包裹）。')
+  }
+  const obj = parsed as Record<string, unknown>
+  const entries = Object.entries(obj)
+  if (!entries.length) return null
+  if (entries.length > 32) {
+    throw new Error('附加请求参数字段数量不能超过 32 个。')
+  }
+  for (const [key] of entries) {
+    if (!key || key.length > 128 || /[\u0000-\u001f\u007f]/u.test(key)) {
+      throw new Error('附加请求参数包含无效键名。')
+    }
+    if (FORBIDDEN_CHAT_EXTRA_PARAM_KEYS.has(key.toLowerCase())) {
+      throw new Error(`附加请求参数不允许覆盖保留字段：${key}`)
+    }
+  }
+  if (new TextEncoder().encode(JSON.stringify(obj)).byteLength > 16 * 1024) {
+    throw new Error('附加请求参数体积不能超过 16 KiB。')
+  }
+  return obj
+}
+
+export function parseMaxOutputTokens(text: string): number | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  const message = '单次最大输出须为正整数 token 数（如 8192、64000、128000）'
+  if (!/^\d+$/.test(trimmed)) throw new Error(message)
+  const value = Number(trimmed)
+  if (!Number.isSafeInteger(value) || value <= 0 || value > 10_000_000) throw new Error(message)
+  return value
+}
+
+export function parseDefaultTemperature(text: string): number | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  const message = '默认温度须为 0 至 2 之间的数字（如 0、0.3、0.7、1）'
+  if (!/^(?:\d+(?:\.\d+)?|\.\d+)$/.test(trimmed)) throw new Error(message)
+  const value = Number(trimmed)
+  if (!Number.isFinite(value) || value < 0 || value > 2) throw new Error(message)
+  return value
+}
+
 export function formatMediaExtraParams(extra?: Record<string, unknown>): string {
   if (!extra || !Object.keys(extra).length) return ''
   return JSON.stringify(extra, null, 2)
@@ -90,8 +161,18 @@ export interface ModelFormState {
   requestHeaders: ModelHeaderDraft[]
   vision: boolean | null
   thinking: boolean | null
+  toolCalling: boolean | null
+  streamUsage: boolean | null
   /** 上下文窗口（K，1K = 1000 token）文本框原样内容，空串表示不覆盖 */
   contextWindow: string
+  /** 单次最大输出（token 整数），空串表示不覆盖 */
+  maxOutputTokens: string
+  /** 默认温度（0–2），空串表示跟随模型默认 */
+  defaultTemperature: string
+  /** 默认思考强度，空串表示自动 */
+  defaultReasoningEffort: ModelReasoningEffort | ''
+  /** 对话模型附加请求参数 JSON 文本（留空不传） */
+  chatExtraParams: string
   // Video mediaConfig fields (all free-form & optional; empty string / null = omit)
   videoProtocol: VideoProtocol
   videoOperation: VideoOperation
@@ -147,7 +228,7 @@ export function parseContextWindow(text: string): number | null {
   return Number(tokens)
 }
 
-function contextWindowText(value: number): string {
+export function contextWindowText(value: number): string {
   const tokens = BigInt(value)
   const whole = tokens / 1000n
   const fraction = String(tokens % 1000n).padStart(3, '0').replace(/0+$/, '')
@@ -172,6 +253,8 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
     requestHeaders: model?.extraHeaderNames?.map((name, id) => ({ id, name, value: '', saved: true })) ?? [],
     vision: choice(model?.capabilityOverrides?.vision),
     thinking: choice(model?.capabilityOverrides?.thinking),
+    toolCalling: choice(model?.capabilityOverrides?.toolCalling),
+    streamUsage: choice(model?.capabilityOverrides?.streamUsage),
     // The default applies only to new records; editing must preserve existing
     // overrides (including automatic inference) without silently replacing them.
     contextWindow: model
@@ -179,6 +262,10 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
         ? contextWindowText(model.capabilityOverrides.contextWindow)
         : ''
       : '256',
+    maxOutputTokens: model?.capabilityOverrides?.maxOutputTokens ? String(model.capabilityOverrides.maxOutputTokens) : '',
+    defaultTemperature: model?.capabilityOverrides?.defaultTemperature !== undefined ? String(model.capabilityOverrides.defaultTemperature) : '',
+    defaultReasoningEffort: model?.capabilityOverrides?.defaultReasoningEffort ?? '',
+    chatExtraParams: formatMediaExtraParams(model?.capabilityOverrides?.extraParams),
     videoProtocol: videoCfg?.protocol ?? 'fal-queue',
     videoOperation: videoCfg?.operation ?? (model ? falPresetOperation(model.provider, model.modelId) : undefined) ?? 'image-to-video',
     videoDuration: videoCfg?.duration ?? '',
@@ -353,6 +440,44 @@ export function newModelCredentials(form: ModelFormState, copyFrom?: EngineModel
   return { ...(apiKey ? { apiKey } : {}), ...(values.length ? { extraHeaders: Object.fromEntries(values) } : {}) }
 }
 
+export function validateChatCapabilityForm(form: ModelFormState): void {
+  parseContextWindow(form.contextWindow)
+  parseMaxOutputTokens(form.maxOutputTokens)
+  parseDefaultTemperature(form.defaultTemperature)
+  parseChatExtraParams(form.chatExtraParams)
+}
+
+export function buildChatCapabilityPatch(model: EngineModel, form: ModelFormState): CapabilityOverridePatch {
+  const capabilities: CapabilityOverridePatch = {}
+  for (const key of ['vision', 'thinking', 'toolCalling', 'streamUsage'] as const) {
+    if (form[key] !== choice(model.capabilityOverrides?.[key])) capabilities[key] = form[key]
+  }
+  const contextWindow = parseContextWindow(form.contextWindow)
+  if (contextWindow !== (model.capabilityOverrides?.contextWindow ?? null)) {
+    capabilities.contextWindow = contextWindow
+  }
+  const maxOutputTokens = parseMaxOutputTokens(form.maxOutputTokens)
+  if (maxOutputTokens !== (model.capabilityOverrides?.maxOutputTokens ?? null)) {
+    capabilities.maxOutputTokens = maxOutputTokens
+  }
+  const defaultTemperature = parseDefaultTemperature(form.defaultTemperature)
+  if (defaultTemperature !== (model.capabilityOverrides?.defaultTemperature ?? null)) {
+    capabilities.defaultTemperature = defaultTemperature
+  }
+  const defaultReasoningEffort = form.defaultReasoningEffort || null
+  if (defaultReasoningEffort !== (model.capabilityOverrides?.defaultReasoningEffort ?? null)) {
+    capabilities.defaultReasoningEffort = defaultReasoningEffort
+  }
+  const extraParams = parseChatExtraParams(form.chatExtraParams)
+  const prevExtraParams = model.capabilityOverrides?.extraParams && Object.keys(model.capabilityOverrides.extraParams).length
+    ? model.capabilityOverrides.extraParams
+    : null
+  if (JSON.stringify(extraParams) !== JSON.stringify(prevExtraParams)) {
+    capabilities.extraParams = extraParams
+  }
+  return capabilities
+}
+
 export function buildModelUpdate(model: EngineModel, form: ModelFormState): UpdateModelInput {
   const patch: UpdateModelInput = { ...draftModelCredentials(form, model) }
   const nextKind = modelKindOf(form)
@@ -378,14 +503,7 @@ export function buildModelUpdate(model: EngineModel, form: ModelFormState): Upda
     }
     return patch
   }
-  const capabilities: CapabilityOverridePatch = {}
-  for (const key of ['vision', 'thinking'] as const) {
-    if (form[key] !== choice(model.capabilityOverrides?.[key])) capabilities[key] = form[key]
-  }
-  const contextWindow = parseContextWindow(form.contextWindow)
-  if (contextWindow !== (model.capabilityOverrides?.contextWindow ?? null)) {
-    capabilities.contextWindow = contextWindow
-  }
+  const capabilities = buildChatCapabilityPatch(model, form)
   if (Object.keys(capabilities).length) patch.capabilityOverrides = capabilities
   return patch
 }
@@ -395,7 +513,16 @@ export function newModelOverrides(form: ModelFormState): ModelCapabilities | und
   const overrides: ModelCapabilities = {}
   if (form.vision !== null) overrides.vision = form.vision
   if (form.thinking !== null) overrides.thinking = form.thinking
+  if (form.toolCalling !== null) overrides.toolCalling = form.toolCalling
+  if (form.streamUsage !== null) overrides.streamUsage = form.streamUsage
   const contextWindow = parseContextWindow(form.contextWindow)
   if (contextWindow !== null) overrides.contextWindow = contextWindow
+  const maxOutputTokens = parseMaxOutputTokens(form.maxOutputTokens)
+  if (maxOutputTokens !== null) overrides.maxOutputTokens = maxOutputTokens
+  const defaultTemperature = parseDefaultTemperature(form.defaultTemperature)
+  if (defaultTemperature !== null) overrides.defaultTemperature = defaultTemperature
+  if (form.defaultReasoningEffort) overrides.defaultReasoningEffort = form.defaultReasoningEffort
+  const extraParams = parseChatExtraParams(form.chatExtraParams)
+  if (extraParams !== null) overrides.extraParams = extraParams
   return Object.keys(overrides).length ? overrides : undefined
 }

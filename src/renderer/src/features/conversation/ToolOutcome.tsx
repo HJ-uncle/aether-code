@@ -17,7 +17,7 @@ export function ToolOutcome({ tool, feedback = sessionToolFeedback(tool), includ
     return () => window.clearTimeout(timer)
   }, [copied])
   if (!feedback) return null
-  if (feedback.kind === 'empty-directory') return <div className="work-tool-outcome" role="note">{feedback.detail}</div>
+  if (['empty-directory', 'deferred', 'not-executed'].includes(feedback.kind)) return <div className="work-tool-outcome" role="note">{feedback.detail}</div>
   const reason = toolFailureMessage(tool)
   const diagnostic = [reason && reason !== feedback.detail && !tool.result.includes(reason) ? reason : '',
     includeOutput ? tool.result : ''].filter(Boolean).join('\n')

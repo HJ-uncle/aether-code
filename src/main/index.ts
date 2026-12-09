@@ -25,6 +25,7 @@ import { registerPluginUi } from './plugin-ui'
 import { registerPluginHost } from './plugin-host'
 import { attachPluginBackground } from './plugin-background'
 import { registerMediaStreamProtocol } from './engine/media-stream'
+import { documentationServer } from './docs-server'
 
 // An explicit instance profile is opt-in. It is applied before settings,
 // graphics recovery, or engine state are read so each desktop process gets an
@@ -269,7 +270,7 @@ if (!gotTheLock) {
     if (shutdown) return
     cancelPendingEngineConnection()
     abortAllStreams()
-    shutdown = Promise.allSettled([disposeAllTerminals(), remoteTerminalService.disposeAll(), closeSessionNextTurnQueue()]).then(async results => {
+    shutdown = Promise.allSettled([disposeAllTerminals(), remoteTerminalService.disposeAll(), closeSessionNextTurnQueue(), documentationServer.stop()]).then(async results => {
       for (const result of results) if (result.status === 'rejected') console.error('[shutdown] owned cleanup failed:', result.reason)
       disposeLsp()
       try { await engineHost.stop() }

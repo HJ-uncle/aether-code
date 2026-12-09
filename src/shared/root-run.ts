@@ -123,7 +123,10 @@ export function normalizeImageBatch(raw: unknown, status: RootRunStatus): ImageB
   return { frames }
 }
 
+import type { TurnOutputMetrics } from './turn-output'
+
 export interface RootRun {
+  outputMetrics?: TurnOutputMetrics
   imageBatch?: ImageBatch
   schemaVersion: 1
   runId: string
@@ -143,6 +146,8 @@ export interface RootRun {
   version: number
   seq: number
   status: RootRunStatus
+  /** Unstarted siblings waiting for the current interaction batch; arguments stay private. */
+  deferredToolCallIds?: string[]
   activity?: RootRunActivity
   modelId?: string
   actualModelId?: string

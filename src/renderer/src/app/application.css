@@ -198,40 +198,6 @@
 /* Engine monitor: compact surfaces keep a long-lived diagnostic page cheap to
    paint while preserving the same hierarchy as the rest of Work. */
 .work-page--monitor .work-page__inner { max-width: 1180px; }
-.engine-monitor__overview { display: grid; grid-template-columns: minmax(220px, 0.9fr) minmax(0, 2fr); gap: var(--space-3); align-items: stretch; margin-bottom: var(--space-3); }
-.engine-monitor__status,
-.engine-monitor__stat,
-.engine-monitor__identity { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-card); }
-.engine-monitor__status { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); background: var(--material-bg); backdrop-filter: blur(var(--material-blur)) saturate(180%); -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%); }
-.engine-monitor__status-dot { flex: 0 0 auto; width: 12px; height: 12px; border-radius: var(--radius-round); background: var(--fg-muted); }
-.engine-monitor__status[data-state='ready'] .engine-monitor__status-dot { background: var(--ok); }
-.engine-monitor__status[data-state='busy'] .engine-monitor__status-dot { background: var(--accent); }
-.engine-monitor__status[data-state='error'] .engine-monitor__status-dot { background: var(--danger); }
-.engine-monitor__status strong,
-.engine-monitor__status span,
-.engine-monitor__stat strong,
-.engine-monitor__stat small,
-.engine-monitor__identity span,
-.engine-monitor__identity strong { display: block; }
-.engine-monitor__status strong { font-size: 15px; }
-.engine-monitor__status div > span { margin-top: 3px; color: var(--fg-muted); font-size: 11px; }
-.engine-monitor__stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
-.engine-monitor__stat { display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: var(--space-3); }
-.engine-monitor__label,
-.engine-monitor__identity span { color: var(--fg-muted); font-size: 11px; }
-.engine-monitor__stat strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 4px; font-size: 16px; }
-.engine-monitor__stat small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; color: var(--fg-faint); }
-.engine-monitor__stat[data-state='busy'] strong { color: var(--accent); }
-.engine-monitor__error { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3); margin: 0 0 var(--space-3); color: var(--danger-fg); background: var(--danger-soft); border-radius: var(--radius); }
-.engine-monitor__identity { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); }
-.engine-monitor__identity > div { min-width: 0; }
-.engine-monitor__identity strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 4px; font-size: 12px; font-weight: 500; }
-@supports not (backdrop-filter: blur(1px)) { .engine-monitor__status { background: var(--bg-elevated); } }
-@media (max-width: 900px) { .engine-monitor__overview { grid-template-columns: 1fr; } }
-@media (max-width: 620px) {
-  .engine-monitor__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .engine-monitor__identity { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
 .work-view .ui-section-heading {
   margin-bottom: 28px;
 }
@@ -1741,8 +1707,22 @@
   padding-right: 14px;
 }
 .work-run-status-tray--pending .work-run-status__stage {
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+.work-run-status-tray--pending .work-run-status__pager {
+  max-width: min(360px, 42vw);
+  padding: 0;
+  box-shadow: none;
+}
+.work-run-status-tray--pending .work-run-status__pager-item {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+}
+.work-run-status-tray--pending .work-run-status__pager-item.is-active {
+  background: var(--bg-hover);
   color: var(--fg-strong);
-  font-weight: 600;
 }
 .work-run-status-tray--pending .work-run-stop {
   flex: 0 0 82px;

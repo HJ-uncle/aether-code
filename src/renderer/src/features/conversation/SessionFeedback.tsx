@@ -120,7 +120,8 @@ export function SessionRunStatus({
   pendingPanel,
   pendingControls,
   hasPending = false,
-  pendingCollapsed = false
+  pendingCollapsed = false,
+  pendingCount = 0
 }: {
   controller: SessionController
   openActivity?: (toolId: string) => void
@@ -129,6 +130,7 @@ export function SessionRunStatus({
   pendingControls?: JSX.Element | null
   hasPending?: boolean
   pendingCollapsed?: boolean
+  pendingCount?: number
 }): JSX.Element | null {
   const live = useSessionRunFeedback(controller)
   const dockedPending = docked && hasPending
@@ -217,7 +219,7 @@ export function SessionRunStatus({
           aria-label={stageAriaLabel}
           title={stageTitle}
         >
-          {label}
+          {dockedPending && pendingCount > 1 ? `待处理 ${pendingCount} 项` : label}
         </span>
         {runningTool ? (
           <>

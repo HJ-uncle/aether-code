@@ -86,7 +86,7 @@ test.beforeAll(async () => {
     platform: 'node',
     format: 'cjs',
     target: 'node22',
-    external: ['electron', 'ws'],
+    external: ['electron', 'ws', '@napi-rs/canvas'],
     write: false,
     plugins: [{ name: 'startup-boundaries', setup(builder) {
       builder.onLoad({ filter: /[\\/]src[\\/]main[\\/]settings-store\.ts$/ }, () => ({ contents: 'export const getSettings = () => ({ preferredPort: ports.harness.preferredPort, lastFolder: "" })' }))
@@ -162,6 +162,26 @@ test('a successful health and metadata probe clears transient failures', async (
   expect(host.getSnapshot()).toMatchObject({ phase: 'ready', baseUrl: origin })
   expect(host.getHealthDiagnostics()).toMatchObject({ consecutiveFailures: 0 })
   expect(host.getHealthDiagnostics().lastSuccessAt).toEqual(expect.any(Number))
+  const health = host.getHealthDiagnostics()
+  expect(health.history).toHaveLength(3)
+  expect(health.history.map(probe => probe.ok)).toEqual([false, false, true])
+  expect(health.history.at(-1)?.latencyMs).toEqual(expect.any(Number))
+  health.history.length = 0
+  expect(host.getHealthDiagnostics().history).toHaveLength(3)
+})
+
+test('health history retains the latest 60 probes across a recovery', async () => {
+  const { subject, harness } = loadSubject()
+  const host = readyHost(subject)
+  const checkHealth = (host as unknown as { checkHealth: () => Promise<void> }).checkHealth.bind(host)
+  for (let index = 0; index < 61; index += 1) await checkHealth()
+  harness.mode = 'ok'
+  await checkHealth()
+  const health = host.getHealthDiagnostics()
+  expect(health.history).toHaveLength(60)
+  expect(health.history.at(0)?.ok).toBe(false)
+  expect(health.history.at(-1)?.ok).toBe(true)
+  expect(health.consecutiveFailures).toBe(0)
 })
 
 test('port fallback reports the occupied port without changing reservation behavior', async () => {

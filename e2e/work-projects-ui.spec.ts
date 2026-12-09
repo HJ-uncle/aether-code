@@ -2,7 +2,7 @@
  * cross-project search, source-scoped pins/selection/sort, virtual navigation,
  * paginated task opening, complete details, responsive light/dark layout,
  * project/task context menus, independent sessions and source isolation, confirmed deletion and failure recovery, shared aliases/archive,
- * and draft-preserving creation. */
+ * draft-preserving creation, and registration of workspaces without tasks. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,6 +16,7 @@ const token = 'disposable-projects-ui-token', now = Date.now() - 60_000
 const alphaPath = 'D:/clients/alpha/web-2048', betaPath = 'D:/clients/beta/web-go'
 const sameNamePath = 'D:/archive/客户资料与项目成果/跨部门协作项目/需要保留完整路径以便区分同名项目/web-2048'
 const archivedOnlyPath = 'D:/archived-only'
+const registeredPath = '/remote/new-empty-project'
 const longTitle = '为当前 Web 项目整理面向技术客户的介绍材料，包含 Word 项目说明、Excel 功能清单与演示文稿，并核对最终交付文件'
 const task = (id: string, title: string, workspacePath: string | null, updatedAt: number, status: SessionTask['status'] = 'done'): SessionTask => ({
   id, title, workspacePath, updatedAt, status, createdAt: updatedAt - 60_000, draft: '', modelId: '', attachments: [], sources: [],
@@ -54,6 +55,7 @@ const deletionRequests: Array<{ sessionId: string; keepWorkspace: string | null 
 const failNextDeletion = new Set<string>()
 const deletionFailureMessage = '删除服务暂时不可用，请重试'
 const workspaceBindings = new Map<string, string>()
+const workspaceBindRequests: Array<{ sessionId: string; workspaceRoot: string }> = []
 let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', preferencesKey = ''
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const findTask = (id: string): SessionTask | undefined => seededTasks.find(item => item.id === id)
@@ -91,9 +93,12 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/workspace/bind') {
     if (body && typeof body === 'object' && 'sessionId' in body && 'workspaceRoot' in body &&
-      typeof body.sessionId === 'string' && typeof body.workspaceRoot === 'string') workspaceBindings.set(body.sessionId, body.workspaceRoot)
+      typeof body.sessionId === 'string' && typeof body.workspaceRoot === 'string') {
+      workspaceBindRequests.push({ sessionId: body.sessionId, workspaceRoot: body.workspaceRoot })
+      workspaceBindings.set(body.sessionId, body.workspaceRoot)
+    }
     response.end(envelope({ workspaceRoot: body && typeof body === 'object' && 'workspaceRoot' in body && typeof body.workspaceRoot === 'string'
-      ? body.workspaceRoot : findTask(id)?.workspacePath ?? alphaPath })); return
+      ? body.workspaceRoot : findTask(id)?.workspacePath ?? alphaPath, bindingEpoch: 'one' })); return
   }
   const deletion = /^\/api\/v1\/sessions\/([^/]+)$/.exec(path)
   if (request.method === 'DELETE' && deletion) {
@@ -227,7 +232,7 @@ test.describe.serial('Work 项目页', () => {
     if (page && !page.isClosed()) {
       const path = info.outputPath('projects.png'); await page.screenshot({ path }); await info.attach('projects', { path, contentType: 'image/png' })
     }
-    await info.attach('project-fixture-requests', { body: JSON.stringify({ errors, forbidden, opened, deletionRequests, deletedSessions }, null, 2), contentType: 'application/json' })
+    await info.attach('project-fixture-requests', { body: JSON.stringify({ errors, forbidden, opened, deletionRequests, deletedSessions, workspaceBindRequests }, null, 2), contentType: 'application/json' })
     if (page && !page.isClosed()) await info.attach('project-input-events', {
       body: JSON.stringify(await page.evaluate(() => (window as typeof window & { projectInputTrace?: unknown[] }).projectInputTrace ?? []), null, 2),
       contentType: 'application/json',
@@ -865,6 +870,53 @@ test.describe.serial('Work 项目页', () => {
       homeSources: state.homeSources, homeSessionId: state.homeSessionId }).toEqual(home)
     await expect(page.locator('.work-conversation')).toBeVisible()
     await expect(page.locator('.work-conversation')).not.toContainText(home.homeDraft)
+    expect(forbidden).toEqual([])
+  })
+
+  test('可先保存没有任务的工作区，重新加载后再从项目新建会话', async () => {
+    await seed([])
+    const add = projects().getByRole('button', { name: '添加工作区', exact: true })
+    const dialog = page.getByRole('dialog', { name: '添加工作区', exact: true })
+    const pathInput = dialog.getByRole('textbox', { name: '远端工作区路径', exact: true })
+    const bindingCount = workspaceBindRequests.length
+    await expect(projects().locator('.work-projects__summary')).toContainText('0 个项目')
+    await add.click()
+    await pathInput.fill(registeredPath)
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(await page.evaluate(key => localStorage.getItem(key), preferencesKey)).toBeNull()
+    await add.click()
+    await pathInput.fill('relative/path')
+    await dialog.getByRole('button', { name: '添加', exact: true }).click()
+    await expect(dialog.getByRole('alert')).toContainText('绝对目录路径')
+    await pathInput.fill(registeredPath)
+    await dialog.getByRole('button', { name: '添加', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(option(registeredPath)).toHaveCount(1)
+    await expect(detail()).toContainText('暂无会话')
+    await expect(detail()).not.toContainText('最近更新')
+    await add.click()
+    await pathInput.fill(`${registeredPath}/`)
+    await dialog.getByRole('button', { name: '添加', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await expect(options()).toHaveCount(1)
+    expect(workspaceBindRequests).toHaveLength(bindingCount)
+    expect(await state()).toMatchObject({ activeTaskId: null, tasks: [] })
+    expect(await page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}').registeredPaths, preferencesKey)).toEqual([registeredPath])
+
+    await page.reload()
+    await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+    await expect(option(registeredPath)).toBeVisible()
+    await option(registeredPath).press('Enter')
+    await expect(detail()).toContainText(registeredPath)
+    await detail().getByRole('button', { name: '新建会话', exact: true }).click()
+    await expect(page.locator('.work-conversation')).toBeVisible()
+    await expect(page.locator('.work-home')).toHaveCount(0)
+    await expect.poll(async () => (await state()).tasks.length).toBe(1)
+    const saved = await state()
+    expect(saved.tasks[0]).toMatchObject({ id: saved.activeTaskId, status: 'draft', workspacePath: registeredPath, draft: '', attachments: [], sources: [] })
+    expect(workspaceBindings.get(saved.activeTaskId!)).toBe(registeredPath)
+    await expect(page.locator('.work-composer-workspace__trigger')).toHaveAttribute('aria-label', `当前工作区：${registeredPath}`)
     expect(forbidden).toEqual([])
   })
 

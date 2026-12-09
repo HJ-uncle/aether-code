@@ -49,15 +49,22 @@ function resetFixture(): void {
 }
 const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), endpoint = url.pathname
-  const sessionId = url.searchParams.get('sessionId') ?? '', project = url.searchParams.get('path')
+  const sessionId = url.searchParams.get('sessionId') ?? ''
   response.setHeader('content-type', 'application/json')
   if (endpoint.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${endpoint}`)
   const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
   const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown> : {}
   if (endpoint.startsWith('/api/v1/mcp/')) {
     const method = request.method ?? 'GET'
-    receipts.push({ method, endpoint, project, scope: url.searchParams.get('scope'), body })
-    const storeKey = project ?? (url.searchParams.get('scope') === 'global' ? 'global' : '')
+    const task = taskInfo.find(item => item.id === sessionId)
+    const workspaceRoot = url.searchParams.get('workspaceRoot'), epoch = url.searchParams.get('bindingEpoch')
+    const project = task?.bindingRoot ?? null, scope = url.searchParams.get('scope')
+    if (url.searchParams.has('path') || (task
+      ? workspaceRoot !== project || epoch !== 'scope-binding'
+      : sessionId !== '' || workspaceRoot !== null || epoch !== null || scope !== 'global'))
+      throw new Error(`Invalid workspace binding: ${method} ${endpoint}`)
+    receipts.push({ method, endpoint, project, scope, body })
+    const storeKey = project ?? 'global'
     const current = servers.get(storeKey) ?? []
     let result: unknown
     if (endpoint === '/api/v1/mcp/servers' && method === 'GET') result = structuredClone(current)
@@ -116,8 +123,10 @@ const server = createServer((request, response) => { void (async () => {
 const settings = (): Locator => page.locator('.app-settings:visible')
 const mcp = (): Locator => settings().locator('.settings-view--mcp')
 const row = (name: string): Locator => mcp().getByRole('article', { name, exact: true })
+const jsonEditor = () => mcp().locator('.mcp-json__editor')
+const jsonLines = () => jsonEditor().locator('.view-lines')
 async function openSettings(): Promise<void> {
-  await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+  await page.locator('.status-bar__engine').getByRole('button', { name: '引擎：就绪', exact: true }).click()
   await settings().getByRole('tab', { name: 'MCP', exact: true }).click()
   await expect(mcp()).toBeVisible()
 }
@@ -129,7 +138,7 @@ async function closeSettings(): Promise<void> {
 async function openJson(): Promise<void> {
   const disclosure = mcp().getByRole('button', { name: 'JSON 配置', exact: true })
   if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click()
-  await expect(mcp().getByRole('textbox', { name: 'MCP JSON 配置', exact: true })).toBeVisible()
+  await expect(jsonLines()).toBeVisible()
 }
 async function readJson(): Promise<void> {
   await openJson()
@@ -198,14 +207,14 @@ test.describe.serial('MCP 设置项目范围', () => {
     await expect(mcp().locator('.mcp-context__path')).toHaveText(sessionA)
     await settings().screenshot({ path: info.outputPath('mcp-current-work-project.png'), animations: 'disabled' })
     await readJson()
-    await expect(mcp().getByRole('textbox', { name: 'MCP JSON 配置', exact: true })).toHaveValue(/alpha-mcp/)
+    await expect(jsonLines()).toContainText('alpha-mcp')
     expect(receipts.filter(item => item.endpoint.endsWith('/config/export')).at(-1)).toMatchObject({ project: sessionA, scope: 'project' })
     servers.get(sessionA)![0].name = '甲项目 MCP 已刷新'
     await mcp().getByRole('button', { name: '刷新 MCP 服务器', exact: true }).click(); await expect(row('甲项目 MCP 已刷新')).toBeVisible()
     await closeSettings(); await selectTask(taskInfo[1].title); await openSettings()
     await expect(row('乙项目 MCP')).toBeVisible(); await expect(mcp()).not.toContainText('甲项目 MCP')
     await readJson()
-    await expect(mcp().getByRole('textbox', { name: 'MCP JSON 配置', exact: true })).toHaveValue(/beta-mcp/)
+    await expect(jsonLines()).toContainText('beta-mcp')
     expect(receipts.filter(item => item.endpoint.endsWith('/config/export')).at(-1)?.project).toBe(sessionB)
     await closeSettings()
   })
@@ -224,7 +233,14 @@ test.describe.serial('MCP 设置项目范围', () => {
     await expect(row('甲项目 MCP 已编辑')).toBeVisible()
     const imported = { ...servers.get(sessionA)![0], id: 'alpha-imported', name: '甲项目 JSON MCP' }
     await openJson()
-    await mcp().getByRole('textbox', { name: 'MCP JSON 配置', exact: true }).fill(JSON.stringify({ mcpServers: { [imported.id]: imported } }))
+    const input = jsonEditor().getByRole('textbox', { name: 'MCP JSON 配置', exact: true })
+    await input.focus()
+    await page.keyboard.press('ControlOrMeta+A')
+    await input.evaluate((element, value) => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', value)
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+    }, JSON.stringify({ mcpServers: { [imported.id]: imported } }))
     await mcp().getByRole('button', { name: '应用 JSON', exact: true }).click(); await expect(row(imported.name)).toBeVisible()
     const mutations = receipts.filter(item => item.method !== 'GET')
     expect(mutations.map(item => [item.method, item.endpoint])).toEqual([
@@ -243,10 +259,10 @@ test.describe.serial('MCP 设置项目范围', () => {
     if (endpoint.endsWith('/servers')) await mcp().getByRole('button', { name: '刷新 MCP 服务器', exact: true }).click()
     else await readJson()
     await expect.poll(() => Boolean(held)).toBe(true)
+    if (endpoint.endsWith('/config/export')) await expect(jsonEditor()).toHaveAttribute('inert', '')
     await closeSettings(); await selectTask(taskInfo[1].title); await openSettings(); await expect(row('乙项目 MCP')).toBeVisible()
     await readJson()
-    const editor = mcp().getByRole('textbox', { name: 'MCP JSON 配置', exact: true })
-    await expect(editor).toHaveValue(/beta-mcp/)
+    await expect(jsonLines()).toContainText('beta-mcp')
     const pending = held!
     const response = pending.response.destroyed ? Promise.resolve() : new Promise<void>(done => {
       pending.response.once('finish', done); pending.response.once('close', done)
@@ -256,7 +272,7 @@ test.describe.serial('MCP 设置项目范围', () => {
     // HTTP is carried by the main-process bridge, not the renderer's network events.
     await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     await expect(row('乙项目 MCP')).toBeVisible(); await expect(mcp()).not.toContainText('甲项目 MCP')
-    await expect(editor).toHaveValue(/beta-mcp/)
+    await expect(jsonLines()).toContainText('beta-mcp')
     await closeSettings()
   })
 
@@ -287,7 +303,7 @@ test.describe.serial('MCP 设置项目范围', () => {
     const jsonScope = mcp().getByRole('button', { name: 'MCP JSON 保存层级', exact: true })
     await expect(jsonScope).toBeDisabled(); await expect(jsonScope).toContainText('全局')
     await readJson()
-    await expect(mcp().getByRole('textbox', { name: 'MCP JSON 配置', exact: true })).toHaveValue(/global-mcp/)
+    await expect(jsonLines()).toContainText('global-mcp')
     await mcp().getByRole('button', { name: '新增服务器', exact: true }).click()
     const addDialog = page.getByRole('dialog', { name: '新增 MCP 服务器', exact: true })
     const formScope = addDialog.getByRole('button', { name: 'MCP 服务器保存层级', exact: true })

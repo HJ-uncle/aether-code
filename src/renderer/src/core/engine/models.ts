@@ -19,6 +19,8 @@ import type { ImageHeaderPatch } from './model-request-headers'
 /** Display fallback while model policy is loading; never persist this as a capability override. */
 export const DEFAULT_CONTEXT_WINDOW_BUDGET = 268_000
 
+export type ModelReasoningEffort = 'low' | 'medium' | 'high'
+
 export interface ModelCapabilities {
   vision?: boolean
   video?: boolean
@@ -31,8 +33,16 @@ export interface ModelCapabilities {
   caching?: boolean
   streamUsage?: boolean
   prefix?: boolean
-  /** 上下文窗口上限（token 数），用量环分母；与输出上限 maxTokens 区分 */
+  /** 上下文窗口上限（token 数），用量环分母；与输出上限 maxOutputTokens 区分 */
   contextWindow?: number
+  /** 单次回复最大输出 token 上限；留空时由适配层省略或按默认策略处理 */
+  maxOutputTokens?: number
+  /** 默认采样温度（0–2）；不适用于不支持 temperature 的推理模型或原生思考模式 */
+  defaultTemperature?: number
+  /** 默认思考强度；仅在支持且开启思考、本轮未显式覆盖时生效 */
+  defaultReasoningEffort?: ModelReasoningEffort
+  /** 附加到模型请求体的自定义参数（已排除凭据与协议保留字段） */
+  extraParams?: Record<string, unknown>
 }
 
 export type CapabilityOverridePatch = {

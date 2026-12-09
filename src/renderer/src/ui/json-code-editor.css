@@ -1,0 +1,24 @@
+.json-code-editor {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 180px;
+  height: 220px;
+  overflow: hidden;
+  resize: vertical;
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  font-family: var(--font-mono);
+}
+
+.json-code-editor:hover:not([inert]) {
+  border-color: var(--input-border-hover);
+}
+
+.json-code-editor:focus-within {
+  border-color: var(--input-focus-border, var(--accent));
+  box-shadow: var(--input-focus-shadow, var(--focus-ring));
+}
+
+.json-code-editor[inert] {
+  opacity: 0.65;
+}

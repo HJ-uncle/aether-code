@@ -10,9 +10,10 @@ export const PRODUCT_SURFACE_GROUPS = [
     id: 'learn-navigation-preview',
     section: '快速上手',
     title: '主导航、页签、预览与快捷命令',
-    pages: ['learn', 'workflow', 'workspace-tools', 'config-settings', 'config-workbench'],
+    pages: ['learn', 'workflow', 'workspace-tools', 'config-settings', 'config-workbench', 'config-workspace'],
     files: [
       'frontend/src/renderer/src/app/navigation.tsx',
+      'frontend/src/renderer/src/features/projects/project-preferences.ts',
       'frontend/src/renderer/src/app/register-builtins.ts',
       'frontend/src/renderer/src/features/workspace/workspace-tabs.ts',
       'frontend/src/renderer/src/features/workspace/workspace-menu-contract.ts',
@@ -85,8 +86,7 @@ export const PRODUCT_SURFACE_GROUPS = [
       'engine/src/core/llm-adapter/resolve-model.ts',
       'engine/src/storage/models/verification-state.ts',
       'engine/src/core/image-generation/request-headers.ts',
-      'engine/src/core/image-generation/client.ts',
-      'engine/src/api/http/routes/utility.ts'
+      'engine/src/core/image-generation/client.ts'
     ]
   },
   {
@@ -130,10 +130,14 @@ export const PRODUCT_SURFACE_GROUPS = [
   {
     id: 'config-settings-instructions',
     section: '配置',
-    title: '桌面设置注册表与分层指令文件',
-    pages: ['config-settings', 'config-workbench'],
+    title: '桌面设置、问答输出测量与分层指令文件',
+    pages: ['config-settings', 'config-workbench', 'workflow'],
     files: [
       'frontend/src/renderer/src/features/settings/settings-registry.ts',
+      'frontend/src/renderer/src/features/conversation/turn-output-contract.ts',
+      'frontend/src/main/engine/protocol.ts',
+      'frontend/src/shared/turn-output.ts',
+      'engine/src/core/turn-output.ts',
       'engine/src/core/project-instructions.ts'
     ]
   },

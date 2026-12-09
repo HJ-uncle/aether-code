@@ -274,10 +274,11 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       value.mode, value.baseUrl, value.instanceId ?? null, value.accountId ?? null, value.pid, value.dataDir ?? null
     ])
     const identity = identityOf(snapshot)
-    const refresh = input !== null && typeof input === 'object' &&
-      (('refresh' in input && input.refresh === true) || ('refreshStorage' in input && input.refreshStorage === true))
+    const refreshAll = input !== null && typeof input === 'object' && 'refresh' in input && input.refresh === true
+    const refreshResources = refreshAll || (input !== null && typeof input === 'object' && 'refreshResources' in input && input.refreshResources === true)
+    const refreshStorage = refreshAll || (input !== null && typeof input === 'object' && 'refreshStorage' in input && input.refreshStorage === true)
     const [resources, storage] = await Promise.all([
-      getEngineResourceSnapshot(snapshot, refresh), getEngineStorageSnapshot(snapshot, refresh)
+      getEngineResourceSnapshot(snapshot, refreshResources), getEngineStorageSnapshot(snapshot, refreshStorage)
     ])
     if (identity !== identityOf(engineHost.getSnapshot())) throw new Error('引擎连接已变化，正在重新读取资源指标。')
     return { identity, resources, storage, health: { ...engineHost.getHealthDiagnostics(), activeStreams: activeStreams.size } }

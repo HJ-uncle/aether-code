@@ -12,8 +12,11 @@ import {
   type ModelGatewayCredentials,
   type ModelGatewayDocument,
   type ModelGatewayInput,
-  type ModelGatewayModelSelection
+  type ModelGatewayModelSelection,
+  type GatewayContextWindowEdits
 } from '@renderer/core/engine/model-gateway-import'
+import { ContextWindowInput } from './ContextWindowInput'
+import { contextWindowText, parseContextWindow } from '@renderer/core/engine/model-form'
 import { Dialog } from '@renderer/ui/Dialog'
 import { gatewayModelKey, imageHostProblem, imageProtocolOptions } from '@renderer/core/engine/image-model-routing'
 import type { EngineModel } from '@renderer/core/engine/models'
@@ -52,9 +55,11 @@ const formatLabel = (format: string): string => ({
 
 type ImportModel = ModelGatewayInput['models'][number]
 
-function ImportModelRow({ model, host, issue, checked, disabled, onToggle, onHost, initialHost, imagesOnly, removed }: {
+function ImportModelRow({ model, host, issue, checked, disabled, onToggle, onHost, initialHost, imagesOnly, removed, contextWindow, onContextWindow }: {
   model: ImportModel; host: string | null; initialHost?: string | null; issue: string | null; checked: boolean; disabled: boolean; imagesOnly: boolean; removed: boolean
+  contextWindow: string
   onToggle: (checked: boolean) => void; onHost: (host: string | null) => void
+  onContextWindow: (value: string) => void
 }): JSX.Element {
   const labelId = useId(), issueId = useId(), image = isImageModel(model)
   return <div className="model-gateway-import__model-row">
@@ -65,6 +70,10 @@ function ImportModelRow({ model, host, issue, checked, disabled, onToggle, onHos
       </span>
     </label>
     {image && imagesOnly && <span className="field__hint">Images API</span>}
+    {!image ? <div className="model-gateway-import__context">
+      <ContextWindowInput value={contextWindow} ariaLabel={`${model.modelId} 上下文窗口`}
+        disabled={disabled || !checked} onChange={onContextWindow} />
+    </div> : null}
     {image && !imagesOnly && <Select className="model-gateway-import__route" panelClassName="model-form__popover" align="end"
       ariaLabel={`${model.modelId} 出图方式`} value={host === null ? 'images' : 'responses'} triggerLabel={host === null ? 'Images API' : 'Responses 工具'}
       options={imageProtocolOptions} disabled={disabled || !checked} onChange={value => onHost(value === 'images' ? null : host ?? initialHost ?? '')} />}
@@ -95,6 +104,7 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
   const [selectionEdits, setSelectionEdits] = useState<ReadonlyMap<string, boolean>>(() => new Map())
   const [overwriteGateways, setOverwriteGateways] = useState<ReadonlySet<string>>(() => new Set())
   const [hostEdits, setHostEdits] = useState(() => new Map<string, string | null>())
+  const [contextWindowEdits, setContextWindowEdits] = useState<GatewayContextWindowEdits>(new Map())
   const [headerDrafts, setHeaderDrafts] = useState(() => new Map<string, Array<{ id: number; name: string; value: string }>>())
   const nextHeaderId = useRef(0)
   const knownModels = useMemo(() => [...savedModels, ...removedGatewayModels], [savedModels, removedGatewayModels])
@@ -125,6 +135,7 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
     setSelectionEdits(new Map())
     setOverwriteGateways(new Set())
     setHostEdits(new Map())
+    setContextWindowEdits(new Map())
     setHeaderDrafts(new Map())
     setCodexConfig(false)
     if (file.reading) {
@@ -214,7 +225,14 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
   const importProblem = selectedGateways.map(gateway => gatewayHttpImportProblem(gateway, destination.engine.mode, insecureConsent)
     ?? gateway.models.filter(model => selection[gateway.key].includes(model.modelId) && isImageModel(model))
       .map(model => imageHostProblem(model.modelId, chosenHost(gateway.key, model), gateway.models)).find(Boolean)).find(Boolean)
-  const canImport = Boolean(document && selectedGateways.length && !importProblem && !engineChanged && destination.file === file)
+  const contextWindowProblem = (document?.gateways ?? []).flatMap(gateway => gateway.models.filter(model => selection[gateway.key]?.includes(model.modelId) && !isImageModel(model)).map(model => {
+    const key = gatewayModelKey(gateway.key, model.modelId)
+    const saved = savedByKey.get(key)
+    const value = contextWindowEdits.get(key) ?? (saved?.capabilityOverrides?.contextWindow ? contextWindowText(saved.capabilityOverrides.contextWindow) : '')
+    try { parseContextWindow(value); return null }
+    catch (cause) { return `${model.modelId}：${cause instanceof Error ? cause.message : '上下文窗口无效'}` }
+  })).find(Boolean)
+  const canImport = Boolean(document && selectedGateways.length && !importProblem && !contextWindowProblem && !engineChanged && destination.file === file)
 
   const importSelected = async (): Promise<void> => {
     if (!document || !canImport || saveInFlight.current || destination.source !== getEngineSource()) return
@@ -223,7 +241,7 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
     setError(null)
     try {
       assertEngineSource(destination.source)
-      const body = buildModelGatewayImportRequest(document, credentials, selection, insecureConsent, destination.engine.mode, hostEdits, headerDrafts)
+      const body = buildModelGatewayImportRequest(document, credentials, selection, insecureConsent, destination.engine.mode, hostEdits, headerDrafts, contextWindowEdits)
       const restoreKeys = new Set(Object.entries(body.models)
         .flatMap(([key, ids]) => ids.map(id => gatewayModelKey(key, id)))
         .filter(key => removedKeys.has(key)))
@@ -268,7 +286,7 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
       onClose={onClose}
       footer={<>
         <button type="button" className="btn" disabled={busy} onClick={onClose}>取消</button>
-        <button type="button" className="btn btn--primary" disabled={!canImport || busy} title={importProblem || undefined} onClick={() => void importSelected()}>
+        <button type="button" className="btn btn--primary" disabled={!canImport || busy} title={importProblem || contextWindowProblem || undefined} onClick={() => void importSelected()}>
           {busy ? '导入中…' : overwriteIds.length ? '导入并覆盖' : '导入所选模型'}
         </button>
       </>}
@@ -337,7 +355,11 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
                       <div className="model-gateway-import__group-title">{group.label} <span>{group.models.length}</span></div>
                       {group.models.map(model => {
                         const host = chosenHost(gateway.key, model)
+                        const key = gatewayModelKey(gateway.key, model.modelId)
+                        const saved = savedByKey.get(key)
+                        const contextWindow = contextWindowEdits.get(key) ?? (saved?.capabilityOverrides?.contextWindow ? contextWindowText(saved.capabilityOverrides.contextWindow) : '')
                         return <ImportModelRow key={model.modelId} model={model} host={host} initialHost={initialHost(gateway.key, model)} imagesOnly={imagesOnly} issue={imageHostProblem(model.modelId, host, gateway.models)}
+                          contextWindow={contextWindow} onContextWindow={value => { setContextWindowEdits(previous => new Map(previous).set(key, value)); setError(null) }}
                           checked={selection[gateway.key]?.includes(model.modelId) ?? false} disabled={!supported || remoteHttp || engineChanged || busy}
                           removed={removedKeys.has(gatewayModelKey(gateway.key, model.modelId))}
                           onToggle={checked => setChecks(gateway.key, [model.modelId], checked)}
@@ -425,6 +447,7 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
         </section> : null}
         {engineChanged ? <div role="status" className="notice">引擎连接已变更，请重新选择配置文件后导入。</div> : null}
         {error ? <div role="alert" className="notice notice--error">{error}</div> : null}
+        {contextWindowProblem ? <div role="alert" className="notice notice--error">{contextWindowProblem}</div> : null}
       </div>
     </Dialog>
   )

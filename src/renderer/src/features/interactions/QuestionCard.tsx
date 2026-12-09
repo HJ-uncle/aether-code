@@ -181,9 +181,21 @@ export function QuestionCard({
               跳过
             </button>
           ) : null}
-          {active < pending.groups.length - 1 ? (
+          {active > 0 ? (
             <button
               className="btn"
+              type="button"
+              onClick={() => {
+                focusNext.current = true
+                selectQuestion(active - 1)
+              }}
+            >
+              上一题
+            </button>
+          ) : null}
+          {active < pending.groups.length - 1 ? (
+            <button
+              className="btn work-question__next"
               type="button"
               onClick={() => {
                 focusNext.current = true
