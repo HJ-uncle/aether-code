@@ -2,6 +2,8 @@ import type { ImageBatch, ImageBatchFrame } from '../../../../shared/root-run'
 import { imageInputsForItem, isGeneratedImageOutput, isImageSourceAttachment, normalizeFinalResult, type FinalResult, type FinalResultItem, type ImageSourceAttachment } from '../../../../shared/final-result'
 import { publishedMediaFormat, publishedMediaKind, type PublishedMediaFormat } from '../artifacts/final-result-preview-format'
 import { mediaPublicationToolCallId, type CanvasMediaTool, type CanvasMediaToolState } from './legacy-image-prompts'
+import { placeCanvasGeneration, type CanvasGenerationBox, type CanvasGenerationPlacement } from './canvas-generation-placement'
+import type { MediaAssetRecord, MediaJobRecord } from '../../core/engine/media'
 
 export interface CanvasPoint { x: number; y: number }
 interface Size { width: number; height: number }
@@ -17,13 +19,14 @@ export interface CanvasImage extends CanvasBox {
   upstream?: { runId: string; assetId: string }
   sourceAttachment?: ImageSourceAttachment
 }
-export interface CanvasImageFrame extends CanvasBox, ImageBatchFrame { kind: 'image-frame'; runId: string }
+export interface CanvasImageFrame extends CanvasBox, ImageBatchFrame { kind: 'image-frame'; runId: string; turnId?: string }
 export function isRemovableImageFrame(node: Pick<CanvasImageFrame, 'state'>): boolean {
   return node.state === 'failed' || node.state === 'cancelled' || node.state === 'skipped'
 }
 export interface CanvasMediaFrame extends CanvasBox {
   kind: 'media-frame'
   runId: string
+  turnId?: string
   toolCallId: string
   mediaKind: 'video' | 'audio'
   state: CanvasMediaToolState
@@ -890,6 +893,12 @@ function pruneSelection(state: CanvasSnapshot, nodes: readonly CanvasNode[]): Pi
 export class CanvasBoard {
   private state: CanvasSnapshot | null = null
   private framePositions = new Map<string, CanvasPoint>()
+  private frameBoxes = new Map<string, CanvasPoint & Size>()
+  private frameTurns = new Map<string, string>()
+  private mediaHints = new Map<string, { runId: string; assetId: string }>()
+  private automaticBoxes = new Set<string>()
+
+
   private readonly key: string
   private readonly listeners = new Set<() => void>()
   private consumedReveal = 0
@@ -923,7 +932,19 @@ export class CanvasBoard {
   private rememberFramePosition(id: string, point: CanvasPoint): void {
     this.framePositions.delete(id)
     this.framePositions.set(id, { x: point.x, y: point.y })
-    while (this.framePositions.size > MAX_CANVAS_NODES) this.framePositions.delete(this.framePositions.keys().next().value!)
+    const box = this.frameBoxes.get(id)
+    if (box) this.frameBoxes.set(id, { ...box, x: point.x, y: point.y })
+    while (this.framePositions.size > MAX_CANVAS_NODES) {
+      const oldest = this.framePositions.keys().next().value!
+      this.framePositions.delete(oldest)
+      this.frameBoxes.delete(oldest)
+      this.frameTurns.delete(oldest)
+    }
+  }
+  private releaseFrame(id: string): void {
+    this.framePositions.delete(id)
+    this.frameBoxes.delete(id)
+    this.frameTurns.delete(id)
   }
   private persist(): boolean {
     if (this.timer !== undefined) clearTimeout(this.timer)
@@ -971,12 +992,34 @@ export class CanvasBoard {
     }
   }
   discard(): void {
-    this.discarded = true; this.dirty = false; this.projection = null; this.mediaTools = []; this.previewCache = undefined; this.framePositions.clear()
+    this.discarded = true; this.dirty = false; this.projection = null; this.mediaTools = []; this.previewCache = undefined; this.framePositions.clear(); this.frameBoxes.clear(); this.frameTurns.clear(); this.mediaHints.clear(); this.automaticBoxes.clear()
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
   }
   private capacity(): void {
     if (this.snapshot().nodes.length >= MAX_CANVAS_NODES) throw new Error(`这张画布已放满 ${MAX_CANVAS_NODES} 项，请先移除不用的内容。`)
+  }
+  private occupied(nodes: readonly CanvasNode[]): CanvasGenerationBox[] {
+    const visible: CanvasGenerationBox[] = nodes.map(node => node.kind === 'image' || node.kind === 'media'
+      ? { ...node, turnId: node.result.turnId } : node)
+    const reserved = [...this.frameBoxes].filter(([id]) => !nodes.some(node => node.id === id))
+      .map(([id, box]) => ({ ...box, turnId: this.frameTurns.get(id) }))
+    return [...visible, ...reserved]
+  }
+  private automaticPoint(size: Size, nodes: readonly CanvasNode[], placement: CanvasGenerationPlacement = {}): CanvasPoint {
+    const { camera } = this.snapshot()
+    const origin = { x: (24 - camera.x) / camera.zoom, y: (66 - camera.y) / camera.zoom }
+    return placeCanvasGeneration(size, this.occupied(nodes), origin, placement)
+  }
+  private reserveFrame(id: string, box: CanvasPoint & Size, turnId?: string): void {
+    this.frameBoxes.set(id, { x: box.x, y: box.y, width: box.width, height: box.height })
+    if (turnId) this.frameTurns.set(id, turnId)
+    this.rememberFramePosition(id, box)
+  }
+  private reference(nodes: readonly CanvasNode[], hint?: { runId: string; assetId: string }): CanvasGenerationPlacement['reference'] {
+    const node = hint && nodes.find(node => node.kind === 'image' && !node.input &&
+      node.result.runId === hint.runId && node.result.items[0].assetId === hint.assetId)
+    return node
   }
   private freePoint(size: Size, preferred?: CanvasPoint, nodes = this.snapshot().nodes, keepColumn = false): CanvasPoint {
     const { camera } = this.snapshot()
@@ -1053,12 +1096,23 @@ export class CanvasBoard {
           nodes[index] = { ...old, state: tool.state, prompt: tool.prompt, error: tool.error }; changed = true
         }
       } else if (nodes.length < MAX_CANVAS_NODES) {
+        if (tool.state === 'succeeded' && this.frameBoxes.has(id)) continue
         const dimensions = mediaBoxSize(tool.mediaKind), remembered = this.framePositions.get(id)
-        const point = remembered ?? this.freePoint(dimensions, undefined, nodes)
-        nodes.push({ kind: 'media-frame', id, runId: tool.runId, toolCallId: tool.toolCallId, mediaKind: tool.mediaKind,
-          state: tool.state, ...dimensions, ...point, ...(tool.prompt ? { prompt: tool.prompt } : {}), ...(tool.error ? { error: tool.error } : {}) })
+        const point = remembered ?? this.automaticPoint(dimensions, nodes, { turnId: tool.turnId, reference: this.reference(nodes, this.mediaHints.get(id)) })
+        const node = { kind: 'media-frame' as const, id, runId: tool.runId, turnId: tool.turnId, toolCallId: tool.toolCallId, mediaKind: tool.mediaKind,
+          state: tool.state, ...dimensions, ...point, ...(tool.prompt ? { prompt: tool.prompt } : {}), ...(tool.error ? { error: tool.error } : {}) }
+        nodes.push(node)
+        this.reserveFrame(id, node, tool.turnId)
         changed = true; added = true
       }
+    }
+    const active = new Set(tools.map(tool => mediaFrameKey(tool.runId, tool.toolCallId)))
+    const removed = nodes.filter(node => node.kind === 'media-frame' && node.state === 'succeeded' &&
+      this.frameBoxes.has(node.id) && !active.has(node.id))
+    if (removed.length) {
+      const ids = new Set(removed.map(node => node.id))
+      nodes = nodes.filter(node => !ids.has(node.id))
+      changed = true
     }
     if (!changed) return
     const pruned = pruneSelection(state, nodes)
@@ -1066,7 +1120,7 @@ export class CanvasBoard {
       ...(added && !state.manualCamera && !state.selection ? { reveal: state.reveal + 1, fitLineageOnReveal: state.reveal + 1 } : {}) }, false)
   }
   /** Pending cards come from the live or restored run. Only published originals belong in local storage. */
-  syncFrames(runId: string, batch: ImageBatch, terminal = false): void {
+  syncFrames(runId: string, batch: ImageBatch, terminal = false, turnId?: string): void {
     const state = this.snapshot()
     if (this.readFailed || this.discarded) return
     const nodes = [...state.nodes], hidden = new Set(state.hiddenImages)
@@ -1080,23 +1134,20 @@ export class CanvasBoard {
       }
       const old = nodes[i] as CanvasImageFrame | undefined
       if (old) {
+        if (old.turnId !== turnId) { nodes[i] = { ...old, turnId }; changed = true }
         if (old.state !== frame.state || old.prompt !== frame.prompt || old.error !== frame.error || old.assetId !== frame.assetId) {
-          nodes[i] = { ...old, ...frame }; changed = true
+          nodes[i] = { ...nodes[i], ...old, ...frame, turnId }; changed = true
         }
       } else if (nodes.length < MAX_CANVAS_NODES) {
         const size = { width: 272, height: 215 }
         const remembered = this.framePositions.get(id)
-        if (remembered) {
-          nodes.push({ kind: 'image-frame', id, runId, ...frame, ...size, x: remembered.x, y: remembered.y }); changed = true; added = true
-        } else {
-          // Reserve space beside the preceding picture. A solid arrow still requires a published input receipt.
-          const prev = frame.index > 1 ? nodes.find(n => n.kind === 'image-frame' ? n.runId === runId && n.index === frame.index-1
-            : n.kind === 'image' && !n.input && n.result.runId === runId && n.result.items[0].imageFrame?.index === frame.index-1)
-            : frame.useLastImage && nodes.filter((n): n is CanvasImage => n.kind === 'image' && !n.input && n.result.runId !== runId && isGeneratedImageOutput(n.result,n.result.items[0]))
-              .sort((a,b) => b.result.publishedAt - a.result.publishedAt || (b.result.items[0].imageFrame?.index ?? 0) - (a.result.items[0].imageFrame?.index ?? 0))[0]
-          const preferred = prev ? { x: prev.x + prev.width + LINE_GAP, y: prev.y } : undefined
-          nodes.push({ kind: 'image-frame', id, runId, ...frame, ...size, ...this.freePoint(size, preferred, nodes, !!preferred) }); changed = true; added = true
-        }
+        const previous = frame.useLastImage && nodes.filter((n): n is CanvasImage => n.kind === 'image' && !n.input && n.result.runId !== runId && isGeneratedImageOutput(n.result,n.result.items[0]))
+          .sort((a,b) => b.result.publishedAt - a.result.publishedAt || (b.result.items[0].imageFrame?.index ?? 0) - (a.result.items[0].imageFrame?.index ?? 0))[0]
+        const point = remembered ?? this.automaticPoint(size, nodes, { turnId, reference: previous || undefined })
+        const node = { kind: 'image-frame' as const, id, runId, turnId, ...frame, ...size, ...point }
+        nodes.push(node)
+        this.reserveFrame(id, node, turnId)
+        changed = true; added = true
       }
     }
     if (changed) {
@@ -1106,7 +1157,7 @@ export class CanvasBoard {
         ...(added && !state.manualCamera && !state.selection ? { reveal: state.reveal + 1, fitLineageOnReveal: state.reveal + 1 } : {}) }, false)
     }
   }
-  private placeImage(nodes: CanvasNode[], ref: FinalResult, size?: Size, inputAsset?: FinalResultItem, hidden: ReadonlySet<string> = new Set(), preservedImages?: ReadonlyMap<string, CanvasImage>): CanvasImage {
+  private placeImage(nodes: CanvasNode[], ref: FinalResult, size?: Size, inputAsset?: FinalResultItem, hidden: ReadonlySet<string> = new Set(), preservedImages?: ReadonlyMap<string, CanvasImage>, automatic = false): CanvasImage {
     const ownAsset = ref.items[0]
     const ownAttachment = inputAsset ? inputAttachmentKey(ref, inputAsset) : undefined
     let existing = nodes.find((n): n is CanvasImage => n.kind === 'image' && !!n.input === !!inputAsset && sameImage(n.result, ref))
@@ -1120,8 +1171,15 @@ export class CanvasBoard {
       if (slot >= 0) {
         const { id, x, y, width, height } = nodes[slot]
         existing = { kind: 'image', id, x, y, width, height, result: ref }; nodes[slot] = existing
+        this.automaticBoxes.add(id)
+      } else {
+        const reserved = this.frameBoxes.get(frameId)
+        if (reserved) {
+          existing = { kind: 'image', ...reserved, id: frameId, result: ref }
+          nodes.push(existing)
+          this.automaticBoxes.add(frameId)
+        }
       }
-      this.framePositions.delete(frameId)
     }
     if (!existing && preservedImages) {
       const saved = preservedImages.get((inputAsset ? 'in:' : 'out:') + locatorKey(ref.runId, ownAsset.assetId))
@@ -1171,12 +1229,18 @@ export class CanvasBoard {
       parents.push(parent)
     }
     const ratio = size && finite(size.width) && finite(size.height) && size.width > 0 && size.height > 0 ? size.width / size.height : 1.5
-    const dimensions = { width: clamp(190 * ratio, 156, 272), height: clamp(272 / ratio, 108, 224) }
+    const dimensions = automatic ? { width: 272, height: 215 }
+      : { width: clamp(190 * ratio, 156, 272), height: clamp(272 / ratio, 108, 224) }
     const centerY = parents.reduce((sum, p) => sum + p.y + p.height / 2, 0) / Math.max(1, parents.length)
     const preferred = parents.length ? { x: Math.max(...parents.map(n => n.x + n.width)) + LINE_GAP, y: centerY - dimensions.height / 2 } : undefined
-    const node: CanvasImage = existing ?? { kind: 'image', id: frameId ?? crypto.randomUUID(), ...this.freePoint(dimensions, preferred, nodes, !!preferred), ...dimensions, result: ref,
+    const node: CanvasImage = existing ?? { kind: 'image', id: frameId ?? crypto.randomUUID(),
+      ...(automatic ? this.automaticPoint(dimensions, nodes, { turnId: ref.turnId, ...(parents[0] ? { reference: parents[0] } : {}) })
+        : this.freePoint(dimensions, preferred, nodes, !!preferred)), ...dimensions, result: ref,
       ...(inputAsset ? { input: true as const, ...inputOrigin(inputAsset, ref) } : {}) }
-    if (!existing) nodes.push(node)
+    if (!existing) {
+      nodes.push(node)
+      if (automatic) this.automaticBoxes.add(node.id)
+    }
     return node
   }
   /** The original viewer follows publications, including cards removed from a full or curated board.
@@ -1219,10 +1283,37 @@ export class CanvasBoard {
     this.previewCache = { nodes, images }
     return images
   }
-  private mediaNode(ref: MediaReference, nodes: readonly CanvasNode[]): CanvasMedia {
+  private mediaNode(ref: MediaReference, nodes: readonly CanvasNode[], frameId?: string, automatic = false): CanvasMedia {
     const item = ref.result.items[0]
-    const dims = mediaBoxSize(ref.mediaKind, { width: item.width, height: item.height })
-    return { kind: 'media', id: crypto.randomUUID(), ...dims, ...this.freePoint(dims, undefined, nodes), ...ref }
+    const reserved = frameId ? this.frameBoxes.get(frameId) : undefined
+    const dims = frameId && reserved ? mediaBoxSize(ref.mediaKind) : mediaBoxSize(ref.mediaKind, { width: item.width, height: item.height })
+    const id = reserved ? frameId! : crypto.randomUUID()
+    const point = reserved ?? (automatic ? this.automaticPoint(dims, nodes, { turnId: ref.result.turnId,
+      reference: this.reference(nodes, frameId ? this.mediaHints.get(frameId) : undefined) }) : this.freePoint(dims, undefined, nodes))
+    if (reserved) this.automaticBoxes.add(id)
+    return { kind: 'media', id, ...dims, ...point, ...ref }
+  }
+  syncMediaReferences(tools: readonly CanvasMediaTool[], jobs: readonly MediaJobRecord[], assets: readonly MediaAssetRecord[]): void {
+    const hints = new Map<string, { runId: string; assetId: string }>()
+    for (const tool of tools) {
+      if (tool.mediaKind !== 'video') continue
+      let output: unknown
+      try { output = JSON.parse(tool.receipt.result) } catch { continue }
+      if (!record(output) || typeof output.jobId !== 'string') continue
+      const matches = jobs.filter(job => job.sessionId === this.sessionId && job.kind === 'video' && job.jobId === output.jobId)
+      if (matches.length !== 1) continue
+      for (const port of ['first_frame', 'last_frame'] as const) {
+        const inputs = matches[0].snapshot?.inputs.filter(input => input.port === port) ?? []
+        if (inputs.length !== 1) continue
+        const originals = assets.filter(asset => asset.sessionId === this.sessionId && asset.kind === 'image' &&
+          asset.assetId === inputs[0].assetId && asset.sha256 === inputs[0].sha256 && asset.sourceResultRunId && asset.sourceResultAssetId)
+        if (originals.length === 1) {
+          hints.set(mediaFrameKey(tool.runId, tool.toolCallId), { runId: originals[0].sourceResultRunId!, assetId: originals[0].sourceResultAssetId! })
+          break
+        }
+      }
+    }
+    this.mediaHints = hints
   }
   fitVisualAspect(id: string, width: number, height: number): void {
     this.fitVisualAspects(new Map([[id, { width, height }]]))
@@ -1231,7 +1322,7 @@ export class CanvasBoard {
     let changed = false
     const nodes = this.snapshot().nodes.map(node => {
       const size = sizes.get(node.id)
-      if (!size || (node.kind !== 'image' && !(node.kind === 'media' && node.mediaKind === 'video'))) return node
+      if (!size || this.automaticBoxes.has(node.id) || (node.kind !== 'image' && !(node.kind === 'media' && node.mediaKind === 'video'))) return node
       const { width, height } = size
       if (!finite(width) || !finite(height) || width <= 0 || height <= 0) return node
       const box = node.kind === 'media' ? mediaBoxSize('video', size) : visualBoxSize(width, height, node.input ? 240 : 288, 112)
@@ -1329,8 +1420,9 @@ export class CanvasBoard {
       const candidate = [...nodes]
       const existing = candidate.find((n): n is CanvasImage => n.kind === 'image' && !n.input && sameImage(n.result, ref))
       if (existing && !sameAssetContent(existing.result.items[0], ref.items[0])) continue
-      this.placeImage(candidate, ref, undefined, undefined, hidden, droppedImages)
+      this.placeImage(candidate, ref, undefined, undefined, hidden, droppedImages, true)
       if (candidate.length > MAX_CANVAS_NODES) { omittedImages++; continue }
+      if (item.imageFrame) this.releaseFrame(frameKey(result.runId, item.imageFrame.index))
       nodes = candidate
     }
     const placed = new Set(nodes.flatMap(node => node.kind === 'media' ? [mediaNodeKey(node)] : []))
@@ -1342,18 +1434,23 @@ export class CanvasBoard {
       if (!ref) continue
       const savedMedia = droppedMedia.get(key)
       const toolCallId = mediaPublicationToolCallId(this.mediaTools, result, item)
-      const frameIndex = toolCallId ? nodes.findIndex(node => node.kind === 'media-frame' && node.id === mediaFrameKey(result.runId, toolCallId)) : -1
+      const frameId = toolCallId ? mediaFrameKey(result.runId, toolCallId) : undefined
+      const frameIndex = frameId ? nodes.findIndex(node => node.kind === 'media-frame' && node.id === frameId) : -1
       const frame = frameIndex >= 0 ? nodes[frameIndex] as CanvasMediaFrame : undefined
+      const reserved = frameId ? this.frameBoxes.get(frameId) : undefined
       const nextMedia = savedMedia && sameAssetContent(savedMedia.result.items[0], ref.result.items[0])
         ? { kind: 'media' as const, id: savedMedia.id, x: savedMedia.x, y: savedMedia.y, width: savedMedia.width, height: savedMedia.height, ...ref }
         : frame ? { kind: 'media' as const, id: frame.id, x: frame.x, y: frame.y,
-          ...mediaBoxSize(ref.mediaKind, { width: item.width, height: item.height }), ...ref }
-        : this.mediaNode(ref, nodes)
-      if (frame) { nodes[frameIndex] = nextMedia; this.framePositions.delete(frame.id) }
-      else {
+          ...mediaBoxSize(ref.mediaKind), ...ref }
+        : this.mediaNode(ref, nodes, frameId, true)
+      if (frame) {
+        nodes[frameIndex] = nextMedia
+        this.automaticBoxes.add(nextMedia.id)
+      } else {
         if (nodes.length >= MAX_CANVAS_NODES) { omittedMedia++; continue }
         nodes.push(nextMedia)
       }
+      if (frameId && (frame || reserved)) this.releaseFrame(frameId)
       placed.add(key)
     }
     const changed = nodes.length !== state.nodes.length || nodes.some((node, i) => state.nodes[i] !== node)
@@ -1480,7 +1577,7 @@ export class CanvasBoard {
     const removedSet = new Set(items.map(item => item.node.id))
     const hidden = new Set(state.hiddenImages)
     for (const { node } of items) {
-      if (node.kind === 'image-frame' || node.kind === 'media-frame') { hidden.add(node.id); this.framePositions.delete(node.id) }
+      if (node.kind === 'image-frame' || node.kind === 'media-frame') { hidden.add(node.id); this.releaseFrame(node.id) }
       if (node.kind === 'media') hidden.add(mediaNodeKey(node))
       if (node.kind === 'image') {
         hidden.add(locatorKey(node.result.runId, node.result.items[0].assetId))
@@ -1561,7 +1658,7 @@ export class CanvasBoard {
     this.removed = null
     const hidden = new Set(state.hiddenImages)
     for (const { restored } of restorable) {
-      if (restored.kind === 'image-frame' || restored.kind === 'media-frame') { hidden.delete(restored.id); this.rememberFramePosition(restored.id, { x: restored.x, y: restored.y }) }
+      if (restored.kind === 'image-frame' || restored.kind === 'media-frame') { hidden.delete(restored.id); this.reserveFrame(restored.id, restored, restored.turnId) }
       if (restored.kind === 'media') hidden.delete(mediaNodeKey(restored))
       if (restored.kind === 'image') {
         hidden.delete(locatorKey(restored.result.runId, restored.result.items[0].assetId))

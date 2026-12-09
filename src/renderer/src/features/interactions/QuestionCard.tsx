@@ -33,8 +33,35 @@ export function QuestionCard({
   const [active, setActive] = useState(0)
   const body = useRef<HTMLDivElement>(null)
   const question = useRef<HTMLLegendElement>(null)
+  const input = useRef<HTMLTextAreaElement>(null)
   const focusNext = useRef(false)
   usePendingCardBodySpace(body, active)
+  const freeTextValue = freeText[active] ?? ''
+  useLayoutEffect(() => {
+    const element = input.current
+    if (!element || !docked) return
+    let previousWidth = 0
+    const resize = (): void => {
+      element.style.height = '0px'
+      const style = getComputedStyle(element)
+      const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom)
+      const minHeight = parseFloat(style.minHeight)
+      const maxHeight = parseFloat(style.lineHeight) * 4 + padding + border
+      // Let longer answers grow to four readable lines; keep the first line compact.
+      element.style.height = `${Math.min(maxHeight, Math.max(minHeight, element.scrollHeight + border))}px`
+    }
+    resize()
+    const observer = new ResizeObserver(([entry]) => {
+      // Reflow wrapped answers when the panel width changes, without reacting to
+      // the height updates made here.
+      if (entry.contentRect.width === previousWidth) return
+      previousWidth = entry.contentRect.width
+      resize()
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [active, docked, freeTextValue])
   useLayoutEffect(() => {
     if (!focusNext.current) return
     focusNext.current = false
@@ -127,11 +154,12 @@ export function QuestionCard({
                   </span>
                 ) : null}
                 <textarea
+                  ref={input}
                   className="ui-input"
                   rows={docked ? 1 : 2}
                   aria-label={`补充回答：${group.question}`}
                   placeholder={docked ? (group.options.length ? '补充说明（可选）…' : '输入你的回答…') : '输入你的想法…'}
-                  value={freeText[active] ?? ''}
+                  value={freeTextValue}
                   onChange={(event) => onText(active, event.target.value)}
                 />
               </label>

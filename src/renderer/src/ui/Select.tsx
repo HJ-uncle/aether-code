@@ -23,6 +23,18 @@ export interface SelectOption {
   accessibleLabel?: string
   /** Consecutive choices may share a visible, non-selectable menu heading. */
   group?: string
+  /** Secondary hint rendered beside the group heading. */
+  groupHint?: string
+  /** Explicit selection indicator for independent secondary groups (e.g. media delegates). */
+  selected?: boolean
+  /** Marks independent secondary options so they do not claim the primary trigger or aria-current. */
+  secondary?: boolean
+  /** Optional non-selectable status row (skipped by keyboard navigation). */
+  disabled?: boolean
+  /** Optional status tone for stale/invalid entries. */
+  tone?: 'danger'
+  /** Custom selection handler that bypasses primary onChange. */
+  onSelect?: () => void
   /** Rich metadata stays beside the menu instead of crowding every option. */
   detail?: ReactNode
   detailLabel?: string
@@ -134,7 +146,7 @@ export function Select({
   ariaDescribedBy,
   ariaInvalid
 }: SelectProps): JSX.Element {
-  const current = options.find((option) => option.value === value)
+  const current = options.find((option) => !option.secondary && option.value === value)
   const picker = presentation === 'picker'
   const [keyboardNavigation, setKeyboardNavigation] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -146,6 +158,13 @@ export function Select({
   /** Popover 经 onOpenChange 透出的开合态，供打开时同步高亮项 */
   const [open, setOpen] = useState(false)
   const itemCount = options.length + actions.length
+  const isItemDisabled = (index: number): boolean => index < options.length && Boolean(options[index]?.disabled)
+  const findEnabledIndex = (start: number, step: 1 | -1): number => {
+    for (let index = start; index >= 0 && index < itemCount; index += step) {
+      if (!isItemDisabled(index)) return index
+    }
+    return -1
+  }
   const hasOptionIcons = options.some(option => option.icon)
   const changeOpen = useCallback(
     (next: boolean): void => {
@@ -163,8 +182,9 @@ export function Select({
   if (open !== prevOpen) {
     setPrevOpen(open)
     if (open) {
-      const selected = options.findIndex((option) => option.value === value)
-      setActiveIndex(selected >= 0 ? selected : 0)
+      const selected = options.findIndex((option) => !option.secondary && !option.disabled && option.value === value)
+      const fallback = findEnabledIndex(0, 1)
+      setActiveIndex(selected >= 0 ? selected : fallback >= 0 ? fallback : 0)
     } else {
       setActiveIndex(-1)
     }
@@ -209,7 +229,9 @@ export function Select({
   }
 
   const choose = (option: SelectOption): void => {
-    onChange(option.value)
+    if (option.disabled) return
+    if (option.onSelect) option.onSelect()
+    else onChange(option.value)
     closeAndFocus()
   }
 
@@ -246,13 +268,20 @@ export function Select({
     }
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setActiveIndex((i) => (i < 0 ? 0 : Math.min(i + 1, itemCount - 1)))
+      setActiveIndex((i) => {
+        const next = findEnabledIndex(i < 0 ? 0 : i + 1, 1)
+        return next >= 0 ? next : i
+      })
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
-      setActiveIndex((i) => (i < 0 ? itemCount - 1 : Math.max(i - 1, 0)))
+      setActiveIndex((i) => {
+        const next = findEnabledIndex(i < 0 ? itemCount - 1 : i - 1, -1)
+        return next >= 0 ? next : i
+      })
     } else if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault()
-      setActiveIndex(event.key === 'Home' ? 0 : itemCount - 1)
+      const next = event.key === 'Home' ? findEnabledIndex(0, 1) : findEnabledIndex(itemCount - 1, -1)
+      if (next >= 0) setActiveIndex(next)
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       const picked = options[activeIndex]
@@ -265,42 +294,52 @@ export function Select({
   }
 
   // Headings have no menu index; arrow keys and Home/End still target choices and actions.
-  const optionGroups: Array<{ label?: string; start: number; choices: SelectOption[] }> = []
+  const optionGroups: Array<{ label?: string; hint?: string; start: number; choices: SelectOption[] }> = []
   for (const [index, option] of options.entries()) {
     const last = optionGroups.at(-1)
     if (last && last.label === option.group) last.choices.push(option)
-    else optionGroups.push({ label: option.group, start: index, choices: [option] })
+    else optionGroups.push({ label: option.group, hint: option.groupHint, start: index, choices: [option] })
   }
-  const optionButton = (option: SelectOption, index: number): JSX.Element => (
-    <OptionButton
-      key={option.value}
-      detail={option.detail}
-      detailLabel={option.detailLabel ?? `${option.label}详情`}
-      detailEnabled={open && !disabled}
-      type="button"
-      role="menuitem"
-      aria-label={option.accessibleLabel}
-      aria-current={option.value === value ? 'true' : undefined}
-      data-select-index={index}
-      tabIndex={index === activeIndex ? 0 : -1}
-      className={`select__item${option.value === value ? ' is-active' : ''}${index === activeIndex ? ' is-highlight' : ''}`}
-      onFocus={() => setActiveIndex(index)}
-      onClick={() => choose(option)}
-    >
-      {hasOptionIcons ? <span className="select__item-icon" aria-hidden="true">{option.icon ? <Icon name={option.icon} size={16} /> : null}</span> : null}
-      <span className="select__item-copy">
-        <span className="select__item-head">{option.label}</span>
-        {option.description ? <small className="select__item-desc">{option.description}</small> : null}
-      </span>
-      <span className="select__check-slot" aria-hidden="true">{option.value === value ? <Icon name="check" size={picker ? 14 : 16} className="select__check" /> : null}</span>
-    </OptionButton>
-  )
+  const optionButton = (option: SelectOption, index: number): JSX.Element => {
+    const isPrimarySelected = !option.secondary && option.value === value
+    const isSecondarySelected = Boolean(option.secondary && option.selected)
+    const isChecked = isPrimarySelected || isSecondarySelected
+    return (
+      <OptionButton
+        key={option.value}
+        detail={option.detail}
+        detailLabel={option.detailLabel ?? `${option.label}详情`}
+        detailEnabled={open && !disabled && !option.disabled}
+        type="button"
+        role="menuitem"
+        disabled={option.disabled}
+        aria-label={option.accessibleLabel}
+        aria-current={isPrimarySelected ? 'true' : undefined}
+        data-media-selected={isSecondarySelected ? 'true' : undefined}
+        data-select-index={index}
+        tabIndex={!option.disabled && index === activeIndex ? 0 : -1}
+        className={`select__item${isPrimarySelected ? ' is-active' : ''}${isSecondarySelected ? ' is-secondary-active' : ''}${option.disabled ? ' is-disabled' : ''}${option.tone === 'danger' ? ' is-danger' : ''}${index === activeIndex ? ' is-highlight' : ''}`}
+        onFocus={() => { if (!option.disabled) setActiveIndex(index) }}
+        onClick={() => choose(option)}
+      >
+        {hasOptionIcons ? <span className="select__item-icon" aria-hidden="true">{option.icon ? <Icon name={option.icon} size={16} /> : null}</span> : null}
+        <span className="select__item-copy">
+          <span className="select__item-head">{option.label}</span>
+          {option.description ? <small className="select__item-desc">{option.description}</small> : null}
+        </span>
+        <span className="select__check-slot" aria-hidden="true">{isChecked ? <Icon name="check" size={picker ? 14 : 16} className="select__check" /> : null}</span>
+      </OptionButton>
+    )
+  }
   const choices = <>
     {hint ? <div className="select__hint" role="status">{hint}</div> : null}
-    {optionGroups.map(({ label, start, choices }) => {
+    {optionGroups.map(({ label, hint: groupHint, start, choices }) => {
       const rows = choices.map((option, offset) => optionButton(option, start + offset))
       return label ? <div key={start} role="group" aria-label={label} className="select__option-group">
-        <div className="select__group-label" aria-hidden="true">{label}</div>
+        <div className="select__group-label" aria-hidden="true">
+          <span>{label}</span>
+          {groupHint ? <span className="select__group-hint">{groupHint}</span> : null}
+        </div>
         {rows}
       </div> : rows
     })}

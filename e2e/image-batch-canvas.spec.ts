@@ -242,6 +242,20 @@ test('占位原位换图、保留选区，终止后的其他帧不再显示生�
   expect(restored.snapshot().nodes.map((n) => n.kind)).toEqual(['image'])
 })
 
+test('成功图片占位先消失时，晚到发布仍接回手动坐标且重复同步不挪位', () => {
+  const { board, show } = setup()
+  board.syncFrames('r', normalizeImageBatch({ frames: [{ index: 1, prompt: 'frame 1', state: 'running' }] }, 'running')!, false, result.turnId)
+  const placeholder = board.snapshot().nodes[0]
+  board.move(placeholder.id, { x: 731, y: 411 })
+  board.syncFrames('r', normalizeImageBatch({ frames: [{ index: 1, prompt: 'frame 1', state: 'succeeded', assetId: 'one' }] }, 'succeeded')!, true, result.turnId)
+  expect(board.snapshot().nodes).toHaveLength(0)
+  show({ ...result, items: items.slice(0, 1), imageInputs: [] })
+  expect(board.snapshot().nodes).toMatchObject([{ id: placeholder.id, kind: 'image', x: 731, y: 411, width: 272, height: 215 }])
+  const before = board.snapshot().nodes
+  show({ ...result, items: items.slice(0, 1), imageInputs: [] })
+  expect(board.snapshot().nodes).toEqual(before)
+})
+
 test('进行中的帧占位不能误删；失败、取消、未执行帧可移除并可撤销，重放不复活', () => {
   const { board, storage } = setup()
   const runningBatch = normalizeImageBatch(

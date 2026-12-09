@@ -79,10 +79,22 @@
 }
 
 .model-select-menu .select__group-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
   padding: 4px 8px 3px;
   font-size: var(--menu-description-size);
   font-weight: 600;
   color: var(--fg-faint);
+}
+
+.model-select-menu .select__group-hint {
+  font-weight: 400;
+  color: var(--fg-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .model-select-menu .select__option-group + .select__option-group {
@@ -134,6 +146,32 @@
   background: var(--bg-elevated);
   border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
   color: var(--fg-strong);
+}
+
+.model-select-menu .select__item.is-secondary-active {
+  background: color-mix(in srgb, var(--bg-elevated) 72%, transparent);
+  border-color: var(--border);
+  color: var(--fg-strong);
+}
+
+.model-select-menu .select__item.is-secondary-active .select__item-head {
+  font-weight: 500;
+}
+
+.model-select-menu .select__item.is-disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.model-select-menu .select__item.is-danger {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  color: var(--danger-fg);
+}
+
+.model-select-menu .select__item.is-danger .select__item-head,
+.model-select-menu .select__item.is-danger .select__item-desc {
+  color: var(--danger-fg);
 }
 
 .model-select-menu .select__item.is-active .select__item-head {

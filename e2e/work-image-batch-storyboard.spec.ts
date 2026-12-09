@@ -592,6 +592,10 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await showCanvas(w)
     await expect(tiles(w, 'image')).toHaveCount(1)
     const baseline = await nodeId(originalNode(w, base.items[0]))
+    const baselineBox = await originalNode(w, base.items[0]).evaluate(node => ({
+      x: parseFloat(getComputedStyle(node).left), y: parseFloat(getComputedStyle(node).top),
+      width: parseFloat(getComputedStyle(node).width)
+    }))
     stage = '一个用户回合的三帧：画布立即占位、分帧推进并复用刚完成的实际原件'
     await send(w, requests.sequence)
     await wire('sequence', 1, [source('seed', 1)])
@@ -616,6 +620,9 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     const slots = [] as { id: string; xy: { x: number; y: number } }[]
     for (const n of [1, 2, 3])
       slots.push({ id: await nodeId(place(w, n)), xy: await position(place(w, n)) })
+    expect(await position(originalNode(w, base.items[0]))).toEqual({ x: baselineBox.x, y: baselineBox.y })
+    expect(slots[0].xy.x).toBe(baselineBox.x + baselineBox.width + 72)
+    expect(slots[0].xy.y).toBe(baselineBox.y)
     await selectFrame(
       w,
       place(w, 1),
@@ -779,6 +786,10 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(place(w, 2, 'failed')).toContainText(/失败|未能/)
     await expect(place(w, 3, 'skipped')).toBeVisible()
     await shot(w, '04-partial-success')
+    // Fitting the whole board is an explicit user action; automatic placement never moves the camera
+    // away from a selected card just to expose a newly completed result.
+    await blank(w)
+    await board(w).getByRole('button', { name: '适应全部', exact: true }).click()
     // Terminal failed/skipped frames can be removed via card button or context menu, and undone.
     await place(w, 2, 'failed').click({ position: { x: 12, y: 16 } })
     await place(w, 2, 'failed').getByRole('button', { name: '从画布移除', exact: true }).click()

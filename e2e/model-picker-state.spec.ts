@@ -3,6 +3,12 @@ import { expect, test } from '@playwright/test'
 import type { EngineModel } from '../src/renderer/src/core/engine/models'
 import { resolveSessionComposerModel } from '../src/renderer/src/features/conversation/shared/session-model-store'
 import { resolveSubmissionModel, selectionValue, UnavailableSessionModelError } from '../src/renderer/src/core/engine/model-selection'
+import {
+  UnavailableMediaDelegateError,
+  composerMediaScopeKey,
+  resolveComposerMediaCandidate,
+  resolveExplicitMediaDelegate
+} from '../src/renderer/src/core/engine/image-delegate'
 import { modelPickerHint, modelPickerPresentation } from '../src/renderer/src/features/models/model-picker-state'
 
 const model = (id: string, modelId: string, provider = 'openai'): EngineModel => ({
@@ -88,5 +94,153 @@ test.describe('模型选择器状态', () => {
     expect(presentation.selectedValue).toBe('gateway-record')
     expect(selectionValue(gateway)).toBe('gateway-record')
     expect(presentation.label).toBe('gpt-6.2-sol')
+  })
+
+  test('媒体委派显式选择只匹配精确连接 ID，不静默回退且区分禁用/坏密钥/不支持工具调用', () => {
+    const videoA: EngineModel = {
+      ...model('vid-a', 'veo-3', 'fal'),
+      modelKind: 'video',
+      mediaConfig: { protocol: 'fal-queue', operation: 'image-to-video' }
+    }
+    const videoB: EngineModel = {
+      ...model('vid-b', 'veo-3', 'fal'),
+      modelKind: 'video',
+      mediaConfig: { protocol: 'fal-queue', operation: 'text-to-video' }
+    }
+    const tts: EngineModel = {
+      ...model('tts-a', 'eleven-v3', 'elevenlabs'),
+      modelKind: 'audio',
+      mediaConfig: { protocol: 'elevenlabs-tts', operation: 'text-to-speech' }
+    }
+    const music: EngineModel = {
+      ...model('music-a', 'minimax-music', 'fal'),
+      modelKind: 'audio',
+      mediaConfig: { protocol: 'fal-queue', operation: 'text-to-music' }
+    }
+    const stt: EngineModel = {
+      ...model('stt-a', 'whisper-1', 'openai'),
+      modelKind: 'audio',
+      mediaConfig: { protocol: 'openai-audio-transcription', operation: 'audio-transcription' }
+    }
+    const catalog = { models: [videoA, videoB, tts, music, stt], loaded: true }
+    const settings = {
+      videoDelegates: { src: videoA.id },
+      audioTtsDelegates: { src: tts.id },
+      audioMusicDelegates: { src: music.id }
+    }
+
+    // Follow settings default resolves default video connection.
+    expect(resolveComposerMediaCandidate({
+      slot: 'video',
+      selection: { kind: 'default' },
+      settings,
+      source: 'src',
+      catalog,
+      isImageMainModel: false,
+      canCallTools: true
+    })).toEqual({ mode: 'default', model: videoA })
+
+    // Explicit connection ID selects videoB without changing settings default.
+    expect(resolveComposerMediaCandidate({
+      slot: 'video',
+      selection: { kind: 'explicit', connectionId: videoB.id },
+      settings,
+      source: 'src',
+      catalog,
+      isImageMainModel: false,
+      canCallTools: true
+    })).toEqual({ mode: 'explicit', model: videoB })
+
+    // Explicit opt-out suppresses media delegation even when default exists.
+    expect(resolveComposerMediaCandidate({
+      slot: 'video',
+      selection: { kind: 'off' },
+      settings,
+      source: 'src',
+      catalog,
+      isImageMainModel: false,
+      canCallTools: true
+    })).toEqual({ mode: 'off' })
+
+    // Music connection cannot satisfy TTS slot and never silently falls back to tts-a.
+    expect(resolveExplicitMediaDelegate('audio-tts', music.id, catalog).reason).toBe('wrong-slot')
+    expect(() => resolveComposerMediaCandidate({
+      slot: 'audio-tts',
+      selection: { kind: 'explicit', connectionId: music.id },
+      settings,
+      source: 'src',
+      catalog,
+      isImageMainModel: false,
+      canCallTools: true
+    })).toThrow(UnavailableMediaDelegateError)
+
+    // Missing, disabled, or credential-unavailable explicit connection throws instead of falling back.
+    expect(() => resolveComposerMediaCandidate({
+      slot: 'video',
+      selection: { kind: 'explicit', connectionId: 'vid-deleted' },
+      settings,
+      source: 'src',
+      catalog,
+      isImageMainModel: false,
+      canCallTools: true
+    })).toThrow(/视频模型已不可用/)
+
+    const disabledVideoB: EngineModel = { ...videoB, isEnabled: false }
+    expect(() => resolveComposerMediaCandidate({
+      slot: 'video',
+      selection: { kind: 'explicit', connectionId: videoB.id },
+      settings,
+      source: 'src',
+      catalog: { models: [videoA, disabledVideoB], loaded: true },
+      isImageMainModel: false,
+      canCallTools: true
+    })).toThrow(/已停用/)
+
+    const brokenMusic: EngineModel = { ...music, credentialStatus: 'unavailable' }
+    expect(() => resolveComposerMediaCandidate({
+      slot: 'audio-music',
+      selection: { kind: 'explicit', connectionId: music.id },
+      settings,
+      source: 'src',
+      catalog: { models: [brokenMusic], loaded: true },
+      isImageMainModel: false,
+      canCallTools: true
+    })).toThrow(/密钥需要更新/)
+
+    // Chat model with toolCalling=false omits default delegates but fails fast for explicit choice.
+    expect(resolveComposerMediaCandidate({
+      slot: 'video',
+      selection: { kind: 'default' },
+      settings,
+      source: 'src',
+      catalog,
+      isImageMainModel: false,
+      canCallTools: false
+    })).toEqual({ mode: 'omitted' })
+    expect(() => resolveComposerMediaCandidate({
+      slot: 'video',
+      selection: { kind: 'explicit', connectionId: videoB.id },
+      settings,
+      source: 'src',
+      catalog,
+      isImageMainModel: false,
+      canCallTools: false
+    })).toThrow(/不支持工具调用/)
+
+    // Direct image generation omits media delegation without throwing even when explicit choice exists.
+    expect(resolveComposerMediaCandidate({
+      slot: 'video',
+      selection: { kind: 'explicit', connectionId: videoB.id },
+      settings,
+      source: 'src',
+      catalog,
+      isImageMainModel: true,
+      canCallTools: undefined
+    })).toEqual({ mode: 'omitted' })
+
+    // Scope key isolates engine epoch, source, session and workspace.
+    expect(composerMediaScopeKey(1, 'src', 'task:a', '/ws/a')).not.toBe(composerMediaScopeKey(2, 'src', 'task:a', '/ws/a'))
+    expect(composerMediaScopeKey(1, 'src', 'task:a', '/ws/a')).not.toBe(composerMediaScopeKey(1, 'src', 'task:b', '/ws/a'))
+    expect(composerMediaScopeKey(1, 'src', 'task:a', '/ws/a')).not.toBe(composerMediaScopeKey(1, 'src', 'task:a', '/ws/b'))
   })
 })

@@ -1027,6 +1027,15 @@ for (const appearance of ['light', 'dark'] as const) for (const width of [1440, 
     const firstChoice = question.getByRole('radio', { name: /^项目说明/ })
     const secondChoice = question.getByRole('radio', { name: /^演示文稿/ })
     await expect(firstChoice).toHaveAccessibleName(/先完成可阅读的项目背景、目标与使用说明。/)
+    const optionCopy = firstChoice.locator('..').locator('.work-question__option-copy')
+    await expect(optionCopy).toHaveCSS('display', 'grid')
+    const copyLayout = await optionCopy.evaluate(element => {
+      const title = element.querySelector('strong')!.getBoundingClientRect()
+      const description = element.querySelector('small')!.getBoundingClientRect()
+      const radio = element.parentElement!.querySelector('input')!.getBoundingClientRect()
+      return { descriptionBelowTitle: description.top >= title.bottom, radioAlignsTitle: Math.abs(radio.top + radio.height / 2 - title.top - title.height / 2) < 1 }
+    })
+    expect(copyLayout).toEqual({ descriptionBelowTitle: true, radioAlignsTitle: true })
     await expect(question.getByRole('textbox')).toHaveCount(0)
     await firstChoice.focus(); await firstChoice.press('Space')
     await expect(firstChoice).toBeChecked(); await expect(secondChoice).not.toBeChecked()
@@ -1119,8 +1128,31 @@ test('单组自由提问无需导航，换行保留且仅提交按钮发送回�
   await expect(question.getByRole('button', { name: '下一题', exact: true })).toHaveCount(0)
   const input = question.getByRole('textbox', { name: `补充回答：${singleQuestion}`, exact: true })
   await expect(input).toHaveJSProperty('tagName', 'TEXTAREA')
+  const initialHeight = (await input.boundingBox())!.height
   await input.fill('   '); await expect(submit).toBeDisabled()
+  await input.fill('第一行\n第二行\n第三行')
+  await expect.poll(async () => (await input.boundingBox())!.height).toBeGreaterThan(initialHeight * 2)
+  await input.fill('第一行\n第二行\n第三行\n第四行\n第五行\n第六行')
+  const inputMetrics = await input.evaluate(element => {
+    const style = getComputedStyle(element)
+    return {
+      height: element.getBoundingClientRect().height,
+      fourLines: parseFloat(style.lineHeight) * 4 + parseFloat(style.paddingTop)
+        + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth)
+        + parseFloat(style.borderBottomWidth),
+      scrollable: element.scrollHeight > element.clientHeight,
+      overflowY: style.overflowY
+    }
+  })
+  expect(Math.abs(inputMetrics.height - inputMetrics.fourLines)).toBeLessThanOrEqual(1)
+  expect(inputMetrics.scrollable).toBe(true)
+  expect(inputMetrics.overflowY).toBe('auto')
+  const stop = footerDock().getByRole('button', { name: '停止任务', exact: true })
+  const [submitBounds, stopBounds] = await Promise.all([submit.boundingBox(), stop.boundingBox()])
+  expect(Math.abs(submitBounds!.width - stopBounds!.width)).toBeLessThanOrEqual(1)
+  expect(Math.abs(submitBounds!.x + submitBounds!.width - stopBounds!.x - stopBounds!.width)).toBeLessThanOrEqual(1)
   await input.fill('保留完整来源'); await input.press('End'); await input.press('Enter'); await input.pressSequentially('需要可编辑文件')
+  await expect.poll(async () => (await input.boundingBox())!.height).toBeLessThan(initialHeight * 2)
   await expect(input).toHaveValue('保留完整来源\n需要可编辑文件')
   await expect(submit).toBeEnabled(); expectUntouched()
   await shot('single-question-free-text')
@@ -1275,6 +1307,22 @@ test('多项待处理请求使用分段胶囊分页器切换，且多题提问�
   await expect(firstTab).toHaveAttribute('aria-pressed', 'true')
   await expect(secondTab).toHaveAttribute('aria-pressed', 'false')
   await expect(card()).toHaveCount(1)
+  const stop = footerDock().getByRole('button', { name: '停止任务', exact: true })
+  const expectAlignedAction = async (action: import('@playwright/test').Locator): Promise<void> => {
+    const [actionBounds, stopBounds] = await Promise.all([action.boundingBox(), stop.boundingBox()])
+    expect(Math.abs(actionBounds!.width - stopBounds!.width)).toBeLessThanOrEqual(1)
+    expect(Math.abs(actionBounds!.x + actionBounds!.width - stopBounds!.x - stopBounds!.width)).toBeLessThanOrEqual(1)
+  }
+  await expectAlignedAction(card().getByRole('button', { name: '允许执行', exact: true }))
+  const stopAlignment = await stop.evaluate(element => {
+    const button = element.getBoundingClientRect()
+    const icon = element.querySelector('svg')!.getBoundingClientRect()
+    return {
+      centeredVertically: Math.abs(icon.y + icon.height / 2 - button.y - button.height / 2) <= 1,
+      justification: getComputedStyle(element).justifyContent
+    }
+  })
+  expect(stopAlignment).toEqual({ centeredVertically: true, justification: 'center' })
   await shot('multi-pending-pager-permission')
 
   await secondTab.click()
@@ -1287,6 +1335,7 @@ test('多项待处理请求使用分段胶囊分页器切换，且多题提问�
   await questionCard().getByRole('button', { name: '下一题', exact: true }).click()
   await expect(questionTab('验收')).toHaveAttribute('aria-pressed', 'true')
   await questionCard().getByRole('radio', { name: /^只跑单测/ }).click()
+  await expectAlignedAction(questionCard().getByRole('button', { name: '提交回复', exact: true }))
 
   const secondPending = current!.pending[1]
   expectedDecision = '界面层,只跑单测'

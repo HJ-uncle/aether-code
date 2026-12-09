@@ -894,9 +894,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   }, [board, imageMeasures])
 
   const onMediaMeta = useCallback((node: CanvasMedia, meta: MediaMeta): void => {
-    if (node.mediaKind === 'video' && meta.width && meta.height) {
-      board.fitVisualAspect(node.id, meta.width, meta.height)
-    }
+    if (node.mediaKind === 'video' && meta.width && meta.height) board.fitVisualAspect(node.id, meta.width, meta.height)
     const key = mediaItemKey(node)
     setMediaMeta(previous => {
       const curr = previous[key]

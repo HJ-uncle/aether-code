@@ -4,11 +4,75 @@ import {
   isAudioTranscriptionModel,
   isAudioTtsModel,
   isImageModel,
-  isVideoModel
+  isVideoModel,
+  type ImageEngineFeature
 } from '../../../../shared/model-kind'
 import type { EngineModel } from './models'
 
 export type MediaDelegateSlot = 'image' | 'video' | 'audio-tts' | 'audio-transcription' | 'audio-music'
+export type ComposerMediaDelegateSlot = 'video' | 'audio-tts' | 'audio-music'
+export const COMPOSER_MEDIA_DELEGATE_SLOTS: readonly ComposerMediaDelegateSlot[] = ['video', 'audio-tts', 'audio-music']
+
+export type ComposerMediaSlotSelection =
+  | { kind: 'default' }
+  | { kind: 'explicit'; connectionId: string }
+  | { kind: 'off' }
+
+export type ComposerMediaSelections = Partial<Record<ComposerMediaDelegateSlot, ComposerMediaSlotSelection>>
+
+export const COMPOSER_MEDIA_SLOT_LABELS: Record<ComposerMediaDelegateSlot, string> = {
+  video: '视频',
+  'audio-tts': '配音',
+  'audio-music': '音乐'
+}
+
+export const MEDIA_DELEGATE_ENGINE_FEATURE: Record<MediaDelegateSlot, ImageEngineFeature> = {
+  image: 'delegatedImageGeneration',
+  video: 'delegatedVideoGeneration',
+  'audio-tts': 'delegatedAudioGeneration',
+  'audio-transcription': 'delegatedAudioTranscription',
+  'audio-music': 'delegatedAudioMusicGeneration'
+}
+
+export type MediaDelegateFailureReason =
+  | 'loading'
+  | 'missing'
+  | 'disabled'
+  | 'credential'
+  | 'wrong-slot'
+  | 'tool-calling-unsupported'
+  | 'engine-unsupported'
+
+export function mediaDelegateErrorMessage(slot: ComposerMediaDelegateSlot, reason: MediaDelegateFailureReason): string {
+  const label = COMPOSER_MEDIA_SLOT_LABELS[slot]
+  switch (reason) {
+    case 'loading':
+      return `模型列表尚未就绪，暂时无法确认当前${label}模型连接，请稍后重试。草稿已保留。`
+    case 'missing':
+      return `当前会话选择的${label}模型已不可用。请在输入栏模型菜单中重新选择，或切回「跟随设置默认」/「本轮不使用」。草稿已保留。`
+    case 'disabled':
+      return `当前会话选择的${label}模型已停用。请在模型设置中启用，或在输入栏模型菜单中切换其他连接。草稿已保留。`
+    case 'credential':
+      return `当前会话选择的${label}模型密钥需要更新。请在模型设置中修复，或在输入栏模型菜单中切换其他连接。草稿已保留。`
+    case 'wrong-slot':
+      return `当前会话选择的连接已不再属于${label}模型。请在输入栏模型菜单中重新选择，或切回「跟随设置默认」。草稿已保留。`
+    case 'tool-calling-unsupported':
+      return `当前对话模型不支持工具调用，无法使用本会话指定的${label}模型。请切换支持工具调用的对话模型，或在模型菜单中改回「跟随设置默认」/「本轮不使用」。草稿已保留。`
+    case 'engine-unsupported':
+      return `当前引擎不支持在对话中调用${label}生成工具。请更新配套引擎，或在模型菜单中改回「跟随设置默认」/「本轮不使用」。草稿已保留。`
+  }
+}
+
+export class UnavailableMediaDelegateError extends Error {
+  readonly slot: ComposerMediaDelegateSlot
+  readonly reason: MediaDelegateFailureReason
+  constructor(slot: ComposerMediaDelegateSlot, reason: MediaDelegateFailureReason, message?: string) {
+    super(message ?? mediaDelegateErrorMessage(slot, reason))
+    this.slot = slot
+    this.reason = reason
+  }
+}
+
 export type MediaDelegateSettingsKey =
   | 'imageDelegates'
   | 'videoDelegates'
@@ -265,3 +329,79 @@ export function resolveAudioMusicDelegate<T extends MediaCandidate>(
 ): T | undefined {
   return resolveMediaDelegate('audio-music', settings, source, models)
 }
+
+export function isComposerMediaDelegateSlot(slot: MediaDelegateSlot | null): slot is ComposerMediaDelegateSlot {
+  return slot === 'video' || slot === 'audio-tts' || slot === 'audio-music'
+}
+
+export function composerMediaSelectionOf(
+  selections: ComposerMediaSelections | undefined,
+  slot: ComposerMediaDelegateSlot
+): ComposerMediaSlotSelection {
+  const entry = selections?.[slot]
+  if (!entry) return { kind: 'default' }
+  if (entry.kind === 'off') return { kind: 'off' }
+  if (entry.kind === 'explicit' && entry.connectionId.trim()) {
+    return { kind: 'explicit', connectionId: entry.connectionId.trim() }
+  }
+  return { kind: 'default' }
+}
+
+export interface ExplicitMediaDelegateLookup<T extends MediaCandidate> {
+  model?: T
+  matched?: T
+  reason?: Exclude<MediaDelegateFailureReason, 'tool-calling-unsupported' | 'engine-unsupported'>
+}
+
+/** Explicit session media overrides must match the exact connection ID without silently switching to another connection. */
+export function resolveExplicitMediaDelegate<T extends MediaCandidate>(
+  slot: ComposerMediaDelegateSlot,
+  connectionId: string,
+  catalog: { models: readonly T[]; loaded: boolean }
+): ExplicitMediaDelegateLookup<T> {
+  const trimmed = connectionId.trim()
+  if (!trimmed) return { reason: 'missing' }
+  const matched = catalog.models.find(model => model.id === trimmed)
+  if (!matched) return { reason: catalog.loaded ? 'missing' : 'loading' }
+  if (!matchesMediaSlot(matched, slot)) return { matched, reason: 'wrong-slot' }
+  if (matched.credentialStatus === 'unavailable') return { matched, reason: 'credential' }
+  if (matched.isEnabled === false) return { matched, reason: 'disabled' }
+  return { model: matched, matched }
+}
+
+export type ComposerMediaCandidateResult<T extends MediaCandidate> =
+  | { mode: 'explicit'; model: T }
+  | { mode: 'default'; model?: T }
+  | { mode: 'off' | 'omitted' }
+
+export function resolveComposerMediaCandidate<T extends MediaCandidate>(params: {
+  slot: ComposerMediaDelegateSlot
+  selection: ComposerMediaSlotSelection
+  settings: MediaDelegatePreference
+  source: string
+  catalog: { models: readonly T[]; loaded: boolean }
+  isImageMainModel: boolean
+  canCallTools: boolean | undefined
+}): ComposerMediaCandidateResult<T> {
+  const { slot, selection, settings, source, catalog, isImageMainModel, canCallTools } = params
+  if (isImageMainModel) return { mode: 'omitted' }
+  if (selection.kind === 'off') return { mode: 'off' }
+  if (selection.kind === 'explicit') {
+    if (canCallTools === false) throw new UnavailableMediaDelegateError(slot, 'tool-calling-unsupported')
+    const lookup = resolveExplicitMediaDelegate(slot, selection.connectionId, catalog)
+    if (!lookup.model) throw new UnavailableMediaDelegateError(slot, lookup.reason ?? 'missing')
+    return { mode: 'explicit', model: lookup.model }
+  }
+  if (canCallTools === false) return { mode: 'omitted' }
+  return { mode: 'default', model: resolveMediaDelegate(slot, settings, source, catalog.models) }
+}
+
+export function composerMediaScopeKey(
+  epoch: number,
+  source: string,
+  sessionId: string | null | undefined,
+  canonicalWorkspaceKey: string
+): string {
+  return JSON.stringify([epoch, source, sessionId || 'home', canonicalWorkspaceKey])
+}
+

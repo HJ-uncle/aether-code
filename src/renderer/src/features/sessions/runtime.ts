@@ -7,15 +7,21 @@ import { useChat, type ChatAttachment, type ChatMessage, type ChatSendAdmission,
 import { attachmentSha256 } from '@renderer/core/engine/chat-send-request'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
-import { INVALID_IMAGE_EDIT_BASE, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageRequestRequirement } from '@shared/model-kind'
+import { INVALID_IMAGE_EDIT_BASE, imageFeatureUnavailable, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageEngineFeature, type ImageRequestRequirement } from '@shared/model-kind'
 import {
-  resolveAudioMusicDelegate,
+  MEDIA_DELEGATE_ENGINE_FEATURE,
+  UnavailableMediaDelegateError,
+  composerMediaScopeKey,
+  composerMediaSelectionOf,
   resolveAudioTranscriptionDelegate,
-  resolveAudioTtsDelegate,
+  resolveComposerMediaCandidate,
   resolveImageDelegate,
-  resolveVideoDelegate
+  type ComposerMediaDelegateSlot,
+  type ComposerMediaSelections,
+  type ComposerMediaSlotSelection
 } from '@renderer/core/engine/image-delegate'
 import {
+  ImageHostCapabilityError,
   canOfferAudioMusicDelegation,
   canOfferAudioTranscriptionDelegation,
   canOfferAudioTtsDelegation,
@@ -23,6 +29,7 @@ import {
   canOfferVideoDelegation,
   requireImageFeature
 } from '@renderer/core/engine/model-settings-request'
+import type { EngineModel } from '@renderer/core/engine/models'
 import { imageRequestRequirement, queueModelSelection, requestModelFields, resolveCatalogModel, resolveSubmissionModel, resolveUtilityChatModel } from '@renderer/core/engine/model-selection'
 import { restoreChatSnapshot, type ChatRecoverySnapshot } from '@renderer/core/engine/chat-recovery'
 import {
@@ -235,6 +242,52 @@ export function useSessionController() {
   const agentId = activeTask ? activeTask.agentId ?? '' : state.homeAgentId
   const agentIdentity = useSessionAgentIdentity(agentId, engineReady)
   const securitySessionId = activeId ?? state.homeSessionId ?? null
+  const activeWorkspacePath = activeTask ? activeTask.workspacePath : state.homeWorkspacePath
+  const activeWorkspaceKey = activeWorkspacePath ? sessionWorkspacePathKey(activeWorkspacePath) : ''
+  const mediaSessionToken = activeId ? `task:${activeId}` : 'home'
+  const currentMediaScopeKey = composerMediaScopeKey(epoch, source, mediaSessionToken, activeWorkspaceKey)
+  const [mediaSelectionsByScope, setMediaSelectionsByScope] = useState<Map<string, ComposerMediaSelections>>(() => new Map())
+  const mediaSelectionsRef = useRef(mediaSelectionsByScope)
+  mediaSelectionsRef.current = mediaSelectionsByScope
+  const updateMediaSelections = useCallback((updater: (previous: Map<string, ComposerMediaSelections>) => Map<string, ComposerMediaSelections>): void => {
+    setMediaSelectionsByScope(previous => {
+      const next = updater(previous)
+      mediaSelectionsRef.current = next
+      return next
+    })
+  }, [])
+  const mediaDelegates = mediaSelectionsByScope.get(currentMediaScopeKey) ?? {}
+  const setMediaDelegate = useCallback((slot: ComposerMediaDelegateSlot, selection: ComposerMediaSlotSelection): void => {
+    if (epoch !== getEngineSource() || source !== getEngineStorageKey()) return
+    const latest = getSessionState(source)
+    const latestTask = activeId ? latest.tasks.find(item => item.id === activeId) : undefined
+    const wsPath = activeId ? latestTask?.workspacePath : latest.homeWorkspacePath
+    const wsKey = wsPath ? sessionWorkspacePathKey(wsPath) : ''
+    const scope = composerMediaScopeKey(epoch, source, activeId ? `task:${activeId}` : 'home', wsKey)
+    updateMediaSelections(previous => {
+      const current = previous.get(scope) ?? {}
+      const nextEntry: ComposerMediaSelections = { ...current }
+      if (selection.kind === 'default') delete nextEntry[slot]
+      else nextEntry[slot] = selection
+      const next = new Map(previous)
+      if (Object.keys(nextEntry).length === 0) next.delete(scope)
+      else next.set(scope, nextEntry)
+      return next
+    })
+  }, [activeId, epoch, source, updateMediaSelections])
+  useEffect(() => {
+    // Discard in-memory media delegate overrides from previous engine epochs so switching engines/accounts starts clean.
+    updateMediaSelections(previous => {
+      const prefix = `[${epoch},`
+      let changed = false
+      const next = new Map<string, ComposerMediaSelections>()
+      for (const [key, value] of previous.entries()) {
+        if (key.startsWith(prefix)) next.set(key, value)
+        else changed = true
+      }
+      return changed ? next : previous
+    })
+  }, [epoch, updateMediaSelections])
   const [thinkingSelection, setThinkingSelection] = useState<{ source: string; id: string; mode: SessionThinkingMode } | null>(null)
   const thinkingFor = (id: string): SessionThinkingMode =>
     thinkingSelection?.source === source && thinkingSelection.id === id ? thinkingSelection.mode : loadSessionThinkingMode(id, source) ?? settings.thinkingMode
@@ -448,23 +501,68 @@ export function useSessionController() {
       const reference = activeRun ? resolveCatalogModel(catalog, explicit || inherited)
         : resolveSubmissionModel(catalog, explicit, inherited, requiredModelKind, requiredImageHostModel)
       const canCallTools = reference.model?.resolvedCapabilities?.toolCalling ?? reference.model?.capabilities?.toolCalling
-      const canDelegateMedia = !activeRun && reference.model?.modelKind !== 'image' && canCallTools !== false
+      const isImageMainModel = reference.model?.modelKind === 'image'
+      const canDelegateMedia = !activeRun && !isImageMainModel && canCallTools !== false
       const imageCandidate = canDelegateMedia
         ? resolveImageDelegate({ imageDelegates: settings.imageDelegates }, source, catalog.models) : undefined
-      const videoCandidate = canDelegateMedia
-        ? resolveVideoDelegate({ videoDelegates: settings.videoDelegates }, source, catalog.models) : undefined
-      const ttsCandidate = canDelegateMedia
-        ? resolveAudioTtsDelegate({ audioTtsDelegates: settings.audioTtsDelegates }, source, catalog.models) : undefined
       const sttCandidate = canDelegateMedia
         ? resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: settings.audioTranscriptionDelegates }, source, catalog.models) : undefined
-      const musicCandidate = canDelegateMedia
-        ? resolveAudioMusicDelegate({ audioMusicDelegates: settings.audioMusicDelegates }, source, catalog.models) : undefined
+      const taskMediaScope = composerMediaScopeKey(
+        epoch,
+        source,
+        `task:${task.id}`,
+        task.workspacePath ? sessionWorkspacePathKey(task.workspacePath) : ''
+      )
+      const taskMediaSelections = mediaSelectionsRef.current.get(taskMediaScope)
+      const mediaSettings = {
+        videoDelegates: settings.videoDelegates,
+        audioTtsDelegates: settings.audioTtsDelegates,
+        audioMusicDelegates: settings.audioMusicDelegates
+      }
+      const resolveSlotCandidate = (slot: ComposerMediaDelegateSlot) =>
+        activeRun
+          ? ({ mode: 'omitted' } as const)
+          : resolveComposerMediaCandidate({
+              slot,
+              selection: composerMediaSelectionOf(taskMediaSelections, slot),
+              settings: mediaSettings,
+              source,
+              catalog,
+              isImageMainModel,
+              canCallTools
+            })
+      const videoCandidate = resolveSlotCandidate('video')
+      const ttsCandidate = resolveSlotCandidate('audio-tts')
+      const musicCandidate = resolveSlotCandidate('audio-music')
+      const checkMediaCandidate = async (
+        slot: ComposerMediaDelegateSlot,
+        candidate: ReturnType<typeof resolveSlotCandidate>,
+        canOffer: (sourceEpoch: number) => Promise<boolean>
+      ): Promise<EngineModel | undefined> => {
+        if (candidate.mode === 'explicit') {
+          const feature: ImageEngineFeature = MEDIA_DELEGATE_ENGINE_FEATURE[slot]
+          try {
+            await requireImageFeature(feature, epoch)
+          } catch (cause) {
+            if (cause instanceof ImageHostCapabilityError) {
+              const isUnsupported = cause.message === imageFeatureUnavailable[feature]
+              throw new UnavailableMediaDelegateError(slot, 'engine-unsupported', isUnsupported ? undefined : cause.message)
+            }
+            throw cause
+          }
+          return candidate.model
+        }
+        if (candidate.mode === 'default' && candidate.model) {
+          return (await canOffer(epoch)) ? candidate.model : undefined
+        }
+        return undefined
+      }
       const [delegate, videoDelegate, ttsDelegate, sttDelegate, musicDelegate] = await Promise.all([
         imageCandidate ? canOfferImageDelegation(epoch).then(ok => ok ? imageCandidate : undefined) : Promise.resolve(undefined),
-        videoCandidate ? canOfferVideoDelegation(epoch).then(ok => ok ? videoCandidate : undefined) : Promise.resolve(undefined),
-        ttsCandidate ? canOfferAudioTtsDelegation(epoch).then(ok => ok ? ttsCandidate : undefined) : Promise.resolve(undefined),
+        checkMediaCandidate('video', videoCandidate, canOfferVideoDelegation),
+        checkMediaCandidate('audio-tts', ttsCandidate, canOfferAudioTtsDelegation),
         sttCandidate ? canOfferAudioTranscriptionDelegation(epoch).then(ok => ok ? sttCandidate : undefined) : Promise.resolve(undefined),
-        musicCandidate ? canOfferAudioMusicDelegation(epoch).then(ok => ok ? musicCandidate : undefined) : Promise.resolve(undefined),
+        checkMediaCandidate('audio-music', musicCandidate, canOfferAudioMusicDelegation)
       ])
       return {
         sessionId: task.id,
@@ -977,7 +1075,51 @@ export function useSessionController() {
       }
       const current = getSessionState(source)
       const fromHome = text !== undefined
-      const initialModel = fromHome ? resolveSubmissionModel(getModelState(), current.homeModelId, settings.lastModelId).value
+      const targetWorkspacePath = projectPath ?? current.homeWorkspacePath
+      const homeWorkspaceKey = current.homeWorkspacePath ? sessionWorkspacePathKey(current.homeWorkspacePath) : ''
+      const targetWorkspaceKey = targetWorkspacePath ? sessionWorkspacePathKey(targetWorkspacePath) : ''
+      const homeMediaScope = composerMediaScopeKey(epoch, source, 'home', homeWorkspaceKey)
+      const homeMediaSelections = fromHome && homeWorkspaceKey === targetWorkspaceKey
+        ? mediaSelectionsRef.current.get(homeMediaScope)
+        : undefined
+      const catalog = getModelState()
+      const submissionReference = fromHome ? resolveSubmissionModel(catalog, current.homeModelId, settings.lastModelId) : undefined
+      if (fromHome && homeMediaSelections && catalog.loaded) {
+        const isImageMainModel = submissionReference?.model?.modelKind === 'image'
+        const canCallTools = submissionReference?.model?.resolvedCapabilities?.toolCalling ?? submissionReference?.model?.capabilities?.toolCalling
+        const mediaSettings = {
+          videoDelegates: settings.videoDelegates,
+          audioTtsDelegates: settings.audioTtsDelegates,
+          audioMusicDelegates: settings.audioMusicDelegates
+        }
+        const explicitSlots: ComposerMediaDelegateSlot[] = []
+        for (const slot of ['video', 'audio-tts', 'audio-music'] as const) {
+          const candidate = resolveComposerMediaCandidate({
+            slot,
+            selection: composerMediaSelectionOf(homeMediaSelections, slot),
+            settings: mediaSettings,
+            source,
+            catalog,
+            isImageMainModel,
+            canCallTools
+          })
+          if (candidate.mode === 'explicit') explicitSlots.push(slot)
+        }
+        await Promise.all(explicitSlots.map(async slot => {
+          const feature: ImageEngineFeature = MEDIA_DELEGATE_ENGINE_FEATURE[slot]
+          try {
+            await requireImageFeature(feature, epoch)
+          } catch (cause) {
+            if (cause instanceof ImageHostCapabilityError) {
+              const isUnsupported = cause.message === imageFeatureUnavailable[feature]
+              throw new UnavailableMediaDelegateError(slot, 'engine-unsupported', isUnsupported ? undefined : cause.message)
+            }
+            throw cause
+          }
+        }))
+        assertEngineSource(epoch)
+      }
+      const initialModel = fromHome ? submissionReference!.value
         : current.homeModelId || canonicalModelId(settings.lastModelId)
       const draft = text ?? ''
       const id = (fromHome ? current.homeSessionId : null) ?? 'work-' + crypto.randomUUID()
@@ -991,7 +1133,7 @@ export function useSessionController() {
         createdAt: now,
         updatedAt: now,
         // A null selection belongs to this session’s scratch directory, including on remote engines.
-        workspacePath: projectPath ?? current.homeWorkspacePath,
+        workspacePath: targetWorkspacePath,
         modelId: initialModel,
         attachments: fromHome ? current.homeAttachments : [],
         sources: fromHome ? current.homeSources : [],
@@ -999,6 +1141,19 @@ export function useSessionController() {
         mentions,
         resources: fromHome ? current.homeResources : { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] },
         archived: false
+      }
+      if (fromHome) {
+        const taskMediaScope = composerMediaScopeKey(epoch, source, `task:${id}`, targetWorkspaceKey)
+        updateMediaSelections(previous => {
+          if (!previous.has(homeMediaScope)) return previous
+          const next = new Map(previous)
+          const handedOff = next.get(homeMediaScope)
+          next.delete(homeMediaScope)
+          if (handedOff && homeWorkspaceKey === targetWorkspaceKey && Object.keys(handedOff).length > 0) {
+            next.set(taskMediaScope, handedOff)
+          }
+          return next
+        })
       }
       if (fromHome && (hasNonResourceContent({ text: draft, mentions }) || draftAttachments(task.attachments, task.sources, mentions).length))
         pendingStart.current = { source, id, text: draft, mentions }
@@ -1010,7 +1165,7 @@ export function useSessionController() {
       }))
       return id
     },
-    [source, epoch, settings.lastModelId, canonicalModelId]
+    [source, epoch, settings.lastModelId, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, canonicalModelId, updateMediaSelections]
   )
 
   const createProjectTask = useCallback(async (path: string): Promise<string | undefined> => {
@@ -1193,6 +1348,16 @@ export function useSessionController() {
       setSelectedModel(previous => previous?.source === source && previous.id === id ? null : previous)
       setNextModel(previous => previous?.source === source && previous.taskId === id ? null : previous)
       setThinkingSelection(previous => previous?.source === source && previous.id === id ? null : previous)
+      updateMediaSelections(previous => {
+        const prefix = JSON.stringify([epoch, source, `task:${id}`]).slice(0, -1) + ','
+        let changed = false
+        const next = new Map<string, ComposerMediaSelections>()
+        for (const [entryKey, value] of previous.entries()) {
+          if (entryKey.startsWith(prefix)) changed = true
+          else next.set(entryKey, value)
+        }
+        return changed ? next : previous
+      })
       if (epoch === getEngineSource() && source === getEngineStorageKey()) {
         invalidateHistoryRuntimeCache(id)
         removeSessionMeta(id)
@@ -2325,6 +2490,9 @@ export function useSessionController() {
     pickerModelId: resolvedModelId,
     defaultModelId: followsEngineDefault ? '' : canonicalModelId(settings.lastModelId || agentIdentity.model),
     defaultModelSource: followsEngineDefault ? undefined : settings.lastModelId ? '客户端默认' : agentIdentity.model ? 'Agent 配置' : undefined,
+    mediaDelegates,
+    setMediaDelegate,
+    mediaScopeKey: currentMediaScopeKey,
     models,
     messages,
     commandJobs: restored || previewReady ? chat.commandJobs.filter(job => job.sessionId === activeId) : [],

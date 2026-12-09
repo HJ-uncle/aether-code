@@ -313,8 +313,8 @@
   gap: 6px;
 }
 .work-question--docked .work-question__options--pills {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 .work-question--docked .work-question__option {
@@ -328,14 +328,12 @@
     background-color var(--duration-fast) var(--ease-out);
 }
 .work-question--docked .work-question__options--pills .work-question__option {
-  align-items: center;
+  align-items: flex-start;
   padding: 5px 11px;
 }
 .work-question--docked .work-question__options--pills .work-question__option-copy {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 1px 6px;
+  display: grid;
+  gap: 1px;
 }
 .work-question--docked .work-question__options--pills .work-question__option small {
   font-size: 11px;
@@ -366,7 +364,7 @@
   background: var(--bg-elevated);
 }
 .work-question--docked .work-question__options--pills .work-question__option input {
-  margin-top: 0;
+  margin-top: 2px;
 }
 .work-question--docked .work-question__option input:checked {
   border-color: var(--accent);
@@ -423,6 +421,13 @@
 .work-question--docked .work-question__footer {
   padding: 2px 14px 10px;
   border-top: 0;
+}
+.work-question--docked .work-question__footer .work-permission__decisions > .btn--primary:last-child {
+  box-sizing: border-box;
+  flex: 0 0 82px;
+  width: 82px;
+  min-width: 82px;
+  padding-inline: 8px;
 }
 .work-question--docked .work-question__footer .btn {
   height: 27px;

@@ -17,6 +17,7 @@ import {
 } from '@renderer/features/conversation/shared/context-presentation'
 import { DEFAULT_CONTEXT_WINDOW_BUDGET } from '@renderer/core/engine/models'
 import { IMAGE_REFERENCE_ACCEPT, INVALID_IMAGE_EDIT_BASE, imageDraftProblem, isImageModel, isImageReferenceMime } from '@shared/model-kind'
+import { UnavailableMediaDelegateError } from '@renderer/core/engine/image-delegate'
 import { resolveCatalogModel, UnavailableSessionModelError } from '@renderer/core/engine/model-selection'
 import { ModelPicker } from '@renderer/features/models/ModelPicker'
 import { preserveMentions, userMessageDraft } from '@renderer/features/conversation/shared/mention-context'
@@ -280,7 +281,7 @@ function ComposerView({
         ? controller.createTask(draft, mentionsRef.current)
         : controller.send(draft, mentionsRef.current)
     ).catch((cause: unknown) => {
-      if (cause instanceof UnavailableSessionModelError) toast.info(cause.message)
+      if (cause instanceof UnavailableSessionModelError || cause instanceof UnavailableMediaDelegateError) toast.info(cause.message)
       else if (ipcErrorMessage(cause).includes('The private workspace root or its parent cannot be selected')) {
         toast.info('这个目录用于存放会话，不能用作项目工作区。请选择项目文件夹，或清除工作区选择后再发送。草稿已保留。')
       } else {
@@ -624,10 +625,12 @@ function ComposerView({
               ) : null}
               <ModelPicker
                 active={true}
-                scopeKey={controller.activeTask?.id ?? 'home'}
+                scopeKey={controller.mediaScopeKey}
                 ariaLabel="使用的模型"
                 value={queueIntent ? controller.nextQueueModelId : controller.pickerModelId}
                 defaultModelId={controller.defaultModelId}
+                mediaSelections={controller.mediaDelegates}
+                onMediaChange={controller.setMediaDelegate}
                 onChange={queueIntent ? controller.setNextQueueModel : controller.setModel}
                 disabled={
                   !controller.ready ||

@@ -150,6 +150,19 @@ test('the same running model remains eligible when its queued connection referen
   expect(queuedRootFollowupLimitation({
     ...entry, envelope: { ...entry.envelope, utilityModel: 'another-utility' }
   }, { catalog, run: { modelId: connection.modelId, requestConfig: { utilityModel: 'running-utility' } } })).toContain('独立选择模型')
+  // Video/audio media delegate changes require next-turn dispatch; matching refs stay eligible.
+  expect(queuedRootFollowupLimitation({
+    ...entry, envelope: { ...entry.envelope, videoGenerationModelRef: 'video-b' }
+  }, { catalog, run: { modelId: connection.modelId, requestConfig: { videoGenerationModelRef: 'video-b' } } })).toBe('')
+  expect(queuedRootFollowupLimitation({
+    ...entry, envelope: { ...entry.envelope, videoGenerationModelRef: 'video-b' }
+  }, { catalog, run: { modelId: connection.modelId, requestConfig: { videoGenerationModelRef: 'video-a' } } })).toContain('独立选择模型')
+  expect(queuedRootFollowupLimitation({
+    ...entry, envelope: { ...entry.envelope, audioMusicModelRef: 'music-b' }
+  }, { catalog, run: { modelId: connection.modelId, requestConfig: { audioMusicModelRef: 'music-a' } } })).toContain('独立选择模型')
+  expect(queuedRootFollowupLimitation({
+    ...entry, envelope: { ...entry.envelope, audioTtsModelRef: undefined }
+  }, { catalog, run: { modelId: connection.modelId, requestConfig: { audioTtsModelRef: 'tts-a' } } })).toContain('独立选择模型')
 })
 
 for (const toolkitMode of ['absent', 'inherit'] as const) {

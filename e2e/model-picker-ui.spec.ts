@@ -352,5 +352,106 @@ test.describe.serial('模型选择器', () => {
         await closePicker()
       }
     }
+    await setWindow(1440, 960)
+  })
+
+  test('已配置视频和音频模型时展示独立分组，切换仅作用于对应媒体而不改变对话模型', async () => {
+    const videoI2v: EngineModel = {
+      ...model('video-i2v', 'minimax-h3-image-to-video', 'MiniMax 图生视频', 'fal'),
+      modelKind: 'video',
+      mediaConfig: { protocol: 'fal-queue', operation: 'image-to-video', aspectRatio: '16:9', resolution: '720p', duration: '6s' }
+    }
+    const videoT2v: EngineModel = {
+      ...model('video-t2v', 'veo-3-t2v', 'Veo 文生视频', 'fal'),
+      modelKind: 'video',
+      mediaConfig: { protocol: 'fal-queue', operation: 'text-to-video', aspectRatio: '16:9', resolution: '1080p', duration: '8s' }
+    }
+    const ttsModel: EngineModel = {
+      ...model('audio-tts-1', 'eleven-multilingual-v2', 'ElevenLabs 配音', 'elevenlabs'),
+      modelKind: 'audio',
+      mediaConfig: { protocol: 'elevenlabs-tts', operation: 'text-to-speech', voiceId: 'Rachel', outputFormat: 'mp3_44100_128' }
+    }
+    const musicModel: EngineModel = {
+      ...model('audio-music-1', 'minimax-music-3', 'MiniMax 音乐', 'fal'),
+      modelKind: 'audio',
+      mediaConfig: { protocol: 'fal-queue', operation: 'text-to-music', duration: '30s' }
+    }
+    const sttModel: EngineModel = {
+      ...model('audio-stt-1', 'whisper-1', 'Whisper 转写', 'openai'),
+      modelKind: 'audio',
+      mediaConfig: { protocol: 'openai-audio-transcription', operation: 'audio-transcription' }
+    }
+    catalog = [...configuredModels, videoI2v, videoT2v, ttsModel, musicModel, sttModel]
+    const settings = await manageModels('work')
+    await settings.getByRole('button', { name: '刷新', exact: true }).click()
+    await expect(settings.locator('.settings-view--models')).toContainText('MiniMax 图生视频')
+    await closeSettings('work')
+
+    const trigger = await openPicker('work')
+    // Ensure main chat model is selected first.
+    await menu().getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true }).click()
+    await expect(trigger.locator('.select__value')).toHaveText('深度推理')
+    await expect.poll(() => selection(sessionId)).toEqual({ modelId: alphaConnection, anchorRunId: `root-${sessionId}` })
+
+    await openPicker('work')
+    const videoGroup = menu().getByRole('group', { name: '视频模型', exact: true })
+    const ttsGroup = menu().getByRole('group', { name: '音频模型 · 配音', exact: true })
+    const musicGroup = menu().getByRole('group', { name: '音频模型 · 音乐', exact: true })
+    await expect(videoGroup).toBeVisible()
+    await expect(ttsGroup).toBeVisible()
+    await expect(musicGroup).toBeVisible()
+    // Transcription must not appear in composer model picker.
+    await expect(menu()).not.toContainText('Whisper 转写')
+    // Video items show their declared operation.
+    await expect(videoGroup).toContainText('图生视频 · 需首帧')
+    await expect(videoGroup).toContainText('文生视频')
+    // Follow-default is selected initially for each media group, while only primary chat model has aria-current="true".
+    await expect(menu().locator('.select__item[aria-current="true"]')).toHaveCount(1)
+    await expect(videoGroup.locator('.select__item[data-media-selected="true"]')).toContainText('跟随设置默认')
+    await expect(ttsGroup.locator('.select__item[data-media-selected="true"]')).toContainText('跟随设置默认')
+    await expect(musicGroup.locator('.select__item[data-media-selected="true"]')).toContainText('跟随设置默认')
+
+    // Hover a video item to confirm detail tooltip shows media facts.
+    const veoOption = videoGroup.getByRole('menuitem', { name: /Veo 文生视频/ })
+    await veoOption.hover()
+    const videoInfo = detail('Veo 文生视频')
+    await expect(videoInfo).toBeVisible()
+    await expect(videoInfo).toContainText('仅本会话视频生成，不改对话模型')
+
+    // Select Veo video model: primary trigger and persisted chat selection stay unchanged.
+    await veoOption.click()
+    await expect(menu()).toHaveCount(0)
+    await expect(trigger.locator('.select__value')).toHaveText('深度推理')
+    await expect.poll(() => selection(sessionId)).toEqual({ modelId: alphaConnection, anchorRunId: `root-${sessionId}` })
+
+    // Reopen and select music model + opt out TTS; verify all three slots are independent.
+    await openPicker('work')
+    await expect(videoGroup.locator('.select__item[data-media-selected="true"]')).toContainText('Veo 文生视频')
+    await musicGroup.getByRole('menuitem', { name: '音频模型 · 音乐 MiniMax 音乐 fal.ai', exact: true }).click()
+    await expect(trigger.locator('.select__value')).toHaveText('深度推理')
+
+    await openPicker('work')
+    await ttsGroup.getByRole('menuitem', { name: /本轮不使用/ }).click()
+    await expect(trigger.locator('.select__value')).toHaveText('深度推理')
+
+    await openPicker('work')
+    await expect(menu().locator('.select__item[aria-current="true"]')).toHaveCount(1)
+    await expect(menu().getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true })).toHaveAttribute('aria-current', 'true')
+    await expect(videoGroup.locator('.select__item[data-media-selected="true"]')).toContainText('Veo 文生视频')
+    await expect(musicGroup.locator('.select__item[data-media-selected="true"]')).toContainText('MiniMax 音乐')
+    await expect(ttsGroup.locator('.select__item[data-media-selected="true"]')).toContainText('本轮不使用')
+
+    // Disabling the explicitly selected video connection surfaces an inline unavailable marker without reverting to default.
+    catalog = [...configuredModels, videoI2v, { ...videoT2v, isEnabled: false }, ttsModel, musicModel, sttModel]
+    await closePicker()
+    const settingsAfterDisable = await manageModels('work')
+    await settingsAfterDisable.getByRole('button', { name: '刷新', exact: true }).click()
+    await closeSettings('work')
+    await openPicker('work')
+    const brokenVideoRow = videoGroup.locator('.select__item[data-media-selected="true"]')
+    await expect(brokenVideoRow).toContainText('Veo 文生视频')
+    await expect(brokenVideoRow).toContainText('已停用')
+    await expect(brokenVideoRow).toBeDisabled()
+    await closePicker()
   })
 })

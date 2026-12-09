@@ -108,7 +108,7 @@
 
 <h3 id="composer-controls">工具栏控件、对话偏好与 <code>/</code>、<code>@</code> 引用</h3>
 <ul>
-  <li><strong>模型选择器与安全模式</strong>：输入栏工具栏提供模型选择器（切换对话模型或图像模型）与权限下拉框（显示「安全模式 / 标准模式 / 完全访问」，详见 <a href="config-security.html">安全模式与策略规则</a>）。切至图像模型时，工具栏自动隐藏权限下拉框、「对话偏好」齿轮与「AI 润色」。</li>
+  <li><strong>模型选择器与安全模式</strong>：输入栏工具栏提供模型选择器（主分区切换对话模型或图像模型；已配置视频、配音或音乐模型时，下方同步显示独立分组，仅覆盖本会话对应媒体生成而不改变主对话模型，排入「下一轮」队列时会冻结当时所选连接）与权限下拉框（显示「安全模式 / 标准模式 / 完全访问」，详见 <a href="config-security.html">安全模式与策略规则</a>）。切至图像模型时，工具栏自动隐藏权限下拉框、「对话偏好」齿轮与「AI 润色」。</li>
   <li><strong>「对话偏好」弹窗</strong>：对话模式下点齿轮图标打开，内含 5 项控件——<strong>「本会话记忆」</strong>（三态下拉：本会话开启 / 本会话关闭 / 恢复默认）、<strong>「思考档位」</strong>（<code>Off</code> / <code>Low</code> / <code>High</code> / <code>Max</code>）、<strong>「显示思考」</strong>开关、<strong>「代码索引」</strong>状态/建库按钮（建索引 / 索引中… / 已建立 / 重试 / 重新读取）与<strong>「安全模式」</strong>下拉框（详见 <a href="config-workbench.html#session-overrides">会话级覆盖偏好</a>）。</li>
   <li><strong>输入 <code>/</code> 附加扩展资源</strong>：对话模式下键入 <code>/</code> 按顺序选择<strong>「技能」「MCP 服务」「知识库」</strong>附加到本轮（图像模式下禁用 <code>/</code>）。</li>
   <li><strong>输入 <code>@</code> 精准引用</strong>：对话模式下键入 <code>@</code> 覆盖 6 类候选——<strong>「当前附件」「历史图片」「文件与目录」「协作 Agent」「内置工具包」「插件工具包」</strong>（空关键词时文件默认展示前 3 条，输入关键词实时筛选；可用 <code>@agent</code> / <code>@智能体</code> 仅筛选协作 Agent）；图像模式下 <code>@</code> 仅展示图片候选（最多附 4 张参考图）。也可通过附件入口上传本地图片与文档。</li>

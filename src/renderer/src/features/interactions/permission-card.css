@@ -772,6 +772,13 @@
   gap: 8px 12px;
   border-top: 0;
 }
+.work-permission--docked .work-permission__footer .work-permission__decisions > .btn:last-child {
+  box-sizing: border-box;
+  flex: 0 0 82px;
+  width: 82px;
+  min-width: 82px;
+  padding-inline: 8px;
+}
 .work-permission--docked .work-permission__decisions > .btn {
   height: 27px;
   min-width: 64px;

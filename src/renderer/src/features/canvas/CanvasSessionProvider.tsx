@@ -16,6 +16,8 @@ import { openAppSettings } from '../settings/app-settings-navigation'
 import type { RootRun } from '@shared/root-run'
 import { canvasMediaTools, legacyImagePrompt } from './legacy-image-prompts'
 import { type CanvasBoard, CanvasPublicationHistory, sessionCanvasBoard } from './canvas-board'
+import { listMediaAssets, listMediaJobs, type MediaAssetRecord, type MediaJobRecord } from '@renderer/core/engine/media'
+
 
 interface CanvasActions {
   board: CanvasBoard
@@ -50,8 +52,21 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
   }, [board, source])
   const publicationHistory = useMemo(() => board && sessionId ? new CanvasPublicationHistory(sessionId) : null, [board, sessionId, source])
   const seenPlans = useMemo(() => new Map<string, number>(), [board])
+  const [referencesReady, setReferencesReady] = useState<CanvasBoard | null>(null)
+  useEffect(() => {
+    if (!board || !sessionId || !controller.historyReady || !current()) return
+    let active = true
+    const jobs = listMediaJobs(sessionId).catch((error: unknown): MediaJobRecord[] => { console.warn('画布未能读取媒体作业，使用同轮落位。', error); return [] })
+    const assets = listMediaAssets(sessionId).catch((error: unknown): MediaAssetRecord[] => { console.warn('画布未能读取媒体资产，使用同轮落位。', error); return [] })
+    void Promise.all([jobs, assets]).then(([jobRecords, assetRecords]) => {
+      if (!active || !current()) return
+      board.syncMediaReferences(canvasMediaTools(controller.messages, sessionId), jobRecords, assetRecords)
+      setReferencesReady(board)
+    })
+    return () => { active = false }
+  }, [board, sessionId, controller.historyReady, controller.messages, current])
   useLayoutEffect(() => {
-    if (!board || !publicationHistory || !controller.historyReady || !current() || !sessionId) return
+    if (!board || referencesReady !== board || !publicationHistory || !controller.historyReady || !current() || !sessionId) return
     const runs = new Map<string, RootRun>()
     for (const message of controller.messages) {
       const run = message.run
@@ -61,7 +76,7 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
     board.syncMediaTools(canvasMediaTools(controller.messages, sessionId))
     if (publicationHistory.observe(controller.messages)) board.syncPublications(publicationHistory)
     for (const run of runs.values()) if (run.imageBatch && seenPlans.get(run.runId) !== run.version) {
-      board.syncFrames(run.runId, run.imageBatch, run.status !== 'running' && run.status !== 'waiting'); seenPlans.set(run.runId, run.version)
+      board.syncFrames(run.runId, run.imageBatch, run.status !== 'running' && run.status !== 'waiting', run.turnId); seenPlans.set(run.runId, run.version)
     }
     for (const message of controller.messages) {
       const r = message.finalResult
@@ -71,7 +86,7 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
         if (prompt) board.rememberPrompt(r, item, prompt)
       }
     }
-  }, [board, publicationHistory, seenPlans, sessionId, current, controller.historyReady, controller.messages])
+  }, [board, publicationHistory, seenPlans, sessionId, current, referencesReady, controller.historyReady, controller.messages])
   const { loaded, loading, error: catalogError, refresh } = useModels()
   const choices = useMemo(() => controller.models.filter(canDelegateImages), [controller.models])
   // A text model and an image gateway can share the same upstream slug. Only a saved connection ID is an image choice.

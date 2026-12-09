@@ -7,9 +7,32 @@ import {
   useSyncExternalStore,
   type JSX
 } from 'react'
-import { groupModelsByKind, isImageModel, modelKindOf } from '@shared/model-kind'
+import {
+  audioModelRole,
+  groupModelsByKind,
+  isAudioModel,
+  isImageModel,
+  isVideoModel,
+  modelKindOf,
+  type AudioMediaConfig,
+  type VideoMediaConfig,
+  type VideoOperation
+} from '@shared/model-kind'
+import { useApp } from '@renderer/core/app-context'
+import {
+  COMPOSER_MEDIA_DELEGATE_SLOTS,
+  canDelegateMediaSlot,
+  composerMediaSelectionOf,
+  isComposerMediaDelegateSlot,
+  mediaDelegateSlotOf,
+  resolveExplicitMediaDelegate,
+  resolveMediaDelegate,
+  type ComposerMediaDelegateSlot,
+  type ComposerMediaSelections,
+  type ComposerMediaSlotSelection
+} from '@renderer/core/engine/image-delegate'
 import { getModelState, useModels } from '@renderer/core/engine/model-store'
-import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
+import { getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { PROVIDERS, type EngineModel } from '@renderer/core/engine/models'
 import { Select, type SelectAction, type SelectOption } from '@renderer/ui/Select'
 import { ModelFormDialog } from './ModelFormDialog'
@@ -30,6 +53,9 @@ export interface ModelPickerProps {
   scopeKey?: string
   /** Only a model confirmed by the request controller belongs here, never models[0]. */
   defaultModelId?: string
+  /** Session-scoped media generation overrides; never alter the primary chat/image model. */
+  mediaSelections?: ComposerMediaSelections
+  onMediaChange?: (slot: ComposerMediaDelegateSlot, selection: ComposerMediaSlotSelection) => void
 }
 
 function displayName(model: EngineModel | undefined, fallback: string): string {
@@ -38,6 +64,26 @@ function displayName(model: EngineModel | undefined, fallback: string): string {
 
 function providerName(model: EngineModel): string {
   return PROVIDERS.find(provider => provider.value === model.provider)?.label || model.provider.trim() || '未提供供应商'
+}
+
+function compactProviderName(model: EngineModel): string {
+  const provider = providerName(model)
+  return provider.startsWith('gateway:') ? provider.slice('gateway:'.length) : provider
+}
+
+function videoOperationSummary(operation: VideoOperation | undefined): { short: string; detail: string } {
+  if (operation === 'text-to-video') return { short: '文生视频', detail: '文生视频（无需首帧）' }
+  if (operation === 'first-last-frame-to-video') return { short: '首尾帧生视频', detail: '首尾帧生视频（需要首尾帧）' }
+  return { short: '图生视频 · 需首帧', detail: '图生视频（需要首帧参考图）' }
+}
+
+const COMPOSER_MEDIA_GROUP_META: Record<
+  ComposerMediaDelegateSlot,
+  { group: string; activeHint: string; offDesc: string; slotNoun: string }
+> = {
+  video: { group: '视频模型', activeHint: '仅影响视频生成', offDesc: '不委派视频', slotNoun: '视频' },
+  'audio-tts': { group: '音频模型 · 配音', activeHint: '仅影响语音配音', offDesc: '不委派配音', slotNoun: '配音' },
+  'audio-music': { group: '音频模型 · 音乐', activeHint: '仅影响音乐生成', offDesc: '不委派音乐', slotNoun: '音乐' }
 }
 
 const CAPABILITY_LABELS = [
@@ -59,6 +105,37 @@ function ModelDetails({ model }: { model: EngineModel }): JSX.Element {
       {model.imageHostModel && <div><dt>调用模型</dt><dd>{model.imageHostModel}</dd></div>}
     </dl>
   </div>
+  if (isVideoModel(model)) {
+    const cfg = model.mediaConfig as VideoMediaConfig | null | undefined
+    const op = videoOperationSummary(cfg?.operation)
+    return <div className="model-picker-detail">
+      <div className="model-picker-detail__header"><strong>{displayName(model, model.modelId)}</strong><span>{providerName(model)}</span></div>
+      <dl className="model-picker-detail__facts">
+        <div><dt>用途</dt><dd>{op.detail}</dd></div>
+        <div><dt>视频模型 ID</dt><dd>{model.modelId}</dd></div>
+        {cfg?.aspectRatio ? <div><dt>画面比例</dt><dd>{cfg.aspectRatio}</dd></div> : null}
+        {cfg?.resolution ? <div><dt>分辨率</dt><dd>{cfg.resolution}</dd></div> : null}
+        {cfg?.duration ? <div><dt>默认时长</dt><dd>{cfg.duration}</dd></div> : null}
+        <div><dt>作用范围</dt><dd>仅本会话视频生成，不改对话模型</dd></div>
+      </dl>
+    </div>
+  }
+  if (isAudioModel(model)) {
+    const cfg = model.mediaConfig as AudioMediaConfig | null | undefined
+    const role = audioModelRole(model)
+    const purpose = role === 'music' ? '文生音乐 / 配乐' : role === 'transcription' ? '语音转写' : '文本配音（TTS）'
+    return <div className="model-picker-detail">
+      <div className="model-picker-detail__header"><strong>{displayName(model, model.modelId)}</strong><span>{providerName(model)}</span></div>
+      <dl className="model-picker-detail__facts">
+        <div><dt>用途</dt><dd>{purpose}</dd></div>
+        <div><dt>音频模型 ID</dt><dd>{model.modelId}</dd></div>
+        {role === 'tts' && cfg?.voiceId ? <div><dt>默认音色</dt><dd>{cfg.voiceId}</dd></div> : null}
+        {cfg?.duration ? <div><dt>默认时长</dt><dd>{cfg.duration}</dd></div> : null}
+        {cfg?.outputFormat ? <div><dt>输出格式</dt><dd>{cfg.outputFormat}</dd></div> : null}
+        <div><dt>作用范围</dt><dd>{role === 'music' ? '仅本会话音乐生成，不改对话模型' : '仅本会话语音配音，不改对话模型'}</dd></div>
+      </dl>
+    </div>
+  }
   const capabilities = { ...model.capabilities, ...model.resolvedCapabilities }
   const configuredWindow = positiveNumber(capabilities.contextWindow)
   const effectiveWindow = positiveNumber(model.effectiveContextWindow)
@@ -98,10 +175,14 @@ export function ModelPicker({
   ariaLabel = '选择模型',
   active = true,
   scopeKey = '',
-  defaultModelId
+  defaultModelId,
+  mediaSelections,
+  onMediaChange
 }: ModelPickerProps): JSX.Element {
+  const { settings } = useApp()
   const { models, loading, error, loaded, refresh } = useModels()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
+  const storageKey = getEngineStorageKey()
   const [adding, setAdding] = useState(false)
   const scope = `${source}:${active}:${scopeKey}`
   const [scopeGeneration, setScopeGeneration] = useState(0)
@@ -121,26 +202,121 @@ export function ModelPicker({
 
   const { missingSelection, needsCredential, needsSelection, displayedModel, selectedValue, label, selectedDescription } =
     modelPickerPresentation(models, value, defaultModelId, loaded)
-  const { options, selectableCount } = useMemo(() => {
-    // Video and audio models run inside canvas media nodes and must not be mixed into the chat composer picker.
+  const isImageMainModel = Boolean(displayedModel && isImageModel(displayedModel))
+  const { options, selectableCount, needsRepairCount } = useMemo(() => {
     const selectable = models.filter(model => isSelectableModel(model) && (modelKindOf(model) === 'chat' || modelKindOf(model) === 'image'))
     const groups = groupModelsByKind(selectable)
-    const options: SelectOption[] = groups.flatMap(group => group.models.map(model => {
-      const value = selectionValue(model, models)
-      const label = displayName(model, model.modelId)
+    const primaryOptions: SelectOption[] = groups.flatMap(group => group.models.map(model => {
+      const optionValue = selectionValue(model, models)
+      const optionLabel = displayName(model, model.modelId)
       const provider = providerName(model)
       return {
         group: group.label,
-        value,
-        label,
-        description: provider.startsWith('gateway:') ? provider.slice('gateway:'.length) : provider,
-        accessibleLabel: `${label} ${provider}`,
+        value: optionValue,
+        label: optionLabel,
+        description: compactProviderName(model),
+        accessibleLabel: `${optionLabel} ${provider}`,
         detail: <ModelDetails model={model} />,
-        detailLabel: `${label}详情`
+        detailLabel: `${optionLabel}详情`
       }
     }))
-    return { options, selectableCount: selectable.length }
-  }, [models])
+
+    const mediaOptions: SelectOption[] = []
+    if (onMediaChange) {
+      const mediaSettings = {
+        videoDelegates: settings.videoDelegates,
+        audioTtsDelegates: settings.audioTtsDelegates,
+        audioMusicDelegates: settings.audioMusicDelegates
+      }
+      for (const slot of COMPOSER_MEDIA_DELEGATE_SLOTS) {
+        const slotModels = models.filter(model => canDelegateMediaSlot(model, slot))
+        const selection = composerMediaSelectionOf(mediaSelections, slot)
+        if (!slotModels.length && selection.kind === 'default') continue
+        const meta = COMPOSER_MEDIA_GROUP_META[slot]
+        const groupHint = isImageMainModel ? '切回对话模型后生效' : meta.activeHint
+        const defaultDelegate = resolveMediaDelegate(slot, mediaSettings, storageKey, models)
+        const defaultDesc = defaultDelegate ? displayName(defaultDelegate, defaultDelegate.modelId) : '未配置可用默认'
+        mediaOptions.push({
+          group: meta.group,
+          groupHint,
+          value: `media:${slot}:default`,
+          label: '跟随设置默认',
+          description: defaultDesc,
+          accessibleLabel: `${meta.group} 跟随设置默认 ${defaultDesc}`,
+          secondary: true,
+          selected: selection.kind === 'default',
+          onSelect: () => onMediaChange(slot, { kind: 'default' })
+        })
+
+        if (selection.kind === 'explicit') {
+          const lookup = resolveExplicitMediaDelegate(slot, selection.connectionId, { models, loaded })
+          if (!lookup.model) {
+            const brokenName = lookup.matched ? displayName(lookup.matched, lookup.matched.modelId) : '原已选连接'
+            const statusText = lookup.reason === 'disabled'
+              ? '已停用'
+              : lookup.reason === 'credential'
+                ? '密钥需更新'
+                : lookup.reason === 'wrong-slot'
+                  ? '用途已变更'
+                  : '已不可用'
+            mediaOptions.push({
+              group: meta.group,
+              groupHint,
+              value: `media:${slot}:invalid:${selection.connectionId}`,
+              label: brokenName,
+              description: statusText,
+              accessibleLabel: `${meta.group} ${brokenName} ${statusText}`,
+              secondary: true,
+              selected: true,
+              disabled: true,
+              tone: 'danger'
+            })
+          }
+        }
+
+        for (const model of slotModels) {
+          const optionLabel = displayName(model, model.modelId)
+          const provider = compactProviderName(model)
+          const opSummary = slot === 'video'
+            ? videoOperationSummary((model.mediaConfig as VideoMediaConfig | null | undefined)?.operation).short
+            : provider
+          const accessibleDetail = slot === 'video' ? `${opSummary} ${providerName(model)}` : providerName(model)
+          mediaOptions.push({
+            group: meta.group,
+            groupHint,
+            value: `media:${slot}:${model.id}`,
+            label: optionLabel,
+            description: opSummary,
+            accessibleLabel: `${meta.group} ${optionLabel} ${accessibleDetail}`,
+            secondary: true,
+            selected: selection.kind === 'explicit' && selection.connectionId === model.id,
+            onSelect: () => onMediaChange(slot, { kind: 'explicit', connectionId: model.id }),
+            detail: <ModelDetails model={model} />,
+            detailLabel: `${optionLabel}详情`
+          })
+        }
+
+        mediaOptions.push({
+          group: meta.group,
+          groupHint,
+          value: `media:${slot}:off`,
+          label: '本轮不使用',
+          description: meta.offDesc,
+          accessibleLabel: `${meta.group} 本轮不使用 ${meta.offDesc}`,
+          secondary: true,
+          selected: selection.kind === 'off',
+          onSelect: () => onMediaChange(slot, { kind: 'off' })
+        })
+      }
+    }
+
+    const unavailableCount = models.filter(model => !isSelectableModel(model)).length
+    return {
+      options: [...primaryOptions, ...mediaOptions],
+      selectableCount: selectable.length,
+      needsRepairCount: unavailableCount
+    }
+  }, [models, loaded, onMediaChange, mediaSelections, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, storageKey, isImageMainModel])
 
   const handleOpen = useCallback(
     (open: boolean): void => {
@@ -164,7 +340,7 @@ export function ModelPicker({
     { id: 'add', label: '添加模型…', icon: 'plus', onSelect: () => setAdding(true) },
     { id: 'manage', label: '管理模型…', icon: 'settings', onSelect: onManage }
   ]
-  const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectableCount, needsCredential, needsSelection, needsRepairCount: models.length - selectableCount })
+  const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectableCount, needsCredential, needsSelection, needsRepairCount })
 
   return (
     <>
@@ -176,8 +352,8 @@ export function ModelPicker({
         value={selectedValue}
         options={options}
         triggerLabel={error && !displayedModel ? '模型列表未就绪' : label}
-        triggerIcon={displayedModel && isImageModel(displayedModel) ? 'image' : undefined}
-        compactTriggerLabel={displayedModel && isImageModel(displayedModel) ? '出图' : '模型'}
+        triggerIcon={isImageMainModel ? 'image' : undefined}
+        compactTriggerLabel={isImageMainModel ? '出图' : '模型'}
         title={error && !displayedModel ? '暂时无法读取模型列表' : selectedDescription}
         ariaLabel={ariaLabel}
         placement="up"
@@ -193,12 +369,20 @@ export function ModelPicker({
         <ModelFormDialog
           onClose={() => setAdding(false)}
           onSaved={(model) => {
+            if (!active || liveScope.current !== scopeGeneration || source !== getEngineSource()) return
             const kind = modelKindOf(model)
-            if ((kind === 'chat' || kind === 'image') && active && liveScope.current === scopeGeneration && source === getEngineSource())
+            if (kind === 'chat' || kind === 'image') {
               onChange(selectionValue(model, getModelState().models))
+              return
+            }
+            const slot = mediaDelegateSlotOf(model)
+            if (onMediaChange && isComposerMediaDelegateSlot(slot) && canDelegateMediaSlot(model, slot)) {
+              onMediaChange(slot, { kind: 'explicit', connectionId: model.id })
+            }
           }}
         />
       ) : null}
     </>
   )
 }
+

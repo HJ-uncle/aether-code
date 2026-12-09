@@ -76,6 +76,7 @@ export const PRODUCT_SURFACE_GROUPS = [
     pages: ['models-overview', 'models-providers', 'multimedia', 'collaboration', 'learn', 'workflow'],
     files: [
       'frontend/src/shared/model-kind.ts',
+      'frontend/src/renderer/src/core/engine/image-delegate.ts',
       'frontend/src/renderer/src/features/sessions/task-title.ts',
       'engine/src/core/model-kind.ts',
       'engine/src/core/model-capabilities/index.ts',

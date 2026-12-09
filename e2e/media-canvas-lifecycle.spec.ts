@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 import { applyFinalResult } from '../src/renderer/src/core/engine/final-result'
 import { normalizeFinalResult, type FinalResult, type FinalResultItem } from '../src/shared/final-result'
 import type { RootRun } from '../src/shared/root-run'
+import type { MediaAssetRecord, MediaJobRecord } from '../src/renderer/src/core/engine/media'
 import type { ChatMessage, ToolActivity } from '../src/renderer/src/core/engine/useChat'
 import { CanvasBoard, CanvasPublicationHistory, MAX_CANVAS_NODES } from '../src/renderer/src/features/canvas/canvas-board'
 import { canvasMediaTools, mediaPublicationToolCallId } from '../src/renderer/src/features/canvas/legacy-image-prompts'
@@ -83,4 +84,66 @@ test('占位原位发布不占新槽，重复同步和刷新不恢复生成卡',
   restored.syncMediaTools(canvasMediaTools([message([{ ...audio, state: 'done' }], publication)], 'room'))
   restored.syncPublications(restoredHistory)
   expect(restored.snapshot().nodes).toEqual([published])
+})
+
+test('同轮混合媒体就近落位，晚到成品保留已消失的占位位置', () => {
+  const board = new CanvasBoard(new MemoryStorage(), 'engine', 'room'), history = new CanvasPublicationHistory('room')
+  const audio = tool('audio', 'generate_audio'), video = tool('video', 'generate_video')
+  const tools = canvasMediaTools([message([audio, video])], 'room')
+  board.syncMediaTools(tools)
+  const [audioFrame, videoFrame] = board.snapshot().nodes
+  expect(videoFrame.x).toBe(audioFrame.x + audioFrame.width + 20)
+  expect(videoFrame.y).toBe(audioFrame.y)
+  board.move(audioFrame.id, { x: 731, y: 411 })
+  const succeeded = { ...audio, state: 'done' as const }
+  history.observe([message([succeeded, video])])
+  board.syncMediaTools(canvasMediaTools([message([succeeded, video])], 'room'))
+  expect(board.snapshot().nodes.find(node => node.id === audioFrame.id)).toMatchObject({ state: 'succeeded' })
+  board.syncMediaTools([])
+  board.syncPublications(history)
+  expect(board.snapshot().nodes.map(node => node.id)).toEqual([videoFrame.id])
+  const activeTools = canvasMediaTools([message([succeeded, video])], 'room')
+  board.syncMediaTools(activeTools)
+  const publication = result([media('late', 'audio')], 4)
+  expect(mediaPublicationToolCallId(activeTools, publication, publication.items[0])).toBe('audio')
+  expect(history.observe([message([succeeded, video], publication)])).toBe(true)
+  expect([...history.values()]).toEqual([publication])
+  board.syncPublications(history)
+  const late = board.snapshot().nodes.find(node => node.kind === 'media')
+  expect(late).toMatchObject({ id: audioFrame.id, x: 731, y: 411, width: 320, height: 84 })
+  const before = board.snapshot().nodes.map(node => ({ ...node }))
+  board.syncPublications(history)
+  expect(board.snapshot().nodes).toEqual(before)
+})
+
+test('视频只有精确输入资产映射才靠近参考卡，否则退回同轮补位', () => {
+  const board = new CanvasBoard(new MemoryStorage(), 'engine', 'room')
+  const publication: FinalResult = { ...result([], 1), presentation: 'generated-image', incremental: undefined,
+    runId: 'source-run', turnId: 'source-turn', assistantMessageId: 'source-message', items: [{ ...media('source'), kind: 'image', mimeType: 'image/png' }] }
+  const history = new CanvasPublicationHistory('room')
+  history.observe([{ id: publication.assistantMessageId, finalResult: publication }])
+  board.syncPublications(history)
+  const reference = board.snapshot().nodes[0]
+  const video = { ...tool('video', 'generate_video'), result: JSON.stringify({ jobId: 'job' }) }
+  const audio = tool('audio', 'generate_audio')
+  const tools = canvasMediaTools([message([audio, video])], 'room')
+  const job: MediaJobRecord = { jobId: 'job', tenantId: 't', sessionId: 'room', kind: 'video', operation: 'image-to-video',
+    status: 'polling', idempotencyKey: 'key', requestDigest: 'digest', createdAt: 1, updatedAt: 2,
+    snapshot: { modelRecordId: 'm', modelId: 'model', provider: 'p', modelUpdatedAt: 1, baseUrl: 'http://localhost', protocol: 'p', operation: 'image-to-video', params: {},
+      inputs: [{ port: 'first_frame', assetId: 'imported', sha256: 'a'.repeat(64), mimeType: 'image/png', name: 'source.png' }] } }
+  const asset: MediaAssetRecord = { assetId: 'imported', tenantId: 't', sessionId: 'room', kind: 'image', role: 'imported', name: 'source.png', mimeType: 'image/png', sizeBytes: 44,
+    sha256: 'a'.repeat(64), sourceResultRunId: publication.runId, sourceResultAssetId: publication.items[0].assetId, createdAt: 1 }
+  board.syncMediaReferences(tools, [job], [asset])
+  board.syncMediaTools(tools)
+  const videoFrame = board.snapshot().nodes.find(node => node.kind === 'media-frame' && node.mediaKind === 'video')!
+  expect(videoFrame).toMatchObject({ x: reference.x, y: reference.y + reference.height + 20 })
+  board.syncMediaReferences(tools, [job], [])
+  board.syncPublications(history)
+  expect(board.snapshot().nodes).toContainEqual(videoFrame)
+
+  const unmapped = new CanvasBoard(new MemoryStorage(), 'engine', 'room')
+  unmapped.syncMediaReferences(tools, [job], [])
+  unmapped.syncMediaTools(tools)
+  const unmappedFrames = unmapped.snapshot().nodes
+  expect(unmappedFrames[1]).toMatchObject({ x: unmappedFrames[0].x + unmappedFrames[0].width + 20, y: unmappedFrames[0].y })
 })
