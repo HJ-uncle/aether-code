@@ -42,6 +42,9 @@ export interface ExtractOptions {
   /** 解压进度回调；每个普通文件写完后调用一次。 */
   onProgress?: (progress: ExtractProgress) => void
   limits?: ExtractLimits
+  signal?: AbortSignal
+  /** Allow a single leading "./" prefix (and "." root directory) emitted by `tar -C dir .`. */
+  allowDotPrefix?: boolean
 }
 
 function field(buf: Buffer, offset: number, size: number): string {
@@ -249,9 +252,9 @@ async function writeEntry(path: string, reader: ByteReader, size: number): Promi
   }
 }
 
-/** Extract a .tgz archive into targetDir, with path and resource-limit checks. */
-export async function extractTgz(
-  tgzPath: string,
+/** Extract an uncompressed tar byte stream into targetDir, with path and resource-limit checks. */
+export async function extractTarStream(
+  tarStream: AsyncIterable<Buffer>,
   targetDir: string,
   options: ExtractOptions = {}
 ): Promise<number> {
@@ -259,103 +262,126 @@ export async function extractTgz(
   const limits = { ...DEFAULT_LIMITS, ...(options.limits ?? {}) }
   if (Object.values(limits).some((limit) => !Number.isSafeInteger(limit) || limit < 0))
     throw new Error('invalid tar extraction limits')
+  options.signal?.throwIfAborted()
   await mkdir(root, { recursive: true })
   if ((await lstat(root)).isSymbolicLink())
     throw new Error('tar target directory is a symbolic link')
-  const gunzip = createGunzip()
-  const source = createReadStream(tgzPath)
-  source.on('error', (error) => gunzip.destroy(error))
-  source.pipe(gunzip)
-  const reader = new ByteReader(gunzip as AsyncIterable<Buffer>, limits.maxExpandedBytes)
+  const reader = new ByteReader(tarStream, limits.maxExpandedBytes)
   let files = 0
   let entries = 0
   let expanded = 0
   let longName: string | null = null
   let pax = new Map<string, string>()
   const globalPax = new Map<string, string>()
-  try {
-    while (true) {
-      const header = await reader.readExactly(BLOCK_SIZE)
-      if (!header) throw new Error('truncated tar header')
-      if (allZero(header)) {
-        const end = await reader.readExactly(BLOCK_SIZE)
-        if (!end || !allZero(end)) throw new Error('truncated tar end marker')
-        if (longName !== null || pax.size !== 0) throw new Error('orphaned tar metadata')
-        await reader.finish()
-        break
-      }
-      verifyChecksum(header)
-      const headerSize = numberField(header, SIZE_OFFSET, SIZE_SIZE)
-      const type = header.toString('ascii', TYPEFLAG_OFFSET, TYPEFLAG_OFFSET + 1) || '\0'
-      const dataSize = headerSize + ((BLOCK_SIZE - (headerSize % BLOCK_SIZE)) % BLOCK_SIZE)
-      if (dataSize < headerSize) throw new Error('invalid tar entry size')
-      entries++
-      if (entries > limits.maxEntries) throw new Error('tar archive has too many entries')
-      if (type === 'L') {
-        if (headerSize > limits.maxPaxBytes) throw new Error('tar long name is too large')
-        const data = await reader.readExactly(headerSize)
-        if (!data) throw new Error('truncated GNU long name')
-        await reader.discard(dataSize - headerSize)
-        longName = data.toString('utf8').replace(/\0+$/, '')
-        continue
-      }
-      if (type === 'x' || type === 'g') {
-        if (headerSize > limits.maxPaxBytes) throw new Error('pax header is too large')
-        const data = await reader.readExactly(headerSize)
-        if (!data) throw new Error('truncated pax header')
-        await reader.discard(dataSize - headerSize)
-        const parsed = parsePax(data)
-        if (type === 'g') for (const [key, value] of parsed) globalPax.set(key, value)
-        else for (const [key, value] of parsed) pax.set(key, value)
-        continue
-      }
-      if ('123467'.includes(type)) {
-        throw new Error(
-          `tar links and special files are not allowed: ${field(header, LINKNAME_OFFSET, LINKNAME_SIZE)}`
-        )
-      }
-      if (type !== '\0' && type !== '0' && type !== '5') {
-        throw new Error(`unsupported tar entry type: ${type}`)
-      }
-      const rawName = field(header, NAME_OFFSET, NAME_SIZE)
-      const prefix = field(header, PREFIX_OFFSET, PREFIX_SIZE)
-      const inherited = new Map([...globalPax, ...pax])
-      const rawEntryName =
-        inherited.get('path') ?? longName ?? (prefix ? `${prefix}/${rawName}` : rawName)
-      const name = validateEntryName(rawEntryName, type === '5')
-      const paxSize = inherited.get('size')
-      if (paxSize !== undefined && !/^[0-9]+$/.test(paxSize))
-        throw new Error('invalid pax entry size')
-      const size = paxSize !== undefined ? Number(paxSize) : headerSize
-      if (!Number.isSafeInteger(size) || size < 0) throw new Error('invalid pax entry size')
-      if (size > limits.maxFileBytes || expanded + size > limits.maxExpandedBytes)
-        throw new Error('tar archive exceeds extraction size limit')
-      const entryDataSize = size + ((BLOCK_SIZE - (size % BLOCK_SIZE)) % BLOCK_SIZE)
-      const target = resolve(root, name)
-      if (target !== root && !target.startsWith(root + sep))
-        throw new Error(`tar entry escapes target directory: ${name}`)
-      if (type === '5') {
-        if (size !== 0) throw new Error('directory tar entry has data')
-        await reader.discard(entryDataSize)
-        await ensureDirectory(root, target)
-      } else {
-        await ensureDirectory(root, dirname(target))
-        const existing = await lstat(target).catch(() => undefined)
-        if (existing?.isSymbolicLink() || existing?.isDirectory())
-          throw new Error(`tar target is not a regular file: ${name}`)
-        await writeEntry(target, reader, size)
-        await reader.discard(entryDataSize - size)
-        files++
-        expanded += size
-        options.onProgress?.({ files, bytes: expanded })
-      }
-      longName = null
-      pax = new Map()
+  while (true) {
+    options.signal?.throwIfAborted()
+    const header = await reader.readExactly(BLOCK_SIZE)
+    if (!header) throw new Error('truncated tar header')
+    if (allZero(header)) {
+      const end = await reader.readExactly(BLOCK_SIZE)
+      if (!end || !allZero(end)) throw new Error('truncated tar end marker')
+      if (longName !== null || pax.size !== 0) throw new Error('orphaned tar metadata')
+      await reader.finish()
+      break
     }
+    verifyChecksum(header)
+    const headerSize = numberField(header, SIZE_OFFSET, SIZE_SIZE)
+    const type = header.toString('ascii', TYPEFLAG_OFFSET, TYPEFLAG_OFFSET + 1) || '\0'
+    const dataSize = headerSize + ((BLOCK_SIZE - (headerSize % BLOCK_SIZE)) % BLOCK_SIZE)
+    if (dataSize < headerSize) throw new Error('invalid tar entry size')
+    entries++
+    if (entries > limits.maxEntries) throw new Error('tar archive has too many entries')
+    if (type === 'L') {
+      if (headerSize > limits.maxPaxBytes) throw new Error('tar long name is too large')
+      const data = await reader.readExactly(headerSize)
+      if (!data) throw new Error('truncated GNU long name')
+      await reader.discard(dataSize - headerSize)
+      longName = data.toString('utf8').replace(/\0+$/, '')
+      continue
+    }
+    if (type === 'x' || type === 'g') {
+      if (headerSize > limits.maxPaxBytes) throw new Error('pax header is too large')
+      const data = await reader.readExactly(headerSize)
+      if (!data) throw new Error('truncated pax header')
+      await reader.discard(dataSize - headerSize)
+      const parsed = parsePax(data)
+      if (type === 'g') for (const [key, value] of parsed) globalPax.set(key, value)
+      else for (const [key, value] of parsed) pax.set(key, value)
+      continue
+    }
+    if ('123467'.includes(type)) {
+      throw new Error(
+        `tar links and special files are not allowed: ${field(header, LINKNAME_OFFSET, LINKNAME_SIZE)}`
+      )
+    }
+    if (type !== '\0' && type !== '0' && type !== '5') {
+      throw new Error(`unsupported tar entry type: ${type}`)
+    }
+    const rawName = field(header, NAME_OFFSET, NAME_SIZE)
+    const prefix = field(header, PREFIX_OFFSET, PREFIX_SIZE)
+    const inherited = new Map([...globalPax, ...pax])
+    const rawEntryName =
+      inherited.get('path') ?? longName ?? (prefix ? `${prefix}/${rawName}` : rawName)
+    let candidateName = rawEntryName
+    if (options.allowDotPrefix) {
+      if ((candidateName === '.' || candidateName === './') && type === '5') {
+        const paxSize = inherited.get('size')
+        const size = paxSize !== undefined ? Number(paxSize) : headerSize
+        if (size !== 0) throw new Error('directory tar entry has data')
+        longName = null
+        pax = new Map()
+        continue
+      }
+      if (candidateName.startsWith('./')) candidateName = candidateName.slice(2)
+    }
+    const name = validateEntryName(candidateName, type === '5')
+    const paxSize = inherited.get('size')
+    if (paxSize !== undefined && !/^[0-9]+$/.test(paxSize))
+      throw new Error('invalid pax entry size')
+    const size = paxSize !== undefined ? Number(paxSize) : headerSize
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error('invalid pax entry size')
+    if (size > limits.maxFileBytes || expanded + size > limits.maxExpandedBytes)
+      throw new Error('tar archive exceeds extraction size limit')
+    const entryDataSize = size + ((BLOCK_SIZE - (size % BLOCK_SIZE)) % BLOCK_SIZE)
+    const target = resolve(root, name)
+    if (target !== root && !target.startsWith(root + sep))
+      throw new Error(`tar entry escapes target directory: ${name}`)
+    if (type === '5') {
+      if (size !== 0) throw new Error('directory tar entry has data')
+      await reader.discard(entryDataSize)
+      await ensureDirectory(root, target)
+    } else {
+      await ensureDirectory(root, dirname(target))
+      const existing = await lstat(target).catch(() => undefined)
+      if (existing?.isSymbolicLink() || existing?.isDirectory())
+        throw new Error(`tar target is not a regular file: ${name}`)
+      await writeEntry(target, reader, size)
+      await reader.discard(entryDataSize - size)
+      files++
+      expanded += size
+      options.onProgress?.({ files, bytes: expanded })
+    }
+    longName = null
+    pax = new Map()
+  }
+  return files
+}
+
+/** Extract a .tgz archive into targetDir, with path and resource-limit checks. */
+export async function extractTgz(
+  tgzPath: string,
+  targetDir: string,
+  options: ExtractOptions = {}
+): Promise<number> {
+  const gunzip = createGunzip()
+  const source = createReadStream(tgzPath)
+  source.on('error', (error) => gunzip.destroy(error))
+  source.pipe(gunzip)
+  try {
+    return await extractTarStream(gunzip as AsyncIterable<Buffer>, targetDir, options)
   } catch (error) {
     source.destroy()
     gunzip.destroy()
     throw error
   }
-  return files
 }

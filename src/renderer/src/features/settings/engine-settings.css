@@ -112,7 +112,24 @@
 .engine-status__hero { display: flex; align-items: center; gap: 13px; padding: 16px var(--engine-inset); }
 .engine-status__dot { flex: 0 0 9px; height: 9px; border-radius: var(--radius-round); background: var(--fg-faint); box-shadow: 0 0 0 3px var(--bg-active); }
 .engine-status__dot.is-ready { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.engine-status__dot.is-installing, .engine-status__dot.is-starting { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .engine-status__dot.is-error { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+.engine-status__install { display: grid; gap: 7px; padding: 0 var(--engine-inset) 14px; }
+.engine-status__install-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--fg); }
+.engine-status__install-message { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+.engine-status__install-percent { flex: none; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.engine-status__install-track { position: relative; height: 6px; overflow: hidden; border-radius: var(--radius-pill); background: var(--bg-active); }
+.engine-status__install-fill { height: 100%; border-radius: var(--radius-pill); background: var(--accent); transition: width var(--duration-normal) var(--ease-out); }
+.engine-status__install-fill.is-indeterminate { width: 35%; animation: engine-install-slide 1.2s var(--ease-out) infinite; }
+.engine-status__install-hint { margin: 0; color: var(--fg-muted); font-size: 11px; line-height: 1.45; }
+@keyframes engine-install-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(300%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .engine-status__install-fill { transition: none; }
+  .engine-status__install-fill.is-indeterminate { animation: none; width: 100%; opacity: 0.6; }
+}
 .engine-status__hero-copy, .engine-connection__option > span { display: grid; min-width: 0; gap: 3px; }
 .engine-status__hero-copy strong { color: var(--fg-strong); font-size: 15px; font-weight: 600; }
 .engine-status__hero-copy span { overflow: hidden; color: var(--fg-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }

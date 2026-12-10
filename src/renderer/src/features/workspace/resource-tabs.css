@@ -174,7 +174,7 @@
 .work-workspace-home__grid strong { overflow: hidden; font-size: 12px; font-weight: 500; line-height: 17px; text-overflow: ellipsis; white-space: nowrap; }
 .work-workspace-home__activity-list small,
 .work-workspace-home__grid small { overflow: hidden; color: var(--fg-muted); font-size: 11px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
-.work-workspace-home__activity-list em { flex: 0 0 auto; color: var(--fg-muted); font-size: 10px; font-style: normal; }
+.work-workspace-home__activity-list em { flex: 0 0 auto; color: var(--fg-muted); font-size: 10px; font-style: normal; white-space: nowrap; }
 .work-workspace-home__activity-summary { cursor: default; }
 .work-workspace-home__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .work-workspace-home__grid > button { min-height: 64px; border: 1px solid var(--border); background: var(--bg-elevated); }

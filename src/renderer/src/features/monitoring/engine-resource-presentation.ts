@@ -98,7 +98,10 @@ export function presentResourceHealth(
 ): { label: string; state: 'ok' | 'warning' | 'error' | 'unknown' } {
   if (snapshot.phase === 'error') return { label: '连接异常', state: 'error' }
   if (snapshot.phase !== 'ready')
-    return { label: snapshot.phase === 'starting' ? '正在启动' : '引擎未就绪', state: 'unknown' }
+    return {
+      label: snapshot.phase === 'installing' ? '正在初始化' : snapshot.phase === 'starting' ? '正在启动' : '引擎未就绪',
+      state: 'unknown'
+    }
   if (!diagnostics)
     return { label: failed ? '采样失败' : '正在采样', state: failed ? 'warning' : 'unknown' }
   const health = diagnostics.health

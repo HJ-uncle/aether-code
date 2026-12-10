@@ -419,6 +419,23 @@ async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'mo
   }
 }
 
+export async function ensureSubagentDirectory(parentSessionId: string, signal: AbortSignal): Promise<void> {
+  const source = getEngineSource(), generation = cacheGeneration
+  const current = (): boolean => !signal.aborted && source === getEngineSource() && generation === cacheGeneration
+  const previous = getSubagentDirectory(parentSessionId).directory
+  const pending = cycles.get(parentSessionId)
+  if (pending) await pending.promise.catch(() => {})
+  const directory = getSubagentDirectory(parentSessionId).directory
+  if (!current() || directory && directory !== previous) return
+  try {
+    await readSubagentDirectory(parentSessionId, 'head')
+  } catch {
+    if (!current()) return
+    await new Promise<void>(resolve => setTimeout(resolve, 1000))
+    if (current()) await readSubagentDirectory(parentSessionId, 'head')
+  }
+}
+
 export async function loadMoreSubagentRuns(parentSessionId: string): Promise<void> {
   await readSubagentDirectory(parentSessionId, 'more')
 }

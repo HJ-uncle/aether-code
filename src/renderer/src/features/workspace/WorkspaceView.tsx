@@ -27,7 +27,8 @@ import { getSessionState, type SessionArtifact } from '../sessions/state'
 import { useBrowserState, selectBrowserTab, browserAction, closeBrowserTab, openBrowser, openLocalBrowserFile } from '../browser/browser-store'
 import { localBrowserInput } from '@shared/browser-local-file'
 import { SessionCanvas } from '../canvas/SessionCanvas'
-import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
+import { useSessionCanvas, useSessionCanvasSummary } from '../canvas/CanvasSessionProvider'
+import { formatSubagentCountSummary, type SessionSubagentCounts } from '../collaboration/subagents'
 import { workspaceSurfaceTabs } from './workspace-tabs'
 import './resource-tabs.css'
 import { useSessionResources, sessionResourceBrowserTabs, resolvedSessionResourceId, selectSessionResource, closeSessionResource, openExternalSessionFileResource } from './resource-store'
@@ -49,6 +50,7 @@ const StableSessionGitPanel = memo(GitPanel)
 export function Workspace({
   motionProps,
   controller,
+  subagentCounts,
   active,
   tab,
   setTab,
@@ -68,6 +70,7 @@ export function Workspace({
 }: {
   motionProps: ReturnType<typeof useMotionPresence>['motionProps']
   controller: SessionController
+  subagentCounts: SessionSubagentCounts
   active: boolean
   tab: WorkspaceTab
   setTab: (tab: WorkspaceTab) => void
@@ -321,6 +324,7 @@ export function Workspace({
           <WorkspaceHomePane
             key="home"
             controller={controller}
+            subagentCounts={subagentCounts}
             active={active && tab === 'home'}
             tabs={tabs}
             activities={workspaceActivity.activities}
@@ -352,17 +356,20 @@ export function Workspace({
   )
 }
 
-function WorkspaceHomePane({ controller, active, tabs, activities, openTab }: {
+function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activities, openTab }: {
   controller: SessionController
+  subagentCounts: SessionSubagentCounts
   active: boolean
   tabs: Array<[WorkspaceTab, string, IconName]>
   activities: readonly WorkspaceActivityItem[]
   openTab: (tab: WorkspaceTab) => void
 }): JSX.Element {
   const [address, setAddress] = useState('')
+  const canvasSummary = useSessionCanvasSummary()
   const destinations = tabs.filter(([id]) => id !== 'home' && id !== 'browser')
   const workspaceDestinations = destinations.filter(([id]) => {
     if (id.startsWith('plugin:') || ['subagents', 'terminal', 'git'].includes(id)) return false
+    if (id === 'canvas') return canvasSummary.total > 0
     if (id === 'files') return controller.artifacts.length > 0
     if (id === 'sources') return (controller.activeTask?.sources.length ?? 0) > 0
     return true
@@ -390,9 +397,14 @@ function WorkspaceHomePane({ controller, active, tabs, activities, openTab }: {
     // Terminal is also the entry point for creating a fresh shell, so it must
     // remain discoverable even before the first command has been run.
     if (id === 'terminal') return true
-    if (id === 'subagents') return controller.publishedFixedChildren
+    if (id === 'subagents') return subagentCounts.total > 0
     return false
   })
+  const destinationSubtitle = (id: WorkspaceTab): string => {
+    if (id === 'subagents' && subagentCounts.total > 0) return formatSubagentCountSummary(subagentCounts)
+    if (id === 'canvas' && canvasSummary.label) return canvasSummary.label
+    return id.startsWith('plugin:') ? '插件工具' : '打开工作区'
+  }
   const submitAddress = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault()
     const value = address.trim(), localPath = localBrowserInput(value)
@@ -415,7 +427,7 @@ function WorkspaceHomePane({ controller, active, tabs, activities, openTab }: {
       <div className="work-workspace-home__section-title"><span>{label}</span><small>{entries.length} 个入口</small></div>
       <div className="work-workspace-home__grid">{entries.map(([id, itemLabel, icon]) => <button key={id} type="button" onClick={() => openTab(id)}>
         <span className="work-workspace-home__icon"><Icon name={icon} size={18} /></span>
-        <span><strong>{itemLabel}</strong><small>{id.startsWith('plugin:') ? '插件工具' : '打开工作区'}</small></span>
+        <span><strong>{itemLabel}</strong><small>{destinationSubtitle(id)}</small></span>
         <Icon name="chevron-right" size={14} />
       </button>)}</div>
     </section>
@@ -435,7 +447,12 @@ function WorkspaceHomePane({ controller, active, tabs, activities, openTab }: {
       {activityGroups.length ? <section className="work-workspace-home__activity work-workspace-home__group" aria-label="运行中">
         <div className="work-workspace-home__section-title"><span>运行中</span><small>{activities.length} 项</small></div>
         <div className="work-workspace-home__activity-list">{activityGroups.map(({ kind, label, icon, count, entry }) => {
-          const content = <><Icon name={icon} size={16} /><span><strong>{kind === 'git' ? entry.label : label}</strong><small>{entry.detail}</small></span><em>{kind === 'git' ? entry.statusLabel : `${count} 项进行中`}</em>{entry.open ? <Icon name="chevron-right" size={14} /> : null}</>
+          const status = kind === 'git'
+            ? entry.statusLabel
+            : kind === 'subagent'
+              ? formatSubagentCountSummary({ running: count, completed: subagentCounts.completed })
+              : `${count} 项进行中`
+          const content = <><Icon name={icon} size={16} /><span><strong>{kind === 'git' ? entry.label : label}</strong><small>{entry.detail}</small></span><em>{status}</em>{entry.open ? <Icon name="chevron-right" size={14} /> : null}</>
           return entry.open
             ? <button key={kind} type="button" onClick={() => { void entry.open?.() }}>{content}</button>
             : <div key={kind} className="work-workspace-home__activity-summary">{content}</div>

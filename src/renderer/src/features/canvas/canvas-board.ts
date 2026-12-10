@@ -40,6 +40,47 @@ export function isRemovableNode(node: CanvasNode): boolean {
 interface MediaReference { result: FinalResult; format: PublishedMediaFormat; mediaKind: 'video' | 'audio' }
 export interface CanvasMedia extends CanvasBox, MediaReference { kind: 'media' }
 export type CanvasNode = CanvasNote | CanvasImage | CanvasImageFrame | CanvasMediaFrame | CanvasMedia
+export interface CanvasContentSummary {
+  total: number
+  generating: number
+  images: number
+  videos: number
+  audios: number
+  notes: number
+  label: string
+}
+export function summarizeCanvasNodes(nodes: readonly CanvasNode[]): CanvasContentSummary {
+  let generating = 0
+  let images = 0
+  let videos = 0
+  let audios = 0
+  let notes = 0
+  for (const node of nodes) {
+    if (node.kind === 'image') images += 1
+    else if (node.kind === 'media') {
+      if (node.mediaKind === 'video') videos += 1
+      else audios += 1
+    } else if (node.kind === 'note') notes += 1
+    else if (node.kind === 'image-frame') {
+      if (node.state === 'queued' || node.state === 'running') generating += 1
+    } else if (node.kind === 'media-frame') {
+      if (node.state === 'running') generating += 1
+    }
+  }
+  const total = nodes.length
+  let label = ''
+  if (total > 0) {
+    if (generating > 0) {
+      const ready = total - generating
+      label = ready > 0 ? `${generating} 生成中 · ${ready} 项` : `${generating} 生成中`
+    } else if (images === total) label = `${images} 张图`
+    else if (videos === total) label = `${videos} 个视频`
+    else if (audios === total) label = `${audios} 段音频`
+    else if (notes === total) label = `${notes} 条便签`
+    else label = `${total} 项内容`
+  }
+  return { total, generating, images, videos, audios, notes, label }
+}
 const frameKey = (runId: string, index: number): string => 'frame:' + index + ':' + runId
 const mediaFrameKey = (runId: string, toolCallId: string): string => 'media-frame:' + runId + ':' + toolCallId
 interface CanvasSnapshot {

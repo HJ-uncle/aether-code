@@ -3,7 +3,7 @@ import { assertWindowsImageRuntimeFiles } from './image-runtime-files.mjs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isRetryableFsError, withFsRetry } from './fs-retry.mjs'
 
@@ -11,7 +11,7 @@ const lock = JSON.parse(readFileSync(new URL('windows-toolchains.lock.json', imp
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 // Only staged tools + Windows itself are on PATH. All caches, npm prefix, HOME and venv go under the probe, never the developer's profile.
-export function verifyWindowsToolchains(nodeDir, pythonDir, scratch) {
+export function verifyWindowsToolchains(nodeDir, pythonDir, scratch, tlsCli = '') {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('This check requires Windows x64')
   for (const path of [join(root, '.e2e-tmp'), scratch]) {
     if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error(`Linked probe directory: ${path}`)
@@ -41,6 +41,11 @@ export function verifyWindowsToolchains(nodeDir, pythonDir, scratch) {
     writeFileSync(join(probe, 'local.py'), 'import sqlite3, ssl, sys\nprint("aether-python:" + sys.version.split()[0])\n')
     contains(run(join(nodeDir, 'node.exe'), ['local.js']), `aether-node:${lock.node.version}`, 'Node script')
     for (const exe of ['python.exe', 'python3.exe']) contains(run(join(pythonDir, exe), ['-IB', 'local.py']), `aether-python:${lock.python.version}`, exe)
+    if (tlsCli) {
+      if (!existsSync(tlsCli)) throw new Error(`[offline toolchains] Missing typescript-language-server CLI: ${tlsCli}`)
+      const tlsVer = run(join(nodeDir, 'node.exe'), [tlsCli, '--version'])
+      if (!tlsVer) throw new Error('[offline toolchains] Empty typescript-language-server version')
+    }
     // In particular, PowerShell must resolve the .cmd shims even with script execution restricted, and must not invoke system Node or a global npm.
     const powershell = join(sysroot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     const commands = `foreach ($name in @('npm','npx','pip','git')) { $cmd = Get-Command $name -ErrorAction Stop | Select-Object -First 1; $output = & $name --version; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; Write-Output ($cmd.Source + '|' + $output) }`
@@ -77,17 +82,108 @@ export function verifyWindowsToolchains(nodeDir, pythonDir, scratch) {
     try {
       withFsRetry(() => rmSync(cleanup, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }))
     } catch (error) {
-      // 探测目录是可丢弃的临时产物：校验已经完成，残留句柄（异步回收站、后台 git maintenance）
-      // 不应把一次成功的校验变成构建失败。留在 .e2e-tmp 下，下次用新的 mkdtemp 目录。
       if (!isRetryableFsError(error)) throw error
       console.warn(`[toolchains] Probe directory left behind (${error.code}): ${cleanup}`)
     }
   }
 }
 
-function verifyPackagedInventory(engine) {
-  // electron-builder may silently omit an entire node_modules tree. Check the copy, not just the valid staging tree.
-  // We check presence, not post-copy hashes: release signing may legitimately change the shipped executable bytes.
+function verifyPackagedArchive(engine) {
+  const bundlePath = join(engine, 'engine-bundle.json')
+  const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'))
+  if (bundle.schemaVersion !== 1 || bundle.platform !== 'win32-x64' || !/^sha256:[a-f0-9]{64}$/.test(bundle.buildId || '') ||
+      bundle.archive !== 'engine.tar.zst' || typeof bundle.archiveBytes !== 'number' || bundle.archiveBytes <= 0 ||
+      !/^sha256:[a-f0-9]{64}$/.test(bundle.archiveSha256 || '') || typeof bundle.fileCount !== 'number' || bundle.fileCount <= 0) {
+    throw new Error('[toolchains] Invalid packaged engine-bundle.json')
+  }
+  const archivePath = join(engine, bundle.archive)
+  const stat = lstatSync(archivePath, { throwIfNoEntry: false })
+  if (!stat?.isFile() || stat.size !== bundle.archiveBytes) {
+    throw new Error(`[toolchains] Packaged engine archive size mismatch: expected ${bundle.archiveBytes}, got ${stat?.size ?? 'missing'}`)
+  }
+  const actualSha = `sha256:${createHash('sha256').update(readFileSync(archivePath)).digest('hex')}`
+  if (actualSha !== bundle.archiveSha256) {
+    throw new Error('[toolchains] Packaged engine archive SHA-256 mismatch')
+  }
+
+  const tar = join(process.env.SystemRoot, 'System32', 'tar.exe')
+  const listed = spawnSync(tar, ['-tf', archivePath], { encoding: 'utf8', windowsHide: true, timeout: 60_000, maxBuffer: 128 * 1024 * 1024 })
+  if (listed.error) throw listed.error
+  if (listed.status !== 0) throw new Error(`[toolchains] Failed to inspect engine archive: ${listed.stderr || listed.stdout}`)
+
+  const fileEntries = new Set()
+  for (const rawLine of listed.stdout.split(/\r?\n/)) {
+    const trimmed = rawLine.trim()
+    if (!trimmed) continue
+    const normalized = trimmed.replaceAll('\\', '/').replace(/^\.\//, '')
+    if (!normalized || normalized === '.') continue
+    if (isAbsolute(normalized) || normalized.split('/').includes('..') || /^[A-Za-z]:/.test(normalized)) {
+      throw new Error(`[toolchains] Unsafe path inside engine archive: ${trimmed}`)
+    }
+    if (!normalized.endsWith('/')) fileEntries.add(normalized)
+  }
+  if (fileEntries.size !== bundle.fileCount) {
+    throw new Error(`[toolchains] Engine archive file count mismatch: expected ${bundle.fileCount}, got ${fileEntries.size}`)
+  }
+  const isBundledDist = bundle.distFormat === 'bundle' || fileEntries.has('dist/runtime/bundle-manifest.json')
+  const sentinels = [
+    'dist/main.js',
+    'dist/runtime/build-manifest.json',
+    'dist/terminal/workspace-shell.mjs',
+    'stage-manifest.json',
+    'package.json',
+    'SKILLs/skills.config.json',
+    'node_modules/node-pty/.aether-node-pty-patch.json',
+    'node_modules/node-pty/typings/node-pty.d.ts',
+    'node_modules/node-pty/prebuilds/win32-x64/conpty.node',
+    'node_modules/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node',
+    'node_modules/@napi-rs/canvas-win32-x64-msvc/icudtl.dat',
+    'node_modules/@colbymchenry/codegraph-win32-x64/lib/node_modules/tree-sitter-wasms/out/tree-sitter-objc.wasm',
+    'node_modules/@colbymchenry/codegraph-win32-x64/lib/node_modules/tree-sitter-wasms/out/tree-sitter-solidity.wasm',
+    'node_modules/typescript/lib/tsserver.js',
+    'node_modules/typescript/lib/zh-cn/diagnosticMessages.generated.json',
+    ...(isBundledDist
+      ? [
+          'dist/runtime/bundle-manifest.json',
+          'dist/runtime/verify-probes.js',
+          'dist/runtime/build-identity.js',
+          'dist/cli.js',
+          'dist/admin-cli.js',
+          'dist/storage/dev-migration.js',
+          'dist/tools/office/recalculate.js',
+          'dist/workspace/search/worker.js',
+          'dist/tools/codegraph/codegraph-module.js'
+        ]
+      : [])
+  ]
+  const missing = sentinels.filter(path => !fileEntries.has(path))
+  if (missing.length) {
+    throw new Error(`[toolchains] Engine archive missing sentinel entries: ${missing.join(', ')}`)
+  }
+  if (isBundledDist) {
+    const forbiddenBundledPackages = [
+      'node_modules/fastify/package.json',
+      'node_modules/openai/package.json',
+      'node_modules/@anthropic-ai/sdk/package.json',
+      'node_modules/exceljs/package.json',
+      'node_modules/docx/package.json',
+      'node_modules/mammoth/package.json',
+      'node_modules/pptxgenjs/package.json',
+      'node_modules/xlsx/package.json',
+      'node_modules/xlsx-calc/package.json',
+      'node_modules/@formulajs/formulajs/package.json',
+      'node_modules/ajv/package.json',
+      'node_modules/zod/package.json'
+    ]
+    const leaked = forbiddenBundledPackages.filter(path => fileEntries.has(path))
+    if (leaked.length) {
+      throw new Error(`[toolchains] Bundled engine archive still contains bundled-only packages: ${leaked.join(', ')}`)
+    }
+  }
+  console.log(`[toolchains] Verified packaged engine archive (${isBundledDist ? 'bundle' : 'tsc'}, ${bundle.fileCount} files, ${(bundle.archiveBytes / (1024 * 1024)).toFixed(1)} MiB, sha256 ok)`)
+}
+
+function verifyPackagedFlatInventory(engine) {
   const manifest = JSON.parse(readFileSync(join(engine, 'stage-manifest.json'), 'utf8'))
   if (manifest.schemaVersion !== 1 || manifest.platform !== 'win32-x64' || !Array.isArray(manifest.files) || !manifest.files.some(file => file.path.startsWith('node_modules/'))) {
     throw new Error('[toolchains] Incomplete engine inventory')
@@ -96,6 +192,7 @@ function verifyPackagedInventory(engine) {
     .map(entry => relative(engine, join(entry.parentPath, entry.name)).split(sep).join('/')))
   const missing = manifest.files.filter(file => !copied.has(file.path))
   if (missing.length) throw new Error('[toolchains] Engine files missing after packaging (' + missing.length + '): ' + missing.slice(0, 5).map(file => file.path).join(', '))
+  assertWindowsImageRuntimeFiles(engine)
   console.log('[toolchains] Verified all ' + manifest.files.length + ' engine files in the release directory')
 }
 
@@ -111,9 +208,17 @@ function verifyResources(resources) {
     if (existsSync(join(resources, 'app.asar.unpacked', 'resources', name))) throw new Error('Duplicate Windows runtime in app.asar.unpacked: ' + name)
   }
   const engine = join(resources, 'engine', 'win32-x64')
-  verifyPackagedInventory(engine)
-  assertWindowsImageRuntimeFiles(engine)
-  verifyWindowsToolchains(join(engine, 'runtime'), join(resources, 'toolchains', 'win32-x64', 'python'), join(root, '.e2e-tmp', 'toolchains'))
+  const toolchainsRoot = join(resources, 'toolchains', 'win32-x64')
+  const isArchiveLayout = existsSync(join(engine, 'engine-bundle.json'))
+  if (isArchiveLayout) verifyPackagedArchive(engine)
+  else verifyPackagedFlatInventory(engine)
+
+  const decoupledNodeDir = join(toolchainsRoot, 'node')
+  const nodeDir = existsSync(join(decoupledNodeDir, 'node.exe')) ? decoupledNodeDir : join(engine, 'runtime')
+  const tlsCli = existsSync(join(toolchainsRoot, 'typescript-language-server', 'lib', 'cli.mjs'))
+    ? join(toolchainsRoot, 'typescript-language-server', 'lib', 'cli.mjs')
+    : ''
+  verifyWindowsToolchains(nodeDir, join(toolchainsRoot, 'python'), join(root, '.e2e-tmp', 'toolchains'), tlsCli)
 }
 
 export function afterPack(context) {

@@ -1,6 +1,6 @@
 /** Isolated Electron + authenticated fixture: Work cards show name/status/time inside process,
  * completed collaboration shares ordinary task rows without another disclosure,
- * and mouse/keyboard navigation opens the matching child inspector without inline details. */
+ * and both workspace entry points and the process cards open the child inspector. */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -18,6 +18,7 @@ const completedPreview = ['接口研究结果：现有协议可以直接复用�
 const completedResult = '## 接口研究结果：**现有协议可以直接复用。**\n\n' + completedPreview.split(' ').slice(1).join('\n\n')
 const errors: string[] = [], mutations: string[] = [], detailReads: string[] = [], archiveReads: string[] = [], toolDetailReads: string[] = []
 let app: ElectronApplication | undefined, page: Page, fixture = ''
+let directoryOnly = false, directoryReads = 0
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const parent: RootRun = { schemaVersion: 1, runId: 'card-parent-run', sessionId, turnId: 'card-turn', userMessageId: 'card-user',
   assistantMessageId: 'card-answer', seq: 1, version: 2, status: 'succeeded', modelId, pending: [], workspacePaths: [],
@@ -37,6 +38,9 @@ const runs: SubagentRunView[] = (['running', 'succeeded', 'failed', 'blocked'] a
   coverage: { asOfSeq: 1, toolCount: 0, includedToolCount: 0, activeToolCount: 0, includedActiveToolCount: 0,
     ids: [], hasMore: false, truncated: false, completeness: 'complete' }
 }))
+const directoryRun: SubagentRunView = { ...runs[1], runId: 'directory-only-run', childSessionId: 'directory-only-child',
+  parentToolCallId: 'directory-only-call', agentName: '历史目录代理' }
+const listedRuns = (): SubagentRunView[] => directoryOnly ? [directoryRun] : runs
 const metadata = { rootRunId: parent.runId, turnId: parent.turnId }
 const history: EngineHistoryRow[] = [
   { id: parent.userMessageId, role: 'user', content: title, conversationId: parent.turnId, createdAt: now, metadata },
@@ -75,11 +79,11 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (/^\/api\/v1\/subagent\/runs\/[^/]+$/.test(path)) {
     const runId = decodeURIComponent(path.split('/').at(-1)!); detailReads.push(runId)
-    response.end(envelope(runs.find(run => run.runId === runId))); return
+    response.end(envelope(listedRuns().find(run => run.runId === runId))); return
   }
   const childPage = path.match(/^\/api\/v1\/subagent\/runs\/([^/]+)\/(events|tools)$/)
   if (childPage) {
-    const run = runs.find(item => item.runId === childPage[1])
+    const run = listedRuns().find(item => item.runId === childPage[1])
     if (!run) { response.writeHead(404).end(envelope(null)); return }
     if (childPage[2] === 'tools') toolDetailReads.push(run.runId)
     response.end(envelope(childPage[2] === 'events'
@@ -88,7 +92,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/conversation/archive') {
     archiveReads.push(id)
-    const child = runs.find(run => run.childSessionId === id)
+    const child = listedRuns().find(run => run.childSessionId === id)
     const rows = child ? [{ id: `${id}-instruction`, role: 'user', content: child.task, createdAt: now,
       conversationId: parent.turnId, isSidechain: true, metadata: { ...metadata, subagentRunId: child.runId } },
     { id: `${id}-answer`, role: 'assistant', content: `INSPECTOR_RESULT_${id}\n${child.resultSummary ?? ''}`, createdAt: now + 1,
@@ -99,20 +103,34 @@ const server = createServer((request, response) => { void (async () => {
       metadata: { archiveMessageCount: rows.length, archiveRevision: 'card-archive', backend: 'jsonl', compressed: false } })); return
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
+  if (path === '/api/v1/subagent/runs') {
+    const matching = url.searchParams.get('parentSessionId') === sessionId
+    if (matching && directoryOnly && ++directoryReads === 1) {
+      response.writeHead(503).end(JSON.stringify({ code: 503, message: '目录暂不可用', data: null })); return
+    }
+    response.end(envelope({ schemaVersion: 2, runs: matching ? listedRuns() : [], listComplete: true, hasMore: false, revision: 'card-runs' })); return
+  }
+  if (directoryOnly && path === '/api/v1/subagent/discovery') {
+    const mode = url.searchParams.get('mode')
+    response.end(envelope({ protocolVersion: 1, source: 'durable-lifecycle', generation: 'card-discovery', mode,
+      scope: { tenantId: 'card-tenant', parentSessionId: url.searchParams.get('parentSessionId') }, asOfRevision: 1, floorRevision: 0,
+      activeCount: 0, includedCount: 0, scannedCount: 0, items: [], hasMore: false, nextCursor: null,
+      membershipCompleteness: 'complete', ...(mode === 'changes' ? { nextRevision: 1 } : {}) })); return
+  }
   const matching = id === sessionId
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'card-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '卡片核对模型', isEnabled: true, capabilities: { toolCalling: true } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
-      history: matching ? history : [], projection: [], run: matching ? parent : undefined, runs: matching ? [parent] : [], subagentRuns: matching ? runs : [], todos: [], changes: [], commandJobs: [] }
+      history: matching ? history : [], projection: [], run: matching ? parent : undefined, runs: matching ? [parent] : [], subagentRuns: matching && !directoryOnly ? runs : [], todos: [], changes: [], commandJobs: [] }
     : path === '/api/v1/chat/status' ? { running: false, finished: true, run: matching ? parent : undefined, lastEventId: null }
     : path === '/api/v1/chat/runs' ? { runs: matching ? [parent] : [] }
     : path === '/api/v1/conversation/history' ? matching ? history : []
     : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: history.length }]
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'card-tenant', sessionId: id,
       namespace: { id: 'card-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
-    : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs, listComplete: true, hasMore: false, revision: 'card-runs' }
-    : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
+    : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true,
+      ...(directoryOnly ? { activeDiscovery: true, lifecycleChanges: true, discoveryProtocol: 1 } : {}) }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
     : /\/sessions\/[^/]+\/binding$/.test(path) ? { started: true, agentId: null, metadata: null, agent: null }
     : path === '/api/v1/security/mode' ? { mode: 'safe', sessionId: id }
@@ -199,8 +217,27 @@ test('协作收进过程且仅显示名称状态用时，展开后仍能打开�
   await expect(page.locator('[data-work-tool-id="card-directory"]')).toContainText('查看可复用子代理')
   await expect(page.locator('[data-work-tool-id="card-directory"] .work-subagent-card')).toHaveCount(0)
   await expect(page.locator('[data-work-tool-id="card-followup"] .work-subagent-card')).toHaveCount(0)
-  await running.getByText('正在运行', { exact: true }).click()
+  const moreWorkspace = page.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true })
+  const workspaceMenu = page.getByRole('menu', { name: '更多工作区', exact: true })
+  const workspaceHome = page.getByRole('tabpanel', { name: '工作区首页', exact: true })
+  // While one child is still running and three have finished (one pending placeholder excluded),
+  // both entry surfaces show running + completed counts and keep empty AI Canvas hidden.
+  await moreWorkspace.click()
+  await expect(workspaceMenu.getByRole('menuitem', { name: '子代理 1 运行中 · 3 已完成', exact: true })).toBeVisible()
+  await expect(workspaceMenu.getByRole('menuitem', { name: /^AI 画布/ })).toHaveCount(0)
+  await workspaceMenu.getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
+  await expect(workspaceHome).toBeVisible()
+  await expect(workspaceHome.getByRole('button', { name: /子代理 .* 1 运行中 · 3 已完成/ })).toBeVisible()
+  await expect(workspaceHome.getByRole('button', { name: /^AI 画布/ })).toHaveCount(0)
+  await workspaceHome.getByRole('button', { name: /子代理 .* 1 运行中 · 3 已完成/ }).click()
   const inspector = page.getByRole('region', { name: '协作代理', exact: true })
+  await expect(inspector).toBeVisible()
+  // When the subagents pane is already active, the popover deduplicates its live activity row.
+  await moreWorkspace.click()
+  await expect(workspaceMenu.getByRole('menuitem', { name: /^子代理/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await running.getByText('正在运行', { exact: true }).click()
   await expect(inspector.getByRole('heading', { name: '组件执行', exact: true })).toBeVisible()
   await expect(inspector.getByRole('button', { name: '展开过程', exact: true })).toHaveCount(0)
   await expect(inspector).toContainText('INSPECTOR_RESULT_card-child-0')
@@ -249,6 +286,35 @@ test('协作收进过程且仅显示名称状态用时，展开后仍能打开�
   await expect(parentProcess).toHaveAttribute('aria-expanded', 'false')
   await expect(page.locator('.work-collaboration-summary')).toHaveCount(0)
   await expect(page.locator('.work-conversation').getByText(finalAnswer, { exact: true })).toBeVisible()
+
+  const recordedAgent = inspector.getByRole('button', { name: '查看 接口研究 子代理详情', exact: true })
+  await moreWorkspace.click()
+  await workspaceMenu.getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
+  await expect(workspaceHome).toBeVisible()
+  await expect(workspaceHome.getByRole('button', { name: /^AI 画布/ })).toHaveCount(0)
+  await moreWorkspace.click()
+  await expect(workspaceMenu.getByRole('menuitem', { name: /^AI 画布/ })).toHaveCount(0)
+  await workspaceMenu.getByRole('menuitem', { name: '子代理 0 运行中 · 4 已完成', exact: true }).click()
+  await expect(recordedAgent).toBeVisible()
+  await page.getByRole('toolbar', { name: '工作区标签', exact: true }).getByRole('button', { name: '新建首页标签', exact: true }).click()
+  await workspaceHome.getByRole('button', { name: '子代理 0 运行中 · 4 已完成', exact: true }).click()
+  await expect(recordedAgent).toBeVisible()
+
+  // Menu bar still lets the user open an empty AI Canvas; once populated, both external entries appear with a compact summary.
+  await page.locator('.menu-bar__menus').getByRole('button', { name: '查看', exact: true }).click()
+  await page.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '工作区', exact: true }).hover()
+  const workspaceSubmenu = page.getByRole('menu', { name: '工作区', exact: true })
+  await expect(workspaceSubmenu.getByRole('menuitem', { name: '子代理', exact: true })).toBeEnabled()
+  await workspaceSubmenu.getByRole('menuitem', { name: 'AI 画布', exact: true }).click()
+  const canvasRegion = page.getByRole('region', { name: 'AI 画布', exact: true })
+  await expect(canvasRegion).toBeVisible()
+  await canvasRegion.getByRole('button', { name: '添加便签', exact: true }).click()
+  await page.getByRole('toolbar', { name: '工作区标签', exact: true }).getByRole('button', { name: '新建首页标签', exact: true }).click()
+  await expect(workspaceHome.getByRole('button', { name: 'AI 画布 1 条便签', exact: true })).toBeVisible()
+  await moreWorkspace.click()
+  await expect(workspaceMenu.getByRole('menuitem', { name: 'AI 画布 1 条便签', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+
   await parentProcess.click()
   const group = page.locator('.work-collaboration-summary[data-collaboration-count="4"]')
   await expect(group.locator('.work-collaboration-summary__toggle')).toHaveCount(0)
@@ -292,4 +358,55 @@ test('协作收进过程且仅显示名称状态用时，展开后仍能打开�
   await settings.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(settings).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('subagent-card-dark.png'), animations: 'disabled' })
+})
+
+test('只有等待、读取和未启动回执时，不显示子代理入口', async () => {
+  const answer = '没有可打开的子代理记录。'
+  runs.length = 0
+  history.splice(0, history.length,
+    { id: parent.userMessageId, role: 'user', content: title, conversationId: parent.turnId, createdAt: now, metadata },
+    ...['subagent_wait', 'subagent_read_result', 'subagent_start'].flatMap((name, index): EngineHistoryRow[] => {
+      const id = `receipt-only-${index}`
+      return [
+        { id: `${id}-call`, role: 'assistant', content: '', conversationId: parent.turnId, createdAt: now + index * 2 + 1, metadata,
+          toolCall: { id, name, args: index === 0 ? { runIds: ['unavailable-run'] } : index === 1 ? { runId: 'unavailable-run' } : {} } },
+        { id: `${id}-result`, role: 'tool', toolCallId: id, content: JSON.stringify(index === 2 ? { started: false } : { runId: 'unavailable-run' }),
+          success: index !== 2, conversationId: parent.turnId, createdAt: now + index * 2 + 2, metadata }
+      ]
+    }),
+    { id: parent.assistantMessageId, role: 'assistant', content: answer, conversationId: parent.turnId, createdAt: now + 10, metadata }
+  )
+  await page.reload()
+  await expect(page.locator('.work-conversation').getByText(answer, { exact: true })).toBeVisible()
+  const moreWorkspace = page.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true })
+  const workspaceMenu = page.getByRole('menu', { name: '更多工作区', exact: true })
+  await moreWorkspace.click()
+  await workspaceMenu.getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
+  const workspaceHome = page.getByRole('tabpanel', { name: '工作区首页', exact: true })
+  await expect(workspaceHome).toBeVisible()
+  await expect(workspaceHome.getByRole('button', { name: /^子代理/ })).toHaveCount(0)
+  await moreWorkspace.click()
+  await expect(workspaceMenu).toBeVisible()
+  await expect(workspaceMenu.getByRole('menuitem', { name: /^子代理/ })).toHaveCount(0)
+})
+
+test('子代理记录只在历史目录中时，仍可从两处入口找到', async () => {
+  directoryOnly = true
+  directoryReads = 0
+  const answer = '子代理已结束，记录保留在历史目录。'
+  history.splice(1, history.length - 1,
+    { id: parent.assistantMessageId, role: 'assistant', content: answer, conversationId: parent.turnId, createdAt: now + 10, metadata })
+  await page.evaluate(() => {
+    localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: true, tab: 'home', pane: 'workspace', ratio: 50 }))
+  })
+  await page.reload()
+  await expect(page.locator('.work-conversation').getByText(answer, { exact: true })).toBeVisible()
+  const workspaceHome = page.getByRole('tabpanel', { name: '工作区首页', exact: true })
+  await expect(workspaceHome.getByRole('button', { name: '子代理 0 运行中 · 1 已完成', exact: true })).toBeVisible()
+  expect(directoryReads).toBeGreaterThanOrEqual(2)
+  await page.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()
+  await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '子代理 0 运行中 · 1 已完成', exact: true }).click()
+  const inspector = page.getByRole('region', { name: '协作代理', exact: true })
+  await inspector.getByRole('button', { name: '查看 历史目录代理 子代理详情', exact: true }).click()
+  await expect(inspector).toContainText('INSPECTOR_RESULT_directory-only-child')
 })

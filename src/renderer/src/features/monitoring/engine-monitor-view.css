@@ -42,4 +42,10 @@
 .engine-monitor__identity dt { color: var(--fg-muted); }
 .engine-monitor__identity dd { overflow: hidden; margin: 0; color: var(--fg); text-overflow: ellipsis; white-space: nowrap; }
 .engine-monitor__error { display: flex; gap: var(--space-2); align-items: center; margin: 0; padding: var(--space-3); border-radius: var(--radius); color: var(--danger-fg); background: var(--danger-soft); font-size: 12px; }
+.engine-monitor__install { display: grid; gap: 6px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elevated); font-size: 12px; color: var(--fg); }
+.engine-monitor__install-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.engine-monitor__install-percent { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.engine-monitor__install-track { height: 5px; overflow: hidden; border-radius: var(--radius-pill); background: var(--bg-active); }
+.engine-monitor__install-fill { height: 100%; border-radius: var(--radius-pill); background: var(--accent); transition: width var(--duration-normal) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .engine-monitor__install-fill { transition: none; } }
 @media (max-width: 620px) { .work-page.work-page--monitor { padding: var(--space-4); } .engine-monitor__identity dl { grid-template-columns: 1fr; } }

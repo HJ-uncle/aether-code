@@ -176,6 +176,38 @@ export function sessionSubagentTools(sessionId: string, tools: ToolActivity[], r
   return [...result.values()]
 }
 
+export interface SessionSubagentCounts {
+  running: number
+  completed: number
+  total: number
+}
+
+function isViewableSubagentTool(sessionId: string, tool: ToolActivity): boolean {
+  const identity = tool.subagentRef?.identity ?? tool.subagent
+  return identity?.parentSessionId === sessionId && Boolean(identity.runId && identity.childSessionId)
+}
+
+export function hasViewableSessionSubagents(sessionId: string, tools: ToolActivity[], runs: SubagentRun[]): boolean {
+  return sessionSubagentTools(sessionId, tools, runs).some(tool => isViewableSubagentTool(sessionId, tool))
+}
+
+export function sessionSubagentCounts(sessionId: string, tools: ToolActivity[], runs: SubagentRun[]): SessionSubagentCounts {
+  let running = 0
+  let completed = 0
+  for (const group of sessionSubagentGroups(sessionId, tools, runs)) {
+    if (group.active) {
+      running += 1
+      continue
+    }
+    if (group.tools.some(tool => isViewableSubagentTool(sessionId, tool))) completed += 1
+  }
+  return { running, completed, total: running + completed }
+}
+
+export function formatSubagentCountSummary(counts: Pick<SessionSubagentCounts, 'running' | 'completed'>): string {
+  return `${counts.running} 运行中 · ${counts.completed} 已完成`
+}
+
 /**
  * A child session is the durable identity of an @Agent mention.  Every resume
  * creates a new run, so the list must group runs by childSessionId instead of

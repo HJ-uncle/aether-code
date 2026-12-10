@@ -45,6 +45,8 @@ import { partitionCommandJobs } from '@renderer/core/engine/command-job-state'
 import { type TerminalPanelProps } from '../features/terminal/TerminalPanel'
 import { onSessionTerminalRequest } from '../features/terminal/terminal-navigation'
 import { type SessionSubagentReveal, onSessionSubagentRequest } from '../features/collaboration/subagent-navigation'
+import { sessionSubagentCounts, type SessionSubagentCounts } from '../features/collaboration/subagents'
+import { ensureSubagentDirectory, getSubagentRuns, subscribeSubagents } from '@renderer/core/engine/subagent-store'
 import { createLocalSession } from '../features/terminal/terminal-store'
 import { initialView, type ViewState, VIEW_KEY, type Page, type WorkspaceTab, NAVIGATION } from './navigation'
 import { type ActivitySelection, type ConversationRevealRequest, type FinalSelection, type SessionTask, type ArtifactNavigation, filename, useSessionTools } from '../features/sessions/session-presentation'
@@ -94,6 +96,29 @@ export function ApplicationView(): JSX.Element {
   const activityTools = useSessionTools(controller.messages)
   const workspaceTabs = useWorkspaceTabs(browserSource, task?.id, initialWorkspaceTab.current)
   const view = useMemo(() => ({ ...storedView, tab: workspaceTabs.tab }), [storedView, workspaceTabs.tab])
+  const subagentSessionId = task?.id
+  const publishedFixedChildren = controller.publishedFixedChildren
+  const readSubagentCountKey = useCallback(() => {
+    if (!subagentSessionId) return '0:0'
+    const runs = publishedFixedChildren ? [] : getSubagentRuns(subagentSessionId)
+    const counts = sessionSubagentCounts(subagentSessionId, activityTools, runs)
+    return `${counts.running}:${counts.completed}`
+  }, [subagentSessionId, publishedFixedChildren, activityTools])
+  const subagentCountKey = useSyncExternalStore(subscribeSubagents, readSubagentCountKey)
+  const subagentCounts = useMemo<SessionSubagentCounts>(() => {
+    const [runningText, completedText] = subagentCountKey.split(':')
+    const running = Number(runningText) || 0
+    const completed = Number(completedText) || 0
+    return { running, completed, total: running + completed }
+  }, [subagentCountKey])
+  const hasViewableSubagents = subagentCounts.total > 0
+  useEffect(() => {
+    if (view.page !== 'home' || !subagentSessionId || task?.status === 'draft' || !controller.ready ||
+      !controller.historyReady || publishedFixedChildren || hasViewableSubagents) return
+    const discovery = new AbortController()
+    void ensureSubagentDirectory(subagentSessionId, discovery.signal).catch(() => {})
+    return () => discovery.abort()
+  }, [view.page, subagentSessionId, task?.status, controller.ready, controller.historyReady, publishedFixedChildren, hasViewableSubagents, browserSource])
   const selectWorkspaceTab = workspaceTabs.setTab
   const workspaceMotion = useMotionPresence(view.workspace)
   const [workspaceFocusRequest, setWorkspaceFocusRequest] = useState(0)
@@ -592,11 +617,11 @@ export function ApplicationView(): JSX.Element {
     enabled: () => id.startsWith('aether.workspace.') ? Boolean(task) && (id !== 'aether.workspace.conversation' || view.page === 'home') &&
       (id !== 'aether.workspace.sources' || Boolean(task?.sources.length)) &&
       (!['aether.workspace.deliverables', 'aether.workspace.changes'].includes(id) || controller.artifacts.length > 0) &&
-      (id !== 'aether.workspace.subagents' || Boolean(controller.publishedFixedChildren)) :
+      (id !== 'aether.workspace.subagents' || hasViewableSubagents) :
       id === 'aether.task.openLink' ? true : id.startsWith('aether.git.') ? Boolean(task) : controller.ready,
     run: () => menuCommandsRef.current[id]?.()
     })))
-  }, [Boolean(task), view.page, controller.ready, task?.sources.length, controller.artifacts.length, controller.publishedFixedChildren])
+  }, [Boolean(task), view.page, controller.ready, task?.sources.length, controller.artifacts.length, hasViewableSubagents])
   const openRenameTaskDialog = useCallback(() => setMenuDialogs('rename-task'), [])
   const taskMenuActions = useSessionTaskActions(task ?? EMPTY_MENU_TASK, controller, {
     showStop: true,
@@ -721,7 +746,7 @@ export function ApplicationView(): JSX.Element {
   }), [])
   const hasSources = Boolean(task?.sources.length)
   const hasArtifacts = controller.artifacts.length > 0
-  const hasSubagents = Boolean(controller.publishedFixedChildren)
+  const hasSubagents = hasViewableSubagents
   const hasTerminals = view.workspace && view.tab === 'terminal'
   const menuTaskActions = task ? taskMenuActions.items : EMPTY_MENU_ITEMS
   const menuValue = useMemo<ApplicationMenuState>(() => ({
@@ -1034,13 +1059,14 @@ export function ApplicationView(): JSX.Element {
                       sessionId={task.id}
                       focusRequest={workspaceFocusRequest}
                       activeTab={view.workspace && (!singlePane || view.pane === 'workspace') ? view.tab : undefined}
+                      subagentCounts={subagentCounts}
                       visibleWorkspaceIds={[
                         'home',
                         'workspace', 'canvas',
                         ...(task.sources.length ? ['sources'] : []),
                         ...(controller.artifacts.length ? ['files'] : []),
                         ...(partitionCommandJobs(controller.commandJobs, task.id).running.length ? ['terminal'] : []),
-                        ...(controller.publishedFixedChildren ? ['subagents'] : [])
+                        ...(hasViewableSubagents ? ['subagents'] : [])
                       ]}
                       onSelect={() => openWorkspace('browser')}
                       onNewTab={openWorkspaceHome}
@@ -1102,6 +1128,7 @@ export function ApplicationView(): JSX.Element {
                     key={`${getEngineSource()}:${task.id}`}
                     motionProps={workspaceMotion.motionProps}
                     controller={controller}
+                    subagentCounts={subagentCounts}
                     active={view.workspace && (!singlePane || view.pane === 'workspace')}
                     tab={view.tab}
                     setTab={setWorkspaceTab}

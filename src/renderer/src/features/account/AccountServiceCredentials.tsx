@@ -25,7 +25,7 @@ export function AccountServiceCredentials({ account, blocked, saving, onSave }: 
   const matched = account.connectionMode === 'remote' && sameRemoteService(service, account.serviceUrl)
   const personal = matched && (!!account.user || account.status === 'authenticated')
   return <ServiceDisclosure key={service} service={service} personal={personal} identity={personal ? JSON.stringify([account.user?.tenantId, account.user?.id]) : ''}
-    blocked={blocked || !matched || snapshot.checkingConnection === true || snapshot.phase === 'starting' || snapshot.phase === 'stopping'}
+    blocked={blocked || !matched || snapshot.checkingConnection === true || snapshot.phase === 'starting' || snapshot.phase === 'installing' || snapshot.phase === 'stopping'}
     untrusted={matched && account.transport === 'http-untrusted'} saving={saving} onSave={onSave} />
 }
 

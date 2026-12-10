@@ -83,10 +83,13 @@ function inventory(root: string): { files: number; bytes: number } {
 }
 
 function findTrustedTls(): string | null {
+  const platform = `${process.platform}-${process.arch}`
   const candidates = [
-    join(process.resourcesPath, 'engine', `${process.platform}-${process.arch}`, 'node_modules', 'typescript-language-server'),
+    join(process.resourcesPath, 'toolchains', platform, 'typescript-language-server'),
+    join(process.resourcesPath, 'engine', platform, 'node_modules', 'typescript-language-server'),
     ...(!app.isPackaged ? [
-      join(app.getAppPath(), 'resources', 'engine', `${process.platform}-${process.arch}`, 'node_modules', 'typescript-language-server'),
+      join(app.getAppPath(), 'resources', 'toolchains', platform, 'typescript-language-server'),
+      join(app.getAppPath(), 'resources', 'engine', platform, 'node_modules', 'typescript-language-server'),
       join(app.getAppPath(), 'node_modules', 'typescript-language-server')
     ] : [])
   ]

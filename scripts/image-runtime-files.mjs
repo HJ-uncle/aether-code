@@ -3,15 +3,14 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 
 const canvas = '@napi-rs/canvas', binding = '@napi-rs/canvas-win32-x64-msvc'
 const nativeFile = 'skia.win32-x64-msvc.node'
-const decoderDir = 'dist/core/image-generation'
+const legacyDecoderSubdir = 'core/image-generation'
+const bundleManifestSubpath = 'runtime/bundle-manifest.json'
+const verifyProbesSubpath = 'runtime/verify-probes.js'
 
 /** Static by design: an archive's manifest, JS entry, and DLL are data, never code to run during image checks. */
-export function assertWindowsImageRuntimeFiles(root) {
+export function assertWindowsImageRuntimeFiles(root, options = {}) {
   root = realpathSync(root)
-  const directory = lstatSync(join(root, decoderDir), { throwIfNoEntry: false })
-  if (!directory) return false // Older engines have no direct image generation feature.
   const fail = reason => { throw new Error('引擎包的图像解码组件不完整：' + reason) }
-  if (!directory.isDirectory() || directory.isSymbolicLink()) fail(decoderDir)
   const file = (name, maxBytes = Infinity) => {
     const path = join(root, name), stat = lstatSync(path, { throwIfNoEntry: false })
     if (!stat?.isFile() || stat.size === 0 || stat.size > maxBytes) fail(name)
@@ -19,11 +18,53 @@ export function assertWindowsImageRuntimeFiles(root) {
     if (resolved === '..' || resolved.startsWith('..' + sep) || isAbsolute(resolved)) fail(name)
     return path
   }
-  const readMeta = name => {
-    const path = file(`node_modules/${name}/package.json`, 128 * 1024)
-    try { return JSON.parse(readFileSync(path, 'utf8')) } catch { fail(`${name}/package.json`) }
+  const readJson = (name, maxBytes = 128 * 1024) => {
+    const path = file(name, maxBytes)
+    try { return JSON.parse(readFileSync(path, 'utf8')) } catch { fail(name) }
   }
-  file(`${decoderDir}/verified-output.js`)
+  const readMeta = name => readJson(`node_modules/${name}/package.json`, 128 * 1024)
+
+  const requestedDistDir = typeof options?.distDir === 'string' && options.distDir.trim()
+    ? options.distDir.trim().replaceAll('\\', '/').replace(/^\/+|\/+$/g, '')
+    : ''
+  if (requestedDistDir && (requestedDistDir.split('/').includes('..') || isAbsolute(requestedDistDir))) {
+    fail(requestedDistDir)
+  }
+
+  const checkBundleManifest = distDir => {
+    const manifestRel = `${distDir}/${bundleManifestSubpath}`
+    const manifestStat = lstatSync(join(root, manifestRel), { throwIfNoEntry: false })
+    if (!manifestStat) return null
+    const manifest = readJson(manifestRel, 256 * 1024)
+    if (manifest?.schemaVersion !== 1 || manifest?.format !== 'bundle' ||
+        typeof manifest?.capabilities?.imageDecoder !== 'boolean') {
+      fail(manifestRel)
+    }
+    if (!manifest.capabilities.imageDecoder) return false
+    file(`${distDir}/${verifyProbesSubpath}`)
+    return true
+  }
+
+  const checkLegacyDecoder = distDir => {
+    const decoderDir = `${distDir}/${legacyDecoderSubdir}`
+    const directory = lstatSync(join(root, decoderDir), { throwIfNoEntry: false })
+    if (!directory) return null
+    if (!directory.isDirectory() || directory.isSymbolicLink()) fail(decoderDir)
+    file(`${decoderDir}/verified-output.js`)
+    return true
+  }
+
+  let hasImageFeature = null
+  if (requestedDistDir) {
+    hasImageFeature = checkBundleManifest(requestedDistDir)
+    if (hasImageFeature === null) hasImageFeature = checkLegacyDecoder(requestedDistDir)
+  } else {
+    hasImageFeature = checkBundleManifest('dist')
+    if (hasImageFeature === null) hasImageFeature = checkLegacyDecoder('dist')
+    if (hasImageFeature === null) hasImageFeature = checkBundleManifest('dist-bundle')
+  }
+  if (!hasImageFeature) return false // Older engines or bundle manifests with imageDecoder=false have no direct image generation feature.
+
   const wrapper = readMeta(canvas), native = readMeta(binding)
   if (wrapper?.name !== canvas || wrapper.main !== 'index.js' || native?.name !== binding ||
       typeof wrapper.version !== 'string' || !wrapper.version || wrapper.version !== native.version ||
@@ -31,6 +72,7 @@ export function assertWindowsImageRuntimeFiles(root) {
     fail('canvas 和 Windows x64 binding 必须是匹配的版本及入口')
   }
   for (const part of ['index.js', 'js-binding.js', 'load-image.js', 'geometry.js']) file(`node_modules/${canvas}/${part}`)
+  file(`node_modules/${binding}/icudtl.dat`)
   // Only bounded header reads: an ARM DLL or a text file with a .node suffix cannot stand in for the x64 native module.
   const binary = openSync(file(`node_modules/${binding}/${nativeFile}`), 'r')
   try {

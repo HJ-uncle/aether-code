@@ -10,6 +10,8 @@ import { getSessionState } from '../sessions/state'
 import { toast } from '@renderer/core/toast'
 import type { ActionMenuItem } from '@renderer/ui/ActionMenu'
 import { isExtensionDestination } from '../../app/navigation'
+import { useSessionCanvasSummary } from '../canvas/CanvasSessionProvider'
+import { formatSubagentCountSummary, type SessionSubagentCounts } from '../collaboration/subagents'
 import { useWorkspaceActivity, type WorkspaceActivityItem, type WorkspaceActivityKind } from '../services/workspace-activity'
 import './resource-tabs.css'
 
@@ -28,7 +30,7 @@ interface ActivitySection {
  * collapsed. It also surfaces live work from the same session context as the
  * global activity tray; empty activity sections stay hidden.
  */
-export function ResourceTabs({ sessionId, onSelect, onNewTab, items, activeTab, visibleWorkspaceIds, focusRequest = 0 }: {
+export function ResourceTabs({ sessionId, onSelect, onNewTab, items, activeTab, visibleWorkspaceIds, subagentCounts, focusRequest = 0 }: {
   sessionId: string
   onSelect: () => void
   /** Opens the Work landing page as a new workspace tab. */
@@ -38,6 +40,7 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, items, activeTab, 
   activeTab?: string
   /** Optional content gate for destinations which are only useful when populated. */
   visibleWorkspaceIds?: readonly string[]
+  subagentCounts?: SessionSubagentCounts
   /** Increment only for an explicit pane collapse, not ordinary visibility changes. */
   focusRequest?: number
 }): JSX.Element {
@@ -48,6 +51,7 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, items, activeTab, 
   const [open, setOpen] = useState(false)
   const [collapsedKinds, setCollapsedKinds] = useState<ReadonlySet<string>>(new Set())
   const { activities } = useWorkspaceActivity(sessionId)
+  const canvasSummary = useSessionCanvasSummary()
   useLayoutEffect(() => {
     // Starting at the current request prevents a previous session's collapse
     // from taking focus when this menu later mounts for another session.
@@ -107,16 +111,29 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, items, activeTab, 
   })
 
   const close = (): void => setOpen(false)
-  const workspaceRow = (item: ActionMenuItem): JSX.Element => <button key={item.id} type="button" className="work-workspace-card__row" role="menuitem" title={item.description || item.label} disabled={item.disabled} onClick={() => { close(); void item.onSelect() }}>
-    <span className="work-workspace-card__row-icon">{item.icon ? <Icon name={item.icon} size={16} /> : null}</span>
-    <span className="work-workspace-card__row-copy"><strong>{item.label}</strong></span>
-    <Icon name="chevron-right" size={14} />
-  </button>
+  const rowStatus = (id: string): { text: string; tone: 'active' | 'quiet' } | null => {
+    if (id === 'subagents' && subagentCounts && subagentCounts.total > 0) {
+      return { text: formatSubagentCountSummary(subagentCounts), tone: subagentCounts.running > 0 ? 'active' : 'quiet' }
+    }
+    if (id === 'canvas' && canvasSummary.label) {
+      return { text: canvasSummary.label, tone: canvasSummary.generating > 0 ? 'active' : 'quiet' }
+    }
+    return null
+  }
+  const workspaceRow = (item: ActionMenuItem): JSX.Element => {
+    const status = rowStatus(item.id)
+    return <button key={item.id} type="button" className="work-workspace-card__row" role="menuitem" title={item.description || item.label} disabled={item.disabled} onClick={() => { close(); void item.onSelect() }}>
+      <span className="work-workspace-card__row-icon" data-tone={status?.tone === 'active' ? 'active' : undefined}>{item.icon ? <Icon name={item.icon} size={16} /> : null}</span>
+      <span className="work-workspace-card__row-copy"><strong>{item.label}</strong></span>
+      {status ? <span className="work-workspace-card__status" data-tone={status.tone}>{status.text}</span> : null}
+      <Icon name="chevron-right" size={14} />
+    </button>
+  }
 
   const activityCopy = (section: ActivitySection): JSX.Element => <>
     <span className="work-workspace-card__row-icon" data-tone={section.entry.tone ?? 'active'}><Icon name={section.icon} size={16} /></span>
     <span className="work-workspace-card__row-copy"><strong title={section.entry.detail || section.entry.label}>{section.id === 'git' ? section.entry.label : section.label}</strong></span>
-    <span className="work-workspace-card__status" data-tone={section.entry.tone ?? 'active'}>{section.id === 'git' ? section.entry.statusLabel : section.id === 'subagent' ? `${section.count} 个运行中` : `${section.count} 项${section.count > 1 ? '进行中' : ` ${section.entry.statusLabel}`}`}</span>
+    <span className="work-workspace-card__status" data-tone={section.entry.tone ?? 'active'}>{section.id === 'git' ? section.entry.statusLabel : section.id === 'subagent' ? formatSubagentCountSummary({ running: section.count, completed: subagentCounts?.completed ?? 0 }) : `${section.count} 项${section.count > 1 ? '进行中' : ` ${section.entry.statusLabel}`}`}</span>
   </>
   const activityRow = (section: ActivitySection): JSX.Element => section.entry.open
     ? <button key={section.id} type="button" className="work-workspace-card__row work-workspace-card__row--activity" role="menuitem" onClick={() => {
@@ -130,8 +147,10 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, items, activeTab, 
 
   const activityDestinationIds = new Set(['subagents', 'terminal', 'git'])
   const activityKindForDestination: Record<string, WorkspaceActivityKind> = { subagents: 'subagent', terminal: 'terminal', git: 'git' }
+  const destinationForActivityKind: Partial<Record<WorkspaceActivityKind, string>> = { subagent: 'subagents', terminal: 'terminal', git: 'git' }
   // Home already has a dedicated + control in the card header.
   const sections = items.filter(item => item.id !== 'home' && item.id !== 'open-file' && item.id !== 'new-webpage' && item.id !== activeTab &&
+    (item.id !== 'canvas' || canvasSummary.total > 0) &&
     // These destinations are represented by the live summary above only when
     // they have work. When a destination has retained content but is no
     // longer running, keep its static row so it remains discoverable.
@@ -144,7 +163,7 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, items, activeTab, 
   // A mounted pane is already the source of truth for that category. Do not
   // repeat its live row above the pane (especially the terminal, which used
   // to appear both in the card and in the open terminal surface).
-  const displayedActivitySections = activitySections.filter(section => section.id !== activeTab)
+  const displayedActivitySections = activitySections.filter(section => (destinationForActivityKind[section.id as WorkspaceActivityKind] ?? section.id) !== activeTab)
   const hasActivity = displayedActivitySections.length > 0
 
   const moveMenuFocus = (event: ReactKeyboardEvent<HTMLElement>): void => {

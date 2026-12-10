@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type JSX } from 'react'
 import type { EngineSnapshot } from '@shared/ipc'
 import { useApp } from '@renderer/core/app-context'
-import { accountConnectionIssue, connectionDescription, connectionLabel, portDescription, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
+import { accountConnectionIssue, connectionDescription, connectionLabel, installProgressSummary, portDescription, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
 import { Icon } from '@renderer/ui/icons'
 import type { SessionTask } from '../sessions/state'
 import { EngineResourceHealth } from './EngineResourceHealth'
@@ -30,6 +30,7 @@ export function EngineMonitorView({ tasks }: { tasks: readonly SessionTask[] }):
   const { engine } = useApp()
   const snapshot = engine.snapshot
   const state = snapshotState(snapshot)
+  const installProgress = installProgressSummary(snapshot)
   const refresh = useRef<(() => Promise<void>) | null>(null)
   const [busy, setBusy] = useState(false)
   const [heartbeat, setHeartbeat] = useState<{ failures: number; threshold: number } | null>(null)
@@ -65,6 +66,22 @@ export function EngineMonitorView({ tasks }: { tasks: readonly SessionTask[] }):
         <Fact label="连续失败" value={heartbeat ? `${heartbeat.failures} / ${heartbeat.threshold}` : '—'} hint="引擎心跳连续失败次数 / 判定失联的阈值" />
       </dl>
 
+      {installProgress ? <div className="engine-monitor__install" role="status" aria-live="polite">
+        <div className="engine-monitor__install-head">
+          <span>{installProgress.message}</span>
+          {installProgress.percent !== null ? <span className="engine-monitor__install-percent">{installProgress.percent}%</span> : null}
+        </div>
+        <div
+          className="engine-monitor__install-track"
+          role="progressbar"
+          aria-label="引擎初始化进度"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={installProgress.percent ?? undefined}
+        >
+          <div className="engine-monitor__install-fill" style={{ width: `${installProgress.percent ?? 100}%` }} />
+        </div>
+      </div> : null}
       {connectionDescription(snapshot) ? <p className="sg__note" role="status">{connectionDescription(snapshot)}</p> : null}
       {snapshot.error ? <p className="engine-monitor__error" role="alert"><Icon name="alert-circle" size={14} />{snapshot.error}</p> : null}
 

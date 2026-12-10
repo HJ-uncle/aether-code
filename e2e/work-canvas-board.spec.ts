@@ -2,7 +2,7 @@
  * Run only this spec: no real accounts, engine process, Electron, export UI or working-directory files. */
 import { test, expect } from '@playwright/test'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
-import { CanvasBoard, sessionCanvasBoard, forgetCanvasBoard, canvasStorageKey, fitCamera, centerCamera, zoomCamera, MIN_ZOOM, MAX_ZOOM, MAX_CANVAS_NODES, type CanvasNode } from '../src/renderer/src/features/canvas/canvas-board'
+import { CanvasBoard, sessionCanvasBoard, forgetCanvasBoard, canvasStorageKey, fitCamera, centerCamera, zoomCamera, summarizeCanvasNodes, MIN_ZOOM, MAX_ZOOM, MAX_CANVAS_NODES, type CanvasNode } from '../src/renderer/src/features/canvas/canvas-board'
 import { canvasCardView, canvasCardViews, canvasLod } from '../src/renderer/src/features/canvas/canvas-viewport'
 
 class MemoryStorage implements Storage {
@@ -295,5 +295,24 @@ test('局部整理只重排所选子集、保持连线左右分层，并与未�
     const a = after[i], b = after[j]
     expect(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y).toBe(true)
   }
+})
+
+test('画布内容摘要按空态、生成中、单一类型与混合内容生成紧凑文案', () => {
+  expect(summarizeCanvasNodes([])).toEqual({ total: 0, generating: 0, images: 0, videos: 0, audios: 0, notes: 0, label: '' })
+  const img = publication('sum-img')
+  const imageNode: CanvasNode = { kind: 'image', id: 'img-1', x: 0, y: 0, width: 100, height: 100, result: img.result }
+  const videoNode: CanvasNode = { kind: 'media', id: 'vid-1', x: 0, y: 0, width: 100, height: 100, result: img.result, format: 'mp4', mediaKind: 'video' }
+  const audioNode: CanvasNode = { kind: 'media', id: 'aud-1', x: 0, y: 0, width: 100, height: 100, result: img.result, format: 'mp3', mediaKind: 'audio' }
+  const noteNode: CanvasNode = { kind: 'note', id: 'note-1', x: 0, y: 0, width: 100, height: 100, text: '草稿' }
+  const runningImageFrame: CanvasNode = { kind: 'image-frame', id: 'frame-1', x: 0, y: 0, width: 100, height: 100, runId: 'r1', index: 0, state: 'running', prompt: 'p' }
+  const runningMediaFrame: CanvasNode = { kind: 'media-frame', id: 'mframe-1', x: 0, y: 0, width: 100, height: 100, runId: 'r2', toolCallId: 'tc-1', mediaKind: 'video', state: 'running' }
+
+  expect(summarizeCanvasNodes([imageNode, { ...imageNode, id: 'img-2' }]).label).toBe('2 张图')
+  expect(summarizeCanvasNodes([videoNode]).label).toBe('1 个视频')
+  expect(summarizeCanvasNodes([audioNode, { ...audioNode, id: 'aud-2' }]).label).toBe('2 段音频')
+  expect(summarizeCanvasNodes([noteNode]).label).toBe('1 条便签')
+  expect(summarizeCanvasNodes([imageNode, noteNode]).label).toBe('2 项内容')
+  expect(summarizeCanvasNodes([runningImageFrame]).label).toBe('1 生成中')
+  expect(summarizeCanvasNodes([runningImageFrame, runningMediaFrame, imageNode]).label).toBe('2 生成中 · 1 项')
 })
 

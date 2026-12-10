@@ -361,6 +361,14 @@ export type EngineConnectionInput = Pick<AppSettings, 'engineMode' | 'preferredP
   userCredential?: RemoteAuthCredential | null
 }
 
+/** 内置引擎首次解包初始化进度（仅本机 embedded 模式在 phase='installing' 期间有效）。 */
+export interface EngineInstallProgress {
+  phase: 'preparing' | 'extracting' | 'verifying'
+  /** 0-100 百分比；等待其他实例锁或无法估算时为 null。 */
+  percent: number | null
+  message: string
+}
+
 export interface EngineSnapshot {
   /** A draft is being verified. The existing connection/source is still authoritative. */
   checkingConnection?: boolean
@@ -368,6 +376,8 @@ export interface EngineSnapshot {
   reconnectAttempt?: number
   mode: EngineMode
   phase: EnginePhase
+  /** 内置引擎首次初始化解压进度（仅 phase='installing' 期间非空）。 */
+  installProgress?: EngineInstallProgress | null
   /** 可用时的引擎地址，如 http://127.0.0.1:12323 */
   baseUrl: string
   port: number | null
@@ -925,6 +935,8 @@ export interface LspStartInput {
 export interface LspStartResult {
   ok: boolean
   error?: string
+  /** Optional fallback tsserver.js path when typescript-language-server is decoupled from the engine directory. */
+  tsserverFallbackPath?: string
 }
 
 export interface LspExitInfo {

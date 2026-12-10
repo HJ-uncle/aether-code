@@ -16,7 +16,7 @@ import {
   type EngineConfigSummary
 } from '@renderer/core/engine/config'
 import { sameRemoteService } from '@shared/remote-service-url'
-import { accountConnectionIssue, connectionDescription, connectionLabel, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
+import { accountConnectionIssue, connectionDescription, connectionLabel, installProgressSummary, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
 import { JsonCodeEditor } from '@renderer/ui/JsonCodeEditor'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { accountErrorMessage } from '../account/account-errors'
@@ -120,8 +120,9 @@ export function EngineSettingsView(): JSX.Element {
   const isExternal = snapshot.mode === 'remote' || snapshot.adopted
   const currentTarget = snapshot.baseUrl || (snapshot.phase !== 'idle' && snapshot.mode === 'remote' && settings.engineMode === 'remote' ? settings.remoteBaseUrl : '')
   const action = connecting ? 'cancel' : accountNeeded && !dirty ? 'account' : disconnect ? 'stop' : 'apply'
+  const installProgress = installProgressSummary(snapshot)
   const chooseVersionFirst = mode === 'embedded' && versionPending && !onlyStartupChanged && action === 'apply'
-  const buttonText = savingPreference ? '正在保存…' : closing ? (isExternal ? '正在断开…' : '正在停止…') : action === 'cancel' ? '取消连接'
+  const buttonText = savingPreference ? '正在保存…' : closing ? (isExternal ? '正在断开…' : '正在停止…') : action === 'cancel' ? (snapshot.phase === 'installing' ? '取消初始化' : '取消连接')
     : action === 'account' ? snapshot.connectionIssue === 'http-trust-required' ? '确认内网连接' : '前往登录'
     : action === 'stop' ? isExternal ? '断开连接' : '停止引擎'
     : chooseVersionFirst && !advanced ? '选用本机版本…' : onlyStartupChanged ? '应用设置' : switching ? (mode === 'embedded' ? '应用并启动' : '应用并连接')
@@ -205,6 +206,26 @@ export function EngineSettingsView(): JSX.Element {
             <span title={currentTarget || undefined}>{snapshot.phase === 'idle' ? '当前没有活动连接' : `${snapshot.mode === 'embedded' ? '本机引擎' : '其他引擎'}${currentTarget ? ` · ${currentTarget}` : ''}`}</span>
           </div>
         </div>
+        {installProgress && <div className="engine-status__install" role="status" aria-live="polite" data-testid="engine-install-progress">
+          <div className="engine-status__install-head">
+            <span className="engine-status__install-message"><Spinner size={12} />{installProgress.message}</span>
+            {installProgress.percent !== null ? <span className="engine-status__install-percent">{installProgress.percent}%</span> : null}
+          </div>
+          <div
+            className="engine-status__install-track"
+            role="progressbar"
+            aria-label="引擎初始化进度"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={installProgress.percent ?? undefined}
+          >
+            <div
+              className={`engine-status__install-fill${installProgress.percent === null ? ' is-indeterminate' : ''}`}
+              style={installProgress.percent !== null ? { width: `${installProgress.percent}%` } : undefined}
+            />
+          </div>
+          <p className="engine-status__install-hint">首次启动正在本地解压内置引擎，仅需执行一次，完成后将自动启动。</p>
+        </div>}
         {snapshot.phase === 'error' && (snapshot.mode === 'embedded'
           ? snapshot.error && <p className="engine-connection__error" role="alert">{snapshot.error}</p>
           : accountConnectionIssue(snapshot)
@@ -526,10 +547,11 @@ function AetherConfigFileEditor({
 
   return (
     <SettingsGroup
-      title="配置文件（aether.json）"
+      title={null}
       ariaLabel="配置文件（aether.json）"
       footer="管理员托管策略（settings.json）保持只读。模型的上下文、输出上限、默认温度与能力参数请在「模型」设置中逐个配置。"
     >
+      <SettingsDisclosure title="配置文件（aether.json）">
       <SettingsContent className="engine-config__content">
         <div className="engine-config-editor__header">
           <div role="group" aria-label="配置文件作用域">
@@ -709,6 +731,7 @@ function AetherConfigFileEditor({
           <p className="sg__note">正在读取配置文件…</p>
         )}
       </SettingsContent>
+      </SettingsDisclosure>
     </SettingsGroup>
   )
 }

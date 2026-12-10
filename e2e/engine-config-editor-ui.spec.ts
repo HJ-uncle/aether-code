@@ -265,7 +265,11 @@ test('在引擎设置页使用 Monaco JSON 高亮编辑器读写用户级与项�
   page.on('pageerror', (err) => pageErrors.push(err.message))
   await page.goto(baseUrl)
 
+  const configSection = page.getByText('配置文件（aether.json）', { exact: true })
+  await expect(configSection).toBeVisible()
   const editor = page.getByTestId('aether-config-editor')
+  await expect(editor).toBeHidden()
+  await configSection.click()
   const editorInput = editor.getByRole('textbox', { name: 'aether.json 编辑器', exact: true })
   await expect(editor.locator('.monaco-editor'), `pageErrors=${JSON.stringify(pageErrors)}`).toBeVisible()
   await expect.poll(() => readMonacoJson(page, editor, editorInput)).toBe('{\n  "osmMode": "balanced"\n}')

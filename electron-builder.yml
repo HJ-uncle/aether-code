@@ -40,6 +40,8 @@ nsis:
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
+  # Skip pointless 7z re-compression of the pre-compressed Zstd engine archive.
+  preCompressedFileExtensions: ['.avi', '.mov', '.m4v', '.mp4', '.m4p', '.qt', '.mkv', '.webm', '.vmdk', '.zst']
 mac:
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:

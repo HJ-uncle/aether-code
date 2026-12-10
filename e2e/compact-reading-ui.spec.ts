@@ -222,7 +222,7 @@ const message = (suffix: string): Locator => transcript().locator(`[data-message
 async function openChildren(): Promise<void> {
   const tab = workspace().getByRole('tab', { name: '子代理', exact: true })
   if (await tab.isVisible()) await tab.click()
-  else { await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click(); await page.getByRole('menuitem', { name: '子代理', exact: true }).click() }
+  else { await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click(); await page.getByRole('menuitem', { name: /^子代理 \d+ 运行中 · \d+ 已完成$/ }).click() }
   await expect(panel()).toBeVisible()
 }
 async function selectChild(index: number): Promise<void> {

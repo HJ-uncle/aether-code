@@ -7,6 +7,7 @@ export function selectRuntimeEntry(options: {
   platform: string
   override?: string
   importedRoot?: string
+  bundledRoot?: string
 }): { entryPath: string; source: 'env' | 'bundled' | 'dev-sibling' | 'imported' } {
   // A development launch pins its freshly built (or explicitly supplied) snapshot.
   if (!options.packaged && options.override) return { entryPath: resolve(options.override), source: 'env' }
@@ -14,7 +15,9 @@ export function selectRuntimeEntry(options: {
   if (options.importedRoot) return { entryPath: join(options.importedRoot, 'dist', 'main.js'), source: 'imported' }
   if (options.packaged) {
     return {
-      entryPath: join(options.resourcesPath, 'engine', options.platform, 'dist', 'main.js'),
+      entryPath: options.bundledRoot
+        ? join(options.bundledRoot, 'dist', 'main.js')
+        : join(options.resourcesPath, 'engine', options.platform, 'dist', 'main.js'),
       source: 'bundled'
     }
   }

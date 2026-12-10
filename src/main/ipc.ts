@@ -65,7 +65,7 @@ import { addSshKeyToAgent } from './git/ssh-agent'
 import { cancelClone, cloneRepository } from './git/git-clone'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { requireLocalRuntime, resolveRuntime } from './engine/runtime'
+import { assertLocalRuntimeAvailable, resolveBundledTlsEntry, resolveBundledToolchainNode, resolveRuntime } from './engine/runtime'
 import { getEnvironmentRemoteInstanceToken, remoteInstanceTokenConfigured } from './engine/remote-token'
 import { applyEngineConnection, applyServiceCredential, getServiceCredentialContext, assertEngineConnectionAvailable, cancelPendingEngineConnection, stopEngineConnection, connectionKeys, connectionInputForSettings } from './engine/connection'
 import { remoteAuthStatus } from './engine/remote-auth'
@@ -378,7 +378,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
       }
       // Resolve before stopping the existing engine so missing assets cannot
       // interrupt a working session. Failed activation restores the pointer.
-      requireLocalRuntime()
+      assertLocalRuntimeAvailable()
       // Selecting an installed version for a local draft is preparation only.
       // The separate connection action owns stopping the current external service connection.
       if (!restartRunningLocal || !pointerChanged) return previous
@@ -1010,15 +1010,22 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   // 无需 streamId 路由 —— 所有窗口共享同一份诊断。
   ipcMain.handle(IPC.invoke.lspStart, (_event, input: LspStartInput) => {
     try {
-      // Dev uses the installed dependency. Packaged builds carry the server beside
-      // the engine runtime, so they never depend on an asar dependency resolution.
+      // Dev uses the installed dependency. Packaged builds ship typescript-language-server
+      // under resources/toolchains (or fall back to the runtime's node_modules for legacy installs).
       let entry: string
       let nodePath: string | undefined
+      let tsserverFallbackPath: string | undefined
       if (app.isPackaged) {
         const runtime = resolveRuntime()
-        if (!runtime) throw new Error('配套引擎运行时不存在，无法启动 TypeScript 语言服务')
-        entry = join(runtime.root, 'node_modules', 'typescript-language-server', 'lib', 'cli.mjs')
-        nodePath = runtime.nodePath
+        const decoupledTls = resolveBundledTlsEntry()
+        const runtimeTls = runtime ? join(runtime.root, 'node_modules', 'typescript-language-server', 'lib', 'cli.mjs') : ''
+        entry = decoupledTls ?? runtimeTls
+        nodePath = runtime?.nodePath ?? resolveBundledToolchainNode() ?? undefined
+        if (!entry) throw new Error('配套 TypeScript 语言服务不存在，无法启动语言服务')
+        if (runtime) {
+          const candidateTsserver = join(runtime.root, 'node_modules', 'typescript', 'lib', 'tsserver.js')
+          if (existsSync(candidateTsserver)) tsserverFallbackPath = candidateTsserver
+        }
       } else {
         entry = input.serverEntry || require.resolve('typescript-language-server/lib/cli.mjs')
         nodePath = input.nodePath
@@ -1028,7 +1035,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
         onMessage: (message: LspMessage) => broadcast(IPC.event.lspMessage, message),
         onExit: (info) => broadcast(IPC.event.lspExit, info)
       }, nodePath)
-      return { ok: true }
+      return tsserverFallbackPath ? { ok: true, tsserverFallbackPath } : { ok: true }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) }
     }

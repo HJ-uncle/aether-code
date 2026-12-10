@@ -1,4 +1,5 @@
 /** Main-process owner of one engine instance and its authenticated transport. */
+import { app } from 'electron'
 import { EventEmitter } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -31,6 +32,8 @@ import { OwnedProcessLedger } from './sdk/process-lifecycle'
 import { waitUntilReady } from './sdk/readiness-probe'
 import { isHealthProbeCurrent } from './health-probe'
 import { engineDataFile, requireLocalRuntime, runtimeEnvironment } from './runtime'
+import { getActiveRuntimeId } from './local-runtime-store'
+import { ensureBundledEngineReady, needsBundledEngineExtraction } from './bundled-archive'
 import {
   assertEngineHealth,
   engineIdentityOf,
@@ -69,6 +72,7 @@ export class EngineHost extends EventEmitter {
   private snapshot: EngineSnapshot = {
     mode: 'embedded',
     phase: 'idle',
+    installProgress: null,
     baseUrl: '',
     port: null,
     pid: null,
@@ -334,7 +338,7 @@ export class EngineHost extends EventEmitter {
       if (!this.current(generation, signal)) return this.snapshot
       this.patch({
         mode,
-        phase: 'starting', connectionIssue: null, reconnectAttempt: this.remoteReconnectAttempt, accountId: null,
+        phase: 'starting', installProgress: null, connectionIssue: null, reconnectAttempt: this.remoteReconnectAttempt, accountId: null,
         baseUrl: '',
         port: null,
         preferredPort: null,
@@ -373,7 +377,7 @@ export class EngineHost extends EventEmitter {
       }
       if (this.current(generation, signal)) {
         const issue = err instanceof ConnectionProbeError ? err.issue : err instanceof CredentialTransportError ? 'http-trust-required' : null
-        this.patch({ phase: 'error', baseUrl: '', port: null, pid: this.handle?.pid ?? null, connectionIssue: issue, startupStage: stage, reconnectAttempt: 0, error })
+        this.patch({ phase: 'error', installProgress: null, baseUrl: '', port: null, pid: this.handle?.pid ?? null, connectionIssue: issue, startupStage: stage, reconnectAttempt: 0, error })
         if (mode === 'remote' && err instanceof ConnectionProbeError && err.retryable && this.remoteReconnectEnabled) this.remoteRetryReason = error
       }
     }
@@ -400,6 +404,27 @@ export class EngineHost extends EventEmitter {
 
   private async startEmbedded(generation: number, signal: AbortSignal): Promise<void> {
     this.ownedProcesses.assertNoUnclosed()
+    if (app.isPackaged && !getActiveRuntimeId(app.getPath('userData'))) {
+      const platform = `${process.platform}-${process.arch}`
+      if (needsBundledEngineExtraction(process.resourcesPath, platform)) {
+        this.patch({
+          phase: 'installing',
+          startupStage: 'runtime',
+          installProgress: { phase: 'preparing', percent: 0, message: '正在准备初始化内置引擎…' }
+        })
+        await ensureBundledEngineReady({
+          resourcesPath: process.resourcesPath,
+          platform,
+          signal,
+          onProgress: (installProgress) => {
+            if (!this.current(generation, signal)) return
+            this.patch({ phase: 'installing', startupStage: 'runtime', installProgress })
+          }
+        })
+        if (!this.current(generation, signal)) return
+        this.patch({ phase: 'starting', installProgress: null })
+      }
+    }
     const runtime = requireLocalRuntime()
     this.patch({
       entryPath: runtime.entryPath,
@@ -486,6 +511,7 @@ export class EngineHost extends EventEmitter {
       if (!this.current(generation, signal)) return
       this.patch({
         phase: 'ready',
+        installProgress: null,
         baseUrl,
         port,
         pid: handle.pid ?? null,
@@ -575,7 +601,7 @@ export class EngineHost extends EventEmitter {
     this.startupController?.abort()
     this.startupController = null
     const startup = this.starting
-    this.patch({ phase: 'stopping', baseUrl: '', connectionIssue: null, reconnectAttempt: 0 })
+    this.patch({ phase: 'stopping', installProgress: null, baseUrl: '', connectionIssue: null, reconnectAttempt: 0 })
     try {
       // Signal already-spawned children before waiting for aborted readiness.
       await this.releaseResources()
@@ -591,7 +617,7 @@ export class EngineHost extends EventEmitter {
     }
     if (!this.current(generation)) return this.snapshot
     return this.patch({
-      phase: 'idle', connectionIssue: null, reconnectAttempt: 0, accountId: null,
+      phase: 'idle', installProgress: null, connectionIssue: null, reconnectAttempt: 0, accountId: null,
       version: null, instanceId: undefined, buildId: undefined, protocolVersion: undefined,
       entryPath: null, runtimeSource: null, dataDir: null,
       baseUrl: '',

@@ -17,7 +17,9 @@ export function localToolchainEnvironment(consumer: 'engine' | 'terminal' | 'git
   }
 
   const resources = app.isPackaged ? process.resourcesPath : join(app.getAppPath(), 'resources')
-  const node = join(resources, 'engine', 'win32-x64', 'runtime')
+  const decoupledNode = join(resources, 'toolchains', 'win32-x64', 'node')
+  const legacyNode = join(resources, 'engine', 'win32-x64', 'runtime')
+  const node = existsSync(join(decoupledNode, 'node.exe')) ? decoupledNode : legacyNode
   const python = join(resources, 'toolchains', 'win32-x64', 'python')
   const git = join(resources, 'toolchains', 'win32-x64', 'git', 'cmd')
   const interpreter = join(python, 'python.exe')
@@ -30,11 +32,17 @@ export function localToolchainEnvironment(consumer: 'engine' | 'terminal' | 'git
     fallback.push(python)
     const scripts = join(python, 'Scripts')
     if (existsSync(scripts)) fallback.push(scripts)
+    // Keep bytecode caches out of read-only per-machine install trees (e.g. Program Files).
+    if (!process.env.PYTHONDONTWRITEBYTECODE) overrides.PYTHONDONTWRITEBYTECODE = '1'
     if (consumer === 'engine' && !process.env.AETHER_OFFICE_PYTHON && !process.env.AETHER_OFFICE_RUNTIME_ROOT) {
       // Office probes trust installation roots, never executables found in a project directory.
       overrides.AETHER_OFFICE_RUNTIME_ROOT = python
       overrides.AETHER_OFFICE_PYTHON = interpreter
     }
+  }
+  // Redirect global npm installs away from read-only app resources into user profile when unset.
+  if (!process.env.NPM_CONFIG_PREFIX) {
+    overrides.NPM_CONFIG_PREFIX = join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'npm')
   }
   // MinGit's public cmd directory belongs on PATH; its private Unix tools must never shadow Windows programs.
   if (existsSync(join(git, 'git.exe'))) fallback.push(git)

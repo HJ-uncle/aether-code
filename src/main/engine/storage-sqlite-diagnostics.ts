@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { EngineSnapshot } from '../../shared/ipc'
 import type { EngineSqliteStorageSnapshot } from '../../shared/engine-diagnostics'
@@ -95,10 +96,23 @@ export function parseSqliteStorageProbe(stdout: string): EngineSqliteStorageSnap
   return last
 }
 
+function resolveSqliteProbeNode(snapshot: EngineSnapshot): string {
+  if ((snapshot.runtimeSource === 'bundled' || snapshot.runtimeSource === 'imported') && snapshot.entryPath) {
+    const binary = process.platform === 'win32' ? 'node.exe' : 'node'
+    const embeddedNode = join(dirname(dirname(snapshot.entryPath)), 'runtime', binary)
+    if (existsSync(embeddedNode)) return embeddedNode
+    if (process.resourcesPath) {
+      const toolchainNode = join(process.resourcesPath, 'toolchains', `${process.platform}-${process.arch}`, 'node', binary)
+      if (existsSync(toolchainNode)) return toolchainNode
+    }
+    return embeddedNode
+  }
+  return process.execPath
+}
+
 export async function readSqliteStorage(snapshot: EngineSnapshot): Promise<EngineSqliteStorageSnapshot> {
   if (snapshot.mode !== 'embedded' || !snapshot.dataDir || !isAbsolute(snapshot.dataDir)) return empty('仅支持本地引擎的已确认数据库')
-  const executable = (snapshot.runtimeSource === 'bundled' || snapshot.runtimeSource === 'imported') && snapshot.entryPath
-    ? join(dirname(dirname(snapshot.entryPath)), 'runtime', process.platform === 'win32' ? 'node.exe' : 'node') : process.execPath
+  const executable = resolveSqliteProbeNode(snapshot)
   const env: NodeJS.ProcessEnv = { ELECTRON_RUN_AS_NODE: '1', NODE_NO_WARNINGS: '1' }
   for (const key of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'PATH']) if (process.env[key]) env[key] = process.env[key]
   return new Promise(resolve => {

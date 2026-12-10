@@ -15,9 +15,31 @@ export function connectionLabel(snapshot: EngineSnapshot): string {
   switch (snapshot.phase) {
     case 'starting': return (snapshot.reconnectAttempt ?? 0) > 0 ? '重新连接中' : snapshot.mode === 'remote' ? '连接中' : '启动中'
     case 'ready': return '就绪'
-    case 'installing': return '安装中'
+    case 'installing': {
+      const percent = snapshot.installProgress?.percent
+      return typeof percent === 'number' && Number.isFinite(percent)
+        ? `初始化中 ${Math.max(0, Math.min(100, Math.round(percent)))}%`
+        : '初始化中'
+    }
     case 'stopping': return snapshot.mode === 'remote' || snapshot.adopted ? '断开中' : '关闭中'
     case 'idle': return snapshot.mode === 'remote' ? '未连接' : '未启动'
+  }
+}
+
+export function installProgressSummary(snapshot: EngineSnapshot): {
+  phase: 'preparing' | 'extracting' | 'verifying'
+  percent: number | null
+  message: string
+} | null {
+  if (snapshot.phase !== 'installing') return null
+  const progress = snapshot.installProgress
+  const percent = typeof progress?.percent === 'number' && Number.isFinite(progress.percent)
+    ? Math.max(0, Math.min(100, Math.round(progress.percent)))
+    : null
+  return {
+    phase: progress?.phase ?? 'preparing',
+    percent,
+    message: progress?.message?.trim() || '正在首次初始化内置引擎…'
   }
 }
 

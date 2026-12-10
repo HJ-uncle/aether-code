@@ -68,7 +68,7 @@ test.beforeAll(async () => {
     bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], write: false,
     plugins: [{ name: 'controlled-host', setup(builder) {
       builder.onResolve({ filter: /^\.\/(host|runtime|remote-probe)$/ }, args => /[\\/]engine[\\/]connection\.ts$/.test(args.importer) ? { path: args.path, namespace: 'connection-ports' } : undefined)
-      const modules: Record<string, string> = { './host': 'export const engineHost = ports.host', './runtime': 'export const requireLocalRuntime = ports.requireRuntime', './remote-probe': 'export const probeRemoteConnection = ports.probe' }
+      const modules: Record<string, string> = { './host': 'export const engineHost = ports.host', './runtime': 'export const requireLocalRuntime = ports.requireRuntime; export const assertLocalRuntimeAvailable = ports.requireRuntime', './remote-probe': 'export const probeRemoteConnection = ports.probe' }
       builder.onLoad({ filter: /.*/, namespace: 'connection-ports' }, args => ({ contents: modules[args.path] }))
     }}] })
   compiled = result.outputFiles[0].text

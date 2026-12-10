@@ -8,7 +8,7 @@ import { assertQueueEnvelope } from '../src/shared/next-turn-queue-state'
 import type { NextTurnQueueEnvelope, NextTurnQueueScope } from '../src/shared/next-turn-queue'
 import { prepareRemoteChatBody } from '../src/main/engine/remote-workspace'
 import { normalizeFinalResult } from '../src/shared/final-result'
-import { sessionSubagentGroups, sessionSubagentIcon } from '../src/renderer/src/features/collaboration/subagents'
+import { formatSubagentCountSummary, sessionSubagentCounts, sessionSubagentGroups, sessionSubagentIcon } from '../src/renderer/src/features/collaboration/subagents'
 import type { SubagentRunV1 } from '../src/shared/subagent'
 import type { ToolActivity } from '../src/renderer/src/core/engine/useChat'
 import { subagentFollowupMessage } from '../src/renderer/src/features/collaboration/subagent-followup-message'
@@ -120,4 +120,25 @@ test('queued remains pending and a sealed invocation clearly preserves the draft
   const pending = { kind: 'accepted', receipt: { state: 'queued', delivery: { state: 'pending' } } } as ControllerSavedRecord
   expect(controllerSavedStatus(pending)).toBe('待加入上下文')
   expect(parseControllerContext.bind(null, { outcome: 'closed' }, { rootRunId: 'root', rootSessionId: 'parent', childSessionId: 'child', invocationRunId: 'invocation' })).toThrow('补充尚未接纳，原文已保留')
+})
+
+test('subagent entry counts separate running and completed viewable agents by child session', () => {
+  const base: SubagentRunV1 = { schemaVersion: 1, runId: 'run-1', tenantId: 'tenant', rootSessionId: 'parent', parentSessionId: 'parent', parentConversationId: 'turn',
+    parentMessageId: 'assistant', parentToolCallId: 'tool-1', childSessionId: 'child-1', task: '执行', description: '执行', modelId: 'model',
+    status: 'succeeded', lastSeq: 1, createdAt: 1, updatedAt: 2, usage: {}, toolCalls: [] }
+  const runs: SubagentRunV1[] = [
+    base,
+    { ...base, runId: 'run-2', parentToolCallId: 'tool-2', resumeFromRunId: 'run-1', status: 'running', createdAt: 3, updatedAt: 3 },
+    { ...base, runId: 'run-3', parentToolCallId: 'tool-3', childSessionId: 'child-2', status: 'succeeded', createdAt: 4, updatedAt: 5 },
+    { ...base, runId: 'run-4', parentToolCallId: 'tool-4', childSessionId: 'child-3', status: 'failed', createdAt: 6, updatedAt: 7 },
+    { ...base, runId: 'run-5', parentToolCallId: 'tool-5', childSessionId: 'child-4', status: 'blocked', stopReason: 'needs_user', createdAt: 8, updatedAt: 9 }
+  ]
+  const receiptOnly: ToolActivity[] = [
+    { id: 'wait-1', name: 'subagent_wait', args: '{}', result: '{}', state: 'done' },
+    { id: 'unstarted-1', name: 'subagent_start', args: '{}', result: '{"started":false}', state: 'error' }
+  ]
+  const counts = sessionSubagentCounts('parent', receiptOnly, runs)
+  expect(counts).toEqual({ running: 1, completed: 3, total: 4 })
+  expect(formatSubagentCountSummary(counts)).toBe('1 运行中 · 3 已完成')
+  expect(sessionSubagentCounts('parent', receiptOnly, [])).toEqual({ running: 0, completed: 0, total: 0 })
 })

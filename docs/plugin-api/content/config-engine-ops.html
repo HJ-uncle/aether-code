@@ -37,6 +37,8 @@
 
 <p>同页「配置摘要」中的「查看配置与来源」默认收起。展开后可查看当前引擎生效的配置字段、来源层级（含是否锁定）及项目规则/指令诊断，便于快速核对配置优先级。</p>
 
+<p>桌面端内置引擎以单归档包随客户端分发。安装或升级后<strong>首次启动</strong>时，应用会在本机非漫游缓存目录自动解压并校验引擎（仅执行一次，后续启动直接复用缓存）；状态栏与「引擎管理 → 当前连接」会实时展示初始化进度，并支持随时取消或失败后重试。</p>
+
 <h3 id="local-tgz-package">离线 .tgz 运行包校验与热切换</h3>
 <p>升级或回退本地引擎版本时无需重装桌面端。进入「设置 → 基础 → 引擎管理 → 连接设置」，展开折叠区<strong>「高级设置」</strong>（选「本机引擎」模式），即可导入离线 <code>.tgz</code> 运行包、一键切换激活版本或清理旧包（当前激活版本禁止删除）。</p>
 <ul>
@@ -50,9 +52,10 @@
 </div>
 
 <h3 id="bundled-toolchains">Windows 内置本地工具链与托管 FFmpeg</h3>
-<p>在 Windows x64 环境下，桌面端内置精简版 <strong>Node.js</strong>、<strong>Python</strong>（含 Office 文档依赖）与 <strong>MinGit</strong>，按「用户系统 <code>PATH</code> 优先、内置工具链兜底追加、位于 <code>WindowsApps</code> 占位程序之前」的顺序装配，并设置 <code>NoDefaultCurrentDirectoryInExePath=1</code> 防止当前目录同名程序劫持。</p>
-<p>FFmpeg 按需托管在 <code>&lt;AETHER_GLOBAL_DIR&gt;/tools/ffmpeg/</code>（归档上限 <strong>512 MiB</strong>）。三个覆盖变量均不在 <code>aether.json</code> 白名单内：</p>
+<p>在 Windows x64 环境下，桌面端将精简版 <strong>Node.js</strong>、<strong>Python</strong>（含 Office 文档依赖）与 <strong>MinGit</strong> 独立于引擎归档随安装包分发，按「用户系统 <code>PATH</code> 优先、内置工具链兜底追加、位于 <code>WindowsApps</code> 占位程序之前」的顺序装配。</p>
+<p>为兼容只读安装目录与安全边界，桌面端会注入 <code>NoDefaultCurrentDirectoryInExePath=1</code>，并在用户未自定义时默认设置 <code>PYTHONDONTWRITEBYTECODE=1</code> 与用户级 <code>NPM_CONFIG_PREFIX</code>，避免向程序目录写入缓存。</p>
 <ul>
+  <li><strong>FFmpeg 按需托管</strong>：缓存位于 <code>&lt;AETHER_GLOBAL_DIR&gt;/tools/ffmpeg/</code>（归档上限 <strong>512 MiB</strong>）；下列覆盖变量均不在 <code>aether.json</code> 白名单内。</li>
   <li><strong><code>AETHER_FFMPEG_DOWNLOAD_URL</code></strong>：由桌面主进程读取（限 HTTPS 或回环地址），修改后需<strong>重启桌面应用</strong>生效。</li>
   <li><strong><code>AETHER_FFMPEG_PATH</code> / <code>AETHER_FFPROBE_PATH</code></strong>：由引擎进程读取，修改后需<strong>重启引擎</strong>生效。</li>
 </ul>
@@ -79,6 +82,10 @@
     <tr>
       <td><code class="code-wrap">&lt;userData&gt;/engine/runtimes/</code></td>
       <td>已导入的离线引擎运行包目录与 <code>active-runtime.json</code> 激活指针</td>
+    </tr>
+    <tr>
+      <td><code class="code-wrap">%LOCALAPPDATA%/aether-code/engine/bundled-runtimes/</code></td>
+      <td>Windows 首次启动解压后的内置引擎本机缓存（非漫游，升级后自动清理旧版本）</td>
     </tr>
     <tr>
       <td><code class="code-wrap">&lt;userData&gt;/graphics-recovery.json</code></td>

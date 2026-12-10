@@ -197,7 +197,10 @@ test.beforeEach(() => {
   // This disposable user needs only Local and Roaming; keep unrelated low-integrity profiles out of the runtime test.
   const appData = join(fixture, 'home', 'AppData')
   mkdirSync(appData, { recursive: true }); writeFileSync(join(appData, 'LocalLow'), '', { flag: 'wx' })
-  nodeDir = join(dirname(installed), 'resources', 'engine', 'win32-x64', 'runtime')
+  const decoupledNodeDir = join(dirname(installed), 'resources', 'toolchains', 'win32-x64', 'node')
+  nodeDir = existsSync(join(decoupledNodeDir, 'node.exe'))
+    ? decoupledNodeDir
+    : join(dirname(installed), 'resources', 'engine', 'win32-x64', 'runtime')
   pythonDir = join(dirname(installed), 'resources', 'toolchains', 'win32-x64', 'python')
   gitRoot = join(dirname(pythonDir), 'git'); selectedGitRoot = join(fixture, 'selected Git')
   mkdirSync(project, { recursive: true }); copyFileSync(probeSource, join(project, '检查 runtime.mjs'))

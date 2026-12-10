@@ -11,6 +11,7 @@ import { preparePackagedRuntime } from './packaged-runtime'
 import { localToolchainEnvironment } from '../local-toolchains'
 import { developmentRuntimeEnvironment } from './development-runtime'
 import { getActiveRuntimeId, getLocalRuntimeRoot } from './local-runtime-store'
+import { getReadyBundledRuntimeRoot, hasBundledEngineArchive, hasBundledEngineManifest, readBundledEngineBundle } from './bundled-archive'
 
 export interface ResolvedRuntime {
   nodePath: string
@@ -102,16 +103,49 @@ export function legacyEngineDataFile(): string {
   return join(app.getPath('userData'), 'engine', '1.0.0', 'data', 'agent.db')
 }
 
+/** Resolve the standalone Node executable shipped in resources/toolchains (decoupled from the engine archive). */
+export function resolveBundledToolchainNode(): string | null {
+  const binary = process.platform === 'win32' ? 'node.exe' : 'node'
+  const platform = enginePlatform()
+  const candidates = [
+    ...(process.resourcesPath ? [join(process.resourcesPath, 'toolchains', platform, 'node', binary)] : []),
+    ...(!app.isPackaged ? [join(app.getAppPath(), 'resources', 'toolchains', platform, 'node', binary)] : [])
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
+/** Resolve the standalone typescript-language-server CLI shipped in resources/toolchains. */
+export function resolveBundledTlsEntry(): string | null {
+  const platform = enginePlatform()
+  const candidates = [
+    ...(process.resourcesPath ? [join(process.resourcesPath, 'toolchains', platform, 'typescript-language-server', 'lib', 'cli.mjs')] : []),
+    ...(!app.isPackaged ? [join(app.getAppPath(), 'resources', 'toolchains', platform, 'typescript-language-server', 'lib', 'cli.mjs')] : [])
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate
+  }
+  return null
+}
+
 /** Packaged applications must be self-contained; developer overrides only apply in development. */
 export function resolveRuntime(): ResolvedRuntime | null {
-  const activeId = getActiveRuntimeId(app.getPath('userData'))
+  const userData = app.getPath('userData')
+  const activeId = getActiveRuntimeId(userData)
+  const platform = enginePlatform()
+  const bundledRoot = app.isPackaged && !activeId
+    ? getReadyBundledRuntimeRoot(process.resourcesPath, platform) ?? undefined
+    : undefined
   const { entryPath, source } = selectRuntimeEntry({
     packaged: app.isPackaged,
     resourcesPath: process.resourcesPath,
     appPath: app.getAppPath(),
-    platform: enginePlatform(),
+    platform,
     override: process.env.AETHER_IDE_ENGINE_ENTRY,
-    importedRoot: activeId ? getLocalRuntimeRoot(app.getPath('userData'), activeId) : undefined
+    importedRoot: activeId ? getLocalRuntimeRoot(userData, activeId) : undefined,
+    bundledRoot
   })
 
   if (!existsSync(entryPath)) {
@@ -130,7 +164,16 @@ export function resolveRuntime(): ResolvedRuntime | null {
     throw new Error(`开发版引擎构建信息缺失或不兼容，请重新构建配套引擎：${manifestPath}`)
   }
   const root = dirname(dirname(entryPath))
-  const nodePath = source === 'bundled' || source === 'imported' ? join(root, 'runtime', process.platform === 'win32' ? 'node.exe' : 'node') : process.execPath
+  const binary = process.platform === 'win32' ? 'node.exe' : 'node'
+  const rootNode = join(root, 'runtime', binary)
+  let nodePath: string
+  if (source === 'bundled') {
+    nodePath = resolveBundledToolchainNode() ?? rootNode
+  } else if (source === 'imported') {
+    nodePath = existsSync(rootNode) ? rootNode : (resolveBundledToolchainNode() ?? rootNode)
+  } else {
+    nodePath = process.execPath
+  }
   if (!existsSync(nodePath)) throw new Error(source === 'imported'
     ? '选用的本机引擎包缺少运行所需组件。请在高级设置中切换到完整的版本。'
     : '内置引擎缺少运行所需组件。请重新安装完整的 Aether 客户端，或连接其他引擎。')
@@ -142,6 +185,34 @@ export function resolveRuntime(): ResolvedRuntime | null {
     version: manifest.version,
     manifest
   }
+}
+
+/** True when a packaged installation carries a valid bundled engine archive waiting for first-launch unpacking. */
+export function hasPendingBundledRuntime(): boolean {
+  if (!app.isPackaged) return false
+  if (getActiveRuntimeId(app.getPath('userData'))) return false
+  const platform = enginePlatform()
+  if (!hasBundledEngineArchive(process.resourcesPath, platform)) return false
+  return Boolean(resolveBundledToolchainNode())
+}
+
+/** Verify that local embedded startup has either an unpacked/imported runtime or a valid bundled archive ready to unpack. */
+export function assertLocalRuntimeAvailable(): void {
+  if (app.isPackaged && !getActiveRuntimeId(app.getPath('userData'))) {
+    const platform = enginePlatform()
+    if (hasBundledEngineManifest(process.resourcesPath, platform)) {
+      // Validate manifest eagerly so a corrupted bundle fails preflight before retiring a live remote connection.
+      readBundledEngineBundle(process.resourcesPath, platform)
+      if (!hasBundledEngineArchive(process.resourcesPath, platform)) {
+        throw new Error('内置引擎压缩包缺失或大小不匹配，请重新安装完整的 Aether 客户端，或连接其他引擎。')
+      }
+      if (!resolveBundledToolchainNode()) {
+        throw new Error('内置引擎缺少运行所需组件。请重新安装完整的 Aether 客户端，或连接其他引擎。')
+      }
+      return
+    }
+  }
+  requireLocalRuntime()
 }
 
 /** The import path is only an option on a supported client with its own trusted Node runtime. */

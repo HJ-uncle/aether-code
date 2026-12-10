@@ -249,7 +249,7 @@ test('builtin instances, resume and live followup keep their exact child identit
     const workspace = work.getByRole('region', { name: '任务工作区', exact: true })
     const tab = workspace.getByRole('tab', { name: '子代理', exact: true })
     if (await tab.isVisible()) await tab.click()
-    else { await work.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click(); await page.getByRole('menuitem', { name: '子代理', exact: true }).click() }
+    else { await work.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click(); await page.getByRole('menuitem', { name: /^子代理 \d+ 运行中 · \d+ 已完成$/ }).click() }
     const panel = workspace.getByRole('region', { name: '协作代理', exact: true })
     await expect(panel.locator('.work-subagents__row')).toHaveCount(2)
     await expect(panel.getByRole('button', { name: '查看 执行代理 2 子代理详情', exact: true })).toContainText('待回答')
@@ -438,7 +438,7 @@ test('builtin instances, resume and live followup keep their exact child identit
     const restoredWorkspace = work.getByRole('region', { name: '任务工作区', exact: true })
     const restoredTab = restoredWorkspace.getByRole('tab', { name: '子代理', exact: true })
     if (await restoredTab.isVisible()) await restoredTab.click()
-    else { await work.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click(); await page.getByRole('menuitem', { name: '子代理', exact: true }).click() }
+    else { await work.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click(); await page.getByRole('menuitem', { name: /^子代理 \d+ 运行中 · \d+ 已完成$/ }).click() }
     await panel.getByRole('button', { name: '查看 执行代理 2 子代理详情', exact: true }).click()
     await expect(panel.locator('.work-subagents__heading')).toContainText('会话历史')
     await expect(panel.getByRole('region', { name: '执行代理 2 的对话', exact: true })).toContainText('请适配 macOS')

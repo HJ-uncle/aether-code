@@ -8,7 +8,7 @@ import { remoteAuthStatus, withRemoteAuthChange } from './remote-auth'
 import { remoteAuthTarget, validateRemoteAuth } from './remote-auth-contract'
 import { probeRemoteConnection } from './remote-probe'
 import { assertRemoteTokenTargetChange, withRemoteInstanceTokenChange } from './remote-token'
-import { requireLocalRuntime } from './runtime'
+import { assertLocalRuntimeAvailable } from './runtime'
 import { sameRemoteService } from '../../shared/remote-service-url'
 
 export const connectionKeys = ['engineMode', 'preferredPort', 'remoteBaseUrl', 'remoteWorkspaceRoot', 'autoStartEngine'] as const
@@ -148,7 +148,7 @@ export async function applyEngineConnection(raw: EngineConnectionInput): Promise
   }
   return duringConnectionChange(async (signal, commit) => {
     const proof = remote ? await probeRemoteConnection(input.remoteBaseUrl, input, signal) : null
-    if (!remote) requireLocalRuntime()
+    if (!remote) assertLocalRuntimeAvailable()
     commit(() => save(input))
     if (proof) {
       await engineHost.startVerifiedRemote(proof, input.remoteWorkspaceRoot, signal)

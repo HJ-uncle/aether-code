@@ -25,10 +25,16 @@ export async function showCanvas(p: Page): Promise<void> {
   if (await canvasTab(p).isVisible()) await canvasTab(p).click()
   else {
     await p.getByRole('button', { name: '更多工作区', exact: true }).click()
-    await p
-      .getByRole('menu', { name: '更多工作区', exact: true })
-      .getByRole('menuitem', { name: 'AI 画布', exact: true })
-      .click()
+    const menu = p.getByRole('menu', { name: '更多工作区', exact: true })
+    const item = menu.getByRole('menuitem', { name: /^AI 画布(?:\s|$)/ })
+    if (await item.count()) {
+      await item.click()
+    } else {
+      await p.keyboard.press('Escape')
+      await p.locator('.menu-bar__menus').getByRole('button', { name: '查看', exact: true }).click()
+      await p.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '工作区', exact: true }).hover()
+      await p.getByRole('menu', { name: '工作区', exact: true }).getByRole('menuitem', { name: 'AI 画布', exact: true }).click()
+    }
   }
   await activeCanvas(p)
 }

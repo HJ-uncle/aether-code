@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { isImageReferenceMime } from '@shared/model-kind'
 import { requireImageFeature } from '@renderer/core/engine/model-settings-request'
@@ -15,7 +15,7 @@ import { getSessionState } from '../sessions/state'
 import { openAppSettings } from '../settings/app-settings-navigation'
 import type { RootRun } from '@shared/root-run'
 import { canvasMediaSyncMeta, canvasMediaTools, legacyImagePrompt } from './legacy-image-prompts'
-import { type CanvasBoard, CanvasPublicationHistory, sessionCanvasBoard } from './canvas-board'
+import { type CanvasBoard, type CanvasContentSummary, type CanvasNode, CanvasPublicationHistory, sessionCanvasBoard, summarizeCanvasNodes } from './canvas-board'
 import { listMediaAssets, listMediaJobs, type MediaAssetRecord, type MediaJobRecord } from '@renderer/core/engine/media'
 
 
@@ -48,6 +48,18 @@ interface CanvasActions {
 }
 const CanvasContext = createContext<CanvasActions | null>(null)
 export const useSessionCanvas = (): CanvasActions | null => useContext(CanvasContext)
+const EMPTY_CANVAS_NODES: readonly CanvasNode[] = []
+const EMPTY_CANVAS_SUMMARY: CanvasContentSummary = { total: 0, generating: 0, images: 0, videos: 0, audios: 0, notes: 0, label: '' }
+const subscribeEmptyCanvas = (): (() => void) => () => {}
+
+export function useSessionCanvasSummary(): CanvasContentSummary {
+  const canvas = useSessionCanvas()
+  const board = canvas?.board ?? null
+  const subscribe = useCallback((listener: () => void) => board ? board.subscribe(listener) : subscribeEmptyCanvas(), [board])
+  const getNodes = useCallback(() => board ? board.snapshot().nodes : EMPTY_CANVAS_NODES, [board])
+  const nodes = useSyncExternalStore(subscribe, getNodes)
+  return useMemo(() => nodes.length ? summarizeCanvasNodes(nodes) : EMPTY_CANVAS_SUMMARY, [nodes])
+}
 
 export function CanvasSessionProvider({ controller, onOpen, onDraftReady, children }: {
   controller: SessionController; onOpen: () => void; onDraftReady: () => void; children: ReactNode
