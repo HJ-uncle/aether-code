@@ -119,8 +119,6 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
   const [codexConfig, setCodexConfig] = useState(false)
   const [status, setStatus] = useState('正在读取配置…')
   const [error, setError] = useState<string | null>(null)
-  const [credentialRecovery, setCredentialRecovery] = useState(false)
-  const [replaceCredentials, setReplaceCredentials] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
   const saveInFlight = useRef(false)
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -131,8 +129,6 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
     const engine = getExpectedEngine()
     setDestination({ file, source: getEngineSource(), engine })
     setError(null)
-    setCredentialRecovery(false)
-    setReplaceCredentials({})
     setDocument(null)
     setCredentials({})
     setInsecureConsent({})
@@ -237,8 +233,6 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
     catch (cause) { return `${model.modelId}：${cause instanceof Error ? cause.message : '上下文窗口无效'}` }
   })).find(Boolean)
   const canImport = Boolean(document && selectedGateways.length && !importProblem && !contextWindowProblem && !engineChanged && destination.file === file)
-  const canReplaceCredentials = canImport && credentialRecovery && selectedGateways.length > 0
-    && selectedGateways.every(gateway => replaceCredentials[gateway.key] === true)
 
   const importSelected = async (): Promise<void> => {
     if (!document || !canImport || saveInFlight.current || destination.source !== getEngineSource()) return
@@ -247,10 +241,7 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
     setError(null)
     try {
       assertEngineSource(destination.source)
-      const draft = buildModelGatewayImportRequest(document, credentials, selection, insecureConsent, destination.engine.mode, hostEdits, headerDrafts, contextWindowEdits)
-      const replacement = Object.fromEntries(Object.entries(replaceCredentials).filter(([key, checked]) => checked && Object.hasOwn(draft.models, key)))
-      const body = Object.keys(replacement).length ? { ...draft, replaceCredentials: replacement } : draft
-
+      const body = buildModelGatewayImportRequest(document, credentials, selection, insecureConsent, destination.engine.mode, hostEdits, headerDrafts, contextWindowEdits)
       const restoreKeys = new Set(Object.entries(body.models)
         .flatMap(([key, ids]) => ids.map(id => gatewayModelKey(key, id)))
         .filter(key => removedKeys.has(key)))
@@ -276,9 +267,6 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
       }
       if ([404, 40400, 501, 50100].includes(response.code)) {
         setError('当前引擎不支持网关导入。请升级引擎，或关闭后使用「添加模型」。')
-      } else if (response.code === 50301) {
-        setCredentialRecovery(true)
-        setError('该网关已保存的凭据无法解密，可能是原加密密钥已变更。填写完整的新凭据并勾选下方确认后，可替换此网关的旧凭据；其他网关和已有模型不受影响。')
       } else {
         setError(formatModelGatewayImportError(response.message || '引擎未能完成导入，请稍后重试。', 'submitted'))
       }
@@ -298,8 +286,8 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
       onClose={onClose}
       footer={<>
         <button type="button" className="btn" disabled={busy} onClick={onClose}>取消</button>
-        <button type="button" className="btn btn--primary" disabled={(credentialRecovery ? !canReplaceCredentials : !canImport) || busy} title={importProblem || contextWindowProblem || undefined} onClick={() => void importSelected()}>
-          {busy ? '导入中…' : credentialRecovery ? '替换凭据并导入' : overwriteIds.length ? '导入并覆盖' : '导入所选模型'}
+        <button type="button" className="btn btn--primary" disabled={!canImport || busy} title={importProblem || contextWindowProblem || undefined} onClick={() => void importSelected()}>
+          {busy ? '导入中…' : overwriteIds.length ? '导入并覆盖' : '导入所选模型'}
         </button>
       </>}
     >
@@ -456,18 +444,6 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
               </label>)}
             </div>
           </fieldset>
-        </section> : null}
-        {credentialRecovery ? <section className="model-gateway-import__gateway" aria-label="替换无法解密的凭据">
-          <strong>恢复网关凭据</strong>
-          <div className="field__hint">仅替换勾选网关的 API Key 和自定义请求头。必须填写完整的新凭据，留空的旧值不会被保留；其他网关和已有模型不变。</div>
-          {selectedGateways.map(gateway => <label key={gateway.key} className="model-gateway-import__choice">
-            <input type="checkbox" aria-label={`替换 ${gateway.name} 的凭据`} checked={replaceCredentials[gateway.key] === true} disabled={busy || engineChanged}
-              onChange={event => {
-                const checked = event.currentTarget.checked
-                setReplaceCredentials(previous => ({ ...previous, [gateway.key]: checked }))
-              }} />
-            <span>用本次填写的完整凭据替换 {gateway.name} 的旧凭据</span>
-          </label>)}
         </section> : null}
         {engineChanged ? <div role="status" className="notice">引擎连接已变更，请重新选择配置文件后导入。</div> : null}
         {error ? <div role="alert" className="notice notice--error">{error}</div> : null}

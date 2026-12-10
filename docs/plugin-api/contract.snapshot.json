@@ -476,7 +476,7 @@
     "content/ext-tools-cli.html": "d35f67e1084a21a067a3f590f5883282527c4af111ebaaad53777117d788f052",
     "content/learn.html": "fe1118e495a9ae578ecda2dcd5ceb2bbcbab24c7990bdf40247b93f7d5c05bac",
     "content/manifest.html": "83c1a57ada6f92ab5d9ff306346ca7415e15344e160d95b893555c6c48d729cc",
-    "content/models-gateway.html": "4513f3b3a2c3c2927d85d1f26ba75ef6348c47e7f39a86a27df7ed50d74fc768",
+    "content/models-gateway.html": "60aa4a14e45c5b15b3ea3e79db9148fdd32657e2ee965bad3dce9f026a81c8ae",
     "content/models-overview.html": "979fdea84451f0d640d11f4f5cc7a5ce6b42d09ebb7de972ae2aa69995e2ce74",
     "content/models-providers.html": "139ffaad2a6aaee998963e9fc45d84b4552eb1e509f270806386479f82d258c8",
     "content/models-runtime.html": "e0c1e9be1dd7c1375bf9947121bb98c2f806666813c38c8b363ac2c876a53384",
@@ -500,5 +500,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-10T11:11:53.504Z"
+  "reviewedAt": "2026-12-10T11:41:55.098Z"
 }

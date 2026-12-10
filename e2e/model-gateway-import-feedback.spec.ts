@@ -131,38 +131,6 @@ async function mutableSettings(page: Page) {
   return { catalog, load, writes, setOutcome: (value: typeof outcome) => { outcome = value } }
 }
 
-test('旧凭据不可读时，确认后用完整新凭据替换当前网关', async ({ page }) => {
-  const writes: ModelGatewayImportRequest[] = []
-  let unreadable = true
-  await mountSettings(page, ({ method, path, body }) => {
-    if (method === 'POST' && path === '/model-gateways/import') {
-      writes.push(body as ModelGatewayImportRequest)
-      if (unreadable) {
-        unreadable = false
-        return { ok: false, code: 50301, message: '已保存的模型 API Key 无法解密。' }
-      }
-      return { ok: true, data: { gateways: [summary('sample', [], ['shared'], [])] } }
-    }
-    if (method === 'GET' && path === '/models') return { ok: true, data: [model('shared')] }
-    if (method === 'GET' && path === '/settings') return { ok: true, data: {} }
-    throw new Error(`Unexpected fixture request: ${method} ${path}`)
-  })
-  await expect(row(page, 'shared')).toBeVisible()
-  const preview = await openImport(page, [config('sample', ['shared'])])
-  await preview.getByLabel('sample API Key').fill('synthetic-new-key')
-  await preview.getByRole('button', { name: '导入所选模型', exact: true }).click()
-  await expect(preview.getByRole('alert')).toContainText('完整的新凭据')
-  const recovery = preview.getByRole('button', { name: '替换凭据并导入', exact: true })
-  await expect(recovery).toBeDisabled()
-  expect(writes[0].replaceCredentials).toBeUndefined()
-  await preview.getByRole('checkbox', { name: '替换 sample 的凭据', exact: true }).check()
-  await recovery.click()
-  await expect(preview).toHaveCount(0)
-  expect(writes[1].replaceCredentials).toEqual({ sample: true })
-  expect(writes[1].credentials).toEqual({ sample: { apiKey: 'synthetic-new-key' } })
-  await expect(row(page, 'shared')).toBeVisible()
-})
-
 test('只覆盖勾选的旧网关，保留本次选中模型和其他网关的同名模型', async ({ page }) => {
   const { writes } = await mutableSettings(page)
   const files = [config('sample', ['shared', 'unchecked', 'fresh'])]
