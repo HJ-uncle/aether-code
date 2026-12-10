@@ -255,7 +255,7 @@ async function verify(source: 'sample' | 'field', catalog: Catalog, info: TestIn
       await expect(form).toHaveCount(0)
       await expect.poll(async () => (await readModelCapabilities()).find(row => row.id === savedTarget.id)?.contextWindow).toBe(64000)
     })
-    if (source === 'sample') await test.step('一键测试仅覆盖网关对话模型，逐行反馈部分成功并恢复按钮', async () => {
+    if (source === 'sample') await test.step('一键测试覆盖网关与手动添加的对话模型，排除图像模型并逐行反馈', async () => {
       const ordinaryModel = 'fixture-ordinary-chat-not-in-batch'
       const imageModel = 'fixture-image-not-in-batch'
       await page.evaluate(async ({ ordinaryModel, imageModel, origin }) => {
@@ -280,7 +280,6 @@ async function verify(source: 'sample' | 'field', catalog: Catalog, info: TestIn
         await expect(groupRow.getByRole('button', { name: `测试网关模型 ${row.display}`, exact: true })).toBeDisabled()
       }
       await expect.poll(() => tests.map(row => row.model).sort()).toEqual([alternative.slug, sampleThird].sort())
-      expect(calls).toEqual([])
       releaseTests?.()
       releaseTests = undefined
       await expect(batch).toBeEnabled()
@@ -294,7 +293,8 @@ async function verify(source: 'sample' | 'field', catalog: Catalog, info: TestIn
       expect(tests.map(row => row.model).sort()).toEqual([alternative.slug, sampleThird].sort())
       expect(tests.every(row => row.authenticated && row.endpoint && row.streaming && row.short && row.noTools)).toBe(true)
       expect(tests.some(row => row.model === ordinaryModel || row.model === imageModel || row.model === active)).toBe(false)
-      expect(calls).toEqual([])
+      await expect(settings.getByRole('group', { name: '模型 批量之外的普通对话', exact: true }).getByRole('alert')).toBeVisible()
+      expect(calls.splice(0)).toHaveLength(1)
     })
     if (source === 'sample') await test.step('手动移除另一条，不改动保留模型和引擎记录', async () => {
       engineCatalog = await gatewayModels(page)

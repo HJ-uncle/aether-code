@@ -70,6 +70,7 @@ export interface SubagentRunV1 {
   error?: SubagentError
   compaction?: RootRunCompaction
   stopReason?: string
+  waitingFor?: 'root'
   resultSummary?: string
   /** The summary is a bounded preview; the immutable body is paged from disk. */
   resultRef?: string

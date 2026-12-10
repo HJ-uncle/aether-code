@@ -5,6 +5,7 @@ import { normalizeFinalResult } from '@shared/final-result'
 import { isImageReferenceMime, storedImageEditBase } from '@shared/model-kind'
 import { normalizePublishedChildReference } from './published-child-recovery'
 import { normalizeRootFollowupMessage } from './root-followup-message'
+import { peerDeliveryOrigin } from './peer-delivery-origin'
 import { displayHistoryAttachments } from './chat-attachments'
 import type { ChatMessage, TimelineItem, ToolActivity } from './useChat'
 import type { SubagentRun } from '@shared/subagent'
@@ -56,31 +57,6 @@ function asNumberRecord(raw: unknown): Record<string, number> {
     if (typeof value === 'number' && Number.isFinite(value)) result[key] = value
   }
   return result
-}
-
-interface PeerDeliveryOrigin {
-  kind: 'peer'
-  participantId: string
-  body: string
-}
-
-/** Peer rows are authenticated by the engine's `peer:` history id and carry
- * a structured prefix. Do not infer a sender from ordinary user prose. */
-function peerDeliveryOrigin(row: EngineHistoryRow): PeerDeliveryOrigin | undefined {
-  if (row.role !== 'user' || typeof row.id !== 'string' || !row.id.startsWith('peer:') || typeof row.content !== 'string') return undefined
-  const prefix = '[对等 Agent 消息]\n'
-  if (!row.content.startsWith(prefix)) return undefined
-  const end = row.content.indexOf('\n\n', prefix.length)
-  if (end < 0) return undefined
-  try {
-    const envelope: unknown = JSON.parse(row.content.slice(prefix.length, end))
-    if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) return undefined
-    const sender = (envelope as { sender?: unknown }).sender
-    if (typeof sender !== 'string' || !sender.trim()) return undefined
-    return { kind: 'peer', participantId: sender.trim(), body: row.content.slice(end + 2) }
-  } catch {
-    return undefined
-  }
 }
 
 /**

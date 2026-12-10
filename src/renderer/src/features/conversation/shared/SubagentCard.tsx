@@ -8,6 +8,7 @@ import { getSubagentProtocol } from '@renderer/core/engine/client'
 import {
   isSubagentActive,
   isSubagentNeedsUser,
+  isSubagentWaitingForRoot,
   mergeSubagentRun,
   subagentStopReasonLabel,
   toolStatusLabel
@@ -159,8 +160,9 @@ function SubagentRunCard({
   const [now, setNow] = useState(Date.now)
   const active = run ? isSubagentActive(run.status) : tool.state === 'running'
   const needsUser = isSubagentNeedsUser(run)
+  const waitingForRoot = isSubagentWaitingForRoot(run)
   const failed = run
-    ? !needsUser && ['failed', 'blocked', 'interrupted'].includes(run.status)
+    ? !needsUser && !waitingForRoot && ['failed', 'blocked', 'interrupted'].includes(run.status)
     : tool.state === 'error'
   const open = manualOpen ?? defaultOpen ?? (active || failed || needsUser)
   const status = toolStatusLabel(run ? { ...tool, subagent: run } : tool)
@@ -306,7 +308,7 @@ function SubagentRunCard({
         <Icon name="chevron-down" size={16} className="subagent-card__chevron" />
       </summary>
 
-      {reason ? needsUser ? <p className="subagent-card__question" role="status">{reason}</p> : <ErrorNotice error={reason} /> : null}
+      {reason ? needsUser || waitingForRoot ? <p className="subagent-card__question" role="status">{reason}</p> : <ErrorNotice error={reason} /> : null}
       {detailError ? <ErrorNotice error={detailError} /> : null}
       {historyError ? <div className="subagent-history__error" role="alert">
         {historyError}<button type="button" disabled={!ready || historyLoading} onClick={retryHistory}>

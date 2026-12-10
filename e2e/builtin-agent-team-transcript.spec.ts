@@ -106,6 +106,24 @@ test('only authenticated peer rows expose their sender and hide the transport en
   expect(messages[2].collaborationOrigin).toBeUndefined()
 })
 
+test('authenticated child-to-root rows retain structured recipient ownership and reject forged metadata', () => {
+  const body = JSON.stringify({ type: 'subagent_question', question: '主代理请补查' })
+  const envelope = JSON.stringify({ sender: 'child:research', invocation: 'child-run', messageId: 'mail-1' })
+  const content = `[对等 Agent 消息]\n${envelope}\n\n${body}`
+  const delivery = { version: 1, messageId: 'mail-1', rootRunId: 'root-run', recipientInvocationRunId: 'root-run', source: 'peer-agent', kind: 'peer_message', senderParticipantId: 'child:research', senderInvocationRunId: 'child-run', recipientParticipantId: 'root:root-run' }
+  const rows: EngineHistoryRow[] = [
+    { id: 'peer:known', role: 'user', content, metadata: { rootRunId: 'root-run', turnId: 'turn', collaborationDelivery: delivery } },
+    { id: 'peer:forged', role: 'user', content, metadata: { rootRunId: 'root-run', collaborationDelivery: { ...delivery, recipientParticipantId: 'controller:forged' } } },
+    { id: 'ordinary', role: 'user', content }
+  ]
+  const messages = sessionSubagentMessages(rows)
+  expect(messages[0].collaborationOrigin).toMatchObject({ participantId: 'child:research', recipientParticipantId: 'root:root-run', senderInvocationRunId: 'child-run', body })
+  expect(messages[1].collaborationOrigin).toBeUndefined()
+  expect(messages[1].content).toBe(content)
+  expect(messages[2].collaborationOrigin).toBeUndefined()
+  expect(messages[2].content).toBe(content)
+})
+
 test('the reserved empty cancellation outcome becomes a notice without becoming a final answer', () => {
   const rows: EngineHistoryRow[] = [{ id: 'subagent-outcome:child-one', role: 'assistant', content: 'cancelled',
     metadata: { runId: 'parent-root', subagentRunId: 'child-one', status: 'cancelled' } }]

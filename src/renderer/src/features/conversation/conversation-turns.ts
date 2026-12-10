@@ -19,20 +19,23 @@ export function sessionConversationGroups(messages: ChatMessage[], previous?: Se
   const groups: SessionConversationGroup[] = []
   let admission: ChatMessage | undefined
   for (const [index, message] of messages.entries()) {
+    const peer = Boolean(message.collaborationOrigin)
     const identity = message.conversationId ? `conversation:${message.conversationId}`
       : message.runId ? `run:${message.runId}` : undefined
     const last = groups.at(-1)
     const assistantBelongsToPrevious = message.role === 'assistant' && Boolean(admission) &&
       (!identity || !last?.identity || identity === last.identity)
     const sameIdentity = message.role !== 'user' && Boolean(last && identity && last.identity === identity)
-    if (last && (sameIdentity || assistantBelongsToPrevious || isRootFollowupFor(message, admission))) {
+    const peerBelongsToPrevious = peer && Boolean(last && (identity && last.identity
+      ? identity === last.identity : !identity && !last.identity))
+    if (last && (peerBelongsToPrevious || sameIdentity || assistantBelongsToPrevious || isRootFollowupFor(message, admission))) {
       last.messages.push(message)
       last.endIndex = index + 1
       if (!last.identity && identity) last.identity = identity
       continue
     }
-    admission = message.role === 'user' ? message : undefined
-    const id = message.role === 'user' ? `message:${message.id}` : identity ? `turn:${identity}` : `message:${message.id}`
+    admission = message.role === 'user' && !peer ? message : undefined
+    const id = message.role === 'user' && !peer ? `message:${message.id}` : identity ? `turn:${identity}` : `message:${message.id}`
     groups.push({ id, identity, messages: [message], startIndex: index, endIndex: index + 1, order: groups.length + 1 })
   }
   if (!previous) return groups
@@ -70,9 +73,9 @@ export function sessionMissingDisplayTurns(index: readonly DisplayHistoryTurn[] 
 
 export function sessionConversationComplete(group: SessionConversationGroup, missing: ReturnType<typeof sessionMissingDisplayTurns>): boolean {
   if (!missing) return true
-  const admission = group.messages.find(message => message.role === 'user')
+  const admission = group.messages.find(message => message.role === 'user' && !message.collaborationOrigin)
   return !(admission?.conversationId && missing.conversations.has(admission.conversationId)) &&
-    !group.messages.some(message => message.role === 'user' && missing.users.has(message.id))
+    !group.messages.some(message => message.role === 'user' && !message.collaborationOrigin && missing.users.has(message.id))
 }
 
 const entryCache = new WeakMap<SessionConversationGroup, { fileContext?: ChatFileContext; entries: SessionConversationEntry[] }>()
@@ -89,7 +92,7 @@ export function sessionConversationEntries(group: SessionConversationGroup, file
 }
 
 function buildConversationEntries(group: SessionConversationGroup, fileContext?: ChatFileContext): SessionConversationEntry[] {
-  const admission = group.messages.find(message => message.role === 'user')
+  const admission = group.messages.find(message => message.role === 'user' && !message.collaborationOrigin)
   const lastAssistant = group.messages.findLast(message => message.role === 'assistant')
   const hasFollowups = group.messages.some(message => isRootFollowupFor(message, admission))
   const hasAssistantSegments = group.messages.filter(message => message.role === 'assistant').length > 1
@@ -98,7 +101,8 @@ function buildConversationEntries(group: SessionConversationGroup, fileContext?:
   let precedingUser = admission?.id ?? group.id, ordinal = 0
   const timelines = new Map<ChatMessage, SessionMessageSegment[]>()
   for (const message of group.messages) {
-    if (message.role === 'user') { precedingUser = message.id; ordinal = 0; continue }
+    if (message.role === 'user' && !message.collaborationOrigin) { precedingUser = message.id; ordinal = 0 }
+    if (message.role !== 'assistant') continue
     const prefix = `${precedingUser}:assistant:${ordinal++}`
     timelines.set(message, sessionMessageTimeline(message, fileContext).map(segment => ({ ...segment, key: `${prefix}:${segment.key}` })))
   }
@@ -114,7 +118,7 @@ function buildConversationEntries(group: SessionConversationGroup, fileContext?:
   for (const message of group.messages) {
     if (message.role === 'assistant') {
       segments.push(...timelines.get(message)!)
-    } else if (isRootFollowupFor(message, admission)) {
+    } else if (message.collaborationOrigin || isRootFollowupFor(message, admission)) {
       segments.push({ kind: 'followup', key: message.id, message })
     }
   }

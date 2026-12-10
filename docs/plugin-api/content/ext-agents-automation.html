@@ -145,7 +145,7 @@
 </code></pre>
 
 <h2 id="subagent-orchestration">多代理编排与并发控制</h2>
-<p>处理跨模块调研或并行验证任务时，主会话可将子任务委派给多个子代理并发执行。并发上限作用于<strong>单个父会话</strong>（默认上限 <strong>5</strong> 个），超出上限的委派请求自动排队等待；子代理模型选择遵循 6 级路由规则，详见 <a href="models-overview.html#subagent-routing">子代理模型六级路由</a>。</p>
+<p>处理跨模块调研或并行验证任务时，主会话可将子任务委派给多个子代理并发执行。并发上限作用于<strong>单个父会话</strong>（默认上限 <strong>5</strong> 个），超出上限的委派请求自动排队等待；子代理模型选择遵循 6 级路由规则，详见 <a href="models-overview.html#subagent-routing">子代理模型六级路由</a>。主 AI 在发起新委托时同时生成简短标题；完整路径、只读或写入约束及验收要求保留在任务正文中，已有历史记录的标题不会自动重写。</p>
 <ul>
   <li><strong>界面临时热调节</strong>：在<strong>「设置 → 工作区 → 模型 → 子代理执行 → 子代理并发数量」</strong>可直接调整上限，<strong>实时热生效</strong>（调低不会中断正在运行的子代理），但仅存于当前进程内存，<strong>重启引擎后固定恢复默认 5 个</strong>（无对应的持久化环境变量）。</li>
   <li><strong>持久化全局配置</strong>：若需跨重启固定子代理总开关、默认模型、思考强度或中断提示，可在用户级、命名档案级或托管级 <code>aether.json</code>（<strong>项目级禁止设置</strong>）的 <code>agents</code> 块配置 <code>enabled</code> / <code>defaultModel</code> / <code>defaultReasoningEffort</code> / <code>interruptionMessage</code>，或写入对应环境变量（<strong>重启引擎</strong>生效）：<code>SUBAGENT_ENABLED</code>、<code>SUBAGENT_DEFAULT_MODEL</code>、<code>SUBAGENT_REASONING_EFFORT</code>、<code>SUBAGENT_INTERRUPTION_MESSAGE</code>。</li>
@@ -154,7 +154,7 @@
 <h3 id="subagent-observatory">子代理观测台与多 Agent 协作</h3>
 <p>Aether 在右侧工作区提供可视化的子代理观测与多角色协同能力：</p>
 <ul>
-  <li><strong>「子代理」观测台（面板标题「协作代理」）</strong>：列表按<strong>「待回答 / 进行中 / 已结束」</strong>分组展示。点开任意代理可查看其独立对话记录，点击顶部<strong>「代理信息」</strong>查看角色详情；运行中可点<strong>「停止本轮」</strong>，中断后可点<strong>「继续原任务」</strong>；底部可直接发送<strong>「补充要求」</strong>或<strong>「继续安排任务」</strong>，并支持<strong>「引用任务资料」</strong>。</li>
+  <li><strong>「子代理」观测台（面板标题「协作代理」）</strong>：列表按<strong>「待主代理处理 / 待回答 / 进行中 / 已结束」</strong>分组展示，每个代理占一行，显示任务标题、本轮耗时与状态。点开任意代理可查看其独立对话记录，点击顶部<strong>「代理信息」</strong>查看角色详情；运行中可点<strong>「停止本轮」</strong>，中断后可点<strong>「继续原任务」</strong>；底部可直接发送<strong>「补充要求」</strong>或<strong>「继续安排任务」</strong>，并支持<strong>「引用任务资料」</strong>。</li>
   <li><strong><code>@Agent</code> 协作成员</strong>：在对话输入框键入 <code>@</code>，从<strong>「协作 Agent」</strong>选择 3 类内置角色或界面自定义 Agent（不含 JSON 文件模板）；单条消息最多附加 <strong>8 名</strong>协作成员并各自延续独立上下文，内置成员收件箱与计划依赖唤醒机制。</li>
   <li><strong>有向无环图编排（Flows）</strong>：针对固定多阶段流水线，引擎侧提供轻量 DAG Flows 节点编排能力；<strong>当前暂无桌面图形界面入口</strong>，属于引擎侧编排能力。</li>
 </ul>
@@ -164,6 +164,8 @@
   <p>所有子代理在运行时均强制受以下约束限制，无法通过提示词绕过：</p>
   <ul>
     <li><strong>禁止递归派生</strong>：子代理不能继续创建孙代理，拓扑严格保持「主会话 → 子代理」两层结构。</li>
+    <li><strong>读取与写入分离</strong>：子代理读取文件、搜索及检查文档时，沿用主会话当前安全策略与实际可读路径，不要求目标目录预先绑定为项目工作区。安全模式下仍不能越界读取；写入、删除和命令执行不因此扩大权限，子代理的工作目录也不会切换到目标仓库。</li>
+    <li><strong>阻塞先交主会话</strong>：子代理无法自行处理时，将阻塞与已尝试工作交给主会话，显示「待主代理处理」而非要求用户回答。主会话可自行补调查，只有确实需要用户决定时才提问；转交记录在界面和导出中标明发送方与接收方，不计作用户发言。</li>
     <li><strong>禁用根会话专属工具</strong>：子代理不能调用 <code>ask_user</code>、<code>deliver_files</code> 或 <code>agent_*</code> 等仅主会话可用的工具；提问、产物交付与再调度统一由主会话把控。</li>
     <li><strong>知识库权限收窄</strong>：模型自主委派子代理时，可见知识库收窄为模板与父会话授权范围的<strong>交集</strong>；用户通过 <code>@Agent</code> 显式点名协作时，可直接使用该自定义 Agent 预绑定的知识库。</li>
   </ul>

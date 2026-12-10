@@ -1041,7 +1041,7 @@ export function Conversation({
             const turnRunning = Boolean(finalMessage && sessionMessageRunning(finalMessage))
             // Supplements share the reply, but regeneration belongs to the
             // original admission. Partial history must not retry a supplement.
-            const originalMessage = group.messages.find(message => message.role === 'user' && !message.rootFollowup &&
+            const originalMessage = group.messages.find(message => message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin &&
               (!finalMessage?.run?.userMessageId || message.id === finalMessage.run.userMessageId))
             const finalResult = finalMessage ? getMessageFinalResult(finalMessage, task.id) : undefined
             const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, task.id))

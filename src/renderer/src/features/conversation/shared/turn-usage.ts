@@ -20,7 +20,7 @@ export function summarizeTurnUsage(messages: ChatMessage[]): TurnUsageInfo | nul
   return {
     tokens: total.total,
     summary: total.summary,
-    askedAt: messages.find(message => message.role === 'user')?.createdAt ?? assistants[0].createdAt,
+    askedAt: messages.find(message => message.role === 'user' && !message.collaborationOrigin)?.createdAt ?? assistants[0].createdAt,
     // Old archives can retain a single timestamp; that is not a measured duration.
     ...(startedAt !== undefined && (streaming || endedAt !== undefined && endedAt > startedAt) ? { startedAt } : {}),
     ...(endedAt !== undefined && startedAt !== undefined && endedAt > startedAt ? { endedAt } : {}),

@@ -90,6 +90,24 @@ test('each root keeps its own admission and final owner across adjacent conversa
   expect(sessionConversationEntries(partial[1]).map(entry => entry.message.id)).toEqual(['next-answer'])
 })
 
+test('peer handoffs stay inside their owner process without creating a user admission', () => {
+  const handoff = message('peer:mail', 'user', '{"type":"subagent_question","question":"请主代理补读目录"}', {
+    collaborationOrigin: { kind: 'peer', participantId: 'child:research', recipientParticipantId: 'root:root', body: '{"type":"subagent_question","question":"请主代理补读目录"}' }
+  })
+  const messages = [admission(), progress(), handoff, operation()], original = structuredClone(messages)
+  const groups = sessionConversationGroups(messages)
+  expect(groups).toHaveLength(1)
+  const entries = sessionConversationEntries(groups[0])
+  expect(entries.map(entry => entry.message.id)).toEqual(['user', 'operation'])
+  expect(entries[1].segments?.map(segment => segment.kind)).toEqual(['content', 'followup', 'tools'])
+  expect(entries[1].segments?.[1]).toEqual({ kind: 'followup', key: handoff.id, message: handoff })
+  expect(messages).toEqual(original)
+  const foreign = message('peer:foreign', 'user', '另一个任务的转交', { runId: 'foreign-root', conversationId: 'foreign-turn', collaborationOrigin: handoff.collaborationOrigin })
+  const separate = sessionConversationGroups([...messages, foreign])
+  expect(separate).toHaveLength(2)
+  expect(separate[1].messages).toEqual([foreign])
+})
+
 test('unfinished turns retain last-assistant status and waiting user-only rows stay visible', () => {
   for (const status of ['streaming', 'waiting', 'error', 'aborted', 'interrupted'] as const) {
     const last = message('active-tail', 'assistant', '当前说明', { status })

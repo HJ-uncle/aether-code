@@ -13,7 +13,7 @@ import type { SubagentRunV1 } from '../src/shared/subagent'
 import type { ToolActivity } from '../src/renderer/src/core/engine/useChat'
 import { subagentFollowupMessage } from '../src/renderer/src/features/collaboration/subagent-followup-message'
 import { controllerSavedStatus, parseControllerContext, type ControllerSavedRecord } from '../src/renderer/src/core/engine/collaboration-contract'
-import { normalizeSubagentRun, isSubagentNeedsUser, toolStatusLabel } from '../src/renderer/src/core/engine/subagent-state'
+import { normalizeSubagentRun, isSubagentNeedsUser, isSubagentWaitingForRoot, toolStatusLabel } from '../src/renderer/src/core/engine/subagent-state'
 import { sessionTaskTitle } from '../src/renderer/src/features/sessions/task-title'
 
 const first = builtinAgentReference('executor', 'instance-one'), second = builtinAgentReference('executor', 'instance-two')
@@ -73,6 +73,12 @@ test('same child has one group across completed and resumed invocations', () => 
   expect(toolStatusLabel(question.latest)).toBe('待回答')
   expect(question.active).toBe(false)
   expect(isSubagentNeedsUser({ ...blocked, stopReason: 'permission', error: { ...blocked.error!, code: 'PERMISSION_REQUIRED' } })).toBe(false)
+  const handedOff = { ...blocked, waitingFor: 'root' as const, stopReason: 'root_blocked', error: { code: 'ROOT_BLOCKED', message: '目录无法读取', retryable: false } }
+  expect(isSubagentNeedsUser(handedOff)).toBe(false)
+  expect(isSubagentWaitingForRoot(handedOff)).toBe(true)
+  expect(normalizeSubagentRun(handedOff)?.waitingFor).toBe('root')
+  expect(toolStatusLabel({ ...question.latest, subagent: handedOff })).toBe('待主代理处理')
+  expect(isSubagentWaitingForRoot({ ...blocked, stopReason: 'permission' })).toBe(false)
 })
 
 test('resumed role icons use continuation identity before stale invocation arguments', () => {

@@ -6,7 +6,7 @@ function validTimestamp(value: number | undefined | null): value is number {
 }
 
 export function sessionConversationStartedAt(group: Pick<SessionConversationGroup, 'messages'>): number | null {
-  const admission = group.messages.find(message => message.role === 'user' && !message.rootFollowup)
+  const admission = group.messages.find(message => message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin)
   if (validTimestamp(admission?.createdAt)) return admission.createdAt
   // Partial archives may omit the admission. A supplement or final reply must
   // never move the timestamp of an otherwise known root.

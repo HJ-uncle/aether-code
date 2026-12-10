@@ -72,7 +72,10 @@ function exportedUserText(content: string): string {
 export function serializeMessages(selected: readonly ChatMessage[]): string {
   return selected
     .map((message) => {
-      const parts: string[] = [message.role === 'user' ? '## 用户' : '## Agent']
+      const peer = message.collaborationOrigin
+      const parts: string[] = [peer
+        ? `## ${peer.participantId.startsWith('child:') ? '子代理' : '其他 Agent'} → ${peer.recipientParticipantId?.startsWith('root:') ? '主代理' : 'Agent'}`
+        : message.role === 'user' ? '## 用户' : '## Agent']
 
       if (message.thinking) {
         parts.push(`<details>\n<summary>思考过程</summary>\n\n${message.thinking}\n\n</details>`)
@@ -98,9 +101,9 @@ export function serializeMessages(selected: readonly ChatMessage[]): string {
       if (message.content) {
         // User messages may contain protocol/reference blocks that are only
         // useful to the engine; export the readable body instead.
-        parts.push(`\n${message.role === 'user' ? exportedUserText(message.content) : message.content}`)
+        parts.push(`\n${message.role === 'user' && !peer ? exportedUserText(message.content) : message.content}`)
       }
-      if (message.role === 'user' && message.attachments?.length) {
+      if (message.role === 'user' && !peer && message.attachments?.length) {
         parts.push(`\n**附件**\n\n${message.attachments.map(file =>
           `- ${file.referenceLabel ? `${file.referenceLabel}：` : ''}${file.name}（${file.path}）`).join('\n')}`)
       }

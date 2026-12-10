@@ -245,7 +245,7 @@ function childGrowth(messages: ChatMessage[], baseline: ReadonlyMap<string, Chil
 
 /** Loaded turns follow user boundaries, rather than counting each ReAct assistant segment. */
 function loadedRounds(messages: ChatMessage[]): number {
-  return messages.reduce((rounds, message) => rounds + Number(message.role === 'user'), 0)
+  return messages.reduce((rounds, message) => rounds + Number(message.role === 'user' && !message.collaborationOrigin), 0)
 }
 
 function nonnegative(value: number): number {

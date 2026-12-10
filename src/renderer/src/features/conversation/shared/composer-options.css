@@ -217,7 +217,7 @@
 .composer-access-menu .select__item.is-warning .select__item-icon,
 .composer-access-menu .select__item.is-warning .select__item-head,
 .composer-access-menu .select__item.is-warning .select__check {
-  color: var(--warn-action-fg);
+  color: var(--warn);
 }
 .composer-access-menu .select__item.is-warning.is-active {
   background: var(--warn-soft);

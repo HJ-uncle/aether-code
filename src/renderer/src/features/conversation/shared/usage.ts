@@ -498,7 +498,7 @@ export function groupIntoTurns(messages: ChatMessage[]): ChatTurn[] {
   for (const message of messages) {
     const current = turns[turns.length - 1]
     // 用户提问开新的一组；assistant / 系统消息归入当前组
-    if (message.role === 'user' || !current) {
+    if (message.role === 'user' && !message.collaborationOrigin || !current) {
       push(message, message.role === 'user' ? 0 : usageOf(message))
       continue
     }

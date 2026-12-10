@@ -27,25 +27,22 @@ export function SubagentListRow({ group, stats, now: settledAt, status, task, ro
   }, [group, group.active, active])
 
   const timing = sessionSubagentTiming(group.latest, now)
+  const title = group.label.replace(/\s+/g, ' ').trim()
 
   return <button ref={rowRef} type="button" className="work-subagents__row"
       data-child-session-id={group.childSessionId} data-agent-status={stats.status}
       data-model-id={stats.modelId || undefined} data-tool-count={stats.toolCount}
       data-active-tool-count={stats.activeToolCount} data-pending={stats.pending ? 'true' : 'false'}
-      onClick={onOpen} aria-label={`查看 ${group.label} 子代理详情`} aria-description={`${status}。${timing.summary}。${task}`}>
+      onClick={onOpen} aria-label={`查看 ${group.label} 子代理详情`} aria-description={`${[role, status].filter(Boolean).join(' · ')}。${timing.summary}。${task}`}>
       <span className="work-subagents__row-icon" aria-hidden="true"><Icon name={sessionSubagentIcon(group.latest)} size={16} /></span>
       <span className="work-subagents__row-content">
         <span className="work-subagents__row-heading">
-          <strong>{group.label}</strong>
-        </span>
-        <span className="work-subagents__row-description">
-          {role ? <span className="work-subagents__row-role">{role}</span> : null}
-          {timing.timestamp ? <time className="work-subagents__row-time" dateTime={timing.timestamp.dateTime}>{timing.timestamp.text}</time> : null}
+          <strong>{title}</strong>
         </span>
       </span>
       <span className="work-subagents__row-metrics">
+        <span className="work-subagents__row-duration" data-duration-ms={timing.durationMs}>{timing.durationText.replace(/^本轮用时 /, '')}</span>
         <span className={`work-subagents__row-status work-subagents__row-status--${tone}`}>{status}</span>
-        <span className="work-subagents__row-duration" data-duration-ms={timing.durationMs}>{timing.durationText}</span>
       </span>
       <span className="work-subagents__row-chevron" aria-hidden="true"><Icon name="chevron-right" size={12} /></span>
     </button>

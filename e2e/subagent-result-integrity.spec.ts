@@ -53,6 +53,11 @@ test('snapshot/delta metadata survives replay and incomplete same-watermark obse
   expect(mergeSubagentRun(next, observation)).toMatchObject({ resultRef: ref, resultBytes: 6, resultKind: 'final' })
   expect(normalizeSubagentDeltaEvent({ ...event, headerPatch: { resultBytes: -1 } })).toBeUndefined()
   expect(normalizeSubagentRun(run({ resultHash: 'malformed' }))).toBeUndefined()
+  const handoff = { status: 'blocked' as const, stopReason: 'root_blocked', waitingFor: 'root' as const, error: { code: 'ROOT_BLOCKED', message: '读取受阻', retryable: false } }
+  const waiting = reduceSubagentDelta(before, { ...event, headerPatch: handoff }).run!
+  expect(waiting.waitingFor).toBe('root')
+  expect(mergeSubagentRun(waiting, toSubagentView(run({ status: 'running', lastSeq: 1 }))).waitingFor).toBe('root')
+  expect(normalizeSubagentDeltaEvent({ ...event, headerPatch: { ...handoff, waitingFor: 'user' } })).toBeUndefined()
 })
 
 test('export reports real counts, loaded sample, watermark, omitted tool details and result reference', () => {
@@ -76,6 +81,15 @@ test('accepting followup, observing waits and completing children have distinct 
   expect(toolStatusLabel(tool(run({ toolCalls: [{ id: 'graph', name: 'codegraph', args: {}, status: 'failed' }] })))).toBe('已完成')
   expect(toolStatusLabel({ ...tool(), name: 'subagent_followup', state: 'error' })).toBe('失败')
   expect(toolStatusLabel({ ...tool(), name: 'codegraph' })).toBe('成功')
+})
+
+test('peer handoff export names both agents and preserves the raw body without a user heading', () => {
+  const body = JSON.stringify({ type: 'subagent_question', question: '请主代理处理目录读取' })
+  const exported = serializeMessages([{ id: 'peer:mail', role: 'user', content: body, thinking: '', items: [], status: 'done', createdAt: 1, tools: [],
+    collaborationOrigin: { kind: 'peer', participantId: 'child:research', recipientParticipantId: 'root:root-run', body } }])
+  expect(exported).toContain('## 子代理 → 主代理')
+  expect(exported).toContain(body)
+  expect(exported).not.toContain('## 用户')
 })
 
 test('ordinary successful codegraph exports keep the operation as well as the path', () => {

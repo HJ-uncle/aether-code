@@ -203,8 +203,8 @@ export const MessageContent = memo(function MessageContent({
   return (
     <article
       ref={article}
-      className={`work-message work-message--${message.role}`}
-      aria-label={message.role === 'user' ? '用户消息' : 'AI 回复'}
+      className={`work-message work-message--${message.role}${message.collaborationOrigin ? ' work-message--peer' : ''}`}
+      aria-label={message.collaborationOrigin ? '子代理转交主代理' : message.role === 'user' ? '用户消息' : 'AI 回复'}
       data-message-id={message.id}
       data-process-expanded={hasProcess && processOpen ? 'true' : undefined}
       data-process-view={message.role === 'assistant' && !showAllContent ? 'focused' : undefined}
@@ -213,6 +213,7 @@ export const MessageContent = memo(function MessageContent({
       onKeyDownCapture={onFileKeyDown}
     >
       {message.role === 'user' ? (
+        message.collaborationOrigin ? <PeerDeliveryMessage message={message} fileContext={fileContext} /> :
         <SessionUserMessageBody message={message} root={fileContext.workspaceRoot ?? null} fileContext={fileContext}>
           {readOnly || !userActions && !pluginButton ? null : <div className="work-message__user-controls">{userActions}{pluginButton ? <div className="work-message__actions">{pluginButton}</div> : null}</div>}
         </SessionUserMessageBody>
@@ -290,6 +291,16 @@ export const MessageContent = memo(function MessageContent({
     </article>
   )
 })
+
+function PeerDeliveryMessage({ message, fileContext }: Pick<MessageContentProps, 'message' | 'fileContext'>): JSX.Element {
+  const origin = message.collaborationOrigin
+  const sender = origin?.participantId.startsWith('child:') ? '子代理' : '其他 Agent'
+  const recipient = origin?.recipientParticipantId?.startsWith('root:') ? '主代理' : 'Agent'
+  return <section className="work-message__peer" aria-label={`${sender} → ${recipient}`}>
+    <div className="work-message__peer-meta"><Icon name="users" size={13} /><span title={origin?.participantId}>{sender} → {recipient}</span></div>
+    <div className="work-message__peer-body"><Markdown text={message.content} fileContext={fileContext} renderImages={false} /></div>
+  </section>
+}
 
 function FollowupMessage({ message, sessionId, fileContext, active, readOnly }: Pick<MessageContentProps, 'message' | 'sessionId' | 'fileContext' | 'active' | 'readOnly'>): JSX.Element {
   const context = { sessionId, workspacePath: fileContext.workspaceRoot, engineReady: active && isEngineReady(), messageId: message.id, messageRole: message.role }

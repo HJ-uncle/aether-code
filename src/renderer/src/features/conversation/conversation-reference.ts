@@ -39,7 +39,7 @@ async function displayPage(link: ConversationLink, epoch: number, anchor?: strin
 
 /** References quote visible requests and answers, never tool instructions or reasoning dumps. */
 function referenceTurn(messages: ChatMessage[], sessionId: string): string {
-  const requests = messages.filter(message => message.role === 'user').map(message => userMessageText(message.content)).filter(Boolean)
+  const requests = messages.filter(message => message.role === 'user' && !message.collaborationOrigin).map(message => userMessageText(message.content)).filter(Boolean)
   const answer = messages.findLast(message => message.role === 'assistant' && message.status === 'done' && finalAnswerForMessage(message, sessionId) !== false)
   const final = answer ? sessionMessagePresentation(sessionMessageTimeline(answer), undefined, finalAnswerForMessage(answer, sessionId), false)
     .flatMap(segment => segment.kind === 'answer' ? [segment.text] : []).join('\n\n') : ''
@@ -80,7 +80,7 @@ export async function resolveConversationReference(url: string): Promise<{ menti
     const messages = restoreChatSnapshot(snapshot).messages
     const groups: ChatMessage[][] = []
     for (const message of messages) {
-      if (message.role === 'user') groups.push([])
+      if (message.role === 'user' && !message.collaborationOrigin) groups.push([])
       groups.at(-1)?.push(message)
     }
     turns = groups.slice(-10).map(group => referenceTurn(group, link.sessionId)).filter(Boolean)

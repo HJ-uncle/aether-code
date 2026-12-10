@@ -31,6 +31,7 @@
     "postinstall": "electron-builder install-app-deps",
     "build:unpack": "npm run build && npm run prepare:engine && electron-builder --dir",
     "build:win": "npm run build && npm run prepare:engine && electron-builder --win",
+    "build:win:full": "node scripts/build-windows-full.mjs",
     "build:mac": "electron-vite build && electron-builder --mac",
     "build:linux": "electron-vite build && electron-builder --linux",
     "prepare:engine": "node scripts/prepare-engine-runtime.mjs",

@@ -262,7 +262,7 @@ test.describe.serial('协作代理列表', () => {
     }
   })
 
-  test('代理列表左右信息对齐，完整用时和开始时间在深浅主题与宽窄面板均不溢出', async ({}, info) => {
+  test('代理列表标题、用时和状态单行对齐，在深浅主题与宽窄面板均不溢出', async ({}, info) => {
     expect(archiveReads).toEqual([])
     for (const appearance of ['light', 'dark'] as const) {
       await setWindow(1440, 900); await setAppearance(appearance)
@@ -273,16 +273,18 @@ test.describe.serial('协作代理列表', () => {
         await setWindow(width, 900); await openList()
         for (const [index, run] of runs.entries()) {
           await expect(row(index)).toHaveAttribute('aria-label', `查看 ${names[index]} 子代理详情`)
+          await expect(row(index)).toHaveAttribute('aria-description', new RegExp(roleLabels[index]))
           await expect(row(index)).toHaveAttribute('aria-description', new RegExp(statusLabels[index]))
           await expect(row(index)).toHaveAttribute('data-agent-status', run.status)
           await expect(row(index)).toHaveAttribute('data-model-id', modelId)
           await expect(row(index).locator('strong')).toHaveText(names[index])
           await expect(row(index).locator('.work-subagents__row-status')).toHaveText(statusLabels[index])
-          await expect(row(index).locator('.work-subagents__row-role')).toHaveText(roleLabels[index])
           await expect(row(index)).not.toContainText(tasks[index])
-          await expect(row(index).locator('.work-subagents__row-duration')).toContainText('本轮用时')
-          if (index !== 0) await expect(row(index).locator('.work-subagents__row-duration')).toHaveText('本轮用时 2 分 13 秒')
-          await expect(row(index).locator('.work-subagents__row-time')).toHaveAttribute('datetime', new Date(run.startedAt!).toISOString())
+          if (index !== 0) await expect(row(index).locator('.work-subagents__row-duration')).toHaveText('2 分 13 秒')
+          await expect(row(index).locator('.work-subagents__row-time')).toHaveCount(0)
+          await expect(row(index)).not.toContainText('开始')
+          await expect(row(index).locator('strong')).toHaveJSProperty('offsetHeight', 18)
+          expect(await row(index).evaluate(element => element.getBoundingClientRect().height)).toBeLessThanOrEqual(42)
         }
         // Related rectangles come from the same frame: a resize cannot make a
         // title/status comparison accidentally mix the old and new layouts.
@@ -292,12 +294,12 @@ test.describe.serial('协作代理列表', () => {
           return { panel: rect(element), list: rect(list), overflow: list.scrollWidth - list.clientWidth,
             rows: [...element.querySelectorAll('.work-subagents__row')].map(row => {
               const name = row.querySelector('strong')!, status = row.querySelector('.work-subagents__row-status')!
-              const time = row.querySelector('.work-subagents__row-time')!, duration = row.querySelector('.work-subagents__row-duration')!
+              const duration = row.querySelector('.work-subagents__row-duration')!
               const icon = row.querySelector('.work-subagents__row-icon')!, metrics = row.querySelector('.work-subagents__row-metrics')!
               return { row: rect(row), name: rect(name), status: rect(status), metrics: rect(metrics), icon: rect(icon),
                 statusOverflow: status.scrollWidth - status.clientWidth,
                 nameOverflow: name.scrollWidth - name.clientWidth, ellipsis: getComputedStyle(name).textOverflow,
-                timeOverflow: time.scrollWidth - time.clientWidth, time: rect(time),
+                hasTime: Boolean(row.querySelector('.work-subagents__row-time')),
                 durationOverflow: duration.scrollWidth - duration.clientWidth, duration: rect(duration) }
             }) }
         })
@@ -312,14 +314,14 @@ test.describe.serial('协作代理列表', () => {
           expect(item.metrics.left - item.name.right).toBeGreaterThanOrEqual(0)
           expect(item.status.right).toBeLessThanOrEqual(item.row.right)
           expect(Math.abs(item.status.right - geometry.rows[0].status.right)).toBeLessThanOrEqual(1)
-          expect(Math.abs(item.duration.right - item.status.right)).toBeLessThanOrEqual(1)
-          expect(item.duration.top).toBeGreaterThanOrEqual(item.status.bottom)
-          expect(item.time.top).toBeGreaterThanOrEqual(item.name.bottom)
-          expect(item.time.right).toBeLessThanOrEqual(item.metrics.left)
+          expect(item.status.left).toBeGreaterThanOrEqual(item.duration.right)
+          expect(item.duration.right).toBeLessThanOrEqual(item.status.left)
+          expect(Math.abs(item.status.right - item.metrics.right)).toBeLessThanOrEqual(1)
+          expect(Math.abs(item.status.right - item.metrics.right)).toBeLessThanOrEqual(1)
+          expect(Math.abs((item.name.top + item.name.bottom) / 2 - (item.duration.top + item.duration.bottom) / 2)).toBeLessThanOrEqual(2)
+          expect(item.hasTime).toBe(false)
           expect(item.ellipsis).toBe('ellipsis')
-          expect(item.timeOverflow).toBeLessThanOrEqual(1)
           expect(item.durationOverflow).toBeLessThanOrEqual(1)
-          expect(item.time.bottom).toBeLessThanOrEqual(item.row.bottom)
           expect(item.duration.bottom).toBeLessThanOrEqual(item.row.bottom)
           expect(item.icon.width).toBeCloseTo(24, 0)
           expect(item.icon.height).toBeCloseTo(24, 0)
@@ -371,6 +373,12 @@ test.describe.serial('协作代理列表', () => {
     await setWindow(560, 760); await openList()
     for (const index of [0, 1, 2, 3]) {
       await row(index).hover()
+      // Compact rows keep the full task in the accessible description only.
+      await expect(row(index).locator('[title]')).toHaveCount(0)
+      await expect(row(index).locator('[title]')).toHaveCount(0)
+      expect(await row(index).getAttribute('aria-description')).toContain(roleLabels[index])
+      expect(await row(index).getAttribute('aria-description')).toContain('开始')
+      expect(await row(index).getAttribute('aria-description')).toContain(tasks[index])
       // Observe beyond the former 400 ms hover delay: an immediate negative
       // assertion would pass even if the obstructing card were still scheduled.
       const tooltipAppeared = await page.evaluate(() => new Promise<boolean>(done => {
@@ -395,7 +403,7 @@ test.describe.serial('协作代理列表', () => {
   })
 
   test('整行与键盘进入正确独立对话，返回恢复原行焦点和非零滚动位置', async () => {
-    await setWindow(560, 420); await openList()
+    await setWindow(560, 360); await openList()
     await expect.poll(() => list().evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(20)
     for (const index of [2, 3, 1, 0]) {
       await row(index).scrollIntoViewIfNeeded()

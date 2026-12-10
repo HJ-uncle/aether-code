@@ -104,6 +104,8 @@
   </tbody>
 </table>
 
+<p>只读调研子代理可查询主会话当前有权读取的目录中已有的索引，但不能创建或更新索引。查询其他目录不会切换当前工作区。</p>
+
 <div class="callout callout--pitfall">
   <p class="callout__title">注意：仓库大改后请通过界面重建索引</p>
   <p>AI 工具的 <code>index</code> 操作在本地索引已存在时会直接跳过而不覆写。仓库发生大规模重构、目录调整或切换分支后，请前往<strong>「设置 → 高级 → 代码图」</strong>点击<strong>「重建索引」</strong>刷新 <code>&lt;项目&gt;/.ae/codegraph.db</code>。</p>

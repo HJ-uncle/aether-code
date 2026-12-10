@@ -64,6 +64,7 @@ export interface ModelGatewayImportRequest {
   document: ModelGatewayDocument
   credentials: ModelGatewayCredentials
   models: ModelGatewayModelSelection
+  replaceCredentials?: Record<string, boolean>
 }
 
 /** 已经提交的 HTTP 请求必定经过本次确认；此时再要求勾选无法解决引擎的拒绝。 */

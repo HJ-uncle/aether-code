@@ -5,6 +5,7 @@ import { isHistoryDisplayRow } from './history-page'
 import { applyRootRuns } from './root-run-state'
 import { applyHistoryFinalResult } from './final-result'
 import { isRootFollowupFor, normalizeRootFollowupMessage } from './root-followup-message'
+import { peerDeliveryOrigin } from './peer-delivery-origin'
 import type { ChatMessage, ToolActivity } from './useChat'
 
 export interface DisplayHistoryTurn {
@@ -40,12 +41,13 @@ function identity(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= 8192
 }
 
-type DisplayAdmission = Pick<ChatMessage, 'id' | 'role' | 'runId' | 'conversationId' | 'rootFollowup'>
+type DisplayAdmission = Pick<ChatMessage, 'id' | 'role' | 'runId' | 'conversationId' | 'rootFollowup' | 'collaborationOrigin'>
 function rowIdentity(row: EngineHistoryRow): DisplayAdmission {
   return { id: row.id!, role: row.role === 'user' ? 'user' : 'assistant',
     runId: row.metadata?.runId ?? row.metadata?.rootRunId,
     conversationId: row.conversationId ?? row.metadata?.turnId,
-    rootFollowup: normalizeRootFollowupMessage(row) }
+    rootFollowup: normalizeRootFollowupMessage(row),
+    collaborationOrigin: peerDeliveryOrigin(row) }
 }
 
 /** Index and whole-turn bodies must describe the same response, never raw row pages. */
@@ -78,8 +80,8 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
     if (row.role === 'user') {
       const current = rowIdentity(row)
       // Only an opted-in response may include extra user rows in one body.
-      // An orphan supplement that the server indexed remains its own anchor.
-      if (raw.grouping !== 'root' || ids.has(row.id!) || !isRootFollowupFor(current, admission)) {
+      // Peer handoffs and root supplements belong to the original admission.
+      if (raw.grouping !== 'root' || ids.has(row.id!) || !isRootFollowupFor(current, admission) && !current.collaborationOrigin) {
         userIds.push(row.id!)
         admission = current
       }
@@ -230,7 +232,7 @@ export function mergeDisplayHistory(cache: DisplayHistoryCache | null, current: 
     if (liveTurnIds.has(run.userMessageId)) liveRoots.add(rootKey(run.runId, run.turnId))
   }
   const remember = (message: DisplayAdmission): void => {
-    if (message.role === 'user' && !message.rootFollowup && message.runId && message.conversationId)
+    if (message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin && message.runId && message.conversationId)
       admissions.set(rootKey(message.runId, message.conversationId), message)
   }
   if (groupedRoots) {
@@ -240,6 +242,16 @@ export function mergeDisplayHistory(cache: DisplayHistoryCache | null, current: 
   }
   let userId: string | undefined, admission: DisplayAdmission | undefined
   for (const message of current) {
+    if (message.collaborationOrigin) {
+      const peerOwner = known.has(message.id) ? message.id
+        : message.runId && message.conversationId
+          ? admissions.get(rootKey(message.runId, message.conversationId))?.id
+          : undefined
+      if (!peerOwner || userId && peerOwner !== userId && peerOwner !== message.id) { unowned.push(message); continue }
+      const group = grouped.get(peerOwner) ?? []
+      group.push(message); grouped.set(peerOwner, group)
+      continue
+    }
     if (message.role === 'user') {
       // An indexed orphan is authoritative, and a later ordinary admission
       // prevents old-root mail from jumping backwards across a turn boundary.

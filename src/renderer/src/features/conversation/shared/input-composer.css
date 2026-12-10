@@ -244,6 +244,10 @@
   border-color: var(--border-strong);
   color: var(--fg-strong);
 }
+:root .input-composer.work-composer.chat__surface .composer-access-picker .select__trigger:not([aria-invalid='true']):not(.is-invalid) {
+  background: transparent;
+  border-color: transparent;
+}
 :root .input-composer.work-composer.chat__surface .model-picker .select__trigger:not([aria-invalid='true']):not(.is-invalid) {
   min-height: 27px;
   height: 27px;

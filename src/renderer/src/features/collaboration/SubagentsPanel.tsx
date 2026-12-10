@@ -9,7 +9,7 @@ import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/so
 import { useCollaborationController } from '@renderer/core/engine/useCollaborationController'
 import { assertSubagentConnection, captureSubagentConnection, getSubagentRun } from '@renderer/core/engine/client'
 import { getSubagentDirectory, getSubagentDiscovery, getSubagentRuns, loadMoreSubagentRuns, refreshSubagentRuns, restartSubagentDirectory, requestSubagentCancellation, captureSubagentRunScope, subscribeSubagents, subscribeSubagentMetadata } from '@renderer/core/engine/subagent-store'
-import { isSubagentActive, isSubagentNeedsUser, toolStatusLabel } from '@renderer/core/engine/subagent-state'
+import { isSubagentActive, isSubagentNeedsUser, isSubagentWaitingForRoot, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Popover } from '@renderer/ui/Popover'
@@ -206,11 +206,13 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
   const filteredGroups = useMemo(() => searchSessionSubagentGroups(groups, memory.query), [groups, memory.query])
   const filteredRunning = filteredGroups.filter(group => group.active)
   const awaitingAnswer = filteredGroups.filter(group => !group.active && isSubagentNeedsUser(group.latest.subagent))
-  const completed = filteredGroups.filter(group => !group.active && !isSubagentNeedsUser(group.latest.subagent))
+  const awaitingRoot = filteredGroups.filter(group => !group.active && isSubagentWaitingForRoot(group.latest.subagent))
+  const completed = filteredGroups.filter(group => !group.active && !isSubagentNeedsUser(group.latest.subagent) && !isSubagentWaitingForRoot(group.latest.subagent))
   const groupWindow = publishedVisibleWindow(filteredGroups, visibleCount)
   const visibleGroups = new Set(groupWindow.items.map(group => group.key))
   const visibleRunning = filteredRunning.filter(group => visibleGroups.has(group.key))
   const visibleAwaitingAnswer = awaitingAnswer.filter(group => visibleGroups.has(group.key))
+  const visibleAwaitingRoot = awaitingRoot.filter(group => visibleGroups.has(group.key))
   const visibleCompleted = completed.filter(group => visibleGroups.has(group.key))
   const roundWindow = publishedVisibleWindow(selected?.tools ?? [], roundCount)
   const transcriptRun = activeRun ?? selected?.tools.find(tool => tool.subagent)?.subagent
@@ -465,7 +467,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
     const status = toolStatusLabel(group.latest)
     const task = sessionSubagentTaskSummary(group) || currentAction(group)
     const role = builtinAgentName(group.latest.subagent?.continuation?.builtinRole)
-    const tone = stats.status === 'queued' || isSubagentNeedsUser(group.latest.subagent) ? 'waiting' : group.active ? 'active' : ['failed', 'error', 'interrupted', 'blocked'].includes(stats.status) ? 'error' : 'complete'
+    const tone = stats.status === 'queued' || isSubagentNeedsUser(group.latest.subagent) || isSubagentWaitingForRoot(group.latest.subagent) ? 'waiting' : group.active ? 'active' : ['failed', 'error', 'interrupted', 'blocked'].includes(stats.status) ? 'error' : 'complete'
     return <SubagentListRow key={group.key} group={group} stats={stats} now={now} active={panelActive} status={status} task={task} role={role} tone={tone}
       onOpen={() => openDetail(group)}
       rowRef={node => { if (node) rowRefs.current.set(group.key, node); else rowRefs.current.delete(group.key) }} />
@@ -534,7 +536,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         <form id={`${followupId}-form`} className="work-subagents__composer" onSubmit={event => { event.preventDefault(); void submitFollowup(selected) }}>
         <span id={`${followupId}-label`} className="work-subagents__input-label">{selected.active ? '补充要求给' : '继续交给'} {selected.label}</span>
         <div className="work-subagents__composer-editor ui-input-shell ui-input-shell--multiline">
-        <SubagentFollowupInput className="ui-input-field" id={`${followupId}-input`} value={liveFollowup.pending?.message ?? selectedDraft} readOnly={Boolean(liveFollowup.pending)} onChange={value => { memory.drafts.set(selected.key, value); memory.errors.delete(selected.key); redraw() }} placeholder={selected.active ? '补充要求…' : isSubagentNeedsUser(selected.latest.subagent) ? '回答问题…' : '继续安排任务…'} labelledBy={`${followupId}-label`} describedBy={`${followupId}-hint${memory.errors.has(selected.key) ? ` ${followupId}-error` : ''}`}
+        <SubagentFollowupInput className="ui-input-field" id={`${followupId}-input`} value={liveFollowup.pending?.message ?? selectedDraft} readOnly={Boolean(liveFollowup.pending)} onChange={value => { memory.drafts.set(selected.key, value); memory.errors.delete(selected.key); redraw() }} placeholder={selected.active ? '补充要求…' : isSubagentNeedsUser(selected.latest.subagent) ? '回答问题…' : isSubagentWaitingForRoot(selected.latest.subagent) ? '待主代理处理，可补充信息…' : '继续安排任务…'} labelledBy={`${followupId}-label`} describedBy={`${followupId}-hint${memory.errors.has(selected.key) ? ` ${followupId}-error` : ''}`}
           onDismiss={() => backRef.current?.focus()} onSubmit={() => void submitFollowup(selected)} />
         <div className="work-subagents__composer-actions">
           {availableAttachments.length ? <Popover align="start" width={280} label="引用任务资料" panelClassName="work-subagents__attachment-menu"
@@ -561,6 +563,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
       </div> : memory.errors.get(selected.key) ? <p className="work-subagents__error" role="alert">{memory.errors.get(selected.key)}</p> : null}
     </> : <div className="work-subagents__list" ref={listRef} onScroll={event => { memory.listTop = event.currentTarget.scrollTop }}>
       {groups.length ? <>
+        {visibleAwaitingRoot.length ? <section className="work-subagents__group" aria-label="等待主代理处理的子代理"><h4>待主代理处理 <span>{awaitingRoot.length}</span></h4>{visibleAwaitingRoot.map(renderRow)}</section> : null}
         {visibleAwaitingAnswer.length ? <section className="work-subagents__group" aria-label="等待回答的子代理"><h4>待回答 <span>{awaitingAnswer.length}</span></h4>{visibleAwaitingAnswer.map(renderRow)}</section> : null}
         {visibleRunning.length ? <section className="work-subagents__group" aria-label="正在运行的子代理"><h4>进行中 <span>{filteredRunning.length}</span></h4>{visibleRunning.map(renderRow)}</section> : null}
         {visibleCompleted.length ? <section className="work-subagents__group" aria-label="已结束的子代理"><h4>{publishedFixedChildren ? '已发布记录' : '已结束'} <span>{completed.length}</span></h4>{visibleCompleted.map(renderRow)}</section> : null}

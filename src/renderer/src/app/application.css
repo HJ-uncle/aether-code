@@ -1345,6 +1345,14 @@
   border-radius: var(--radius-xl);
 }
 /* Codex-style: sent attachments ride above the user bubble, right-aligned. */
+.work-message__peer {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-hover);
+}
+.work-message__peer-meta { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--fg-muted); font-size: 12px; }
+.work-message__peer-body { color: var(--fg); font-size: 13px; overflow-wrap: anywhere; }
 .work-message__user {
   display: flex;
   flex-direction: column;

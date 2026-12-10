@@ -147,7 +147,6 @@
 .model-gateway-import__context { width: 8.5rem; }
 .model-gateway-import__context .context-window-input { width: 100%; }
 .model-gateway-import__context .context-window-input__value { min-width: 0; width: 100%; }
-.model-gateway-import__group-title { position: sticky; top: 0; z-index: 1; background: var(--bg); }
 .model-gateway-import__route { max-width: 11rem; }
 .model-gateway-import__host {
   grid-column: 1 / -1;

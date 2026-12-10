@@ -56,6 +56,7 @@ const STOP_REASON_LABELS: Record<string, string> = {
   output_limit: '达到输出长度上限',
   permission: '需要授权',
   needs_user: '需要用户输入',
+  root_blocked: '等待主代理处理',
   provider_error: '模型请求失败',
   runtime_error: '执行错误',
   execution_error: '执行错误',
@@ -203,6 +204,7 @@ function normalizeLegacySubagentRun(raw: unknown): SubagentRunV1 | undefined {
     error: normalizeError(r.error),
     compaction: normalizeCompaction(r.compaction),
     stopReason: optionalText(r.stopReason),
+    waitingFor: r.waitingFor === 'root' ? 'root' : undefined,
     resultSummary: optionalText(r.resultSummary),
     resultRef: preview(optionalText(r.resultRef), 256),
     resultHash: preview(optionalText(r.resultHash), 64),
@@ -685,6 +687,7 @@ export function normalizeSubagentDeltaEvent(raw: unknown): SubagentDeltaEvent | 
       'durationMs'
     ].some((key) => patch[key] !== undefined && !integer(patch[key])) ||
     (patch.usage !== undefined && !validUsage(patch.usage)) ||
+    (patch.waitingFor !== undefined && patch.waitingFor !== 'root') ||
     (patch.compaction !== undefined && !normalizeCompaction(patch.compaction))
     || !validResultFields(patch)
   )
@@ -909,6 +912,7 @@ function mergeDeltaView(view: SubagentRunView, event: SubagentDeltaEvent): Subag
     finishedAt: isSubagentActive(view.status)
       ? (patch.finishedAt ?? view.finishedAt)
       : view.finishedAt,
+    waitingFor: !isSubagentActive(view.status) ? view.waitingFor ?? patch.waitingFor : patch.waitingFor,
     activeToolCount: !isSubagentActive(view.status)
       ? view.activeToolCount
       : (patch.activeToolCount ?? view.activeToolCount),
@@ -1058,6 +1062,7 @@ function sameScalar(a: SubagentRunView, b: SubagentRunView): boolean {
       'compaction',
       'error',
       'stopReason',
+      'waitingFor',
       'resultSummary',
       'resultRef',
       'resultHash',
@@ -1235,6 +1240,7 @@ export function mergeSubagentRun(
       finishedAt: previous.finishedAt,
       error: previous.error ?? incoming.error,
       stopReason: previous.stopReason ?? incoming.stopReason,
+      waitingFor: previous.waitingFor ?? incoming.waitingFor,
       resultSummary: incoming.resultSummary ?? previous.resultSummary,
       partialOutput: incoming.partialOutput ?? previous.partialOutput
     }
@@ -1250,7 +1256,7 @@ export function mergeSubagentRun(
 
 export function runToolState(run: SubagentRun): ToolActivity['state'] {
   if (isSubagentActive(run.status)) return 'running'
-  if (isSubagentNeedsUser(run)) return 'waiting'
+  if (isSubagentNeedsUser(run) || isSubagentWaitingForRoot(run)) return 'waiting'
   if (run.status === 'succeeded') return 'done'
   if (run.status === 'cancelled') return 'cancelled'
   return 'error'
@@ -1258,7 +1264,11 @@ export function runToolState(run: SubagentRun): ToolActivity['state'] {
 
 /** User clarification is a completed invocation awaiting a new answer, never permission approval. */
 export function isSubagentNeedsUser(run: SubagentRun | undefined): boolean {
-  return run?.status === 'blocked' && (run.stopReason === 'needs_user' || run.error?.code === 'NEEDS_USER')
+  return run?.status === 'blocked' && !isSubagentWaitingForRoot(run) && (run.stopReason === 'needs_user' || run.error?.code === 'NEEDS_USER')
+}
+
+export function isSubagentWaitingForRoot(run: SubagentRun | undefined): boolean {
+  return run?.status === 'blocked' && (run.waitingFor === 'root' || run.stopReason === 'root_blocked' || run.error?.code === 'ROOT_BLOCKED')
 }
 
 export function isDeferredTool(tool: ToolActivity): boolean {
@@ -1279,7 +1289,7 @@ export function toolStatusLabel(tool: ToolActivity): string {
   if (tool.state === 'done' && (tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio')) return '已完成'
   if (tool.state === 'done' && tool.name === 'subagent_followup') return '已接纳'
   if (tool.state === 'done' && tool.name === 'subagent_wait') return '已读取'
-  if (tool.subagent) return isSubagentNeedsUser(tool.subagent) ? '待回答' : STATUS_LABELS[tool.subagent.status]
+  if (tool.subagent) return isSubagentNeedsUser(tool.subagent) ? '待回答' : isSubagentWaitingForRoot(tool.subagent) ? '待主代理处理' : STATUS_LABELS[tool.subagent.status]
   if (tool.state === 'unknown') return '状态未知'
   if (tool.state === 'waiting') return '等待应答'
   if (tool.state === 'interrupted') return '已中断'

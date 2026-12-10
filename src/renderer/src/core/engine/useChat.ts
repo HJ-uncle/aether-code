@@ -150,7 +150,7 @@ export interface ChatMessage {
   /** 所属轮次 id（引擎 conversations 表的 conversation_id）；历史回放合并同轮 assistant 行用 */
   conversationId?: string
   /** Authenticated peer delivery origin for child transcript user rows. */
-  collaborationOrigin?: { kind: 'peer'; participantId: string; body: string }
+  collaborationOrigin?: { kind: 'peer'; participantId: string; recipientParticipantId?: string; senderInvocationRunId?: string; body: string }
   /** A supplied attachment could not be displayed; the message itself remains. */
   attachmentUnavailable?: boolean
 }

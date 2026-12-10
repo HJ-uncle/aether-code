@@ -343,7 +343,7 @@ export function ModelsSettingsView(): JSX.Element {
   const batchSource = useRef(engineSource)
   const [batchTesting, setBatchTesting] = useState(false)
   const [batchSummary, setBatchSummary] = useState<string | null>(null)
-  const gatewayChatModels = models.filter(model => model.provider.startsWith('gateway:') && isChatModel(model))
+  const chatModelsToTest = models.filter(isChatModel)
 
   useEffect(() => {
     gatewayTestInFlight.current.clear()
@@ -361,7 +361,7 @@ export function ModelsSettingsView(): JSX.Element {
     setGatewayTests(previous => ({ ...previous, [id]: { kind: 'testing' } }))
     try {
       assertEngineSource(source)
-      const model = getModelState().models.find(row => row.id === id && row.provider.startsWith('gateway:'))
+      const model = getModelState().models.find(row => row.id === id)
       if (!model) throw new Error('此模型已移除，请刷新后重试。')
       const result = modelConnectionFeedback(await testModel(model), modelKindOf(model))
       if (source === getEngineSource()) setGatewayTests(previous => ({ ...previous, [id]: result }))
@@ -376,14 +376,14 @@ export function ModelsSettingsView(): JSX.Element {
   }
 
   const testAllGateways = async (): Promise<void> => {
-    if (batchLock.current || !gatewayChatModels.length) return
+    if (batchLock.current || !chatModelsToTest.length) return
     batchLock.current = true
     setBatchTesting(true)
     setBatchSummary(null)
     setActionError(null)
     const source = engineSource
     batchSource.current = source
-    const targets = gatewayChatModels.map(model => model.id)
+    const targets = chatModelsToTest.map(model => model.id)
     try {
       // Keep up to 10 tests in flight at once; as soon as one completes, immediately start the next.
       const completed = await runWithConcurrency(
@@ -397,7 +397,7 @@ export function ModelsSettingsView(): JSX.Element {
       const succeeded = results.filter(result => result.kind === 'ok').length
       const failed = results.filter(result => result.kind === 'error').length
       const unverified = results.length - succeeded - failed
-      setBatchSummary(`已测试 ${results.length} 个网关对话模型：${succeeded} 个连接正常，${failed} 个失败${unverified ? `，${unverified} 个未完成核验` : ''}。详细结果见对应模型。`)
+      setBatchSummary(`已测试 ${results.length} 个对话模型：${succeeded} 个连接正常，${failed} 个失败${unverified ? `，${unverified} 个未完成核验` : ''}。详细结果见对应模型。`)
     } finally {
       if (batchSource.current === source) {
         batchLock.current = false
@@ -511,8 +511,8 @@ export function ModelsSettingsView(): JSX.Element {
         />
         <input ref={catalogFileInput} className="model-gateway-import__input" type="file" hidden
           accept=".json,application/json" aria-label="选择 Codex 模型清单文件" onChange={event => { void handleCatalogFile(event) }} />
-        <button type="button" className="btn" aria-label="一键测试连接" disabled={!ready || loading || batchTesting || !gatewayChatModels.length}
-          title={`最多同时测试 ${GATEWAY_BATCH_TEST_CONCURRENCY} 个网关对话模型，完成一个立即补测下一个；会向供应商发送测试消息，可能产生费用`} onClick={() => void testAllGateways()}>
+        <button type="button" className="btn" aria-label="一键测试连接" disabled={!ready || loading || batchTesting || !chatModelsToTest.length}
+          title={`最多同时测试 ${GATEWAY_BATCH_TEST_CONCURRENCY} 个对话模型，完成一个立即补测下一个；会向供应商发送测试消息，可能产生费用`} onClick={() => void testAllGateways()}>
           {batchTesting ? '正在测试…' : '一键测试连接'}
         </button>
         <button type="button" className="btn" disabled={!ready || loading || batchTesting} onClick={() => { setVerificationAttempt(attempt => attempt + 1); void refresh() }}>
@@ -552,7 +552,13 @@ export function ModelsSettingsView(): JSX.Element {
               {mediaChoice(model)}
             </GatewayModelRow>
           ) : (
-            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} label={<ModelRowLabel model={model} />} description={(() => {
+            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} testing={gatewayTests[model.id]?.kind === 'testing'} label={<>
+              <ModelRowLabel model={model} />
+              {(() => {
+                const result = gatewayTests[model.id]
+                return result && 'message' in result ? <span role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>{result.message}</span> : null
+              })()}
+            </>} description={(() => {
               if (model.credentialStatus === 'unavailable') return `${model.baseUrl} · 密钥需更新`
               const slot = mediaDelegateSlotOf(model)
               const reason = slot ? mediaUnavailableReason(model, slot) : undefined
