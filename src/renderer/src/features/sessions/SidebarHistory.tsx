@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type JSX } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type JSX } from 'react'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
@@ -172,10 +172,15 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
       ? previous.pinnedPaths.filter(path => path !== key) : [...previous.pinnedPaths, key] }))
   }
 
-  const clearDrag = (): void => {
+  const startDrag = useCallback((id: string): void => {
+    draggedTaskId.current = id
+    setDropTarget(null)
+  }, [])
+
+  const clearDrag = useCallback((): void => {
     draggedTaskId.current = null
     setDropTarget(null)
-  }
+  }, [])
 
   const selectScope = (next: Scope): void => {
     if (next === scope) return
@@ -360,7 +365,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
               {shownTasks.map(task => <SidebarTask key={task.id} task={task} controller={taskActions}
                 selected={task.id === selectedTaskId} onOpen={onOpen} forkIndex={forkIndex}
                 onDragStart={scope === 'projects' && !group.archived && !moving && Boolean(task.workspacePath) && task.status !== 'running' && task.status !== 'waiting'
-                  ? id => { draggedTaskId.current = id; setDropTarget(null) } : undefined}
+                  ? startDrag : undefined}
                 onDragEnd={clearDrag} />)}
               {groupHasMore ? <button type="button" className="work-sidebar__project-more"
                 onClick={() => showMoreProjectTasks(viewKey, group.tasks.length)}>

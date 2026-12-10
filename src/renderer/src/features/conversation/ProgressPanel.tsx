@@ -1,4 +1,4 @@
-import { memo, useId, useLayoutEffect, useMemo, useRef, type JSX } from 'react'
+import { memo, useCallback, useId, useLayoutEffect, useMemo, useRef, type JSX } from 'react'
 import type { EngineFileChange } from '@shared/ipc'
 import { sessionStorageKey } from '@renderer/core/engine/source'
 import { Icon } from '@renderer/ui/icons'
@@ -24,8 +24,8 @@ export interface ProgressPanelProps {
   sync: SessionProgressSyncState
   workspacePath?: string | null
   onOpenFile: (path: string) => void
-  onOpenChange?: (change: EngineFileChange) => void
-  onShowChanges: () => void
+  onOpenChange?: (change: EngineFileChange, turnKey?: string) => void
+  onShowChanges: (turnKey?: string) => void
   onDisclosureLayout?: () => void
 }
 
@@ -47,6 +47,8 @@ export const ProgressPanel = memo(function ProgressPanel({ sessionId, turnKey, c
   const pendingFiles = visibleChanges.filter(change => sessionProgressChangeStatus(change.records).pending > 0).length
   const viewLabel = scopedToTurn ? '查看本轮成果' : '查看成果记录'
   const remainingFiles = Math.max(0, visibleChanges.length - PREVIEW_FILE_COUNT)
+  const handleShowChanges = useCallback(() => onShowChanges(turnKey), [onShowChanges, turnKey])
+  const handleOpenChange = useMemo(() => onOpenChange ? (change: EngineFileChange) => onOpenChange(change, turnKey) : undefined, [onOpenChange, turnKey])
   if (!visibleChanges.length) return null
   return <section className="work-progress-panel" aria-label="本轮成果摘要" data-result-turn-id={turnKey}>
     <section className="work-progress-panel__section work-progress-panel__section--changes">
@@ -58,23 +60,23 @@ export const ProgressPanel = memo(function ProgressPanel({ sessionId, turnKey, c
             onClick={() => setChangesOpen(!changesOpen)}>
             <Icon className="work-progress-panel__changes-chevron" name="chevron-right" size={14} />
           </button>
-          <button type="button" className="work-progress-panel__review-summary" aria-label={scopedToTurn ? '查看本轮全部成果' : '查看全部成果记录'} title={viewLabel} onClick={onShowChanges}>
+          <button type="button" className="work-progress-panel__review-summary" aria-label={scopedToTurn ? '查看本轮全部成果' : '查看全部成果记录'} title={viewLabel} onClick={handleShowChanges}>
             <span className="work-progress-panel__title"><span>成果</span><span className="work-progress-panel__count" title={`${visibleChanges.length} 个文件`}>{visibleChanges.length} 个文件</span></span>
           </button>
           {scopedToTurn ? <ChangeReviewActions key={turnKey} sessionId={sessionId} workspacePath={workspacePath}
             changes={turnRecords} mode="turn" compact streaming={streaming} refreshing={sync.syncing}
             disabled={sync.syncError || sync.retryDisabled && !sync.syncing} onChanged={sync.retry} /> : null}
-          {pendingFiles ? <button type="button" className="work-progress-panel__pending" aria-label={`${viewLabel}，${pendingFiles} 个文件待确认`} onClick={onShowChanges}>
+          {pendingFiles ? <button type="button" className="work-progress-panel__pending" aria-label={`${viewLabel}，${pendingFiles} 个文件待确认`} onClick={handleShowChanges}>
             <span>{pendingFiles} 待确认</span><Icon name="chevron-right" size={13} />
           </button> : null}
         </div>
         <div id={bodyId} className="work-progress-panel__changes-body" hidden={!changesOpen}>
           <ul className="work-progress-panel__files">
             {visibleChanges.slice(0, PREVIEW_FILE_COUNT).map(change => <SessionProgressFileRow key={change.key} change={change} workspacePath={workspacePath}
-              onOpenFile={onOpenFile} onOpenChange={onOpenChange} onShowChanges={onShowChanges} />)}
+              onOpenFile={onOpenFile} onOpenChange={handleOpenChange} onShowChanges={handleShowChanges} />)}
           </ul>
           {remainingFiles > 0 ? <footer className="work-progress-panel__footer work-progress-panel__overflow">
-            <button type="button" aria-label={`${viewLabel}，共 ${visibleChanges.length} 个文件`} onClick={onShowChanges}>
+            <button type="button" aria-label={`${viewLabel}，共 ${visibleChanges.length} 个文件`} onClick={handleShowChanges}>
               <span>还有 {remainingFiles} 个文件</span><Icon name="chevron-right" size={12} />
             </button>
           </footer> : null}

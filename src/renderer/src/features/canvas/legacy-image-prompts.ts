@@ -220,6 +220,62 @@ const mediaToolNames = {
 }
 const mediaToolSucceeded = (tool: ToolActivity): boolean => tool.state === 'done' && !tool.error && tool.metadata?.success !== false
 
+export interface CanvasMediaSyncMeta {
+  /** Non-empty only when at least one chat video tool has produced a durable jobId. */
+  videoReferenceKey: string
+  /** Changes only when any chat media tool (video/audio) is added, removed, or changes state/output. */
+  mediaToolsKey: string
+  hasMediaTools: boolean
+}
+
+/** Lightweight single-pass fingerprint so streaming text deltas do not re-fetch media jobs or re-parse tool payloads. */
+export function canvasMediaSyncMeta(messages: readonly ChatMessage[], sessionId: string): CanvasMediaSyncMeta {
+  let videoParts: string[] | null = null
+  let toolParts: string[] | null = null
+  for (const message of messages) {
+    if (message.role !== 'assistant' || (message.run?.sessionId && message.run.sessionId !== sessionId)) continue
+    if (!message.tools.length) continue
+    const runId = message.runId ?? message.run?.runId
+    const turnId = message.conversationId ?? message.run?.turnId
+    if (!runId || !turnId || (message.run && (message.run.runId !== runId || message.run.turnId !== turnId))) continue
+    const runStatus = message.run?.status ?? ''
+    const runError = typeof message.run?.error === 'string' ? message.run.error : message.run?.error?.message ?? ''
+    for (const tool of message.tools) {
+      if (tool.subagent || tool.subagentRef || tool.hidden) continue
+      const isVideo = mediaToolNames.video.has(tool.name)
+      if (!isVideo && !mediaToolNames.audio.has(tool.name)) continue
+      if (!toolParts) toolParts = []
+      toolParts.push([
+        runId,
+        turnId,
+        tool.id,
+        tool.name,
+        tool.state,
+        tool.error ?? '',
+        String(tool.metadata?.success ?? ''),
+        runStatus,
+        runError,
+        tool.args,
+        tool.result,
+        tool.change?.path ?? '',
+        String(tool.changes?.length ?? 0)
+      ].join('\u001f'))
+      if (isVideo && tool.result && tool.result.includes('jobId')) {
+        const output = objectFromJson(tool.result)
+        if (typeof output?.jobId === 'string' && output.jobId) {
+          if (!videoParts) videoParts = []
+          videoParts.push(`${runId}\u001f${tool.id}\u001f${output.jobId}`)
+        }
+      }
+    }
+  }
+  return {
+    videoReferenceKey: videoParts ? videoParts.join('\u001e') : '',
+    mediaToolsKey: toolParts ? toolParts.join('\u001e') : '',
+    hasMediaTools: toolParts !== null
+  }
+}
+
 /** Ordinary chat tools only: child work and the separate media workflow have their own ownership. */
 export function canvasMediaTools(messages: readonly ChatMessage[], sessionId: string): CanvasMediaTool[] {
   const result: CanvasMediaTool[] = []

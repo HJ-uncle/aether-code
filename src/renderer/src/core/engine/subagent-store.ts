@@ -25,6 +25,10 @@ import {
 
 const runs = new Map<string, SubagentRun>()
 const listeners = new Set<() => void>()
+// Directory pagination and discovery polling states are only read by the
+// subagent directory surface. Keeping them on a separate listener set stops
+// periodic loading toggles from waking every run-only consumer in the shell.
+const metaListeners = new Set<() => void>()
 interface SubagentDeletionObservation {
   source: number
   parentSessionId: string
@@ -65,12 +69,18 @@ let cacheGeneration = 0
 let evictedRunCount = 0
 let notificationDepth = 0
 let notificationPending = false
+let metaNotificationPending = false
 
 export type SubagentIngestResult = SubagentReduceResult
 
 function notify(): void {
   if (notificationDepth) { notificationPending = true; return }
   for (const listener of listeners) listener()
+}
+
+function notifyMeta(): void {
+  if (notificationDepth) { metaNotificationPending = true; return }
+  for (const listener of metaListeners) listener()
 }
 
 function publishDirectory(parentSessionId: string, value: SubagentDirectorySnapshot): void {
@@ -82,7 +92,7 @@ function publishDirectory(parentSessionId: string, value: SubagentDirectorySnaps
     bytes -= (directories.get(id)?.directory?.residentBytes ?? 0) + 4096
     directories.delete(id)
   }
-  notify()
+  notifyMeta()
 }
 
 export function getSubagentDirectory(parentSessionId: string | null): SubagentDirectorySnapshot {
@@ -91,7 +101,10 @@ export function getSubagentDirectory(parentSessionId: string | null): SubagentDi
 }
 
 function cacheRun(run: SubagentRun): void {
-  const bytes = subagentResidentBytes(run)
+  const bytes =
+    run.schemaVersion === 2 && typeof run.residentBytes === 'number' && run.residentBytes > 0
+      ? run.residentBytes
+      : subagentResidentBytes(run)
   residentBytes += bytes - (residentSizes.get(run.runId) ?? 0)
   residentSizes.set(run.runId, bytes)
   runs.set(run.runId, run)
@@ -166,6 +179,13 @@ export function subscribeSubagents(listener: () => void): () => void {
   }
 }
 
+export function subscribeSubagentMetadata(listener: () => void): () => void {
+  metaListeners.add(listener)
+  return () => {
+    metaListeners.delete(listener)
+  }
+}
+
 export function subscribeSubagentDeletions(listener: (observation: SubagentDeletionObservation) => void): () => void {
   deletionListeners.add(listener)
   return () => { deletionListeners.delete(listener) }
@@ -234,7 +254,7 @@ function publishDiscovery(parentSessionId: string, snapshot: SubagentDiscoverySn
     cycleNextAt.delete(id)
     pendingAnchors.delete(id)
   }
-  notify()
+  notifyMeta()
 }
 export interface SubagentRunObservationScope {
   connection: SubagentConnection
@@ -286,6 +306,7 @@ export function forgetSubagentSession(parentSessionId: string): void {
   pendingAnchors.delete(parentSessionId)
   for (const [id, run] of runs) if (run.parentSessionId === parentSessionId) removeCachedRun(id)
   for (const listener of listeners) listener()
+  for (const listener of metaListeners) listener()
 }
 
 async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'more', restart = false): Promise<void> {
@@ -372,7 +393,10 @@ async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'mo
       if (removed) notify()
     } finally {
       notificationDepth--
-      if (!notificationDepth && notificationPending) { notificationPending = false; notify() }
+      if (!notificationDepth) {
+        if (notificationPending) { notificationPending = false; notify() }
+        if (metaNotificationPending) { metaNotificationPending = false; notifyMeta() }
+      }
     }
   })()
   const operation = { kind, restart, promise: request }
@@ -488,7 +512,14 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
           publishDiscovery(parentSessionId, { state: result.state, supported: true, loading: true,
             stale: result.state.stale, error: result.state.error })
           const deleted = [...result.state.refs.values()].filter(entry => entry.ref.deleted).map(entry => entry.ref)
-          for (const ref of deleted) removeCachedRun(ref.runId)
+          let removedRun = false
+          for (const ref of deleted) {
+            if (runs.has(ref.runId)) {
+              removeCachedRun(ref.runId)
+              removedRun = true
+            }
+          }
+          if (removedRun) notify()
           if (deleted.length) {
             // Only a validated, source-fenced lifecycle page can retire a
             // message projection. Cache eviction and list absence cannot.
@@ -648,4 +679,5 @@ subscribeEngineSource(() => {
   pendingAnchors.clear()
   runGenerations.clear()
   for (const listener of listeners) listener()
+  for (const listener of metaListeners) listener()
 })

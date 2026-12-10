@@ -62,14 +62,20 @@ import { AgentManager, PluginManager, AutomationsView, EngineMonitorView, Projec
 import { ExtensionPage, useExtensionContributions, getExtensionNavigationRequest, subscribeExtensionNavigation, getExtensionHostSnapshot, subscribeExtensionHost, publishExtensionEvent } from '@renderer/features/extensions'
 import { isExtensionDestination, extensionIcon } from './navigation'
 import { usePublishServiceTrayContext } from '@renderer/features/services/tray-context'
-import { publishApplicationMenu, type ApplicationMenuState } from './application-menu-state'
+import { usePublishApplicationMenu, type ApplicationMenuState } from './application-menu-state'
 import { useSessionTaskActions } from '../features/sessions/useSessionTaskActions'
 import { PromptDialog } from '../ui/PromptDialog'
 import { pickFolder } from '@renderer/core/workspace/fs-client'
 import { WorkspacePathDialog } from '../features/workspace/WorkspacePathDialog'
-import { readProjectPreferences, patchProjectPreferences, normalizeProjectPath, projectDisplayName, buildProjectGroups } from '../features/projects/project-preferences'
+import { readProjectPreferences, patchProjectPreferences, subscribeProjectPreferences, normalizeProjectPath, projectDisplayName, buildProjectGroups } from '../features/projects/project-preferences'
 import { openExternalSessionPathResource } from '../features/workspace/resource-store'
 import { confirmDialog } from '../ui/ConfirmDialog'
+
+const EMPTY_MENU_TASK: SessionTask = {
+  id: '', title: '', status: 'draft', createdAt: 0, updatedAt: 0, draft: '',
+  workspacePath: null, modelId: '', agentId: '', agentLocked: false, attachments: [], sources: []
+}
+const EMPTY_MENU_ITEMS: ContextMenuItem[] = []
 
 /** Application assembly owns navigation; domain views retain their own session state. */
 export function ApplicationView(): JSX.Element {
@@ -496,16 +502,18 @@ export function ApplicationView(): JSX.Element {
     setSubagentReveal(request)
     openWorkspace('subagents')
   }), [task?.id, openWorkspace])
+  const commandJobsRef = useRef(controller.commandJobs)
+  commandJobsRef.current = controller.commandJobs
   const openRunningTerminal = useCallback((jobId?: string): void => {
     if (!task) return
-    const services = partitionCommandJobs(controller.commandJobs, task.id)
+    const services = partitionCommandJobs(commandJobsRef.current, task.id)
     setTerminalReveal({ scope: JSON.stringify([browserSource, task.id]), request: {
       jobId: jobId ?? services.running[0]?.jobId ?? services.history[0]?.jobId ?? null,
       revision: ++terminalRevision.current
     } })
     set({ page: 'home', workspace: true, tab: 'terminal', pane: 'workspace' })
     setNavigationOpen(false)
-  }, [task?.id, browserSource, controller.commandJobs, set])
+  }, [task?.id, browserSource, set])
   // The home composer owns a real session too. Publishing that identity keeps
   // its running work visible in the global activity tray even before it is
   // promoted into a project task.
@@ -589,10 +597,13 @@ export function ApplicationView(): JSX.Element {
     run: () => menuCommandsRef.current[id]?.()
     })))
   }, [Boolean(task), view.page, controller.ready, task?.sources.length, controller.artifacts.length, controller.publishedFixedChildren])
-  const taskMenuActions = useSessionTaskActions(task ?? {
-    id: '', title: '', status: 'draft', createdAt: 0, updatedAt: 0, draft: '',
-    workspacePath: null, modelId: '', agentId: '', agentLocked: false, attachments: [], sources: []
-  }, controller, { showStop: true, onRename: () => setMenuDialogs('rename-task'), forkIndex: controller.forkIndex, onOpenTask: openTask })
+  const openRenameTaskDialog = useCallback(() => setMenuDialogs('rename-task'), [])
+  const taskMenuActions = useSessionTaskActions(task ?? EMPTY_MENU_TASK, controller, {
+    showStop: true,
+    onRename: openRenameTaskDialog,
+    forkIndex: controller.forkIndex,
+    onOpenTask: openTask
+  })
   const activeForkParent = useMemo(() => task ? resolveForkParent(task, controller.forkIndex) : null, [task, controller.forkIndex])
   const activeForkChildren = useMemo(() => task ? getForkChildren(task.id, controller.forkIndex) : [], [task, controller.forkIndex])
   const activeBranchMenuItems = useMemo<ContextMenuItem[]>(() => activeForkChildren.map(child => ({
@@ -605,13 +616,24 @@ export function ApplicationView(): JSX.Element {
   menuCommandsRef.current['aether.task.openLink'] = () => setMenuDialogs('conversation-link')
   menuCommandsRef.current['aether.task.export'] = () => { taskMenuActions.items.find(item => item.id === 'export')?.onSelect() }
   const projectPreferencesKey = sessionStorageKey('aether.work.projects.v1', getEngineStorageKey())
-  const projectPreferences = readProjectPreferences(projectPreferencesKey)
-  const projectPath = task?.workspacePath ? normalizeProjectPath(task.workspacePath) : projectPreferences.selectedPath
-  const project = projectPath ? buildProjectGroups(controller.tasks, projectPreferences, 'all').find(item => item.path === projectPath) ?? (task?.workspacePath ? {
-    path: projectPath, name: projectDisplayName(projectPath, projectPreferences), tasks: [], updatedAt: task.updatedAt,
-    pinned: projectPreferences.pinnedPaths.includes(projectPath), archived: projectPreferences.archivedPaths.includes(projectPath)
-  } : null) : null
-  const updateProjectPreference = async (change: { pinned?: boolean; archived?: boolean }): Promise<void> => {
+  const subscribePreferences = useCallback(
+    (listener: () => void) => subscribeProjectPreferences(projectPreferencesKey, listener),
+    [projectPreferencesKey]
+  )
+  const getProjectPreferences = useCallback(
+    () => readProjectPreferences(projectPreferencesKey),
+    [projectPreferencesKey]
+  )
+  const projectPreferences = useSyncExternalStore(subscribePreferences, getProjectPreferences)
+  const project = useMemo(() => {
+    const projectPath = task?.workspacePath ? normalizeProjectPath(task.workspacePath) : projectPreferences.selectedPath
+    if (!projectPath) return null
+    return buildProjectGroups(controller.tasks, projectPreferences, 'all').find(item => item.path === projectPath) ?? (task?.workspacePath ? {
+      path: projectPath, name: projectDisplayName(projectPath, projectPreferences), tasks: [], updatedAt: task.updatedAt,
+      pinned: projectPreferences.pinnedPaths.includes(projectPath), archived: projectPreferences.archivedPaths.includes(projectPath)
+    } : null)
+  }, [task?.workspacePath, task?.updatedAt, controller.tasks, projectPreferences])
+  const updateProjectPreference = useCallback(async (change: { pinned?: boolean; archived?: boolean }): Promise<void> => {
     if (!project || change.archived === true && !await confirmDialog({
       title: '归档项目',
       body: `归档“${project.name}”后，可在“已归档”中查看和恢复。已有任务与磁盘文件会保留，正在进行的任务不受影响。`,
@@ -627,32 +649,111 @@ export function ApplicationView(): JSX.Element {
         : current.archivedPaths.filter(path => path !== project.path)
     })
     if (change.archived !== undefined) toast.success(change.archived ? '已归档项目' : '已恢复项目')
+  }, [project, projectPreferencesKey])
+  const menuHandlersLiveRef = useRef({
+    navigate,
+    newTask,
+    openTask,
+    openConversation,
+    newProjectTask,
+    openWorkspace,
+    openWorkspaceOverview,
+    set,
+    compactNavigation,
+    navigationOpen,
+    collapsed: view.collapsed,
+    updateProjectPreference
+  })
+  menuHandlersLiveRef.current = {
+    navigate,
+    newTask,
+    openTask,
+    openConversation,
+    newProjectTask,
+    openWorkspace,
+    openWorkspaceOverview,
+    set,
+    compactNavigation,
+    navigationOpen,
+    collapsed: view.collapsed,
+    updateProjectPreference
   }
-  const menuValue: ApplicationMenuState = {
-    page: view.page, workspace: view.workspace, pane: view.pane, task: task ?? null,
-    hasSources: Boolean(task?.sources.length), hasArtifacts: controller.artifacts.length > 0,
-    hasSubagents: Boolean(controller.publishedFixedChildren), hasTerminals: view.workspace && view.tab === 'terminal',
-    conversationSelected: conversationSelectMode, tasks: controller.tasks, taskActions: task ? taskMenuActions.items : [], project,
-    onPage: navigate, onNewTask: newTask, onOpenTask: openTask, onOpenConversation: openConversation,
-    onNewProjectTask: path => { void newProjectTask(path).catch((cause: unknown) => {
-      toast.error(cause instanceof Error ? cause.message : '暂时无法新建会话，请稍后重试。')
-    }) },
-    onWorkspace: openWorkspace, onWorkspaceOverview: openWorkspaceOverview,
-    onConversation: () => set({ page: 'home', pane: 'conversation' }), onToggleNavigation: () => compactNavigation ? setNavigationOpen(!navigationOpen) : set({ collapsed: !view.collapsed }),
+  const menuHandlers = useMemo(() => ({
+    onPage: (page: Page) => menuHandlersLiveRef.current.navigate(page),
+    onNewTask: () => menuHandlersLiveRef.current.newTask(),
+    onOpenTask: (id: string) => menuHandlersLiveRef.current.openTask(id),
+    onOpenConversation: (url: string) => menuHandlersLiveRef.current.openConversation(url),
+    onNewProjectTask: (path: string) => {
+      void menuHandlersLiveRef.current.newProjectTask(path).catch((cause: unknown) => {
+        toast.error(cause instanceof Error ? cause.message : '暂时无法新建会话，请稍后重试。')
+      })
+    },
+    onWorkspace: (tab: WorkspaceTab) => menuHandlersLiveRef.current.openWorkspace(tab),
+    onWorkspaceOverview: (tab: WorkspaceTab) => menuHandlersLiveRef.current.openWorkspaceOverview(tab),
+    onConversation: () => menuHandlersLiveRef.current.set({ page: 'home', pane: 'conversation' }),
+    onToggleNavigation: () => {
+      const latest = menuHandlersLiveRef.current
+      if (latest.compactNavigation) setNavigationOpen(!latest.navigationOpen)
+      else latest.set({ collapsed: !latest.collapsed })
+    },
     onSelectConversation: () => conversationSelectionToggle.current?.(),
-    onSearchTasks: () => { navigate('home'); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="搜索 Work 任务"]')?.focus()) },
-    onProjectSearch: () => { navigate('projects'); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="搜索项目或任务"]')?.focus()) },
+    onSearchTasks: () => {
+      menuHandlersLiveRef.current.navigate('home')
+      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="搜索 Work 任务"]')?.focus())
+    },
+    onProjectSearch: () => {
+      menuHandlersLiveRef.current.navigate('projects')
+      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="搜索项目或任务"]')?.focus())
+    },
     onShowArchivedTasks: () => {
-      navigate('home')
-      newTask()
-      if (compactNavigation) setNavigationOpen(true)
+      const latest = menuHandlersLiveRef.current
+      latest.navigate('home')
+      latest.newTask()
+      if (latest.compactNavigation) setNavigationOpen(true)
       requestAnimationFrame(() => document.querySelectorAll<HTMLButtonElement>('[aria-label="任务列表"] [role="tab"]')[2]?.click())
     },
-    onShowArchivedProjects: () => { navigate('projects'); requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[aria-label="已归档"]')?.click()) },
-    onProjectPreference: updateProjectPreference,
+    onShowArchivedProjects: () => {
+      menuHandlersLiveRef.current.navigate('projects')
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[aria-label="已归档"]')?.click())
+    },
+    onProjectPreference: (change: { pinned?: boolean; archived?: boolean }) => menuHandlersLiveRef.current.updateProjectPreference(change),
     onOpenLocalFile: () => menuCommandsRef.current['aether.workspace.openLocal']()
-  }
-  useLayoutEffect(() => publishApplicationMenu(menuValue))
+  }), [])
+  const hasSources = Boolean(task?.sources.length)
+  const hasArtifacts = controller.artifacts.length > 0
+  const hasSubagents = Boolean(controller.publishedFixedChildren)
+  const hasTerminals = view.workspace && view.tab === 'terminal'
+  const menuTaskActions = task ? taskMenuActions.items : EMPTY_MENU_ITEMS
+  const menuValue = useMemo<ApplicationMenuState>(() => ({
+    page: view.page,
+    workspace: view.workspace,
+    pane: view.pane,
+    task: task ?? null,
+    hasSources,
+    hasArtifacts,
+    hasSubagents,
+    hasTerminals,
+    conversationSelected: conversationSelectMode,
+    tasks: controller.tasks,
+    taskActions: menuTaskActions,
+    project,
+    ...menuHandlers
+  }), [
+    view.page,
+    view.workspace,
+    view.pane,
+    task,
+    hasSources,
+    hasArtifacts,
+    hasSubagents,
+    hasTerminals,
+    conversationSelectMode,
+    controller.tasks,
+    menuTaskActions,
+    project,
+    menuHandlers
+  ])
+  usePublishApplicationMenu(menuValue)
   const menuDialogsHost = <>
     {menuDialogs === 'conversation-link' ? <PromptDialog title="从会话链接打开" label="会话链接" confirmLabel="打开"
       onConfirm={value => { openConversation(value); setMenuDialogs(null) }} onClose={() => setMenuDialogs(null)} /> : null}

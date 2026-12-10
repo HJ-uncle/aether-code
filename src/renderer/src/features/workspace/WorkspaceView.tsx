@@ -488,6 +488,10 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   // referentially stable until a tool actually changes. Passing this snapshot
   // lets the heavy activity/artifact/subagent panes skip text-only renders.
   const tools = useSessionTools(controller.messages)
+  const subagentAttachments = useMemo(
+    () => [...(controller.activeTask?.sources ?? []), ...controller.attachments],
+    [controller.activeTask?.sources, controller.attachments]
+  )
   const canvas = useSessionCanvas()
   const [workspaceSplitRatio, setWorkspaceSplitRatio] = useState(32)
   return <div
@@ -545,7 +549,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
               publishedFixedChildren={controller.publishedFixedChildren}
               busy={controller.streaming || controller.loading || controller.pending.length > 0 || controller.uploading}
               onContinue={controller.continueSubagent}
-              attachments={[...(controller.activeTask?.sources ?? []), ...controller.attachments]}
+              attachments={subagentAttachments}
             />
           ) : id === 'terminal' ? (
             <TerminalPanel sessionId={controller.activeTask!.id} cwd={controller.activeTask?.workspacePath}

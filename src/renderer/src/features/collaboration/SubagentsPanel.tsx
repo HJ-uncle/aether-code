@@ -8,7 +8,7 @@ import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { useCollaborationController } from '@renderer/core/engine/useCollaborationController'
 import { assertSubagentConnection, captureSubagentConnection, getSubagentRun } from '@renderer/core/engine/client'
-import { getSubagentDirectory, getSubagentDiscovery, getSubagentRuns, loadMoreSubagentRuns, refreshSubagentRuns, restartSubagentDirectory, requestSubagentCancellation, captureSubagentRunScope, subscribeSubagents } from '@renderer/core/engine/subagent-store'
+import { getSubagentDirectory, getSubagentDiscovery, getSubagentRuns, loadMoreSubagentRuns, refreshSubagentRuns, restartSubagentDirectory, requestSubagentCancellation, captureSubagentRunScope, subscribeSubagents, subscribeSubagentMetadata } from '@renderer/core/engine/subagent-store'
 import { isSubagentActive, isSubagentNeedsUser, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -64,6 +64,13 @@ function newMemory(): PanelMemory {
 // outside its lifetime, but discard it immediately when the engine changes.
 const memoryBySession = new Map<string, PanelMemory>()
 subscribeEngineSource(() => memoryBySession.clear())
+
+export function forgetSubagentPanelMemory(sessionId: string): void {
+  const suffix = `:${sessionId}`
+  for (const key of [...memoryBySession.keys()]) {
+    if (key.endsWith(suffix)) memoryBySession.delete(key)
+  }
+}
 
 const QUEUED_HINT = '等待执行名额，可在设置 → 模型调整并发数量'
 
@@ -131,9 +138,10 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
   useLayoutEffect(() => {
     if (!panelActive) return
     const off = subscribeSubagents(redraw)
+    const offMeta = subscribeSubagentMetadata(redraw)
     const offSource = subscribeEngineSource(redraw)
     redraw()
-    return () => { off(); offSource() }
+    return () => { off(); offMeta(); offSource() }
   }, [panelActive])
   useEffect(() => {
     setError('')

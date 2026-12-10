@@ -70,24 +70,41 @@ export function ProcessPanel({ children, running, memoryKey, nested = false }: {
           restoreTop.current = null
       }
     }
+    let positionFrame = 0
+    const cancelScheduledPosition = (): void => {
+      if (!positionFrame) return
+      cancelAnimationFrame(positionFrame)
+      positionFrame = 0
+    }
+    const schedulePosition = (): void => {
+      if (!following.current && restoreTop.current === null) return
+      if (!positionFrame) positionFrame = requestAnimationFrame(() => {
+        positionFrame = 0
+        position()
+      })
+    }
     const first = (): void => {
+      cancelScheduledPosition()
       inspect()
       scroll.scrollTop = 0
       // Paging replaces the receipts on the next React commit; align the new
       // first page after that replacement, without resuming live following.
       firstFrame.current = requestAnimationFrame(() => { scroll.scrollTop = 0; firstFrame.current = 0 })
     }
-    const latest = (): void => { cancelPositioning(); paused.current = false; following.current = true; position() }
+    const latest = (): void => { cancelScheduledPosition(); cancelPositioning(); paused.current = false; following.current = true; position() }
     scroll.addEventListener('work-process-inspect', inspect)
     scroll.addEventListener('work-process-first', first)
     scroll.addEventListener('work-process-latest', latest)
     position()
-    const resize = new ResizeObserver(position)
+    // Coalesce burst ResizeObserver callbacks from streaming chunks into a
+    // single animation frame to avoid synchronous layout thrashing.
+    const resize = new ResizeObserver(schedulePosition)
     resize.observe(body)
     resize.observe(scroll)
     return () => {
       positions.set(memoryKey, { top: restoreTop.current ?? scroll.scrollTop, following: following.current })
       if (positions.size > 200) positions.delete(positions.keys().next().value!)
+      cancelScheduledPosition()
       cancelPositioning()
       scroll.removeEventListener('work-process-inspect', inspect)
       scroll.removeEventListener('work-process-first', first)

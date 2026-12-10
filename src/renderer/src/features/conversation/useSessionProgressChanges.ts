@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { EngineFileChange } from '@shared/ipc'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { useApp } from '@renderer/core/app-context'
@@ -18,7 +18,7 @@ export interface SessionProgressSyncState {
 }
 
 /** One ledger reader serves every visible turn; history length must not multiply polling. */
-export function useSessionProgressChanges(sessionId: string, tools: ToolActivity[], workspacePath?: string | null, active = true, groups?: readonly SessionTurnProgressGroup[]): SessionProgressSyncState & { changes: SessionProgressChange[] } {
+export function useSessionProgressChanges(sessionId: string, tools: ToolActivity[], workspacePath?: string | null, active = true, groups?: readonly SessionTurnProgressGroup[]): SessionProgressSyncState & { changes: SessionProgressChange[]; sync: SessionProgressSyncState } {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const { ready } = useApp()
   const visible = useWorkbenchVisible()
@@ -29,7 +29,13 @@ export function useSessionProgressChanges(sessionId: string, tools: ToolActivity
   const report = useSyncExternalStore(subscribeReverts, () => getRevertReport(sessionId))
   const streamed = useMemo(() => sessionProgressChanges(sessionId, tools, [], workspacePath), [sessionId, tools, workspacePath])
   // Text tokens and output chunks do not change the set of file receipts.
-  const revision = JSON.stringify(streamed.flatMap(file => file.records.map(change => [change.id, change.status])))
+  const revision = useMemo(() => {
+    let signature = ''
+    for (const file of streamed) {
+      for (const change of file.records) signature += `${change.id}\u001f${change.status}\u001e`
+    }
+    return signature
+  }, [streamed])
   const receiptEvents = useRef({ key, startedAt: Date.now(), seen: new Map<string, string>() })
   useEffect(() => {
     if (receiptEvents.current.key !== key) receiptEvents.current = { key, startedAt: Date.now(), seen: new Map() }
@@ -49,8 +55,17 @@ export function useSessionProgressChanges(sessionId: string, tools: ToolActivity
   groupsRef.current = groups
   // A restored or newly settled turn may have durable edits without tool
   // receipts. Refresh on its identity/status, never on individual text tokens.
-  const scopeRevision = JSON.stringify(groups?.map(group => [group.id, group.messages.map(message =>
-    [message.id, message.conversationId, message.runId, message.run?.turnId, message.run?.runId, message.status, message.run?.status])]))
+  const scopeRevision = useMemo(() => {
+    if (!groups) return ''
+    let signature = ''
+    for (const group of groups) {
+      signature += `${group.id}\u001d`
+      for (const message of group.messages) {
+        signature += `${message.id}\u001f${message.conversationId ?? ''}\u001f${message.runId ?? ''}\u001f${message.run?.turnId ?? ''}\u001f${message.run?.runId ?? ''}\u001f${message.status}\u001f${message.run?.status ?? ''}\u001e`
+      }
+    }
+    return signature
+  }, [groups])
   useEffect(() => {
     if (!enabled) return
     let alive = true
@@ -82,6 +97,13 @@ export function useSessionProgressChanges(sessionId: string, tools: ToolActivity
     return () => { alive = false; if (timer) clearTimeout(timer) }
   }, [enabled, sessionId, source, key, revision, scopeRevision, workspacePath, report, retryRevision])
   const changes = useMemo(() => sessionProgressChanges(sessionId, tools, snapshot.key === key ? snapshot.rows : [], workspacePath), [sessionId, tools, snapshot.key, snapshot.rows, key, workspacePath])
-  return { changes, syncError: snapshot.key === key && snapshot.syncError, syncing: snapshot.key === key && snapshot.syncing,
-    retryDisabled: !enabled || snapshot.key === key && snapshot.syncing, retry: () => setRetryRevision(value => value + 1) }
+  const retry = useCallback(() => setRetryRevision(value => value + 1), [])
+  const syncError = snapshot.key === key && snapshot.syncError
+  const syncing = snapshot.key === key && snapshot.syncing
+  const retryDisabled = !enabled || syncing
+  const sync = useMemo<SessionProgressSyncState>(
+    () => ({ syncError, syncing, retryDisabled, retry }),
+    [syncError, syncing, retryDisabled, retry]
+  )
+  return useMemo(() => ({ changes, sync, syncError, syncing, retryDisabled, retry }), [changes, sync, syncError, syncing, retryDisabled, retry])
 }

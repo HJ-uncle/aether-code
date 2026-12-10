@@ -13,19 +13,27 @@
 import { useCallback, useState } from 'react'
 
 const STORAGE_KEY = 'aether-chat-collapse-memory'
+let cachedStore: Record<string, boolean> | null = null
 
 function readStore(): Record<string, boolean> {
+  if (cachedStore) return cachedStore
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY)
-    if (!raw) return {}
+    if (!raw) {
+      cachedStore = {}
+      return cachedStore
+    }
     const parsed: unknown = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {}
+    cachedStore = parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {}
+    return cachedStore
   } catch {
-    return {}
+    cachedStore = {}
+    return cachedStore
   }
 }
 
 function writeStore(store: Record<string, boolean>): void {
+  cachedStore = store
   try {
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(store))
   } catch {

@@ -7,6 +7,11 @@ export interface SessionTurnTodoFrame {
   turnId?: string
 }
 
+export interface SessionTurnTodoLedgerSnapshot {
+  owners: ReadonlyMap<string, string>
+  latest: EngineTodo[]
+}
+
 const PLAN_TOOLS = new Set(['plan_update', 'todo_create', 'todo_update', 'todo_delete'])
 
 /** The whole table remains the source of truth. Each task keeps its originating
@@ -27,6 +32,15 @@ export class SessionTurnTodoLedger {
   }
 
   reset(): void { this.owners.clear(); this.latest = [] }
+
+  snapshot(): SessionTurnTodoLedgerSnapshot {
+    return { owners: new Map(this.owners), latest: [...this.latest] }
+  }
+
+  restore(state: SessionTurnTodoLedgerSnapshot): void {
+    this.owners = new Map(state.owners)
+    this.latest = [...state.latest]
+  }
 
   assign(groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]): Map<string, EngineTodo[]> {
     if (!this.latest.length) return new Map()

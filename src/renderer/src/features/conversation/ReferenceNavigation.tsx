@@ -47,48 +47,62 @@ export function SessionReferenceProvider({ controller, onSources, onWorkspaceFil
   const [selection, setSelection] = useState<{ scope: string; value: SourceSelection } | null>(null)
   const [preview, setPreview] = useState<{ scope: string; revision: number; mention: Mention; source: ChatAttachment; root: string | null;
     readSessionId?: string; editable: boolean; images: ChatAttachment[] } | null>(null)
+  // Keep navigation callbacks stable across streaming controller updates so
+  // every message row consuming ReferenceNavigation does not re-render on deltas.
+  const liveRef = useRef({ controller, onSources, onWorkspaceFile, onArtifact, onBrowser, onConversation })
+  liveRef.current = { controller, onSources, onWorkspaceFile, onArtifact, onBrowser, onConversation }
   const openMention = useCallback((mention: Mention, context?: ChatFileContext, receipt?: ChatAttachment): void => {
+    const {
+      controller: currentController,
+      onSources: handleSources,
+      onWorkspaceFile: handleWorkspaceFile,
+      onArtifact: handleArtifact,
+      onBrowser: handleBrowser,
+      onConversation: handleConversation
+    } = liveRef.current
     if (mention.source === 'toolkit' || isResourceSource(mention.source)) return
-    if (mention.source === 'conversation') { onConversation(mention.path ?? ''); return }
-    const sessionId = context?.sessionId ?? controller.securitySessionId ?? undefined
-    const root = context ? context.workspaceRoot ?? null : controller.workspacePath ?? null
-    const currentTask = Boolean(controller.activeTask && sessionId === controller.activeTask.id)
+    if (mention.source === 'conversation') { handleConversation(mention.path ?? ''); return }
+    const sessionId = context?.sessionId ?? currentController.securitySessionId ?? undefined
+    const root = context ? context.workspaceRoot ?? null : currentController.workspacePath ?? null
+    const currentTask = Boolean(currentController.activeTask && sessionId === currentController.activeTask.id)
     const path = mention.path ?? ''
     const samePath = (file: { path: string }): boolean => sessionChangePathKey(file.path, root) === sessionChangePathKey(path, root)
-    const knownSource = sessionId === controller.securitySessionId ? [...controller.sources, ...controller.attachments].find(samePath) : undefined
+    const knownSource = sessionId === currentController.securitySessionId ? [...currentController.sources, ...currentController.attachments].find(samePath) : undefined
     const source: ChatAttachment = receipt ?? knownSource ?? { path, name: paths.basename(path) || mention.displayText, type: mimeFor(path) ?? 'text/plain', size: 0 }
     const showOriginal = (): void => setPreview({ scope, revision: ++dialogRevision.current, mention, source, root,
       // Current local drafts belong to the explicitly selected project before
       // their home session is admitted; historical receipts keep session ownership.
-      readSessionId: !controller.remote && root && !context ? undefined : sessionId,
-      editable: !context && controller.attachments.some(samePath),
-      images: !context && knownSource ? controller.attachments.filter(file => file.type.startsWith('image/')) : [source] })
+      readSessionId: !currentController.remote && root && !context ? undefined : sessionId,
+      editable: !context && currentController.attachments.some(samePath),
+      images: !context && knownSource ? currentController.attachments.filter(file => file.type.startsWith('image/')) : [source] })
 
     // A snapshot must continue to show what was sent even after its original tab changes.
     if (mention.content !== undefined) { showOriginal(); return }
     if (mention.source === 'agent') { showOriginal(); return }
-    if (mention.source === 'browser') { onBrowser(path); return }
+    if (mention.source === 'browser') { handleBrowser(path); return }
     if (mention.source === 'dir' || source.type.startsWith('image/')) { showOriginal(); return }
     if (currentTask && knownSource && (!mention.origin || mention.origin === 'attachment')) {
       setSelection(previous => ({ scope, value: { sessionId: sessionId!, source, revision: (previous?.value.revision ?? 0) + 1 } }))
-      onSources()
+      handleSources()
       return
     }
     if (mention.origin === 'attachment') { showOriginal(); return }
     if (currentTask && path) {
-      const artifact = mention.origin === 'artifact' ? controller.artifacts.find(samePath) : undefined
-      if (artifact) onArtifact(artifact.id)
-      else onWorkspaceFile(path)
+      const artifact = mention.origin === 'artifact' ? currentController.artifacts.find(samePath) : undefined
+      if (artifact) handleArtifact(artifact.id)
+      else handleWorkspaceFile(path)
       return
     }
     // Home drafts and child transcripts have their own file ownership; do not open the parent's workspace.
     showOriginal()
-  }, [controller, scope, onSources, onWorkspaceFile, onArtifact, onBrowser, onConversation])
+  }, [scope])
   const openSources = useCallback((): void => {
-    if (controller.activeTask) onSources()
+    const { controller: currentController, onSources: handleSources } = liveRef.current
+    if (currentController.activeTask) handleSources()
     else setLibrary({ scope, revision: ++dialogRevision.current })
-  }, [controller.activeTask, onSources, scope])
-  const value = useMemo(() => ({ openMention, openSources, sourceSelection: selection?.scope === scope ? selection.value : null }), [openMention, openSources, selection, scope])
+  }, [scope])
+  const activeSelection = selection?.scope === scope ? selection.value : null
+  const value = useMemo(() => ({ openMention, openSources, sourceSelection: activeSelection }), [openMention, openSources, activeSelection])
   const visiblePreview = preview?.scope === scope ? preview : null
   const imagePreview = visiblePreview?.mention.content === undefined && visiblePreview?.mention.source !== 'dir' && visiblePreview?.source.type.startsWith('image/') ? visiblePreview : null
   return <NavigationContext.Provider value={value}>

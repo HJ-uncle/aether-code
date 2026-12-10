@@ -30,6 +30,67 @@ export interface WorkspaceActivityItem {
   copyText?: string
 }
 
+interface CommandJobPoller {
+  owners: Map<string, boolean>
+  timer?: ReturnType<typeof setTimeout>
+  inFlight: boolean
+  disposed: boolean
+}
+const commandJobPollers = new Map<string, CommandJobPoller>()
+
+function scheduleCommandJobPoll(sessionId: string, poller: CommandJobPoller): void {
+  if (poller.disposed || poller.inFlight || poller.timer) return
+  let anyRunning = false
+  for (const running of poller.owners.values()) {
+    if (running) { anyRunning = true; break }
+  }
+  if (!anyRunning) return
+  poller.timer = setTimeout(() => {
+    poller.timer = undefined
+    void runCommandJobPoll(sessionId, poller)
+  }, 2000)
+}
+
+async function runCommandJobPoll(sessionId: string, poller: CommandJobPoller): Promise<void> {
+  if (poller.disposed || poller.inFlight) return
+  poller.inFlight = true
+  try {
+    await refreshCommandJobs(sessionId)
+  } catch { /* A temporary disconnect must not erase the last known state. */ }
+  finally {
+    poller.inFlight = false
+    if (!poller.disposed && commandJobPollers.get(sessionId) === poller) {
+      scheduleCommandJobPoll(sessionId, poller)
+    }
+  }
+}
+
+function attachCommandJobPoller(sessionId: string, owner: string, runningCommands: boolean): () => void {
+  let poller = commandJobPollers.get(sessionId)
+  const created = !poller
+  if (!poller) {
+    poller = { owners: new Map(), inFlight: false, disposed: false }
+    commandJobPollers.set(sessionId, poller)
+  }
+  const previousRunning = poller.owners.get(owner)
+  poller.owners.set(owner, runningCommands)
+  if (created) {
+    void runCommandJobPoll(sessionId, poller)
+  } else if (runningCommands && !previousRunning) {
+    scheduleCommandJobPoll(sessionId, poller)
+  }
+  return () => {
+    const active = commandJobPollers.get(sessionId)
+    if (active !== poller) return
+    active.owners.delete(owner)
+    if (active.owners.size === 0) {
+      active.disposed = true
+      if (active.timer) { clearTimeout(active.timer); active.timer = undefined }
+      commandJobPollers.delete(sessionId)
+    }
+  }
+}
+
 /**
  * The workspace entry owns session tracking even while its popover and terminal
  * are closed. Removing a duplicate button must not remove lifecycle updates.
@@ -46,9 +107,13 @@ export function useWorkspaceActivity(sessionId: string | null): {
   const persisted = useSyncExternalStore(subscribeActivityHistory, getActivityHistory)
   const [, redraw] = useState(0)
 
-  useEffect(() => subscribeCommandJobs(() => redraw(value => value + 1)), [])
-  useEffect(() => subscribeSubagents(() => redraw(value => value + 1)), [])
-  useEffect(() => subscribeGitActivity(() => redraw(value => value + 1)), [])
+  useEffect(() => {
+    if (!sessionId) return
+    const offJobs = subscribeCommandJobs(() => redraw(value => value + 1))
+    const offSubagents = subscribeSubagents(() => redraw(value => value + 1))
+    const offGit = subscribeGitActivity(() => redraw(value => value + 1))
+    return () => { offJobs(); offSubagents(); offGit() }
+  }, [sessionId])
 
   const jobs = [...tray.jobs, ...getCommandJobs(sessionId)]
     .filter(job => job.sessionId === sessionId && !isCommandJobDeleted(job.sessionId, job.jobId))
@@ -76,15 +141,8 @@ export function useWorkspaceActivity(sessionId: string | null): {
   }, [sessionId, liveHistoryKey])
   useEffect(() => {
     if (!sessionId || !ready || !visible) return
-    let disposed = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const refresh = async (): Promise<void> => {
-      try { await refreshCommandJobs(sessionId) } catch { /* A temporary disconnect must not erase the last known state. */ }
-      if (!disposed && runningCommands) timer = setTimeout(() => { void refresh() }, 2000)
-    }
-    void refresh()
-    return () => { disposed = true; if (timer) clearTimeout(timer) }
-  }, [sessionId, ready, visible, runningCommands])
+    return attachCommandJobPoller(sessionId, owner, runningCommands)
+  }, [sessionId, owner, ready, visible, runningCommands])
 
   if (!sessionId) return { activities: [], history: [] }
 

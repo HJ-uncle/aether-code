@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CommandJobSnapshot } from '@shared/command-job'
+import type { EngineTodo } from '@shared/ipc'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import { parseGeneratedSessionTitle, sessionTaskTitle, SESSION_TITLE_SYSTEM_PROMPT, sessionTitlePrompt } from './task-title'
 import { utilityChat } from '@renderer/core/engine/utility-chat'
@@ -48,9 +50,13 @@ import {
   uploadAttachment
 } from '@renderer/core/engine/client'
 import { invalidateHistoryRuntimeCache } from '@renderer/core/engine/history-runtime-cache'
+import { forgetCommandSession } from '@renderer/core/engine/command-job-store'
+import { fingerprintMatchesActivity, sessionViewCache } from '@renderer/core/engine/session-view-cache'
 import { clearKnowledgeBinding, loadKnowledgeBinding, saveKnowledgeBinding } from '@renderer/core/engine/knowledge'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { forgetCanvasBoard } from '../canvas/canvas-board'
+import { forgetSubagentPanelMemory } from '../collaboration/SubagentsPanel'
+import { forgetConversationViewCache } from '../conversation/ConversationView'
 import { patchSessionMeta, removeSessionMeta } from '../history/session-meta'
 import { removePendingSession } from '../history/pending-sessions'
 import { allowRoot, bindSessionWorkspace, copyIntoWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat } from '@renderer/core/workspace/fs-client'
@@ -108,6 +114,12 @@ import {
   type SessionTask,
   type SessionTaskLabelColor
 } from './state'
+
+const EMPTY_COMMAND_JOBS: CommandJobSnapshot[] = []
+const EMPTY_TODOS: EngineTodo[] = []
+const EMPTY_STRING_ARRAY: string[] = []
+const EMPTY_STRING_SET = new Set<string>()
+const EMPTY_ASSIGN_TODOS = (): Map<string, EngineTodo[]> => new Map()
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
@@ -327,6 +339,14 @@ export function useSessionController() {
   const workspaceSendRef = useRef(new Set<string>())
   const workspaceRebindRef = useRef<{ source: string; epoch: number; id: string; revision: number } | null>(null)
   const [historyAttempt, setHistoryAttempt] = useState(0)
+  const forceHistoryAttemptRef = useRef(0)
+  const triggerForceHistory = useCallback((): void => {
+    setHistoryAttempt(attempt => {
+      const next = attempt + 1
+      forceHistoryAttemptRef.current = next
+      return next
+    })
+  }, [])
   const [toolkitSelectionAttempt, setToolkitSelectionAttempt] = useState(0)
   const retryToolkitSelection = useCallback(() => setToolkitSelectionAttempt(value => value + 1), [])
   const [draftFocusRequest, setDraftFocusRequest] = useState<{ source: string; taskId: string | null; token: number; collapseToEnd?: boolean } | null>(null)
@@ -352,7 +372,7 @@ export function useSessionController() {
   const invalidateStatusProbe = (id: string): void => {
     taskRevisionsRef.current.set(id, (taskRevisionsRef.current.get(id) ?? 0) + 1)
   }
-  const { resumeStream, send: chatSend, abort, respond: chatRespond, isHistoryReady, hasSessionWork } = chat
+  const { resumeStream, hydrateCachedView, reconcileCachedView, detachView, send: chatSend, abort, respond: chatRespond, isHistoryReady, hasSessionWork } = chat
   useEffect(() => () => flushSessionDrafts(source), [source])
 
   /**
@@ -474,6 +494,10 @@ export function useSessionController() {
             }
             const patch = task && sessionTaskRunPatch(task, response, Date.now(), sent)
             if (patch) updateTask(id, patch)
+            const cached = sessionViewCache.peek(epoch, source, id)
+            if (cached && !fingerprintMatchesActivity(cached.versionFingerprint, activity)) {
+              sessionViewCache.markStale(epoch, source, id)
+            }
           }
         })
       } finally {
@@ -846,21 +870,42 @@ export function useSessionController() {
     sendTaskRef.current = sendTask
   }, [sendTask])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!activeId || !engineReady) return
     let alive = true
+    const force = forceHistoryAttemptRef.current === historyAttempt && historyAttempt > 0
+    if (force) forceHistoryAttemptRef.current = 0
+    const currentTask = getSessionState(source).tasks.find((item) => item.id === activeId)
     setError(null)
+
+    const runPendingStart = async (): Promise<void> => {
+      if (!alive || epoch !== getEngineSource()) return
+      if (!isHistoryReady(activeId)) return
+      const start = pendingStart.current
+      if (start?.source === source && start.id === activeId) {
+        const task = getSessionState(source).tasks.find((item) => item.id === activeId)
+        if (task) await sendTaskRef.current(task, start.text, start.mentions)
+      }
+    }
+
+    if (!force && hydrateCachedView(activeId, { activity: currentTask?.activity, archived: currentTask?.archived })) {
+      setLoaded({ source, epoch, id: activeId })
+      void reconcileCachedView(activeId, currentTask?.activity)
+        .then(runPendingStart)
+        .catch((cause) => {
+          if (alive) setError(messageOf(cause))
+        })
+      return () => {
+        alive = false
+      }
+    }
+
     setLoaded(null)
-    void resumeStream(activeId)
+    void resumeStream(activeId, force ? { force: true } : undefined)
       .then(async () => {
         if (!alive || epoch !== getEngineSource()) return
         setLoaded({ source, epoch, id: activeId })
-        if (!isHistoryReady(activeId)) return
-        const start = pendingStart.current
-        if (start?.source === source && start.id === activeId) {
-          const task = getSessionState(source).tasks.find((item) => item.id === activeId)
-          if (task) await sendTaskRef.current(task, start.text, start.mentions)
-        }
+        await runPendingStart()
       })
       .catch((cause) => {
         if (alive) {
@@ -871,7 +916,7 @@ export function useSessionController() {
     return () => {
       alive = false
     }
-  }, [activeId, source, epoch, engineReady, resumeStream, isHistoryReady, historyAttempt])
+  }, [activeId, source, epoch, engineReady, resumeStream, hydrateCachedView, reconcileCachedView, isHistoryReady, historyAttempt])
 
   const restored = loaded?.source === source && loaded.epoch === epoch && loaded.id === activeId
   useEffect(() => {
@@ -914,7 +959,7 @@ export function useSessionController() {
     let attempts = 0
     const attach = async (): Promise<void> => {
       try {
-        await resumeStream(activeId)
+        await resumeStream(activeId, { force: true })
       } catch (cause) {
         if (alive && epoch === getEngineSource()) setError(messageOf(cause))
       }
@@ -937,18 +982,48 @@ export function useSessionController() {
   // Streaming text replaces the active message object on every token. File
   // receipts do not change during those frames, so keep the derived artifact
   // array stable until a receipt, task scope, or source actually changes.
-  const artifactCache = useRef<{ scope: string; value: SessionArtifact[] }>({ scope: '', value: [] })
+  const artifactCache = useRef<{
+    scope: string
+    commandJobs: CommandJobSnapshot[]
+    sources: readonly { tools: ChatMessage['tools']; status: ChatMessage['status']; hasRunningTool: boolean; runId?: string; conversationId?: string }[]
+    value: SessionArtifact[]
+  }>({ scope: '', commandJobs: EMPTY_COMMAND_JOBS, sources: [], value: [] })
   const artifacts = useMemo(() => {
     const scope = `${source}\0${activeId ?? ''}`
-    const next = sessionArtifacts(messages, chat.commandJobs, activeId ?? undefined)
     const previous = artifactCache.current
+    if (
+      previous.scope === scope &&
+      previous.commandJobs === chat.commandJobs &&
+      previous.sources.length === messages.length &&
+      messages.every((message, index) => {
+        const prev = previous.sources[index]
+        return (
+          message.tools === prev.tools &&
+          (!prev.hasRunningTool || message.status === prev.status) &&
+          (chat.commandJobs.length === 0 || (message.runId === prev.runId && message.conversationId === prev.conversationId))
+        )
+      })
+    ) {
+      return previous.value
+    }
+    const sources = messages.map(message => ({
+      tools: message.tools,
+      status: message.status,
+      hasRunningTool: message.tools.some(tool => tool.state === 'running'),
+      runId: message.runId,
+      conversationId: message.conversationId
+    }))
+    const next = sessionArtifacts(messages, chat.commandJobs, activeId ?? undefined)
     if (previous.scope === scope && previous.value.length === next.length && previous.value.every((item, index) => {
       const candidate = next[index]
       return item.id === candidate.id && item.path === candidate.path && item.name === candidate.name &&
         item.content === candidate.content && item.status === candidate.status && item.createdAt === candidate.createdAt &&
         item.producerChildSessionId === candidate.producerChildSessionId && item.producerRunId === candidate.producerRunId
-    })) return previous.value
-    artifactCache.current = { scope, value: next }
+    })) {
+      artifactCache.current = { scope, commandJobs: chat.commandJobs, sources, value: previous.value }
+      return previous.value
+    }
+    artifactCache.current = { scope, commandJobs: chat.commandJobs, sources, value: next }
     return next
   }, [activeId, messages, source, chat.commandJobs])
   const workspaceRunId = restored && chat.sessionModel?.source === epoch && chat.sessionModel.sessionId === activeId ? chat.sessionModel.runId : undefined
@@ -1215,17 +1290,18 @@ export function useSessionController() {
       if (workspaceRebindRef.current !== operation || epoch !== getEngineSource() || source !== getEngineStorageKey()) throw new Error('会话或引擎连接已变化，请重新核对工作区。')
       if (isRemoteEngine() && !binding.epoch) throw new Error('引擎未提供工作区绑定版本，请升级引擎后重试。')
       invalidateSessionFileTarget(id)
+      sessionViewCache.invalidate(epoch, source, id)
       updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(item => item.id === id && item.workspacePath === task.workspacePath ? { ...item, workspacePath: binding.root } : item) }))
       rememberSessionWorkspace(source, binding.root)
       setError(null)
       if (getSessionState(source).activeTaskId === id) {
-        await resumeStream(id)
-        setHistoryAttempt(attempt => attempt + 1)
+        await resumeStream(id, { force: true })
+        triggerForceHistory()
       }
     } finally {
       if (workspaceRebindRef.current === operation) workspaceRebindRef.current = null
     }
-  }, [activeId, epoch, hasSessionWork, isHistoryReady, pending.length, restartPending, restored, resumeStream, source])
+  }, [activeId, epoch, hasSessionWork, isHistoryReady, pending.length, restartPending, restored, resumeStream, source, triggerForceHistory])
 
   const createWorkspaceTask = useCallback(async (path: string, isCurrentView: () => boolean): Promise<string | undefined> => {
     const assertCurrent = (): void => {
@@ -1350,7 +1426,9 @@ export function useSessionController() {
   const selectTask = useCallback(
     (id: string): void => {
       flushSessionDrafts(source)
-      if (!getSessionState(source).tasks.some((task) => task.id === id)) return
+      const currentState = getSessionState(source)
+      if (!currentState.tasks.some((task) => task.id === id)) return
+      const alreadyActive = currentState.activeTaskId === id
       setError(null)
       updateSessionState(source, previous => {
         const task = previous.tasks.find(item => item.id === id)
@@ -1359,9 +1437,11 @@ export function useSessionController() {
             tasks: previous.tasks.map(item => item.id === id ? { ...item, completionUnread: undefined } : item)
           } : {}) }
       })
-      setHistoryAttempt((attempt) => attempt + 1)
+      if (alreadyActive && (!isHistoryReady(id) || Boolean(chat.historyError))) {
+        triggerForceHistory()
+      }
     },
-    [source]
+    [source, isHistoryReady, chat.historyError, triggerForceHistory]
   )
 
   const renameTask = useCallback(
@@ -1387,6 +1467,7 @@ export function useSessionController() {
     (id: string, archived = true): void => {
       const task = getSessionState(source).tasks.find((item) => item.id === id)
       if (!task) return
+      sessionViewCache.setArchived(epoch, source, id, archived)
       updateSessionState(source, (previous) => ({
         ...previous,
         tasks: previous.tasks.map((item) =>
@@ -1396,7 +1477,7 @@ export function useSessionController() {
         )
       }))
     },
-    [source]
+    [epoch, source]
   )
 
   const deleteTask = useCallback((id: string): Promise<void> => {
@@ -1427,6 +1508,10 @@ export function useSessionController() {
         throw new Error(result.message || '删除任务失败，请重试')
       }
       const wasActive = getSessionState(source).activeTaskId === id
+      sessionViewCache.forget(epoch, source, id)
+      if (wasActive && epoch === getEngineSource() && source === getEngineStorageKey()) {
+        detachView({ sessionId: id, saveSnapshot: false })
+      }
       chat.turnOutputRecorder.deleteSession(source, id).catch(() => {})
       removeSessionTask(source, id)
       const deletedScope = nextStepScopeKey(source, id, epoch)
@@ -1452,6 +1537,10 @@ export function useSessionController() {
       })
       if (epoch === getEngineSource() && source === getEngineStorageKey()) {
         invalidateHistoryRuntimeCache(id)
+        forgetCommandSession(id)
+        forgetConversationViewCache(id)
+        forgetSubagentPanelMemory(id)
+        invalidateSessionFileTarget(id)
         removeSessionMeta(id)
         removePendingSession(id)
         if (wasActive) setError(null)
@@ -1464,14 +1553,17 @@ export function useSessionController() {
     })
     taskDeletionsRef.current.set(key, operation)
     return operation
-  }, [source, epoch, chat.sessionModel, chat.messages])
+  }, [source, epoch, chat.sessionModel, chat.messages, detachView])
 
   const continueTask = useCallback(
     (id: string): void => {
       invalidateStatusProbe(id)
       flushSessionDrafts(source)
-      const task = getSessionState(source).tasks.find((item) => item.id === id)
+      const currentState = getSessionState(source)
+      const task = currentState.tasks.find((item) => item.id === id)
       if (!task) return
+      const alreadyActive = currentState.activeTaskId === id
+      sessionViewCache.setArchived(epoch, source, id, false)
       updateSessionState(source, (previous) => ({
         ...previous,
         activeTaskId: id,
@@ -1489,24 +1581,28 @@ export function useSessionController() {
         )
       }))
       setError(null)
-      setHistoryAttempt((attempt) => attempt + 1)
+      if (alreadyActive && (!isHistoryReady(id) || Boolean(chat.historyError))) {
+        triggerForceHistory()
+      }
     },
-    [source]
+    [epoch, source, isHistoryReady, chat.historyError, triggerForceHistory]
   )
   const showHome = useCallback((): void => {
     flushSessionDrafts(source)
+    detachView({ sessionId: activeId ?? undefined, saveSnapshot: true })
     setError(null)
     updateSessionState(source, (previous) => ({ ...previous, activeTaskId: null }))
-  }, [source])
+  }, [activeId, detachView, source])
   const preparePluginTask = useCallback((): void => {
     assertEngineSource(epoch)
+    detachView({ sessionId: activeId ?? undefined, saveSnapshot: true })
     const draft = appendSessionMentions(getSessionDraft(source, null), [{ source: 'toolkit', path: 'plugin-management', displayText: '插件管理' }])
     updateSessionDraft(source, null, `${draft.text}\n请帮我创建一个自定义插件：\n`, draft.mentions)
     updateSessionState(source, previous => ({ ...previous, activeTaskId: null, homeResources: {
       ...previous.homeResources, toolkits: [...new Set([...(previous.homeResources.toolkits ?? []), 'plugin-management'])]
     } }))
     setDraftFocusRequest(previous => ({ source, taskId: null, token: (previous?.token ?? 0) + 1 }))
-  }, [source, epoch])
+  }, [activeId, detachView, source, epoch])
   const setDraft = useCallback(
     (draft: string, mentions: Mention[] = []): void => {
       updateSessionDraft(source, activeId, draft, mentions)
@@ -1738,7 +1834,7 @@ export function useSessionController() {
     if (streaming || pending.length || uploadCount > 0 || hasSessionWork(activeTask.id))
       throw new Error('当前任务仍在执行，请等待本轮结束后重试')
     if (!restored || !isHistoryReady(activeTask.id)) {
-      setHistoryAttempt(attempt => attempt + 1)
+      triggerForceHistory()
       throw new Error('任务历史尚未就绪，正在重新读取后再试')
     }
     const failed = messages.find(message => message.id === assistantId && message.role === 'assistant')
@@ -1759,8 +1855,9 @@ export function useSessionController() {
     invalidateNextStepRecommendations(restartScope)
     observedRunningRecommendationsRef.current.add(restartScope)
     assertEngineSource(epoch)
-    if (getSessionState(source).activeTaskId === taskId) await resumeStream(taskId)
-  }, [activeTask, activeId, epoch, engineReady, streaming, pending.length, uploadCount, hasSessionWork, restored, isHistoryReady, source, messages, nextTurnQueue.state, nextTurnQueue.restart, resumeStream])
+    sessionViewCache.invalidate(epoch, source, taskId)
+    if (getSessionState(source).activeTaskId === taskId) await resumeStream(taskId, { force: true })
+  }, [activeTask, activeId, epoch, engineReady, streaming, pending.length, uploadCount, hasSessionWork, restored, isHistoryReady, source, messages, nextTurnQueue.state, nextTurnQueue.restart, resumeStream, triggerForceHistory])
 
   const restoredTurnPatch = useCallback((task: SessionTask, incoming: Parameters<typeof restoreMessageDraft>[1],
     files: readonly ChatAttachment[], base?: ImageEditBase | null) => {
@@ -1852,11 +1949,11 @@ export function useSessionController() {
       // Leaving and returning to the same task is a different view. A server
       // mutation may have completed after that view loaded its old history.
       if (selectedViewRef.current !== selectedView && epoch === getEngineSource() && getSessionState(source).activeTaskId === taskId)
-        setHistoryAttempt(attempt => attempt + 1)
+        triggerForceHistory()
     }
   }, [activeId, selectedView, epoch, source, messages, engineReady, restored, isHistoryReady, streaming, pending.length,
     hasSessionWork, chat.retryFrom, chat.deleteTurn, chat.revertFrom, chat.truncateFrom, optionsFor, optionsWithWorkspaceBinding,
-    updateTask, restartPending, restoredTurnPatch, refillTurnDraft])
+    updateTask, restartPending, restoredTurnPatch, refillTurnDraft, triggerForceHistory])
 
   const stop = useCallback(async (): Promise<void> => {
     if (!activeTask || !engineReady || stoppingTaskIdsRef.current.has(activeTask.id)) return
@@ -1884,7 +1981,8 @@ export function useSessionController() {
           isCurrent: () => epoch === getEngineSource() && getSessionState(source).tasks.some(task => task.id === activeTask.id)
         })
         assertEngineSource(epoch)
-        if (getSessionState(source).activeTaskId === activeTask.id) await resumeStream(activeTask.id)
+        sessionViewCache.invalidate(epoch, source, activeTask.id)
+        if (getSessionState(source).activeTaskId === activeTask.id) await resumeStream(activeTask.id, { force: true })
       }
     } catch (cause) {
       if (epoch === getEngineSource() && getSessionState(source).activeTaskId === activeTask.id) setError(messageOf(cause))
@@ -1918,7 +2016,8 @@ export function useSessionController() {
       invalidateNextStepRecommendations(subagentScope)
       observedRunningRecommendationsRef.current.add(subagentScope)
       assertEngineSource(epoch)
-      if (getSessionState(source).activeTaskId === activeTask.id) await resumeStream(activeTask.id)
+      sessionViewCache.invalidate(epoch, source, activeTask.id)
+      if (getSessionState(source).activeTaskId === activeTask.id) await resumeStream(activeTask.id, { force: true })
       return
     }
     await sendTaskRef.current(task, instruction.trim(), [], 'follow-up', [{ resumeRunId: current.runId, task: instruction.trim() }])
@@ -1943,6 +2042,7 @@ export function useSessionController() {
         isCurrent: () => epoch === getEngineSource() && getSessionState(source).tasks.some(item => item.id === id)
       })
       // A newer selected-session event takes precedence over this background read.
+      sessionViewCache.invalidate(epoch, source, id)
       if (taskRevisionsRef.current.get(id) === revision) updateTask(id, {
         status, ...(!['running', 'waiting'].includes(status) ? { runStartedAt: undefined } : {}), updatedAt: Date.now()
       })
@@ -2552,10 +2652,53 @@ export function useSessionController() {
     setDraft(`${prefix}${mentionToken(mention)}：\n`, [...latest.mentions, mention])
   }, [source, activeId, epoch, setDraft])
 
+  const archivedTasks = useMemo(() => state.tasks.filter((task) => task.archived === true), [state.tasks])
+  const workspaceHistory = useMemo(
+    () => sessionWorkspaceChoices(source, state.tasks, activeWorkspacePath),
+    [source, state.tasks, activeWorkspacePath]
+  )
+  const commandJobs = useMemo(() => {
+    if (!(restored || previewReady) || !activeId) return EMPTY_COMMAND_JOBS
+    const filtered = chat.commandJobs.filter(job => job.sessionId === activeId)
+    return filtered.length ? filtered : EMPTY_COMMAND_JOBS
+  }, [restored, previewReady, activeId, chat.commandJobs])
+  const deletingTaskIds = useMemo(() => {
+    if (!deletingTaskKeys.size) return EMPTY_STRING_SET
+    const ids = state.tasks.filter(task => deletingTaskKeys.has(`${source}\0${task.id}`)).map(task => task.id)
+    return ids.length ? new Set(ids) : EMPTY_STRING_SET
+  }, [state.tasks, deletingTaskKeys, source])
+  const consumeDraftResources = useCallback(
+    (draft: ResourceDraft, sentSelection: Partial<ResourceBindings>) => updateDraftResources(draft, false, sentSelection),
+    [updateDraftResources]
+  )
+  const restoreDraftResources = useCallback(
+    (draft: ResourceDraft) => updateDraftResources(draft, true),
+    [updateDraftResources]
+  )
+  const setNextQueueModel = useCallback((value: string) => {
+    if (!activeId) return
+    const selected = resolveCatalogModel(getModelState(), value)
+    setNextModel({ source, taskId: activeId, modelId: selected.value || value,
+      ...imageRequestRequirement(selected.model) })
+  }, [activeId, source])
+  const loadArchive = useCallback(
+    (action: ArchivePageAction = 'older') => activeId ? chat.loadArchive(activeId, action) : Promise.resolve(),
+    [activeId, chat.loadArchive]
+  )
+  const loadDisplayTurn = useCallback(
+    (userMessageId?: string) => activeId ? chat.loadDisplayTurn(activeId, userMessageId) : Promise.resolve(false),
+    [activeId, chat.loadDisplayTurn]
+  )
+  const clearError = useCallback(() => setError(null), [])
+  const retryHistory = useCallback(() => {
+    if (activeId) sessionViewCache.invalidate(epoch, source, activeId)
+    triggerForceHistory()
+  }, [activeId, epoch, source, triggerForceHistory])
+
   return {
     draftSource: source,
     tasks: state.tasks,
-    archivedTasks: state.tasks.filter((task) => task.archived === true),
+    archivedTasks,
     activeTask,
     get homeDraft() { return getSessionDraft(source, null).text },
     get draft() { return getSessionDraft(source, activeId).text },
@@ -2563,12 +2706,12 @@ export function useSessionController() {
     messages,
     turnOutputRecorder: chat.turnOutputRecorder,
     sources: activeTask?.sources ?? state.homeSources,
-    workspacePath: activeTask ? activeTask.workspacePath : state.homeWorkspacePath,
+    workspacePath: activeWorkspacePath,
     agentId,
     agentIdentity,
     agentLocked,
     workspaceLocked,
-    workspaceHistory: sessionWorkspaceChoices(source, state.tasks, activeTask ? activeTask.workspacePath : state.homeWorkspacePath),
+    workspaceHistory,
     workspaceSelectionBusy,
     workspaceSelectionReason,
     get mentions() { return getSessionDraft(source, activeId).mentions },
@@ -2576,8 +2719,8 @@ export function useSessionController() {
     resources,
     retryToolkitSelection,
     editDraft,
-    consumeDraftResources: (draft: ResourceDraft, sentSelection: Partial<ResourceBindings>) => updateDraftResources(draft, false, sentSelection),
-    restoreDraftResources: (draft: ResourceDraft) => updateDraftResources(draft, true),
+    consumeDraftResources,
+    restoreDraftResources,
     preparePluginTask,
     securitySessionId,
     thinkingMode,
@@ -2590,7 +2733,7 @@ export function useSessionController() {
     setMediaDelegate,
     mediaScopeKey: currentMediaScopeKey,
     models,
-    commandJobs: restored || previewReady ? chat.commandJobs.filter(job => job.sessionId === activeId) : [],
+    commandJobs,
     // Match the transcript scope before showing lifetime totals from useChat.
     sessionUsage: restored || previewReady ? chat.sessionUsage : null,
     usageSyncNotice: restored ? chat.usageSyncNotice : null,
@@ -2603,17 +2746,12 @@ export function useSessionController() {
     restartPending,
     enqueueNextTurn,
     nextQueueModelId: nextModel?.source === source && nextModel.taskId === activeId ? nextModel.modelId : resolvedModelId,
-    setNextQueueModel: (value: string) => {
-      if (!activeId) return
-      const selected = resolveCatalogModel(getModelState(), value)
-      setNextModel({ source, taskId: activeId, modelId: selected.value || value,
-        ...imageRequestRequirement(selected.model) })
-    },
+    setNextQueueModel,
     workspaceRunId,
     currentRun,
     contextCompaction: restored && chat.sessionModel?.source === epoch && chat.sessionModel.sessionId === activeId ? chat.sessionModel.compaction : undefined,
-    todos: restored ? chat.todos : [],
-    assignTodos: restored ? chat.assignTodos : () => new Map(),
+    todos: restored ? chat.todos : EMPTY_TODOS,
+    assignTodos: restored ? chat.assignTodos : EMPTY_ASSIGN_TODOS,
     artifacts,
     pending,
     assertPendingResponse,
@@ -2635,13 +2773,13 @@ export function useSessionController() {
     archivePage: restored ? chat.archivePage : null,
     archiveLoading: restored && chat.archiveLoading,
     archiveError: restored ? chat.archiveError : null,
-    loadArchive: (action: ArchivePageAction = 'older') => activeId ? chat.loadArchive(activeId, action) : Promise.resolve(),
+    loadArchive,
     displayTurns: restored ? chat.displayTurns : null,
-    displayLoadedTurnIds: restored ? chat.displayLoadedTurnIds : [],
+    displayLoadedTurnIds: restored ? chat.displayLoadedTurnIds : EMPTY_STRING_ARRAY,
     displayHistoryLoading: restored && chat.displayHistoryLoading,
     displayHistoryError: restored ? chat.displayHistoryError : null,
     displayHistoryCompleteness: restored ? chat.displayHistoryCompleteness : null,
-    loadDisplayTurn: (userMessageId?: string) => activeId ? chat.loadDisplayTurn(activeId, userMessageId) : Promise.resolve(false),
+    loadDisplayTurn,
     uploading: uploadCount > 0,
     imageEditBasePending: imageBaseSelection === selectedView,
     error: error ?? (activeId ? chat.historyError : null),
@@ -2672,7 +2810,7 @@ export function useSessionController() {
     setTaskLabelColor,
     archiveTask,
     deleteTask,
-    deletingTaskIds: new Set(state.tasks.filter(task => deletingTaskKeys.has(`${source}\0${task.id}`)).map(task => task.id)),
+    deletingTaskIds,
     continueTask,
     exportTask,
     respond,
@@ -2700,8 +2838,8 @@ export function useSessionController() {
     setResource,
     removeResource,
     addReference,
-    clearError: () => setError(null),
-    retryHistory: () => setHistoryAttempt((attempt) => attempt + 1),
+    clearError,
+    retryHistory,
     restartFailedTask
   }
 }

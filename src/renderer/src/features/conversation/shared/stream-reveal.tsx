@@ -7,6 +7,7 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 type Birth = { start: number; end: number; at: number }
 export type SourceRange = { start: number; end: number }
 export type StreamReveal = { source: string; births: Birth[] }
+export const IDLE_STREAM_REVEAL: StreamReveal = { source: '', births: [] }
 
 export function useStreamReveal(text: string, streaming: boolean): StreamReveal {
   const committed = useRef<{ text: string; births: Birth[] }>({ text: '', births: [] })
@@ -18,7 +19,7 @@ export function useStreamReveal(text: string, streaming: boolean): StreamReveal 
     if (appended && text.length > previous.text.length) {
       births.push({ start: previous.text.length, end: text.length, at: now })
     }
-    return { source: text, births }
+    return births.length ? { source: text, births } : IDLE_STREAM_REVEAL
   }, [text, streaming, revision])
 
   useLayoutEffect(() => {

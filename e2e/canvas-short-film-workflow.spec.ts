@@ -502,8 +502,9 @@ test('四类模型配置、画布可执行连线、真实 FFmpeg 成片导出、
     // Verify video & audio models are NOT mixed into the ordinary chat model picker
     await picker(page).click()
     const menu = page.getByRole('menu', { name: '使用的模型', exact: true })
-    await expect(menu.getByText('Veo 3.1 测试视频')).toHaveCount(0)
-    await expect(menu.getByText('ElevenLabs 测试旁白')).toHaveCount(0)
+    const primaryModelGroups = menu.getByRole('group', { name: /对话模型|图像模型/ })
+    await expect(primaryModelGroups.getByText('Veo 3.1 测试视频')).toHaveCount(0)
+    await expect(primaryModelGroups.getByText('ElevenLabs 测试旁白')).toHaveCount(0)
     await menu.getByRole('menuitem', { name: /分镜对话模型|storyboard-chat-v1/ }).click()
 
     // 3. Start a real Work session with the chat model generating the structured storyboard

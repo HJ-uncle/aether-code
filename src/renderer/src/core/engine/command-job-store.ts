@@ -16,9 +16,11 @@ const listedAt = new Map<string, number>()
 const requests = new Map<string, { promise: Promise<CommandJobView>; token: object }>()
 const listings = new Map<string, Promise<void>>()
 const activeSessions = new Map<string, string>()
+const sessionLru = new Map<string, true>()
 const deletedJobs = new Set<string>()
 const sessionEpochs = new Map<string, object>()
 const LIST_TTL_MS = 1000
+const SESSION_CACHE_LIMIT = 6
 const OUTPUT_JOB_LIMIT = 4, OUTPUT_TOTAL_LIMIT = 1024 * 1024
 const ownsSession = (sessionId: string): boolean => [...activeSessions.values()].includes(sessionId)
 const revision = (sessionId: string): object | undefined => sessionEpochs.get(sessionId)
@@ -31,19 +33,48 @@ async function requestOrThrow<T>(input: EngineRequestInput): Promise<T> {
   if (!response.ok) throw new CommandJobRequestError(response.code, [404, 40400].includes(response.code) ? '任务已过期或不存在' : response.message || '命令请求失败')
   return response.data as T
 }
+function touchSessionLru(sessionId: string): void {
+  sessionLru.delete(sessionId)
+  sessionLru.set(sessionId, true)
+}
 function clearSessionCache(sessionId: string): void {
   // Object identity can be forgotten after the last owner leaves without
   // letting a response from an earlier visit match a newly created session.
   if (ownsSession(sessionId)) sessionEpochs.set(sessionId, {})
-  else sessionEpochs.delete(sessionId)
+  else {
+    sessionEpochs.delete(sessionId)
+    sessionLru.delete(sessionId)
+  }
+  const prefix = JSON.stringify([sessionId]).slice(0, -1) + ','
   for (const [id, view] of jobs) if (view.job.sessionId === sessionId) { jobs.delete(id); dropOutput(id); notifyJob(id) }
-  for (const id of requests.keys()) if (id.startsWith(JSON.stringify([sessionId]).slice(0, -1) + ',')) requests.delete(id)
-  if (!ownsSession(sessionId)) for (const id of outputReaders.keys()) if (id.startsWith(JSON.stringify([sessionId]).slice(0, -1) + ',')) outputReaders.delete(id)
+  for (const id of requests.keys()) if (id.startsWith(prefix)) requests.delete(id)
+  if (!ownsSession(sessionId)) for (const id of outputReaders.keys()) if (id.startsWith(prefix)) outputReaders.delete(id)
   listings.delete(sessionId)
   listedAt.delete(sessionId)
 }
-function releaseSession(sessionId: string): void {
-  if (!ownsSession(sessionId)) clearSessionCache(sessionId)
+function evictSessionCache(): void {
+  while (sessionLru.size > SESSION_CACHE_LIMIT) {
+    let victim: string | undefined
+    for (const candidate of sessionLru.keys()) {
+      if (!ownsSession(candidate)) { victim = candidate; break }
+    }
+    if (!victim) break
+    clearSessionCache(victim)
+  }
+}
+/** Keep lightweight job metadata across recent task switches, while dropping
+ * output buffers, reader counts and in-flight reads immediately on leave. */
+function parkSession(sessionId: string): void {
+  if (ownsSession(sessionId)) return
+  sessionEpochs.set(sessionId, {})
+  const prefix = JSON.stringify([sessionId]).slice(0, -1) + ','
+  for (const [id, view] of jobs) if (view.job.sessionId === sessionId) dropOutput(id)
+  for (const id of requests.keys()) if (id.startsWith(prefix)) requests.delete(id)
+  for (const id of outputReaders.keys()) if (id.startsWith(prefix)) outputReaders.delete(id)
+  listings.delete(sessionId)
+  listedAt.delete(sessionId)
+  touchSessionLru(sessionId)
+  evictSessionCache()
 }
 /** Code and Work each keep their viewed session alive without evicting the other's output. */
 export function activateCommandSession(sessionId: string, owner = 'code'): void {
@@ -51,13 +82,15 @@ export function activateCommandSession(sessionId: string, owner = 'code'): void 
   if (previous === sessionId) return
   if (!sessionEpochs.has(sessionId)) sessionEpochs.set(sessionId, {})
   activeSessions.set(owner, sessionId)
-  if (previous) releaseSession(previous)
+  touchSessionLru(sessionId)
+  if (previous) parkSession(previous)
+  else evictSessionCache()
   notify()
 }
 export function deactivateCommandSession(owner: string): void {
   const previous = activeSessions.get(owner)
   activeSessions.delete(owner)
-  if (previous) releaseSession(previous)
+  if (previous) parkSession(previous)
   notify()
 }
 const key = (sessionId: string, jobId: string): string => JSON.stringify([sessionId, jobId])
@@ -127,7 +160,9 @@ function ingest(raw: unknown, broadcast = true): { job: CommandJobSnapshot; chan
 export function ingestCommandJob(raw: unknown): CommandJobSnapshot | undefined { return ingest(raw)?.job }
 export function forgetCommandSession(sessionId: string): void {
   for (const [owner, active] of activeSessions) if (active === sessionId) activeSessions.delete(owner)
-  releaseSession(sessionId)
+  const prefix = JSON.stringify([sessionId]).slice(0, -1) + ','
+  for (const id of deletedJobs) if (id.startsWith(prefix)) deletedJobs.delete(id)
+  clearSessionCache(sessionId)
   notify()
 }
 /** History replacement must fence old reads without detaching Code/Work owners. */
@@ -231,6 +266,7 @@ export async function deleteCommandJob(sessionId: string, jobId: string): Promis
 
 subscribeEngineSource(() => {
   activeSessions.clear()
+  sessionLru.clear()
   sessionEpochs.clear()
   deletedJobs.clear()
   jobs.clear()

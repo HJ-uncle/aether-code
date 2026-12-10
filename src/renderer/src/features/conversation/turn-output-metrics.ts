@@ -34,6 +34,7 @@ interface LiveTurnOutput {
   requestStartedAt: number
   firstOutputMs?: number
   previousText: string
+  previousTokens: number
   lastOutputAt?: number
   intervals: OutputInterval[]
   sampleTokens: number
@@ -47,23 +48,43 @@ function key(identity: TurnOutputIdentity): string {
   return JSON.stringify([identity.source, identity.sessionId, identity.turnId])
 }
 
+// Settled assistant messages within a multi-message turn do not mutate while
+// the trailing message streams. Cache their extracted visible text segments by
+// message object identity so streaming deltas skip re-running timeline analysis.
+const settledVisibleCache = new WeakMap<ChatMessage, { sessionId: string; chunks: string[] }>()
+
 export function visibleTurnCharacters(messages: ChatMessage[], sessionId: string, terminalRun?: RootRun): string[] {
   const assistants = messages.filter(message => message.role === 'assistant')
   const last = assistants.at(-1)
   if (!last) return []
   const settled = terminalRun && !['running', 'waiting'].includes(terminalRun.status) ? terminalRun : undefined
-  return assistants.flatMap((message, index) => {
-    const current = index === assistants.length - 1 && settled
+  const chunks: string[] = []
+  for (let index = 0; index < assistants.length; index++) {
+    const message = assistants[index]
+    const override = index === assistants.length - 1 && settled
+    const current = override
       ? { ...message, run: settled, status: settled.status === 'succeeded' ? 'done' as const : message.status }
       : message
     const running = ['streaming', 'waiting'].includes(current.status)
-    return sessionMessagePresentation(sessionMessageTimeline(current), undefined,
+    if (!override && !running) {
+      const cached = settledVisibleCache.get(message)
+      if (cached && cached.sessionId === sessionId) {
+        for (const chunk of cached.chunks) chunks.push(chunk)
+        continue
+      }
+    }
+    const extracted = sessionMessagePresentation(sessionMessageTimeline(current), undefined,
       finalAnswerForMessage(current, sessionId), running).flatMap(segment => {
       if (segment.kind === 'process') return segment.segments.flatMap(item =>
         item.kind === 'content' && item.text.trim() ? [item.text] : [])
       return (segment.kind === 'answer' || segment.kind === 'content') && segment.text.trim() ? [segment.text] : []
     })
-  })
+    if (!override && !running) {
+      settledVisibleCache.set(message, { sessionId, chunks: extracted })
+    }
+    for (const chunk of extracted) chunks.push(chunk)
+  }
+  return chunks
 }
 
 export class TurnOutputMetricsRecorder {
@@ -99,7 +120,7 @@ export class TurnOutputMetricsRecorder {
     if (!pending || !run.runId || !run.turnId) return false
     const id = key({ source, sessionId: run.sessionId, turnId: run.turnId })
     this.turns.set(id, {
-      runId: run.runId, requestStartedAt: pending.requestedAt, previousText: '', intervals: [],
+      runId: run.runId, requestStartedAt: pending.requestedAt, previousText: '', previousTokens: 0, intervals: [],
       sampleTokens: 0, sampleDurationMs: 0, finished: false, revision: 0
     })
     this.restored.set(id, Promise.resolve(undefined))
@@ -134,15 +155,21 @@ export class TurnOutputMetricsRecorder {
     if (live.firstOutputMs === undefined && text.trim()) {
       live.firstOutputMs = Math.max(0, now - live.requestStartedAt)
       live.previousText = text
+      live.previousTokens = estimateVisibleTokens(text)
       live.lastOutputAt = now
       this.persist({ schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer', ...identity,
         firstOutputMs: live.firstOutputMs, measuredAt: Date.now() })
       this.changed(id)
       return
     }
-    const previousTokens = estimateVisibleTokens(live.previousText)
-    const tokens = estimateVisibleTokens(text)
-    if (tokens < previousTokens || !text.startsWith(live.previousText)) {
+    const previousTokens = live.previousTokens
+    const appended = text.startsWith(live.previousText)
+    // Token estimation is additive over concatenated strings, so appending
+    // frames only scan the newly arrived delta instead of the whole turn.
+    const tokens = appended
+      ? previousTokens + estimateVisibleTokens(text.slice(live.previousText.length))
+      : estimateVisibleTokens(text)
+    if (tokens < previousTokens || !appended) {
       // Reclassified process prose starts a fresh window, never a negative delta.
       live.lastOutputAt = undefined
       live.intervals = []
@@ -158,6 +185,7 @@ export class TurnOutputMetricsRecorder {
       live.lastOutputAt = now
     }
     live.previousText = text
+    live.previousTokens = tokens
     this.refreshLiveRate(id, live, now)
   }
 
@@ -185,6 +213,7 @@ export class TurnOutputMetricsRecorder {
     this.update(identity, messages, now, run)
     live.finished = true
     live.previousText = ''
+    live.previousTokens = 0
     live.liveTokensPerSecond = undefined
     if (live.firstOutputMs !== undefined) this.persist({
       schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer', ...identity,

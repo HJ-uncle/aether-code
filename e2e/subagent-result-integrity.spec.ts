@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import type { SubagentRunV1 } from '../src/shared/subagent'
 import type { ToolActivity } from '../src/renderer/src/core/engine/useChat'
 import { boundSubagentView, exportSubagentDetails, mergeSubagentRun, normalizeSubagentDeltaEvent, normalizeSubagentRun, reduceSubagentDelta,
-  toSubagentView, toolStatusLabel } from '../src/renderer/src/core/engine/subagent-state'
+  subagentResidentBytes, toSubagentView, toolStatusLabel } from '../src/renderer/src/core/engine/subagent-state'
 import { parseSubagentResultPage, subagentResultPresentation } from '../src/renderer/src/core/engine/subagent-result'
 import { serializeMessages } from '../src/renderer/src/features/conversation/shared/message-export'
 
@@ -109,4 +109,20 @@ test('page parser rejects wrong identity, changing hashes/totals, oversized and 
   for (const patch of [{ runId: 'foreign' }, { resultHash: 'b'.repeat(64) }, { resultRef: 'other' }, { totalBytes: 9 }, { offset: 1 },
     { text: '记忆🧠' }, { text: '', nextOffset: 0 }, { nextOffset: 5 }, { nextOffset: 10 }, { hasMore: false }, { resultKind: 'unknown' }])
     expect(() => parseSubagentResultPage({ ...page, ...patch }, expected), JSON.stringify(patch)).toThrow('分页协议无效')
+})
+
+test('boundSubagentView records exact UTF-8 residentBytes and short-circuits repeat default bounding', () => {
+  const view = toSubagentView(run({
+    resultSummary: '阶段检查结果：覆盖中文与 ASCII 混合内容。',
+    toolCalls: Array.from({ length: 5 }, (_, index) => ({
+      id: `call-${index}`,
+      name: 'read_file',
+      args: { path: `src/file-${index}.ts` },
+      status: 'succeeded' as const,
+      output: `line-${index} `.repeat(20)
+    }))
+  }))
+  const bounded = boundSubagentView(view)
+  expect(bounded.residentBytes).toBe(subagentResidentBytes(bounded))
+  expect(boundSubagentView(bounded)).toBe(bounded)
 })

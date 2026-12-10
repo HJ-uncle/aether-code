@@ -15,7 +15,11 @@ export interface TurnOutputMetrics extends SyncedTurnOutputMetrics {
 /** Match the engine's estimate without bundling a second tokenization rule.
  * Kept fractional: rounding each delta separately would swallow short chunks. */
 export function estimateVisibleTokens(text: string): number {
-  const chineseCount = text.match(/[一-龥]/g)?.length ?? 0
+  let chineseCount = 0
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+    if (code >= 0x4e00 && code <= 0x9fa5) chineseCount++
+  }
   return chineseCount * 1.5 + (text.length - chineseCount) * 0.25
 }
 

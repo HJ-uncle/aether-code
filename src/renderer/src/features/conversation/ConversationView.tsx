@@ -1,10 +1,10 @@
 import { Fragment, type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
-import type { ChatMessage } from '@renderer/core/engine/useChat'
+import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import type { EngineFileChange } from '@shared/ipc'
 import { pendingKindLabel, type PendingInteraction } from '@renderer/core/engine/pending'
 import { useApp } from '@renderer/core/app-context'
 import { toast } from '@renderer/core/toast'
-import { getEngineSource, isEngineReady, getEngineStorageKey } from '@renderer/core/engine/source'
+import { getEngineSource, isEngineReady, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { changeSecurityMode } from '@renderer/core/engine/security-store'
 import { Icon } from '@renderer/ui/icons'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
@@ -33,6 +33,7 @@ import { TurnUsage, type TurnUsageInfo } from './shared/ConversationUsage'
 import { summarizeTurnUsage } from './shared/turn-usage'
 import { TodoProgress, ProgressPanel, SessionProgressSync } from './ProgressPanel'
 import { useSessionProgressChanges } from './useSessionProgressChanges'
+import type { SessionProgressChange } from './progress-state'
 import { sessionTurnProgressChanges, sessionProgressTurnScope } from './turn-progress'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { PermissionCard } from '../interactions/PermissionCard'
@@ -73,6 +74,26 @@ import { nextStepScopeKey, retryNextStepRecommendations, useNextStepRecommendati
 const conversationPositions = new Map<string, { top: number; follow: boolean }>()
 
 const pendingDrafts = new Map<string, { values: string[][]; freeText: string[] }>()
+
+subscribeEngineSource(() => {
+  conversationPositions.clear()
+  pendingDrafts.clear()
+})
+
+export function forgetConversationViewCache(sessionId: string): void {
+  const positionSuffix = `:${sessionId}`
+  for (const key of [...conversationPositions.keys()]) {
+    if (key.endsWith(positionSuffix)) conversationPositions.delete(key)
+  }
+  for (const key of [...pendingDrafts.keys()]) {
+    try {
+      const parsed = JSON.parse(key)
+      if (Array.isArray(parsed) && parsed[1] === sessionId) pendingDrafts.delete(key)
+    } catch {
+      /* ignore malformed keys */
+    }
+  }
+}
 
 const MAX_SESSION_VIEW_CACHE = 256
 
@@ -130,6 +151,79 @@ function sessionConversationSummary(messages: ChatMessage[]): string {
 }
 
 const conversationUsage = new WeakMap<SessionConversationGroup, TurnUsageInfo | undefined>()
+
+function sameFileChangeRecord(a: EngineFileChange, b: EngineFileChange): boolean {
+  if (a === b) return true
+  if (
+    a.id !== b.id ||
+    a.status !== b.status ||
+    a.seq !== b.seq ||
+    a.createdAt !== b.createdAt ||
+    a.kind !== b.kind ||
+    a.path !== b.path ||
+    a.displayPath !== b.displayPath ||
+    a.oldHash !== b.oldHash ||
+    a.newHash !== b.newHash ||
+    a.oldContent !== b.oldContent ||
+    a.newContent !== b.newContent ||
+    a.truncated !== b.truncated ||
+    a.projectionIssue !== b.projectionIssue ||
+    a.requiresExplicitRevert !== b.requiresExplicitRevert
+  ) return false
+  const aIds = a.changeIds, bIds = b.changeIds
+  if (aIds === bIds) return true
+  if (!aIds || !bIds || aIds.length !== bIds.length) return false
+  for (let index = 0; index < aIds.length; index++) {
+    if (aIds[index] !== bIds[index]) return false
+  }
+  return true
+}
+
+function sameProgressChangeList(a: readonly SessionProgressChange[], b: readonly SessionProgressChange[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index++) {
+    const left = a[index], right = b[index]
+    if (left === right) continue
+    if (left.key !== right.key || !sameFileChangeRecord(left.latest, right.latest)) return false
+    if (left.records.length !== right.records.length) return false
+    for (let i = 0; i < left.records.length; i++) {
+      if (!sameFileChangeRecord(left.records[i], right.records[i])) return false
+    }
+    const leftSummaries = left.summaries, rightSummaries = right.summaries
+    if (leftSummaries !== rightSummaries) {
+      if (!leftSummaries || !rightSummaries || leftSummaries.length !== rightSummaries.length) return false
+      for (let i = 0; i < leftSummaries.length; i++) {
+        if (!sameFileChangeRecord(leftSummaries[i], rightSummaries[i])) return false
+      }
+    }
+  }
+  return true
+}
+
+function turnChangesSignature(groups: readonly SessionConversationGroup[]): {
+  identity: string
+  toolLists: readonly (readonly ToolActivity[])[]
+} {
+  let identity = ''
+  const toolLists: (readonly ToolActivity[])[] = []
+  for (const group of groups) {
+    identity += `${group.id}\u001d`
+    for (const message of group.messages) {
+      identity += `${message.id}\u001f${message.conversationId ?? ''}\u001f${message.runId ?? ''}\u001f${message.run?.sessionId ?? ''}\u001f${message.run?.turnId ?? ''}\u001f${message.run?.runId ?? ''}\u001e`
+      toolLists.push(message.tools)
+    }
+  }
+  return { identity, toolLists }
+}
+
+function sameToolListRefs(a: readonly (readonly ToolActivity[])[], b: readonly (readonly ToolActivity[])[]): boolean {
+  if (a.length !== b.length) return false
+  for (let index = 0; index < a.length; index++) {
+    if (a[index] !== b[index]) return false
+  }
+  return true
+}
 
 function usageForTurn(group: SessionConversationGroup, assistant: ChatMessage | undefined): TurnUsageInfo | undefined {
   if (conversationUsage.has(group)) return conversationUsage.get(group)
@@ -234,12 +328,28 @@ export function Conversation({
     if (away !== null) setAwayFromBottom(away)
     return away
   }, [])
+  const readingAnchorFrame = useRef<number | null>(null)
+  const scheduleReadingAnchor = useCallback((): void => {
+    if (followRef.current || readingAnchorFrame.current !== null) return
+    readingAnchorFrame.current = window.requestAnimationFrame(() => {
+      readingAnchorFrame.current = null
+      if (!followRef.current) rememberReadingAnchor()
+    })
+  }, [rememberReadingAnchor])
+  useEffect(() => () => {
+    if (readingAnchorFrame.current !== null) {
+      window.cancelAnimationFrame(readingAnchorFrame.current)
+      readingAnchorFrame.current = null
+    }
+  }, [])
   const pauseFollowing = useCallback((): void => {
+    const wasFollowing = followRef.current
     latestRequest.current = false
     setLatestPending(false)
     followRef.current = false
     setFollowing(false)
-  }, [])
+    if (wasFollowing) rememberReadingAnchor()
+  }, [rememberReadingAnchor])
   const resumeFollowing = useCallback((): void => {
     followRef.current = true
     setFollowing(true)
@@ -249,9 +359,9 @@ export function Conversation({
     scrollIntent.reset()
     pauseFollowing()
   }, [scrollIntent.reset, pauseFollowing])
-  const followBottom = useCallback((): void => {
+  const followBottom = useCallback((): boolean => {
     const element = scrollRef.current
-    if (!element || !active || !followRef.current || !element.clientHeight) return
+    if (!element || !active || !followRef.current || !element.clientHeight) return false
     element.scrollTop = element.scrollHeight
     if (!latestRequest.current) {
       const liveMedia = element.querySelector<HTMLElement>('.work-conversation-turn:last-of-type [data-live-media]')
@@ -269,9 +379,12 @@ export function Conversation({
       latestRequest.current = false
       setLatestPending(false)
     }
-  }, [active, measureScrollPosition])
+    return true
+  }, [active, measureScrollPosition, positionKey])
   const controllerRef = useRef(controller)
   controllerRef.current = controller
+  const conversationGroupsRef = useRef(conversationGroups)
+  conversationGroupsRef.current = conversationGroups
   const previousFileResolver = useRef<ChatFileContext['resolveInlineFile']>(undefined)
   const resolveInlineFile = useMemo(() => {
     const resolver = buildSessionInlineFileResolver(controller.messages, task.id, task.workspacePath, previousFileResolver.current)
@@ -279,13 +392,25 @@ export function Conversation({
     return resolver
   }, [controller.messages, task.id, task.workspacePath])
   const fileContext = useMemo<ChatFileContext>(() => ({ sessionId: task.id, workspaceRoot: task.workspacePath, resolveInlineFile }), [task.id, task.workspacePath, resolveInlineFile])
-  const actionsRef = useRef({ openArtifact, openChange, onOpenTask })
-  actionsRef.current = { openArtifact, openChange, onOpenTask }
+  const actionsRef = useRef({ openArtifact, openChange, onOpenTask, onOpenArtifacts })
+  actionsRef.current = { openArtifact, openChange, onOpenTask, onOpenArtifacts }
   const onFileLink = useCallback((event: MouseEvent<HTMLElement>): void =>
     openSessionFileLink(event, controllerRef.current, engine.snapshot.baseUrl, actionsRef.current.openArtifact), [engine.snapshot.baseUrl])
   const openActivityFile = useCallback((path: string): void => actionsRef.current.openArtifact(`path:${path}`), [])
   const openMessageChange = useCallback((change: EngineFileChange): void => actionsRef.current.openChange(change), [])
   const openBranch = useCallback((id: string, reveal?: MessageRevealTarget): void => actionsRef.current.onOpenTask(id, reveal), [])
+  const openTurnProgressChange = useCallback((change: EngineFileChange, turnKey?: string): void => {
+    const group = turnKey ? conversationGroupsRef.current.find(candidate => candidate.id === turnKey) : undefined
+    const turnScope = group ? sessionProgressTurnScope(task.id, group) : { kind: 'unassociated' as const }
+    if (sessionFilePrefersPreview(change.path)) actionsRef.current.onOpenArtifacts({ sessionId: task.id, path: change.path, view: 'current', turnScope })
+    else if (turnScope.kind === 'turn') actionsRef.current.onOpenArtifacts({ sessionId: task.id, path: change.path, view: 'turn', turnScope })
+    else actionsRef.current.openChange(change)
+  }, [task.id])
+  const showTurnProgressChanges = useCallback((turnKey?: string): void => {
+    const group = turnKey ? conversationGroupsRef.current.find(candidate => candidate.id === turnKey) : undefined
+    const turnScope = group ? sessionProgressTurnScope(task.id, group) : { kind: 'unassociated' as const }
+    actionsRef.current.onOpenArtifacts({ sessionId: task.id, turnScope })
+  }, [task.id])
   const fileLinkMenu = useFileLinkMenu(fileContext, active && !task.archived, path => {
     const current = controllerRef.current
     const artifact = findSessionArtifact(current.artifacts, path, current.activeTask?.workspacePath)
@@ -441,10 +566,61 @@ export function Conversation({
   const receiptGroups = useMemo(() => conversationGroups.filter(group =>
     group.messages.some(message => message.role === 'assistant')
   ), [conversationGroups])
-  const receiptTools = useMemo(() => receiptGroups.flatMap(group => group.messages.flatMap(message => message.tools)), [receiptGroups])
+  const receiptToolsCache = useRef<{ toolLists: readonly (readonly ToolActivity[])[]; flat: ToolActivity[] }>({ toolLists: [], flat: [] })
+  const receiptTools = useMemo(() => {
+    const toolLists: (readonly ToolActivity[])[] = []
+    for (const group of receiptGroups) {
+      for (const message of group.messages) toolLists.push(message.tools)
+    }
+    if (sameToolListRefs(receiptToolsCache.current.toolLists, toolLists)) {
+      return receiptToolsCache.current.flat
+    }
+    const flat: ToolActivity[] = []
+    for (const list of toolLists) {
+      for (const tool of list) flat.push(tool)
+    }
+    receiptToolsCache.current = { toolLists, flat }
+    return flat
+  }, [receiptGroups])
   const progress = useSessionProgressChanges(task.id, receiptTools, task.workspacePath, active && receiptGroups.length > 0, receiptGroups)
-  const turnChanges = useMemo(() => sessionTurnProgressChanges(task.id, conversationGroups, progress.changes, task.workspacePath),
-    [task.id, conversationGroups, progress.changes, task.workspacePath])
+  const turnChangesCache = useRef<{
+    sessionId: string
+    workspacePath: string | null | undefined
+    changes: readonly SessionProgressChange[]
+    identity: string
+    toolLists: readonly (readonly ToolActivity[])[]
+    map: Map<string, SessionProgressChange[]>
+  } | null>(null)
+  const turnChanges = useMemo(() => {
+    const { identity, toolLists } = turnChangesSignature(conversationGroups)
+    const previous = turnChangesCache.current
+    if (
+      previous &&
+      previous.sessionId === task.id &&
+      previous.workspacePath === task.workspacePath &&
+      previous.changes === progress.changes &&
+      previous.identity === identity &&
+      sameToolListRefs(previous.toolLists, toolLists)
+    ) {
+      return previous.map
+    }
+    const computed = sessionTurnProgressChanges(task.id, conversationGroups, progress.changes, task.workspacePath)
+    if (previous && previous.sessionId === task.id && previous.workspacePath === task.workspacePath) {
+      for (const [turnId, list] of computed) {
+        const prior = previous.map.get(turnId)
+        if (prior && sameProgressChangeList(prior, list)) computed.set(turnId, prior)
+      }
+    }
+    turnChangesCache.current = {
+      sessionId: task.id,
+      workspacePath: task.workspacePath,
+      changes: progress.changes,
+      identity,
+      toolLists,
+      map: computed
+    }
+    return computed
+  }, [task.id, conversationGroups, progress.changes, task.workspacePath])
   const displayTurns = useMemo(() => sessionGroupedDisplayTurns(conversationGroups, controller.displayTurns, controller.displayLoadedTurnIds), [conversationGroups, controller.displayTurns, controller.displayLoadedTurnIds])
   const missingDisplayTurns = useMemo(() => sessionMissingDisplayTurns(controller.displayTurns, controller.displayLoadedTurnIds), [controller.displayTurns, controller.displayLoadedTurnIds])
   const selectableGroups = useMemo(() => conversationGroups.filter(group => sessionConversationComplete(group, missingDisplayTurns)),
@@ -636,9 +812,10 @@ export function Conversation({
     const previous = previousFirstMessageId.current
     previousFirstMessageId.current = controller.messages[0]?.id
     const element = scrollRef.current, anchor = readingAnchor.current
+    const prefixChanged = Boolean(previous && previous !== controller.messages[0]?.id)
     // Only a newly prepended prefix needs compensation. Appended stream text,
     // disclosure changes and ordinary scrolling retain their existing intent.
-    if (element && anchor && previous && previous !== controller.messages[0]?.id && !followRef.current &&
+    if (element && anchor && prefixChanged && !followRef.current &&
       controller.messages.findIndex(message => message.id === previous) > 0) {
       const message = element.querySelector<HTMLElement>(`.work-conversation__content > .work-conversation-turn > .work-message[data-message-id="${CSS.escape(anchor.messageId)}"]`)
       if (message) {
@@ -648,13 +825,16 @@ export function Conversation({
         anchor.scrollTop = element.scrollTop
       }
     }
-    rememberReadingAnchor()
+    // Live follow mode never compensates prepended history, and steady reading
+    // while tail tokens stream does not move the viewport's top message.
+    if (!followRef.current && element && (!anchor || prefixChanged || Math.abs(element.scrollTop - anchor.scrollTop) > 1)) {
+      rememberReadingAnchor()
+    }
   }, [controller.messages, rememberReadingAnchor])
   useLayoutEffect(() => {
     const element = scrollRef.current
     if (!element || !active) return
-    followBottom()
-    measureScrollPosition()
+    if (!followBottom()) measureScrollPosition()
   }, [controller.messages, controller.todos, controller.loading, controller.streaming, controller.launching, bottomRequest, active, followBottom, measureScrollPosition])
   useEffect(() => {
     const element = scrollRef.current
@@ -662,8 +842,7 @@ export function Conversation({
     let frame: number | null = null
     const update = (): void => {
       frame = null
-      followBottom()
-      measureScrollPosition()
+      if (!followBottom()) measureScrollPosition()
     }
     // Disclosure animations and window resizes can change overflow without a
     // scroll event. Coalesce their measurements without resuming paused reading.
@@ -829,7 +1008,7 @@ export function Conversation({
         {...scrollIntent.handlers}
         onScroll={event => {
           scrollIntent.handlers.onScroll?.(event)
-          if (event.target === event.currentTarget) rememberReadingAnchor()
+          if (event.target === event.currentTarget) scheduleReadingAnchor()
         }}
         onClickCapture={(event) => inspectActivity(event.target)}
         onKeyDownCapture={(event) => {
@@ -949,16 +1128,11 @@ export function Conversation({
                 {turnRunning && turnTodos.has(group.id) ? <TodoProgress todos={turnTodos.get(group.id)!} running={turnRunning} /> : null}
                 {!turnRunning && turnChanges.get(group.id)?.length ? <ProgressPanel sessionId={task.id} turnKey={group.id}
                   changes={turnChanges.get(group.id)!} workspacePath={task.workspacePath}
-                  streaming={taskRunning} sync={progress}
+                  streaming={taskRunning} sync={progress.sync}
                   onDisclosureLayout={followBottom}
                   scopedToTurn={sessionProgressTurnScope(task.id, group).kind === 'turn'} onOpenFile={openActivityFile}
-                  onOpenChange={change => {
-                    const turnScope = sessionProgressTurnScope(task.id, group)
-                    if (sessionFilePrefersPreview(change.path)) onOpenArtifacts({ sessionId: task.id, path: change.path, view: 'current', turnScope })
-                    else if (turnScope.kind === 'turn') onOpenArtifacts({ sessionId: task.id, path: change.path, view: 'turn', turnScope })
-                    else openChange(change)
-                  }}
-                  onShowChanges={() => onOpenArtifacts({ sessionId: task.id, turnScope: sessionProgressTurnScope(task.id, group) })} /> : null}
+                  onOpenChange={openTurnProgressChange}
+                  onShowChanges={showTurnProgressChanges} /> : null}
               </section>
               {showForkDivider && forkParent ? (
                 <div className="work-fork-divider" role="separator" aria-label={`以上继承自「${forkParent.parentTitle}」，以下为本分支对话`}>
@@ -982,7 +1156,7 @@ export function Conversation({
               </Fragment>
             )
           })}
-          {receiptGroups.length ? <SessionProgressSync state={progress} /> : null}
+          {receiptGroups.length ? <SessionProgressSync state={progress.sync} /> : null}
           {taskRunning && turnTodos.has('') ? <TodoProgress todos={turnTodos.get('')!} running={taskRunning} /> : null}
         </div>
       </div>

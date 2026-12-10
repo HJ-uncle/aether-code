@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { isImageReferenceMime } from '@shared/model-kind'
 import { requireImageFeature } from '@renderer/core/engine/model-settings-request'
@@ -14,10 +14,28 @@ import type { SessionController } from '../sessions/session-presentation'
 import { getSessionState } from '../sessions/state'
 import { openAppSettings } from '../settings/app-settings-navigation'
 import type { RootRun } from '@shared/root-run'
-import { canvasMediaTools, legacyImagePrompt } from './legacy-image-prompts'
+import { canvasMediaSyncMeta, canvasMediaTools, legacyImagePrompt } from './legacy-image-prompts'
 import { type CanvasBoard, CanvasPublicationHistory, sessionCanvasBoard } from './canvas-board'
 import { listMediaAssets, listMediaJobs, type MediaAssetRecord, type MediaJobRecord } from '@renderer/core/engine/media'
 
+
+const finalResultFingerprints = new WeakMap<FinalResult, string>()
+
+function finalResultFingerprint(result: FinalResult): string {
+  const cached = finalResultFingerprints.get(result)
+  if (cached !== undefined) return cached
+  const items = result.items
+    .map(item => `${item.id}\u001d${item.assetId}\u001d${item.sha256}\u001d${item.toolCallId ?? ''}\u001d${item.imageFrame?.index ?? ''}\u001d${item.sourceImage?.runId ?? ''}:${item.sourceImage?.assetId ?? ''}`)
+    .join('\u001c')
+  const inputs = result.imageInputs?.length
+    ? result.imageInputs
+      .map(input => `${input.assetId}\u001d${input.sha256}\u001d${input.sourceImage?.runId ?? ''}:${input.sourceImage?.assetId ?? ''}`)
+      .join('\u001c')
+    : ''
+  const fingerprint = `${result.runId}\u001f${result.turnId}\u001f${result.assistantMessageId}\u001f${result.presentation ?? ''}\u001f${result.publishedAt}\u001f${items}\u001f${inputs}`
+  finalResultFingerprints.set(result, fingerprint)
+  return fingerprint
+}
 
 interface CanvasActions {
   board: CanvasBoard
@@ -51,47 +69,167 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
     return () => { current = false }
   }, [board, source])
   const publicationHistory = useMemo(() => board && sessionId ? new CanvasPublicationHistory(sessionId) : null, [board, sessionId, source])
-  const seenPlans = useMemo(() => new Map<string, number>(), [board])
-  const [referencesReady, setReferencesReady] = useState<CanvasBoard | null>(null)
+  const seenPlans = useMemo(() => new Map<string, string>(), [board])
+  const seenLegacyMessages = useMemo(() => new WeakSet<object>(), [board])
+  const messagesRef = useRef(controller.messages)
+  messagesRef.current = controller.messages
+
+  const syncDigest = useMemo(() => {
+    if (!board || !sessionId || !controller.historyReady) {
+      return {
+        videoReferenceKey: '',
+        mediaToolsKey: '',
+        hasMediaTools: false,
+        imageBatchKey: '',
+        publicationKey: '',
+        legacyPromptKey: ''
+      }
+    }
+    const messages = controller.messages
+    const media = canvasMediaSyncMeta(messages, sessionId)
+    let batchParts: string[] | null = null
+    const publicationParts: string[] = []
+    let legacyParts: string[] | null = null
+    const batchVersions = new Map<string, { version: number; terminal: boolean }>()
+    for (const message of messages) {
+      const run = message.run
+      if (run?.imageBatch && run.sessionId === sessionId) {
+        const terminal = run.status !== 'running' && run.status !== 'waiting'
+        const prev = batchVersions.get(run.runId)
+        if (!prev || run.version > prev.version || (run.version === prev.version && terminal !== prev.terminal)) {
+          batchVersions.set(run.runId, { version: run.version, terminal })
+        }
+      }
+      const r = message.finalResult
+      if (r && r.sessionId === sessionId) {
+        publicationParts.push(`${message.id}\u001f${finalResultFingerprint(r)}`)
+        if (r.presentation === 'generated-image' && message.tools.length) {
+          if (!legacyParts) legacyParts = []
+          legacyParts.push(`${message.id}\u001f${r.runId}\u001f${message.tools.length}`)
+        }
+      } else {
+        publicationParts.push(message.id)
+      }
+    }
+    if (batchVersions.size) {
+      batchParts = []
+      for (const [runId, info] of batchVersions) {
+        batchParts.push(`${runId}\u001f${info.version}\u001f${info.terminal ? '1' : '0'}`)
+      }
+    }
+    return {
+      videoReferenceKey: media.videoReferenceKey,
+      mediaToolsKey: media.mediaToolsKey,
+      hasMediaTools: media.hasMediaTools,
+      imageBatchKey: batchParts ? batchParts.join('\u001e') : '',
+      publicationKey: publicationParts.join('\u001e'),
+      legacyPromptKey: legacyParts ? legacyParts.join('\u001e') : ''
+    }
+  }, [board, sessionId, controller.historyReady, controller.messages])
+
+  const [referencesState, setReferencesState] = useState<{ board: CanvasBoard; key: string } | null>(null)
+  const lastClearedBoardRef = useRef<CanvasBoard | null>(null)
+  const referencesReady = Boolean(
+    board && (
+      !syncDigest.videoReferenceKey ||
+      (referencesState?.board === board && referencesState.key === syncDigest.videoReferenceKey)
+    )
+  )
+
   useEffect(() => {
     if (!board || !sessionId || !controller.historyReady || !current()) return
+    if (!syncDigest.videoReferenceKey) {
+      if (lastClearedBoardRef.current !== board) {
+        board.syncMediaReferences([], [], [])
+        lastClearedBoardRef.current = board
+      }
+      return
+    }
+    lastClearedBoardRef.current = null
     let active = true
+    const videoKey = syncDigest.videoReferenceKey
     const jobs = listMediaJobs(sessionId).catch((error: unknown): MediaJobRecord[] => { console.warn('画布未能读取媒体作业，使用同轮落位。', error); return [] })
     const assets = listMediaAssets(sessionId).catch((error: unknown): MediaAssetRecord[] => { console.warn('画布未能读取媒体资产，使用同轮落位。', error); return [] })
     void Promise.all([jobs, assets]).then(([jobRecords, assetRecords]) => {
       if (!active || !current()) return
-      board.syncMediaReferences(canvasMediaTools(controller.messages, sessionId), jobRecords, assetRecords)
-      setReferencesReady(board)
+      board.syncMediaReferences(canvasMediaTools(messagesRef.current, sessionId), jobRecords, assetRecords)
+      setReferencesState({ board, key: videoKey })
     })
     return () => { active = false }
-  }, [board, sessionId, controller.historyReady, controller.messages, current])
+  }, [board, sessionId, controller.historyReady, syncDigest.videoReferenceKey, current])
+
+  const lastMediaToolsKeyRef = useRef<{ board: CanvasBoard; key: string } | null>(null)
+  const lastPublicationBoardRef = useRef<{ board: CanvasBoard; key: string } | null>(null)
+
   useLayoutEffect(() => {
-    if (!board || referencesReady !== board || !publicationHistory || !controller.historyReady || !current() || !sessionId) return
-    const runs = new Map<string, RootRun>()
-    for (const message of controller.messages) {
-      const run = message.run
-      if (!run?.imageBatch || run.sessionId !== sessionId || (runs.get(run.runId)?.version ?? -1) >= run.version) continue
-      runs.set(run.runId,run)
+    if (!board || !referencesReady || !publicationHistory || !controller.historyReady || !current() || !sessionId) return
+    const messages = messagesRef.current
+    const mediaToolsChanged = lastMediaToolsKeyRef.current?.board !== board || lastMediaToolsKeyRef.current.key !== syncDigest.mediaToolsKey
+    const publicationChanged = lastPublicationBoardRef.current?.board !== board || lastPublicationBoardRef.current.key !== syncDigest.publicationKey
+    let resolvedMediaTools: ReturnType<typeof canvasMediaTools> | undefined
+    if (mediaToolsChanged) {
+      lastMediaToolsKeyRef.current = { board, key: syncDigest.mediaToolsKey }
+      resolvedMediaTools = syncDigest.hasMediaTools ? canvasMediaTools(messages, sessionId) : []
+      board.syncMediaTools(resolvedMediaTools)
     }
-    board.syncMediaTools(canvasMediaTools(controller.messages, sessionId))
-    if (publicationHistory.observe(controller.messages)) board.syncPublications(publicationHistory)
-    for (const run of runs.values()) if (run.imageBatch && seenPlans.get(run.runId) !== run.version) {
-      board.syncFrames(run.runId, run.imageBatch, run.status !== 'running' && run.status !== 'waiting', run.turnId); seenPlans.set(run.runId, run.version)
-    }
-    for (const message of controller.messages) {
-      const r = message.finalResult
-      if (r?.sessionId !== sessionId || r?.presentation !== 'generated-image' || !message.tools.length) continue
-      for (const item of r.items) if (item.kind === 'image' && !item.imageFrame) {
-        const prompt = legacyImagePrompt(message, item)
-        if (prompt) board.rememberPrompt(r, item, prompt)
+    if (publicationChanged) {
+      lastPublicationBoardRef.current = { board, key: syncDigest.publicationKey }
+      if (publicationHistory.observe(messages)) {
+        board.syncPublications(publicationHistory)
+        // Re-sync running/terminal media frames after publication pruning so frames previously masked by stale published nodes materialize immediately.
+        if (syncDigest.hasMediaTools) {
+          board.syncMediaTools(resolvedMediaTools ?? canvasMediaTools(messages, sessionId))
+        }
       }
     }
-  }, [board, publicationHistory, seenPlans, sessionId, current, referencesReady, controller.historyReady, controller.messages])
+    if (syncDigest.imageBatchKey) {
+      const runs = new Map<string, RootRun>()
+      for (const message of messages) {
+        const run = message.run
+        if (!run?.imageBatch || run.sessionId !== sessionId || (runs.get(run.runId)?.version ?? -1) >= run.version) continue
+        runs.set(run.runId, run)
+      }
+      for (const run of runs.values()) if (run.imageBatch) {
+        const terminal = run.status !== 'running' && run.status !== 'waiting'
+        const planKey = `${run.version}:${terminal ? '1' : '0'}`
+        if (seenPlans.get(run.runId) !== planKey) {
+          board.syncFrames(run.runId, run.imageBatch, terminal, run.turnId)
+          seenPlans.set(run.runId, planKey)
+        }
+      }
+    }
+    if (syncDigest.legacyPromptKey) {
+      for (const message of messages) {
+        if (seenLegacyMessages.has(message)) continue
+        const r = message.finalResult
+        if (r?.sessionId !== sessionId || r?.presentation !== 'generated-image' || !message.tools.length) continue
+        seenLegacyMessages.add(message)
+        for (const item of r.items) if (item.kind === 'image' && !item.imageFrame) {
+          const prompt = legacyImagePrompt(message, item)
+          if (prompt) board.rememberPrompt(r, item, prompt)
+        }
+      }
+    }
+  }, [
+    board,
+    publicationHistory,
+    seenPlans,
+    seenLegacyMessages,
+    sessionId,
+    current,
+    referencesReady,
+    controller.historyReady,
+    syncDigest.mediaToolsKey,
+    syncDigest.hasMediaTools,
+    syncDigest.publicationKey,
+    syncDigest.imageBatchKey,
+    syncDigest.legacyPromptKey
+  ])
   const { loaded, loading, error: catalogError, refresh } = useModels()
   const choices = useMemo(() => controller.models.filter(canDelegateImages), [controller.models])
   // A text model and an image gateway can share the same upstream slug. Only a saved connection ID is an image choice.
-  const selected = choices.find(m => m.id === (controller.pickerModelId || controller.defaultModelId))
-  const delegate = resolveImageDelegate(settings, storage, controller.models)
+  const selected = useMemo(() => choices.find(m => m.id === (controller.pickerModelId || controller.defaultModelId)), [choices, controller.pickerModelId, controller.defaultModelId])
+  const delegate = useMemo(() => resolveImageDelegate(settings, storage, controller.models), [settings, storage, controller.models])
   const [prompt, setPrompt] = useState<{ board: CanvasBoard; source: number; text: string; modelId: string } | null>(null)
   const pending = prompt?.board === board && prompt?.source === source ? prompt : null
   if (prompt && !pending) setPrompt(null)

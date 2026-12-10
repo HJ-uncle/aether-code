@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { OPEN_WITH_APP_IDS, type OpenWithApp, type OpenWithAppId } from '@shared/ipc'
 import { getEngineSource, isEngineReady, isRemoteEngine, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
 import { sessionWorkspaceContext } from '@renderer/core/workspace/fs-client'
@@ -26,11 +26,13 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
     : draft && !task.workspacePath ? '请先选择工作目录'
     : !draft && !ready ? '连接引擎后可打开当前工作区' : undefined
 
-  const assertCurrent = (): void => {
+  const taskRef = useRef(task)
+  taskRef.current = task
+  const assertCurrent = useCallback((): void => {
     if (source !== getEngineSource() || scopeRef.current !== scope || isRemoteEngine())
       throw new Error('工作区连接已变化，请重新打开菜单。')
-  }
-  const loadApps = (): void => {
+  }, [source, scope])
+  const loadApps = useCallback((): void => {
     if (disabledReason || pending.current === scope) return
     pending.current = scope
     void window.aether.system.getOpenWithApps().then(apps => {
@@ -38,13 +40,14 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
     }).catch((error: unknown) => {
       if (scopeRef.current === scope) setCatalog({ scope, error: error instanceof Error ? error.message : '无法检测应用，请重新打开菜单' })
     }).finally(() => { if (pending.current === scope) pending.current = null })
-  }
-  const openWith = (app: OpenWithAppId): void => {
+  }, [disabledReason, scope])
+  const openWith = useCallback((app: OpenWithAppId): void => {
     if (opening.current) return
     opening.current = true
     void (async () => {
       assertCurrent()
-      const root = draft ? task.workspacePath : (await sessionWorkspaceContext(task.id)).root
+      const currentTask = taskRef.current
+      const root = draft ? currentTask.workspacePath : (await sessionWorkspaceContext(currentTask.id)).root
       assertCurrent()
       if (!root) throw new Error('请先为任务选择工作目录。')
       // This explicit local action authorizes the resolved directory, just as
@@ -55,23 +58,25 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
     })().catch((error: unknown) => {
       toast.error(error instanceof Error ? error.message : '打开失败，请重试。')
     }).finally(() => { opening.current = false })
-  }
+  }, [assertCurrent, draft])
 
   // A renderer hot update can briefly share an older desktop process. Only
   // project tools from this UI's contract belong in the menu, even then.
-  const apps = current?.apps?.filter(app => app.available && supportedApplications.has(app.id))
-  const tools = apps?.filter(app => app.id !== 'file-explorer') ?? []
-  const directory = apps?.find(app => app.id === 'file-explorer')
-  const children: ContextMenuItem[] = tools.map(app => ({
-    id: `open-with-${app.id}`, label: app.label, onSelect: () => openWith(app.id)
-  }))
-  if (directory) children.push({ id: 'open-with-file-explorer', label: '项目目录',
-    separatorBefore: tools.length > 0, onSelect: () => openWith(directory.id) })
+  return useMemo<ContextMenuItem>(() => {
+    const apps = current?.apps?.filter(app => app.available && supportedApplications.has(app.id))
+    const tools = apps?.filter(app => app.id !== 'file-explorer') ?? []
+    const directory = apps?.find(app => app.id === 'file-explorer')
+    const children: ContextMenuItem[] = tools.map(app => ({
+      id: `open-with-${app.id}`, label: app.label, onSelect: () => openWith(app.id)
+    }))
+    if (directory) children.push({ id: 'open-with-file-explorer', label: '项目目录',
+      separatorBefore: tools.length > 0, onSelect: () => openWith(directory.id) })
 
-  return {
-    id: 'open-with', label: '打开方式',
-    disabled: Boolean(disabledReason), hint: disabledReason, onSelect: () => {}, onOpen: loadApps,
-    children: children.length ? children : [{ id: 'open-with-loading', label: current?.error ? '无法检测应用' : '正在检测应用…',
-      title: current?.error, disabled: true, onSelect: () => {} }]
-  }
+    return {
+      id: 'open-with', label: '打开方式',
+      disabled: Boolean(disabledReason), hint: disabledReason, onSelect: () => {}, onOpen: loadApps,
+      children: children.length ? children : [{ id: 'open-with-loading', label: current?.error ? '无法检测应用' : '正在检测应用…',
+        title: current?.error, disabled: true, onSelect: () => {} }]
+    }
+  }, [current, disabledReason, loadApps, openWith])
 }

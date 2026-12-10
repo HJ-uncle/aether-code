@@ -235,6 +235,31 @@ const OPTIONAL_LEGACY_IDENTITY = new Set<keyof SubagentIdentity>([
   'parentMessageId'
 ])
 const encoder = new TextEncoder()
+const toolSummaryBytesCache = new WeakMap<SubagentToolSummary, number>()
+const boundedDefaultViews = new WeakSet<SubagentRunView>()
+
+function toolSummaryBytes(call: SubagentToolSummary): number {
+  const cached = toolSummaryBytesCache.get(call)
+  if (cached !== undefined) return cached
+  const bytes = encoder.encode(JSON.stringify(call)).byteLength
+  toolSummaryBytesCache.set(call, bytes)
+  return bytes
+}
+
+function measureBoundedResidentBytes(view: SubagentRunView): number {
+  // Measuring with residentBytes=0 avoids a second full JSON.stringify+UTF-8
+  // encode on every event while keeping exact UTF-8 serialized byte length.
+  view.residentBytes = 0
+  const base = subagentResidentBytes(view)
+  let bytes = base - 1 + String(base).length
+  let final = base - 1 + String(bytes).length
+  while (final !== bytes) {
+    bytes = final
+    final = base - 1 + String(bytes).length
+  }
+  view.residentBytes = final
+  return final
+}
 
 function integer(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
@@ -434,6 +459,9 @@ export function boundSubagentView(
   maxBytes = SUBAGENT_VIEW_MAX_BYTES,
   maxTools = SUBAGENT_VIEW_MAX_TOOLS
 ): SubagentRunView {
+  if (maxBytes === SUBAGENT_VIEW_MAX_BYTES && maxTools === SUBAGENT_VIEW_MAX_TOOLS && boundedDefaultViews.has(view)) {
+    return view
+  }
   const latest = view.latestActivity
   const byId = new Map(view.toolCalls.map((call) => [call.id, call]))
   if (latest) byId.set(latest.id, latest)
@@ -450,7 +478,7 @@ export function boundSubagentView(
   for (const call of ordered) {
     if (calls.length >= maxTools) break
     if (call.status === 'running' && active >= SUBAGENT_VIEW_MAX_ACTIVE) continue
-    const bytes = encoder.encode(JSON.stringify(call)).byteLength
+    const bytes = toolSummaryBytes(call)
     if (bytes > budget) continue
     calls.push(call)
     budget -= bytes
@@ -481,16 +509,17 @@ export function boundSubagentView(
     compaction: normalizeCompaction(view.compaction),
     continuation: normalizeContinuation(view.continuation)
   }
-  next.residentBytes = subagentResidentBytes(next)
-  next.residentBytes = subagentResidentBytes(next)
+  let residentBytes = measureBoundedResidentBytes(next)
   // Huge headers are malformed server data; keep the latest tool and expose omitted details.
-  while (next.residentBytes > maxBytes && next.toolCalls.length > 1) {
+  while (residentBytes > maxBytes && next.toolCalls.length > 1) {
     next.toolCalls.pop()
     next.coverage = coverageFor(next, next.toolCalls)
     next.residentToolCount = next.toolCalls.length
-    next.residentBytes = subagentResidentBytes(next)
+    residentBytes = measureBoundedResidentBytes(next)
   }
-  next.residentBytes = subagentResidentBytes(next)
+  if (maxBytes === SUBAGENT_VIEW_MAX_BYTES && maxTools === SUBAGENT_VIEW_MAX_TOOLS) {
+    boundedDefaultViews.add(next)
+  }
   return next
 }
 
@@ -989,6 +1018,17 @@ function mergeSubagentView(
     recoveryRequired: incoming.recoveryRequired
   }
   const bounded = boundSubagentView(merged)
+  if (
+    bounded.lastSeq !== previous.lastSeq ||
+    bounded.updatedAt !== previous.updatedAt ||
+    bounded.status !== previous.status ||
+    bounded.residentBytes !== previous.residentBytes ||
+    bounded.toolCalls.length !== previous.toolCalls.length ||
+    bounded.toolCount !== previous.toolCount ||
+    bounded.activeToolCount !== previous.activeToolCount
+  ) {
+    return bounded
+  }
   return JSON.stringify(bounded) === JSON.stringify(previous) ? previous : bounded
 }
 

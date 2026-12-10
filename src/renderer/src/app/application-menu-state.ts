@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react'
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { ContextMenuItem } from '@renderer/ui/ContextMenu'
 import type { SessionTask } from '@renderer/features/sessions/state'
 import type { Page, WorkspaceTab } from './navigation'
@@ -35,23 +35,43 @@ export interface ApplicationMenuState {
 }
 
 let current: ApplicationMenuState | null = null
+let owner: symbol | null = null
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void): (() => void) => {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
+const emit = (): void => { for (const listener of listeners) listener() }
 
 // The title bar is a sibling of the application surface, not its descendant.
 // Publishing outside React's provider tree keeps their navigation state shared.
 export function publishApplicationMenu(value: ApplicationMenuState | null): () => void {
+  owner = null
   current = value
-  for (const listener of listeners) listener()
+  emit()
   return () => {
     if (current !== value) return
     current = null
-    for (const listener of listeners) listener()
+    emit()
   }
 }
+
+export function usePublishApplicationMenu(value: ApplicationMenuState): void {
+  const identity = useRef(Symbol('application-menu')).current
+  useLayoutEffect(() => {
+    if (owner === identity && current === value) return
+    owner = identity
+    current = value
+    emit()
+  }, [identity, value])
+  useLayoutEffect(() => () => {
+    if (owner !== identity) return
+    owner = null
+    current = null
+    emit()
+  }, [identity])
+}
+
 export function useApplicationMenu(): ApplicationMenuState | null {
   return useSyncExternalStore(subscribe, () => current)
 }

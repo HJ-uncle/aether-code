@@ -6,7 +6,7 @@ import { openArtifactFromChat, openFileFromChat } from './open-file'
 import { useApp } from '@renderer/core/app-context'
 import { toast } from '@renderer/core/toast'
 import { classifyChatLink, type ChatFileContext } from './chat-link'
-import { revealText, tokenSources, useStreamReveal, type SourceRange, type StreamReveal } from './stream-reveal'
+import { IDLE_STREAM_REVEAL, revealText, tokenSources, useStreamReveal, type SourceRange, type StreamReveal } from './stream-reveal'
 import { ChatImage } from './ChatImage'
 
 /** Nested Markdown links inherit their message's workspace instead of the active editor's. */
@@ -54,6 +54,8 @@ function normalizeLang(lang: string | undefined): string {
   return LANG_ALIAS[lower] ?? lower
 }
 
+const HIGHLIGHT_AUTO_MAX_CHARS = 16000
+
 /** 代码高亮：语言未知或高亮失败时退回 HTML 转义的纯文本，绝不让高亮异常弄丢内容 */
 function highlight(code: string, lang: string): string {
   const normalized = normalizeLang(lang)
@@ -61,10 +63,24 @@ function highlight(code: string, lang: string): string {
     if (normalized && hljs.getLanguage(normalized)) {
       return hljs.highlight(code, { language: normalized, ignoreIllegals: true }).value
     }
+    if (code.length > HIGHLIGHT_AUTO_MAX_CHARS) {
+      return escapeHtml(code)
+    }
     return hljs.highlightAuto(code).value
   } catch {
     return escapeHtml(code)
   }
+}
+
+function isUnclosedFencedCode(raw: string): boolean {
+  const open = /^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n|$)/.exec(raw)
+  if (!open) return false
+  const marker = open[1]
+  const fenceChar = marker[0]
+  const rest = raw.slice(open[0].length)
+  if (!rest) return true
+  const closePattern = new RegExp(`^ {0,3}${fenceChar}{${marker.length},}[ \\t]*$`, 'm')
+  return !closePattern.test(rest)
 }
 
 function escapeHtml(text: string): string {
@@ -174,53 +190,71 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, parent: So
   })
 }
 
+function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: number, source: SourceRange | undefined, reveal: StreamReveal, inlineFirstText = false, deferCodeHighlight = false): React.ReactNode {
+  switch (token.type) {
+    case 'space':
+      return null
+    case 'heading':
+      return (
+        <HeadingBlock key={key} depth={token.depth}>
+          {renderInline(token.tokens, key, source, reveal)}
+        </HeadingBlock>
+      )
+    case 'text':
+      // Tight list items keep their first line inline, but later blocks must
+      // retain their own keys and source ranges instead of being discarded.
+      if (inlineFirstText && index === 0) return renderInline(token.tokens, keyPrefix, source, reveal)
+      return <p key={key}>{token.tokens ? renderInline(token.tokens, key, source, reveal) : revealText(token.text, key, source, reveal)}</p>
+    case 'paragraph':
+      return <p key={key}>{renderInline(token.tokens, key, source, reveal)}</p>
+    case 'code':
+      return <CodeBlock key={key} token={token as Tokens.Code} source={source} reveal={reveal} deferHighlight={deferCodeHighlight} />
+    case 'blockquote':
+      return (
+        <blockquote key={key}>
+          {renderBlock((token as Tokens.Blockquote).tokens ?? [], key, source, reveal)}
+        </blockquote>
+      )
+    case 'list':
+      return <ListBlock key={key} token={token as Tokens.List} prefix={key} source={source} reveal={reveal} />
+    case 'hr':
+      return <hr key={key} />
+    case 'table':
+      return <TableBlock key={key} token={token as Tokens.Table} prefix={key} source={source} reveal={reveal} />
+    case 'html':
+      // 原始 HTML 不注入（XSS 风险），原样当文本展示
+      return (
+        <p key={key}>
+          <code className="md-inline-code">{revealText(token.text, key, source, reveal)}</code>
+        </p>
+      )
+    default:
+      return 'raw' in token ? <p key={key}>{revealText((token as { raw: string }).raw, key, source, reveal)}</p> : null
+  }
+}
+
 function renderBlock(tokens: Token[], keyPrefix: string, parent: SourceRange | undefined, reveal: StreamReveal, inlineFirstText = false): React.ReactNode {
   const sources = tokenSources(tokens.map(token => token.raw), parent, reveal)
-  return tokens.map((token, index) => {
-    const key = `${keyPrefix}-${index}`
-    const source = sources[index]
-    switch (token.type) {
-      case 'space':
-        return null
-      case 'heading':
-        return (
-          <HeadingBlock key={key} depth={token.depth}>
-            {renderInline(token.tokens, key, source, reveal)}
-          </HeadingBlock>
-        )
-      case 'text':
-        // Tight list items keep their first line inline, but later blocks must
-        // retain their own keys and source ranges instead of being discarded.
-        if (inlineFirstText && index === 0) return renderInline(token.tokens, keyPrefix, source, reveal)
-        return <p key={key}>{token.tokens ? renderInline(token.tokens, key, source, reveal) : revealText(token.text, key, source, reveal)}</p>
-      case 'paragraph':
-        return <p key={key}>{renderInline(token.tokens, key, source, reveal)}</p>
-      case 'code':
-        return <CodeBlock key={key} token={token as Tokens.Code} source={source} reveal={reveal} />
-      case 'blockquote':
-        return (
-          <blockquote key={key}>
-            {renderBlock((token as Tokens.Blockquote).tokens ?? [], key, source, reveal)}
-          </blockquote>
-        )
-      case 'list':
-        return <ListBlock key={key} token={token as Tokens.List} prefix={key} source={source} reveal={reveal} />
-      case 'hr':
-        return <hr key={key} />
-      case 'table':
-        return <TableBlock key={key} token={token as Tokens.Table} prefix={key} source={source} reveal={reveal} />
-      case 'html':
-        // 原始 HTML 不注入（XSS 风险），原样当文本展示
-        return (
-          <p key={key}>
-            <code className="md-inline-code">{revealText(token.text, key, source, reveal)}</code>
-          </p>
-        )
-      default:
-        return 'raw' in token ? <p key={key}>{revealText((token as { raw: string }).raw, key, source, reveal)}</p> : null
-    }
-  })
+  return tokens.map((token, index) => renderSingleBlock(token, `${keyPrefix}-${index}`, keyPrefix, index, sources[index], reveal, inlineFirstText))
 }
+
+const MarkdownTopBlock = memo(function MarkdownTopBlock({
+  token,
+  blockKey,
+  index,
+  source,
+  reveal,
+  deferCodeHighlight
+}: {
+  token: Token
+  blockKey: string
+  index: number
+  source?: SourceRange
+  reveal: StreamReveal
+  deferCodeHighlight: boolean
+}): JSX.Element {
+  return <>{renderSingleBlock(token, blockKey, 'md', index, source, reveal, false, deferCodeHighlight)}</>
+})
 
 function HeadingBlock({
   depth,
@@ -271,10 +305,14 @@ function renderHighlight(parts: HighlightPart[], prefix: string, source: SourceR
   })
 }
 
-function CodeBlock({ token, source, reveal }: { token: Tokens.Code; source?: SourceRange; reveal: StreamReveal }): JSX.Element {
+function CodeBlock({ token, source, reveal, deferHighlight = false }: { token: Tokens.Code; source?: SourceRange; reveal: StreamReveal; deferHighlight?: boolean }): JSX.Element {
   const readOnly = useContext(ReadOnly)
   const lang = normalizeLang(token.lang)
-  const parts = useMemo(() => highlightedParts(highlight(token.text, token.lang ?? '')), [token.text, token.lang])
+  const plainStreaming = deferHighlight && isUnclosedFencedCode(token.raw)
+  const parts = useMemo<HighlightPart[]>(
+    () => plainStreaming ? [{ text: token.text, offset: 0 }] : highlightedParts(highlight(token.text, token.lang ?? '')),
+    [plainStreaming, token.text, token.lang]
+  )
   // A fenced code body's first word can also occur in its language label.
   const header = /^ {0,3}(?:`{3,}|~{3,})[^\n]*\n/.exec(token.raw)?.[0].length ?? 0
   const start = source ? reveal.source.indexOf(token.text, source.start + header) : -1
@@ -351,39 +389,37 @@ function TableBlock({ token, prefix, source, reveal }: { token: Tokens.Table; pr
   )
 }
 
-/**
- * 流式增量解析：把文本切成「稳定前缀」与「增量尾部」。
- *
- * 流式期间 text 每帧都在末尾追加，全量 re-lex 会让 O(n²) 解析压垮长回复。
- * 观察：只有「双换行结尾、且不在未闭合代码围栏内」的前缀是稳定的（段落已封口），
- * 其 token 不会随后续文本改变。把这部分缓存复用，每帧只解析变化的尾部。
- */
-
-/** 数 fence（``` 或 ~~~）开闭：返回文本末尾是否处于未闭合围栏内 */
-function inOpenFence(text: string): boolean {
-  // 行首（可带 ≤3 空格）的 ``` 或 ~~~ 序列；marked 的 GFM 规则
-  const fenceRe = /^ {0,3}(`{3,}|~{3,})/gm
-  let count = 0
-  while (fenceRe.exec(text) !== null) count += 1
-  return count % 2 === 1
-}
+const FENCE_LINE_RE = /^ {0,3}(?:`{3,}|~{3,})/
+const LINK_REF_DEF_RE = /^ {0,3}\[[^\]]+\]:/m
 
 /**
  * 找稳定切点：最后一个「后面紧跟非空内容、且此前围栏全闭合」的双换行位置。
- * 返回稳定前缀的长度（不含尾部）；无稳定点时返回 0。
+ * 单趟 O(L) 扫描，避免每遇到 `\n\n` 就重扫整段前缀造成 O(L²) 退化。
  */
-function stablePrefixLength(text: string): number {
-  // 候选切点：\n\n（空行簇）。连续空行整体并入前缀，使切点落在空行簇末尾，
-  // 避免 space token 的 raw 被从中间切开（`\n\n\n` → 前缀 `\n\n` + 尾部 `\n`）。
+export function stablePrefixLength(text: string): number {
   let cut = 0
-  let idx = text.indexOf('\n\n')
-  while (idx !== -1) {
-    let end = idx + 2
-    // 吸收紧随其后的所有换行（\n\n\n、\n\n\n\n …），切点推到空行簇末尾
-    while (end < text.length && text[end] === '\n') end += 1
-    // 前缀到切点为止必须围栏闭合，否则切开的代码块会解析错
-    if (end < text.length && !inOpenFence(text.slice(0, end))) cut = end
-    idx = text.indexOf('\n\n', end)
+  let inFence = false
+  let index = 0
+  const length = text.length
+  while (index < length) {
+    let lineEnd = text.indexOf('\n', index)
+    if (lineEnd === -1) lineEnd = length
+    if (lineEnd > index) {
+      const first = text.charCodeAt(index)
+      // Fast precheck before regex: fence lines start with space, backtick, or tilde.
+      if ((first === 32 || first === 96 || first === 126) && FENCE_LINE_RE.test(text.slice(index, lineEnd))) {
+        inFence = !inFence
+      }
+    }
+    if (lineEnd < length && lineEnd + 1 < length && text.charCodeAt(lineEnd + 1) === 10) {
+      // Absorb contiguous blank lines (\n\n, \n\n\n, ...) so the cut stays at the end of the blank-line cluster.
+      let end = lineEnd + 2
+      while (end < length && text.charCodeAt(end) === 10) end += 1
+      if (end < length && !inFence) cut = end
+      index = end
+    } else {
+      index = lineEnd + 1
+    }
   }
   return cut
 }
@@ -395,9 +431,9 @@ function lex(text: string): Token[] {
   return sharedMarked.lexer(text)
 }
 
-/** 解析缓存：前缀文本 → 前缀 tokens（用 Map 做简易 LRU，上限 8 条防内存膨胀） */
+/** 解析缓存：前缀文本 → 前缀 tokens（用 Map 做简易 LRU，上限 16 条防内存膨胀） */
 const prefixCache = new Map<string, Token[]>()
-const PREFIX_CACHE_LIMIT = 8
+const PREFIX_CACHE_LIMIT = 16
 
 function cachedLexPrefix(prefix: string): Token[] {
   const hit = prefixCache.get(prefix)
@@ -407,7 +443,24 @@ function cachedLexPrefix(prefix: string): Token[] {
     prefixCache.set(prefix, hit)
     return hit
   }
-  const tokens = lex(prefix)
+  // When streaming seals one more paragraph onto an already-cached stable
+  // prefix, append only the new delta's tokens so earlier blocks keep their
+  // exact Token references and stay memo-skipped.
+  let bestPrefix = ''
+  let bestTokens: Token[] | undefined
+  for (const [cachedPrefix, cachedTokens] of prefixCache) {
+    if (cachedPrefix.length < prefix.length && cachedPrefix.length > bestPrefix.length && prefix.startsWith(cachedPrefix)) {
+      bestPrefix = cachedPrefix
+      bestTokens = cachedTokens
+    }
+  }
+  let tokens: Token[]
+  if (bestTokens && bestPrefix.length > 0) {
+    const delta = prefix.slice(bestPrefix.length)
+    tokens = LINK_REF_DEF_RE.test(delta) ? lex(prefix) : [...bestTokens, ...lex(delta)]
+  } else {
+    tokens = lex(prefix)
+  }
   prefixCache.set(prefix, tokens)
   if (prefixCache.size > PREFIX_CACHE_LIMIT) {
     // 删最旧（Map 迭代按插入序）
@@ -421,19 +474,37 @@ function cachedLexPrefix(prefix: string): Token[] {
  * 增量 tokenize：稳定前缀走缓存，尾部实时解析，拼成完整 token 流。
  * 非流式（一次性文本）时前缀就是全文减去最后一段，同样受益。
  */
-function tokenizeIncremental(text: string): Token[] {
-  if (!text) return []
+function tokenizeIncremental(text: string): { tokens: Token[]; stableCount: number } {
+  if (!text) return { tokens: [], stableCount: 0 }
   const cut = stablePrefixLength(text)
-  if (cut === 0) return lex(text)
+  if (cut === 0) return { tokens: lex(text), stableCount: 0 }
   const prefix = text.slice(0, cut)
   const tail = text.slice(cut)
   const head = cachedLexPrefix(prefix)
   const tailTokens = tail ? lex(tail) : []
-  return [...head, ...tailTokens]
+  return { tokens: [...head, ...tailTokens], stableCount: head.length }
 }
 
 export const Markdown = memo(function Markdown({ text, fileContext, streaming = false, renderImages = true, readOnly = false }: { text: string; fileContext?: ChatFileContext; streaming?: boolean; renderImages?: boolean; readOnly?: boolean }): JSX.Element {
-  const tokens = useMemo(() => tokenizeIncremental(text), [text])
+  const { tokens, stableCount } = useMemo(() => tokenizeIncremental(text), [text])
   const reveal = useStreamReveal(text, streaming)
-  return <ReadOnly.Provider value={readOnly}><FileContext.Provider value={fileContext}><RenderImages.Provider value={renderImages}><div className="md">{renderBlock(tokens, 'md', { start: 0, end: text.length }, reveal)}</div></RenderImages.Provider></FileContext.Provider></ReadOnly.Provider>
+  const hasReveal = reveal.births.length > 0
+  const minBirthStart = hasReveal ? reveal.births.reduce((min, birth) => Math.min(min, birth.start), Infinity) : Infinity
+  const sources = hasReveal ? tokenSources(tokens.map(token => token.raw), { start: 0, end: text.length }, reveal) : null
+  return <ReadOnly.Provider value={readOnly}><FileContext.Provider value={fileContext}><RenderImages.Provider value={renderImages}><div className="md">{tokens.map((token, index) => {
+    if (token.type === 'space') return null
+    const blockKey = `md-${index}`
+    const source = sources?.[index]
+    const needsReveal = hasReveal && (!source || source.end > minBirthStart)
+    const deferCodeHighlight = streaming && index >= stableCount && token.type === 'code'
+    return <MarkdownTopBlock
+      key={blockKey}
+      token={token}
+      blockKey={blockKey}
+      index={index}
+      source={needsReveal ? source : undefined}
+      reveal={needsReveal ? reveal : IDLE_STREAM_REVEAL}
+      deferCodeHighlight={deferCodeHighlight}
+    />
+  })}</div></RenderImages.Provider></FileContext.Provider></ReadOnly.Provider>
 })

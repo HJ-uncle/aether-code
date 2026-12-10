@@ -4,7 +4,7 @@ import { remoteRequestError } from '../src/main/engine/protocol'
 import type { ChatMessage } from '../src/renderer/src/core/engine/useChat'
 import type { RootRun } from '../src/shared/root-run'
 import { TurnOutputMetricsRecorder, type TurnOutputIdentity, type TurnOutputStorage } from '../src/renderer/src/features/conversation/turn-output-metrics'
-import type { TurnOutputMetrics } from '../src/renderer/src/features/conversation/turn-output-contract'
+import { estimateVisibleTokens, type TurnOutputMetrics } from '../src/renderer/src/features/conversation/turn-output-contract'
 
 class MemoryTurnOutputStorage implements TurnOutputStorage {
   readonly values = new Map<string, TurnOutputMetrics>()
@@ -339,4 +339,15 @@ test('remote protocol permits only the run-scoped output measurement submission'
     ['PUT', '/chat/runs/run-1'],
     ['PUT', '/chat/output-metrics']
   ]) expect(remoteRequestError('remote', method, path), `${method} ${path}`).not.toBeNull()
+})
+
+test('estimateVisibleTokens matches CJK/ASCII weights and stays exact across incremental appends', () => {
+  expect(estimateVisibleTokens('')).toBe(0)
+  expect(estimateVisibleTokens('abcd')).toBe(1)
+  expect(estimateVisibleTokens('中文')).toBe(3)
+  expect(estimateVisibleTokens('一龥')).toBe(3)
+  expect(estimateVisibleTokens('中文abcd🎉')).toBe(3 + 1 + 0.5)
+  const parts = ['第一段说明：', 'const value = 42;\n', '继续补充中文内容与符号！？', 'tail-text']
+  expect(parts.reduce((sum, part) => sum + estimateVisibleTokens(part), 0))
+    .toBe(estimateVisibleTokens(parts.join('')))
 })

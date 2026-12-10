@@ -10,6 +10,8 @@ import {
   type CanvasImage,
   type CanvasMedia
 } from '../src/renderer/src/features/canvas/canvas-board'
+import { canvasMediaSyncMeta } from '../src/renderer/src/features/canvas/legacy-image-prompts'
+import type { ChatMessage } from '../src/renderer/src/core/engine/useChat'
 
 class Disk implements Storage {
   writes = 0
@@ -510,4 +512,41 @@ test('扩展视频/音频格式自动入画布，fitVisualAspect 按比例自适
   board.fitVisualAspect(mp3Node.id, 400, 400)
   const afterAudio = mediaNodes(board).find(n => n.id === mp3Node.id)!
   expect({ width: afterAudio.width, height: afterAudio.height }).toEqual({ width: 320, height: 84 })
+})
+
+test('canvasMediaSyncMeta 在纯文本流式帧中保持稳定，仅在媒体工具或任务状态变化时刷新', () => {
+  const baseMessage = (content: string, tools: ChatMessage['tools'] = []): ChatMessage => ({
+    id: 'm-1',
+    role: 'assistant',
+    content,
+    thinking: '',
+    tools,
+    items: [],
+    status: 'streaming',
+    createdAt: 1,
+    conversationId: 'turn-1',
+    runId: 'run-1'
+  })
+  const plain1 = canvasMediaSyncMeta([baseMessage('正在思考')], room)
+  const plain2 = canvasMediaSyncMeta([baseMessage('正在思考并输出更多正文内容')], room)
+  expect(plain1).toEqual({ videoReferenceKey: '', mediaToolsKey: '', hasMediaTools: false })
+  expect(plain2).toEqual(plain1)
+
+  const runningVideo: ChatMessage['tools'] = [{
+    id: 'tool-v1',
+    name: 'generate_video',
+    args: '{"prompt":"sunrise"}',
+    result: '{"jobId":"job-1"}',
+    state: 'running',
+    metadata: { jobId: 'job-1' }
+  }]
+  const withRunningVideo = canvasMediaSyncMeta([baseMessage('生成中', runningVideo)], room)
+  const withMoreText = canvasMediaSyncMeta([baseMessage('生成中，附加说明', runningVideo)], room)
+  expect(withRunningVideo.hasMediaTools).toBe(true)
+  expect(withRunningVideo.videoReferenceKey).toContain('job-1')
+  expect(withMoreText).toEqual(withRunningVideo)
+
+  const doneVideo: ChatMessage['tools'] = [{ ...runningVideo[0], state: 'done' }]
+  const withDoneVideo = canvasMediaSyncMeta([baseMessage('生成完成', doneVideo)], room)
+  expect(withDoneVideo.mediaToolsKey).not.toBe(withRunningVideo.mediaToolsKey)
 })
