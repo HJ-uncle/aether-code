@@ -462,7 +462,7 @@
     "assets/tokens.css": "14ef0aacc5fccaf8e79cc38674580764d6cbfa0e84156365e0393f63495d911a",
     "content/collaboration.html": "31066bd69219bf3261db1030b24afa06a2a5fc3519eb9a0be79406b4d550b7c6",
     "content/config-account.html": "07d63bb225cbec23cb9f2d51ca0a024d81fc3f59c2cf544e4d61257cc438d131",
-    "content/config-engine-ops.html": "c6a645bed5ec67809dc58eaa704e7ee781d7f0266f7ba17a8cb13c740d3ab01f",
+    "content/config-engine-ops.html": "eb73d61a3a33049bde630913e21192e4fd9b0873bd9417dff1a7f93bba040489",
     "content/config-env-cli.html": "230a9d3f7c5a25001fef55f7863b1d9a962dbf75d71c35271328fdfee5565f16",
     "content/config-hierarchy.html": "b8b9fcf6721efdd6156714b4d2645369f48b93768070450eefbfe0dce2421752",
     "content/config-security.html": "16cb17b77cc4f66580eca849afca8374220d39134437539c3dc418b085aad7b9",
@@ -503,5 +503,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-11T11:38:05.819Z"
+  "reviewedAt": "2026-12-11T16:16:47.871Z"
 }

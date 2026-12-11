@@ -171,6 +171,6 @@ npx --no-install playwright test --config e2e/config/playwright.config.ts e2e/wi
 npm run build:mac:full
 ```
 
-打包使用构建机的本机架构，不会发布到更新服务器。当前引擎 staging 与包内工具链校验仅支持 Windows x64，因此 macOS 安装包不包含 Windows 引擎归档。`build:mac` 保留为只运行 electron-vite 和 electron-builder 的快速打包入口；Linux 仍使用 `build:linux`。
+完整打包使用构建机的本机架构，将配套引擎和独立 Node.js 一并放入 macOS 安装包，并校验实际 `.app` 内的引擎文件；不会发布到更新服务器。`build:mac` 保留为只运行 electron-vite 和 electron-builder 的快速打包入口，不包含内置引擎；Linux 仍使用 `build:linux`。
 
 开发前阅读 [AGENTS.md](AGENTS.md)。当前说明依据 2026-11-17 源码核对；历史调查和验证报告用于追溯，不覆盖现行指南。

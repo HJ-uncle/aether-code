@@ -33,7 +33,7 @@
     "build:win": "npm run build && npm run prepare:engine && electron-builder --win",
     "build:win:full": "node scripts/build-windows-full.mjs",
     "build:mac": "electron-vite build && electron-builder --mac",
-    "build:mac:full": "npm run build && electron-builder --mac --publish never",
+    "build:mac:full": "node scripts/build-macos-full.mjs",
     "build:linux": "electron-vite build && electron-builder --linux",
     "prepare:engine": "node scripts/prepare-engine-runtime.mjs",
     "verify:toolchains": "node scripts/verify-windows-toolchains.mjs",

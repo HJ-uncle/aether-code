@@ -14,7 +14,7 @@ files:
   - 'out/**'
   - 'resources/icon.png'
   - 'docs/plugin-api/dist/**'
-afterPack: ./scripts/verify-windows-toolchains.mjs
+afterPack: ./scripts/verify-packaged-runtime.mjs
 asarUnpack:
   - resources/icon.png
   - 'docs/plugin-api/dist/**'
@@ -43,6 +43,11 @@ nsis:
   # Skip pointless 7z re-compression of the pre-compressed Zstd engine archive.
   preCompressedFileExtensions: ['.avi', '.mov', '.m4v', '.mp4', '.m4p', '.qt', '.mkv', '.webm', '.vmdk', '.zst']
 mac:
+  extraResources:
+    - from: resources
+      to: .
+      filter:
+        - 'engine/darwin-${arch}/**/*'
   entitlementsInherit: build/entitlements.mac.plist
   extendInfo:
     - NSCameraUsageDescription: Application requests access to the device's camera.
