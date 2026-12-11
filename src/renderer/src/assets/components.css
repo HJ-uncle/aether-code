@@ -3891,9 +3891,7 @@
   height: 1em;
   /* 数字被逐位塞进定宽定高的字格再整体平移，inline-flex 的基线是盒子底边，
      所以必须用 vertical-align 把「数字基线」拉回文字基线。
-     该偏移量与具体字体的基线/行高强相关，不能写死：
-       - macOS 走系统 SF，沿用原有实测值 -0.08em；
-       - 其它平台走内置 Inter，实测需正值（见 --ctx-baseline 定义）。 */
+     偏移量随字体度量而变，统一用 --ctx-baseline 校准。 */
   vertical-align: var(--ctx-baseline, 0.03em);
 }
 .ctx-number__digit {
