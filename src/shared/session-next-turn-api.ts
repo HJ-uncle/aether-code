@@ -1,4 +1,5 @@
 import type { EngineSnapshot } from './ipc'
+import type { MaterialReceipt } from './project-material-contract'
 import type { NextTurnQueueEnvelope, NextTurnQueueState, NextTurnQueueUserMutation, QueueCommitResult, QueueContinuationTarget } from './next-turn-queue'
 export const SESSION_QUEUE_IPC = { invoke: 'work:next-turn-queue', changed: 'work:next-turn-queue:changed' } as const
 export type SessionQueueTarget = Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
@@ -7,7 +8,7 @@ export interface SessionQueueDraft {
   thinking: NextTurnQueueEnvelope['thinking']; subagentModel?: string; utilityModel?: string
   imageGenerationModelRef?: string; videoGenerationModelRef?: string; audioTtsModelRef?: string; audioTranscriptionModelRef?: string; audioMusicModelRef?: string
   imageEditBase?: NextTurnQueueEnvelope['imageEditBase']
-  attachments: { path: string; name: string; type: string; size: number; sourceImage?: import('./final-result').ImageAssetLocator; sourceAttachment?: import('./final-result').ImageSourceAttachment; remoteUploadId?: string; attachmentId?: string; referenceLabel?: string }[]
+  attachments: { path: string; name: string; type: string; size: number; material?: MaterialReceipt; sourceImage?: import('./final-result').ImageAssetLocator; sourceAttachment?: import('./final-result').ImageSourceAttachment; remoteUploadId?: string; attachmentId?: string; referenceLabel?: string }[]
 }
 export type SessionQueueAction =
   | { kind: 'restart'; target: QueueContinuationTarget }

@@ -17,7 +17,8 @@ interface StoredFile { path: string; name: string; type: string; size: number; a
 interface HomeState { homeSessionId: string; homeWorkspacePath: string | null; homeDraft: string; homeAttachments: StoredFile[]; homeMentions: Array<{ attachmentId?: string; displayText: string; source?: string; path?: string }> }
 interface ClipboardSnapshot { text: string; html: string; rtf: string; image: string | null }
 const errors: string[] = [], directories: Array<{ sessionId: string; root: string }> = []
-const contentReads: Array<{ sessionId: string; path: string; root: string }> = []
+type FileRead = { sessionId: string; path: string; root: string }
+const contentReads: FileRead[] = [], infoReads: FileRead[] = [], downloads: FileRead[] = []
 const fileWrites: Array<{ sessionId: string; path: string; root: string }> = []
 const missingReads: string[] = [], bindings = new Map<string, string>()
 let app: ElectronApplication | undefined, page: Page, fixture = '', project = '', savedClipboard: ClipboardSnapshot | undefined
@@ -38,7 +39,23 @@ const server = createServer((request, response) => { void (async () => {
   response.setHeader('content-type', 'application/json')
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
   const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
-  const bytes = Buffer.concat(chunks), parsed: unknown = bytes.length ? JSON.parse(bytes.toString('utf8')) : {}, input = isRecord(parsed) ? parsed : {}
+  const bytes = Buffer.concat(chunks)
+  if (path === '/api/v1/workspace/upload' && request.method === 'POST') {
+    const form = await new Request('http://fixture/upload', {
+      method: 'POST',
+      headers: { 'content-type': String(request.headers['content-type'] ?? '') },
+      body: Uint8Array.from(bytes)
+    }).formData()
+    const blob = form.get('file'), id = form.get('sessionId'), candidate = form.get('path')
+    if (!blob || typeof blob === 'string' || typeof id !== 'string' || typeof candidate !== 'string') throw new Error('Invalid scratch image upload')
+    const directory = sessionRoot(id), target = inside(directory, candidate)
+    if (!/^work-home-[a-z0-9-]+$/i.test(id) || directory === project) throw new Error('Invalid scratch image write')
+    const uploaded = Buffer.from(await blob.arrayBuffer())
+    mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, uploaded)
+    fileWrites.push({ sessionId: id, path: candidate, root: directory })
+    response.end(envelope({ path: candidate, size: uploaded.length })); return
+  }
+  const parsed: unknown = bytes.length ? JSON.parse(bytes.toString('utf8')) : {}, input = isRecord(parsed) ? parsed : {}
   if (['/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/browser/hosts', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/cron/capabilities'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
@@ -53,9 +70,17 @@ const server = createServer((request, response) => { void (async () => {
     mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, Buffer.from(input.content, 'base64'))
     fileWrites.push({ sessionId: id, path: candidate, root: directory }); response.end(envelope({ path: target })); return
   }
+  if (path === '/api/v1/workspace/file/download') {
+    const directory = sessionRoot(owner), candidate = url.searchParams.get('path') ?? ''
+    if (request.method !== 'GET' || isAbsolute(candidate) || url.searchParams.get('expectedRoot') !== directory || url.searchParams.get('bindingEpoch') !== `local-preview-${owner}`) throw new Error('Original download did not pin the session binding')
+    downloads.push({ sessionId: owner, path: candidate, root: directory })
+    const data = readFileSync(inside(directory, candidate))
+    response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': data.length }).end(data); return
+  }
   if (path === '/api/v1/workspace/file/content' || path === '/api/v1/workspace/file/info') {
     const directory = sessionRoot(owner), candidate = url.searchParams.get('path') ?? '', target = inside(directory, candidate)
-    contentReads.push({ sessionId: owner, path: candidate, root: directory })
+    const reads = path.endsWith('/info') ? infoReads : contentReads
+    reads.push({ sessionId: owner, path: candidate, root: directory })
     if (!existsSync(target)) { missingReads.push(target); response.writeHead(404).end(JSON.stringify({ code: 404, message: 'File not found in session scratch', data: null })); return }
     const data = readFileSync(target)
     response.end(envelope(path.endsWith('/info') ? { workspacePath: target, size: data.length, isDirectory: false }
@@ -248,7 +273,7 @@ http.createServer((req, res) => {
     await page.reload(); await expect(thumbnail()).toHaveJSProperty('naturalWidth', 96)
     await expectInlineImage(composer(), 96)
     expect((await home()).homeAttachments[0]).toEqual(localFile); await inspectPreview(96, 64); await inspectInlinePreview(96, 64, [207, 66, 66, 255])
-    expect(contentReads.filter(read => read.sessionId === homeId)).toEqual([])
+    expect([...infoReads, ...contentReads, ...downloads].filter(read => read.sessionId === homeId)).toEqual([])
     expect(fileWrites).toEqual([]); expect(bindings.has(homeId)).toBe(false)
     const screenshot = info.outputPath('selected-local-project-restored.png'); await page.screenshot({ path: screenshot, animations: 'disabled' })
     await info.attach('本地项目图片刷新恢复', { path: screenshot, contentType: 'image/png' })
@@ -262,9 +287,12 @@ http.createServer((req, res) => {
     const scratchBytes = readFileSync(scratchPath)
     expect(scratchBytes.readUInt32BE(16)).toBe(72); expect(scratchBytes.readUInt32BE(20)).toBe(48)
     expect(existsSync(inside(project, scratchFile.path))).toBe(false); expect(readFileSync(localPath).equals(localBytes)).toBe(true)
-    await inspectPreview(72, 48); await inspectPicker(72)
-    expect(fileWrites).toEqual([{ sessionId: scratchSessionId, path: scratchFile.path, root: scratch(scratchSessionId) }])
-    expect(contentReads.some(read => read.sessionId === scratchSessionId && read.path === scratchFile.path && read.root === scratch(scratchSessionId))).toBe(true)
+    const beforeOriginal = contentReads.length, beforeDownloads = downloads.length
+    await inspectPreview(72, 48)
+    const scratchRead = { sessionId: scratchSessionId, path: scratchFile.path, root: scratch(scratchSessionId) }
+    expect(downloads.slice(beforeDownloads)).toEqual([scratchRead]); expect(contentReads).toHaveLength(beforeOriginal)
+    await inspectPicker(72)
+    expect(fileWrites).toEqual([scratchRead])
     expect(directories.filter(item => item.sessionId === scratchSessionId).every(item => item.root === scratch(scratchSessionId))).toBe(true)
     await page.reload(); await expect(thumbnail()).toHaveJSProperty('naturalWidth', 72); await expectInlineImage(composer(), 72); await inspectPreview(72, 48)
     await inspectInlinePreview(72, 48, [36, 95, 216, 255])

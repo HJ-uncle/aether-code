@@ -2,8 +2,9 @@
  * Run only this spec: no real accounts, engine process, Electron, export UI or working-directory files. */
 import { test, expect } from '@playwright/test'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
-import { CanvasBoard, sessionCanvasBoard, forgetCanvasBoard, canvasStorageKey, fitCamera, centerCamera, zoomCamera, summarizeCanvasNodes, MIN_ZOOM, MAX_ZOOM, MAX_CANVAS_NODES, type CanvasNode } from '../src/renderer/src/features/canvas/canvas-board'
-import { canvasCardView, canvasCardViews, canvasLod } from '../src/renderer/src/features/canvas/canvas-viewport'
+import { CanvasBoard, CanvasPublicationHistory, sessionCanvasBoard, forgetCanvasBoard, canvasStorageKey, fitCamera, centerCamera, zoomCamera, summarizeCanvasNodes, MIN_ZOOM, MAX_ZOOM, MAX_CANVAS_NODES, type CanvasNode } from '../src/renderer/src/features/canvas/canvas-board'
+import { canvasCardView, canvasCardViews, canvasEdgeVisible, canvasLod, canvasVisibleLinks } from '../src/renderer/src/features/canvas/canvas-viewport'
+import { canvasInspectorPosition } from '../src/renderer/src/features/canvas/CanvasPromptInspector'
 
 class MemoryStorage implements Storage {
   private readonly values = new Map<string, string>()
@@ -316,3 +317,78 @@ test('画布内容摘要按空态、生成中、单一类型与混合内容生�
   expect(summarizeCanvasNodes([runningImageFrame, runningMediaFrame, imageNode]).label).toBe('2 生成中 · 1 项')
 })
 
+test('视口连线裁剪只保留与视口及 overscan 相交的连线，并正确保留跨视口长连线', () => {
+  const camera = { x: 0, y: 0, zoom: 1 }
+  const viewport = { width: 1000, height: 800 }
+  const inView = { from: { x: 100, y: 100, width: 200, height: 200 }, to: { x: 400, y: 100, width: 200, height: 200 }, id: 'in' }
+  // Both endpoints lie outside the viewport + overscan on opposite sides, so the bounding box crosses the viewport.
+  const spanning = { from: { x: -800, y: 200, width: 100, height: 100 }, to: { x: 1800, y: 200, width: 100, height: 100 }, id: 'span' }
+  const farRight = { from: { x: 2000, y: 100, width: 200, height: 200 }, to: { x: 2400, y: 100, width: 200, height: 200 }, id: 'far-right' }
+  const farBelow = { from: { x: 100, y: 2000, width: 200, height: 200 }, to: { x: 400, y: 2200, width: 200, height: 200 }, id: 'far-below' }
+
+  expect(canvasEdgeVisible(inView.from, inView.to, camera, viewport, 200)).toBe(true)
+  expect(canvasEdgeVisible(spanning.from, spanning.to, camera, viewport, 200)).toBe(true)
+  expect(canvasEdgeVisible(farRight.from, farRight.to, camera, viewport, 200)).toBe(false)
+  expect(canvasEdgeVisible(farBelow.from, farBelow.to, camera, viewport, 200)).toBe(false)
+  expect(canvasVisibleLinks([inView, spanning, farRight, farBelow], camera, viewport, 200).map(l => l.id)).toEqual(['in', 'span'])
+  // Zero-sized viewport falls back to keeping all links.
+  expect(canvasVisibleLinks([inView, farRight], camera, { width: 0, height: 0 }, 200)).toHaveLength(2)
+})
+
+test('详情面板采用下方或覆盖布局时都给缩放工具留出空间', () => {
+  const size = { width: 600, height: 840 }, toolbarTop = size.height - 14 - 38
+  for (const anchor of [
+    { x: 30, y: 110, width: 272, height: 215 },
+    { x: -40, y: 100, width: 680, height: 760 }
+  ]) {
+    const position = canvasInspectorPosition(anchor, size.width, size.height)
+    expect(position).toBeDefined()
+    const top = position!.top ?? size.height - position!.bottom! - position!.maxHeight
+    expect(top + position!.maxHeight).toBeLessThanOrEqual(toolbarTop)
+    expect(position!.maxHeight).toBeGreaterThanOrEqual(64)
+  }
+})
+
+test('图片提示词在下方不足时切换到更宽裕的上方，并避开画布工具', () => {
+  const anchor = { x: 200, y: 360, width: 300, height: 210 }
+  expect(canvasInspectorPosition(anchor, 900, 840, 0, undefined, true)).toMatchObject({ bottom: 490, maxHeight: 284 })
+  expect(canvasInspectorPosition(anchor, 900, 1050, 0, undefined, true)).toMatchObject({ top: 580, maxHeight: 416 })
+  const overlapped = canvasInspectorPosition({ x: 0, y: 40, width: 250, height: 140 }, 900, 840, 0, undefined, true)
+  const top = overlapped!.top ?? 840 - overlapped!.bottom! - overlapped!.maxHeight
+  expect(top).toBeGreaterThanOrEqual(66)
+})
+
+test('syncPublications 对等价成果不触发重复发布与落盘，自动镜头调整防抖落盘', () => {
+  class CountingStorage extends MemoryStorage {
+    writes = 0
+    override setItem(key: string, value: string): void { this.writes++; super.setItem(key, value) }
+  }
+  const storage = new CountingStorage(), board = new CanvasBoard(storage, source, session)
+  const history = new CanvasPublicationHistory(session)
+  const first = publication('sync-a')
+  first.result = { ...first.result, presentation: 'generated-image', publishedAt: 100, items: [first.item] }
+  let notifications = 0
+  const unsubscribe = board.subscribe(() => { notifications++ })
+
+  history.observe([{ id: first.result.assistantMessageId, finalResult: first.result }])
+  board.syncPublications(history)
+  const afterFirstWrites = storage.writes
+  const afterFirstNotifications = notifications
+  expect(board.snapshot().nodes).toHaveLength(1)
+
+  // Equivalent cloned publication must not emit or rewrite storage.
+  history.observe([{ id: first.result.assistantMessageId, finalResult: structuredClone(first.result) }])
+  board.syncPublications(history)
+  expect(notifications).toBe(afterFirstNotifications)
+  expect(storage.writes).toBe(afterFirstWrites)
+
+  // Automatic camera update (manual = true) defers storage write until flush().
+  const beforeAutoCamera = storage.writes
+  board.setCamera({ x: 120, y: 80, zoom: 0.9 }, true)
+  expect(storage.writes).toBe(beforeAutoCamera)
+  expect(board.snapshot().camera).toEqual({ x: 120, y: 80, zoom: 0.9 })
+  board.flush()
+  expect(storage.writes).toBe(beforeAutoCamera + 1)
+
+  unsubscribe()
+})

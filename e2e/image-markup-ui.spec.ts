@@ -19,6 +19,9 @@ const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const sessionId = 'work-image-markup', title = '图片标注真实像素验证', token = 'image-markup-token', modelId = 'image-markup-model'
 const workspaceRoot = '/remote/image-markup', userImagePath = `${ATTACHMENTS_DIRECTORY}/original-user-image.png`
 const duplicateImagePath = `${ATTACHMENTS_DIRECTORY}/duplicate-user-image.png`
+const markdownPath = 'images/markdown-original.png'
+const downloads: string[] = [], contentReads: string[] = []
+let downloadMode: 'binary' | 'missing-route' | 'denied' | 'missing-file' | 'stale-binding' = 'binary', showMarkdown = false
 const now = Date.now() - 10_000, imageWidth = 800, imageHeight = 600
 const run: RootRun = { schemaVersion: 1, runId: 'markup-root', sessionId, turnId: 'markup-turn', userMessageId: 'markup-user',
   assistantMessageId: 'markup-answer', seq: 1, version: 2, status: 'succeeded', modelId, pending: [], workspacePaths: [workspaceRoot],
@@ -56,7 +59,7 @@ function history(id: string): EngineHistoryRow[] {
           fileVersion: { path: render.path, expectedHash: `sha256:${'a'.repeat(64)}`,
             encoding: 'binary-or-non-utf8', lineEnding: 'none', utf8Bom: false } }), metadata: { ...metadata, success: true } }
     ]),
-    { id: run.assistantMessageId, role: 'assistant', content: '图片已准备好，可继续标注。', createdAt: now + 20, conversationId: run.turnId, metadata }
+    { id: run.assistantMessageId, role: 'assistant', content: showMarkdown ? `![正文样图](${markdownPath})` : '图片已准备好，可继续标注。', createdAt: now + 20, conversationId: run.turnId, metadata }
   ]
 }
 
@@ -73,9 +76,24 @@ const server = createServer((request, response) => { void (async () => {
     const file: UploadedFile = { sessionId: session, path: relative, bytes: Buffer.from(await blob.arrayBuffer()), type: blob.type }
     uploads.push(file); files.set(relative, file); response.end(envelope({ path: relative, size: file.bytes.length })); return
   }
+  if (path === '/api/v1/workspace/file/download') {
+    const relative = url.searchParams.get('path') ?? '', file = files.get(relative)
+    if (!file || owner !== sessionId || request.method !== 'GET' || url.searchParams.get('expectedRoot') !== workspaceRoot || url.searchParams.get('bindingEpoch') !== 'markup-binding') throw new Error('Unpinned image download')
+    downloads.push(relative)
+    if (downloadMode === 'missing-route') { response.writeHead(404).end(JSON.stringify({ statusCode: 404, error: 'Not Found', message: `Route GET:${url.pathname}${url.search} not found` })); return }
+    if (downloadMode === 'denied') { response.writeHead(403).end(envelope(null)); return }
+    if (downloadMode === 'missing-file') { response.writeHead(404).end(JSON.stringify({ code: 40400, message: 'File not found' })); return }
+    if (downloadMode === 'stale-binding') { response.writeHead(409).end(envelope(null)); return }
+    response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': file.bytes.length }).end(file.bytes); return
+  }
   if (path === '/api/v1/workspace/file/info' || path === '/api/v1/workspace/file/content') {
     const relative = (url.searchParams.get('path') ?? '').replace(`${workspaceRoot}/`, ''), file = files.get(relative)
     if (!file || owner !== sessionId) throw new Error(`Unexpected image read ${owner}/${relative}`)
+    if (path.endsWith('/content')) {
+      contentReads.push(relative)
+      if (downloadMode === 'missing-route' && relative === markdownPath &&
+          (url.searchParams.get('expectedRoot') !== workspaceRoot || url.searchParams.get('bindingEpoch') !== 'markup-binding')) throw new Error('Legacy original read did not pin the workspace')
+    }
     response.end(envelope(path.endsWith('/info') ? { workspacePath: `${workspaceRoot}/${relative}`, size: file.bytes.length, isDirectory: false }
       : { content: file.bytes.toString('base64'), isBinary: true, totalSize: file.bytes.length, root: workspaceRoot, bindingEpoch: 'markup-binding' })); return
   }
@@ -368,6 +386,7 @@ test.describe.serial('图片标注与真实导出', () => {
     originalBytes = Buffer.from(imageDataUrl.split(',')[1], 'base64')
     files.set(userImagePath, { sessionId, path: userImagePath, bytes: originalBytes, type: 'image/png' })
     files.set(duplicateImagePath, { sessionId, path: duplicateImagePath, bytes: originalBytes, type: 'image/png' })
+    files.set(markdownPath, { sessionId, path: markdownPath, bytes: originalBytes, type: 'image/png' })
   })
   test.beforeEach(async () => { await seedTask() })
   test.afterEach(async ({}, info) => {
@@ -733,9 +752,10 @@ test.describe.serial('图片标注与真实导出', () => {
   })
 
   test('历史图片引用生成新PNG附件，待发附件应用编辑替换原条目', async () => {
-    const before = uploads.length
+    const before = uploads.length, beforeReads = downloads.length
     await work().locator('.work-message--user .attach-chip__image-btn').first().click()
-    await readyEditor(); await setInk(); await draw('画笔', [80, 100], [240, 100])
+    await readyEditor(); expect(downloads.slice(beforeReads)).toEqual([userImagePath])
+    await setInk(); await draw('画笔', [80, 100], [240, 100])
     await expect(editor().getByRole('button', { name: '应用编辑', exact: true })).toHaveCount(0)
     await editor().getByRole('button', { name: '引用到会话', exact: true }).click()
     await expect(editor()).toHaveCount(0); await expect.poll(() => uploads.length).toBe(before + 1)
@@ -752,6 +772,36 @@ test.describe.serial('图片标注与真实导出', () => {
     const applied = uploads[before + 1]; expect(applied.path).not.toBe(reference.path)
     expect((await inspectPng(`data:image/png;base64,${applied.bytes.toString('base64')}`, [[160, 100], [375, 200]])).pixels).toEqual([[225, 29, 72, 255], [225, 29, 72, 255]])
     expect(files.get(userImagePath)!.bytes.equals(originalBytes)).toBe(true)
+  })
+
+  test('正文工作区图片只在放大时下载原图，只有缺少下载路由才兼容旧引擎', async () => {
+    showMarkdown = true
+    try {
+      await seedTask()
+      const button = work().getByRole('button', { name: '放大查看 正文样图', exact: true })
+      const thumb = button.locator('img[data-image-quality="thumbnail"]')
+      await expect(thumb).toHaveJSProperty('naturalWidth', 512)
+      expect(downloads.filter(path => path === markdownPath)).toHaveLength(0)
+      for (const mode of ['binary', 'denied', 'missing-file', 'stale-binding', 'missing-route'] as const) {
+        downloadMode = mode
+        const before = downloads.length, beforeContent = contentReads.filter(path => path === markdownPath).length
+        await button.click()
+        if (mode === 'binary' || mode === 'missing-route') {
+          await readyEditor()
+          const original = editor().locator('.image-editor__surface > img')
+          await expect(original).toHaveAttribute('src', /^blob:/)
+          await expect(original).toHaveJSProperty('naturalWidth', imageWidth)
+          await expect(original).toHaveJSProperty('naturalHeight', imageHeight)
+        } else {
+          await expect(editor().getByRole('alert')).toBeVisible()
+          await expect(editor().getByRole('button', { name: '复制图片', exact: true })).toBeDisabled()
+          await expect(editor().locator('.image-editor__surface > img')).toHaveCount(0)
+        }
+        expect(downloads.slice(before)).toEqual([markdownPath])
+        expect(contentReads.filter(path => path === markdownPath)).toHaveLength(beforeContent + (mode === 'missing-route' ? 1 : 0))
+        await closeEditor()
+      }
+    } finally { showMarkdown = false; downloadMode = 'binary' }
   })
 
   test('标注新版与同身份历史原图可同时引用，附件栏只保留新版且缩略图拖拽可撤销', async ({}, info) => {

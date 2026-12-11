@@ -1,4 +1,5 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { formatMaterialBindingsForDisplay } from '@shared/project-material-contract'
 import { Icon, ResourceIcon } from '@renderer/ui/icons'
 import { ToolkitIcon } from './toolkit-icons'
 import { agentReferenceIcon } from './agent-mention-icon'
@@ -12,29 +13,36 @@ import {
   userMessageText,
   type Mention
 } from './mention-context'
+import type { ChatAttachment } from '@renderer/core/engine/useChat'
+import { useAttachmentImageSrc } from './AttachmentChip'
+import './attachment-references.css'
 
 const USER_COLLAPSED_LINES = 8
 
 /** User-facing refs are restored by their persisted ranges, never by matching
  * display names. Both modes must hide snapshots and protocol metadata. */
-export const UserMessageContent = memo(function UserMessageContent({ content, collapsible = true, onOpenMention }: {
+export const UserMessageContent = memo(function UserMessageContent({ content, collapsible = true, onOpenMention, imageAttachment, attachmentRoot, attachmentSessionId }: {
   content: string
   collapsible?: boolean
   onOpenMention?: (mention: Mention) => void
+  imageAttachment?: (mention: Mention) => ChatAttachment | undefined
+  attachmentRoot?: string | null
+  attachmentSessionId?: string
 }): JSX.Element {
   const segments = useMemo(() => {
     const { body, refs } = parseMentionContent(content)
     if (!refs.length) return [{ text: userMessageText(content), ref: null }]
-    const out: { text: string; ref: Mention | null }[] = []
+    const out: { text: string; ref: Mention | null; image?: ChatAttachment }[] = []
     let cursor = 0
     for (const ref of refs) {
       if (ref.s > cursor) out.push({ text: body.slice(cursor, ref.s), ref: null })
-      out.push({ text: ref.d, ref: refToMention(ref, contentFromBody(body, ref)) })
+      const mention = refToMention(ref, contentFromBody(body, ref))
+      out.push({ text: ref.d, ref: mention, image: imageAttachment?.(mention) })
       cursor = ref.e
     }
-    if (cursor < body.length) out.push({ text: body.slice(cursor), ref: null })
+    if (cursor < body.length) out.push({ text: formatMaterialBindingsForDisplay(body.slice(cursor)), ref: null })
     return out
-  }, [content])
+  }, [content, imageAttachment])
 
   const contentRef = useRef<HTMLDivElement>(null)
   const contentId = `user-message-content-${useId().replace(/:/g, '')}`
@@ -88,6 +96,8 @@ export const UserMessageContent = memo(function UserMessageContent({ content, co
                 onOpenMention(segment.ref!)
               } : undefined}
             >
+              {segment.image ? <UserMessageImageThumbnail
+                file={segment.image} root={attachmentRoot ?? null} sessionId={attachmentSessionId} /> : null}
               {segment.ref.source === 'conversation' ? <Icon name="chat-outline" size={14} className="mention-chip__icon" /> : null}
               {segment.ref.source === 'agent' ? <Icon name={agentReferenceIcon(segment.ref.path)} size={16} className="mention-chip__icon mention-chip__icon--agent" /> : null}
               {segment.ref.source === 'toolkit' ? <ToolkitIcon id={segment.ref.path} size={16} className="mention-chip__icon mention-chip__icon--toolkit" /> : null}
@@ -114,3 +124,10 @@ export const UserMessageContent = memo(function UserMessageContent({ content, co
     </>
   )
 })
+
+function UserMessageImageThumbnail({ file, root, sessionId }: {
+  file: ChatAttachment; root: string | null; sessionId?: string
+}): JSX.Element | null {
+  const src = useAttachmentImageSrc(root, file, sessionId)
+  return src ? <img className="mention-chip__image" src={src} alt="" /> : null
+}

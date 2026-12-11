@@ -134,6 +134,13 @@
     .mention-ref-picker,
     .attachment-ref-picker,
     .work-agent-picker,
+    .session-canvas__prompt,
+    .session-canvas__tools,
+    .session-canvas__selection-bar,
+    .session-canvas__zoom,
+    .session-canvas__audio-actions,
+    .session-canvas__save-error,
+    .image-editor__dock,
     .ui-surface--floating
   ),
 :root[data-visual-effects='solid']
@@ -172,6 +179,13 @@
     .mention-ref-picker,
     .attachment-ref-picker,
     .work-agent-picker,
+    .session-canvas__prompt,
+    .session-canvas__tools,
+    .session-canvas__selection-bar,
+    .session-canvas__zoom,
+    .session-canvas__audio-actions,
+    .session-canvas__save-error,
+    .image-editor__dock,
     .ui-surface--floating
   ) {
   backdrop-filter: none !important;
@@ -219,6 +233,13 @@
       .mention-ref-picker,
       .attachment-ref-picker,
       .work-agent-picker,
+      .session-canvas__prompt,
+      .session-canvas__tools,
+      .session-canvas__selection-bar,
+      .session-canvas__zoom,
+      .session-canvas__audio-actions,
+      .session-canvas__save-error,
+      .image-editor__dock,
       .ui-surface--floating
     ) {
     backdrop-filter: none !important;

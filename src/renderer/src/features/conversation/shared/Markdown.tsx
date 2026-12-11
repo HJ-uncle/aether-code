@@ -1,6 +1,7 @@
-import { createContext, memo, useContext, useMemo, type JSX } from 'react'
+import { createContext, memo, useContext, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Marked, type Token, type Tokens } from 'marked'
 import hljs from 'highlight.js'
+import { ContextMenu } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import { openArtifactFromChat, openFileFromChat } from './open-file'
 import { useApp } from '@renderer/core/app-context'
@@ -8,6 +9,7 @@ import { toast } from '@renderer/core/toast'
 import { classifyChatLink, type ChatFileContext } from './chat-link'
 import { IDLE_STREAM_REVEAL, revealText, tokenSources, useStreamReveal, type SourceRange, type StreamReveal } from './stream-reveal'
 import { ChatImage } from './ChatImage'
+import { openBrowser } from '@renderer/features/browser/browser-store'
 
 /** Nested Markdown links inherit their message's workspace instead of the active editor's. */
 const FileContext = createContext<ChatFileContext | undefined>(undefined)
@@ -134,7 +136,45 @@ function ChatLink({ token, prefix, source, reveal }: { token: Tokens.Link; prefi
       void openFileFromChat(href, context).catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
     }}>{label}</a>
   }
+  if (/^https?:/i.test(href)) return <ChatWebLink href={href} title={token.title ?? undefined}>{label}</ChatWebLink>
   return <a href={href} title={token.title ?? undefined} target="_blank" rel="noreferrer noopener">{label}</a>
+}
+
+function ChatWebLink({ href, title, children }: { href: string; title?: string; children: ReactNode }): JSX.Element {
+  const nextMenu = useRef(0)
+  const [menu, setMenu] = useState<{ id: number; x: number; y: number; anchor: HTMLAnchorElement } | null>(null)
+  const openMenu = (anchor: HTMLAnchorElement, point?: { x: number; y: number }): void => {
+    const bounds = anchor.getBoundingClientRect()
+    setMenu({ id: ++nextMenu.current, anchor, x: point?.x ?? bounds.left, y: point?.y ?? bounds.bottom })
+  }
+  const openInAether = (): void => {
+    void openBrowser(href, { reuse: true }).catch(error => toast.error(`打开网页失败：${error instanceof Error ? error.message : String(error)}`))
+  }
+  return <>
+    <a href={href} title={title} onClick={event => {
+      if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+      event.preventDefault()
+      openInAether()
+    }} onContextMenu={event => {
+      event.preventDefault()
+      event.stopPropagation()
+      const fromKeyboard = event.detail === 0 && event.clientX === 0 && event.clientY === 0
+      openMenu(event.currentTarget, fromKeyboard ? undefined : { x: event.clientX, y: event.clientY })
+    }} onKeyDown={event => {
+      if (event.nativeEvent.isComposing || !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return
+      event.preventDefault()
+      event.stopPropagation()
+      openMenu(event.currentTarget)
+    }}>{children}</a>
+    {menu && <ContextMenu key={menu.id} x={menu.x} y={menu.y} anchor={menu.anchor} ariaLabel="网页链接打开方式"
+      onClose={() => setMenu(current => current?.id === menu.id ? null : current)}
+      items={[
+        { id: 'aether', label: '打开', onSelect: openInAether },
+        { id: 'system', label: '在系统默认浏览器中打开', onSelect: () => {
+          void window.aether.browser.openInSystemBrowser(href).catch(error => toast.error(`无法在系统浏览器中打开：${error instanceof Error ? error.message : String(error)}`))
+        } }
+      ]} />}
+  </>
 }
 
 function InlineCode({ text, prefix, source, reveal }: { text: string; prefix: string; source?: SourceRange; reveal: StreamReveal }): JSX.Element {

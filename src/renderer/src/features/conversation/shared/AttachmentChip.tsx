@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
-import { readFile, readSessionFile } from '@renderer/core/workspace/fs-client'
-import { fileContentBytes } from '@renderer/core/workspace/file-content-bytes'
+import { readFile, readSessionFile, readWorkspaceImageFile } from '@renderer/core/workspace/fs-client'
 import { readWorkspaceImageThumbnail } from '@renderer/core/engine/client'
 import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
@@ -27,14 +26,35 @@ interface CachedAttachmentThumb {
   height: number
 }
 
+interface InflightAttachmentThumb {
+  promise: Promise<CachedAttachmentThumb>
+  waiters: number
+  controller: AbortController
+}
+
 const ATTACHMENT_THUMB_COUNT = 200
 const ATTACHMENT_THUMB_BYTES = 32 * 1024 * 1024
 const attachmentThumbCache = new Map<string, CachedAttachmentThumb>()
-const attachmentThumbInflight = new Map<string, Promise<CachedAttachmentThumb>>()
+const attachmentThumbInflight = new Map<string, InflightAttachmentThumb>()
 let attachmentThumbBytes = 0
 let attachmentThumbSource = -1
 let attachmentThumbReads = 0
 const attachmentThumbQueue = new Set<() => void>()
+
+function attachmentThumbKey(source: number, root: string | null, file: Pick<ChatAttachment, 'path' | 'type'>, sessionId?: string): string {
+  return JSON.stringify([source, root, sessionId, file.path, file.type])
+}
+
+/** Synchronously peek an already-cached thumbnail data URL without triggering IPC. */
+export function peekAttachmentImageThumbnail(
+  root: string | null,
+  file: Pick<ChatAttachment, 'path' | 'type'>,
+  sessionId?: string
+): string | null {
+  const source = getEngineSource()
+  if (attachmentThumbSource !== source) return null
+  return attachmentThumbCache.get(attachmentThumbKey(source, root, file, sessionId))?.src ?? null
+}
 
 function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
   const parts: string[] = []
@@ -101,7 +121,7 @@ async function loadAttachmentThumb(
   let pending = attachmentThumbInflight.get(key)
   if (!pending) {
     const taskController = new AbortController()
-    pending = withAttachmentThumbSlot(taskController.signal, async () => {
+    const promise = withAttachmentThumbSlot(taskController.signal, async () => {
       const targetPath = sessionId ? file.path : (resolveChatPath(file.path, root)?.filePath ?? file.path)
       const loaded = await readWorkspaceImageThumbnail({
         sessionId,
@@ -122,26 +142,47 @@ async function loadAttachmentThumb(
       }
       return entry
     })
-    attachmentThumbInflight.set(key, pending)
+    const inflight: InflightAttachmentThumb = { promise, waiters: 0, controller: taskController }
+    attachmentThumbInflight.set(key, inflight)
     const clearPending = (): void => {
-      if (attachmentThumbInflight.get(key) === pending) attachmentThumbInflight.delete(key)
+      if (attachmentThumbInflight.get(key) === inflight) attachmentThumbInflight.delete(key)
     }
-    pending.then(clearPending, clearPending)
+    promise.then(clearPending, clearPending)
+    pending = inflight
   }
+  const activePending = pending
   return await new Promise<CachedAttachmentThumb>((resolve, reject) => {
-    const onAbort = (): void => reject(signal.reason)
+    let settled = false
+    const onAbort = (): void => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      activePending.waiters--
+      if (activePending.waiters <= 0 && attachmentThumbInflight.get(key) === activePending) {
+        activePending.controller.abort()
+        attachmentThumbInflight.delete(key)
+      }
+      reject(signal.reason)
+    }
     if (signal.aborted) {
-      onAbort()
+      reject(signal.reason)
       return
     }
+    activePending.waiters++
     signal.addEventListener('abort', onAbort, { once: true })
-    pending!.then(
+    activePending.promise.then(
       value => {
+        if (settled) return
+        settled = true
         signal.removeEventListener('abort', onAbort)
+        activePending.waiters--
         resolve(value)
       },
       error => {
+        if (settled) return
+        settled = true
         signal.removeEventListener('abort', onAbort)
+        activePending.waiters--
         reject(error)
       }
     )
@@ -158,7 +199,7 @@ export function useAttachmentImageThumbnail(
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
   const [attempt, setAttempt] = useState(0)
-  const key = JSON.stringify([source, root, sessionId, file.path, file.type])
+  const key = attachmentThumbKey(source, root, file, sessionId)
   const identity = JSON.stringify([key, ready, attempt])
   const [loaded, setLoaded] = useState<{ identity: string; src: string | null; error?: string } | null>(null)
   const canLoad = enabled && isImageAttachment(file) && Boolean(root || sessionId) && (!sessionId || ready)
@@ -223,37 +264,64 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
   const identity = JSON.stringify([source, ready, root, sessionId, file.path, file.type, attempt])
   const [loaded, setLoaded] = useState<{ identity: string; src: string | null; bytes?: ArrayBuffer; text: string | null; error?: string } | null>(null)
   const textRef = useRef<HTMLPreElement>(null)
+  const placeholderSrc = isImage && !initialSrc ? peekAttachmentImageThumbnail(root, file, sessionId) : null
   useEffect(() => {
     let active = true
+    let objectUrl: string | null = null
     if (isImage && initialSrc && !file.sourceImage && !file.sourceAttachment) return
     if (!root && !sessionId) return
     if (sessionId && !ready) return
-    const request = sessionId ? readSessionFile(sessionId, file.path, root) : readFile(resolveChatPath(file.path, root)?.filePath ?? file.path)
+    const request = isImage ? readWorkspaceImageFile(sessionId, file.path, root)
+      : sessionId ? readSessionFile(sessionId, file.path, root) : readFile(resolveChatPath(file.path, root)?.filePath ?? file.path)
     void request.then(result => {
-      if (active) setLoaded({ identity, src: result.base64 ? `data:${file.type};base64,${result.base64}` : null,
-        bytes: isImage && (result.bytes || result.base64) ? fileContentBytes(result).slice().buffer : undefined,
-        error: isImage && !result.base64 ? '图片内容无法读取' : undefined,
-        text: result.truncated ? `${result.content}\n\n…（内容过长已截断）` : result.content })
-    }).catch(() => { if (active) setLoaded({ identity, src: null, text: '（读取失败）', error: '原图读取失败，请重试' }) })
-    return () => { active = false }
-  }, [root, sessionId, file.path, file.type, file.sourceImage, file.sourceAttachment, isImage, initialSrc, identity, ready])
+      if (!active || source !== getEngineSource()) return
+      if (isImage) {
+        const buffer = result.bytes
+        if (!buffer?.byteLength) throw new Error('图片内容无法读取')
+        objectUrl = URL.createObjectURL(new Blob([buffer], { type: file.type || 'image/png' }))
+        const keepBytes = Boolean(file.sourceImage || file.sourceAttachment)
+        setLoaded({
+          identity,
+          src: objectUrl,
+          bytes: keepBytes ? buffer : undefined,
+          text: null
+        })
+        return
+      }
+      setLoaded({
+        identity,
+        src: null,
+        text: result.truncated ? `${result.content}\n\n…（内容过长已截断）` : result.content
+      })
+    }).catch(() => {
+      if (active && source === getEngineSource()) setLoaded({ identity, src: null, text: '（读取失败）', error: '原图读取失败，请重试' })
+    })
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [root, sessionId, file.path, file.type, file.sourceImage, file.sourceAttachment, isImage, initialSrc, identity, ready, source])
   const result = loaded?.identity === identity ? loaded : null
+  const resultBytes = result?.bytes
   const originalReference = useMemo(() => {
-    if (!isImage || !result?.bytes || (!file.sourceImage && !file.sourceAttachment)) return undefined
+    if (!isImage || !resultBytes || (!file.sourceImage && !file.sourceAttachment)) return undefined
     return {
-      bytes: result.bytes,
+      bytes: resultBytes,
       mimeType: file.type || 'image/png',
       ...(file.sourceImage ? { source: file.sourceImage } : {}),
       ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {})
     }
-  }, [isImage, result?.bytes, file.type, file.sourceImage, file.sourceAttachment])
+  }, [isImage, resultBytes, file.type, file.sourceImage, file.sourceAttachment])
   const { menu } = useDocumentContextMenu(textRef, { identity: file.path, path: file.path, root,
     active: !isImage && result?.text != null, getText: () => result?.text ?? '' })
   const index = images.findIndex(item => item.path === file.path)
   const title = images.length > 1 && index >= 0 ? `${file.name}（${index + 1} / ${images.length}）` : file.name
-  if (isImage) return <ImageViewerDialog src={initialSrc ?? result?.src ?? null} title={file.name} onClose={onClose}
+  const stableAssetKey = isImage && !initialSrc
+    ? JSON.stringify(['attachment', source, root ?? '', sessionId ?? '', file.path, attempt])
+    : undefined
+  if (isImage) return <ImageViewerDialog src={initialSrc ?? result?.src ?? null} placeholderSrc={placeholderSrc} title={file.name} onClose={onClose}
     positionLabel={images.length > 1 && index >= 0 ? `${index + 1} / ${images.length}` : undefined}
-    root={root} filePath={file.path} onApply={onApply} loadError={initialSrc ? undefined : result?.error}
+    root={root} filePath={file.path} immutableAssetKey={stableAssetKey} onApply={onApply} loadError={initialSrc ? undefined : result?.error}
     originalReference={originalReference}
     onRetry={initialSrc ? undefined : () => setAttempt(n => n + 1)}
     onPrevious={images.length > 1 ? () => { if (index > 0) onNavigate?.(images[index - 1]) } : undefined}

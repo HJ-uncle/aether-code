@@ -14,7 +14,8 @@ export interface QueueDispatchGateway extends TrustedQueueAuthority {
   envelope(scope: NextTurnQueueScope, draft: SessionQueueDraft): Promise<NextTurnQueueEnvelope>
   recoveryEnvelope?(scope: NextTurnQueueScope, target: QueueContinuationTarget): Promise<NextTurnQueueEnvelope>
   editDraft(envelope: NextTurnQueueEnvelope, draft: SessionQueueDraft['draft'], scope?: NextTurnQueueScope): NextTurnQueueEnvelope | Promise<NextTurnQueueEnvelope>
-  submit(scope: NextTurnQueueScope, wireBody: string, signal: AbortSignal): Promise<void>
+  /** A material retry verifies the main-owned attachment receipts without regenerating any part of the wire body. */
+  submit(scope: NextTurnQueueScope, wireBody: string, signal: AbortSignal, envelope?: NextTurnQueueEnvelope): Promise<void>
   receipt(scope: NextTurnQueueScope, entry: Exclude<NextTurnQueueState['entries'][number], { phase: 'pending' }>): Promise<ExactAdmission>
 }
 interface Job { capability: QueueOwnerCapability; scope: NextTurnQueueScope; busy?: Promise<void>; error?: string; active: boolean; evictable: boolean; evictionRetryAt?: number; revision: number }
@@ -331,7 +332,7 @@ export class NextTurnDispatcher {
             return
           }
           // No preparation, new key, or changed predecessor occurs on an exact absent retry.
-          await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, entry.frozen), this.controller.signal)
+          await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, entry.frozen), this.controller.signal, entry.envelope)
           exact = await this.gateway.receipt(job.scope, entry)
           if (exact.status === 'absent') throw new NextTurnQueueError('AUTHORITY', '重试后仍未取得接纳回执；未继续发送')
         }
@@ -376,7 +377,7 @@ export class NextTurnDispatcher {
       const claimed = state.entries.find(item => item.id === entry?.id)
       if (!claimed || claimed.phase !== 'dispatching') throw new NextTurnQueueError('CONFLICT', 'Dispatch claim was not committed')
       try {
-        await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, frozen), this.controller.signal)
+        await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, frozen), this.controller.signal, claimed.envelope)
         const exact = await this.gateway.receipt(job.scope, claimed)
         if (exact.status !== 'accepted') throw new NextTurnQueueError('AUTHORITY', '接纳回执尚未确认；核对后可重试')
         await update({ kind: 'accepted', id: entry.id, receipt: exact.receipt,
@@ -387,7 +388,8 @@ export class NextTurnDispatcher {
         const reason = error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知'
         // Only a new claim that did not reach POST can be edited again. An older
         // uncertain attempt still owns its exact wire body even when retry preparation fails.
-        await update({ kind: error instanceof QueueDispatchNotSentError && claimed.envelope.imageEditBase ? 'not-submitted' : 'admission-unknown',
+        const guarded = claimed.envelope.imageEditBase || claimed.envelope.attachments.some(file => file.material)
+        await update({ kind: error instanceof QueueDispatchNotSentError && guarded ? 'not-submitted' : 'admission-unknown',
           id: entry.id, reason, at: Date.now() })
         throw error
       }

@@ -138,7 +138,6 @@ export function ApplicationView(): JSX.Element {
   const conversationSelectionToggle = useRef<(() => void) | null>(null)
   const [conversationSelectMode, setConversationSelectMode] = useState(false)
   const [activitySelection, setActivitySelection] = useState<ActivitySelection | null>(null)
-  const activityRevealRevision = useRef(0)
   const acknowledgeActivityReveal = useCallback((request: ActivitySelection): void => {
     // Completed navigation must not replay when history rows mount again.
     setActivitySelection(previous => previous === request ? null : previous)
@@ -845,11 +844,6 @@ export function ApplicationView(): JSX.Element {
     set({ workspace: true, tab: 'home', pane: 'workspace' })
   }, [set])
   const setRatio = useCallback((ratio: number): void => set({ ratio }), [set])
-  const openActivity = useCallback((toolId: string): void => {
-    if (!task) return
-    setActivitySelection({ taskId: task.id, toolId, revision: ++activityRevealRevision.current })
-    set({ pane: 'conversation' })
-  }, [task?.id, set])
   const openChange = useCallback((change: EngineFileChange): void => {
     if (!task || (change.sessionId && change.sessionId !== task.id)) return
     openSessionArtifacts({ sessionId: task.id, changeId: change.id, path: change.path, view: 'operation' })
@@ -1053,7 +1047,7 @@ export function ApplicationView(): JSX.Element {
                       forkIndex={controller.forkIndex}
                       onOpenTask={openTask}
                     />
-                    <SessionRootStop key={task.id} controller={controller} />
+                    {!conversationActive ? <SessionRootStop key={task.id} controller={controller} /> : null}
                     <ResourceTabs
                       key={`${browserSource}:${task.id}`}
                       sessionId={task.id}
@@ -1096,7 +1090,6 @@ export function ApplicationView(): JSX.Element {
                   key={`${getEngineSource()}:${task.id}`}
                   controller={controller}
                   active={conversationActive}
-                  openActivity={openActivity}
                   activitySelection={activitySelection?.taskId === task.id ? activitySelection : null}
                   onActivityRevealed={acknowledgeActivityReveal}
                   messageReveal={messageReveal?.taskId === task.id ? messageReveal : null}

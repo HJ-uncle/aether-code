@@ -57,6 +57,10 @@ export class BrowserSurfaceOwnership {
       && presentationsMatch({ ...value, sessionId: value.sessionId ?? null }, this.currentPresentation()))
   }
 
+  currentOwner(): BrowserSurfaceOwner | undefined {
+    return this.owner ? { ...this.owner } : undefined
+  }
+
   currentPresentation(): BrowserTabPresentation | undefined {
     if (!this.owner) return undefined
     const { generation: _generation, ...value } = this.owner

@@ -150,8 +150,8 @@
   <p class="callout__title">网关模型的删除、恢复与密钥轮换方法</p>
   <ul>
     <li><strong>列表按钮差异</strong>：网关导入的模型在「设置 → 工作区 → 模型」列表中提供「测试连接」「删除」（媒体模型提供「设为默认」）；对话模型另有「编辑」，用于调整能力开关与运行参数，不改变网关地址，也<strong>不提供「更新密钥」</strong>。</li>
-    <li><strong>删除与恢复</strong>：点击「删除」仅从当前客户端列表隐藏该模型，<strong>不会</strong>删除引擎里已加密的网关密钥记录；再次点「导入网关」并重新勾选即可恢复显示。</li>
-    <li><strong>轮换密钥或更新请求头</strong>：再次点击「导入网关」，重新选择同 <code>key</code> 的配置文件，在弹窗中填入新的 API Key 或请求头值提交即可加密覆盖（留空的请求头会保留原值）。</li>
+    <li><strong>删除与恢复</strong>：点击「删除」仅从当前客户端列表隐藏该模型，<strong>不会</strong>删除引擎保存的网关凭据；再次点「导入网关」并重新勾选即可恢复显示。</li>
+    <li><strong>轮换密钥或更新请求头</strong>：重新导入同一网关。JSON 导入时在弹窗填写新值（留空的请求头保留原值）；Codex 导入时更新 <code>config.toml</code> 后重新选择并确认，不会自动同步。</li>
     <li><strong>旧凭据无法解密时恢复</strong>：重新导入同 <code>key</code> 的配置文件并直接提供完整的新 API Key（以及所需自定义请求头，Codex <code>config.toml</code> 会自动读取）即可覆盖该网关已损坏的旧凭据，其他网关和已有模型不受影响；未提供新凭据时仍保留原记录并提示错误。</li>
   </ul>
 </div>
@@ -175,6 +175,7 @@
 
 <h2 id="codex-import">Codex 配置与模型清单导入</h2>
 <p>如果你已在本地使用 Codex，可在「设置 → 工作区 → 模型 → 导入网关」中直接选择其 <code>config.toml</code> 完成导入。导入后网关标识自动添加 <code>codex-</code> 前缀（供应商标识保存为 <code>gateway:codex-&lt;providerId&gt;</code>）。</p>
+<p>导入到 Aether 启动的本机引擎时，API Key 原样明文保存在本机，重启后无需再次读取 Codex 文件；自定义请求头仍加密。远端导入继续加密保存。完整 Key 不在界面、日志或配置导出中回显；请勿分享含凭据的原文件或本机引擎数据备份。</p>
 
 <div class="callout">
   <p class="callout__title">model_catalog_json 目录安全边界与手动补选</p>
@@ -224,12 +225,12 @@ X-Team-Code = "platform"</code></pre>
     <tr>
       <td>支持</td>
       <td><code class="code-wrap">experimental_bearer_token</code></td>
-      <td>必填；读取为网关初始 Bearer 凭据并加密保存。若原配置缺少该字段会中止解析且 Codex 弹窗不支持补填密钥，请改用原生网关 JSON 导入。</td>
+      <td>必填，读取为网关 Bearer 凭据。Aether 启动的本机引擎明文保存，其他连接加密保存。缺少该字段时不能在 Codex 导入弹窗补填，请改用网关 JSON 导入。</td>
     </tr>
     <tr>
       <td>支持</td>
       <td><code>http_headers</code></td>
-      <td>导入为静态自定义请求头，受 16 条上限与保留安全头黑名单约束。</td>
+      <td>导入为加密保存的静态自定义请求头，受 16 条上限与保留安全头黑名单约束。</td>
     </tr>
     <tr>
       <td>支持</td>

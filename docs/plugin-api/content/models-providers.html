@@ -274,7 +274,7 @@
 }</code></pre>
 
 <h2 id="credential-encryption">静态凭证加密与密钥更新</h2>
-<p>所有保存的 API Key 与敏感请求头均采用 <code>AES-256-GCM</code> 认证加密落盘。桌面端与独立部署环境的主密钥管理方式不同：</p>
+<p>保存的 API Key 与敏感请求头默认采用 <code>AES-256-GCM</code> 认证加密落盘。唯一例外是<a href="models-gateway.html#codex-import">桌面端启动的本机引擎从 Codex 导入的 API Key</a>，它在本机原样明文保存；自定义请求头仍加密。两种部署方式的主密钥管理不同：</p>
 
 <ul>
   <li><strong>桌面端本机引擎</strong>：加密密钥由系统安全存储自动生成与托管，普通用户<strong>无需也不应</strong>手动配置 <code>ENCRYPTION_KEY</code>。</li>

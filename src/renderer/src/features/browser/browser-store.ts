@@ -194,11 +194,24 @@ export async function createBrowserTab(): Promise<void> {
   revealBrowserTab(tab.tabId)
 }
 
-export async function openBrowser(url?: string, options: { reveal?: boolean } = {}): Promise<void> {  const scope = browserScopeKey(getBrowserSurfaceOwner())
+export async function openBrowser(url?: string, options: { reveal?: boolean; reuse?: boolean } = {}): Promise<void> {
+  const scope = browserScopeKey(getBrowserSurfaceOwner())
   await initializeBrowser()
   if (scope !== browserScopeKey(getBrowserSurfaceOwner())) return
   let tabId = getBrowserState().activeTabId ?? getBrowserState().tabs[0]?.tabId
-  if (url !== undefined || getBrowserState().tabs.length === 0) {
+  if (url && options.reuse) {
+    let target: string
+    try { target = new URL(url).href } catch { target = url }
+    const existing = getBrowserState().tabs.find(tab => {
+      try { return new URL(tab.url).href === target } catch { return tab.url === target }
+    })
+    if (existing) tabId = existing.tabId
+    else {
+      const tab = await window.aether.browser.create({ url })
+      acceptBrowserTab(tab)
+      tabId = tab.tabId
+    }
+  } else if (url !== undefined || getBrowserState().tabs.length === 0) {
     const tab = await window.aether.browser.create(url ? { url } : {})
     acceptBrowserTab(tab)
     tabId = tab.tabId

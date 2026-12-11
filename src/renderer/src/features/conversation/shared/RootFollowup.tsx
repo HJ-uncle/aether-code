@@ -19,12 +19,17 @@ export function useRootFollowup(input: {
   return { ...controller, delivery, setDelivery: value => setChoice({ scope, value }), immediate: input.active && delivery === 'current', refresh: () => setRefreshKey(value => value + 1) }
 }
 
-export function RootFollowupDelivery({ controller, disabled }: { controller: ReturnType<typeof useRootFollowup>; disabled: boolean }): JSX.Element {
-  return <Select className="input-composer__delivery" ariaLabel="发送方式" title="发送方式"
+export function RootFollowupDelivery({ controller, disabled = false, queueOnly = false }: {
+  controller: ReturnType<typeof useRootFollowup>; disabled?: boolean; queueOnly?: boolean
+}): JSX.Element {
+  return <Select className="input-composer__delivery" ariaLabel="发送方式" title="选择补充方式"
+    triggerLabel={queueOnly || controller.delivery === 'next' ? '排到下一轮' : '立即补充'}
     placement="up" align="end" width={260} panelClassName="input-composer__delivery-menu"
-    value={controller.delivery} disabled={disabled || controller.busy || Boolean(controller.pending)}
+    value={queueOnly ? 'next' : controller.delivery} disabled={disabled || queueOnly}
     onChange={value => controller.setDelivery(value === 'next' ? 'next' : 'current')}
-    options={[
+    options={queueOnly ? [
+      { value: 'next', label: '排到下一轮', description: '当前出图任务结束后发送，可单独选择模型' }
+    ] : [
       { value: 'current', label: '立即补充', description: '补充当前任务，沿用当前模型和设置' },
       { value: 'next', label: '排到下一轮', description: '当前任务结束后发送，可单独选择模型' }
     ]} />

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, Suspense, type JSX, type ReactNode } from 'react'
+import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, type JSX, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { Icon } from '@renderer/ui/icons'
 import { IconButton, Spinner } from '@renderer/ui/ui-primitives'
 import { utilityChat } from '@renderer/core/engine/utility-chat'
@@ -8,7 +9,9 @@ import {
   ComposerInput,
   ComposerPolish,
   ComposerToolbar,
-  ComposerSend
+  ComposerSend,
+  ComposerStop,
+  ComposerContinue
 } from '@renderer/features/conversation/shared/InputComposer'
 import { ContextUsageIndicator } from '@renderer/features/conversation/shared/ContextUsageIndicator'
 import {
@@ -20,7 +23,7 @@ import { IMAGE_REFERENCE_ACCEPT, INVALID_IMAGE_EDIT_BASE, imageDraftProblem, isI
 import { UnavailableMediaDelegateError } from '@renderer/core/engine/image-delegate'
 import { resolveCatalogModel, UnavailableSessionModelError } from '@renderer/core/engine/model-selection'
 import { ModelPicker } from '@renderer/features/models/ModelPicker'
-import { preserveMentions, userMessageDraft } from '@renderer/features/conversation/shared/mention-context'
+import { editableHistoryDraft, preserveMentions } from '@renderer/features/conversation/shared/mention-context'
 import { RootFollowupDelivery, RootFollowupFeedback, useRootFollowup } from '@renderer/features/conversation/shared/RootFollowup'
 import { rootFollowupCanSubmit, rootFollowupLimitation, rootFollowupMessage, rootFollowupRun } from '@renderer/features/conversation/shared/root-followup'
 import { MentionRefPicker } from '@renderer/features/conversation/shared/MentionRefPicker'
@@ -57,6 +60,15 @@ import { useResourceMentions } from '../conversation/shared/useResourceMentions'
 import { sessionResourceFollowupChanges, sessionResourceSelection } from '../workspace/resource-selection'
 import { ExtensionSlot, publishExtensionEvent, registerExtensionTarget, useExtensionMenuItems } from '../extensions'
 import { extensionIcon } from '@renderer/app/navigation'
+import type { MaterialCard, MaterialMedia } from '@shared/project-material-contract'
+import { assertMaterialTarget, currentMaterialTarget, materialError, NO_PROJECT, receiveCanvasMaterial, receiveOpenMaterialLibrary, sameMaterialTarget, useMaterialCatalogue, verifyMaterialTarget, type MaterialTarget } from '../materials/material-ui-scope'
+import { captureMaterialQuery, completeMaterialQuery, spacedMaterialQuery, type MaterialQuery } from '../materials/material-query'
+import type { LibraryPage } from '../materials/MaterialLibrary'
+import type { MaterialScope } from '../materials/material-store'
+import type { SessionTaskRestartPresentation } from '../sessions/task-restart'
+
+const MaterialLibrary = lazy(() => import('../materials/MaterialLibrary').then(module => ({ default: module.MaterialLibrary })))
+type MaterialPage = { target: MaterialTarget; page: LibraryPage; query?: MaterialQuery }
 
 type SessionController = ReturnType<typeof useSessionController>
 
@@ -66,6 +78,8 @@ export function Composer(props: {
   onNewWorkspace?: () => void
   onPreserveReading?: () => void
   statusTray?: ReactNode
+  continuation?: { messageId?: string; restart?: SessionTaskRestartPresentation }
+  onContinue?: () => Promise<void>
 }): JSX.Element {
   // The home composer has no running root; conversation uses the shared instance below.
   const rootFollowup = useSessionRootFollowup(props.controller, true)
@@ -98,6 +112,8 @@ export function ConversationComposer({ rootFollowup, ...props }: {
   onNewWorkspace?: () => void
   onPreserveReading?: () => void
   statusTray?: ReactNode
+  continuation?: { messageId?: string; restart?: SessionTaskRestartPresentation }
+  onContinue?: () => Promise<void>
 }): JSX.Element {
   return <ComposerView {...props} rootFollowup={rootFollowup} />
 }
@@ -108,7 +124,9 @@ function ComposerView({
   home = false,
   onNewWorkspace,
   onPreserveReading,
-  statusTray
+  statusTray,
+  continuation,
+  onContinue
 }: {
   controller: SessionController
   rootFollowup: ReturnType<typeof useSessionRootFollowup>
@@ -116,6 +134,8 @@ function ComposerView({
   onNewWorkspace?: () => void
   onPreserveReading?: () => void
   statusTray?: ReactNode
+  continuation?: { messageId?: string; restart?: SessionTaskRestartPresentation }
+  onContinue?: () => Promise<void>
 }): JSX.Element {
   const filesRef = useRef<HTMLInputElement>(null)
   const addingFilesRef = useRef(false)
@@ -130,9 +150,36 @@ function ComposerView({
   const [mentionRevision, refreshMentionLabels] = useState(0)
   mentionsRef.current = draftState.mentions
   const [mentionQuery, setMentionQuery] = useState<string | null>(null)
+  const materialSource = useSyncExternalStore(subscribeEngineSource, getEngineSource)
+  const materialSession = !home && !controller.activeTask?.archived && controller.ready && controller.historyReady && !controller.workspaceSelectionBusy ? controller.activeTask?.id : null
+  const materialTarget = useMemo(() => currentMaterialTarget(materialSource, materialSession), [materialSource, materialSession, controller.workspacePath])
+  const materialTargetRef = useRef(materialTarget)
+  materialTargetRef.current = materialTarget
+  useEffect(() => { materialTargetRef.current = materialTarget; return () => { materialTargetRef.current = null } }, [materialTarget])
+  const [materialPage, setMaterialPage] = useState<MaterialPage | null>(null)
+  const activeMaterialPage = materialTarget && materialPage?.target === materialTarget ? materialPage : null
+  const materialCatalogue = useMaterialCatalogue(materialTarget, mentionQuery !== null || Boolean(activeMaterialPage))
+  const [addingMaterial, setAddingMaterial] = useState(false)
+  useEffect(() => { if (materialPage && !activeMaterialPage) setMaterialPage(null) }, [materialPage, activeMaterialPage])
+  const materialUnavailable = !controller.ready ? '连接恢复后可打开项目素材库。' : controller.workspaceSelectionBusy || (!home && controller.activeTask && !controller.historyReady) ? '正在确认会话与工作区，请稍后重试。' : NO_PROJECT
+  useEffect(() => {
+    if (!materialTarget) return
+    const stopCanvas = receiveCanvasMaterial(seed => {
+      if (!sameMaterialTarget(seed.target, materialTargetRef.current) || seed.result.sessionId !== materialTarget.sessionId) return false
+      setMaterialPage({ target: materialTarget, page: { mode: 'canvas', seed } })
+      return true
+    })
+    const stopOpen = receiveOpenMaterialLibrary(target => {
+      if (!sameMaterialTarget(target, materialTargetRef.current) || target.sessionId !== materialTarget.sessionId) return false
+      setMaterialPage({ target: materialTarget, page: { mode: 'manage' } })
+      return true
+    })
+    return () => { stopCanvas(); stopOpen() }
+  }, [materialTarget])
   const [resourceQuery, setResourceQuery] = useState<string | null>(null)
   const [polishing, setPolishing] = useState(false)
   const [sendingDraft, setSendingDraft] = useState(false)
+  const [queuingDraft, setQueuingDraft] = useState(false)
   const [agentsOpen, setAgentsOpen] = useState(false)
   const previewScope = JSON.stringify([getEngineSource(), controller.activeTask?.id ?? 'home', controller.workspacePath])
   // Pending local uploads are written directly into the selected project;
@@ -206,13 +253,21 @@ function ComposerView({
   const immediateIntent = taskActive && imageEditBase === undefined && !runningImage && rootFollowup.delivery === 'current'
   const busy = controller.streaming || controller.uploading || controller.loading || !controller.historyReady || awaitingAnswer || controller.messageActionBusy || controller.workspaceSelectionBusy
   const queueIntent = !home && !immediateIntent && (taskActive || controller.nextTurnQueue.pendingCount > 0 || controller.nextTurnQueue.state?.entries.some(entry => ['dispatching', 'admission-unknown', 'accepted'].includes(entry.phase))) && !controller.pendingInitialStart
-  const queueBusy = controller.uploading || controller.loading || !controller.historyReady || controller.restartPending || controller.nextTurnQueue.saving || !controller.nextTurnQueue.ready
+  const queueBusy = controller.uploading || controller.loading || !controller.historyReady || controller.restartPending || controller.nextTurnQueue.saving || !controller.nextTurnQueue.ready || queuingDraft
   const imageMode = showsImages(queueIntent ? controller.nextQueueModelId || controller.defaultModelId : currentSelection)
   const invalidBase = imageEditBase !== undefined && !baseReference
+  const materialNeedsPrompt = referencedAttachments.some(file => file.material) && !imageDraftHasPrompt(draft, draftState.mentions)
   const imageDraftIssue = invalidBase ? INVALID_IMAGE_EDIT_BASE :
     (imageMode ? imageDraftProblem(referencedAttachments, draftState.mentions.some(mention =>
       !isDraftImageReference(mention, referencedAttachments))) : '') ||
-    ((imageMode && referencedAttachments.length || imageEditBase) && !imageDraftHasPrompt(draft, draftState.mentions) ? '描述希望怎样修改或组合参考图。' : '')
+    ((imageMode && referencedAttachments.length || imageEditBase) && !imageDraftHasPrompt(draft, draftState.mentions) ? '描述希望怎样修改或组合参考图。' : '') ||
+    (materialNeedsPrompt ? '请补充说明本轮希望如何使用所选素材。' : '')
+  const canContinue = Boolean(!home && !taskActive && !hasPrompt && !referencedAttachments.length &&
+    continuation?.messageId && onContinue)
+  const sendDisabled = Boolean(imageDraftIssue) || resolvingReference || controller.stopping || (immediateIntent && Boolean(rootFollowup.pending)) ||
+    (queueIntent ? queuingDraft : sendingDraft) || (immediateIntent
+      ? controller.uploading || controller.loading || !controller.historyReady || !rootFollowupCanSubmit(rootAccepting, rootFollowup.capability) || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending))
+      : queueIntent ? queueBusy : taskActive || busy) || !controller.ready || (!hasPrompt && !referencedAttachments.length)
   const imageChoices = imageMode && mentionQuery !== null ? [
     ...currentAttachmentReferences.filter(reference => reference.file.type.startsWith('image/')),
     ...historicalImages
@@ -222,6 +277,42 @@ function ComposerView({
     setMentionQuery(null); setResourceQuery(null)
   }, [imageMode])
   const canAddFiles = controller.ready && !(queueIntent ? queueBusy : taskActive || busy)
+  const materialProblem = (images: readonly MaterialMedia[]): string => !materialTarget ? materialUnavailable :
+    !canAddFiles || addingFilesRef.current || sendingDraft ? '请等当前操作完成，或切换为排到下一轮，再加入参考图。' :
+    imageMode ? imageDraftProblem([...referencedAttachments, ...images.map(image => ({ type: image.mime, size: image.size }))], false) : ''
+  const addMaterial = async (scope: MaterialScope, card: MaterialCard, ids: readonly string[], query?: MaterialQuery): Promise<void> => {
+    const target = materialTarget
+    if (!target || target !== materialTargetRef.current || scope !== materialCatalogue.scope) throw new Error('素材所属的项目已变化，请重新选择。')
+    const problem = materialProblem(ids.flatMap(id => card.images.find(image => image.id === id) ?? []))
+    if (problem) throw new Error(problem)
+    addingFilesRef.current = true; setAddingMaterial(true)
+    try {
+      await verifyMaterialTarget(target, scope)
+      if (target !== materialTargetRef.current) throw new Error('会话已变化，请重新选择素材。')
+      const files = await controller.addProjectMaterial(scope, card.id, card.version, ids)
+      assertMaterialTarget(target)
+      if (target !== materialTargetRef.current || !files.length) return
+      if (query) {
+        // Release modal focus isolation before restoring the captured caret, while submit is still locked.
+        flushSync(() => setMaterialPage(null))
+        if (target !== materialTargetRef.current || !sameMaterialTarget(target, currentMaterialTarget(target.source, target.sessionId))) return
+        if (query.text !== draftLiveRef.current || query.revision !== draftRevisionRef.current || !completeMaterialQuery(inputRef.current, composerRef.current, query, files[0]))
+          toast.info('参考图已加入；输入位置已变化，保留了当前草稿。')
+      } else setMaterialPage(null)
+      toast.success(`已加入「${card.name}」v${card.version} 的 ${files.length} 张参考图`)
+    } finally { addingFilesRef.current = false; setAddingMaterial(false) }
+  }
+  const selectMaterial = (card: MaterialCard): void => {
+    const scope = materialCatalogue.scope
+    if (mentionQuery === null || !scope || !materialTarget || card.archived || addingFilesRef.current) return
+    const query = captureMaterialQuery(composerRef.current, mentionQuery, draftLiveRef.current, draftRevisionRef.current)
+    if (!query) { toast.info('输入位置已变化，请重新输入 @ 并选择素材。'); return }
+    inputRef.current?.closeCompletion()
+    void addMaterial(scope, card, [card.defaultImageId], query).catch(error => {
+      if (materialTargetRef.current === materialTarget) toast.error(materialError(error))
+    })
+  }
+  const materialOptions = home ? undefined : { cards: materialCatalogue.cards, notice: !materialTarget ? materialUnavailable : materialCatalogue.error ?? (materialCatalogue.loading ? '正在读取项目素材…' : undefined), onSelect: selectMaterial }
   const addFiles = (files: File[]): void => {
     if (!files.length) return
     if (imageMode) {
@@ -267,7 +358,7 @@ function ComposerView({
   const submit = (): void => {
     onPreserveReading?.()
     if (imageDraftIssue) { toast.info(imageDraftIssue); return }
-    if (addingFilesRef.current || rootFollowup.busy || rootFollowup.pending || controller.stopping) return
+    if (addingFilesRef.current || (queueIntent ? queuingDraft : sendingDraft) || (immediateIntent && (rootFollowup.busy || Boolean(rootFollowup.pending))) || controller.stopping) return
     if (immediateIntent) {
       if (toolkitChangePending) { toast.info(toolkitLimitation); return }
       if (mentionQuery !== null || resourceQuery !== null || !hasPrompt || !controller.ready || controller.uploading || controller.loading || !controller.historyReady || !rootFollowupCanSubmit(rootAccepting, rootFollowup.capability)) return
@@ -279,7 +370,8 @@ function ComposerView({
     }
     if (mentionQuery !== null || resourceQuery !== null || (!hasPrompt && !referencedAttachments.length) || !controller.ready || (queueIntent ? queueBusy : taskActive || busy)) return
     flushSessionDrafts(controller.draftSource)
-    setSendingDraft(true)
+    if (queueIntent) setQueuingDraft(true)
+    else setSendingDraft(true)
     void (
       queueIntent ? controller.enqueueNextTurn(draft, mentionsRef.current, draftRevisionRef.current) : home
         ? controller.createTask(draft, mentionsRef.current)
@@ -292,13 +384,17 @@ function ComposerView({
         reportError(cause)
         toast.error('未能确认提交。请检查会话状态及工作区后再试。')
       }
-    }).finally(() => setSendingDraft(false))
+    }).finally(() => {
+      if (queueIntent) setQueuingDraft(false)
+      else setSendingDraft(false)
+    })
   }
   extensionHandler.current = (action, args) => {
     if (action === 'get' || action === 'composer.get') return { text: draftLiveRef.current, mentions: mentionsRef.current, sessionId: extensionContext.sessionId }
     if (action === 'submit' || action === 'composer.submit') {
-      const button = composerRef.current?.querySelector<HTMLButtonElement>('.work-send')
-      if (!button || button.disabled || mentionQuery !== null || resourceQuery !== null || sendingDraft) throw new Error('当前草稿尚不可发送，请先处理待确认事项或等待任务就绪。')
+      const button = composerRef.current?.querySelector<HTMLButtonElement>('[data-composer-submit]')
+      const cannotSubmit = taskActive ? sendDisabled : !button || button.disabled
+      if (cannotSubmit || mentionQuery !== null || resourceQuery !== null || sendingDraft || queuingDraft) throw new Error('当前草稿尚不可发送，请先处理待确认事项或等待任务就绪。')
       submit(); return { dispatched: true }
     }
     if (!['set', 'insert', 'composer.set', 'composer.insert'].includes(action)) throw new Error('输入框不支持此操作。')
@@ -435,6 +531,12 @@ function ComposerView({
       <InputComposer
         ref={composerRef}
         className="work-composer"
+        onInput={event => {
+          // Ordinary file completion ends at whitespace. Continue only an already-open query matching a real multi-word card name/alias.
+          if (mentionQuery === null || !(event.nativeEvent instanceof InputEvent) || event.nativeEvent.isComposing) return
+          const query = spacedMaterialQuery(composerRef.current, materialCatalogue.cards)
+          if (query !== null) setMentionQuery(query)
+        }}
         onDragOver={(event) => {
           if (event.dataTransfer.types.includes('Files')) {
             event.preventDefault()
@@ -470,6 +572,9 @@ function ComposerView({
               />
           </div>
         ) : null}
+        {materialTarget && imageAttachmentReferences.some(({ file }) => file.material) && <div className="material-receipts" aria-label="本轮项目素材">
+          {imageAttachmentReferences.map(({ id, label, file }) => file.material && <span key={id}>{file.material.name} · v{file.material.version} · 预计{label}{file.material.view ? ` · ${file.material.view}` : ''}</span>)}
+        </div>}
         <ComposerInput
           ref={inputRef}
           value={draft}
@@ -646,20 +751,21 @@ function ComposerView({
                 }
                 onManage={() => openAppSettings('models')}
               />
-              {taskActive && !runningImage && imageEditBase === undefined ? <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} /> : null}
-              {/* The task heading owns cancellation; this action only submits the saved draft. */}
-              <ComposerSend
+              {taskActive && !runningImage && imageEditBase === undefined ?
+                <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} /> : null}
+              {taskActive ? <ComposerStop loading={controller.stopping} disabled={!controller.ready}
+                onClick={() => { void controller.stop().catch(reportError) }} /> : canContinue ? <ComposerContinue
+                disabled={!controller.ready || !controller.historyReady || controller.messageActionBusy || controller.workspaceSelectionBusy}
+                loading={continuation?.restart?.busy}
+                unconfirmed={continuation?.restart?.status === 'unconfirmed'}
+                onClick={() => { if (onContinue) void onContinue().catch(reportError) }} /> : <ComposerSend
                 className="work-send"
                 label={immediateIntent ? '立即补充' : queueIntent ? '排到下一轮' : imageMode ? referencedAttachments.length ? '按参考图生成' : '生成图片' : home ? '开始任务' : '发送'}
-                loading={resolvingReference || rootFollowup.busy || (queueIntent ? controller.nextTurnQueue.saving : !taskActive && controller.loading)}
-                loadingLabel={resolvingReference ? '正在读取引用会话…' : immediateIntent ? '正在提交补充…' : queueIntent ? '正在加入下一轮…' : '正在发送…'}
+                loading={addingMaterial || resolvingReference || rootFollowup.busy || (!taskActive && controller.loading)}
+                loadingLabel={addingMaterial ? '正在加入素材参考图…' : resolvingReference ? '正在读取引用会话…' : '正在发送…'}
                 onClick={submit}
-                disabled={
-                  Boolean(imageDraftIssue) || resolvingReference || controller.stopping || Boolean(rootFollowup.pending) || (immediateIntent
-                    ? controller.uploading || controller.loading || !controller.historyReady || !rootFollowupCanSubmit(rootAccepting, rootFollowup.capability) || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending))
-                    : queueIntent ? queueBusy : taskActive || busy) || !controller.ready || (!hasPrompt && !referencedAttachments.length)
-                }
-              />
+                disabled={sendDisabled}
+              />}
             </>
           }
         />
@@ -673,6 +779,7 @@ function ComposerView({
                 root={controller.workspacePath ?? null}
                 sessionId={attachmentPreviewSessionId}
                 references={imageChoices}
+                materials={materialOptions}
                 query={mentionQuery ?? ''}
                 onSelect={mention => {
                   inputRef.current?.completeMention(mention)
@@ -690,6 +797,7 @@ function ComposerView({
                 toolkitAgentId={controller.agentId || undefined}
                 toolkitSelectionReady={controller.resources.toolkits !== undefined}
                 attachments={currentAttachmentReferences}
+                materials={materialOptions}
                 historyImages={historicalImages}
                 query={mentionQuery ?? ''}
                 selectedToolkits={selectedToolkits}
@@ -754,12 +862,16 @@ function ComposerView({
         onResolve={resolveRootFollowup}
         canRestore={!hasPrompt && !referencedAttachments.length} onRestore={message => {
           if (draftLiveRef.current.trim()) return
-          const recovered = userMessageDraft(message)
+          const recovered = editableHistoryDraft(message)
           controller.restoreDraftResources(recovered)
           draftRevisionRef.current += 1; draftLiveRef.current = recovered.text; mentionsRef.current = recovered.mentions
           controller.setDraft(recovered.text, recovered.mentions); inputRef.current?.setDraft(recovered.text, recovered.mentions)
           inputRef.current?.focus()
         }} />
+      {activeMaterialPage && materialTarget && <Suspense fallback={null}><MaterialLibrary
+        key={JSON.stringify([materialTarget.source, materialTarget.sessionId, materialTarget.root])} target={materialTarget} page={activeMaterialPage.page} catalogue={materialCatalogue} adding={addingMaterial}
+        firstImageNumber={referencedAttachments.filter(file => file.type.startsWith('image/')).length + 1} addProblem={materialProblem}
+        onAdd={(scope, card, ids) => addMaterial(scope, card, ids, activeMaterialPage.query)} onClose={() => setMaterialPage(null)} /></Suspense>}
       {agentsOpen ? (
         <Suspense fallback={null}><AgentManager
           workspacePath={controller.workspacePath}

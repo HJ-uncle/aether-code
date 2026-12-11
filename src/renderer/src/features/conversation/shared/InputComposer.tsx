@@ -100,6 +100,7 @@ export function ComposerSend({
   return (
     <button
       type="button"
+      data-composer-submit
       className={`chat__send${className ? ` ${className}` : ''}`}
       disabled={disabled || loading}
       aria-label={action}
@@ -119,7 +120,7 @@ export function ComposerStop({ loading = false, disabled, onClick }: {
   disabled: boolean
   onClick: () => void
 }): JSX.Element {
-  const action = loading ? '正在停止…' : '停止生成'
+  const action = loading ? '正在停止…' : '停止任务'
   return (
     <button
       type="button"
@@ -133,4 +134,14 @@ export function ComposerStop({ loading = false, disabled, onClick }: {
       {loading ? <Spinner size={14} /> : <Icon name="stop" size={14} />}
     </button>
   )
+}
+
+export function ComposerContinue({ disabled, loading = false, unconfirmed = false, onClick }: {
+  disabled: boolean; loading?: boolean; unconfirmed?: boolean; onClick: () => void
+}): JSX.Element {
+  const action = loading ? '正在继续…' : unconfirmed ? '核对并继续' : '继续'
+  return <button type="button" className="chat__send input-composer__continue" disabled={disabled || loading}
+    aria-label={action} title={action} aria-busy={loading} onClick={onClick}>
+    {loading ? <Spinner size={14} /> : <Icon name="play" size={15} />}
+  </button>
 }

@@ -98,7 +98,7 @@ test.describe('Work dependency feedback DOM', () => {
       window.renderDependency = ({ run, docked = true, ...overrides }) => {
         const controller = { ready:true, pending:[], streaming:true, launching:false, stopping:false, messages:[{id:'assistant',role:'assistant',status:'streaming',createdAt:Date.now(),tools:[],content:'之前的进展',thinking:'之前的分析',run}],
           activeTask:{status:'running'}, agentId:'', agentIdentity:{name:'默认助手',model:'',loading:false,error:null}, stop:async()=>{window.stopCount++}, ...overrides }
-        const status = <SessionRunStatus controller={controller} docked={docked} openActivity={id=>window.openedActivities.push(id)}/>
+        const status = <SessionRunStatus controller={controller} docked={docked}/>
         view.render(<AppContext.Provider value={context}>{docked ? <div className="chat__surface input-composer work-composer">{status}</div> : status}</AppContext.Provider>)
       }
     ` }, bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
@@ -167,8 +167,9 @@ test.describe('Work dependency feedback DOM', () => {
     await render({ messages: [{ id: 'assistant', role: 'assistant', status: 'streaming', createdAt: now, tools: [tool], content: '', thinking: '' }] })
     await expect(status).toHaveText(`${childName}…`)
     expect((await body.innerText()).split(childName)).toHaveLength(2)
-    await page.getByRole('button', { name: '查看正在执行的活动' }).click()
-    expect(await page.evaluate(() => (window as unknown as { openedActivities: string[] }).openedActivities)).toEqual([tool.id])
+    await expect(body.locator('.work-run-status__detail')).toHaveText('正在执行操作。')
+    await expect(page.getByRole('button', { name: '查看正在执行的活动' })).toHaveCount(0)
+    expect(await page.evaluate(() => (window as unknown as { openedActivities: string[] }).openedActivities)).toEqual([])
   })
   test('one sweep crosses the status and inline activity while controls remain still', async ({}, info) => {
     const now = Date.now()
@@ -183,7 +184,7 @@ test.describe('Work dependency feedback DOM', () => {
       await page.locator('html').evaluate((element, value) => element.setAttribute('data-appearance', value), theme)
       await render({ messages: [{ ...assistant, tools: tool ? [command] : [] }] })
       const label = body.getByRole('status')
-      const detail = body.locator('.work-run-status__activity > span')
+      const detail = body.locator('.work-run-status__detail')
       await expect(label).toContainText(tool ? '执行命令' : '正在思考')
       if (tool) await expect(detail).toContainText('rg --files')
       await expect(controls.getByRole('button', { name: '停止任务' })).toBeEnabled()
@@ -238,7 +239,7 @@ test.describe('Work dependency feedback DOM', () => {
     for (const media of [{ reducedMotion: 'reduce', forcedColors: 'none' }, { reducedMotion: 'no-preference', forcedColors: 'active' }] as const) {
       await page.emulateMedia(media)
       expect(await body.evaluate(el => el.getAnimations({ subtree: true }).filter(a => a.effect?.getTiming().iterations === Infinity).length)).toBe(0)
-      for (const text of [body.getByRole('status'), body.locator('.work-run-status__activity > span')]) {
+      for (const text of [body.getByRole('status'), body.locator('.work-run-status__detail')]) {
         expect(await text.evaluate(el => getComputedStyle(el).webkitTextFillColor)).not.toMatch(/transparent|rgba\([^)]*, 0\)$/)
       }
     }

@@ -6,7 +6,9 @@ import { parseGeneratedSessionTitle, sessionTaskTitle, SESSION_TITLE_SYSTEM_PROM
 import { utilityChat } from '@renderer/core/engine/utility-chat'
 import { consumedSessionResourcePatch, sessionResourceSelection } from '../workspace/resource-selection'
 import { useChat, type ChatAttachment, type ChatMessage, type ChatSendAdmission, type SendOptions } from '@renderer/core/engine/useChat'
-import { attachmentSha256 } from '@renderer/core/engine/chat-send-request'
+import { attachmentSha256, ChatRequestRejectedError } from '@renderer/core/engine/chat-send-request'
+import { displayHistoryAttachments } from '@renderer/core/engine/chat-attachments'
+import { extractText, type EngineHistoryRow } from '@renderer/core/engine/chat-history'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
 import { INVALID_IMAGE_EDIT_BASE, imageFeatureUnavailable, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageEngineFeature, type ImageRequestRequirement } from '@shared/model-kind'
@@ -45,8 +47,10 @@ import {
 } from '@renderer/core/engine/source'
 import {
   cancelAttachmentUpload,
+  readResultImage,
   request,
   requestOrThrow,
+  upload,
   uploadAttachment
 } from '@renderer/core/engine/client'
 import { invalidateHistoryRuntimeCache } from '@renderer/core/engine/history-runtime-cache'
@@ -61,7 +65,7 @@ import { patchSessionMeta, removeSessionMeta } from '../history/session-meta'
 import { removePendingSession } from '../history/pending-sessions'
 import { allowRoot, bindSessionWorkspace, copyIntoWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat } from '@renderer/core/workspace/fs-client'
 import { createPastedTextFile, isSupportedFile } from '@renderer/features/conversation/shared/useAttachments'
-import { mentionToken, userMessageDraft, type Mention } from '@renderer/features/conversation/shared/mention-context'
+import { editableHistoryDraft, mentionToken, type Mention } from '@renderer/features/conversation/shared/mention-context'
 import { buildConversationLink } from '@shared/conversation-link'
 import { resolveConversationReference } from '../conversation/conversation-reference'
 import { appendSessionMentions, workspaceReferenceMentions } from '../conversation/reference-draft'
@@ -94,10 +98,23 @@ import { useSessionAgentIdentity } from '../agents/agent-identity'
 import { editDraftToolkits } from '../composer/toolkit-mentions'
 import { editResourceBindings, hasNonResourceContent, resourceBindingEdits, restoredResourcePatch, sameResourceBindings, type ResourceBindings, type ResourceDraft } from '../conversation/shared/resource-mentions'
 import { sameToolkits, parseSessionToolkits, withToolkitSelection } from '@shared/toolkits'
-import { rememberSessionWorkspace, validSessionWorkspacePath, sessionWorkspaceChoices } from '../workspace/workspace-history'
+import { isSessionScratchPath, rememberSessionWorkspace, validSessionWorkspacePath, sessionWorkspaceChoices } from '../workspace/workspace-history'
 import { sessionWorkspacePathKey } from '../workspace/workspace-history'
 import { normalizeProjectPath, PROJECT_PREFERENCES_KEY, readProjectPreferences } from '../projects/project-preferences'
 import { planSessionWorkspaceTransfer, remapSessionWorkspaceDraft, workspaceTransferRelativePath } from '../workspace/workspace-transfer'
+import {
+  cloneMaterialReceipt,
+  countMaterialBindings,
+  isDefaultMaterialWorkspace,
+  isMaterialReceipt,
+  makeMaterialReceipt,
+  MATERIAL_MAX_FILE_BYTES,
+  MATERIAL_MAX_IMAGES,
+  materialScopeKey,
+  withMaterialBindings,
+  type MaterialReceipt
+} from '@shared/project-material-contract'
+import { assertMaterialScope, getMaterialCard, readMaterialBlob, type MaterialScope } from '../materials/material-store'
 import {
   flushSessionDrafts,
   getSessionDraft,
@@ -123,6 +140,141 @@ const EMPTY_ASSIGN_TODOS = (): Map<string, EngineTodo[]> => new Map()
 
 const messageOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
+
+function expectedMaterialScopeKey(storageKey: string, root: string | null | undefined, bindingEpoch?: string): string | null {
+  if (root === null || root === undefined) return materialScopeKey(storageKey, null)
+  if (!validSessionWorkspacePath(root)) return null
+  return materialScopeKey(storageKey, isDefaultMaterialWorkspace(root, bindingEpoch) ? null : sessionWorkspacePathKey(root))
+}
+
+function sameMaterialReceipt(left: MaterialReceipt, right: MaterialReceipt): boolean {
+  return left.projectKey === right.projectKey &&
+    left.materialId === right.materialId &&
+    left.version === right.version &&
+    left.kind === right.kind &&
+    left.name === right.name &&
+    left.description === right.description &&
+    left.view === right.view &&
+    left.imageId === right.imageId &&
+    left.sha256 === right.sha256
+}
+
+function mergeTaskMaterialReceipts(
+  existing: Record<string, MaterialReceipt> | undefined,
+  files: readonly ChatAttachment[]
+): Record<string, MaterialReceipt> | undefined {
+  let next = existing
+  for (const file of files) {
+    if (!file.attachmentId || !file.material || !isMaterialReceipt(file.material)) continue
+    const prior = next?.[file.attachmentId]
+    if (prior && sameMaterialReceipt(prior, file.material)) continue
+    if (!next || next === existing) next = { ...(existing ?? {}) }
+    next[file.attachmentId] = cloneMaterialReceipt(file.material)
+  }
+  return next
+}
+
+function recoverHistoryMaterialAttachments(
+  task: SessionTask,
+  content: string,
+  files: readonly ChatAttachment[],
+  expectedProjectKey: string | null
+): { attachments: ChatAttachment[]; problem: string | null } {
+  const byId = new Map<string, MaterialReceipt | null>()
+  const record = (id: string | undefined, receipt: MaterialReceipt | undefined): void => {
+    if (!id || !receipt || !isMaterialReceipt(receipt)) return
+    const existing = byId.get(id)
+    if (existing === undefined) byId.set(id, cloneMaterialReceipt(receipt))
+    else if (existing && !sameMaterialReceipt(existing, receipt)) byId.set(id, null)
+  }
+  for (const [id, receipt] of Object.entries(task.materialReceipts ?? {})) record(id, receipt)
+  for (const file of task.sources) record(file.attachmentId, file.material)
+
+  let conflict = false
+  let scopeMismatch = false
+  let restoredCount = 0
+  const attachments = files.map(file => {
+    let receipt = file.material && isMaterialReceipt(file.material) ? cloneMaterialReceipt(file.material) : undefined
+    if (!receipt && file.attachmentId) {
+      const candidate = byId.get(file.attachmentId)
+      if (candidate === null) conflict = true
+      else if (candidate) receipt = cloneMaterialReceipt(candidate)
+    }
+    if (receipt) {
+      restoredCount += 1
+      if (!expectedProjectKey || receipt.projectKey !== expectedProjectKey) scopeMismatch = true
+      return { ...file, material: receipt }
+    }
+    return file
+  })
+  const expectedBindings = countMaterialBindings(content)
+  if (conflict) return { attachments, problem: '历史消息的素材收据存在冲突，请重新选择素材；原记录不会被清除。' }
+  if (scopeMismatch) return { attachments, problem: '历史消息关联的素材不属于当前项目，无法复用；原记录不会被清除。' }
+  if (expectedBindings > 0 && restoredCount < expectedBindings) {
+    return { attachments, problem: '历史消息关联的项目素材收据已缺失，请重新选择素材；原记录不会被清除。' }
+  }
+  return { attachments, problem: null }
+}
+
+async function verifyMaterialAttachmentsBeforeSend(
+  sessionId: string,
+  expectedProjectKey: string,
+  verifiedRoot: string,
+  bindingEpoch: string | undefined,
+  isDefaultWorkspace: boolean,
+  files: readonly ChatAttachment[],
+  epoch: number
+): Promise<void> {
+  const materialFiles = files.filter(file => file.material !== undefined)
+  if (!materialFiles.length) return
+  if (!validSessionWorkspacePath(verifiedRoot)) {
+    throw new ChatRequestRejectedError('未能确认当前会话的有效工作区，消息尚未发送。')
+  }
+  const remote = isRemoteEngine()
+  if (!remote && !isDefaultWorkspace) await allowRoot(verifiedRoot)
+  const seenPaths = new Set<string>()
+  for (const file of files) {
+    const relativePath = workspaceTransferRelativePath(verifiedRoot, file.path)
+    const normalizedPath = sessionWorkspacePathKey(relativePath)
+    if (seenPaths.has(normalizedPath)) {
+      throw new ChatRequestRejectedError('本轮附件路径冲突，每张所选素材必须对应独立文件。')
+    }
+    seenPaths.add(normalizedPath)
+  }
+  for (const file of materialFiles) {
+    assertEngineSource(epoch)
+    const receipt = file.material
+    if (!receipt || !isMaterialReceipt(receipt)) {
+      throw new ChatRequestRejectedError('所选项目素材收据无效，请重新选择素材。')
+    }
+    if (receipt.projectKey !== expectedProjectKey) {
+      throw new ChatRequestRejectedError('所选项目素材不属于当前工作区、账号或引擎，消息尚未发送。')
+    }
+    if (!file.attachmentId || !isImageReferenceMime(file.type) || !Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MATERIAL_MAX_FILE_BYTES) {
+      throw new ChatRequestRejectedError('所选项目素材附件无效，请重新选择素材。')
+    }
+    const relativePath = workspaceTransferRelativePath(verifiedRoot, file.path)
+    const bytes = await window.aether.engine.readWorkspaceAttachment({
+      sessionId,
+      path: relativePath,
+      // Embedded scratch roots are owned by the engine rather than local allowed-roots,
+      // so omit workspaceRoot to read through the engine's epoch-checked download route.
+      ...(remote || !isDefaultWorkspace ? { workspaceRoot: verifiedRoot } : {}),
+      ...(bindingEpoch ? { bindingEpoch } : {}),
+      expectedEngine: getExpectedEngine()
+    })
+    assertEngineSource(epoch)
+    if (bytes.byteLength !== file.size) {
+      throw new ChatRequestRejectedError('所选项目素材附件大小已改变，请重新选择素材。')
+    }
+    const copy = Uint8Array.from(bytes)
+    const sha256 = await attachmentSha256(copy.buffer)
+    assertEngineSource(epoch)
+    if (sha256 !== receipt.sha256) {
+      throw new ChatRequestRejectedError('所选项目素材附件内容已改变或丢失，请重新选择素材。')
+    }
+  }
+}
 
 function assertTaskNotArchived(source: string, taskId: string): void {
   // Event handlers and workspace preflight can outlive the composer that
@@ -203,6 +355,46 @@ function scratchAttachmentPath(name: string): string {
   const stem = dot > 0 ? safe.slice(0, dot) : safe
   const extension = dot > 0 ? safe.slice(dot) : ''
   return `${ATTACHMENTS_DIRECTORY}/${stem}-${crypto.randomUUID()}${extension}`
+}
+
+/** Prefer binary multipart upload for scratch attachments to avoid renderer-side
+ * Base64 expansion + JSON IPC copies on 5MB+ images, with compatibility fallback
+ * for empty files or legacy engines without /workspace/upload. */
+async function persistScratchAttachment(
+  sessionId: string,
+  fileName: string,
+  type: string,
+  data: Uint8Array,
+  binding?: { expectedRoot: string; bindingEpoch?: string }
+): Promise<{ path: string; relativePath: string; size: number }> {
+  const relativePath = scratchAttachmentPath(fileName)
+  const bindingFields = binding
+    ? { expectedRoot: binding.expectedRoot, ...(binding.bindingEpoch ? { bindingEpoch: binding.bindingEpoch } : {}) }
+    : {}
+  if (data.byteLength > 0) {
+    const uploadName = relativePath.split('/').pop() || 'file'
+    const response = await upload<{ path?: string; size?: number }>({
+      path: '/workspace/upload',
+      fileName: uploadName,
+      type: type || 'application/octet-stream',
+      data,
+      fields: { sessionId, path: relativePath, ...bindingFields }
+    })
+    if (response.ok) return { path: relativePath, relativePath, size: data.byteLength }
+    if (response.code !== 404) throw new Error(response.message || `上传失败（code ${response.code}）`)
+  }
+  await requestOrThrow({
+    method: 'POST',
+    path: '/workspace/file',
+    body: {
+      sessionId,
+      path: relativePath,
+      content: encodeBase64(data),
+      encoding: 'base64',
+      ...bindingFields
+    }
+  })
+  return { path: relativePath, relativePath, size: data.byteLength }
 }
 
 /** Work owns its session IDs and drafts. Its transport selects the general
@@ -354,6 +546,8 @@ export function useSessionController() {
   const messageActionRef = useRef<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
   const [messageAction, setMessageAction] = useState<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
   const pendingStart = useRef<{ source: string; id: string; text: string; mentions: Mention[] } | null>(null)
+  const sendIntentsRef = useRef(new Map<string, number>())
+  const cancelledStartsRef = useRef(new Map<string, number>())
   const submitted = useRef(
     new Map<
       string,
@@ -655,6 +849,34 @@ export function useSessionController() {
       throw new Error('草稿或附件已变化，消息尚未排队。')
     const resources = (ids: string[] | undefined): SessionQueueDraft['resources']['skills'] => ids === undefined ? { kind: 'inherit' }
       : ids.length ? { kind: 'override', ids: [...ids] } : { kind: 'none' }
+    if (sentAttachments.some(file => file.material !== undefined)) {
+      const boundOptions = await optionsWithWorkspaceBinding({ ...task, attachments: sentAttachments }, options)
+      const verifiedRoot = boundOptions.workspaceRoot
+      if (!verifiedRoot || !validSessionWorkspacePath(verifiedRoot)) {
+        throw new ChatRequestRejectedError('未能确认当前会话的有效工作区，消息尚未排队。')
+      }
+      const taskIsDefault = task.workspacePath === null || isSessionScratchPath(task.workspacePath)
+      const isDefaultWorkspace = isDefaultMaterialWorkspace(verifiedRoot, boundOptions.workspaceBindingEpoch)
+      if (isDefaultWorkspace !== taskIsDefault || (!isDefaultWorkspace && sessionWorkspacePathKey(verifiedRoot) !== sessionWorkspacePathKey(task.workspacePath!))) {
+        throw new ChatRequestRejectedError('会话工作区已变化，请重新核对素材后排队。')
+      }
+      const expectedKey = materialScopeKey(source, isDefaultWorkspace ? null : sessionWorkspacePathKey(verifiedRoot))
+      await verifyMaterialAttachmentsBeforeSend(
+        task.id,
+        expectedKey,
+        verifiedRoot,
+        boundOptions.workspaceBindingEpoch,
+        isDefaultWorkspace,
+        sentAttachments,
+        epoch
+      )
+      assertEngineSource(epoch)
+      const rechecked = getSessionState(source)
+      if (selectedViewRef.current !== selectedView || rechecked.activeTaskId !== task.id) throw new Error('会话已切换，消息尚未排队。')
+      if (uploadCountRef.current || workspaceSelectionRef.current?.epoch === epoch || imageBaseRevision.current !== baseRevision ||
+        getSessionDraft(source, task.id) !== originalDraft || rechecked.tasks.find(item => item.id === task.id)?.attachments !== pendingAttachments)
+        throw new Error('草稿或附件已变化，消息尚未排队。')
+    }
     const submission: SessionQueueDraft = {
       draft: queuedDraft(text, sentMentions, draftRevision),
       model: queueModelSelection(options),
@@ -670,6 +892,7 @@ export function useSessionController() {
       ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}), ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
       attachments: sentAttachments.map(file => ({ path: file.path, name: file.name, type: file.type, size: file.size,
         attachmentId: file.attachmentId, referenceLabel: file.referenceLabel,
+        ...(file.material ? { material: cloneMaterialReceipt(file.material) } : {}),
         ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
         ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}) }))
     }
@@ -683,7 +906,9 @@ export function useSessionController() {
       imageBaseRevision.current === baseRevision && getSessionDraft(source, task.id) === originalDraft &&
       after.tasks.find(item => item.id === task.id)?.attachments === pendingAttachments
     updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(item => item.id === task.id
-      ? { ...item, ...(clearDraft ? { draft: '', mentions: [], imageEditBase: undefined,
+      ? { ...item,
+        materialReceipts: mergeTaskMaterialReceipts(item.materialReceipts, sentAttachments),
+        ...(clearDraft ? { draft: '', mentions: [], imageEditBase: undefined,
         resources: withDraftResourcePatch(item.resources, consumedSessionResourcePatch(item.resources, originalDraft, options)) } : {}),
         attachments: draftAttachmentsAfterSubmission(item.attachments, pendingAttachments, clearDraft), updatedAt: Date.now() } : item) }))
   }
@@ -735,8 +960,16 @@ export function useSessionController() {
       // authoritative terminal snapshot or a later task has been selected.
       // The hook's exact current-session gate owns admission; old IPC promises
       // must not turn into a cross-task or cross-turn composer lock.
+      const startKey = `${source}\0${task.id}`
       if (getSessionState(source).activeTaskId !== task.id || hasSessionWork(task.id) || restartBlockingRef.current ||
-        deletingTaskKeysRef.current.has(`${source}\0${task.id}`)) return
+        deletingTaskKeysRef.current.has(startKey)) return
+      // A queued start can be cancelled while history is loading. A later Send
+      // is a fresh user intent and must not inherit that cancellation.
+      if (pendingStart.current?.source === source && pendingStart.current.id === task.id &&
+        cancelledStartsRef.current.get(startKey) === (sendIntentsRef.current.get(startKey) ?? 0)) return
+      const sendIntent = (sendIntentsRef.current.get(startKey) ?? 0) + 1
+      sendIntentsRef.current.set(startKey, sendIntent)
+      cancelledStartsRef.current.delete(startKey)
       let selectedOptions: SendOptions
       const originalDraft = getSessionDraft(source, task.id)
       const base = mode === 'composer' ? originalDraft.imageEditBase : undefined
@@ -754,6 +987,8 @@ export function useSessionController() {
       const { attachments: sentAttachments, mentions: sentMentions } = mode === 'follow-up'
         ? { attachments: [], mentions }
         : freezeDraftAttachmentReferences(task.attachments, task.sources, mentions, base)
+      const hasMaterial = sentAttachments.some(file => file.material !== undefined)
+      const preserveDraft = mode !== 'composer'
       setError(null)
       // Authenticated Work sessions start on a private scratch root until an
       // explicitly selected project is bound. Do that before the first turn so
@@ -761,6 +996,7 @@ export function useSessionController() {
       const workspaceSendKey = JSON.stringify([source, epoch, task.id])
       if (workspaceSendRef.current.has(workspaceSendKey)) return
       workspaceSendRef.current.add(workspaceSendKey)
+      let sendOptions: SendOptions
       try {
         if (workspaceRebindRef.current?.epoch === epoch && workspaceRebindRef.current.id === task.id) throw new Error('工作区正在切换，请稍后发送。')
         selectedOptions = await optionsFor(task)
@@ -773,13 +1009,44 @@ export function useSessionController() {
         assertBaseCurrent()
         const latestWorkspace = getSessionState(source).tasks.find(item => item.id === task.id)?.workspacePath
         if (latestWorkspace !== task.workspacePath) throw new Error('任务工作区已变化，请核对后重新发送。')
-        if (latestWorkspace) await bindSessionWorkspace(task.id, latestWorkspace)
+        // Material receipts are bound to the engine's actual workspace root; never let
+        // a stale renderer workspace hint silently rebind the session to another folder.
+        if (latestWorkspace && !hasMaterial) await bindSessionWorkspace(task.id, latestWorkspace)
         if (getSessionState(source).tasks.find(item => item.id === task.id)?.workspacePath !== task.workspacePath)
           throw new Error('任务工作区已变化，请核对后重新发送。')
+        const sendTaskSnapshot = { ...task, attachments: sentAttachments }
+        sendOptions = await optionsWithWorkspaceBinding(sendTaskSnapshot, { ...selectedOptions, attachments: sentAttachments,
+          ...(base ? { imageEditBase: base } : {}) })
+        if (hasMaterial) {
+          const verifiedRoot = sendOptions.workspaceRoot
+          if (!verifiedRoot || !validSessionWorkspacePath(verifiedRoot)) {
+            throw new ChatRequestRejectedError('未能确认当前会话的有效工作区，消息尚未发送。')
+          }
+          const taskIsDefault = task.workspacePath === null || isSessionScratchPath(task.workspacePath)
+          const isDefaultWorkspace = isDefaultMaterialWorkspace(verifiedRoot, sendOptions.workspaceBindingEpoch)
+          if (isDefaultWorkspace !== taskIsDefault || (!isDefaultWorkspace && sessionWorkspacePathKey(verifiedRoot) !== sessionWorkspacePathKey(task.workspacePath!))) {
+            throw new ChatRequestRejectedError('会话工作区已变化，请重新核对素材后发送。')
+          }
+          const expectedKey = materialScopeKey(source, isDefaultWorkspace ? null : sessionWorkspacePathKey(verifiedRoot))
+          await verifyMaterialAttachmentsBeforeSend(
+            task.id,
+            expectedKey,
+            verifiedRoot,
+            sendOptions.workspaceBindingEpoch,
+            isDefaultWorkspace,
+            sentAttachments,
+            epoch
+          )
+        }
+      } catch (cause) {
+        if (epoch === getEngineSource() && getSessionState(source).activeTaskId === task.id) setError(messageOf(cause))
+        if (cause instanceof ChatRequestRejectedError && !preserveDraft) return
+        throw cause
       } finally { workspaceSendRef.current.delete(workspaceSendKey) }
       // Deleting while the binding request is in flight must not let its late
       // continuation send a new first message into the just-deleted session.
       if (epoch !== getEngineSource() || deletingTaskKeysRef.current.has(`${source}\0${task.id}`) ||
+        cancelledStartsRef.current.get(startKey) === sendIntent ||
         !getSessionState(source).tasks.some(item => item.id === task.id)) return
       assertTaskNotArchived(source, task.id)
       assertBaseCurrent()
@@ -787,7 +1054,6 @@ export function useSessionController() {
       const nextStepScope = nextStepScopeKey(source, task.id, epoch)
       invalidateNextStepRecommendations(nextStepScope)
       observedRunningRecommendationsRef.current.add(nextStepScope)
-      const preserveDraft = mode !== 'composer'
       const submission = {
         source,
         attachments: [...task.attachments],
@@ -800,32 +1066,35 @@ export function useSessionController() {
       submitted.current.set(task.id, submission)
       try {
         const prepared = buildSessionAgentMessage(text, sentMentions)
+        const messageToSend = withMaterialBindings(prepared.message, sentAttachments)
         const delegation = collaborators ?? prepared.collaborators
-        const sendTaskSnapshot = { ...task, attachments: sentAttachments }
-        const sendOptions = await optionsWithWorkspaceBinding(sendTaskSnapshot, { ...selectedOptions, attachments: sentAttachments,
-          ...(base ? { imageEditBase: base } : {}) })
         assertBaseCurrent()
         const onAdmitted = (admission: ChatSendAdmission): void => {
           submission.admitted = true
           if (mode === 'composer') nameAdmittedTask(task.id, text, mentions, admission, sendOptions)
+          if (epoch !== getEngineSource()) return
           // A rejected request keeps its complete draft. Admission consumes only
           // the captured message; later edits and selections belong to the user.
           const current = getSessionState(source)
-          if (preserveDraft || epoch !== getEngineSource() || selectedViewRef.current !== selectedView ||
-            current.activeTaskId !== task.id || imageBaseRevision.current !== baseRevision || uploadCountRef.current ||
-            getSessionDraft(source, task.id) !== originalDraft || current.tasks.find(item => item.id === task.id)?.attachments !== task.attachments) return
+          const clearDraft = !preserveDraft && selectedViewRef.current === selectedView &&
+            current.activeTaskId === task.id && imageBaseRevision.current === baseRevision && !uploadCountRef.current &&
+            getSessionDraft(source, task.id) === originalDraft && current.tasks.find(item => item.id === task.id)?.attachments === task.attachments
+          if (!clearDraft && !hasMaterial) return
           updateSessionState(source, (previous) => ({
             ...previous,
             tasks: previous.tasks.map((item) =>
               item.id === task.id
                 ? {
                     ...item,
-                    draft: '',
-                    mentions: [],
-                    imageEditBase: undefined,
-                    resources: withDraftResourcePatch(item.resources, consumedSessionResourcePatch(item.resources, { text, mentions }, sendOptions)),
-                    attachments: draftAttachmentsAfterSubmission(item.attachments, submission.attachments, true),
-                    updatedAt: Date.now()
+                    materialReceipts: mergeTaskMaterialReceipts(item.materialReceipts, sentAttachments),
+                    ...(clearDraft ? {
+                      draft: '',
+                      mentions: [],
+                      imageEditBase: undefined,
+                      resources: withDraftResourcePatch(item.resources, consumedSessionResourcePatch(item.resources, { text, mentions }, sendOptions)),
+                      attachments: draftAttachmentsAfterSubmission(item.attachments, submission.attachments, true),
+                      updatedAt: Date.now()
+                    } : {})
                   }
                 : item
             )
@@ -835,7 +1104,7 @@ export function useSessionController() {
         // optimistic streaming message. Clearing it earlier leaves a render
         // where neither startup nor streaming owns the running feedback.
         if (pendingStart.current?.source === source && pendingStart.current.id === task.id) pendingStart.current = null
-        await chatSend(prepared.message, {
+        await chatSend(messageToSend, {
           ...sendOptions,
           ...(delegation.length ? { collaborators: delegation } : {})
         }, onAdmitted)
@@ -849,6 +1118,7 @@ export function useSessionController() {
             if (item.id !== task.id) return item
             return {
               ...item,
+              materialReceipts: mergeTaskMaterialReceipts(item.materialReceipts, sentAttachments),
               sources: mergeSessionAttachments(item.sources, sentAttachments),
               updatedAt: Date.now()
             }
@@ -1258,6 +1528,8 @@ export function useSessionController() {
     const task = getSessionState(source).tasks.find(item => item.id === id)
     if (!task || task.archived || !task.workspacePath) throw new Error('此会话不在可切换的项目中，请刷新后重试。')
     if (normalizeProjectPath(task.workspacePath) === normalizeProjectPath(root)) return
+    if (task.attachments.some(file => file.material !== undefined))
+      throw new Error('草稿包含当前项目的素材，请先移除后再切换工作区。')
     if (deletingTaskKeysRef.current.has(`${source}\0${id}`) || forkingRef.current || messageActionRef.current?.taskId === id) throw new Error('会话正在处理，请稍后切换工作区。')
     if (activeId === id) {
       if (!restored || !isHistoryReady(id) || hasSessionWork(id) || restartPending || pending.length || uploadCountRef.current || stoppingTaskIdsRef.current.has(id))
@@ -1879,12 +2151,20 @@ export function useSessionController() {
 
   const editSettledTurn = useCallback((taskId: string, assistantId: string): void => {
     if (epoch !== getEngineSource() || activeId !== taskId || getSessionState(source).activeTaskId !== taskId || restartPending || hasSessionWork(taskId) || messageActionRef.current) return
-    if (getSessionState(source).tasks.find(task => task.id === taskId)?.archived) return
+    const task = getSessionState(source).tasks.find(item => item.id === taskId)
+    if (!task || task.archived) return
     const original = recoverSessionTurn(messages, assistantId)
     if (!original) { setError('原始指令不可用，请回到最新消息后编辑'); return }
-    const files = attachPublishedSources(original.attachments, publishedAttachmentSources(messages))
+    const expectedKey = expectedMaterialScopeKey(source, task.workspacePath)
+    const recovered = recoverHistoryMaterialAttachments(
+      task,
+      original.content,
+      attachPublishedSources(original.attachments, publishedAttachmentSources(messages)),
+      expectedKey
+    )
+    if (recovered.problem) { setError(recovered.problem); return }
     try {
-      refillTurnDraft(taskId, original, files, original.imageEditBase)
+      refillTurnDraft(taskId, original, recovered.attachments, original.imageEditBase)
     } catch (error) { setError(messageOf(error)) }
   }, [activeId, epoch, source, hasSessionWork, messages, restartPending, refillTurnDraft])
 
@@ -1896,8 +2176,17 @@ export function useSessionController() {
     if (!message || !task) throw new Error('这条消息已不可用，请重新加载会话')
     assertTaskNotArchived(source, taskId)
     if (messageActionRef.current || restartPending) throw new Error('正在处理消息，请稍候')
-    const draft = userMessageDraft(message.content)
-    const files = attachPublishedSources(message.attachments ?? [], publishedAttachmentSources(messages))
+    const draft = editableHistoryDraft(message.content)
+    const published = publishedAttachmentSources(messages)
+    const expectedKey = expectedMaterialScopeKey(source, task.workspacePath)
+    const recovered = recoverHistoryMaterialAttachments(
+      task,
+      message.content,
+      attachPublishedSources(message.attachments ?? [], published),
+      expectedKey
+    )
+    if (action !== 'delete' && recovered.problem) throw new Error(recovered.problem)
+    const files = recovered.attachments
     const refill = (): void => refillTurnDraft(taskId, draft, files, message.imageEditBase)
     if (action === 'add') { refill(); return true }
     if (!engineReady || !restored || !isHistoryReady(taskId)) throw new Error('会话历史尚未就绪，请稍后重试')
@@ -1926,7 +2215,44 @@ export function useSessionController() {
         const retryTask = { ...task, resources: withDraftResourcePatch(task.resources, restoredResourcePatch(task.resources ?? {}, draft)) }
         const retryOptions = await optionsWithWorkspaceBinding(retryTask, await optionsFor(retryTask))
         await chat.retryFrom(message, { ...retryOptions, attachments: files,
-          ...(prepared.collaborators.length ? { collaborators: prepared.collaborators } : {}) }, resetHistoryStatus)
+          ...(prepared.collaborators.length ? { collaborators: prepared.collaborators } : {}) }, resetHistoryStatus, async (row: EngineHistoryRow) => {
+          const rowContent = extractText(row.content)
+          const rowDraft = editableHistoryDraft(rowContent)
+          const rowPrepared = buildSessionAgentMessage(rowDraft.text, rowDraft.mentions)
+          const latestTask = getSessionState(source).tasks.find(item => item.id === taskId) ?? task
+          const scopedTask = { ...latestTask, resources: withDraftResourcePatch(latestTask.resources, restoredResourcePatch(latestTask.resources ?? {}, rowDraft)) }
+          const latestOptions = await optionsWithWorkspaceBinding(scopedTask, await optionsFor(scopedTask))
+          const verifiedRoot = latestOptions.workspaceRoot
+          const isDefaultWorkspace = Boolean(verifiedRoot && isDefaultMaterialWorkspace(verifiedRoot, latestOptions.workspaceBindingEpoch))
+          const verifiedKey = verifiedRoot && validSessionWorkspacePath(verifiedRoot)
+            ? materialScopeKey(source, isDefaultWorkspace ? null : sessionWorkspacePathKey(verifiedRoot))
+            : null
+          const rowFiles = attachPublishedSources(displayHistoryAttachments(row.metadata?.attachments), published)
+          const checked = recoverHistoryMaterialAttachments(latestTask, rowContent, rowFiles, verifiedKey)
+          if (checked.problem) throw new ChatRequestRejectedError(checked.problem)
+          if (checked.attachments.some(file => file.material !== undefined)) {
+            if (!verifiedRoot || !verifiedKey) {
+              throw new ChatRequestRejectedError('未能确认当前会话的有效工作区，原记录不会被清除。')
+            }
+            await verifyMaterialAttachmentsBeforeSend(
+              taskId,
+              verifiedKey,
+              verifiedRoot,
+              latestOptions.workspaceBindingEpoch,
+              isDefaultWorkspace,
+              checked.attachments,
+              epoch
+            )
+          }
+          return {
+            text: withMaterialBindings(rowPrepared.message, checked.attachments),
+            options: {
+              ...latestOptions,
+              attachments: checked.attachments,
+              ...(rowPrepared.collaborators.length ? { collaborators: rowPrepared.collaborators } : {})
+            }
+          }
+        })
       } else if (action === 'delete') {
         await chat.deleteTurn(taskId, message, resetHistoryStatus)
       } else {
@@ -1960,6 +2286,10 @@ export function useSessionController() {
     // The user can stop before the first stream exists. Clearing the queued
     // start prevents the history preflight from launching it after this click.
     if (pendingStart.current?.source === source && pendingStart.current.id === activeTask.id) {
+      const key = `${source}\0${activeTask.id}`
+      const intent = (sendIntentsRef.current.get(key) ?? 0) + 1
+      sendIntentsRef.current.set(key, intent)
+      cancelledStartsRef.current.set(key, intent)
       pendingStart.current = null
       updateTask(activeTask.id, { status: 'stopped', runStartedAt: undefined, updatedAt: Date.now() })
       return
@@ -2276,12 +2606,7 @@ export function useSessionController() {
           ...(destinationContext ? { workspaceRoot: destinationContext.root, bindingEpoch: destinationContext.epoch } : {}),
           fileName: file.name, type: file.type, data })
           : canonicalRoot ? await copyIntoWorkspace({ root: canonicalRoot, fileName: file.name, data })
-            : await (async () => {
-              const relativePath = scratchAttachmentPath(file.name)
-              await requestOrThrow({ method: 'POST', path: '/workspace/file', body: { sessionId: destinationSession,
-                path: relativePath, content: encodeBase64(data), encoding: 'base64' } })
-              return { relativePath, path: relativePath, size: data.byteLength }
-            })()
+            : await persistScratchAttachment(destinationSession, file.name, file.type, data)
         assertCurrent()
         // An active draft keeps its ID. The new relative receipt remains valid
         // after binding; the staging session's opaque upload token does not.
@@ -2420,23 +2745,7 @@ export function useSessionController() {
                 })
               : root
                 ? copyIntoWorkspace({ root, fileName: file.name, data })
-                : (async () => {
-                    // No project is a valid Work state. Persist the attachment
-                    // through the session-scoped engine API, which creates and
-                    // owns the task's private scratch directory.
-                    const relativePath = scratchAttachmentPath(file.name)
-                    await requestOrThrow({
-                      method: 'POST',
-                      path: '/workspace/file',
-                      body: {
-                        sessionId,
-                        path: relativePath,
-                        content: encodeBase64(data),
-                        encoding: 'base64'
-                      }
-                    })
-                    return { path: relativePath, relativePath, size: data.byteLength }
-                  })(),
+                : persistScratchAttachment(sessionId, file.name, file.type, data),
             timeout
           ]).finally(() => clearTimeout(timer))
           assertEngineSource(epoch)
@@ -2526,6 +2835,171 @@ export function useSessionController() {
     await storeFiles([file], false, { replacePath, sourceImage, sourceAttachment, assertCurrent })
     assertCurrent()
   }, [activeId, epoch, selectedView, source, storeFiles])
+
+  const addProjectMaterial = useCallback(async (
+    scope: MaterialScope,
+    materialId: string,
+    version: number,
+    imageIds: readonly string[]
+  ): Promise<ChatAttachment[]> => {
+    if (!imageIds.length || imageIds.length > MATERIAL_MAX_IMAGES) {
+      throw new Error('请选择要加入本轮的素材参考图。')
+    }
+    if (new Set(imageIds).size !== imageIds.length) {
+      throw new Error('同一张素材参考图不能重复加入同一批选择。')
+    }
+    const taskId = activeId
+    if (!taskId) throw new Error('请先进入会话，再选择项目素材。')
+    const assertCurrent = (): SessionTask => {
+      assertEngineSource(epoch)
+      if (source !== getEngineStorageKey()) throw new Error('引擎或账号已变化，请重新选择素材。')
+      if (selectedViewRef.current !== selectedView) throw new Error('会话已切换，未加入项目素材。')
+      if (workspaceSelectionRef.current?.epoch === epoch || workspaceRebindRef.current?.epoch === epoch) {
+        throw new Error('正在切换工作区，请稍后再选择素材。')
+      }
+      const state = getSessionState(source)
+      if (state.activeTaskId !== taskId) throw new Error('会话已切换，未加入项目素材。')
+      const currentTask = state.tasks.find(item => item.id === taskId)
+      if (!currentTask || currentTask.archived) throw new Error('当前会话已不可用或已归档，未加入项目素材。')
+      const root = currentTask.workspacePath
+      if (root !== null && !validSessionWorkspacePath(root)) {
+        throw new Error('当前会话工作区无效，未加入项目素材。')
+      }
+      const taskIsDefault = root === null || isSessionScratchPath(root)
+      if (scope.sessionId !== taskId || scope.source !== epoch || scope.isDefault !== taskIsDefault ||
+        (!scope.isDefault && sessionWorkspacePathKey(scope.root) !== sessionWorkspacePathKey(root!)) ||
+        scope.key !== materialScopeKey(source, scope.isDefault ? null : sessionWorkspacePathKey(scope.root))) {
+        throw new Error('素材所属的工作区或会话已变化，请重新打开素材库。')
+      }
+      return currentTask
+    }
+    assertCurrent()
+    const remote = isRemoteEngine()
+    if (remote && !scope.bindingEpoch) throw new Error('远端引擎未提供工作区绑定版本，请升级远端引擎后重试。')
+    uploadCountRef.current += 1
+    setUploadCount(count => count + 1)
+    try {
+      await assertMaterialScope(scope)
+      assertCurrent()
+      const card = await getMaterialCard(scope, materialId, version)
+      assertCurrent()
+      if (card.version !== version || card.archived) throw new Error('素材版本已变化或已归档，请重新选择。')
+      const images = imageIds.map(id => {
+        const found = card.images.find(image => image.id === id)
+        if (!found) throw new Error('所选参考图不在当前素材卡版本中。')
+        return found
+      })
+      if (!remote && !scope.isDefault) await allowRoot(scope.root)
+      const staged: ChatAttachment[] = []
+      const stagedPaths = new Set<string>()
+      for (const image of images) {
+        assertCurrent()
+        const blob = await readMaterialBlob(scope, image)
+        assertCurrent()
+        const bytes = await blob.arrayBuffer()
+        if (bytes.byteLength !== image.size || bytes.byteLength <= 0 || bytes.byteLength > MATERIAL_MAX_FILE_BYTES) {
+          throw new Error('素材原件大小与记录不符，未加入草稿。')
+        }
+        const sha256 = await attachmentSha256(bytes)
+        if (sha256 !== image.sha256) throw new Error('素材原件校验失败，未加入草稿。')
+        let verifiedSourceImage: ChatAttachment['sourceImage'] | undefined
+        if (image.origin && image.origin.sessionId === taskId) {
+          try {
+            const originBytes = await readResultImage({
+              sessionId: taskId,
+              runId: image.origin.runId,
+              assetId: image.origin.assetId,
+              mimeType: image.mime,
+              size: image.size,
+              sha256: image.sha256
+            })
+            if (originBytes.byteLength === image.size && await attachmentSha256(Uint8Array.from(originBytes).buffer) === image.sha256) {
+              verifiedSourceImage = {
+                runId: image.origin.runId,
+                assetId: image.origin.assetId
+              }
+            }
+          } catch {
+            // Unverifiable origin in this session must never fabricate canvas lineage.
+          }
+        }
+        assertCurrent()
+        const data = new Uint8Array(bytes)
+        const requestId = crypto.randomUUID()
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => {
+            if (remote) void cancelAttachmentUpload(requestId).catch(() => undefined)
+            reject(new Error('素材参考图写入超时，请重试。'))
+          }, 120_000)
+        })
+        const result = await Promise.race([
+          remote
+            ? uploadAttachment({
+                requestId,
+                sessionId: taskId,
+                workspaceRoot: scope.root,
+                bindingEpoch: scope.bindingEpoch,
+                fileName: image.name,
+                type: image.mime,
+                data
+              })
+            : scope.isDefault
+              ? persistScratchAttachment(taskId, image.name, image.mime, data, {
+                  expectedRoot: scope.root,
+                  ...(scope.bindingEpoch ? { bindingEpoch: scope.bindingEpoch } : {})
+                })
+              : copyIntoWorkspace({ root: scope.root, fileName: image.name, data }),
+          timeout
+        ]).finally(() => clearTimeout(timer))
+        assertCurrent()
+        if (result.size !== bytes.byteLength) throw new Error('素材参考图写入不完整，未加入草稿。')
+        const storedPath = 'relativePath' in result ? result.relativePath : result.path
+        const pathKey = sessionWorkspacePathKey(workspaceTransferRelativePath(scope.root, storedPath))
+        if (stagedPaths.has(pathKey)) throw new Error('素材参考图路径冲突，未加入草稿。')
+        stagedPaths.add(pathKey)
+        staged.push({
+          attachmentId: crypto.randomUUID(),
+          ...(verifiedSourceImage ? { sourceImage: verifiedSourceImage } : {}),
+          material: makeMaterialReceipt(scope.key, card, image),
+          path: storedPath,
+          ...('remoteUploadId' in result ? { remoteUploadId: result.remoteUploadId } : {}),
+          name: image.name,
+          type: image.mime,
+          size: result.size
+        })
+      }
+      await assertMaterialScope(scope)
+      assertCurrent()
+      // Commit the whole batch atomically so a failed second image never leaves partial attachments.
+      updateSessionState(source, previous => {
+        const owner = previous.tasks.find(item => item.id === taskId)
+        const ownerIsDefault = owner ? owner.workspacePath === null || isSessionScratchPath(owner.workspacePath) : false
+        if (previous.activeTaskId !== taskId || !owner || owner.archived ||
+          (owner.workspacePath !== null && !validSessionWorkspacePath(owner.workspacePath)) ||
+          ownerIsDefault !== scope.isDefault ||
+          (!scope.isDefault && sessionWorkspacePathKey(owner.workspacePath!) !== sessionWorkspacePathKey(scope.root))) {
+          throw new Error('会话或工作区已变化，未加入项目素材。')
+        }
+        const existingKeys = new Set(owner.attachments.map(file =>
+          sessionWorkspacePathKey(workspaceTransferRelativePath(scope.root, file.path))
+        ))
+        for (const key of stagedPaths) {
+          if (existingKeys.has(key)) throw new Error('素材参考图路径与现有附件冲突，未加入草稿。')
+        }
+        return {
+          ...previous,
+          tasks: previous.tasks.map(item => item.id === taskId
+            ? { ...item, attachments: mergeSessionAttachments(item.attachments, staged) }
+            : item)
+        }
+      })
+      return staged
+    } finally {
+      uploadCountRef.current -= 1
+      setUploadCount(count => count - 1)
+    }
+  }, [activeId, epoch, selectedView, source])
 
   const setCanvasImageEditBase = useCallback(async (load: () => Promise<File>, sourceImage: NonNullable<ChatAttachment['sourceImage']>): Promise<boolean> => {
     const viewIsCurrent = (): boolean => epoch === getEngineSource() && selectedViewRef.current === selectedView &&
@@ -2820,6 +3294,7 @@ export function useSessionController() {
     moveTaskWorkspace,
     addFiles,
     addImage,
+    addProjectMaterial,
     setCanvasImageEditBase,
     clearImageEditBase,
     addPastedText,

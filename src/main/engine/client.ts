@@ -56,6 +56,14 @@ export async function engineRequest<T = unknown>(
   }
   let requestBody = input.body
   try {
+    if (input.method === 'POST' && requestBody && typeof requestBody === 'object' && 'importSource' in requestBody &&
+      new URL(url).pathname === new URL(`${baseUrl}/api/v1/model-gateways/import`).pathname) {
+      const { importSource, ...body } = requestBody
+      requestBody = body
+      if (importSource === 'codex-toml' && snapshot.mode === 'embedded' && engineHost.ownedAdminAccess()?.token()) {
+        headers['X-Aether-Import-Source'] = importSource
+      }
+    }
     if (isChatSubmission(input.method, url, baseUrl, requestBody)) {
       if (snapshot.mode === 'remote') requestBody = await prepareRemoteChatBody(requestBody, { baseUrl, headers, signal, configuredRoot: engineHost.remoteWorkspaceRoot, target: snapshot })
       requestBody = await verifyChatImageEditBase(requestBody, { baseUrl, headers, signal })

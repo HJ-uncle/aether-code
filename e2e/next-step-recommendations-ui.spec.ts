@@ -624,13 +624,10 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
 
     await composer().fill('队列里跟进的第二轮')
     const modeBtn = work().getByRole('button', { name: '发送方式', exact: true })
-    if (await modeBtn.isVisible() && !(await modeBtn.textContent())?.includes('排到下一轮')) {
-      await modeBtn.click()
-      await page.getByRole('menuitem', { name: /^排到下一轮/ }).click()
-    }
-    const queueBtn = work().getByRole('button', { name: '排到下一轮', exact: true })
-    await expect(queueBtn).toBeEnabled()
-    await queueBtn.click()
+    await expect(modeBtn).toBeEnabled()
+    await modeBtn.click()
+    await page.getByRole('menuitem', { name: /^排到下一轮/ }).click()
+    await composer().press('Enter')
     const queuePanel = work().getByRole('region', { name: '下一轮消息队列', exact: true })
     await expect(queuePanel).toBeVisible()
 

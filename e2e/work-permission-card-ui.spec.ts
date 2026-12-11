@@ -10,6 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { RootPending, RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
+import { normalizeTurnOutputMetrics, TURN_OUTPUT_METRICS_SCHEMA_VERSION } from '../src/shared/turn-output'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'permission-card-ui-token', modelId = 'permission-card-model', workspaceRoot = '/remote/permission-card-fixture'
@@ -318,6 +319,17 @@ const server = createServer((request, response) => { void (async () => {
     if (record(input.admission)) admissions.set(String(input.admission.requestKey), { admission: input.admission, run: current })
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }); activeStream = response
     publish({ run: current }); publish({ userMessage: user }); publish({ content: `PERMISSION_ACTIVE_${sequence}` }); return
+  }
+  if (request.method === 'PUT' && path.endsWith('/output-metrics') && record(input.metrics)) {
+    const run = [current, ...Array.from(admissions.values(), entry => entry.run)].find(candidate =>
+      candidate && sessionId === candidate.sessionId &&
+      path === `/api/v1/chat/runs/${encodeURIComponent(candidate.runId)}/output-metrics`)
+    const outputMetrics = normalizeTurnOutputMetrics({
+      ...input.metrics, schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer'
+    })
+    if (run && outputMetrics) {
+      response.end(envelope({ run: { ...run, outputMetrics } })); return
+    }
   }
   if (path === '/api/v1/security/mode' && request.method === 'PUT') {
     if (!current || current.status !== 'waiting' || !allowFullAccess || input.sessionId !== current.sessionId || input.mode !== 'full-access')
@@ -637,7 +649,7 @@ test('删除 Agent 清楚标识目标并使用删除语义，批准只恢复对�
 })
 
 for (const output of ['approved', 'rejected'] as const) test(`普通命令显示命令与原因，${output}沿用原审批响应`, async () => {
-  const pending = await start('command')
+  const pending = await start('command', output === 'approved' ? 'light' : 'dark')
   await expect(card().locator('pre[aria-label="程序"], pre[aria-label="命令"]')).toHaveText(String(pending.args.command))
   await expect(body()).toHaveCount(0)
   await expect(card().locator('.work-permission__raw')).toHaveCount(0)
@@ -648,7 +660,18 @@ for (const output of ['approved', 'rejected'] as const) test(`普通命令显示
   await expectDecisionsVisible('允许执行'); expectUntouched(); await shot(`command-${output}`)
   await card().getByRole('button', { name: '查看命令详情', exact: true }).click()
   await expect(card().getByRole('button', { name: '授权选项', exact: true })).toHaveCount(0)
-  await expect(card().getByRole('button', { name: '本会话改为完全访问并放行', exact: true })).toBeVisible()
+  const access = detail('本会话改为完全访问并放行')
+  await expect(access).toBeVisible()
+  const warningColor = await access.evaluate(button => {
+    const swatch = document.createElement('span')
+    swatch.style.color = 'color-mix(in srgb, var(--warn) 82%, var(--fg-strong))'
+    button.append(swatch)
+    const color = getComputedStyle(swatch).color
+    swatch.remove()
+    return color
+  })
+  await expect(access).toHaveCSS('color', warningColor)
+  await expect(access.locator('svg path')).toHaveCSS('stroke', warningColor)
   await expect(card().locator('.work-permission__reason')).toHaveText(pending.description!)
   await expect(card().locator('.work-permission__fields')).toContainText(workspaceRoot)
   await detail('完整参数').click()

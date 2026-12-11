@@ -1,7 +1,6 @@
-import type { FsFileContent } from '@shared/ipc'
 import { mimeFor } from '../../../core/editor/preview'
 import { classifyChatLink } from './chat-link'
-import { rasterDataUrl } from './tool-image'
+import { rasterDataUrl, validRasterPrefix } from './tool-image'
 
 export type ChatImageSource =
   | { kind: 'data'; src: string }
@@ -35,15 +34,17 @@ function encodeBytes(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
-function svgDataUrl(text: string): string {
-  // SVG remains an image document. This result must never be used as HTML,
-  // an iframe or an object; scripts/resources have the browser's img isolation.
-  if (text.length > MAX_CHAT_IMAGE_BYTES) throw new Error(TOO_LARGE)
-  const bytes = new TextEncoder().encode(text)
-  assertByteLimit(bytes.byteLength)
+function assertSvgRoot(text: string): void {
   const root = text.replace(/^\uFEFF/, '').trimStart()
     .replace(/^(?:(?:<\?xml\b[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+svg\b[^>]*>)\s*)*/i, '')
   if (!/^<svg(?:\s|\/?>)/i.test(root)) throw new Error(INVALID_IMAGE)
+}
+
+function svgDataUrl(text: string): string {
+  if (text.length > MAX_CHAT_IMAGE_BYTES) throw new Error(TOO_LARGE)
+  const bytes = new TextEncoder().encode(text)
+  assertByteLimit(bytes.byteLength)
+  assertSvgRoot(text)
   return `data:${SVG_MIME};base64,${encodeBytes(bytes)}`
 }
 
@@ -116,27 +117,20 @@ export function classifyChatImage(href: string, sessionId?: string, engineBaseUr
   }
 }
 
-/** Return self-contained bytes for img.src, or throw a user-facing load error.
- * File extensions select a MIME; signatures prevent text/HTML from posing as a raster. */
-export function chatImageFileSource(file: FsFileContent): string {
-  if (file.tooLarge) throw new Error(TOO_LARGE)
-  if (file.truncated) throw new Error('图片内容不完整，无法预览，请重新读取。')
-  assertByteLimit(file.size)
+/** Keep SVG in an img document and validate raster signatures before exposing the binary Blob. */
+export function chatImageFileBlob(file: { path: string; bytes: ArrayBuffer }): Blob {
+  assertByteLimit(file.bytes.byteLength)
   const name = file.path.replace(/\\/g, '/').split('/').pop() ?? ''
-  const svg = /\.svg$/i.test(name)
-  const mime = svg ? SVG_MIME : mimeFor(name)
-  if (!mime?.startsWith('image/')) throw new Error(INVALID_IMAGE)
-  if (svg && !file.bytes && !file.base64) return svgDataUrl(file.content)
-  const data = file.bytes ? encodeBytes(new Uint8Array(file.bytes)) : boundedBase64(file.base64 ?? '')
-  if (svg) return svgBase64Source(data)
-  if (mime === 'image/x-icon') {
-    const prefix = atob(data.slice(0, 24))
-    if (prefix.length < 6 || prefix.charCodeAt(0) !== 0 || prefix.charCodeAt(1) !== 0 ||
-        prefix.charCodeAt(2) !== 1 || prefix.charCodeAt(3) !== 0 ||
-        (prefix.charCodeAt(4) === 0 && prefix.charCodeAt(5) === 0)) throw new Error(INVALID_IMAGE)
-    return `data:${mime};base64,${data}`
-  }
-  const source = rasterDataUrl(`data:${mime === 'image/apng' ? 'image/png' : mime};base64,${data}`)
-  if (!source) throw new Error(INVALID_IMAGE)
-  return source
+  const mime = /\.svg$/i.test(name) ? SVG_MIME : mimeFor(name)
+  const type = mime === 'image/apng' ? 'image/png' : mime
+  if (!type?.startsWith('image/')) throw new Error(INVALID_IMAGE)
+  const bytes = new Uint8Array(file.bytes)
+  if (type === SVG_MIME) {
+    let text: string
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes) } catch { throw new Error(INVALID_IMAGE) }
+    assertSvgRoot(text)
+  } else if (type === 'image/x-icon') {
+    if (bytes.length < 6 || bytes[0] !== 0 || bytes[1] !== 0 || bytes[2] !== 1 || bytes[3] !== 0 || !(bytes[4] || bytes[5])) throw new Error(INVALID_IMAGE)
+  } else if (!validRasterPrefix(type, String.fromCharCode(...bytes.subarray(0, 48)))) throw new Error(INVALID_IMAGE)
+  return new Blob([file.bytes], { type })
 }

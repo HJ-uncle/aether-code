@@ -47,9 +47,9 @@ function pngName(title: string): string {
 
 /** All preview entrances export the same full-resolution pixels. Zoom and pan
  * stay outside edit history; annotations and rotation are reversible edits. */
-export function ImageViewerDialog({ src, title, onClose, open = true, className = '', onPrevious, onNext,
+export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = true, className = '', onPrevious, onNext,
   canPrevious = false, canNext = false, onApply, root = null, filePath, loadError, onRetry, imageIdentity, immutableAssetKey, positionLabel, relatedControl, originalReference }: {
-  src: string | null; title: string; onClose: () => void; open?: boolean; className?: string
+  src: string | null; placeholderSrc?: string | null; title: string; onClose: () => void; open?: boolean; className?: string
   onPrevious?: () => void; onNext?: () => void; canPrevious?: boolean; canNext?: boolean
   onApply?: (file: File) => Promise<void>; root?: string | null; filePath?: string; loadError?: string; onRetry?: () => void
   imageIdentity?: string; immutableAssetKey?: string; positionLabel?: string; relatedControl?: ReactNode
@@ -96,6 +96,9 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
   }, [open, immutableAssetKey])
   const dock = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const canvasDrawn = useRef(false)
+  const moveFrame = useRef<number | null>(null)
+  const pendingMove = useRef<{ offset?: Point; draft?: readonly ImageAnnotation[] } | null>(null)
   const textInput = useRef<HTMLTextAreaElement>(null)
   const fitted = useRef(false)
   const gesture = useRef<{ pointerId: number; start: Point; origin: Point; annotations: readonly ImageAnnotation[]; item?: ImageAnnotation } | null>(null)
@@ -103,6 +106,26 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
   const natural = image?.src === src ? image.element : null
   const ready = Boolean(natural && !failure && !loadError)
   const dirty = hasUnexportedEdits(history)
+
+  const cancelPendingMove = useCallback((): void => {
+    if (moveFrame.current !== null) {
+      cancelAnimationFrame(moveFrame.current)
+      moveFrame.current = null
+    }
+    pendingMove.current = null
+  }, [])
+
+  const flushPendingMove = useCallback((): void => {
+    if (moveFrame.current !== null) {
+      cancelAnimationFrame(moveFrame.current)
+      moveFrame.current = null
+    }
+    const next = pendingMove.current
+    pendingMove.current = null
+    if (!next) return
+    if (next.offset) setOffset(next.offset)
+    if (next.draft) setDraft(next.draft)
+  }, [])
 
   const updateHistory = useCallback((change: (previous: History) => History): void => {
     if (!identity || !open) return
@@ -113,17 +136,38 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
   const redo = (): void => { setTextEdit(null); setDraft(null); updateHistory(previous => ({ ...previous, ...redoSnapshotHistory(previous) })) }
 
   useEffect(() => {
-    if (!open) return
+    cancelPendingMove()
+    if (!open) {
+      setFailure(''); setImage(null); setDraft(null); setTextEdit(null); setConfirmClose(false)
+      setDragging(false); fitted.current = false; gesture.current = null; blankPress.current = null
+      setHistories(previous => previous.size ? new Map() : previous)
+      const element = canvas.current
+      if (element && (element.width || element.height)) { element.width = 0; element.height = 0 }
+      canvasDrawn.current = false
+      return
+    }
     setFailure(''); setImage(null); setDraft(null); setTextEdit(null); setScale(1); setOffset({ x: 0, y: 0 }); fitted.current = false
-    gesture.current = null; blankPress.current = null; setDragging(false)
+    gesture.current = null; blankPress.current = null; setDragging(false); canvasDrawn.current = false
     if (!src) return
     let current = true
     const element = new Image()
+    element.decoding = 'async'
     element.onload = () => { if (current) setImage({ src, element }) }
     element.onerror = () => { if (current) setFailure('图片无法加载，请关闭后重试') }
     element.src = src
-    return () => { current = false }
-  }, [src, identity, open])
+    return () => {
+      current = false
+      element.onload = null
+      element.onerror = null
+    }
+  }, [src, identity, open, cancelPendingMove])
+
+  useEffect(() => () => {
+    cancelPendingMove()
+    const element = canvas.current
+    if (element && (element.width || element.height)) { element.width = 0; element.height = 0 }
+    canvasDrawn.current = false
+  }, [cancelPendingMove])
 
   useEffect(() => {
     const clearPress = (): void => { blankPress.current = null }
@@ -155,12 +199,24 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
 
   useLayoutEffect(() => {
     const element = canvas.current
-    if (!element || !natural) return
+    if (!element || !natural || !open) return
+    const items = draft ?? edit.annotations
+    const hasContent = items.length > 0 || Boolean(textEdit?.text)
+    if (!hasContent) {
+      if (canvasDrawn.current) {
+        // Reassigning width drops the 2D backing bitmap instead of keeping a
+        // full-resolution RGBA surface alive once all annotations are cleared.
+        element.width = natural.naturalWidth
+        canvasDrawn.current = false
+      }
+      return
+    }
     const ctx = element.getContext('2d')
     if (!ctx) return
     ctx.clearRect(0, 0, element.width, element.height)
-    drawImageAnnotations(ctx, draft ?? edit.annotations)
+    drawImageAnnotations(ctx, items)
     if (textEdit?.text) drawImageAnnotations(ctx, [{ id: 'pending-text', kind: 'text', ...textEdit, color, width }])
+    canvasDrawn.current = true
   }, [natural, draft, edit, open, textEdit, color, width])
 
   const zoom = useCallback((factor: number): void => {
@@ -207,12 +263,25 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
     setDragging(tool === 'move')
     if (tool !== 'move') setDraft(item ? [...annotations, item] : annotations)
   }
+  const scheduleMoveUpdate = (next: { offset?: Point; draft?: readonly ImageAnnotation[] }): void => {
+    pendingMove.current = { ...(pendingMove.current ?? {}), ...next }
+    if (moveFrame.current !== null) return
+    moveFrame.current = requestAnimationFrame(() => {
+      moveFrame.current = null
+      const batch = pendingMove.current
+      pendingMove.current = null
+      if (!batch) return
+      if (batch.offset) setOffset(batch.offset)
+      if (batch.draft) setDraft(batch.draft)
+    })
+  }
   const pointerMove = (event: React.PointerEvent<HTMLCanvasElement>): void => {
     const current = gesture.current
     if (!current || current.pointerId !== event.pointerId) return
     if (tool === 'move') {
       fitted.current = false
-      setOffset({ x: current.origin.x + event.clientX - current.start.x, y: current.origin.y + event.clientY - current.start.y }); return
+      scheduleMoveUpdate({ offset: { x: current.origin.x + event.clientX - current.start.x, y: current.origin.y + event.clientY - current.start.y } })
+      return
     }
     const point = position(event)
     if (tool === 'eraser') current.annotations = eraseAt(current.annotations, point)
@@ -221,11 +290,12 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
       if (Math.hypot(point.x - last.x, point.y - last.y) < 1 / scale) return
       current.item = { ...current.item, points: [...current.item.points, point] }
     } else if (current.item && current.item.kind !== 'text') current.item = { ...current.item, end: point }
-    setDraft(current.item ? [...current.annotations, current.item] : current.annotations)
+    scheduleMoveUpdate({ draft: current.item ? [...current.annotations, current.item] : current.annotations })
   }
   const pointerEnd = (event: React.PointerEvent<HTMLCanvasElement>, cancelled = false): void => {
     const current = gesture.current
     if (!current || current.pointerId !== event.pointerId) return
+    flushPendingMove()
     if (!cancelled && tool !== 'move') {
       const annotations = current.item ? [...current.annotations, current.item] : current.annotations
       if (current.item || annotations !== edit.annotations) commit({ ...edit, annotations })
@@ -240,19 +310,26 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
     const output = document.createElement('canvas'), sideways = edit.rotation % 180 !== 0
     output.width = sideways ? natural.naturalHeight : natural.naturalWidth
     output.height = sideways ? natural.naturalWidth : natural.naturalHeight
-    const ctx = output.getContext('2d')
-    if (!ctx) throw new Error('无法创建图片画布')
-    ctx.translate(output.width / 2, output.height / 2); ctx.rotate(edit.rotation * Math.PI / 180)
-    ctx.translate(-natural.naturalWidth / 2, -natural.naturalHeight / 2)
-    ctx.drawImage(natural, 0, 0); drawImageAnnotations(ctx, edit.annotations)
-    return new Promise((resolve, reject) => output.toBlob(blob => blob ? resolve(blob) : reject(new Error('图片导出失败')), 'image/png'))
+    try {
+      const ctx = output.getContext('2d')
+      if (!ctx) throw new Error('无法创建图片画布')
+      ctx.translate(output.width / 2, output.height / 2); ctx.rotate(edit.rotation * Math.PI / 180)
+      ctx.translate(-natural.naturalWidth / 2, -natural.naturalHeight / 2)
+      ctx.drawImage(natural, 0, 0); drawImageAnnotations(ctx, edit.annotations)
+      return await new Promise((resolve, reject) => output.toBlob(blob => blob ? resolve(blob) : reject(new Error('图片导出失败')), 'image/png'))
+    } finally {
+      output.width = 0
+      output.height = 0
+    }
   }
   const uneditedOriginal = !edit.annotations.length && edit.rotation === 0 ? originalReference : undefined
   const exportImage = async (action: 'copy' | 'save' | 'reference' | 'apply'): Promise<void> => {
     if (busyRef.current || !natural) return
     busyRef.current = true; setBusy(true)
     try {
-      const original = action === 'reference' || action === 'save' ? uneditedOriginal : undefined
+      const original = action === 'reference' || action === 'save'
+        ? uneditedOriginal
+        : action === 'copy' && uneditedOriginal?.mimeType === 'image/png' ? uneditedOriginal : undefined
       const file = original ? new File([original.bytes], title, { type: original.mimeType })
         : new File([await exportPng()], pngName(title), { type: 'image/png' })
       if (action === 'copy') { await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]); toast.success('已复制图片') }
@@ -305,37 +382,39 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
     // on the canvas so the opposite arrow still works immediately.
     stage.current?.focus()
   }
-  useEffect(() => {
-    if (!open) { setConfirmClose(false); return }
-    const key = (event: KeyboardEvent): void => {
-      if (event.isComposing) return
-      if (event.key === 'Escape' && textEdit && event.target === textInput.current) {
-        event.preventDefault(); event.stopImmediatePropagation(); textEditRef.current = null; setTextEdit(null); stage.current?.focus(); return
-      }
-      const panel = stage.current?.closest<HTMLElement>('.modal')
-      const owner = panel?.closest<HTMLElement>('[data-overlay-id]')?.dataset.overlayId
-      if (!panel || !owner || getTopOverlayId() !== owner) return
-      // Removing the focused branch trigger can briefly send the next key to body. Only the
-      // active viewer may handle an unclaimed arrow; nested menus and text controls keep theirs.
-      const unclaimedArrow = (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
-        (event.target === document.body || event.target === document.documentElement)
-      if (!unclaimedArrow && !(event.target instanceof Node && panel.contains(event.target))) return
-      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return
-      if (event.defaultPrevented || busy || gesture.current || confirmClose) return
-      const command = event.ctrlKey || event.metaKey, lower = event.key.toLowerCase()
-      if (command && lower === 'z') { event.preventDefault(); event.stopPropagation(); if (event.shiftKey) redo(); else undo() }
-      else if (command && lower === 'y') { event.preventDefault(); event.stopPropagation(); redo() }
-      else if (command && lower === 'c') { event.preventDefault(); event.stopPropagation(); void exportImage('copy') }
-      else if (command && lower === 's') { event.preventDefault(); event.stopPropagation(); void exportImage('save') }
-      else if (event.key === '+' || event.key === '=') { event.preventDefault(); zoom(1.15) }
-      else if (event.key === '-') { event.preventDefault(); zoom(1 / 1.15) }
-      else if (event.key === '0') { event.preventDefault(); fit() }
-      else if (event.key === 'ArrowLeft' && canPrevious) { event.preventDefault(); navigate('previous') }
-      else if (event.key === 'ArrowRight' && canNext) { event.preventDefault(); navigate('next') }
+  const keydownHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined)
+  keydownHandlerRef.current = (event: KeyboardEvent): void => {
+    if (event.isComposing) return
+    if (event.key === 'Escape' && textEdit && event.target === textInput.current) {
+      event.preventDefault(); event.stopImmediatePropagation(); textEditRef.current = null; setTextEdit(null); stage.current?.focus(); return
     }
+    const panel = stage.current?.closest<HTMLElement>('.modal')
+    const owner = panel?.closest<HTMLElement>('[data-overlay-id]')?.dataset.overlayId
+    if (!panel || !owner || getTopOverlayId() !== owner) return
+    // Removing the focused branch trigger can briefly send the next key to body. Only the
+    // active viewer may handle an unclaimed arrow; nested menus and text controls keep theirs.
+    const unclaimedArrow = (event.key === 'ArrowLeft' || event.key === 'ArrowRight') &&
+      (event.target === document.body || event.target === document.documentElement)
+    if (!unclaimedArrow && !(event.target instanceof Node && panel.contains(event.target))) return
+    if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return
+    if (event.defaultPrevented || busy || gesture.current || confirmClose) return
+    const command = event.ctrlKey || event.metaKey, lower = event.key.toLowerCase()
+    if (command && lower === 'z') { event.preventDefault(); event.stopPropagation(); if (event.shiftKey) redo(); else undo() }
+    else if (command && lower === 'y') { event.preventDefault(); event.stopPropagation(); redo() }
+    else if (command && lower === 'c') { event.preventDefault(); event.stopPropagation(); void exportImage('copy') }
+    else if (command && lower === 's') { event.preventDefault(); event.stopPropagation(); void exportImage('save') }
+    else if (event.key === '+' || event.key === '=') { event.preventDefault(); zoom(1.15) }
+    else if (event.key === '-') { event.preventDefault(); zoom(1 / 1.15) }
+    else if (event.key === '0') { event.preventDefault(); fit() }
+    else if (event.key === 'ArrowLeft' && canPrevious) { event.preventDefault(); navigate('previous') }
+    else if (event.key === 'ArrowRight' && canNext) { event.preventDefault(); navigate('next') }
+  }
+  useEffect(() => {
+    if (!open) return
+    const key = (event: KeyboardEvent): void => keydownHandlerRef.current(event)
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
-  })
+  }, [open])
   const { menu } = useDocumentContextMenu(stage, { identity: src ?? title, path: filePath, root, active: open && ready && !busy && !textEdit,
     hasContent: false, getExtraItems: () => [
       { id: 'copy-image', label: '复制图片', onSelect: () => void exportImage('copy') },
@@ -365,10 +444,13 @@ export function ImageViewerDialog({ src, title, onClose, open = true, className 
         onLostPointerCapture={() => { if (!blankPress.current?.released) blankPress.current = null }}>
         {natural ? <div className="image-editor__surface" style={{ width: natural.naturalWidth, height: natural.naturalHeight,
           transform: `translate(${offset.x}px, ${offset.y}px) rotate(${edit.rotation}deg) scale(${scale})` }}>
-          <img src={src!} alt={title} draggable={false} />
-          <canvas ref={canvas} className="image-editor__canvas" width={natural.naturalWidth} height={natural.naturalHeight}
+          <img src={src!} alt={title} draggable={false} decoding="async" />
+          <canvas key={identity ?? src ?? 'canvas'} ref={canvas} className="image-editor__canvas" width={natural.naturalWidth} height={natural.naturalHeight}
             aria-label="图片标注画布" style={{ cursor: tool === 'move' ? dragging ? 'grabbing' : 'grab' : tool === 'text' ? 'text' : 'crosshair' }}
             onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={event => pointerEnd(event)} onPointerCancel={event => pointerEnd(event, true)} onLostPointerCapture={event => pointerEnd(event, true)} />
+        </div> : !failure && !loadError && placeholderSrc ? <div className="image-editor__placeholder" aria-busy="true">
+          <img src={placeholderSrc} alt={title} draggable={false} decoding="async" />
+          <span className="image-editor__placeholder-badge" role="status">正在加载原图…</span>
         </div> : <div className="image-editor__status" role={failure || loadError ? 'alert' : 'status'}>{failure || loadError || '正在加载图片…'}{loadError && onRetry && <button type="button" className="btn" onClick={onRetry}>重新加载原图</button>}</div>}
           {textEdit ? <textarea ref={textInput} className="image-editor__text" aria-label="标注文字" placeholder="输入文字" value={textEdit.text} wrap="off"
             style={textPlacement()}

@@ -146,6 +146,9 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path.endsWith('/messages') && request.method === 'POST') throw new Error('No immediate supplement is authorized by this regression')
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
+  if (/^\/api\/v1\/chat\/runs\/[^/]+\/output-metrics$/.test(path) && request.method === 'PUT') {
+    response.end(envelope({ run: current })); return
+  }
   if (path === '/api/v1/conversation/display') {
     const rows = current?.sessionId === sessionId ? history : []
     const users = rows.flatMap((row, index) => row.role === 'user' ? [{ row, index }] : [])
@@ -195,7 +198,7 @@ const conversation = (): Locator => work().getByRole('region', { name: '协作�
 const composer = (): Locator => conversation().getByRole('textbox', { name: '继续对话', exact: true })
 const send = (): Locator => conversation().locator('.work-send')
 const cards = (): Locator => conversation().locator('.work-pending')
-const stop = (): Locator => work().getByRole('button', { name: '停止任务', exact: true }).filter({ hasText: /^停止任务$/ })
+const stop = (): Locator => conversation().locator('.input-composer__active-action').getByRole('button', { name: '停止任务', exact: true })
 const permissions = (): Locator => conversation().getByRole('button', { name: /^切换本会话访问权限：/ })
 async function expectCancelledUi(busy = false): Promise<void> {
   await expect(cards()).toHaveCount(1)

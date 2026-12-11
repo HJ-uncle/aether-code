@@ -1,5 +1,16 @@
 const RASTER_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/bmp', 'image/avif'])
 
+export function validRasterPrefix(mime: string, prefix: string): boolean {
+  if (!RASTER_MIMES.has(mime)) return false
+  const starts = (...signature: number[]): boolean => signature.every((byte, index) => prefix.charCodeAt(index) === byte)
+  return mime === 'image/png' ? starts(137, 80, 78, 71, 13, 10, 26, 10)
+    : mime === 'image/jpeg' ? starts(255, 216, 255)
+      : mime === 'image/gif' ? /^GIF8[79]a/.test(prefix)
+        : mime === 'image/webp' ? prefix.startsWith('RIFF') && prefix.slice(8, 12) === 'WEBP'
+          : mime === 'image/bmp' ? prefix.startsWith('BM')
+            : prefix.slice(4, 8) === 'ftyp' && /avi[fs]/.test(prefix.slice(8, 40))
+}
+
 /** Only self-contained raster images reach img.src; tool output cannot initiate a network request. */
 export function rasterDataUrl(value: string): string | null {
   const comma = value.indexOf(',')
@@ -12,15 +23,7 @@ export function rasterDataUrl(value: string): string | null {
   if (!data || data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null
   let prefix: string
   try { prefix = atob(data.slice(0, 64)) } catch { return null }
-  const bytes = [...prefix].map(char => char.charCodeAt(0))
-  const starts = (...signature: number[]): boolean => signature.every((byte, index) => bytes[index] === byte)
-  const valid = mime === 'image/png' ? starts(137, 80, 78, 71, 13, 10, 26, 10)
-    : mime === 'image/jpeg' ? starts(255, 216, 255)
-      : mime === 'image/gif' ? /^GIF8[79]a/.test(prefix)
-        : mime === 'image/webp' ? prefix.startsWith('RIFF') && prefix.slice(8, 12) === 'WEBP'
-          : mime === 'image/bmp' ? prefix.startsWith('BM')
-            : prefix.slice(4, 8) === 'ftyp' && /avi[fs]/.test(prefix.slice(8, 40))
-  return valid ? `data:${mime};base64,${data}` : null
+  return validRasterPrefix(mime, prefix) ? `data:${mime};base64,${data}` : null
 }
 
 /** Geometry backgrounds are bounded PNGs; their declared size must match the pixel header. */

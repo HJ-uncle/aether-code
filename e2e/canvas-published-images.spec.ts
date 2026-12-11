@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
+import type { RootRun } from '../src/shared/root-run'
 import {
   CanvasBoard,
   CanvasPublicationHistory,
@@ -67,9 +68,10 @@ function image(id: string, time: number, digest: string, refs?: FinalResultItem[
 const draw = image('cat', 1, 'a'),
   edit = image('turtle', 2, 'b', [asset('cat-snapshot', 'a', draw)]),
   mix = image('mix', 3, 'c', [asset('turtle-snapshot', 'b', edit), asset('bottle', 'd')])
-const message = (finalResult: FinalResult): { id: string; finalResult: FinalResult } => ({
-  id: finalResult.assistantMessageId,
-  finalResult
+type PublicationMessage = { id: string; finalResult?: FinalResult; run?: Pick<RootRun, 'sessionId' | 'runId' | 'turnId' | 'seq'> }
+const message = (finalResult: FinalResult): PublicationMessage => ({ id: finalResult.assistantMessageId, finalResult })
+const orderedMessage = (finalResult: FinalResult, seq: number): PublicationMessage => ({
+  ...message(finalResult), run: { sessionId: finalResult.sessionId, runId: finalResult.runId, turnId: finalResult.turnId, seq }
 })
 const images = (board: CanvasBoard): CanvasImage[] =>
   board.snapshot().nodes.filter((n): n is CanvasImage => n.kind === 'image')
@@ -89,7 +91,7 @@ const create = (
 function show(
   board: CanvasBoard,
   history: CanvasPublicationHistory,
-  ...messages: { id: string; finalResult?: FinalResult }[]
+  ...messages: PublicationMessage[]
 ): boolean {
   if (!history.observe(messages)) return false
   board.syncPublications(history)
@@ -187,6 +189,49 @@ test('第一张图和后续改图自动进入会话画布，混图引用真实�
   show(board, history, ...[draw, edit, mix].map((v) => message(structuredClone(v))))
   expect(disk.writes).toBe(3)
   expect(board.snapshot().selection).toBeNull()
+})
+
+test('批次补发刷新发布时间，补到运行顺序后原卡接管已有快照，后续引用不再落快照', () => {
+  const { board, history, disk } = create()
+  const first = { ...draw.items[0], imageFrame: { index: 1, prompt: '角色设定原图', inputAssetIds: [] } }
+  const initial = { ...draw, items: [first] }
+  const extended = { ...initial, publishedAt: 30, items: [first,
+    { ...asset('late-frame', 'f'), imageFrame: { index: 2, prompt: '追加分镜', inputAssetIds: [] } }] }
+  show(board, history, message(initial))
+  const original = find(board, 'cat')
+  board.move(original.id, { x: 91, y: -20 })
+  show(board, history, message(extended), message(edit))
+  expect(edges(board)).toEqual(['cat-snapshot>turtle'])
+  expect(find(board, 'cat-snapshot')).toBeDefined()
+
+  expect(show(board, history, orderedMessage(extended, 10), orderedMessage(edit, 11))).toBe(true)
+  expect(edges(board)).toEqual(['cat>turtle'])
+  expect(find(board, 'cat-snapshot')).toBeUndefined()
+  expect(find(board, 'cat')).toMatchObject({ id: original.id, x: 91, y: -20, result: { items: [first] } })
+  expect(board.snapshot().hiddenImages).toEqual([])
+
+  const repeated = image('second-edit', 3, 'e', [asset('cat-second-snapshot', 'a', draw), asset('separate-upload', 'a')])
+  show(board, history, orderedMessage(repeated, 12))
+  expect(images(board).filter(n => n.input).map(n => n.result.items[0].assetId)).toEqual(['separate-upload'])
+  expect(edges(board)).toEqual(['cat>second-edit', 'cat>turtle', 'separate-upload>second-edit'])
+  expect(new CanvasBoard(disk, 'owner', room).snapshot().nodes).toEqual(board.snapshot().nodes)
+  expect(edges(new CanvasBoard(disk, 'owner', room))).toEqual(edges(board))
+})
+
+test('原图与快照同在画布时，仅收起实际可以接回原图的卡，仍被明确选用的旧快照保留', () => {
+  const { board, history } = create()
+  const initial = { ...edit, imageInputs: [asset('cat-snapshot', 'a')] }
+  const other = image('other-edit', 3, 'f', [asset('second-snapshot', 'a')])
+  show(board, history, message(draw), message(initial), message(other))
+  const original = find(board, 'cat'), proxy = find(board, 'cat-snapshot')
+  const continued = image('continued-edit', 4, 'e', [{ ...asset('explicit-choice', 'a'),
+    sourceImage: { runId: initial.runId, assetId: proxy.result.items[0].assetId } }])
+  show(board, history, message(edit), message({ ...other, imageInputs: [asset('second-snapshot', 'a', draw)] }), message(continued))
+  expect(find(board, 'cat')).toBe(original)
+  expect(find(board, 'cat-snapshot')?.id).toBe(proxy.id)
+  expect(find(board, 'second-snapshot')).toBeUndefined()
+  expect(edges(board)).toEqual(['cat-snapshot>continued-edit', 'cat>other-edit', 'cat>turtle'])
+  expect(board.previewImages().filter(n => n.input).map(n => n.result.items[0].assetId)).toEqual(['cat-snapshot'])
 })
 
 test('拖动原图和手调视角后，新成品保留便签、位置、选择和镜头；重开仍显示同一批原图', () => {

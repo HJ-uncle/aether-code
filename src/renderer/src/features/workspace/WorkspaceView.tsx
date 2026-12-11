@@ -15,7 +15,8 @@ import { resourcePreviewEntries } from './resource-preview-policy'
 import { useRetainedPreviews } from '@renderer/core/editor/useRetainedPreviews'
 import type { TextPreviewReveal } from '@renderer/core/editor/TextPreview'
 import { attachmentIdentity } from '../conversation/shared/attachment-references'
-import { SourcePreview, useSessionSourceFile } from './SourcePreview'
+import { useAttachmentImageThumbnail } from '../conversation/shared/AttachmentChip'
+import { SourcePreview } from './SourcePreview'
 import { assertSessionFileTarget, paths, readLocalRecoveryFile, resolveSessionFilePath, workspaceRecoveryCandidates } from '@renderer/core/workspace/fs-client'
 import { GitPanel } from '../git/GitPanel'
 import { type SessionFileRevealRequest, WorkspacePanel } from './WorkspacePanel'
@@ -505,6 +506,24 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   // referentially stable until a tool actually changes. Passing this snapshot
   // lets the heavy activity/artifact/subagent panes skip text-only renders.
   const tools = useSessionTools(controller.messages)
+  const messagesRef = useRef(controller.messages)
+  messagesRef.current = controller.messages
+  const getCanvasMessages = useCallback(() => messagesRef.current, [])
+  const canvasDetailsRef = useRef({ version: 0, length: -1, tools, streaming: false, historyReady: false })
+  if (
+    canvasDetailsRef.current.length !== controller.messages.length ||
+    canvasDetailsRef.current.tools !== tools ||
+    canvasDetailsRef.current.streaming !== controller.streaming ||
+    canvasDetailsRef.current.historyReady !== controller.historyReady
+  ) {
+    canvasDetailsRef.current = {
+      version: canvasDetailsRef.current.version + 1,
+      length: controller.messages.length,
+      tools,
+      streaming: controller.streaming,
+      historyReady: controller.historyReady
+    }
+  }
   const subagentAttachments = useMemo(
     () => [...(controller.activeTask?.sources ?? []), ...controller.attachments],
     [controller.activeTask?.sources, controller.attachments]
@@ -520,7 +539,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     id={`work-panel-${id}`}
     aria-labelledby={`work-tab-${id}`}
   >
-    {id === 'canvas' ? (active ? (canvas ? <SessionCanvas board={canvas.board} sessionId={canvas.sessionId} messages={controller.messages} onPrepare={canvas.prepare} onAttach={canvas.attach} imageEditBaseStatus={canvas.imageEditBaseStatus} mediaReady={controller.historyReady} /> : <EmptyState icon="canvas-board" title="正在连接会话" description="连接恢复后即可打开这张画布。" />) : null) : !active && id === 'sources' ? null : id === 'files' ? (
+    {id === 'canvas' ? (active ? (canvas ? <SessionCanvas board={canvas.board} sessionId={canvas.sessionId} getMessages={getCanvasMessages} detailsVersion={canvasDetailsRef.current.version} onPrepare={canvas.prepare} onAttach={canvas.attach} imageEditBaseStatus={canvas.imageEditBaseStatus} mediaReady={controller.historyReady} /> : <EmptyState icon="canvas-board" title="正在连接会话" description="连接恢复后即可打开这张画布。" />) : null) : !active && id === 'sources' ? null : id === 'files' ? (
             <ArtifactsWorkspace sessionId={controller.activeTask!.id} workspacePath={controller.activeTask?.workspacePath}
               ready={controller.ready} streaming={controller.streaming || controller.launching || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')}
               active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={selectWorkspaceFile}
@@ -799,8 +818,17 @@ function SourceRow({
   onSelect: () => void
 }): JSX.Element {
   const isImage = source.type.startsWith('image/')
-  const { file } = useSessionSourceFile(source, controller.activeTask?.id, root, isImage)
-  const thumb = file?.base64 ? `data:${source.type};base64,${file.base64}` : null
+  const rowRef = useRef<HTMLLIElement>(null)
+  const [inView, setInView] = useState(false)
+  useEffect(() => {
+    if (!isImage || !rowRef.current) return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setInView(true)
+    }, { rootMargin: '200px' })
+    observer.observe(rowRef.current)
+    return () => observer.disconnect()
+  }, [isImage])
+  const { src: thumb } = useAttachmentImageThumbnail(root, source, controller.activeTask?.id, isImage && inView)
   const [confirming, setConfirming] = useState(false)
   useEffect(() => {
     if (!confirming) return
@@ -839,7 +867,7 @@ function SourceRow({
     toast.success('已从任务资料移除，历史附件仍保留')
   }
   return (
-    <li className={`work-source-row${selected ? ' is-selected' : ''}`}>
+    <li ref={rowRef} className={`work-source-row${selected ? ' is-selected' : ''}`}>
       <button
         type="button"
         className="work-source-row__main"

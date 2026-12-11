@@ -2,14 +2,15 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } 
 import type { FsFileContent } from '@shared/ipc'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { getEngineSource, isEngineReady, isRemoteEngine, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
-import { readFile, readLocalRecoveryFile, readSessionFile, workspaceRecoveryCandidates } from '@renderer/core/workspace/fs-client'
+import { readFile, readLocalRecoveryFile, readSessionFile, readWorkspaceImageFile, workspaceRecoveryCandidates } from '@renderer/core/workspace/fs-client'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { TextPreview } from '@renderer/core/editor/TextPreview'
 import { FilePreview } from '../editor/FilePreview'
-import { fileContentBytes, fileContentUrl } from '@renderer/core/workspace/file-content-bytes'
+import { fileContentUrl } from '@renderer/core/workspace/file-content-bytes'
 import { DocumentMenuProvider, useDocumentContextMenu } from '@renderer/core/editor/useDocumentContextMenu'
 import { resolveChatPath } from '../conversation/shared/chat-file-path'
+import { peekAttachmentImageThumbnail } from '../conversation/shared/AttachmentChip'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 
 /** The task owns uploaded files even when the user has not opened a project. */
@@ -23,14 +24,15 @@ export function useSessionSourceFile(source: ChatAttachment, sessionId?: string,
     let active = true
     setState({ key })
     if (!enabled || (sessionId && !ready)) return () => { active = false }
-    const request = sessionId ? readSessionFile(sessionId, source.path, root).catch(async (reason: unknown) => {
-      if (isRemoteEngine() || !root) throw reason
-      const candidates = workspaceRecoveryCandidates(source.path, root)
-      for (const candidate of candidates) {
-        try { return await readLocalRecoveryFile(candidate) } catch { /* try the next bounded root */ }
-      }
-      throw reason
-    })
+    const request = source.type.startsWith('image/') ? readWorkspaceImageFile(sessionId, source.path, root)
+      : sessionId ? readSessionFile(sessionId, source.path, root).catch(async (reason: unknown) => {
+        if (isRemoteEngine() || !root) throw reason
+        const candidates = workspaceRecoveryCandidates(source.path, root)
+        for (const candidate of candidates) {
+          try { return await readLocalRecoveryFile(candidate) } catch { /* try the next bounded root */ }
+        }
+        throw reason
+      })
       : root ? readFile(resolveChatPath(source.path, root)?.filePath ?? source.path)
         : Promise.reject(new Error('资料没有关联任务，请重新选择任务'))
     void request.then(file => {
@@ -39,7 +41,7 @@ export function useSessionSourceFile(source: ChatAttachment, sessionId?: string,
       if (active && epoch === getEngineSource()) setState({ key, error: reason instanceof Error ? reason.message : String(reason) })
     })
     return () => { active = false }
-  }, [key, epoch, ready, sessionId, root, source.path, enabled, attempt])
+  }, [key, epoch, ready, sessionId, root, source.path, source.type, enabled, attempt])
   return { ...(state.key === key ? state : { key }), retry: () => retry(value => value + 1) }
 }
 
@@ -53,21 +55,29 @@ export function SessionSourceImageDialog({ source, sessionId, root, onClose, onA
   images?: ChatAttachment[]
   onNavigate?: (source: ChatAttachment) => void
 }): JSX.Element {
+  const epoch = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const { file, error } = useSessionSourceFile(source, sessionId, root)
-  const image = useMemo(() => file ? fileContentUrl(file, source.type) : null, [file, source.type])
+  const placeholderSrc = peekAttachmentImageThumbnail(root, source, sessionId)
+  const stableAssetKey = JSON.stringify(['session-source', epoch, root ?? '', sessionId ?? '', source.path])
+  const image = useMemo(() => {
+    if (!file?.bytes?.byteLength || file.tooLarge) return null
+    const buffer = file.bytes
+    const url = URL.createObjectURL(new Blob([buffer], { type: source.type || 'image/png' }))
+    return { url, buffer, revoke: () => URL.revokeObjectURL(url) }
+  }, [file, source.type])
   const originalReference = useMemo(() => {
-    if (!file || file.tooLarge || (!source.sourceImage && !source.sourceAttachment)) return undefined
-    const bytes = fileContentBytes(file).slice().buffer
+    if (!image || (!source.sourceImage && !source.sourceAttachment)) return undefined
     return {
-      bytes,
+      bytes: image.buffer,
       mimeType: source.type || 'image/png',
       ...(source.sourceImage ? { source: source.sourceImage } : {}),
       ...(source.sourceAttachment ? { sourceAttachment: source.sourceAttachment } : {})
     }
-  }, [file, source.sourceImage, source.sourceAttachment, source.type])
+  }, [image, source.sourceImage, source.sourceAttachment, source.type])
   useEffect(() => () => image?.revoke(), [image])
   const index = images.findIndex(item => item.path === source.path)
-  return <ImageViewerDialog src={image?.url ?? null} title={source.name} root={root} filePath={source.path}
+  return <ImageViewerDialog src={image?.url ?? null} placeholderSrc={placeholderSrc} title={source.name} root={root} filePath={source.path}
+    immutableAssetKey={stableAssetKey}
     loadError={error || (file?.tooLarge ? '图片超过当前读取上限' : file && !image ? '图片内容无法读取' : undefined)}
     originalReference={originalReference}
     onClose={onClose} onApply={onApply}

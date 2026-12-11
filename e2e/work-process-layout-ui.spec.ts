@@ -177,7 +177,7 @@ async function selectTask(id: string): Promise<void> {
 }
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
   if (await page.locator('html').getAttribute('data-appearance') === appearance) return
-  await page.getByRole('button', { name: '设置', exact: true }).first().click()
+  await page.getByRole('button', { name: '设置', exact: true }).last().click()
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
   await settings.getByRole('tab', { name: '外观', exact: true }).click()
   await settings.getByRole('radio', { name: appearance === 'light' ? '浅色' : '深色', exact: true }).click()
@@ -570,7 +570,7 @@ test.describe.serial('Work 展开过程阅读', () => {
     await outer.evaluate(element => { element.scrollTop = element.scrollHeight })
     await expect(statusBar).toHaveCount(1)
     await expect(statusBar).toHaveAttribute('data-current-run-feedback', 'true')
-    await expect(statusBar.getByRole('button', { name: '停止任务', exact: true })).toBeEnabled()
+    await expect(conversation().locator('.input-composer').getByRole('button', { name: '停止任务', exact: true })).toBeEnabled()
     await expect(statusBar.locator('.work-run-status__elapsed')).toContainText(/秒|分/)
     await outer.hover({ position: { x: 8, y: 32 } }); await page.mouse.wheel(0, -5000)
     await expect.poll(() => outer.evaluate(element => element.scrollTop)).toBeLessThanOrEqual(1)
@@ -592,11 +592,11 @@ test.describe.serial('Work 展开过程阅读', () => {
       await setSectionOpen(sectionWithCount(5), false)
       await toggle().click(); await expectProcessHeaderLayout(false, false)
       await expect(message()).not.toContainText('PROCESS_LAYOUT_NOTE')
-      await conversation().getByRole('button', { name: '查看正在执行的活动', exact: true }).click()
-      await expectProcessHeaderLayout(true, false)
-      await expect(sectionWithCount(5).locator('.work-process-section__toggle')).toHaveAttribute('aria-expanded', 'true')
-      await expect(receipt(live, 37)).toBeFocused()
-      await expect(runningTool).toHaveAttribute('aria-expanded', 'true')
+      await expect(conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })).toHaveCount(0)
+      await toggle().click(); await expectProcessHeaderLayout(true, false)
+      await setSectionOpen(sectionWithCount(5), true)
+      await expect(receipt(live, 37)).toBeVisible()
+      await expect(runningTool).toHaveAttribute('aria-expanded', 'false')
       await expectContainedReceipt(receipt(live, 37))
     }
     await toggle().click(); await expectProcessHeaderLayout(false, false)
@@ -607,7 +607,7 @@ test.describe.serial('Work 展开过程阅读', () => {
       projections.push(payload)
       streams.get(live)!.write(`id: ${ownedRun(live)!.runId}:${projections.length}\ndata: ${JSON.stringify(payload)}\n\n`)
     }
-    await expect(conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })).toContainText('process-stream-tick.example.test')
+    await expect(conversation().locator('.work-run-status__detail')).toContainText('process-stream-tick.example.test')
     await expect(toggle()).toHaveAttribute('aria-expanded', 'false')
     await expect(message().locator('.work-message__body, .work-message__answer, .work-message__process-note')).toHaveCount(0)
     await toggle().click(); await expectProcessHeaderLayout(true, false)

@@ -12,7 +12,7 @@
   position: absolute; top: -24px; left: -24px; width: calc(150% + 64px); height: calc(150% + 64px);
   pointer-events: none; transform-origin: 0 0;
   background-image: radial-gradient(circle, var(--border) 0.85px, transparent 1px);
-  background-size: 24px 24px; will-change: transform;
+  background-size: 24px 24px;
 }
 /* Canvas surface keeps keyboard focus for shortcuts without drawing a viewport or toolbar focus ring; individual cards and buttons show their own focus rings. */
 .session-canvas__viewport:focus-visible { outline: 0; }
@@ -26,7 +26,8 @@
 .session-canvas__more { opacity: 0; transition: opacity 150ms ease; }
 .session-canvas__node:is(:hover, :focus-within, .is-selected) .session-canvas__more { opacity: 1; }
 .session-canvas__world { position: absolute; inset: 0; pointer-events: none; transform-origin: 0 0; }
-.session-canvas__viewport.is-dragging .session-canvas__world { will-change: transform; }
+.session-canvas__viewport.is-dragging .session-canvas__world,
+.session-canvas__viewport.is-dragging .session-canvas__grid { will-change: transform; }
 .session-canvas__node { contain: layout style; }
 .session-canvas__media-content { display: contents; }
 .session-canvas__prompt[hidden] { display: none; }
@@ -160,7 +161,7 @@
 }
 
 /* Frameless image surface */
-.session-canvas__image-area { position: relative; display: grid; flex: 1; width: 100%; height: 100%; min-height: 0; place-items: center; overflow: hidden; background: var(--bg-inset); }
+.session-canvas__image-area { position: relative; display: grid; flex: 1; width: 100%; height: 100%; min-height: 0; place-items: center; overflow: hidden; contain: layout style paint; background: var(--bg-inset); }
 .session-canvas__image-area img { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: cover; -webkit-user-drag: none; }
 .session-canvas__image-area:has(img) { cursor: grab; }
 .session-canvas__image-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; padding: 12px; color: var(--fg-muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
@@ -189,6 +190,13 @@
   transform: scale(0.95);
 }
 .session-canvas__viewport button.session-canvas__original { cursor: zoom-in; }
+
+.session-canvas__reference-badge {
+  position: absolute; left: 8px; bottom: 32px; z-index: 1;
+  padding: 2px 7px; border-radius: var(--radius-pill);
+  background: var(--canvas-glass-bg); color: var(--canvas-glass-fg);
+  font-size: 12px; line-height: 1.4; white-space: nowrap; pointer-events: none;
+}
 
 /* Hover bottom scrim caption for image cards */
 .session-canvas__hover-caption {
@@ -524,6 +532,14 @@
 .session-canvas__prompt-data dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--fg); }
 .session-canvas__prompt-data ol { margin: 0; padding-inline-start: 18px; }
 .session-canvas__prompt-body > .session-canvas__prompt-data:first-child { border-top: 0; padding-top: 2px; }
+.session-canvas__prompt:has(.session-canvas__prompt-body--image) { container-type: inline-size; }
+.session-canvas__prompt-body--image { scrollbar-width: none; }
+@container (min-width: 510px) {
+  .session-canvas__prompt-body--image { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .session-canvas__prompt-body--image > .session-canvas__prompt-data { margin: 0; padding: 0 0 0 14px; border-top: 0; border-left: 1px solid var(--border); }
+  .session-canvas__prompt-body--image > .session-canvas__prompt-data > div { grid-column: 1 / -1; grid-template-columns: subgrid; gap: inherit; }
+  .session-canvas__prompt-body--image > .session-canvas__prompt-data { grid-template-columns: max-content minmax(0, 1fr); column-gap: 10px; }
+}
 
 /* Fitting four frames into a sidebar should not shrink their status to four screen pixels. */
 .session-canvas__frame-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; background: var(--bg-inset); color: var(--fg-muted); font-size: clamp(12px, calc(11px / var(--canvas-zoom)), 38px); line-height: 1.3; }

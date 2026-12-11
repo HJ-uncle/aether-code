@@ -71,6 +71,18 @@ test('a new tab completing after a session switch does not reveal in the new ses
   assert.equal(fixture.api.getBrowserState().revealRequest, null)
 })
 
+test('chat navigation reuses an equivalent URL only in the current session', async () => {
+  const fixture = createFixture()
+  await fixture.api.openBrowser('https://example.com/', { reuse: true })
+  assert.deepEqual(fixture.creates, [])
+  assert.equal(fixture.api.getBrowserState().activeTabId, 'page-a')
+  assert.deepEqual(fixture.api.getBrowserState().revealRequest, { tabId: 'page-a', requestId: 'ui:reveal-id' })
+  await fixture.api.openBrowser('https://example.org', { reuse: true })
+  assert.deepEqual(fixture.creates, [{ url: 'https://example.org' }])
+  assert.equal(fixture.api.getBrowserState().activeTabId, 'page-b')
+  assert.deepEqual(fixture.api.getBrowserState().revealRequest, { tabId: 'page-b', requestId: 'ui:reveal-id' })
+})
+
 test('an embedded navigation can create a tab without requesting a foreground reveal', async () => {
   const fixture = createFixture(false)
   await fixture.api.openBrowser('https://example.org', { reveal: false })

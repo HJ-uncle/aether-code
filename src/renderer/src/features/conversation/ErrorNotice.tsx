@@ -17,6 +17,7 @@ type ErrorNoticeProps = {
   /** A real recovery operation owned by the caller (replay, reload, or read). */
   onRetry?: () => void | Promise<void>
   retryLabel?: string
+  retryInMenu?: boolean
   /** Root replies use a quiet recovery row; tool diagnostics retain their layout. */
   compact?: boolean
   onEdit?: () => void | Promise<void>
@@ -29,7 +30,7 @@ type ErrorNoticeProps = {
 }
 
 export function ErrorNotice({
-  error, context, className = '', onRetry, retryLabel, compact = false, onEdit, editLabel = '编辑后重试',
+  error, context, className = '', onRetry, retryLabel, retryInMenu = false, compact = false, onEdit, editLabel = '编辑后重试',
   busy = false, busyLabel = '正在继续…', recoveryError = '', resolved = false
 }: ErrorNoticeProps): JSX.Element | null {
   const presentation = useMemo(() => presentSessionError(error, context), [error, context])
@@ -87,10 +88,14 @@ export function ErrorNotice({
     }
   }
   if (compact) {
+    const showRetry = presentation.retryable && Boolean(onRetry || recovering)
+    const retryText = retryLabel ?? '重启任务'
+    const retryDisabled = actionBusy || !onRetry || resolved
     const menuItems: ActionMenuItem[] = [
       { id: 'details', label: '查看诊断详情', icon: 'info', onSelect: () => setOpen(true) },
       { id: 'copy', label: copied ? '已复制诊断' : '复制诊断', icon: copied ? 'check' : 'copy', disabled: copied, onSelect: copyDetail }
     ]
+    if (retryInMenu && showRetry) menuItems.unshift({ id: 'retry', label: retryText, icon: 'play', disabled: retryDisabled, onSelect: retry })
     if (onEdit) menuItems.push({ id: 'edit', label: editLabel, icon: 'pencil', separatorBefore: true, disabled: actionBusy, onSelect: edit })
     return <>
       <MotionPresence show={!resolved}>
@@ -98,10 +103,10 @@ export function ErrorNotice({
           <div className="work-error-notice__recovery-row">
             <p className="work-error-notice__reason">{compactSummary(presentation.summary)}</p>
             <div className="work-error-notice__recovery-actions" role="group" aria-label="任务恢复操作">
-              {(onRetry || recovering) && presentation.retryable ? (
-                <button type="button" className="btn btn--sm btn--primary" disabled={actionBusy || !onRetry} onClick={() => void retry()}>
+              {showRetry && (!retryInMenu || recovering) ? (
+                <button type="button" className="btn btn--sm btn--primary" disabled={retryDisabled} onClick={() => void retry()}>
                   {recovering ? <Spinner size={12} /> : null}
-                  {recovering ? busyLabel : retryLabel ?? '重启任务'}
+                  {recovering ? busyLabel : retryText}
                 </button>
               ) : null}
               <ActionMenu label="任务恢复更多操作" items={menuItems} />

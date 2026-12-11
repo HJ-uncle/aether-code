@@ -6,6 +6,7 @@ import { visibleChildCommandJobs } from '../../core/engine/command-job-state'
 import { mergeFileChanges } from '../../core/engine/tool-file-changes'
 import { isStoredMention, type Mention } from '@renderer/features/conversation/shared/mention-context'
 import { storedAttachments } from '@renderer/features/conversation/shared/attachment-storage'
+import { cloneMaterialReceipt, isMaterialReceipt, type MaterialReceipt } from '@shared/project-material-contract'
 import { createDraftPersistenceScheduler } from './draft-persistence'
 import type { RootRun, RootRunActivity, RootRunStatus } from '@shared/root-run'
 import { normalizeSessionTaskActivity, sessionTaskStatusFromRun } from './status-poller'
@@ -71,6 +72,8 @@ export interface SessionTask {
   attachments: ChatAttachment[]
   imageEditBase?: ImageEditBase | null
   sources: ChatAttachment[]
+  /** Immutable material receipts keyed by submitted attachmentId for history replay/retry. */
+  materialReceipts?: Record<string, MaterialReceipt>
   agentId?: string
   /** The engine fixes this binding at the first send, including the default Agent. */
   agentLocked?: boolean
@@ -216,6 +219,19 @@ function attachments(value: unknown): ChatAttachment[] {
   return storedAttachments(value)
 }
 
+function storedMaterialReceipts(value: unknown): Record<string, MaterialReceipt> | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const entries = Object.entries(value as Record<string, unknown>)
+  const receipts: Record<string, MaterialReceipt> = {}
+  let count = 0
+  for (const [id, item] of entries) {
+    if (!id || id.length > 4096 || !isMaterialReceipt(item)) continue
+    receipts[id] = cloneMaterialReceipt(item)
+    count += 1
+  }
+  return count ? receipts : undefined
+}
+
 function resourceOverrides(value: unknown): NonNullable<SessionResources['resourceOverrides']> {
   return Array.isArray(value) ? [...new Set(value.filter((key): key is NonNullable<SessionResources['resourceOverrides']>[number] =>
     key === 'skills' || key === 'mcpServers' || key === 'knowledgeBases'))] : []
@@ -269,6 +285,7 @@ export function normalizeSessionState(value: unknown): SessionState {
           attachments: attachments(task.attachments),
           ...(task.imageEditBase !== undefined ? { imageEditBase: storedImageEditBase(task.imageEditBase) } : {}),
           sources: attachments(task.sources),
+          ...(storedMaterialReceipts(task.materialReceipts) ? { materialReceipts: storedMaterialReceipts(task.materialReceipts) } : {}),
           ...(typeof task.agentId === 'string' && task.agentId.trim() ? { agentId: task.agentId } : {}),
           ...(task.agentLocked === true ? { agentLocked: true } : {}),
           ...(storedAutomationOrigin(task.origin) ? { origin: { ...task.origin } } : {}),

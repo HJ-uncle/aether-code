@@ -1,4 +1,4 @@
-import type { ImageBatch, ImageBatchFrame } from '../../../../shared/root-run'
+import type { ImageBatch, ImageBatchFrame, RootRun } from '../../../../shared/root-run'
 import { imageInputsForItem, isGeneratedImageOutput, isImageSourceAttachment, normalizeFinalResult, type FinalResult, type FinalResultItem, type ImageSourceAttachment } from '../../../../shared/final-result'
 import { publishedMediaFormat, publishedMediaKind, type PublishedMediaFormat } from '../artifacts/final-result-preview-format'
 import { mediaPublicationToolCallId, type CanvasMediaTool, type CanvasMediaToolState } from './legacy-image-prompts'
@@ -13,6 +13,7 @@ export interface CanvasNote extends CanvasBox { kind: 'note'; text: string }
 export interface CanvasImage extends CanvasBox {
   kind: 'image'
   result: FinalResult
+  runSeq?: number | null
   /** An input snapshot is readable even when the original upload is gone. */
   legacyPrompt?: string
   input?: true
@@ -100,6 +101,14 @@ interface StoredBoard {
   snapshot: CanvasSnapshot
   framePositions: Map<string, CanvasPoint>
 }
+interface PlaceImageOptions {
+  size?: Size
+  inputAsset?: FinalResultItem
+  hidden?: ReadonlySet<string>
+  preservedImages?: ReadonlyMap<string, CanvasImage>
+  protectedSources?: ReadonlySet<string>
+  automatic?: boolean
+}
 
 export const MIN_ZOOM = 0.05, MAX_ZOOM = 4, MAX_NOTE_LENGTH = 8192, MAX_CANVAS_NODES = 200
 const GAP = 20, ROW_GAP = 28, GROUP_GAP = 56, LINE_GAP = 72, NOTE_SIZE = { width: 240, height: 184 }, VIDEO_SIZE = { width: 288, height: 162 }, AUDIO_SIZE = { width: 320, height: 84 }
@@ -167,6 +176,66 @@ const sameImage = (a: FinalResult, b: FinalResult): boolean => a.runId === b.run
 const hash = (value: string): string => value.replace(/^sha256:/i, '').toLowerCase()
 const sameAssetContent = (a: FinalResultItem, b: FinalResultItem): boolean => a.size === b.size && a.mimeType === b.mimeType && hash(a.sha256) === hash(b.sha256)
 
+function sameUpstream(a?: { runId: string; assetId: string }, b?: { runId: string; assetId: string }): boolean {
+  return a === b || (Boolean(a && b) && a!.runId === b!.runId && a!.assetId === b!.assetId)
+}
+
+function sameSourceAttachment(a?: ImageSourceAttachment, b?: ImageSourceAttachment): boolean {
+  return a === b || (Boolean(a && b) && a!.messageId === b!.messageId && a!.attachmentId === b!.attachmentId)
+}
+
+function sameFinalResultItem(a: FinalResultItem, b: FinalResultItem): boolean {
+  if (a === b) return true
+  if (
+    a.id !== b.id ||
+    a.kind !== b.kind ||
+    a.name !== b.name ||
+    a.path !== b.path ||
+    a.assetId !== b.assetId ||
+    a.mimeType !== b.mimeType ||
+    a.size !== b.size ||
+    a.sha256 !== b.sha256 ||
+    a.toolCallId !== b.toolCallId ||
+    a.mediaJobId !== b.mediaJobId ||
+    a.mediaAssetId !== b.mediaAssetId ||
+    a.width !== b.width ||
+    a.height !== b.height ||
+    a.durationMs !== b.durationMs ||
+    !sameUpstream(a.sourceImage, b.sourceImage) ||
+    !sameSourceAttachment(a.sourceAttachment, b.sourceAttachment)
+  ) return false
+  const fa = a.imageFrame, fb = b.imageFrame
+  if (fa === fb) return true
+  return Boolean(
+    fa && fb &&
+    fa.index === fb.index &&
+    fa.prompt === fb.prompt &&
+    fa.durationMs === fb.durationMs
+  )
+}
+
+function sameFinalResult(a: FinalResult, b: FinalResult): boolean {
+  if (a === b) return true
+  if (
+    a.sessionId !== b.sessionId ||
+    a.runId !== b.runId ||
+    a.turnId !== b.turnId ||
+    a.assistantMessageId !== b.assistantMessageId ||
+    a.publishedAt !== b.publishedAt ||
+    a.text !== b.text ||
+    a.presentation !== b.presentation ||
+    a.items.length !== b.items.length
+  ) return false
+  const ima = a.imageModel, imb = b.imageModel
+  if (ima !== imb && (!ima || !imb || ima.modelId !== imb.modelId || ima.displayName !== imb.displayName || ima.imageHostModel !== imb.imageHostModel)) return false
+  for (let i = 0; i < a.items.length; i++) if (!sameFinalResultItem(a.items[i], b.items[i])) return false
+  const ia = a.imageInputs, ib = b.imageInputs
+  if (ia === ib) return true
+  if (!ia || !ib || ia.length !== ib.length) return false
+  for (let i = 0; i < ia.length; i++) if (!sameFinalResultItem(ia[i], ib[i])) return false
+  return true
+}
+
 function attachmentKey(sessionId: string, binding: ImageSourceAttachment | undefined, asset: FinalResultItem): string | undefined {
   if (!binding) return undefined
   return 'attachment:' + JSON.stringify([sessionId, binding.messageId, binding.attachmentId, asset.size, asset.mimeType, hash(asset.sha256)])
@@ -211,18 +280,35 @@ function confirmedMedia(result: FinalResult, item: FinalResultItem, publication:
   return mediaReference(publication, item, result.sessionId)
 }
 
+type PublicationMessage = { id: string; finalResult?: FinalResult; run?: Pick<RootRun, 'sessionId' | 'runId' | 'turnId' | 'seq'> }
+type ImagePublication = Pick<CanvasImage, 'result' | 'runSeq'>
+const imagePublication = (result: FinalResult, runSeq?: CanvasImage['runSeq']): ImagePublication =>
+  runSeq === undefined ? { result } : { result, runSeq }
+const validRunSeq = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+const mergeRunSeq = (a: CanvasImage['runSeq'], b: CanvasImage['runSeq']): CanvasImage['runSeq'] =>
+  a === undefined ? b : b === undefined || a === b ? a : null
+
 /** A loaded empty/revoked publication supersedes its old metadata; an absent page does not.
  * This object is ephemeral and belongs to a single engine owner and conversation. */
 export class CanvasPublicationHistory {
-  private readonly recent = new Map<string, { messageId: string; publication: FinalResult }>()
+  private readonly recent = new Map<string, { messageId: string; publication: FinalResult; runSeq?: number | null }>()
   private visible = new Map<string, FinalResult>()
+  private runSequences = new Map<string, number | null>()
   private observed: Map<string, FinalResult | undefined> | null = null
   private observedSignature: readonly { id: string; finalResult?: FinalResult }[] | null = null
   constructor(private readonly sessionId: string) {}
-  observe(messages: readonly { id: string; finalResult?: FinalResult }[]): boolean {
-    // Text/tool streaming replaces message objects but leaves published manifests intact.
-    if (this.observedSignature && this.observedSignature.length === messages.length &&
+  observe(messages: readonly PublicationMessage[]): boolean {
+    const sequences = new Map<string, number | null>()
+    for (const { run } of messages) {
+      if (run?.sessionId !== this.sessionId || !validRunSeq(run.seq)) continue
+      const key = locatorKey(run.runId, run.turnId), seen = sequences.get(key)
+      sequences.set(key, seen === undefined || seen === run.seq ? run.seq : null)
+    }
+    // Text/tool streaming leaves both the publication and its ordering evidence intact.
+    if (this.observedSignature && this.observedSignature.length === messages.length && sequences.size === this.runSequences.size &&
+      [...sequences].every(([key, seq]) => this.runSequences.get(key) === seq) &&
       messages.every((m, i) => this.observedSignature![i].id === m.id && this.observedSignature![i].finalResult === m.finalResult)) return false
+    this.runSequences = sequences
     this.observedSignature = messages.map(m => ({ id: m.id, finalResult: m.finalResult }))
     const observed = new Map<string, FinalResult | undefined>()
     for (const m of messages) observed.set(m.id, m.finalResult)
@@ -241,13 +327,15 @@ export class CanvasPublicationHistory {
         return current === null || (current !== undefined && current.runId !== key)
       })
       if (superseded) this.recent.delete(key)
+      else seen.runSeq = this.runSequence(seen.publication)
     }
     for (const { id, finalResult: r } of messages) {
       if (!r || r.sessionId !== this.sessionId) continue
+      const runSeq = this.runSequence(r)
       this.recent.delete(r.runId)
       if (!r.items.some(item => item.kind === 'image' || publishedMediaFormat(item))) { visible.delete(r.runId); continue }
       const publication = { ...r, text: '' }
-      this.recent.set(r.runId, { messageId: id, publication }); visible.set(r.runId, publication)
+      this.recent.set(r.runId, { messageId: id, publication, runSeq }); visible.set(r.runId, publication)
     }
     this.visible = visible
     while (this.recent.size > MAX_CANVAS_NODES) this.recent.delete(this.recent.keys().next().value!)
@@ -258,6 +346,12 @@ export class CanvasPublicationHistory {
     if (!this.observed?.has(assistantMessageId)) return undefined
     const result = this.observed.get(assistantMessageId)
     return !result ? null : result.sessionId === this.sessionId ? result : undefined
+  }
+  runSequence(result: FinalResult): CanvasImage['runSeq'] {
+    if (result.sessionId !== this.sessionId) return undefined
+    const seen = this.recent.get(result.runId)
+    return mergeRunSeq(seen?.publication.turnId === result.turnId ? seen.runSeq : undefined,
+      this.runSequences.get(locatorKey(result.runId, result.turnId)))
   }
   *values(): IterableIterator<FinalResult> {
     yield* this.visible.values()
@@ -292,18 +386,30 @@ function loadedImageSources(results: Iterable<FinalResult>, sessionId: string): 
   return index
 }
 
-function precedes(source: FinalResult, item: FinalResultItem, child: FinalResult): boolean {
-  if (source.sessionId !== child.sessionId) return false
-  if (source.runId !== child.runId) return source.publishedAt <= child.publishedAt
-  const from = item.imageFrame?.index, to = child.items[0]?.imageFrame?.index
-  return source.turnId === child.turnId && from !== undefined && to !== undefined && from < to
+function precedes(source: ImagePublication, item: FinalResultItem, child: ImagePublication): boolean {
+  const from = source.result, to = child.result
+  if (from.sessionId !== to.sessionId) return false
+  if (from.runId === to.runId) {
+    const before = item.imageFrame?.index, after = to.items[0]?.imageFrame?.index
+    return from.turnId === to.turnId && before !== undefined && after !== undefined && before < after
+  }
+  if (source.runSeq === null || child.runSeq === null) return false
+  // Appending later frames refreshes the whole manifest; it does not make its first frame newer.
+  return source.runSeq !== undefined && child.runSeq !== undefined
+    ? source.runSeq < child.runSeq
+    : from.publishedAt <= to.publishedAt
+}
+
+function verifiedImageSource(source: ImagePublication, asset: FinalResultItem, child: ImagePublication, input: FinalResultItem): boolean {
+  return input.sourceImage?.runId === source.result.runId && input.sourceImage.assetId === asset.assetId &&
+    sameAssetContent(asset, input) && precedes(source, asset, child)
 }
 
 function imageContentKey(sessionId: string, runId: string, assetId: string, asset: FinalResultItem): string {
   return JSON.stringify([sessionId, runId, assetId, asset.size, asset.mimeType, hash(asset.sha256)])
 }
 
-type InputReceipt = { result: FinalResult; item: FinalResultItem; attachment?: string }
+type InputReceipt = { owner: CanvasImage; item: FinalResultItem; attachment?: string }
 
 function inputReceipts(nodes: readonly CanvasNode[]): Map<string, InputReceipt | null> {
   const receipts = new Map<string, InputReceipt | null>()
@@ -313,9 +419,9 @@ function inputReceipts(nodes: readonly CanvasNode[]): Map<string, InputReceipt |
     for (const item of result.imageInputs ?? []) {
       const key = imageContentKey(result.sessionId, result.runId, item.assetId, item)
       const attachment = inputAttachmentKey(result, item), previous = receipts.get(key)
-      if (previous === undefined) receipts.set(key, { result, item, attachment })
-      else if (previous && (previous.attachment !== attachment || previous.result.turnId !== result.turnId ||
-        previous.result.assistantMessageId !== result.assistantMessageId || previous.result.publishedAt !== result.publishedAt)) {
+      if (previous === undefined) receipts.set(key, { owner: node, item, attachment })
+      else if (previous && (previous.attachment !== attachment || previous.owner.result.turnId !== result.turnId ||
+        previous.owner.result.assistantMessageId !== result.assistantMessageId || previous.owner.result.publishedAt !== result.publishedAt)) {
         receipts.set(key, null)
       }
     }
@@ -330,46 +436,32 @@ function inputReceiptLookup(nodes: readonly CanvasNode[]): ReadInputReceipts {
   return () => receipts ??= inputReceipts(nodes)
 }
 
-function referenceAttachmentKey(result: FinalResult, input: FinalResultItem, receipts: ReadInputReceipts): string | undefined {
+function referenceAttachmentKey(child: ImagePublication, input: FinalResultItem, receipts: ReadInputReceipts): string | undefined {
   const source = input.sourceImage
-  if (!source) return inputAttachmentKey(result, input)
-  const receipt = receipts().get(imageContentKey(result.sessionId, source.runId, source.assetId, input))
-  return receipt && precedes(receipt.result, receipt.item, result) ? receipt.attachment : undefined
+  if (!source) return inputAttachmentKey(child.result, input)
+  const receipt = receipts().get(imageContentKey(child.result.sessionId, source.runId, source.assetId, input))
+  return receipt && verifiedImageSource(receipt.owner, receipt.item, child, input) ? receipt.attachment : undefined
 }
 
-function hiddenInput(hidden: ReadonlySet<string>, result: FinalResult, input: FinalResultItem, receipts: ReadInputReceipts): boolean {
+function hiddenInput(hidden: ReadonlySet<string>, child: ImagePublication, input: FinalResultItem, receipts: ReadInputReceipts): boolean {
   if (!hidden.size) return false
   const source = input.sourceImage
-  if (hidden.has(locatorKey(result.runId, input.assetId)) || (source && hidden.has(locatorKey(source.runId, source.assetId)))) return true
-  const attachment = referenceAttachmentKey(result, input, receipts)
+  if (hidden.has(locatorKey(child.result.runId, input.assetId)) || (source && hidden.has(locatorKey(source.runId, source.assetId)))) return true
+  const attachment = referenceAttachmentKey(child, input, receipts)
   return attachment !== undefined && hidden.has(attachment)
 }
 
-/** Bytes validate a claimed source; they cannot tell us where an independently uploaded file came from. */
-function parentFor(nodes: readonly CanvasNode[], output: FinalResult, input: FinalResultItem,
-  receipts = inputReceiptLookup(nodes)): CanvasImage | undefined {
-  const candidates = nodes.filter((node): node is CanvasImage => node.kind === 'image' && node.result.sessionId === output.sessionId &&
-    sameAssetContent(node.result.items[0], input))
-  const source = input.sourceImage
-  const exact = source && candidates.find(node => node.result.runId === source.runId && node.result.items[0].assetId === source.assetId &&
-    precedes(node.result, node.result.items[0], output))
-  const own = exact ?? candidates.find(node => node.input && node.result.runId === output.runId && node.result.items[0].assetId === input.assetId)
-    ?? (source && candidates.find(node => node.input && node.upstream?.runId === source.runId && node.upstream.assetId === source.assetId))
-  if (own) return own
-  const binding = referenceAttachmentKey(output, input, receipts)
-  return binding ? candidates.find(node => attachmentNodeKey(node) === binding) : undefined
-}
+const imageLocatorKey = (sessionId: string, runId: string, assetId: string): string => JSON.stringify([sessionId, runId, assetId])
+const nodeImageLocator = ({ result }: ImagePublication): string => imageLocatorKey(result.sessionId, result.runId, result.items[0].assetId)
 
-export function canvasImageLinks(nodes: readonly CanvasNode[]): { from: CanvasImage; to: CanvasImage }[] {
-  const originals = new Map<string, CanvasImage[]>(), inputs = new Map<string, CanvasImage>(), proxies = new Map<string, CanvasImage>()
-  const attachments = new Map<string, CanvasImage>(), receipts = inputReceiptLookup(nodes)
-  for (const node of nodes) {
-    if (node.kind !== 'image') continue
-    const { sessionId, runId } = node.result, item = node.result.items[0], own = imageContentKey(sessionId, runId, item.assetId, item)
-    const entries = originals.get(own)
-    if (entries) entries.push(node)
-    else originals.set(own, [node])
-    if (!node.input) continue
+function imageSourceLookup(nodes: readonly CanvasNode[]) {
+  const assets = new Map<string, CanvasImage | null>(), inputs = new Map<string, CanvasImage>(), proxies = new Map<string, CanvasImage>()
+  const attachments = new Map<string, CanvasImage>()
+  const remember = (node: CanvasImage): void => {
+    const { sessionId, runId } = node.result, item = node.result.items[0], locator = nodeImageLocator(node)
+    assets.set(locator, assets.has(locator) ? null : node)
+    if (!node.input) return
+    const own = imageContentKey(sessionId, runId, item.assetId, item)
     if (!inputs.has(own)) inputs.set(own, node)
     if (node.upstream) {
       const upstream = imageContentKey(sessionId, node.upstream.runId, node.upstream.assetId, item)
@@ -378,25 +470,149 @@ export function canvasImageLinks(nodes: readonly CanvasNode[]): { from: CanvasIm
     const attachment = attachmentNodeKey(node)
     if (attachment && !attachments.has(attachment)) attachments.set(attachment, node)
   }
-  const links: { from: CanvasImage; to: CanvasImage }[] = []
-  for (const node of nodes) if (node.kind === 'image' && !node.input) {
-    const seen = new Set<string>(), { sessionId, runId } = node.result
-    for (const input of node.result.imageInputs ?? []) {
-      const source = input.sourceImage && imageContentKey(sessionId, input.sourceImage.runId, input.sourceImage.assetId, input)
-      const exact = source ? originals.get(source)?.find(parent => precedes(parent.result, parent.result.items[0], node.result)) : undefined
-      let parent = exact ?? inputs.get(imageContentKey(sessionId, runId, input.assetId, input)) ??
-        (source ? proxies.get(source) : undefined)
-      if (!parent) {
-        const attachment = referenceAttachmentKey(node.result, input, receipts)
-        if (attachment) parent = attachments.get(attachment)
-      }
+  for (const node of nodes) if (node.kind === 'image') remember(node)
+  return { assets, inputs, proxies, attachments, receipts: inputReceiptLookup(nodes), remember }
+}
+
+type ImageSourceLookup = ReturnType<typeof imageSourceLookup>
+
+function exactImageSource(sources: ImageSourceLookup, child: ImagePublication, input: FinalResultItem): CanvasImage | undefined {
+  const source = input.sourceImage
+  if (!source) return undefined
+  const candidate = sources.assets.get(imageLocatorKey(child.result.sessionId, source.runId, source.assetId))
+  return candidate && verifiedImageSource(candidate, candidate.result.items[0], child, input) ? candidate : undefined
+}
+
+function createsImageCycle(sources: ImageSourceLookup, source: CanvasImage, child: ImagePublication): boolean {
+  if (source.input) return false
+  const from = source.result, to = child.result
+  // Any cycle must include an edge that goes backwards against this ordering. This matters
+  // when only some of the runs have a sequence and the rest fall back to manifest times.
+  if (from.publishedAt < to.publishedAt || (from.publishedAt === to.publishedAt && from.runId <= to.runId)) return false
+  const queue = [source], visited = new Set([source.id])
+  for (const current of queue) for (const input of current.result.imageInputs ?? []) {
+    if (verifiedImageSource(child, to.items[0], current, input)) return true
+    const parent = exactImageSource(sources, current, input)
+    if (parent && !parent.input && !visited.has(parent.id)) { queue.push(parent); visited.add(parent.id) }
+  }
+  return false
+}
+
+/** Bytes validate a claimed source; they cannot identify an independently uploaded file. */
+function parentFor(sources: ImageSourceLookup, child: ImagePublication, input: FinalResultItem): CanvasImage | undefined {
+  const { sessionId, runId, turnId } = child.result
+  const exact = exactImageSource(sources, child, input)
+  if (exact && !createsImageCycle(sources, exact, child)) return exact
+  const own = sources.inputs.get(imageContentKey(sessionId, runId, input.assetId, input))
+  if (own?.result.turnId === turnId) return own
+  const source = input.sourceImage
+  if (source) {
+    const proxy = sources.proxies.get(imageContentKey(sessionId, source.runId, source.assetId, input))
+    if (proxy) return proxy
+  }
+  const binding = referenceAttachmentKey(child, input, sources.receipts)
+  return binding ? sources.attachments.get(binding) : undefined
+}
+
+function* resolvedImageInputs(nodes: readonly CanvasNode[], sources = imageSourceLookup(nodes)) {
+  for (const to of nodes) if (to.kind === 'image' && !to.input) {
+    for (const input of to.result.imageInputs ?? []) {
+      const from = parentFor(sources, to, input)
+      if (from && from.id !== to.id) yield { from, to, input }
+    }
+  }
+}
+
+function explicitImageSources(nodes: readonly CanvasNode[], publications: readonly FinalResult[], sessionId: string): Set<string> {
+  const protectedSources = new Set<string>()
+  for (const publication of publications) {
+    if (publication.sessionId !== sessionId) continue
+    for (const { sourceImage } of publication.imageInputs ?? []) {
+      if (sourceImage) protectedSources.add(imageLocatorKey(sessionId, sourceImage.runId, sourceImage.assetId))
+    }
+  }
+  for (const node of nodes) {
+    const inputs = node.kind === 'image' && node.result.sessionId === sessionId ? node.result.imageInputs
+      : node.kind === 'image-frame' && node.state === 'running' ? node.confirmedInputs : undefined
+    for (const { sourceImage } of inputs ?? []) {
+      if (sourceImage) protectedSources.add(imageLocatorKey(sessionId, sourceImage.runId, sourceImage.assetId))
+    }
+  }
+  return protectedSources
+}
+
+function replaceableImageProxy(nodes: readonly CanvasNode[], publication: ImagePublication, protectedSources: ReadonlySet<string>): CanvasImage | undefined {
+  const { result } = publication, item = result.items[0]
+  const candidates = nodes.filter((node): node is CanvasImage => node.kind === 'image' && node.input === true &&
+    node.result.sessionId === result.sessionId && node.upstream?.runId === result.runId && node.upstream.assetId === item.assetId &&
+    sameAssetContent(node.result.items[0], item) && !protectedSources.has(nodeImageLocator(node)))
+  if (!candidates.length) return undefined
+  const sources = imageSourceLookup(nodes), uses = [...resolvedImageInputs(nodes, sources)]
+  return candidates.find(proxy => {
+    const dependents = uses.filter(({ from }) => from === proxy)
+    if (!dependents.length) return false
+    const candidate = { ...proxy, ...publication, input: undefined }
+    return dependents.every(({ to, input }) => verifiedImageSource(candidate, item, to, input) && !createsImageCycle(sources, candidate, to))
+  })
+}
+
+function collapseImageInputs<T extends CanvasNode>(nodes: T[], protectedSources: ReadonlySet<string>): T[] {
+  if (!nodes.some(node => node.kind === 'image' && node.input && node.upstream && !protectedSources.has(nodeImageLocator(node)))) return nodes
+  const sources = imageSourceLookup(nodes), redundant = new Set<string>(), inUse = new Set<string>()
+  for (const { from, to, input } of resolvedImageInputs(nodes, sources)) {
+    if (from.input) inUse.add(from.id)
+    if (!verifiedImageSource(from, from.result.items[0], to, input)) continue
+    const { sessionId, runId, turnId } = to.result
+    const snapshot = sources.inputs.get(imageContentKey(sessionId, runId, input.assetId, input))
+    if (snapshot?.upstream && snapshot.result.turnId === turnId && sameUpstream(snapshot.upstream, input.sourceImage) &&
+      !protectedSources.has(nodeImageLocator(snapshot))) redundant.add(snapshot.id)
+  }
+  for (const id of inUse) redundant.delete(id)
+  return redundant.size ? nodes.filter(node => !redundant.has(node.id)) : nodes
+}
+
+export function canvasPublishedImageLinks(nodes: readonly CanvasNode[]): { from: CanvasImage; to: CanvasImage }[] {
+  const links: { from: CanvasImage; to: CanvasImage }[] = [], seen = new Set<string>()
+  for (const { from, to } of resolvedImageInputs(nodes)) {
+    const key = JSON.stringify([from.id, to.id])
+    if (!seen.has(key)) { seen.add(key); links.push({ from, to }) }
+  }
+  return links
+}
+
+type ImageCanvasLink = { from: CanvasImage; to: CanvasImage | CanvasImageFrame }
+export function canvasImageLinks(nodes: readonly CanvasNode[]): ImageCanvasLink[] {
+  const published = canvasPublishedImageLinks(nodes), links: ImageCanvasLink[] = [...published]
+  const images = nodes.filter((node): node is CanvasImage => node.kind === 'image')
+  for (const node of nodes) {
+    if (node.kind !== 'image-frame' || node.state !== 'running') continue
+    const seen = new Set(published.filter(link => link.to.id === node.id).map(link => link.from.id))
+    for (const input of node.confirmedInputs ?? []) {
+      const parent = input.sourceImage ? confirmedImageSource(images, input.sourceImage, node)
+        : input.sourceAttachment ? confirmedAttachmentSource(images, input.sourceAttachment) : undefined
       if (parent && parent.id !== node.id && !seen.has(parent.id)) { seen.add(parent.id); links.push({ from: parent, to: node }) }
     }
   }
   return links
 }
 
-type ImagePreviewLink = ReturnType<typeof canvasImageLinks>[number]
+function confirmedAttachmentSource(images: readonly CanvasImage[], source: { messageId: string; attachmentId: string }): CanvasImage | undefined {
+  return images.find(image => image.input && !image.upstream && image.sourceAttachment?.messageId === source.messageId &&
+    image.sourceAttachment.attachmentId === source.attachmentId)
+}
+
+function confirmedImageSource(images: readonly CanvasImage[], source: { runId: string; assetId: string }, frame: CanvasImageFrame): CanvasImage | undefined {
+  const match = images.find(node => node.result.runId === source.runId && node.result.items[0].assetId === source.assetId)
+    ?? images.find(node => node.input && node.upstream?.runId === source.runId && node.upstream.assetId === source.assetId)
+  if (!match) return undefined
+  if (match.result.runId === frame.runId) {
+    const from = match.result.items[0].imageFrame?.index
+    if (match.result.turnId !== frame.turnId || from === undefined || from >= frame.index) return undefined
+  }
+  return match
+}
+
+type ImagePreviewLink = ReturnType<typeof canvasPublishedImageLinks>[number]
 export type ImagePreviewChoices = Record<'previous' | 'next', ReadonlyMap<string, string>>
 
 export function imagePreviewNeighbors(links: readonly ImagePreviewLink[], id: string): { previous: CanvasImage[]; next: CanvasImage[] } {
@@ -410,7 +626,7 @@ export function imagePreviewNeighbors(links: readonly ImagePreviewLink[], id: st
 
 /** Keep a single connected path. Siblings and co-sources are choices, never consecutive frames. */
 export function imagePreviewTrail(nodes: readonly CanvasNode[], start: string, choices?: ImagePreviewChoices,
-  links: readonly ImagePreviewLink[] = canvasImageLinks(nodes)): CanvasImage[] {
+  links: readonly ImagePreviewLink[] = canvasPublishedImageLinks(nodes)): CanvasImage[] {
   const first = nodes.find((node): node is CanvasImage => node.kind === 'image' && node.id === start)
   if (!first) return []
   const trail = [first], seen = new Set([start])
@@ -445,17 +661,18 @@ export function chooseImagePreviewBranch(trail: readonly CanvasImage[], fromId: 
 /** The conversation can point at either an output or its run-scoped input snapshot; honor the recorded ownership. */
 export function imagePreviewReference(images: readonly CanvasImage[], ref: { runId: string; assetId: string }): CanvasImage | undefined {
   const own = (node: CanvasImage): boolean => node.result.runId === ref.runId && node.result.items[0].assetId === ref.assetId
-  const generated = images.find(node => !node.input && own(node))
-  if (generated) return generated
+  const matching = images.find(own)
+  if (matching) return matching
+  const sources = imageSourceLookup(images)
   for (const child of images) {
     if (child.input || child.result.runId !== ref.runId) continue
     const input = child.result.imageInputs?.find(item => item.assetId === ref.assetId)
     if (input) {
-      const parent = parentFor(images, child.result, input)
+      const parent = parentFor(sources, child, input)
       if (parent) return parent
     }
   }
-  return images.find(own) ?? images.find(node => node.input && node.upstream?.runId === ref.runId && node.upstream.assetId === ref.assetId)
+  return images.find(node => node.input && node.upstream?.runId === ref.runId && node.upstream.assetId === ref.assetId)
 }
 function readFramePositions(value: unknown): Map<string, CanvasPoint> {
   const positions = new Map<string, CanvasPoint>()
@@ -486,6 +703,7 @@ function readBoard(serialized: string | null, sessionId: string): StoredBoard {
         ? { runId: n.upstream.runId, assetId: n.upstream.assetId } : undefined
       const binding = n.input === true && !origin && isImageSourceAttachment(n.sourceAttachment) ? n.sourceAttachment : undefined
       const imageNode: CanvasImage = { ...box, kind: 'image', result: owned,
+        ...(n.runSeq === null || validRunSeq(n.runSeq) ? { runSeq: n.runSeq } : {}),
         ...(n.input !== true && typeof n.legacyPrompt === 'string' && n.legacyPrompt.length <= 32000 ? { legacyPrompt: n.legacyPrompt } : {}),
         ...(n.input === true ? { input: true } : {}), ...(origin ? { upstream: origin } : {}),
         ...(binding ? { sourceAttachment: { messageId: binding.messageId, attachmentId: binding.attachmentId } } : {}) }
@@ -734,7 +952,7 @@ function computeArrangedPositions(nodes: readonly CanvasNode[]): Map<string, Can
         (item.sourceImage && item.sourceImage.runId === parent.result.runId && item.sourceImage.assetId === parent.result.items[0].assetId) ||
         (parent.input && parent.result.runId === child.result.runId && parent.result.items[0].assetId === item.assetId) ||
         (parent.input && parent.upstream && item.sourceImage && parent.upstream.runId === item.sourceImage.runId && parent.upstream.assetId === item.sourceImage.assetId) ||
-        (parentAttachment !== undefined && referenceAttachmentKey(child.result, item, receipts) === parentAttachment)
+        (parentAttachment !== undefined && referenceAttachmentKey(child, item, receipts) === parentAttachment)
       )
       return idx >= 0 ? idx : inputs.length
     }
@@ -1176,7 +1394,8 @@ export class CanvasBoard {
       const old = nodes[i] as CanvasImageFrame | undefined
       if (old) {
         if (old.turnId !== turnId) { nodes[i] = { ...old, turnId }; changed = true }
-        if (old.state !== frame.state || old.prompt !== frame.prompt || old.error !== frame.error || old.assetId !== frame.assetId) {
+        if (old.state !== frame.state || old.prompt !== frame.prompt || old.error !== frame.error || old.assetId !== frame.assetId ||
+          JSON.stringify(old.confirmedInputs) !== JSON.stringify(frame.confirmedInputs)) {
           nodes[i] = { ...nodes[i], ...old, ...frame, turnId }; changed = true
         }
       } else if (nodes.length < MAX_CANVAS_NODES) {
@@ -1198,7 +1417,9 @@ export class CanvasBoard {
         ...(added && !state.manualCamera && !state.selection ? { reveal: state.reveal + 1, fitLineageOnReveal: state.reveal + 1 } : {}) }, false)
     }
   }
-  private placeImage(nodes: CanvasNode[], ref: FinalResult, size?: Size, inputAsset?: FinalResultItem, hidden: ReadonlySet<string> = new Set(), preservedImages?: ReadonlyMap<string, CanvasImage>, automatic = false): CanvasImage {
+  private placeImage(nodes: CanvasNode[], publication: ImagePublication, options: PlaceImageOptions = {}): CanvasImage {
+    const { result: ref } = publication
+    const { size, inputAsset, hidden = new Set(), preservedImages, protectedSources, automatic } = options
     const ownAsset = ref.items[0]
     const ownAttachment = inputAsset ? inputAttachmentKey(ref, inputAsset) : undefined
     let existing = nodes.find((n): n is CanvasImage => n.kind === 'image' && !!n.input === !!inputAsset && sameImage(n.result, ref))
@@ -1211,12 +1432,12 @@ export class CanvasBoard {
       const slot = nodes.findIndex(node => node.kind === 'image-frame' && node.id === frameId)
       if (slot >= 0) {
         const { id, x, y, width, height } = nodes[slot]
-        existing = { kind: 'image', id, x, y, width, height, result: ref }; nodes[slot] = existing
+        existing = { kind: 'image', id, x, y, width, height, ...publication }; nodes[slot] = existing
         this.automaticBoxes.add(id)
       } else {
         const reserved = this.frameBoxes.get(frameId)
         if (reserved) {
-          existing = { kind: 'image', ...reserved, id: frameId, result: ref }
+          existing = { kind: 'image', ...reserved, id: frameId, ...publication }
           nodes.push(existing)
           this.automaticBoxes.add(frameId)
         }
@@ -1226,31 +1447,30 @@ export class CanvasBoard {
       const saved = preservedImages.get((inputAsset ? 'in:' : 'out:') + locatorKey(ref.runId, ownAsset.assetId))
         ?? (ownAttachment ? preservedImages.get(ownAttachment) : undefined)
       if (saved && sameAssetContent(saved.result.items[0], ownAsset)) {
-        existing = { kind: 'image', id: saved.id, x: saved.x, y: saved.y, width: saved.width, height: saved.height, result: ref,
+        existing = { kind: 'image', id: saved.id, x: saved.x, y: saved.y, width: saved.width, height: saved.height, ...publication,
           ...(saved.legacyPrompt && !inputAsset ? { legacyPrompt: saved.legacyPrompt } : {}),
           ...(inputAsset ? { input: true as const, ...inputOrigin(inputAsset, ref) } : {}) }
         nodes.push(existing)
       }
     }
-    if (!existing) {
-      // If the child was pinned first, replace its verified source proxy in place when the actual parent arrives.
-      const proxy = nodes.find((n): n is CanvasImage => n.kind === 'image' && !!n.input && n.upstream?.runId === ref.runId &&
-        n.upstream.assetId === ownAsset.assetId && sameAssetContent(n.result.items[0], ownAsset))
+    if (!existing && !inputAsset && protectedSources) {
+      // A late original takes over a used proxy only when every dependent can still follow
+      // its own verified source receipt. Other references to that exact snapshot stay put.
+      const proxy = replaceableImageProxy(nodes, publication, protectedSources)
       if (proxy) {
-        existing = { kind: 'image', id: proxy.id, x: proxy.x, y: proxy.y, width: proxy.width, height: proxy.height, result: ref,
-          ...(inputAsset ? { input: true as const, ...inputOrigin(inputAsset, ref) } : {}) }
+        existing = { kind: 'image', id: proxy.id, x: proxy.x, y: proxy.y, width: proxy.width, height: proxy.height, ...publication }
         nodes[nodes.indexOf(proxy)] = existing
       }
     }
     const parents: CanvasImage[] = [], inputs = ref.imageInputs ?? []
-    const receipts = inputReceiptLookup(nodes)
+    const sources = imageSourceLookup(nodes)
     for (const input of inputs) {
-      if (hiddenInput(hidden, ref, input, receipts)) continue
-      let parent = parentFor(nodes, ref, input, receipts)
+      if (hiddenInput(hidden, publication, input, sources.receipts)) continue
+      let parent = parentFor(sources, publication, input)
       if (!parent) {
         const inputRef = imageReference(ref, input, this.sessionId, true)
         if (!inputRef) throw new Error('无法确认这张图的来源，请重新打开会话成果。')
-        const attachment = referenceAttachmentKey(ref, input, receipts)
+        const attachment = referenceAttachmentKey(publication, input, sources.receipts)
         const savedInput = preservedImages?.get('in:' + locatorKey(ref.runId, input.assetId))
           ?? (attachment ? preservedImages?.get(attachment) : undefined)
         if (savedInput && sameAssetContent(savedInput.result.items[0], input)) {
@@ -1267,6 +1487,7 @@ export class CanvasBoard {
         }
         nodes.push(parent)
       }
+      sources.remember(parent)
       parents.push(parent)
     }
     const ratio = size && finite(size.width) && finite(size.height) && size.width > 0 && size.height > 0 ? size.width / size.height : 1.5
@@ -1276,7 +1497,7 @@ export class CanvasBoard {
     const preferred = parents.length ? { x: Math.max(...parents.map(n => n.x + n.width)) + LINE_GAP, y: centerY - dimensions.height / 2 } : undefined
     const node: CanvasImage = existing ?? { kind: 'image', id: frameId ?? crypto.randomUUID(),
       ...(automatic ? this.automaticPoint(dimensions, nodes, { turnId: ref.turnId, ...(parents[0] ? { reference: parents[0] } : {}) })
-        : this.freePoint(dimensions, preferred, nodes, !!preferred)), ...dimensions, result: ref,
+        : this.freePoint(dimensions, preferred, nodes, !!preferred)), ...dimensions, ...publication,
       ...(inputAsset ? { input: true as const, ...inputOrigin(inputAsset, ref) } : {}) }
     if (!existing) {
       nodes.push(node)
@@ -1292,37 +1513,48 @@ export class CanvasBoard {
     if (this.previewCache?.nodes === nodes) return this.previewCache.images
     const images = nodes.filter((node): node is CanvasImage => node.kind === 'image')
     const byAsset = new Map(images.map((n, i) => [locatorKey(n.result.runId, n.result.items[0].assetId), i]))
-    const byUpstream = new Map(images.flatMap((n, i) => n.input && n.upstream ? [[locatorKey(n.upstream.runId, n.upstream.assetId), i] as const] : []))
-    const previewNode = (ref: FinalResult): CanvasImage => ({ kind: 'image', result: ref,
-      id: 'preview:' + locatorKey(ref.runId, ref.items[0].assetId), x: 0, y: 0, width: 0, height: 0 })
-    for (const publication of this.projection?.values() ?? []) {
+    const history = this.projection
+    const loaded = history ? [...history.values()].filter(result => result.sessionId === this.sessionId) : []
+    const protectedSources = explicitImageSources(nodes, loaded, this.sessionId)
+    const previewNode = (publication: ImagePublication): CanvasImage => ({ kind: 'image', ...publication,
+      id: 'preview:' + locatorKey(publication.result.runId, publication.result.items[0].assetId), x: 0, y: 0, width: 0, height: 0 })
+    for (const publication of loaded) {
       for (const item of publication.items) {
         if (!isGeneratedImageOutput(publication, item)) continue
         const key = locatorKey(publication.runId, item.assetId)
         if (byAsset.has(key)) continue
         const ref = imageReference(publication, item, this.sessionId)
         if (!ref) continue
-        const proxyIndex = byUpstream.get(key), proxy = proxyIndex === undefined ? undefined : images[proxyIndex]
-        if (proxyIndex !== undefined && proxy?.input && sameAssetContent(proxy.result.items[0], item)) {
-          byAsset.delete(locatorKey(proxy.result.runId, proxy.result.items[0].assetId))
-          images[proxyIndex] = { ...previewNode(ref), id: proxy.id }; byAsset.set(key, proxyIndex)
-        } else {
-          byAsset.set(key, images.length); images.push(previewNode(ref))
-        }
+        byAsset.set(key, images.length)
+        images.push(previewNode(imagePublication(ref, history?.runSequence(publication))))
       }
     }
     // Resolve outputs first: a saved copy of a reference only stands in for a missing original.
-    const receipts = inputReceiptLookup(images)
+    const sources = imageSourceLookup(images)
     for (const node of [...images]) {
       if (node.input) continue
       for (const input of node.result.imageInputs ?? []) {
-        if (parentFor(images, node.result, input, receipts)) continue
+        if (parentFor(sources, node, input)) continue
         const ref = imageReference(node.result, input, this.sessionId, true)
-        if (ref) images.push({ ...previewNode(ref), input: true, ...inputOrigin(input, node.result) })
+        if (ref) {
+          const parent = { ...previewNode(node), input: true as const, result: ref, ...inputOrigin(input, node.result) }
+          images.push(parent); sources.remember(parent)
+        }
       }
     }
-    this.previewCache = { nodes, images }
-    return images
+    const collapsed = collapseImageInputs(images, protectedSources)
+    for (const publication of loaded) for (const item of publication.items) {
+      if (!isGeneratedImageOutput(publication, item)) continue
+      const key = locatorKey(publication.runId, item.assetId)
+      if (collapsed.some(node => nodeImageLocator(node) === key)) continue
+      const ref = imageReference(publication, item, this.sessionId)
+      if (!ref) continue
+      const candidate = imagePublication(ref, history?.runSequence(publication))
+      const proxy = replaceableImageProxy(collapsed, candidate, protectedSources)
+      if (proxy) collapsed[collapsed.indexOf(proxy)] = { ...previewNode(candidate), id: proxy.id }
+    }
+    this.previewCache = { nodes, images: collapsed }
+    return collapsed
   }
   private mediaNode(ref: MediaReference, nodes: readonly CanvasNode[], frameId?: string, automatic = false): CanvasMedia {
     const item = ref.result.items[0]
@@ -1403,7 +1635,7 @@ export class CanvasBoard {
         const known = history.observedResult(node.result.assistantMessageId)
         if (known === undefined) { nodes.push(node); continue }
         const ref = confirmedMedia(node.result, node.result.items[0], known)
-        if (ref) nodes.push(JSON.stringify(node.result) === JSON.stringify(ref.result) ? node : { ...node, ...ref })
+        if (ref) nodes.push(sameFinalResult(node.result, ref.result) ? node : { ...node, ...ref })
         else droppedMedia.set(mediaNodeKey(node), node)
         continue
       }
@@ -1429,13 +1661,14 @@ export class CanvasBoard {
         continue
       }
       const origin = node.input ? inputOrigin(asset, known) : {}
-      const updated: CanvasImage = JSON.stringify(node.result) === JSON.stringify(ref) &&
-        JSON.stringify(node.upstream) === JSON.stringify(origin.upstream) &&
-        JSON.stringify(node.sourceAttachment) === JSON.stringify(origin.sourceAttachment)
+      const runSeq = history.runSequence(known)
+      const updated: CanvasImage = sameFinalResult(node.result, ref) && node.runSeq === runSeq &&
+        sameUpstream(node.upstream, origin.upstream) &&
+        sameSourceAttachment(node.sourceAttachment, origin.sourceAttachment)
         ? node
         : {
             ...node,
-            result: ref,
+            result: ref, runSeq,
             ...(origin.upstream ? { upstream: origin.upstream } : { upstream: undefined }),
             ...(origin.sourceAttachment ? { sourceAttachment: origin.sourceAttachment } : { sourceAttachment: undefined })
           }
@@ -1452,16 +1685,24 @@ export class CanvasBoard {
       nodes.push(updated)
     }
     const loaded = [...history.values()].filter(result => result.sessionId === this.sessionId)
-      .sort((a, b) => a.publishedAt - b.publishedAt || (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0))
+      .sort((a, b) => {
+        const before = history.runSequence(a), after = history.runSequence(b)
+        return before !== undefined && after !== undefined && before !== null && after !== null && before !== after
+          ? before - after
+          : a.publishedAt - b.publishedAt || (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0)
+      })
+    const protectedSources = explicitImageSources(state.nodes, loaded, this.sessionId)
+    nodes = collapseImageInputs(nodes, protectedSources)
     let omittedImages = 0, omittedMedia = 0
     for (const result of loaded) for (const item of result.items) {
       if (!isGeneratedImageOutput(result,item) || hidden.has(locatorKey(result.runId, item.assetId)) || (item.imageFrame && hidden.has(frameKey(result.runId, item.imageFrame.index)))) continue
       const ref = imageReference(result, item, this.sessionId)
       if (!ref) continue
-      const candidate = [...nodes]
-      const existing = candidate.find((n): n is CanvasImage => n.kind === 'image' && !n.input && sameImage(n.result, ref))
+      const existing = nodes.find((n): n is CanvasImage => n.kind === 'image' && !n.input && sameImage(n.result, ref))
       if (existing && !sameAssetContent(existing.result.items[0], ref.items[0])) continue
-      this.placeImage(candidate, ref, undefined, undefined, hidden, droppedImages, true)
+      const candidate = [...nodes]
+      this.placeImage(candidate, imagePublication(ref, history.runSequence(result)),
+        { hidden, preservedImages: droppedImages, protectedSources, automatic: true })
       if (candidate.length > MAX_CANVAS_NODES) { omittedImages++; continue }
       if (item.imageFrame) this.releaseFrame(frameKey(result.runId, item.imageFrame.index))
       nodes = candidate
@@ -1494,6 +1735,7 @@ export class CanvasBoard {
       if (frameId && (frame || reserved)) this.releaseFrame(frameId)
       placed.add(key)
     }
+    nodes = collapseImageInputs(nodes, protectedSources)
     const changed = nodes.length !== state.nodes.length || nodes.some((node, i) => state.nodes[i] !== node)
     if (!changed && state.omittedImages === omittedImages && state.omittedMedia === omittedMedia) { if (hadPreview) this.notify(); return }
     const fit = changed && !state.manualCamera && !state.selection && nodes.some(n => n.kind === 'image' || n.kind === 'media')
@@ -1538,29 +1780,37 @@ export class CanvasBoard {
     let restored = hidden.delete(locatorKey(ref.runId, item.assetId))
     if (item.imageFrame && hidden.delete(frameKey(ref.runId, item.imageFrame.index))) restored = true
     let nodes = [...state.nodes]
-    const selected = this.placeImage(nodes, ref, size, undefined, hidden)
+    const publications = [...loaded], protectedSources = explicitImageSources(state.nodes, publications, this.sessionId)
+    const selected = this.placeImage(nodes, imagePublication(ref, this.projection?.runSequence(result)),
+      { size, hidden, protectedSources })
     if (nodes.length > MAX_CANVAS_NODES) throw new Error(`画布最多容纳 ${MAX_CANVAS_NODES} 项，剩余位置不足以放入图片及其来源。`)
     // Reserve the user's requested image and all its immediate inputs first. Each more distant
     // generation is all-or-nothing. No listener, camera or storage sees preliminary placements.
-    const sources = loadedImageSources(loaded, this.sessionId), queue = [ref], visited = new Set([locatorKey(ref.runId, ref.items[0].assetId)])
+    const sources = loadedImageSources(publications, this.sessionId),
+      queue = [imagePublication(ref, this.projection?.runSequence(result))],
+      visited = new Set([locatorKey(ref.runId, ref.items[0].assetId)])
     for (let i = 0; i < queue.length; i++) {
       const child = queue[i]
       const receipts = inputReceiptLookup(nodes)
-      for (const input of child.imageInputs ?? []) {
+      for (const input of child.result.imageInputs ?? []) {
         const origin = input.sourceImage
         if (!origin) continue
         const key = locatorKey(origin.runId, origin.assetId), source = sources.get(key)
-        if (!source || visited.has(key) || hiddenInput(hidden, child, input, receipts) || !precedes(source.publication, source.asset, child) || !sameAssetContent(source.asset, input)) continue
+        if (!source || visited.has(key) || hiddenInput(hidden, child, input, receipts)) continue
+        const sourcePublication = imagePublication(source.publication, this.projection?.runSequence(source.publication))
+        if (!verifiedImageSource(sourcePublication, source.asset, child, input)) continue
         visited.add(key)
         const parent = imageReference(source.publication, source.asset, this.sessionId, source.input)
         if (!parent || nodes.some(n => n.kind === 'image' && sameImage(n.result, parent) && !sameAssetContent(n.result.items[0], source.asset))) continue
         const candidate = [...nodes]
-        this.placeImage(candidate, parent, undefined, source.input ? source.asset : undefined, hidden)
+        this.placeImage(candidate, source.input ? imagePublication(parent) : sourcePublication,
+          { inputAsset: source.input ? source.asset : undefined, hidden, protectedSources })
         if (candidate.length > MAX_CANVAS_NODES) continue
         nodes = candidate
-        if (!source.input) queue.push(parent)
+        if (!source.input) queue.push(sourcePublication)
       }
     }
+    nodes = collapseImageInputs(nodes, protectedSources)
     const changed = nodes.length !== state.nodes.length || nodes.some((n, i) => n !== state.nodes[i])
     const reveal = state.reveal + 1
     this.update({ ...(changed ? { nodes } : {}), ...(restored ? { hiddenImages: [...hidden] } : {}), selection: selected.id, selectedIds: [selected.id], reveal,
@@ -1597,7 +1847,9 @@ export class CanvasBoard {
   }
   setCamera(camera: CanvasCamera, automatic = false): void {
     const state = this.snapshot(), old = state.camera, next = readCamera(camera)
-    if (old.zoom !== next.zoom || old.x !== next.x || old.y !== next.y) this.update({ camera: next, ...(!automatic ? { manualCamera: true } : {}) })
+    if (old.zoom !== next.zoom || old.x !== next.x || old.y !== next.y) {
+      this.update({ camera: next, ...(!automatic ? { manualCamera: true } : {}) }, automatic ? 'soon' : true)
+    }
   }
   remove(id: string): void {
     this.removeMany([id])

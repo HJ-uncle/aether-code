@@ -242,6 +242,47 @@ test('占位原位换图、保留选区，终止后的其他帧不再显示生�
   expect(restored.snapshot().nodes.map((n) => n.kind)).toEqual(['image'])
 })
 
+test('参考确认后立即连接生成中占位；成品原位接管且终态撤掉临时连线', () => {
+  const { board, show, storage } = setup()
+  show({ ...result, items: items.slice(0, 1), imageInputs: [] })
+  const parent = board.snapshot().nodes[0]
+  const frames = [
+    { index: 1, prompt: '已完成', state: 'succeeded', assetId: 'one' },
+    { index: 2, prompt: '生成中', state: 'running', useLastImage: true, confirmedInputs: [{ sourceImage: { runId: 'r', assetId: 'one' } }] },
+    { index: 3, prompt: '排队中', state: 'queued', useLastImage: true, confirmedInputs: [{ sourceImage: { runId: 'r', assetId: 'missing' } }] }
+  ]
+  board.syncFrames('r', normalizeImageBatch({ frames }, 'running')!, false, 't')
+  const pending = board.snapshot().nodes.find(node => node.kind === 'image-frame' && node.index === 2)!
+  board.move(pending.id, { x: 515, y: 315 })
+  expect(canvasImageLinks(board.snapshot().nodes)).toMatchObject([{ from: { id: parent.id }, to: { id: pending.id, kind: 'image-frame' } }])
+
+  // This is the same versioned progress record used after reconnecting; absent or queued references do not draw.
+  expect(canvasImageLinks(board.snapshot().nodes).filter(link => link.to.kind === 'image-frame' && link.to.index === 3)).toEqual([])
+  board.syncFrames('r', normalizeImageBatch({ frames }, 'running')!, false, 't')
+  expect(canvasImageLinks(board.snapshot().nodes)).toHaveLength(1)
+
+  show({ ...result, items: items.slice(0, 2), imageInputs: inputs.slice(0, 1) })
+  const finished = board.snapshot().nodes.find(node => node.id === pending.id)!
+  expect(finished).toMatchObject({ kind: 'image', x: 515, y: 315 })
+  expect(canvasImageLinks(board.snapshot().nodes)).toMatchObject([{ from: { id: parent.id }, to: { id: pending.id, kind: 'image' } }])
+  expect(board.snapshot().nodes.some(node => node.kind === 'image-frame' && node.index === 2)).toBe(false)
+
+  const retry = { index: 4, prompt: '失败后', state: 'running', confirmedInputs: [{ sourceImage: { runId: 'r', assetId: 'one' } }] }
+  board.syncFrames('r', normalizeImageBatch({ frames: [...frames, retry] }, 'running')!, false, 't')
+  expect(canvasImageLinks(board.snapshot().nodes).filter(link => link.to.kind === 'image-frame' && link.to.index === 4)).toHaveLength(1)
+  for (const state of ['failed', 'cancelled'] as const) {
+    board.syncFrames('r', normalizeImageBatch({ frames: [...frames, { ...retry, state }] }, state)!, true, 't')
+    expect(canvasImageLinks(board.snapshot().nodes).filter(link => link.to.kind === 'image-frame')).toEqual([])
+    board.syncFrames('r', normalizeImageBatch({ frames: [...frames, retry] }, 'running')!, false, 't')
+  }
+  board.syncFrames('r', normalizeImageBatch({ frames: [...frames, retry] }, 'cancelled')!, true, 't')
+  expect(canvasImageLinks(board.snapshot().nodes).filter(link => link.to.kind === 'image-frame')).toEqual([])
+  board.flush()
+  const restored = new CanvasBoard(storage, 'local', 's')
+  restored.syncFrames('r', normalizeImageBatch({ frames: [...frames, retry] }, 'cancelled')!, true, 't')
+  expect(canvasImageLinks(restored.snapshot().nodes).filter(link => link.to.kind === 'image-frame')).toEqual([])
+})
+
 test('成功图片占位先消失时，晚到发布仍接回手动坐标且重复同步不挪位', () => {
   const { board, show } = setup()
   board.syncFrames('r', normalizeImageBatch({ frames: [{ index: 1, prompt: 'frame 1', state: 'running' }] }, 'running')!, false, result.turnId)

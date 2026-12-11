@@ -105,6 +105,9 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
     const batchVersions = new Map<string, { version: number; terminal: boolean }>()
     for (const message of messages) {
       const run = message.run
+      if (run?.sessionId === sessionId) {
+        publicationParts.push(`${message.id}:run:${run.runId}:${run.turnId}:${run.seq}`)
+      }
       if (run?.imageBatch && run.sessionId === sessionId) {
         const terminal = run.status !== 'running' && run.status !== 'waiting'
         const prev = batchVersions.get(run.runId)
@@ -245,6 +248,7 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
   const [prompt, setPrompt] = useState<{ board: CanvasBoard; source: number; text: string; modelId: string } | null>(null)
   const pending = prompt?.board === board && prompt?.source === source ? prompt : null
   if (prompt && !pending) setPrompt(null)
+  const attachingRef = useRef<Set<string>>(new Set())
   const prepareDraft = controller.prepareCanvasImageDraft
   const apply = useCallback((text: string, modelId: string): void => {
     if (!current()) return
@@ -267,6 +271,9 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
     async attach(result, role) {
       const item = result.items[0]
       if (!current() || result.sessionId !== sessionId || !item || item.kind !== 'image') return
+      const attachKey = `${sessionId}:${role}:${result.runId}:${item.assetId}`
+      if (attachingRef.current.has(attachKey)) return
+      attachingRef.current.add(attachKey)
       const locator = { runId: result.runId, assetId: item.assetId }
       const load = async (): Promise<File> => {
         const asset = await readFinalResultAsset(result, item, source)
@@ -280,6 +287,7 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
         } else await controller.addImage(await load(), undefined, locator)
         if (current()) { onDraftReady(); toast.info(role === 'base' ? '原图已设为本轮底图，尚未发送。' : '原图已加入当前会话的输入框。') }
       } catch (error) { if (current()) toast.warning(error instanceof Error ? error.message : '未能把原图加入会话，请重试。') }
+      finally { attachingRef.current.delete(attachKey) }
     },
     prepare(input) {
       const text = input.trim()

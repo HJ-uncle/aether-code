@@ -1,4 +1,14 @@
 import { isImageAssetLocator, isImageSourceAttachment } from './final-result'
+import {
+  cleanMaterialName,
+  isDefaultMaterialBindingEpoch,
+  isMaterialReceipt,
+  isSessionScratchPath,
+  MATERIAL_MAX_FILE_BYTES,
+  materialScopeKey,
+  type MaterialReceipt
+} from './project-material-contract'
+import { hasEncodedPathTraversal } from './path-safety'
 import { INVALID_IMAGE_EDIT_BASE, isImageHostId, isImageConnectionRef, isImageReferenceMime, requireImageEditBaseAttachment, requireImageEditBaseRoute, sameImageEditBase, storedImageEditBase } from './model-kind'
 import {
   DEFAULT_NEXT_TURN_QUEUE_LIMITS,
@@ -346,6 +356,37 @@ export function queueResourcesAfterDraftEdit(
   return { ...updated, toolkits: ids.length ? { kind: 'override', ids: [...ids] } : { kind: 'none' } }
 }
 
+/** Mirror sessionWorkspacePathKey without consulting renderer state or interpreting a remote path on the client OS. */
+export function queueMaterialProjectKey(storageKey: string, workspaceRoot: string, bindingEpoch?: string): string {
+  if (/^session:[^\s\u0000-\u001f\u007f]+$/u.test(workspaceRoot)) return materialScopeKey(storageKey, null)
+  if (!/^(?:[a-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|\/)/i.test(workspaceRoot) || workspaceRoot.trim() !== workspaceRoot ||
+    /[\u0000-\u001f\u007f]/u.test(workspaceRoot) || hasEncodedPathTraversal(workspaceRoot) || workspaceRoot.split(/[\\/]/).some(part => part === '.' || part === '..'))
+    throw new NextTurnQueueError('SCOPE', '所选素材需要本轮任务的实际工作区。')
+  if (isSessionScratchPath(workspaceRoot) || isDefaultMaterialBindingEpoch(bindingEpoch)) return materialScopeKey(storageKey, null)
+  const normalized = workspaceRoot.replace(/\\/g, '/').replace(/\/+$/, '') || '/'
+  return materialScopeKey(storageKey, /^(?:[a-z]:|\/\/)/i.test(normalized) ? normalized.toLowerCase() : normalized)
+}
+
+/** IDB card data is renderer-owned; only a bounded, closed receipt can enter a queue journal. */
+export function assertQueueMaterialAttachment(value: unknown, file: { attachmentId?: unknown; mime: unknown; bytes: unknown }, workspaceRoot: string): asserts value is MaterialReceipt {
+  object(value, ['projectKey', 'materialId', 'version', 'kind', 'name', 'description', 'view', 'imageId', 'sha256'], 'material receipt')
+  if (!isMaterialReceipt(value)) fail('素材快照无效，请重新选择素材。')
+  string(value.materialId, 'material ID', 128); string(value.imageId, 'material image ID', 128)
+  let name: string
+  try { name = cleanMaterialName(value.name) } catch { fail('素材快照名称无效。') }
+  if (value.name !== name) fail('素材快照名称无效。')
+  string(file.attachmentId, 'material attachment identity', 4096)
+  integer(file.bytes, 'material attachment bytes', 1)
+  if (typeof file.mime !== 'string' || file.mime !== file.mime.toLowerCase() || !isImageReferenceMime(file.mime) || file.bytes > MATERIAL_MAX_FILE_BYTES) fail('素材必须是 20 MiB 以内的 PNG、JPEG 或 WebP 图片。')
+  // The stable storage source is checked against the authenticated target by the gateway.
+  // Journal reads have only a queue scope; they must still reject a different project root.
+  let key: unknown
+  try { key = JSON.parse(value.projectKey) } catch { fail('素材项目标识无效。') }
+  if (!Array.isArray(key) || key.length !== 2 || typeof key[0] !== 'string' || typeof key[1] !== 'string' ||
+    value.projectKey !== queueMaterialProjectKey(key[0], workspaceRoot))
+    throw new NextTurnQueueError('SCOPE', '所选素材不属于本轮任务的工作区。')
+}
+
 export function assertQueueEnvelope(
   value: unknown,
   scope: NextTurnQueueScope,
@@ -471,7 +512,7 @@ export function assertQueueEnvelope(
   for (const item of envelope.attachments) {
     const attachment = object(
       item,
-      ['kind', 'scope', 'path', 'name', 'mime', 'bytes', 'receiptId', 'sha256', 'attachmentId', 'referenceLabel', 'sourceImage', 'sourceAttachment'],
+      ['kind', 'scope', 'path', 'name', 'mime', 'bytes', 'receiptId', 'sha256', 'attachmentId', 'referenceLabel', 'sourceImage', 'sourceAttachment', 'material'],
       'attachment'
     )
     assertQueueScope(attachment.scope)
@@ -504,6 +545,14 @@ export function assertQueueEnvelope(
     if (!/^[a-f0-9]{64}$/.test(attachment.sha256) || attachmentIds.has(attachment.receiptId))
       fail('Attachment receipt/digest is invalid or duplicated')
     attachmentIds.add(attachment.receiptId)
+    if (attachment.material !== undefined) {
+      assertQueueMaterialAttachment(attachment.material, { attachmentId: attachment.attachmentId, mime: attachment.mime, bytes: attachment.bytes }, workspace.identity)
+      if (attachment.material.sha256 !== attachment.sha256) fail('所选素材与队列附件的 SHA-256 不一致。')
+      if (envelope.attachments.filter(other => {
+        const receipt = other as { attachmentId?: unknown; path?: unknown } | null
+        return receipt?.attachmentId === attachment.attachmentId || receipt?.path === attachment.path
+      }).length !== 1) fail('每项素材选择必须具有独立的附件标识和快照路径。')
+    }
     if (imageEditBase && attachment.attachmentId === imageEditBase.attachmentId) {
       if (attachment.sha256 !== imageEditBase.sha256 || !attachment.bytes || !isImageReferenceMime(attachment.mime)) fail(INVALID_IMAGE_EDIT_BASE)
       baseMatches++
@@ -786,8 +835,8 @@ export function applyNextTurnQueueMutation(
       string(operation.reason, 'submission error', 1024)
       integer(operation.at, 'submission check time')
       const entry = next.entries.find(item => item.id === operation.id)
-      if (!entry || entry.phase !== 'dispatching' || !entry.envelope.imageEditBase)
-        throw new NextTurnQueueError('CONFLICT', 'Only an unsent bottom-image claim can return to pending')
+      if (!entry || entry.phase !== 'dispatching' || !(entry.envelope.imageEditBase || entry.envelope.attachments.some(file => file.material)))
+        throw new NextTurnQueueError('CONFLICT', 'Only an unsent bottom-image or material claim can return to pending')
       const { frozen: _frozen, reason: _reason, ...unclaimed } = entry
       next.entries = next.entries.map(item => item.id === entry.id
         ? { ...unclaimed, phase: 'pending', updatedAt: Math.max(entry.updatedAt, operation.at) } : item)

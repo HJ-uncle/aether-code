@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, screen } from 'electron'
+import { app, dialog, shell, BrowserWindow, screen } from 'electron'
 import { join } from 'node:path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { appIcon, nativeWindowIcon } from './window-icon'
@@ -15,6 +15,7 @@ import { registerBrowserIpc } from './browser-ipc'
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { initializeNativeDiagnostics } from './native-diagnostics'
 import { configureGraphics, confirmGraphicsStartup, initializeGraphicsRecovery } from './graphics'
+import { describeRendererGoneReason, RendererRecoveryTracker } from './renderer-recovery'
 import { workbenchEntryUrl } from './ipc-security'
 import { isTrustedWorkbenchUrl } from '../shared/workbench-url'
 import { configureLaunchInstance } from './instance-profile'
@@ -102,6 +103,18 @@ function trackWindowState(win: BrowserWindow): void {
   win.on('unmaximize', save)
 }
 
+let appQuitting = false
+const rendererRecovery = new RendererRecoveryTracker()
+
+function loadMainWindowEntry(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
 function createWindow(): void {
   const winState = loadWindowState()
   const mainWindow = new BrowserWindow({
@@ -129,7 +142,7 @@ function createWindow(): void {
   if (winState.maximized) mainWindow.maximize()
   trackWindowState(mainWindow)
   attachPluginBackground(mainWindow, appIcon)
-  registerBrowserIpc(mainWindow)
+  const browser = registerBrowserIpc(mainWindow)
   bindConversationLinkWindow(mainWindow)
 
   mainWindow.on('ready-to-show', () => {
@@ -138,7 +151,9 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    if (/^(https?:|mailto:)/i.test(details.url)) void shell.openExternal(details.url)
+    if (/^https?:/i.test(details.url)) {
+      void browser.openWeb(details.url).catch(error => console.error('[aether-browser] failed to open workbench link', error))
+    } else if (/^mailto:/i.test(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
   })
 
@@ -152,17 +167,92 @@ function createWindow(): void {
     if (event.isMainFrame) guardNavigation(event, event.url)
   })
 
+  let recoveryDialogOpen = false
+  let unresponsiveTimer: NodeJS.Timeout | null = null
+  const clearUnresponsiveTimer = (): void => {
+    if (!unresponsiveTimer) return
+    clearTimeout(unresponsiveTimer)
+    unresponsiveTimer = null
+  }
+
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    clearUnresponsiveTimer()
     console.error(
       `[aether-ide] renderer process exited: reason=${details.reason} exitCode=${details.exitCode}`
     )
+    const action = rendererRecovery.onRendererGone(details.reason, Date.now(), appQuitting)
+    if (action === 'ignore' || mainWindow.isDestroyed()) return
+    if (action === 'reload') {
+      console.warn(`[aether-ide] auto-reloading renderer after ${details.reason}`)
+      setTimeout(() => loadMainWindowEntry(mainWindow), 200)
+      return
+    }
+    if (recoveryDialogOpen) return
+    recoveryDialogOpen = true
+    const detail = describeRendererGoneReason(details.reason)
+    void dialog.showMessageBox(mainWindow, {
+      type: 'error',
+      title: 'Aether 界面异常中断',
+      message: '界面连续发生异常中断，已暂停自动恢复。',
+      detail: `${detail}（退出码 ${details.exitCode}）。你可以重新加载界面，或退出应用后重新启动。`,
+      buttons: ['重新加载界面', '退出应用'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true
+    }).then(({ response }) => {
+      if (mainWindow.isDestroyed()) return
+      if (response === 0) {
+        rendererRecovery.reset()
+        loadMainWindowEntry(mainWindow)
+      } else {
+        quitApplication()
+      }
+    }).catch(error => {
+      console.error('[aether-ide] failed to present renderer recovery dialog:', error)
+    }).finally(() => {
+      recoveryDialogOpen = false
+    })
   })
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
-  }
+  mainWindow.on('unresponsive', () => {
+    console.warn('[aether-ide] main window became unresponsive')
+    if (appQuitting || recoveryDialogOpen || unresponsiveTimer) return
+    unresponsiveTimer = setTimeout(() => {
+      unresponsiveTimer = null
+      if (appQuitting || recoveryDialogOpen || mainWindow.isDestroyed()) return
+      recoveryDialogOpen = true
+      void dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'Aether 页面暂时无响应',
+        message: '界面长时间未响应，可能正在处理高分辨率大图或繁重渲染。',
+        detail: '可以选择继续等待，或立即重新加载界面恢复操作（后台任务会继续运行）。',
+        buttons: ['继续等待', '重新加载界面'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true
+      }).then(({ response }) => {
+        if (mainWindow.isDestroyed()) return
+        if (response === 1) {
+          rendererRecovery.reset()
+          loadMainWindowEntry(mainWindow)
+        }
+      }).catch(error => {
+        console.error('[aether-ide] failed to present unresponsive dialog:', error)
+      }).finally(() => {
+        recoveryDialogOpen = false
+      })
+    }, 8_000)
+  })
+
+  mainWindow.on('responsive', () => {
+    clearUnresponsiveTimer()
+  })
+
+  mainWindow.on('closed', () => {
+    clearUnresponsiveTimer()
+  })
+
+  loadMainWindowEntry(mainWindow)
 }
 
 // app.quit drives the existing before-quit cleanup and normal window close.
@@ -215,6 +305,12 @@ if (!gotTheLock) {
       console.error(
         `[aether-ide] child process exited: type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`
       )
+      if (!rendererRecovery.shouldRecoverGpu(details.type, details.reason, Date.now(), appQuitting)) return
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win.isDestroyed()) continue
+        // Trigger a fresh compositor frame after Chromium restarts the GPU process.
+        win.webContents.invalidate()
+      }
     })
 
     const bootSettings = getSettings()
@@ -261,6 +357,7 @@ if (!gotTheLock) {
   let shutdown: Promise<void> | undefined
   let shutdownComplete = false
   app.on('before-quit', (event) => {
+    appQuitting = true
     // The second quit must close windows normally: renderer beforeunload
     // flushes the latest drafts that may still be inside the debounce window.
     if (shutdownComplete) return

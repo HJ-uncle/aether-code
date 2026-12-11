@@ -48,6 +48,7 @@
 
 <h3 id="browser-automation">浏览器自动化套件（16 项工具）</h3>
 <p>内置浏览器总开关（<strong>「设置 → 功能 → 浏览器 → 允许 AI 使用内置浏览器」</strong>）默认开启且即时生效；具体页面还需在右侧工作区网页标签上右键（或按 <kbd>Shift</kbd>+<kbd>F10</kbd>）打开标签页菜单点击<strong>「添加到当前会话」</strong>授权（本地文件页与插件页不可授权给 AI，详见 <a href="dev-workspace.html#builtin-browser">内置浏览器</a>）。授权后模型可按需加载以下 16 项工具：</p>
+<p>本机引擎会话中，<code>browser_open</code> 可预览当前会话工作区内生成的 HTML，包括独立任务目录；目录外文件不会被该授权放行，详见 <a href="dev-workspace.html#browser-features">本地静态预览</a>。</p>
 <ul>
   <li><strong>页面与标签管理</strong>：<code>browser_tabs</code>、<code>browser_open</code>、<code>browser_navigate</code>、<code>browser_set_viewport</code>、<code>browser_close</code>。</li>
   <li><strong>元素交互与等待</strong>：<code>browser_snapshot</code>、<code>browser_click</code>、<code>browser_fill</code>、<code>browser_scroll</code>、<code>browser_press_key</code>、<code>browser_wait</code>。</li>

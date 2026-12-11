@@ -18,6 +18,7 @@
  */
 
 import { toolkitName } from '@shared/toolkits'
+import { formatMaterialBindingsForDisplay, stripTrailingMaterialBindings } from '@shared/project-material-contract'
 
 export type ResourceMentionSource = 'skill' | 'mcp' | 'kb'
 export type MentionSource = 'file' | 'dir' | 'code' | 'terminal' | 'agent' | 'browser' | 'conversation' | 'toolkit' | ResourceMentionSource
@@ -494,9 +495,19 @@ export function userMessageDraft(content: string): { text: string; mentions: Men
   return sourceTextFromBody(body, refs)
 }
 
-/** 用户消息的展示形态：正文里引用是「显示文字」，正文外的东西都不该露出来 */
+/** 历史消息回填编辑用：剥离发送时追加的素材绑定尾段，不移动任何正文引用下标，避免重发累积。 */
+export function editableHistoryDraft(content: string): { text: string; mentions: Mention[] } {
+  const { body, refs } = parseMentionContent(content)
+  const minIndex = refs.reduce((max, ref) => Math.max(max, ref.e), 0)
+  return sourceTextFromBody(stripTrailingMaterialBindings(body, minIndex), refs)
+}
+
+/** 用户消息的展示形态：正文里引用是「显示文字」，正文外的协议标记不露出来 */
 export function userMessageText(content: string): string {
-  const draft = userMessageDraft(content)
+  const { body, refs } = parseMentionContent(content)
+  const minIndex = refs.reduce((max, ref) => Math.max(max, ref.e), 0)
+  const displayBody = body.slice(0, minIndex) + formatMaterialBindingsForDisplay(body.slice(minIndex))
+  const draft = sourceTextFromBody(displayBody, refs)
   return draft.text.replace(/\s+$/, '')
 }
 

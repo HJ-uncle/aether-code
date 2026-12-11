@@ -20,6 +20,8 @@ export function workspaceTransferRelativePath(root: string, path: string): strin
  * to recursively duplicate (possibly including an entire repository). */
 export function planSessionWorkspaceTransfer(draft: SessionDraft, attachments: readonly ChatAttachment[], sources: readonly ChatAttachment[],
   previousRoot: string, nextRoot: string) {
+  if (attachments.some(file => file.material) || sources.some(file => file.material))
+    throw new Error('草稿或资料包含当前项目的素材，请先移除后再切换工作区。')
   const files = new Map<string, ChatAttachment>()
   const key = (path: string): string => fileTreePathKey(workspaceReferencePath(previousRoot, path))
   for (const file of [...attachments, ...sources]) if (!files.has(key(file.path))) files.set(key(file.path), file)

@@ -55,7 +55,9 @@ export function reorderAttachments(files: readonly ChatAttachment[], ids: readon
 }
 
 export function referencesAttachment(mention: Mention, reference: AttachmentReference): boolean {
-  return mention.source === 'file' && mention.origin === 'attachment' && mention.content === undefined &&
-    (mention.attachmentId ? mention.attachmentId === reference.id
-      : mention.path?.replace(/\\/g, '/') === reference.file.path.replace(/\\/g, '/'))
+  if (mention.source !== 'file' || mention.origin !== 'attachment' || mention.content !== undefined) return false
+  const samePath = mention.path?.replace(/\\/g, '/') === reference.file.path.replace(/\\/g, '/')
+  // A canvas source may publish several versions under one identity. Match the
+  // receipt's path as well so an old reference never borrows a newer thumbnail.
+  return mention.attachmentId ? mention.attachmentId === reference.id && samePath : samePath
 }

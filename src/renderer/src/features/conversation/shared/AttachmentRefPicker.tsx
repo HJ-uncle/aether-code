@@ -6,6 +6,7 @@ import { isTopOverlay } from '@renderer/ui/overlay'
 import { usePickerPointerSelection } from '@renderer/ui/usePickerPointerSelection'
 import { useAttachmentImageSrc } from './AttachmentChip'
 import { attachmentMention, type AttachmentReference } from './attachment-references'
+import { MaterialOption, MaterialOptionGroup, useMaterialOptions, type MaterialPickerProps } from '../../materials/MaterialOptions'
 import type { Mention } from './mention-context'
 import './attachment-references.css'
 
@@ -32,7 +33,8 @@ export function AttachmentOption({ root, sessionId, reference, active, onSelect,
   </button>
 }
 
-export function AttachmentRefPicker({ root, sessionId, references, query, onSelect, onClose }: {
+export function AttachmentRefPicker({ root, sessionId, references, query, materials, onSelect, onClose }: {
+  materials?: MaterialPickerProps
   root: string | null
   sessionId?: string
   references: readonly AttachmentReference[]
@@ -47,7 +49,9 @@ export function AttachmentRefPicker({ root, sessionId, references, query, onSele
     const keyword = query.trim().toLowerCase()
     return references.filter(reference => `${reference.label} ${reference.file.name}`.toLowerCase().includes(keyword))
   }, [references, query])
-  useEffect(() => setActive(0), [query, filtered.length])
+  const materialOptions = useMaterialOptions(materials, query)
+  const total = filtered.length + materialOptions.length
+  useEffect(() => setActive(0), [query, total])
   useEffect(() => {
     if (!isMotionInteractive(rootRef.current)) return
     rootRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
@@ -64,18 +68,22 @@ export function AttachmentRefPicker({ root, sessionId, references, query, onSele
       pointerSelection.markKeyboard()
       event.preventDefault()
       event.stopPropagation()
-      if (!filtered.length) return
+      if (!total) return
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        setActive(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length)
-      } else onSelect(attachmentMention(filtered[active] ?? filtered[0]))
+        setActive(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + total) % total)
+      } else if (active < materialOptions.length) materials?.onSelect(materialOptions[active].card)
+      else if (filtered[active - materialOptions.length]) onSelect(attachmentMention(filtered[active - materialOptions.length]))
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [active, filtered, onClose, onSelect, pointerSelection.markKeyboard])
+  }, [active, filtered, materialOptions, materials, total, onClose, onSelect, pointerSelection.markKeyboard])
   return <div ref={rootRef} className="attachment-ref-picker" role="listbox" aria-label="选择当前附件">
+    {materials && <MaterialOptionGroup notice={materials.notice}>{materialOptions.map((option, index) => <MaterialOption key={option.id}
+      card={option.card} active={active === index} onActivate={event => { if (pointerSelection.canActivate(event)) setActive(index) }}
+      onSelect={() => materials.onSelect(option.card)} />)}</MaterialOptionGroup>}
     {filtered.map((reference, index) => <AttachmentOption key={reference.id} root={root} sessionId={sessionId}
-      reference={reference} active={index === active} onActivate={event => { if (pointerSelection.canActivate(event)) setActive(index) }}
+      reference={reference} active={index + materialOptions.length === active} onActivate={event => { if (pointerSelection.canActivate(event)) setActive(index + materialOptions.length) }}
       onSelect={() => onSelect(attachmentMention(reference))} />)}
-    {!filtered.length ? <div className="mention-ref-picker__empty">{references.length ? '没有匹配的附件' : '暂无可用附件'}</div> : null}
+    {!total ? <div className="mention-ref-picker__empty">{references.length ? '没有匹配的附件' : '暂无可用附件'}</div> : null}
   </div>
 }

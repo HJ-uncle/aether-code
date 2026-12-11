@@ -73,7 +73,9 @@
 <h3 id="browser-features">多标签浏览、视口模拟与本地目录预览</h3>
 <ul>
   <li><strong>多标签与本地静态预览</strong>：支持地址栏、前进/后退/刷新与多网页标签。预览本机构建产物时，可通过顶部菜单<strong>「查看 → 浏览器 → 在浏览器中打开本机文件… / 在浏览器中打开本机目录…」</strong>，或点击工具栏<strong>「打开本地文件」</strong>与<strong>「浏览器更多操作」</strong>菜单中的<strong>「打开本地目录」</strong>浏览静态 HTML 与目录索引。</li>
+  <li><strong>聊天网页链接</strong>：左键点击回复中的 HTTP/HTTPS 链接，默认在 Aether 内置浏览器打开；当前会话已有同地址标签时直接复用。右键点击链接，或聚焦链接后按 <kbd>Shift</kbd>+<kbd>F10</kbd>，可选择<strong>「打开」</strong>（使用内置浏览器）或<strong>「在系统默认浏览器中打开」</strong>。邮件链接和文件下载不受影响。</li>
   <li><strong>视口、缩放与会话授权</strong>：点击工具栏<strong>「网页显示与检查」</strong>，可切换<strong>「视口」</strong>（<strong>适应区域</strong>、<strong>桌面 · 1280 × 800</strong>、<strong>手机 · 390 × 844</strong>、<strong>自定义尺寸…</strong> 240–3840 像素）与 50%–200% <strong>「缩放」</strong>；页面状态栏与标签右键菜单还提供<strong>「添加到当前会话」</strong>以逐页授权给 AI（非 HTML 本地文件与插件页面不支持授权，并隐藏显示检查与 DevTools）。</li>
+  <li><strong>任务网页预览</strong>：本机引擎会话中的 AI 可通过浏览器工具打开当前工作区内生成的 HTML，包括未通过「打开文件夹」选择的独立任务目录。预览受当前会话工作区限制，不会开放其他本机文件；工作区绑定变化后，旧预览即失效。</li>
   <li><strong>浏览器设置与 AI 协助开关</strong>：前往<strong>「设置 → 功能 → 浏览器」</strong>，可统一配置<strong>「默认地址」</strong>、<strong>「默认网页缩放」</strong>、<strong>「默认视口」</strong>、<strong>「保存网页登录状态」</strong>、<strong>「允许 AI 使用内置浏览器」</strong>，以及点击<strong>「清除浏览器数据…」</strong>一键清理缓存与站点数据（AI 协助用法见 <a href="ext-tools-cli.html#browser-automation">浏览器自动化套件</a>）。</li>
 </ul>
 

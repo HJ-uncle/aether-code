@@ -568,8 +568,9 @@ test('Work process folds on completion while conversation thinking visibility su
     await expectProcess(1, true); await expect(thinking(1)).toBeVisible()
     for (let request = 0; request < 2; request++) {
       await toggle(1).click(); await expectProcess(1, false)
-      await conversation().getByRole('button', { name: '查看正在执行的活动', exact: true }).click()
-      await expectProcess(1, true); await expect(receipt(1)).toBeFocused()
+      await expect(conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })).toHaveCount(0)
+      await toggle(1).click()
+      await expectProcess(1, true); await expect(receipt(1)).toBeVisible()
     }
   })
 
@@ -647,36 +648,19 @@ test('Work process folds on completion while conversation thinking visibility su
     await sendNext(2)
     await expectProcess(1, true)
     await toggle(2).click(); await expectProcess(2, false)
-    const activity = conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })
-    // Inert receipts are hidden before their collapse exits. Hover only after
-    // removal and follow-scroll settle, otherwise scrolling cancels the tooltip.
+    const activity = conversation().locator('.work-run-status__detail')
     await expect(turn(2).locator('.work-message__process')).toHaveCount(0)
-    await activity.scrollIntoViewIfNeeded()
-    await activity.evaluate(button => new Promise<void>((resolve, reject) => {
-      let previous = '', stable = 0, frames = 0
-      const sample = (): void => {
-        const rect = button.getBoundingClientRect(), scroll = button.closest('.work-conversation__scroll')
-        const geometry = JSON.stringify([rect.x, rect.y, rect.width, rect.height, scroll?.scrollTop, scroll?.scrollHeight, scroll?.clientHeight])
-        stable = geometry === previous ? stable + 1 : 0
-        previous = geometry
-        if (stable >= 4) resolve()
-        else if (++frames >= 120) reject(new Error('Running activity layout did not settle before hover'))
-        else requestAnimationFrame(sample)
-      }
-      requestAnimationFrame(sample)
-    }))
-    await expect(activity.locator('span')).toHaveText(commandInvocation.slice(0, 177) + '…')
-    await expect(activity.locator('span')).toHaveCSS('white-space', 'nowrap')
-    await expect(activity.locator('span')).toHaveCSS('text-overflow', 'ellipsis')
+    await expect(activity).toHaveText(commandInvocation.slice(0, 177) + '…')
+    await expect(activity).toHaveAttribute('title', commandInvocation)
+    await expect(activity).toHaveCSS('white-space', 'nowrap')
+    await expect(activity).toHaveCSS('text-overflow', 'ellipsis')
+    await expect(conversation().getByRole('button', { name: '查看正在执行的活动', exact: true })).toHaveCount(0)
     await activity.hover()
-    const tooltip = page.getByRole('tooltip')
-    await expect(tooltip).toBeVisible(); await expect(tooltip).toContainText(commandInvocation)
-    await expect(tooltip).toContainText('LIFECYCLE_COMMAND_TAIL')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
     await expectProcess(2, false)
     const path = info.outputPath('work-running-command-full-arguments.png')
     await page.screenshot({ path, animations: 'disabled' }); await info.attach('运行命令完整参数', { path, contentType: 'image/png' })
-    await page.keyboard.press('Escape'); await expect(tooltip).toHaveCount(0)
-    await activity.click(); await expectProcess(2, true); await expect(receipt(2)).toBeFocused()
+    await toggle(2).click(); await expectProcess(2, true)
     await expect(receipt(2).locator('.logline__summary')).toHaveText(commandInvocation.slice(0, 177) + '…')
     requestPermission()
     const dockedPending = page.locator('.work-pending-dock .work-pending')
@@ -691,6 +675,7 @@ test('Work process folds on completion while conversation thinking visibility su
     expect(chats[approvalRequestCount].toolResponse).toMatchObject({ requestId: 'lifecycle-permission', output: 'approved' })
     await expect(page.locator('.work-pending')).toHaveCount(0)
     await expect(receipt(2).locator('.compact-tool-row')).toHaveAttribute('data-tool-state', 'error')
+    await receipt(2).locator('button.logline').click()
     await expect(receipt(2)).toContainText('命令已结束，退出码 1')
     await expect(receipt(2).locator('.logline__summary')).toHaveText(commandInvocation.slice(0, 177) + '…')
     await toggle(2).click(); await expectProcess(2, false)
@@ -719,17 +704,10 @@ test('Work process folds on completion while conversation thinking visibility su
     await toggle(3).click(); await expectProcess(3, false)
     await expectProcess(1, true); await expectProcess(2, false)
   })
-  await test.step('leaving before activity navigation completes cancels its old reveal', async () => {
+  await test.step('leaving while a process is running preserves its collapsed state', async () => {
     await sendNext(4)
     await toggle(4).click(); await expectProcess(4, false)
-    // Dispatch both UI actions before the reveal can finish its opening motion.
-    // This also covers an activity target unmounting before its focus receipt.
-    await conversation().getByRole('button', { name: '查看正在执行的活动', exact: true }).evaluate(button => {
-      const projects = Array.from(document.querySelectorAll<HTMLButtonElement>('.work-navigation__item'))
-        .find(element => element.textContent?.trim() === '项目')
-      if (!projects || !(button instanceof HTMLButtonElement)) throw new Error('Missing activity/project navigation button')
-      button.click(); projects.click()
-    })
+    await page.locator('.work-navigation__item').filter({ hasText: '项目' }).click()
     await expect(conversation()).toHaveCount(0)
     finishTool(true); complete()
     await work().locator('.work-sidebar__task').filter({ hasText: prompts[0] }).click()

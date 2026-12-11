@@ -323,6 +323,30 @@ function sessionFileContent(path: string, result: SessionContentResponse): FsFil
     truncated: result.truncated ?? (typeof result.originalLength === 'number' && result.originalLength > 500 * 1024) }
 }
 
+export async function readWorkspaceImageFile(sessionId: string | undefined, candidate: string, workspaceRoot?: string | null): Promise<FsFileContent & { bytes: ArrayBuffer }> {
+  const source = getEngineSource(), expectedEngine = getExpectedEngine()
+  const target = sessionId === undefined ? undefined : await sessionFileTarget(sessionId, { source, expectedEngine }, workspaceRoot)
+  const root = target?.root ?? workspaceRoot
+  if (!root || (!target && expectedEngine.mode !== 'embedded')) throw new Error('图片没有关联工作区')
+  const relatives = target ? sessionRelativePathsForHint(root, candidate, workspaceRoot) : [sessionRelativePath(root, candidate)]
+  for (const [index, relative] of relatives.entries()) {
+    if (target) assertSessionFileTarget(target)
+    try {
+      const raw = await bridge().engine.readWorkspaceAttachment({ purpose: 'image-preview', sessionId: target?.sessionId,
+        path: relative, workspaceRoot: root, bindingEpoch: target?.bindingEpoch, expectedEngine })
+      if (target) assertSessionFileTarget(target)
+      else if (source !== getEngineSource()) throw new Error('图片所属连接已变化，请重新打开')
+      const bytes = raw.buffer instanceof ArrayBuffer && raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength
+        ? raw.buffer : raw.slice().buffer
+      return { path: sessionAbsolutePath(root, relative), bytes, size: bytes.byteLength, isBinary: true, content: '', truncated: false }
+    } catch (error) {
+      // Only the file itself being absent permits a historical alias inside this same binding.
+      if (index + 1 >= relatives.length || !(error instanceof Error) || !error.message.endsWith('工作区图片文件不存在')) throw error
+    }
+  }
+  throw new Error('任务图片读取失败')
+}
+
 export async function readSessionFile(sessionId: string, candidate: string, workspaceRoot?: string | null): Promise<FsFileContent> {
   // The first target capture reads the root once. Subsequent file opens pin the
   // request to that session binding rather than repeating a root listing.

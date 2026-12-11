@@ -6,7 +6,7 @@ import type { SessionQueueDraft } from '@shared/session-next-turn-api'
 import type { NextTurnQueueEntry, QueueResourceSelection } from '@shared/next-turn-queue'
 import { queueResourcesAfterDraftEdit, queueDraftRemovesToolkit } from '@shared/next-turn-queue-state'
 import type { ChatAttachment, QueuedMessage, SendOptions } from './useChat'
-import { mentionToken, userMessageDraft } from '@renderer/features/conversation/shared/mention-context'
+import { editableHistoryDraft, mentionToken } from '@renderer/features/conversation/shared/mention-context'
 import { queuedDraft } from '@renderer/features/conversation/next-turn-queue'
 import { queueModelSelection } from './model-selection'
 
@@ -14,7 +14,7 @@ const resource = (ids: string[] | undefined): QueueResourceSelection => ids === 
   ? { kind: 'inherit' } : ids.length ? { kind: 'override', ids: [...ids] } : { kind: 'none' }
 
 export function queueSubmission(text: string, options: SendOptions): SessionQueueDraft {
-  const restored = userMessageDraft(text)
+  const restored = editableHistoryDraft(text)
   return {
     draft: structuredClone(options.queueDraft ?? queuedDraft(restored.text, restored.mentions, 1)),
     model: queueModelSelection(options),
@@ -47,6 +47,7 @@ export function queueEntryDraft(entry: NextTurnQueueEntry): SessionQueueDraft {
     ...(envelope.subagentModel ? { subagentModel: envelope.subagentModel } : {}),
     ...(envelope.utilityModel ? { utilityModel: envelope.utilityModel } : {}),
     attachments: envelope.attachments.map(file => ({ path: file.path, name: file.name, type: file.mime, size: file.bytes,
+      ...(file.material ? { material: structuredClone(file.material) } : {}),
       ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
       ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
       ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),

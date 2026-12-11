@@ -923,7 +923,6 @@
   min-height: 27px;
   padding: 3px 8px;
   background: transparent;
-  color: var(--warn-action-fg);
 }
 @container work-permission (max-width: 560px) {
   .work-permission--compact-command .work-permission__command-bar {

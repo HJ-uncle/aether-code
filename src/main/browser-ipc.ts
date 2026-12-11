@@ -1,16 +1,19 @@
-import { dialog, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { BROWSER_IPC, type BrowserConnectInput, type BrowserFileOpenOptions } from '../shared/browser-api'
 import type { BrowserAction, BrowserBoundsInput, BrowserContext, BrowserCreateInput, BrowserReadKind, BrowserSettings, BrowserSurfaceOwner } from '../shared/browser'
 import type { BrowserNetworkQuery, BrowserNetworkDetailOptions } from '../shared/browser-network'
 import { BrowserService } from './browser/service'
 import { BrowserEngineBridge, browserEngineId } from './browser-bridge'
 import { contextsMatch, validateContext } from './browser/validation'
+import { presentationsMatch } from './browser/surface-ownership'
 import { BrowserPreviewServer } from './browser-preview'
-import { sessionPreviewAccess } from './browser-workspace-preview'
+import { sessionPreviewAccess, workspacePreviewUrl } from './browser-workspace-preview'
 import { engineIdentityOf } from './engine/protocol'
 import { engineHost } from './engine/host'
 import { authenticationIdentity } from './engine/remote-auth'
 import { NativeBrowserHostManager } from './browser/native-host-manager'
+import { assertTrustedRenderer } from './ipc-security'
 
 const bridges = new Set<BrowserEngineBridge>()
 const nativeHosts = new Set<NativeBrowserHostManager>()
@@ -43,11 +46,13 @@ export async function disconnectBrowserClients(): Promise<string[]> {
 }
 
 /** The embedded website has no preload and never receives the IDE's IPC capabilities. */
-export function registerBrowserIpc(window: BrowserWindow): () => void {
+export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void; openWeb: (url: string) => Promise<void> } {
   const send = (channel: string, value: unknown): void => {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, value)
   }
-  const service = new BrowserService(() => window.isDestroyed() ? undefined : window, event => send(BROWSER_IPC.event, event))
+  const preview = new BrowserPreviewServer()
+  const service = new BrowserService(() => window.isDestroyed() ? undefined : window, event => send(BROWSER_IPC.event, event),
+    (context, url) => workspacePreviewUrl(context, url, preview))
   service.resetSurface()
   const bridge = new BrowserEngineBridge(service, state => send(BROWSER_IPC.connection, state))
   const nativeHost = new NativeBrowserHostManager(service, () => engineHost.nativeBrowserHostTransports())
@@ -56,11 +61,12 @@ export function registerBrowserIpc(window: BrowserWindow): () => void {
   nativeHosts.add(nativeHost)
   refreshNativeHost()
   bridges.add(bridge)
-  const preview = new BrowserPreviewServer()
   const creationScope = () => {
-    const presentation = service.currentPresentation(), context = bridge.getContext()
-    return { presentation, pendingEngine: pendingBrowserEngine(),
-      context: context && presentation?.sessionId === context.sessionId && presentation.engineId === context.engineId ? context : undefined }
+    const surface = service.currentSurface(), context = bridge.getContext()
+    return { surface, presentation: surface && { mode: surface.mode, sessionId: surface.sessionId ?? null,
+      ...(surface.engineId ? { engineId: surface.engineId } : {}), ...(surface.pendingSourceId ? { pendingSourceId: surface.pendingSourceId } : {}) },
+      pendingEngine: pendingBrowserEngine(),
+      context: context && surface?.sessionId === context.sessionId && surface.engineId === context.engineId ? context : undefined }
   }
   const handler = async (event: IpcMainInvokeEvent, method: string, ...args: unknown[]): Promise<unknown> => {
     try {
@@ -73,6 +79,18 @@ export function registerBrowserIpc(window: BrowserWindow): () => void {
         case 'create': {
           const scope = creationScope()
           value = await service.create({ url: (args[0] as BrowserCreateInput | undefined)?.url, context: scope.context }, scope.pendingEngine, undefined, scope.presentation); break
+        }
+        case 'openInSystemBrowser': {
+          assertTrustedRenderer(event, '在系统浏览器中打开网页')
+          const input = args[0]
+          const invalid = '仅支持不含账号密码的有效 HTTP(S) 网页地址'
+          if (typeof input !== 'string' || !/^https?:\/\/[^\s/?#\\]/i.test(input) || /[\u0000-\u001f\u007f\\]/.test(input) || !URL.canParse(input)) {
+            throw new Error(invalid)
+          }
+          const url = new URL(input)
+          if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname || url.username || url.password) throw new Error(invalid)
+          await shell.openExternal(url.href)
+          break
         }
         case 'action': value = await service.action(args[0] as BrowserAction); break
         case 'duplicate': value = await service.duplicate(String(args[0])); break
@@ -177,5 +195,19 @@ export function registerBrowserIpc(window: BrowserWindow): () => void {
     service.resetSurface()
     bridge.disconnect()
   })
-  return dispose
+  return { dispose, openWeb: async url => {
+    const scope = creationScope(), presentation = scope.presentation
+    if (!presentation) throw new Error('当前工作区尚未准备好，请稍后重试')
+    const target = new URL(url)
+    if (!['http:', 'https:'].includes(target.protocol)) throw new Error('只能在内置浏览器中打开网页地址')
+    // Popup routing uses the same session identity as the workbench UI. A web
+    // page never supplies a session or workspace through this trusted entry.
+    const existing = service.list().find(tab => {
+      if (!presentationsMatch(tab.presentation, presentation)) return false
+      try { return new URL(tab.url).href === target.href } catch { return tab.url === target.href }
+    })
+    const tab = existing ?? await service.create({ url: target.href, context: scope.context }, scope.pendingEngine, undefined, presentation)
+    if (!scope.surface || !service.acceptsSurface(scope.surface)) return
+    send(BROWSER_IPC.event, { type: 'reveal', tabId: tab.tabId, tab, requestId: `ui:${randomUUID()}` })
+  } }
 }

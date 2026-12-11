@@ -25,6 +25,7 @@ export function useAgentReferences(query: string) {
     const rows = Array.isArray(res) ? res : res.list ?? []
     return rows.filter(item => typeof item.id === 'string' && Boolean(item.id.trim()) &&
       typeof item.name === 'string' && Boolean(item.name.trim()))
+      .filter(item => !item.builtIn || item.id !== 'builtin:developer')
       .map(({ id, name, description }) => ({ id, name, description }))
   })
   const agents = catalogue.value

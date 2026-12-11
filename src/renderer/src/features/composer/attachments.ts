@@ -19,6 +19,7 @@ export function mergeSessionAttachments(...groups: readonly (readonly ChatAttach
       ...(!first.referenceLabel && file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}),
       ...(!first.sourceImage && file.sourceImage ? { sourceImage: file.sourceImage } : {}),
       ...(!first.sourceAttachment && file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
+      ...(!first.material && file.material && first.attachmentId && first.attachmentId === file.attachmentId ? { material: file.material } : {}),
       ...(!first.remoteUploadId && file.remoteUploadId ? { remoteUploadId: file.remoteUploadId } : {})
     }
     if (Object.keys(metadata).length) files.set(key, { ...first, ...metadata })

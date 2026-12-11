@@ -244,7 +244,6 @@ export function Conversation({
   controller,
   active,
   openArtifact,
-  openActivity,
   activitySelection,
   onActivityRevealed,
   messageReveal,
@@ -260,7 +259,6 @@ export function Conversation({
   controller: SessionController
   active: boolean
   openArtifact: (id: string) => void
-  openActivity: (toolId: string) => void
   activitySelection: ActivitySelection | null
   onActivityRevealed: (request: ActivitySelection) => void
   messageReveal: ConversationRevealRequest | null
@@ -520,8 +518,23 @@ export function Conversation({
     }
     return presentations
   }, [controller.messages, controller.nextTurnQueue.state, controller.nextTurnQueue.error, controller.historyError, task.id])
-  const restartableMessageId = !controller.streaming && !controller.launching && !controller.pending.length
-    ? controller.messages.findLast(message => message.role === 'assistant')?.id : undefined
+  const latestAssistantId = controller.messages.findLast(message => message.role === 'assistant')?.id
+  const continuationRestart = latestAssistantId ? restartPresentations?.get(latestAssistantId) : undefined
+  const restartableMessageId = !controller.streaming && !controller.launching && !controller.pendingInitialStart &&
+    (!controller.restartPending || continuationRestart?.status === 'unconfirmed') &&
+    !controller.pending.length && !['running', 'waiting'].includes(task.status)
+    ? latestAssistantId : undefined
+  const continuationMessage = restartableMessageId ? controller.messages.find(message => message.id === restartableMessageId) : undefined
+  const continuation = {
+    messageId: continuationMessage?.run && continuationTarget(continuationMessage.run) &&
+      controller.activeTask?.status !== 'draft' ? restartableMessageId : undefined,
+    restart: restartableMessageId ? restartPresentations?.get(restartableMessageId) : undefined
+  }
+  const continueTask = useCallback(async (): Promise<void> => {
+    const target = continuation.messageId
+    if (!target) return
+    await controllerRef.current.restartFailedTask(task.id, target)
+  }, [task.id, continuation.messageId])
   // Keep selection local to a task. Work selects complete conversation turns
   // (the user request together with the Agent response), so exporting one
   // item never produces a contextless half of a turn.
@@ -1178,7 +1191,7 @@ export function Conversation({
           error={controller.historyError} onRetry={controller.retryHistory} />
         {task.archived ? (
           <>
-            <SessionRunStatus controller={controller} openActivity={openActivity} />
+            <SessionRunStatus controller={controller} />
             <div className="work-history-notice" role="status">
               <span>此会话已归档，恢复后可继续对话。</span>
               <button type="button" className="btn btn--sm" onClick={() => controller.archiveTask(task.id, false)}>恢复会话</button>
@@ -1203,11 +1216,13 @@ export function Conversation({
               controller={controller}
               rootFollowup={rootFollowup}
               onNewWorkspace={onNewWorkspace}
+              continuation={continuation}
+              onContinue={continueTask}
               statusTray={
                 <SessionRunStatus
                   controller={controller}
-                  openActivity={openActivity}
                   docked
+                  cancellation={false}
                   hasPending={pendingEntries.length > 0}
                   pendingCount={pendingEntries.length}
                   pendingCollapsed={pendingCollapsed}
@@ -1402,7 +1417,7 @@ const SessionMessage = memo(function SessionMessage({
       userActions={showUserActions ? <UserMessageActions taskId={taskId} messageId={message.id} content={message.content}
         readOnly={readOnly} canMutate={canMutateMessage} busy={messageActionBusy} onAction={userMessageAction} /> : null}
     >
-      {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || '任务已停止'} context={message.run} compact
+      {notice || canRestart || restart?.busy ? <ErrorNotice error={notice || '任务已停止'} context={message.run} compact retryInMenu
         editLabel={imageTurn ? '编辑原描述' : undefined}
         resolved={restart?.resolved} busy={restart?.busy} busyLabel={restart?.label}
         recoveryError={restart?.error}

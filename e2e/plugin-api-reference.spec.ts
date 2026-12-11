@@ -174,6 +174,8 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href]').filter({ hasText: /剪贴板|clipboard/ }).first()).toBeVisible()
     await input.fill('轻任务模型')
     await expect(dialog.locator('a[href^="models-overview.html"]').first()).toBeVisible()
+    await input.fill('开发助手')
+    await expect(dialog.locator('a[href="ext-agents-automation.html#agent-sources"]')).toBeVisible()
     await input.fill('自动会话标题')
     await expect(dialog.locator('a[href="workflow.html#automatic-session-title"]')).toBeVisible()
     await input.fill('源码变更保护')
@@ -190,8 +192,12 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href^="config-account.html"]').first()).toBeVisible()
     await input.fill('代码图')
     await expect(dialog.locator('a[href^="ext-tools-cli.html"]').first()).toBeVisible()
+    await input.fill('聊天网页链接')
+    await expect(dialog.locator('a[href="dev-workspace.html#browser-features"]')).toBeVisible()
     await input.fill('短片工作流')
     await expect(dialog.locator('a[href^="review-and-studio.html"]').first()).toBeVisible()
+    await input.fill('参考快照')
+    await expect(dialog.locator('a[href^="multimedia.html"]').first()).toBeVisible()
     await input.fill('zzzz-no-such-reference-598231')
     await expect(dialog).toContainText(/没有|未找到/)
     await page.keyboard.press('Escape')
@@ -200,6 +206,24 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(page.locator('body')).not.toHaveAttribute('data-search-open', 'true')
     expect(errors).toEqual([])
   } finally { await context.close() }
+})
+
+test('项目素材库：搜索直达显式选图说明，队列说明区分入队原图与新主图', async () => {
+  const page = await browser.newPage()
+  try {
+    await open(page)
+    await page.locator('#search-open').click()
+    const dialog = page.getByRole('dialog', { name: /搜索/ })
+    await dialog.getByRole('combobox').or(dialog.getByRole('searchbox')).fill('项目素材库')
+    await dialog.locator('a[href="multimedia.html#project-material-library"]').click()
+    await expect(page.locator('h2:target')).toHaveText('项目素材库')
+    const choice = page.getByRole('listitem').filter({ hasText: '显式选图' })
+    await expect(choice).toContainText(/普通文字.*不会自动取图/)
+    await page.getByRole('link', { name: '排到下一轮', exact: true }).click()
+    await expect(page.locator('h3:target')).toHaveAttribute('id', 'next-turn-queue')
+    const queued = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: '项目素材库的参考图', exact: true }) })
+    await expect(queued).toContainText(/更换主图.*仍使用入队时的图/)
+  } finally { await page.close() }
 })
 
 test('交互状态契约：链接、卡片、按钮、选中与键盘焦点互不干扰', async () => {
@@ -217,13 +241,11 @@ test('交互状态契约：链接、卡片、按钮、选中与键盘焦点互�
     const target = page.locator(selector).first()
     await expect(target).toBeFocused()
     expect(await target.evaluate(node => node.matches(':focus-visible'))).toBe(true)
-    const outline = await target.evaluate(node => {
+    const focusColor = await tokenColor('--focus')
+    await expect.poll(() => target.evaluate(node => {
       const style = getComputedStyle(node)
       return { style: style.outlineStyle, width: parseFloat(style.outlineWidth), color: style.outlineColor }
-    })
-    expect(outline.style).not.toBe('none')
-    expect(outline.width).toBeGreaterThan(0)
-    expect(outline.color).toBe(await tokenColor('--focus'))
+    })).toEqual({ style: 'solid', width: 2, color: focusColor })
     return target
   }
   try {

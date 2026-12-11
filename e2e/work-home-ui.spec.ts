@@ -15,6 +15,7 @@ import { engineStorageKey, sessionStorageKey } from '../src/renderer/src/core/en
 import { SESSION_TITLE_SYSTEM_PROMPT } from '../src/renderer/src/features/sessions/task-title'
 import { OUTLINE_ICON_PATHS } from '../src/renderer/src/ui/outline-icons'
 import { EngineCandidateFixture } from './fixtures/engine-candidate'
+import { SESSION_TOOLKITS } from '../src/shared/toolkits'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp', 'remove-run-list')
 const token = 'disposable-work-home-token', modelId = 'work-home-model', utilityModelId = 'work-home-utility'
@@ -44,7 +45,7 @@ const titleRequests: Record<string, unknown>[] = []
 const titleResponses: Array<'finished' | 'closed'> = []
 const deletedSessions: string[] = []
 let projectDraftId = '', rejectChatOnce = false
-let holdChatReply: Promise<void> | undefined, holdTitleResponse: Promise<void> | undefined
+let holdChatReply: Promise<void> | undefined, holdTitleResponse: Promise<void> | undefined, holdInitialRestore: Promise<void> | undefined
 let titleResult: string | undefined
 
 function gate(): { promise: Promise<void>; release: () => void } {
@@ -84,7 +85,7 @@ function resetFixture(fixtureTasks: readonly SessionTask[] = tasks): void {
   generation++; runs.clear(); histories.clear(); admissions.clear(); bindings.clear(); uploads.length = 0; files.clear(); chats.length = 0; chatWorkspaces.length = 0; bindingEvents.length = 0
   bindingFault = undefined
   titleRequests.length = 0; titleResponses.length = 0; deletedSessions.length = 0
-  projectDraftId = ''; rejectChatOnce = false; holdChatReply = undefined; holdTitleResponse = undefined; titleResult = undefined
+  projectDraftId = ''; rejectChatOnce = false; holdChatReply = undefined; holdTitleResponse = undefined; holdInitialRestore = undefined; titleResult = undefined
   directoryReads.length = 0; referenceFiles.clear()
   bindings.set(homeId, workspaceRoot)
   for (const task of fixtureTasks) {
@@ -118,6 +119,15 @@ const server = createServer((request, response) => { void (async () => {
   }
   const parsed: unknown = bytes.length ? JSON.parse(bytes.toString('utf8')) : {}, input = record(parsed) ? parsed : {}
   const current = latest(id), rows = histories.get(id) ?? []
+  const outputRun = path.match(/^\/api\/v1\/chat\/runs\/([^/]+)\/output-metrics$/)
+  if (outputRun && request.method === 'PUT') {
+    const runId = decodeURIComponent(outputRun[1]), previous = (runs.get(id) ?? []).find(run => run.runId === runId)
+    if (!previous || !record(input.metrics)) { response.writeHead(previous ? 400 : 404).end(envelope(null)); return }
+    const run: RootRun = { ...previous, outputMetrics: { schemaVersion: 1, reporter: 'aether-renderer', ...previous.outputMetrics,
+      ...input.metrics } as RootRun['outputMetrics'], version: previous.version + 1, updatedAt: Date.now() }
+    runs.set(id, (runs.get(id) ?? []).map(candidate => candidate.runId === runId ? run : candidate))
+    response.end(envelope({ run })); return
+  }
   if (path === '/api/v1/workspace/bind') {
     const owner = String(input.sessionId), workspace = String(input.workspaceRoot)
     bindingEvents.push({ sessionId: owner, workspaceRoot: workspace })
@@ -164,6 +174,9 @@ const server = createServer((request, response) => { void (async () => {
       run: accepted.run, projection: { rootVersion: accepted.run.version, rootAttemptId: `attempt-${accepted.run.runId}`,
         user: { messageId: accepted.run.userMessageId, state: 'projected' }, assistant: { anchorMessageId: accepted.run.assistantMessageId, state: 'persisted', messageId: accepted.run.assistantMessageId } } }
       : { protocolVersion: 1, status: 'absent', namespace: input.namespace, sessionId: input.sessionId, requestKey: input.requestKey })); return
+  }
+  if (path === '/api/v1/toolkits' && request.method === 'GET') {
+    response.end(envelope({ toolkits: SESSION_TOOLKITS.map(toolkit => ({ ...toolkit, toolNames: [`${toolkit.id}_list`], available: true })) })); return
   }
   if (path === '/api/v1/chat' && request.method === 'POST') {
     const owner = String(input.sessionId)
@@ -243,6 +256,7 @@ const server = createServer((request, response) => { void (async () => {
     response.writeHead(404).end(envelope(null)); return
   }
   if (request.method !== 'GET') { forbidden.push(`${request.method} ${path}`); throw new Error(`Unexpected mutation ${path}`) }
+  if (path === '/api/v1/chat/snapshot' && id === homeId && holdInitialRestore) await holdInitialRestore
   const active = current && ['running', 'waiting'].includes(current.status)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'work-home-fixture' }
@@ -256,6 +270,9 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/chat/runs' ? { runs: runs.get(id) ?? [] }
     : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/conversation/sessions' ? []
+    : path === '/api/v1/agents' ? [{ id: 'builtin:developer', name: '开发助手', description: '完成开发并验证。',
+      builtIn: true, readOnly: true, allowedTools: ['read_file', 'write_file', 'run_command'] }]
+    : path === '/api/v1/agents/builtin%3Adeveloper' ? { id: 'builtin:developer', name: '开发助手', builtIn: true, readOnly: true }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
@@ -285,7 +302,7 @@ const taskSearch = (): Locator => recent().getByRole('searchbox', { name: '搜�
 async function savedHome(key = storageKey): Promise<SessionState> {
   return page.evaluate(key => { window.dispatchEvent(new Event('blur')); return JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState }, key)
 }
-async function seed(options: Partial<Pick<SessionState, 'homeDraft' | 'homeWorkspacePath' | 'homeAttachments' | 'homeMentions' | 'homeSources'>> = {}, workspaceHistory: WorkspaceHistoryEntry[] = [], fixtureTasks: readonly SessionTask[] = tasks): Promise<void> {
+async function seed(options: Partial<Pick<SessionState, 'homeDraft' | 'homeWorkspacePath' | 'homeAttachments' | 'homeMentions' | 'homeSources' | 'homeAgentId'>> = {}, workspaceHistory: WorkspaceHistoryEntry[] = [], fixtureTasks: readonly SessionTask[] = tasks): Promise<void> {
   resetFixture(fixtureTasks)
   if (options.homeWorkspacePath === null) bindings.delete(homeId)
   await page.evaluate(({ key, tasks, modelId, workspaceRoot, homeId, options, workspaceHistoryKey, foreignHistoryKey, workspaceHistory, foreignWorkspace }) => {
@@ -319,9 +336,9 @@ async function settleLayout(): Promise<void> {
   })
 }
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
-  // A dismissed dialog leaves the accessibility tree before its exit callback unmounts it.
-  await expect(page.locator('.work-settings-dialog')).toHaveCount(0)
-  await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+  // A dismissed dialog can remain mounted during its exit animation.
+  await expect(page.getByRole('dialog', { name: '设置', exact: true })).toBeHidden()
+  await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '设置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
   await expect(settings).toBeVisible()
   await settings.getByRole('tab', { name: '外观', exact: true }).click()
@@ -529,7 +546,7 @@ test.describe.serial('Work 首页', () => {
     const sidebar = page.getByRole('complementary', { name: '应用导航', exact: true })
     const navigation = [
       ['工作台', 'dashboard'], ['项目', 'folder-outline'], ['Agent', 'account-outline'],
-      ['插件', 'puzzle'], ['浏览器', 'globe'], ['自动化', 'clock-outline'], ['引擎监控', 'activity'],
+      ['插件', 'puzzle'], ['自动化', 'clock-outline'], ['引擎监控', 'activity'],
     ]
     await expect(sidebar.locator('.work-navigation > button')).toHaveCount(navigation.length)
     for (const [label, icon] of navigation) {
@@ -698,6 +715,64 @@ test.describe.serial('Work 首页', () => {
     await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}').activeTaskId, storageKey)).toBe(tasks[51].id)
     await expect(page.locator('.work-conversation')).toContainText(`HOME_OPENED:${tasks[51].id}`)
     expect(chats).toHaveLength(0)
+  })
+
+  test('开发助手 由引擎提供但默认不选中，显式选择后首轮发送其稳定 ID', async () => {
+    await home().getByRole('button', { name: '管理与选择 Agent', exact: true }).click()
+    const system = page.getByRole('region', { name: '系统', exact: true })
+    await expect(system.getByRole('button', { name: '使用 Agent 开发助手', exact: true })).toBeVisible()
+    await expect(system.locator('.is-selected')).toContainText('默认助手')
+    await page.getByRole('button', { name: '完成', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: '自定义 Agent', exact: true })).toHaveCount(0)
+    await composer().fill('使用默认助手开发')
+    await composer().press('Enter')
+    await expect.poll(() => chats.length).toBe(1)
+    expect(chats[0].agentId).toBeUndefined()
+    await page.getByRole('button', { name: '新任务', exact: true }).click()
+    await home().getByRole('button', { name: '管理与选择 Agent', exact: true }).click()
+    await page.getByRole('button', { name: '使用 Agent 开发助手', exact: true }).click()
+    await composer().fill('使用开发助手 开发')
+    await composer().press('Enter')
+    await expect.poll(() => chats.length).toBe(2)
+    expect(chats[1].agentId).toBe('builtin:developer')
+    const input = conversationComposer()
+    await input.fill('整理本项目的管理配置 @Agent 管理')
+    const picker = page.locator('.mention-ref-picker:visible')
+    const option = picker.locator('[data-toolkit-id="agent-management"]')
+    await expect(option).not.toHaveAttribute('aria-disabled', 'true')
+    await expect(option).toHaveText(/Agent 管理/)
+    await page.keyboard.press('Enter')
+    await expect(input.locator('.mention-chip--toolkit')).toHaveCount(1)
+    await input.press('Enter')
+    await expect.poll(() => chats.length).toBe(3)
+    expect(chats[2].agentId).toBe('builtin:developer')
+    expect(chats[2].toolkits).toEqual(['agent-management'])
+    expect(chats[2].message).toContain('整理本项目的管理配置')
+  })
+
+  test('首次启动准备期间停止后不延迟发送，重新发送仍可启动', async () => {
+    const history = gate()
+    holdInitialRestore = history.promise
+    try {
+      await composer().fill('首次启动期间停止')
+      await home().getByRole('button', { name: '开始任务', exact: true }).click()
+      const stop = conversation().getByRole('button', { name: '停止任务', exact: true })
+      await expect(stop).toBeVisible()
+      expect(chats).toHaveLength(0)
+      await stop.click()
+      await expect.poll(async () => (await savedTask())?.status).toBe('stopped')
+      history.release()
+      await expect(conversation().getByRole('textbox', { name: '继续对话', exact: true })).toBeVisible()
+      await expect.poll(() => chats.length).toBe(0)
+      expect(titleRequests).toHaveLength(0)
+      await conversationComposer().fill('停止后重新发送')
+      await conversation().getByRole('button', { name: '发送', exact: true }).click()
+      await expect.poll(() => chats.length).toBe(1)
+      expect(chats[0].message).toBe('停止后重新发送')
+    } finally {
+      history.release()
+      holdInitialRestore = undefined
+    }
   })
 
   test('实际添加资料后 Enter 只发送一次，资料字节及草稿会话保持一致', async () => {
@@ -915,7 +990,8 @@ test.describe.serial('Work 首页', () => {
     await expect(home().locator('.input-composer .work-composer-workspace')).toHaveCount(0)
     await expect(trigger).toHaveAttribute('aria-label', `当前工作区：${workspaceRoot}`)
     await composer().press('Control+End'); await composer().press('Shift+Enter'); await composer().pressSequentially('保留补充说明')
-    const draft = (await savedHome()).homeDraft
+    const draft = `${initial}\n保留补充说明`
+    await expect(composer()).toHaveText(draft)
     await trigger.focus(); await trigger.press('Enter'); await expect(picker).toBeVisible()
     await expect(choose(workspaceRoot)).toHaveAttribute('aria-pressed', 'true')
     await expect(choose(otherWorkspace)).toContainText(otherWorkspace)

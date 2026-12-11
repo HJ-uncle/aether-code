@@ -28,6 +28,8 @@ const literalName = '#设计 50% 终版.xlsx'
 const textName = '复制 #50%.txt'
 const longName = '2048-项目交付与质量验收说明-包含玩法规则操作指南测试矩阵与已知限制-跨平台预览和数据存储核对-最终审核版本.docx'
 const titles = new Map([[taskA, '工具记录中的项目文件'], [taskB, '另一个任务的同名文件']])
+const chatHttp = 'http://example.com/aether-chat-inline', chatHttps = 'https://example.com/aether-chat-inline'
+const chatMailto = 'mailto:chat-links@example.com'
 const roots = new Map([[taskA, '/remote/inline-links-a'], [taskB, '/remote/inline-links-b']])
 const directories = new Map([[taskA, 'outputs'], [taskB, 'deliverables']])
 const runs = new Map<string, RootRun>([taskA, taskB].map(sessionId => [sessionId, {
@@ -51,6 +53,7 @@ const sourceMarkdown = new Map([taskA, taskB].map(id => [id, [
   ...names.map((name, index) => `| \`${name}\` | ${['项目说明', '台账与测试矩阵', '项目汇报'][index]} |`), '',
   `显式链接：[\`${names[0]}\`](/api/v1/workspace/file/download?sessionId=${id}&path=${encodeURIComponent(`${directories.get(id)}/${names[0]}`)})。`, '',
   `文本文件：\`${textName}\`。`, ...(id === taskA ? ['历史配置：`.oxlintrc.json`。'] : []), '',
+  `[HTTP 聊天网页](${chatHttp})；[HTTPS 聊天网页](${chatHttps})；[邮件联系](${chatMailto})。`, '',
   '[外部文件网页](https://example.com/report.docx)；' +
     `[无效会话文件](/api/v1/workspace/file/download?sessionId=foreign-session&path=outputs/report.docx)。`, '',
   '普通代码：`node --test`、`unknown.docx`、`report.docx`、`failed.docx`。', '',
@@ -206,6 +209,11 @@ const server = createServer((request, response) => { void (async () => {
 const work = (): Locator => page.locator('.work-view')
 const conversation = (): Locator => work().getByRole('region', { name: '协作对话', exact: true })
 const answer = (): Locator => conversation().locator('.work-message--assistant')
+async function mainBrowserTabs(): Promise<Array<{ tabId: string; url: string }>> {
+  const tabs: Array<{ tabId: string; url: string }> = await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents
+    .executeJavaScript('window.aether.browser.list()'))
+  return tabs.map(({ tabId, url }) => ({ tabId, url }))
+}
 const table = (): Locator => answer().getByRole('table')
 async function focusTestWindow(): Promise<void> {
   await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus())
@@ -471,6 +479,7 @@ test('Work table inline filenames open real Office previews using only the curre
 })
 
 const fileMenu = (): Locator => page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: '打开文件', exact: true }) })
+const webLinkMenu = (): Locator => page.getByRole('menu', { name: '网页链接打开方式', exact: true })
 async function selectMenuTask(id: string): Promise<void> {
   const hideWorkspace = work().getByRole('button', { name: '收起工作区', exact: true })
   if (await hideWorkspace.isVisible()) await hideWorkspace.click()
@@ -506,10 +515,14 @@ test('正文文件右键菜单：按需操作、键盘入口及外链边界', as
   await page.keyboard.press('Escape'); await expect(fileMenu()).toBeHidden()
   await expect(link).toBeFocused()
 
-  for (const name of ['外部文件网页', '无效会话文件']) {
-    await answer().getByRole('link', { name, exact: true }).click({ button: 'right' })
-    await expect(fileMenu()).toHaveCount(0)
-  }
+  await answer().getByRole('link', { name: '外部文件网页', exact: true }).click({ button: 'right' })
+  await expect(webLinkMenu()).toBeVisible()
+  await expect(fileMenu()).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(webLinkMenu()).toBeHidden()
+  await answer().getByRole('link', { name: '无效会话文件', exact: true }).click({ button: 'right' })
+  await expect(fileMenu()).toHaveCount(0)
+  await expect(webLinkMenu()).toHaveCount(0)
   expect(contentReads).toHaveLength(before); expect(downloads).toHaveLength(beforeDownloads)
 })
 
@@ -613,4 +626,101 @@ test('历史文件链接首次点击和成果树选择打开同一份改动，�
   await expect(review.getByRole('alert')).toHaveCount(0)
   expect(contentReads.slice(before)).toEqual([])
   expect(directoryReads.slice(beforeDirectories).every(read => read.sessionId === taskA && ['', '.', directories.get(taskA)].includes(read.path))).toBe(true)
+})
+
+test('聊天网页默认内置打开并复用，右键可选系统浏览器，邮件和文件链接保持原路径', async () => {
+  previewAllowed = true
+  await selectMenuTask(taskA)
+  // Task selection resets the read guard used by the file-link tests. This case
+  // intentionally restores the existing document resource after web previews.
+  previewAllowed = true
+  const originalTabs = await mainBrowserTabs()
+  await app!.evaluate(({ shell }) => {
+    const state = globalThis as unknown as { chatOpenExternalOriginal?: typeof shell.openExternal; chatExternalUrls?: string[] }
+    state.chatOpenExternalOriginal = shell.openExternal.bind(shell)
+    state.chatExternalUrls = []
+    shell.openExternal = async url => { state.chatExternalUrls!.push(url) }
+  })
+  const openedUrls = () => app!.evaluate(() => (globalThis as unknown as { chatExternalUrls: string[] }).chatExternalUrls)
+  const pane = work().locator('#work-panel-browser')
+  const address = pane.getByRole('textbox', { name: '网页地址', exact: true })
+  const httpLink = answer().getByRole('link', { name: 'HTTP 聊天网页', exact: true })
+  const menu = webLinkMenu()
+  const internal = menu.getByRole('menuitem', { name: '打开', exact: true })
+  const system = menu.getByRole('menuitem', { name: '在系统默认浏览器中打开', exact: true })
+  try {
+    for (const [name, url] of [['HTTP 聊天网页', chatHttp], ['HTTPS 聊天网页', chatHttps]] as const) {
+      const before = await mainBrowserTabs()
+      const link = answer().getByRole('link', { name, exact: true })
+      await link.click()
+      await expect.poll(async () => (await mainBrowserTabs()).filter(tab => tab.url === url).length).toBe(1)
+      const created = await mainBrowserTabs()
+      expect(created).toHaveLength(before.length + 1)
+      await expect(pane.locator('.browser-view')).toBeVisible()
+      await expect(address).toHaveValue(url)
+
+      await link.click()
+      await expect(address).toHaveValue(url)
+      expect(await mainBrowserTabs()).toEqual(created)
+    }
+
+    const browserTabs = await mainBrowserTabs()
+    await httpLink.click({ button: 'right' })
+    await expect(menu.getByRole('menuitem')).toHaveText(['打开', '在系统默认浏览器中打开'])
+    expect(await openedUrls()).toEqual([])
+    expect(await mainBrowserTabs()).toEqual(browserTabs)
+    await internal.click()
+    await expect(menu).toBeHidden()
+    await expect(address).toHaveValue(chatHttp)
+    expect(await mainBrowserTabs()).toEqual(browserTabs)
+
+    // Switching to the other tab ensures the system option cannot also reveal the clicked link internally.
+    await page.evaluate(url => { window.open(url, '_blank') }, chatHttps)
+    await expect(address).toHaveValue(chatHttps)
+    expect(await mainBrowserTabs()).toEqual(browserTabs)
+
+    await httpLink.focus()
+    await page.keyboard.press('Shift+F10')
+    await expect(internal).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(httpLink).toBeFocused()
+    await page.keyboard.press('Shift+F10')
+    await expect(internal).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(system).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(menu).toBeHidden()
+    await expect.poll(openedUrls).toEqual([chatHttp])
+    await expect(address).toHaveValue(chatHttps)
+    expect(await mainBrowserTabs()).toEqual(browserTabs)
+
+    for (const invalid of ['file:///notes.html', chatMailto, 'https://user@example.com', 'https:///example.com']) {
+      await expect(page.evaluate(url => window.aether.browser.openInSystemBrowser(url), invalid))
+        .rejects.toThrow('仅支持不含账号密码的有效 HTTP(S) 网页地址')
+    }
+    expect(await openedUrls()).toEqual([chatHttp])
+
+    await answer().getByRole('link', { name: '邮件联系', exact: true }).click()
+    await expect.poll(openedUrls).toEqual([chatHttp, chatMailto])
+    expect(await mainBrowserTabs()).toEqual(browserTabs)
+
+    // Artifact links still use the existing file preview rather than web navigation.
+    const beforeDownloads = downloads.length
+    await answer().locator('p').filter({ hasText: '显式链接：' }).getByRole('link').click()
+    const artifact = work().locator('.work-artifact-panel-v2:visible')
+    await expect(artifact).toHaveAttribute('data-document-session', taskA)
+    await expect(artifact).toHaveAttribute('data-document-path', new RegExp(`${names[0].replace('.', '\\.')}$`))
+    await expect(artifact.locator('.document-preview[data-document-preview="docx"]')).toBeVisible()
+    await expect(artifact.frameLocator('iframe').first().getByText('INLINE_WORD_A', { exact: true })).toBeVisible()
+    expect(await mainBrowserTabs()).toEqual(browserTabs)
+    expect(downloads).toHaveLength(beforeDownloads)
+    expect(await openedUrls()).toEqual([chatHttp, chatMailto])
+  } finally {
+    await app!.evaluate(({ shell }) => {
+      const state = globalThis as unknown as { chatOpenExternalOriginal: typeof shell.openExternal }
+      shell.openExternal = state.chatOpenExternalOriginal
+    })
+  }
+  expect((await mainBrowserTabs()).length).toBe(originalTabs.length + 2)
 })

@@ -1,6 +1,13 @@
-import { NextTurnQueueError, type QueueMention, type QueueAttachmentReceipt } from './next-turn-queue'
+import { NextTurnQueueError, type NextTurnQueueEnvelope, type QueueMention, type QueueAttachmentReceipt } from './next-turn-queue'
 import { queueMentionToken } from './next-turn-queue-state'
 import { pastedTextLabel } from './pasted-text-label'
+import type { MaterialReceipt } from './project-material-contract'
+
+function sameMaterialSelection(left?: MaterialReceipt, right?: MaterialReceipt): boolean {
+  return left === right || Boolean(left && right && left.projectKey === right.projectKey && left.materialId === right.materialId &&
+    left.version === right.version && left.kind === right.kind && left.name === right.name && left.description === right.description &&
+    left.view === right.view && left.imageId === right.imageId && left.sha256 === right.sha256)
+}
 
 export interface QueueDraftReferenceInput {
   text: string
@@ -58,6 +65,9 @@ export function mergeQueueAttachmentReferences(draft: QueueDraftReferenceInput, 
     const prior = byIdentity.get(key)
     if (prior && (prior.sha256 !== file.sha256 || prior.bytes !== file.bytes))
       throw new NextTurnQueueError('CONFLICT', '同一附件的内容在待发消息之间已变化，请逐条发送这些消息')
+    // Even unchanged bytes can mean a different subject, view or version. Never collapse that instruction.
+    if (prior && !sameMaterialSelection(prior.material, file.material))
+      throw new NextTurnQueueError('CONFLICT', '同一附件的素材快照在待发消息之间不一致，请逐条发送这些消息。')
     if (!prior) {
       byIdentity.set(key, file)
       canonical.set(file, file)
@@ -82,14 +92,23 @@ export function mergeQueueAttachmentReferences(draft: QueueDraftReferenceInput, 
       paths.set(mention.path, normalized.slice(0, normalized.length - pathKey(original.path).length) + target.path)
     }
   }
+  return labelQueueAttachments(remapQueueAttachmentReferences(draft, paths), [...byIdentity.values()])
+}
+
+/** Number the final transport order, not the card picker order or per-entry labels from before a merge. */
+export function labelQueueAttachments(draft: NextTurnQueueEnvelope['draft'], receipts: readonly QueueAttachmentReceipt[], imagesOnly = false): Pick<NextTurnQueueEnvelope, 'draft' | 'attachments'> {
   let images = 0, files = 0
-  const attachments = [...byIdentity.values()].map(file => ({ ...file,
-    referenceLabel: pastedTextLabel(file.name, file.mime) ??
-      (file.mime.startsWith('image/') ? `图${++images}` : `附件${++files}`) }))
-  const remapped = remapQueueAttachmentReferences(draft, paths)
-  return { attachments, draft: { ...remapped, mentions: remapped.mentions.map(mention => {
+  const labels = new Map<string, string>()
+  const attachments = receipts.map(file => {
+    const isImage = file.mime.startsWith('image/')
+    if (!isImage && imagesOnly) return file
+    const referenceLabel = pastedTextLabel(file.name, file.mime) ?? (isImage ? `图${++images}` : `附件${++files}`)
+    if (file.attachmentId) labels.set(file.attachmentId, referenceLabel)
+    return { ...file, referenceLabel }
+  })
+  return { attachments, draft: { ...draft, mentions: draft.mentions.map(mention => {
     if (!mention.attachmentId || mention.source !== 'file' || mention.content !== undefined) return mention
-    const file = attachments.find(item => item.attachmentId === mention.attachmentId)
-    return file ? { ...mention, displayText: file.referenceLabel } : mention
+    const label = labels.get(mention.attachmentId)
+    return label ? { ...mention, displayText: label } : mention
   }) } }
 }

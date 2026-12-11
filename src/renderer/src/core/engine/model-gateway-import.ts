@@ -64,6 +64,7 @@ export interface ModelGatewayImportRequest {
   document: ModelGatewayDocument
   credentials: ModelGatewayCredentials
   models: ModelGatewayModelSelection
+  importSource?: 'codex-toml'
 }
 
 /** 已经提交的 HTTP 请求必定经过本次确认；此时再要求勾选无法解决引擎的拒绝。 */
@@ -400,7 +401,8 @@ export function parseCodexGatewayConfig(source: string, catalog?: readonly Codex
     gateways: [{ key, name: provider.name, apiFormat: 'openai-responses', baseUrl: provider.baseUrl,
       auth: { type: 'bearer', ...(headers.length ? { requiredHeaders: headers } : {}) }, models }]
   })
-  return { document, credentials: { [key]: validateModelGatewaySecrets(document.gateways[0], { apiKey: provider.apiKey, extraHeaders: provider.headers }) } }
+  const checked = validateModelGatewaySecrets(document.gateways[0], { apiKey: provider.apiKey, extraHeaders: provider.headers })
+  return { document, credentials: { [key]: { ...checked, apiKey: provider.apiKey } } }
 }
 
 /** 解析的文件内容只进入内存草稿；不会读取路径、自动目录或任何密钥存储。 */
@@ -413,14 +415,15 @@ export function parseModelGatewayFileText(source: string): ModelGatewayDocument 
   return parseModelGatewayDraft(value)
 }
 
-export function validateModelGatewaySecrets(input: ModelGatewayInput, secrets?: ModelGatewaySecrets): ModelGatewaySecrets {
+export function validateModelGatewaySecrets(input: ModelGatewayInput, secrets?: ModelGatewaySecrets, preserveApiKey = false): ModelGatewaySecrets {
   const result: ModelGatewaySecrets = {}
   if (secrets?.apiKey !== undefined) {
-    if (typeof secrets.apiKey !== 'string' || !secrets.apiKey.trim() || secrets.apiKey.trim().length > 4096 || /[\r\n\u0000]/.test(secrets.apiKey)) {
+    if (typeof secrets.apiKey !== 'string' || !secrets.apiKey.trim() ||
+      (preserveApiKey ? secrets.apiKey : secrets.apiKey.trim()).length > 4096 || /[\r\n\u0000]/.test(secrets.apiKey)) {
       throw new ModelGatewayImportError('API Key 须为 1–4096 个字符，不能含换行。', 'credentials.apiKey')
     }
     if (input.auth.type === 'none') throw new ModelGatewayImportError('无鉴权网关不需要 API Key。', 'credentials.apiKey')
-    result.apiKey = secrets.apiKey.trim()
+    result.apiKey = preserveApiKey ? secrets.apiKey : secrets.apiKey.trim()
   }
   if (secrets?.extraHeaders !== undefined) {
     if (!secrets.extraHeaders || typeof secrets.extraHeaders !== 'object' || Array.isArray(secrets.extraHeaders)) {
@@ -466,8 +469,10 @@ export function buildModelGatewayImportRequest(
   mode: EngineMode = 'embedded',
   imageHostEdits: GatewayImageHostEdits = new Map(),
   headerDrafts: GatewayHeaderDraft = new Map(),
-  contextWindowEdits: GatewayContextWindowEdits = new Map()
+  contextWindowEdits: GatewayContextWindowEdits = new Map(),
+  importSource?: ModelGatewayImportRequest['importSource']
 ): ModelGatewayImportRequest {
+  const localCodex = mode === 'embedded' && importSource === 'codex-toml'
   const draft = parseModelGatewayDraft(document)
   const gateways: ModelGatewayInput[] = []
   const selected: ModelGatewayModelSelection = {}
@@ -526,9 +531,10 @@ export function buildModelGatewayImportRequest(
     const credential = validateModelGatewaySecrets(submitted, {
       apiKey: draftCredential?.apiKey === '' ? undefined : draftCredential?.apiKey,
       extraHeaders
-    })
+    }, localCodex)
     if (credential.apiKey || credential.extraHeaders) checkedCredentials[gateway.key] = credential
   }
   if (!gateways.length) throw new ModelGatewayImportError('请至少选择一个模型。')
-  return { document: parseModelGatewayDocument({ ...draft, gateways }), credentials: checkedCredentials, models: selected }
+  return { document: parseModelGatewayDocument({ ...draft, gateways }), credentials: checkedCredentials, models: selected,
+    ...(localCodex ? { importSource } : {}) }
 }

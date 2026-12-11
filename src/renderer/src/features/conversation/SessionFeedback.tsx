@@ -4,7 +4,6 @@ import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
-import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { sessionDependencyProgress } from '../sessions/dependency-progress'
 import { formatSessionElapsed } from './elapsed'
 import { sessionToolTarget } from './message-timeline'
@@ -21,7 +20,7 @@ function useSessionRunFeedback(controller: SessionController) {
       ['connecting', 'retrying'].includes(controller.historyRecovery.phase)))
   const message = controller.messages.findLast((item) => item.role === 'assistant')
   const terminal = !controller.launching && message?.run && !['running', 'waiting'].includes(message.run.status)
-  const active = !recovering && !terminal && (controller.streaming || controller.launching || controller.stopping || waiting)
+  const active = !recovering && !terminal && (controller.pendingInitialStart || controller.launching || controller.streaming || controller.stopping || waiting)
   const current = message && (controller.stopping || ['streaming', 'waiting'].includes(message.status)) ? message : null
   const startedAt = current?.run?.startedAt ?? current?.startedAt ?? current?.createdAt
     ?? (controller.launching ? controller.activeTask?.createdAt : undefined)
@@ -115,24 +114,25 @@ export function SessionRootStop({ controller, compact = false }: { controller: S
  * (or standalone above archived notices) so scroll content never shifts height. */
 export function SessionRunStatus({
   controller,
-  openActivity,
   docked = false,
   pendingPanel,
   pendingControls,
+  cancellation = true,
   hasPending = false,
   pendingCollapsed = false,
   pendingCount = 0
 }: {
   controller: SessionController
-  openActivity?: (toolId: string) => void
   docked?: boolean
   pendingPanel?: JSX.Element | null
   pendingControls?: JSX.Element | null
   hasPending?: boolean
+  cancellation?: boolean
   pendingCollapsed?: boolean
   pendingCount?: number
 }): JSX.Element | null {
   const live = useSessionRunFeedback(controller)
+  // Cancellation remains in the composer, while run feedback stays above the input.
   const dockedPending = docked && hasPending
   const showTray = live.active || dockedPending
   const presence = useMotionPresence(showTray)
@@ -141,18 +141,6 @@ export function SessionRunStatus({
   const runningTool = activeFeedback.running
   const target = runningTool ? sessionToolTarget(runningTool, controller.workspacePath) : ''
   const fullTarget = runningTool ? sessionToolTarget(runningTool, undefined, true) : ''
-  const activityLabel = runningTool ? toolDisplayName(runningTool.name) : ''
-  const { triggerProps, tooltip } = useHoverDetail({
-    enabled: live.active && Boolean(fullTarget),
-    preferredSide: 'above',
-    label: activityLabel,
-    content: (
-      <>
-        <div className="logline-hover__heading"><strong>{activityLabel}</strong></div>
-        <div className="logline-hover__target">{fullTarget}</div>
-      </>
-    )
-  })
   if (!presence.present || !feedback) return null
 
   const { waiting, waitingIcon, isSourceWaitOnly, elapsed, phase, label, namePrefix, dependency, sweep } = feedback
@@ -177,7 +165,7 @@ export function SessionRunStatus({
               : phase === 'generating'
                 ? '回复正在生成，可以随时停止。'
                 : phase === 'tool'
-                  ? target || '正在执行操作，点击可查看活动详情。'
+                  ? target || '正在执行操作。'
                   : feedback.seconds >= 15
                     ? '暂未收到回复内容，可以继续等待或停止任务。'
                     : '任务已发送，正在等待首个响应。'
@@ -190,7 +178,7 @@ export function SessionRunStatus({
           {elapsed}
         </span>
       ) : null}
-      <SessionRootStop controller={controller} compact />
+      {cancellation ? <SessionRootStop controller={controller} compact /> : null}
     </>
   )
   const stageTitle = dependency?.detail ?? (!runningTool ? detail : undefined)
@@ -221,24 +209,10 @@ export function SessionRunStatus({
         >
           {dockedPending && pendingCount > 1 ? `待处理 ${pendingCount} 项` : label}
         </span>
-        {runningTool ? (
+        {runningTool || dependency ? (
           <>
             <span className="work-run-status__sep" aria-hidden="true">·</span>
-            <button
-              {...triggerProps}
-              type="button"
-              className="work-run-status__activity"
-              aria-label="查看正在执行的活动"
-              onClick={() => openActivity?.(runningTool.id)}
-            >
-              <span>{detail}</span>
-              <Icon name="chevron-right" size={12} />
-            </button>
-          </>
-        ) : dependency ? (
-          <>
-            <span className="work-run-status__sep" aria-hidden="true">·</span>
-            <span className="work-run-status__detail" title={dependency.detail}>{dependency.detail}</span>
+            <span className="work-run-status__detail" title={runningTool ? fullTarget : dependency!.detail}>{detail}</span>
           </>
         ) : null}
       </div>
@@ -266,7 +240,6 @@ export function SessionRunStatus({
           {tray}
         </div>
       </div>
-      {tooltip}
     </>
   )
 }

@@ -138,22 +138,16 @@ export function ResourcePicker({ query, projectPath, sessionId, source, selected
       onClose()
     }
     const onViewportChange = (): void => { if (isMotionInteractive(rootRef.current)) onClose() }
-    const onScroll = (event: Event): void => {
-      if (!isMotionInteractive(rootRef.current)) return
-      // Scrolling the suggestions (including keyboard scrollIntoView) is part of
-      // selection, not a dismissal. Only a moving ancestor invalidates the anchor.
-      if (event.target instanceof Node && rootRef.current?.contains(event.target)) return
-      onClose()
-    }
+    // CompletionPopover repositions on ancestor scrolling and dismisses only
+    // when the composer is actually clipped out of view. Conversation follow-up
+    // scrolling must not close a menu that is still visible beside the composer.
     document.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('resize', onViewportChange)
     window.addEventListener('blur', onViewportChange)
-    document.addEventListener('scroll', onScroll, true)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('resize', onViewportChange)
       window.removeEventListener('blur', onViewportChange)
-      document.removeEventListener('scroll', onScroll, true)
     }
   }, [onClose])
 

@@ -20,8 +20,9 @@ import { Dialog } from '@renderer/ui/Dialog'
 import { FinalResult as FinalResultPreview } from '../artifacts/FinalResult'
 import { canvasImageLinks, centerCamera, fitCamera, isRemovableImageFrame, isRemovableMediaFrame, isRemovableNode, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasMediaFrame, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
 import { canvasEdgePath } from './canvas-edge'
-import { canvasCardViews, type CardView } from './canvas-viewport'
+import { canvasCardViews, canvasVisibleLinks, type CardView } from './canvas-viewport'
 import { CanvasMediaWorkflow } from './CanvasMediaWorkflow'
+import { currentMaterialTarget, NO_PROJECT, requestCanvasMaterial, requestOpenMaterialLibrary, sameMaterialTarget, type MaterialTarget } from '../materials/material-ui-scope'
 import { canvasShortcutTitles, isMacPlatform } from './canvas-shortcuts'
 import { CanvasShortcutsPopover, type CanvasShortcutsCloseReason } from './CanvasShortcutsPopover'
 import './session-canvas.css'
@@ -60,7 +61,7 @@ function selectMarquee(preview: Extract<Preview, { kind: 'marquee' }>): void {
   board.setSelection([...baseSelection, ...hits], hits.at(-1) ?? baseSelection.at(-1))
 }
 type CanvasMenu =
-  | { board: CanvasBoard; kind: 'single'; node: CanvasImage | CanvasImageFrame | CanvasMediaFrame | CanvasMedia; x: number; y: number; anchor?: HTMLElement | null; seq: number }
+  | { board: CanvasBoard; kind: 'single'; node: CanvasImage | CanvasImageFrame | CanvasMediaFrame | CanvasMedia; materialTarget: MaterialTarget | null; x: number; y: number; anchor?: HTMLElement | null; seq: number }
   | { board: CanvasBoard; kind: 'multi'; x: number; y: number; seq: number }
 interface Gesture {
   id: number
@@ -269,22 +270,22 @@ function imageDetails(
   const usedModel = imageUsedModel(result, messages, models)
   if (usedModel) rows.push({ label: '使用模型', value: usedModel.title ? <span title={usedModel.title}>{usedModel.label}</span> : usedModel.label })
   if (frame) rows.push({ label: '帧号', value: `第 ${frame.index} 帧` }, { label: '状态', value: '已生成' })
-  const inputs = result.imageInputs ?? []
-  if (inputs.length) rows.push({ label: `实际参考图（${inputs.length}）`, value: <ol>{inputs.map(input =>
-    <li key={input.assetId}>{input.name}{input.sourceImage ? ' · 会话原图' : ''}</li>)}</ol> })
-  else if (frame) rows.push({ label: '实际参考图', value: '未使用参考图' })
   const published = formatTimestamp(result.publishedAt)
-  if (published) rows.push({ label: '成果清单更新时间', value: published })
+  if (published) rows.push({ label: '更新时间', value: <span title="成果清单更新时间">{published}</span> })
   const answer = messages.find(message => message.id === result.assistantMessageId && message.finalResult?.sessionId === result.sessionId)
   const tool = answer && imageToolTiming(answer, item)
   const toolDuration = formatElapsedDuration(tool?.durationMs)
-  if (toolDuration) rows.push({ label: tool?.batch ? '出图工具耗时（整批）' : '出图工具耗时', value: toolDuration })
+  if (toolDuration) rows.push({ label: tool?.batch ? '整批耗时' : '出图耗时', value: toolDuration })
   const frameDuration = formatElapsedDuration(item.imageFrame?.durationMs)
   if (frameDuration) rows.push({ label: '本帧请求耗时', value: <span title="从发起本帧出图请求到收齐原图并完成格式校验，不含参考图准备与写盘。">{frameDuration}</span> })
   const turn = imageTurnDetails(messages, result), duration = formatElapsedDuration(turn.durationMs)
   if (duration) rows.push({ label: '本轮耗时', value: duration })
-  if (turn.tokens !== undefined) rows.push({ label: '本轮 Token',
+  if (turn.tokens !== undefined) rows.push({ label: 'Token',
     value: <span title="会话用量可能包含估算，不代表单张图片的用量。">{turn.tokens.toLocaleString()}{turn.partialTokens ? '（部分用量）' : ''}</span> })
+  const inputs = result.imageInputs ?? []
+  if (inputs.length) rows.push({ label: `参考图`, value: <ol>{inputs.map(input =>
+    <li key={input.assetId}>{input.name}{input.sourceImage ? ' · 会话原图' : ''}</li>)}</ol> })
+  else if (frame) rows.push({ label: '参考图', value: '未使用' })
   return rows
 }
 
@@ -409,6 +410,7 @@ function ImageContents({ node, visible, prewarm, onOpen, onDecode, onRemove, onM
   const item = node.result.items[0]
   return <>
     {prewarm ? <NodeImage key={imageKey(node)} node={node} visible={visible} onDecode={onDecode} /> : null}
+    {visible && node.input && <span className="session-canvas__reference-badge">参考快照</span>}
     {visible && <div className="session-canvas__floating-actions">
       <button type="button" className="session-canvas__glass-btn session-canvas__original" data-open-original aria-label={`查看原图：${item.name}`} title="查看原图" onClick={onOpen}><Icon name="magnify" size={14} /></button>
       <button type="button" className="session-canvas__glass-btn session-canvas__more" aria-haspopup="menu" aria-label={`图片操作：${item.name}`} title="图片操作" onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={15} /></button>
@@ -807,8 +809,8 @@ const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZo
 })
 
 /** Drag and wheel previews belong to the viewport. Commit only the finished motion so moving a pointer doesn't continually serialize every note. */
-export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach, imageEditBaseStatus, mediaReady }: {
-  board: CanvasBoard; sessionId: string; messages: readonly ChatMessage[]; onPrepare: (text: string) => void
+export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, getMessages, detailsVersion = 0, onPrepare, onAttach, imageEditBaseStatus, mediaReady }: {
+  board: CanvasBoard; sessionId: string; getMessages: () => readonly ChatMessage[]; detailsVersion?: number; onPrepare: (text: string) => void
   onAttach: (result: FinalResult, role?: 'base') => Promise<void>; imageEditBaseStatus: 'checking' | 'supported' | 'unavailable'; mediaReady: boolean
 }): JSX.Element {
   const state = useSyncExternalStore(board.subscribe, board.snapshot)
@@ -1145,8 +1147,8 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     if (!node) { setMenu({ board, kind: 'multi', x, y, seq }); return }
     if (!anchor) board.select(node.id)
     setMenu(previous => anchor && previous?.board === board && previous.kind === 'single' && previous.node.id === node.id && previous.anchor === anchor
-      ? null : { board, kind: 'single', node, x, y, anchor, seq })
-  }, [board, settle])
+      ? null : { board, kind: 'single', node, x, y, anchor, seq, materialTarget: currentMaterialTarget(source, sessionId) })
+  }, [board, settle, source, sessionId])
   const undo = (): void => { try { board.undoRemove(); setUndoBoard(null) } catch (error) { toast.warning(error instanceof Error ? error.message : '无法恢复这项内容。') } }
   const arrangeSelected = (): void => {
     const ids = board.snapshot().selectedIds
@@ -1272,7 +1274,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       if (node && (node.kind === 'image' || node.kind === 'media' ||
         (node.kind === 'image-frame' && isRemovableImageFrame(node)) || (node.kind === 'media-frame' && isRemovableMediaFrame(node)))) {
         const bounds = nodeElement(node.id)?.getBoundingClientRect()
-        if (bounds) { event.preventDefault(); event.stopPropagation(); setShortcutsOpen(false); setMenu({ board, kind: 'single', node, x: bounds.left + 8, y: bounds.top + 8, seq: ++menuSeq.current }) }
+        if (bounds) { event.preventDefault(); event.stopPropagation(); openMenu(node, bounds.left + 8, bounds.top + 8) }
         return
       }
     }
@@ -1359,12 +1361,23 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   }, [inspectMediaJobId, inspectJobKey, sessionId, source, mediaReady])
 
   const inspectSize = inspect?.kind === 'image' ? imageMeasures.known.get(imageKey(inspect)) : undefined
+  const inspectResult = inspect && (inspect.kind === 'image' || inspect.kind === 'media') ? inspect.result : undefined
+  const inspectMessages = useMemo(() => {
+    if (!inspectResult) return [] as readonly ChatMessage[]
+    void detailsVersion
+    return getMessages().filter(message =>
+      (message.id === inspectResult.assistantMessageId && message.finalResult?.sessionId === inspectResult.sessionId) ||
+      (message.role === 'assistant' &&
+        (message.conversationId ?? message.run?.turnId) === inspectResult.turnId &&
+        (message.runId ?? message.run?.runId) === inspectResult.runId)
+    )
+  }, [inspectResult, getMessages, detailsVersion])
   const imageDetailsList = useMemo(() => inspect && (inspect.kind === 'image' || inspect.kind === 'image-frame')
-    ? imageDetails(inspect, inspectSize, messages, models) : [], [inspect, inspectSize, messages, models])
+    ? imageDetails(inspect, inspectSize, inspectMessages, models) : [], [inspect, inspectSize, inspectMessages, models])
   const mediaFrameDetailsList = useMemo(() => inspect?.kind === 'media-frame' ? mediaFrameDetails(inspect) : [], [inspect])
   const mediaInspectInfo = useMemo(() => inspect?.kind === 'media'
-    ? mediaDetails(inspect, mediaMeta[mediaItemKey(inspect)], inspectJobEntry?.job, messages, models)
-    : undefined, [inspect, mediaMeta, inspectJobEntry?.job, messages, models])
+    ? mediaDetails(inspect, mediaMeta[mediaItemKey(inspect)], inspectJobEntry?.job, inspectMessages, models)
+    : undefined, [inspect, mediaMeta, inspectJobEntry?.job, inspectMessages, models])
   const removableSelectedCount = useMemo(() => {
     if (!multiSelected) return 0
     return state.nodes.reduce((count, node) => count + (selectedSet.has(node.id) && isRemovableNode(node) ? 1 : 0), 0)
@@ -1372,6 +1385,24 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
   const skippedSelectedCount = multiSelected ? selectedIds.length - removableSelectedCount : 0
   const omitted = [state.omittedImages ? `${state.omittedImages} 张图` : '', state.omittedMedia ? `${state.omittedMedia} 份媒体` : ''].filter(Boolean).join('、')
   const drawerInset = workflowOpen ? (size.width <= 680 ? size.width : Math.min(560, Math.max(0, size.width - 28)) + 24) : 0
+  const visibleLinks = useMemo(() => {
+    if (links.length <= 24 || size.width <= 0 || size.height <= 0) return links
+    const clipped = canvasVisibleLinks(links, state.camera, size)
+    if (clipped.length === links.length) return links
+    const kept = new Set(clipped)
+    for (const edge of links) {
+      if (kept.has(edge)) continue
+      if (
+        (cardViews.get(edge.from.id)?.visibility ?? 0) > 0 ||
+        (cardViews.get(edge.to.id)?.visibility ?? 0) > 0 ||
+        selectedSet.has(edge.from.id) ||
+        selectedSet.has(edge.to.id)
+      ) {
+        clipped.push(edge)
+      }
+    }
+    return clipped
+  }, [links, state.camera, size, cardViews, selectedSet])
   const geometry = useMemo(() => {
     const nodes = new Map(state.nodes.map(node => [node.id, node]))
     const incident = new Map<string, typeof links>()
@@ -1383,6 +1414,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
     }
     return { nodes, edges, incident }
   }, [state.nodes, links])
+  const inspectorMounted = Boolean(inspect && !menu && !expandedId)
   useLayoutEffect(() => {
     draw.current = next => {
       const live = next?.board === board ? next : null
@@ -1438,9 +1470,10 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       const panel = inspector.current
       if (panel) {
         const at = inspect && previewPoint(inspect, live)
+        const wideImage = inspect?.kind === 'image-frame' || (inspect?.kind === 'image' && !inspect.input && isGeneratedImageOutput(inspect.result, inspect.result.items[0]))
         const box = at && inspect && views.get(inspect.id)?.lod !== 0 ? canvasInspectorPosition({
           x: cam.x + at.x * cam.zoom, y: cam.y + at.y * cam.zoom, width: inspect.width * cam.zoom, height: inspect.height * cam.zoom
-        }, size.width, size.height, drawerInset, inspect.kind === 'media' && inspect.mediaKind === 'video' ? cam.zoom : undefined) : undefined
+        }, size.width, size.height, drawerInset, inspect.kind === 'media' && inspect.mediaKind === 'video' ? cam.zoom : undefined, wideImage) : undefined
         if (!box && panel.contains(document.activeElement)) viewport.current?.focus({ preventScroll: true })
         panel.hidden = !box
         if (box) Object.assign(panel.style, { left: `${box.left}px`, width: `${box.width}px`, maxHeight: `${box.maxHeight}px`,
@@ -1448,7 +1481,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       }
     }
     draw.current(pending.current)
-  })
+  }, [board, state.nodes, state.camera, geometry, size, viewCache, inspect, inspectorMounted, drawerInset])
   const selectModeActive = toolMode === 'select' && !spaceHeld
   return <section ref={canvasRoot} className="session-canvas" aria-label="AI 画布" onKeyDown={keys} onKeyUp={event => { if (event.code === 'Space' || event.key === ' ') setSpaceHeld(false) }}>
     <div ref={viewport} className={`session-canvas__viewport${dragging ? ' is-dragging' : ''}${selectModeActive ? ' is-select-mode' : ''}`} data-testid="ai-canvas-viewport" tabIndex={0} aria-label="画布工作区"
@@ -1466,7 +1499,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       }}>
       <div ref={grid} className="session-canvas__grid" aria-hidden="true" />
       <div ref={world} className="session-canvas__world">
-        <CanvasLinks links={links} marker={marker} register={registerEdge} />
+        <CanvasLinks links={visibleLinks} marker={marker} register={registerEdge} />
         {state.nodes.map(node => <CanvasNodeCard key={node.id} board={board} node={node} view={cardViews.get(node.id) ?? EMPTY_CARD_VIEW}
           frameZoom={node.kind === 'image-frame' || node.kind === 'media-frame' ? state.camera.zoom : undefined} selected={selectedSet.has(node.id)}
           multiSelected={multiSelected && selectedSet.has(node.id)} mediaReady={mediaReady} playback={playback} register={registerNode}
@@ -1507,6 +1540,7 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
           key={inspect.id}
           planned={inspect.kind === 'image-frame' && (inspect.state === 'queued' || inspect.state === 'skipped')}
           showPrompt={inspect.kind === 'image-frame' || (!inspect.input && isGeneratedImageOutput(inspect.result, inspect.result.items[0]))}
+          wideImage
           details={imageDetailsList}
           text={inspect.kind === 'image-frame' ? inspect.prompt : inspect.result.items[0].imageFrame?.prompt ?? inspect.legacyPrompt}
           panelRef={inspector} onClose={() => { board.select(null); viewport.current?.focus({ preventScroll: true }) }} />
@@ -1517,6 +1551,11 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       <span className="session-canvas__tools-sep" aria-hidden="true" />
       <button type="button" className="session-canvas__add" onClick={addNote} aria-label="添加便签" title="添加便签"><Icon name="file-plus-outline" size={16} /><span>添加便签</span></button>
       <button ref={workflowToggle} type="button" className={`session-canvas__add${workflowOpen ? ' is-active' : ''}`} onClick={() => toggleWorkflow()} aria-pressed={workflowOpen} aria-label="短片工作流" title="打开短片执行图与时间线" data-testid="toggle-canvas-workflow"><Icon name="sparkles" size={15} /><span>短片工作流</span></button>
+      <button type="button" className="session-canvas__add" aria-label="项目素材库" aria-haspopup="dialog" title="项目素材库" data-testid="open-canvas-materials" onClick={() => {
+        const owner = mediaReady ? currentMaterialTarget(source, sessionId) : null
+        if (!owner) { toast.info(mediaReady ? NO_PROJECT : '正在确认会话与工作区，请稍后重试。'); return }
+        if (!requestOpenMaterialLibrary(owner)) toast.info('请回到当前活动会话后再打开项目素材库。')
+      }}><Icon name="library" size={15} /><span>素材库</span></button>
       {state.nodes.length > 1 && <button type="button" aria-label="整理排列" title="自动排列画布上的全部内容" onClick={() => { board.arrange(); fit(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="sort" size={16} /></button>}
       {undoBoard === board && <button type="button" aria-label="撤销移除" title={shortcutTitles.undo} onClick={() => { undo(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="undo" size={16} /></button>}
     </div>
@@ -1560,6 +1599,15 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
             disabled: imageEditBaseStatus !== 'supported' || !isImageReferenceMime(target.result.items[0].mimeType),
             hint: imageEditBaseStatus === 'checking' ? '正在确认' : imageEditBaseStatus === 'unavailable' ? '当前引擎未确认支持' : undefined,
             onSelect: () => { void onAttach(target.result, 'base') } },
+          ...(!target.input && target.result.sessionId === sessionId ? [{ id: 'project-material', label: '存入项目素材库', icon: <Icon name="library" size={15} />,
+            disabled: !mediaReady || !menu.materialTarget, hint: !mediaReady ? '正在读取会话' : !menu.materialTarget ? '请先回到活动会话' : undefined,
+            onSelect: () => {
+              const owner = menu.materialTarget, item = target.result.items[0]
+              const live = board.snapshot().nodes.find(node => node.id === target.id)
+              if (!owner || !sameMaterialTarget(owner, currentMaterialTarget(source, sessionId))) { toast.info(NO_PROJECT); return }
+              if (!mediaReady || live?.kind !== 'image' || live.input || live.result !== target.result || item.kind !== 'image') { toast.info('画布原卡已变化，请重新打开。'); return }
+              if (!requestCanvasMaterial({ target: owner, result: target.result, item, prompt: item.imageFrame?.prompt ?? target.legacyPrompt })) toast.info('请回到当前活动会话后再保存素材。')
+            } }] : []),
           { id: 'to-workflow', label: '导入短片工作流', icon: <Icon name="sparkles" size={15} />, onSelect: () => { setPendingWorkflowImport(target); toggleWorkflow(true) } },
           { id: 'view', label: '查看原图', icon: <Icon name="magnify" size={15} />, onSelect: () => openImage(target.id) },
           { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(target.id) }
@@ -1589,4 +1637,4 @@ export function SessionCanvas({ board, sessionId, messages, onPrepare, onAttach,
       />
     </div>
   </section>
-}
+})

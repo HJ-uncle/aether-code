@@ -459,7 +459,7 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
       await submit(p, prompts.queueLead); await expect.poll(() => Boolean(heldQueueLead)).toBe(true)
       await expect(work(p).getByRole('button', { name: '立即补充', exact: true })).toHaveCount(0)
       await chooseImage(p, customName); await editor(p).fill(prompts.queueNext)
-      const enqueue = work(p).getByRole('button', { name: '排到下一轮', exact: true }); await expect(enqueue).toBeEnabled(); await enqueue.click()
+      const enqueue = editor(p); await expect(work(p).getByRole('button', { name: '发送方式', exact: true })).toBeDisabled(); await enqueue.press('Enter')
       await expect(editor(p)).toHaveText(''); expect(observed.map(row => row.prompt)).toEqual(['manual', 'gateway', 'bad', 'scratch', 'queueLead'])
       finishResponsesImage(heldQueueLead!, 'queueLead', pixels, 'json')
       await expect(imageCards(p)).toHaveCount(3, { timeout: 60_000 })

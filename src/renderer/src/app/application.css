@@ -1557,46 +1557,6 @@
   white-space: nowrap;
   color: var(--fg-muted);
 }
-.work-view .work-run-status__activity {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 24px;
-  padding: 2px 8px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--fg-muted);
-  text-align: left;
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  cursor: pointer;
-  transition: background-color var(--motion-hover) var(--motion-ease), color var(--motion-hover) var(--motion-ease);
-}
-.work-run-status__activity > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.work-run-status__activity > svg {
-  flex-shrink: 0;
-  transition: transform var(--motion-hover) var(--motion-ease);
-}
-.work-run-status__activity:hover {
-  background: var(--bg-hover);
-  color: var(--accent);
-}
-.work-run-status__activity:hover > svg {
-  transform: translateX(1px);
-}
-.work-run-status__activity:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
 .work-run-status__controls {
   display: inline-flex;
   align-items: center;
@@ -1783,10 +1743,6 @@
     [data-feedback-sweep] .work-run-status__name {
       -webkit-text-fill-color: color-mix(in srgb, currentColor 76%, transparent);
     }
-    [data-feedback-sweep] .work-run-status__activity:is(:hover, :focus-visible) {
-      background-color: var(--bg-hover);
-      -webkit-text-fill-color: var(--accent);
-    }
   }
 }
 @keyframes work-feedback-sweep {
@@ -1796,9 +1752,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root .work-run-status-tray[data-motion-state],
-  .work-run-status-tray .work-run-status,
-  .work-run-status__activity,
-  .work-run-status__activity > svg {
+  .work-run-status-tray .work-run-status {
     transition: none;
   }
 }

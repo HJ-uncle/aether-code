@@ -181,7 +181,8 @@ export class BrowserService {
   private readonly presentations = new BrowserPresentationRegistry()
   private disposed = false
 
-  constructor(private readonly getWindow: () => BrowserWindow | undefined, private readonly emit: (event: BrowserEvent) => void) {}
+  constructor(private readonly getWindow: () => BrowserWindow | undefined, private readonly emit: (event: BrowserEvent) => void,
+    private readonly workspacePreview?: (context: BrowserContext, url: string) => Promise<string | undefined>) {}
 
   getSettings(): BrowserSettings { return this.settings.get() }
 
@@ -391,6 +392,8 @@ export class BrowserService {
     }
   }
 
+  currentSurface(): BrowserSurfaceOwner | undefined { return this.surfaceOwnership.currentOwner() }
+
   currentPresentation(): BrowserTabPresentation | undefined { return this.surfaceOwnership.currentPresentation() }
 
   acceptsSurface(owner: BrowserSurfaceOwner): boolean { return this.surfaceOwnership.accepts(owner) }
@@ -559,7 +562,9 @@ export class BrowserService {
       request = structuredClone(request)
       if (request.action === 'tabs') return { success: true, output: this.list().filter((tab) => contextsMatch(tab.context, context)), metadata: metadata(true) }
       if (request.action === 'open') {
-        const tab = await this.create({ url: request.url, context }, undefined, () => { dispatched = true })
+        const url = request.url === undefined ? undefined : await this.workspacePreview?.(context, request.url)
+        assertConnection()
+        const tab = await this.create({ url: url ?? request.url, context }, undefined, () => { dispatched = true })
         assertConnection()
         return tab.error ? { success: false, output: tab, error: tab.error, metadata: metadata(false) } : { success: true, output: tab, metadata: metadata(true) }
       }

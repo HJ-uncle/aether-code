@@ -4,6 +4,8 @@ import { agentMentionSearch, type AgentReferenceIdentity } from './agent-referen
 import { isRemoteEngine } from '@renderer/core/engine/source'
 import { useFileReferences, type FileReferenceEntry } from './FileRefPalette'
 import { AttachmentOption } from './AttachmentRefPicker'
+import { MaterialOption, MaterialOptionGroup, useMaterialOptions, type MaterialPickerProps } from '../../materials/MaterialOptions'
+import type { MaterialCard } from '@shared/project-material-contract'
 import { attachmentMention, type AttachmentReference } from './attachment-references'
 import { formatPathDisplay, type Mention } from './mention-context'
 import { agentReferenceIcon } from './agent-mention-icon'
@@ -22,6 +24,7 @@ const NO_TOOLKITS: readonly string[] = []
 type ReferenceOption = { id: string } & (
   | { kind: 'attachment'; reference: AttachmentReference }
   | { kind: 'history-image'; reference: AttachmentReference }
+  | { kind: 'material'; card: MaterialCard }
   | { kind: 'file'; entry: FileReferenceEntry }
   | { kind: 'agent'; agent: AgentReferenceIdentity }
   | { kind: 'toolkit'; toolkitId: string; name: string; description: string; available: boolean; reason?: string }
@@ -29,8 +32,9 @@ type ReferenceOption = { id: string } & (
 
 /** One list owns keyboard selection; data providers never compete for events. */
 export function MentionRefPicker({ root, query, open = true, showSearch = false, attachments = NO_ATTACHMENTS,
-  historyImages = NO_ATTACHMENTS, sessionId, selectedToolkits = NO_TOOLKITS,
+  historyImages = NO_ATTACHMENTS, sessionId, selectedToolkits = NO_TOOLKITS, materials,
   toolkitSessionId, toolkitAgentId, toolkitSelectionReady = true, onSelectToolkit, onSelect, onClose }: {
+  materials?: MaterialPickerProps
   root: string | null
   query: string
   open?: boolean
@@ -54,6 +58,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   const wasOpen = useRef(false)
   const keyword = showSearch ? search : query
   const agentAlias = agentMentionSearch(keyword)
+  const materialOptions = useMaterialOptions(materials, keyword)
   const agents = useAgentReferences(keyword)
   const files = useFileReferences(root, keyword, sessionId, open && agentAlias === null && (Boolean(sessionId) || !isRemoteEngine()))
   const toolkits = useToolkitCatalogue(open && Boolean(onSelectToolkit), toolkitSessionId, toolkitAgentId, root)
@@ -76,8 +81,8 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
     { name: '插件工具包', items: toolkitOptions.filter(option => option.kind === 'toolkit' && isPluginToolkitId(option.toolkitId)) },
   ].filter(group => group.items.length), [toolkitOptions])
   // Keyboard traversal must follow the visible groups even if the engine interleaves sources.
-  const options = useMemo(() => [...attachmentOptions, ...historyOptions, ...fileOptions, ...agentOptions, ...toolkitGroups.flatMap(group => group.items)],
-    [attachmentOptions, historyOptions, fileOptions, agentOptions, toolkitGroups])
+  const options = useMemo(() => [...materialOptions, ...attachmentOptions, ...historyOptions, ...fileOptions, ...agentOptions, ...toolkitGroups.flatMap(group => group.items)],
+    [materialOptions, attachmentOptions, historyOptions, fileOptions, agentOptions, toolkitGroups])
   const active = options.find(option => option.id === activeId) ?? options[0]
   const activeIndex = active ? options.indexOf(active) : -1
   const optionId = (option: ReferenceOption): string => `${id}-option-${encodeURIComponent(option.id)}`
@@ -99,6 +104,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
 
   const select = useCallback((option: ReferenceOption): void => {
     if (option.kind === 'toolkit' && !option.available) return
+    if (option.kind === 'material') { materials?.onSelect(option.card); return }
     if (option.kind === 'attachment' || option.kind === 'history-image') onSelect(attachmentMention(option.reference))
     else if (option.kind === 'file') onSelect({ source: option.entry.isDir ? 'dir' : 'file', path: option.entry.path, displayText: formatPathDisplay(option.entry.path) })
     else if (option.kind === 'agent') {
@@ -106,7 +112,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
       onSelect({ source: 'agent', path: agent.id, displayText: agent.name })
     } else onSelectToolkit?.(option.toolkitId, option.name)
     onClose()
-  }, [onSelect, onSelectToolkit, onClose])
+  }, [onSelect, onSelectToolkit, materials, onClose])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -132,6 +138,8 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
 
   const renderOption = (option: ReferenceOption): JSX.Element => {
     const selected = active?.id === option.id
+    if (option.kind === 'material') return <MaterialOption key={option.id} id={optionId(option)} card={option.card} active={selected}
+      onActivate={event => { if (pointerSelection.canActivate(event)) setActiveId(option.id) }} onSelect={() => select(option)} />
     if (option.kind === 'attachment' || option.kind === 'history-image') return <AttachmentOption key={option.id} optionId={optionId(option)} tabIndex={-1}
       root={root} sessionId={sessionId} reference={option.reference} active={selected}
       onActivate={event => { if (pointerSelection.canActivate(event)) setActiveId(option.id) }} onSelect={() => select(option)} />
@@ -167,6 +175,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
       placeholder="搜索文件、附件、Agent 或工具包…" onChange={event => setSearch(event.target.value)} /> : null}
     <div id={`${id}-list`} className="mention-ref-picker__list" role="listbox" aria-label="选择引用或工具包" aria-busy={loading}
       aria-activedescendant={active ? optionId(active) : undefined}>
+      {materials && <MaterialOptionGroup notice={materials.notice}>{materialOptions.map(renderOption)}</MaterialOptionGroup>}
       {attachmentOptions.length ? <div role="group" aria-label="当前附件" className="mention-ref-picker__group">
         <div className="mention-ref-picker__heading" aria-hidden="true">当前附件</div>{attachmentOptions.map(renderOption)}
       </div> : null}

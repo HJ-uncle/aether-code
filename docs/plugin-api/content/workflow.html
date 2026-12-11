@@ -36,8 +36,8 @@
     </tr>
     <tr>
       <td class="nowrap"><code>Agent</code></td>
-      <td>自定义 Agent 角色管理</td>
-      <td>查看内置角色、创建或编辑项目与个人专用 Agent 模板（见 <a href="ext-agents-automation.html">自定义 Agent 与自动化</a>）</td>
+      <td>内置主 Agent 与自定义角色管理</td>
+      <td>选择只读的「开发助手」，或创建、编辑自定义 Agent（见 <a href="ext-agents-automation.html">Agent 与自动化</a>）</td>
     </tr>
     <tr>
       <td class="nowrap"><code>插件</code></td>
@@ -106,6 +106,9 @@
 
 <h2 id="composer-and-shortcuts">会话输入与快捷操作</h2>
 <p>对话区底部的输入栏是你指挥 Aether 的核心控制台。发送消息前，你可以直接在工具栏或弹窗内完成模型、权限、偏好与上下文素材的搭配。</p>
+<h3 id="composer-primary-action">主按钮、运行状态与中断继续</h3>
+<p>右下主按钮按状态切换：运行或准备期间显示<strong>「停止」</strong>；空闲且有正文或附件时显示<strong>「发送」</strong>；空草稿且最新主任务异常或手动中断时显示<strong>「继续」</strong>，从已保存上下文继续同一轮；其余情况禁用。状态与耗时显示在按钮上方。</p>
+<p>任务运行时，在输入区选择「立即补充」或「排到下一轮」后，按 Enter 提交草稿。任务中断后，有新草稿时底部主按钮仍是「发送」；要继续原任务，可在原回复的任务状态卡片右侧打开「…」菜单，选择「继续」。正常完成的任务、独立出图、缺少原执行记录或已被新轮次取代的历史不能直接继续。</p>
 
 <h3 id="composer-controls">工具栏控件、对话偏好与 <code>/</code>、<code>@</code> 引用</h3>
 <ul>
@@ -113,7 +116,7 @@
   <li><strong>「对话偏好」弹窗</strong>：对话模式下点齿轮图标打开，内含 5 项控件——<strong>「本会话记忆」</strong>（三态下拉：本会话开启 / 本会话关闭 / 恢复默认）、<strong>「思考档位」</strong>（<code>Off</code> / <code>Low</code> / <code>High</code> / <code>Max</code>）、<strong>「显示思考」</strong>开关、<strong>「代码索引」</strong>状态/建库按钮（建索引 / 索引中… / 已建立 / 重试 / 重新读取）与<strong>「安全模式」</strong>下拉框（详见 <a href="config-workbench.html#session-overrides">会话级覆盖偏好</a>）。</li>
   <li><strong>恢复或改绑工作区</strong>：遇到「原工作区不可用」时，可重试原目录，或点<a href="config-workspace.html#workspace-recovery">「打开新工作区」</a>进入独立新会话；若要保留原会话 ID、历史与草稿，可在「项目」中拖会话到另一项目标题，<a href="config-workspace.html#switch-workspace">显式改绑同一会话</a>。</li>
   <li><strong>输入 <code>/</code> 附加扩展资源</strong>：对话模式下键入 <code>/</code> 按顺序选择<strong>「技能」「MCP 服务」「知识库」</strong>附加到本轮（图像模式下禁用 <code>/</code>）。</li>
-  <li><strong>输入 <code>@</code> 精准引用</strong>：对话模式下键入 <code>@</code> 覆盖 6 类候选——<strong>「当前附件」「历史图片」「文件与目录」「协作 Agent」「内置工具包」「插件工具包」</strong>（空关键词时文件默认展示前 3 条，输入关键词实时筛选；可用 <code>@agent</code> / <code>@智能体</code> 仅筛选协作 Agent）；图像模式下 <code>@</code> 仅展示图片候选（最多附 4 张参考图）。也可通过附件入口上传本地图片与文档。</li>
+  <li><strong>输入 <code>@</code> 精准引用</strong>：对话模式可选<strong>「当前附件」「历史图片」「文件与目录」「协作 Agent」「内置工具包」「插件工具包」</strong>。空关键词时文件默认展示前 3 条，输入关键词实时筛选；可用 <code>@agent</code> / <code>@智能体</code> 仅筛选协作 Agent。图像模式只展示图片候选。进入会话后，两种模式都能从「项目素材」按主名或别名选图（已绑定项目按项目隔离，默认临时工作区共享默认素材库），见<a href="multimedia.html#project-material-library">项目素材库</a>。本地图片与文档仍可通过附件入口上传，图像模式只接受图片。</li>
 </ul>
 
 <h3 id="prompt-polish">内置「AI 润色」</h3>
@@ -127,7 +130,7 @@
 <p>AI 正在执行耗时修改、测试或多图生成任务时，你不必等待本轮结束就能安排后续指令，通过输入栏的<strong>「发送方式」</strong>按需二选一：</p>
 <ol>
   <li><strong>「立即补充」</strong>：沿用当前模型与配置把指令补充到运行中的任务；若补充遇到状态异常，可点<strong>「核对补充」</strong>或<strong>「查看详情」</strong>确认送达结果。当前轮次在生成图像、等待人工确认，或草稿包含附件、协作 Agent、底图指定、资源变更及单轮思考/记忆覆盖时，不能立即补充。</li>
-  <li><strong>「排到下一轮」</strong>：把消息暂存到输入栏上方的<strong>「下一轮」</strong>队列条中，不打断正在进行的工具调用；当前回合结束后，系统会按顺序自动触发下一条消息。</li>
+  <li><strong>「排到下一轮」</strong>：把消息暂存到输入栏上方的<strong>「下一轮」</strong>队列条中，不打断正在进行的工具调用；当前回合结束后，系统会按顺序自动触发下一条消息。若选了<a href="multimedia.html#project-material-library">项目素材库的参考图</a>，入队时就固定图片原件、素材版本与描述。等待期间即使更换主图，待发消息仍使用入队时的图，回看历史也不会取最新版。</li>
   <li><strong>灵活管理「下一轮」队列</strong>：队列条支持<strong>「暂停待发 / 恢复待发」</strong>、异常时<strong>「核对并重试」</strong>、调整顺序（<strong>「上移待发消息 / 下移待发消息」</strong>）、<strong>「编辑待发正文」</strong>、<strong>「取消这条待发消息」</strong>与<strong>「清空待发」</strong>。</li>
   <li><strong>临时转成即时补充</strong>：对纯文字且完全沿用当前任务配置的待发消息，可点<strong>「立即补充这条消息」</strong>；确认被当前任务接纳后才移出队列。若附带附件、协作 Agent、底图、资源/模型改动或单轮思考/记忆覆盖，则会保留到下一轮执行。</li>
 </ol>
@@ -164,13 +167,13 @@
 
 <ol>
   <li>
-    <strong>需求探索与范围界定</strong>：在「项目」中选择目标仓库；目录还不在列表里时，先<a href="config-workspace.html#add-workspace">添加工作区</a>，再从该项目新建会话。用 <code>@</code> 引用关键文件让 AI 梳理调用链；若只想探索不改动，可先把输入栏「访问权限」切到「安全模式」。
+    <strong>需求探索与范围界定</strong>：在「项目」中选择目标仓库；目录还不在列表里时，先<a href="config-workspace.html#add-workspace">添加工作区</a>。新建会话后、发送首条消息前，可在「管理与选择 Agent」中选用「开发助手」。它不会自动选中，首轮绑定后延续至后续消息。可用 <code>@</code> 引用关键文件，让它「先查清原因和影响范围，不改文件」。
   </li>
   <li>
-    <strong>分步实现与排队安排</strong>：确认方案后切回「标准」模式，让 AI 实施修改。AI 编辑多个文件期间，可在输入栏选「排到下一轮」提前加入「补充对应单元测试」，并在托盘中按需放行风险命令。
+    <strong>分步实现与排队安排</strong>：要动手时，明确让 AI 实施修改并运行相关检查。局部改动定点核查，跨模块改动还需验证关联行为。AI 编辑多个文件期间，可在输入栏选「排到下一轮」提前加入「补充对应单元测试」，并在托盘中按需放行风险命令。
   </li>
   <li>
-    <strong>终端验证与排障</strong>：改动落盘后，切到右侧「终端」页签（<kbd>Ctrl</kbd>+<kbd>`</kbd>）或让 AI 运行类型检查与测试。遇到报错日志时，直接在终端右键「添加到当前会话」把日志发给 AI 定位，同时在右侧「工作区」只读预览相关文件。
+    <strong>终端验证与排障</strong>：改动落盘后，切到右侧「终端」页签（<kbd>Ctrl</kbd>+<kbd>`</kbd>）或让 AI 运行类型检查与测试。对照实际结果，区分哪些检查通过、失败或未运行。遇到报错时，可在终端右键「添加到当前会话」，把日志发给 AI 定位，再在右侧「工作区」只读预览相关文件。
   </li>
   <li>
     <strong>Git 审查与提交</strong>：验证通过后，切到右侧「Git」页签逐文件查看差异；未暂存文件如需放弃局部改动可切到列表视图展开变更块逐块放弃，确认无误后按文件暂存、生成 AI 提交说明并提交。若想保留当前结论对比另一套方案，可在回复底部发起对话分支（见 <a href="collaboration.html">对话分支、下一步建议与交付</a>）。

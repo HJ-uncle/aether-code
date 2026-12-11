@@ -106,7 +106,11 @@ export function normalizeRootRunCompaction(raw: unknown): RootRunCompaction | un
 }
 
 export type ImageFrameState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'skipped'
-export interface ImageBatchFrame { index: number; prompt: string; state: ImageFrameState; useLastImage?: boolean; assetId?: string; error?: string }
+export interface ConfirmedImageInput {
+  sourceImage?: { runId: string; assetId: string }
+  sourceAttachment?: { messageId: string; attachmentId: string }
+}
+export interface ImageBatchFrame { index: number; prompt: string; state: ImageFrameState; useLastImage?: boolean; confirmedInputs?: ConfirmedImageInput[]; assetId?: string; error?: string }
 export interface ImageBatch { frames: ImageBatchFrame[] }
 export function normalizeImageBatch(raw: unknown, status: RootRunStatus): ImageBatch | undefined {
   if (!raw || typeof raw !== 'object' || !('frames' in raw) || !Array.isArray(raw.frames) || !raw.frames.length) return undefined
@@ -116,7 +120,9 @@ export function normalizeImageBatch(raw: unknown, status: RootRunStatus): ImageB
       !['queued','running','succeeded','failed','cancelled','skipped'].includes(f.state)) return undefined
     const ended = status !== 'running' && status !== 'waiting'
     const state: ImageFrameState = ended && f.state === 'queued' ? 'skipped' : ended && f.state === 'running' ? (status === 'cancelled' ? 'cancelled' : 'failed') : f.state
+    const confirmedInputs = normalizeConfirmedInputs(f.confirmedInputs)
     frames.push({ index: f.index, prompt: f.prompt, state, ...(f.useLastImage === true ? { useLastImage: true } : {}),
+      ...(confirmedInputs ? { confirmedInputs } : {}),
       ...(typeof f.assetId === 'string' && f.assetId.length <= 512 ? { assetId: f.assetId } : {}),
       ...(typeof f.error === 'string' ? { error: f.error.slice(0,1000) } : ended && f.state === 'running' ? { error: '任务已结束，未收到原图。' } : {}) })
   }
@@ -124,6 +130,20 @@ export function normalizeImageBatch(raw: unknown, status: RootRunStatus): ImageB
 }
 
 import type { TurnOutputMetrics } from './turn-output'
+import { isImageAssetLocator, isImageSourceAttachment } from './final-result'
+
+function normalizeConfirmedInputs(raw: unknown): ConfirmedImageInput[] | undefined {
+  if (!Array.isArray(raw) || raw.length > 4) return undefined
+  const inputs: ConfirmedImageInput[] = []
+  for (const value of raw) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+    const input = value as ConfirmedImageInput
+    if (isImageAssetLocator(input.sourceImage) && input.sourceAttachment === undefined) inputs.push({ sourceImage: { ...input.sourceImage } })
+    else if (isImageSourceAttachment(input.sourceAttachment) && input.sourceImage === undefined) inputs.push({ sourceAttachment: { ...input.sourceAttachment } })
+    else return undefined
+  }
+  return inputs
+}
 
 export interface RootRun {
   outputMetrics?: TurnOutputMetrics

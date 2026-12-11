@@ -6,6 +6,8 @@ export interface AgentReferenceIdentity {
   id: string
   name: string
   description?: string
+  readOnly?: boolean
+  builtIn?: boolean
   systemPrompt?: string
   model?: string
   temperature?: number

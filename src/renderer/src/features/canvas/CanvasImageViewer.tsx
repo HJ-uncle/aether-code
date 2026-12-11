@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type J
 import type { ImageAssetLocator } from '@shared/final-result'
 import { ActionMenu, type ActionMenuItem } from '@renderer/ui/ActionMenu'
 import { Icon } from '@renderer/ui/icons'
-import { useFinalAssetUrl, useFinalResultAsset } from '../artifacts/useFinalResultAsset'
+import { useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail } from '../artifacts/useFinalResultAsset'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 import {
-  canvasImageLinks,
+  canvasPublishedImageLinks,
   chooseImagePreviewBranch,
   imagePreviewNeighbors,
   imagePreviewReference,
@@ -30,7 +30,7 @@ export function CanvasImageViewer({
 }: Props): JSX.Element | null {
   const getImages = useCallback(() => board.previewImages(sessionId), [board, sessionId])
   const images = useSyncExternalStore(board.subscribe, getImages)
-  const links = useMemo(() => canvasImageLinks(images), [images])
+  const links = useMemo(() => canvasPublishedImageLinks(images), [images])
   const start = initialRef ? imagePreviewReference(images, initialRef)?.id : initialId
   const [route, setRoute] = useState<Route>()
   const anchor = route?.anchor ?? start
@@ -78,6 +78,7 @@ function Original({
     item = node.result.items[0]
   const { asset, error, current, retry } = useFinalResultAsset(node.result, item, true),
     src = useFinalAssetUrl(asset)
+  const { url: thumbnailSrc } = useFinalResultThumbnail(node.result, item, false, true)
   const items: ActionMenuItem[] = []
   for (const direction of ['previous', 'next'] as const) {
     if (neighbors[direction].length < 2) continue
@@ -115,6 +116,7 @@ function Original({
   return (
     <ImageViewerDialog
       src={src ?? null}
+      placeholderSrc={thumbnailSrc ?? null}
       title={item.name}
       immutableAssetKey={JSON.stringify([
         node.result.sessionId,

@@ -1,6 +1,9 @@
 import { sessionStorageKey } from '@renderer/core/engine/source'
 import { hasEncodedPathTraversal } from '@shared/path-safety'
+import { isSessionScratchPath } from '@shared/project-material-contract'
 import type { SessionTask } from '../sessions/state'
+
+export { isSessionScratchPath }
 
 export interface SessionWorkspaceHistoryEntry { path: string; updatedAt: number }
 export const SESSION_WORKSPACE_HISTORY_KEY = 'aether.work.workspace-history.v1'
@@ -16,13 +19,6 @@ export function validSessionWorkspacePath(path: string): boolean {
 export function sessionWorkspacePathKey(path: string): string {
   const normalized = path.replace(/\\/g, '/').replace(/\/+$/, '') || '/'
   return /^(?:[A-Za-z]:|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized
-}
-
-/** Generated task sandboxes are not projects the user deliberately picked. */
-export function isSessionScratchPath(path: string): boolean {
-  const segments = path.replace(/\\/g, '/').split('/').filter(Boolean)
-  const name = segments.at(-1) ?? ''
-  return /^work-(?:home-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(name)
 }
 
 export function readSessionWorkspaceHistory(source: string): SessionWorkspaceHistoryEntry[] {

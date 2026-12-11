@@ -623,6 +623,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     expect(await position(originalNode(w, base.items[0]))).toEqual({ x: baselineBox.x, y: baselineBox.y })
     expect(slots[0].xy.x).toBe(baselineBox.x + baselineBox.width + 72)
     expect(slots[0].xy.y).toBe(baselineBox.y)
+    await expect.poll(() => arrowLinks(w)).toEqual([baseline + '>' + slots[0].id])
     await selectFrame(
       w,
       place(w, 1),
@@ -638,6 +639,10 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
       await expect(tile(w, slots[n - 1].id)).toHaveAttribute('data-canvas-node', 'image')
       await sameSlot(tile(w, slots[n - 1].id), slots[n - 1])
       await expect(place(w, n + 1, 'running')).toBeVisible()
+      await expect.poll(() => arrowLinks(w)).toEqual([
+        baseline + '>' + slots[0].id,
+        ...(n === 1 ? [slots[0].id + '>' + slots[1].id] : [slots[0].id + '>' + slots[1].id, slots[1].id + '>' + slots[2].id])
+      ].sort())
       await selectFrame(
         w,
         place(w, n + 1),
@@ -689,19 +694,19 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(detailRow(details, '文件大小').locator('span')).toHaveAttribute('title', `${seq.items[2].size.toLocaleString()} 字节`)
     await expect(detailRow(details, '帧号')).toHaveText('第 3 帧')
     await expect(detailRow(details, '使用模型')).toHaveText(batchModel)
-    await expect(detailRow(details, '实际参考图（1）')).toContainText(seq.items[1].name)
-    await expect(detailRow(details, '成果清单更新时间')).toContainText(/\d{4}-\d{2}-\d{2}/)
-    await expect(detailRow(details, '出图工具耗时（整批）')).toContainText(/秒/)
+    await expect(detailRow(details, '参考图（1）')).toContainText(seq.items[1].name)
+    await expect(detailRow(details, '更新时间')).toContainText(/\d{4}-\d{2}-\d{2}/)
+    await expect(detailRow(details, '整批耗时')).toContainText(/秒/)
     await expect(detailRow(details, '本帧请求耗时')).toContainText(/秒/)
     await expect(detailRow(details, '本帧请求耗时').locator('span')).toHaveAttribute('title', /收齐原图并完成格式校验/)
     expect(seq.items[2].imageFrame?.durationMs).toBeGreaterThan(0)
     expect(seq.items[2].imageFrame?.durationMs).toBeLessThan(10_000)
-    await expect(detailRow(details, '出图工具耗时')).toHaveCount(0)
+    await expect(detailRow(details, '出图耗时')).toHaveCount(0)
     await expect(detailRow(details, '本轮耗时')).toContainText(/秒/)
     const loadCount = upstream.attempts.filter(call => call.scenario === 'sequence' && call.tool === 'load_tools').length
     const expectedTokens = await w.evaluate(total => total.toLocaleString(), 2250 + 110 * loadCount)
-    await expect(detailRow(details, '本轮 Token')).toHaveText(expectedTokens)
-    await expect(detailRow(details, '本轮 Token').locator('span')).toHaveAttribute('title', /可能包含估算/)
+    await expect(detailRow(details, 'Token')).toHaveText(expectedTokens)
+    await expect(detailRow(details, 'Token').locator('span')).toHaveAttribute('title', /可能包含估算/)
     await shot(w, '03-three-complete')
     await blank(w)
     stage = '四张独立图突破三张限制按顺序连续出图且没有父线；查看器按实际来源翻页'
@@ -772,6 +777,11 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     upstream.release(scenes.failure[0])
     await wire('failure', 2, [source('failure', 1)])
     await expect(place(w, 2, 'running')).toBeVisible()
+    const failedSecondId = await nodeId(place(w, 2, 'running'))
+    const failedFirstId = await nodeId(originalNode(w, (await snap(w, session)).history
+      .flatMap(message => message.metadata?.finalResult?.items ?? [])
+      .find(item => item.imageFrame?.prompt === scenes.failure[0])!))
+    await expect.poll(() => arrowLinks(w)).toContain(failedFirstId + '>' + failedSecondId)
     upstream.release(scenes.failure[1])
     const partial = await collect(w, independent.runId, true)
     expect(partial.items).toHaveLength(1)
@@ -783,6 +793,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await fetchFile(w, session, fixture, partial, partial.items[0], source('failure', 1))
     await expect(unfinished(w)).toHaveCount(0)
     await expect(place(w, 2, 'failed')).toBeVisible()
+    await expect.poll(() => arrowLinks(w)).not.toContain(failedFirstId + '>' + failedSecondId)
     await expect(place(w, 2, 'failed')).toContainText(/失败|未能/)
     await expect(place(w, 3, 'skipped')).toBeVisible()
     await shot(w, '04-partial-success')
@@ -963,7 +974,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(detailRow(referenceDetails, '来源')).toHaveText('参考图快照')
     await expect(detailRow(referenceDetails, '像素尺寸')).toHaveText('240 × 160')
     await expect(promptBubble(restored)).toHaveCount(0)
-    for (const label of ['使用模型', '成果清单更新时间', '出图工具耗时', '本帧请求耗时', '本轮耗时', '本轮 Token']) {
+    for (const label of ['使用模型', '更新时间', '出图耗时', '本帧请求耗时', '本轮耗时', 'Token']) {
       await expect(detailRow(referenceDetails, label)).toHaveCount(0)
     }
     await blank(restored)

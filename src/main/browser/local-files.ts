@@ -30,7 +30,7 @@ function within(root: string, target: string): boolean {
 function publicPath(value: string): boolean {
   return !value.includes('\0') && !value.includes(':') && value.split(/[\\/]/).every(part => part !== '..' && !part.startsWith('.'))
 }
-function localPath(input: string): string {
+export function localPath(input: string): string {
   const url = new URL(input.trim())
   if (url.protocol !== 'file:' || url.hostname || url.username || url.password || url.search) throw new Error('请选择本机 HTML 文件，不支持网络共享或带凭据的文件地址')
   const target = fileURLToPath(url)

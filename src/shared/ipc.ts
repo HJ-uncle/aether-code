@@ -664,14 +664,13 @@ export interface RemoteAttachmentResult {
   size: number
 }
 
-/** Read one draft resource without preview decoding or changing its workspace. */
-export interface EngineWorkspaceAttachmentInput {
-  sessionId: string
+/** Draft migration keeps its 20 MiB limit; an image preview may also belong to an unbound local project. */
+export type EngineWorkspaceAttachmentInput = {
   path: string
   workspaceRoot?: string
   bindingEpoch?: string
   expectedEngine?: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
-}
+} & ({ purpose?: 'draft'; sessionId: string } | { purpose: 'image-preview'; sessionId?: string })
 
 export interface EngineResultImageInput {
   expectedEngine: NonNullable<EngineRequestInput['expectedEngine']>

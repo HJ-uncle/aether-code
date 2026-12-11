@@ -14,6 +14,7 @@ import { ExtensionSlot, useExtensionMenuItems } from '../extensions'
 import { extensionIcon } from '@renderer/app/navigation'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { AttachmentChip, type AttachmentPreview } from './shared/AttachmentChip'
+import { attachmentIdentity, referencesAttachment } from './shared/attachment-references'
 import { SentAttachmentPreview } from './shared/SentAttachmentPreview'
 import type { ChatFileContext } from './shared/chat-link'
 import { Markdown } from './shared/Markdown'
@@ -30,7 +31,7 @@ import { ToolActivity } from './ToolActivity'
 import { captureSessionCollaborationMembership, sessionMessageTimeline, sessionMessagePresentation, sessionTranscriptPresentation, type SessionCollaborationMembership, type SessionMessageSegment, type SessionPresentationSegment } from './message-timeline'
 import { imageProcessOutcome, sessionMessageRunning } from './tool-presentation'
 import { sessionDeliveryProse } from './delivery-prose'
-import { parseMentionContent } from './shared/mention-context'
+import { parseMentionContent, type Mention } from './shared/mention-context'
 import { useSessionReferenceNavigation } from './ReferenceNavigation'
 import { sessionChangePathKey } from '../artifacts/file-changes'
 import { sessionActivityState } from './inline-activity-state'
@@ -353,6 +354,13 @@ export function SessionUserMessageBody({
       ) ?? []
     )
   }, [message.content, message.attachments, root])
+  const imageAttachment = (mention: Mention): ChatAttachment | undefined => {
+    if (!mention.path) return undefined
+    const identity = attachmentIdentity({ attachmentId: mention.attachmentId, path: mention.path })
+    return message.attachments?.find(file => isImageAttachment(file) && referencesAttachment(mention, {
+      id: identity, label: '', file
+    }))
+  }
   const unavailable = message.attachmentUnavailable === true
   return (
     <div className="work-message__user">
@@ -391,18 +399,14 @@ export function SessionUserMessageBody({
         <div className="message__bubble">
           <UserMessageContent
             content={message.content}
+            imageAttachment={imageAttachment}
+            attachmentRoot={root}
+            attachmentSessionId={fileContext?.sessionId}
             collapsible={collapsible}
             onOpenMention={
               references || images.length
                 ? (mention) => {
-                    const path = mention.path,
-                      file = path
-                        ? message.attachments?.find(
-                            (f) =>
-                              sessionChangePathKey(f.path, root) ===
-                              sessionChangePathKey(path, root)
-                          )
-                        : undefined
+                    const file = imageAttachment(mention)
                     if (
                       mention.source === 'file' &&
                       mention.content === undefined &&

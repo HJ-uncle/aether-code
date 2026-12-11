@@ -100,9 +100,14 @@ export function useFinalResultAsset(result: FinalResult, item: FinalResultItem, 
 
 const THUMBNAIL_COUNT = 200, THUMBNAIL_BYTES = 48 * 1024 * 1024
 interface CachedThumbnail extends ResultImageThumbnail { url?: string; users: number; cached: boolean }
+interface InflightThumbnail {
+  promise: Promise<CachedThumbnail>
+  waiters: number
+  controller: AbortController
+}
 const thumbnails = new Map<string, CachedThumbnail>()
 const authorizedThumbnails = new Map<string, string>()
-const inflightThumbnails = new Map<string, Promise<CachedThumbnail>>()
+const inflightThumbnails = new Map<string, InflightThumbnail>()
 // 「成果不可用」是引擎侧终态：撤销不会随重试恢复。记录后同一引擎源内不再
 // 重复请求，避免组件每次挂载都触发一轮 404；显式重试才清标记再试一次。
 const unavailableThumbnails = new Set<string>()
@@ -165,7 +170,7 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
   let pending = inflightThumbnails.get(key)
   if (!pending) {
     const taskController = new AbortController()
-    pending = withThumbnailSlot(taskController.signal, async () => {
+    const promise = withThumbnailSlot(taskController.signal, async () => {
       const assertFresh = (): void => {
         assertEngineSource(source)
         if (key !== assetKey(result, item, source)) throw new Error('成果状态已变化，请重新打开')
@@ -205,19 +210,49 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
       if (authorizedThumbnails.size > 600) authorizedThumbnails.delete(authorizedThumbnails.keys().next().value!)
       return entry
     })
-    inflightThumbnails.set(key, pending)
+    const inflight: InflightThumbnail = { promise, waiters: 0, controller: taskController }
+    inflightThumbnails.set(key, inflight)
     const clearPending = (): void => {
-      if (inflightThumbnails.get(key) === pending) inflightThumbnails.delete(key)
+      if (inflightThumbnails.get(key) === inflight) inflightThumbnails.delete(key)
     }
-    pending.then(clearPending, clearPending)
+    promise.then(clearPending, clearPending)
+    pending = inflight
   }
+  const activePending = pending
   return await new Promise<CachedThumbnail>((resolve, reject) => {
-    const onAbort = (): void => reject(signal.reason)
-    if (signal.aborted) { onAbort(); return }
+    let settled = false
+    const releaseWaiter = (): void => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      activePending.waiters--
+      if (activePending.waiters <= 0 && inflightThumbnails.get(key) === activePending) {
+        activePending.controller.abort()
+        inflightThumbnails.delete(key)
+      }
+    }
+    const onAbort = (): void => {
+      releaseWaiter()
+      reject(signal.reason)
+    }
+    if (signal.aborted) { reject(signal.reason); return }
+    activePending.waiters++
     signal.addEventListener('abort', onAbort, { once: true })
-    pending!.then(
-      value => { signal.removeEventListener('abort', onAbort); resolve(value) },
-      error => { signal.removeEventListener('abort', onAbort); reject(error) }
+    activePending.promise.then(
+      value => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        activePending.waiters--
+        resolve(value)
+      },
+      error => {
+        if (settled) return
+        settled = true
+        signal.removeEventListener('abort', onAbort)
+        activePending.waiters--
+        reject(error)
+      }
     )
   })
 }
@@ -229,7 +264,7 @@ function formatThumbnailError(error: unknown): string {
   return stripped
 }
 
-export function useFinalResultThumbnail(result: FinalResult, item: FinalResultItem, fetchMissing: boolean): {
+export function useFinalResultThumbnail(result: FinalResult, item: FinalResultItem, fetchMissing: boolean, retainWhenHidden = false): {
   url?: string; width?: number; height?: number; loading: boolean; error?: string; current: boolean; source: number; retry: () => void
 } {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -239,16 +274,25 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
   const [loaded, setLoaded] = useState<{ key: string; attempt: number; url?: string; width?: number; height?: number; error?: string }>()
   const held = useRef<CachedThumbnail | undefined>(undefined)
   const current = source === ownerSource
-  useEffect(() => () => {
+  const releaseHeld = useCallback((): void => {
     const entry = held.current
-    if (entry) {
-      held.current = undefined
-      entry.users--
-      revokeThumbnail(entry)
-    }
-  }, [key, source, ownerSource, attempt])
+    if (!entry) return
+    held.current = undefined
+    entry.users--
+    revokeThumbnail(entry)
+  }, [])
+  useEffect(() => () => { releaseHeld() }, [key, source, ownerSource, attempt, releaseHeld])
   useEffect(() => {
-    if (!current || held.current) return
+    if (!current || (!fetchMissing && !retainWhenHidden)) {
+      if (held.current) {
+        releaseHeld()
+        setLoaded(previous => previous?.key === key && previous.attempt === attempt && previous.url
+          ? { key, attempt, width: previous.width, height: previous.height }
+          : previous)
+      }
+      return
+    }
+    if (held.current) return
     if (!supportsResultImageThumbnail(item.mimeType)) {
       if (fetchMissing) setLoaded({ key, attempt, error: '图片暂时无法显示' })
       return
@@ -264,19 +308,20 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
       if (!controller.signal.aborted) setLoaded({ key, attempt, error: formatThumbnailError(error) })
     })
     return () => controller.abort()
-  }, [key, source, ownerSource, attempt, fetchMissing, current, item.mimeType])
+  }, [key, source, ownerSource, attempt, fetchMissing, retainWhenHidden, current, item.mimeType, releaseHeld])
   const retry = useCallback(() => {
     authorizedThumbnails.delete(key)
     unavailableThumbnails.delete(key)
     setAttempt(n => n + 1)
   }, [key])
   const settled = current && loaded?.key === key && loaded.attempt === attempt ? loaded : undefined
+  const activeUrl = (fetchMissing || retainWhenHidden) ? settled?.url : undefined
   return {
-    url: settled?.url,
+    url: activeUrl,
     width: settled?.width,
     height: settled?.height,
     error: !current ? '交付物所属连接已变化，请重新打开本轮结果' : settled?.error,
-    loading: fetchMissing && current && !settled,
+    loading: fetchMissing && current && !activeUrl && !settled?.error,
     current,
     source: ownerSource,
     retry

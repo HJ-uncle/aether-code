@@ -1,10 +1,13 @@
 import { realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
-import type { BrowserPreviewAccess } from './browser-preview'
+import type { BrowserPreviewAccess, BrowserPreviewServer } from './browser-preview'
+import type { BrowserContext } from '../shared/browser'
 import { engineRequest } from './engine/client'
 import { engineHost } from './engine/host'
-import { engineTargetError, type EngineIdentity } from './engine/protocol'
+import { engineIdentityOf, engineTargetError, type EngineIdentity } from './engine/protocol'
+import { browserEngineId } from './browser-bridge'
+import { localPath } from './browser/local-files'
 
 interface WorkspaceBinding { root?: unknown; bindingEpoch?: unknown; entries?: unknown }
 
@@ -53,4 +56,19 @@ export async function sessionPreviewAccess(sessionId: string, expectedEngine: En
       }
     }
   }
+}
+
+/** Scratch workspaces never enter the general filesystem allow-list. Preview
+ * only through this session's live binding, rather than trusting an AI path. */
+export async function workspacePreviewUrl(context: BrowserContext, input: string,
+  preview: BrowserPreviewServer): Promise<string | undefined> {
+  if (!/^file:/i.test(input.trim())) return undefined
+  const snapshot = engineHost.getSnapshot()
+  // Keep BrowserService's established remote-local-file rejection and message.
+  if (snapshot.mode === 'remote') return undefined
+  if (snapshot.phase !== 'ready' || snapshot.mode !== 'embedded' || context.engineId !== browserEngineId(snapshot)) {
+    throw new Error('引擎连接已变化，请在当前工作区重新运行')
+  }
+  const access = await sessionPreviewAccess(context.sessionId, engineIdentityOf(snapshot))
+  return preview.open(localPath(input), access.root, access)
 }

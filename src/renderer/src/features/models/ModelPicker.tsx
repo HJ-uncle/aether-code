@@ -137,6 +137,7 @@ function ModelDetails({ model }: { model: EngineModel }): JSX.Element {
     </div>
   }
   const capabilities = { ...model.capabilities, ...model.resolvedCapabilities }
+  const declaredCapabilities = CAPABILITY_LABELS.filter(([key]) => typeof capabilities[key] === 'boolean')
   const configuredWindow = positiveNumber(capabilities.contextWindow)
   const effectiveWindow = positiveNumber(model.effectiveContextWindow)
   const maxOutput = positiveNumber(capabilities.maxOutputTokens)
@@ -161,16 +162,16 @@ function ModelDetails({ model }: { model: EngineModel }): JSX.Element {
     {facts.length ? <dl className="model-picker-detail__facts">
       {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl> : null}
-    <div className="model-picker-detail__capabilities">
+    {declaredCapabilities.length ? <div className="model-picker-detail__capabilities">
       <span className="model-picker-detail__heading">能力</span>
       <dl className="model-picker-detail__facts">
-        {CAPABILITY_LABELS.map(([key, label]) => <div key={key}>
+        {declaredCapabilities.map(([key, label]) => <div key={key}>
           <dt>{label}</dt><dd className={capabilities[key] === true ? undefined : 'is-unavailable'}>
-            {capabilities[key] === true ? '支持' : capabilities[key] === false ? '不支持' : '未声明'}
+            {capabilities[key] === true ? '支持' : '不支持'}
           </dd>
         </div>)}
       </dl>
-    </div>
+    </div> : null}
   </div>
 }
 

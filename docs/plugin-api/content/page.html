@@ -155,7 +155,7 @@ await $AE.ui.editor.reveal({ line: 12, column: 1 })
 </tr>
 <tr>
 <td><code>ui.composer.submit()</code></td>
-<td>把当前提交动作交给输入框，返回 <code>{ dispatched: true }</code>。这不是模型接收请求的回执。</td>
+<td>把当前提交动作交给输入框，返回 <code>{ dispatched: true }</code>。只提交草稿，不会触发主按钮的停止或继续任务操作。这不是模型接收请求的回执。</td>
 </tr>
 </tbody></table>
 <pre><code class="language-js">await $AE.ui.composer.insert(&#39;\n请同时检查无障碍支持。&#39;)

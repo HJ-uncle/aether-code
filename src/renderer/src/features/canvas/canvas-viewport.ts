@@ -3,12 +3,43 @@ import type { CanvasCamera, CanvasNode, CanvasPoint } from './canvas-board'
 export type CanvasLod = 0 | 1 | 2
 export interface CardView { lod: CanvasLod; visibility: 0 | 1 | 2 }
 export interface ViewportSize { width: number; height: number }
+export interface CanvasBoxLike { x: number; y: number; width: number; height: number }
 const OVERSCAN = 300
+const LINK_OVERSCAN = 480
 
 export function canvasLod(width: number, previous?: CanvasLod): CanvasLod {
   if (width < 40 || (previous === 0 && width <= 52)) return 0
   if (width >= 360 || (previous === 2 && width > 320)) return 2
   return 1
+}
+
+export function canvasEdgeVisible(
+  from: CanvasBoxLike,
+  to: CanvasBoxLike,
+  camera: CanvasCamera,
+  viewport: ViewportSize,
+  overscan = LINK_OVERSCAN
+): boolean {
+  if (viewport.width <= 0 || viewport.height <= 0) return true
+  const minX = Math.min(from.x, to.x)
+  const minY = Math.min(from.y, to.y)
+  const maxX = Math.max(from.x + from.width, to.x + to.width)
+  const maxY = Math.max(from.y + from.height, to.y + to.height)
+  const left = camera.x + minX * camera.zoom
+  const top = camera.y + minY * camera.zoom
+  const right = camera.x + maxX * camera.zoom
+  const bottom = camera.y + maxY * camera.zoom
+  return left < viewport.width + overscan && top < viewport.height + overscan && right > -overscan && bottom > -overscan
+}
+
+export function canvasVisibleLinks<T extends { from: CanvasBoxLike; to: CanvasBoxLike }>(
+  links: readonly T[],
+  camera: CanvasCamera,
+  viewport: ViewportSize,
+  overscan = LINK_OVERSCAN
+): T[] {
+  if (!links.length || viewport.width <= 0 || viewport.height <= 0) return [...links]
+  return links.filter(link => canvasEdgeVisible(link.from, link.to, camera, viewport, overscan))
 }
 
 export function canvasCardView(node: CanvasNode, at: CanvasPoint, camera: CanvasCamera, viewport: ViewportSize, previous?: CanvasLod): CardView {

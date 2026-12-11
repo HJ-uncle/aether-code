@@ -3,7 +3,7 @@
  * Only the provider is synthetic. Profiles, workspace and keys belong to this run. */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { isIP } from 'node:net'
 import { basename, dirname, join } from 'node:path'
@@ -32,7 +32,7 @@ function configText(origin: string, key: string): string {
 // Keep even a failed run's credential out of traces. The UI and read-back assertions
 // give a reproducible failure point; only the disposable workspace is removed below.
 test.use({ trace: 'off' })
-test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接与重启后重导保持一致', async ({}, info) => {
+test('本机 Codex 网关明文保存、重启可用，界面和配置不回显密钥', async ({}, info) => {
   test.setTimeout(200_000)
   const privateOrigin = optionalPrivateOrigin(process.env.AETHER_E2E_PRIVATE_IMPORT_ORIGIN)
   if (!existsSync(entry) || !existsSync(engine)) throw new Error('Build the desktop and its paired engine before running this test.')
@@ -44,6 +44,7 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
   const prompt = `请回复本轮网关验收回执，编号 ${randomBytes(6).toString('hex')}。`
   const receipt = '本机网关验收回执：已收到本轮请求。'
   let confirmedWorkTurns = 0
+  let rejectNextProbe = false
   const calls: Array<{ url?: string; method?: string; model?: string; stream: boolean; authenticated: boolean }> = []
   const upstream = createServer((request, response) => {
     let text = ''
@@ -57,6 +58,11 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
       const authenticated = request.headers.authorization === `Bearer ${token}` && request.headers['x-test-scope'] === 'loopback'
       calls.push({ url: request.url, method: request.method, model, stream, authenticated })
       const ok = authenticated && request.method === 'POST' && request.url === '/responses' && model === modelId
+      if (ok && stream && rejectNextProbe) {
+        rejectNextProbe = false
+        response.writeHead(401, { 'content-type': 'text/plain', 'x-request-id': token }).end(`Fixture rejected ${token}`)
+        return
+      }
       if (ok && stream) {
         if (hasPrompt) confirmedWorkTurns++
         response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
@@ -147,7 +153,11 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
       await expect(preview()).toHaveCount(0)
       await expect(settings.getByRole('status').filter({ hasText: '已导入 1 个新模型。' })).toBeVisible()
       saved = await gatewayModels(page)
+      expect(JSON.stringify(saved).includes(token), 'the model list must not reveal the credential').toBe(false)
       expect(saved).toEqual([expect.objectContaining({ modelId, baseUrl, id: expect.any(String), gatewayId: expect.any(String), gatewayKey: 'codex-custom', provider: 'gateway:codex-custom' })])
+      const stored = JSON.parse(readFileSync(join(fixture, 'global', 'model-gateways.json'), 'utf8')) as { secrets: { values: Record<string, string> } }
+      const [credential] = Object.values(stored.secrets.values)
+      expect(JSON.parse(credential).apiKey === token, 'the local store must keep the original key').toBe(true)
       expect(calls).toHaveLength(0)
       await settings.getByRole('button', { name: `测试网关模型 ${modelId}` }).click()
       const connected = settings.getByRole('status').filter({ hasText: '连接正常' })
@@ -156,13 +166,18 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
       await settings.screenshot({ path: info.outputPath('gateway-imported.png') })
       expect(calls).toEqual([{ url: '/responses', method: 'POST', model: modelId, stream: true, authenticated: true }])
     })
-    await test.step('完全重启，再次确认同一文件；网关及模型 ID 不变、没有重复记录', async () => {
+    await test.step('完全重启后无需重导即可连接，再次导入也不会重复建模', async () => {
       const firstInstance = await page.evaluate(async () => (await window.aether.engine.getSnapshot()).instanceId)
       await app!.close(); app = undefined
       page = await launch(); settings = await settingsPage(page)
       const nextInstance = await page.evaluate(async () => (await window.aether.engine.getSnapshot()).instanceId)
       expect(nextInstance).not.toBe(firstInstance)
       expect(await gatewayModels(page)).toEqual(saved)
+      await settings.getByRole('button', { name: `测试网关模型 ${modelId}` }).click()
+      await expect(settings.getByRole('status').filter({ hasText: '连接正常' })).toBeVisible()
+      expect(calls).toHaveLength(2)
+      expect(calls[1]).toMatchObject({ authenticated: true, model: modelId })
+
       await (await choose()).setFiles(config)
       await expect(trust()).not.toBeChecked(); await trust().check(); await submit().click()
       await expect(preview()).toHaveCount(0)
@@ -170,7 +185,22 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
       await expect(settings.getByRole('button', { name: `测试网关模型 ${modelId}` })).toHaveCount(1)
       await settings.screenshot({ path: info.outputPath('gateway-reimported.png') })
       expect(await gatewayModels(page)).toEqual(saved)
-      expect(calls).toHaveLength(1)
+      expect(calls).toHaveLength(2)
+    })
+    await test.step('上游回显密钥也不会出现在连接错误或可读取的配置中', async () => {
+      rejectNextProbe = true
+      await settings.getByRole('button', { name: `测试网关模型 ${modelId}` }).click()
+      const rejection = settings.getByRole('alert').filter({ hasText: '连接失败' })
+      await expect(rejection).toContainText('Fixture rejected [redacted]')
+      expect((await rejection.innerText()).includes(token), 'connection feedback must not reveal the credential').toBe(false)
+      expect(calls).toHaveLength(3)
+      expect(calls[2]).toMatchObject({ authenticated: true, model: modelId })
+      const snapshots = await page.evaluate(async () => {
+        const expectedEngine = await window.aether.engine.getSnapshot()
+        return Promise.all(['/config', '/config/file'].map(path => window.aether.engine.request({ method: 'GET', path, expectedEngine })))
+      })
+      expect(snapshots.map(result => result.ok)).toEqual([true, true])
+      expect(JSON.stringify(snapshots).includes(token), 'configuration reads must not reveal the credential').toBe(false)
     })
     await test.step('重启后在 Work 新会话选中导入模型，真实流式回执完成且引擎记录同一模型', async () => {
       await settings.getByRole('button', { name: '关闭', exact: true }).click()
@@ -225,7 +255,7 @@ test('设置先选文件；本机 HTTP 网关须确认，保存、测试连接�
       const beforeSend = calls.length
       await input.fill(preserved)
       await work.getByRole('button', { name: '发送', exact: true }).click()
-      await expect(page.getByText('当前模型不可用。请在输入框旁重新选择模型，草稿已保留。', { exact: true })).toBeVisible()
+      await expect(work.getByText('当前模型不可用。请在输入框旁重新选择模型，草稿已保留。', { exact: true })).toBeVisible()
       await expect(input).toHaveText(preserved)
       expect(calls).toHaveLength(beforeSend)
       await picker.click()

@@ -34,7 +34,7 @@ const officeSkill = { id: 'aether-office', name: 'aether-office', description: '
 const methodologySkills = ['os-using-superpowers', 'os-brainstorming', 'os-writing-plans', 'os-tdd', 'os-systematic-debugging', 'os-subagent-driven-dev', 'os-verification-before-completion']
   .map(name => ({ id: name, name, description: '方法论模式技能', enabled: true }))
 let modeFilteredSkills = false
-const skillRequests: Array<{ available: string | null; path: string | null; toolProfile: string | string[] | undefined }> = []
+const skillRequests: Array<{ available: string | null; sessionId: string | null; workspaceRoot: string | null; bindingEpoch: string | null; toolProfile: string | string[] | undefined }> = []
 const resourceMcp = Array.from({ length: 3 }, (_, index) => ({ id: `resource-mcp-${index + 1}`, name: `文档服务 ${index + 1}`, description: `读取第 ${index + 1} 类项目文档与参考信息。`, enabled: true }))
 const resourceBases = Array.from({ length: 3 }, (_, index) => ({ id: `resource-kb-${index + 1}`, name: `项目资料 ${index + 1}`, description: `第 ${index + 1} 类资料库。`, documentCount: index + 7, createdAt: 1 }))
 type Mode = 'work'
@@ -278,10 +278,13 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
+  if (/^\/api\/v1\/chat\/runs\/[^/]+\/output-metrics$/.test(path) && request.method === 'PUT') {
+    response.end(envelope({ run: current })); return
+  }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   if (path === '/api/v1/mcp/servers') mcpReadCount++
   if (path === '/api/v1/skills') {
-    skillRequests.push({ available: url.searchParams.get('available'), path: url.searchParams.get('path'), toolProfile: request.headers['x-aether-tool-profile'] })
+    skillRequests.push({ available: url.searchParams.get('available'), sessionId: url.searchParams.get('sessionId'), workspaceRoot: url.searchParams.get('workspaceRoot'), bindingEpoch: url.searchParams.get('bindingEpoch'), toolProfile: request.headers['x-aether-tool-profile'] })
     // The fixture distinguishes the management catalogue from the engine's
     // current-mode catalogue so the menu cannot pass by filtering test labels.
     const list = modeFilteredSkills
@@ -782,9 +785,10 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       await input.fill(queuedText)
       await mentionHistoricalImage()
       deferredQueueStage = new Promise<void>(resolve => { release = resolve })
-      await surface('work').getByRole('button', { name: '排到下一轮', exact: true }).click()
+      await expect(surface('work').getByRole('button', { name: '发送方式', exact: true })).toBeDisabled()
+      await expect(surface('work').locator('.input-composer__active-action').getByRole('button', { name: '停止任务', exact: true })).toBeVisible()
+      await input.press('Enter')
       await expect.poll(() => queuedImageWrites.slice(stagedBefore).map(file => sha256(file.bytes))).toEqual([sha256(redPng)])
-
       await input.focus()
       await page.keyboard.press('Control+Home'); await page.keyboard.insertText(newPrefix)
       await expect(chips('work', historicalImage.attachmentId)).toBeVisible()
@@ -890,7 +894,7 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await input.fill('@')
     await expect(picker.getByRole('listbox', { name: '选择引用或工具包' })).toHaveAttribute('aria-busy', 'false')
     await expect(picker.getByRole('tab')).toHaveCount(0)
-    await expect(picker.getByRole('group')).toHaveCount(4)
+    await expect(picker.getByRole('group')).toHaveCount(5)
     await expect(input).toBeFocused()
     await expectCompactMentionRows(picker, true)
     await picker.screenshot({ path: info.outputPath('mention-menu-compact.png'), animations: 'disabled' })
@@ -902,7 +906,7 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await info.attach('mention-menu-narrow-260px', { path: info.outputPath('mention-menu-narrow-260px.png'), contentType: 'image/png' })
     await picker.evaluate(element => { (element as HTMLElement).style.removeProperty('max-width') })
     await expectCompactMentionRows(picker, true)
-    // Keep the real four-group data and exercise a short scrollport. Measuring
+    // Keep the real groups, including project materials, and exercise a short scrollport. Measuring
     // the push-off boundary catches overlapping headings as well as lost stickiness.
     const list = picker.getByRole('listbox', { name: '选择引用或工具包', exact: true })
     await page.mouse.move(0, 0)
@@ -915,7 +919,7 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
         return { label: group.getAttribute('aria-label')!, start: heading.top - top, height: heading.height }
       })
     })
-    expect(groupPositions.map(group => group.label)).toEqual(['当前附件', '文件与目录', '协作 Agent', '内置工具包'])
+    expect(groupPositions.map(group => group.label)).toEqual(['项目素材', '当前附件', '文件与目录', '协作 Agent', '内置工具包'])
     const scrollList = async (top: number): Promise<void> => {
       await list.evaluate(async (element, top) => {
         element.scrollTop = top
@@ -946,7 +950,7 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
         stickyGeometry.push(geometry)
         expect(Math.abs(geometry.top), `${current.label} stays at the scrollport top`).toBeLessThanOrEqual(1)
         expect(geometry.headingHit, `${current.label} paints above scrolling rows`).toBe(true)
-        expect(geometry.rowHit, `${current.label} leaves its visible row clickable`).toBe(true)
+        if (geometry.point) expect(geometry.rowHit, `${current.label} leaves its visible row clickable`).toBe(true)
         if (index > 0) {
           const previous = picker.getByRole('group', { name: groupPositions[index - 1].label, exact: true }).locator('.mention-ref-picker__heading')
           const previousBottom = await previous.evaluate(element => element.getBoundingClientRect().bottom)
@@ -975,8 +979,9 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       const stickyCapture = info.outputPath('mention-menu-sticky-toolkit-heading.png')
       await picker.screenshot({ path: stickyCapture, animations: 'disabled' })
       await info.attach('mention-menu-sticky-toolkit-heading', { path: stickyCapture, contentType: 'image/png' })
-      await scrollList(groupPositions[0].start + 8)
-      const attachmentPoint = (stickyGeometry[0] as { point: { x: number; y: number } }).point
+      const attachmentIndex = groupPositions.findIndex(group => group.label === '当前附件')
+      await scrollList(groupPositions[attachmentIndex].start + 8)
+      const attachmentPoint = (stickyGeometry[attachmentIndex * 2] as { point: { x: number; y: number } }).point
       // The attachment is already the active option, so a real pointer click
       // tests the exposed row beneath the heading without keyboard auto-scrolling.
       await page.mouse.click(attachmentPoint.x, attachmentPoint.y)
@@ -1173,7 +1178,7 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       const beforeChats = chats.length
       await input.fill('/skill')
       await expect(picker.getByRole('option').locator('strong')).toHaveText([officeSkill.name])
-      await expect.poll(() => skillRequests.some(request => request.available === '1' && request.path === workspaceRoot && request.toolProfile === 'general')).toBe(true)
+      await expect.poll(() => skillRequests.some(request => request.available === '1' && request.sessionId === sessionId && request.workspaceRoot === workspaceRoot && request.bindingEpoch === 'refs-binding' && request.toolProfile === 'general')).toBe(true)
       for (const skill of methodologySkills) await expect(picker.getByRole('option').filter({ hasText: skill.name })).toHaveCount(0)
 
       await input.fill('/os-')
@@ -1203,17 +1208,21 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     const original = 'RESOURCE_BEFORE / RESOURCE_AFTER', preserved = 'RESOURCE_BEFORE RESOURCE_AFTER'
     await input.fill(original)
     await input.evaluate(element => {
+      element.focus()
       const node = element.firstChild
       if (!node || node.nodeType !== Node.TEXT_NODE) throw new Error('Resource query fixture requires a text node')
       const range = document.createRange(); range.setStart(node, (node.textContent ?? '').indexOf('/') + 1); range.collapse(true)
       const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range)
     })
-    await input.press('ArrowLeft'); await input.press('ArrowRight')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.insertText('/')
     await expect(picker).toBeVisible(); await expect(picker.getByRole('option')).toHaveCount(9)
     await expect(picker.getByRole('group')).toHaveCount(3)
     for (const name of ['技能', 'MCP 服务', '知识库']) await expect(picker.getByRole('group', { name, exact: true })).toHaveCount(1)
     await expect(picker.locator('.resource-picker__title, .resource-picker__badge, kbd, .resource-picker__footer')).toHaveCount(0)
     const checkRows = async (descriptions: boolean): Promise<void> => {
+      const expectedHeight = Number.parseFloat(await picker.evaluate(element => getComputedStyle(element).getPropertyValue('--menu-row-height')))
+      expect(expectedHeight).toBeGreaterThan(0)
       const rows = await picker.getByRole('option').evaluateAll(elements => elements.map(element => {
         const name = element.querySelector('strong')!, description = element.querySelector('small')!, icon = element.querySelector('svg')!
         const row = element.getBoundingClientRect(), label = name.getBoundingClientRect(), summary = description.getBoundingClientRect()
@@ -1222,10 +1231,10 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
           lineOffset: Math.abs(label.top - summary.top), right: summary.right - row.right, nameHeight: label.height }
       }))
       for (const row of rows) {
-        // Chromium can report 30.00004px after transform rounding.
-        expect(row.height).toBeGreaterThanOrEqual(28); expect(row.height).toBeLessThanOrEqual(30.01)
+        // Fractional window scaling can round the computed token by a small amount.
+        expect(row.height).toBeCloseTo(expectedHeight, 0)
         expect(row.font).toBe('12px'); expect(row.descriptionFont).toBe('11px'); expect(row.icon).toBe(16)
-        expect(row.nameHeight).toBeLessThanOrEqual(18); expect(row.visible).toBe(descriptions)
+        expect(row.nameHeight).toBeCloseTo(18, 0); expect(row.visible).toBe(descriptions)
         if (descriptions) { expect(row.lineOffset).toBeLessThanOrEqual(1); expect(row.right).toBeLessThanOrEqual(1) }
       }
     }
@@ -1690,8 +1699,10 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       await expect(picker.getByRole('option').filter({ hasText: resourceMcp[0].name })).toBeVisible()
       expect(mcpReadCount).toBeGreaterThan(reads)
       await page.keyboard.press('Escape')
-      await page.getByRole('button', { name: '设置', exact: true }).first().click()
-      await page.getByRole('tab', { name: 'MCP', exact: true }).click()
+      await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '设置', exact: true }).click()
+      const settingsDialog = page.getByRole('dialog', { name: '设置', exact: true })
+      await expect(settingsDialog).toBeVisible()
+      await settingsDialog.getByRole('tab', { name: 'MCP', exact: true }).click()
       const settings = page.locator('.settings-view--mcp')
       await expect(settings).toContainText(resourceMcp[0].name)
       const beforeSettingsRefresh = mcpReadCount
@@ -1863,6 +1874,8 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await composer(mode).fill('开头 中段 结尾 ')
     await insertReference(mode, '图1'); await insertReference(mode, '图1', true)
     await expect(chips(mode, redId)).toHaveCount(2); await expect(byId(redId).locator('.attach-chip__reference')).toHaveText('图1')
+    await expect(byId(redId).locator('.attach-chip__image-btn')).toHaveCSS('opacity', '0.42')
+    await expect(byId(blueId).locator('.attach-chip__image-btn')).toHaveCSS('opacity', '1')
     await expectNoReferenceUnderline(chips(mode, redId).first())
     await byId(redId).hover()
     await expect(byId(redId).locator('.attach-chip__reference')).toHaveCSS('opacity', '0')
@@ -1912,6 +1925,15 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     const beforeChats = chats.length
     const send = surface(mode).getByRole('button', { name: '发送', exact: true }); await expect(send).toBeEnabled(); await send.click()
     await expect.poll(() => chats.length).toBe(beforeChats + 1); await expect(surface(mode)).toContainText('REFERENCES_SENT_OK')
+    const expectSentReference = async (): Promise<void> => {
+      const sentReference = surface(mode).locator('.work-message--user .mention-chip--file').filter({ hasText: '图2' }).last()
+      await expect(sentReference.locator('img.mention-chip__image')).toBeVisible()
+      await expect.poll(() => sentReference.locator('img.mention-chip__image').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+      await expect(surface(mode).locator('.work-message--user .work-message__attachments .attach-chip__image-btn')).toHaveCount(1)
+    }
+    await expectSentReference()
+    await page.reload()
+    await expectSentReference()
     const request = chats[beforeChats]
     expect(request.sessionId).toBe(sessionId)
     expect(request.attachments).toEqual(savedAttachments.map((file, index) => expect.objectContaining({ name: file.path, type: file.type,

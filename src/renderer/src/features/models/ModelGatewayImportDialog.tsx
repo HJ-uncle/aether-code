@@ -241,7 +241,8 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
     setError(null)
     try {
       assertEngineSource(destination.source)
-      const body = buildModelGatewayImportRequest(document, credentials, selection, insecureConsent, destination.engine.mode, hostEdits, headerDrafts, contextWindowEdits)
+      const body = buildModelGatewayImportRequest(document, credentials, selection, insecureConsent, destination.engine.mode,
+        hostEdits, headerDrafts, contextWindowEdits, codexConfig ? 'codex-toml' : undefined)
       const restoreKeys = new Set(Object.entries(body.models)
         .flatMap(([key, ids]) => ids.map(id => gatewayModelKey(key, id)))
         .filter(key => removedKeys.has(key)))

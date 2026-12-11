@@ -14,6 +14,9 @@
 .attachment-strip__item.is-drop-before::before { left: -5px; }
 .attachment-strip__item.is-drop-after::after { right: -5px; }
 .attachment-strip .attach-chip--image .attach-chip__thumb { width: 52px; height: 52px; }
+.attachment-strip__item.is-referenced .attach-chip__image-btn { opacity: 0.42; }
+.attachment-strip__item.is-referenced .attach-chip__image-btn:hover { opacity: 0.8; }
+.mention-chip__image { align-self: center; flex: none; width: 24px; height: 24px; object-fit: cover; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .attach-chip--image .attach-chip__image-btn { min-width: 32px; min-height: 32px; }
 .attachment-strip .attach-chip__image-btn { width: 52px; height: 52px; cursor: grab; }
 .attachment-strip .attach-chip__remove { top: 2px; right: 2px; width: 22px; height: 22px; background: var(--bg-elevated); }

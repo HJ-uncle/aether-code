@@ -127,6 +127,7 @@ const browserApi: BrowserApi = {
   getHostZoomFactor: () => webFrame.getZoomFactor(),
   list: () => invokeBrowser('list'),
   create: input => invokeBrowser('create', input),
+  openInSystemBrowser: url => invokeBrowser('openInSystemBrowser', url),
   duplicate: tabId => invokeBrowser('duplicate', tabId),
   action: input => invokeBrowser('action', input),
   activateSurface: owner => invokeBrowser('activateSurface', owner),

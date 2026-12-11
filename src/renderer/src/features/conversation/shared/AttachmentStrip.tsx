@@ -59,7 +59,7 @@ export function AttachmentStrip({ root, sessionId, references, mentions, onRemov
   }
   return <div className="attachment-strip" role="list" aria-label="当前附件">
     {references.map(reference => <div key={reference.id} role="listitem"
-      className={`attachment-strip__item${reference.file.type.startsWith('image/') ? '' : ' attachment-strip__item--file'}${draggingId === reference.id ? ' is-dragging' : ''}${dropTarget?.id === reference.id ? dropTarget.after ? ' is-drop-after' : ' is-drop-before' : ''}`}
+      className={`attachment-strip__item${reference.file.type.startsWith('image/') ? '' : ' attachment-strip__item--file'}${hasReference(reference) ? ' is-referenced' : ''}${draggingId === reference.id ? ' is-dragging' : ''}${dropTarget?.id === reference.id ? dropTarget.after ? ' is-drop-after' : ' is-drop-before' : ''}`}
       data-attachment-id={reference.id} data-attachment-label={reference.label} draggable={!disabled}
       onDragStart={event => {
         if (disabled) { event.preventDefault(); return }

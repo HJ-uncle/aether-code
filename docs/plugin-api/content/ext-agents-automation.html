@@ -1,15 +1,15 @@
 <div class="learn-card">
   <p class="learn-card__title">本页你将了解</p>
   <ul>
-    <li>内置角色、界面自定义 Agent 与 JSON 文件模板三套来源的区别与入口</li>
+    <li>内置主 Agent、内置子角色、界面自定义 Agent 与 JSON 文件模板的区别与入口</li>
     <li>文件模板 JSON 字段规范（含仅模板支持字段）与可直接复用的示例</li>
     <li>单父会话子代理并发调节、全局配置、「协作代理」观测台与安全边界</li>
     <li>自动化（Cron v2）开关、界面表单字段、执行目标与四项运行限制</li>
   </ul>
 </div>
 
-<h2 id="agent-sources">Agent 的三种来源与界面管理</h2>
-<p>自定义 Agent 用于固化角色指令、模型偏好、工具权限与关联资源（技能、MCP、知识库）。Aether 中的 Agent 来自内置角色、界面持久化 Agent 与 JSON 文件模板三种来源，其中界面管理与文件模板相互独立：</p>
+<h2 id="agent-sources">Agent 的四种来源与界面管理</h2>
+<p>自定义 Agent 用于固化角色指令、模型偏好、工具权限与关联资源（技能、MCP、知识库）。Agent 分为内置主 Agent、内置子角色、界面持久化 Agent 与 JSON 文件模板四种来源，其中界面管理与文件模板相互独立：</p>
 
 <table>
   <thead>
@@ -21,14 +21,19 @@
   </thead>
   <tbody>
     <tr>
+      <td><strong>内置主 Agent</strong></td>
+      <td>输入框<strong>「管理与选择 Agent」</strong>或左侧<strong>「Agent」→「系统」</strong></td>
+      <td><strong>「开发助手」</strong>由引擎提供、配置只读；用于工作区开发、验证与结果说明。默认提供但不自动选中，沿用任务模型、工作区授权、安全模式与工具权限</td>
+    </tr>
+    <tr>
       <td><strong>内置角色</strong></td>
       <td><code>research</code>、<code>executor</code>、<code>general</code></td>
-      <td>开箱即用：<code>research</code> 专注只读调研，<code>executor</code> 负责代码执行，<code>general</code> 面向通用协作</td>
+      <td>开箱即用：<code>research</code> 专注只读调研，<code>executor</code> 负责代码执行，<code>general</code> 面向通用协作；与内置开发主 Agent 分属不同身份，不能通过 <code>@</code> 选择开发助手 作为协作成员</td>
     </tr>
     <tr>
       <td><strong>界面自定义 Agent</strong></td>
       <td>左侧主导航<strong>「Agent」</strong>（或输入框<strong>「Agent」</strong>按钮）</td>
-      <td>保存后<strong>立即生效</strong>；列表中分<strong>「系统」</strong>（默认助手）与<strong>「我的 Agent」</strong>，支持「使用」「编辑 Agent」「删除 Agent」</td>
+      <td>保存后<strong>立即生效</strong>；列表分<strong>「系统」</strong>与<strong>「我的 Agent」</strong>。自定义项支持「使用」「编辑 Agent」「删除 Agent」；「开发助手」不提供修改或删除入口</td>
     </tr>
     <tr>
       <td><strong>文件模板 Agent</strong></td>
@@ -37,6 +42,17 @@
     </tr>
   </tbody>
 </table>
+
+<p><strong>开发助手 的绑定与权限</strong>：从输入框「管理与选择 Agent」显式选择，或在左侧「Agent」的「系统」分组选择后回到任务。它默认提供但不自动选中；新会话在首轮请求绑定身份，已开始的会话不被重新选择覆盖。</p>
+<ul>
+  <li><strong>开发角色</strong>：首轮和续聊均使用 Aether 开发角色，不套用默认助手的身份。只问原因、方案或要求审查时按分析请求处理；明确要求实施后，才在授权范围内修改。</li>
+  <li><strong>按影响范围排查</strong>：局部改动定点核查；跨模块改动核对调用方和失败路径；涉及权限、数据或恢复时也检查限制与回退方式。交付时区分验证通过、失败和未运行。</li>
+  <li>沿用当前任务模型、工具档位、工作区及安全模式；能否写入或运行命令取决于当前工具和权限。不自动关联技能、MCP 或知识库。</li>
+  <li><strong>管理工具包按需选择</strong>：在 <code>general</code> 档位可与默认助手一样通过 <code>@</code> 选择获准使用的内置管理工具包；只加载本轮选中的包，省略选择时沿用本会话已有选择，清空后不再加载。<code>code</code> 档位不提供这些管理工具包。</li>
+  <li>显式请求工具白名单、各管理操作所需权限、开发助手绑定的资源范围及现有操作审批仍分别生效。例如未绑定知识库时，选中知识库管理包也不会扩大其管理范围。</li>
+  <li>「只读」指 Agent 配置不可编辑或删除。「先分析，不改文件」是任务要求，不会切换工具权限；风险操作仍按现有权限规则审批。</li>
+  <li>可在新建独立聊天或新建项目聊天的自动化中使用；复用已有聊天时仍沿用该会话的固定绑定。</li>
+</ul>
 
 <p><strong>界面创建与维护步骤</strong>：进入左侧主导航<strong>「Agent」</strong>（或点击对话输入框中的<strong>「Agent」</strong>按钮）→ 点击<strong>「新建 Agent」</strong>（可直接选择<strong>「从模板开始」</strong>预设，工具权限还提供「默认助手」「全选工具」「仅对话」快捷预设），按三个页签配置后点击<strong>「保存 Agent」</strong>立即生效：</p>
 <ul>

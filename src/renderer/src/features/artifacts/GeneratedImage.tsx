@@ -68,11 +68,12 @@ function GalleryThumbnail({ result, item, active, index, selected, onSelect }: P
   </button>
 }
 
-function StandaloneOriginalViewer({ result, item, onClose }: { result: FinalResult; item: FinalResultItem; onClose: () => void }): JSX.Element {
+function StandaloneOriginalViewer({ result, item, placeholderSrc, onClose }: { result: FinalResult; item: FinalResultItem; placeholderSrc?: string; onClose: () => void }): JSX.Element {
   const { asset, error, retry, current } = useFinalResultAsset(result, item, true)
   const src = useFinalAssetUrl(asset)
   return <ImageViewerDialog
     src={src ?? null}
+    placeholderSrc={placeholderSrc ?? null}
     title={item.name}
     filePath={item.path}
     immutableAssetKey={JSON.stringify([result.sessionId, result.runId, item.assetId, item.sha256])}
@@ -124,7 +125,7 @@ function GeneratedImage({ result, item, active, position }: Props & { position?:
       {active && current && canvas?.sessionId === result.sessionId ? <button className="work-generated-image__pin" type="button" aria-label="在画布中查看" title="在当前会话的 AI 画布中定位这张图" onClick={() => canvas.pin(result, item, size)}><Icon name="canvas-board" size={14} />在画布中查看</button> : null}</figcaption>
     {expanded && active && current && canvas?.sessionId === result.sessionId ? <CanvasImageViewer board={canvas.board} sessionId={result.sessionId}
       initialRef={{ runId: result.runId, assetId: item.assetId }} onClose={() => setExpanded(false)} />
-      : expanded && active && current ? <StandaloneOriginalViewer result={result} item={item} onClose={() => setExpanded(false)} /> : null}
+      : expanded && active && current ? <StandaloneOriginalViewer result={result} item={item} placeholderSrc={src} onClose={() => setExpanded(false)} /> : null}
   </figure>
 }
 

@@ -32,11 +32,7 @@
 /* ==================== 尺寸与节奏（与主题无关，不随明暗变化） ==================== */
 
 :root {
-  /* 字体栈顺序即优先级：
-     - macOS 首选系统 San Francisco（-apple-system / BlinkMacSystemFont）；
-     - 其余平台用打包内置的 Inter Variable（度量与 SF 接近，解决 Windows 无 SF 时
-       自绘数字的宽度/基线错位）；
-     - 中文回退 PingFang / 雅黑，最后兜底 Helvetica Neue / Arial。 */
+  /* macOS 优先使用系统 SF；无 SF 的非 Windows 平台沿用内置 Inter。 */
   --font-ui:
     -apple-system, BlinkMacSystemFont, 'Inter Variable', system-ui, 'Segoe UI', 'PingFang SC',
     'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Arial, sans-serif;
@@ -144,14 +140,18 @@
   /* 自绘滚动数字（.ctx-number）的基线校准值。
      数字被逐位塞进定宽定高的字格再整体平移，inline-flex 盒子的基线是「盒子底边」，
      需靠 vertical-align 把数字基线拉回文字基线；该偏移量随字体基线/行高变化，故按平台取值：
-       - 默认（Windows/Linux）：走内置 Inter，实测 +0.025em（13/14/18px 下最坏误差 0.16px）；
-       - macOS：走系统 SF，沿用原有 -0.08em。
+       - 内置 Inter 实测 +0.025em（13/14/18px 下最坏误差 0.16px）；
+       - macOS 的系统 SF 沿用 -0.08em。
      html 上的 data-platform 由 main.tsx 在渲染前写入。 */
   --ctx-baseline: 0.025em;
 }
 
 [data-platform='darwin'] {
   --ctx-baseline: -0.08em;
+}
+
+[data-platform='win32'] {
+  --font-ui: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
 }
 
 /* ==================== 深色外观（默认） ==================== */

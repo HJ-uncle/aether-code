@@ -2,9 +2,9 @@ import { IMAGE_ENGINE_UPDATE_REQUIRED, imageEditBaseForChat, imageFeatureUnavail
 import { matchCatalogConnection, selectionValue } from '../shared/model-catalog-identity'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type QueueAttachmentReceipt, type QueueContinuationTarget } from '../shared/next-turn-queue'
-import { assertQueueEnvelope, assertQueueJsonValue, queueResourcesAfterDraftEdit, queueDraftRemovesToolkit } from '../shared/next-turn-queue-state'
+import { basename, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
+import { DEFAULT_NEXT_TURN_QUEUE_LIMITS, NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type QueueAttachmentReceipt, type QueueContinuationTarget } from '../shared/next-turn-queue'
+import { assertQueueEnvelope, assertQueueJsonValue, assertQueueMaterialAttachment, queueMaterialProjectKey, queueResourcesAfterDraftEdit, queueDraftRemovesToolkit } from '../shared/next-turn-queue-state'
 import { parseSessionToolkits } from '../shared/toolkits'
 import type { SessionQueueDraft, SessionQueueTarget } from '../shared/session-next-turn-api'
 import type { EngineSnapshot } from '../shared/ipc'
@@ -20,9 +20,12 @@ import { ATTACHMENTS_DIRECTORY } from '../shared/attachments'
 import { buildAgentMentionMessage } from '../renderer/src/features/conversation/shared/agent-references'
 import { collaboratorIdentity } from '../shared/builtin-agents'
 import { canonicalAdmissionJson, parseAdmissionContext, parseExactAdmission, parseExactContinuation, isFrozenContinuation, QueueDispatchNotSentError, type AdmissionContext } from './next-turn-admission-protocol'
-import { remapQueueAttachmentReferences } from '../shared/queue-attachment-references'
+import { labelQueueAttachments, remapQueueAttachmentReferences } from '../shared/queue-attachment-references'
+import { withMaterialBindings, MATERIAL_MAX_FILE_BYTES } from '../shared/project-material-contract'
+import { engineStorageKey } from '../renderer/src/core/engine/source'
 
 interface LeaseFacts { target: SessionQueueTarget; signal: AbortSignal }
+interface QueueWorkspaceBinding { expectedRoot: string; bindingEpoch: string }
 export interface QueueEnginePort {
   snapshot(): EngineSnapshot
   signal(): AbortSignal
@@ -41,6 +44,17 @@ const hash = (value: string | Buffer) => createHash('sha256').update(value).dige
 const sourceOf = (target: SessionQueueTarget): NextTurnQueueScope['source'] => ({ mode: target.mode,
   endpoint: target.mode === 'embedded' ? '' : new URL(target.baseUrl).href.replace(/\/+$/, ''), accountId: target.accountId ?? null })
 const sameSource = (scope: NextTurnQueueScope, target: SessionQueueTarget): boolean => canonicalAdmissionJson(scope.source) === canonicalAdmissionJson(sourceOf(target))
+// Group upload selectors under the server's path rules. Slash aliases, or an absolute and a relative spelling
+// of the same local file, cannot stand for independent material selections.
+function materialUploadPathKey(root: string, path: string): string {
+  const windows = /^(?:[a-z]:[\\/]|[/\\]{2})/i.test(root)
+  const dialect = windows ? win32 : posix
+  const key = dialect.resolve(root, path.replace(/\\/g, '/')).replace(/\\/g, '/')
+  return windows ? key.toLowerCase() : key
+}
+// A material is already verified against the primary workspace and needs no absolute client path in model-visible references.
+const requestAttachmentName = (workspace: NextTurnQueueEnvelope['workspace'], file: QueueAttachmentReceipt): string =>
+  file.kind === 'local-workspace' && !file.material ? join(workspace.identity, file.path) : file.path
 function fail(message: string): never { throw new NextTurnQueueError('AUTHORITY', message) }
 const relativeFile = (value: string): string => {
   const normalized = value.replace(/\\/g, '/')
@@ -144,7 +158,22 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     this.assertFacts(facts)
     return envelope
   }
-  private async fileBytes(scope: NextTurnQueueScope, path: string, maximum: number, paths?: string[]): Promise<Buffer> {
+  /** The last admitted run can predate a project rebind. Only the authenticated session directory
+   * can attest the live root, including for a frozen claim being retried. */
+  private async materialWorkspace(scope: NextTurnQueueScope, workspace: NextTurnQueueEnvelope['workspace'], files: readonly { material?: QueueAttachmentReceipt['material'] }[], facts: LeaseFacts, previous?: QueueWorkspaceBinding): Promise<QueueWorkspaceBinding | undefined> {
+    if (!files.some(file => file.material)) return undefined
+    const source = engineStorageKey(facts.target), expected = queueMaterialProjectKey(source, workspace.identity)
+    if (files.some(file => file.material && file.material.projectKey !== expected))
+      throw new NextTurnQueueError('SCOPE', '所选素材不属于本轮任务的引擎、账号或工作区。')
+    const directory = await this.request<{ root?: unknown; bindingEpoch?: unknown }>(facts, 'GET', '/workspace/directory', undefined, { sessionId: scope.taskId, path: '.' })
+    if (typeof directory.root !== 'string' || !directory.root ||
+      typeof directory.bindingEpoch !== 'string' || !directory.bindingEpoch.trim() || directory.bindingEpoch.length > 512 ||
+      queueMaterialProjectKey(source, directory.root, directory.bindingEpoch) !== expected ||
+      previous && previous.bindingEpoch !== directory.bindingEpoch)
+      throw new NextTurnQueueError('SCOPE', '任务的素材工作区或绑定版本已变化，请重新选择素材。')
+    return { expectedRoot: directory.root, bindingEpoch: directory.bindingEpoch }
+  }
+  private async fileBytes(scope: NextTurnQueueScope, path: string, maximum: number, paths?: string[], binding?: QueueWorkspaceBinding): Promise<Buffer> {
     const { facts, context } = await this.scoped(scope), roots = paths ?? context.root?.workspacePaths ?? [], root = roots[0]
     if (scope.source.mode === 'embedded' && root) {
       const localPath = isAbsolute(path) ? path : join(root, relativeFile(path))
@@ -166,7 +195,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     }
     const name = relativeFile(path), headers = await this.port.headers(facts.target.baseUrl, this.profile)
     this.assertFacts(facts)
-    const response = await this.port.fetch(`${facts.target.baseUrl}/api/v1/workspace/file/download?${new URLSearchParams({ sessionId: scope.taskId, path: name })}`,
+    const response = await this.port.fetch(`${facts.target.baseUrl}/api/v1/workspace/file/download?${new URLSearchParams({ sessionId: scope.taskId, path: name, ...binding })}`,
       { headers, signal: AbortSignal.any([facts.signal, this.controller.signal, AbortSignal.timeout(30000)]), redirect: 'error' })
     if (!response.ok || !response.body) fail('无法读取已上传附件，请重新选择文件')
     const chunks: Buffer[] = []; let size = 0
@@ -177,16 +206,18 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
     this.assertFacts(facts); return Buffer.concat(chunks)
   }
-  private async stageAttachment(scope: NextTurnQueueScope, file: SessionQueueDraft['attachments'][number], budget: number, paths?: string[], expectedSha256?: string): Promise<QueueAttachmentReceipt> {
-    const { facts, context } = await this.scoped(scope)
+  private async stageAttachment(scope: NextTurnQueueScope, file: SessionQueueDraft['attachments'][number], budget: number, paths: string[], expectedSha256?: string, binding?: QueueWorkspaceBinding): Promise<QueueAttachmentReceipt> {
+    const { facts } = await this.scoped(scope)
     const source = file.path
     if (!source) fail('远端附件回执无效，请重新上传')
-    const bytes = await this.fileBytes(scope, source, budget, paths)
+    // A material is one selected image of the primary project, not any other granted workspace root.
+    const bytes = await this.fileBytes(scope, source, file.material ? Math.min(budget, MATERIAL_MAX_FILE_BYTES) : budget, file.material ? paths.slice(0, 1) : paths, binding)
     if (bytes.length !== file.size) fail('附件大小已改变，请重新选择文件')
     const sha256 = hash(bytes)
+    if (file.material && sha256 !== file.material.sha256) throw new NextTurnQueueError('INVALID', '所选素材与实际附件的 SHA-256 不一致，未加入队列。')
     if (expectedSha256 !== undefined && (bytes.length === 0 || sha256 !== expectedSha256)) fail(INVALID_IMAGE_EDIT_BASE)
     const extension = extname(basename(file.name)).replace(/[^.a-zA-Z0-9]/g, '').slice(0, 16)
-    const name = `${ATTACHMENTS_DIRECTORY}/next-turn-${randomUUID()}${extension}`, root = (paths ?? context.root?.workspacePaths)?.[0]
+    const name = `${ATTACHMENTS_DIRECTORY}/next-turn-${randomUUID()}${extension}`, root = paths[0]
     if (scope.source.mode === 'embedded' && root) {
       const path = join(this.port.allowed(root), name)
       // A grant for another open project must not let a redirected .ae directory escape this task's fixed workspace.
@@ -199,11 +230,12 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       const target = await fs.open(this.port.allowed(path), 'wx')
       try { await target.writeFile(bytes); await target.sync() } finally { await target.close() }
     } else {
-      await this.request(facts, 'POST', '/workspace/file', { sessionId: scope.taskId, path: name, content: bytes.toString('base64'), encoding: 'base64' })
+      await this.request(facts, 'POST', '/workspace/file', { sessionId: scope.taskId, path: name, content: bytes.toString('base64'), encoding: 'base64', ...binding })
     }
     this.assertFacts(facts)
     const kind = scope.source.mode === 'remote' ? 'remote-session' : root ? 'local-workspace' : 'local-scratch'
     return { scope: structuredClone(scope), kind, path: name, name: file.name, mime: file.type, bytes: bytes.length, receiptId: randomUUID(), sha256,
+      ...(file.material ? { material: structuredClone(file.material) } : {}),
       ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
       ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
       ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
@@ -247,7 +279,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       ? { ...envelope, draft: { ...envelope.draft, text: 'attachment validation', mentions: [] } } : envelope
     if (!envelope.draft.text.trim() && envelope.draft.mentions.length) fail('空正文不能保留引用标签')
     assertQueueEnvelope(preflight, scope)
-    if (!Array.isArray(submission.attachments) || submission.attachments.length > 32) fail('最多添加 32 个队列附件')
+    if (!Array.isArray(submission.attachments) || submission.attachments.length > DEFAULT_NEXT_TURN_QUEUE_LIMITS.maxAttachments) fail('最多添加 32 个队列附件')
     const imageEditBase = storedImageEditBase(submission.imageEditBase)
     if (imageEditBase === null) fail(INVALID_IMAGE_EDIT_BASE)
     const baseFile = imageEditBase ? requireImageEditBaseAttachment(imageEditBase, submission.attachments) : undefined
@@ -259,15 +291,29 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       if (!capability.ok || capability.data?.imageEditBase !== true) fail(imageFeatureUnavailable.imageEditBase)
       envelope.imageEditBase = imageEditBase
     }
-    let budget = 100 * 1024 * 1024
+    let budget = DEFAULT_NEXT_TURN_QUEUE_LIMITS.maxAttachmentBytes
     const frozenPaths = new Map<string, string>()
     for (const file of submission.attachments) {
       if (!file || typeof file.path !== 'string' || typeof file.name !== 'string' || typeof file.type !== 'string' || !Number.isSafeInteger(file.size) || file.size < 0) fail('附件选择无效')
-      const receipt = await this.stageAttachment(scope, file, budget, paths, file === baseFile ? imageEditBase?.sha256 : undefined); budget -= receipt.bytes; envelope.attachments.push(receipt)
-      const finalPath = receipt.kind === 'local-workspace' ? join(envelope.workspace.identity, receipt.path) : receipt.path
-      frozenPaths.set(file.path, finalPath)
+      if (file.material !== undefined) assertQueueMaterialAttachment(file.material, { attachmentId: file.attachmentId, mime: file.type, bytes: file.size }, envelope.workspace.identity)
+    }
+    const binding = await this.materialWorkspace(scope, envelope.workspace, submission.attachments, facts)
+    if (binding) {
+      const uploadKeys = submission.attachments.map(file => materialUploadPathKey(binding.expectedRoot, file.path))
+      for (const [index, file] of submission.attachments.entries()) {
+        if (file.material && submission.attachments.some((other, i) => i !== index && (other.attachmentId === file.attachmentId || uploadKeys[i] === uploadKeys[index])))
+          throw new NextTurnQueueError('INVALID', '每项素材选择必须具有独立的附件标识和上传路径。')
+      }
+    }
+    for (const file of submission.attachments) {
+      const receipt = await this.stageAttachment(scope, file, budget, paths, file === baseFile ? imageEditBase?.sha256 : undefined, binding); budget -= receipt.bytes; envelope.attachments.push(receipt)
+      frozenPaths.set(file.path, requestAttachmentName(envelope.workspace, receipt))
     }
     envelope.draft = remapQueueAttachmentReferences(envelope.draft, frozenPaths)
+    if (binding) {
+      await this.materialWorkspace(scope, envelope.workspace, envelope.attachments, facts, binding)
+      Object.assign(envelope, labelQueueAttachments(envelope.draft, envelope.attachments, true))
+    }
     assertQueueEnvelope(envelope, scope); return envelope
   }
   private async queueRequestModel(facts: LeaseFacts, selected: string, requiredKind?: 'image', requiredHost?: string, feature?: ImageEngineFeature): Promise<{ model: string; modelRef?: string }> {
@@ -388,12 +434,13 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     if (envelope.audioTranscriptionModelRef) await this.queueDelegatedMediaModel(facts, envelope.audioTranscriptionModelRef, 'audio-transcription')
     if (envelope.audioMusicModelRef) await this.queueDelegatedMediaModel(facts, envelope.audioMusicModelRef, 'audio-music')
 
+    const binding = await this.materialWorkspace(scope, envelope.workspace, envelope.attachments, facts)
     for (const file of envelope.attachments) {
-      const bytes = await this.fileBytes(scope, file.path, file.bytes, paths)
+      const bytes = await this.fileBytes(scope, file.path, file.bytes, file.material ? paths.slice(0, 1) : paths, binding)
       if (bytes.length !== file.bytes || hash(bytes) !== file.sha256) fail('队列附件丢失或已改变，未发送消息')
     }
     const prepared = buildAgentMentionMessage(envelope.draft.text, envelope.draft.mentions)
-    const body: Record<string, unknown> = { sessionId: scope.taskId, message: prepared.message, ...modelFields,
+    const body: Record<string, unknown> = { sessionId: scope.taskId, message: withMaterialBindings(prepared.message, envelope.attachments), ...modelFields,
       ...(requiredKind ? { requiredModelKind: requiredKind } : {}), ...(requiredHost ? { requiredImageHostModel: requiredHost } : {}) }
     if (envelope.agent.primaryAgentId) body.agentId = envelope.agent.primaryAgentId
     if (envelope.agent.collaborators.length) body.collaborators = structuredClone(envelope.agent.collaborators)
@@ -416,7 +463,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     if (envelope.subagentModel) body.subagentModel = envelope.subagentModel
     if (envelope.utilityModel) body.utilityModel = envelope.utilityModel
     if (envelope.attachments.length) body.attachments = envelope.attachments.map(file => ({
-      name: file.kind === 'local-workspace' ? join(envelope.workspace.identity, file.path) : file.path, type: file.mime,
+      name: requestAttachmentName(envelope.workspace, file), type: file.mime,
       displayName: file.name, size: file.bytes,
       ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
       ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
@@ -436,8 +483,8 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     return verifyChatImageEditBase(body, { baseUrl: facts.target.baseUrl, headers, fetch: this.port.fetch,
       signal: AbortSignal.any([facts.signal, this.controller.signal, ...(ownedSignal ? [ownedSignal] : [])]) })
   }
-  private async submissionTarget(scope: NextTurnQueueScope, wireBody: string, body: Record<string, unknown>, signal: AbortSignal) {
-    const { facts } = await this.scoped(scope)
+  private async submissionTarget(scope: NextTurnQueueScope, wireBody: string, body: Record<string, unknown>, signal: AbortSignal, envelope?: NextTurnQueueEnvelope) {
+    const { facts, context } = await this.scoped(scope)
     if (body.requiredModelKind === 'image') {
       // A frozen request may be explicitly retried on a different engine. Inspect it without changing its digest.
       const id = body.modelRef ?? body.model
@@ -472,16 +519,33 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       const verified = await this.verifyBase(facts, body, signal)
       if (canonicalAdmissionJson(verified) !== wireBody) fail('待发底图的工作区已变化，未发送排队消息。')
     }
+    if (envelope?.attachments.some(file => file.material)) {
+      assertQueueEnvelope(envelope, scope)
+      const paths = context.root?.workspacePaths
+      if (!paths || (paths[0] || 'session:' + scope.taskId) !== envelope.workspace.identity || !Array.isArray(body.attachments) || body.attachments.length !== envelope.attachments.length)
+        fail('队列素材的工作区或附件已变化，未发送消息。')
+      const binding = await this.materialWorkspace(scope, envelope.workspace, envelope.attachments, facts)
+      for (const [index, file] of envelope.attachments.entries()) {
+        if (!file.material) continue
+        const sent = body.attachments[index], name = requestAttachmentName(envelope.workspace, file)
+        if (!sent || sent.attachmentId !== file.attachmentId || sent.name !== name || sent.type !== file.mime || sent.size !== file.bytes)
+          fail('冻结请求中的素材附件已变化，未发送消息。')
+        const bytes = await this.fileBytes(scope, file.path, file.bytes, paths.slice(0, 1), binding)
+        if (bytes.length !== file.bytes || hash(bytes) !== file.sha256) fail('队列素材附件丢失或已改变，未发送消息。')
+      }
+      await this.materialWorkspace(scope, envelope.workspace, envelope.attachments, facts, binding)
+    }
     const headers = await this.port.headers(facts.target.baseUrl, this.profile)
     this.assertFacts(facts)
     const requestSignal = AbortSignal.any([facts.signal, this.controller.signal, signal, AbortSignal.timeout(30000)])
     requestSignal.throwIfAborted()
     return { facts, headers, requestSignal }
   }
-  async submit(scope: NextTurnQueueScope, wireBody: string, signal: AbortSignal): Promise<void> {
+  async submit(scope: NextTurnQueueScope, wireBody: string, signal: AbortSignal, envelope?: NextTurnQueueEnvelope): Promise<void> {
     const body: Record<string, unknown> = JSON.parse(wireBody)
-    const { facts, headers, requestSignal } = await this.submissionTarget(scope, wireBody, body, signal).catch((error: unknown) => {
-      if (body.imageEditBase !== undefined) throw new QueueDispatchNotSentError(error instanceof Error ? error.message : INVALID_IMAGE_EDIT_BASE, { cause: error })
+    const { facts, headers, requestSignal } = await this.submissionTarget(scope, wireBody, body, signal, envelope).catch((error: unknown) => {
+      if (body.imageEditBase !== undefined || envelope?.attachments.some(file => file.material))
+        throw new QueueDispatchNotSentError(error instanceof Error ? error.message : '未能核实本轮图片附件，消息尚未发送。', { cause: error })
       throw error
     })
     // Body is already authenticated, adapted, and frozen. Never pass this through the generic remote sanitizer again.

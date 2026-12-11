@@ -168,7 +168,7 @@ const server = createServer((request, response) => { void (async () => {
 const work = (): Locator => page.locator('.work-view')
 const conversation = (): Locator => work().getByRole('region', { name: '协作对话', exact: true })
 const composer = (): Locator => conversation().getByRole('textbox', { name: '继续对话', exact: true })
-const send = (): Locator => conversation().locator('.work-send')
+const send = (): Locator => conversation().locator('[data-composer-submit]')
 function finishRun(): void {
   if (!current || !activeStream) throw new Error('No active fixture run')
   const finalResult = { schemaVersion: 1 as const, sessionId: current.sessionId, turnId: current.turnId, runId: current.runId,
@@ -286,11 +286,14 @@ test('审批等待禁用立即补充，恢复后草稿只发一次且使用新 a
   await expect.poll(() => requests.filter(item => item.path.endsWith('/collaboration/capabilities')).length).toBeGreaterThan(0)
   requestPermission()
   const card = conversation().locator('.work-pending')
+  await card.getByRole('button', { name: '查看命令详情', exact: true }).click()
   await expect(card).toContainText('WAITING_CONFIRM')
   const draft = '请保留真实截图，只调整排版，不额外重复全量检查。'
   await composer().fill(draft)
   await expect(composer()).toBeEditable()
-  await expect(send()).toBeDisabled()
+  await expect(send()).toHaveCount(0)
+  await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toBeVisible()
+  await expect(conversation().locator('.work-run-status').getByRole('button', { name: '停止任务', exact: true })).toHaveCount(0)
   await expect(conversation().locator('.input-composer__followup')).toContainText('请先处理上方确认')
   const before = requests.length
   await composer().press('Enter')
@@ -306,9 +309,9 @@ test('审批等待禁用立即补充，恢复后草稿只发一次且使用新 a
   await expect(conversation()).toContainText('FOLLOW_RESUMED')
   await expect.poll(() => requests.filter(item => item.path.endsWith('/collaboration/capabilities')).length).toBeGreaterThan(capabilityReads)
   await expect(composer()).toHaveText(draft)
-  await expect(send()).toBeEnabled()
+  await expect(conversation().getByRole('button', { name: '发送方式', exact: true })).toBeEnabled()
   expect(supplements).toHaveLength(0)
-  await send().click()
+  await composer().press('Enter')
   await expect.poll(() => supplements.length).toBe(1)
   expect(supplements[0]).toMatchObject({ input: { message: draft }, runId: 'follow-run-1', attempt: 'attempt-after-approval' })
   await expect(composer()).toHaveText('')
@@ -361,7 +364,7 @@ test('待发消息可立即补充：拒绝时保留，接纳后仅移除原版�
   await page.getByRole('menuitem', { name: /^排到下一轮/ }).click()
   const draft = '请先保留这个队列版本，再补充到当前任务。'
   await composer().fill(draft)
-  await work().getByRole('button', { name: '排到下一轮', exact: true }).click()
+  await composer().press('Enter')
   const queue = conversation().getByRole('region', { name: '下一轮消息队列', exact: true })
   await expect(queue).toBeVisible()
   await queue.locator('.work-next-turn__summary').click()

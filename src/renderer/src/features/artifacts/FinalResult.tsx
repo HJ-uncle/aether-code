@@ -94,6 +94,7 @@ function FinalAssetPreview({ result, item, active }: { result: FinalResult; item
             bytes={asset.bytes} size={item.size} active={active} />}
     </div>
     <ImageViewerDialog src={src ?? null} title={item.name} filePath={item.path}
+      originalReference={asset && current ? { bytes: asset.bytes, mimeType: asset.mimeType, source: { runId: result.runId, assetId: item.assetId } } : undefined}
       open={expanded && active && current && !!src && !failure} onClose={() => setExpanded(false)} />
   </section></PreviewHeaderTargets.Provider></DocumentMenuProvider>
 }

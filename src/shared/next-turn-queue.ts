@@ -1,4 +1,5 @@
 import type { ImageEditBase, ImageRequestRequirement } from './model-kind'
+import type { MaterialReceipt } from './project-material-contract'
 
 /** Foundation contracts only: no IPC, model invocation or engine admission is installed. */
 export interface NextTurnQueueScope {
@@ -32,6 +33,8 @@ export interface QueueMention {
   endColumn?: number
 }
 export interface QueueAttachmentReceipt {
+  /** Enqueue-time card snapshot, never looked up again during dispatch or replay. */
+  material?: MaterialReceipt
   sourceImage?: import('./final-result').ImageAssetLocator
   sourceAttachment?: import('./final-result').ImageSourceAttachment
   attachmentId?: string

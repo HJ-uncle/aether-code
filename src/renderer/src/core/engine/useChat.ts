@@ -162,6 +162,7 @@ export interface ChatMessage {
  * 所以渲染层先把字节落盘到工作区，再把相对路径交给引擎读回。
  */
 export interface ChatAttachment {
+  material?: import('@shared/project-material-contract').MaterialReceipt
   sourceImage?: import('@shared/final-result').ImageAssetLocator
   /** Canonical published attachment identity when reusing an existing session image across turns. */
   sourceAttachment?: import('@shared/final-result').ImageSourceAttachment
@@ -346,7 +347,12 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   /** 删除一整轮对话（引擎侧 + 界面） */
   deleteTurn: (sessionId: string, message: ChatMessage, onHistoryChanged?: () => void) => Promise<void>
   /** 从某条用户消息处截断重发（重新发送 / 重新生成共用） */
-  retryFrom: (userMessage: ChatMessage, options: SendOptions, onHistoryChanged?: () => void) => Promise<void>
+  retryFrom: (
+    userMessage: ChatMessage,
+    options: SendOptions,
+    onHistoryChanged?: () => void,
+    prepareRetry?: (row: EngineHistoryRow) => Promise<{ text: string; options: SendOptions }>
+  ) => Promise<void>
   /** 删除该用户消息及后续历史，保留文件，不自动重发。 */
   truncateFrom: (sessionId: string, userMessage: ChatMessage, onHistoryChanged?: () => void) => Promise<void>
   /** 消息级回退：恢复该消息之后的所有文件改动（含 kept）并截断对话，不自动重发 */
@@ -2313,7 +2319,12 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
    * 用户消息）都走这里。
    */
   const retryFrom = useCallback(
-    async (userMessage: ChatMessage, options: SendOptions, onHistoryChanged?: () => void): Promise<void> => {
+    async (
+      userMessage: ChatMessage,
+      options: SendOptions,
+      onHistoryChanged?: () => void,
+      prepareRetry?: (row: EngineHistoryRow) => Promise<{ text: string; options: SendOptions }>
+    ): Promise<void> => {
       const source = getEngineSource()
       assertEngineSource(renderSource)
       if (hasSessionWork(options.sessionId)) return
@@ -2329,6 +2340,9 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         if (!scopeIsCurrent(scope)) return
         if (!row?.id) throw new Error('未能定位该消息的稳定记录，请重新加载会话')
         if (row.metadata?.imageEditBase !== undefined) throw new ChatRequestRejectedError(baseRetryNotice)
+        const prepared = prepareRetry ? await prepareRetry(row) : { text: userMessage.content, options: { ...options, attachments: userMessage.attachments } }
+        assertEngineSource(source)
+        if (!scopeIsCurrent(scope)) return
         if (row.id) {
           const result = await engine.request({
             method: 'POST',
@@ -2349,10 +2363,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         const refreshed = await restoreSession(options.sessionId)
         if (!scopeIsCurrent(scope)) return
         if (refreshed.kind !== 'restored') throw new Error('历史已截断，但未能重新加载会话，请刷新后重试')
-        await send(userMessage.content, {
-          ...options,
-          attachments: userMessage.attachments
-        })
+        await send(prepared.text, prepared.options)
       } finally {
         historyMutationGuard.release(mutation)
         if (scopeIsCurrent(scope)) bumpDisplayRefreshVersion()

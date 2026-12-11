@@ -102,7 +102,7 @@ const BINARY_SAMPLE_BYTES = 8192
  * base64 会把整份文件读进内存并膨胀约 4/3，一个几百 MB 的视频足以让主进程
  * OOM。超限时明确拒绝预览（UI 会告知大小），而不是试图硬读。
  */
-const MAX_BINARY_BYTES = 32 * 1024 * 1024
+export const MAX_BINARY_BYTES = 32 * 1024 * 1024
 
 /** 已授权的工作区根目录（规范化后，小写用于比较） */
 const allowedRoots = new Set<string>()

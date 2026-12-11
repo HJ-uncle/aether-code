@@ -1,5 +1,6 @@
 import { isImageAssetLocator, isImageSourceAttachment } from '../../../../../shared/final-result'
 import type { ChatAttachment } from '../../../core/engine/useChat'
+import { cloneMaterialReceipt, isMaterialReceipt } from '../../../../../shared/project-material-contract'
 
 /** Upload tokens belong to the live main process; replay uses the checked path. */
 export function storedAttachments(value: unknown): ChatAttachment[] {
@@ -16,6 +17,7 @@ export function storedAttachments(value: unknown): ChatAttachment[] {
       ...(isImageAssetLocator(file.sourceImage) ? { sourceImage: { runId: file.sourceImage.runId, assetId: file.sourceImage.assetId } } : {}),
       ...(isImageSourceAttachment(file.sourceAttachment)
         ? { sourceAttachment: { messageId: file.sourceAttachment.messageId, attachmentId: file.sourceAttachment.attachmentId } }
-        : {}) }]
+        : {}),
+      ...(isMaterialReceipt(file.material) ? { material: cloneMaterialReceipt(file.material) } : {}) }]
   })
 }

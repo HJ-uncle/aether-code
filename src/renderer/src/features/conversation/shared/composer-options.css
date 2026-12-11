@@ -219,6 +219,9 @@
 .composer-access-menu .select__item.is-warning .select__check {
   color: var(--warn);
 }
+.composer-access-menu .select__item.is-warning .select__item-desc {
+  color: color-mix(in srgb, var(--fg) 65%, var(--fg-muted));
+}
 .composer-access-menu .select__item.is-warning.is-active {
   background: var(--warn-soft);
   border-color: color-mix(in srgb, var(--warn) 40%, var(--border));

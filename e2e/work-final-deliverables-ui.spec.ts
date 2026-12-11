@@ -64,6 +64,8 @@ let result: FinalResult, app: ElectronApplication | undefined, page: Page, fixtu
 // This test-local tail can exercise ordinary-chat tools without changing the
 // delivery history shared by the rest of this serial suite.
 let mediaHistoryTail: EngineHistoryRow[] = [], liveMediaHistory = false
+let canvasRuns: RootRun[] = [], canvasHistory: EngineHistoryRow[] = []
+const canvasAssetOwners = new Map<string, string>()
 const openStreams = new Set<ServerResponse>()
 const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
@@ -119,6 +121,7 @@ function history(id: string): EngineHistoryRow[] {
   return id !== sessionId ? [] : [
     { id: run.userMessageId, role: 'user', content: title, createdAt: now, conversationId: run.turnId, metadata: { rootRunId: run.runId } },
     ...mediaHistoryTail,
+    ...canvasHistory,
     { id: run.assistantMessageId, role: 'assistant', content: result.text, createdAt: now + 1000,
       conversationId: run.turnId, metadata: { rootRunId: run.runId, turnId: run.turnId,
         ...(liveMediaHistory && result.incremental === 'generated-media' ? {} : { finalResult: result }) } }
@@ -136,7 +139,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/conversation/result-asset/thumbnail') {
     const assetId = url.searchParams.get('assetId') ?? '', asset = assets.get(assetId)
-    if (!asset || id !== sessionId || url.searchParams.get('runId') !== run.runId) throw new Error('Foreign or unknown result thumbnail')
+    if (!asset || id !== sessionId || url.searchParams.get('runId') !== (canvasAssetOwners.get(assetId) ?? run.runId)) throw new Error('Foreign or unknown result thumbnail')
     thumbnailReads.push(assetId)
     if (temporarilyUnavailableThumbnails.has(assetId)) {
       response.writeHead(503).end(JSON.stringify({ code: 50300, message: '测试：缩略图暂时无法读取', data: null }))
@@ -160,7 +163,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/conversation/result-asset') {
     const assetId = url.searchParams.get('assetId') ?? '', asset = assets.get(assetId)
-    if (!asset || id !== sessionId || url.searchParams.get('runId') !== run.runId) throw new Error('Foreign or unknown result asset')
+    if (!asset || id !== sessionId || url.searchParams.get('runId') !== (canvasAssetOwners.get(assetId) ?? run.runId)) throw new Error('Foreign or unknown result asset')
     reads.push(assetId)
     if (assetId === 'canvasWav') await waitForAudioBytes
     if (temporarilyUnavailable.has(assetId)) {
@@ -208,10 +211,11 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id,
       source: liveMediaHistory && id === sessionId ? 'live' : 'persisted',
       eventId: liveMediaHistory && id === sessionId ? 'media-live:1' : null,
-      finished: !(liveMediaHistory && id === sessionId), history: rows, projection: [], run: matching, runs: matching ? [matching] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
+      finished: !(liveMediaHistory && id === sessionId), history: rows, projection: [], run: matching,
+      runs: id === sessionId ? [...canvasRuns, ...(matching ? [matching] : [])] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
     : path === '/api/v1/chat/status' ? { running: liveMediaHistory && id === sessionId, finished: !(liveMediaHistory && id === sessionId), run: matching,
       lastEventId: liveMediaHistory && id === sessionId ? 'media-live:1' : null }
-    : path === '/api/v1/chat/runs' ? { runs: matching ? [matching] : [] }
+    : path === '/api/v1/chat/runs' ? { runs: id === sessionId ? [...canvasRuns, ...(matching ? [matching] : [])] : [] }
     : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: 2 }, otherSession]
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'final-delivery', sessionId: id,
@@ -1333,6 +1337,83 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await page.reload(); await showCanvas(page)
       await compareLayout(page, [outputId, inputId], savedLayout)
     } finally { result = before }
+  })
+
+  test('画布：已核实来源直连原卡，未核实仅留参考快照', async () => {
+    await closeWorkspace()
+    const before = result, beforeRuns = canvasRuns, beforeHistory = canvasHistory
+    const original = before.items.find(item => item.id === 'portrait')!
+    const output = { ...before.items.find(item => item.id === 'landscape')!,
+      imageFrame: { index: 1, prompt: '保留原图的生成提示词', inputAssetIds: ['verified-input', 'independent-input'] } }
+    const verifiedInput: FinalResultItem = { ...original, id: 'verified-input', assetId: 'verified-input', name: '已核实的参考.png',
+      sourceImage: { runId: 'canvas-original-run', assetId: original.assetId } }
+    const independentInput: FinalResultItem = { ...original, id: 'independent-input', assetId: 'independent-input', name: '独立上传.png' }
+    const source: FinalResult = { ...before, presentation: 'generated-image', runId: 'canvas-original-run',
+      turnId: 'canvas-original-turn', assistantMessageId: 'canvas-original-answer', text: '原图', publishedAt: now + 10,
+      items: [{ ...original, imageFrame: { index: 1, prompt: '角色设定原图', inputAssetIds: [] } }], imageInputs: [] }
+    const edited: FinalResult = { ...before, presentation: 'generated-image', runId: 'canvas-edit-run',
+      turnId: 'canvas-edit-turn', assistantMessageId: 'canvas-edit-answer', text: '改图', publishedAt: now + 20,
+      items: [output], imageInputs: [verifiedInput, independentInput] }
+    const runs: RootRun[] = [source, edited].map((publication, index) => ({ schemaVersion: 1,
+      runId: publication.runId, sessionId, turnId: publication.turnId,
+      userMessageId: `canvas-user-${index}`, assistantMessageId: publication.assistantMessageId,
+      seq: 100 + index, version: 1, status: 'succeeded', pending: [], workspacePaths: [],
+      createdAt: publication.publishedAt, updatedAt: publication.publishedAt, finishedAt: publication.publishedAt }))
+    const rows = [source, edited].flatMap((publication, index): EngineHistoryRow[] => [
+      { id: `canvas-user-${index}`, role: 'user', content: publication.text, createdAt: publication.publishedAt,
+        conversationId: publication.turnId, metadata: { rootRunId: publication.runId } },
+      { id: publication.assistantMessageId, role: 'assistant', content: publication.text, createdAt: publication.publishedAt,
+        conversationId: publication.turnId, metadata: { rootRunId: publication.runId, turnId: publication.turnId, finalResult: publication } }
+    ])
+    const canvas = canvasRegion(page), card = (item: FinalResultItem): Locator => canvas.getByRole('group', { name: `图片：${item.name}`, exact: true })
+    for (const item of [verifiedInput, independentInput]) {
+      const asset = assets.get(original.assetId)!
+      assets.set(item.assetId, { ...asset, name: item.name })
+    }
+    const expectGraph = async (): Promise<void> => {
+      const originalCard = card(original), outputCard = card(output), unknownCard = card(independentInput)
+      await expect(canvas.locator('[data-canvas-node="image"]')).toHaveCount(3)
+      await expect(card(verifiedInput)).toHaveCount(0)
+      await expect(originalCard).toHaveAttribute('data-image-role', 'output')
+      await expect(outputCard.locator('.session-canvas__reference-badge')).toHaveCount(0)
+      await expect(unknownCard).toHaveAttribute('data-image-role', 'input')
+      await expect(unknownCard.locator('.session-canvas__reference-badge')).toHaveText('参考快照')
+      for (const node of [originalCard, outputCard, unknownCard]) {
+        await expect.poll(() => node.locator('img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+      }
+      const ids = await Promise.all([originalCard, outputCard, unknownCard].map(nodeId))
+      await expect(canvasViewport(page).locator('[data-canvas-edge]')).toHaveCount(2)
+      await expect(canvasViewport(page).locator(`[data-from=${JSON.stringify(ids[0])}][data-to=${JSON.stringify(ids[1])}]`)).toHaveCount(1)
+      await expect(canvasViewport(page).locator(`[data-from=${JSON.stringify(ids[2])}][data-to=${JSON.stringify(ids[1])}]`)).toHaveCount(1)
+      await outputCard.focus()
+      await expect(canvas.getByRole('region', { name: '出图提示词', exact: true })).toContainText('保留原图的生成提示词')
+      await originalCard.focus()
+      await expect(canvas.getByRole('region', { name: '出图提示词', exact: true })).toContainText('角色设定原图')
+      await page.keyboard.press('Escape')
+    }
+    const savedCanvasStorage = await page.evaluate(() =>
+      Object.entries(localStorage).filter(([key]) => key.startsWith('aether.work.canvas.v1:'))
+    )
+    try {
+      result = { ...before, items: before.items.filter(item => item.kind !== 'image') }
+      canvasRuns = runs; canvasHistory = rows
+      for (const item of [original, verifiedInput, independentInput, output]) canvasAssetOwners.set(item.assetId, item.assetId === original.assetId ? source.runId : edited.runId)
+      await page.reload(); await showCanvas(page)
+      await expectGraph()
+      await page.reload(); await showCanvas(page)
+      await expectGraph()
+      await closeWorkspace()
+    } finally {
+      result = before; canvasRuns = beforeRuns; canvasHistory = beforeHistory
+      canvasAssetOwners.clear()
+      assets.delete(verifiedInput.assetId); assets.delete(independentInput.assetId)
+      await page.evaluate(entries => {
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith('aether.work.canvas.v1:')) localStorage.removeItem(key)
+        }
+        for (const [key, value] of entries) localStorage.setItem(key, value)
+      }, savedCanvasStorage)
+    }
   })
 
   test('48 张图的画布缩远后只绘制轮廓，按住拖动时仍实时跟手', async ({}, info) => {

@@ -30,6 +30,7 @@ export interface BrowserApi {
   getHostZoomFactor(): number
   list(): Promise<BrowserTabState[]>
   create(input?: BrowserCreateInput): Promise<BrowserTabState>
+  openInSystemBrowser(url: string): Promise<void>
   duplicate(tabId: string): Promise<BrowserTabState>
   action(input: BrowserAction): Promise<BrowserTabState>
   activateSurface(owner: BrowserSurfaceOwner): Promise<void>

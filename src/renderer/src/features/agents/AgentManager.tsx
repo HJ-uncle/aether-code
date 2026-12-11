@@ -892,9 +892,14 @@ export function AgentManager({
 
   const filtered = useMemo(
     () =>
-      agents.filter((item) =>
+      agents.filter((item) => !item.builtIn &&
         `${item.name} ${item.description ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())
       ),
+    [agents, query]
+  )
+  const builtinAgents = useMemo(
+    () => agents.filter((item) => item.builtIn &&
+      `${item.name} ${item.description ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())),
     [agents, query]
   )
   const updateDraft = (patch: Partial<AgentDraft>): void => {
@@ -1249,33 +1254,69 @@ export function AgentManager({
         </div>
       ) : (
         <div className="work-agent-manager__groups">
-          {!query ? (
+          {!query || builtinAgents.length ? (
             <section className="work-agent-manager__group" aria-label="系统">
               <h3 className="work-agent-manager__group-title">系统</h3>
               <ul className="work-agent-manager__list">
-                <li className={!selectedId ? 'is-selected' : ''}>
-                  <button
-                    type="button"
-                    className="work-agent-manager__choose"
-                    disabled={locked || busy}
-                    onClick={() => onSelect(null)}
-                  >
-                    <span className="work-agent-manager__avatar work-agent-manager__avatar--default">
-                      <Icon name="sparkles" size={18} />
-                    </span>
-                    <span className="work-agent-manager__agent-copy">
-                      <strong className="work-agent-manager__agent-name">默认助手</strong>
-                      <small className="work-agent-manager__agent-description">
-                        使用任务的模型与资源设置
-                      </small>
-                    </span>
-                    {!selectedId ? (
-                      <span className="work-agent-manager__picked" aria-label="当前选中">
-                        <Icon name="check" size={14} />
+                {!query ? (
+                  <li className={!selectedId ? 'is-selected' : ''}>
+                    <button
+                      type="button"
+                      className="work-agent-manager__choose"
+                      disabled={locked || busy}
+                      onClick={() => onSelect(null)}
+                    >
+                      <span className="work-agent-manager__avatar work-agent-manager__avatar--default">
+                        <Icon name="sparkles" size={18} />
                       </span>
-                    ) : null}
-                  </button>
-                </li>
+                      <span className="work-agent-manager__agent-copy">
+                        <strong className="work-agent-manager__agent-name">默认助手</strong>
+                        <small className="work-agent-manager__agent-description">
+                          使用任务的模型与资源设置
+                        </small>
+                      </span>
+                      {!selectedId ? (
+                        <span className="work-agent-manager__picked" aria-label="当前选中">
+                          <Icon name="check" size={14} />
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                ) : null}
+                {builtinAgents.map((agent) => (
+                  <li key={agent.id} className={selectedId === agent.id ? 'is-selected' : ''}>
+                    <button
+                      type="button"
+                      className="work-agent-manager__choose"
+                      disabled={locked || busy}
+                      onClick={() => onSelect(agent)}
+                      aria-label={`使用 Agent ${agent.name}`}
+                    >
+                      <span className="work-agent-manager__avatar work-agent-manager__avatar--default">
+                        <Icon name="agent-executor" size={18} />
+                      </span>
+                      <span className="work-agent-manager__agent-copy">
+                        <strong className="work-agent-manager__agent-name">{agent.name}</strong>
+                        <small
+                          className="work-agent-manager__agent-description"
+                          title={agent.description}
+                        >
+                          {agent.description}
+                        </small>
+                        <span className="work-agent-manager__agent-meta">
+                          <span>{agent.model ? models.find((model) => model.id === agent.model)?.displayName || agent.model : '使用任务模型'}</span>
+                          <span>{agent.allowedTools?.length ? `${agent.allowedTools.length} 项工具` : '仅对话'}</span>
+                          <span>内置 · 只读</span>
+                        </span>
+                      </span>
+                      {selectedId === agent.id ? (
+                        <span className="work-agent-manager__picked" aria-label="当前选中">
+                          <Icon name="check" size={14} />
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                ))}
               </ul>
             </section>
           ) : null}

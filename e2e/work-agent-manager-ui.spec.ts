@@ -15,6 +15,7 @@ import { SESSION_AGENT_TEMPLATES, type SessionAgentTemplate } from '../src/rende
 interface AgentConfig {
   id: string; name: string; description: string; systemPrompt: string; model: string; temperature?: number
   skills: string[]; mcpServers: string[]; knowledgeBases: string[]; allowedTools: string[]
+  readOnly?: boolean; builtIn?: boolean
 }
 type AgentPayload = Omit<AgentConfig, 'id'>
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
@@ -87,7 +88,13 @@ const server = createServer((request, response) => { void (async () => {
   const agentPath = /^\/api\/v1\/agents(?:\/([^/]+))?$/.exec(path)
   if (agentPath) {
     const target = agentPath[1] ? decodeURIComponent(agentPath[1]) : ''
-    if (request.method === 'GET') { response.end(envelope(target ? agents.find(agent => agent.id === target) : agents)); return }
+    if (target === 'builtin:developer') {
+      if (request.method !== 'GET') throw new Error('A read-only built-in Agent must not be mutated')
+      response.end(envelope({ id: target, name: '开发助手', builtIn: true, readOnly: true })); return
+    }
+    if (request.method === 'GET') { response.end(envelope(target ? agents.find(agent => agent.id === target) : [{ id: 'builtin:developer', name: '开发助手',
+      description: '在当前工作区理解需求、修改代码、运行验证并说明结果。', builtIn: true, readOnly: true,
+      allowedTools: ['read_file', 'write_file', 'run_command'] }, ...agents])); return }
     if (request.method === 'POST' && !target) {
       const next = { ...payload(body), id: `created-agent-${mutations.length + 1}` }
       agents.push(next); mutations.push({ method: 'POST', id: next.id, body }); response.end(envelope(next)); return
@@ -207,7 +214,7 @@ async function setWindow(width: number, height: number): Promise<void> {
   await expect.poll(() => page.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual({ width, height })
 }
 async function appearance(value: 'light' | 'dark'): Promise<void> {
-  await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+  await page.locator('.work-sidebar').getByRole('button', { name: '设置', exact: true }).click()
   const settings = page.getByRole('dialog', { name: '设置', exact: true })
   await settings.getByRole('tab', { name: '外观', exact: true }).click()
   await settings.getByRole('radio', { name: value === 'light' ? '浅色' : '深色', exact: true }).click()
@@ -321,6 +328,22 @@ test.describe.serial('Work Agent 管理', () => {
     await expect(manager()).toHaveCount(0)
     await expect.poll(async () => (await state()).homeAgentId).toBe(alpha.id)
     expect(mutations).toEqual([])
+  })
+
+  test('内置开发助手 可选但默认不选中，且没有编辑或删除入口', async () => {
+    const system = manager().getByRole('region', { name: '系统', exact: true })
+    const choose = system.getByRole('button', { name: '使用 Agent 开发助手', exact: true })
+    await expect(choose).toBeVisible()
+    await expect(choose).toContainText('内置 · 只读')
+    await expect(system.locator('.is-selected')).toContainText('默认助手')
+    expect((await state()).homeAgentId).toBe('')
+    await expect(manager().getByRole('button', { name: '编辑 Agent 开发助手', exact: true })).toHaveCount(0)
+    await expect(manager().getByRole('button', { name: '开发助手的操作', exact: true })).toHaveCount(0)
+    await choose.click()
+    await expect.poll(async () => (await state()).homeAgentId).toBe('builtin:developer')
+    expect(mutations).toEqual([])
+    await seed({ locked: true })
+    await expect(manager().getByRole('button', { name: '使用 Agent 开发助手', exact: true })).toBeDisabled()
   })
 
   test('新建 Agent 保留引擎默认工具并提交完整配置和资源标识', async () => {

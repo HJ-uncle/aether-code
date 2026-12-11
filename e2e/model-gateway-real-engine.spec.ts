@@ -288,7 +288,7 @@ test.describe.serial('真实 Responses 网关', () => {
     await work().getByRole('button', { name: '发送方式', exact: true }).click()
     await page.getByRole('menuitem', { name: /^排到下一轮/ }).click()
     await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('排队保持网关模型。')
-    await work().getByRole('button', { name: '排到下一轮', exact: true }).click()
+    await work().getByRole('textbox', { name: '继续对话', exact: true }).press('Enter')
     await expect(work().getByRole('region', { name: '下一轮消息队列', exact: true })).toContainText('排队保持网关模型。')
     const queueRoot = join(profile, 'next-turn-queue-v1')
     const queued = readdirSync(queueRoot).flatMap(bucket => readdirSync(join(queueRoot, bucket)).map(file => readFileSync(join(queueRoot, bucket, file), 'utf8'))).join('\n')
