@@ -16,7 +16,7 @@
   gap: var(--space-2);
   height: var(--work-sidebar-row-height, 32px);
   min-height: var(--work-sidebar-row-height, 32px);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-2);
   background: transparent;
   color: var(--fg);
   font-size: 13px;
@@ -71,7 +71,7 @@
 .work-sidebar__completion-dot { width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--accent); }
 .work-sidebar__task-actions {
   position: absolute;
-  inset-inline-end: var(--space-1);
+  inset-inline-end: var(--space-2);
   top: 50%;
   transform: translateY(-50%);
   display: flex;
@@ -87,7 +87,7 @@
     position: static;
     transform: none;
     flex: 0 0 auto;
-    padding-inline-end: var(--space-1);
+    padding-inline-end: var(--space-2);
     opacity: 1;
     pointer-events: auto;
   }

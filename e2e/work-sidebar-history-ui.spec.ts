@@ -320,10 +320,12 @@ test('侧栏状态默认靠右，悬停与键盘焦点原位切换置顶且标�
       const bounds = element.getBoundingClientRect(), status = element.querySelector('.work-sidebar__task-status')!.getBoundingClientRect()
       const pin = element.querySelector('.work-sidebar__task-actions button')!.getBoundingClientRect()
       const title = element.querySelector('.work-sidebar__task-title')!.getBoundingClientRect()
-      return { rightGap: bounds.right - status.right, pinRightGap: bounds.right - pin.right,
+      return { leftGap: title.left - bounds.left, rightGap: bounds.right - status.right, pinRightGap: bounds.right - pin.right,
         sameRightEdge: Math.abs(status.right - pin.right), sameCenterY: Math.abs(status.top + status.height / 2 - pin.top - pin.height / 2),
         titleGap: status.left - title.right, titleWidth: title.width }
     })
+    expect(geometry.leftGap).toBeGreaterThan(0)
+    expect(Math.abs(geometry.leftGap - geometry.rightGap)).toBeLessThanOrEqual(1)
     expect(geometry.rightGap).toBeGreaterThanOrEqual(0); expect(geometry.rightGap).toBeLessThanOrEqual(12)
     expect(geometry.pinRightGap).toBeGreaterThanOrEqual(0); expect(geometry.pinRightGap).toBeLessThanOrEqual(12)
     expect(geometry.sameRightEdge).toBeLessThanOrEqual(1); expect(geometry.sameCenterY).toBeLessThanOrEqual(1)
