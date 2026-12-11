@@ -163,6 +163,14 @@ $env:AETHER_E2E_PACKAGED_EXE = (Resolve-Path '.\dist\win-unpacked\aether-code.ex
 npx --no-install playwright test --config e2e/config/playwright.config.ts e2e/windows-bundled-toolchains.spec.ts --output .e2e-tmp/windows-toolchain-qa/e2e
 ```
 
-仓库也有 `build:mac` 与 `build:linux`，当前脚本直接运行 electron-vite 和 electron-builder，不包含与 Windows 相同的完整文档／类型校验及引擎 staging 流程。脚本存在不等于对应平台发行链已通过验收。
+## macOS 打包
+
+在 macOS 构建机上可一键完成文档检查、类型检查、客户端构建和 macOS 安装包生成：
+
+```bash
+npm run build:mac:full
+```
+
+打包使用构建机的本机架构，不会发布到更新服务器。当前引擎 staging 与包内工具链校验仅支持 Windows x64，因此 macOS 安装包不包含 Windows 引擎归档。`build:mac` 保留为只运行 electron-vite 和 electron-builder 的快速打包入口；Linux 仍使用 `build:linux`。
 
 开发前阅读 [AGENTS.md](AGENTS.md)。当前说明依据 2026-11-17 源码核对；历史调查和验证报告用于追溯，不覆盖现行指南。

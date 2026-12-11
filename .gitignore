@@ -31,3 +31,4 @@ resources/toolchains/
 test-results
 data/
 data/agent.db
+package-lock.json
