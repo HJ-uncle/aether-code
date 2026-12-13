@@ -10,7 +10,7 @@ import { formatElapsedDuration } from '../conversation/shared/usage'
 import { useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail } from './useFinalResultAsset'
 
 type Size = { width: number; height: number }
-interface Props { result: FinalResult; item: FinalResultItem; active: boolean }
+interface Props { result: FinalResult; item: FinalResultItem; active: boolean; deliveryItems?: FinalResultItem[] }
 
 function useImageInView(target: RefObject<HTMLElement | null>, active: boolean, rootMargin = '0px'): boolean {
   const [visible, setVisible] = useState(false)
@@ -50,6 +50,7 @@ export function GeneratedImageGallery({ result, items, active }: { result: Final
   }
   return <div className={`work-image-gallery${batch ? ' work-image-gallery--batch' : ''}`}>
     <GeneratedImage key={JSON.stringify([selected.assetId, selected.sha256])} result={result} item={selected} active={active}
+      deliveryItems={items} selectedIndex={index}
       position={batch ? `${index + 1} / ${items.length}` : undefined} />
     {batch ? <div ref={rail} className="work-image-gallery__rail" role="group" aria-label="批量图片缩略图" onKeyDown={move}>
       {items.map((item, offset) => <GalleryThumbnail key={JSON.stringify([item.assetId, item.sha256])} result={result} item={item} active={active}
@@ -70,7 +71,16 @@ function GalleryThumbnail({ result, item, active, index, selected, onSelect }: P
   </button>
 }
 
-function StandaloneOriginalViewer({ result, item, placeholderSrc, onClose }: { result: FinalResult; item: FinalResultItem; placeholderSrc?: string; onClose: () => void }): JSX.Element {
+function StandaloneOriginalViewer({ result, item, deliveryItems = [item], selectedIndex = 0, placeholderSrc, onClose }: {
+  result: FinalResult
+  item: FinalResultItem
+  deliveryItems?: FinalResultItem[]
+  selectedIndex?: number
+  placeholderSrc?: string
+  onClose: () => void
+}): JSX.Element {
+  const [index, setIndex] = useState(selectedIndex)
+  item = deliveryItems[index] ?? item
   const { asset, error, retry, current } = useFinalResultAsset(result, item, true)
   const src = useFinalAssetUrl(asset)
   return <ImageViewerDialog
@@ -83,11 +93,16 @@ function StandaloneOriginalViewer({ result, item, placeholderSrc, onClose }: { r
     loadError={error}
     onRetry={current && error ? retry : undefined}
     originalReference={asset && current ? { bytes: asset.bytes, mimeType: asset.mimeType, source: { runId: result.runId, assetId: item.assetId } } : undefined}
+    canPrevious={index > 0}
+    canNext={index + 1 < deliveryItems.length}
+    onPrevious={deliveryItems.length > 1 ? () => { if (index > 0) setIndex(index - 1) } : undefined}
+    onNext={deliveryItems.length > 1 ? () => { if (index + 1 < deliveryItems.length) setIndex(index + 1) } : undefined}
+    positionLabel={deliveryItems.length > 1 ? `${index + 1} / ${deliveryItems.length}` : undefined}
     onClose={onClose}
   />
 }
 
-function GeneratedImage({ result, item, active, position }: Props & { position?: string }): JSX.Element {
+function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0, position }: Props & { selectedIndex?: number; position?: string }): JSX.Element {
   const canvas = useSessionCanvas()
   const frame = useRef<HTMLElement>(null)
   const near = useImageInView(frame, active, '320px')
@@ -129,8 +144,11 @@ function GeneratedImage({ result, item, active, position }: Props & { position?:
       {frameDuration ? <span title="从发起本帧出图请求到收齐原图并完成格式校验，不含参考图准备与写盘。">本帧请求耗时 {frameDuration}</span> : null}
       {active && current && canvas?.sessionId === result.sessionId ? <button className="work-generated-image__pin" type="button" aria-label="在画布中查看" title="在当前会话的 AI 画布中定位这张图" onClick={() => canvas.pin(result, item, size)}><Icon name="canvas-board" size={14} />在画布中查看</button> : null}</figcaption>
     {expanded && active && current && canvas?.sessionId === result.sessionId ? <CanvasImageViewer board={canvas.board} sessionId={result.sessionId}
-      initialRef={{ runId: result.runId, assetId: item.assetId }} onClose={() => setExpanded(false)} />
-      : expanded && active && current ? <StandaloneOriginalViewer result={result} item={item} placeholderSrc={src} onClose={() => setExpanded(false)} /> : null}
+      initialRef={{ runId: result.runId, assetId: item.assetId }}
+      delivery={deliveryItems ? { result, items: deliveryItems, selectedIndex } : undefined}
+      onClose={() => setExpanded(false)} />
+      : expanded && active && current ? <StandaloneOriginalViewer result={result} item={item}
+        deliveryItems={deliveryItems} selectedIndex={selectedIndex} placeholderSrc={src} onClose={() => setExpanded(false)} /> : null}
   </figure>
 }
 

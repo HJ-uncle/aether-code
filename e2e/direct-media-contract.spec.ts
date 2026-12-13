@@ -125,4 +125,9 @@ test('keeps legacy root runs readable and discards malformed direct-media histor
   expect(normalizeRootRun({ ...legacy, requestConfig: { agentId: 'agent-1', directMedia: { ...video(), params: {} } } })?.requestConfig).toEqual({ agentId: 'agent-1' })
   expect(normalizeRootRun({ ...legacy, requestConfig: { directMedia: { ...video(), params: {} } } })?.requestConfig).toEqual({ directMedia: { ...video(), params: {} } })
   expect(normalizeRootRun({ ...legacy, requestConfig: { agentId: 'agent-1', directMedia: 'damaged' } })?.requestConfig).toEqual({ agentId: 'agent-1' })
+  const mediaTurnOverrides = { version: 1, image: { connectionId: 'image-connection', aspectRatio: '9:16', size: '1152x2048', quality: 'high' } }
+  expect(normalizeRootRun({ ...legacy, requestConfig: { modelKind: 'image', mediaTurnOverrides } })?.requestConfig).toEqual({ modelKind: 'image', mediaTurnOverrides })
+  expect(normalizeRootRun({ ...legacy, requestConfig: { mediaTurnOverrides } })?.requestConfig).toEqual({ mediaTurnOverrides })
+  expect(normalizeRootRun({ ...legacy, requestConfig: { modelKind: 'image', mediaTurnOverrides: { ...mediaTurnOverrides, image: { ...mediaTurnOverrides.image, quality: 'ultra' } } } })?.requestConfig).toEqual({ modelKind: 'image' })
+  expect(normalizeRootRun({ ...legacy, requestConfig: { directMedia: video(), mediaTurnOverrides } })?.requestConfig).toEqual({ directMedia: video() })
 })

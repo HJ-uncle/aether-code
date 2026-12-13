@@ -1,5 +1,6 @@
 /** Paired engine root-run v1. Transport completion is independent of execution outcome. */
 import { readDirectMedia } from './direct-media-contract'
+import { readMediaTurnOverrides } from './media-turn-overrides-contract'
 
 export type RootRunStatus = 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
 export interface RootRunActivity {
@@ -42,6 +43,7 @@ export interface RootPending {
 export interface RootRunRequestConfig {
   /** Exact direct-media identity; never inferred from the current picker on replay. */
   directMedia?: import('./direct-media-contract').DirectMediaRequest
+  mediaTurnOverrides?: import('./media-turn-overrides-contract').MediaTurnOverrides
   modelKind?: 'image'
   cronJobId?: string
   automationRunId?: string
@@ -74,6 +76,12 @@ export function normalizeRootRunRequestConfig(raw: unknown): RootRunRequestConfi
         .some(key => value[key] !== undefined)
       if (!incompatible) config.directMedia = directMedia
     } catch { /* Old history remains readable; a malformed newer route is never replayed. */ }
+  }
+  if (value.mediaTurnOverrides !== undefined) {
+    try {
+      const mediaTurnOverrides = readMediaTurnOverrides(value.mediaTurnOverrides)
+      if (!config.directMedia && mediaTurnOverrides?.image) config.mediaTurnOverrides = mediaTurnOverrides
+    } catch { /* A malformed newer route is never replayed with different defaults. */ }
   }
   for (const key of ['agentId', 'subagentModel', 'utilityModel', 'imageGenerationModelRef', 'videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef', 'cronJobId', 'automationRunId'] as const) {
     if (typeof value[key] === 'string') config[key] = value[key]

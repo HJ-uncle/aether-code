@@ -279,13 +279,13 @@ function ComposerView({
   useEffect(() => {
     if (directMediaMode || !controller.ready || (!hasMediaModels && !mediaDraft)) return
     let current = true
-    void canOfferMediaTurnOverrides(materialSource).then(supported => {
+    void canOfferMediaTurnOverrides(materialSource, mediaModels.image ? 'image' : mediaModels.video ? 'video' : mediaModels.audioTts ? 'audioTts' : mediaModels.audioMusic ? 'audioMusic' : undefined).then(supported => {
       if (current) setMediaCapability({ epoch: materialSource, supported })
     }, () => {
       if (current) setMediaCapability({ epoch: materialSource, supported: false })
     })
     return () => { current = false }
-  }, [controller.ready, hasMediaModels, Boolean(mediaDraft), materialSource])
+  }, [controller.ready, hasMediaModels, Boolean(mediaDraft), materialSource, Boolean(mediaModels.image)])
   const mediaSupported = controller.ready && mediaCapability?.epoch === materialSource && mediaCapability.supported
   const mediaLimitation = mediaDraft && immediateIntent ? '本轮媒体参数只能用于新一轮，请选择排到下一轮或清空参数。' : ''
   const mediaIssue = mediaLimitation || (directMediaMode ? mediaTurnDraftIssue(mediaDraft, mediaModels, true) : mediaDraft ?

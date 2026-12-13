@@ -126,6 +126,28 @@ export function mediaTurnDraftFromDirectMedia(request: DirectMediaRequest | unde
   return Object.keys(values).length ? { [request.slot]: { connectionId: request.connectionId, values } } : undefined
 }
 
+export function mediaTurnDraftForHistory(
+  direct: DirectMediaRequest | null | undefined,
+  overrides: MediaTurnOverrides | null | undefined,
+  previous?: MediaTurnDraft
+): MediaTurnDraft | undefined {
+  if (direct) return mediaTurnDraftFromDirectMedia(direct)
+  if (overrides !== undefined) return mediaTurnDraftFromOverrides(overrides ?? undefined)
+  return previous
+}
+
+export function mediaTurnDraftFromOverrides(request: MediaTurnOverrides | undefined): MediaTurnDraft | undefined {
+  if (!request) return undefined
+  const draft: MediaTurnDraft = {}
+  for (const slot of MEDIA_TURN_SLOTS) {
+    const item = request[slot]
+    if (!item) continue
+    const values = Object.fromEntries(Object.entries(item).filter(([key]) => key !== 'connectionId').map(([key, value]) => [key, String(value)]))
+    draft[slot] = { connectionId: item.connectionId, values }
+  }
+  return Object.keys(draft).length ? draft : undefined
+}
+
 /** Direct media has no delegated route; project only this primary model's slot into the frozen request. */
 export function directMediaFromDraft(draft: MediaTurnDraft | undefined, request: DirectMediaRequest): DirectMediaRequest {
   const slotDraft = draft?.[request.slot]

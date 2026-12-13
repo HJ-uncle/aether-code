@@ -26,7 +26,8 @@
 .session-canvas__more { opacity: 0; transition: opacity 150ms ease; }
 .session-canvas__node:is(:hover, :focus-within, .is-selected) .session-canvas__more { opacity: 1; }
 .session-canvas__world { position: absolute; inset: 0; pointer-events: none; transform-origin: 0 0; }
-.session-canvas__viewport.is-dragging .session-canvas__world,
+/* A stationary world layer makes hundreds of moving cards invalidate the entire layer tree. */
+.session-canvas__viewport.is-camera-moving .session-canvas__world,
 .session-canvas__viewport.is-dragging .session-canvas__grid { will-change: transform; }
 .session-canvas__node { contain: layout style; }
 .session-canvas__media-content { display: contents; }

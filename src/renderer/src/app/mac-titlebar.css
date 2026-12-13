@@ -3,12 +3,12 @@
 }
 
 .mac-titlebar {
-  gap: var(--space-2);
+  gap: 0;
   padding-right: 8px;
 }
 
 .mac-titlebar__traffic-inset {
-  flex: 0 0 68px;
+  flex: 0 0 72px;
   align-self: stretch;
 }
 
@@ -17,72 +17,14 @@
   padding-inline: 0;
 }
 
-.mac-titlebar__divider {
-  flex: 0 0 auto;
-  align-self: center;
-  height: 16px;
-  border-left: 1px solid var(--border);
-}
-
-.mac-titlebar__workspace,
-.mac-titlebar__search {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  height: var(--control-h-lg);
-  padding-inline: var(--space-2);
-  border-radius: var(--radius);
-  color: var(--fg);
-  font-size: 12px;
-  white-space: nowrap;
-  -webkit-app-region: no-drag;
-}
-
-.mac-titlebar__workspace:hover,
-.mac-titlebar__search:hover {
-  color: var(--fg-strong);
-  background: var(--bg-hover);
-}
-
-.mac-titlebar__workspace:disabled,
-.mac-titlebar__search:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-.mac-titlebar__workspace {
-  min-width: 0;
-  max-width: min(280px, 30vw);
-}
-
-.mac-titlebar__workspace > svg,
-.mac-titlebar__search > svg {
-  flex: 0 0 auto;
-}
-
-.mac-titlebar__workspace-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.mac-titlebar__search {
-  flex: 0 1 240px;
-  min-width: 32px;
-  color: var(--fg-muted);
-}
-
-.mac-titlebar__search > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.mac-titlebar .menu-bar__brand-name {
+  margin-left: var(--space-2);
 }
 
 @media (max-width: 1080px) {
   .mac-titlebar .menu-bar__brand-name,
-  .mac-titlebar__search > span,
   .mac-titlebar .account-menu__login-label {
     display: none;
   }
-  .mac-titlebar__search { flex: 0 0 32px; padding-inline: 6px; }
   .mac-titlebar .account-menu__trigger { width: 32px; height: 32px; padding-inline: 4px; gap: 0; }
-  .mac-titlebar__workspace { max-width: 32vw; }
 }

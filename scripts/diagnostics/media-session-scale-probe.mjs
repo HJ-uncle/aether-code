@@ -35,6 +35,108 @@ const quantile = (values, p) => values.length ? [...values].sort((a, b) => a - b
 const summary = values => ({ count: values.length, p50Ms: quantile(values, .5), p95Ms: quantile(values, .95), maxMs: values.length ? Math.max(...values) : null })
 let manifest, provider, engine, engineClosed, engineStartedAt, app, page, port, origin
 let launchSequence = 0, mediaLifecycle = 'idle', currentPhase = 'launch'
+function setupCanvasOverview(snapshot) {
+  const viewport = document.querySelector('[data-testid="ai-canvas-viewport"]')
+  const world = viewport?.querySelector('.session-canvas__world')
+  if (!viewport || !world) throw new Error('Canvas overview requires the real viewport and world')
+  const elements = new Map([...world.querySelectorAll('[data-node-id]')].map(element => [element.dataset.nodeId, element]))
+  const nodes = snapshot.board.nodes
+  if (nodes.some(node => elements.get(node.id)?.dataset.canvasLod !== '0')) throw new Error('LOD0 overview requires every real card to use the compact appearance')
+  const bounds = viewport.getBoundingClientRect()
+  const canvas = document.createElement('canvas')
+  canvas.hidden = true
+  canvas.dataset.testid = 'canvas-drag-lod0-overview'
+  canvas.setAttribute('aria-hidden', 'true')
+  Object.assign(canvas.style, { position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: '3' })
+  viewport.append(canvas)
+  const styles = new Map(nodes.map(node => {
+    const style = getComputedStyle(elements.get(node.id))
+    return [node.id, { background: style.backgroundColor, accent: style.outlineColor }]
+  }))
+  const state = {
+    canvas, world, nodes, elements, styles,
+    links: [...world.querySelectorAll('[data-canvas-edge]')].map(element => new Path2D(element.getAttribute('d'))),
+    size: { width: bounds.width, height: bounds.height },
+    accent: styles.get(nodes[0].id).accent,
+    muted: getComputedStyle(world.querySelector('[data-canvas-edge]') ?? viewport).stroke,
+    lastPaintedNodes: 0, maxPaintedNodes: 0
+  }
+  window.__mediaScaleCanvasOverviewState = state
+  window.__mediaScalePaintCanvasOverview = live => {
+    const active = live?.kind === 'nodes' && nodes.length === live.origins.size &&
+      nodes.every(node => elements.get(node.id)?.dataset.canvasLod === '0')
+    window.__mediaScaleCanvasOverviewActive = active
+    if (!active) { canvas.hidden = true; world.style.visibility = ''; return false }
+    const matrix = new DOMMatrix(getComputedStyle(world).transform)
+    const dpr = window.devicePixelRatio || 1
+    const width = Math.max(1, Math.ceil(state.size.width * dpr)), height = Math.max(1, Math.ceil(state.size.height * dpr))
+    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height }
+    canvas.style.width = `${state.size.width}px`; canvas.style.height = `${state.size.height}px`; canvas.hidden = false
+    world.style.visibility = 'hidden'
+    const context = canvas.getContext('2d')
+    context.setTransform(dpr, 0, 0, dpr, 0, 0)
+    context.clearRect(0, 0, state.size.width, state.size.height)
+    const point = node => {
+      const origin = live.origins.get(node.id)
+      return origin ? { x: node.x + live.delta.x, y: node.y + live.delta.y } : node
+    }
+    context.save(); context.translate(matrix.e, matrix.f); context.scale(matrix.a, matrix.a)
+    context.translate(live.delta.x, live.delta.y)
+    context.strokeStyle = state.muted; context.globalAlpha = .65; context.lineWidth = 1.5
+    for (const link of state.links) context.stroke(link)
+    context.restore(); context.globalAlpha = 1
+    for (const node of nodes) {
+      const at = point(node), style = styles.get(node.id)
+      const x = matrix.e + at.x * matrix.a, y = matrix.f + at.y * matrix.a
+      const width = node.width * matrix.a, height = node.height * matrix.a
+      context.fillStyle = style.background
+      context.fillRect(x, y, width, height)
+      context.strokeStyle = style.accent
+      context.lineWidth = 1
+      context.strokeRect(x + .5, y + .5, Math.max(0, width - 1), Math.max(0, height - 1))
+    }
+    state.lastPaintedNodes = nodes.length
+    state.maxPaintedNodes = Math.max(state.maxPaintedNodes, nodes.length)
+    return true
+  }
+}
+const canvasWrites = [], canvasWriteWaiters = []
+function waitForCanvasWrite(after, minimumBytes) {
+  const pending = { after, minimumBytes, resolve: null, timer: null }
+  const promise = new Promise((resolve, reject) => {
+    pending.resolve = resolve
+    pending.timer = setTimeout(() => {
+      const index = canvasWriteWaiters.indexOf(pending)
+      if (index >= 0) canvasWriteWaiters.splice(index, 1)
+      reject(new Error('No complete canvas snapshot became durable within 8000ms'))
+    }, 8000)
+  })
+  canvasWriteWaiters.push(pending)
+  for (const write of canvasWrites) {
+    if (write.operation === 'write-durable' && write.at >= after && write.serializedBytes >= minimumBytes) {
+      clearTimeout(pending.timer)
+      canvasWriteWaiters.splice(canvasWriteWaiters.indexOf(pending), 1)
+      pending.resolve(write)
+      break
+    }
+  }
+  return promise
+}
+function recordCanvasWrite(line) {
+  try {
+    const write = JSON.parse(line.slice(line.indexOf('{')))
+    canvasWrites.push(write)
+    for (let index = canvasWriteWaiters.length - 1; index >= 0; index--) {
+      const waiter = canvasWriteWaiters[index]
+      if (write.operation !== 'write-durable' || write.at < waiter.after || write.serializedBytes < waiter.minimumBytes) continue
+      clearTimeout(waiter.timer)
+      canvasWriteWaiters.splice(index, 1)
+      waiter.resolve(write)
+    }
+  } catch (error) {
+    report.errors.push(`Invalid canvas write diagnostic event: ${String(error)}`)
+  }
+}
 const markMediaLifecycle = stage => { mediaLifecycle = stage }
 const mediaEventContext = () => ({ at: new Date().toISOString(), launch: launchSequence, lifecycle: mediaLifecycle, phase: currentPhase })
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined && !/API_?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ENCRYPTION|ELECTRON_|NODE_OPTIONS|^AETHER_|^DATA_DIR$|^MEMORY_|^HISTORY_|^WORKSPACE_|^SKILLS_|^MCP_|^LLM_|^AUTH_|^OSM_|^QA_|^LOG_|^OPENAI_|^ANTHROPIC_|^DEEPSEEK_|^DEFAULT_SECURITY_MODE$|^ENABLE_LONG_TERM_MEMORY$|^MAX_ITERATIONS$/i.test(key)))
@@ -403,7 +505,14 @@ async function closeApp() {
   page = undefined
 }
 function instrumentFrozenBridge() {
-  if (!args.has('bridge-timing')) return
+  const rendererDirectory = path.join(appRoot, 'out/renderer/assets')
+  const rendererName = fs.readdirSync(rendererDirectory).find(name => /^index-.*\.js$/.test(name) && fs.readFileSync(path.join(rendererDirectory, name), 'utf8').includes('await this.persistence.write(this.key, payload);'))
+  if (!rendererName) throw new Error('Frozen renderer persistence entry not found')
+  const rendererFile = path.join(rendererDirectory, rendererName)
+  const rendererSource = fs.readFileSync(rendererFile, 'utf8')
+  let finalRendererSource = rendererSource
+  const persistEntry = 'persist(immediate = false) {'
+  if (args.has('bridge-timing')) {
   const file = path.join(appRoot, 'out/preload/index.js')
   const source = fs.readFileSync(file, 'utf8')
   const original = 'write: (key, payload) => electron.ipcRenderer.invoke(IPC.invoke.canvasBoardWrite, key, JSON.stringify(payload)),'
@@ -419,19 +528,142 @@ function instrumentFrozenBridge() {
       return pending
     },`
   fs.writeFileSync(file, source.replace(original, replacement))
-  const rendererDirectory = path.join(appRoot, 'out/renderer/assets')
-  const rendererName = fs.readdirSync(rendererDirectory).find(name => /^index-.*\.js$/.test(name) && fs.readFileSync(path.join(rendererDirectory, name), 'utf8').includes('await this.persistence.write(this.key, payload);'))
-  if (!rendererName) throw new Error('Frozen renderer persistence entry not found for bridge timing')
-  const rendererFile = path.join(rendererDirectory, rendererName)
-  const rendererSource = fs.readFileSync(rendererFile, 'utf8')
-  const persistEntry = 'persist(immediate = false) {'
   const bridgeAwait = 'await this.persistence.write(this.key, payload);'
   if (!rendererSource.includes(persistEntry)) throw new Error('Frozen renderer persistence shape changed; renderer timing was not applied')
   const rendererMark = (operation, at = 'performance.now()') => `console.log('[media-scale-renderer] ' + JSON.stringify({ operation: '${operation}', wallTime: Date.now(), at: ${at} }));`
-  const rendererInstrumented = rendererSource
+  finalRendererSource = rendererSource
     .replace(persistEntry, persistEntry + '\n' + rendererMark('persist-enter'))
     .replace(bridgeAwait, `const bridgeAt = performance.now();\n          ${rendererMark('bridge-call-enter', 'bridgeAt')}\n          try {\n            await this.persistence.write(this.key, payload);\n          } finally {\n            ${rendererMark('bridge-call-settled', 'bridgeAt')}\n          }`)
-  fs.writeFileSync(rendererFile, rendererInstrumented)
+  }
+  if (args.has('skip-drag-save')) {
+    const moveManyEntry = '  moveMany(updates) {'
+    if (!finalRendererSource.includes(moveManyEntry)) throw new Error('Frozen moveMany shape changed; save suppression was not applied')
+    finalRendererSource = finalRendererSource
+      .replace(moveManyEntry, moveManyEntry + '\n    globalThis.__mediaScaleSkipDragSave = true;')
+      .replace(persistEntry, persistEntry + '\n    if (globalThis.__mediaScaleSkipDragSave) return false;')
+    report.notes.push('--skip-drag-save suppresses all CanvasBoard.persist calls after the measured moveMany in this frozen copy. Startup recovery remains enabled; later pan/zoom writes are also excluded from this diagnostic control. This is not a product change or a persistence acceptance result.')
+  }
+  if (args.has('drag-settlement')) {
+    const pointerEnd = `    if (g.moved) suppressDoubleClick.current = performance.now() + 350;
+    settle2(!cancel || document.visibilityState === "hidden");
+    setDragging(false);
+    setDraggedIds(/* @__PURE__ */ new Set());`
+    const instrumentedPointerEnd = `    if (g.moved) suppressDoubleClick.current = performance.now() + 350;
+    const dragSettleAt = performance.now();
+    ${rendererMark('pointer-up-enter', 'dragSettleAt')}
+    settle2(!cancel || document.visibilityState === "hidden");
+    ${rendererMark('settle-returned', 'dragSettleAt')}
+    setDragging(false);
+    setDraggedIds(/* @__PURE__ */ new Set());
+    ${rendererMark('pointer-up-returned', 'dragSettleAt')}`
+    if (!finalRendererSource.includes(pointerEnd)) throw new Error('Frozen pointer settlement shape changed; drag timing was not applied')
+    finalRendererSource = finalRendererSource.replace(pointerEnd, instrumentedPointerEnd)
+      .replace('  moveMany(updates) {\n', '  moveMany(updates) {\n    ' + rendererMark('move-many-enter'))
+      .replace('    if (updateView) draw.current(null);\n', '    ' + rendererMark('draw-enter') + '\n    if (updateView) draw.current(null);\n    ' + rendererMark('draw-returned') + '\n')
+  }
+  if (args.has('drag-settlement-detail')) {
+    if (!args.has('drag-settlement')) throw new Error('--drag-settlement-detail requires --drag-settlement and --bridge-timing')
+    const detailMark = (operation, at = 'performance.now()', details = '') => `if (globalThis.__mediaScaleDragSettlement) console.log('[media-scale-renderer] ' + JSON.stringify({ operation: '${operation}', wallTime: Date.now(), at: ${at}, ${details} }));`
+    const inject = (before, after) => {
+      if (!finalRendererSource.includes(before)) throw new Error(`Frozen settlement detail shape changed: ${before.slice(0, 100)}`)
+      finalRendererSource = finalRendererSource.replace(before, after)
+    }
+    inject("    const dragSettleAt = performance.now();", "    const dragSettleAt = performance.now();\n    globalThis.__mediaScaleDragSettlement = true;")
+    inject("    console.log('[media-scale-renderer] ' + JSON.stringify({ operation: 'pointer-up-returned', wallTime: Date.now(), at: dragSettleAt }));",
+      "    console.log('[media-scale-renderer] ' + JSON.stringify({ operation: 'pointer-up-returned', wallTime: Date.now(), at: dragSettleAt }));\n    queueMicrotask(() => { " + detailMark('pointer-up-microtask', 'dragSettleAt', 'elapsedMs: performance.now() - dragSettleAt') + ' });')
+    inject('  const links = reactExports.useMemo(() => canvasImageLinks(state2.nodes), [state2.nodes]);',
+      detailMark('render-enter', 'performance.now()') + '\n  const links = reactExports.useMemo(() => { ' + detailMark('links-enter') + ' const result = canvasImageLinks(state2.nodes); ' + detailMark('links-returned', 'performance.now()', 'count: result.length') + ' return result; }, [state2.nodes]);')
+    inject('  const visibleLinks = reactExports.useMemo(() => {',
+      '  const visibleLinks = reactExports.useMemo(() => {\n    ' + detailMark('visible-links-enter'))
+    inject('    return clipped2;\n  }, [links, state2.camera, size2, cardViews, selectedSet]);',
+      '    ' + detailMark('visible-links-returned', 'performance.now()', 'count: clipped2.length, inputCount: links.length') + '\n    return clipped2;\n  }, [links, state2.camera, size2, cardViews, selectedSet]);')
+    inject('    if (links.length <= 24 || size2.width <= 0 || size2.height <= 0) return links;',
+      '    if (links.length <= 24 || size2.width <= 0 || size2.height <= 0) { ' + detailMark('visible-links-returned', 'performance.now()', 'count: links.length, inputCount: links.length') + ' return links; }')
+    inject('  const renderedNodes = windowCanvasNodes(state2.nodes, cardViews, (node) => ({',
+      detailMark('draw-layout-returned', 'performance.now()', 'visibleLinkCount: visibleLinks.length') + '\n  const renderedNodes = windowCanvasNodes(state2.nodes, cardViews, (node) => ({')
+    inject('  return /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { ref: canvasRoot, className: "session-canvas"',
+      detailMark('render-returned', 'performance.now()', 'renderedNodeCount: renderedNodes.length, visibleLinkCount: visibleLinks.length') + '\n  return /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { ref: canvasRoot, className: "session-canvas"')
+    report.notes.push('--drag-settlement-detail instruments render, link calculations, layout effect and post-event microtask in the frozen renderer. Counts describe rendered candidates, not an assumption about committed DOM. This instrumented run is not a clean performance baseline.')
+  }
+  if (args.has('skip-inactive-inline-resolver')) {
+    const resolverMemo = `  const resolveInlineFile = reactExports.useMemo(() => {
+    const resolver = buildSessionInlineFileResolver(controller.messages, task.id, task.workspacePath, previousFileResolver.current);
+    previousFileResolver.current = resolver;
+    return resolver;
+  }, [controller.messages, task.id, task.workspacePath]);`
+    const inactiveResolverMemo = `  const resolveInlineFile = reactExports.useMemo(() => {
+    if (!active && previousFileResolver.current) return previousFileResolver.current;
+    const resolver = buildSessionInlineFileResolver(controller.messages, task.id, task.workspacePath, previousFileResolver.current);
+    previousFileResolver.current = resolver;
+    return resolver;
+  }, [active, controller.messages, task.id, task.workspacePath]);`
+    if (!finalRendererSource.includes(resolverMemo)) throw new Error('Frozen conversation resolver memo changed; inactive-resolver A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(resolverMemo, inactiveResolverMemo)
+    report.notes.push('--skip-inactive-inline-resolver retains the previous resolver while the conversation is inactive in this frozen renderer. Returning to the conversation recomputes from the latest messages; the canvas publication restore and all content remain unchanged. This diagnostic A/B is not a clean baseline or a product change.')
+  }
+  if (args.has('drag-stable-visible-links')) {
+    const linksDeclaration = '  const visibleLinks = reactExports.useMemo(() => {'
+    const linksReturn = '    return clipped2;\n  }, [links, state2.camera, size2, cardViews, selectedSet, multiSelected]);'
+    const stableReturn = `    const previous = previousVisibleLinks.current;
+    const next = previous.length === clipped2.length && previous.every((edge, index) => edge === clipped2[index]) ? previous : clipped2;
+    previousVisibleLinks.current = next;
+    return next;
+  }, [links, state2.camera, size2, cardViews, selectedSet, multiSelected]);`
+    if (!finalRendererSource.includes(linksDeclaration) || !finalRendererSource.includes(linksReturn)) throw new Error('Frozen visible-link memo shape changed; stable-list A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(linksDeclaration, '  const previousVisibleLinks = reactExports.useRef([]);\n' + linksDeclaration).replace(linksReturn, stableReturn)
+    report.notes.push('--drag-stable-visible-links reuses the previous link array when every entry retains identity in this frozen renderer. Every visible link, all node moves, live SVG geometry, selection and persistence remain unchanged. This diagnostic A/B is not a clean baseline or a product change.')
+  }
+  if (args.has('drag-transform-preview')) {
+    const positionWrites = `            const at2 = previewPoint(node, live);
+            element.style.left = \`${'${at2.x}'}px\`;
+            element.style.top = \`${'${at2.y}'}px\`;`
+    const transformWrites = `            const at2 = previewPoint(node, live);
+            element.style.left = \`${'${node.x}'}px\`;
+            element.style.top = \`${'${node.y}'}px\`;
+            element.style.transform = at2.x === node.x && at2.y === node.y ? "" : \`translate(${'${at2.x - node.x}'}px, ${'${at2.y - node.y}'}px)\`;`
+    if (!finalRendererSource.includes(positionWrites)) throw new Error('Frozen node position writes changed; transform A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(positionWrites, transformWrites)
+    report.notes.push('--drag-transform-preview changes only node position writes in this frozen renderer copy. It retains every selected node, updates edge paths normally, commits through moveMany, and preserves normal persistence. This diagnostic A/B is not a clean baseline or a product change.')
+  }
+  if (args.has('drag-lod0-overview')) {
+    const drawEntry = '      const live = next?.board === board ? next : null;'
+    if (!finalRendererSource.includes(drawEntry)) throw new Error('Frozen canvas draw entry changed; LOD0 overview A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(drawEntry, `${drawEntry}\n      const overviewActive = window.__mediaScalePaintCanvasOverview?.(live) === true;\n      if (overviewActive) return;`)
+    report.notes.push('--drag-lod0-overview paints the actual visible LOD0 cards, links and selection into one canvas during a whole-selection drag in this frozen renderer. The real card DOM and all normal position writes remain mounted but visually hidden, then restore on settlement. No nodes, selection, links or persistence are removed. This diagnostic A/B is not a clean baseline or a product change.')
+  }
+  if (args.has('drag-static-edge-preview')) {
+    const edgeWrite = '          if (from && to && element) element.setAttribute("d", canvasEdgePath({ ...from, ...previewPoint(from, live) }, { ...to, ...previewPoint(to, live) }));'
+    const staticEdgeWrite = '          if (from && to && element && !live) element.setAttribute("d", canvasEdgePath({ ...from, ...previewPoint(from, live) }, { ...to, ...previewPoint(to, live) }));'
+    if (!finalRendererSource.includes(edgeWrite)) throw new Error('Frozen edge path write changed; static-edge A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(edgeWrite, staticEdgeWrite)
+    report.notes.push('--drag-static-edge-preview skips only live SVG edge path writes in this frozen renderer copy. Node positions still move and the final settled edge paths still update; all persistence and selection behavior is unchanged. This diagnostic A/B is not a product change.')
+  }
+  if (args.has('drag-static-grid-preview')) {
+    const gridWrite = '        if (grid.current.style.transform !== transform) grid.current.style.transform = transform;'
+    const staticGridWrite = '        if (live?.kind !== "nodes" && grid.current.style.transform !== transform) grid.current.style.transform = transform;'
+    if (!finalRendererSource.includes(gridWrite)) throw new Error('Frozen grid transform write changed; static-grid A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(gridWrite, staticGridWrite)
+    report.notes.push('--drag-static-grid-preview skips only grid transform writes during node dragging in this frozen renderer copy. Camera movement still updates the grid; nodes, edges and persistence remain unchanged. This diagnostic A/B is not a product change.')
+  }
+  fs.writeFileSync(rendererFile, finalRendererSource)
+  if (args.has('drag-composite-preview') || args.has('drag-simple-selection-paint') || args.has('drag-no-world-layer')) {
+    const cssName = fs.readdirSync(rendererDirectory).find(name => /^index-.*\.css$/.test(name) && fs.readFileSync(path.join(rendererDirectory, name), 'utf8').includes('.session-canvas__node.is-selected'))
+    if (!cssName) throw new Error('Frozen canvas stylesheet not found for drag-paint A/B')
+    const cssFile = path.join(rendererDirectory, cssName)
+    if (args.has('drag-composite-preview')) {
+      fs.appendFileSync(cssFile, '\n.session-canvas__viewport.is-dragging .session-canvas__node.is-selected { will-change: transform; }\n')
+      report.notes.push('--drag-composite-preview adds will-change:transform to selected cards only while dragging in this frozen copy. It is evaluated together with --drag-transform-preview; selection, edges, persistence and all 2000 positions remain unchanged.')
+    }
+    if (args.has('drag-no-world-layer')) {
+      fs.appendFileSync(cssFile, '\n.session-canvas__viewport.is-dragging .session-canvas__world { will-change: auto; }\n')
+      report.notes.push('--drag-no-world-layer removes will-change from the stationary world container only during node dragging in this frozen copy. Card movement, edge paths, grid movement, selection and persistence remain unchanged.')
+    }
+    if (args.has('drag-simple-selection-paint')) {
+      fs.appendFileSync(cssFile, '\n.session-canvas__node.is-selected { z-index: auto !important; box-shadow: none !important; outline: 2px solid var(--accent); }\n')
+      report.notes.push('--drag-simple-selection-paint replaces selected-card z-index and box-shadow with an outline only in this frozen copy. Selection, node movement, edge updates, persistence, and the visible selection indicator remain. This diagnostic A/B is not a product change.')
+    }
+  }
+  if (args.has('bridge-timing')) {
   const mainFile = path.join(appRoot, 'out/main/index.js')
   const mainSource = fs.readFileSync(mainFile, 'utf8')
   const mainOriginal = `electron.ipcMain.handle(IPC.invoke.canvasBoardWrite, (event, key, serialized) => {
@@ -454,8 +686,17 @@ function instrumentFrozenBridge() {
   });`
   fs.writeFileSync(mainFile, mainSource.replace(mainOriginal, mainReplacement))
   report.notes.push('--bridge-timing instruments only this run\'s frozen preload and main-process copies; production source and out/ are unchanged. These diagnostic launches are not clean performance baselines.')
+  }
 }
 async function launchApp() {
+  if (args.has('canvas-all-visible')) {
+    const seed = inside(String(args.get('canvas-all-visible')))
+    const snapshot = JSON.parse(fs.readFileSync(seed, 'utf8'))
+    if (snapshot.v !== 1 || snapshot.nodes?.length !== 2000) throw new Error('The all-visible fixture must contain 2000 real persisted nodes')
+    const key = 'aether.work.canvas.v1:' + JSON.stringify(['remote:' + origin, sessionId])
+    fs.mkdirSync(path.join(profile, 'canvas-boards'), { recursive: true })
+    fs.writeFileSync(path.join(profile, 'canvas-boards', `${hash(key)}.json`), JSON.stringify(snapshot))
+  }
   const { _electron: electron } = await import('@playwright/test')
   const navigationEvents = []
   launchSequence += 1
@@ -474,6 +715,7 @@ async function launchApp() {
         report.mediaProxyEvents.push({ ...mediaEventContext(), message: line.replace(/aether-media:\/\/asset\/[a-zA-Z0-9_-]+/g, 'aether-media://asset/<redacted>').slice(0, 3000) })
       }
       if (line.includes('[media-scale-main]') || line.includes('[media-scale-renderer]')) {
+        if (line.includes('[media-scale-main]')) recordCanvasWrite(line)
         report.mainBridgeEvents ??= []
         report.mainBridgeEvents.push({ ...mediaEventContext(), message: line.slice(0, 3000) })
       }
@@ -597,7 +839,7 @@ async function finishRenderTrace(trace) {
     const names = /^(RunTask|ThreadControllerImpl::RunTask|ActivateLayerTree|BeginFrame|BeginMainThreadFrame|DrawFrame|DropFrame|RequestMainThreadFrame|NeedsBeginFrameChanged|Animation|FunctionCall|EventDispatch|UpdateLayoutTree|Layout|Paint|RasterTask|CompositeLayers|Commit|HitTest|ScheduleStyleRecalculation|FireAnimationFrame|RequestAnimationFrame|CancelAnimationFrame|SetLayerTreeHostSinkNeedsBeginFrame)$/
     const timeline = events.filter(event => names.test(event.name) && event.dur && event.dur >= 100)
       .map(event => ({ name: event.name, category: event.cat, pid: event.pid, tid: event.tid, startUs: event.ts, durationUs: event.dur, args: event.args }))
-    const pathName = path.join(fixture, `logs/trace-${trace.name}.json`)
+    const pathName = path.join(fixture, `logs/trace-${trace.name}${args.has('trace-tag') ? '-' + args.get('trace-tag') : ''}.json`)
     json(pathName, { timeOrigin: trace.timeOrigin, events: timeline })
     // These trace categories do not include network events. Retain the raw
     // rendering trace so task nesting and native-call arguments can be checked.
@@ -646,7 +888,21 @@ async function finishPhase(name, started, details) {
     const connected = await page.evaluate(() => ({ elements: document.getElementsByTagName('*').length, images: document.images.length, videos: document.querySelectorAll('video').length, audios: document.querySelectorAll('audio').length, canvasNodes: document.querySelectorAll('[data-canvas-node]').length }))
     const processes = await app.evaluate(({ app }) => app.getAppMetrics().map(item => ({ type: item.type, pid: item.pid, memory: item.memory })))
     const phase = { name, elapsedMs: performance.now() - started, timeOrigin: sampling.timeOrigin, rafIntervals: summary(sampling.frames.map(frame => frame.duration)), rafOutliers: sampling.frames.filter(frame => frame.duration > 34), pointerEvents: sampling.events, boardWrites: sampling.boardWrites, longTasks: sampling.supported ? { ...summary(sampling.tasks.map(task => task.duration)), totalMs: sampling.tasks.reduce((a, b) => a + b.duration, 0), entries: sampling.tasks } : null, details, jsHeapUsedBytes: metrics.find(item => item.name === 'JSHeapUsedSize')?.value ?? null, jsHeapTotalBytes: metrics.find(item => item.name === 'JSHeapTotalSize')?.value ?? null, dom, connected, processes, processMemoryUnit: 'KiB', note: 'rAF gaps are scheduling proxies, not FPS/INP. No forced GC.' }
-    report.phases.push(phase); save(); console.log(JSON.stringify({ phase: name, elapsedMs: phase.elapsedMs, details })); return phase
+    if (name.endsWith('-canvas-multi-drag')) {
+      // CDP/trace startup and fixture hit-testing may precede the first move.
+      // Preserve that raw window, but report actual pointer travel separately.
+      const first = sampling.events.find(event => event.type === 'pointermove')?.at
+      const last = sampling.events.at(-1)?.at
+      if (first !== undefined && last !== undefined) {
+        const within = at => at >= first && at <= last
+        const frames = sampling.frames.filter(frame => frame.endTime >= first && frame.startTime <= last)
+        const tasks = sampling.tasks.filter(task => within(task.startTime))
+        phase.pointerTravel = { firstPointerMoveAt: first, lastPointerEventAt: last,
+          rafIntervals: summary(frames.map(frame => frame.duration)), rafOutliers: frames.filter(frame => frame.duration > 34),
+          longTasks: sampling.supported ? { ...summary(tasks.map(task => task.duration)), totalMs: tasks.reduce((total, task) => total + task.duration, 0), entries: tasks } : null }
+      }
+    }
+    report.phases.push(phase); save(); console.log(JSON.stringify({ phase: name, elapsedMs: phase.elapsedMs, details, pointerTravel: phase.pointerTravel })); return phase
   } finally { await cdp.detach() }
 }
 async function closeMenus() {
@@ -664,6 +920,10 @@ async function showWorkspace(name) {
   if (await tab.count()) {
     await tab.click()
     await page.waitForFunction(label => document.querySelector('[role="tablist"][aria-label="已打开的工作区"] [role="tab"][aria-selected="true"]')?.textContent === label, label)
+    if (await page.locator('.work-mobile-tabs').isVisible()) {
+      const pane = page.locator('.work-mobile-tabs').getByRole('button', { name: '工作区', exact: true })
+      if (await pane.getAttribute('aria-pressed') !== 'true') await pane.click()
+    }
     return
   }
   const more = page.getByRole('button', { name: '更多工作区', exact: true })
@@ -983,9 +1243,25 @@ async function storedBoard() {
     return { key, board: JSON.parse(result.serialized) }
   }, { source: 'remote:' + origin, sessionId })
 }
+async function canvasMountedOffscreen() {
+  return page.evaluate(() => {
+    const viewport = document.querySelector('[data-testid="ai-canvas-viewport"]')?.getBoundingClientRect()
+    if (!viewport) throw new Error('Canvas viewport unavailable during windowing validation')
+    const overscan = 300
+    return [...document.querySelectorAll('[data-canvas-node]')].filter(card => {
+      const rect = card.getBoundingClientRect()
+      return rect.right <= viewport.left - overscan || rect.left >= viewport.right + overscan ||
+        rect.bottom <= viewport.top - overscan || rect.top >= viewport.bottom + overscan
+    }).map(card => ({ id: card.getAttribute('data-node-id'), focused: card.contains(document.activeElement) }))
+  })
+}
 async function measureCanvasInteractions(cache, sample) {
   await showWorkspace('AI 画布')
   const viewportElement = page.getByTestId('ai-canvas-viewport')
+  if (args.has('canvas-all-visible')) {
+    await page.getByRole('separator', { name: '调整对话与工作区宽度', exact: true }).focus()
+    for (let index = 0; index < 15; index++) await page.keyboard.press('ArrowLeft')
+  }
   await viewportElement.focus()
   await page.keyboard.press('Control+a')
   await page.keyboard.press('Escape')
@@ -994,27 +1270,78 @@ async function measureCanvasInteractions(cache, sample) {
   await viewportElement.focus()
   const before = await storedBoard()
   const count = before.board.nodes.length
-  const cards = page.locator('[data-canvas-node="image"]')
+  await page.waitForFunction(expected => document.querySelectorAll('[data-canvas-node]').length === expected, count, { timeout: 30000 })
+  const fittedCamera = await page.locator('.session-canvas__world').evaluate(world => {
+    const matrix = new DOMMatrix(getComputedStyle(world).transform)
+    return { x: matrix.e, y: matrix.f, zoom: matrix.a }
+  })
+  const viewport = await viewportElement.boundingBox()
+  if (args.has('canvas-all-visible')) {
+    const mounted = await page.locator('[data-canvas-node]').count()
+    if (mounted !== count) throw new Error(`All-visible canvas precondition failed: ${JSON.stringify({ mounted, count, viewport, fittedCamera })}`)
+    report.notes.push('--canvas-all-visible seeds the isolated profile from the supplied real persisted canvas snapshot before each launch, fixes the workspace ratio through the accessible divider, and requires all 2000 cards after Fit all. This is a diagnostic A/B fixture, not a clean performance baseline; production source and normal user persistence behavior are unchanged.')
+  }
   await page.keyboard.press('Control+a')
   await page.waitForFunction(expected => document.querySelector('[data-testid="canvas-selection-count"]')?.textContent === `已选 ${expected} 项`, count)
   const mountedAfterSelect = await page.locator('[data-canvas-node]').count()
-  if (mountedAfterSelect < 1 || mountedAfterSelect >= count) throw new Error(`Multi-selection bypassed canvas windowing: ${mountedAfterSelect}/${count}`)
-  const anchor = cards.first(), rect = await anchor.boundingBox()
-  if (!rect) throw new Error('The multi-selection anchor has no real hit box')
+  const offscreenAfterSelect = await canvasMountedOffscreen()
+  if (!mountedAfterSelect || offscreenAfterSelect.length) throw new Error(`Multi-selection mounted offscreen canvas cards: ${JSON.stringify({ mountedAfterSelect, count, offscreenAfterSelect })}`)
+  const hit = await page.evaluate(() => {
+    const viewport = document.querySelector('[data-testid="ai-canvas-viewport"]')?.getBoundingClientRect()
+    if (!viewport) return null
+    let best = null
+    for (let row = 1; row <= 16; row++) for (let column = 1; column <= 20; column++) {
+      const x = viewport.left + viewport.width * column / 21
+      const y = viewport.top + viewport.height * row / 17
+      const target = document.elementFromPoint(x, y)
+      const card = target?.closest('[data-canvas-node="image"]')
+      if (!card || target.closest('button,textarea,input,select,a[href],[contenteditable="true"],[data-canvas-interactive]')) continue
+      const rect = card.getBoundingClientRect()
+      const area = (Math.min(rect.right, viewport.right) - Math.max(rect.left, viewport.left)) *
+        (Math.min(rect.bottom, viewport.bottom) - Math.max(rect.top, viewport.top))
+      if (area > 0 && (!best || area > best.area)) best = { id: card.getAttribute('data-node-id'), x, y, area }
+    }
+    return best
+  })
+  if (!hit) throw new Error('No actual image hit point is available for the multi-drag')
   const dx = 40, dy = 24
+  if (args.has('drag-lod0-overview')) await page.evaluate(setupCanvasOverview, before)
+  await page.mouse.move(hit.x, hit.y)
+  await page.mouse.down()
   await startSampling()
   const dragStarted = performance.now()
-  await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
-  await page.mouse.down()
   const dragProfile = await startCpuProfile(`${cache}-${sample}-canvas-drag`)
-  await page.mouse.move(rect.x + rect.width / 2 + dx, rect.y + rect.height / 2 + dy, { steps: 16 })
+  const dragTrace = args.has('render-trace') ? await startRenderTrace(`${cache}-${sample}-canvas-multi-drag`) : null
+  await page.mouse.move(hit.x + dx, hit.y + dy, { steps: 16 })
+  await page.locator('.session-canvas__viewport.is-dragging').waitFor({ timeout: 3000 })
   const mountedDuringDrag = await page.locator('[data-canvas-node]').count()
-  if (mountedDuringDrag < 1 || mountedDuringDrag >= count) throw new Error(`Multi-drag bypassed canvas windowing: ${mountedDuringDrag}/${count}`)
+  const offscreenDuringDrag = await canvasMountedOffscreen()
+  if (!mountedDuringDrag || offscreenDuringDrag.length) throw new Error(`Multi-drag mounted offscreen canvas cards: ${JSON.stringify({ mountedDuringDrag, count, offscreenDuringDrag })}`)
+  const dragSavedAfter = Date.now()
+  const durableWrite = args.has('bridge-timing') && !args.has('skip-drag-save') ? waitForCanvasWrite(
+    dragSavedAfter,
+    Math.floor(JSON.stringify(before.board).length * 0.95)
+  ) : null
   await page.mouse.up()
+  const overview = args.has('drag-lod0-overview') ? await page.evaluate(expected => {
+    const state = window.__mediaScaleCanvasOverviewState
+    return {
+      paintedNodes: state?.maxPaintedNodes ?? 0,
+      realCardsRetained: document.querySelectorAll('[data-canvas-node]').length,
+      canvasHiddenAfterSettlement: state?.canvas.hidden,
+      worldVisibilityAfterSettlement: state?.world.style.visibility || 'visible',
+      expectedNodes: expected
+    }
+  }, count) : null
+  if (overview && (overview.paintedNodes !== count || overview.realCardsRetained !== count || !overview.canvasHiddenAfterSettlement || overview.worldVisibilityAfterSettlement !== 'visible')) {
+    throw new Error(`Canvas LOD0 overview did not preserve and restore the full drag: ${JSON.stringify(overview)}`)
+  }
+  await finishRenderTrace(dragTrace)
   await finishCpuProfile(dragProfile)
   await finishPhase(`${cache}-${sample}-canvas-multi-drag`, dragStarted, {
     draggedNodes: count, mountedAfterSelect, mountedDuringDrag,
-    note: 'Pointer interaction only. Persistence is measured separately below.'
+    note: 'Pointer interaction only. Persistence is measured separately below.',
+    ...(overview ? { overview } : {})
   })
   await page.locator('.session-canvas__world').waitFor({ state: 'visible' })
   await startSampling()
@@ -1022,38 +1349,59 @@ async function measureCanvasInteractions(cache, sample) {
   const persistenceProfile = await startCpuProfile(`${cache}-${sample}-canvas-drag-persistence`)
   const persistenceTrace = await startRenderTrace(`${cache}-${sample}-canvas-drag-persistence`)
   const zoom = await page.locator('.session-canvas__world').evaluate(world => new DOMMatrix(getComputedStyle(world).transform).a)
-  await page.waitForFunction(async ({ source, sessionId, original, dx, dy, zoom }) => {
-    const key = 'aether.work.canvas.v1:' + JSON.stringify([source, sessionId])
-    const result = await window.aether.canvasBoard.read(key, localStorage.getItem(key))
-    if (!result.serialized) return false
-    const nodes = new Map(JSON.parse(result.serialized).nodes.map(node => [node.id, node]))
-    return original.every(node => {
-      const moved = nodes.get(node.id)
-      return moved && Math.abs(moved.x - node.x - dx / zoom) < 0.5 && Math.abs(moved.y - node.y - dy / zoom) < 0.5
-    })
-  }, { source: 'remote:' + origin, sessionId, original: before.board.nodes, dx, dy, zoom }, { timeout: 8000 }).catch(async error => {
-    const after = await storedBoard()
-    const original = new Map(before.board.nodes.map(node => [node.id, node]))
-    report.dragDiagnostic = {
-      expectedDelta: { x: dx / zoom, y: dy / zoom }, zoom,
-      positions: after.board.nodes.map(node => ({ id: node.id, before: { x: original.get(node.id).x, y: original.get(node.id).y }, after: { x: node.x, y: node.y } })),
-      dom: await page.evaluate(() => ({
-        selection: document.querySelector('[data-testid="canvas-selection-count"]')?.textContent,
-        world: document.querySelector('.session-canvas__world')?.getAttribute('style'),
-        saveError: document.querySelector('.session-canvas__save-error')?.textContent,
-        cards: [...document.querySelectorAll('[data-canvas-node="image"]')].map(node => ({ id: node.getAttribute('data-node-id'), style: node.getAttribute('style'), selected: node.getAttribute('aria-selected') }))
-      }))
-    }
-    save()
-    throw new Error(`Canvas drag persistence mismatch: ${JSON.stringify(report.dragDiagnostic)}`, { cause: error })
-  })
+  const key = before.key
+  // Reading an IPC snapshot serializes it in the isolated world. Do that only
+  // after stopping rAF sampling, otherwise verification can manufacture a gap.
+  const durable = durableWrite ? await durableWrite : null
+  if (args.has('skip-drag-save') || !args.has('bridge-timing')) await page.waitForTimeout(650)
   await finishCpuProfile(persistenceProfile)
   await finishRenderTrace(persistenceTrace)
   await finishPhase(`${cache}-${sample}-canvas-drag-persistence`, persistenceStarted, {
     draggedNodes: count, mountedAfterSelect, mountedDuringDrag,
-    persistedDelta: { x: dx / zoom, y: dy / zoom }, allPersistedPositionsVerified: true,
-    note: 'Asynchronous snapshot persistence and its complete 2000-node verification, not pointer-move frame performance.'
+    persistedDelta: { x: dx / zoom, y: dy / zoom },
+    ...(durable ? { durableWrite: durable } : {}),
+    persistenceVerifiedOutsideSampling: true,
+    note: durableWrite
+      ? 'Sampling ends before full snapshot readback. The instrumented main-process durable event confirms a complete snapshot write; all positions are then verified outside sampling.'
+      : args.has('skip-drag-save')
+        ? 'Fixed 650ms observation window, not a save-duration measurement. Full snapshot readback happens outside sampling; the control deliberately retains previous on-disk positions.'
+        : 'Fixed 650ms observation window without bridge injection or polling, not a save-duration measurement. All persisted positions are verified after sampling ends.'
   })
+  const after = await storedBoard()
+  if (args.has('skip-drag-save')) {
+    const unchanged = before.board.nodes.every((node, index) => {
+      const next = after.board.nodes[index]
+      return next?.id === node.id && next.x === node.x && next.y === node.y
+    })
+    if (!unchanged) throw new Error('The no-save control unexpectedly changed persisted positions')
+    const phase = report.phases.find(phase => phase.name === `${cache}-${sample}-canvas-drag-persistence`)
+    phase.details.previousDiskPositionsVerifiedUnchangedOutsideSampling = true
+    report.notes.push('The no-save control deliberately retains the previous on-disk positions; its drag commit is not a persistence success.')
+  } else {
+    const nodes = new Map(after.board.nodes.map(node => [node.id, node]))
+    const valid = before.board.nodes.every(node => {
+      const next = nodes.get(node.id)
+      return next && Math.abs(next.x - node.x - dx / zoom) < 0.5 && Math.abs(next.y - node.y - dy / zoom) < 0.5
+    })
+    if (!valid) {
+      const original = new Map(before.board.nodes.map(node => [node.id, node]))
+      report.dragDiagnostic = {
+        expectedDelta: { x: dx / zoom, y: dy / zoom }, zoom,
+        positions: after.board.nodes.map(node => ({ id: node.id, before: { x: original.get(node.id).x, y: original.get(node.id).y }, after: { x: node.x, y: node.y } })),
+        dom: await page.evaluate(() => ({
+          selection: document.querySelector('[data-testid="canvas-selection-count"]')?.textContent,
+          world: document.querySelector('.session-canvas__world')?.getAttribute('style'),
+          saveError: document.querySelector('.session-canvas__save-error')?.textContent,
+          cards: [...document.querySelectorAll('[data-canvas-node="image"]')].map(node => ({ id: node.getAttribute('data-node-id'), style: node.getAttribute('style'), selected: node.getAttribute('aria-selected') }))
+        }))
+      }
+      save()
+      throw new Error(`Canvas drag persistence mismatch: ${JSON.stringify(report.dragDiagnostic)}`)
+    }
+    const phase = report.phases.find(phase => phase.name === `${cache}-${sample}-canvas-drag-persistence`)
+    phase.details.allPersistedPositionsVerifiedOutsideSampling = true
+  }
+  save()
   if (args.has('bridge-timing')) await measureCanvasBridgeWrite(cache, sample)
   await page.keyboard.press('Escape')
   await viewportElement.focus()
@@ -1467,7 +1815,7 @@ async function measure(cache, sample) {
   )
   await finishPhase(`${cache}-${sample}-complete-canvas-recovery`, recoveryStarted, { capacity, persistedCanvasNodes: restoredCanvasNodes, mountedCanvasNodes, requestedCanvasNodes: requested.canvasNodes, publicationNodes: recoveryPlan.imageNodes, paddingNotes: recoveryPlan.paddingNotes, note: 'Historical publications are progressively restored after the first visible image.' })
   if (!capacity.passed) throw new Error(`Canvas recovery validation failed: ${JSON.stringify(capacity)}`)
-  if (requested.generatedMedia && !args.has('media-restore-only')) {
+  if (requested.generatedMedia && !args.has('media-restore-only') && !args.has('canvas-only')) {
     await startSampling()
     await verifyCanvasMediaPlayback(cache, sample)
   }

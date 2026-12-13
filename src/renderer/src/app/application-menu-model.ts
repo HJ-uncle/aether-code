@@ -34,7 +34,6 @@ export function buildApplicationMenu({ application, settings, updateSettings, en
   const task = application?.task ?? null
   const taskItems: MenuItem[] = [
     external('my-work', '我的工作', !application, () => application!.onPage('home')),
-    external('search-task', '搜索任务', !application, () => application!.onSearchTasks()),
     external('archived-task', '查看已归档任务', !application, () => application!.onShowArchivedTasks()),
     ...(task ? [
       external('conversation-selection', application!.conversationSelected ? '退出选择对话' : '选择对话', application?.page !== 'home', () => application!.onSelectConversation(), true),

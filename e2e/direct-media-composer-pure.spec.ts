@@ -5,6 +5,9 @@ import { DIRECT_MEDIA_OPERATIONS } from '../src/shared/direct-media-contract'
 import {
   directMediaFromDraft,
   mediaTurnDraftFromDirectMedia,
+  mediaTurnDraftForHistory,
+  mediaTurnDraftFromOverrides,
+  mediaTurnOverridesFromDraft,
   mediaTurnDraftIssue,
   retainMediaTurnPrimary,
   selectedMediaTurnModels,
@@ -74,6 +77,26 @@ test('direct retry restores only the frozen request, including numeric TTS speed
   })
   expect(directMediaFromDraft(mediaTurnDraftFromDirectMedia(original), original)).toEqual(original)
   expect(directMediaFromDraft({ audioMusic: { connectionId: 'another', values: { duration: '60s' } } }, original)).toEqual({ ...original, params: {} })
+})
+
+test('image history restores only the frozen turn values and accepts their original connection', () => {
+  const original = { version: 1 as const, image: { connectionId: 'image-main', aspectRatio: '9:16', size: '1152x2048', quality: 'high' } }
+  const draft = mediaTurnDraftFromOverrides(original)
+  expect(draft).toEqual({ image: { connectionId: 'image-main', values: { aspectRatio: '9:16', size: '1152x2048', quality: 'high' } } })
+  expect(mediaTurnOverridesFromDraft(draft)).toEqual(original)
+  expect(mediaTurnDraftFromOverrides(undefined)).toBeUndefined()
+  expect(mediaTurnDraftForHistory(null, original, videoDraft)).toEqual(draft)
+  expect(mediaTurnDraftForHistory(null, null, videoDraft)).toBeUndefined()
+  expect(mediaTurnDraftForHistory(undefined, undefined, videoDraft)).toBe(videoDraft)
+})
+
+test('history recovery chooses a real direct request without mixing ordinary image overrides', () => {
+  const direct = request(music, 'audioMusic')
+  expect(mediaTurnDraftForHistory({ ...direct, params: { duration: '30s' } }, {
+    version: 1, image: { connectionId: 'image-main', size: '1024x1024' }
+  })).toEqual({ audioMusic: { connectionId: music.id, values: { duration: '30s' } } })
+  expect(mediaTurnDraftForHistory(direct, undefined, videoDraft)).toBeUndefined()
+  expect(mediaTurnDraftForHistory(null, null, videoDraft)).toBeUndefined()
 })
 
 test('direct primary retains only its matching draft and requires enabled selection', () => {

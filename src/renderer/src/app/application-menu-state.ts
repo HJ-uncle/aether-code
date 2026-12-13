@@ -29,7 +29,6 @@ export interface ApplicationMenuState {
   onConversation: () => void
   onToggleNavigation: () => void
   onSelectConversation: () => void
-  onSearchTasks: () => void
   onProjectSearch: () => void
   onShowArchivedTasks: () => void
   onShowArchivedProjects: () => void

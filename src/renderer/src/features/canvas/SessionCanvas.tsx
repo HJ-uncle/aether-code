@@ -1027,13 +1027,14 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const pending = useRef<Preview | null>(null), draw = useRef<(next: Preview | null) => void>(() => {})
   const gesture = useRef<Gesture | null>(null), [dragging, setDragging] = useState(false)
   const [wheelMoving, setWheelMoving] = useState(false), wheelTimer = useRef<number | undefined>(undefined)
+  const [cameraMoving, setCameraMoving] = useState(false)
   const [draggedIds, setDraggedIds] = useState<ReadonlySet<string>>(new Set())
   const frame = useRef<number | undefined>(undefined), commitTimer = useRef<number | undefined>(undefined)
   const focusNewNote = useRef(false), suppressDoubleClick = useRef(0), suppressFocusSelect = useRef(false)
   const [undoBoard, setUndoBoard] = useState<CanvasBoard | null>(null)
   const [previousBoard, setPreviousBoard] = useState(board)
   if (previousBoard !== board) {
-    setPreviousBoard(board); setCardViews(new Map()); setDragging(false); setDraggedIds(new Set()); setWheelMoving(false); setUndoBoard(null); setMenu(null); setShortcutsOpen(false); setExpandedId(null); setPendingWorkflowImport(null); setToolMode('pan'); setSpaceHeld(false); setWorkflowOpen(false); setWorkflowMounted(false); setMediaMeta({})
+    setPreviousBoard(board); setCardViews(new Map()); setDragging(false); setDraggedIds(new Set()); setWheelMoving(false); setCameraMoving(false); setUndoBoard(null); setMenu(null); setShortcutsOpen(false); setExpandedId(null); setPendingWorkflowImport(null); setToolMode('pan'); setSpaceHeld(false); setWorkflowOpen(false); setWorkflowMounted(false); setMediaMeta({})
   }
   const activeMedia = openedMedia?.board === board && openedMedia.source === source && mediaReady
     ? state.nodes.find((node): node is CanvasMedia => node.kind === 'media' && node.id === openedMedia.id) : undefined
@@ -1140,7 +1141,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       if (active?.capture.hasPointerCapture(active.id)) active.capture.releasePointerCapture(active.id)
       settle(true, updateView)
       board.flush(updateView)
-      if (updateView) { setDragging(false); setDraggedIds(new Set()) }
+      if (updateView) { setDragging(false); setDraggedIds(new Set()); setCameraMoving(false) }
     }
     const pageHide = (): void => finish(true)
     const visibility = (): void => { if (document.visibilityState === 'hidden') finish(true) }
@@ -1326,7 +1327,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     if (!g || g.id !== event.pointerId) return
     const dx = event.clientX - g.start.x, dy = event.clientY - g.start.y
     if (!g.moved && Math.hypot(dx, dy) < 3) return
-    if (!g.moved) { g.moved = true; setDragging(true); if (g.kind === 'nodes') setDraggedIds(new Set(g.origins.keys())) }
+    if (!g.moved) { g.moved = true; setDragging(true); if (g.kind === 'nodes') setDraggedIds(new Set(g.origins.keys())); if (g.kind === 'pan') setCameraMoving(true) }
     if (g.kind === 'nodes') {
       paint({
         board, kind: 'nodes',
@@ -1354,7 +1355,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       else if (g.kind !== 'nodes' && g.primary && !g.additive) board.select(null)
     }
     if (g.moved) suppressDoubleClick.current = performance.now() + 350
-    settle(!cancel || document.visibilityState === 'hidden'); setDragging(false); setDraggedIds(new Set())
+    settle(!cancel || document.visibilityState === 'hidden'); setDragging(false); setDraggedIds(new Set()); setCameraMoving(false)
   }
   const keys = (event: KeyboardEvent<HTMLElement>): void => {
     const el = event.target
@@ -1493,14 +1494,14 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       if (
         (cardViews.get(edge.from.id)?.visibility ?? 0) > 0 ||
         (cardViews.get(edge.to.id)?.visibility ?? 0) > 0 ||
-        selectedSet.has(edge.from.id) ||
-        selectedSet.has(edge.to.id)
+        // A marquee may select thousands of cards; only a single selection retains offscreen links.
+        !multiSelected && (selectedSet.has(edge.from.id) || selectedSet.has(edge.to.id))
       ) {
         clipped.push(edge)
       }
     }
     return clipped
-  }, [links, state.camera, size, cardViews, selectedSet])
+  }, [links, state.camera, size, cardViews, selectedSet, multiSelected])
   const geometry = useMemo(() => {
     const nodes = new Map(state.nodes.map(node => [node.id, node]))
     const incident = new Map<string, typeof links>()
@@ -1589,7 +1590,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     expanded: expandedId === node.id
   }))
   return <section ref={canvasRoot} className="session-canvas" aria-label="AI 画布" onKeyDown={keys} onKeyUp={event => { if (event.code === 'Space' || event.key === ' ') setSpaceHeld(false) }}>
-    <div ref={viewport} className={`session-canvas__viewport${dragging ? ' is-dragging' : ''}${selectModeActive ? ' is-select-mode' : ''}`} data-testid="ai-canvas-viewport" tabIndex={0} aria-label="画布工作区"
+    <div ref={viewport} className={`session-canvas__viewport${dragging ? ' is-dragging' : ''}${cameraMoving || wheelMoving ? ' is-camera-moving' : ''}${selectModeActive ? ' is-select-mode' : ''}`} data-testid="ai-canvas-viewport" tabIndex={0} aria-label="画布工作区"
       onPointerDown={start} onPointerMove={move} onPointerUp={e => end(e, false)} onPointerCancel={e => end(e, true)} onLostPointerCapture={e => end(e, true)}
       onDoubleClick={event => {
         const target = event.target

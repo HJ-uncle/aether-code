@@ -539,7 +539,6 @@ test.describe.serial('Git 面板紧凑布局', () => {
       { name: 'document-page', html: '<div class="document-preview__toolbar"><input type="number" data-focus-field></div>' },
       { name: 'mention-search', html: '<div class="mention-ref-picker"><input class="mention-ref-picker__search ui-input ui-input--compact" data-focus-field></div>' },
       { name: 'artifacts-search', html: '<div class="work-session-artifacts"><div class="work-session-artifacts__search"><input class="ui-input ui-input--compact" data-focus-field></div></div>' },
-      { name: 'work-search', html: '<div class="work-search ui-input-shell ui-input-shell--compact" data-focus-owner><input class="ui-input-field" data-focus-field></div>' },
       { name: 'workspace-filter', innerButton: true, html: '<div class="work-workspace-panel__filter-wrap ui-input-shell ui-input-shell--compact" data-focus-owner><input class="ui-input-field" data-focus-field><button type="button" data-inner-button>清除</button></div>' },
       { name: 'workspace-search', innerButton: true, html: '<div class="work-workspace-panel"><div class="search-view__field ui-input-shell ui-input-shell--compact" data-focus-owner><input class="search-view__input ui-input-field" data-focus-field><button class="search-view__btn" type="button" data-inner-button>正则</button></div></div>' },
       { name: 'workspace-search-filter', html: '<div class="work-workspace-panel"><input class="search-view__filter-input ui-input ui-input--compact" data-focus-field></div>' },

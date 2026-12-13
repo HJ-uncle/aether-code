@@ -14,7 +14,8 @@ export function recoverSessionTurn(messages: readonly ChatMessage[], assistantId
   const draft = editableHistoryDraft(user.content)
   const attachments = [...(user.attachments ?? [])]
   const directMedia = user.run?.requestConfig?.directMedia ?? assistant.run?.requestConfig?.directMedia
+  const mediaTurnOverrides = user.run?.requestConfig?.mediaTurnOverrides ?? assistant.run?.requestConfig?.mediaTurnOverrides
   return draft.text.trim() || attachments.length || user.imageEditBase !== undefined
     ? { ...draft, content: user.content, attachments, status: assistant.status,
-      ...(user.imageEditBase !== undefined ? { imageEditBase: user.imageEditBase } : {}), directMedia } : null
+      ...(user.imageEditBase !== undefined ? { imageEditBase: user.imageEditBase } : {}), directMedia, mediaTurnOverrides } : null
 }

@@ -51,9 +51,11 @@ const box = async (element: Locator): Promise<Bounds> => {
 export async function canvasLayout(p: Page, ids: string[]): Promise<Point[]> {
   const rectangles = await Promise.all(ids.map((id) => box(tile(p, id)))),
     first = rectangles[0]
+  // Image cards settle to their decoded aspect ratio after reopening. Camera stability is
+  // checked separately; normalizing by the first card width would report that size change as motion.
   return rectangles.map((rect) => ({
-    x: (rect.x - first.x) / first.width,
-    y: (rect.y - first.y) / first.width
+    x: rect.x - first.x,
+    y: rect.y - first.y
   }))
 }
 export async function compareLayout(p: Page, ids: string[], saved: Point[]): Promise<void> {
@@ -123,13 +125,30 @@ export async function tryBoardGestures(p: Page, first: string, second: string): 
     }
     throw Error('The image card has no draggable surface.')
   })
-  await mouseDrag(p, dragPoint, 34, 28)
+  await p.mouse.move(dragPoint.x, dragPoint.y)
+  await p.mouse.down()
+  await p.mouse.move(dragPoint.x + 34, dragPoint.y + 28, { steps: 8 })
+  const world = surface.locator('.session-canvas__world')
+  await expect(surface).toHaveClass(/is-dragging/)
+  await expect(surface).not.toHaveClass(/is-camera-moving/)
+  await expect(world).toHaveCSS('will-change', 'auto')
+  await p.mouse.up()
+  await expect(surface).not.toHaveClass(/is-dragging/)
   await expect.poll(async () => (await box(a)).x - pa.x).toBeGreaterThan(18)
   await expect.poll(async () => (await box(a)).y - pa.y).toBeGreaterThan(12)
   expect(Math.abs((await box(b)).x - pb.x)).toBeLessThan(3)
   const beforePan = [await box(a), await box(b)],
     empty = await blankPoint(surface)
-  await mouseDrag(p, empty, 32, 24)
+  await p.mouse.move(empty.x, empty.y)
+  await p.mouse.down()
+  await p.mouse.move(empty.x + 32, empty.y + 24, { steps: 8 })
+  await expect(surface).toHaveClass(/is-dragging/)
+  await expect(surface).toHaveClass(/is-camera-moving/)
+  await expect(world).toHaveCSS('will-change', 'transform')
+  await p.mouse.up()
+  await expect(surface).not.toHaveClass(/is-dragging/)
+  await expect(surface).not.toHaveClass(/is-camera-moving/)
+  await expect(world).toHaveCSS('will-change', 'auto')
   for (const [i, node] of [a, b].entries()) {
     await expect.poll(async () => (await box(node)).x - beforePan[i].x).toBeGreaterThan(15)
     await expect.poll(async () => (await box(node)).y - beforePan[i].y).toBeGreaterThan(10)
@@ -157,9 +176,11 @@ export async function tryBoardGestures(p: Page, first: string, second: string): 
 }
 
 // A custom pan and zoom must survive remount/restart; auto-fitting the same nodes is not equivalent.
+// Notes retain their authored dimensions, unlike image cards measured from decoded thumbnails.
 async function observedCamera(p: Page, id: string): Promise<Camera> {
   const [r, frame] = await Promise.all([box(tile(p, id)), box(viewport(p))])
-  return { x: r.x - frame.x, y: r.y - frame.y, width: r.width }
+  const transform = await viewport(p).locator('.session-canvas__world').evaluate(el => new DOMMatrix(getComputedStyle(el).transform).a)
+  return { x: r.x - frame.x, y: r.y - frame.y, width: 240 * transform }
 }
 export async function chooseCameraToRestore(p: Page, id: string): Promise<Camera> {
   const before = await observedCamera(p, id)

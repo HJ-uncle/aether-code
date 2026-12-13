@@ -1,5 +1,5 @@
 /** Real Electron + authenticated owned engine: Work home draft/template
- * retention, recent-task filters and search, true multipart upload + Enter
+ * retention, sidebar history instead of a duplicate home list, true multipart upload + Enter
  * delivery, removal of the duplicate run-list entry, retained session navigation,
  * workspace ownership, per-turn media drafts, responsive layouts and session titles. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
@@ -336,9 +336,6 @@ async function taskAction(name: string): Promise<void> {
   await taskHeading().getByRole('button', { name: '任务更多操作', exact: true }).click()
   await page.getByRole('menuitem', { name, exact: true }).click()
 }
-const recent = (): Locator => home().locator('.work-recent')
-const taskRows = (): Locator => recent().locator('.work-task-row')
-const taskSearch = (): Locator => recent().getByRole('searchbox', { name: '搜索 Work 任务', exact: true })
 async function savedHome(key = storageKey): Promise<SessionState> {
   return page.evaluate(key => { window.dispatchEvent(new Event('blur')); return JSON.parse(localStorage.getItem(key) ?? '{}') as SessionState }, key)
 }
@@ -455,12 +452,11 @@ test.describe.serial('Work 首页', () => {
     if (page && !page.isClosed()) {
       if (await home().count()) {
         const layoutPath = info.outputPath('home-layout.json')
-        writeFileSync(layoutPath, JSON.stringify(await home().evaluate(element => {
-        const toolbar = element.querySelector('.work-recent__toolbar')
-        return { home: element.getBoundingClientRect().toJSON(), toolbar: toolbar?.getBoundingClientRect().toJSON(),
-          scrollTop: element.scrollTop, scrollHeight: element.scrollHeight, clientHeight: element.clientHeight,
-          overflowY: getComputedStyle(element).overflowY, paddingTop: getComputedStyle(element).paddingTop }
-        }), null, 2))
+        writeFileSync(layoutPath, JSON.stringify(await home().evaluate(element => ({
+          home: element.getBoundingClientRect().toJSON(), scrollTop: element.scrollTop,
+          scrollHeight: element.scrollHeight, clientHeight: element.clientHeight,
+          overflowY: getComputedStyle(element).overflowY, paddingTop: getComputedStyle(element).paddingTop
+        })), null, 2))
         await info.attach('home-layout', { path: layoutPath, contentType: 'application/json' })
       }
       const path = info.outputPath('work-home.png'); await page.screenshot({ path }); await info.attach('work-home', { path, contentType: 'image/png' })
@@ -479,9 +475,7 @@ test.describe.serial('Work 首页', () => {
     }
   })
 
-  test('移除运行列表专项：侧栏与最近任务保留运行状态和会话切换', async () => {
-    const sidebarRow = (id: string): Locator => page.locator(`.work-sidebar__task-row[data-task-id="${id}"]`)
-    const recentRow = (id: string): Locator => recent().locator(`.work-task-row[data-task-id="${id}"]`)
+  test('移除运行列表专项：侧栏保留运行状态和会话切换', async () => {
     const noRunList = async (): Promise<void> => {
       await expect(page.locator('[class*="work-run-list"]')).toHaveCount(0)
       await expect(page.getByRole('button', { name: /^查看运行列表/ })).toHaveCount(0)
@@ -500,24 +494,16 @@ test.describe.serial('Work 首页', () => {
       await noRunList()
     }
     await noRunList()
-    await expect(sidebarRow(tasks[0].id).getByRole('img', { name: '运行中', exact: true })).toBeVisible()
-    await expect(sidebarRow(tasks[1].id).getByRole('img', { name: '待处理', exact: true })).toBeVisible()
-    await expect(recentRow(tasks[0].id).locator('.work-status')).toHaveText('进行中')
-    await expect(recentRow(tasks[1].id).locator('.work-status')).toHaveText('待处理')
+    await expect(sidebarTask(tasks[0].id).getByRole('img', { name: '运行中', exact: true })).toBeVisible()
+    await expect(sidebarTask(tasks[1].id).getByRole('img', { name: '待处理', exact: true })).toBeVisible()
     await expect(page.locator('.work-navigation .work-count')).toHaveText('1')
     await expect(page.locator('.work-navigation .work-count')).toHaveAttribute('aria-label', '1 个任务等待处理')
 
-    await sidebarRow(tasks[0].id).locator('.work-sidebar__task').click()
+    await sidebarTask(tasks[0].id).locator('.work-sidebar__task').click()
     await expectOpened(tasks[0])
     await expect.poll(() => liveStreams.get(tasks[0].id)?.size ?? 0).toBeGreaterThan(0)
     await returnHome()
-    await recentRow(tasks[1].id).click()
-    await expectOpened(tasks[1])
-    await returnHome()
-    await recentRow(tasks[0].id).click()
-    await expectOpened(tasks[0])
-    await returnHome()
-    await sidebarRow(tasks[1].id).locator('.work-sidebar__task').click()
+    await sidebarTask(tasks[1].id).locator('.work-sidebar__task').click()
     await expectOpened(tasks[1])
     await returnHome()
 
@@ -525,10 +511,9 @@ test.describe.serial('Work 首页', () => {
     const running = latest(tasks[0].id)!, finishedAt = Date.now()
     runs.set(tasks[0].id, [{ ...running, status: 'succeeded', version: running.version + 1, updatedAt: finishedAt, finishedAt }])
     await expect.poll(async () => (await savedHome()).tasks.find(task => task.id === tasks[0].id)?.status).toBe('done')
-    await expect(recentRow(tasks[0].id).locator('.work-status')).toHaveText('已完成')
-    await expect(sidebarRow(tasks[0].id)).toBeVisible()
-    await expect(sidebarRow(tasks[0].id).getByRole('img', { name: '运行中', exact: true })).toHaveCount(0)
-    await expect(sidebarRow(tasks[1].id).getByRole('img', { name: '待处理', exact: true })).toBeVisible()
+    await expect(sidebarTask(tasks[0].id)).toBeVisible()
+    await expect(sidebarTask(tasks[0].id).getByRole('img', { name: '运行中', exact: true })).toHaveCount(0)
+    await expect(sidebarTask(tasks[1].id).getByRole('img', { name: '待处理', exact: true })).toBeVisible()
     await noRunList()
     expect(chats).toHaveLength(0)
   })
@@ -548,8 +533,7 @@ test.describe.serial('Work 首页', () => {
           await page.mouse.move(5, 5); await settleLayout()
           await noRunList()
           await expect(composer()).toBeVisible()
-          await expect(taskRows().filter({ hasText: tasks[0].title }).locator('.work-status')).toHaveText('进行中')
-          await expect(taskRows().filter({ hasText: tasks[1].title }).locator('.work-status')).toHaveText('待处理')
+          await expect(home().getByRole('region', { name: '最近任务', exact: true })).toHaveCount(0)
           const geometry = await home().evaluate(element => {
             const main = element.closest('.work-main')!, mainBounds = main.getBoundingClientRect(), bounds = element.getBoundingClientRect()
             // Homepage breathing room belongs inside its scroll content, not an orphaned header row.
@@ -694,68 +678,24 @@ test.describe.serial('Work 首页', () => {
     expect(chats).toHaveLength(0)
   })
 
-  test('分页前后切换保留焦点，筛选搜索覆盖全量任务并重置页码', async ({}, info) => {
-    await expect(taskRows()).toHaveCount(5)
-    await expect(taskRows().first()).toContainText(tasks[0].title)
-    await expect(taskRows().filter({ hasText: '已归档的首页任务不可见' })).toHaveCount(0)
-    const pagination = recent().getByRole('navigation', { name: '最近任务分页', exact: true })
-    const pageNumber = pagination.getByRole('status')
-    const next = pagination.getByRole('button', { name: '下一页任务', exact: true })
-    const previous = pagination.getByRole('button', { name: '上一页任务', exact: true })
-    const rowIds = (): Promise<Array<string | null>> => taskRows().evaluateAll(rows => rows.map(row => row.getAttribute('data-task-id')))
-    await expect(previous).toBeDisabled()
-    await expect(pageNumber).toHaveText('第 1 / 11 页')
-    await expect.poll(rowIds).toEqual(tasks.slice(0, 5).map(task => task.id))
-    await next.focus(); await next.press('Enter')
-    await expect.poll(rowIds).toEqual(tasks.slice(5, 10).map(task => task.id))
-    await expect(pageNumber).toHaveText('第 2 / 11 页')
-    await expect(next).toBeFocused(); await expect(previous).toBeEnabled()
-    await settleLayout()
-    const secondPagePath = info.outputPath('home-page-2.png')
-    await page.screenshot({ path: secondPagePath }); await info.attach('home-page-2', { path: secondPagePath, contentType: 'image/png' })
-    await previous.focus(); await previous.press('Enter')
-    await expect.poll(rowIds).toEqual(tasks.slice(0, 5).map(task => task.id))
-    await expect(previous).toBeDisabled()
-    await expect(next).toBeFocused(); await expect(pageNumber).toHaveText('第 1 / 11 页')
-    await taskSearch().focus()
-    await taskRows().filter({ hasText: longTitle }).hover()
-    const tooltip = page.getByRole('tooltip', { name: '任务详情', exact: true })
-    await expect(tooltip).toBeVisible(); await expect(tooltip).toContainText(longTitle); await expect(tooltip).toContainText(workspaceRoot)
-    await taskSearch().hover(); await expect(tooltip).toHaveCount(0)
-    const filters = recent().locator('.work-filters')
-    await settleLayout()
-    const firstPageHeight = await recent().locator('.work-task-list').evaluate(element => element.getBoundingClientRect().height)
-    await next.focus()
-    for (let current = 2; current <= 11; current++) {
-      await next.press('Enter'); await expect(pageNumber).toHaveText(`第 ${current} / 11 页`)
-    }
-    await expect.poll(rowIds).toEqual(tasks.slice(50, 52).map(task => task.id))
-    await expect(next).toBeDisabled(); await expect(previous).toBeFocused()
-    expect(Math.abs(await recent().locator('.work-task-list').evaluate(element => element.getBoundingClientRect().height) - firstPageHeight)).toBeLessThanOrEqual(1)
-    await page.mouse.move(5, 5); await settleLayout()
-    const lastPagePath = info.outputPath('home-last-page.png')
-    await page.screenshot({ path: lastPagePath }); await info.attach('home-last-page', { path: lastPagePath, contentType: 'image/png' })
-    await previous.press('Enter'); await expect(pageNumber).toHaveText('第 10 / 11 页'); await expect(previous).toBeFocused()
-    await filters.getByRole('button', { name: '进行中', exact: true }).click(); await expect(taskRows()).toHaveCount(1)
-    await expect(taskRows()).toContainText(tasks[0].title)
-    await expect(pagination).toHaveCount(0)
-    await filters.getByRole('button', { name: /^需要处理/ }).click(); await expect(taskRows()).toHaveCount(1)
-    await expect(taskRows()).toContainText(tasks[1].title)
-    await filters.getByRole('button', { name: '已完成', exact: true }).click(); await expect(taskRows()).toHaveCount(5)
-    await expect(taskRows().first()).toContainText(longTitle)
-    await expect(pageNumber).toHaveText('第 1 / 10 页')
-    await next.click(); await expect.poll(rowIds).toEqual(tasks.slice(9, 14).map(task => task.id))
-    await taskSearch().fill('验收搜索关键词'); await expect(taskRows()).toHaveCount(1)
-    await expect(taskRows()).toContainText(tasks[51].title)
-    await expect(pagination).toHaveCount(0)
-    await taskSearch().fill(''); await expect(pageNumber).toHaveText('第 1 / 10 页')
-    await expect.poll(rowIds).toEqual(tasks.slice(4, 9).map(task => task.id))
-    await taskSearch().fill('不存在的任务'); await expect(taskRows()).toHaveCount(0)
-    await filters.getByRole('button', { name: '全部', exact: true }).click()
-    await taskSearch().fill('验收搜索关键词'); await taskRows().click()
+  test('首页不再显示最近任务，仍可从侧栏打开历史会话', async () => {
+    await expect(home().getByRole('region', { name: '最近任务', exact: true })).toHaveCount(0)
+    await expect(home().getByRole('searchbox', { name: '搜索 Work 任务', exact: true })).toHaveCount(0)
+    await expect(composer()).toBeVisible()
+    await expect(home().getByRole('group', { name: '任务模板', exact: true }).getByRole('button')).toHaveCount(5)
+
+    const sidebar = page.locator('.work-sidebar')
+    await expect(sidebar.getByRole('tab', { name: '最近', exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(sidebar.getByRole('tab', { name: '项目', exact: true })).toBeVisible()
+    await expect(sidebar.getByRole('tab', { name: '归档', exact: true })).toBeVisible()
+    const olderTask = tasks[15]
+    const olderRow = sidebarTask(olderTask.id)
+    await expect(olderRow).toHaveCount(0)
+    await sidebar.getByRole('tabpanel', { name: '最近任务', exact: true }).getByRole('button', { name: '展开显示', exact: true }).click()
+    await olderRow.locator('.work-sidebar__task').click()
     await expect(home()).toHaveCount(0)
-    await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}').activeTaskId, storageKey)).toBe(tasks[51].id)
-    await expect(page.locator('.work-conversation')).toContainText(`HOME_OPENED:${tasks[51].id}`)
+    await expect.poll(async () => (await savedHome()).activeTaskId).toBe(olderTask.id)
+    await expect(conversation()).toContainText(`HOME_OPENED:${olderTask.id}`)
     expect(chats).toHaveLength(0)
   })
 
@@ -1599,7 +1539,7 @@ test.describe.serial('Work 首页', () => {
     expect(bindings.get(homeId)).toBe(otherWorkspace)
   })
 
-  test('长内容和多附件在浅深主题及窄窗中保持布局，近期工具栏固定', async ({}, info) => {
+  test('长内容和多附件在浅深主题及窄窗中保持布局', async ({}, info) => {
     await seed({ homeDraft: '请基于所附资料整理项目介绍，说明关键功能、交付物与后续计划。', homeAttachments: attachments })
     await expect(home().locator('.model-picker')).toContainText(modelName)
     for (const appearance of ['light', 'dark'] as const) {
@@ -1611,7 +1551,6 @@ test.describe.serial('Work 首页', () => {
         await home().evaluate(element => { element.scrollTop = 0 })
         await expect(composer()).toBeVisible(); await expect(home().locator('.attach-chip')).toHaveCount(0)
         await expect(composer().locator('.mention-chip--attachment .mention-chip__label')).toHaveText(attachments.map(file => file.name))
-        await expect(taskRows()).toHaveCount(5)
         await expect(home().locator('.input-composer .work-composer-workspace')).toHaveCount(0)
         const footerGeometry = await home().evaluate(element => {
           const card = element.querySelector('.input-composer')!.getBoundingClientRect()
@@ -1623,32 +1562,13 @@ test.describe.serial('Work 首页', () => {
         const geometry = await home().evaluate(element => {
           const bounds = element.getBoundingClientRect()
           return { overflow: element.scrollWidth - element.clientWidth, pageOverflow: document.documentElement.scrollWidth - innerWidth,
-            outside: Array.from(element.querySelectorAll('.work-composer-wrap, .work-recent, .work-task-row')).filter(item => {
+            outside: Array.from(element.querySelectorAll('.work-composer-wrap, .work-templates')).filter(item => {
               const rect = item.getBoundingClientRect(); return rect.left < bounds.left - 1 || rect.right > bounds.right + 1
             }).length }
         })
         expect(geometry).toEqual({ overflow: 0, pageOverflow: 0, outside: 0 })
         const topPath = info.outputPath(`home-${appearance}-${width}.png`)
         await page.screenshot({ path: topPath }); await info.attach(`home-${appearance}-${width}`, { path: topPath, contentType: 'image/png' })
-        const toolbar = recent().locator('.work-recent__toolbar')
-        const toolbarTop = await toolbar.evaluate(element => element.getBoundingClientRect().top)
-        await home().evaluate(element => { element.scrollTop = element.scrollHeight })
-        await expect.poll(() => toolbar.evaluate((element, initialTop) => {
-          const rect = element.getBoundingClientRect(), viewport = element.closest('.work-home')!.getBoundingClientRect()
-          const scroller = element.closest('.work-home')!, expectedTop = Math.max(viewport.top, initialTop - scroller.scrollTop)
-          return Math.abs(scroller.scrollTop - (scroller.scrollHeight - scroller.clientHeight)) <= 1 &&
-            Math.abs(rect.top - expectedTop) <= 1 && rect.bottom < viewport.bottom
-        }, toolbarTop)).toBe(true)
-        await expect(taskSearch()).toBeVisible()
-        await expect(recent().locator('.work-filters')).toBeVisible()
-        await expect(recent().getByRole('navigation', { name: '最近任务分页', exact: true })).toBeInViewport()
-        const visibleTime = await taskRows().locator('time').evaluateAll(elements => elements.some(element => {
-          const rect = element.getBoundingClientRect(), style = getComputedStyle(element)
-          return style.display !== 'none' && rect.width > 0 && rect.top >= 0 && rect.bottom <= innerHeight
-        }))
-        expect(visibleTime).toBe(true)
-        const scrolledPath = info.outputPath(`home-scrolled-${appearance}-${width}.png`)
-        await page.screenshot({ path: scrolledPath }); await info.attach(`home-scrolled-${appearance}-${width}`, { path: scrolledPath, contentType: 'image/png' })
       }
     }
   })

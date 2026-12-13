@@ -56,7 +56,7 @@ import { normalizeRootFollowupMessage, type RootFollowupMessage } from './root-f
 import { applyProjectedFinalResult } from './final-result'
 import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
 import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-request'
-import { requireImageProtocol, requireImageFeature } from './model-settings-request'
+import { requireImageProtocol, requireImageFeature, requireMediaTurnOverrides } from './model-settings-request'
 import { imageEditBaseForChat, type ImageEditBase } from '@shared/model-kind'
 import { TurnOutputMetricsRecorder } from '@renderer/features/conversation/turn-output-metrics'
 
@@ -2342,6 +2342,11 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         if (row.metadata?.imageEditBase !== undefined) throw new ChatRequestRejectedError(baseRetryNotice)
         const prepared = prepareRetry ? await prepareRetry(row) : { text: userMessage.content, options: { ...options, attachments: userMessage.attachments } }
         const originalDirectMedia = userMessage.run?.requestConfig?.directMedia
+        const originalMediaTurnOverrides = userMessage.run?.requestConfig?.mediaTurnOverrides
+        if (originalMediaTurnOverrides) {
+          if (!originalDirectMedia) await requireMediaTurnOverrides(source, originalMediaTurnOverrides.image ? 'image' : undefined)
+          prepared.options = { ...prepared.options, mediaTurnOverrides: structuredClone(originalMediaTurnOverrides) }
+        }
         if (originalDirectMedia) {
           prepared.options = { ...prepared.options, directMedia: structuredClone(originalDirectMedia), attachments: [] }
           delete prepared.options.collaborators

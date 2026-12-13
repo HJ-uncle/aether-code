@@ -8,7 +8,7 @@ import { consumedSessionResourcePatch, sessionResourceSelection } from '../works
 import { useChat, type ChatAttachment, type ChatMessage, type ChatSendAdmission, type SendOptions } from '@renderer/core/engine/useChat'
 import { attachmentSha256, ChatRequestRejectedError } from '@renderer/core/engine/chat-send-request'
 import { MEDIA_TURN_CONNECTION_CHANGED, readMediaTurnOverrides, type MediaTurnField, type MediaTurnOverrides, type MediaTurnSlot } from '@shared/media-turn-overrides-contract'
-import { MEDIA_TURN_DELEGATES, directMediaFromDraft, editMediaTurnDraft, mediaTurnDraftFromDirectMedia, mediaTurnDraftIssue, mediaTurnOverridesFromDraft, restoreMediaTurnDelegates, retainMediaTurnDelegates, retainMediaTurnPrimary, retainMediaTurnSlot, selectedMediaTurnModels, type MediaTurnDraft } from '@renderer/core/engine/media-turn-draft'
+import { MEDIA_TURN_DELEGATES, directMediaFromDraft, editMediaTurnDraft, mediaTurnDraftForHistory, mediaTurnDraftIssue, mediaTurnOverridesFromDraft, restoreMediaTurnDelegates, retainMediaTurnDelegates, retainMediaTurnPrimary, retainMediaTurnSlot, selectedMediaTurnModels, type MediaTurnDraft } from '@renderer/core/engine/media-turn-draft'
 import { readDirectMedia, type DirectMediaRequest } from '@shared/direct-media-contract'
 import { displayHistoryAttachments } from '@renderer/core/engine/chat-attachments'
 import { extractText, type EngineHistoryRow } from '@renderer/core/engine/chat-history'
@@ -2317,20 +2317,21 @@ export function useSessionController() {
   }, [activeTask, activeId, epoch, engineReady, streaming, pending.length, uploadCount, hasSessionWork, restored, isHistoryReady, source, messages, nextTurnQueue.state, nextTurnQueue.restart, resumeStream, triggerForceHistory])
 
   const restoredTurnPatch = useCallback((task: SessionTask, incoming: Parameters<typeof restoreMessageDraft>[1],
-    files: readonly ChatAttachment[], base?: ImageEditBase | null, originalDirect?: DirectMediaRequest | null) => {
+    files: readonly ChatAttachment[], base?: ImageEditBase | null, originalDirect?: DirectMediaRequest | null, originalOverrides?: MediaTurnOverrides | null) => {
     const merged = restoreMessageDraft(getSessionDraft(source, task.id), incoming)
     const imageEditBase = restoreImageEditBase(task.imageEditBase, base)
     const restored = restoreSessionAttachments(task.attachments, task.sources, files, incoming.mentions, base)
     if (imageEditBase) freezeDraftAttachmentReferences(restored.attachments, restored.sources, merged.mentions, imageEditBase)
     return { ...restored, imageEditBase, draft: merged.text, mentions: merged.mentions,
-      mediaTurnDraft: originalDirect === undefined ? task.mediaTurnDraft : mediaTurnDraftFromDirectMedia(originalDirect ?? undefined),
+      mediaTurnDraft: originalDirect === undefined && originalOverrides === undefined
+        ? task.mediaTurnDraft : mediaTurnDraftForHistory(originalDirect, originalOverrides),
       resources: withDraftResourcePatch(task.resources, restoredResourcePatch(task.resources ?? {}, merged)) }
   }, [source])
 
   const refillTurnDraft = useCallback((taskId: string, incoming: Parameters<typeof restoreMessageDraft>[1],
-    files: readonly ChatAttachment[], base?: ImageEditBase | null, originalDirect?: DirectMediaRequest | null): void => {
+    files: readonly ChatAttachment[], base?: ImageEditBase | null, originalDirect?: DirectMediaRequest | null, originalOverrides?: MediaTurnOverrides | null): void => {
     updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(task => task.id === taskId
-      ? { ...task, ...restoredTurnPatch(task, incoming, files, base, originalDirect) } : task) }))
+      ? { ...task, ...restoredTurnPatch(task, incoming, files, base, originalDirect, originalOverrides) } : task) }))
     if (base !== undefined) invalidateImageBaseSelection()
     setDraftFocusRequest(previous => ({ source, taskId, token: (previous?.token ?? 0) + 1 }))
   }, [source, restoredTurnPatch, invalidateImageBaseSelection])
@@ -2350,7 +2351,7 @@ export function useSessionController() {
     )
     if (recovered.problem) { setError(recovered.problem); return }
     try {
-      refillTurnDraft(taskId, original, recovered.attachments, original.imageEditBase, original.directMedia ?? null)
+      refillTurnDraft(taskId, original, recovered.attachments, original.imageEditBase, original.directMedia ?? null, original.mediaTurnOverrides ?? null)
     } catch (error) { setError(messageOf(error)) }
   }, [activeId, epoch, source, hasSessionWork, messages, restartPending, refillTurnDraft])
 
@@ -2373,7 +2374,8 @@ export function useSessionController() {
     )
     if (action !== 'delete' && recovered.problem) throw new Error(recovered.problem)
     const files = recovered.attachments
-    const refill = (): void => refillTurnDraft(taskId, draft, files, message.imageEditBase)
+    const refill = (): void => refillTurnDraft(taskId, draft, files, message.imageEditBase,
+      message.run?.requestConfig?.directMedia ?? null, message.run?.requestConfig?.mediaTurnOverrides ?? null)
     if (action === 'add') { refill(); return true }
     if (!engineReady || !restored || !isHistoryReady(taskId)) throw new Error('会话历史尚未就绪，请稍后重试')
     if (streaming || pending.length || uploadCountRef.current || hasSessionWork(taskId) || pendingStart.current?.id === taskId)
@@ -2400,9 +2402,12 @@ export function useSessionController() {
         const prepared = buildSessionAgentMessage(draft.text, draft.mentions)
         const retryTask = { ...task, resources: withDraftResourcePatch(task.resources, restoredResourcePatch(task.resources ?? {}, draft)) }
         const retryDirect = message.run?.requestConfig?.directMedia
+        const retryOverrides = message.run?.requestConfig?.mediaTurnOverrides
         const retryOptions = await optionsWithWorkspaceBinding(retryTask, await optionsFor(retryTask,
-          { queueModel: retryDirect?.connectionId, directMedia: retryDirect }))
-        await chat.retryFrom(message, { ...retryOptions, attachments: retryDirect ? [] : files,
+          { queueModel: retryDirect?.connectionId ?? retryOverrides?.image?.connectionId,
+            requiredModelKind: retryOverrides?.image ? 'image' : undefined,
+            directMedia: retryDirect, mediaTurnOverrides: retryOverrides }))
+        await chat.retryFrom(message, { ...retryOptions, mediaTurnOverrides: retryOverrides, attachments: retryDirect ? [] : files,
           ...(!retryDirect && prepared.collaborators.length ? { collaborators: prepared.collaborators } : {}) }, resetHistoryStatus, async (row: EngineHistoryRow) => {
           const rowContent = extractText(row.content)
           const rowDraft = editableHistoryDraft(rowContent)
@@ -2410,7 +2415,9 @@ export function useSessionController() {
           const latestTask = getSessionState(source).tasks.find(item => item.id === taskId) ?? task
           const scopedTask = { ...latestTask, resources: withDraftResourcePatch(latestTask.resources, restoredResourcePatch(latestTask.resources ?? {}, rowDraft)) }
           const latestOptions = await optionsWithWorkspaceBinding(scopedTask, await optionsFor(scopedTask,
-            { queueModel: retryDirect?.connectionId, directMedia: retryDirect }))
+            { queueModel: retryDirect?.connectionId ?? retryOverrides?.image?.connectionId,
+              requiredModelKind: retryOverrides?.image ? 'image' : undefined,
+              directMedia: retryDirect, mediaTurnOverrides: retryOverrides }))
           const verifiedRoot = latestOptions.workspaceRoot
           const isDefaultWorkspace = Boolean(verifiedRoot && isDefaultMaterialWorkspace(verifiedRoot, latestOptions.workspaceBindingEpoch))
           const verifiedKey = verifiedRoot && validSessionWorkspacePath(verifiedRoot)
@@ -2437,6 +2444,7 @@ export function useSessionController() {
             text: withMaterialBindings(rowPrepared.message, checked.attachments),
             options: {
               ...latestOptions,
+              mediaTurnOverrides: retryOverrides,
               attachments: retryDirect ? [] : checked.attachments,
               ...(!retryDirect && rowPrepared.collaborators.length ? { collaborators: rowPrepared.collaborators } : {})
             }

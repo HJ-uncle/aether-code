@@ -17,6 +17,7 @@ import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import type { MediaJobRecord } from '../src/renderer/src/core/engine/media'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
+import { checkDisplayHistory } from '../src/renderer/src/core/engine/display-history'
 import { canvasStorageKey } from '../src/renderer/src/features/canvas/canvas-board'
 import { activeCanvas, board as canvasRegion, canvasLayout, compareLayout, nodeId, showCanvas, viewport as canvasViewport } from './fixtures/work-ai-canvas'
 import { recordVideoClip, VIDEO_CLIP_MIME } from './fixtures/video-clip'
@@ -34,7 +35,7 @@ const nonOfficeIds = ['tiny', 'landscape', 'portrait', 'broken'] as const
 type AssetId = keyof typeof names
 type Asset = { name: string; bytes: Buffer; mimeType: string; kind: 'file' | 'image' }
 const assets = new Map<string, Asset>()
-const errors: string[] = [], reads: string[] = [], thumbnailReads: string[] = [], mutations: string[] = []
+const errors: string[] = [], reads: string[] = [], thumbnailReads: string[] = [], mutations: string[] = [], displayReads: string[] = []
 const audioJobId = 'published-audio-detail', audioPrompt = '用温和、清晰的语气朗读分镜旁白。'
 const jobReads: string[] = []
 let waitForAudioBytes: Promise<void> | undefined, waitForAudioJob: Promise<void> | undefined
@@ -67,7 +68,8 @@ let result: FinalResult, app: ElectronApplication | undefined, page: Page, fixtu
 // This test-local tail can exercise ordinary-chat tools without changing the
 // delivery history shared by the rest of this serial suite.
 let mediaHistoryTail: EngineHistoryRow[] = [], liveMediaHistory = false
-let canvasRuns: RootRun[] = [], canvasHistory: EngineHistoryRow[] = []
+let canvasRuns: RootRun[] = [], canvasHistory: EngineHistoryRow[] = [], recoveredCanvasResult: FinalResult | undefined
+let waitForCanvasPublicationRecovery: Promise<void> | undefined
 const canvasAssetOwners = new Map<string, string>()
 const openStreams = new Set<ServerResponse>()
 const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')
@@ -122,9 +124,10 @@ async function createAssets(): Promise<void> {
 function history(id: string): EngineHistoryRow[] {
   if (id === otherSession.sessionId) return [{ id: 'other-request', role: 'user', content: otherSession.title, createdAt: otherSession.lastAt, conversationId: 'other-turn' }]
   return id !== sessionId ? [] : [
+    ...(recoveredCanvasResult ? canvasHistory : []),
     { id: run.userMessageId, role: 'user', content: title, createdAt: now, conversationId: run.turnId, metadata: { rootRunId: run.runId } },
     ...mediaHistoryTail,
-    ...canvasHistory,
+    ...(recoveredCanvasResult ? [] : canvasHistory),
     { id: run.assistantMessageId, role: 'assistant', content: result.text, createdAt: now + 1000,
       conversationId: run.turnId, metadata: { rootRunId: run.runId, turnId: run.turnId,
         ...(liveMediaHistory && result.incremental === 'generated-media' ? {} : { finalResult: result }) } }
@@ -214,10 +217,25 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/workspace/file/content') throw new Error('Published assets must not read mutable workspace files')
   const rows = history(id), matching = id === sessionId ? run : null
   if (path === '/api/v1/conversation/display') {
-    const users = rows.filter(row => row.role === 'user')
-    response.end(envelope({ schemaVersion: 1, grouping: 'root', turns: users.map(row => ({ userMessageId: row.id,
-      conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })), messages: rows,
-      loadedTurnIds: users.map(row => row.id), revision: 'final-delivery-history', mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' })); return
+    const users = rows.filter(row => row.role === 'user'), anchor = url.searchParams.get('anchorMessageId')
+    const turns = users.map(row => ({ userMessageId: row.id!, conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt }))
+    // The snapshot keeps the visible tail; the canvas explicitly recovers the
+    // omitted publication body instead of refreshing that already-loaded tail.
+    const recovering = Boolean(recoveredCanvasResult && anchor)
+    displayReads.push(`${anchor ?? 'tail'}:${users.map(user => user.id).join(',')}`)
+    const start = anchor ? users.findIndex(row => row.id === anchor) : Math.max(0, turns.length - 10)
+    const loadedTurnIds = turns.slice(start, start + 10).map(turn => turn.userMessageId), loaded = new Set(loadedTurnIds)
+    const loadedConversations = new Set(turns.filter(turn => loaded.has(turn.userMessageId)).map(turn => turn.conversationId))
+    const pageRows = rows.filter(row => row.role === 'user' ? loaded.has(row.id!) : loadedConversations.has(row.conversationId)).map(row =>
+      row.id === run.assistantMessageId ? { ...row, content: result.text, metadata: { ...row.metadata, finalResult: result } } : row)
+    if (anchor && start < 0) { response.writeHead(404).end(envelope({ code: 40400, message: '历史轮次不存在' })); return }
+    if (recovering) await waitForCanvasPublicationRecovery
+    const payload = { schemaVersion: 1 as const, grouping: 'root' as const, turns, messages: pageRows.filter(row => !loaded.size || row.role !== 'user' || loaded.has(row.id!)),
+      loadedTurnIds, revision: 'final-delivery-history', mutationRevision: 'stable', backend: 'jsonl' as const, completeness: 'complete' as const }
+    try { checkDisplayHistory(payload, anchor ?? undefined, 10) } catch (error) {
+      throw new Error(`Fixture display payload rejected: ${JSON.stringify({ anchor, start, reason: error instanceof Error ? error.message : String(error), loadedTurnIds, messages: payload.messages })}`, { cause: error })
+    }
+    response.end(envelope(payload)); return
   }
   if (path === '/api/v1/chat/stream') {
     if (liveMediaHistory && id === sessionId) {
@@ -1208,6 +1226,134 @@ test.describe.serial('Work 最终交付附件列表', () => {
     }
   })
 
+  test('画布后台恢复交付物后，返回会话重建最新文件引用', async () => {
+    await closeWorkspace()
+    const before = result
+    const history = page.getByRole('region', { name: '会话历史', exact: true })
+    const newName = '后台新增交付.xlsx', asset = before.items.find(item => item.id === 'xlsx')!
+    const recovered = { ...asset, id: 'background-xlsx', assetId: 'background-xlsx', name: newName, path: `交付/${newName}` }
+    assets.set(recovered.assetId, { ...assets.get(asset.assetId)!, name: newName })
+    let releaseRecovery!: () => void
+    waitForCanvasPublicationRecovery = new Promise<void>(done => { releaseRecovery = done })
+    try {
+      result = { ...before, text: '先记录 `项目说明.docx`。', items: [before.items.find(item => item.id === 'docx')!] }
+      recoveredCanvasResult = { ...before, runId: 'canvas-background-run', turnId: 'canvas-background-turn',
+        assistantMessageId: 'canvas-background-answer', text: `恢复后的新文件是 \`${newName}\`。`, items: [recovered] }
+      canvasHistory = [
+        ...Array.from({ length: 10 }, (_, index): EngineHistoryRow[] => [
+          { id: `canvas-history-user-${index}`, role: 'user', content: `历史轮次 ${index}`, createdAt: now - 20_000 + index * 2,
+            conversationId: `canvas-history-turn-${index}`, metadata: { rootRunId: `canvas-history-run-${index}` } },
+          { id: `canvas-history-answer-${index}`, role: 'assistant', content: '已记录。', createdAt: now - 19_999 + index * 2,
+            conversationId: `canvas-history-turn-${index}`, metadata: { rootRunId: `canvas-history-run-${index}` } }
+        ]).flat(),
+        { id: 'canvas-background-user', role: 'user', content: '后台补齐的历史轮次', createdAt: now - 5000,
+          conversationId: 'canvas-background-turn', metadata: { rootRunId: 'canvas-background-run' } },
+        { id: 'canvas-background-answer', role: 'assistant', content: recoveredCanvasResult.text, createdAt: now - 4000,
+          conversationId: 'canvas-background-turn', metadata: { rootRunId: 'canvas-background-run', finalResult: recoveredCanvasResult } }
+      ]
+      canvasRuns = [{ ...run, runId: 'canvas-background-run', turnId: 'canvas-background-turn',
+        userMessageId: 'canvas-background-user', assistantMessageId: 'canvas-background-answer', seq: run.seq + 1,
+        status: 'succeeded', createdAt: now - 5000, updatedAt: now - 4000, finishedAt: now - 4000 }]
+      await page.reload()
+      await expect(page.locator('a.md-file-reference[data-work-file-path="交付/项目说明.docx"]')).toBeVisible()
+      await history.getByRole('button', { name: otherSession.title, exact: true }).click()
+      await expect(page.getByRole('heading', { name: otherSession.title, exact: true })).toBeVisible()
+      await history.getByRole('button', { name: title, exact: true }).click()
+      // Returning restores the cached tail and resolver while the omitted
+      // publication page is still pending. Only its arrival adds the new link.
+      await expect(page.locator('a.md-file-reference[data-work-file-path="交付/项目说明.docx"]')).toBeVisible()
+      await expect.poll(() => displayReads.some(entry => entry.startsWith('canvas-history-user-0:'))).toBe(true)
+      releaseRecovery()
+      const link = page.locator(`a.md-file-reference[data-work-file-path="交付/${newName}"]`)
+      await expect(link).toBeVisible()
+      await expect(link).toHaveAttribute('href', `交付/${newName}`)
+      await expect(row(recovered.id as AssetId)).toBeVisible()
+    } finally {
+      releaseRecovery()
+      recoveredCanvasResult = undefined
+      waitForCanvasPublicationRecovery = undefined
+      canvasHistory = []
+      canvasRuns = []
+      assets.delete(recovered.assetId)
+      result = before
+    }
+  })
+
+  test('画布只在相机移动时提升世界层，框选、平移取消和重开都清理交互状态', async () => {
+    await closeWorkspace()
+    const before = result
+    const first = before.items.find(item => item.id === 'landscape')!
+    const second = before.items.find(item => item.id === 'portrait')!
+    try {
+      result = { ...before, presentation: 'generated-image', items: [first, second] }
+      await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000))
+      await page.reload(); await showCanvas(page)
+      const canvas = canvasRegion(page), surface = canvasViewport(page), world = surface.locator('.session-canvas__world')
+      await expect(canvas.locator('[data-canvas-node="image"]')).toHaveCount(2)
+      await canvas.getByRole('button', { name: '适应全部', exact: true }).click()
+      await expect(world).toHaveCSS('will-change', 'auto')
+
+      const bounds = (await surface.boundingBox())!
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+      await page.mouse.wheel(0, -120)
+      await expect(surface).toHaveClass(/is-camera-moving/)
+      await expect(world).toHaveCSS('will-change', 'transform')
+      await expect(surface).not.toHaveClass(/is-camera-moving/)
+      await expect(world).toHaveCSS('will-change', 'auto')
+
+      const blank = await surface.evaluate(element => {
+        const rect = element.getBoundingClientRect()
+        for (const fy of [0.76, 0.62, 0.26, 0.45, 0.84]) for (const fx of [0.25, 0.6, 0.43, 0.76]) {
+          const x = rect.left + rect.width * fx, y = rect.top + rect.height * fy
+          const hit = document.elementFromPoint(x, y)
+          if (hit && element.contains(hit) && !hit.closest('[data-canvas-node],button,textarea,input,[role="toolbar"]')) return { x, y }
+        }
+        throw new Error('画布没有可用于手势回归的空白区域')
+      })
+      await page.keyboard.down('Shift')
+      await page.mouse.move(blank.x, blank.y); await page.mouse.down()
+      await page.mouse.move(blank.x + 42, blank.y + 32, { steps: 4 })
+      await expect(surface).toHaveClass(/is-dragging/)
+      await expect(surface).not.toHaveClass(/is-camera-moving/)
+      await expect(world).toHaveCSS('will-change', 'auto')
+      await expect(canvas.locator('.session-canvas__marquee')).toBeVisible()
+      await page.mouse.up(); await page.keyboard.up('Shift')
+      await expect(surface).not.toHaveClass(/is-dragging/)
+      await expect(world).toHaveCSS('will-change', 'auto')
+
+      const transform = await world.evaluate(element => getComputedStyle(element).transform)
+      await page.mouse.move(blank.x, blank.y); await page.mouse.down()
+      await page.mouse.move(blank.x + 38, blank.y + 26, { steps: 4 })
+      await expect(surface).toHaveClass(/is-camera-moving/)
+      await expect(world).toHaveCSS('will-change', 'transform')
+      await expect(world).not.toHaveCSS('transform', transform)
+      await surface.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true })
+      await expect(surface).not.toHaveClass(/is-dragging/)
+      await expect(surface).not.toHaveClass(/is-camera-moving/)
+      await expect(world).toHaveCSS('will-change', 'auto')
+      await expect(world).toHaveCSS('transform', transform)
+      await page.mouse.up()
+
+      await page.mouse.move(blank.x, blank.y); await page.mouse.down()
+      await page.mouse.move(blank.x + 32, blank.y + 24, { steps: 4 })
+      await expect(surface).toHaveClass(/is-camera-moving/)
+      await page.reload(); await showCanvas(page)
+      await expect(surface).not.toHaveClass(/is-dragging/)
+      await expect(surface).not.toHaveClass(/is-camera-moving/)
+      await expect(world).toHaveCSS('will-change', 'auto')
+      await page.mouse.up()
+
+      const history = page.getByRole('region', { name: '会话历史', exact: true })
+      await history.getByRole('button', { name: otherSession.title, exact: true }).click()
+      await history.getByRole('button', { name: title, exact: true }).click()
+      await showCanvas(page)
+      await expect(surface).not.toHaveClass(/is-camera-moving/)
+      await expect(world).toHaveCSS('will-change', 'auto')
+    } finally {
+      result = before
+    }
+  })
+
   test('画布普通浏览与放大只加载缩略图，仅点击查看原图读取原件；缩略图失败可单独重试，未编辑另存保留原始字节', async () => {
     await closeWorkspace()
     const before = result
@@ -1333,11 +1479,17 @@ test.describe.serial('Work 最终交付附件列表', () => {
         await expect.poll(async () => (await main.boundingBox())!.y - originalBox.y).toBeGreaterThan(25)
         await expect(edge).not.toHaveAttribute('d', oldPath!)
         await expect(world).toHaveCSS('transform', transform)
+        await expect(surface).toHaveClass(/is-dragging/)
+        await expect(surface).not.toHaveClass(/is-camera-moving/)
+        await expect(world).toHaveCSS('will-change', 'auto')
         const pointerId = Number(await main.getAttribute('data-test-pointer-id'))
         expect(pointerId).toBeGreaterThan(0)
         await main.dispatchEvent('pointercancel', { pointerId, pointerType: 'mouse', isPrimary: true, bubbles: true })
         await expect(edge).toHaveAttribute('d', oldPath!)
         await expect.poll(async () => Math.abs((await main.boundingBox())!.y - originalBox.y)).toBeLessThan(1)
+        await expect(surface).not.toHaveClass(/is-dragging/)
+        await expect(surface).not.toHaveClass(/is-camera-moving/)
+        await expect(world).toHaveCSS('will-change', 'auto')
       } finally { await page.mouse.up() }
 
       await page.mouse.move(grab.x, grab.y); await page.mouse.down()
@@ -1662,6 +1814,59 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(player).toHaveCount(1)
     } finally {
       result = originalResult
+    }
+  })
+
+  test('对话交付组从第 9 张原图连续翻到第 11 张，有无画布均按清单导航', async () => {
+    await closeWorkspace()
+    const originalResult = result
+    const batch: FinalResultItem[] = Array.from({ length: 11 }, (_, index) => {
+      const id = `delivery-navigation-${index + 1}`, name = `连续交付-${index + 1}.png`
+      const bytes = png(192, 108, [(index + 1) * 10, 132, 156, 255])
+      assets.set(id, { name, bytes, mimeType: 'image/png', kind: 'image' })
+      return { id, assetId: id, name, kind: 'image', mimeType: 'image/png', path: `交付/${name}`,
+        size: bytes.length, sha256: hash(bytes), imageFrame: { index: index + 1, prompt: `分镜 ${index + 1}`, inputAssetIds: [] } }
+    })
+    try {
+      result = { ...result, presentation: 'generated-image', items: batch }
+
+      const checkNavigation = async (): Promise<void> => {
+        const delivery = deliveries()
+        const ninth = batch[8]
+        await delivery.getByRole('button', { name: `查看第 9 张：${ninth.name}`, exact: true }).click()
+        await delivery.locator('figure[data-final-result-kind="image"]')
+          .getByRole('button', { name: `查看原图：${ninth.name}`, exact: true }).click()
+        for (const index of [8, 9, 10]) {
+          const item = batch[index], viewer = page.getByRole('dialog', { name: item.name, exact: true })
+          await expect(viewer.getByLabel(`图片位置 ${index + 1} / 11`, { exact: true })).toBeVisible()
+          await expect.poll(() => viewer.locator('.image-editor__surface > img').evaluate(element => {
+            if (!(element instanceof HTMLImageElement) || !element.complete || !element.naturalWidth) return null
+            const canvas = document.createElement('canvas'); canvas.width = 1; canvas.height = 1
+            canvas.getContext('2d')!.drawImage(element, 0, 0, 1, 1)
+            return [...canvas.getContext('2d')!.getImageData(0, 0, 1, 1).data]
+          })).toEqual([(index + 1) * 10, 132, 156, 255])
+          const next = viewer.getByRole('button', { name: '下一张', exact: true })
+          if (index === 10) await expect(next).toBeDisabled()
+          else await next.click()
+        }
+        const last = page.getByRole('dialog', { name: batch[10].name, exact: true })
+        await page.keyboard.press('ArrowRight'); await expect(last).toBeVisible()
+        await last.getByRole('button', { name: '上一张', exact: true }).click()
+        await expect(page.getByRole('dialog', { name: batch[9].name, exact: true })).toBeVisible()
+        await page.keyboard.press('ArrowLeft')
+        const ninthViewer = page.getByRole('dialog', { name: ninth.name, exact: true })
+        await expect(ninthViewer).toBeVisible()
+        await page.keyboard.press('Escape'); await expect(ninthViewer).toHaveCount(0)
+      }
+
+      await page.reload()
+      await checkNavigation()
+      await showCanvas(page)
+      await expect(canvasRegion(page).locator('[data-canvas-node="image"]')).toHaveCount(11)
+      await checkNavigation()
+    } finally {
+      result = originalResult
+      for (const item of batch) assets.delete(item.assetId)
     }
   })
 

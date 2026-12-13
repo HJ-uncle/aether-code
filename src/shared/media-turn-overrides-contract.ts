@@ -2,6 +2,7 @@ import { isMediaConnectionRef } from './model-kind'
 import { mediaAspectPair, mediaPixelPair, readMediaResolutionDraft } from './media-resolution'
 
 export const MEDIA_TURN_CAPABILITY = 'mediaTurnOverridesV1'
+export const MEDIA_TURN_SLOTS_CAPABILITY = 'mediaTurnOverridesSlots'
 export const MEDIA_TURN_UNAVAILABLE = '当前引擎未确认支持本轮媒体参数，消息尚未发送。请更新配套引擎，或清空本轮参数。'
 export const MEDIA_TURN_CONNECTION_CHANGED = '本轮媒体参数与所选模型连接不匹配。请重新选择原连接，或清空本轮参数。'
 export const MEDIA_TURN_INVALID = '本轮媒体参数无效，请检查填写的值。'
@@ -87,6 +88,9 @@ export function readMediaTurnOverrides(value: unknown, route?: MediaTurnRoute): 
       }
       if (slot === 'image' && mediaAspectPair(aspect) && size && !mediaPixelPair(size)) {
         throw new Error('已指定图像画幅，请填写匹配的像素尺寸，或将尺寸留空。')
+      }
+      if (slot === 'image' && params.quality !== undefined && !['auto', 'low', 'medium', 'high'].includes(params.quality as string)) {
+        throw new Error(MEDIA_TURN_INVALID)
       }
     }
     // The loop above projects only this slot's own typed fields.

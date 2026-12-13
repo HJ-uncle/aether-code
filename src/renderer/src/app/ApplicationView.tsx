@@ -37,7 +37,7 @@ import { registerBrowserMenuNavigation } from '../features/browser/browser-menu'
 import './application.css'
 import '../features/conversation/shared/apple-chat-panels.css'
 import { useSessionResources, sessionResourceBrowserTabs, selectSessionResource } from '../features/workspace/resource-store'
-import { type HomeFilter, Home } from '../features/sessions/Home'
+import { Home } from '../features/sessions/Home'
 import { TaskStatus as TaskStatus } from '../features/sessions/TaskStatus'
 import { currentAppearance } from '@renderer/core/theme/palette'
 import { unreadCompletedTaskCount } from '@shared/taskbar'
@@ -125,8 +125,6 @@ export function ApplicationView(): JSX.Element {
   const [projectSearchFocusRequest, setProjectSearchFocusRequest] = useState(0)
   const [projectOpenRequest, setProjectOpenRequest] = useState(0)
   const acknowledgeProjectSearchFocus = useCallback(() => setProjectSearchFocusRequest(0), [])
-  const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState<HomeFilter>('all')
   const [artifactSelection, setArtifactSelection] = useState<{ scope: string; id: string | null } | null>(null)
   const [fileRevealRequest, setFileRevealRequest] = useState<SessionFileRevealRequest | null>(null)
   const [terminalReveal, setTerminalReveal] = useState<{ scope: string; request: TerminalPanelProps['reveal'] } | null>(null)
@@ -427,16 +425,12 @@ export function ApplicationView(): JSX.Element {
     controller.showHome()
     setNavigationOpen(false)
     set({ page: 'home', pane: 'conversation', workspace: false })
-    setSearch('')
-    setFilter('all')
   }, [set, controller.showHome])
   const revealWorkspaceTask = useCallback((id: string, origin: typeof workspaceOpenScope): void => {
     if (origin.epoch !== getEngineSource() || origin.source !== getEngineStorageKey() ||
       workspaceOpenScopeRef.current?.page !== origin.page || getSessionState(origin.source).activeTaskId !== id) return
     setNavigationOpen(false)
     set({ page: 'home', pane: 'conversation', workspace: false })
-    setSearch('')
-    setFilter('all')
   }, [set])
   const newProjectTask = useCallback(async (path: string): Promise<void> => {
     const scope = workspaceOpenScopeRef.current
@@ -734,10 +728,6 @@ export function ApplicationView(): JSX.Element {
       else latest.set({ collapsed: !latest.collapsed })
     },
     onSelectConversation: () => conversationSelectionToggle.current?.(),
-    onSearchTasks: () => {
-      menuHandlersLiveRef.current.navigate('home')
-      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="搜索 Work 任务"]')?.focus())
-    },
     onProjectSearch: () => {
       setProjectSearchFocusRequest(request => request + 1)
       menuHandlersLiveRef.current.navigate('projects')
@@ -1161,8 +1151,7 @@ export function ApplicationView(): JSX.Element {
             </div>
           </>
         ) : view.page === 'home' ? (
-          <Home controller={controller} tasks={activeTasks} filter={filter} onFilter={setFilter}
-            search={search} onSearch={setSearch} onOpenTask={openTask} />
+          <Home controller={controller} />
         ) : isExtensionDestination(view.page) ? (
           <ExtensionPage contributionId={view.page} context={extensionTarget?.pageId === view.page && extensionTarget.source === getEngineSource() && extensionTarget.sessionId === task?.id ? { ...extensionContext, ...extensionTarget.context } : extensionContext} />
         ) : view.page === 'browser' ? (

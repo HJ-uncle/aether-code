@@ -1,4 +1,4 @@
-/** Task status semantics and real Electron sidebar/home rendering in both themes.
+/** Task status semantics and real Electron sidebar rendering in both themes.
  * An isolated profile keeps the engine stopped; seeded local tasks cannot issue
  * model calls or modify a user's account, workspace or task history. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
@@ -34,29 +34,11 @@ test('运行、等待回答、等待授权和停止的状态表达保持独立',
   expect(sessionSidebarStatus(task('stopped'), true)).toEqual({ kind: 'stopped', label: '已停止' })
 })
 
-async function expectStatusGlyph(status: Locator, name: 'alert-circle' | 'check'): Promise<void> {
-  const icon = status.locator('svg[data-icon]')
-  await expect(icon).toHaveCount(1)
-  await expect(icon).toHaveAttribute('data-icon', name)
-  await expect(icon).toHaveAttribute('data-icon-style', 'outline')
-  await expect(icon).toHaveAttribute('aria-hidden', 'true')
-  const shapes = await icon.locator('path, circle, line, polyline').evaluateAll(elements => elements.map(element => {
-    const style = getComputedStyle(element)
-    return { fill: style.fill, stroke: style.stroke, width: Number.parseFloat(style.strokeWidth), cap: style.strokeLinecap, join: style.strokeLinejoin }
-  }))
-  expect(shapes.length).toBeGreaterThan(0)
-  for (const shape of shapes) {
-    expect(shape.fill).toBe('none'); expect(shape.stroke).not.toBe('none')
-    expect(shape.width).toBeCloseTo(1.5, 2); expect(shape.cap).toBe('round'); expect(shape.join).toBe('round')
-  }
-}
-
 test.describe.serial('任务状态图标真机回归', () => {
   const errors: string[] = []
   let app: ElectronApplication | undefined, page: Page, fixture = ''
   const work = () => page.locator('.work-view')
-  const sidebarStatus = (status: TaskStatus) => work().locator(`[data-task-id="work-status-icon-${status}"] .work-sidebar__task-status`)
-  const homeStatus = (status: TaskStatus) => work().locator('.work-task-row').filter({ hasText: `图标核对 ${status}` }).locator('.work-status')
+  const sidebarStatus = (status: TaskStatus): Locator => work().locator(`[data-task-id="work-status-icon-${status}"] .work-sidebar__task-status`)
 
   test.beforeAll(async () => {
     mkdirSync(fixtureRoot, { recursive: true }); fixture = mkdtempSync(join(fixtureRoot, 'task-status-icons-profile-'))
@@ -100,9 +82,9 @@ test.describe.serial('任务状态图标真机回归', () => {
     }
   })
 
-  for (const appearance of ['dark', 'light'] as const) test(`${appearance}：侧栏和首页状态语义一致，异常与完成图标保持独立`, async ({}, info) => {
+  for (const appearance of ['dark', 'light'] as const) test(`${appearance}：侧栏明确区分失败、中断、断开与已读完成`, async ({}, info) => {
     await expect(page.locator('.work-settings-dialog')).toHaveCount(0)
-    await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('complementary', { name: '应用导航', exact: true }).getByRole('button', { name: '设置', exact: true }).click()
     const settings = page.getByRole('dialog', { name: '设置', exact: true })
     await expect(settings).toBeVisible()
     await settings.getByRole('tab', { name: '外观', exact: true }).click()
@@ -118,14 +100,8 @@ test.describe.serial('任务状态图标真机回归', () => {
       await expect(sidebarStatus(status)).toHaveAttribute('aria-label', expected === 'error' ? '执行失败'
         : expected === 'interrupted' ? '执行已中断' : '连接中断，等待恢复确认')
       await expect(sidebarStatus(status)).toHaveText(expected === 'error' ? '失败' : expected === 'interrupted' ? '已中断' : '连接中断')
-      await expect(homeStatus(status)).toBeVisible()
-      await expect(homeStatus(status)).toContainText(status === 'error' ? '执行失败' : '连接中断')
-      await expectStatusGlyph(homeStatus(status), 'alert-circle')
     }
-    // Read completions stay quiet in the compact sidebar; the home list carries the explicit result.
     await expect(sidebarStatus('done')).toHaveCount(0)
-    await expect(homeStatus('done')).toContainText('已完成')
-    await expectStatusGlyph(homeStatus('done'), 'check')
     const path = info.outputPath(`task-status-icons-${appearance}.png`)
     await page.screenshot({ path }); await info.attach(`任务状态图标-${appearance}`, { path, contentType: 'image/png' })
     const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('aether.work.state.v1') ?? '{}') as { tasks: SessionTask[] })

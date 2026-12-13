@@ -2,8 +2,8 @@
   position: relative;
   z-index: auto;
   flex-wrap: wrap;
-  margin-bottom: 4px;
-  padding: 4px 0;
+  margin-bottom: 0;
+  padding: 4px 0 0;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -66,8 +66,9 @@
 .work-message__process-viewport:is([data-scroll-edges='bottom'], [data-scroll-edges='both']) {
   --work-process-fade-bottom: min(24px, 20%);
 }
-.work-message__process-content { min-width: 0; padding: 4px 0 32px; }
-.work-process-section { min-width: 0; margin: 4px 0 8px; }
+.work-message__process-content { min-width: 0; padding: 0 0 4px; }
+.work-process-section { min-width: 0; margin: 0; }
+.work-process-section + .work-process-section { margin-top: 4px; }
 .work-process-section__toggle {
   display: flex;
   align-items: center;

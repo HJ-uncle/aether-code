@@ -85,7 +85,7 @@ function png(landscape?: number): Buffer {
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header), chunk('IDAT', deflateSync(raster)), chunk('IEND', Buffer.alloc(0))])
 }
 
-interface Snapshot { run?: { status: string; actualModelId?: string; modelId?: string; requestConfig?: { modelKind?: string } }; history: { metadata?: { finalResult?: FinalResult } }[] }
+interface Snapshot { run?: { status: string; actualModelId?: string; modelId?: string; requestConfig?: { modelKind?: string; mediaTurnOverrides?: unknown } }; history: { metadata?: { finalResult?: FinalResult } }[] }
 async function removeTestFixture(fixture: string): Promise<void> {
   if (lstatSync(fixture).isSymbolicLink() || dirname(realpathSync(fixture)) !== realpathSync(cwd) || !basename(fixture).startsWith('run-')) throw new Error('Unexpected fixture directory')
   await rm(fixture, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
@@ -239,7 +239,7 @@ test('Work Images 自定义请求头：手填和导入都能出图，任务导�
 
 test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归档重启、排队与失败隔离', async () => {
   const info = test.info()
-  test.setTimeout(540_000)
+  test.setTimeout(600_000)
   if (!existsSync(entry) || !existsSync(engine) || existsSync(join(dirname(engine), '.env'))) throw new Error('Build the desktop and paired engine without an adjacent private .env.')
   const expectedRaster = { width, height, samples: [[214, 243, 218, 255], [28, 78, 80, 255], [214, 243, 218, 255]] }
   const pixels = png(), expectedHash = createHash('sha256').update(pixels).digest('hex')
@@ -256,13 +256,17 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
     canvasLeft: '山间清晨：画一张雾绿色的山谷插画。', canvasRight: '保留层叠山形，试一版清冷的蓝色。', canvasNote: [existingCanvasDraft, noteText].join('\n\n')
   }
   type Prompt = keyof typeof prompts
+  const manualOverride = { aspectRatio: '9:16', size: '1152x2048', quality: 'high' } as const
+  const queueOverride = { aspectRatio: '1:1', size: '1024x1024', quality: 'low' } as const
+  const overrides = { manual: manualOverride, bad: manualOverride, queueNext: queueOverride } as const
   type Request = { prompt: Prompt | 'unexpected'; endpoint: string; post: boolean; matchedBearer: boolean; matchedCustomHeader: boolean;
-    model: string | null; imageToolModel: string | null; forcedImageTool: boolean; singleImageRequest: boolean }
+    model: string | null; imageToolModel: string | null; forcedImageTool: boolean; singleImageRequest: boolean; media: Record<string, unknown> | undefined }
   const expected = (prompt: Prompt): Request => {
     const direct = prompt === 'manual' || prompt === 'queueNext'
     const requestedImage = remainingAliases.find(row => row.prompt === prompt)?.model ?? gatewayImage
     return { prompt, endpoint: direct ? imagesApi : responsesApi, post: true, matchedBearer: true, matchedCustomHeader: true,
-      model: direct ? customModel : dialogModel, imageToolModel: direct ? null : requestedImage, forcedImageTool: !direct, singleImageRequest: true }
+      model: direct ? customModel : dialogModel, imageToolModel: direct ? null : requestedImage, forcedImageTool: !direct, singleImageRequest: true,
+      media: prompt in overrides ? { size: overrides[prompt as keyof typeof overrides].size, quality: overrides[prompt as keyof typeof overrides].quality } : undefined }
   }
   const observed: Request[] = []
   const knownModel = (value: unknown): string | null => typeof value === 'string' && [customModel, dialogModel, ...imageIds].includes(value) ? value : null
@@ -282,7 +286,8 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
     // Only report known model identifiers and header matches. Never put credentials in a failure artifact.
     const call = { prompt: prompt ?? 'unexpected' as const, endpoint, post: req.method === 'POST', matchedBearer: req.headers.authorization === 'Bearer ' + (direct ? manualKey : gatewayKey),
       matchedCustomHeader: req.headers['x-image-fixture'] === (direct ? undefined : 'generated-output'), model: knownModel(body.model), imageToolModel: knownModel(imageTool?.model), forcedImageTool,
-      singleImageRequest: endpoint === responsesApi ? tools.length === 1 && !!imageTool : body.n === 1 && !('tools' in body) && !('tool_choice' in body) }
+      singleImageRequest: endpoint === responsesApi ? tools.length === 1 && !!imageTool : body.n === 1 && !('tools' in body) && !('tool_choice' in body),
+      media: prompt && prompt in overrides ? Object.fromEntries(Object.entries(endpoint === responsesApi ? imageTool ?? {} : body).filter(([key]) => key === 'size' || key === 'quality')) : undefined }
     observed.push(call)
     if (!prompt || !isDeepStrictEqual(call, expected(prompt))) { res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'Unexpected fixture input, model, credentials or route' } })); return }
     if (direct) { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ b64_json: pixels.toString('base64') }] })); return }
@@ -315,6 +320,28 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
     if (captureMenu) await menu.screenshot({ path: info.outputPath('work-model-menu.png') })
     await modelOption(p, images, label).click()
     await expect(work(p).getByRole('button', { name: '使用的模型', exact: true })).toContainText(label)
+    const clear = work(p).getByRole('button', { name: '清空本轮参数', exact: true })
+    if (await clear.count()) await clear.click()
+  }
+  const setImageTurn = async (p: Page, values: typeof manualOverride | typeof queueOverride): Promise<void> => {
+    const group = work(p).getByRole('group', { name: '本轮图像参数', exact: true })
+    await expect(group).toBeVisible()
+    await group.getByRole('combobox', { name: '本轮图像画幅', exact: true }).fill(values.aspectRatio)
+    await group.getByRole('combobox', { name: '本轮图像像素尺寸', exact: true }).fill(values.size)
+    const more = group.getByRole('button', { name: '本轮图像更多参数', exact: true })
+    if (await more.getAttribute('aria-expanded') !== 'true') await more.click()
+    await p.getByRole('combobox', { name: '本轮图像画质', exact: true }).fill(values.quality)
+    await p.getByRole('combobox', { name: '本轮图像画质', exact: true }).press('Escape')
+    await expect(more).toContainText(`画质 ${values.quality}`)
+  }
+  const expectRestoredImageTurn = async (p: Page, values: typeof manualOverride | typeof queueOverride): Promise<void> => {
+    const group = work(p).getByRole('group', { name: '本轮图像参数', exact: true })
+    await expect(group.getByRole('combobox', { name: '本轮图像画幅', exact: true })).toHaveValue(values.aspectRatio)
+    await expect(group.getByRole('combobox', { name: '本轮图像像素尺寸', exact: true })).toHaveValue(values.size)
+    const more = group.getByRole('button', { name: '本轮图像更多参数', exact: true })
+    await more.click()
+    await expect(p.getByRole('combobox', { name: '本轮图像画质', exact: true })).toHaveValue(values.quality)
+    await p.getByRole('combobox', { name: '本轮图像画质', exact: true }).press('Escape')
   }
   const newStandalone = async (p: Page): Promise<void> => {
     await work(p).getByRole('button', { name: '新任务', exact: true }).click()
@@ -394,9 +421,9 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
     let firstImage: FinalResultItem | undefined, secondImage: FinalResultItem | undefined, queueSession = ''
     const queueFiles: string[] = [], catalogResults: Array<{ model: string; item: FinalResultItem; file: string }> = []
     await test.step(stage = 'Work 通过独立添加的模型出图；对话缩略图、打开原图和项目文件对得上上游字节', async () => {
-      await chooseProject(app!, p, project); await chooseImage(p, customName, true); await submit(p, prompts.manual)
+      await chooseProject(app!, p, project); await chooseImage(p, customName, true); await setImageTurn(p, manualOverride); await submit(p, prompts.manual)
       await expect(generated(p)).toHaveCount(1, { timeout: 45_000 }); await expect.poll(() => imageStats(generated(p))).toEqual(expectedRaster); session = await selectedSession(p)
-      await expect.poll(async () => (await snapshot(p, session)).run).toMatchObject({ status: 'succeeded', actualModelId: customModel, requestConfig: { modelKind: 'image' } })
+      await expect.poll(async () => (await snapshot(p, session)).run).toMatchObject({ status: 'succeeded', actualModelId: customModel, requestConfig: { modelKind: 'image', mediaTurnOverrides: { version: 1, image: manualOverride } } })
       const first = manifests(await snapshot(p, session)); expect(first).toHaveLength(1); expect(first[0].items).toHaveLength(1); firstImage = first[0].items[0]; checkProjectImage(firstImage)
       await p.screenshot({ path: info.outputPath('work-generated-image.png') });
       await generated(p).screenshot({ path: info.outputPath('generated-inline.png') }); await work(p).getByRole('button', { name: /^查看原图/ }).click()
@@ -439,13 +466,21 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
       expect(observed).toEqual([expected('manual'), expected('gateway')])
     })
     await test.step(stage = '上游声称成功但没有合法图片时明确失败，不造第三份结果，也不转发给聊天模型', async () => {
-      const restored = page!; await chooseImage(restored, gatewayImage); await submit(restored, prompts.bad)
-      await expect.poll(async () => (await snapshot(restored, session)).run, { timeout: 45_000 }).toMatchObject({ status: 'failed', requestConfig: { modelKind: 'image' } })
+      const restored = page!; await chooseImage(restored, gatewayImage); await setImageTurn(restored, manualOverride); await submit(restored, prompts.bad)
+      await expect.poll(async () => (await snapshot(restored, session)).run, { timeout: 45_000 }).toMatchObject({ status: 'failed', requestConfig: { modelKind: 'image', mediaTurnOverrides: { version: 1, image: manualOverride } } })
       await expect(work(restored).getByRole('article', { name: 'AI 回复' }).last()).toContainText(/未返回|无法|失败|无效|损坏|不支持|不是完整|不是有效|未生成|没有返回|不可/)
       await expect(imageCards(restored)).toHaveCount(2); expect(manifests(await snapshot(restored, session))).toHaveLength(2)
       expect(readdirSync(dirname(checkProjectImage(firstImage!))).sort()).toEqual([basename(firstImage!.path), basename(secondImage!.path)].sort())
       await editImageDescription(restored, prompts.bad)
-      expect(observed).toEqual([expected('manual'), expected('gateway'), expected('bad')])
+      await expectRestoredImageTurn(restored, manualOverride)
+      const failedReply = work(restored).getByRole('article', { name: 'AI 回复' }).last()
+      await failedReply.hover()
+      await failedReply.getByRole('button', { name: '重新生成', exact: true }).click()
+      await restored.getByRole('dialog', { name: '重新生成', exact: true }).getByRole('button', { name: '重新生成', exact: true }).click()
+      await expect.poll(() => observed.length, { timeout: 45_000 }).toBe(4)
+      await expect.poll(async () => (await snapshot(restored, session)).run, { timeout: 45_000 }).toMatchObject({ status: 'failed', requestConfig: { modelKind: 'image', mediaTurnOverrides: { version: 1, image: manualOverride } } })
+      await expect(imageCards(restored)).toHaveCount(2)
+      expect(observed).toEqual([expected('manual'), expected('gateway'), expected('bad'), expected('bad')])
     })
     await test.step(stage = '独立任务不选项目也能生成原图；停止下一次等待中的图片请求后不重试也不写文件', async () => {
       const p = page!
@@ -458,12 +493,12 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
       const folder = dirname(checkProjectImage(delivered[0].items[0], scratchRoot))
       await submit(p, prompts.queueLead); await expect.poll(() => Boolean(heldQueueLead)).toBe(true)
       await expect(work(p).getByRole('button', { name: '立即补充', exact: true })).toHaveCount(0)
-      await chooseImage(p, customName); await editor(p).fill(prompts.queueNext)
+      await chooseImage(p, customName); await setImageTurn(p, queueOverride); await editor(p).fill(prompts.queueNext)
       await expect(work(p).getByRole('button', { name: '发送方式', exact: true })).toHaveCount(0)
       await expect(work(p).getByRole('status', { name: 'Enter 排到下一轮 · Shift + Enter 换行', exact: true })).toBeVisible()
       await editor(p).press('Enter')
-      await expect(editor(p)).toHaveText(''); expect(observed.map(row => row.prompt)).toEqual(['manual', 'gateway', 'bad', 'scratch', 'queueLead'])
-      expect(receivedRequests).toBe(5)
+      await expect(editor(p)).toHaveText(''); expect(observed.map(row => row.prompt)).toEqual(['manual', 'gateway', 'bad', 'bad', 'scratch', 'queueLead'])
+      await expect.poll(() => receivedRequests).toBe(observed.length)
       finishResponsesImage(heldQueueLead!, 'queueLead', pixels, 'json')
       await expect(imageCards(p)).toHaveCount(3, { timeout: 60_000 })
       const queued = manifests(await snapshot(p, standalone)); expect(queued).toHaveLength(3)
@@ -478,7 +513,7 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
       await editImageDescription(p, prompts.cancel)
       expect(pendingImage!.destroyed).toBe(true); expect(manifests(await snapshot(p, standalone))).toHaveLength(3)
       await expect(imageCards(p)).toHaveCount(3); expect(readdirSync(folder).sort()).toEqual(before)
-      expect(observed).toEqual([expected('manual'), expected('gateway'), expected('bad'), expected('scratch'), expected('queueLead'), expected('queueNext'), expected('cancel')])
+      expect(observed).toEqual([expected('manual'), expected('gateway'), expected('bad'), expected('bad'), expected('scratch'), expected('queueLead'), expected('queueNext'), expected('cancel')])
       expect(receivedRequests).toBe(observed.length)
     })
     await test.step(stage = '新独立会话逐一调用另外三个截图型号，核对各次 Responses、独立文件和历史原图', async () => {
@@ -587,6 +622,7 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
       stage = 'AI 画布：真实重启恢复便签、原图、卡片位置和视口'
       await app!.close(); app = undefined; const restored = await start(); await restored.setViewportSize(size)
       await openTask(restored,canvasSession); await showCanvas(restored); await expect(tiles(restored,'image')).toHaveCount(3); await expect(tiles(restored,'note')).toHaveCount(1)
+      for (const [index,id] of [first,second,third].entries()) await expect.poll(() => imageStats(tile(restored,id).getByRole('img').first())).toEqual(art[index].stats)
       await compareLayout(restored,ids,layout); await compareCamera(restored,first,camera); await expect(tile(restored,note).getByRole('textbox',{name:'便签内容'})).toHaveValue(noteText)
       // Capture the restored camera before fitting all nodes for pixel verification.
       await board(restored).screenshot({ path: info.outputPath('canvas-reopened.png') }); await restored.screenshot({ path: info.outputPath('canvas-full-window.png') })
@@ -607,8 +643,7 @@ test('Work 图像模型：导入 Responses、添加 Images、原图落盘、归�
     assertionsFailed = true
     mkdirSync(info.outputDir, { recursive: true })
     const activePage = page && !page.isClosed() ? page : undefined
-    const activeId = activePage ? await work(activePage).locator('.work-sidebar__task-row[data-selected=true]').evaluateAll(rows => rows[0]?.getAttribute('data-task-id')).catch(() => undefined) : undefined
-    const current = activePage && activeId ? await snapshot(activePage, activeId).catch(() => undefined) : undefined
+    const current = activePage && session ? await snapshot(activePage, session).catch(() => undefined) : undefined
     if (activePage && (session || stage.startsWith('AI 画布'))) {
       await activePage.screenshot({ path: info.outputPath(stage.startsWith('AI 画布') ? 'ai-canvas-failure.png' : 'work-image-failure.png'), timeout: 4_000 }).catch(() => undefined)
       const visibleState = await work(activePage).locator('figure[data-final-result-kind="image"]').evaluateAll(cards => cards.map(card => {

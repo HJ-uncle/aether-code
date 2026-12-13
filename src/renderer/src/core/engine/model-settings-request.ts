@@ -1,5 +1,5 @@
 import type { EngineRequestInput, EngineRequestResult } from '@shared/ipc'
-import { MEDIA_TURN_CAPABILITY, MEDIA_TURN_UNAVAILABLE } from '@shared/media-turn-overrides-contract'
+import { MEDIA_TURN_CAPABILITY, MEDIA_TURN_SLOTS_CAPABILITY, MEDIA_TURN_UNAVAILABLE, type MediaTurnSlot } from '@shared/media-turn-overrides-contract'
 import { DIRECT_MEDIA_CAPABILITY, DIRECT_MEDIA_UNAVAILABLE } from '@shared/direct-media-contract'
 import {
   IMAGE_ENGINE_UPDATE_REQUIRED,
@@ -97,13 +97,16 @@ export async function canOfferMediaDelegation(
   catch { assertEngineSource(source); return false }
 }
 
-export async function requireMediaTurnOverrides(source: number): Promise<void> {
+export async function requireMediaTurnOverrides(source: number, slot?: MediaTurnSlot): Promise<void> {
   assertEngineSource(source)
-  const result = await request<Partial<Record<typeof MEDIA_TURN_CAPABILITY, unknown>>>({
+  const result = await request<Partial<Record<typeof MEDIA_TURN_CAPABILITY | typeof MEDIA_TURN_SLOTS_CAPABILITY, unknown>>>({
     method: 'GET', path: '/model-gateways/capabilities', expectedEngine: getExpectedEngine()
   })
   assertEngineSource(source)
-  if (!result.ok || result.data?.[MEDIA_TURN_CAPABILITY] !== true) throw new ImageHostCapabilityError(MEDIA_TURN_UNAVAILABLE)
+  if (!result.ok || result.data?.[MEDIA_TURN_CAPABILITY] !== true ||
+    (slot && (!Array.isArray(result.data?.[MEDIA_TURN_SLOTS_CAPABILITY]) || !result.data[MEDIA_TURN_SLOTS_CAPABILITY].includes(slot)))) {
+    throw new ImageHostCapabilityError(MEDIA_TURN_UNAVAILABLE)
+  }
 }
 
 export async function requireDirectMedia(source: number): Promise<void> {
@@ -120,8 +123,8 @@ export async function canOfferDirectMedia(source: number): Promise<boolean> {
   catch { assertEngineSource(source); return false }
 }
 
-export async function canOfferMediaTurnOverrides(source: number): Promise<boolean> {
-  try { return (await readImageFeatures(source, getExpectedEngine())).has(MEDIA_TURN_CAPABILITY) }
+export async function canOfferMediaTurnOverrides(source: number, slot?: MediaTurnSlot): Promise<boolean> {
+  try { await requireMediaTurnOverrides(source, slot); return true }
   catch { assertEngineSource(source); return false }
 }
 

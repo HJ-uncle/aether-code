@@ -399,10 +399,13 @@ export function Conversation({
   conversationGroupsRef.current = conversationGroups
   const previousFileResolver = useRef<ChatFileContext['resolveInlineFile']>(undefined)
   const resolveInlineFile = useMemo(() => {
+    // Background canvas restoration may page in the whole transcript. The hidden
+    // conversation cannot open a file link; refresh this index when it returns.
+    if (!active && previousFileResolver.current) return previousFileResolver.current
     const resolver = buildSessionInlineFileResolver(controller.messages, task.id, task.workspacePath, previousFileResolver.current)
     previousFileResolver.current = resolver
     return resolver
-  }, [controller.messages, task.id, task.workspacePath])
+  }, [active, controller.messages, task.id, task.workspacePath])
   const fileContext = useMemo<ChatFileContext>(() => ({ sessionId: task.id, workspaceRoot: task.workspacePath, resolveInlineFile }), [task.id, task.workspacePath, resolveInlineFile])
   const actionsRef = useRef({ openArtifact, openChange, onOpenTask, onOpenArtifacts })
   actionsRef.current = { openArtifact, openChange, onOpenTask, onOpenArtifacts }
