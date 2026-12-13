@@ -11,6 +11,7 @@ import { useToolImageGallery } from './ToolImageGalleryProvider'
 import { buildToolImageGallery, toolImageReference, type ToolImageGalleryGroup } from './tool-image-gallery'
 import { CommandReceipts, LegacyCommandResult } from './CommandReceipt'
 import { commandLogText, isCommandTool, parseCommandReceipts } from '@shared/command-receipt'
+import { boundedToolResultJson, boundedToolResultText } from '@shared/tool-result-limit'
 import type { ChatFileContext } from './chat-link'
 import './tool-result.css'
 
@@ -55,7 +56,7 @@ export const ToolResult = memo(function ToolResult({
   surfaceMode?: 'code' | 'work'
 }): JSX.Element {
   const result = useMemo(() => isCommandTool(toolName)
-    ? { text: typeof value === 'string' ? value : value !== undefined ? JSON.stringify(value) ?? '' : parsed?.text ?? '', images: [] }
+    ? { text: typeof value === 'string' ? boundedToolResultText(value) : value !== undefined ? boundedToolResultJson(value) : parsed?.text ?? '', images: [] }
     : parsed ?? parseToolResult(value), [parsed, value, toolName])
   const fallbackId = useId(), owner = useToolImageGallery()
   const localId = toolId ?? fallbackId

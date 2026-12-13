@@ -2,6 +2,7 @@ import { normalizeCommandJob, mergeCommandJob, commandToolState } from './comman
 import { retainConfirmedContext } from './context-input'
 import { mergeFileChanges } from './tool-file-changes'
 import { normalizeFinalResult } from '@shared/final-result'
+import { boundedToolResultJson, boundedToolResultText } from '@shared/tool-result-limit'
 import { isImageReferenceMime, storedImageEditBase } from '@shared/model-kind'
 import { normalizePublishedChildReference } from './published-child-recovery'
 import { normalizeRootFollowupMessage } from './root-followup-message'
@@ -422,13 +423,9 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
   const readString = (...keys: string[]): string => {
     for (const key of keys) {
       const value = record[key]
-      if (typeof value === 'string' && value) return value
+      if (typeof value === 'string' && value) return boundedToolResultText(value)
       if (value !== undefined && value !== null && typeof value === 'object') {
-        try {
-          return JSON.stringify(value, null, 2)
-        } catch {
-          return String(value)
-        }
+        return boundedToolResultJson(value)
       }
     }
     return ''
@@ -436,7 +433,7 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
 
   const metadata = record.metadata && typeof record.metadata === 'object' ? record.metadata as Record<string, unknown> : undefined
   const output = readString('output', 'result', 'content', 'text', 'outputPreview')
-  const preview = typeof metadata?.outputPreview === 'string' ? metadata.outputPreview : ''
+  const preview = typeof metadata?.outputPreview === 'string' ? boundedToolResultText(metadata.outputPreview) : ''
   // Context compaction changes what the model reads, not the user's evidence.
   // Older SQLite records may have lost the original bytes; disclose that loss.
   const result = output.trim() === '[tool result cleared]'

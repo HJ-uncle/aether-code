@@ -340,6 +340,27 @@ test('监控页真实渲染趋势、进程排序折叠与独立存储刷新', as
   }, { requestChannel: IPC.invoke.engineRequest })
 })
 
+test('监控页回放启动阶段的引擎输出', async () => {
+  const marker = `engine-startup-${Date.now()}`
+  await app!.evaluate(({ ipcMain }, { channel, marker }) => {
+    ipcMain.removeHandler(channel)
+    ipcMain.handle(channel, () => [
+      { level: 'error', line: marker, ts: Date.now() }
+    ])
+  }, { channel: IPC.invoke.engineGetLogHistory, marker })
+  await snapshot({ mode: 'embedded', phase: 'ready', baseUrl: 'http://127.0.0.1:1', port: 1, pid: 100, instanceId: 'fixture', dataDir: null })
+  await page.reload()
+  await expect(bar()).toContainText('引擎：就绪')
+  await page.getByRole('button', { name: '引擎监控', exact: true }).click()
+  const monitor = page.locator('.work-page--monitor')
+  await monitor.locator('.engine-monitor__logs > summary').click()
+  await expect(monitor.getByRole('region', { name: '引擎输出', exact: true })).toContainText(marker)
+  await app!.evaluate(({ ipcMain }, channel) => {
+    ipcMain.removeHandler(channel)
+    ipcMain.handle(channel, () => [])
+  }, IPC.invoke.engineGetLogHistory)
+})
+
 test('监控页首份样本到达前只显示读取中，不显示不可用', async ({}, info) => {
   const fixture: EngineDiagnostics = {
     identity: '',

@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type JSX } from 'react'
 import type { EngineSnapshot } from '@shared/ipc'
 import { useApp } from '@renderer/core/app-context'
 import { accountConnectionIssue, connectionDescription, connectionLabel, installProgressSummary, portDescription, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
+import { clearEngineLogs, useEngineLogs } from '@renderer/core/engine/log-store'
 import { Icon } from '@renderer/ui/icons'
 import type { SessionTask } from '../sessions/state'
 import { EngineResourceHealth } from './EngineResourceHealth'
@@ -23,6 +24,50 @@ function Fact({ label, value, hint, busy }: { label: string; value: string; hint
   return <div className="engine-monitor__fact" data-state={busy ? 'busy' : undefined}>
     <dt>{label}</dt><dd title={hint}>{value}{hint ? <span className="engine-monitor__fact-hint">{hint}</span> : null}</dd>
   </div>
+}
+
+function formatLogTime(value: number): string {
+  return new Date(value).toLocaleTimeString('zh-CN', { hour12: false })
+}
+
+function EngineOutput({ mode }: { mode: EngineSnapshot['mode'] }): JSX.Element {
+  const logs = useEngineLogs(true)
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const text = logs.entries.map(entry => `[${formatLogTime(entry.ts)}] ${entry.level.toUpperCase()} ${entry.line}`).join('\n')
+
+  const copy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopyStatus('copied')
+    } catch {
+      setCopyStatus('failed')
+    }
+  }
+
+  return <details className="engine-disclosure engine-monitor__logs" role="region" aria-label="引擎输出">
+    <summary>引擎输出 <small>{mode === 'remote' ? '远程引擎' : logs.entries.length ? `${logs.entries.length} 条` : '暂无日志'}</small></summary>
+    <div className="engine-disclosure__body">
+      {mode === 'remote' ? <p className="engine-monitor__logs-empty">远程引擎不提供本机 stdout/stderr。</p> : <>
+        <div className="engine-monitor__log-actions">
+          <button type="button" className="btn btn--sm" disabled={!logs.entries.length} onClick={() => void copy()}>
+            <Icon name={copyStatus === 'copied' ? 'check' : 'copy'} size={14} />{copyStatus === 'copied' ? '已复制' : copyStatus === 'failed' ? '复制失败，请重试' : '复制日志'}
+          </button>
+          <button type="button" className="btn btn--sm" disabled={!logs.entries.length} onClick={() => {
+            clearEngineLogs()
+            setCopyStatus('idle')
+          }}>清空输出</button>
+        </div>
+        {logs.discarded ? <p className="engine-monitor__logs-note">已丢弃较早的 {logs.discarded} 条日志。</p> : null}
+        <div className="engine-monitor__log-output" role="log" aria-label="引擎 stdout/stderr">
+          {logs.entries.length ? logs.entries.map(entry => <div key={entry.id} className="engine-monitor__log-line" data-level={entry.level}>
+            <time>{formatLogTime(entry.ts)}</time>
+            <span>{entry.level.toUpperCase()}</span>
+            <code>{entry.line}</code>
+          </div>) : <p className="engine-monitor__logs-empty">暂无引擎输出。启动或重启引擎后会显示 stdout/stderr。</p>}
+        </div>
+      </>}
+    </div>
+  </details>
 }
 
 /** Resource monitoring reuses the existing connection and Work snapshots. */
@@ -86,6 +131,8 @@ export function EngineMonitorView({ tasks }: { tasks: readonly SessionTask[] }):
       {snapshot.error ? <p className="engine-monitor__error" role="alert"><Icon name="alert-circle" size={14} />{snapshot.error}</p> : null}
 
       <EngineResourceHealth snapshot={snapshot} refreshRef={refresh} onBusy={setBusy} onHeartbeat={setHeartbeat} />
+
+      <EngineOutput mode={snapshot.mode} />
 
       <details className="engine-disclosure engine-monitor__identity" role="region" aria-label="引擎身份">
         <summary>实例与连接详情 <span className="engine-disclosure__hint" data-open="false">展开查看</span><span className="engine-disclosure__hint" data-open="true">收起</span></summary>

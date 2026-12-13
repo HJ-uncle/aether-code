@@ -1,5 +1,6 @@
 import { browserScreenshotOmission, parseBrowserSnapshot, type ToolBrowserSnapshot } from './browser-snapshot'
 import { rasterDataUrl, viewportScreenshot } from './tool-image'
+import { boundedToolResultJson, boundedToolResultText, TOOL_RESULT_TEXT_LIMIT } from '@shared/tool-result-limit'
 
 export interface ToolResultImage {
   src: string
@@ -69,6 +70,7 @@ export function parseToolResult(value: unknown): ParsedToolResult {
   const imageIndexes = new Map<string, number>()
   const backgroundOwners = new WeakSet<object>()
   const ancestors = new WeakSet<object>()
+  let visits = 0
   let replacements = 0
 
   const image = (dataUrl: string, label?: string, document?: ToolImageDocumentPage, fileVersion?: ToolResultImage['documentFileVersion']): string => {
@@ -88,9 +90,11 @@ export function parseToolResult(value: unknown): ParsedToolResult {
   }
 
   const visit = (item: unknown, depth: number, label?: string, document?: ToolImageDocumentPage, fileVersion?: ToolResultImage['documentFileVersion']): unknown => {
+    if (++visits > 4096) { replacements++; return '[结果项过多，已省略]' }
     if (depth > 32) { replacements++; return '[结果嵌套过深，已省略]' }
     if (typeof item === 'string') {
       const trimmed = item.trim()
+      if (trimmed.length > TOOL_RESULT_TEXT_LIMIT) return boundedToolResultText(trimmed)
       if (/^[{[\"]/.test(trimmed)) {
         try {
           const before = replacements
@@ -167,8 +171,6 @@ export function parseToolResult(value: unknown): ParsedToolResult {
   let text: string
   if (typeof cleaned === 'string') text = cleaned
   else if (cleaned == null) text = ''
-  else {
-    try { text = JSON.stringify(cleaned, null, 2) ?? String(cleaned) } catch { text = String(cleaned) }
-  }
+  else text = boundedToolResultJson(cleaned)
   return { images, text, ...(browserSnapshots.length ? { browserSnapshots } : {}) }
 }

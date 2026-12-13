@@ -42,6 +42,18 @@
 .engine-monitor__identity dt { color: var(--fg-muted); }
 .engine-monitor__identity dd { overflow: hidden; margin: 0; color: var(--fg); text-overflow: ellipsis; white-space: nowrap; }
 .engine-monitor__error { display: flex; gap: var(--space-2); align-items: center; margin: 0; padding: var(--space-3); border-radius: var(--radius); color: var(--danger-fg); background: var(--danger-soft); font-size: 12px; }
+.engine-monitor__log-actions { display: flex; gap: var(--space-2); margin-bottom: var(--space-3); }
+.engine-monitor__log-output { max-height: 280px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); font-family: var(--font-mono); font-size: 11px; line-height: 1.55; }
+.engine-monitor__log-line { display: grid; grid-template-columns: 72px 44px minmax(0, 1fr); gap: var(--space-2); padding: 5px 8px; border-bottom: 1px solid var(--border); }
+.engine-monitor__log-line:last-child { border-bottom: 0; }
+.engine-monitor__log-line time,
+.engine-monitor__log-line > span { color: var(--fg-muted); }
+.engine-monitor__log-line[data-level='error'] > span { color: var(--danger-fg); }
+.engine-monitor__log-line[data-level='warn'] > span { color: var(--warn); }
+.engine-monitor__log-line code { overflow-wrap: anywhere; color: var(--fg); font-family: inherit; white-space: pre-wrap; }
+.engine-monitor__logs-empty,
+.engine-monitor__logs-note { margin: 0; color: var(--fg-muted); font-size: 12px; }
+.engine-monitor__logs-note { margin-bottom: var(--space-2); }
 .engine-monitor__install { display: grid; gap: 6px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elevated); font-size: 12px; color: var(--fg); }
 .engine-monitor__install-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .engine-monitor__install-percent { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
