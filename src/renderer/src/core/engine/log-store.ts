@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
-import { onEngineLog } from './client'
+import type { EngineLogEntry } from '@shared/ipc'
+import { getEngineLogHistory, onEngineLog } from './client'
 import { createEngineLogBuffer, type EngineLogSnapshot } from './log-buffer'
 
 const buffer = createEngineLogBuffer()
@@ -15,9 +16,23 @@ export function captureEngineLogs(): () => void {
   if (captureOwners === 1) {
     const generation = ++captureGeneration
     try {
-      stopCapture = onEngineLog((entry) => {
+      const seen = new Set<string>()
+      const append = (entry: EngineLogEntry): void => {
+        const key = `${entry.ts}\u0000${entry.level}\u0000${entry.line}`
+        if (seen.has(key)) return
+        seen.add(key)
         if (captureOwners && generation === captureGeneration) buffer.append(entry)
-      })
+      }
+      stopCapture = onEngineLog(append)
+      void getEngineLogHistory()
+        .then(entries => {
+          if (captureOwners && generation === captureGeneration) {
+            for (const entry of entries) append(entry)
+          }
+        })
+        .catch(error => {
+          console.error('[engine] 引擎日志历史加载失败', error)
+        })
     } catch (error) {
       captureOwners--
       throw error

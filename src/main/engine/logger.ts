@@ -19,6 +19,13 @@ export interface EngineLogEntry {
 export type LogListener = (entry: EngineLogEntry) => void
 
 const listeners = new Set<LogListener>()
+const history: EngineLogEntry[] = []
+let historyCharacters = 0
+
+const ENGINE_LOG_HISTORY_LIMITS = {
+  entries: 512,
+  characters: 512 * 1024
+} as const
 
 const REDACTED = '[REDACTED]'
 
@@ -70,6 +77,11 @@ export function onEngineLog(listener: LogListener): () => void {
   return () => listeners.delete(listener)
 }
 
+/** Read the bounded startup/recent history for a renderer that subscribed late. */
+export function getEngineLogHistory(): readonly EngineLogEntry[] {
+  return history.slice()
+}
+
 /**
  * 是否把引擎日志同步到主进程终端。
  *
@@ -83,6 +95,16 @@ const ECHO_TO_TERMINAL = process.env.AETHER_IDE_ECHO_ENGINE === '1'
 export function emitLog(level: LogLevel, line: string): void {
   const safeLine = redactEngineLogLine(line)
   const entry: EngineLogEntry = { level, line: safeLine, ts: Date.now() }
+
+  history.push(entry)
+  historyCharacters += entry.line.length
+  while (
+    history.length > ENGINE_LOG_HISTORY_LIMITS.entries ||
+    historyCharacters > ENGINE_LOG_HISTORY_LIMITS.characters
+  ) {
+    const discarded = history.shift()
+    historyCharacters -= discarded?.line.length ?? 0
+  }
 
   if (ECHO_TO_TERMINAL) {
     const write = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log

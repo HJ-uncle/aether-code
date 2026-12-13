@@ -33,6 +33,7 @@ export const IPC = {
     systemOpenWith: 'system:open-with',
     accountAction: 'account:action',
     engineGetSnapshot: 'engine:get-snapshot',
+    engineGetLogHistory: 'engine:get-log-history',
     engineDiagnostics: 'engine:diagnostics',
     engineOpenAdmin: 'engine:open-admin',
     engineStart: 'engine:start',

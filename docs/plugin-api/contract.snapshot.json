@@ -239,14 +239,14 @@
     "frontend/src/main/engine/protocol.ts": "ed70c1f9c999d2f967c391fdfba025ed250c75915c6ba7e6499730e0ea77f0e9",
     "frontend/src/main/engine/request-timeout.ts": "4398ca5e51bfadd57958e4a6c6f280f0236fb197f8ee77c5a2c54cecdd1c3711",
     "frontend/src/main/index.ts": "5ea1754807dd2397dc727d0d0b053827b2a047f277fc99432b395512d1aae75a",
-    "frontend/src/main/ipc.ts": "817433640c19dfde0e513a25ae752e0216ab23068251bc47058baeb615da7265",
+    "frontend/src/main/ipc.ts": "89b0c9356f5ffb35a00d176a7071f64c0b8680ba0e57060d10b25eedb6f517d2",
     "frontend/src/main/plugin-background.ts": "dfa9fbbfb1cc3e60c473f9198876698dc1e2152993b455b1156534c638f0219e",
     "frontend/src/main/plugin-download.ts": "6d7a3cd82ccdcac941e84d7ebbe5d2b4fb9b152912e6bb249a4e0dece1121105",
     "frontend/src/main/plugin-host.ts": "da0df9728fc44783c1f9953838ad06c93ef3b128219ed5f1a2a8f8a3ffce35c0",
     "frontend/src/main/plugin-ui-documents.ts": "d64803c643a763f809d1ed892a14031977981609b32f387aa31ab0bae47e4b0e",
     "frontend/src/main/plugin-ui.ts": "c426cce43ea5c27100d36a3e3ee99936c9590b573b3035ec79b33230f7b901ca",
     "frontend/src/main/protocol-schemes.ts": "c11fb7f6283c3f8ae4cfd377cf842e30028de3c88a52108f605b67a95cc22547",
-    "frontend/src/preload/index.ts": "e9e6cca618011c0ee854d6bf2e93711db353b429212695b35d121208d1628002",
+    "frontend/src/preload/index.ts": "e50f78870c702986bd08c6f3af21b8939fc817e2036a03ed4865d7c84dad10da",
     "frontend/src/renderer/src/app/ApplicationView.tsx": "16484d0e7af2f6760c36e831fd27bf2158803f181710097d5caaa5129b30ac25",
     "frontend/src/renderer/src/app/MenuBar.tsx": "f447769da3a4efe2401b6a2d0e8cc3e75a2fb4b84467a2c76ea841d1818870f9",
     "frontend/src/renderer/src/app/pages.tsx": "8a4eef4237642c8755a16d575fdce801f90b215612fa60968cfde058fce2d491",
@@ -510,5 +510,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-13T10:59:17.172Z"
+  "reviewedAt": "2026-12-13T12:30:07.230Z"
 }

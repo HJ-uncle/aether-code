@@ -19,6 +19,7 @@ import type {
   CopyIntoWorkspaceInput,
   EngineRequestInput,
   EngineConnectionInput,
+  EngineLogEntry,
   EngineSnapshot,
   FilesExclude,
   LspMessage,
@@ -41,7 +42,7 @@ import { openEngineAdmin } from './engine/admin-window'
 import { StreamAcknowledgement } from './engine/stream-acknowledgement'
 import { getEngineResourceSnapshot, getEngineStorageSnapshot } from './engine/diagnostics'
 import type { EngineDiagnostics } from '../shared/engine-diagnostics'
-import { onEngineLog } from './engine/logger'
+import { getEngineLogHistory, onEngineLog } from './engine/logger'
 import { createEngineLogBatcher } from './engine/log-batch'
 import * as fileService from './fs/file-service'
 import { watchDocuments } from './fs/document-watch'
@@ -271,6 +272,10 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(IPC.invoke.engineGetSnapshot, (event) => {
     assertTrustedRenderer(event, '引擎状态读取')
     return engineHost.getSnapshot()
+  })
+  ipcMain.handle(IPC.invoke.engineGetLogHistory, (event): readonly EngineLogEntry[] => {
+    assertTrustedRenderer(event, '引擎日志历史读取')
+    return getEngineLogHistory()
   })
   ipcMain.handle(IPC.invoke.engineDiagnostics, async (event, input: unknown): Promise<EngineDiagnostics> => {
     assertTrustedRenderer(event, '引擎诊断')

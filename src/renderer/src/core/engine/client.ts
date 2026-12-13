@@ -11,6 +11,7 @@ import type {
   EngineUploadInput,
   EngineRequestInput,
   EngineRequestResult,
+  EngineLogEntry,
   EngineResultImageInput,
   EngineWorkspaceImageThumbnailInput,
   EngineSnapshot,
@@ -44,6 +45,10 @@ function bridge(): Window['aether'] {
 
 export function getSnapshot(): Promise<EngineSnapshot> {
   return bridge().engine.getSnapshot()
+}
+
+export function getEngineLogHistory(): Promise<readonly EngineLogEntry[]> {
+  return bridge().engine.getLogHistory()
 }
 
 export function startEngine(): Promise<EngineSnapshot> {

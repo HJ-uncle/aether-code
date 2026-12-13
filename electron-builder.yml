@@ -1,5 +1,6 @@
 appId: com.electron.app
 productName: aether-code
+electronDist: node_modules/electron/dist
 # Preserve the installed profile name; development checkouts historically use "Aether ".
 extraMetadata:
   productName: aether-code

@@ -248,6 +248,8 @@ const api = {
   } satisfies AccountApi,
   engine: {
     getSnapshot: (): Promise<EngineSnapshot> => ipcRenderer.invoke(IPC.invoke.engineGetSnapshot),
+    getLogHistory: (): Promise<readonly EngineLogEntry[]> =>
+      ipcRenderer.invoke(IPC.invoke.engineGetLogHistory),
     openAdmin: (): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke(IPC.invoke.engineOpenAdmin),
     diagnostics: (input?: EngineDiagnosticsInput): Promise<EngineDiagnostics> => ipcRenderer.invoke(IPC.invoke.engineDiagnostics, input),
     applyConnection: async (input: EngineConnectionInput): Promise<EngineSnapshot> => {
