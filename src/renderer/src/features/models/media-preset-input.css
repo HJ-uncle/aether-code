@@ -1,0 +1,116 @@
+.media-preset-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 260px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.media-preset-field .sg__input--wide,
+.media-preset-input > .popover__trigger,
+.media-preset-input__control {
+  width: 100%;
+}
+
+.media-preset-input__control {
+  position: relative;
+  min-width: 0;
+}
+
+.media-preset-input .media-preset-input__value {
+  padding-right: 36px;
+}
+
+.media-preset-input .sg__input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+
+.media-preset-input__toggle {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  bottom: 3px;
+  width: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+}
+
+.media-preset-input__toggle:hover:not(:disabled),
+.media-preset-input__toggle[aria-expanded='true'] {
+  color: var(--fg-strong);
+  background: var(--bg-hover);
+}
+
+.media-preset-input__toggle:disabled {
+  opacity: 0.5;
+}
+
+.media-preset-input__error {
+  color: var(--danger-fg);
+  overflow-wrap: anywhere;
+}
+
+.media-preset-input__option {
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 36px;
+}
+
+.media-preset-input__aspect-slot {
+  display: inline-flex;
+  flex: 0 0 26px;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+}
+
+.media-preset-input__aspect-slot + .media-preset-input__option-value {
+  flex: 0 0 64px;
+}
+
+.media-preset-input__aspect {
+  flex: none;
+  box-sizing: border-box;
+  border: 1px solid var(--fg-muted);
+  border-radius: 3px;
+  background: var(--bg-hover);
+}
+
+.media-preset-input__option-value {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+
+.media-preset-input__option-note {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.media-preset-input__check-slot {
+  display: inline-flex;
+  flex: 0 0 16px;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.media-preset-input__panel {
+  display: flex;
+  flex-direction: column;
+  max-width: calc(100vw - 16px);
+}
+
+.media-preset-input__panel > .select__panel {
+  min-height: 0;
+  max-height: min(300px, calc(100vh - 32px));
+}

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { readFile, readSessionFile, readWorkspaceImageFile } from '@renderer/core/workspace/fs-client'
-import { readWorkspaceImageThumbnail } from '@renderer/core/engine/client'
+import { readWorkspaceImageThumbnail, cancelWorkspaceImageThumbnail } from '@renderer/core/engine/client'
 import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { isImageAttachment } from '@renderer/core/engine/chat-attachments'
@@ -11,6 +11,41 @@ import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { useDocumentContextMenu } from '@renderer/core/editor/useDocumentContextMenu'
 import { resolveChatPath } from './chat-file-path'
 import { pastedTextLabel } from '@shared/pasted-text-label'
+import { AttachmentThumbnailStore, useSharedAttachmentThumbnail, isRetryableAttachmentThumbnailError,
+  observeAttachmentThumbnailPriority } from './attachment-thumbnail-store'
+import type { ThumbnailPriority } from '@renderer/features/artifacts/thumbnail-priority-queue'
+
+const attachmentThumbnailStore = new AttachmentThumbnailStore({ cancel: cancelWorkspaceImageThumbnail })
+
+export function attachmentThumbnailKey(source: number, root: string | null, file: Pick<ChatAttachment, 'path' | 'type'>, sessionId?: string): string {
+  // The workspace/session/path binding is the cache identity. A ChatImage has
+  // no attachment MIME metadata, so a guessed MIME type must not split the cache.
+  return JSON.stringify([source, root, sessionId, file.path])
+}
+
+/** A preview may reuse a URL only while another mounted consumer owns its lease. */
+export function peekAttachmentImageThumbnail(root: string | null, file: Pick<ChatAttachment, 'path' | 'type'>, sessionId?: string): string | null {
+  const source = getEngineSource()
+  return attachmentThumbnailStore.peek(attachmentThumbnailKey(source, root, file, sessionId), source)
+}
+
+export { isRetryableAttachmentThumbnailError }
+
+export function useAttachmentImageThumbnail(root: string | null, file: ChatAttachment, sessionId?: string,
+  priority: ThumbnailPriority | boolean | null = 'near'): { src: string | null; error?: string; loading: boolean; retry: () => void } {
+  const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
+  const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
+  const enabled = isImageAttachment(file) && Boolean(root || sessionId) && (!sessionId || ready)
+  const key = attachmentThumbnailKey(source, root, file, sessionId)
+  const path = file.path, type = file.type
+  const request = useMemo(() => enabled ? {
+    key, source,
+    read: (requestId: string) => readWorkspaceImageThumbnail({ requestId, sessionId,
+      path: sessionId ? path : (resolveChatPath(path, root)?.filePath ?? path), workspaceRoot: root ?? undefined })
+  } : null, [enabled, key, source, sessionId, path, type, root])
+  return useSharedAttachmentThumbnail(attachmentThumbnailStore, request,
+    enabled ? (typeof priority === 'boolean' ? (priority ? 'near' : null) : priority) : null)
+}
 
 /** 字节数 → 人类可读（附件条上展示大小） */
 export function formatAttachmentBytes(bytes: number): string {
@@ -19,225 +54,9 @@ export function formatAttachmentBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-interface CachedAttachmentThumb {
-  src: string
-  bytes: number
-  width: number
-  height: number
-}
-
-interface InflightAttachmentThumb {
-  promise: Promise<CachedAttachmentThumb>
-  waiters: number
-  controller: AbortController
-}
-
-const ATTACHMENT_THUMB_COUNT = 200
-const ATTACHMENT_THUMB_BYTES = 32 * 1024 * 1024
-const attachmentThumbCache = new Map<string, CachedAttachmentThumb>()
-const attachmentThumbInflight = new Map<string, InflightAttachmentThumb>()
-let attachmentThumbBytes = 0
-let attachmentThumbSource = -1
-let attachmentThumbReads = 0
-const attachmentThumbQueue = new Set<() => void>()
-
-function attachmentThumbKey(source: number, root: string | null, file: Pick<ChatAttachment, 'path' | 'type'>, sessionId?: string): string {
-  return JSON.stringify([source, root, sessionId, file.path, file.type])
-}
-
-/** Synchronously peek an already-cached thumbnail data URL without triggering IPC. */
-export function peekAttachmentImageThumbnail(
-  root: string | null,
-  file: Pick<ChatAttachment, 'path' | 'type'>,
-  sessionId?: string
-): string | null {
-  const source = getEngineSource()
-  if (attachmentThumbSource !== source) return null
-  return attachmentThumbCache.get(attachmentThumbKey(source, root, file, sessionId))?.src ?? null
-}
-
-function bytesToDataUrl(bytes: Uint8Array, mimeType: string): string {
-  const parts: string[] = []
-  const chunk = 0x8000
-  for (let i = 0; i < bytes.length; i += chunk) {
-    parts.push(String.fromCharCode(...bytes.subarray(i, i + chunk)))
-  }
-  return `data:${mimeType};base64,${btoa(parts.join(''))}`
-}
-
-async function withAttachmentThumbSlot<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-  signal.throwIfAborted()
-  if (attachmentThumbReads < 4) attachmentThumbReads++
-  else {
-    await new Promise<void>((resolve, reject) => {
-      const start = (): void => {
-        attachmentThumbQueue.delete(start)
-        signal.removeEventListener('abort', onAbort)
-        resolve()
-      }
-      const onAbort = (): void => {
-        attachmentThumbQueue.delete(start)
-        reject(signal.reason)
-      }
-      attachmentThumbQueue.add(start)
-      signal.addEventListener('abort', onAbort, { once: true })
-    })
-  }
-  try {
-    signal.throwIfAborted()
-    return await work()
-  } finally {
-    const next = attachmentThumbQueue.values().next().value
-    if (next) next()
-    else attachmentThumbReads--
-  }
-}
-
-function evictAttachmentThumb(key: string, entry: CachedAttachmentThumb): void {
-  attachmentThumbCache.delete(key)
-  attachmentThumbBytes -= entry.bytes
-}
-
-async function loadAttachmentThumb(
-  key: string,
-  source: number,
-  root: string | null,
-  file: ChatAttachment,
-  sessionId: string | undefined,
-  signal: AbortSignal
-): Promise<CachedAttachmentThumb> {
-  if (attachmentThumbSource !== source) {
-    attachmentThumbCache.clear()
-    attachmentThumbBytes = 0
-    attachmentThumbInflight.clear()
-    attachmentThumbSource = source
-  }
-  const hit = attachmentThumbCache.get(key)
-  if (hit) {
-    attachmentThumbCache.delete(key)
-    attachmentThumbCache.set(key, hit)
-    return hit
-  }
-  let pending = attachmentThumbInflight.get(key)
-  if (!pending) {
-    const taskController = new AbortController()
-    const promise = withAttachmentThumbSlot(taskController.signal, async () => {
-      const targetPath = sessionId ? file.path : (resolveChatPath(file.path, root)?.filePath ?? file.path)
-      const loaded = await readWorkspaceImageThumbnail({
-        sessionId,
-        path: targetPath,
-        workspaceRoot: root ?? undefined
-      })
-      const entry: CachedAttachmentThumb = {
-        src: bytesToDataUrl(loaded.bytes, loaded.mimeType),
-        bytes: loaded.bytes.byteLength,
-        width: loaded.width,
-        height: loaded.height
-      }
-      attachmentThumbCache.set(key, entry)
-      attachmentThumbBytes += entry.bytes
-      for (const [oldKey, oldEntry] of attachmentThumbCache) {
-        if (attachmentThumbCache.size <= ATTACHMENT_THUMB_COUNT && attachmentThumbBytes <= ATTACHMENT_THUMB_BYTES) break
-        evictAttachmentThumb(oldKey, oldEntry)
-      }
-      return entry
-    })
-    const inflight: InflightAttachmentThumb = { promise, waiters: 0, controller: taskController }
-    attachmentThumbInflight.set(key, inflight)
-    const clearPending = (): void => {
-      if (attachmentThumbInflight.get(key) === inflight) attachmentThumbInflight.delete(key)
-    }
-    promise.then(clearPending, clearPending)
-    pending = inflight
-  }
-  const activePending = pending
-  return await new Promise<CachedAttachmentThumb>((resolve, reject) => {
-    let settled = false
-    const onAbort = (): void => {
-      if (settled) return
-      settled = true
-      signal.removeEventListener('abort', onAbort)
-      activePending.waiters--
-      if (activePending.waiters <= 0 && attachmentThumbInflight.get(key) === activePending) {
-        activePending.controller.abort()
-        attachmentThumbInflight.delete(key)
-      }
-      reject(signal.reason)
-    }
-    if (signal.aborted) {
-      reject(signal.reason)
-      return
-    }
-    activePending.waiters++
-    signal.addEventListener('abort', onAbort, { once: true })
-    activePending.promise.then(
-      value => {
-        if (settled) return
-        settled = true
-        signal.removeEventListener('abort', onAbort)
-        activePending.waiters--
-        resolve(value)
-      },
-      error => {
-        if (settled) return
-        settled = true
-        signal.removeEventListener('abort', onAbort)
-        activePending.waiters--
-        reject(error)
-      }
-    )
-  })
-}
-
-/** 按工作区路径加载有界图片缩略图（不拉取原图到渲染层） */
-export function useAttachmentImageThumbnail(
-  root: string | null,
-  file: ChatAttachment,
-  sessionId?: string,
-  enabled = true
-): { src: string | null; error?: string; loading: boolean; retry: () => void } {
-  const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
-  const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
-  const [attempt, setAttempt] = useState(0)
-  const key = attachmentThumbKey(source, root, file, sessionId)
-  const identity = JSON.stringify([key, ready, attempt])
-  const [loaded, setLoaded] = useState<{ identity: string; src: string | null; error?: string } | null>(null)
-  const canLoad = enabled && isImageAttachment(file) && Boolean(root || sessionId) && (!sessionId || ready)
-
-  useEffect(() => {
-    if (!canLoad) return
-    const controller = new AbortController()
-    void loadAttachmentThumb(key, source, root, file, sessionId, controller.signal).then(entry => {
-      if (controller.signal.aborted) return
-      setLoaded({ identity, src: entry.src })
-    }, error => {
-      if (!controller.signal.aborted) {
-        const raw = error instanceof Error ? error.message : ''
-        const message = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '').trim()
-        setLoaded({ identity, src: null, error: message || '缩略图加载失败' })
-      }
-    })
-    return () => controller.abort()
-  }, [canLoad, key, source, root, file, sessionId, identity])
-
-  const retry = useCallback(() => {
-    const existing = attachmentThumbCache.get(key)
-    if (existing) evictAttachmentThumb(key, existing)
-    setAttempt(n => n + 1)
-  }, [key])
-
-  const settled = loaded?.identity === identity ? loaded : null
-  return {
-    src: settled?.src ?? null,
-    error: settled?.error,
-    loading: canLoad && !settled,
-    retry
-  }
-}
-
 /** 按工作区路径获取图片缩略图 URL（供引用选择器、行内 mention 等轻量展示使用） */
 export function useAttachmentImageSrc(root: string | null, file: ChatAttachment, sessionId?: string): string | null {
-  return useAttachmentImageThumbnail(root, file, sessionId, true).src
+  return useAttachmentImageThumbnail(root, file, sessionId, 'near').src
 }
 
 /** 附件预览状态：图片放大时始终按需读取原图，不复用缩略图 */
@@ -264,7 +83,10 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
   const identity = JSON.stringify([source, ready, root, sessionId, file.path, file.type, attempt])
   const [loaded, setLoaded] = useState<{ identity: string; src: string | null; bytes?: ArrayBuffer; text: string | null; error?: string } | null>(null)
   const textRef = useRef<HTMLPreElement>(null)
-  const placeholderSrc = isImage && !initialSrc ? peekAttachmentImageThumbnail(root, file, sessionId) : null
+  // The preview owns its thumbnail lease too: virtualized conversation rows may
+  // unmount the originating chip while the original is still loading.
+  const placeholder = useAttachmentImageThumbnail(root, file, sessionId, isImage && !initialSrc ? 'visible' : null)
+  const placeholderSrc = isImage && !initialSrc ? placeholder.src : null
   useEffect(() => {
     let active = true
     let objectUrl: string | null = null
@@ -356,17 +178,13 @@ export function AttachmentChip({
     (file.type.startsWith('text/') ||
       /\.(txt|md|markdown|json|jsonc|log|csv|tsv|xml|ya?ml|toml|ini)$/i.test(file.name))
   const chipRef = useRef<HTMLSpanElement>(null)
-  const [inView, setInView] = useState(false)
+  const [priority, setPriority] = useState<ThumbnailPriority | null>(null)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
   useEffect(() => {
     if (!isImage || !chipRef.current) return
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) setInView(true)
-    }, { rootMargin: '240px' })
-    observer.observe(chipRef.current)
-    return () => observer.disconnect()
+    return observeAttachmentThumbnailPriority(chipRef.current, '240px', setPriority)
   }, [isImage])
-  const { src, error, retry } = useAttachmentImageThumbnail(root, file, sessionId, isImage && inView)
+  const { src, error, retry } = useAttachmentImageThumbnail(root, file, sessionId, isImage ? priority : null)
   const thumbFailed = Boolean(error || (src && failedSrc === src))
   const pastedLabel = pastedTextLabel(file.name, file.type)
 

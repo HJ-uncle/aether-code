@@ -17,7 +17,9 @@ import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import type { MediaJobRecord } from '../src/renderer/src/core/engine/media'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
+import { canvasStorageKey } from '../src/renderer/src/features/canvas/canvas-board'
 import { activeCanvas, board as canvasRegion, canvasLayout, compareLayout, nodeId, showCanvas, viewport as canvasViewport } from './fixtures/work-ai-canvas'
+import { recordVideoClip, VIDEO_CLIP_MIME } from './fixtures/video-clip'
 
 const root = resolve(__dirname, '..'), fixtures = join(root, '.e2e-tmp')
 const token = 'disposable-final-delivery-token', sessionId = 'work-final-delivery-ui', modelId = 'final-delivery-fixture'
@@ -39,6 +41,7 @@ let waitForAudioBytes: Promise<void> | undefined, waitForAudioJob: Promise<void>
 const temporarilyUnavailable = new Set<string>()
 const temporarilyUnavailableThumbnails = new Set<string>()
 const mediaRetryGates = new Map<string, Promise<void>>()
+const streamedVideos = new Map<string, { bytes: Buffer; ready: Promise<void>; requested: boolean }>()
 const thumbnailCache = new Map<string, { bytes: Buffer; mimeType: string; width: number; height: number; thumbWidth: number; thumbHeight: number }>()
 
 async function buildFixtureThumbnail(assetId: string, asset: Asset): Promise<{ bytes: Buffer; mimeType: string; width: number; height: number; thumbWidth: number; thumbHeight: number }> {
@@ -60,7 +63,7 @@ async function buildFixtureThumbnail(assetId: string, asset: Asset): Promise<{ b
 const run: RootRun = { schemaVersion: 1, runId: 'final-delivery-run', sessionId, turnId: 'final-delivery-turn',
   userMessageId: 'final-delivery-user', assistantMessageId: 'final-delivery-answer', seq: 1, version: 2,
   status: 'succeeded', modelId, pending: [], workspacePaths: [], createdAt: now, updatedAt: now + 100, finishedAt: now + 100 }
-let result: FinalResult, app: ElectronApplication | undefined, page: Page, fixture = '', downloadDirectory = ''
+let result: FinalResult, app: ElectronApplication | undefined, page: Page, fixture = '', downloadDirectory = '', canvasKey = ''
 // This test-local tail can exercise ordinary-chat tools without changing the
 // delivery history shared by the rest of this serial suite.
 let mediaHistoryTail: EngineHistoryRow[] = [], liveMediaHistory = false
@@ -133,6 +136,25 @@ const server = createServer((request, response) => { void (async () => {
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
   if (['/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/cron/capabilities'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
+  }
+  const streamId = /^\/api\/v1\/media\/assets\/([^/]+)\/stream$/.exec(path)?.[1]
+  const stream = streamId ? streamedVideos.get(streamId) : undefined
+  if (stream && (request.method === 'GET' || request.method === 'HEAD')) {
+    if (id !== sessionId) throw new Error('Foreign video stream')
+    stream.requested = true
+    await stream.ready
+    if (response.destroyed) return
+    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '')
+    const start = range ? Number(range[1]) : 0
+    const end = Math.min(range?.[2] ? Number(range[2]) : stream.bytes.length - 1, stream.bytes.length - 1)
+    if (start > end) {
+      response.writeHead(416, { 'content-range': `bytes */${stream.bytes.length}` }).end(); return
+    }
+    const bytes = stream.bytes.subarray(start, end + 1)
+    response.writeHead(range ? 206 : 200, { 'content-type': 'video/mp4', 'content-length': bytes.length, 'accept-ranges': 'bytes',
+      ...(range ? { 'content-range': `bytes ${start}-${end}/${stream.bytes.length}` } : {}) })
+      .end(request.method === 'HEAD' ? undefined : bytes)
+    return
   }
   if (request.method !== 'GET' && !['/api/v1/workspace/bind', '/api/v1/chat/admission/receipt'].includes(path)) {
     mutations.push(`${request.method} ${path}`); throw new Error(`Preview must not mutate ${path}`)
@@ -355,34 +377,6 @@ async function launchDesktop(): Promise<void> {
   await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
 }
 
-async function recordStoryClip(): Promise<Buffer> {
-  return Buffer.from(await page.evaluate(async () => {
-    const canvas = document.createElement('canvas'); canvas.width = canvas.height = 64
-    const ctx = canvas.getContext('2d')!
-    const stream = canvas.captureStream(0), track = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack
-    const chunks: Blob[] = []
-    try {
-      const recorder = new MediaRecorder(stream, { mimeType: 'video/mp4;codecs=avc1.42001f' })
-      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
-      const stopped = new Promise<void>((done, fail) => {
-        recorder.addEventListener('stop', () => done(), { once: true })
-        recorder.addEventListener('error', () => fail(new Error('MP4 fixture recording failed')), { once: true })
-      })
-      recorder.start()
-      await Promise.all([stopped, (async () => {
-        for (let frame = 0; frame < 24; frame++) {
-          track.requestFrame()
-          ctx.fillStyle = frame < 12 ? '#f00' : '#00f'
-          ctx.fillRect(0, 0, canvas.width, canvas.height)
-          await new Promise(done => setTimeout(done, 50))
-        }
-        recorder.stop()
-      })()])
-      return [...new Uint8Array(await new Blob(chunks, { type: 'video/mp4' }).arrayBuffer())]
-    } finally { track.stop() }
-  }))
-}
-
 function wavClip(frequency = 440): Buffer {
   const sampleRate = 8000
   const bytes = Buffer.alloc(44 + 2 * sampleRate * 2)
@@ -459,6 +453,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
     await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing fixture port')
     const origin = `http://127.0.0.1:${address.port}`
+    canvasKey = canvasStorageKey(engineStorageKey({ mode: 'remote', baseUrl: origin }), sessionId)
     mkdirSync(fixtures, { recursive: true }); fixture = mkdtempSync(join(fixtures, 'final-deliverables-profile-'))
     downloadDirectory = join(fixture, 'downloads'); mkdirSync(downloadDirectory)
     writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin, autoStartEngine: true,
@@ -588,7 +583,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
     test.skip(!await page.evaluate(() => MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42001f')),
       '当前 Electron 不支持合成夹具所需的 H.264 MP4 编码')
     const originalResult = result, name = names.mp4
-    const clip = await recordStoryClip()
+    const clip = await recordVideoClip(page)
     expect(clip.length).toBeGreaterThan(100)
     await info.attach('发布的合成样片', { body: clip, contentType: 'video/mp4' })
     const clipReads = (): string[] => reads.filter(id => id === 'mp4')
@@ -800,7 +795,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
     test.skip(!await page.evaluate(() => MediaRecorder.isTypeSupported('video/mp4;codecs=avc1.42001f')),
       '当前 Electron 不支持合成夹具所需的 H.264 MP4 编码')
     await closeWorkspace()
-    const originalResult = result, clip = await recordStoryClip(), voice = wavClip()
+    const originalResult = result, clip = await recordVideoClip(page), voice = wavClip()
     const mp4 = mediaItem('canvasMp4', clip)
     const wav = { ...mediaItem('canvasWav', voice), mediaJobId: audioJobId }
     const secondWav = mediaItem('alternateWav', wavClip(660))
@@ -1065,7 +1060,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       '当前 Electron 不支持合成夹具所需的 H.264 MP4 编码')
     await closeWorkspace()
     const originalResult = result
-    const video = mediaItem('retryMp4', await recordStoryClip())
+    const video = mediaItem('retryMp4', await recordVideoClip(page))
     const audio = mediaItem('retryWav', wavClip())
     const entries = [
       { item: video, type: '视频', retryLabel: '重新加载' },
@@ -1289,6 +1284,21 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect.poll(() => existsSync(saved) ? hash(readFileSync(saved)) : null).toBe(output.sha256)
       await page.keyboard.press('Escape'); await expect(dialog).toHaveCount(0)
 
+      // 临时缩略图故障不阻断原图旁路；只读取这一张的原件。
+      temporarilyUnavailableThumbnails.add(output.assetId)
+      await page.reload(); await showCanvas(page)
+      await fit.click(); await zoomTo(main, 230)
+      await expect(main.getByRole('status')).toContainText('测试：缩略图暂时无法读取')
+      await main.getByRole('button', { name: '查看原图', exact: true }).click()
+      await expect(dialog.locator('.image-editor__surface > img')).toBeVisible()
+      await expect.poll(() => dialog.locator('.image-editor__surface > img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(640)
+      expect(reads.slice(readsBefore)).toEqual([output.assetId, output.assetId])
+      await page.keyboard.press('Escape'); await expect(dialog).toHaveCount(0)
+      temporarilyUnavailableThumbnails.delete(output.assetId)
+      await page.reload(); await showCanvas(page)
+      await fit.click(); await zoomTo(main, 230)
+      await imageSize(main, 'thumbnail', 512, 288)
+
       // 缩略图失败时显示重试入口，点击重试仅重拉缩略图而不回退读原图
       await page.keyboard.press('Escape')
       await fit.click(); await zoomTo(broken, 385)
@@ -1298,7 +1308,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(brokenRetry).toBeEnabled()
       await brokenRetry.click()
       await expect.poll(() => thumbnailReads.filter(id => id === invalid.assetId).length).toBeGreaterThan(thumbRetriesBefore)
-      expect(reads.slice(readsBefore)).toEqual([output.assetId])
+      expect(reads.slice(readsBefore)).toEqual([output.assetId, output.assetId])
       await page.keyboard.press('Escape')
       await fit.click()
 
@@ -1336,7 +1346,10 @@ test.describe.serial('Work 最终交付附件列表', () => {
       const savedLayout = await canvasLayout(page, [outputId, inputId])
       await page.reload(); await showCanvas(page)
       await compareLayout(page, [outputId, inputId], savedLayout)
-    } finally { result = before }
+    } finally {
+      result = before
+      temporarilyUnavailableThumbnails.delete(output.assetId)
+    }
   })
 
   test('画布：已核实来源直连原卡，未核实仅留参考快照', async () => {
@@ -1391,10 +1404,18 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(canvas.getByRole('region', { name: '出图提示词', exact: true })).toContainText('角色设定原图')
       await page.keyboard.press('Escape')
     }
-    const savedCanvasStorage = await page.evaluate(() =>
-      Object.entries(localStorage).filter(([key]) => key.startsWith('aether.work.canvas.v1:'))
-    )
+    await expect.poll(() => page.evaluate(async key => {
+      const snapshot = await window.aether.canvasBoard.read(key, localStorage.getItem(key))
+      return snapshot.serialized !== null &&
+        (JSON.parse(snapshot.serialized) as { nodes?: unknown[] }).nodes?.length === 3
+    }, canvasKey)).toBe(true)
+    const savedCanvasStorage = await page.evaluate(key => localStorage.getItem(key), canvasKey)
+    const savedCanvasBoard = await page.evaluate(key => window.aether.canvasBoard.read(key, localStorage.getItem(key)), canvasKey)
     try {
+      await page.evaluate(async key => {
+        localStorage.removeItem(key)
+        await window.aether.canvasBoard.remove(key)
+      }, canvasKey)
       result = { ...before, items: before.items.filter(item => item.kind !== 'image') }
       canvasRuns = runs; canvasHistory = rows
       for (const item of [original, verifiedInput, independentInput, output]) canvasAssetOwners.set(item.assetId, item.assetId === original.assetId ? source.runId : edited.runId)
@@ -1407,12 +1428,13 @@ test.describe.serial('Work 最终交付附件列表', () => {
       result = before; canvasRuns = beforeRuns; canvasHistory = beforeHistory
       canvasAssetOwners.clear()
       assets.delete(verifiedInput.assetId); assets.delete(independentInput.assetId)
-      await page.evaluate(entries => {
-        for (const key of Object.keys(localStorage)) {
-          if (key.startsWith('aether.work.canvas.v1:')) localStorage.removeItem(key)
-        }
-        for (const [key, value] of entries) localStorage.setItem(key, value)
-      }, savedCanvasStorage)
+      await page.evaluate(async ({ key, legacy, snapshot }) => {
+        localStorage.removeItem(key)
+        await window.aether.canvasBoard.remove(key)
+        if (legacy !== null) localStorage.setItem(key, legacy)
+        if (snapshot.serialized) await window.aether.canvasBoard.write(key, JSON.parse(snapshot.serialized))
+      }, { key: canvasKey, legacy: savedCanvasStorage, snapshot: savedCanvasBoard })
+      await page.reload()
     }
   })
 
@@ -1556,6 +1578,71 @@ test.describe.serial('Work 最终交付附件列表', () => {
     }
   })
 
+  test('对话流式视频首帧：已知比例提前占位，未知比例等画面尺寸', async () => {
+    test.skip(!await page.evaluate(mime => MediaRecorder.isTypeSupported(mime), VIDEO_CLIP_MIME), '当前 Electron 无法合成 MP4 夹具')
+    await closeWorkspace()
+    const originalResult = result
+    const bytes = await recordVideoClip(page, 320, 240)
+    expect(bytes.length).toBeGreaterThan(100)
+    const makeVideo = (known: boolean) => {
+      const assetId = known ? 'sized-stream' : 'unsized-stream'
+      const name = known ? '已发布宽高的镜头.mp4' : '尚无宽高的镜头.mp4'
+      const item: FinalResultItem = { id: assetId, assetId, mediaAssetId: assetId, name, kind: 'file',
+        path: `交付/${name}`, mimeType: 'video/mp4', size: bytes.length, sha256: hash(bytes), ...(known ? { width: 320, height: 240 } : {}) }
+      let release = (): void => undefined
+      const ready = new Promise<void>(resolve => { release = resolve })
+      const stream = { bytes, ready, requested: false }
+      streamedVideos.set(assetId, stream)
+      return { item, stream, release }
+    }
+    const known = makeVideo(true), unknown = makeVideo(false)
+    const delivery = deliveries()
+    const card = (item: FinalResultItem) => delivery.locator(`[data-media-asset-id="${item.mediaAssetId}"]`)
+    const size = (stage: Locator) => stage.evaluate(el => {
+      const { width, height } = el.getBoundingClientRect()
+      return { width, height }
+    })
+    try {
+      result = { ...result, items: [unknown.item, known.item] }
+      await page.reload()
+      await card(known.item).scrollIntoViewIfNeeded()
+      const knownPlayer = card(known.item).locator('video')
+      const knownStage = card(known.item).locator('.media-asset-player__stage')
+      await expect.poll(() => known.stream.requested).toBe(true)
+      await expect(knownPlayer).toBeVisible()
+      expect(await knownPlayer.evaluate((video: HTMLVideoElement) => video.readyState)).toBe(0)
+      const reserved = await size(knownStage)
+      const expectedHeight = (width: number) => Math.min(360, Math.max(48, width * 3 / 4))
+      expect(reserved.height).toBeGreaterThan(150)
+      expect(Math.abs(reserved.height - expectedHeight(reserved.width))).toBeLessThanOrEqual(2)
+      known.release()
+      await expect.poll(() => knownPlayer.evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(320)
+      const settled = await size(knownStage)
+      expect(Math.abs(settled.height - reserved.height)).toBeLessThanOrEqual(2)
+      expect(Math.abs(settled.width - reserved.width)).toBeLessThanOrEqual(2)
+
+      await delivery.getByText('音视频 2 项', { exact: true }).click()
+      await delivery.getByRole('button', { name: unknown.item.name, exact: true }).click()
+      const unknownCard = card(unknown.item)
+      const unknownPlayer = unknownCard.locator('video')
+      await unknownCard.scrollIntoViewIfNeeded()
+      await expect.poll(() => unknown.stream.requested).toBe(true)
+      await expect(unknownPlayer).toBeAttached()
+      await expect(unknownPlayer).toBeHidden()
+      await expect(unknownCard.getByRole('status')).toContainText('正在读取视频尺寸')
+      expect(await unknownPlayer.evaluate((video: HTMLVideoElement) => [video.readyState, video.controls])).toEqual([0, false])
+      unknown.release()
+      await expect(unknownPlayer).toBeVisible()
+      expect(await unknownPlayer.evaluate((video: HTMLVideoElement) => [video.videoWidth, video.videoHeight, video.controls])).toEqual([320, 240, true])
+      const revealed = await size(unknownCard.locator('.media-asset-player__stage'))
+      expect(Math.abs(revealed.height - expectedHeight(revealed.width))).toBeLessThanOrEqual(2)
+    } finally {
+      known.release(); unknown.release()
+      result = originalResult
+      streamedVideos.delete(known.item.assetId); streamedVideos.delete(unknown.item.assetId)
+    }
+  })
+
   test('多项流式音视频只展示一个播放器，展开后可切换', async () => {
     await closeWorkspace()
     const originalResult = result
@@ -1583,12 +1670,15 @@ test.describe.serial('Work 最终交付附件列表', () => {
     const count = 205, width = 192, height = 108
     const batch: FinalResultItem[] = Array.from({ length: count }, (_, index) => {
       const id = `gallery-${index + 1}`, name = `生成图-${index + 1}.png`
-      const bytes = png(width, height, [index + 1, 132, 156, 255])
+      const frameWidth = index === count - 2 ? width * 2 : index === count - 3 ? width / 2 : width
+      const durationMs = index === count - 1 ? 25_000 : index === count - 2 ? 11_000 : undefined
+      const bytes = png(frameWidth, height, [index + 1, 132, 156, 255])
       const asset: Asset = { name, bytes, mimeType: 'image/png', kind: 'image' }
       assets.set(id, asset)
       return { id, assetId: id, name, kind: asset.kind, mimeType: asset.mimeType, path: `交付/${name}`,
-        size: bytes.length, sha256: hash(bytes), imageFrame: { index: index + 1, prompt: `分镜 ${index + 1}`, inputAssetIds: [] } }
+        size: bytes.length, sha256: hash(bytes), imageFrame: { index: index + 1, prompt: `分镜 ${index + 1}`, inputAssetIds: [], durationMs } }
     })
+    expect(new Set(batch.slice(-3).map(item => item.size)).size).toBe(3)
     result = { ...result, presentation: 'generated-image', items: [...batch, ...result.items.filter(item => item.kind === 'file')] }
     await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000))
     await page.reload()
@@ -1618,6 +1708,21 @@ test.describe.serial('Work 最终交付附件列表', () => {
     await expect(main).toHaveCount(1); await expect(main).toHaveAttribute('data-final-result-item', last.id)
     await expect(main.getByText(`${count} / ${count}`, { exact: true })).toBeVisible()
     await expect(main.getByText(`${width} × ${height}`, { exact: true })).toBeVisible()
+    const expectCaption = async (item: FinalResultItem, elapsed?: string): Promise<void> => {
+      await expect(main).toHaveAttribute('data-final-result-item', item.id)
+      const caption = main.locator('figcaption')
+      await expect(caption.getByText(`${item.size} B`, { exact: true })).toBeVisible()
+      const timing = caption.getByText(/^本帧请求耗时/)
+      if (elapsed === undefined) await expect(timing).toHaveCount(0)
+      else await expect(timing).toHaveText(`本帧请求耗时 ${elapsed}`)
+    }
+    await expectCaption(last, '25秒')
+    await selected.press('ArrowUp')
+    await expectCaption(batch[count - 2], '11秒')
+    await selected.press('ArrowUp')
+    await expectCaption(batch[count - 3])
+    await selected.press('End')
+    await expectCaption(last, '25秒')
     const readsBeforeGallery = reads.length
     const screenshot = info.outputPath('final-delivery-large-gallery.png')
     await delivery.screenshot({ path: screenshot, animations: 'disabled' })

@@ -1,4 +1,6 @@
 import type { ImageEditBase, ImageRequestRequirement } from './model-kind'
+import type { DirectMediaRequest } from './direct-media-contract'
+import type { MediaTurnOverrides } from './media-turn-overrides-contract'
 import type { MaterialReceipt } from './project-material-contract'
 
 /** Foundation contracts only: no IPC, model invocation or engine admission is installed. */
@@ -52,7 +54,7 @@ export interface QueueContinuationTarget { runId: string; attemptId: string; ver
 export interface QueueAdmissionReceipt { runId: string; turnId: string; userMessageId: string; assistantMessageId: string; attemptId?: string }
 export interface NextTurnQueueEnvelope {
   /** Main-owned continuation identity; retained even after the linked run finishes. */
-  recovery?: { runId: string; attemptId?: string; version?: number; turnId?: string; childRunId?: string }
+  recovery?: { runId: string; attemptId?: string; version?: number; turnId?: string; childRunId?: string; mediaTurnOverridesVersion?: 1; directMediaVersion?: 1 }
   /** Main-owned enqueue identity; no provider or credential fields are stored. */
   submissionDigest?: string
   draft: { text: string; revision: number; mentions: QueueMention[] }
@@ -79,6 +81,9 @@ export interface NextTurnQueueEnvelope {
   audioTtsModelRef?: string
   audioTranscriptionModelRef?: string
   audioMusicModelRef?: string
+  mediaTurnOverrides?: MediaTurnOverrides
+  /** V1 frozen identity and parameters; engine support is still separately negotiated. */
+  directMedia?: DirectMediaRequest
   imageEditBase?: ImageEditBase
   attachments: QueueAttachmentReceipt[]
 }

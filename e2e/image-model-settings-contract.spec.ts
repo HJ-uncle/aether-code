@@ -166,8 +166,10 @@ test('四类模型高级参数与端点约束：图像尺寸、视频端点画�
     updatedAt: 1,
     mediaConfig: { protocol: 'fal-queue', operation: 'image-to-video', aspectRatio: 'auto', duration: '4s', resolution: '720p', generateAudio: false },
   }
-  const t2vUpdate = buildModelUpdate(videoSaved, {
-    ...initialModelForm(videoSaved),
+  expect(() => buildModelUpdate(videoSaved, { ...initialModelForm(videoSaved), videoOperation: 'text-to-video' })).toThrow(/视频端点与所选任务不匹配/)
+  const customVideo: EngineModel = { ...videoSaved, provider: 'custom', modelId: 'custom-video' }
+  const t2vUpdate = buildModelUpdate(customVideo, {
+    ...initialModelForm(customVideo),
     videoOperation: 'text-to-video',
     videoAspectRatio: '21:9',
     videoDuration: '10s',

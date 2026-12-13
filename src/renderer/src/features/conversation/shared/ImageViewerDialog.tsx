@@ -15,6 +15,7 @@ import { commitSnapshotHistory, createSnapshotHistory, drawImageAnnotations, hit
 import './image-viewer.css'
 
 type Tool = 'move' | ImageAnnotation['kind'] | 'eraser'
+type FitMode = 'automatic' | 'window'
 type Edit = { annotations: readonly ImageAnnotation[]; rotation: number }
 type History = SnapshotHistory<Edit> & { exported?: Edit }
 const EMPTY: Edit = { annotations: [], rotation: 0 }
@@ -100,7 +101,7 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   const moveFrame = useRef<number | null>(null)
   const pendingMove = useRef<{ offset?: Point; draft?: readonly ImageAnnotation[] } | null>(null)
   const textInput = useRef<HTMLTextAreaElement>(null)
-  const fitted = useRef(false)
+  const fitMode = useRef<FitMode | null>('automatic')
   const gesture = useRef<{ pointerId: number; start: Point; origin: Point; annotations: readonly ImageAnnotation[]; item?: ImageAnnotation } | null>(null)
   const blankPress = useRef<{ pointerId: number; start: Point; moved: boolean; released: boolean } | null>(null)
   const natural = image?.src === src ? image.element : null
@@ -135,18 +136,25 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   const undo = (): void => { setTextEdit(null); setDraft(null); updateHistory(previous => ({ ...previous, ...undoSnapshotHistory(previous) })) }
   const redo = (): void => { setTextEdit(null); setDraft(null); updateHistory(previous => ({ ...previous, ...redoSnapshotHistory(previous) })) }
 
+  useLayoutEffect(() => {
+    if (!open) return
+    fitMode.current = 'automatic'
+    setScale(1)
+    setOffset({ x: 0, y: 0 })
+  }, [identity, open])
+
   useEffect(() => {
     cancelPendingMove()
     if (!open) {
       setFailure(''); setImage(null); setDraft(null); setTextEdit(null); setConfirmClose(false)
-      setDragging(false); fitted.current = false; gesture.current = null; blankPress.current = null
+      setDragging(false); gesture.current = null; blankPress.current = null
       setHistories(previous => previous.size ? new Map() : previous)
       const element = canvas.current
       if (element && (element.width || element.height)) { element.width = 0; element.height = 0 }
       canvasDrawn.current = false
       return
     }
-    setFailure(''); setImage(null); setDraft(null); setTextEdit(null); setScale(1); setOffset({ x: 0, y: 0 }); fitted.current = false
+    setFailure(''); setImage(null); setDraft(null); setTextEdit(null)
     gesture.current = null; blankPress.current = null; setDragging(false); canvasDrawn.current = false
     if (!src) return
     let current = true
@@ -175,23 +183,31 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
     return () => { clearPress(); window.removeEventListener('blur', clearPress) }
   }, [open])
 
-  const fit = useCallback((): void => {
-    if (!natural || !stage.current) return
+  const hasNavigation = Boolean(onPrevious || onNext)
+  const fit = useCallback((mode = fitMode.current): void => {
+    const element = stage.current
+    if (!mode || !natural || !element?.clientWidth || !element.clientHeight) return
     const sideways = edit.rotation % 180 !== 0
     const w = sideways ? natural.naturalHeight : natural.naturalWidth
     const h = sideways ? natural.naturalWidth : natural.naturalHeight
-    const gutter = onPrevious || onNext ? 112 : 32
-    // The canvas extends behind the floating toolbar. Explicit fit still keeps
-    // the whole image readable above it, while manual zoom/pan uses every pixel.
-    const visibleHeight = dock.current ? Math.max(1, dock.current.getBoundingClientRect().top - stage.current.getBoundingClientRect().top - 8) : stage.current.clientHeight
-    setScale(Math.max(0.01, Math.min((stage.current.clientWidth - gutter) / w, (visibleHeight - 24) / h)))
-    setOffset({ x: 0, y: (visibleHeight - stage.current.clientHeight) / 2 }); fitted.current = true
-  }, [natural, edit.rotation, Boolean(onPrevious || onNext)])
-  useLayoutEffect(() => { if (open && fitted.current) fit() }, [fit, open])
+    const gutter = hasNavigation ? 112 : 32
+    const stageHeight = element.clientHeight
+    // The canvas extends behind the floating toolbar, but a fitted image needs to clear it.
+    const visibleHeight = dock.current ? Math.max(1, dock.current.getBoundingClientRect().top - element.getBoundingClientRect().top - 8) : stageHeight
+    const fittedScale = Math.max(0.01, Math.min((element.clientWidth - gutter) / w, (visibleHeight - 24) / h))
+    const nextScale = mode === 'automatic' ? Math.min(1, fittedScale) : fittedScale
+    const staysCentered = mode === 'automatic' && nextScale === 1 && (stageHeight + h) / 2 <= visibleHeight
+    const y = staysCentered ? 0 : (visibleHeight - stageHeight) / 2
+    fitMode.current = mode
+    setScale(nextScale)
+    setOffset(previous => previous.x === 0 && previous.y === y ? previous : { x: 0, y })
+  }, [natural, edit.rotation, hasNavigation])
+  const fitWindow = (): void => fit('window')
+  useLayoutEffect(() => { if (open) fit() }, [fit, identity, open])
   useEffect(() => {
     const element = stage.current
     if (!element || !open) return
-    const observer = new ResizeObserver(() => { if (fitted.current) fit() })
+    const observer = new ResizeObserver(() => fit())
     observer.observe(element)
     if (dock.current) observer.observe(dock.current)
     return () => observer.disconnect()
@@ -220,16 +236,17 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   }, [natural, draft, edit, open, textEdit, color, width])
 
   const zoom = useCallback((factor: number): void => {
-    fitted.current = false
+    if (!ready) return
+    fitMode.current = null
     setScale(previous => Math.max(0.01, Math.min(10, previous * factor)))
-  }, [])
+  }, [ready])
   useEffect(() => {
     const element = stage.current
     if (!element || !open) return
     const wheel = (event: WheelEvent): void => { event.preventDefault(); if (!gesture.current) zoom(event.deltaY > 0 ? 1 / 1.15 : 1.15) }
     element.addEventListener('wheel', wheel, { passive: false })
     return () => element.removeEventListener('wheel', wheel)
-  }, [zoom, open, natural])
+  }, [zoom, open])
 
   const position = (event: { clientX: number; clientY: number }): Point => {
     const box = stage.current!.getBoundingClientRect(), angle = edit.rotation * Math.PI / 180
@@ -279,7 +296,7 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
     const current = gesture.current
     if (!current || current.pointerId !== event.pointerId) return
     if (tool === 'move') {
-      fitted.current = false
+      fitMode.current = null
       scheduleMoveUpdate({ offset: { x: current.origin.x + event.clientX - current.start.x, y: current.origin.y + event.clientY - current.start.y } })
       return
     }
@@ -405,7 +422,7 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
     else if (command && lower === 's') { event.preventDefault(); event.stopPropagation(); void exportImage('save') }
     else if (event.key === '+' || event.key === '=') { event.preventDefault(); zoom(1.15) }
     else if (event.key === '-') { event.preventDefault(); zoom(1 / 1.15) }
-    else if (event.key === '0') { event.preventDefault(); fit() }
+    else if (event.key === '0') { event.preventDefault(); fitWindow() }
     else if (event.key === 'ArrowLeft' && canPrevious) { event.preventDefault(); navigate('previous') }
     else if (event.key === 'ArrowRight' && canNext) { event.preventDefault(); navigate('next') }
   }
@@ -438,7 +455,7 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
   }
   return <Dialog title={title} hideHeader className={`modal--image-preview modal--image-editor ${className}`} open={open} closeDisabled={busy} onClose={close}>
     <div className="image-editor" aria-busy={busy} onClick={event => event.stopPropagation()}>
-      <div ref={stage} className={`image-editor__stage${dragging ? ' is-dragging' : ''}`} tabIndex={0} aria-label="图片画布" onDoubleClick={() => { if (tool === 'move') fit() }}
+      <div ref={stage} className={`image-editor__stage${dragging ? ' is-dragging' : ''}`} tabIndex={0} aria-label="图片画布" onDoubleClick={() => { if (tool === 'move') fitWindow() }}
         onPointerDown={blankPointerDown} onPointerMove={blankPointerMove} onPointerUp={blankPointerUp} onClick={blankClick}
         onPointerLeave={() => { blankPress.current = null }} onPointerCancel={() => { blankPress.current = null }}
         onLostPointerCapture={() => { if (!blankPress.current?.released) blankPress.current = null }}>
@@ -491,9 +508,9 @@ export function ImageViewerDialog({ src, placeholderSrc, title, onClose, open = 
         </div>
         <div className="image-editor__view-tools" role="group" aria-label="图片视图">
           <button type="button" className="image-editor__tool" aria-label="缩小" title="缩小（−）" disabled={!ready} onClick={() => zoom(1 / 1.15)}><Icon name="minus" size={16} /></button>
-          <button type="button" className="image-editor__zoom" aria-label="实际大小" title="实际大小（100%）" disabled={!ready} onClick={() => { fitted.current = false; setScale(1); setOffset({ x: 0, y: 0 }) }}>{Math.round(scale * 100)}%</button>
+          <button type="button" className="image-editor__zoom" aria-label="实际大小" title="实际大小（100%）" disabled={!ready} onClick={() => { fitMode.current = null; setScale(1); setOffset({ x: 0, y: 0 }) }}>{Math.round(scale * 100)}%</button>
           <button type="button" className="image-editor__tool" aria-label="放大" title="放大（+）" disabled={!ready} onClick={() => zoom(1.15)}><Icon name="plus" size={16} /></button>
-          <button type="button" className="image-editor__tool" aria-label="适应窗口" title="适应窗口（0）" disabled={!ready} onClick={fit}><Icon name="fit-screen" size={16} /></button>
+          <button type="button" className="image-editor__tool" aria-label="适应窗口" title="适应窗口（0）" disabled={!ready} onClick={fitWindow}><Icon name="fit-screen" size={16} /></button>
           <button type="button" className="image-editor__tool" aria-label="旋转 90°" title="顺时针旋转 90°" disabled={disabled} onClick={() => commit({ ...edit, rotation: (edit.rotation + 90) % 360 })}><Icon name="rotate-clockwise" size={18} /></button>
           <button type="button" className="image-editor__tool" aria-label="另存为" title={uneditedOriginal ? '另存原图（Ctrl/⌘+S）' : '另存为 PNG（Ctrl/⌘+S）'} disabled={disabled} onClick={() => void exportImage('save')}><Icon name="download" size={18} /></button>
         </div>

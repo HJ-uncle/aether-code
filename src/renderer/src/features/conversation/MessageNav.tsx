@@ -5,12 +5,13 @@ import { toast } from '@renderer/core/toast'
 import { MessageNavRail, type NavTurn } from './shared/MessageNavRail'
 import { userMessageText } from './shared/mention-context'
 import { sessionNavigationTurns, type SessionNavigationGroup } from './message-nav'
+import type { ConversationTurnWindowHandle } from './ConversationTurnWindow'
 import './message-nav.css'
 
-const TURN_SELECTOR = '.work-conversation__content > .work-conversation-turn[data-turn-id]'
+const TURN_SELECTOR = '.conversation-turn-window .work-conversation-turn[data-turn-id]'
 
 export function MessageNav({
-  sessionKey, messages, groups, historyIndex, loadedTurnIds, onLoadTurn, scrollRef, onInspectHistory, onLatest, onPositioned
+  sessionKey, messages, groups, historyIndex, loadedTurnIds, onLoadTurn, scrollRef, windowRef, onInspectHistory, onLatest, onPositioned
 }: {
   /** Include engine source as well as task id so marks never cross engines. */
   sessionKey: string
@@ -20,6 +21,7 @@ export function MessageNav({
   loadedTurnIds?: readonly string[]
   onLoadTurn?: (userMessageId: string) => Promise<boolean>
   scrollRef: RefObject<HTMLDivElement | null>
+  windowRef: RefObject<ConversationTurnWindowHandle | null>
   /** Pause following while the reader inspects an earlier turn. */
   onInspectHistory: () => void
   /** Return to the current live tail without remounting history. */
@@ -31,7 +33,9 @@ export function MessageNav({
   const pending = useRef<{ userId: string; top: boolean; ready: boolean } | null>(null)
   const pendingCopy = useRef<string | null>(null)
   const current = useRef({ messages, groups, sessionKey, onLoadTurn, loadedTurnIds, historyIndex })
-  current.current = { messages, groups, sessionKey, onLoadTurn, loadedTurnIds, historyIndex }
+  useLayoutEffect(() => {
+    current.current = { messages, groups, sessionKey, onLoadTurn, loadedTurnIds, historyIndex }
+  }, [messages, groups, sessionKey, onLoadTurn, loadedTurnIds, historyIndex])
   const generation = useRef(0)
   useLayoutEffect(() => {
     generation.current++
@@ -40,16 +44,22 @@ export function MessageNav({
     return () => { generation.current++; pendingCopy.current = null }
   }, [sessionKey])
   const [request, setRequest] = useState(0)
-  const scrollToTurn = useCallback((turnId: string, top = false): boolean => {
+  const scrollToTurn = useCallback((turnId: string, top: boolean, userId: string): boolean => {
     const container = scrollRef.current
     if (!container) return false
+    const positioned = (): void => {
+      onPositioned(userId, top)
+      setRequest(value => value + 1)
+    }
+    if (windowRef.current?.reveal(turnId, top, positioned)) return true
     const anchor = Array.from(container.querySelectorAll<HTMLElement>(TURN_SELECTOR))
       .find(node => node.dataset.turnId === turnId)
     if (!anchor) return false
     container.scrollTop = top ? 0 : Math.max(0,
       anchor.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 8)
+    positioned()
     return true
-  }, [scrollRef])
+  }, [scrollRef, windowRef, onPositioned])
   const navigate = useCallback((turn: NavTurn, top = false): void => {
     onInspectHistory()
     const { loadedTurnIds: loaded, historyIndex: index, onLoadTurn: load } = current.current
@@ -70,11 +80,10 @@ export function MessageNav({
     if (!target?.ready) return
     const group = groups.find(group => group.messages.some(message => message.id === target.userId))
     if (!group) return
-    if (scrollToTurn(group.id, target.top)) {
-      onPositioned(target.userId, target.top)
+    if (scrollToTurn(group.id, target.top, target.userId)) {
       pending.current = null
     }
-  }, [groups, messages, request, scrollToTurn, onPositioned])
+  }, [groups, messages, request, scrollToTurn])
   const top = useCallback(() => { if (turns[0]) navigate(turns[0], true) }, [navigate, turns])
   const latest = useCallback(() => {
     generation.current++

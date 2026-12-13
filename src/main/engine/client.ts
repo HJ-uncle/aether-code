@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import { engineHost } from './host'
 import { engineIdentityOf, engineTargetError, isAccountRequestPath, isChatSubmission, normalizeEnginePath, remoteRequestError, remoteWorkspacePathError, subagentProtocolHeaders } from './protocol'
 import { prepareRemoteChatBody } from './remote-workspace'
+import { verifyChatMediaTurnOverrides } from './verify-media-turn-overrides'
+import { verifyChatDirectMedia } from './verify-direct-media'
 import { responseBytes, verifyChatImageEditBase } from './read-workspace-attachment'
 import { managementRequestSignal } from './request-timeout'
 import { engineTransportFailure } from './request-error'
@@ -10,6 +12,16 @@ import { generateMainImageThumbnail, MAX_THUMBNAIL_OUTPUT_BYTES } from '../image
 import { MAX_FINAL_RESULT_ASSET_BYTES } from '../../shared/final-result'
 import { RESULT_IMAGE_UNAVAILABLE_MESSAGE } from '../../shared/ipc'
 import type { EngineRequestInput, EngineRequestResult, EngineResultImageInput, EngineUploadInput, ImageThumbnailResult } from '../../shared/ipc'
+
+async function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) throw signal.reason
+  return await new Promise<T>((resolve, reject) => {
+    const abort = (): void => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    pending.then(value => { signal.removeEventListener('abort', abort); resolve(value) },
+      error => { signal.removeEventListener('abort', abort); reject(error) })
+  })
+}
 
 function buildQuery(query: EngineRequestInput['query']): string {
   if (!query) return ''
@@ -67,6 +79,14 @@ export async function engineRequest<T = unknown>(
     if (isChatSubmission(input.method, url, baseUrl, requestBody)) {
       if (snapshot.mode === 'remote') requestBody = await prepareRemoteChatBody(requestBody, { baseUrl, headers, signal, configuredRoot: engineHost.remoteWorkspaceRoot, target: snapshot })
       requestBody = await verifyChatImageEditBase(requestBody, { baseUrl, headers, signal })
+      requestBody = await verifyChatMediaTurnOverrides(requestBody, { baseUrl, headers, signal, assertCurrent: () => {
+        const stale = engineTargetError(engineHost.getSnapshot(), expectedEngine)
+        if (stale) throw new Error(stale)
+      } })
+      requestBody = await verifyChatDirectMedia(requestBody, { baseUrl, headers, signal, assertCurrent: () => {
+        const stale = engineTargetError(engineHost.getSnapshot(), expectedEngine)
+        if (stale) throw new Error(stale)
+      } })
     }
   } catch (error) {
     return { ok: false, code: 409, message: error instanceof Error ? error.message : '无法确认聊天请求，消息尚未发送。', data: null }
@@ -248,7 +268,7 @@ export async function readResultImageThumbnail(input: EngineResultImageInput, ow
   const baseUrl = engineHost.baseUrl
   const routePath = normalizeEnginePath('/conversation/result-asset/thumbnail')
   if (!baseUrl || remoteRequestError(input.expectedEngine.mode, 'GET', routePath)) throw new Error('无法连接图片所属引擎')
-  const headers = await engineHost.prepareRequestHeaders(baseUrl, 'general')
+  const headers = await untilAborted(engineHost.prepareRequestHeaders(baseUrl, 'general'), signal)
   assertLive()
   const query = new URLSearchParams({ sessionId: input.sessionId, runId: input.runId, assetId: input.assetId })
   const response = await fetch(`${baseUrl}${routePath}?${query}`, {

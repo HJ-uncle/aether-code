@@ -174,6 +174,8 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href]').filter({ hasText: /剪贴板|clipboard/ }).first()).toBeVisible()
     await input.fill('轻任务模型')
     await expect(dialog.locator('a[href^="models-overview.html"]').first()).toBeVisible()
+    await input.fill('像素尺寸预设')
+    await expect(dialog.locator('a[href="models-providers.html#media-resolution"]')).toBeVisible()
     await input.fill('开发助手')
     await expect(dialog.locator('a[href="ext-agents-automation.html#agent-sources"]')).toBeVisible()
     await input.fill('自动会话标题')

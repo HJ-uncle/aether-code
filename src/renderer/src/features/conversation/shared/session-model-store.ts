@@ -7,6 +7,9 @@ export interface SessionModelSelection {
   modelId: string
   /** Keep an unsent choice until another client starts a different model. */
   anchorRunId?: string
+  explicitImage?: true
+  /** A restored media choice remains direct even when it predates the current run anchor. */
+  explicitDirectMedia?: true
 }
 
 export interface SessionComposerModelInput {
@@ -21,6 +24,8 @@ export interface SessionComposerModelInput {
 function isSelection(value: unknown): value is SessionModelSelection {
   return Boolean(value && typeof value === 'object' &&
     'modelId' in value && typeof value.modelId === 'string' && value.modelId.trim() &&
+    (!('explicitImage' in value) || value.explicitImage === undefined || value.explicitImage === true) &&
+    (!('explicitDirectMedia' in value) || value.explicitDirectMedia === undefined || value.explicitDirectMedia === true) &&
     (!('anchorRunId' in value) || value.anchorRunId === undefined ||
       (typeof value.anchorRunId === 'string' && value.anchorRunId.trim())))
 }
@@ -28,7 +33,9 @@ function isSelection(value: unknown): value is SessionModelSelection {
 function storedSelection(selection: SessionModelSelection): SessionModelSelection {
   return {
     modelId: selection.modelId,
-    ...(selection.anchorRunId ? { anchorRunId: selection.anchorRunId } : {})
+    ...(selection.anchorRunId ? { anchorRunId: selection.anchorRunId } : {}),
+    ...(selection.explicitImage === true ? { explicitImage: true } : {}),
+    ...(selection.explicitDirectMedia === true ? { explicitDirectMedia: true } : {})
   }
 }
 

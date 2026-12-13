@@ -381,10 +381,11 @@ export function resolveComposerMediaCandidate<T extends MediaCandidate>(params: 
   source: string
   catalog: { models: readonly T[]; loaded: boolean }
   isImageMainModel: boolean
+  isDirectMediaMainModel?: boolean
   canCallTools: boolean | undefined
 }): ComposerMediaCandidateResult<T> {
-  const { slot, selection, settings, source, catalog, isImageMainModel, canCallTools } = params
-  if (isImageMainModel) return { mode: 'omitted' }
+  const { slot, selection, settings, source, catalog, isImageMainModel, isDirectMediaMainModel, canCallTools } = params
+  if (isImageMainModel || isDirectMediaMainModel) return { mode: 'omitted' }
   if (selection.kind === 'off') return { mode: 'off' }
   if (selection.kind === 'explicit') {
     if (canCallTools === false) throw new UnavailableMediaDelegateError(slot, 'tool-calling-unsupported')

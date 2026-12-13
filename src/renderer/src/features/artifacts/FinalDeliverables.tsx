@@ -20,6 +20,7 @@ export interface FinalDeliverablesProps {
   active?: boolean
   live?: boolean
   onOpenItem?: (result: FinalResult, item: FinalResultItem) => void
+  positions?: Map<string, number>
 }
 
 function toStreamMediaAsset(result: FinalResult, item: FinalResultItem, kind: 'video' | 'audio'): MediaAssetRecord {
@@ -41,14 +42,20 @@ function toStreamMediaAsset(result: FinalResult, item: FinalResultItem, kind: 'v
   }
 }
 
-function StreamMediaGallery({ result, items, active }: { result: FinalResult; items: FinalResultItem[]; active: boolean }): JSX.Element | null {
+function StreamMediaGallery({ result, items, active, positions }: { result: FinalResult; items: FinalResultItem[]; active: boolean; positions?: Map<string, number> }): JSX.Element | null {
+  const canvas = useSessionCanvas()
+  const localPositions = useRef(new Map<string, number>()).current
   const [selectedId, setSelectedId] = useState<string>()
   const latest = items.at(-1)
   const item = items.find(candidate => candidate.assetId === selectedId) ?? latest
   if (!item || !latest) return null
   const kind = streamMediaDeliverableKind(item)!
   return <div className="work-final-deliverables__media" data-final-result-item={item.id}>
-    {active ? <MediaAssetPlayer key={item.mediaAssetId} sessionId={result.sessionId} asset={toStreamMediaAsset(result, item, kind)} /> : null}
+    <MediaAssetPlayer key={item.mediaAssetId} sessionId={result.sessionId} asset={toStreamMediaAsset(result, item, kind)} active={active} positions={positions ?? localPositions} />
+    {canvas?.sessionId === result.sessionId ? <button type="button"
+      className="work-final-deliverable__action work-final-deliverables__canvas-action"
+      aria-label={`在画布中查看 ${item.name}`} title="在画布中查看"
+      disabled={!active} onClick={() => canvas.revealMedia(result, item)}>在画布中查看</button> : null}
     {items.length > 1 ? <details>
       <summary>音视频 {items.length} 项</summary>
       <div role="group" aria-label="切换音视频">
@@ -59,7 +66,7 @@ function StreamMediaGallery({ result, items, active }: { result: FinalResult; it
   </div>
 }
 
-export function FinalDeliverables({ result, active = true, live = false, onOpenItem }: FinalDeliverablesProps): JSX.Element | null {
+export function FinalDeliverables({ result, active = true, live = false, onOpenItem, positions }: FinalDeliverablesProps): JSX.Element | null {
   const images = result.items.filter(item => isGeneratedImageOutput(result, item))
   const streamMedia = result.items.filter(item => !isGeneratedImageOutput(result, item) && Boolean(streamMediaDeliverableKind(item)))
   const files = result.items.filter(item => !isGeneratedImageOutput(result, item) && !streamMediaDeliverableKind(item) && (isOfficeDocument(item) || publishedMediaFormat(item)))
@@ -69,7 +76,7 @@ export function FinalDeliverables({ result, active = true, live = false, onOpenI
       {images.length ? <GeneratedImageGallery key={JSON.stringify([result.sessionId, result.runId])}
         result={result} items={images} active={active} /> : null}
       {streamMedia.length ? <StreamMediaGallery key={JSON.stringify([result.sessionId, result.runId])}
-        result={result} items={streamMedia} active={active} /> : null}
+        result={result} items={streamMedia} active={active} positions={positions} /> : null}
       {files.map(item => <FinalDeliverable key={JSON.stringify([result.sessionId, result.runId, item.id, item.assetId])}
         result={result} item={item} active={active} onOpenItem={onOpenItem} />)}
     </div>

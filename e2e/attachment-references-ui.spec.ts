@@ -27,6 +27,10 @@ const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).dig
 let imageBaseFixture = false, supportsImageBase = true
 let deferredUpload: { hash: string; until: Promise<void> } | undefined
 const imageInfoReads: string[] = []
+let sentThumbnailPath: string | undefined
+let thumbnailRecoveryFixture: 'transient' | 'permanent' | undefined
+const thumbnailRecoveryRequests: Array<{ path: string; status: number }> = []
+const sentThumbnailRequests: Array<{ sessionId: string; path: string; expectedRoot: string | null; bindingEpoch: string | null }> = []
 const historicalImage = { name: '.ae/attachments/reference-material.png', displayName: '历史素材.png', type: 'image/png', attachmentId: 'historical-material' }
 const titles = new Map([[sessionId, '附件引用验证']])
 const resourceSkills = Array.from({ length: 3 }, (_, index) => ({ id: `resource-skill-${index + 1}`, name: `资料核对 ${index + 1}`, description: `核对第 ${index + 1} 类资料并保留完整来源。`, enabled: true }))
@@ -180,6 +184,31 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (toolkitSession && request.method === 'GET') {
     response.end(envelope({ toolkits: sessionToolkits.get(decodeURIComponent(toolkitSession[1])) ?? [] })); return
+  }
+  if (thumbnailRecoveryFixture && path === '/api/v1/workspace/file/thumbnail' && request.method === 'GET') {
+    const firstFailure = thumbnailRecoveryRequests.filter(item => item.path === url.searchParams.get('path')).length === 0
+    const status = thumbnailRecoveryFixture === 'transient' && firstFailure ? 503 : thumbnailRecoveryFixture === 'permanent' ? 503 : 200
+    thumbnailRecoveryRequests.push({ path: url.searchParams.get('path') ?? '', status })
+    if (status === 503) {
+      response.writeHead(503).end(JSON.stringify({ code: 50300, message: '图片服务暂时不可用', data: null })); return
+    }
+    const file = files.get(fileKey(sessionId, url.searchParams.get('path') ?? ''))
+    if (!file) throw new Error('Missing transient-recovery fixture image')
+    response.writeHead(200, { 'content-type': file.type, 'content-length': file.bytes.length,
+      'x-image-width': '80', 'x-image-height': '60', 'x-thumb-width': '80', 'x-thumb-height': '60' }).end(file.bytes); return
+  }
+  if (sentThumbnailPath && path === '/api/v1/workspace/file/thumbnail' && request.method === 'GET' &&
+      (url.searchParams.get('path') ?? '').replace(`${workspaceRoot}/`, '') === sentThumbnailPath) {
+    const requestedPath = url.searchParams.get('path') ?? '', relative = requestedPath.replace(`${workspaceRoot}/`, '')
+    sentThumbnailRequests.push({ sessionId, path: requestedPath, expectedRoot: url.searchParams.get('expectedRoot'), bindingEpoch: url.searchParams.get('bindingEpoch') })
+    const file = files.get(fileKey(sessionId, relative))
+    if (relative !== sentThumbnailPath || !file) throw new Error(`Unexpected sent thumbnail read: ${sessionId}/${relative}`)
+    response.writeHead(200, {
+      'content-type': file.type,
+      'content-length': file.bytes.length,
+      'x-image-width': '80',
+      'x-image-height': '60'
+    }).end(file.bytes); return
   }
   if (path === '/api/v1/workspace/file/info' || path === '/api/v1/workspace/file/content') {
     const relative = (url.searchParams.get('path') ?? '').replace(`${workspaceRoot}/`, ''), file = files.get(fileKey(sessionId, relative))
@@ -630,7 +659,11 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       if (info.status !== info.expectedStatus) await info.attach('editor-dom', { body: await page.locator('[contenteditable="true"][role="textbox"]:visible').evaluateAll(elements => elements.map(element => element.outerHTML).join('\n')), contentType: 'text/html' })
     }
     await info.attach('native-drag-events', { body: JSON.stringify(dragTraces, null, 2), contentType: 'application/json' })
-    await info.attach('attachment-http-receipts', { body: JSON.stringify({ errors, chats, rejectedChats, uploads: uploads.map(({ bytes, ...file }) => ({ ...file, bytes: bytes.length })) }, null, 2), contentType: 'application/json' })
+    const thumbnailDiagnostics = page && !page.isClosed() ? await surface('work').locator('.attachment-strip__item').evaluateAll(elements => elements.map(element => ({
+      title: element.querySelector('button')?.getAttribute('title') ?? null,
+      source: element.querySelector('img')?.getAttribute('src') ?? null
+    }))) : []
+    await info.attach('attachment-http-receipts', { body: JSON.stringify({ errors, thumbnailDiagnostics, sentThumbnailRequests, chats, rejectedChats, uploads: uploads.map(({ bytes, ...file }) => ({ ...file, bytes: bytes.length })) }, null, 2), contentType: 'application/json' })
     expect(errors).toEqual([])
   })
   test.afterAll(async () => {
@@ -1806,6 +1839,15 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     const saved = await savedDraft(mode)
     await page.reload(); await expect(input).toBeVisible()
     await expect(chips(mode).locator('.mention-chip__label')).toHaveText(['inline-keep.txt'])
+    const iconAppearance = (icon: Element) => {
+      const { color, width, height } = getComputedStyle(icon)
+      return { markup: icon.innerHTML, color, width, height }
+    }
+    const draftIcon = chips(mode, kept.attachmentId).locator('svg.mention-chip__file-icon')
+    await expect(draftIcon).toBeVisible()
+    const draftIconAppearance = await draftIcon.evaluate(iconAppearance)
+    expect(draftIconAppearance).toMatchObject({ width: '14px', height: '14px' })
+    expect(draftIconAppearance.markup).not.toBe('')
     await expect(cards(mode)).toHaveCount(1)
     expect((await savedDraft(mode)).mentions).toEqual(saved.mentions)
     const screenshot = info.outputPath(`${mode}-inline-files.png`)
@@ -1823,6 +1865,14 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     expect(refs.map(ref => [ref.a, ref.p, ref.d])).toEqual([[kept.attachmentId, kept.path, kept.name]])
     expect(String(request.message)).not.toContain(removed.path)
     await expect(input).toBeEmpty(); await expect(cards(mode)).toHaveCount(0)
+    const sentIcon = surface(mode).locator('.work-message--user .message__bubble-content .mention-chip--file')
+      .filter({ hasText: kept.name }).locator('svg.mention-chip__file-icon')
+    await expect(sentIcon).toBeVisible()
+    expect(await sentIcon.evaluate(iconAppearance)).toEqual(draftIconAppearance)
+    await page.reload()
+    await expect(surface(mode)).toContainText('REFERENCES_SENT_OK')
+    await expect(sentIcon).toBeVisible()
+    expect(await sentIcon.evaluate(iconAppearance)).toEqual(draftIconAppearance)
     expect(uploads).toHaveLength(beforeUploads + 3)
   })
 
@@ -1865,6 +1915,7 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     ])
     await expect(cards(mode)).toHaveCount(2); await expect.poll(() => uploads.length).toBe(beforeUploads + 3)
     await expect(chips(mode)).toHaveText('reference-notes.txt')
+    await expect.poll(() => cards(mode).locator('[aria-label^="重新加载缩略图"]').evaluateAll(elements => elements.map(element => element.getAttribute('title')))).toEqual([])
     await expect(cards(mode).locator('img')).toHaveCount(2)
     const originalIds = (await savedDraft(mode)).attachments!.map(file => file.attachmentId)
     expect(new Set(originalIds).size).toBe(3)
@@ -1917,23 +1968,53 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     const savedAttachments = saved.attachments ?? []
     expect(savedAttachments.map(file => file.attachmentId)).toEqual([blueId, redId, textId])
     expect(saved.mentions.map(mention => [mention.attachmentId, mention.displayText])).toEqual([[redId, '图2'], [textId, 'reference-notes.txt']])
+    sentThumbnailPath = savedAttachments.find(file => file.attachmentId === blueId)!.path
     const screenshot = info.outputPath(`${mode}-attachment-draft.png`); await page.mouse.move(0, 0); await page.screenshot({ path: screenshot, animations: 'disabled' })
     await info.attach(`${mode} 附件与正文标签`, { path: screenshot, contentType: 'image/png' })
     await page.reload(); await expect(composer(mode)).toBeVisible(); await expect(chips(mode)).toHaveCount(2)
     await expect.poll(() => cards(mode).evaluateAll(elements => elements.map(element => (element as HTMLElement).dataset.attachmentId))).toEqual([blueId, redId])
     expect(((await savedDraft(mode)).attachments ?? []).map(file => [file.path, file.attachmentId])).toEqual(savedAttachments.map(file => [file.path, file.attachmentId]))
+    const thumbnailShape = (image: Element) => {
+      const { width, height, borderRadius } = getComputedStyle(image)
+      return { width, height, borderRadius }
+    }
+    const draftThumbnail = chips(mode, redId).locator('img.mention-chip__thumbnail')
+    await expect(draftThumbnail).toBeVisible()
+    const draftShape = await draftThumbnail.evaluate(thumbnailShape)
+    expect(draftShape).toEqual({ width: '18px', height: '18px', borderRadius: '2px' })
+    const draftCard = byId(blueId).locator('.attach-chip__image-btn')
+    const draftCardThumbnail = draftCard.locator('img.attach-chip__thumb')
+    await expect(draftCardThumbnail).toBeVisible()
+    const draftCardShape = await draftCard.evaluate(thumbnailShape)
+    const draftCardThumbnailShape = await draftCardThumbnail.evaluate(thumbnailShape)
+    expect(draftCardShape).toMatchObject({ width: '52px', height: '52px' })
+    expect(draftCardThumbnailShape).toMatchObject({ width: '52px', height: '52px' })
     const beforeChats = chats.length
     const send = surface(mode).getByRole('button', { name: '发送', exact: true }); await expect(send).toBeEnabled(); await send.click()
     await expect.poll(() => chats.length).toBe(beforeChats + 1); await expect(surface(mode)).toContainText('REFERENCES_SENT_OK')
     const expectSentReference = async (): Promise<void> => {
       const sentReference = surface(mode).locator('.work-message--user .mention-chip--file').filter({ hasText: '图2' }).last()
-      await expect(sentReference.locator('img.mention-chip__image')).toBeVisible()
-      await expect.poll(() => sentReference.locator('img.mention-chip__image').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
-      await expect(surface(mode).locator('.work-message--user .work-message__attachments .attach-chip__image-btn')).toHaveCount(1)
+      const sentThumbnail = sentReference.locator('img.mention-chip__image')
+      await expect(sentThumbnail).toBeVisible()
+      await expect.poll(() => sentThumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+      expect(await sentThumbnail.evaluate(thumbnailShape)).toEqual(draftShape)
+      const sentAttachments = surface(mode).locator('.work-message--user .work-message__attachments')
+      await expect(sentAttachments.locator('.attach-chip--image')).toHaveCount(1)
+      await expect(sentAttachments.locator('.attach-chip__remove, [draggable="true"]')).toHaveCount(0)
+      const sentCard = sentAttachments.getByRole('button', { name: '查看 blue-reference.png', exact: true })
+      const thumbnail = sentCard.locator('img.attach-chip__thumb[data-image-quality="thumbnail"]')
+      await expect(thumbnail).toBeVisible()
+      await expect.poll(() => thumbnail.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+      expect(await sentCard.evaluate(thumbnailShape)).toEqual(draftCardShape)
+      expect(await thumbnail.evaluate(thumbnailShape)).toEqual(draftCardThumbnailShape)
+      await expect(sentReference.locator('.mention-chip__file-icon')).toHaveCount(0)
     }
     await expectSentReference()
+    await expect.poll(() => sentThumbnailRequests.length).toBe(1)
     await page.reload()
     await expectSentReference()
+    await expect.poll(() => sentThumbnailRequests.length).toBe(2)
+    expect(sentThumbnailRequests).toEqual(Array.from({ length: 2 }, () => ({ sessionId, path: sentThumbnailPath, expectedRoot: workspaceRoot, bindingEpoch: 'refs-binding' })))
     const request = chats[beforeChats]
     expect(request.sessionId).toBe(sessionId)
     expect(request.attachments).toEqual(savedAttachments.map((file, index) => expect.objectContaining({ name: file.path, type: file.type,
@@ -1960,6 +2041,49 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await expect(composer(mode)).toContainText('保留正文')
     await composer(mode).focus(); await page.keyboard.press('Control+z')
     await expect(chips(mode)).toHaveCount(0)
+  })
+
+  test('Work：四张历史图片在短暂失败后自动恢复，持续失败不无限重试', async () => {
+    await seed('work')
+    const attachments = (prefix: string): Array<{ name: string; type: string; attachmentId: string }> =>
+      Array.from({ length: 4 }, (_, index) => ({ name: `${prefix}-${index}.png`, type: 'image/png', attachmentId: `${prefix}-${index}` }))
+    const install = (prefix: string): void => {
+      const user = histories.get(sessionId)!.find(row => row.role === 'user')!
+      user.metadata = { ...user.metadata, attachments: attachments(prefix) }
+      for (const file of user.metadata!.attachments!) {
+        files.set(fileKey(sessionId, file.name), { sessionId, path: file.name, bytes: redPng, type: file.type })
+      }
+      thumbnailRecoveryRequests.length = 0
+    }
+    const images = surface('work').locator('.work-message--user .work-message__attachments .attach-chip--image')
+    try {
+      install('recover')
+      thumbnailRecoveryFixture = 'transient'
+      await page.reload()
+      await expect(images).toHaveCount(4)
+      await expect.poll(() => thumbnailRecoveryRequests.filter(item => item.status === 503).length).toBe(4)
+      await expect(images.locator('img.attach-chip__thumb')).toHaveCount(4)
+      await expect.poll(() => images.locator('img.attach-chip__thumb').evaluateAll(elements =>
+        elements.every(element => (element as HTMLImageElement).naturalWidth > 0))).toBe(true)
+      expect(thumbnailRecoveryRequests.filter(item => item.status === 503)).toHaveLength(4)
+      expect(thumbnailRecoveryRequests.filter(item => item.status === 200)).toHaveLength(4)
+
+      install('unavailable')
+      thumbnailRecoveryFixture = 'permanent'
+      await page.reload()
+      await expect(images.locator('.attach-chip__retry')).toHaveCount(4)
+      await expect.poll(() => thumbnailRecoveryRequests.length).toBe(8)
+      await page.waitForTimeout(1600)
+      expect(thumbnailRecoveryRequests).toHaveLength(8)
+      await expect(images.locator('.attach-chip__retry').first()).toHaveAttribute('title', '图片服务暂时不可用')
+      await images.locator('.attach-chip__retry').first().click()
+      await expect.poll(() => thumbnailRecoveryRequests.length).toBe(10)
+      await page.waitForTimeout(1600)
+      expect(thumbnailRecoveryRequests).toHaveLength(10)
+    } finally {
+      thumbnailRecoveryFixture = undefined
+      thumbnailRecoveryRequests.length = 0
+    }
   })
 
   for (const mode of ['work'] as const) test(`${mode}：原生拖拽落点与取消清理，跨 Agent 和文件的正文仍可复制`, async () => {

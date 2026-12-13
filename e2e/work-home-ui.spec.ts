@@ -1,7 +1,7 @@
 /** Real Electron + authenticated owned engine: Work home draft/template
  * retention, recent-task filters and search, true multipart upload + Enter
  * delivery, removal of the duplicate run-list entry, retained session navigation,
- * workspace ownership, light/dark responsive layouts and automatic session titles. */
+ * workspace ownership, per-turn media drafts, responsive layouts and session titles. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,13 +12,19 @@ import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-hist
 import type { SessionState, SessionTask } from '../src/renderer/src/features/sessions/state'
 import type { ChatAttachment } from '../src/renderer/src/core/engine/useChat'
 import { engineStorageKey, sessionStorageKey } from '../src/renderer/src/core/engine/source'
+import { parseMentionContent } from '../src/renderer/src/features/conversation/shared/mention-context'
 import { SESSION_TITLE_SYSTEM_PROMPT } from '../src/renderer/src/features/sessions/task-title'
 import { OUTLINE_ICON_PATHS } from '../src/renderer/src/ui/outline-icons'
 import { EngineCandidateFixture } from './fixtures/engine-candidate'
 import { SESSION_TOOLKITS } from '../src/shared/toolkits'
+import type { IpcMainInvokeEvent } from 'electron'
+import { SESSION_QUEUE_IPC, type SessionQueueDraft, type SessionQueueInvokeResult, type SessionQueueRequest } from '../src/shared/session-next-turn-api'
+import type { NextTurnQueueEntry } from '../src/shared/next-turn-queue'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp', 'remove-run-list')
 const token = 'disposable-work-home-token', modelId = 'work-home-model', utilityModelId = 'work-home-utility'
+const imageConnectionId = 'home-image-connection'
+const videoConnectionId = 'home-video-connection', voiceConnectionId = 'home-voice-connection', musicConnectionId = 'home-music-connection'
 const modelName = '面向文档研究与复杂推理的超长模型名称 · Professional Writing and Reasoning Edition'
 const workspaceRoot = '/remote/home-ui/project', homeId = 'work-home-6c9a5914-8bdb-4613-9801-051398088ede'
 const otherWorkspace = '/remote/home-ui/团队资料与项目成果/客户研究项目'
@@ -44,9 +50,18 @@ const chatWorkspaces: Array<{ sessionId: string; root: string }> = []
 const titleRequests: Record<string, unknown>[] = []
 const titleResponses: Array<'finished' | 'closed'> = []
 const deletedSessions: string[] = []
-let projectDraftId = '', rejectChatOnce = false
-let holdChatReply: Promise<void> | undefined, holdTitleResponse: Promise<void> | undefined, holdInitialRestore: Promise<void> | undefined
+let projectDraftId = '', rejectChatOnce = false, mediaTurnSupported = false
+let holdChatAdmission: Promise<void> | undefined, holdChatReply: Promise<void> | undefined
+let holdTitleResponse: Promise<void> | undefined, holdInitialRestore: Promise<void> | undefined
 let titleResult: string | undefined
+
+interface HeldHomeQueueAck {
+  observed?: { phase: NextTurnQueueEntry['phase']; text: string; mediaTurnOverrides: SessionQueueDraft['mediaTurnOverrides'] } | { error: string }
+  release: () => void
+  restore: () => void
+}
+type HomeQueueMain = typeof globalThis & { __heldHomeQueueAck?: HeldHomeQueueAck }
+type HomeQueueHandler = (event: IpcMainInvokeEvent, input: SessionQueueRequest) => Promise<SessionQueueInvokeResult>
 
 function gate(): { promise: Promise<void>; release: () => void } {
   let release = (): void => {}
@@ -67,6 +82,7 @@ const runs = new Map<string, RootRun[]>(), histories = new Map<string, EngineHis
 const liveStreams = new Map<string, Set<ServerResponse>>()
 const streamRequests: Array<{ sessionId: string; lastEventId: string | null }> = []
 const admissions = new Map<string, { admission: Record<string, unknown>; run: RootRun }>()
+const succeededPredecessors = new Map<string, { runId: string; attemptId: string; version: number }>()
 let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', workspaceHistoryKey = '', foreignHistoryKey = '', generation = 0
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -83,9 +99,11 @@ function closeLiveStreams(): void {
 function resetFixture(fixtureTasks: readonly SessionTask[] = tasks): void {
   closeLiveStreams(); streamRequests.length = 0
   generation++; runs.clear(); histories.clear(); admissions.clear(); bindings.clear(); uploads.length = 0; files.clear(); chats.length = 0; chatWorkspaces.length = 0; bindingEvents.length = 0
+  succeededPredecessors.clear()
   bindingFault = undefined
   titleRequests.length = 0; titleResponses.length = 0; deletedSessions.length = 0
-  projectDraftId = ''; rejectChatOnce = false; holdChatReply = undefined; holdTitleResponse = undefined; holdInitialRestore = undefined; titleResult = undefined
+  projectDraftId = ''; rejectChatOnce = false; mediaTurnSupported = false
+  holdChatAdmission = undefined; holdChatReply = undefined; holdTitleResponse = undefined; holdInitialRestore = undefined; titleResult = undefined
   directoryReads.length = 0; referenceFiles.clear()
   bindings.set(homeId, workspaceRoot)
   for (const task of fixtureTasks) {
@@ -163,9 +181,11 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/chat/admission/context') {
     const owned = current ? { ...current, attemptId: `attempt-${current.runId}` } : null
+    const predecessor = owned ? { runId: owned.runId, attemptId: owned.attemptId, version: owned.version } : null
+    if (owned?.status === 'succeeded' && predecessor) succeededPredecessors.set(predecessor.runId, predecessor)
     response.end(envelope({ protocolVersion: 1, tenantId: 'home-fixture', sessionId: id, namespace: { id: 'home-db', generation: 'one' },
       transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 },
-      root: owned, predecessor: owned ? { runId: owned.runId, attemptId: owned.attemptId, version: owned.version } : null })); return
+      root: owned, predecessor })); return
   }
   if (path === '/api/v1/chat/admission/receipt') {
     const accepted = admissions.get(String(input.requestKey))
@@ -188,9 +208,11 @@ const server = createServer((request, response) => { void (async () => {
       response.writeHead(400).end(JSON.stringify({ code: 40001, message: 'HOME_FIRST_MESSAGE_REJECTED', data: null })); return
     }
     const delivery = `${generation}-${chats.length}`
+    const image = input.requiredModelKind === 'image'
     const at = Date.now(), run: RootRun = { schemaVersion: 1, runId: `home-send-${delivery}`, sessionId: owner, turnId: `home-send-turn-${delivery}`,
       userMessageId: `home-send-user-${delivery}`, assistantMessageId: `home-send-assistant-${delivery}`, seq: tasks.length + chats.length, version: 1, status: 'running',
-      modelId, pending: [], workspacePaths: [workspaceFor(owner)], createdAt: at, updatedAt: at, startedAt: at }
+      modelId: typeof input.model === 'string' ? input.model : modelId, ...(image ? { requestConfig: { modelKind: 'image' } } : {}),
+      pending: [], workspacePaths: [workspaceFor(owner)], createdAt: at, updatedAt: at, startedAt: at }
     const sentAttachments = Array.isArray(input.attachments) ? input.attachments.flatMap(value => record(value) && typeof value.name === 'string'
       ? [{ name: value.name, type: typeof value.type === 'string' ? value.type : 'text/plain', displayName: typeof value.displayName === 'string' ? value.displayName : undefined,
         size: typeof value.size === 'number' ? value.size : undefined, attachmentId: typeof value.attachmentId === 'string' ? value.attachmentId : undefined }] : []) : []
@@ -209,6 +231,11 @@ const server = createServer((request, response) => { void (async () => {
       response.write(`id: ${run.runId}:${index}\ndata: ${JSON.stringify(payload)}\n\n`)
     }
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    if (holdChatAdmission) {
+      response.write(': waiting for admission\n\n')
+      await holdChatAdmission
+      if (response.destroyed) return
+    }
     saveTurn(run, [user]); sendEvent({ run }, 1); sendEvent({ userMessage: user }, 2)
     if (holdChatReply) await holdChatReply
     saveTurn(terminal, [user, assistant]); sendEvent({ content: assistant.content }, 3); sendEvent({ run: terminal }, 4)
@@ -260,9 +287,22 @@ const server = createServer((request, response) => { void (async () => {
   const active = current && ['running', 'waiting'].includes(current.status)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'work-home-fixture' }
+    : path === '/api/v1/model-gateways/capabilities' ? { standaloneImageGeneration: true, ...(mediaTurnSupported ? {
+      mediaTurnOverridesV1: true, delegatedVideoGeneration: true, delegatedAudioGeneration: true, delegatedAudioMusicGeneration: true
+    } : {}) }
     : path === '/api/v1/models' ? [
       { id: modelId, modelId, provider: 'openai', displayName: modelName, isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } },
-      { id: utilityModelId, modelId: utilityModelId, provider: 'openai', modelKind: 'chat', isEnabled: true }
+      { id: utilityModelId, modelId: utilityModelId, provider: 'openai', modelKind: 'chat', isEnabled: true },
+      ...(mediaTurnSupported ? [
+        { id: imageConnectionId, modelId: 'fixture-image-generation', provider: 'openai', modelKind: 'image', displayName: '首页出图连接',
+          isEnabled: true, mediaConfig: { aspectRatio: '5:3', size: '2560x1536', quality: 'medium' } },
+        { id: videoConnectionId, modelId: 'fixture-veo', provider: 'fal', modelKind: 'video', displayName: '首页视频连接', isEnabled: true,
+          mediaConfig: { protocol: 'fal-queue', operation: 'text-to-video', aspectRatio: '16:9', resolution: '1080p', duration: '8s' } },
+        { id: voiceConnectionId, modelId: 'eleven-multilingual-v2', provider: 'elevenlabs', modelKind: 'audio', displayName: '首页配音连接', isEnabled: true,
+          mediaConfig: { protocol: 'elevenlabs-tts', operation: 'text-to-speech', voiceId: 'default-voice' } },
+        { id: musicConnectionId, modelId: 'fixture-minimax-music', provider: 'fal', modelKind: 'audio', displayName: '首页音乐连接', isEnabled: true,
+          mediaConfig: { protocol: 'fal-queue', operation: 'text-to-music', duration: '30s', outputFormat: 'mp3' } }
+      ] : [])
     ]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: current?.status === 'running' ? 'live' : 'persisted', eventId: current?.status === 'running' ? streamCursor(current) : null, finished: !active,
       history: rows, projection: [], run: current, runs: runs.get(id) ?? [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
@@ -319,7 +359,9 @@ async function seed(options: Partial<Pick<SessionState, 'homeDraft' | 'homeWorks
 }
 async function setWindow(width: number, height = 900): Promise<void> {
   await app!.evaluate(({ BrowserWindow }, size) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(520, 600); win.setContentSize(size.width, size.height) }, { width, height })
-  await expect.poll(() => page.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual({ width, height })
+  // Electron can round the content size by one CSS pixel under display scaling.
+  await expect.poll(() => page.evaluate(size => Math.max(Math.abs(innerWidth - size.width), Math.abs(innerHeight - size.height)), { width, height }),
+    { message: `Content size should be within one pixel of ${width}x${height}` }).toBeLessThanOrEqual(1)
 }
 async function settleLayout(): Promise<void> {
   await page.evaluate(async () => {
@@ -831,6 +873,362 @@ test.describe.serial('Work 首页', () => {
       await expect(conversation()).toContainText('HOME_SEND_OK')
       expect(titleRequests).toHaveLength(1); expect(chats).toHaveLength(1)
     } finally { reply.release(); title.release() }
+  })
+
+  test('首页本轮出图参数首发被拒后保留，重试接纳才清空且不带入下一轮', async () => {
+    const text = '给竖屏海报画一只猫'
+    const aDraft = { image: { connectionId: imageConnectionId, values: { aspectRatio: '9:16', size: '1152x2048' } } }
+    const overrides = { version: 1, image: { connectionId: imageConnectionId, aspectRatio: '9:16', size: '1152x2048' } }
+    mediaTurnSupported = true
+    await page.reload()
+    await expect(home()).toBeVisible()
+    await home().getByRole('button', { name: '使用的模型', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^首页出图连接 / }).click()
+    await composer().fill(text)
+    const field = (label: string): Locator => page.getByRole('combobox', { name: `本轮图像${label}`, exact: true })
+    await field('画幅').fill('9:16')
+    await field('像素尺寸').fill('1152x2048')
+    rejectChatOnce = true
+    await home().getByRole('button', { name: '生成图片', exact: true }).click()
+    await expect(page.getByText('HOME_FIRST_MESSAGE_REJECTED', { exact: true }).first()).toBeVisible()
+    expect(await savedTask()).toMatchObject({ draft: text, mediaTurnDraft: aDraft })
+    expect((await savedHome()).homeMediaTurnDraft).toBeUndefined()
+    await expect(conversationComposer()).toHaveText(text)
+    await expect(field('像素尺寸')).toHaveValue('1152x2048')
+    expect(chats).toHaveLength(1)
+    expect(chats[0]).toMatchObject({ sessionId: homeId, message: text, model: imageConnectionId,
+      requiredModelKind: 'image', mediaTurnOverrides: overrides })
+
+    const admission = gate()
+    holdChatAdmission = admission.promise
+    try {
+      await conversation().getByRole('button', { name: '生成图片', exact: true }).click()
+      await expect.poll(() => chats.length).toBe(2)
+      expect(chats[1]).toMatchObject({ sessionId: homeId, message: text, mediaTurnOverrides: overrides })
+      expect(runs.has(homeId)).toBe(false)
+      expect(await savedTask()).toMatchObject({ draft: text, mediaTurnDraft: aDraft })
+      admission.release()
+      await expect(conversation()).toContainText('HOME_SEND_OK')
+      await expect(conversationComposer()).toBeEmpty()
+      await expect(field('像素尺寸')).toHaveValue('')
+      await expect(field('像素尺寸')).toHaveAttribute('placeholder', '默认：2560x1536')
+      expect((await savedTask())?.mediaTurnDraft).toBeUndefined()
+      await conversationComposer().fill('给下一张海报画一只狗')
+      await conversation().getByRole('button', { name: '生成图片', exact: true }).click()
+      await expect.poll(() => chats.length).toBe(3)
+      expect(chats[2]).toMatchObject({ sessionId: homeId, message: '给下一张海报画一只狗', model: imageConnectionId })
+      expect(chats[2]).not.toHaveProperty('mediaTurnOverrides')
+    } finally { admission.release(); holdChatAdmission = undefined }
+  })
+
+  test('上一轮接纳回执不会清除等待期间编辑的出图参数', async () => {
+    const text = '先给竖屏海报画一只猫'
+    const imageParams = (size: string) => ({ connectionId: imageConnectionId, aspectRatio: '9:16', size })
+    const initial = '1152x2048', edited = '1728x3072'
+    mediaTurnSupported = true
+    await page.reload()
+    await expect(home()).toBeVisible()
+    await home().getByRole('button', { name: '使用的模型', exact: true }).click()
+    await page.getByRole('menuitem', { name: /^首页出图连接 / }).click()
+    await composer().fill(text)
+    const size = page.getByRole('combobox', { name: '本轮图像像素尺寸', exact: true })
+    await page.getByRole('combobox', { name: '本轮图像画幅', exact: true }).fill('9:16')
+    await size.fill(initial)
+
+    const admission = gate()
+    holdChatAdmission = admission.promise
+    try {
+      await home().getByRole('button', { name: '生成图片', exact: true }).click()
+      await expect.poll(() => chats.length).toBe(1)
+      expect(chats[0]).toMatchObject({ sessionId: homeId, message: text, mediaTurnOverrides: { version: 1, image: imageParams(initial) } })
+      expect(runs.has(homeId)).toBe(false)
+      await size.fill(edited)
+      await expect.poll(async () => (await savedTask())?.mediaTurnDraft).toEqual({
+        image: { connectionId: imageConnectionId, values: { aspectRatio: '9:16', size: edited } }
+      })
+
+      admission.release()
+      await expect(conversation()).toContainText('HOME_SEND_OK')
+      await expect(conversationComposer()).toBeEmpty()
+      await expect(size).toHaveValue(edited)
+      const followup = '再画一只狗'
+      await conversationComposer().fill(followup)
+      await conversation().getByRole('button', { name: '生成图片', exact: true }).click()
+      await expect.poll(() => chats.length).toBe(2)
+      expect(chats[1]).toMatchObject({ sessionId: homeId, message: followup, mediaTurnOverrides: { version: 1, image: imageParams(edited) } })
+      await expect(size).toHaveValue('')
+      expect((await savedTask())?.mediaTurnDraft).toBeUndefined()
+    } finally { admission.release(); holdChatAdmission = undefined }
+  })
+
+  test('首页选定的视频、配音和音乐参数只随本轮对话发送', async () => {
+    mediaTurnSupported = true
+    await page.reload()
+    await expect(home()).toBeVisible()
+    const media = page.getByRole('group', { name: '本轮媒体参数', exact: true })
+    await expect(media).toHaveCount(0)
+
+    const picker = home().getByRole('button', { name: '使用的模型', exact: true })
+    for (const name of [/^视频模型 首页视频连接 /, /^音频模型 · 配音 首页配音连接 /, /^音频模型 · 音乐 首页音乐连接 /]) {
+      await picker.click()
+      await page.getByRole('menuitem', { name }).click()
+    }
+    const field = (name: string): Locator => media.getByRole('combobox', { name: `本轮${name}`, exact: true })
+    const more = (slot: string): Locator => media.getByRole('button', { name: `本轮${slot}更多参数`, exact: true })
+    const voice = media.getByRole('textbox', { name: '本轮配音音色 ID', exact: true })
+    await expect(field('视频时长')).toHaveAttribute('placeholder', '默认：8s')
+    await expect(field('音乐时长')).toHaveAttribute('placeholder', '默认：30s')
+    await field('视频画幅').fill('9：16')
+    await more('视频').click()
+    await field('视频清晰度').fill('720p')
+    await voice.fill('alternate-voice')
+    await more('配音').click()
+    await field('配音语速').fill('1.25')
+    await more('音乐').click()
+    await field('音乐输出格式').fill('wav')
+
+    const routes = { videoGenerationModelRef: videoConnectionId, audioTtsModelRef: voiceConnectionId, audioMusicModelRef: musicConnectionId }
+    const first = '做一段竖屏短片，配上旁白和音乐'
+    await composer().fill(first)
+    await composer().press('Enter')
+    await expect.poll(() => chats.length).toBe(1)
+    expect(chats[0]).toMatchObject({ sessionId: homeId, model: modelId, message: first, ...routes })
+    expect(chats[0]).not.toHaveProperty('requiredModelKind')
+    expect(chats[0].mediaTurnOverrides).toEqual({
+      version: 1,
+      video: { connectionId: videoConnectionId, aspectRatio: '9:16', resolution: '720p' },
+      audioTts: { connectionId: voiceConnectionId, voiceId: 'alternate-voice', speed: 1.25 },
+      audioMusic: { connectionId: musicConnectionId, outputFormat: 'wav' }
+    })
+    await expect(conversation()).toContainText('HOME_SEND_OK')
+    await expect(conversationComposer()).toBeEmpty()
+    await more('视频').click()
+    await expect(field('视频清晰度')).toHaveValue('')
+    await expect(voice).toHaveAttribute('placeholder', '默认：default-voice')
+    await more('音乐').click()
+    await expect(field('音乐输出格式')).toHaveAttribute('placeholder', '默认：mp3')
+    expect((await savedTask())?.mediaTurnDraft).toBeUndefined()
+
+    const second = '下一轮继续使用这些模型的默认参数'
+    await conversationComposer().fill(second)
+    await conversationComposer().press('Enter')
+    await expect.poll(() => chats.length).toBe(2)
+    expect(chats[1]).toMatchObject({ sessionId: homeId, model: modelId, message: second, ...routes })
+    expect(chats[1]).not.toHaveProperty('mediaTurnOverrides')
+    await expect(conversationComposer()).toBeEmpty()
+  })
+
+  test('排队投递使用入队时的视频参数，不清除之后填写的草稿', async () => {
+    mediaTurnSupported = true
+    await page.reload()
+    await expect(home()).toBeVisible()
+
+    const firstReply = gate(), queuedReply = gate()
+    holdChatReply = firstReply.promise
+    try {
+      await composer().fill('先整理短片的分镜')
+      await composer().press('Enter')
+      await expect.poll(() => latest(homeId)?.status).toBe('running')
+      const firstRunId = latest(homeId)!.runId
+      await expect(conversationComposer()).toBeEmpty()
+
+      const delivery = conversation().getByRole('button', { name: '发送方式', exact: true })
+      await delivery.click()
+      await page.getByRole('menuitem', { name: /^排到下一轮(?:\s|$)/ }).click()
+      await expect(delivery).toHaveText('排到下一轮')
+      await conversation().getByRole('button', { name: '使用的模型', exact: true }).click()
+      await page.getByRole('menuitem', { name: /^视频模型 首页视频连接 / }).click()
+      await conversation().getByRole('button', { name: '本轮视频更多参数', exact: true }).click()
+      const resolution = conversation().getByRole('combobox', { name: '本轮视频清晰度', exact: true })
+      const aspect = conversation().getByRole('combobox', { name: '本轮视频画幅', exact: true })
+      const queued = '按分镜生成一段预览视频'
+      await resolution.fill('720p')
+      await conversationComposer().fill(queued)
+      await conversationComposer().press('Enter')
+
+      const queue = conversation().getByRole('region', { name: '下一轮消息队列', exact: true })
+      const summary = queue.locator('.work-next-turn__summary')
+      await expect(summary).toContainText('1 条待发')
+      await expect(summary).toContainText(queued)
+      await expect(conversationComposer()).toBeEmpty()
+      await expect(resolution).toHaveValue('')
+      expect(chats).toHaveLength(1)
+      await summary.click()
+
+      const unsent = '下一条草稿准备做竖屏短片'
+      await conversationComposer().fill(unsent)
+      await aspect.fill('9:16')
+      holdChatReply = queuedReply.promise
+      firstReply.release()
+      await expect.poll(() => chats.length).toBe(2)
+      const predecessor = succeededPredecessors.get(firstRunId)
+      expect(predecessor).toBeDefined()
+      expect(chats[1]).toMatchObject({ sessionId: homeId, model: modelId, message: queued, videoGenerationModelRef: videoConnectionId,
+        admission: { predecessor } })
+      expect(chats[1].mediaTurnOverrides).toEqual({ version: 1, video: { connectionId: videoConnectionId, resolution: '720p' } })
+      await expect(queue.getByText('已接纳，正在执行', { exact: true })).toBeVisible()
+      await expect(delivery).toHaveText('立即补充')
+      await expect(conversation().getByRole('group', { name: '本轮媒体参数', exact: true }))
+        .toContainText('本轮媒体参数只能用于新一轮')
+      await expect(aspect).toHaveCount(0)
+      await delivery.click()
+      await page.getByRole('menuitem', { name: /^排到下一轮(?:\s|$)/ }).click()
+      await expect(aspect).toHaveValue('9:16')
+
+      queuedReply.release()
+      await expect(queue).toHaveCount(0)
+      await expect(conversation().getByText(queued, { exact: true })).toBeVisible()
+      await expect(conversationComposer()).toHaveText(unsent)
+      await expect(aspect).toHaveValue('9:16')
+      await conversation().getByRole('button', { name: '本轮视频更多参数', exact: true }).click()
+      await expect(resolution).toHaveValue('')
+      await expect.poll(async () => {
+        const task = await savedTask()
+        return { draft: task?.draft, mediaTurnDraft: task?.mediaTurnDraft }
+      }).toEqual({ draft: unsent, mediaTurnDraft: { video: { connectionId: videoConnectionId, values: { aspectRatio: '9:16' } } } })
+      expect(chats).toHaveLength(2)
+    } finally { firstReply.release(); queuedReply.release(); holdChatReply = undefined }
+  })
+
+  test('待发摘要和展开正文保留引用名称，编辑后投递仍保留原始引用', async () => {
+    const path = 'notes/queue-preview-note.txt', label = path
+    const firstReply = gate()
+    referenceFiles.set(workspaceRoot, [path])
+    holdChatReply = firstReply.promise
+    try {
+      await composer().fill('先整理验收范围')
+      await composer().press('Enter')
+      await expect.poll(() => latest(homeId)?.status).toBe('running')
+      const input = conversationComposer()
+      await expect(input).toBeEmpty()
+      const delivery = conversation().getByRole('button', { name: '发送方式', exact: true })
+      await delivery.click()
+      await page.getByRole('menuitem', { name: /^排到下一轮(?:\s|$)/ }).click()
+      await expect(delivery).toHaveText('排到下一轮')
+
+      await input.fill('请查看 @queue-preview-note')
+      const picker = page.getByRole('listbox', { name: '选择引用或工具包' })
+      await picker.getByRole('option', { name: /queue-preview-note\.txt/ }).click()
+      await expect(input.locator('.mention-chip__label')).toHaveText(label)
+      await input.press('Enter')
+      const queue = conversation().getByRole('region', { name: '下一轮消息队列', exact: true })
+      const summary = queue.locator('.work-next-turn__summary')
+      const preview = summary.locator('.work-next-turn__preview')
+      await expect(preview).toHaveText(`请查看 ${label}`)
+      expect(chats).toHaveLength(1)
+      await summary.click()
+      const rowText = queue.locator('.work-next-turn__text')
+      await expect(rowText).toBeVisible()
+      await expect(rowText).toHaveText(`请查看 ${label}`)
+      expect((await rowText.getAttribute('title'))?.trimEnd()).toBe(`请查看 ${label}`)
+
+      await queue.getByRole('button', { name: '编辑待发正文', exact: true }).click()
+      const editor = queue.getByRole('textbox', { name: '编辑待发消息正文', exact: true })
+      await expect(editor.locator('.mention-chip__label')).toHaveText(label)
+      await editor.press('Control+End')
+      await page.keyboard.insertText(' 请核对最终版')
+      await queue.getByRole('button', { name: '保存正文', exact: true }).click()
+      const edited = `请查看 ${label} 请核对最终版`
+      await expect(preview).toHaveText(edited)
+      await expect(rowText).toHaveText(edited)
+      expect((await rowText.getAttribute('title'))?.replace(/\s+/g, ' ').trim()).toBe(edited)
+      expect(chats).toHaveLength(1)
+
+      holdChatReply = undefined
+      firstReply.release()
+      await expect.poll(() => chats.length).toBe(2)
+      const { body, refs } = parseMentionContent(String(chats[1].message))
+      expect(body).toContain('请核对最终版')
+      expect(refs.map(ref => [ref.t, ref.p, ref.d])).toEqual([['file', path, label]])
+      await expect(queue).toHaveCount(0)
+    } finally { firstReply.release(); holdChatReply = undefined }
+  })
+
+  test('等待入队确认时改写正文，确认只清空已提交的媒体参数', async () => {
+    mediaTurnSupported = true
+    await page.reload()
+    await expect(home()).toBeVisible()
+
+    const main = app!, queued = '按分镜生成清晰度对比样片', edited = '下一条消息准备核对片尾字幕'
+    const firstReply = gate(), initial = '720p'
+    const overrides = { version: 1, video: { connectionId: videoConnectionId, resolution: initial } }
+    const mediaTurnDraft = { video: { connectionId: videoConnectionId, values: { resolution: initial } } }
+    const readDraft = async () => {
+      const task = await savedTask()
+      return { draft: task?.draft, mediaTurnDraft: task?.mediaTurnDraft }
+    }
+    holdChatReply = firstReply.promise
+    try {
+      await composer().fill('先整理短片的素材')
+      await composer().press('Enter')
+      await expect.poll(() => latest(homeId)?.status).toBe('running')
+      await expect(conversationComposer()).toBeEmpty()
+      await conversation().getByRole('button', { name: '发送方式', exact: true }).click()
+      await page.getByRole('menuitem', { name: /^排到下一轮(?:\s|$)/ }).click()
+      await conversation().getByRole('button', { name: '使用的模型', exact: true }).click()
+      await page.getByRole('menuitem', { name: /^视频模型 首页视频连接 / }).click()
+      await conversation().getByRole('button', { name: '本轮视频更多参数', exact: true }).click()
+      const resolution = conversation().getByRole('combobox', { name: '本轮视频清晰度', exact: true })
+
+      await main.evaluate(({ ipcMain }, { channel, taskId, queued }) => {
+        const state = globalThis as HomeQueueMain
+        const { _invokeHandlers } = ipcMain as typeof ipcMain & { _invokeHandlers: Map<string, HomeQueueHandler> }
+        const original = _invokeHandlers.get(channel)
+        if (!original || state.__heldHomeQueueAck) throw new Error('Cannot hold the production queue acknowledgement')
+        let release = (): void => {}
+        const pending = new Promise<void>(resolve => { release = resolve })
+        const held: HeldHomeQueueAck = { release, restore: () => {
+          release()
+          ipcMain.removeHandler(channel)
+          ipcMain.handle(channel, original)
+          delete state.__heldHomeQueueAck
+        } }
+        state.__heldHomeQueueAck = held
+        ipcMain.removeHandler(channel)
+        ipcMain.handle(channel, async (event, input: SessionQueueRequest) => {
+          const result = await original(event, input)
+          const { action } = input
+          if (input.taskId !== taskId || action.kind !== 'enqueue' || action.submission.draft.text !== queued) return result
+          const entry = result.ok ? result.value.state.entries.find(row => row.id === action.id) : undefined
+          held.observed = entry ? { phase: entry.phase, text: entry.envelope.draft.text, mediaTurnOverrides: entry.envelope.mediaTurnOverrides }
+            : { error: result.ok ? 'Committed queue entry is missing' : result.message }
+          await pending
+          return result
+        })
+      }, { channel: SESSION_QUEUE_IPC.invoke, taskId: homeId, queued })
+
+      await resolution.fill(initial)
+      await conversationComposer().fill(queued)
+      await conversationComposer().press('Enter')
+      await expect.poll(() => main.evaluate(() => (globalThis as HomeQueueMain).__heldHomeQueueAck?.observed))
+        .toEqual({ phase: 'pending', text: queued, mediaTurnOverrides: overrides })
+      expect(chats).toHaveLength(1)
+      await expect(conversationComposer()).toHaveText(queued)
+      await expect(resolution).toBeDisabled()
+      await expect(resolution).toHaveValue(initial)
+      await conversationComposer().fill(edited)
+      await expect.poll(readDraft).toEqual({ draft: edited, mediaTurnDraft })
+
+      await main.evaluate(() => (globalThis as HomeQueueMain).__heldHomeQueueAck?.release())
+      await expect(resolution).toBeEditable()
+      await expect(resolution).toHaveValue('')
+      await expect(conversationComposer()).toHaveText(edited)
+      await expect.poll(readDraft).toEqual({ draft: edited, mediaTurnDraft: undefined })
+
+      holdChatReply = undefined
+      firstReply.release()
+      await expect.poll(() => chats.length).toBe(2)
+      expect(chats[1]).toMatchObject({ sessionId: homeId, message: queued, videoGenerationModelRef: videoConnectionId })
+      expect(chats[1].mediaTurnOverrides).toEqual(overrides)
+      await expect(conversation().getByRole('region', { name: '下一轮消息队列', exact: true })).toHaveCount(0)
+      await expect(conversationComposer()).toHaveText(edited)
+      await expect.poll(readDraft).toEqual({ draft: edited, mediaTurnDraft: undefined })
+      expect(chats).toHaveLength(2)
+    } finally {
+      holdChatReply = undefined
+      firstReply.release()
+      await main.evaluate(() => (globalThis as HomeQueueMain).__heldHomeQueueAck?.restore())
+    }
   })
 
   test('自动标题：项目首发被拒不命名，重发接纳后生成失败保留本地标题', async () => {

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
-import { readWorkspaceImageThumbnail } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { readWorkspaceImageFile } from '@renderer/core/workspace/fs-client'
 import { ImageViewerDialog } from './ImageViewerDialog'
 import { classifyChatImage, chatImageFileBlob } from './chat-image-source'
+import { useAttachmentImageThumbnail } from './AttachmentChip'
+import { observeAttachmentThumbnailPriority } from './attachment-thumbnail-store'
 import type { ChatFileContext } from './chat-link'
+import type { ThumbnailPriority } from '@renderer/features/artifacts/thumbnail-priority-queue'
 import './chat-image.css'
 
 const THUMBNAIL_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp)$/i
@@ -24,8 +26,8 @@ export function ChatImage({ href, alt, title, context }: {
   const request = useMemo(() => ({ target, sessionId, workspaceRoot, source }), [target, sessionId, workspaceRoot, source])
   const useThumbnail = target.kind === 'file' && Boolean(sessionId) && THUMBNAIL_EXT_RE.test(target.path)
   const hostRef = useRef<HTMLSpanElement>(null)
-  const [inView, setInView] = useState(false)
-  const [loaded, setLoaded] = useState<{ request: typeof request; src?: string; error?: string; isThumb?: boolean }>()
+  const [priority, setPriority] = useState<ThumbnailPriority | null>(null)
+  const [originalLoaded, setOriginalLoaded] = useState<{ request: typeof request; src?: string; error?: string }>()
   const [fullLoaded, setFullLoaded] = useState<{ request: typeof request; src?: string; error?: string }>()
   const [attempt, setAttempt] = useState(0)
   const [fullAttempt, setFullAttempt] = useState(0)
@@ -36,50 +38,42 @@ export function ChatImage({ href, alt, title, context }: {
 
   useEffect(() => {
     if (target.kind !== 'file' || !hostRef.current) return
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) setInView(true)
-    }, { rootMargin: '280px' })
-    observer.observe(hostRef.current)
-    return () => observer.disconnect()
+    return observeAttachmentThumbnailPriority(hostRef.current, '280px', setPriority)
   }, [target.kind])
 
+  const thumbnailFile = useMemo(() => ({
+    path: target.kind === 'file' ? target.path : href,
+    name: label,
+    type: 'image/png',
+    size: 0
+  }), [target, href, label])
+  const thumbnail = useAttachmentImageThumbnail(workspaceRoot ?? null, thumbnailFile, sessionId,
+    useThumbnail && current ? (expanded ? 'visible' : priority) : null)
+
+  // Non-thumbnail formats retain their original-only path; scrolling away drops
+  // the URL and its element reference just like the shared thumbnail store.
   useEffect(() => {
-    if (target.kind !== 'file' || !inView) return
+    if (target.kind !== 'file' || !priority || useThumbnail || !current) return
     let active = true
     let objectUrl: string | null = null
     void (async () => {
       try {
         assertEngineSource(ownerSource)
         if (!sessionId) throw new Error('这张图片缺少所属会话信息')
-        if (useThumbnail) {
-          const thumb = await readWorkspaceImageThumbnail({
-            sessionId,
-            path: target.path,
-            workspaceRoot: workspaceRoot ?? undefined
-          })
-          assertEngineSource(ownerSource)
-          if (!active) return
-          const blobBytes = thumb.bytes.byteOffset === 0 && thumb.bytes.byteLength === thumb.bytes.buffer.byteLength
-            ? thumb.bytes.buffer as ArrayBuffer
-            : thumb.bytes.slice().buffer
-          objectUrl = URL.createObjectURL(new Blob([blobBytes], { type: thumb.mimeType }))
-          setLoaded({ request, src: objectUrl, isThumb: true })
-          return
-        }
         const file = await readWorkspaceImageFile(sessionId, target.path, workspaceRoot)
         assertEngineSource(ownerSource)
         if (!active) return
         objectUrl = URL.createObjectURL(chatImageFileBlob(file))
-        setLoaded({ request, src: objectUrl, isThumb: false })
+        setOriginalLoaded({ request, src: objectUrl })
       } catch (error) {
-        if (active) setLoaded({ request, error: error instanceof Error ? error.message : '图片暂时无法加载' })
+        if (active) setOriginalLoaded({ request, error: error instanceof Error ? error.message : '图片暂时无法加载' })
       }
     })()
     return () => {
       active = false
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [request, target, sessionId, workspaceRoot, ownerSource, attempt, inView, useThumbnail])
+  }, [request, target, sessionId, workspaceRoot, ownerSource, attempt, priority, useThumbnail, current])
 
   // Load full-resolution bytes on demand only while the lightbox is open, and drop them on close.
   useEffect(() => {
@@ -101,7 +95,9 @@ export function ChatImage({ href, alt, title, context }: {
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
   }, [expanded, useThumbnail, target, current, ownerSource, sessionId, workspaceRoot, request, fullAttempt])
 
-  const result = loaded?.request === request ? loaded : undefined
+  const result = useThumbnail
+    ? { src: thumbnail.src ?? undefined, error: thumbnail.error }
+    : priority && originalLoaded?.request === request ? originalLoaded : undefined
   const fullResult = expanded && current && fullLoaded?.request === request ? fullLoaded : undefined
   const src = target.kind === 'data' ? target.src : current ? result?.src : undefined
   const error = target.kind === 'unavailable' ? target.message
@@ -115,12 +111,14 @@ export function ChatImage({ href, alt, title, context }: {
   return <span ref={hostRef} className="md-image" onClick={event => { event.preventDefault(); event.stopPropagation() }}>
     {ready ? <button type="button" className="md-image__preview" aria-label={`放大查看 ${label}`}
       title={title ?? undefined} onClick={event => { event.preventDefault(); event.stopPropagation(); setExpanded(true) }}>
-      <img src={src} alt={label} data-image-quality={result?.isThumb ? 'thumbnail' : undefined} decoding="async" onError={() => setFailedSource(src)} />
+      <img src={src} alt={label} data-image-quality={useThumbnail ? 'thumbnail' : undefined} decoding="async" onError={() => setFailedSource(src)} />
     </button> : <span className="md-image__status" role="status" aria-label={label}>
       <span>{label}</span>
       <span className="md-image__hint">{error ?? '正在加载图片…'}</span>
       {target.kind === 'file' && current && error ? <button type="button" className="md-image__retry" onClick={() => {
-        setLoaded(undefined); setFailedSource(''); setAttempt(value => value + 1)
+        if (useThumbnail) thumbnail.retry()
+        else { setOriginalLoaded(undefined); setAttempt(value => value + 1) }
+        setFailedSource('')
       }}>重新加载图片</button> : null}
     </span>}
     <ImageViewerDialog

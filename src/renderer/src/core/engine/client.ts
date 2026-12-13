@@ -95,11 +95,19 @@ export function readResultImageThumbnail(input: Omit<EngineResultImageInput, 'ex
   return bridge().engine.readResultImageThumbnail({ ...input, expectedEngine: getExpectedEngine() })
 }
 
+export function cancelResultImageThumbnail(requestId: string): Promise<{ cancelled: boolean }> {
+  return bridge().engine.cancelResultImageThumbnail(requestId)
+}
+
 export function readWorkspaceImageThumbnail(input: Omit<EngineWorkspaceImageThumbnailInput, 'expectedEngine'>): Promise<ImageThumbnailResult> {
   return bridge().engine.readWorkspaceImageThumbnail({
     ...input,
     ...(input.sessionId ? { expectedEngine: getExpectedEngine() } : {})
   })
+}
+
+export function cancelWorkspaceImageThumbnail(requestId: string): Promise<{ cancelled: boolean }> {
+  return bridge().engine.cancelWorkspaceImageThumbnail(requestId)
 }
 
 export function upload<T = unknown>(input: Omit<EngineUploadInput, 'expectedEngine'>): Promise<EngineRequestResult<T>> {

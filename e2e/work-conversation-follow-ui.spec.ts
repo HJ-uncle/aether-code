@@ -453,7 +453,7 @@ test('Work live tail survives pending cards, viewport and composer changes while
   await expect(conversation()).toContainText('FOLLOW_SECOND_LONG_45')
   await expectBottom('active-long-second-turn')
   await dragNativeScrollbar('active-long-second-turn')
-  await conversation().locator('.work-run-status').getByRole('button', { name: '停止任务', exact: true }).click({ trial: true })
+  await conversation().getByRole('button', { name: '停止任务', exact: true }).click({ trial: true })
   await page.screenshot({ path: info.outputPath('scroll-controls-wide.png') })
   await latest().click()
   await expectBottom('active-after-scrollbar')
@@ -497,7 +497,7 @@ test('Work live tail survives pending cards, viewport and composer changes while
   await growAtBottom('FOLLOW_POPOVER_CLOSED')
 
   const readingTop = await wheelAway(), previousHeight = (await metrics()).height
-  await conversation().locator('.work-run-status').getByRole('button', { name: '停止任务', exact: true }).click({ trial: true })
+  await conversation().getByRole('button', { name: '停止任务', exact: true }).click({ trial: true })
   await page.screenshot({ path: info.outputPath('scroll-controls-short.png') })
   appendContent(`\n\n${paragraphs('FOLLOW_WHILE_READING', 5)}`)
   await expect(conversation()).toContainText('FOLLOW_WHILE_READING_5')

@@ -689,10 +689,10 @@ export function ModelsSettingsView(): JSX.Element {
       {adding ? (
         <ModelFormDialog onClose={() => setAdding(false)} />
       ) : editingModel ? (
-        <ModelFormDialog model={editingModel} onClose={() => setEditing(null)} />
+        <ModelFormDialog key={editingModel.id} model={editingModel} onClose={() => setEditing(current => current === editingModel.id ? null : current)} />
       ) : null}
       {copyingModel ? (
-        <ModelFormDialog copyFrom={copyingModel} onClose={() => setCopying(null)} />
+        <ModelFormDialog key={copyingModel.id} copyFrom={copyingModel} onClose={() => setCopying(current => current === copyingModel.id ? null : current)} />
       ) : null}
     </div>
   )

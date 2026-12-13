@@ -1,5 +1,5 @@
-/** Pure display-history hydration: all initial turns commit together, while
- * cancellation, destructive mutations and missing pages cannot publish a mix. */
+/** Pure display-history hydration: the tail publishes immediately and complete
+ * recovery resumes from it. Cancellation and mutations cannot publish a mix. */
 import { expect, test } from '@playwright/test'
 import type { EngineRequestResult } from '../src/shared/ipc'
 import { DisplayHistoryUnsupportedError, loadCompleteDisplayHistory } from '../src/renderer/src/core/engine/complete-display-history'
@@ -20,11 +20,42 @@ function page(turnIds: string[], anchor?: string, mutation = 'original', limit =
 }
 const success = (data: unknown): EngineRequestResult<unknown> => ({ ok: true, code: 200, message: 'ok', data })
 const failure = (code: number): EngineRequestResult<unknown> => ({ ok: false, code, message: 'fixture failure', data: null })
-function completeCache(turnIds: string[], mutation = 'original') {
+function completeCache(turnIds: string[], mutation = 'original'): ReturnType<typeof cacheDisplayHistory> {
   return cacheDisplayHistory(sessionId, page(turnIds, turnIds[0], mutation, turnIds.length))
 }
 
-test('loads every initial body serially and returns a single complete candidate', async () => {
+test('default opening reads only the real tail and publishes it immediately', async () => {
+  const anchors: Array<string | undefined> = []
+  const published: string[][] = []
+  const output = await loadCompleteDisplayHistory({ sessionId, complete: false, current: () => true,
+    onPage: cache => published.push([...cache.bodies.keys()]),
+    request: async anchor => { anchors.push(anchor); return success(page(ids, anchor)) } })
+  expect(anchors).toEqual([undefined])
+  expect(published).toEqual([ids.slice(-10)])
+  expect([...output!.cache.bodies.keys()]).toEqual(ids.slice(-10))
+  expect(output?.cache.page.turns).toHaveLength(ids.length)
+})
+
+test('a targeted read gets its page without forcing unrelated older bodies', async () => {
+  const previous = cacheDisplayHistory(sessionId, page(ids))
+  const anchors: Array<string | undefined> = []
+  const output = await loadCompleteDisplayHistory({ sessionId, previous, userMessageId: ids[4], complete: false,
+    current: () => true, request: async anchor => { anchors.push(anchor); return success(page(ids, anchor)) } })
+  expect(anchors).toEqual([ids[4]])
+  expect([...output!.cache.bodies.keys()].sort()).toEqual([...ids.slice(4, 14), ...ids.slice(-10)].sort())
+  expect(output?.missingAnchor).toBe(false)
+})
+
+test('complete recovery resumes a validated tail without rereading it', async () => {
+  const previous = cacheDisplayHistory(sessionId, page(ids))
+  const anchors: Array<string | undefined> = []
+  const output = await loadCompleteDisplayHistory({ sessionId, previous, complete: true, current: () => true,
+    request: async anchor => { anchors.push(anchor); return success(page(ids, anchor)) } })
+  expect(anchors).toEqual([ids[0], ids[10]])
+  expect(output?.cache.bodies.size).toBe(ids.length)
+})
+
+test('a complete read resumes every missing cached body serially', async () => {
   const anchors: Array<string | undefined> = [], previous = cacheDisplayHistory(sessionId, page(ids))
   let requestsInFlight = 0
   const output = await loadCompleteDisplayHistory({ sessionId, previous, current: () => true,
@@ -35,7 +66,7 @@ test('loads every initial body serially and returns a single complete candidate'
       requestsInFlight--
       return success(page(ids, anchor, 'original', limit))
     } })
-  expect(anchors).toEqual([undefined, ids[0], ids[10]])
+  expect(anchors).toEqual([ids[0], ids[10]])
   expect(output?.cache.page.turns.map(turn => turn.userMessageId)).toEqual(ids)
   expect([...output!.cache.bodies.keys()].sort()).toEqual([...ids].sort())
   expect(output?.missingAnchor).toBe(false)
@@ -76,18 +107,18 @@ test('cancelling between pages returns no candidate and leaves the visible cache
       return success(page(ids, anchor))
     } })
   expect(output).toBeNull()
-  expect(anchors).toEqual([undefined, ids[0]])
+  expect(anchors).toEqual([ids[0]])
   expect([...previous.bodies.keys()]).toEqual(ids.slice(-10))
 })
 
-test('a mutation during hydration restarts once without mixing old and new bodies', async () => {
+test('a mutation during cached hydration restarts once without mixing old and new bodies', async () => {
   const previous = cacheDisplayHistory(sessionId, page(ids)), anchors: Array<string | undefined> = []
   const output = await loadCompleteDisplayHistory({ sessionId, previous, current: () => true,
     request: async anchor => {
       anchors.push(anchor)
       return success(page(ids, anchor, anchors.length === 1 ? 'original' : 'edited'))
     } })
-  expect(anchors).toEqual([undefined, ids[0], undefined, ids[10]])
+  expect(anchors).toEqual([ids[0], ids[10], undefined, ids[0]])
   expect(output?.cache.bodies.size).toBe(ids.length)
   expect([...output!.cache.bodies.values()].flatMap(body => body.filter(message => message.role === 'assistant').map(message => message.content)))
     .toEqual(expect.arrayContaining(ids.map(id => `edited:${id}`)))
@@ -123,13 +154,13 @@ test('a page that omits its requested body fails instead of looping or publishin
   expect(calls).toBe(2)
 })
 
-test('an index cannot silently lose an initial turn without changing its mutation epoch', async () => {
-  let calls = 0
+test('a resumed read cannot silently lose a previously indexed turn', async () => {
+  const anchors: Array<string | undefined> = []
   const previous = cacheDisplayHistory(sessionId, page(ids))
   await expect(loadCompleteDisplayHistory({ sessionId, previous, current: () => true,
-    request: async anchor => { calls++; return success(page(anchor ? ids.slice(0, -1) : ids, anchor)) } }))
+    request: async anchor => { anchors.push(anchor); return success(page(anchor ? ids.slice(0, -1) : ids, anchor)) } }))
     .rejects.toThrow('历史记录在加载期间发生变化')
-  expect(calls).toBe(2)
+  expect(anchors).toEqual([ids[0]])
   expect(previous.bodies.has(ids.at(-1)!)).toBe(true)
 })
 

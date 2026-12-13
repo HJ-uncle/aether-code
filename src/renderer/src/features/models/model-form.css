@@ -86,27 +86,10 @@
 }
 
 .modal--model-form .sg__row:has(.media-preset-field),
-.modal--model-form .sg__row:has(.media-extra-params-input),
-.modal--model-form .sg__row:has(.model-form__voice-field) {
+.modal--model-form .sg__row:has(.media-extra-params-input) {
   align-items: flex-start;
   padding-top: 10px;
   padding-bottom: 10px;
-}
-
-.media-preset-field,
-.model-form__voice-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  width: 260px;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.media-preset-field .sg__input--wide,
-.model-form__voice-field .sg__input--wide,
-.model-form__voice-field .sg__select-field {
-  width: 100%;
 }
 
 .media-preset-field__chips {

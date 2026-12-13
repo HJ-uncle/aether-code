@@ -27,6 +27,7 @@ import type {
   StreamEvent,
   StreamStartInput,
   StreamStartResult,
+  EngineWorkspaceImageThumbnailInput,
   TerminalCreateInput
 } from '../shared/ipc'
 import { engineRequest, engineUpload, isResultImageUnavailable, readResultImage, readResultImageThumbnail } from './engine/client'
@@ -76,6 +77,8 @@ import type { EngineImportProgress, EngineRuntimeCatalog } from '../shared/engin
 import { assertTrustedRenderer } from './ipc-security'
 import { registerApplicationIpc } from './application-menu'
 import { engineIdentityOf, engineTargetError, normalizeEnginePath } from './engine/protocol'
+import { ResultThumbnailRequests } from './engine/result-thumbnail-requests'
+import { canvasBoardStore } from './canvas-board-store-instance'
 
 interface OwnedEngineStream {
   controller: AbortController
@@ -95,6 +98,8 @@ const streamResults = new Map<string, OwnedEngineStream>()
 const streamSenderDestroyHandlers = new Map<number, { sender: WebContents; listener: () => void }>()
 let streamGeneration = 0
 const engineStreamKey = (senderId: number, streamId: string): string => JSON.stringify([senderId, streamId])
+const resultThumbnailRequests = new ResultThumbnailRequests()
+const workspaceThumbnailRequests = new ResultThumbnailRequests('工作区缩略图')
 let runtimeImportBusy = false
 let runtimeActivationBusy = false
 
@@ -451,14 +456,25 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     try { return await readWorkspaceAttachment(input, controller.signal) }
     finally { event.sender.removeListener('destroyed', closed) }
   })
-  ipcMain.handle(IPC.invoke.engineReadWorkspaceImageThumbnail, async (event, input) => {
+  ipcMain.handle(IPC.invoke.engineReadWorkspaceImageThumbnail, async (event, input: EngineWorkspaceImageThumbnailInput) => {
     assertTrustedRenderer(event, '图片缩略图读取')
+    const signal = workspaceThumbnailRequests.register(input?.requestId, event.sender)
     const controller = new AbortController()
     const closed = (): void => controller.abort(new Error('读取缩略图的窗口已关闭'))
-    event.sender.once('destroyed', closed)
-    try { return await readWorkspaceImageThumbnail(input, controller.signal) }
-    finally { event.sender.removeListener('destroyed', closed) }
+    if (!signal) event.sender.once('destroyed', closed)
+    try { return await readWorkspaceImageThumbnail(input, signal ?? controller.signal) }
+    catch (error) {
+      if (workspaceThumbnailRequests.wasCancelled(input?.requestId, event.sender.id, error, signal)) return { aborted: true }
+      throw error
+    }
+    finally {
+      if (!signal) event.sender.removeListener('destroyed', closed)
+      workspaceThumbnailRequests.release(input?.requestId, event.sender.id, signal)
+    }
   })
+  ipcMain.handle(IPC.invoke.engineCancelWorkspaceImageThumbnail, (event, requestId: unknown) =>
+    (assertTrustedRenderer(event, '工作区缩略图取消'), { cancelled: workspaceThumbnailRequests.cancel(requestId, event.sender.id) })
+  )
   ipcMain.handle(IPC.invoke.engineReadResultImage, async (event, input) => {
     assertTrustedRenderer(event, '成果图片读取')
     const controller = new AbortController()
@@ -469,20 +485,26 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   })
   ipcMain.handle(IPC.invoke.engineReadResultImageThumbnail, async (event, input) => {
     assertTrustedRenderer(event, '成果缩略图读取')
+    const requestId = input?.requestId as unknown
+    const signal = resultThumbnailRequests.register(requestId, event.sender)
     const controller = new AbortController()
     const closed = (): void => controller.abort(new Error('读取缩略图的窗口已关闭'))
-    event.sender.once('destroyed', closed)
+    if (!signal) event.sender.once('destroyed', closed)
     try {
-      return await readResultImageThumbnail(input, controller.signal)
+      return await readResultImageThumbnail(input, signal ?? controller.signal)
     } catch (error) {
-      // Revoked/expired assets are an expected state. Electron logs a stack for
-      // every rejected ipcMain handler, so report this one as data instead.
+      // Revoked/expired assets and camera-driven cancellation are expected states.
       if (isResultImageUnavailable(error)) return { unavailable: true, message: error.message }
+      if (resultThumbnailRequests.wasCancelled(requestId, event.sender.id, error, signal)) return { aborted: true }
       throw error
     } finally {
-      event.sender.removeListener('destroyed', closed)
+      if (!signal) event.sender.removeListener('destroyed', closed)
+      resultThumbnailRequests.release(requestId, event.sender.id, signal)
     }
   })
+  ipcMain.handle(IPC.invoke.engineCancelResultImageThumbnail, (event, requestId: unknown) =>
+    (assertTrustedRenderer(event, '成果缩略图取消'), { cancelled: resultThumbnailRequests.cancel(requestId, event.sender.id) })
+  )
   ipcMain.handle(IPC.invoke.engineSaveWorkspaceFile, (event, input) => {
     const owner = assertTrustedRenderer(event, '成果下载')
     return saveWorkspaceFile(input, owner)
@@ -606,6 +628,22 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('任务栏完成标记无效')
     if (appearance !== 'dark' && appearance !== 'light') throw new Error('任务栏完成标记主题无效')
     updateTaskbarCompletionBadge(owner, value, appearance)
+  })
+
+  ipcMain.handle(IPC.invoke.canvasBoardRead, (event, key: unknown, legacy: unknown) => {
+    assertTrustedRenderer(event, '画布读取')
+    if (typeof key !== 'string' || key.length > 256 || (legacy !== null && typeof legacy !== 'string')) throw new Error('画布标识无效')
+    return canvasBoardStore.read(key, legacy)
+  })
+  ipcMain.handle(IPC.invoke.canvasBoardWrite, (event, key: unknown, serialized: unknown) => {
+    assertTrustedRenderer(event, '画布保存')
+    if (typeof key !== 'string' || key.length > 256 || typeof serialized !== 'string') throw new Error('画布内容无效')
+    return canvasBoardStore.write(key, serialized)
+  })
+  ipcMain.handle(IPC.invoke.canvasBoardRemove, (event, key: unknown) => {
+    assertTrustedRenderer(event, '画布删除')
+    if (typeof key !== 'string' || key.length > 256) throw new Error('画布标识无效')
+    return canvasBoardStore.remove(key)
   })
 
   // ── 设置 ──

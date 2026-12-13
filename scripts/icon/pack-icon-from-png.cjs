@@ -43,32 +43,59 @@ function flushLog(extra) {
 
 // 圆角半径占边长比例（与 macOS 圆角矩形观感接近，也和矢量母版 rx=230/1024 一致）
 const RADIUS_RATIO = 230 / 1024
+// Dock 图标与系统应用并排时，满画布底板会显得明显更大。
+// 只给 macOS ICNS 留白，共享 PNG 和 Windows ICO 仍保持原尺寸。
+const MAC_CONTENT_RATIO = 832 / 1024
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <script>
-  window.__pack = function (dataUrl, size, radiusRatio) {
+  window.__pack = function (dataUrl, size, radiusRatio, contentRatio) {
     return new Promise(function (resolve, reject) {
       var img = new Image();
       img.onload = function () {
         var c = document.createElement('canvas');
         c.width = size; c.height = size;
         var ctx = c.getContext('2d');
+        var artworkSize = size * (contentRatio === undefined ? 1 : contentRatio);
+        var offset = (size - artworkSize) / 2;
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         ctx.clearRect(0, 0, size, size);
-        var r = size * radiusRatio;
+        var r = artworkSize * radiusRatio;
         ctx.beginPath();
-        if (ctx.roundRect) { ctx.roundRect(0, 0, size, size, r); }
+        if (ctx.roundRect) { ctx.roundRect(offset, offset, artworkSize, artworkSize, r); }
         else {
-          ctx.moveTo(r, 0); ctx.arcTo(size, 0, size, size, r);
-          ctx.arcTo(size, size, 0, size, r); ctx.arcTo(0, size, 0, 0, r);
-          ctx.arcTo(0, 0, size, 0, r); ctx.closePath();
+          ctx.moveTo(offset + r, offset); ctx.arcTo(offset + artworkSize, offset, offset + artworkSize, offset + artworkSize, r);
+          ctx.arcTo(offset + artworkSize, offset + artworkSize, offset, offset + artworkSize, r);
+          ctx.arcTo(offset, offset + artworkSize, offset, offset, r);
+          ctx.arcTo(offset, offset, offset + artworkSize, offset, r); ctx.closePath();
         }
         ctx.clip();
-        ctx.drawImage(img, 0, 0, size, size);
+        ctx.drawImage(img, offset, offset, artworkSize, artworkSize);
         resolve(c.toDataURL('image/png').split(',')[1]);
       };
       img.onerror = function () { reject(new Error('PNG 解码失败')); };
+      img.src = dataUrl;
+    });
+  };
+  window.__alphaBounds = function (dataUrl) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        var c = document.createElement('canvas');
+        c.width = img.width; c.height = img.height;
+        var ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        var pixels = ctx.getImageData(0, 0, c.width, c.height).data;
+        var minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+        for (var y = 0; y < c.height; y++) for (var x = 0; x < c.width; x++) {
+          if (pixels[(y * c.width + x) * 4 + 3] === 0) continue;
+          minX = Math.min(minX, x); minY = Math.min(minY, y);
+          maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
+        }
+        resolve({ width: c.width, minX: minX, minY: minY, maxX: maxX, maxY: maxY });
+      };
+      img.onerror = function () { reject(new Error('PNG 校验解码失败')); };
       img.src = dataUrl;
     });
   };
@@ -140,29 +167,41 @@ async function main() {
   const SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024]
   note('正在圆角裁剪 + 重采样: ' + SIZES.join('/') + ' px')
   const png = new Map()
+  const macPng = new Map()
   for (const size of SIZES) {
     const b64 = await win.webContents.executeJavaScript(
       `window.__pack(${JSON.stringify(dataUrl)}, ${size}, ${RADIUS_RATIO})`
     )
     png.set(size, Buffer.from(b64, 'base64'))
+    const macB64 = await win.webContents.executeJavaScript(
+      `window.__pack(${JSON.stringify(dataUrl)}, ${size}, ${RADIUS_RATIO}, ${MAC_CONTENT_RATIO})`
+    )
+    macPng.set(size, Buffer.from(macB64, 'base64'))
   }
+  const bounds = await win.webContents.executeJavaScript(
+    `window.__alphaBounds(${JSON.stringify('data:image/png;base64,' + macPng.get(1024).toString('base64'))})`
+  )
+  if (bounds.width !== 1024 || bounds.minX !== 96 || bounds.minY !== 96 || bounds.maxX !== 927 || bounds.maxY !== 927) {
+    throw new Error('macOS 图标透明边校验失败: ' + JSON.stringify(bounds))
+  }
+  note('macOS 1024 画布非透明区域: x=96..927, y=96..927 (832x832)')
   win.destroy()
 
   const ico = buildIco(
     [16, 24, 32, 48, 64, 128, 256].map((size) => ({ size, png: png.get(size) }))
   )
   const icns = buildIcns([
-    { type: 'icp4', png: png.get(16) },
-    { type: 'icp5', png: png.get(32) },
-    { type: 'icp6', png: png.get(64) },
-    { type: 'ic07', png: png.get(128) },
-    { type: 'ic08', png: png.get(256) },
-    { type: 'ic09', png: png.get(512) },
-    { type: 'ic10', png: png.get(1024) },
-    { type: 'ic11', png: png.get(32) },
-    { type: 'ic12', png: png.get(64) },
-    { type: 'ic13', png: png.get(256) },
-    { type: 'ic14', png: png.get(512) }
+    { type: 'icp4', png: macPng.get(16) },
+    { type: 'icp5', png: macPng.get(32) },
+    { type: 'icp6', png: macPng.get(64) },
+    { type: 'ic07', png: macPng.get(128) },
+    { type: 'ic08', png: macPng.get(256) },
+    { type: 'ic09', png: macPng.get(512) },
+    { type: 'ic10', png: macPng.get(1024) },
+    { type: 'ic11', png: macPng.get(32) },
+    { type: 'ic12', png: macPng.get(64) },
+    { type: 'ic13', png: macPng.get(256) },
+    { type: 'ic14', png: macPng.get(512) }
   ])
 
   mkdirSync(join(ROOT, 'build'), { recursive: true })

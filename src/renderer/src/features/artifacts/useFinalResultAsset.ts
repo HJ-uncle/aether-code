@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { RESULT_IMAGE_UNAVAILABLE_MESSAGE } from '@shared/ipc'
-import { readResultImage, readResultImageThumbnail, requestOrThrow } from '@renderer/core/engine/client'
+import { cancelResultImageThumbnail, readResultImage, readResultImageThumbnail, requestOrThrow } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { subscribeSessionPreview, sessionPreviewRevision } from '@renderer/core/workbench/preview-request'
 import { decodeFinalResultAsset, MAX_FINAL_RESULT_ASSET_BYTES, type FinalResultAsset } from './final-result-asset'
 import { supportsResultImageThumbnail, type ResultImageThumbnail } from './result-image-thumbnail'
+import { ThumbnailPriorityQueue, type ThumbnailPriority } from './thumbnail-priority-queue'
 
 interface CacheEntry { promise: Promise<FinalResultAsset>; size: number }
 const cache = new Map<string, CacheEntry>()
@@ -104,6 +105,8 @@ interface InflightThumbnail {
   promise: Promise<CachedThumbnail>
   waiters: number
   controller: AbortController
+  promote: (next: ThumbnailPriority) => void
+  cancel: () => void
 }
 const thumbnails = new Map<string, CachedThumbnail>()
 const authorizedThumbnails = new Map<string, string>()
@@ -111,24 +114,12 @@ const inflightThumbnails = new Map<string, InflightThumbnail>()
 // 「成果不可用」是引擎侧终态：撤销不会随重试恢复。记录后同一引擎源内不再
 // 重复请求，避免组件每次挂载都触发一轮 404；显式重试才清标记再试一次。
 const unavailableThumbnails = new Set<string>()
-let thumbnailBytes = 0, thumbnailSource = -1, thumbnailReads = 0
-const thumbnailQueue = new Set<() => void>()
+let thumbnailBytes = 0, thumbnailSource = -1, thumbnailRequestSequence = 0
+const thumbnailQueue = new ThumbnailPriorityQueue()
 
-async function withThumbnailSlot<T>(signal: AbortSignal, load: () => Promise<T>): Promise<T> {
-  signal.throwIfAborted()
-  if (thumbnailReads < 4) thumbnailReads++
-  else await new Promise<void>((resolve, reject) => {
-    const start = (): void => { thumbnailQueue.delete(start); signal.removeEventListener('abort', abort); resolve() }
-    const abort = (): void => { thumbnailQueue.delete(start); reject(signal.reason) }
-    thumbnailQueue.add(start)
-    signal.addEventListener('abort', abort, { once: true })
-  })
-  try { signal.throwIfAborted(); return await load() }
-  finally {
-    const next = thumbnailQueue.values().next().value
-    if (next) next()
-    else thumbnailReads--
-  }
+function clearInflightThumbnails(): void {
+  for (const pending of inflightThumbnails.values()) pending.cancel()
+  inflightThumbnails.clear()
 }
 
 function revokeThumbnail(entry: CachedThumbnail): void {
@@ -152,12 +143,13 @@ function cachedThumbnail(key: string): CachedThumbnail | undefined {
 }
 
 async function loadThumbnail(result: FinalResult, item: FinalResultItem, source: number, key: string,
-  signal: AbortSignal, fetchMissing: boolean): Promise<CachedThumbnail | undefined> {
+  signal: AbortSignal, fetchMissing: boolean, priority: ThumbnailPriority = 'near'): Promise<CachedThumbnail | undefined> {
+  signal.throwIfAborted()
   assertPublishedAsset(result, item, source)
   if (thumbnailSource !== source) {
     for (const [k, entry] of thumbnails) evictThumbnail(k, entry)
     authorizedThumbnails.clear()
-    inflightThumbnails.clear()
+    clearInflightThumbnails()
     unavailableThumbnails.clear()
     thumbnailSource = source
   }
@@ -170,7 +162,14 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
   let pending = inflightThumbnails.get(key)
   if (!pending) {
     const taskController = new AbortController()
-    const promise = withThumbnailSlot(taskController.signal, async () => {
+    const requestId = `thumb_${++thumbnailRequestSequence}`
+    const cancel = (): void => {
+      if (taskController.signal.aborted) return
+      taskController.abort()
+      // Do not leave the actual IPC holding a slot until its 30s timeout.
+      void cancelResultImageThumbnail(requestId).catch(() => undefined)
+    }
+    const queued = thumbnailQueue.run(taskController.signal, priority, async () => {
       const assertFresh = (): void => {
         assertEngineSource(source)
         if (key !== assetKey(result, item, source)) throw new Error('成果状态已变化，请重新打开')
@@ -181,6 +180,7 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
       if (cached) return cached
       // Matching hashes share display bytes only after each locator has passed its own authorized thumbnail read.
       const loaded = await readResultImageThumbnail({
+        requestId,
         sessionId: result.sessionId,
         runId: result.runId,
         assetId: item.assetId,
@@ -210,12 +210,12 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
       if (authorizedThumbnails.size > 600) authorizedThumbnails.delete(authorizedThumbnails.keys().next().value!)
       return entry
     })
-    const inflight: InflightThumbnail = { promise, waiters: 0, controller: taskController }
+    const inflight: InflightThumbnail = { promise: queued.result, waiters: 0, controller: taskController, promote: queued.promote, cancel }
     inflightThumbnails.set(key, inflight)
     const clearPending = (): void => {
       if (inflightThumbnails.get(key) === inflight) inflightThumbnails.delete(key)
     }
-    promise.then(clearPending, clearPending)
+    queued.result.then(clearPending, clearPending)
     pending = inflight
   }
   const activePending = pending
@@ -227,7 +227,7 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
       signal.removeEventListener('abort', onAbort)
       activePending.waiters--
       if (activePending.waiters <= 0 && inflightThumbnails.get(key) === activePending) {
-        activePending.controller.abort()
+        activePending.cancel()
         inflightThumbnails.delete(key)
       }
     }
@@ -237,6 +237,7 @@ async function loadThumbnail(result: FinalResult, item: FinalResultItem, source:
     }
     if (signal.aborted) { reject(signal.reason); return }
     activePending.waiters++
+    activePending.promote(priority)
     signal.addEventListener('abort', onAbort, { once: true })
     activePending.promise.then(
       value => {
@@ -264,7 +265,13 @@ function formatThumbnailError(error: unknown): string {
   return stripped
 }
 
-export function useFinalResultThumbnail(result: FinalResult, item: FinalResultItem, fetchMissing: boolean, retainWhenHidden = false): {
+/** Warming still authorizes every locator; equal pixels only share the resulting Blob. */
+export async function prewarmFinalResultThumbnail(result: FinalResult, item: FinalResultItem, signal: AbortSignal, source = getEngineSource()): Promise<void> {
+  if (!supportsResultImageThumbnail(item.mimeType)) return
+  await loadThumbnail(result, item, source, assetKey(result, item, source), signal, true, 'background')
+}
+
+export function useFinalResultThumbnail(result: FinalResult, item: FinalResultItem, fetchMissing: boolean, retainWhenHidden = false, priority: ThumbnailPriority = 'near'): {
   url?: string; width?: number; height?: number; loading: boolean; error?: string; current: boolean; source: number; retry: () => void
 } {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -298,7 +305,7 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
       return
     }
     const controller = new AbortController()
-    void loadThumbnail(result, item, source, key, controller.signal, fetchMissing).then(entry => {
+    void loadThumbnail(result, item, source, key, controller.signal, fetchMissing, priority).then(entry => {
       if (controller.signal.aborted || !entry) return
       held.current = entry
       entry.users++
@@ -308,7 +315,7 @@ export function useFinalResultThumbnail(result: FinalResult, item: FinalResultIt
       if (!controller.signal.aborted) setLoaded({ key, attempt, error: formatThumbnailError(error) })
     })
     return () => controller.abort()
-  }, [key, source, ownerSource, attempt, fetchMissing, retainWhenHidden, current, item.mimeType, releaseHeld])
+  }, [key, source, ownerSource, attempt, fetchMissing, retainWhenHidden, current, item.mimeType, releaseHeld, priority])
   const retry = useCallback(() => {
     authorizedThumbnails.delete(key)
     unavailableThumbnails.delete(key)

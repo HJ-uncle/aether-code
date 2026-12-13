@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { ContextMenuItem } from '@renderer/ui/ContextMenu'
 import type { SessionTask } from '@renderer/features/sessions/state'
 import type { Page, WorkspaceTab } from './navigation'
+import type { ProjectGroup } from '@renderer/features/projects/project-preferences'
 
 export interface ApplicationMenuState {
   page: Page
@@ -16,6 +17,8 @@ export interface ApplicationMenuState {
   tasks: readonly SessionTask[]
   taskActions: ContextMenuItem[]
   project: { path: string; name: string; pinned: boolean; archived: boolean } | null
+  projects: readonly ProjectGroup[]
+  onOpenProject: (path: string) => void
   onPage: (page: Page) => void
   onNewTask: () => void
   onNewProjectTask: (path: string) => void | Promise<void>

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type RefObject } from 'react'
 import {
   DEFAULT_HEX_BYTES,
   base64ToBytes,
@@ -6,7 +6,8 @@ import {
   hexDump,
   mimeFor,
   previewKindFor,
-  toDataUrl
+  toDataUrl,
+  videoAspectRatio
 } from '@renderer/core/editor/preview'
 import { Icon } from '@renderer/ui/icons'
 import { documentKindFor } from '../documents/document-kind'
@@ -30,6 +31,8 @@ interface FilePreviewProps {
   base64?: string
   bytes?: ArrayBuffer
   size: number
+  videoWidth?: number
+  videoHeight?: number
 }
 
 const MIN_SCALE = 0.1
@@ -54,12 +57,12 @@ export const FilePreview = memo(function FilePreview(props: FilePreviewProps): J
   </DocumentMenuProvider>
 })
 
-function BinaryFilePreview({ name, formatName = name, path, base64 = '', bytes, size, active = true }: FilePreviewProps): JSX.Element {
+function BinaryFilePreview({ name, formatName = name, path, base64, bytes, size, active = true, videoWidth, videoHeight }: FilePreviewProps): JSX.Element {
   const kind = previewKindFor(formatName)
 
   // 十六进制视图只解码前 16 KB：见 preview.ts 的 base64ToBytes 说明
   const dump = useMemo(
-    () => kind === 'hex' ? hexDump(bytes ? new Uint8Array(bytes) : base64ToBytes(base64, DEFAULT_HEX_BYTES)) : '',
+    () => kind === 'hex' ? hexDump(bytes ? new Uint8Array(bytes) : base64ToBytes(base64 ?? '', DEFAULT_HEX_BYTES)) : '',
     [kind, base64, bytes]
   )
 
@@ -73,7 +76,7 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', bytes, 
   }, [bytes, mime])
   const src = useMemo(() => {
     if (kind === 'hex') return undefined
-    if (!bytes) return toDataUrl(base64, formatName)
+    if (!bytes) return kind === 'video' && base64 === undefined ? undefined : toDataUrl(base64 ?? '', formatName)
     if (preview?.bytes === bytes && preview.mime === mime) return preview.url
     return undefined
   }, [kind, base64, bytes, formatName, mime, preview])
@@ -82,12 +85,11 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', bytes, 
   const [imageEditorOpen, setImageEditorOpen] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const [failedVideo, setFailedVideo] = useState<string>()
   const { menu } = useDocumentContextMenu(bodyRef, { hasContent: kind === 'hex', getText: kind === 'hex' ? () => dump : undefined,
     getExtraItems: () => {
       if (isImage) return [{ id: 'edit-image', label: '标注图片', onSelect: () => setImageEditorOpen(true) }]
       const media = videoRef.current
-      return media ? [
+      return media?.controls ? [
         { id: 'media-play', label: media.paused ? '播放' : '暂停', onSelect: () => {
           if (media.paused) void media.play().catch(() => toast.error('暂时无法播放此视频。'))
           else media.pause()
@@ -97,70 +99,58 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', bytes, 
     } })
   const mediaRef = useRef<HTMLImageElement>(null)
 
-  const [scale, setScale] = useState(1)
+  const [failedImage, setFailedImage] = useState<string>()
+  const [imageView, setImageView] = useState<{ src: string; scale: number; minScale: number }>()
+  const view = imageView?.src === src ? imageView : undefined
+  const imageReady = view !== undefined
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const [dragging, setDragging] = useState(false)
-  // 复位时跳过过渡：从放大的位置动画回原尺寸很晃眼
   const [animated, setAnimated] = useState(false)
-  // 用户是否手动缩放过。手动缩放后容器尺寸变化不再自动重适配，
-  // 否则拖一下面板就把辛苦放大的视角重置了
+  const lastFitBounds = useRef<{ width: number; height: number } | undefined>(undefined)
+  // 手动调整视角后，拖动面板不应重置缩放或平移。
   const userAdjustedRef = useRef(false)
 
-  const clampScale = (value: number): number => Math.min(MAX_SCALE, Math.max(MIN_SCALE, value))
-
-  /** 缩到能完整放进容器；图片小于容器时保持 1:1，不放大 */
-  const fitToContainer = useCallback((animate = false): void => {
+  const fitToContainer = useCallback((mode: 'auto' | 'reset' | 'animate' = 'auto'): void => {
+    if (mode === 'auto' && userAdjustedRef.current) return
     const el = mediaRef.current
     const box = bodyRef.current
-    if (!el || !box) return
-    const naturalW = el.naturalWidth
-    const naturalH = el.naturalHeight
-    if (!naturalW || !naturalH) return
-    const next = clampScale(Math.min(box.clientWidth / naturalW, box.clientHeight / naturalH, 1))
+    if (!src || !el?.complete || !el.naturalWidth || !el.naturalHeight || !box) return
+    const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(box)
+    const width = box.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
+    const height = box.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom)
+    if (width <= 0 || height <= 0) return
+    const last = lastFitBounds.current
+    if (mode === 'auto' && last?.width === width && last.height === height) return
+    const scale = Math.min(width / el.naturalWidth, height / el.naturalHeight, 1)
+    lastFitBounds.current = { width, height }
     userAdjustedRef.current = false
-    setAnimated(animate)
-    setScale(next)
+    setAnimated(mode === 'animate')
+    setImageView({ src, scale, minScale: Math.min(MIN_SCALE, scale) })
     setOffset({ x: 0, y: 0 })
-  }, [])
+  }, [src])
 
-  // 图片解码出真实尺寸后再算适应窗口；已缓存时 load 不会再触发，需直接算一次
-  useEffect(() => {
-    if (!isImage) return
-    const el = mediaRef.current
-    if (!(el instanceof HTMLImageElement)) return
-    if (el.complete && el.naturalWidth) {
-      fitToContainer()
-      return
-    }
-    const onLoad = (): void => fitToContainer()
-    el.addEventListener('load', onLoad)
-    return () => el.removeEventListener('load', onLoad)
-  }, [src, isImage, fitToContainer])
-
-  // 容器尺寸变化（拖分隔条、缩放窗口）时重新适配
-  useEffect(() => {
-    if (!isImage) return
+  useLayoutEffect(() => {
     const box = bodyRef.current
-    if (!box) return
-    const observer = new ResizeObserver((): void => {
-      if (!userAdjustedRef.current) fitToContainer()
-    })
+    if (!isImage || !src || !box) return
+    lastFitBounds.current = undefined
+    userAdjustedRef.current = false
+    setFailedImage(undefined)
+    setImageView(undefined)
+    fitToContainer()
+    const observer = new ResizeObserver(() => fitToContainer())
     observer.observe(box)
     return () => observer.disconnect()
-  }, [isImage, fitToContainer])
+  }, [isImage, src, fitToContainer])
 
   const zoomBy = useCallback((delta: number): void => {
+    if (!imageReady) return
     userAdjustedRef.current = true
     setAnimated(true)
-    setScale((prev) => clampScale(prev + delta))
-  }, [])
-
-  const resetView = useCallback((): void => {
-    userAdjustedRef.current = false
-    setAnimated(false)
-    setScale(1)
-    setOffset({ x: 0, y: 0 })
-  }, [])
+    setImageView((current) => current && current.src === src ? {
+      ...current,
+      scale: Math.min(MAX_SCALE, Math.max(current.minScale, current.scale + delta))
+    } : current)
+  }, [imageReady, src])
 
   const onWheel = useCallback(
     (event: React.WheelEvent): void => {
@@ -203,35 +193,38 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', bytes, 
   return (
     <div className="preview">
       <div
-        className={isImage ? 'preview__body preview__body--interactive' : 'preview__body'}
+        className={`preview__body${isImage ? ' preview__body--interactive' : kind === 'video' ? ' preview__body--video' : ''}`}
         ref={bodyRef}
         tabIndex={0}
         onWheel={onWheel}
-        onDoubleClick={isImage ? resetView : undefined}
+        onDoubleClick={isImage ? () => fitToContainer('reset') : undefined}
       >
         {isImage ? (
-          <img
-            className={dragging ? 'preview__image preview__image--dragging' : 'preview__image'}
-            ref={mediaRef}
-            src={src}
-            alt={name}
-            title={path}
-            draggable={false}
-            onPointerDown={onPointerDown}
-            style={{
-              transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
-              transformOrigin: 'center',
-              cursor: dragging ? 'grabbing' : 'grab',
-              transition: animated && !dragging ? 'transform 100ms ease-out' : 'none'
-            }}
-          />
-        ) : kind === 'video' ? (
-          !active || !src ? null : failedVideo === src ? (
-            <p role="alert" className="notice notice--error">无法播放此视频。文件可能损坏，或编码格式不受支持。</p>
+          !src ? null : failedImage === src ? (
+            <p role="alert" className="notice notice--error">无法显示此图片。文件可能损坏，或格式不受支持。</p>
           ) : (
-            <video ref={videoRef} className="preview__video" src={src} controls preload="metadata" title={path}
-              aria-label={`播放视频：${name}`} onError={() => setFailedVideo(src)} />
+            <img
+              key={src}
+              className={dragging ? 'preview__image preview__image--dragging' : 'preview__image'}
+              ref={mediaRef}
+              src={src}
+              alt={name}
+              title={path}
+              draggable={false}
+              onLoad={() => fitToContainer()}
+              onError={() => setFailedImage(src)}
+              onPointerDown={onPointerDown}
+              style={{
+                visibility: view ? 'visible' : 'hidden',
+                transform: view ? `translate(${offset.x}px, ${offset.y}px) scale(${view.scale})` : undefined,
+                transformOrigin: 'center',
+                cursor: dragging ? 'grabbing' : 'grab',
+                transition: animated && !dragging ? 'transform 100ms ease-out' : 'none'
+              }}
+            />
           )
+        ) : kind === 'video' ? (
+          active ? <VideoPreview key={src} ref={videoRef} name={name} path={path} src={src} width={videoWidth} height={videoHeight} /> : null
         ) : kind === 'audio' ? (
           active && src ? <AudioPreview key={path} name={name} src={src} /> : null
         ) : (
@@ -250,18 +243,18 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', bytes, 
               type="button"
               className="preview__zoom-btn"
               onClick={() => zoomBy(-ZOOM_STEP)}
-              disabled={scale <= MIN_SCALE}
+              disabled={!view || view.scale <= view.minScale}
               title="缩小"
               aria-label="缩小"
             >
               <Icon name="minus" />
             </button>
-            <span className="preview__zoom-value">{Math.round(scale * 100)}%</span>
+            <span className="preview__zoom-value">{view ? `${Math.round(view.scale * 100)}%` : '—'}</span>
             <button
               type="button"
               className="preview__zoom-btn"
               onClick={() => zoomBy(ZOOM_STEP)}
-              disabled={scale >= MAX_SCALE}
+              disabled={!view || view.scale >= MAX_SCALE}
               title="放大"
               aria-label="放大"
             >
@@ -270,7 +263,8 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', bytes, 
             <button
               type="button"
               className="preview__zoom-btn"
-              onClick={() => fitToContainer(true)}
+              onClick={() => fitToContainer('animate')}
+              disabled={!view}
               title="适应窗口"
               aria-label="适应窗口"
             >
@@ -287,6 +281,32 @@ function BinaryFilePreview({ name, formatName = name, path, base64 = '', bytes, 
         onClose={() => setImageEditorOpen(false)} /> : null}
     </div>
   )
+}
+
+function VideoPreview({ name, path, src, width, height, ref }: {
+  name: string; path: string; src: string | undefined; width?: number; height?: number; ref: RefObject<HTMLVideoElement | null>
+}): JSX.Element {
+  const [measured, setMeasured] = useState<{ width: number; ratio: number }>()
+  const [failed, setFailed] = useState(false)
+  const declaredRatio = videoAspectRatio(width, height)
+  const frame = declaredRatio && width !== undefined ? { width, ratio: declaredRatio } : measured
+
+  if (failed) return <p role="alert" className="notice notice--error">无法播放此视频。文件可能损坏，或编码格式不受支持。</p>
+
+  const ready = frame !== undefined
+  return <div className="preview__video-frame" style={frame ? {
+    width: `min(${frame.width}px, 100cqw, calc(100cqh * ${frame.ratio}))`,
+    aspectRatio: String(frame.ratio)
+  } : undefined}>
+    {!ready || !src ? <span role="status">正在读取视频尺寸…</span> : null}
+    {src ? <video ref={ref} className="preview__video" src={src} controls={ready} preload="metadata" title={path}
+      aria-label={`播放视频：${name}`} style={ready ? undefined : { visibility: 'hidden' }}
+      onLoadedMetadata={({ currentTarget: video }) => {
+        const ratio = videoAspectRatio(video.videoWidth, video.videoHeight)
+        if (ratio === undefined) setFailed(true)
+        else if (!ready) setMeasured({ width: video.videoWidth, ratio })
+      }} onError={() => setFailed(true)} /> : null}
+  </div>
 }
 
 function AudioPreview({ name, src }: { name: string; src: string }): JSX.Element {

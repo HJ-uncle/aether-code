@@ -13,6 +13,8 @@ export function recoverSessionTurn(messages: readonly ChatMessage[], assistantId
     (user.conversationId && assistant.conversationId && user.conversationId !== assistant.conversationId)) return null
   const draft = editableHistoryDraft(user.content)
   const attachments = [...(user.attachments ?? [])]
+  const directMedia = user.run?.requestConfig?.directMedia ?? assistant.run?.requestConfig?.directMedia
   return draft.text.trim() || attachments.length || user.imageEditBase !== undefined
-    ? { ...draft, content: user.content, attachments, status: assistant.status, ...(user.imageEditBase !== undefined ? { imageEditBase: user.imageEditBase } : {}) } : null
+    ? { ...draft, content: user.content, attachments, status: assistant.status,
+      ...(user.imageEditBase !== undefined ? { imageEditBase: user.imageEditBase } : {}), directMedia } : null
 }

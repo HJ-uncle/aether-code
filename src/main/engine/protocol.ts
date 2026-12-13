@@ -389,8 +389,11 @@ export function isAccountRequestPath(path: string): boolean {
 
 export function isChatSubmission(method: string, url: string, baseUrl: string, body: unknown): boolean {
   const chat = method === 'POST' && new URL(url).pathname === new URL(`${baseUrl}/api/v1/chat`).pathname
-  if (!chat && body && typeof body === 'object' && 'imageEditBase' in body && body.imageEditBase !== undefined)
-    throw new Error('指定底图只能随新消息提交，消息尚未发送。')
+  if (!chat && body && typeof body === 'object') {
+    if ('imageEditBase' in body && body.imageEditBase !== undefined) throw new Error('指定底图只能随新消息提交，消息尚未发送。')
+    if ('mediaTurnOverrides' in body && body.mediaTurnOverrides !== undefined) throw new Error('本轮媒体参数只能随新消息提交，消息尚未发送。')
+    if ('directMedia' in body && body.directMedia !== undefined) throw new Error('直接媒体生成只能随新消息提交，消息尚未发送。')
+  }
   return chat
 }
 

@@ -9,7 +9,7 @@ import { ComposerInput } from './shared/InputComposer'
 import type { MentionInputHandle } from './shared/MentionInput'
 import type { Mention } from './shared/mention-context'
 import type { NextTurnQueueEntry } from '@shared/next-turn-queue'
-import { queuedDraft, queuedRootFollowupLimitation, visibleQueueEntries, type NextTurnQueue } from './next-turn-queue'
+import { queuedDraft, queuedDraftPreview, queuedRootFollowupLimitation, visibleQueueEntries, type NextTurnQueue } from './next-turn-queue'
 import { rootFollowupCanSubmit, rootFollowupMessage } from './shared/root-followup'
 import type { useRootFollowup } from './shared/RootFollowup'
 import './next-turn-queue.css'
@@ -94,12 +94,13 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
   // Recovery feedback belongs beside its failed turn, not in a second queue card.
   if (!entries.length && (!queue.error || queue.state?.entries.some(entry => entry.envelope.recovery))) return null
   const unknown = entries.some(entry => entry.phase === 'admission-unknown' || entry.phase === 'dispatching')
+  const firstEntry = entries[0], firstPreview = firstEntry ? queuedDraftPreview(firstEntry.envelope.draft) : ''
   return <section className="work-next-turn" aria-label="下一轮消息队列">
     <div className="work-next-turn__header">
       <button type="button" className="work-next-turn__summary" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={14} />
         <strong>下一轮</strong><span>{pending.length} 条待发</span>
-        <span className="work-next-turn__preview">{paused ? '已暂停' : entries[0]?.envelope.draft.text || '队列状态'}</span>
+        <span className="work-next-turn__preview">{paused ? '已暂停' : firstPreview || '队列状态'}</span>
       </button>
       {entries.length ? <button type="button" className="btn btn--sm" disabled={queue.saving || rootFollowup.busy || unknown} onClick={() => void run(() => queue.mutate(paused ? { kind: 'resume' } : { kind: 'pause', reason: '用户暂停待发队列' }))}>{paused ? '恢复待发' : '暂停待发'}</button> : null}
     </div>
@@ -109,6 +110,8 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
     <MotionPresence show={expanded}><div className="work-next-turn__details" tabIndex={0} aria-label="待发消息与队列操作">
       <ol className="work-next-turn__list">
         {entries.map(entry => { const index = pending.findIndex(item => item.id === entry.id), canEdit = entry.phase === 'pending', active = editing === entry.id
+          const preview = entry === firstEntry ? firstPreview : queuedDraftPreview(entry.envelope.draft)
+          const directMediaLabel = entry.envelope.directMedia ? entry.envelope.directMedia.slot === 'video' ? '直接生成视频' : entry.envelope.directMedia.slot === 'audioTts' ? '直接生成配音' : '直接生成音乐' : ''
           const followupLimitation = queuedRootFollowupLimitation(entry, rootFollowup)
           const followupDisabledReason = followupLimitation || (rootFollowup.pending ? '请先核对上一条补充的结果。'
             : !rootFollowup.active ? '当前任务未在运行或正在等待处理，暂时不能立即补充。'
@@ -116,8 +119,8 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
           const base = entry.envelope.imageEditBase && entry.envelope.attachments.find(file => file.attachmentId === entry.envelope.imageEditBase?.attachmentId)
           return <li key={entry.id} className="work-next-turn__item">
             <div className="work-next-turn__row"><span className="work-next-turn__number">{canEdit ? index + 1 : '•'}</span><div className="work-next-turn__body">
-              <p className="work-next-turn__text" title={entry.envelope.draft.text}>{entry.envelope.draft.text || '附件任务'}</p>
-              <span className="work-next-turn__meta">{entry.phase === 'accepted' ? '已接纳，正在执行' : entry.phase === 'pending' ? paused ? '已保存，恢复待发后继续' : '已保存，上一轮成功后发送' : '接纳结果待核对'}{entry.envelope.attachments.length ? ` · ${entry.envelope.attachments.length} 个附件` : ''}{base ? ` · 底图：${base.name}` : ''}</span>
+              <p className="work-next-turn__text" title={preview}>{preview || '附件任务'}</p>
+              <span className="work-next-turn__meta">{directMediaLabel ? `${directMediaLabel} · ` : ''}{entry.phase === 'accepted' ? '已接纳，正在执行' : entry.phase === 'pending' ? paused ? '已保存，恢复待发后继续' : '已保存，上一轮成功后发送' : '接纳结果待核对'}{entry.envelope.attachments.length ? ` · ${entry.envelope.attachments.length} 个附件` : ''}{base ? ` · 底图：${base.name}` : ''}</span>
             </div>
             {canEdit ? <div className="work-next-turn__actions">
               <IconButton icon="chevron-up" label="上移待发消息" disabled={queue.saving || rootFollowup.busy || index === 0} onClick={() => void run(() => queue.mutate({ kind: 'move', id: entry.id, beforeId: pending[index - 1].id }))} />
@@ -129,7 +132,10 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
               <IconButton icon="trash" label="取消这条待发消息" disabled={queue.saving || rootFollowup.busy} onClick={() => void run(() => queue.mutate({ kind: 'remove', id: entry.id, entryRevision: entry.revision, at: Date.now() }))} />
             </div> : null}</div>
             <MotionPresence show={active && canEdit}><div className="work-next-turn__editor" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); closeEditor() } }}>
-              <ComposerInput ref={editor} value={text} mentions={mentions} ariaLabel="编辑待发消息正文" disabled={queue.saving || rootFollowup.busy} onChange={(value, refs) => { setText(value); setMentions(refs) }} onSubmit={save} onPasteFiles={() => setError('文件请在主输入框添加；此处编辑正文，现有附件会保留')} />
+              <ComposerInput ref={editor} value={text} mentions={mentions} ariaLabel="编辑待发消息正文" disabled={queue.saving || rootFollowup.busy} onChange={(value, refs) => {
+                if (current?.envelope.directMedia && refs.length) { setError('直接媒体生成不能混用 @ 引用，请只编辑正文。'); return }
+                setText(value); setMentions(refs)
+              }} onSubmit={save} onPasteFiles={() => setError('文件请在主输入框添加；此处编辑正文，现有附件会保留')} />
               <div className="work-next-turn__editor-actions"><button className="btn btn--sm" type="button" disabled={queue.saving || rootFollowup.busy} onClick={closeEditor}>取消</button><button className="btn btn--primary btn--sm" type="button" disabled={queue.saving || rootFollowup.busy || !text.trim()} onClick={save}>{queue.saving || rootFollowup.busy ? '保存中…' : '保存正文'}</button></div>
             </div></MotionPresence>
           </li> })}

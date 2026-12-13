@@ -1,4 +1,6 @@
 /** Paired engine root-run v1. Transport completion is independent of execution outcome. */
+import { readDirectMedia } from './direct-media-contract'
+
 export type RootRunStatus = 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'
 export interface RootRunActivity {
   phase: 'executing' | 'waiting_children'
@@ -38,7 +40,8 @@ export interface RootPending {
 }
 /** Only safe scalar composer settings are returned by the engine. */
 export interface RootRunRequestConfig {
-  /** Generation is a one-shot request, even if the model is later renamed or removed. */
+  /** Exact direct-media identity; never inferred from the current picker on replay. */
+  directMedia?: import('./direct-media-contract').DirectMediaRequest
   modelKind?: 'image'
   cronJobId?: string
   automationRunId?: string
@@ -64,6 +67,14 @@ export function normalizeRootRunRequestConfig(raw: unknown): RootRunRequestConfi
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const value = raw as Record<string, unknown>, config: RootRunRequestConfig = {}
   if (value.modelKind === 'image') config.modelKind = 'image'
+  if (value.directMedia !== undefined) {
+    try {
+      const directMedia = readDirectMedia(value.directMedia)
+      const incompatible = ['imageGenerationModelRef', 'videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef', 'skills', 'mcpServers', 'knowledgeBases', 'toolkits', 'agentId', 'modelKind']
+        .some(key => value[key] !== undefined)
+      if (!incompatible) config.directMedia = directMedia
+    } catch { /* Old history remains readable; a malformed newer route is never replayed. */ }
+  }
   for (const key of ['agentId', 'subagentModel', 'utilityModel', 'imageGenerationModelRef', 'videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef', 'cronJobId', 'automationRunId'] as const) {
     if (typeof value[key] === 'string') config[key] = value[key]
   }

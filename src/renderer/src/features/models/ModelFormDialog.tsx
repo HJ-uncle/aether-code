@@ -14,6 +14,7 @@ import {
   buildMediaConfigFromForm,
   buildModelUpdate,
   draftModelCredentials,
+  mediaResolutionDraftFromForm,
   newModelCredentials,
   newModelOverrides,
   validateChatCapabilityForm,
@@ -31,6 +32,7 @@ import {
   type VideoOperation
 } from '@shared/model-kind'
 import { imageHostProblem, imageProtocolOptions } from '@renderer/core/engine/image-model-routing'
+import { MEDIA_ASPECT_RATIOS, mediaPixelPresets } from '@renderer/core/engine/media-resolution-contract'
 import { imageHeaderLimit } from '@renderer/core/engine/model-request-headers'
 import { assertEngineSource, getEngineSource } from '@renderer/core/engine/source'
 import { Dialog } from '@renderer/ui/Dialog'
@@ -38,6 +40,7 @@ import { useMotionDismiss } from '@renderer/ui/MotionPresence'
 import { Select } from '@renderer/ui/Select'
 import { Segmented, SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import { ContextWindowInput } from './ContextWindowInput'
+import { MediaPresetInput, mediaAspectPresets, mediaQualityPresets, mediaTextPresets } from './MediaPresetInput'
 import { modelConnectionError, modelConnectionFeedback, type ModelConnectionFeedback } from './model-connection-feedback'
 import './model-form.css'
 
@@ -97,6 +100,9 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const imageModel = kind === 'image'
   const videoModel = kind === 'video'
   const videoTaskProblem = videoModel ? videoEndpointProblem(form) : undefined
+  const dimensionProblem = mediaResolutionDraftFromForm(form, editingModel)?.problem
+  const aspectProblem = dimensionProblem?.field === 'aspectRatio' ? dimensionProblem.message : undefined
+  const resolutionProblem = dimensionProblem?.field === 'resolution' ? dimensionProblem.message : undefined
   const audioModel = kind === 'audio'
   const responses = imageModel && form.imageHostModel !== null
   const images = imageModel && !responses
@@ -300,12 +306,12 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         return '复制模型时修改了接口地址，请重新填写 API Key。'
       }
       if (chatModel) validateChatCapabilityForm(form)
-      else buildMediaConfigFromForm(form)
+      else buildMediaConfigFromForm(form, editingModel)
     } catch (error) {
       return error instanceof Error ? error.message : '连接配置无效'
     }
     return null
-  }, [form, credentialModel, copySource, identityHint, chatModel, gatewayChat, hostProblem])
+  }, [form, credentialModel, editingModel, copySource, identityHint, chatModel, gatewayChat, hostProblem])
 
   const runTest = async (): Promise<void> => {
     if (validation) {
@@ -319,7 +325,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     setTestResult(null)
     try {
       if (usesHeaders) assertEngineSource(draftSource)
-      const mediaConfig = chatModel ? undefined : buildMediaConfigFromForm(form)
+      const mediaConfig = chatModel ? undefined : buildMediaConfigFromForm(form, editingModel)
       const result = await testModel(credentialModel && (usesHeaders || !form.apiKey.trim()) ? credentialModel : 'new', {
         provider: form.provider,
         modelId: form.modelId.trim(),
@@ -796,54 +802,34 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       )}
 
       {imageModel && <SettingsGroup title="图像默认参数">
-        <SettingsRow label="默认画幅" description="可自由填写画幅（如 16:9、21:9）或点下方预设；留空由模型决定。">
-          <PresetTextInput
-            ariaLabel="图像默认画幅"
+        <SettingsRow label="默认画幅" description="可输入或选择画幅；留空由模型决定。">
+          <MediaPresetInput            ariaLabel="图像默认画幅"
             value={form.imageAspectRatio}
-            placeholder="留空默认，例如 16:9 / 1:1 / 21:9"
+            placeholder="例如 16:9 / 1:1 / 21:9"
             disabled={saving}
-            presets={[
-              { value: '1:1', label: '1:1' },
-              { value: '16:9', label: '16:9' },
-              { value: '9:16', label: '9:16' },
-              { value: '4:3', label: '4:3' },
-              { value: '3:4', label: '3:4' },
-              { value: '3:2', label: '3:2' },
-              { value: '2:3', label: '2:3' }
-            ]}
+            presets={mediaAspectPresets(['auto', ...MEDIA_ASPECT_RATIOS])}
+            problem={aspectProblem}
             onChange={(imageAspectRatio) => patch({ imageAspectRatio })}
             onSubmit={submitOnEnter}
           />
         </SettingsRow>
-        <SettingsRow label="像素尺寸" description="可填写任意 WxH 尺寸（如 1024x1024、2048x1152）或 auto；显式尺寸优先于画幅，留空不传。">
-          <PresetTextInput
-            ariaLabel="图像像素尺寸"
+        <SettingsRow label="像素尺寸" description="预设随画幅变化。手填宽×高须匹配画幅，也可填 auto 或留空。">
+          <MediaPresetInput            ariaLabel="图像像素尺寸"
             value={form.imageSize}
-            placeholder="留空跟随画幅，例如 auto / 1024x1024 / 1536x1024"
+            placeholder="输入宽×高或选择预设"
             disabled={saving}
-            presets={[
-              { value: 'auto', label: 'auto' },
-              { value: '1024x1024', label: '1024x1024' },
-              { value: '1536x1024', label: '1536x1024' },
-              { value: '1024x1536', label: '1024x1536' }
-            ]}
+            presets={[...mediaTextPresets(['auto']), ...mediaPixelPresets(form.imageAspectRatio)]}
+            problem={resolutionProblem}
             onChange={(imageSize) => patch({ imageSize })}
             onSubmit={submitOnEnter}
           />
         </SettingsRow>
-        <SettingsRow label="默认画质" description="可填写任意上游支持的 quality 标识（如 low / medium / high / hd / standard）；留空不传。">
-          <PresetTextInput
-            ariaLabel="图像默认画质"
+        <SettingsRow label="默认画质" description="可输入或选择供应商支持的画质；留空不传。">
+          <MediaPresetInput            ariaLabel="图像默认画质"
             value={form.imageQuality}
-            placeholder="留空默认，例如 high / medium / hd / standard"
+            placeholder="例如 high / medium / standard"
             disabled={saving}
-            presets={[
-              { value: 'low', label: 'low' },
-              { value: 'medium', label: 'medium' },
-              { value: 'high', label: 'high' },
-              { value: 'hd', label: 'hd' },
-              { value: 'standard', label: 'standard' }
-            ]}
+            presets={mediaQualityPresets(['low', 'medium', 'high', 'hd', 'standard'])}
             onChange={(imageQuality) => patch({ imageQuality })}
             onSubmit={submitOnEnter}
           />
@@ -871,46 +857,37 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         const constraints = VIDEO_OPERATION_CONSTRAINTS[form.videoOperation]
         return (
           <SettingsGroup title="视频默认参数">
-            <SettingsRow label="默认时长" description="可手填任意时长（如 5s、10s）或点预设；留空不传，执行时可按节点覆盖。">
-              <PresetTextInput
-                ariaLabel="视频默认时长"
+            <SettingsRow label="默认时长" description="可输入或选择时长；留空不传，执行时可按节点覆盖。">
+              <MediaPresetInput                ariaLabel="视频默认时长"
                 value={form.videoDuration}
-                placeholder="留空不指定，例如 4s / 5s / 6s / 8s / 10s"
+                placeholder="例如 4s / 5s / 6s / 8s / 10s"
                 disabled={saving}
-                presets={[
-                  ...constraints.durations.map(d => ({ value: d, label: d })),
-                  { value: '5s', label: '5s' },
-                  { value: '10s', label: '10s' }
-                ]}
+                presets={mediaTextPresets([...constraints.durations, '5s', '10s'])}
                 onChange={(videoDuration) => patch({ videoDuration })}
                 onSubmit={submitOnEnter}
               />
             </SettingsRow>
-            <SettingsRow label="默认画幅" description="可手填任意画幅比例（如 16:9、9:16、21:9、auto）或点预设；留空由模型决定。">
-              <PresetTextInput
-                ariaLabel="视频默认画幅"
+            <SettingsRow label="默认画幅" description="可输入或选择画幅；留空由模型决定。">
+              <MediaPresetInput                ariaLabel="视频默认画幅"
                 value={form.videoAspectRatio}
-                placeholder="留空不指定，例如 16:9 / 9:16 / auto / 21:9"
+                placeholder="例如 16:9 / 9:16 / auto / 21:9"
                 disabled={saving}
-                presets={[
-                  ...constraints.aspectRatios.map(a => ({ value: a, label: a === 'auto' ? 'auto' : a })),
-                  { value: '1:1', label: '1:1' },
-                  { value: '21:9', label: '21:9' }
-                ]}
+                presets={mediaAspectPresets([...constraints.aspectRatios, ...MEDIA_ASPECT_RATIOS])}
+                problem={aspectProblem}
                 onChange={(videoAspectRatio) => patch({ videoAspectRatio })}
                 onSubmit={submitOnEnter}
               />
             </SettingsRow>
-            <SettingsRow label="默认清晰度" description="可手填任意清晰度标识（如 480p、720p、1080p、4k）或点预设；留空不传。">
-              <PresetTextInput
-                ariaLabel="视频默认清晰度"
+            <SettingsRow label="默认清晰度" description="可用 720p 等标识；若接口支持宽×高，像素尺寸须匹配画幅，预设随画幅变化。">
+              <MediaPresetInput                ariaLabel="视频默认清晰度"
                 value={form.videoResolution}
-                placeholder="留空不指定，例如 480p / 720p / 1080p"
+                placeholder="例如 720p，或选择匹配画幅的尺寸"
                 disabled={saving}
                 presets={[
-                  { value: '480p', label: '480p' },
-                  ...constraints.resolutions.map(r => ({ value: r, label: r }))
+                  ...mediaTextPresets(['480p', ...constraints.resolutions]),
+                  ...mediaPixelPresets(form.videoAspectRatio)
                 ]}
+                problem={resolutionProblem}
                 onChange={(videoResolution) => patch({ videoResolution })}
                 onSubmit={submitOnEnter}
               />
@@ -953,23 +930,17 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         {form.audioProtocol === 'fal-queue' ? (
           <>
             <SettingsRow label="默认时长" description="可手填时长（如 10s、30s、60s）或点预设；留空由模型决定，对话调用时可按需覆盖。">
-              <PresetTextInput
-                ariaLabel="音乐默认时长"
+              <MediaPresetInput                ariaLabel="音乐默认时长"
                 value={form.audioDuration}
                 placeholder="留空不指定，例如 10s / 30s / 60s"
                 disabled={saving}
-                presets={[
-                  { value: '10s', label: '10s' },
-                  { value: '30s', label: '30s' },
-                  { value: '60s', label: '60s' }
-                ]}
+                presets={mediaTextPresets(['10s', '30s', '60s'])}
                 onChange={(audioDuration) => patch({ audioDuration })}
                 onSubmit={submitOnEnter}
               />
             </SettingsRow>
             <SettingsRow label="输出格式" description="可手填任意上游支持的音频格式（如 mp3、wav、flac）或点预设；留空由接口默认。">
-              <PresetTextInput
-                ariaLabel="音乐输出格式"
+              <MediaPresetInput                ariaLabel="音乐输出格式"
                 value={form.audioOutputFormat}
                 placeholder="留空不指定，例如 mp3 / wav / flac"
                 disabled={saving}
@@ -1006,33 +977,17 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
               label="默认音色 ID"
               description={probedVoices.length ? `已从账号拉取 ${probedVoices.length} 个音色，可直接选用或手动填写 voice_id。` : '点击「测试连接」可免费拉取当前账号可用音色列表，或直接填写 voice_id。'}
             >
-              <div className="model-form__voice-field">
-                {probedVoices.length > 0 && (
-                  <Select
-                    className="sg__select-field"
-                    panelClassName="model-form__popover"
-                    ariaLabel="默认音色"
-                    disabled={saving}
-                    value={probedVoices.some(v => v.voiceId === form.audioVoiceId) ? form.audioVoiceId : ''}
-                    triggerLabel={probedVoices.some(v => v.voiceId === form.audioVoiceId) ? undefined : '从已拉取音色选择'}
-                    options={probedVoices.map(v => ({ value: v.voiceId, label: v.category ? `${v.name} (${v.category})` : v.name }))}
-                    onChange={(audioVoiceId) => patch({ audioVoiceId })}
-                  />
-                )}
-                <input
-                  className="field__input sg__input sg__input--wide"
-                  aria-label="默认音色 ID"
-                  disabled={saving}
-                  value={form.audioVoiceId}
-                  placeholder="例如 21m00Tcm4TlvDq8ikWAM"
-                  onChange={(event) => patch({ audioVoiceId: event.target.value })}
-                  onKeyDown={submitOnEnter}
-                />
-              </div>
+              <MediaPresetInput                ariaLabel="默认音色 ID"
+                disabled={saving}
+                value={form.audioVoiceId}
+                placeholder={probedVoices.length ? '输入音色 ID 或选择音色' : '例如 21m00Tcm4TlvDq8ikWAM'}
+                presets={probedVoices.map(v => ({ value: v.voiceId, label: v.category ? `${v.name} (${v.category})` : v.name }))}
+                onChange={(audioVoiceId) => patch({ audioVoiceId })}
+                onSubmit={submitOnEnter}
+              />
             </SettingsRow>
             <SettingsRow label="输出格式" description="可手填任意编码格式（如 mp3_44100_128、pcm_44100、opus_48000_64）或点预设；留空由接口默认。">
-              <PresetTextInput
-                ariaLabel="音频输出格式"
+              <MediaPresetInput                ariaLabel="音频输出格式"
                 value={form.audioOutputFormat}
                 placeholder="留空不指定，例如 mp3_44100_128 / wav_44100 / pcm_44100"
                 disabled={saving}
@@ -1089,8 +1044,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
               />
             </SettingsRow>
             <SettingsRow label="返回格式" description="可手填任意上游支持的 response_format（如 verbose_json、json、text、srt、vtt）或点预设；留空不传。">
-              <PresetTextInput
-                ariaLabel="转写返回格式"
+              <MediaPresetInput                ariaLabel="转写返回格式"
                 value={form.audioResponseFormat}
                 placeholder="留空不指定，例如 verbose_json / json / text / srt / vtt"
                 disabled={saving}

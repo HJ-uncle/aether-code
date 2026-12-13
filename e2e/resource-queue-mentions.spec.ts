@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 import { queueMentionToken, queueResourcesAfterDraftEdit } from '../src/shared/next-turn-queue-state'
 import type { NextTurnQueueEntry, NextTurnQueueEnvelope, QueueMention, QueueResourceSelection } from '../src/shared/next-turn-queue'
 import { editQueueDraft } from '../src/renderer/src/core/engine/session-queue-entry'
-import { queuedRootFollowupLimitation } from '../src/renderer/src/features/conversation/next-turn-queue'
+import { queuedDraftPreview, queuedRootFollowupLimitation } from '../src/renderer/src/features/conversation/next-turn-queue'
 import type { EngineModel } from '../src/renderer/src/core/engine/models'
 
 type Draft = NextTurnQueueEnvelope['draft']
@@ -59,6 +59,28 @@ test('new metadata, pasted slash tokens, renamed labels and moving chips never g
   moved.mentions = moved.mentions.map(mention => ({ ...mention, displayText: '更新名称' }))
   expect(queueResourcesAfterDraftEdit(chips, moved, original)).toBe(original)
   expect(queueResourcesAfterDraftEdit(draft([['skill', 'not-selected']]), plain, original)).toBe(original)
+})
+
+test('queue preview uses captured labels without rewriting literal tokens or the draft', () => {
+  const path = 'notes/plan.txt'
+  const file: QueueMention = { source: 'file', path, displayText: 'plan.txt', textOffset: 0 }
+  const token = queueMentionToken(file)
+  const captured = draft([['file', path], ['agent', 'review-agent'], ['skill', 'release-check'], ['conversation', 'aether://session/plan']],
+    `😀 保留手写 ${token}\n`)
+  const labels = [file.displayText, '审阅助手', '发布核对', '设计会话']
+  captured.mentions.forEach((mention, index) => { mention.displayText = labels[index] })
+  captured.mentions.push({ ...file, displayText: '另一处文件引用', textOffset: captured.text.length + 1 })
+  captured.text += `\n${token} @missing-position`
+  const unchanged = structuredClone(captured)
+
+  expect(queuedDraftPreview(captured)).toBe(`😀 保留手写 ${token}\nplan.txt 审阅助手 发布核对 设计会话 \n另一处文件引用 @missing-position`)
+  expect(captured).toEqual(unchanged)
+  expect(queuedDraftPreview({ ...plain, text: token })).toBe(token)
+  expect(queuedDraftPreview({ ...plain, text: '' })).toBe('')
+  expect(queuedDraftPreview({ ...plain, text: `${token} ${token}`, mentions: [
+    { ...file, textOffset: 1 }, { ...file, textOffset: 0 }, { ...file, textOffset: 2 },
+    { ...file, textOffset: Number.NaN }, { ...file, textOffset: 1000 }
+  ] })).toBe(`plan.txt ${token}`)
 })
 
 test('one repeated chip keeps its captured resource selected while another occurrence is removed', () => {

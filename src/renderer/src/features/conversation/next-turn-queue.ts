@@ -20,6 +20,7 @@ export interface QueuedRootFollowupContext {
 /** Queue-only settings cannot be silently carried into the active root. */
 export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context: QueuedRootFollowupContext = {}): string {
   if (entry.phase !== 'pending') return '这条消息已经在发送或核对中。'
+  if (entry.envelope.directMedia) return '直接媒体生成只能排到下一轮。'
   const envelope = entry.envelope, run = context.run, config = run?.requestConfig
   if (!envelope.draft.text.trim()) return '请先填写要补充的正文。'
   if (envelope.attachments.length || envelope.imageEditBase) return '带附件或底图的消息请保留到下一轮发送。'
@@ -65,6 +66,22 @@ export function queuedDraft(text: string, mentions: readonly Mention[], revision
   })
   return { text, mentions: captured, revision }
 }
+
+export function queuedDraftPreview({ text, mentions }: SessionQueueDraft['draft']): string {
+  const parts: string[] = []
+  let cursor = 0
+  for (const mention of mentions) {
+    const start = mention.textOffset
+    if (start === undefined || !Number.isInteger(start) || start < cursor || !mention.displayText) continue
+    const token = mentionToken(mention)
+    if (!token || !text.startsWith(token, start)) continue
+    parts.push(text.slice(cursor, start), mention.displayText)
+    cursor = start + token.length
+  }
+  parts.push(text.slice(cursor))
+  return parts.join('')
+}
+
 export function useSessionNextTurnQueue(taskId: string | null, source: number, ready: boolean) {
   const [read, setRead] = useState<SessionQueueRead | null>(null), [error, setError] = useState<string | null>(null), [saving, setSaving] = useState(false)
   const readOwner = useRef<{ taskId: string; source: number } | null>(null)

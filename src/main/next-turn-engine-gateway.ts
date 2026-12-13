@@ -1,4 +1,4 @@
-import { IMAGE_ENGINE_UPDATE_REQUIRED, imageEditBaseForChat, imageFeatureUnavailable, INVALID_IMAGE_EDIT_BASE, isImageConnectionRef, isImageHostId, isImageReferenceMime, type ImageEngineFeature, requireImageEditBaseAttachment, requireImageEditBaseRoute, requiresImageEngineUpgrade, sameImageEditBase, storedImageEditBase, type ModelKind } from '../shared/model-kind'
+import { IMAGE_ENGINE_UPDATE_REQUIRED, imageEditBaseForChat, imageFeatureUnavailable, INVALID_IMAGE_EDIT_BASE, isImageConnectionRef, isImageHostId, isImageReferenceMime, type ImageEngineFeature, requireImageEditBaseAttachment, requireImageEditBaseRoute, requiresImageEngineUpgrade, sameImageEditBase, storedImageEditBase, audioModelRole, type MediaModelConfig, type ModelKind } from '../shared/model-kind'
 import { matchCatalogConnection, selectionValue } from '../shared/model-catalog-identity'
 import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
@@ -23,6 +23,8 @@ import { canonicalAdmissionJson, parseAdmissionContext, parseExactAdmission, par
 import { labelQueueAttachments, remapQueueAttachmentReferences } from '../shared/queue-attachment-references'
 import { withMaterialBindings, MATERIAL_MAX_FILE_BYTES } from '../shared/project-material-contract'
 import { engineStorageKey } from '../renderer/src/core/engine/source'
+import { MEDIA_TURN_CAPABILITY, MEDIA_TURN_CONNECTION_CHANGED, MEDIA_TURN_UNAVAILABLE, mediaTurnOverridesForChat, readMediaTurnOverrides, sameMediaTurnOverrides } from '../shared/media-turn-overrides-contract'
+import { DIRECT_MEDIA_CAPABILITY, DIRECT_MEDIA_UNAVAILABLE, directMediaForChat, readDirectMedia, sameDirectMedia, type DirectMediaRequest } from '../shared/direct-media-contract'
 
 interface LeaseFacts { target: SessionQueueTarget; signal: AbortSignal }
 interface QueueWorkspaceBinding { expectedRoot: string; bindingEpoch: string }
@@ -135,9 +137,16 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     if (thinking !== undefined && typeof thinking !== 'boolean' && !['low', 'medium', 'high'].includes(String(thinking))) fail('原任务的思考配置无效')
     const memory = config.memoryScope
     if (memory !== undefined && !['off', 'session', 'global'].includes(String(memory))) fail('原任务的记忆配置无效')
+    const originalMedia = readMediaTurnOverrides(config.mediaTurnOverrides)
+    if (originalMedia) await this.requireMediaTurnCapability(facts)
+    const originalDirectMedia = config.directMedia === undefined ? undefined : readDirectMedia(config.directMedia)
+    if (originalDirectMedia) await this.requireDirectMediaCapability(facts)
     const root = context.root.workspacePaths[0]
+    const { attemptId, version, turnId, childRunId } = target
     const envelope: NextTurnQueueEnvelope = {
-      recovery: { ...target },
+      recovery: { runId, attemptId, version, turnId, ...(childRunId ? { childRunId } : {}),
+        ...(originalMedia ? { mediaTurnOverridesVersion: originalMedia.version } : {}),
+        ...(originalDirectMedia ? { directMediaVersion: originalDirectMedia.version } : {}) },
       draft: { revision: 1, mentions: [], text: '' },
       model: context.root.modelId ? { kind: 'explicit', modelId: context.root.modelId } : { kind: 'engine-default' },
       workspace: { kind: scope.source.mode === 'remote' ? 'remote-session' : root ? 'local-workspace' : 'local-scratch', identity: root || 'session:' + scope.taskId },
@@ -255,6 +264,22 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     for (const selector of prepared.collaborators) if (!collaborators.some(item => collaboratorIdentity(item) === collaboratorIdentity(selector))) collaborators.push(selector)
     return { ...structuredClone(envelope), draft: structuredClone(draft), resources: structuredClone(resources), agent: { ...envelope.agent, collaborators } }
   }
+  private async requireMediaTurnCapability(facts: LeaseFacts, signal = this.controller.signal): Promise<void> {
+    this.assertFacts(facts)
+    const capability = await this.port.request<Partial<Record<typeof MEDIA_TURN_CAPABILITY, unknown>>>({
+      method: 'GET', path: '/model-gateways/capabilities', expectedEngine: facts.target, toolProfile: this.profile
+    }, AbortSignal.any([signal, AbortSignal.timeout(10_000)]))
+    this.assertFacts(facts)
+    if (!capability.ok || capability.data?.[MEDIA_TURN_CAPABILITY] !== true) fail(MEDIA_TURN_UNAVAILABLE)
+  }
+  private async requireDirectMediaCapability(facts: LeaseFacts, signal = this.controller.signal): Promise<void> {
+    this.assertFacts(facts)
+    const capability = await this.port.request<Partial<Record<typeof DIRECT_MEDIA_CAPABILITY, unknown>>>({
+      method: 'GET', path: '/model-gateways/capabilities', expectedEngine: facts.target, toolProfile: this.profile
+    }, AbortSignal.any([signal, AbortSignal.timeout(10_000)]))
+    this.assertFacts(facts)
+    if (!capability.ok || capability.data?.[DIRECT_MEDIA_CAPABILITY] !== true) fail(DIRECT_MEDIA_UNAVAILABLE)
+  }
   async envelope(scope: NextTurnQueueScope, submission: SessionQueueDraft): Promise<NextTurnQueueEnvelope> {
     assertQueueJsonValue(submission)
     const { facts, context } = await this.scoped(scope)
@@ -265,13 +290,15 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     else if (canonicalAdmissionJson(paths) !== canonicalAdmissionJson(context.root.workspacePaths)) fail('远端工作区必须与会话已绑定的完整路径一致')
     const root = paths[0], kind = scope.source.mode === 'remote' ? 'remote-session' : root ? 'local-workspace' : 'local-scratch'
     const envelope: NextTurnQueueEnvelope = await this.editDraft({ draft: submission.draft, model: submission.model,
-      workspace: { kind, identity: root || 'session:' + scope.taskId }, agent: { primaryAgentId: context.root.agentId ?? null, collaborators: [] },
+      workspace: { kind, identity: root || 'session:' + scope.taskId }, agent: { primaryAgentId: submission.directMedia ? null : context.root.agentId ?? null, collaborators: [] },
       resources: submission.resources, thinking: submission.thinking, memory: { kind: 'inherit' }, security: { policy: 'engine-session' }, attachments: [],
       ...(submission.imageGenerationModelRef !== undefined ? { imageGenerationModelRef: submission.imageGenerationModelRef } : {}),
       ...(submission.videoGenerationModelRef !== undefined ? { videoGenerationModelRef: submission.videoGenerationModelRef } : {}),
       ...(submission.audioTtsModelRef !== undefined ? { audioTtsModelRef: submission.audioTtsModelRef } : {}),
       ...(submission.audioTranscriptionModelRef !== undefined ? { audioTranscriptionModelRef: submission.audioTranscriptionModelRef } : {}),
       ...(submission.audioMusicModelRef !== undefined ? { audioMusicModelRef: submission.audioMusicModelRef } : {}),
+      ...(submission.mediaTurnOverrides !== undefined ? { mediaTurnOverrides: submission.mediaTurnOverrides } : {}),
+      ...(submission.directMedia !== undefined ? { directMedia: submission.directMedia } : {}),
       ...(submission.subagentModel ? { subagentModel: submission.subagentModel } : {}), ...(submission.utilityModel ? { utilityModel: submission.utilityModel } : {}) }, submission.draft, scope)
     // Validate text/options before creating any immutable attachment snapshots.
     if (envelope.model.kind !== 'explicit' && !envelope.model.observedModelId && context.root.modelId) envelope.model.observedModelId = context.root.modelId
@@ -279,6 +306,8 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       ? { ...envelope, draft: { ...envelope.draft, text: 'attachment validation', mentions: [] } } : envelope
     if (!envelope.draft.text.trim() && envelope.draft.mentions.length) fail('空正文不能保留引用标签')
     assertQueueEnvelope(preflight, scope)
+    if (envelope.mediaTurnOverrides) await this.requireMediaTurnCapability(facts)
+    if (envelope.directMedia) await this.requireDirectMediaCapability(facts)
     if (!Array.isArray(submission.attachments) || submission.attachments.length > DEFAULT_NEXT_TURN_QUEUE_LIMITS.maxAttachments) fail('最多添加 32 个队列附件')
     const imageEditBase = storedImageEditBase(submission.imageEditBase)
     if (imageEditBase === null) fail(INVALID_IMAGE_EDIT_BASE)
@@ -364,6 +393,30 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     }
     return { model: model.id === selected ? model.id : selectionValue(model, identities) }
   }
+  private async queueDirectMediaModel(facts: LeaseFacts, request: DirectMediaRequest, body: Record<string, unknown>): Promise<{ model: string; modelRef?: string }> {
+    const data = await this.request<unknown>(facts, 'GET', '/models')
+    const list = Array.isArray(data) ? data : data && typeof data === 'object' && 'models' in data ? data.models : null
+    if (!Array.isArray(list)) fail('直接媒体模型列表不可用，消息尚未发送。')
+    const records = list.filter((item): item is Record<string, unknown> => !!item && typeof item === 'object' && item.id === request.connectionId)
+    const item = records[0]
+    if (records.length !== 1 || item.isEnabled === false || item.credentialStatus === 'unavailable' ||
+      typeof item.modelId !== 'string' || !item.modelId || typeof item.provider !== 'string' || !item.provider)
+      fail('原先选择的直接媒体模型已不可用，请重新选择，消息尚未发送。')
+    const mediaConfig = item.mediaConfig && typeof item.mediaConfig === 'object' && !Array.isArray(item.mediaConfig) ? item.mediaConfig as MediaModelConfig : undefined
+    const role = audioModelRole({ modelKind: 'audio', modelId: item.modelId, provider: item.provider, mediaConfig })
+    const kindMatches = request.slot === 'video' ? item.modelKind === 'video'
+      : item.modelKind === 'audio' && role === (request.slot === 'audioTts' ? 'tts' : 'music')
+    if (!kindMatches) fail('原先选择的直接媒体模型连接类型已变更，消息尚未发送。')
+    const expectedModel = item.provider.startsWith('gateway:') ? item.modelId : request.connectionId
+    const expectedModelRef = item.provider.startsWith('gateway:') ? request.connectionId : undefined
+    try {
+      readDirectMedia(request, { ...body, model: body.model ?? expectedModel, modelRef: body.modelRef ?? expectedModelRef, expectedModel, expectedModelRef,
+        mediaConfig: mediaConfig ? { ...('operation' in mediaConfig ? { operation: mediaConfig.operation } : {}), ...('voiceId' in mediaConfig ? { voiceId: mediaConfig.voiceId } : {}) } : undefined })
+    } catch (error) { fail(error instanceof Error ? error.message : '直接媒体请求已失效，消息尚未发送。') }
+    if (body.model !== undefined && body.model !== expectedModel ||
+      body.modelRef !== undefined && body.modelRef !== expectedModelRef) fail('直接媒体模型连接已变化，请重新选择，消息尚未发送。')
+    return { model: expectedModel, ...(expectedModelRef ? { modelRef: expectedModelRef } : {}) }
+  }
   private async queueDelegatedMediaModel(
     facts: LeaseFacts,
     selected: string,
@@ -415,19 +468,25 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       if (!target.attemptId || !target.turnId || current.root.runId !== target.runId || current.root.attemptId !== target.attemptId ||
         current.root.version !== target.version || current.root.turnId !== target.turnId || !['cancelled', 'failed', 'interrupted', ...(target.childRunId ? ['succeeded'] : [])].includes(current.root.status))
         fail('待继续的执行已变化，请同步当前任务后重试')
+      if (target.mediaTurnOverridesVersion) await this.requireMediaTurnCapability(facts)
+      if (target.directMediaVersion) await this.requireDirectMediaCapability(facts)
       // The engine restores its immutable request. No synthetic message, attachment
       // replay or renderer-controlled settings are part of continuation authority.
       return { sessionId: scope.taskId, continuation: { protocolVersion: 1, namespace: scope.namespace,
         owner: scope.owner, predecessor: current.predecessor, turnId: target.turnId,
         ...(target.childRunId ? { childRunId: target.childRunId } : {}) } }
     }
-    if (scope.owner === 'work' && ((current.root.agentId ?? null) !== envelope.agent.primaryAgentId || (current.root.workspacePaths[0] || 'session:' + scope.taskId) !== envelope.workspace.identity)) fail('任务的 Agent 或工作区绑定已变化，未投递队列消息')
+    if (scope.owner === 'work' && ((!envelope.directMedia && (current.root.agentId ?? null) !== envelope.agent.primaryAgentId) || (current.root.workspacePaths[0] || 'session:' + scope.taskId) !== envelope.workspace.identity)) fail('任务的 Agent 或工作区绑定已变化，未投递队列消息')
     const paths = current.root.workspacePaths
     if (scope.source.mode === 'embedded') for (const path of paths) this.port.allowed(path)
+    if (envelope.mediaTurnOverrides) await this.requireMediaTurnCapability(facts)
+    if (envelope.directMedia) await this.requireDirectMediaCapability(facts)
+    const directMedia = envelope.directMedia ? readDirectMedia(envelope.directMedia) : undefined
     const selectedModel = envelope.model.kind === 'explicit' ? envelope.model.modelId : envelope.model.observedModelId
     const requiredKind = envelope.model.kind === 'explicit' ? envelope.model.requiredModelKind : undefined
     const requiredHost = envelope.model.kind === 'explicit' ? envelope.model.requiredImageHostModel : undefined
-    const modelFields = selectedModel ? await this.queueRequestModel(facts, selectedModel, requiredKind, requiredHost, requiredKind && envelope.attachments.length ? 'imageReferenceEditing' : undefined) : {}
+    const modelFields = selectedModel && !envelope.directMedia
+      ? await this.queueRequestModel(facts, selectedModel, requiredKind, requiredHost, requiredKind && envelope.attachments.length ? 'imageReferenceEditing' : undefined) : {}
     if (envelope.imageGenerationModelRef) await this.queueRequestModel(facts, envelope.imageGenerationModelRef, 'image', undefined, 'delegatedImageGeneration')
     if (envelope.videoGenerationModelRef) await this.queueDelegatedMediaModel(facts, envelope.videoGenerationModelRef, 'video')
     if (envelope.audioTtsModelRef) await this.queueDelegatedMediaModel(facts, envelope.audioTtsModelRef, 'audio-tts')
@@ -448,20 +507,30 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     for (const key of ['skills', 'mcpServers', 'knowledgeBases', 'toolkits'] as const) {
       const selection = envelope.resources[key]
       if (!selection) continue
-      if (selection.kind !== 'inherit') body[key] = selection.kind === 'none' ? [] : [...selection.ids]
+      // Direct media V1 rejects concrete resources and every toolkit field in its chat contract.
+      if (!directMedia && selection.kind !== 'inherit') body[key] = selection.kind === 'none' ? [] : [...selection.ids]
     }
-    if (envelope.thinking.kind === 'off') body.thinkingMode = false
-    else if (envelope.thinking.kind === 'on') body.thinkingMode = true
-    else if (envelope.thinking.kind === 'effort') body.thinkingMode = envelope.thinking.effort
-    if (envelope.memory.kind === 'override') body.memoryScope = envelope.memory.scope
+    if (!directMedia) {
+      if (envelope.thinking.kind === 'off') body.thinkingMode = false
+      else if (envelope.thinking.kind === 'on') body.thinkingMode = true
+      else if (envelope.thinking.kind === 'effort') body.thinkingMode = envelope.thinking.effort
+      if (envelope.memory.kind === 'override') body.memoryScope = envelope.memory.scope
+    }
     if (envelope.imageGenerationModelRef) body.imageGenerationModelRef = envelope.imageGenerationModelRef
     if (envelope.videoGenerationModelRef) body.videoGenerationModelRef = envelope.videoGenerationModelRef
     if (envelope.audioTtsModelRef) body.audioTtsModelRef = envelope.audioTtsModelRef
     if (envelope.audioTranscriptionModelRef) body.audioTranscriptionModelRef = envelope.audioTranscriptionModelRef
     if (envelope.audioMusicModelRef) body.audioMusicModelRef = envelope.audioMusicModelRef
     if (envelope.imageEditBase) body.imageEditBase = envelope.imageEditBase
-    if (envelope.subagentModel) body.subagentModel = envelope.subagentModel
-    if (envelope.utilityModel) body.utilityModel = envelope.utilityModel
+    if (envelope.mediaTurnOverrides) body.mediaTurnOverrides = envelope.mediaTurnOverrides
+    if (directMedia) {
+      Object.assign(body, await this.queueDirectMediaModel(facts, directMedia, body))
+      body.directMedia = directMedia
+    }
+    if (!directMedia) {
+      if (envelope.subagentModel) body.subagentModel = envelope.subagentModel
+      if (envelope.utilityModel) body.utilityModel = envelope.utilityModel
+    }
     if (envelope.attachments.length) body.attachments = envelope.attachments.map(file => ({
       name: requestAttachmentName(envelope.workspace, file), type: file.mime,
       displayName: file.name, size: file.bytes,
@@ -474,6 +543,8 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       headers: await this.port.headers(facts.target.baseUrl, this.profile), signal: AbortSignal.any([facts.signal, this.controller.signal]), configuredRoot: '', target: facts.target }) : body
     if (canonicalAdmissionJson(final.workspacePaths ?? []) !== canonicalAdmissionJson(paths)) fail('远端工作区已变化，未发送排队消息')
     if (!sameImageEditBase(envelope.imageEditBase, imageEditBaseForChat(final))) fail(INVALID_IMAGE_EDIT_BASE)
+    if (!sameMediaTurnOverrides(envelope.mediaTurnOverrides, mediaTurnOverridesForChat(final))) fail(MEDIA_TURN_CONNECTION_CHANGED)
+    if (!sameDirectMedia(envelope.directMedia, directMediaForChat(final))) fail('远端直接媒体请求已变化，未发送。')
     const verified = envelope.imageEditBase ? await this.verifyBase(facts, final) : final
     this.assertFacts(facts); return verified
   }
@@ -485,14 +556,19 @@ export class EngineQueueGateway implements QueueDispatchGateway {
   }
   private async submissionTarget(scope: NextTurnQueueScope, wireBody: string, body: Record<string, unknown>, signal: AbortSignal, envelope?: NextTurnQueueEnvelope) {
     const { facts, context } = await this.scoped(scope)
-    if (body.requiredModelKind === 'image') {
+    const overrides = mediaTurnOverridesForChat(body)
+    if (envelope && !sameMediaTurnOverrides(envelope.mediaTurnOverrides, overrides)) fail(MEDIA_TURN_CONNECTION_CHANGED)
+    const directMedia = directMediaForChat(body)
+    if (envelope && !sameDirectMedia(envelope.directMedia, directMedia)) fail('待发直接媒体身份或参数已变化，未发送。')
+    if (directMedia) await this.queueDirectMediaModel(facts, directMedia, body)
+    if (!directMedia && body.requiredModelKind === 'image') {
       // A frozen request may be explicitly retried on a different engine. Inspect it without changing its digest.
       const id = body.modelRef ?? body.model
       if (typeof id !== 'string' || !id) fail('排队的图像消息缺少所选连接，未发送。')
       if (body.requiredImageHostModel !== undefined && !isImageHostId(body.requiredImageHostModel)) fail('排队的出图调用模型无效，未发送。')
       const current = await this.queueRequestModel(facts, id, 'image', body.requiredImageHostModel, Array.isArray(body.attachments) && body.attachments.length ? 'imageReferenceEditing' : undefined)
       if (current.model !== body.model || current.modelRef !== body.modelRef) fail('出图连接已变化，请重新选择图像模型。')
-    } else {
+    } else if (!directMedia) {
       // A frozen legacy text request must not turn into a paid image request after a reconnect or catalog edit.
       const id = body.modelRef ?? body.model
       if (typeof id === 'string' && id) {
@@ -538,14 +614,18 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const headers = await this.port.headers(facts.target.baseUrl, this.profile)
     this.assertFacts(facts)
     const requestSignal = AbortSignal.any([facts.signal, this.controller.signal, signal, AbortSignal.timeout(30000)])
+    if (overrides || envelope?.recovery?.mediaTurnOverridesVersion) await this.requireMediaTurnCapability(facts, requestSignal)
+    if (directMedia || envelope?.recovery?.directMediaVersion) await this.requireDirectMediaCapability(facts, requestSignal)
     requestSignal.throwIfAborted()
     return { facts, headers, requestSignal }
   }
   async submit(scope: NextTurnQueueScope, wireBody: string, signal: AbortSignal, envelope?: NextTurnQueueEnvelope): Promise<void> {
     const body: Record<string, unknown> = JSON.parse(wireBody)
     const { facts, headers, requestSignal } = await this.submissionTarget(scope, wireBody, body, signal, envelope).catch((error: unknown) => {
-      if (body.imageEditBase !== undefined || envelope?.attachments.some(file => file.material))
-        throw new QueueDispatchNotSentError(error instanceof Error ? error.message : '未能核实本轮图片附件，消息尚未发送。', { cause: error })
+      if (body.imageEditBase !== undefined || body.mediaTurnOverrides !== undefined || body.directMedia !== undefined ||
+        envelope?.mediaTurnOverrides || envelope?.directMedia || envelope?.recovery?.mediaTurnOverridesVersion ||
+        envelope?.recovery?.directMediaVersion || envelope?.attachments.some(file => file.material))
+        throw new QueueDispatchNotSentError(error instanceof Error ? error.message : '未能核实本轮参数或附件，消息尚未发送。', { cause: error })
       throw error
     })
     // Body is already authenticated, adapted, and frozen. Never pass this through the generic remote sanitizer again.

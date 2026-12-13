@@ -26,9 +26,10 @@ const fullDateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', 
 interface ProjectGroup extends SharedProjectGroup { matches: SessionTask[] }
 interface ProjectMenu { id: number; path: string; anchor: HTMLButtonElement; x: number; y: number }
 
-export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, source, remote, uploading, workspaceHistory }: {
+export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, source, remote, uploading, workspaceHistory, searchFocusRequest = 0, onSearchFocused, projectOpenRequest = 0 }: {
   tasks: SessionTask[]; ready: boolean; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void; onNewTask: (path: string) => Promise<void>
   source: string; remote: boolean; uploading: boolean; controller: SessionTaskActionController; workspaceHistory: readonly { path: string }[]
+  searchFocusRequest?: number; onSearchFocused?: () => void; projectOpenRequest?: number
 }): JSX.Element {
   const storageKey = sessionStorageKey(PROJECT_PREFERENCES_KEY, source)
   const forkIndex = useMemo(() => buildSessionForkIndex(tasks), [tasks])
@@ -49,6 +50,13 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const [mobileDetail, setMobileDetail] = useState(false)
   const [focusRequest, setFocusRequest] = useState(0)
   const [recoverFocus, setRecoverFocus] = useState(false)
+  useLayoutEffect(() => {
+    if (!projectOpenRequest) return
+    setSearch('')
+    setSearchCollection(null)
+    setFilter('all')
+    setMobileDetail(true)
+  }, [projectOpenRequest])
   const searchRef = useRef<HTMLInputElement>(null)
   const allProjectsRef = useRef<HTMLButtonElement>(null)
   const independentRef = useRef<HTMLButtonElement>(null)
@@ -86,6 +94,11 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const showIndependent = independentTasks.length > 0 && (onlyIndependent ||
     collection === 'independent' && (!automaticSearch || independentMatches.length > 0 || !selected) ||
     automaticSearch && !selected && independentMatches.length > 0)
+  useLayoutEffect(() => {
+    if (!searchFocusRequest || !searchRef.current) return
+    searchRef.current.focus({ preventScroll: true })
+    onSearchFocused?.()
+  }, [searchFocusRequest, onSearchFocused, groups.length, independentTasks.length])
   useLayoutEffect(() => {
     if (onlyIndependent) setMobileDetail(true)
   }, [onlyIndependent])

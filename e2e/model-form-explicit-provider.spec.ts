@@ -1,4 +1,4 @@
-/** Actual settings dialog in Chromium: an empty account never implies a provider, and only explicit input is saved. */
+/** Actual settings dialog in Chromium: explicit provider selection, model editing and media defaults. */
 import { chromium, expect, test, type Locator, type Page } from '@playwright/test'
 import { build } from 'esbuild'
 import { existsSync } from 'node:fs'
@@ -50,7 +50,13 @@ async function openAdd(page: Page, detect?: () => EngineRequestResult | Promise<
     const { method, path, body } = request
     if (method === 'GET' && path === '/settings') return { ok: true, data: {} }
     if (method === 'GET' && path === '/models') return { ok: true, data: saved ? [saved] : [] }
+    if (method === 'GET' && path === '/model-gateways/capabilities') {
+      return { ok: true, data: { standaloneImageGeneration: true, responsesImageGeneration: true, multimodalCatalog: true } }
+    }
     if (method === 'POST' && path === '/models/detect-capabilities' && detect) return detect()
+    if (method === 'POST' && path === '/models/new/test') {
+      return { ok: true, data: { success: true, voices: [{ voiceId: 'voice-fixture', name: '旁白', category: 'premade' }] } }
+    }
     writes.push(request)
     if (method === 'POST' && path === '/models') {
       const data = body as CreateModelInput
@@ -78,6 +84,31 @@ async function choose(page: Page, provider: Locator, label: string) {
   await provider.click()
   await page.getByRole('menuitem', { name: label, exact: true }).click()
   await expect(provider).toHaveText(label)
+}
+
+async function assertReadableMenu(listbox: Locator, expected: Record<string, string | undefined>): Promise<void> {
+  await expect(listbox.locator('.media-preset-input__aspect-slot')).toHaveCount(0)
+  for (const [value, note] of Object.entries(expected)) {
+    const option = listbox.getByRole('option', { name: note ? `${value} ${note}` : value, exact: true })
+    await expect(option.locator('.media-preset-input__option-value')).toHaveText(value)
+    await expect(option.locator('.media-preset-input__option-note')).toHaveText(note ? [note] : [])
+    const geometry = await option.evaluate(node => {
+      const label = node.querySelector<HTMLElement>('.media-preset-input__option-value')!
+      const rect = label.getBoundingClientRect()
+      const row = node.getBoundingClientRect()
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      return { textWidth: range.getBoundingClientRect().width, labelWidth: rect.width, left: rect.left, rowLeft: row.left }
+    })
+    expect(geometry.textWidth).toBeLessThanOrEqual(geometry.labelWidth + 1)
+    expect(geometry.left - geometry.rowLeft).toBeLessThanOrEqual(16)
+  }
+  expect(await listbox.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+  const panel = listbox.locator('..')
+  expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+  const bounds = await panel.boundingBox()
+  expect(bounds!.x).toBeGreaterThanOrEqual(0)
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(await listbox.evaluate(() => innerWidth) + 1)
 }
 
 test('空表单不暗示任何模型；建议地址随显式选择变化，手填地址不会被覆盖', async ({ page }, info) => {
@@ -145,6 +176,157 @@ test('先手填连接也必须明确选择供应商；保存自定义记录，�
   await edit.getByRole('button', { name: '保存', exact: true }).click()
   await expect(edit).toHaveCount(0)
   expect(writes.slice(1)).toEqual([expect.objectContaining({ method: 'PUT', path: '/models/local-fixture', body: { displayName: '团队模型' } })])
+})
+
+test('图像分辨率随横竖画幅切换，阻止错配并只保存实际宽高', async ({ page }) => {
+  const { dialog, provider, writes } = await openAdd(page)
+  await dialog.getByRole('radio', { name: '图像', exact: true }).click()
+  await choose(page, provider, '自定义')
+  await dialog.getByLabel('模型 ID', { exact: true }).fill('fixture-image')
+  await dialog.getByLabel('接口地址', { exact: true }).fill('https://images.example.invalid/v1')
+  await dialog.getByLabel('API Key', { exact: true }).fill('synthetic-image-test-key')
+
+  const aspect = dialog.getByRole('combobox', { name: '图像默认画幅', exact: true })
+  const size = dialog.getByRole('combobox', { name: '图像像素尺寸', exact: true })
+  const aspects = page.getByRole('listbox', { name: '图像默认画幅预设', exact: true })
+  const sizes = page.getByRole('listbox', { name: '图像像素尺寸预设', exact: true })
+  const openSizes = () => dialog.getByRole('button', { name: '选择图像像素尺寸预设', exact: true }).click()
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  const probe = dialog.getByRole('button', { name: '测试连接', exact: true })
+
+  await aspect.press('ArrowDown')
+  await expect(aspects).toBeVisible()
+  await expect(aspects.getByRole('option', { name: 'auto 自动', exact: true })).toBeVisible()
+  await expect(aspects.locator('.media-preset-input__option-value')).toHaveText([
+    'auto', '1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9', '9:21', '5:4', '4:5', '2:1', '1:2'
+  ])
+  await expect(aspects.locator('.media-preset-input__option-note')).toHaveText([
+    '自动', '方形', '宽屏', '竖幅宽屏', '标准', '竖幅标准', '照片', '竖幅照片', '超宽屏', '超竖屏', '近方形横屏', '近方形竖屏', '宽幅横屏', '长幅竖屏'
+  ])
+  await aspect.press('ArrowDown')
+  await aspect.press('ArrowDown')
+  await expect(aspects.getByRole('option', { name: '16:9 宽屏', exact: true })).toHaveClass(/is-highlight/)
+  await aspect.press('Enter')
+  await expect(aspect).toHaveValue('16:9')
+  expect(writes).toEqual([])
+
+  await openSizes()
+  for (const label of ['1024x576 1K', '2048x1152 2K', '3072x1728 3K', '4096x2304 4K']) {
+    await expect(sizes.getByRole('option', { name: label, exact: true })).toBeVisible()
+  }
+  await assertReadableMenu(sizes, { '2048x1152': '2K' })
+  await sizes.getByRole('option', { name: '2048x1152 2K', exact: true }).click()
+  await expect(size).toHaveValue('2048x1152')
+
+  await aspect.click()
+  await aspects.getByRole('option', { name: '9:16 竖幅宽屏', exact: true }).click()
+  await expect(aspect).toHaveValue('9:16')
+  await expect(size).toHaveAttribute('aria-invalid', 'true')
+  await expect(size).toHaveAccessibleDescription(/尺寸与 9:16 画幅不匹配/)
+  await expect(save).toBeDisabled()
+  await expect(probe).toBeDisabled()
+
+  await openSizes()
+  await expect(sizes.getByRole('option', { name: '1152x2048 2K', exact: true })).toBeVisible()
+  await expect(sizes.getByRole('option', { name: '2048x1152 2K', exact: true })).toHaveCount(0)
+  await size.press('Escape')
+  await expect(sizes).toBeHidden()
+  await expect(dialog).toBeVisible()
+  await size.fill(' 1440×2560 ')
+  await expect(size).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(probe).toBeEnabled()
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(writes).toEqual([expect.objectContaining({
+    method: 'POST', path: '/models', body: expect.objectContaining({ mediaConfig: { aspectRatio: '9:16', size: '1440x2560' } })
+  })])
+
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  const edit = page.getByRole('dialog', { name: '编辑模型', exact: true })
+  await expect(edit.getByRole('combobox', { name: '图像默认画幅', exact: true })).toHaveValue('9:16')
+  await expect(edit.getByRole('combobox', { name: '图像像素尺寸', exact: true })).toHaveValue('1440x2560')
+})
+
+test('视频保留清晰度标识，也能选择随画幅变化的像素预设', async ({ page }) => {
+  const { dialog, provider, writes } = await openAdd(page)
+  await dialog.getByRole('radio', { name: '视频', exact: true }).click()
+  await choose(page, provider, '自定义')
+  await dialog.getByLabel('模型 ID', { exact: true }).fill('fixture-video')
+  await dialog.getByLabel('接口地址', { exact: true }).fill('https://video.example.invalid')
+  await dialog.getByLabel('API Key', { exact: true }).fill('synthetic-video-test-key')
+  const duration = dialog.getByRole('combobox', { name: '视频默认时长', exact: true })
+  await duration.click()
+  const durations = page.getByRole('listbox', { name: '视频默认时长预设', exact: true })
+  await assertReadableMenu(durations, { '4s': undefined, '6s': undefined, '8s': undefined })
+  await durations.getByRole('option', { name: '4s', exact: true }).click()
+  await expect(duration).toHaveValue('4s')
+  await duration.fill('7s')
+  const aspect = dialog.getByRole('combobox', { name: '视频默认画幅', exact: true })
+  await aspect.click()
+  const aspects = page.getByRole('listbox', { name: '视频默认画幅预设', exact: true })
+  await aspects.getByRole('option', { name: /auto\s*自动/ }).click()
+  await expect(aspect).toHaveValue('auto')
+  await aspect.click()
+  for (const [value, note] of [
+    ['2:3', '竖幅照片'], ['3:2', '照片'], ['3:4', '竖幅标准'], ['4:3', '标准'],
+    ['9:16', '竖幅宽屏'], ['16:9', '宽屏'], ['21:9', '超宽屏']
+  ]) await expect(aspects.getByRole('option', { name: new RegExp(`${value}\\s*${note}`) })).toBeVisible()
+  await aspects.getByRole('option', { name: /4:3\s*标准/ }).click()
+  await expect(aspect).toHaveValue('4:3')
+
+  const resolution = dialog.getByRole('combobox', { name: '视频默认清晰度', exact: true })
+  const resolutions = page.getByRole('listbox', { name: '视频默认清晰度预设', exact: true })
+  const save = dialog.getByRole('button', { name: '保存', exact: true })
+  await resolution.fill('2048x1152')
+  await expect(save).toBeDisabled()
+  await resolution.click()
+  await assertReadableMenu(resolutions, { '720p': '高清', '1080p': '全高清' })
+  await resolutions.getByRole('option', { name: /720p\s*高清/ }).click()
+  await expect(resolution).toHaveValue('720p')
+  await expect(save).toBeEnabled()
+  await resolution.click()
+  await resolutions.getByRole('option', { name: '2048x1536 2K', exact: true }).click()
+  await expect(resolution).toHaveValue('2048x1536')
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(writes).toEqual([expect.objectContaining({
+    method: 'POST', path: '/models', body: expect.objectContaining({ mediaConfig: {
+      protocol: 'fal-queue', operation: 'image-to-video', duration: '7s', aspectRatio: '4:3', resolution: '2048x1536'
+    } })
+  })])
+})
+
+test('测试拉取的音色在原输入框中选择，音频格式仍可手填', async ({ page }) => {
+  const { dialog, writes } = await openAdd(page)
+  await dialog.getByRole('radio', { name: '音频', exact: true }).click()
+  await dialog.getByLabel('API Key', { exact: true }).fill('synthetic-audio-test-key')
+  const voice = dialog.getByLabel('默认音色 ID', { exact: true })
+  await voice.fill('custom-voice-id')
+  await dialog.getByRole('button', { name: '测试连接', exact: true }).click()
+  await expect(voice).toHaveAttribute('role', 'combobox')
+  await expect(voice).toHaveValue('custom-voice-id')
+  await voice.click()
+  const voices = page.getByRole('listbox', { name: '默认音色 ID预设', exact: true })
+  await voices.getByRole('option', { name: '旁白 (premade)', exact: true }).click()
+  await expect(voice).toHaveValue('voice-fixture')
+
+  const format = dialog.getByRole('combobox', { name: '音频输出格式', exact: true })
+  await format.click()
+  const formats = page.getByRole('listbox', { name: '音频输出格式预设', exact: true })
+  await assertReadableMenu(formats, { mp3_44100_128: undefined, wav_44100: undefined, pcm_44100: undefined, opus_48000_64: undefined })
+  await formats.getByRole('option', { name: 'pcm_44100', exact: true }).click()
+  await expect(format).toHaveValue('pcm_44100')
+  await format.click()
+  await formats.getByRole('option', { name: '清空', exact: true }).click()
+  await expect(format).toHaveValue('')
+  await format.fill('mp3_44100_192')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  expect(writes).toEqual([expect.objectContaining({
+    method: 'POST', path: '/models', body: expect.objectContaining({ mediaConfig: {
+      protocol: 'elevenlabs-tts', operation: 'text-to-speech', voiceId: 'voice-fixture', outputFormat: 'mp3_44100_192'
+    } })
+  })])
 })
 
 test('旧配置的检测迟到时不覆盖新配置的推断结果', async ({ page }) => {

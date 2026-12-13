@@ -141,6 +141,7 @@ export function CanvasMediaWorkflow({
 }: CanvasMediaWorkflowProps): JSX.Element {
   const { settings } = useApp()
   const storage = useSyncExternalStore(subscribeEngineSource, getEngineStorageKey)
+  const positions = useMemo(() => new Map<string, number>(), [sessionId, storage])
   const { models, loaded: modelsLoaded } = useModels()
   const chatModels = useMemo(() => models.filter(m => m.isEnabled && isSelectableModel(m) && isChatModel(m)), [models])
   const imageModels = useMemo(() => models.filter(m => m.isEnabled && isSelectableModel(m) && isImageModel(m)), [models])
@@ -1734,7 +1735,7 @@ export function CanvasMediaWorkflow({
                   </div>
                 ) : (
                   exportAssets.map(asset => (
-                    <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} />
+                    <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} active={open} positions={positions} />
                   ))
                 )}
 
@@ -1745,7 +1746,7 @@ export function CanvasMediaWorkflow({
                       <span>共 {otherAssets.length} 项</span>
                     </h3>
                     {otherAssets.map(asset => (
-                      <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} compact />
+                      <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} active={open} positions={positions} compact />
                     ))}
                   </>
                 )}

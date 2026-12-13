@@ -1,6 +1,9 @@
 import type { SendOptions } from './useChat'
-import { clientCapabilities } from '../workbench/capabilities'
+import { readMediaTurnOverrides } from '@shared/media-turn-overrides-contract'
+import { directMediaForChat } from '@shared/direct-media-contract'
 import { getEngineSource } from './source'
+import { requireDirectMedia } from './model-settings-request'
+import { clientCapabilities } from '../workbench/capabilities'
 
 export async function attachmentSha256(bytes: ArrayBuffer): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
@@ -19,6 +22,15 @@ export async function dispatchChatRequest(
   options: SendOptions,
   remote: boolean
 ): Promise<void> {
+  if (options.directMedia && options.mediaTurnOverrides !== undefined) throw new Error('直接媒体不能混用本轮媒体参数。')
+  if (options.directMedia && (options.attachments?.length || options.agentId || options.collaborators?.length ||
+    options.skills !== undefined || options.mcpServers !== undefined || options.knowledgeBases !== undefined ||
+    options.toolkits !== undefined || options.thinkingMode !== undefined || options.subagentModel !== undefined ||
+    options.utilityModel !== undefined || options.imageGenerationModelRef || options.videoGenerationModelRef ||
+    options.audioTtsModelRef || options.audioTranscriptionModelRef || options.audioMusicModelRef ||
+    options.imageEditBase !== undefined)) throw new Error('直接媒体不能混用委派、附件或对话工具。')
+  const mediaTurnOverrides = readMediaTurnOverrides(options.mediaTurnOverrides, options)
+  if (options.directMedia) await requireDirectMedia(getEngineSource())
   const attachments = options.attachments ?? []
   const serializedAttachments = attachments.map(file => ({
     ...(remote && file.remoteUploadId ? { remoteUploadId: file.remoteUploadId } : { name: file.path, type: file.type }),
@@ -28,7 +40,19 @@ export async function dispatchChatRequest(
     ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
     ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {})
   }))
-  await transport({
+  const body: Record<string, unknown> = options.directMedia ? {
+    message: text,
+    ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+    ...(options.model ? { model: options.model } : {}),
+    ...(options.modelRef ? { modelRef: options.modelRef } : {}),
+    directMedia: options.directMedia,
+    ...(!remote && options.workspacePaths?.length ? { workspacePaths: options.workspacePaths } : {}),
+    ...(options.workspaceRoot && options.workspaceBindingEpoch
+      ? { workspaceRoot: options.workspaceRoot, workspaceBindingEpoch: options.workspaceBindingEpoch }
+      : {}),
+    ...(options.memoryScope !== undefined ? { memoryScope: options.memoryScope } : {}),
+    clientCapabilities: clientCapabilities(getEngineSource(), options.sessionId, 'work')
+  } : {
     message: text,
     sessionId: options.sessionId || undefined,
     agentId: options.agentId || undefined,
@@ -43,6 +67,8 @@ export async function dispatchChatRequest(
     ...(options.audioTranscriptionModelRef && !options.requiredModelKind ? { audioTranscriptionModelRef: options.audioTranscriptionModelRef } : {}),
     ...(options.audioMusicModelRef && !options.requiredModelKind ? { audioMusicModelRef: options.audioMusicModelRef } : {}),
     ...(options.imageEditBase !== undefined ? { imageEditBase: options.imageEditBase } : {}),
+    ...(options.directMedia ? { directMedia: options.directMedia } : {}),
+    ...(mediaTurnOverrides ? { mediaTurnOverrides } : {}),
     knowledgeBases: options.knowledgeBases,
     skills: options.skills,
     mcpServers: options.mcpServers,
@@ -57,5 +83,7 @@ export async function dispatchChatRequest(
     memoryScope: options.memoryScope,
     clientCapabilities: clientCapabilities(getEngineSource(), options.sessionId, 'work'),
     attachments: serializedAttachments.length ? serializedAttachments : undefined
-  })
+  }
+  directMediaForChat(body)
+  await transport(body)
 }

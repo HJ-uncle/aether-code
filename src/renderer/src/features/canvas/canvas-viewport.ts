@@ -1,4 +1,5 @@
 import type { CanvasCamera, CanvasNode, CanvasPoint } from './canvas-board'
+import type { CanvasSpatialIndex } from './canvas-spatial-index'
 
 export type CanvasLod = 0 | 1 | 2
 export interface CardView { lod: CanvasLod; visibility: 0 | 1 | 2 }
@@ -53,9 +54,31 @@ export function canvasCardView(node: CanvasNode, at: CanvasPoint, camera: Canvas
 }
 
 export function canvasCardViews(nodes: readonly CanvasNode[], camera: CanvasCamera, viewport: ViewportSize,
-  previous: ReadonlyMap<string, CardView>, position: (node: CanvasNode) => CanvasPoint): ReadonlyMap<string, CardView> {
+  previous: ReadonlyMap<string, CardView>, position: (node: CanvasNode) => CanvasPoint,
+  spatial?: CanvasSpatialIndex<CanvasNode>, retained?: ReadonlySet<string>): ReadonlyMap<string, CardView> {
   let next: Map<string, CardView> | undefined
-  for (const node of nodes) {
+  if (spatial && nodes.length > 200 && viewport.width > 0 && viewport.height > 0) {
+    const near = spatial.query({ x: (-OVERSCAN - camera.x) / camera.zoom, y: (-OVERSCAN - camera.y) / camera.zoom,
+      width: (viewport.width + 2 * OVERSCAN) / camera.zoom, height: (viewport.height + 2 * OVERSCAN) / camera.zoom })
+    const candidates = new Map(near.map(node => [node.id, node]))
+    for (const id of retained ?? []) {
+      const node = spatial.get(id)
+      if (node) candidates.set(id, node)
+    }
+    for (const [id, node] of candidates) {
+      const old = previous.get(id)
+      const view = canvasCardView(node, position(node), camera, viewport, old?.lod)
+      if (!old || old.lod !== view.lod || old.visibility !== view.visibility) {
+        next ??= new Map(previous)
+        next.set(id, view)
+      }
+    }
+    for (const [id, view] of previous) {
+      if (view.visibility === 0 || candidates.has(id)) continue
+      next ??= new Map(previous)
+      next.set(id, { ...view, visibility: 0 })
+    }
+  } else for (const node of nodes) {
     const old = previous.get(node.id)
     const view = canvasCardView(node, position(node), camera, viewport, old?.lod)
     if (!old || old.lod !== view.lod || old.visibility !== view.visibility) {

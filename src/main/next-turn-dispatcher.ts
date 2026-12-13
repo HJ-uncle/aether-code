@@ -19,6 +19,13 @@ export interface QueueDispatchGateway extends TrustedQueueAuthority {
   receipt(scope: NextTurnQueueScope, entry: Exclude<NextTurnQueueState['entries'][number], { phase: 'pending' }>): Promise<ExactAdmission>
 }
 interface Job { capability: QueueOwnerCapability; scope: NextTurnQueueScope; busy?: Promise<void>; error?: string; active: boolean; evictable: boolean; evictionRetryAt?: number; revision: number }
+
+function sameRecoveryTarget(recovery: NextTurnQueueEnvelope['recovery'], target: QueueContinuationTarget): boolean {
+  if (!recovery) return false
+  const { mediaTurnOverridesVersion: _mediaTurnOverridesVersion, directMediaVersion: _directMediaVersion, ...identity } = recovery
+  return canonicalAdmissionJson(identity) === canonicalAdmissionJson(target)
+}
+
 /** A queue is owned by main, not by a selected Work view. Every POST follows a durable claim. */
 export class NextTurnDispatcher {
   private readonly jobs = new Map<string, Job>()
@@ -177,7 +184,7 @@ export class NextTurnDispatcher {
       if (!entry) {
         const envelope = await this.gateway.recoveryEnvelope!(job.scope, target)
         if (this.closing) throw new NextTurnQueueError('AUTHORITY', '恢复请求准备期间队列已关闭，尚未提交')
-        if (canonicalAdmissionJson(envelope.recovery ?? null) !== canonicalAdmissionJson(target)) throw new NextTurnQueueError('AUTHORITY', '继续请求未关联原执行')
+        if (!sameRecoveryTarget(envelope.recovery, target)) throw new NextTurnQueueError('AUTHORITY', '继续请求未关联原执行')
         // A fixed entry identity survives local ACK loss; only its first claim allocates an admission key.
         for (let attempt = 0; attempt < 4; attempt++) {
           state = (await this.service.read(job.capability)).state
@@ -193,7 +200,7 @@ export class NextTurnDispatcher {
           }
         }
       }
-      if (!entry || canonicalAdmissionJson(entry.envelope.recovery ?? null) !== canonicalAdmissionJson(target)) throw new NextTurnQueueError('CONFLICT', '继续请求身份冲突')
+      if (!entry || !sameRecoveryTarget(entry.envelope.recovery, target)) throw new NextTurnQueueError('CONFLICT', '继续请求身份冲突')
       // Terminal retry is observation only. A failed continuation owns its own later restart action.
       if (entry.phase !== 'terminal') await this.run(job, true, id)
       else {
@@ -388,7 +395,8 @@ export class NextTurnDispatcher {
         const reason = error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知'
         // Only a new claim that did not reach POST can be edited again. An older
         // uncertain attempt still owns its exact wire body even when retry preparation fails.
-        const guarded = claimed.envelope.imageEditBase || claimed.envelope.attachments.some(file => file.material)
+        const guarded = claimed.envelope.imageEditBase || claimed.envelope.mediaTurnOverrides || claimed.envelope.directMedia ||
+          claimed.envelope.recovery?.mediaTurnOverridesVersion || claimed.envelope.recovery?.directMediaVersion || claimed.envelope.attachments.some(file => file.material)
         await update({ kind: error instanceof QueueDispatchNotSentError && guarded ? 'not-submitted' : 'admission-unknown',
           id: entry.id, reason, at: Date.now() })
         throw error

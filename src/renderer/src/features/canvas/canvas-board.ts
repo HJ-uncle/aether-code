@@ -3,7 +3,9 @@ import { imageInputsForItem, isGeneratedImageOutput, isImageSourceAttachment, no
 import { publishedMediaFormat, publishedMediaKind, type PublishedMediaFormat } from '../artifacts/final-result-preview-format'
 import { mediaPublicationToolCallId, type CanvasMediaTool, type CanvasMediaToolState } from './legacy-image-prompts'
 import { placeCanvasGeneration, type CanvasGenerationBox, type CanvasGenerationPlacement } from './canvas-generation-placement'
+import { CanvasSpatialIndex, placeSpatialCanvasBox } from './canvas-spatial-index'
 import type { MediaAssetRecord, MediaJobRecord } from '../../core/engine/media'
+import type { CanvasBoardPersistence } from './canvas-board-persistence'
 
 export interface CanvasPoint { x: number; y: number }
 interface Size { width: number; height: number }
@@ -107,10 +109,16 @@ interface PlaceImageOptions {
   hidden?: ReadonlySet<string>
   preservedImages?: ReadonlyMap<string, CanvasImage>
   protectedSources?: ReadonlySet<string>
+  batch?: CanvasProjectionBatch
   automatic?: boolean
 }
+interface CanvasProjectionBatch {
+  sources: ImageSourceLookup
+  spatial: CanvasSpatialIndex<CanvasGenerationBox & { id: string }>
+  automatic: Set<string>
+}
 
-export const MIN_ZOOM = 0.05, MAX_ZOOM = 4, MAX_NOTE_LENGTH = 8192, MAX_CANVAS_NODES = 200
+export const MIN_ZOOM = 0.05, MAX_ZOOM = 4, MAX_NOTE_LENGTH = 8192, MAX_CANVAS_NODES = 2000
 const GAP = 20, ROW_GAP = 28, GROUP_GAP = 56, LINE_GAP = 72, NOTE_SIZE = { width: 240, height: 184 }, VIDEO_SIZE = { width: 288, height: 162 }, AUDIO_SIZE = { width: 320, height: 84 }
 
 function visualBoxSize(naturalWidth: number, naturalHeight: number, maxDim = 288, minDim = 112): Size {
@@ -454,10 +462,25 @@ function hiddenInput(hidden: ReadonlySet<string>, child: ImagePublication, input
 const imageLocatorKey = (sessionId: string, runId: string, assetId: string): string => JSON.stringify([sessionId, runId, assetId])
 const nodeImageLocator = ({ result }: ImagePublication): string => imageLocatorKey(result.sessionId, result.runId, result.items[0].assetId)
 
-function imageSourceLookup(nodes: readonly CanvasNode[]) {
+interface ImageSourceLookup {
+  assets: Map<string, CanvasImage | null>
+  inputs: Map<string, CanvasImage>
+  proxies: Map<string, CanvasImage>
+  attachments: Map<string, CanvasImage>
+  identities: Map<string, CanvasImage>
+  identity: (node: CanvasImage) => string
+  receipts: ReadInputReceipts
+  remember: (node: CanvasImage) => void
+}
+
+function imageSourceLookup(nodes: readonly CanvasNode[]): ImageSourceLookup {
   const assets = new Map<string, CanvasImage | null>(), inputs = new Map<string, CanvasImage>(), proxies = new Map<string, CanvasImage>()
-  const attachments = new Map<string, CanvasImage>()
+  const attachments = new Map<string, CanvasImage>(), identities = new Map<string, CanvasImage>()
+  const identity = (node: CanvasImage): string => JSON.stringify([!!node.input, node.result.runId, node.result.turnId, node.result.items[0].assetId])
   const remember = (node: CanvasImage): void => {
+    const ownIdentity = identity(node)
+    if (identities.get(ownIdentity) === node) return
+    identities.set(ownIdentity, node)
     const { sessionId, runId } = node.result, item = node.result.items[0], locator = nodeImageLocator(node)
     assets.set(locator, assets.has(locator) ? null : node)
     if (!node.input) return
@@ -471,10 +494,9 @@ function imageSourceLookup(nodes: readonly CanvasNode[]) {
     if (attachment && !attachments.has(attachment)) attachments.set(attachment, node)
   }
   for (const node of nodes) if (node.kind === 'image') remember(node)
-  return { assets, inputs, proxies, attachments, receipts: inputReceiptLookup(nodes), remember }
+  return { assets, inputs, proxies, attachments, identities, identity, receipts: inputReceiptLookup(nodes), remember }
 }
 
-type ImageSourceLookup = ReturnType<typeof imageSourceLookup>
 
 function exactImageSource(sources: ImageSourceLookup, child: ImagePublication, input: FinalResultItem): CanvasImage | undefined {
   const source = input.sourceImage
@@ -514,7 +536,7 @@ function parentFor(sources: ImageSourceLookup, child: ImagePublication, input: F
   return binding ? sources.attachments.get(binding) : undefined
 }
 
-function* resolvedImageInputs(nodes: readonly CanvasNode[], sources = imageSourceLookup(nodes)) {
+function* resolvedImageInputs(nodes: readonly CanvasNode[], sources = imageSourceLookup(nodes)): Generator<{ from: CanvasImage; to: CanvasImage; input: FinalResultItem }> {
   for (const to of nodes) if (to.kind === 'image' && !to.input) {
     for (const input of to.result.imageInputs ?? []) {
       const from = parentFor(sources, to, input)
@@ -689,7 +711,8 @@ function readBoard(serialized: string | null, sessionId: string): StoredBoard {
   if (!serialized) return { snapshot: fresh(), framePositions: new Map() }
   const value: unknown = JSON.parse(serialized)
   if (!record(value) || value.v !== 1 || !Array.isArray(value.nodes)) throw new Error('未知画布格式')
-  const nodes: CanvasNode[] = [], ids = new Set<string>()
+  const nodes: CanvasNode[] = [], ids = new Set<string>(), images = new Set<string>(), attachments = new Set<string>(), media = new Set<string>()
+  const imageKey = (node: CanvasImage): string => JSON.stringify([!!node.input, node.result.runId, node.result.turnId, node.result.items[0].assetId])
   for (const n of value.nodes.slice(0, MAX_CANVAS_NODES)) {
     if (!record(n) || typeof n.id !== 'string' || !n.id || n.id.length > 8300 || ids.has(n.id) || !finite(n.x) || !finite(n.y) || !finite(n.width) || !finite(n.height)) continue
     const box = { id: n.id, x: n.x, y: n.y, width: clamp(n.width, 100, 600), height: clamp(n.height, 80, 600) }
@@ -698,7 +721,7 @@ function readBoard(serialized: string | null, sessionId: string): StoredBoard {
       const result = normalizeFinalResult(n.result)
       if (!result || result.items.length !== 1) continue
       const owned = imageReference(result, result.items[0], sessionId)
-      if (!owned || nodes.some(other => other.kind === 'image' && sameImage(other.result, owned))) continue
+      if (!owned || images.has(JSON.stringify([n.input === true, owned.runId, owned.turnId, owned.items[0].assetId]))) continue
       const origin = n.input === true && record(n.upstream) && typeof n.upstream.runId === 'string' && typeof n.upstream.assetId === 'string'
         ? { runId: n.upstream.runId, assetId: n.upstream.assetId } : undefined
       const binding = n.input === true && !origin && isImageSourceAttachment(n.sourceAttachment) ? n.sourceAttachment : undefined
@@ -708,14 +731,14 @@ function readBoard(serialized: string | null, sessionId: string): StoredBoard {
         ...(n.input === true ? { input: true } : {}), ...(origin ? { upstream: origin } : {}),
         ...(binding ? { sourceAttachment: { messageId: binding.messageId, attachmentId: binding.attachmentId } } : {}) }
       const attachment = attachmentNodeKey(imageNode)
-      if (attachment && nodes.some(other => other.kind === 'image' && attachmentNodeKey(other) === attachment)) continue
-      nodes.push(imageNode)
+      if (attachment && attachments.has(attachment)) continue
+      nodes.push(imageNode); images.add(imageKey(imageNode)); if (attachment) attachments.add(attachment)
     } else if (n.kind === 'media') {
       const result = normalizeFinalResult(n.result)
       if (result?.items.length !== 1) continue
       const owned = mediaReference(result, result.items[0], sessionId)
-      if (!owned || nodes.some(other => other.kind === 'media' && mediaNodeKey(other) === mediaKey(result.runId, result.items[0].assetId))) continue
-      nodes.push({ ...box, kind: 'media', ...owned })
+      if (!owned || media.has(mediaKey(result.runId, result.items[0].assetId))) continue
+      nodes.push({ ...box, kind: 'media', ...owned }); media.add(mediaKey(result.runId, result.items[0].assetId))
     } else continue
     ids.add(n.id)
   }
@@ -1164,14 +1187,27 @@ export class CanvasBoard {
   private dirty = false
   private discarded = false
   private readFailed = false
+  private loaded = true
+  private readTicket = 0
+  private revision = 0
+  private writeActive = false
+  private writeTimer?: ReturnType<typeof setTimeout>
+  private writeIdle?: number
+  private pendingWrite: { revision: number; payload: Record<string, unknown> } | null = null
   private projection: CanvasPublicationHistory | null = null
   private mediaTools: readonly CanvasMediaTool[] = []
   private previewCache?: { nodes: readonly CanvasNode[]; images: readonly CanvasImage[] }
   private timer?: ReturnType<typeof setTimeout>
   get unsaved(): boolean { return this.dirty }
+  get ready(): boolean { return this.loaded }
   private removed: { items: readonly { node: CanvasNode; index: number }[] } | null = null
-  constructor(private readonly storage: Storage, source: string, private readonly sessionId: string) {
+  constructor(private readonly storage: Storage, source: string, private readonly sessionId: string, private readonly persistence?: CanvasBoardPersistence) {
     this.key = canvasStorageKey(source, sessionId)
+    if (persistence) {
+      this.loaded = false
+      this.state = fresh()
+      void this.reload()
+    }
   }
   readonly snapshot = (): CanvasSnapshot => {
     if (!this.state) {
@@ -1186,6 +1222,43 @@ export class CanvasBoard {
       }
     }
     return this.state
+  }
+  private async reload(): Promise<void> {
+    if (!this.persistence) {
+      try {
+        const stored = readBoard(this.storage.getItem(this.key), this.sessionId)
+        this.state = stored.snapshot
+        this.framePositions = stored.framePositions
+        this.readFailed = false
+        if (this.projection) this.syncPublications(this.projection)
+        this.notify()
+      } catch { /* keep the original visible error */ }
+      return
+    }
+    const ticket = ++this.readTicket
+    this.loaded = false
+    try {
+      let legacy: string | null = null
+      try { legacy = this.storage.getItem(this.key) } catch { /* the file store remains available */ }
+      const result = await this.persistence.read(this.key, legacy)
+      if (this.discarded || ticket !== this.readTicket) return
+      const stored = readBoard(result.serialized, this.sessionId)
+      this.state = { ...stored.snapshot, ...(result.error ? { saveError: result.error } : {}) }
+      this.framePositions = stored.framePositions
+      this.readFailed = Boolean(result.error)
+      this.loaded = true
+      if (result.removedLegacy) {
+        try { this.storage.removeItem(this.key) } catch { /* the migrated file is authoritative */ }
+      }
+      if (this.projection && !this.readFailed) this.syncPublications(this.projection)
+    } catch {
+      if (this.discarded || ticket !== this.readTicket) return
+      this.state = { ...fresh(), saveError: '未能读取这份画布。会话中的原件仍可查看。' }
+      this.framePositions = new Map()
+      this.readFailed = true
+      this.loaded = true
+    }
+    this.notify()
   }
   readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener) }
   private rememberFramePosition(id: string, point: CanvasPoint): void {
@@ -1205,7 +1278,7 @@ export class CanvasBoard {
     this.frameBoxes.delete(id)
     this.frameTurns.delete(id)
   }
-  private persist(): boolean {
+  private persist(immediate = false): boolean {
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
     const state = this.snapshot()
@@ -1219,56 +1292,114 @@ export class CanvasBoard {
         hiddenImages: state.hiddenImages,
         ...(this.framePositions.size ? { framePositions: Object.fromEntries(this.framePositions) } : {})
       }
+      if (this.persistence) {
+        this.pendingWrite = { revision: ++this.revision, payload }
+        this.startWrites(immediate)
+        return false
+      }
       this.storage.setItem(this.key, JSON.stringify(payload))
       this.dirty = false; this.readFailed = false
     } catch { error = '本机未能保存画布。请保留当前窗口，释放存储空间后重试。' }
     if (error === state.saveError) return false
     this.state = { ...state, saveError: error }; return true
   }
+  private cancelScheduledWrite(): void {
+    if (this.writeTimer !== undefined) clearTimeout(this.writeTimer)
+    this.writeTimer = undefined
+    if (this.writeIdle !== undefined && typeof globalThis.cancelIdleCallback === 'function') {
+      globalThis.cancelIdleCallback(this.writeIdle)
+    }
+    this.writeIdle = undefined
+  }
+  private startWrites(immediate: boolean): void {
+    if (immediate) this.cancelScheduledWrite()
+    if (this.writeActive || !this.persistence) return
+    if (immediate) { void this.drainWrites(); return }
+    // A new revision supersedes an idle callback from an in-flight older write.
+    this.cancelScheduledWrite()
+    // Ordinary edits use an idle budget so a large snapshot does not occupy the
+    // first interactive frame. Lifecycle callers explicitly flush immediately.
+    if (this.writeTimer !== undefined || this.writeIdle !== undefined) return
+    if (typeof globalThis.requestIdleCallback === 'function') {
+      this.writeIdle = globalThis.requestIdleCallback(() => {
+        this.writeIdle = undefined
+        void this.drainWrites()
+      }, { timeout: 1000 })
+    } else {
+      this.writeTimer = setTimeout(() => {
+        this.writeTimer = undefined
+        void this.drainWrites()
+      }, 32)
+    }
+  }
+  private async drainWrites(): Promise<void> {
+    if (this.writeActive || !this.persistence) return
+    this.writeActive = true
+    try {
+      while (this.pendingWrite && !this.discarded) {
+        const { revision, payload } = this.pendingWrite
+        this.pendingWrite = null
+        try {
+          await this.persistence.write(this.key, payload)
+        } catch {
+          if (!this.discarded && revision === this.revision) {
+            this.dirty = true
+            this.state = { ...this.snapshot(), saveError: '本机未能保存画布。请保留当前窗口，释放存储空间后重试。' }
+            this.notify()
+          }
+          continue
+        }
+        if (this.discarded || revision !== this.revision) continue
+        this.dirty = false
+        this.readFailed = false
+        if (this.snapshot().saveError) {
+          this.state = { ...this.snapshot(), saveError: null }
+          this.notify()
+        }
+      }
+    } finally {
+      this.writeActive = false
+      // A synchronous completion may install a newer snapshot before cleanup.
+      if (this.pendingWrite && !this.discarded) this.startWrites(false)
+    }
+  }
   private notify(): void { for (const listener of this.listeners) listener() }
   private update(patch: Partial<CanvasSnapshot>, save: boolean | 'soon' = true): void {
-    if (this.discarded) return
+    if (this.discarded || !this.loaded) return
     this.state = { ...this.snapshot(), ...patch }
     if (save) {
       this.dirty = true
-      if (save === true) this.persist()
+      if (save === true || (save === 'soon' && !this.persistence)) this.persist()
       else if (this.timer === undefined) this.timer = setTimeout(() => this.flush(), 220)
     }
     this.notify()
   }
-  flush(): void {
+  flush(immediate = true): void {
     if (this.discarded) return
-    if (this.dirty) { if (this.persist()) this.notify() }
-    else if (this.readFailed) {
-      try {
-        const stored = readBoard(this.storage.getItem(this.key), this.sessionId)
-        this.state = stored.snapshot
-        this.framePositions = stored.framePositions
-        this.readFailed = false
-        if (this.projection) this.syncPublications(this.projection)
-        this.notify()
-      } catch { /* keep the original visible error */ }
-    }
+    // Component cleanup runs inside React's commit; IPC serialization needs a separate task.
+    if (this.dirty) { if (this.persist(immediate || !this.persistence)) this.notify() }
+    else if (this.readFailed) void this.reload()
   }
   discard(): void {
-    this.discarded = true; this.dirty = false; this.projection = null; this.mediaTools = []; this.previewCache = undefined; this.framePositions.clear(); this.frameBoxes.clear(); this.frameTurns.clear(); this.mediaHints.clear(); this.automaticBoxes.clear()
+    this.discarded = true; this.readTicket++; this.dirty = false; this.pendingWrite = null; this.projection = null; this.mediaTools = []; this.previewCache = undefined; this.framePositions.clear(); this.frameBoxes.clear(); this.frameTurns.clear(); this.mediaHints.clear(); this.automaticBoxes.clear()
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
+    this.cancelScheduledWrite()
   }
   private capacity(): void {
     if (this.snapshot().nodes.length >= MAX_CANVAS_NODES) throw new Error(`这张画布已放满 ${MAX_CANVAS_NODES} 项，请先移除不用的内容。`)
   }
-  private occupied(nodes: readonly CanvasNode[]): CanvasGenerationBox[] {
-    const visible: CanvasGenerationBox[] = nodes.map(node => node.kind === 'image' || node.kind === 'media'
+  private occupied(nodes: readonly CanvasNode[]): (CanvasGenerationBox & { id: string })[] {
+    const visible: (CanvasGenerationBox & { id: string })[] = nodes.map(node => node.kind === 'image' || node.kind === 'media'
       ? { ...node, turnId: node.result.turnId } : node)
     const reserved = [...this.frameBoxes].filter(([id]) => !nodes.some(node => node.id === id))
-      .map(([id, box]) => ({ ...box, turnId: this.frameTurns.get(id) }))
+      .map(([id, box]) => ({ ...box, id, turnId: this.frameTurns.get(id) }))
     return [...visible, ...reserved]
   }
-  private automaticPoint(size: Size, nodes: readonly CanvasNode[], placement: CanvasGenerationPlacement = {}): CanvasPoint {
+  private automaticPoint(size: Size, nodes: readonly CanvasNode[], placement: CanvasGenerationPlacement = {}, spatial?: CanvasProjectionBatch['spatial']): CanvasPoint {
     const { camera } = this.snapshot()
     const origin = { x: (24 - camera.x) / camera.zoom, y: (66 - camera.y) / camera.zoom }
-    return placeCanvasGeneration(size, this.occupied(nodes), origin, placement)
+    return spatial ? placeSpatialCanvasBox(spatial, size, origin, placement) : placeCanvasGeneration(size, this.occupied(nodes), origin, placement)
   }
   private reserveFrame(id: string, box: CanvasPoint & Size, turnId?: string): void {
     this.frameBoxes.set(id, { x: box.x, y: box.y, width: box.width, height: box.height })
@@ -1280,9 +1411,10 @@ export class CanvasBoard {
       node.result.runId === hint.runId && node.result.items[0].assetId === hint.assetId)
     return node
   }
-  private freePoint(size: Size, preferred?: CanvasPoint, nodes = this.snapshot().nodes, keepColumn = false): CanvasPoint {
+  private freePoint(size: Size, preferred?: CanvasPoint, nodes = this.snapshot().nodes, keepColumn = false, spatial?: CanvasProjectionBatch['spatial']): CanvasPoint {
     const { camera } = this.snapshot()
     const origin = preferred && finite(preferred.x) && finite(preferred.y) ? preferred : { x: (24 - camera.x) / camera.zoom, y: (66 - camera.y) / camera.zoom }
+    if (spatial) return placeSpatialCanvasBox(spatial, size, origin, preferred ? { preferred: { ...origin, keepColumn } } : {})
     // Jump straight past colliding boxes so long sessions don't repeatedly stack cards on the same spot.
     let x = origin.x, y = origin.y
     for (let i = 0; i <= nodes.length; i++) {
@@ -1337,30 +1469,55 @@ export class CanvasBoard {
   syncMediaTools(tools: readonly CanvasMediaTool[]): void {
     this.mediaTools = tools
     const state = this.snapshot()
-    if (this.readFailed || this.discarded) return
+    if (!this.loaded || this.readFailed || this.discarded) return
     let nodes = [...state.nodes]
     const hidden = new Set(state.hiddenImages)
     let changed = false, added = false
+    let spatial: CanvasProjectionBatch['spatial'] | undefined
+    const frames = new Map(nodes.flatMap(node => node.kind === 'media-frame' ? [[node.id, node] as const] : []))
+    const published = new Set(nodes.flatMap(node => {
+      if (node.kind !== 'media') return []
+      const id = mediaPublicationToolCallId(tools, node.result, node.result.items[0])
+      return id ? [mediaFrameKey(node.result.runId, id)] : []
+    }))
     for (const tool of tools) {
-      const id = mediaFrameKey(tool.runId, tool.toolCallId), index = nodes.findIndex(node => node.kind === 'media-frame' && node.id === id)
-      const published = nodes.some(node => node.kind === 'media' && node.result.runId === tool.runId &&
-        mediaPublicationToolCallId(tools, node.result, node.result.items[0]) === tool.toolCallId)
-      if (published || hidden.has(id)) {
-        if (index >= 0) { nodes.splice(index, 1); changed = true }
+      const id = mediaFrameKey(tool.runId, tool.toolCallId)
+      if (published.has(id) || hidden.has(id)) {
+        if (frames.has(id)) {
+          const index = nodes.findIndex(node => node.id === id)
+          if (index >= 0) {
+            const [removed] = nodes.splice(index, 1)
+            spatial?.remove(removed.id)
+            changed = true
+          }
+          frames.delete(id)
+        }
         continue
       }
-      const old = nodes[index] as CanvasMediaFrame | undefined
+      const old = frames.get(id)
       if (old) {
         if (old.state !== tool.state || old.prompt !== tool.prompt || old.error !== tool.error) {
-          nodes[index] = { ...old, state: tool.state, prompt: tool.prompt, error: tool.error }; changed = true
+          const index = nodes.findIndex(node => node.id === id)
+          if (index >= 0) nodes[index] = { ...old, state: tool.state, prompt: tool.prompt, error: tool.error }
+          changed = true
         }
       } else if (nodes.length < MAX_CANVAS_NODES) {
         if (tool.state === 'succeeded' && this.frameBoxes.has(id)) continue
         const dimensions = mediaBoxSize(tool.mediaKind), remembered = this.framePositions.get(id)
-        const point = remembered ?? this.automaticPoint(dimensions, nodes, { turnId: tool.turnId, reference: this.reference(nodes, this.mediaHints.get(id)) })
+        // Restored publications already occupy the board; initialize collision indexing before the first new frame.
+        if (!remembered && !spatial && nodes.length > 200) {
+          spatial = new CanvasSpatialIndex<CanvasGenerationBox & { id: string }>()
+          spatial.setNodes(this.occupied(nodes))
+        }
+        const point = remembered ?? this.automaticPoint(dimensions, nodes, { turnId: tool.turnId, reference: this.reference(nodes, this.mediaHints.get(id)) }, spatial)
         const node = { kind: 'media-frame' as const, id, runId: tool.runId, turnId: tool.turnId, toolCallId: tool.toolCallId, mediaKind: tool.mediaKind,
           state: tool.state, ...dimensions, ...point, ...(tool.prompt ? { prompt: tool.prompt } : {}), ...(tool.error ? { error: tool.error } : {}) }
         nodes.push(node)
+        if (!remembered) {
+          spatial ??= new CanvasSpatialIndex<CanvasGenerationBox & { id: string }>()
+          if (spatial.size === 0) spatial.setNodes(this.occupied(nodes.slice(0, -1)))
+          spatial.upsert({ ...node, turnId: node.turnId })
+        }
         this.reserveFrame(id, node, tool.turnId)
         changed = true; added = true
       }
@@ -1381,7 +1538,7 @@ export class CanvasBoard {
   /** Pending cards come from the live or restored run. Only published originals belong in local storage. */
   syncFrames(runId: string, batch: ImageBatch, terminal = false, turnId?: string): void {
     const state = this.snapshot()
-    if (this.readFailed || this.discarded) return
+    if (!this.loaded || this.readFailed || this.discarded) return
     const nodes = [...state.nodes], hidden = new Set(state.hiddenImages)
     let changed = false, added = false
     for (const frame of batch.frames) {
@@ -1419,12 +1576,15 @@ export class CanvasBoard {
   }
   private placeImage(nodes: CanvasNode[], publication: ImagePublication, options: PlaceImageOptions = {}): CanvasImage {
     const { result: ref } = publication
-    const { size, inputAsset, hidden = new Set(), preservedImages, protectedSources, automatic } = options
+    const { size, inputAsset, hidden = new Set(), preservedImages, protectedSources, automatic, batch } = options
     const ownAsset = ref.items[0]
     const ownAttachment = inputAsset ? inputAttachmentKey(ref, inputAsset) : undefined
-    let existing = nodes.find((n): n is CanvasImage => n.kind === 'image' && !!n.input === !!inputAsset && sameImage(n.result, ref))
+    const markAutomatic = (id: string): void => { if (batch) batch.automatic.add(id); else this.automaticBoxes.add(id) }
+    let existing = batch ? batch.sources.identities.get(JSON.stringify([!!inputAsset, ref.runId, ref.turnId, ownAsset.assetId]))
+      : nodes.find((n): n is CanvasImage => n.kind === 'image' && !!n.input === !!inputAsset && sameImage(n.result, ref))
     if (!existing && ownAttachment) {
-      existing = nodes.find((n): n is CanvasImage => n.kind === 'image' && attachmentNodeKey(n) === ownAttachment)
+      existing = batch ? batch.sources.attachments.get(ownAttachment)
+        : nodes.find((n): n is CanvasImage => n.kind === 'image' && attachmentNodeKey(n) === ownAttachment)
     }
     if (existing && !sameAssetContent(existing.result.items[0], ownAsset)) throw new Error('该图片的来源记录不一致，请重新打开会话成果。')
     const frameId = !inputAsset && ownAsset.imageFrame ? frameKey(ref.runId, ownAsset.imageFrame.index) : undefined
@@ -1433,13 +1593,13 @@ export class CanvasBoard {
       if (slot >= 0) {
         const { id, x, y, width, height } = nodes[slot]
         existing = { kind: 'image', id, x, y, width, height, ...publication }; nodes[slot] = existing
-        this.automaticBoxes.add(id)
+        markAutomatic(id)
       } else {
         const reserved = this.frameBoxes.get(frameId)
         if (reserved) {
           existing = { kind: 'image', ...reserved, id: frameId, ...publication }
           nodes.push(existing)
-          this.automaticBoxes.add(frameId)
+          markAutomatic(frameId)
         }
       }
     }
@@ -1460,10 +1620,13 @@ export class CanvasBoard {
       if (proxy) {
         existing = { kind: 'image', id: proxy.id, x: proxy.x, y: proxy.y, width: proxy.width, height: proxy.height, ...publication }
         nodes[nodes.indexOf(proxy)] = existing
+        // A replaced proxy changes more than its own identity: downstream source receipts must be re-derived.
+        if (batch) batch.sources = imageSourceLookup(nodes)
       }
     }
     const parents: CanvasImage[] = [], inputs = ref.imageInputs ?? []
-    const sources = imageSourceLookup(nodes)
+    const sources = batch?.sources ?? imageSourceLookup(nodes)
+    if (batch) sources.receipts = inputReceiptLookup(nodes)
     for (const input of inputs) {
       if (hiddenInput(hidden, publication, input, sources.receipts)) continue
       let parent = parentFor(sources, publication, input)
@@ -1483,9 +1646,10 @@ export class CanvasBoard {
           const preferred = first ? { x: first.x, y: Math.max(...parents.map(node => node.y + node.height)) + GAP }
             : existing ? { x: existing.x - dimensions.width - LINE_GAP, y: existing.y + (existing.height - inputs.length * dimensions.height - (inputs.length - 1) * GAP) / 2 } : undefined
           parent = { kind: 'image', input: true, ...inputOrigin(input, ref), id: crypto.randomUUID(),
-            ...this.freePoint(dimensions, preferred, nodes, !!preferred), ...dimensions, result: inputRef }
+            ...this.freePoint(dimensions, preferred, nodes, !!preferred, batch?.spatial), ...dimensions, result: inputRef }
         }
         nodes.push(parent)
+        batch?.spatial.upsert({ ...parent, turnId: parent.result.turnId })
       }
       sources.remember(parent)
       parents.push(parent)
@@ -1496,12 +1660,16 @@ export class CanvasBoard {
     const centerY = parents.reduce((sum, p) => sum + p.y + p.height / 2, 0) / Math.max(1, parents.length)
     const preferred = parents.length ? { x: Math.max(...parents.map(n => n.x + n.width)) + LINE_GAP, y: centerY - dimensions.height / 2 } : undefined
     const node: CanvasImage = existing ?? { kind: 'image', id: frameId ?? crypto.randomUUID(),
-      ...(automatic ? this.automaticPoint(dimensions, nodes, { turnId: ref.turnId, ...(parents[0] ? { reference: parents[0] } : {}) })
-        : this.freePoint(dimensions, preferred, nodes, !!preferred)), ...dimensions, ...publication,
+      ...(automatic ? this.automaticPoint(dimensions, nodes, { turnId: ref.turnId, ...(parents[0] ? { reference: parents[0] } : {}) }, batch?.spatial)
+        : this.freePoint(dimensions, preferred, nodes, !!preferred, batch?.spatial)), ...dimensions, ...publication,
       ...(inputAsset ? { input: true as const, ...inputOrigin(inputAsset, ref) } : {}) }
     if (!existing) {
       nodes.push(node)
-      if (automatic) this.automaticBoxes.add(node.id)
+      if (automatic) markAutomatic(node.id)
+    }
+    if (batch) {
+      batch.sources.remember(node)
+      batch.spatial.upsert({ ...node, turnId: node.result.turnId })
     }
     return node
   }
@@ -1556,13 +1724,13 @@ export class CanvasBoard {
     this.previewCache = { nodes, images: collapsed }
     return collapsed
   }
-  private mediaNode(ref: MediaReference, nodes: readonly CanvasNode[], frameId?: string, automatic = false): CanvasMedia {
+  private mediaNode(ref: MediaReference, nodes: readonly CanvasNode[], frameId?: string, automatic = false, spatial?: CanvasProjectionBatch['spatial']): CanvasMedia {
     const item = ref.result.items[0]
     const reserved = frameId ? this.frameBoxes.get(frameId) : undefined
     const dims = frameId && reserved ? mediaBoxSize(ref.mediaKind) : mediaBoxSize(ref.mediaKind, { width: item.width, height: item.height })
     const id = reserved ? frameId! : crypto.randomUUID()
     const point = reserved ?? (automatic ? this.automaticPoint(dims, nodes, { turnId: ref.result.turnId,
-      reference: this.reference(nodes, frameId ? this.mediaHints.get(frameId) : undefined) }) : this.freePoint(dims, undefined, nodes))
+      reference: this.reference(nodes, frameId ? this.mediaHints.get(frameId) : undefined) }, spatial) : this.freePoint(dims, undefined, nodes, false, spatial))
     if (reserved) this.automaticBoxes.add(id)
     return { kind: 'media', id, ...dims, ...point, ...ref }
   }
@@ -1611,7 +1779,7 @@ export class CanvasBoard {
     this.previewCache = undefined
     this.projection = history
     const state = this.snapshot()
-    if (this.readFailed || this.discarded) { if (hadPreview) this.notify(); return }
+    if (!this.loaded || this.readFailed || this.discarded) { if (hadPreview) this.notify(); return }
     const hidden = new Set(state.hiddenImages)
     if (this.removed) {
       const kept = this.removed.items.filter(({ node }) => {
@@ -1656,8 +1824,14 @@ export class CanvasBoard {
       }
       const asset = (node.input ? known.imageInputs : known.items)?.find(item => item.assetId === node.result.items[0].assetId)
       const ref = asset && imageReference(known, asset, this.sessionId, !!node.input)
+      const contentConflict = ref && asset && sameImage(node.result, ref) && (node.input || isGeneratedImageOutput(known, asset)) &&
+        !sameAssetContent(node.result.items[0], ref.items[0])
       if (!ref || !asset || (!node.input && !isGeneratedImageOutput(known,asset)) || !sameAssetContent(node.result.items[0], ref.items[0])) {
-        recordDroppedImage(node)
+        // A conflicting redelivery must not revoke the last verified card; the publication pass below skips it.
+        if (!contentConflict) { recordDroppedImage(node); continue }
+        nodes.push(node)
+        const attachment = attachmentNodeKey(node)
+        if (attachment) seenAttachments.add(attachment)
         continue
       }
       const origin = node.input ? inputOrigin(asset, known) : {}
@@ -1693,19 +1867,26 @@ export class CanvasBoard {
       })
     const protectedSources = explicitImageSources(state.nodes, loaded, this.sessionId)
     nodes = collapseImageInputs(nodes, protectedSources)
+    const makeBatch = (items: readonly CanvasNode[]): CanvasProjectionBatch => {
+      const spatial = new CanvasSpatialIndex<CanvasGenerationBox & { id: string }>()
+      spatial.setNodes(this.occupied(items))
+      return { sources: imageSourceLookup(items), spatial, automatic: new Set() }
+    }
     let omittedImages = 0, omittedMedia = 0
+    let batch = makeBatch(nodes)
     for (const result of loaded) for (const item of result.items) {
       if (!isGeneratedImageOutput(result,item) || hidden.has(locatorKey(result.runId, item.assetId)) || (item.imageFrame && hidden.has(frameKey(result.runId, item.imageFrame.index)))) continue
       const ref = imageReference(result, item, this.sessionId)
       if (!ref) continue
-      const existing = nodes.find((n): n is CanvasImage => n.kind === 'image' && !n.input && sameImage(n.result, ref))
+      const existing = batch.sources.identities.get(JSON.stringify([false, ref.runId, ref.turnId, ref.items[0].assetId]))
       if (existing && !sameAssetContent(existing.result.items[0], ref.items[0])) continue
       const candidate = [...nodes]
       this.placeImage(candidate, imagePublication(ref, history.runSequence(result)),
-        { hidden, preservedImages: droppedImages, protectedSources, automatic: true })
-      if (candidate.length > MAX_CANVAS_NODES) { omittedImages++; continue }
+        { hidden, preservedImages: droppedImages, protectedSources, batch, automatic: true })
+      if (candidate.length > MAX_CANVAS_NODES) { omittedImages++; batch = makeBatch(nodes); continue }
       if (item.imageFrame) this.releaseFrame(frameKey(result.runId, item.imageFrame.index))
       nodes = candidate
+      for (const id of batch.automatic) this.automaticBoxes.add(id)
     }
     const placed = new Set(nodes.flatMap(node => node.kind === 'media' ? [mediaNodeKey(node)] : []))
     for (const result of loaded) for (const item of result.items) {
@@ -1724,7 +1905,7 @@ export class CanvasBoard {
         ? { kind: 'media' as const, id: savedMedia.id, x: savedMedia.x, y: savedMedia.y, width: savedMedia.width, height: savedMedia.height, ...ref }
         : frame ? { kind: 'media' as const, id: frame.id, x: frame.x, y: frame.y,
           ...mediaBoxSize(ref.mediaKind), ...ref }
-        : this.mediaNode(ref, nodes, frameId, true)
+        : this.mediaNode(ref, nodes, frameId, true, batch.spatial)
       if (frame) {
         nodes[frameIndex] = nextMedia
         this.automaticBoxes.add(nextMedia.id)
@@ -1733,6 +1914,7 @@ export class CanvasBoard {
         nodes.push(nextMedia)
       }
       if (frameId && (frame || reserved)) this.releaseFrame(frameId)
+      batch.spatial.upsert({ ...nextMedia, turnId: nextMedia.result.turnId })
       placed.add(key)
     }
     nodes = collapseImageInputs(nodes, protectedSources)
@@ -1743,7 +1925,7 @@ export class CanvasBoard {
     const selectionChanged = pruned.selection !== state.selection || !sameIds(pruned.selectedIds, state.selectedIds)
     this.update({ ...(changed ? { nodes } : {}), omittedImages, omittedMedia,
       ...(selectionChanged ? pruned : {}),
-      ...(fit ? { reveal: state.reveal + 1, fitLineageOnReveal: state.reveal + 1 } : {}) }, changed)
+      ...(fit ? { reveal: state.reveal + 1, fitLineageOnReveal: state.reveal + 1 } : {}) }, changed ? 'soon' : false)
   }
   rememberPrompt(result: FinalResult, item: FinalResultItem, text: string): void {
     const nodes = this.snapshot().nodes
@@ -1756,7 +1938,7 @@ export class CanvasBoard {
   retryProjection(): void { if (this.projection) this.syncPublications(this.projection) }
   revealMedia(result: FinalResult, item: FinalResultItem): void {
     const state = this.snapshot()
-    if (this.readFailed || this.discarded) throw new Error('暂时无法打开这张画布，请在会话中预览原件。')
+    if (!this.loaded || this.readFailed || this.discarded) throw new Error('暂时无法打开这张画布，请在会话中预览原件。')
     if (result.sessionId !== this.sessionId) throw new Error('只能查看当前会话已发布的媒体。')
     const known = this.projection?.observedResult(result.assistantMessageId)
     const ref = known === undefined ? mediaReference(result, item, this.sessionId) : confirmedMedia(result, item, known)
@@ -1990,19 +2172,20 @@ export class CanvasBoard {
 // The same session may reconnect with a new transport identity. Reuse local metadata by owner;
 // failed writes stay in memory even if the user opens another session before retrying.
 const registries = new WeakMap<Storage, Map<string, CanvasBoard>>()
-export function sessionCanvasBoard(storage: Storage, source: string, sessionId: string): CanvasBoard {
+export function sessionCanvasBoard(storage: Storage, source: string, sessionId: string, persistence?: CanvasBoardPersistence): CanvasBoard {
   let registry = registries.get(storage)
   if (!registry) { registry = new Map(); registries.set(storage, registry) }
-  const key = canvasStorageKey(source, sessionId), board = registry.get(key) ?? new CanvasBoard(storage, source, sessionId)
+  const key = canvasStorageKey(source, sessionId), board = registry.get(key) ?? new CanvasBoard(storage, source, sessionId, persistence)
   registry.delete(key); registry.set(key, board)
   if (registry.size > 8) for (const [other, value] of registry) {
-    if (other !== key && !value.unsaved) registry.delete(other)
+    if (other !== key && value.ready && !value.unsaved) registry.delete(other)
     if (registry.size <= 8) break
   }
   return board
 }
-export function forgetCanvasBoard(storage: Storage, source: string, sessionId: string): void {
+export function forgetCanvasBoard(storage: Storage, source: string, sessionId: string, persistence?: CanvasBoardPersistence): void {
   const key = canvasStorageKey(source, sessionId), registry = registries.get(storage)
   registry?.get(key)?.discard(); registry?.delete(key)
   storage.removeItem(key)
+  if (persistence) void persistence.remove(key).catch(error => console.error('画布本地数据未能清理。', error))
 }

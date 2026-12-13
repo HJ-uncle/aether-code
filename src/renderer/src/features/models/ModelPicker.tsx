@@ -4,11 +4,13 @@ import {
   useMemo,
   useRef,
   useState,
+  useEffect,
   useSyncExternalStore,
   type JSX
 } from 'react'
 import {
   audioModelRole,
+  directMediaSlotOf,
   groupModelsByKind,
   isAudioModel,
   isImageModel,
@@ -38,7 +40,8 @@ import { Select, type SelectAction, type SelectOption } from '@renderer/ui/Selec
 import { ModelFormDialog } from './ModelFormDialog'
 import './model-picker.css'
 import { isSelectableModel, selectionValue } from '@renderer/core/engine/model-selection'
-import { modelPickerHint, modelPickerPresentation } from './model-picker-state'
+import { canOfferDirectMedia } from '@renderer/core/engine/model-settings-request'
+import { modelPickerHint, modelPickerPresentation, modelPickerTrigger } from './model-picker-state'
 
 export interface ModelPickerProps {
   /** Empty selects the mode controller's default; unavailable historical IDs remain visibly unavailable. */
@@ -94,7 +97,7 @@ function positiveNumber(value: number | undefined): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 }
 
-function ModelDetails({ model }: { model: EngineModel }): JSX.Element {
+function ModelDetails({ model, direct = false }: { model: EngineModel; direct?: boolean }): JSX.Element {
   // Expose only named, non-sensitive fields. Capability absence is unknown,
   // never evidence of support, and a generic window fallback is not model data.
   if (isImageModel(model)) return <div className="model-picker-detail">
@@ -107,7 +110,7 @@ function ModelDetails({ model }: { model: EngineModel }): JSX.Element {
   </div>
   if (isVideoModel(model)) {
     const cfg = model.mediaConfig as VideoMediaConfig | null | undefined
-    const op = videoOperationSummary(cfg?.operation)
+    const op = videoOperationSummary(cfg?.operation ?? (direct ? 'text-to-video' : undefined))
     return <div className="model-picker-detail">
       <div className="model-picker-detail__header"><strong>{displayName(model, model.modelId)}</strong><span>{providerName(model)}</span></div>
       <dl className="model-picker-detail__facts">
@@ -116,7 +119,7 @@ function ModelDetails({ model }: { model: EngineModel }): JSX.Element {
         {cfg?.aspectRatio ? <div><dt>画面比例</dt><dd>{cfg.aspectRatio}</dd></div> : null}
         {cfg?.resolution ? <div><dt>分辨率</dt><dd>{cfg.resolution}</dd></div> : null}
         {cfg?.duration ? <div><dt>默认时长</dt><dd>{cfg.duration}</dd></div> : null}
-        <div><dt>作用范围</dt><dd>仅本会话视频生成，不改对话模型</dd></div>
+        <div><dt>作用范围</dt><dd>{direct ? '作为主模型直接生成，不使用对话委派' : '仅本会话视频生成，不改对话模型'}</dd></div>
       </dl>
     </div>
   }
@@ -132,7 +135,7 @@ function ModelDetails({ model }: { model: EngineModel }): JSX.Element {
         {role === 'tts' && cfg?.voiceId ? <div><dt>默认音色</dt><dd>{cfg.voiceId}</dd></div> : null}
         {cfg?.duration ? <div><dt>默认时长</dt><dd>{cfg.duration}</dd></div> : null}
         {cfg?.outputFormat ? <div><dt>输出格式</dt><dd>{cfg.outputFormat}</dd></div> : null}
-        <div><dt>作用范围</dt><dd>{role === 'music' ? '仅本会话音乐生成，不改对话模型' : '仅本会话语音配音，不改对话模型'}</dd></div>
+        <div><dt>作用范围</dt><dd>{direct ? '作为主模型直接生成，不使用对话委派' : role === 'music' ? '仅本会话音乐生成，不改对话模型' : '仅本会话语音配音，不改对话模型'}</dd></div>
       </dl>
     </div>
   }
@@ -193,6 +196,17 @@ export function ModelPicker({
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const storageKey = getEngineStorageKey()
   const [adding, setAdding] = useState(false)
+  const [directMediaProbe, setDirectMediaProbe] = useState<{ source: number; available: boolean }>()
+  const directMediaAvailable = directMediaProbe?.source === source ? directMediaProbe.available : undefined
+  useEffect(() => {
+    let cancelled = false
+    void canOfferDirectMedia(source).then(available => {
+      if (!cancelled) setDirectMediaProbe({ source, available })
+    }, () => {
+      // Engine handoff invalidates an optional probe; the next source starts a fresh one.
+    })
+    return () => { cancelled = true }
+  }, [source])
   const scope = `${source}:${active}:${scopeKey}`
   const [scopeGeneration, setScopeGeneration] = useState(0)
   const liveScope = useRef(scopeGeneration)
@@ -212,20 +226,27 @@ export function ModelPicker({
   const { missingSelection, needsCredential, needsSelection, displayedModel, selectedValue, label, selectedDescription } =
     modelPickerPresentation(models, value, defaultModelId, loaded)
   const isImageMainModel = Boolean(displayedModel && isImageModel(displayedModel))
-  const { options, selectableCount, needsRepairCount } = useMemo(() => {
-    const selectable = models.filter(model => isSelectableModel(model) && (modelKindOf(model) === 'chat' || modelKindOf(model) === 'image'))
+  const isDirectMediaMainModel = directMediaAvailable === true && Boolean(displayedModel && directMediaSlotOf(displayedModel))
+  const { options, selectableCount, needsRepairCount, directMediaCandidateCount } = useMemo(() => {
+    const selectable = models.filter(model => isSelectableModel(model) &&
+      (modelKindOf(model) === 'chat' || modelKindOf(model) === 'image' ||
+        directMediaAvailable === true && model.isEnabled !== false && directMediaSlotOf(model) !== null))
     const groups = groupModelsByKind(selectable)
     const primaryOptions: SelectOption[] = groups.flatMap(group => group.models.map(model => {
       const optionValue = selectionValue(model, models)
       const optionLabel = displayName(model, model.modelId)
       const provider = providerName(model)
+      const directSlot = directMediaSlotOf(model)
+      const direct = directMediaAvailable === true && directSlot !== null
+      const directDescription = directSlot === 'video' ? '文生视频' : directSlot === 'audioTts' ? '文本配音' : directSlot === 'audioMusic' ? '文生音乐' : ''
       return {
-        group: group.label,
+        group: direct ? `${group.label} · 直接生成` : group.label,
+        groupHint: direct ? '主模型，直接发送当前输入' : undefined,
         value: optionValue,
         label: optionLabel,
-        description: compactProviderName(model),
-        accessibleLabel: `${optionLabel} ${provider}`,
-        detail: <ModelDetails model={model} />,
+        description: direct ? `${directDescription} · ${compactProviderName(model)}` : compactProviderName(model),
+        accessibleLabel: `${group.label} ${optionLabel} ${directDescription} ${provider}`,
+        detail: <ModelDetails model={model} direct={direct} />,
         detailLabel: `${optionLabel}详情`
       }
     }))
@@ -242,11 +263,13 @@ export function ModelPicker({
         const selection = composerMediaSelectionOf(mediaSelections, slot)
         if (!slotModels.length && selection.kind === 'default') continue
         const meta = COMPOSER_MEDIA_GROUP_META[slot]
-        const groupHint = isImageMainModel ? '切回对话模型后生效' : meta.activeHint
+        const groupHint = isDirectMediaMainModel
+          ? '切回对话模型后作为工具委派生效'
+          : isImageMainModel ? '切回对话模型后生效' : `对话委派 · ${meta.activeHint}`
         const defaultDelegate = resolveMediaDelegate(slot, mediaSettings, storageKey, models)
         const defaultDesc = defaultDelegate ? displayName(defaultDelegate, defaultDelegate.modelId) : '未配置可用默认'
         mediaOptions.push({
-          group: meta.group,
+          group: `${meta.group} · 对话委派`,
           groupHint,
           value: `media:${slot}:default`,
           label: '跟随设置默认',
@@ -269,7 +292,7 @@ export function ModelPicker({
                   ? '用途已变更'
                   : '已不可用'
             mediaOptions.push({
-              group: meta.group,
+              group: `${meta.group} · 对话委派`,
               groupHint,
               value: `media:${slot}:invalid:${selection.connectionId}`,
               label: brokenName,
@@ -291,7 +314,7 @@ export function ModelPicker({
             : provider
           const accessibleDetail = slot === 'video' ? `${opSummary} ${providerName(model)}` : providerName(model)
           mediaOptions.push({
-            group: meta.group,
+            group: `${meta.group} · 对话委派`,
             groupHint,
             value: `media:${slot}:${model.id}`,
             label: optionLabel,
@@ -306,7 +329,7 @@ export function ModelPicker({
         }
 
         mediaOptions.push({
-          group: meta.group,
+          group: `${meta.group} · 对话委派`,
           groupHint,
           value: `media:${slot}:off`,
           label: '本轮不使用',
@@ -323,9 +346,10 @@ export function ModelPicker({
     return {
       options: [...primaryOptions, ...mediaOptions],
       selectableCount: selectable.length,
-      needsRepairCount: unavailableCount
+      needsRepairCount: unavailableCount,
+      directMediaCandidateCount: models.filter(model => isSelectableModel(model) && directMediaSlotOf(model) !== null).length
     }
-  }, [models, loaded, onMediaChange, mediaSelections, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, storageKey, isImageMainModel])
+  }, [models, loaded, onMediaChange, mediaSelections, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, storageKey, isImageMainModel, isDirectMediaMainModel, directMediaAvailable])
 
   const handleOpen = useCallback(
     (open: boolean): void => {
@@ -349,7 +373,8 @@ export function ModelPicker({
     { id: 'add', label: '添加模型…', icon: 'plus', onSelect: () => setAdding(true) },
     { id: 'manage', label: '管理模型…', icon: 'settings', onSelect: onManage }
   ]
-  const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectableCount, needsCredential, needsSelection, needsRepairCount })
+  const trigger = modelPickerTrigger(isImageMainModel || isDirectMediaMainModel ? displayedModel : undefined)
+  const hint = modelPickerHint({ loading, loaded, error, missingSelection, modelCount: selectableCount, needsCredential, needsSelection, needsRepairCount, directMediaAvailable, directMediaCandidateCount })
 
   return (
     <>
@@ -361,8 +386,8 @@ export function ModelPicker({
         value={selectedValue}
         options={options}
         triggerLabel={error && !displayedModel ? '模型列表未就绪' : label}
-        triggerIcon={isImageMainModel ? 'image' : undefined}
-        compactTriggerLabel={isImageMainModel ? '出图' : '模型'}
+        triggerIcon={trigger.icon}
+        compactTriggerLabel={trigger.compactLabel}
         title={error && !displayedModel ? '暂时无法读取模型列表' : selectedDescription}
         ariaLabel={ariaLabel}
         placement="up"
@@ -380,7 +405,7 @@ export function ModelPicker({
           onSaved={(model) => {
             if (!active || liveScope.current !== scopeGeneration || source !== getEngineSource()) return
             const kind = modelKindOf(model)
-            if (kind === 'chat' || kind === 'image') {
+            if (kind === 'chat' || kind === 'image' || directMediaAvailable === true && directMediaSlotOf(model) !== null) {
               onChange(selectionValue(model, getModelState().models))
               return
             }

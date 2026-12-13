@@ -7,11 +7,14 @@ import { utilityChat } from '@renderer/core/engine/utility-chat'
 import { consumedSessionResourcePatch, sessionResourceSelection } from '../workspace/resource-selection'
 import { useChat, type ChatAttachment, type ChatMessage, type ChatSendAdmission, type SendOptions } from '@renderer/core/engine/useChat'
 import { attachmentSha256, ChatRequestRejectedError } from '@renderer/core/engine/chat-send-request'
+import { MEDIA_TURN_CONNECTION_CHANGED, readMediaTurnOverrides, type MediaTurnField, type MediaTurnOverrides, type MediaTurnSlot } from '@shared/media-turn-overrides-contract'
+import { MEDIA_TURN_DELEGATES, directMediaFromDraft, editMediaTurnDraft, mediaTurnDraftFromDirectMedia, mediaTurnDraftIssue, mediaTurnOverridesFromDraft, restoreMediaTurnDelegates, retainMediaTurnDelegates, retainMediaTurnPrimary, retainMediaTurnSlot, selectedMediaTurnModels, type MediaTurnDraft } from '@renderer/core/engine/media-turn-draft'
+import { readDirectMedia, type DirectMediaRequest } from '@shared/direct-media-contract'
 import { displayHistoryAttachments } from '@renderer/core/engine/chat-attachments'
 import { extractText, type EngineHistoryRow } from '@renderer/core/engine/chat-history'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
-import { INVALID_IMAGE_EDIT_BASE, imageFeatureUnavailable, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageEngineFeature, type ImageRequestRequirement } from '@shared/model-kind'
+import { INVALID_IMAGE_EDIT_BASE, directMediaSlotOf, imageFeatureUnavailable, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageEngineFeature, type ImageRequestRequirement } from '@shared/model-kind'
 import {
   MEDIA_DELEGATE_ENGINE_FEATURE,
   UnavailableMediaDelegateError,
@@ -31,7 +34,8 @@ import {
   canOfferAudioTtsDelegation,
   canOfferImageDelegation,
   canOfferVideoDelegation,
-  requireImageFeature
+  requireImageFeature,
+  requireMediaTurnOverrides
 } from '@renderer/core/engine/model-settings-request'
 import type { EngineModel } from '@renderer/core/engine/models'
 import { imageRequestRequirement, queueModelSelection, requestModelFields, resolveCatalogModel, resolveSubmissionModel, resolveUtilityChatModel } from '@renderer/core/engine/model-selection'
@@ -121,11 +125,14 @@ import {
   getSessionState,
   removeSessionTask,
   updateSessionDraft,
+  updateSessionMediaTurnDraft,
   updateSessionState,
   useSessionState,
   sessionArtifacts,
   sessionStatus,
   SESSION_TASK_LABEL_COLORS,
+  sameMentions,
+  sameSessionDraftMessageVersion,
   type SessionArtifact,
   type SessionResources,
   type SessionTask,
@@ -420,7 +427,7 @@ export function useSessionController() {
   selectedViewRef.current = selectedView
   const nextTurnQueue = useSessionNextTurnQueue(activeId, epoch, engineReady)
   const restartBlockingRef = useRef(false)
-  const [nextModel, setNextModel] = useState<({ source: string; taskId: string; modelId: string } & ImageRequestRequirement) | null>(null)
+  const [nextModel, setNextModel] = useState<({ source: string; epoch: number; taskId: string; modelId: string } & ImageRequestRequirement) | null>(null)
   const [selectedModel, setSelectedModel] = useState<{ source: string; id: string; selection: SessionModelSelection | null; defaultSelection: SessionDefaultModelSelection | null } | null>(null)
   const storedModelSelection = useMemo(() => activeId ? loadSessionModelSelection(activeId, source) : null, [activeId, source])
   const storedDefaultModelSelection = useMemo(() => activeId ? sessionDefaultModelSelections(source)[activeId] ?? null : null, [activeId, source])
@@ -437,6 +444,10 @@ export function useSessionController() {
     defaultModelId: canonicalModelId(settings.lastModelId)
   }) : activeTask?.modelId ?? state.homeModelId
   const modelId = canonicalModelId(resolvedModelId)
+  const explicitImageModelId = activeId
+    ? modelSelection?.explicitImage && modelSelection.modelId === resolvedModelId ? modelSelection.modelId : undefined
+    : state.homeImageModelChoice
+  const nextModelForView = nextModel?.source === source && nextModel.epoch === epoch && nextModel.taskId === activeId ? nextModel : undefined
   // Work's default follows its configured client model, then the Agent/engine.
   // Keep this explicit empty choice separate from unknown restored run models.
   const requestModelId = useDefaultModelSelection ? defaultModelSelection?.clientDefault ? canonicalModelId(settings.lastModelId) : '' : modelId
@@ -447,6 +458,9 @@ export function useSessionController() {
     sessionModelReady && chat.sessionModel?.runId && !modelId)
   const agentId = activeTask ? activeTask.agentId ?? '' : state.homeAgentId
   const agentIdentity = useSessionAgentIdentity(agentId, engineReady)
+  const defaultModelId = followsEngineDefault ? '' : canonicalModelId(settings.lastModelId || agentIdentity.model)
+  const nextQueueImageModelChoice = nextModelForView ?
+    nextModelForView.requiredModelKind === 'image' ? nextModelForView.modelId : undefined : explicitImageModelId
   const securitySessionId = activeId ?? state.homeSessionId ?? null
   const activeWorkspacePath = activeTask ? activeTask.workspacePath : state.homeWorkspacePath
   const activeWorkspaceKey = activeWorkspacePath ? sessionWorkspacePathKey(activeWorkspacePath) : ''
@@ -454,33 +468,66 @@ export function useSessionController() {
   const currentMediaScopeKey = composerMediaScopeKey(epoch, source, mediaSessionToken, activeWorkspaceKey)
   const [mediaSelectionsByScope, setMediaSelectionsByScope] = useState<Map<string, ComposerMediaSelections>>(() => new Map())
   const mediaSelectionsRef = useRef(mediaSelectionsByScope)
-  mediaSelectionsRef.current = mediaSelectionsByScope
   const updateMediaSelections = useCallback((updater: (previous: Map<string, ComposerMediaSelections>) => Map<string, ComposerMediaSelections>): void => {
-    setMediaSelectionsByScope(previous => {
-      const next = updater(previous)
+    const next = updater(mediaSelectionsRef.current)
+    if (next !== mediaSelectionsRef.current) {
       mediaSelectionsRef.current = next
-      return next
-    })
+      setMediaSelectionsByScope(next)
+    }
   }, [])
-  const mediaDelegates = mediaSelectionsByScope.get(currentMediaScopeKey) ?? {}
-  const setMediaDelegate = useCallback((slot: ComposerMediaDelegateSlot, selection: ComposerMediaSlotSelection): void => {
-    if (epoch !== getEngineSource() || source !== getEngineStorageKey()) return
+  const mediaDelegates = mediaSelectionsByScope.get(currentMediaScopeKey)
+  const mediaModelRevision = useRef(0)
+  const workspaceSelectionRef = useRef<{ source: string; epoch: number; activeId: string | null } | null>(null)
+  const workspaceSelectionRevision = useRef(0)
+  const workspaceRebindRef = useRef<{ source: string; epoch: number; id: string; revision: number } | null>(null)
+  const pendingStart = useRef<{
+    source: string; epoch: number; id: string; text: string; mentions: Mention[]
+    mediaTurnOverrides?: MediaTurnOverrides; mediaTurnDraft?: MediaTurnDraft; directMedia?: DirectMediaRequest
+  } | null>(null)
+  if (pendingStart.current && pendingStart.current.epoch !== epoch) pendingStart.current = null
+  const isCurrentMediaScope = useCallback((): boolean => {
+    if (epoch !== getEngineSource() || source !== getEngineStorageKey() || selectedViewRef.current !== selectedView ||
+      workspaceSelectionRef.current?.epoch === epoch ||
+      workspaceRebindRef.current?.epoch === epoch && workspaceRebindRef.current.id === activeId) return false
     const latest = getSessionState(source)
-    const latestTask = activeId ? latest.tasks.find(item => item.id === activeId) : undefined
-    const wsPath = activeId ? latestTask?.workspacePath : latest.homeWorkspacePath
-    const wsKey = wsPath ? sessionWorkspacePathKey(wsPath) : ''
-    const scope = composerMediaScopeKey(epoch, source, activeId ? `task:${activeId}` : 'home', wsKey)
+    if (latest.activeTaskId !== activeId) return false
+    const task = activeId ? latest.tasks.find(item => item.id === activeId) : undefined
+    if (activeId && (!task || task.archived)) return false
+    const path = task ? task.workspacePath : latest.homeWorkspacePath
+    return (path ? sessionWorkspacePathKey(path) : '') === activeWorkspaceKey
+  }, [activeId, activeWorkspaceKey, epoch, selectedView, source])
+  const rememberDraftMediaDelegates = useCallback((scope: string, draft: MediaTurnDraft | undefined): void => {
+    if (!draft) return
     updateMediaSelections(previous => {
-      const current = previous.get(scope) ?? {}
-      const nextEntry: ComposerMediaSelections = { ...current }
+      const selected = previous.get(scope)
+      const restored = restoreMediaTurnDelegates(selected, draft)
+      return restored && restored !== selected ? new Map(previous).set(scope, restored) : previous
+    })
+  }, [updateMediaSelections])
+  const mediaDraftForWorkspace = useCallback((id: string | null, from: string | null, to: string | null): MediaTurnDraft | undefined => {
+    const draft = getSessionDraft(source, id).mediaTurnDraft
+    const before = from ? sessionWorkspacePathKey(from) : ''
+    const after = to ? sessionWorkspacePathKey(to) : ''
+    if (before === after) return draft
+    const scope = composerMediaScopeKey(epoch, source, id ? `task:${id}` : 'home', after)
+    return retainMediaTurnDelegates(draft, mediaSelectionsRef.current.get(scope))
+  }, [epoch, source])
+  const setMediaDelegate = useCallback((slot: ComposerMediaDelegateSlot, selection: ComposerMediaSlotSelection): void => {
+    if (!isCurrentMediaScope() || activeId && pendingStart.current?.id === activeId) return
+    mediaModelRevision.current++
+    const draft = getSessionDraft(source, activeId).mediaTurnDraft
+    updateSessionMediaTurnDraft(source, activeId, retainMediaTurnSlot(draft, MEDIA_TURN_DELEGATES[slot],
+      selection.kind === 'explicit' ? selection.connectionId : undefined))
+    updateMediaSelections(previous => {
+      const nextEntry: ComposerMediaSelections = { ...previous.get(currentMediaScopeKey) }
       if (selection.kind === 'default') delete nextEntry[slot]
       else nextEntry[slot] = selection
       const next = new Map(previous)
-      if (Object.keys(nextEntry).length === 0) next.delete(scope)
-      else next.set(scope, nextEntry)
+      if (Object.keys(nextEntry).length === 0) next.delete(currentMediaScopeKey)
+      else next.set(currentMediaScopeKey, nextEntry)
       return next
     })
-  }, [activeId, epoch, source, updateMediaSelections])
+  }, [activeId, currentMediaScopeKey, isCurrentMediaScope, source, updateMediaSelections])
   useEffect(() => {
     // Discard in-memory media delegate overrides from previous engine epochs so switching engines/accounts starts clean.
     updateMediaSelections(previous => {
@@ -526,10 +573,8 @@ export function useSessionController() {
     const selection = imageBaseSelectionRef.current
     if (selection?.view === selectedView) finishImageBaseSelection(selection.revision)
   }, [selectedView, finishImageBaseSelection])
-  const workspaceSelectionRef = useRef<{ source: string; epoch: number; activeId: string | null } | null>(null)
   const [workspaceSelection, setWorkspaceSelection] = useState<{ source: string; epoch: number; activeId: string | null } | null>(null)
   const workspaceSendRef = useRef(new Set<string>())
-  const workspaceRebindRef = useRef<{ source: string; epoch: number; id: string; revision: number } | null>(null)
   const [historyAttempt, setHistoryAttempt] = useState(0)
   const forceHistoryAttemptRef = useRef(0)
   const triggerForceHistory = useCallback((): void => {
@@ -545,7 +590,6 @@ export function useSessionController() {
   const observedRunningRecommendationsRef = useRef(new Set<string>())
   const messageActionRef = useRef<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
   const [messageAction, setMessageAction] = useState<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
-  const pendingStart = useRef<{ source: string; id: string; text: string; mentions: Mention[] } | null>(null)
   const sendIntentsRef = useRef(new Map<string, number>())
   const cancelledStartsRef = useRef(new Map<string, number>())
   const submitted = useRef(
@@ -707,9 +751,14 @@ export function useSessionController() {
   }, [engineReady, epoch, source, updateTask])
 
   const optionsFor = useCallback(
-    async (task: SessionTask, { queueModel, requiredModelKind, requiredImageHostModel, activeRun = false }: { queueModel?: string; activeRun?: boolean } & ImageRequestRequirement = {}): Promise<SendOptions> => {
+    async (task: SessionTask, { queueModel, requiredModelKind, requiredImageHostModel, activeRun = false, mediaTurnOverrides, directMedia, mediaTurnDraft }: {
+      queueModel?: string; activeRun?: boolean; mediaTurnOverrides?: MediaTurnOverrides
+      directMedia?: DirectMediaRequest; mediaTurnDraft?: MediaTurnDraft
+    } & ImageRequestRequirement = {}): Promise<SendOptions> => {
       assertEngineSource(epoch)
-      // The first turn may be submitted before the catalog startup request finishes, without ever opening Settings.
+      const taskMediaScope = composerMediaScopeKey(epoch, source, `task:${task.id}`,
+        task.workspacePath ? sessionWorkspacePathKey(task.workspacePath) : '')
+      const taskMediaSelections = restoreMediaTurnDelegates(mediaSelectionsRef.current.get(taskMediaScope), mediaTurnOverrides)
       const before = getModelState()
       if (!activeRun && (!before.loaded || before.error)) await refreshModels()
       assertEngineSource(epoch)
@@ -717,24 +766,43 @@ export function useSessionController() {
       const active = task.id === activeId && sessionModelReady
       const explicit = queueModel ?? (active ? resolvedModelId : task.modelId)
       const inherited = queueModel !== undefined ? '' : active ? requestModelId : settings.lastModelId
-      // Answering an already-admitted run does not select a new model. All new
-      // turns check the current catalog before binding a workspace or saving a queue entry.
+      const savedDirectSelection = active ? modelSelection : loadSessionModelSelection(task.id, source)
+      const allowDirectMedia = Boolean(directMedia || (queueModel !== undefined
+        ? queueModel && (nextModelForView?.modelId === queueModel ||
+          !nextModelForView && savedDirectSelection?.explicitDirectMedia && savedDirectSelection.modelId === queueModel)
+        : savedDirectSelection?.explicitDirectMedia && savedDirectSelection.modelId === explicit))
+      // A frozen retry carries its own authorization; all other direct turns
+      // require the current explicit picker choice, never just a media model kind.
       const reference = activeRun ? resolveCatalogModel(catalog, explicit || inherited)
-        : resolveSubmissionModel(catalog, explicit, inherited, requiredModelKind, requiredImageHostModel)
+        : resolveSubmissionModel(catalog, explicit, inherited, requiredModelKind, requiredImageHostModel,
+          { directMedia: allowDirectMedia })
+      const route = requestModelFields(reference)
+      const referenceDirect = 'directMedia' in reference ? readDirectMedia(reference.directMedia) : undefined
+      const mediaConfig = reference.model?.mediaConfig
+      if (directMedia) {
+        if (!referenceDirect || !allowDirectMedia || referenceDirect.connectionId !== directMedia.connectionId ||
+          referenceDirect.slot !== directMedia.slot || referenceDirect.operation !== directMedia.operation)
+          throw new Error('直接媒体模型连接与主模型不一致，请重新选择。')
+      }
+      const frozenDirect = directMedia ? readDirectMedia(directMedia, {
+        ...route, expectedModel: route.model, expectedModelRef: route.modelRef,
+        mediaConfig: mediaConfig && 'operation' in mediaConfig ? mediaConfig : undefined
+      }) : referenceDirect ? readDirectMedia(directMediaFromDraft(mediaTurnDraft, referenceDirect), {
+        ...route, mediaConfig: mediaConfig && 'operation' in mediaConfig ? mediaConfig : undefined
+      }) : undefined
       const canCallTools = reference.model?.resolvedCapabilities?.toolCalling ?? reference.model?.capabilities?.toolCalling
       const isImageMainModel = reference.model?.modelKind === 'image'
-      const canDelegateMedia = !activeRun && !isImageMainModel && canCallTools !== false
+      const isDirectMediaMainModel = Boolean(frozenDirect)
+      if (mediaTurnOverrides && !frozenDirect) {
+        const imageChoice = queueModel !== undefined ? requiredModelKind === 'image' && queueModel : explicitImageModelId
+        if (mediaTurnOverrides.image && imageChoice !== mediaTurnOverrides.image.connectionId) throw new Error(MEDIA_TURN_CONNECTION_CHANGED)
+        await requireMediaTurnOverrides(epoch)
+      }
+      const canDelegateMedia = !activeRun && !isImageMainModel && !isDirectMediaMainModel && canCallTools !== false
       const imageCandidate = canDelegateMedia
         ? resolveImageDelegate({ imageDelegates: settings.imageDelegates }, source, catalog.models) : undefined
       const sttCandidate = canDelegateMedia
         ? resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: settings.audioTranscriptionDelegates }, source, catalog.models) : undefined
-      const taskMediaScope = composerMediaScopeKey(
-        epoch,
-        source,
-        `task:${task.id}`,
-        task.workspacePath ? sessionWorkspacePathKey(task.workspacePath) : ''
-      )
-      const taskMediaSelections = mediaSelectionsRef.current.get(taskMediaScope)
       const mediaSettings = {
         videoDelegates: settings.videoDelegates,
         audioTtsDelegates: settings.audioTtsDelegates,
@@ -750,6 +818,7 @@ export function useSessionController() {
               source,
               catalog,
               isImageMainModel,
+              isDirectMediaMainModel,
               canCallTools
             })
       const videoCandidate = resolveSlotCandidate('video')
@@ -785,29 +854,37 @@ export function useSessionController() {
         sttCandidate ? canOfferAudioTranscriptionDelegation(epoch).then(ok => ok ? sttCandidate : undefined) : Promise.resolve(undefined),
         checkMediaCandidate('audio-music', musicCandidate, canOfferAudioMusicDelegation)
       ])
-      return {
-        sessionId: task.id,
+      const routing = {
         ...(delegate ? { imageGenerationModelRef: delegate.id } : {}),
         ...(videoDelegate ? { videoGenerationModelRef: videoDelegate.id } : {}),
         ...(ttsDelegate ? { audioTtsModelRef: ttsDelegate.id } : {}),
         ...(sttDelegate ? { audioTranscriptionModelRef: sttDelegate.id } : {}),
         ...(musicDelegate ? { audioMusicModelRef: musicDelegate.id } : {}),
-        ...(activeRun && !reference.model ? {} : requestModelFields(reference)),
+        ...(activeRun && !reference.model ? {} : route)
+      }
+      const overrides = frozenDirect ? undefined : readMediaTurnOverrides(mediaTurnOverrides, routing)
+      return {
+        sessionId: task.id,
+        ...routing,
+        ...(frozenDirect ? { directMedia: frozenDirect } : {}),
+        ...(overrides ? { mediaTurnOverrides: overrides } : {}),
         workspacePaths: task.workspacePath ? [task.workspacePath] : undefined,
-        attachments: task.attachments,
-        thinkingMode: requestedThinkingMode(thinkingFor(task.id)),
-        subagentModel: settings.subagentModelId || undefined,
-        utilityModel: settings.utilityModelId || undefined,
-        agentId: task.agentId || undefined,
-        skills: sessionResourceSelection(task.resources, 'skills'),
-        mcpServers: sessionResourceSelection(task.resources, 'mcpServers'),
-        knowledgeBases: sessionResourceSelection(task.resources, 'knowledgeBases'),
-        toolkits: task.resources?.toolkits
+        attachments: frozenDirect ? [] : task.attachments,
+        ...(frozenDirect ? {} : {
+          thinkingMode: requestedThinkingMode(thinkingFor(task.id)),
+          subagentModel: settings.subagentModelId || undefined,
+          utilityModel: settings.utilityModelId || undefined,
+          agentId: task.agentId || undefined,
+          skills: sessionResourceSelection(task.resources, 'skills'),
+          mcpServers: sessionResourceSelection(task.resources, 'mcpServers'),
+          knowledgeBases: sessionResourceSelection(task.resources, 'knowledgeBases'),
+          toolkits: task.resources?.toolkits
+        })
         // The engine resolves global preferences and this session's override at
         // admission. A cached legacy scope must not overwrite those settings.
       }
     },
-    [source, epoch, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, settings.imageDelegates, settings.videoDelegates, settings.audioTtsDelegates, settings.audioTranscriptionDelegates, settings.audioMusicDelegates, activeId, sessionModelReady, resolvedModelId, requestModelId]
+    [source, epoch, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, settings.imageDelegates, settings.videoDelegates, settings.audioTtsDelegates, settings.audioTranscriptionDelegates, settings.audioMusicDelegates, activeId, sessionModelReady, resolvedModelId, requestModelId, explicitImageModelId]
   )
 
   /**
@@ -831,22 +908,36 @@ export function useSessionController() {
     assertEngineSource(epoch)
     const task = getSessionState(source).tasks.find(item => item.id === activeId)
     if (task) assertTaskNotArchived(source, task.id)
-    if (!task || preparing || restartBlockingRef.current || uploadCountRef.current > 0 || !isHistoryReady(task.id)) throw new Error('任务或附件尚未就绪，草稿已保留')
-    const queuedModel = nextModel?.source === source && nextModel.taskId === task.id ? nextModel : undefined
+    if (!task || !isCurrentMediaScope() || preparing || restartBlockingRef.current || uploadCountRef.current > 0 || !isHistoryReady(task.id)) throw new Error('任务或附件尚未就绪，草稿已保留')
+    const queuedModel = nextModelForView
+    const modelRevision = mediaModelRevision.current
     const originalDraft = getSessionDraft(source, task.id), pendingAttachments = task.attachments
     const base = originalDraft.imageEditBase, baseRevision = imageBaseRevision.current
+    const mediaTurnOverrides = mediaTurnOverridesFromDraft(originalDraft.mediaTurnDraft)
+    const matchesOriginalMessage = text === originalDraft.text && sameMentions(mentions, originalDraft.mentions)
+    if (mediaTurnOverrides && !matchesOriginalMessage)
+      throw new Error('草稿已变化，请核对本轮参数后重新排队。')
+    const workspaceRevision = workspaceSelectionRevision.current
     const { attachments: sentAttachments, mentions: sentMentions } = freezeDraftAttachmentReferences(pendingAttachments, task.sources, mentions, base)
-    const options = await optionsFor(task, { queueModel: queuedModel?.modelId, requiredModelKind: queuedModel?.requiredModelKind, requiredImageHostModel: queuedModel?.requiredImageHostModel })
+    const options = await optionsFor(task, { queueModel: queuedModel?.modelId ?? resolvedModelId, requiredModelKind: queuedModel?.requiredModelKind,
+      requiredImageHostModel: queuedModel?.requiredImageHostModel, mediaTurnOverrides, mediaTurnDraft: originalDraft.mediaTurnDraft })
     if (base) {
       requireImageEditBaseRoute(options.requiredModelKind, options.imageGenerationModelRef)
       await requireImageFeature('imageEditBase', epoch)
     }
     assertEngineSource(epoch)
-    const latest = getSessionState(source)
-    if (selectedViewRef.current !== selectedView || latest.activeTaskId !== task.id) throw new Error('会话已切换，消息尚未排队。')
-    if (uploadCountRef.current || workspaceSelectionRef.current?.epoch === epoch || imageBaseRevision.current !== baseRevision ||
-      getSessionDraft(source, task.id) !== originalDraft || latest.tasks.find(item => item.id === task.id)?.attachments !== pendingAttachments)
-      throw new Error('草稿或附件已变化，消息尚未排队。')
+    const assertDraftCurrent = (): void => {
+      assertEngineSource(epoch)
+      const latest = getSessionState(source)
+      if (selectedViewRef.current !== selectedView || latest.activeTaskId !== task.id) throw new Error('会话已切换，消息尚未排队。')
+      const latestTask = latest.tasks.find(item => item.id === task.id)
+      if (!isCurrentMediaScope() || uploadCountRef.current || workspaceSelectionRevision.current !== workspaceRevision ||
+        mediaModelRevision.current !== modelRevision || imageBaseRevision.current !== baseRevision ||
+        getSessionDraft(source, task.id) !== originalDraft || latestTask?.attachments !== pendingAttachments)
+        throw new Error('草稿、模型、工作区或附件已变化，消息尚未排队。')
+    }
+    assertDraftCurrent()
+    if (options.directMedia && (mentions.length || sentAttachments.length)) throw new Error('直接媒体不能混用引用或附件。')
     const resources = (ids: string[] | undefined): SessionQueueDraft['resources']['skills'] => ids === undefined ? { kind: 'inherit' }
       : ids.length ? { kind: 'override', ids: [...ids] } : { kind: 'none' }
     if (sentAttachments.some(file => file.material !== undefined)) {
@@ -870,12 +961,7 @@ export function useSessionController() {
         sentAttachments,
         epoch
       )
-      assertEngineSource(epoch)
-      const rechecked = getSessionState(source)
-      if (selectedViewRef.current !== selectedView || rechecked.activeTaskId !== task.id) throw new Error('会话已切换，消息尚未排队。')
-      if (uploadCountRef.current || workspaceSelectionRef.current?.epoch === epoch || imageBaseRevision.current !== baseRevision ||
-        getSessionDraft(source, task.id) !== originalDraft || rechecked.tasks.find(item => item.id === task.id)?.attachments !== pendingAttachments)
-        throw new Error('草稿或附件已变化，消息尚未排队。')
+      assertDraftCurrent()
     }
     const submission: SessionQueueDraft = {
       draft: queuedDraft(text, sentMentions, draftRevision),
@@ -888,6 +974,8 @@ export function useSessionController() {
       ...(options.audioTtsModelRef ? { audioTtsModelRef: options.audioTtsModelRef } : {}),
       ...(options.audioTranscriptionModelRef ? { audioTranscriptionModelRef: options.audioTranscriptionModelRef } : {}),
       ...(options.audioMusicModelRef ? { audioMusicModelRef: options.audioMusicModelRef } : {}),
+      ...(options.mediaTurnOverrides ? { mediaTurnOverrides: structuredClone(options.mediaTurnOverrides) } : {}),
+      ...(options.directMedia ? { directMedia: structuredClone(options.directMedia) } : {}),
       ...(base ? { imageEditBase: base } : {}),
       ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}), ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
       attachments: sentAttachments.map(file => ({ path: file.path, name: file.name, type: file.type, size: file.size,
@@ -901,13 +989,16 @@ export function useSessionController() {
     observedRunningRecommendationsRef.current.add(nextStepScopeKey(source, task.id, epoch))
     if (epoch !== getEngineSource()) return
     // An ACK belongs to the captured draft. Later typing, navigation and new uploads win over cleanup.
-    const after = getSessionState(source)
-    const clearDraft = selectedViewRef.current === selectedView && after.activeTaskId === task.id && !uploadCountRef.current &&
-      imageBaseRevision.current === baseRevision && getSessionDraft(source, task.id) === originalDraft &&
+    const after = getSessionState(source), currentDraft = getSessionDraft(source, task.id)
+    const clearDraft = matchesOriginalMessage && selectedViewRef.current === selectedView && after.activeTaskId === task.id && !uploadCountRef.current &&
+      imageBaseRevision.current === baseRevision && sameSessionDraftMessageVersion(currentDraft, originalDraft) &&
       after.tasks.find(item => item.id === task.id)?.attachments === pendingAttachments
+    const clearMedia = (options.mediaTurnOverrides || options.directMedia) && currentDraft.mediaTurnDraft === originalDraft.mediaTurnDraft
+    if (clearMedia) rememberDraftMediaDelegates(currentMediaScopeKey, originalDraft.mediaTurnDraft)
     updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(item => item.id === task.id
       ? { ...item,
         materialReceipts: mergeTaskMaterialReceipts(item.materialReceipts, sentAttachments),
+        ...(clearMedia ? { mediaTurnDraft: undefined } : {}),
         ...(clearDraft ? { draft: '', mentions: [], imageEditBase: undefined,
         resources: withDraftResourcePatch(item.resources, consumedSessionResourcePatch(item.resources, originalDraft, options)) } : {}),
         attachments: draftAttachmentsAfterSubmission(item.attachments, pendingAttachments, clearDraft), updatedAt: Date.now() } : item) }))
@@ -952,7 +1043,7 @@ export function useSessionController() {
   }, [epoch, source, updateTask, settings.lastModelId, agentIdentity.model])
 
   const sendTask = useCallback(
-    async (task: SessionTask, text: string, mentions: Mention[] = task.mentions ?? [], mode: 'composer' | 'follow-up' | 'replay' = 'composer', collaborators?: AgentCollaborator[]): Promise<void> => {
+    async (task: SessionTask, text: string, mentions: Mention[] = task.mentions ?? [], mode: 'composer' | 'follow-up' | 'replay' = 'composer', collaborators?: AgentCollaborator[], initialMedia?: { overrides?: MediaTurnOverrides; draft?: MediaTurnDraft; direct?: DirectMediaRequest }): Promise<void> => {
       assertEngineSource(epoch)
       assertTaskNotArchived(source, task.id)
       if (workspaceSelectionRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后发送。')
@@ -972,17 +1063,29 @@ export function useSessionController() {
       cancelledStartsRef.current.delete(startKey)
       let selectedOptions: SendOptions
       const originalDraft = getSessionDraft(source, task.id)
+      const mediaTurnOverrides = mode !== 'composer' ? undefined : initialMedia
+        ? initialMedia.overrides : mediaTurnOverridesFromDraft(originalDraft.mediaTurnDraft)
+      const initialDirect = mode === 'composer' ? initialMedia?.direct : undefined
+      const mediaTurnDraft = mode === 'composer' && !initialDirect ? originalDraft.mediaTurnDraft : undefined
+      const matchesOriginalMessage = text === originalDraft.text && sameMentions(mentions, originalDraft.mentions)
+      if (initialMedia && initialMedia.draft !== originalDraft.mediaTurnDraft || (mediaTurnOverrides || initialDirect) && !matchesOriginalMessage)
+        throw new Error('草稿已变化，请核对本轮参数后重新发送。')
       const base = mode === 'composer' ? originalDraft.imageEditBase : undefined
-      const baseRevision = imageBaseRevision.current
+      const baseRevision = imageBaseRevision.current, workspaceRevision = workspaceSelectionRevision.current
+      const modelRevision = mediaModelRevision.current
+      const taskMediaScope = composerMediaScopeKey(epoch, source, `task:${task.id}`,
+        task.workspacePath ? sessionWorkspacePathKey(task.workspacePath) : '')
       const assertBaseCurrent = (): void => {
         if (mode !== 'composer') return
         const state = getSessionState(source)
         const latest = state.tasks.find(item => item.id === task.id)
         const draft = getSessionDraft(source, task.id)
         if (imageBaseRevision.current !== baseRevision || !sameImageEditBase(draft.imageEditBase, base) ||
-          base && (uploadCountRef.current > 0 || selectedViewRef.current !== selectedView || state.activeTaskId !== task.id ||
-            latest?.attachments !== task.attachments || draft !== originalDraft))
-          throw new Error('草稿或底图已变化，消息尚未发送。')
+          draft.mediaTurnDraft !== originalDraft.mediaTurnDraft ||
+          (base || mediaTurnOverrides || initialDirect) && (!isCurrentMediaScope() || uploadCountRef.current > 0 ||
+            latest?.attachments !== task.attachments || draft !== originalDraft ||
+            workspaceSelectionRevision.current !== workspaceRevision || mediaModelRevision.current !== modelRevision))
+          throw new Error('草稿、模型、工作区或附件已变化，消息尚未发送。')
       }
       const { attachments: sentAttachments, mentions: sentMentions } = mode === 'follow-up'
         ? { attachments: [], mentions }
@@ -999,7 +1102,9 @@ export function useSessionController() {
       let sendOptions: SendOptions
       try {
         if (workspaceRebindRef.current?.epoch === epoch && workspaceRebindRef.current.id === task.id) throw new Error('工作区正在切换，请稍后发送。')
-        selectedOptions = await optionsFor(task)
+        selectedOptions = await optionsFor(task, { mediaTurnOverrides, mediaTurnDraft, directMedia: initialDirect })
+        if (selectedOptions.directMedia && (mentions.length || sentAttachments.length || base || collaborators?.length))
+          throw new ChatRequestRejectedError('直接媒体不能混用引用、附件、底图或 Agent。')
         if (base) {
           requireImageEditBaseRoute(selectedOptions.requiredModelKind, selectedOptions.imageGenerationModelRef)
           await requireImageFeature('imageEditBase', epoch)
@@ -1075,11 +1180,13 @@ export function useSessionController() {
           if (epoch !== getEngineSource()) return
           // A rejected request keeps its complete draft. Admission consumes only
           // the captured message; later edits and selections belong to the user.
-          const current = getSessionState(source)
-          const clearDraft = !preserveDraft && selectedViewRef.current === selectedView &&
+          const current = getSessionState(source), currentDraft = getSessionDraft(source, task.id)
+          const clearDraft = !preserveDraft && matchesOriginalMessage && selectedViewRef.current === selectedView &&
             current.activeTaskId === task.id && imageBaseRevision.current === baseRevision && !uploadCountRef.current &&
-            getSessionDraft(source, task.id) === originalDraft && current.tasks.find(item => item.id === task.id)?.attachments === task.attachments
-          if (!clearDraft && !hasMaterial) return
+            sameSessionDraftMessageVersion(currentDraft, originalDraft) && current.tasks.find(item => item.id === task.id)?.attachments === task.attachments
+          const clearMedia = (sendOptions.mediaTurnOverrides || sendOptions.directMedia) && currentDraft.mediaTurnDraft === originalDraft.mediaTurnDraft
+          if (!clearDraft && !clearMedia && !hasMaterial) return
+          if (clearMedia) rememberDraftMediaDelegates(taskMediaScope, originalDraft.mediaTurnDraft)
           updateSessionState(source, (previous) => ({
             ...previous,
             tasks: previous.tasks.map((item) =>
@@ -1087,6 +1194,7 @@ export function useSessionController() {
                 ? {
                     ...item,
                     materialReceipts: mergeTaskMaterialReceipts(item.materialReceipts, sentAttachments),
+                    ...(clearMedia ? { mediaTurnDraft: undefined } : {}),
                     ...(clearDraft ? {
                       draft: '',
                       mentions: [],
@@ -1133,10 +1241,11 @@ export function useSessionController() {
         if (preserveDraft) throw cause
       }
     },
-    [epoch, bindSessionWorkspace, chatSend, chat.sessionModel, hasSessionWork, nameAdmittedTask, optionsFor, optionsWithWorkspaceBinding, updateTask, source, selectedView]
+    [epoch, bindSessionWorkspace, chatSend, chat.sessionModel, hasSessionWork, isCurrentMediaScope, nameAdmittedTask, optionsFor,
+      optionsWithWorkspaceBinding, rememberDraftMediaDelegates, updateTask, source, selectedView]
   )
   const sendTaskRef = useRef(sendTask)
-  useEffect(() => {
+  useLayoutEffect(() => {
     sendTaskRef.current = sendTask
   }, [sendTask])
 
@@ -1152,9 +1261,17 @@ export function useSessionController() {
       if (!alive || epoch !== getEngineSource()) return
       if (!isHistoryReady(activeId)) return
       const start = pendingStart.current
-      if (start?.source === source && start.id === activeId) {
+      if (start?.source === source && start.epoch === epoch && start.id === activeId) {
         const task = getSessionState(source).tasks.find((item) => item.id === activeId)
-        if (task) await sendTaskRef.current(task, start.text, start.mentions)
+        try {
+          if (task) await sendTaskRef.current(task, start.text, start.mentions, 'composer', undefined,
+            { overrides: start.mediaTurnOverrides, draft: start.mediaTurnDraft, direct: start.directMedia })
+        } finally {
+          if (pendingStart.current === start) {
+            pendingStart.current = null
+            if (alive && epoch === getEngineSource()) setError(previous => previous ?? '首条消息未能发送，草稿已保留。')
+          }
+        }
       }
     }
 
@@ -1426,19 +1543,51 @@ export function useSessionController() {
         setError('资料仍在上传，请完成后再新建任务。')
         return
       }
+      assertEngineSource(epoch)
       const current = getSessionState(source)
       const fromHome = text !== undefined
+      const originalDraft = getSessionDraft(source, null)
+      const workspaceRevision = workspaceSelectionRevision.current
+      const modelRevision = mediaModelRevision.current
       const targetWorkspacePath = projectPath ?? current.homeWorkspacePath
       const homeWorkspaceKey = current.homeWorkspacePath ? sessionWorkspacePathKey(current.homeWorkspacePath) : ''
       const targetWorkspaceKey = targetWorkspacePath ? sessionWorkspacePathKey(targetWorkspacePath) : ''
       const homeMediaScope = composerMediaScopeKey(epoch, source, 'home', homeWorkspaceKey)
+      const selectedHomeMedia = mediaSelectionsRef.current.get(homeMediaScope)
+      const mediaTurnDraft = fromHome ? originalDraft.mediaTurnDraft : undefined
       const homeMediaSelections = fromHome && homeWorkspaceKey === targetWorkspaceKey
-        ? mediaSelectionsRef.current.get(homeMediaScope)
-        : undefined
+        ? restoreMediaTurnDelegates(selectedHomeMedia, mediaTurnDraft) : undefined
       const catalog = getModelState()
-      const submissionReference = fromHome ? resolveSubmissionModel(catalog, current.homeModelId, settings.lastModelId) : undefined
+      const homeDirect = fromHome && current.homeDirectMediaChoice === current.homeModelId
+      const submissionReference = fromHome ? resolveSubmissionModel(catalog, current.homeModelId, settings.lastModelId,
+        undefined, undefined, { directMedia: homeDirect }) : undefined
+      const submissionDirect = submissionReference && 'directMedia' in submissionReference
+        ? readDirectMedia(submissionReference.directMedia) : undefined
+      const directMedia = homeDirect && submissionDirect
+        ? directMediaFromDraft(mediaTurnDraft, submissionDirect) : undefined
+      const mediaTurnOverrides = directMedia ? undefined : mediaTurnOverridesFromDraft(mediaTurnDraft)
+      if (directMedia) {
+        if (text !== originalDraft.text || !sameMentions(mentions, originalDraft.mentions) || homeWorkspaceKey !== targetWorkspaceKey)
+          throw new Error('首页草稿或工作区已变化，请核对本轮参数后重新发送。')
+        if (mentions.length || current.homeAgentId || draftAttachments(current.homeAttachments, current.homeSources, mentions).length)
+          throw new Error('直接媒体不能混用引用、附件或 Agent。')
+        if (Object.values(current.homeResources).some(resources => resources.length))
+          throw new Error('直接媒体不能混用工具包、技能、MCP 或知识库。')
+        const models = selectedMediaTurnModels(catalog, submissionReference?.value ?? '', undefined, homeMediaSelections)
+        const issue = mediaTurnDraftIssue(mediaTurnDraft, models, true)
+        if (issue) throw new Error(issue)
+      }
+      if (mediaTurnOverrides) {
+        if (text !== originalDraft.text || !sameMentions(mentions, originalDraft.mentions) || homeWorkspaceKey !== targetWorkspaceKey)
+          throw new Error('首页草稿或工作区已变化，请核对本轮参数后重新发送。')
+        const models = selectedMediaTurnModels(catalog, submissionReference?.value ?? '', current.homeImageModelChoice, homeMediaSelections)
+        const issue = mediaTurnDraftIssue(mediaTurnDraft, models)
+        if (issue) throw new Error(issue)
+        await requireMediaTurnOverrides(epoch)
+      }
       if (fromHome && homeMediaSelections && catalog.loaded) {
         const isImageMainModel = submissionReference?.model?.modelKind === 'image'
+        const isDirectMediaMainModel = Boolean(directMedia)
         const canCallTools = submissionReference?.model?.resolvedCapabilities?.toolCalling ?? submissionReference?.model?.capabilities?.toolCalling
         const mediaSettings = {
           videoDelegates: settings.videoDelegates,
@@ -1454,6 +1603,7 @@ export function useSessionController() {
             source,
             catalog,
             isImageMainModel,
+            isDirectMediaMainModel,
             canCallTools
           })
           if (candidate.mode === 'explicit') explicitSlots.push(slot)
@@ -1470,12 +1620,23 @@ export function useSessionController() {
             throw cause
           }
         }))
-        assertEngineSource(epoch)
+      }
+      assertEngineSource(epoch)
+      const latest = getSessionState(source)
+      if (fromHome && (selectedViewRef.current !== selectedView || latest.activeTaskId !== null ||
+        workspaceSelectionRef.current?.epoch === epoch || workspaceSelectionRevision.current !== workspaceRevision ||
+        latest.homeWorkspacePath !== current.homeWorkspacePath || latest.homeModelId !== current.homeModelId ||
+        latest.homeImageModelChoice !== current.homeImageModelChoice || latest.homeDirectMediaChoice !== current.homeDirectMediaChoice || latest.homeAgentId !== current.homeAgentId ||
+        current.homeSessionId && latest.homeSessionId !== current.homeSessionId ||
+        latest.homeAttachments !== current.homeAttachments || latest.homeSources !== current.homeSources ||
+        latest.homeResources !== current.homeResources || uploadCountRef.current || getSessionDraft(source, null) !== originalDraft ||
+        mediaModelRevision.current !== modelRevision || mediaSelectionsRef.current.get(homeMediaScope) !== selectedHomeMedia)) {
+        throw new Error('首页草稿、模型或工作区已变化，消息尚未发送。')
       }
       const initialModel = fromHome ? submissionReference!.value
         : current.homeModelId || canonicalModelId(settings.lastModelId)
       const draft = text ?? ''
-      const id = (fromHome ? current.homeSessionId : draftId) ?? 'work-' + crypto.randomUUID()
+      const id = (fromHome ? latest.homeSessionId : draftId) ?? 'work-' + crypto.randomUUID()
       const now = Date.now()
       const task: SessionTask = {
         id,
@@ -1496,29 +1657,37 @@ export function useSessionController() {
         archived: false
       }
       if (fromHome) {
+        task.mediaTurnDraft = mediaTurnDraft
         const taskMediaScope = composerMediaScopeKey(epoch, source, `task:${id}`, targetWorkspaceKey)
         updateMediaSelections(previous => {
-          if (!previous.has(homeMediaScope)) return previous
+          if (!previous.has(homeMediaScope) && !homeMediaSelections) return previous
           const next = new Map(previous)
-          const handedOff = next.get(homeMediaScope)
           next.delete(homeMediaScope)
-          if (handedOff && homeWorkspaceKey === targetWorkspaceKey && Object.keys(handedOff).length > 0) {
-            next.set(taskMediaScope, handedOff)
-          }
+          if (homeMediaSelections) next.set(taskMediaScope, homeMediaSelections)
           return next
         })
+        if (directMedia) {
+          const selection: SessionModelSelection = { modelId: initialModel, explicitDirectMedia: true }
+          saveSessionModelSelection(id, selection, source)
+          setSelectedModel({ source, id, selection, defaultSelection: null })
+        } else if (current.homeImageModelChoice === initialModel && submissionReference?.model?.modelKind === 'image') {
+          const selection: SessionModelSelection = { modelId: initialModel, explicitImage: true }
+          saveSessionModelSelection(id, selection, source)
+          setSelectedModel({ source, id, selection, defaultSelection: null })
+        }
+        if (hasNonResourceContent({ text: draft, mentions }) || draftAttachments(task.attachments, task.sources, mentions).length)
+          pendingStart.current = { source, epoch, id, text: draft, mentions, mediaTurnOverrides, mediaTurnDraft, directMedia }
       }
-      if (fromHome && (hasNonResourceContent({ text: draft, mentions }) || draftAttachments(task.attachments, task.sources, mentions).length))
-        pendingStart.current = { source, id, text: draft, mentions }
       updateSessionState(source, (previous) => ({
         ...previous,
         tasks: [task, ...previous.tasks],
         activeTaskId: id,
-        ...(fromHome ? { homeDraft: '', homeAttachments: [], homeSources: [], homeSessionId: null, homeAgentId: '', homeMentions: [], homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] } } : {})
+        ...(fromHome ? { homeDraft: '', homeAttachments: [], homeSources: [], homeSessionId: null, homeAgentId: '', homeMentions: [],
+          homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] }, homeMediaTurnDraft: undefined, homeImageModelChoice: undefined, homeDirectMediaChoice: undefined } : {})
       }))
       return id
     },
-    [source, epoch, settings.lastModelId, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, canonicalModelId, updateMediaSelections]
+    [source, epoch, selectedView, settings.lastModelId, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, canonicalModelId, updateMediaSelections]
   )
 
   const moveTaskWorkspace = useCallback(async (id: string, root: string): Promise<void> => {
@@ -1542,6 +1711,7 @@ export function useSessionController() {
     const revision = (taskRevisionsRef.current.get(id) ?? 0) + 1
     taskRevisionsRef.current.set(id, revision)
     const operation = { source, epoch, id, revision }
+    if (activeId === id) workspaceSelectionRevision.current++
     workspaceRebindRef.current = operation
     try {
       await assertSessionNextTurnQueueIdle(id, epoch)
@@ -1563,7 +1733,9 @@ export function useSessionController() {
       if (isRemoteEngine() && !binding.epoch) throw new Error('引擎未提供工作区绑定版本，请升级引擎后重试。')
       invalidateSessionFileTarget(id)
       sessionViewCache.invalidate(epoch, source, id)
-      updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(item => item.id === id && item.workspacePath === task.workspacePath ? { ...item, workspacePath: binding.root } : item) }))
+      const mediaTurnDraft = mediaDraftForWorkspace(id, task.workspacePath, binding.root)
+      updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(item => item.id === id && item.workspacePath === task.workspacePath
+        ? { ...item, workspacePath: binding.root, mediaTurnDraft } : item) }))
       rememberSessionWorkspace(source, binding.root)
       setError(null)
       if (getSessionState(source).activeTaskId === id) {
@@ -1573,7 +1745,7 @@ export function useSessionController() {
     } finally {
       if (workspaceRebindRef.current === operation) workspaceRebindRef.current = null
     }
-  }, [activeId, epoch, hasSessionWork, isHistoryReady, pending.length, restartPending, restored, resumeStream, source, triggerForceHistory])
+  }, [activeId, epoch, hasSessionWork, isHistoryReady, mediaDraftForWorkspace, pending.length, restartPending, restored, resumeStream, source, triggerForceHistory])
 
   const createWorkspaceTask = useCallback(async (path: string, isCurrentView: () => boolean): Promise<string | undefined> => {
     const assertCurrent = (): void => {
@@ -1789,7 +1961,7 @@ export function useSessionController() {
       const deletedScope = nextStepScopeKey(source, id, epoch)
       observedRunningRecommendationsRef.current.delete(deletedScope)
       invalidateNextStepRecommendations(deletedScope)
-      try { forgetCanvasBoard(localStorage, source, id) } catch { /* task deletion is authoritative; storage may be unavailable */ }
+      try { forgetCanvasBoard(localStorage, source, id, window.aether.canvasBoard) } catch { /* task deletion is authoritative; storage may be unavailable */ }
       forgetSessionTaskPreferences(id, source)
       if (submitted.current.get(id)?.source === source) submitted.current.delete(id)
       recoveredSources.current.delete(`${source}\0${epoch}\0${id}`)
@@ -1940,21 +2112,34 @@ export function useSessionController() {
     if (!addMentions([mention])) throw new Error('当前对话已切换，请在需要引用的对话中重新添加。')
   }, [source, addMentions])
   const setModel = useCallback(
-    (next: string): void => {
-      if (epoch !== getEngineSource()) return
-      if (activeTask && ['running', 'waiting'].includes(activeTask.status)) return
+    (next: string, fromPicker = true): void => {
+      if (!isCurrentMediaScope()) return
+      const currentTask = activeId && getSessionState(source).tasks.find(task => task.id === activeId)
+      if (currentTask && (['running', 'waiting'].includes(currentTask.status) || preparing || !sessionModelReady)) return
+      const catalog = getModelState()
+      const chosen = resolveCatalogModel(catalog, next)
+      const canonical = chosen.value || next
+      const explicitImage = chosen.model?.modelKind === 'image' && (fromPicker || chosen.model.id === explicitImageModelId) ? chosen.model.id : undefined
+      const explicitDirectMedia = fromPicker && chosen.model?.id === canonical && directMediaSlotOf(chosen.model) ? true as const : undefined
+      const draft = getSessionDraft(source, activeId).mediaTurnDraft
+      rememberDraftMediaDelegates(currentMediaScopeKey, draft)
+      const primary = chosen.model ?? (!canonical ? resolveCatalogModel(catalog, defaultModelId).model : undefined)
+      const retained = retainMediaTurnPrimary(draft, primary, explicitImage)
+      mediaModelRevision.current++
+      setNextModel(previous => previous?.source === source && previous.epoch === epoch && previous.taskId === activeId ? null : previous)
+      updateSessionMediaTurnDraft(source, activeId, retained)
       if (activeId) {
-        if (!sessionModelReady) return
-        const canonical = canonicalModelId(next) || next
-        const selection = canonical ? { modelId: canonical, anchorRunId: chat.sessionModel?.runId } : null
+        const selection: SessionModelSelection | null = canonical ? { modelId: canonical, anchorRunId: chat.sessionModel?.runId,
+          ...(explicitImage ? { explicitImage: true } : {}), ...(explicitDirectMedia ? { explicitDirectMedia: true } : {}) } : null
         const defaultSelection = canonical ? null : { anchorRunId: chat.sessionModel?.runId, clientDefault: !followsEngineDefault }
         setSelectedModel({ source, id: activeId, selection, defaultSelection })
         saveSessionModelSelection(activeId, selection, source)
         saveSessionDefaultModelSelection(activeId, defaultSelection, source)
         updateTask(activeId, { modelId: canonical || (followsEngineDefault ? '' : canonicalModelId(settings.lastModelId)) })
-      } else updateSessionState(source, (previous) => ({ ...previous, homeModelId: next }))
+      } else updateSessionState(source, previous => ({ ...previous, homeModelId: canonical, homeImageModelChoice: explicitImage, homeDirectMediaChoice: explicitDirectMedia ? canonical : undefined }))
     },
-    [activeId, activeTask, source, updateTask, epoch, sessionModelReady, chat.sessionModel, canonicalModelId, settings.lastModelId, followsEngineDefault]
+    [activeId, isCurrentMediaScope, source, updateTask, epoch, preparing, sessionModelReady, chat.sessionModel, canonicalModelId,
+      settings.lastModelId, followsEngineDefault, defaultModelId, explicitImageModelId, currentMediaScopeKey, rememberDraftMediaDelegates]
   )
   const prepareCanvasImageDraft = useCallback((text: string, modelId: string): void => {
     if (!activeId || epoch !== getEngineSource() || getSessionState(source).activeTaskId !== activeId) throw new Error('会话已切换，请回到原画布重试。')
@@ -1966,7 +2151,7 @@ export function useSessionController() {
     if (!choice) throw new Error('该图像模型已不可用，请到模型设置中确认。')
     // Keep any unsent instructions and mention tokens. Preparing a note must never submit a turn.
     const draft = restoreMessageDraft(getSessionDraft(source, activeId), { text, mentions: [] })
-    setModel(choice.id)
+    setModel(choice.id, false)
     updateSessionDraft(source, activeId, draft.text, draft.mentions)
     setDraftFocusRequest(previous => ({ source, taskId: activeId, token: (previous?.token ?? 0) + 1 }))
   }, [activeId, epoch, source, sessionModelReady, engineReady, restored, hasSessionWork, streaming, pending.length, restartPending, nextTurnQueue.pendingCount, activeTask?.status, setModel])
@@ -2132,19 +2317,20 @@ export function useSessionController() {
   }, [activeTask, activeId, epoch, engineReady, streaming, pending.length, uploadCount, hasSessionWork, restored, isHistoryReady, source, messages, nextTurnQueue.state, nextTurnQueue.restart, resumeStream, triggerForceHistory])
 
   const restoredTurnPatch = useCallback((task: SessionTask, incoming: Parameters<typeof restoreMessageDraft>[1],
-    files: readonly ChatAttachment[], base?: ImageEditBase | null) => {
+    files: readonly ChatAttachment[], base?: ImageEditBase | null, originalDirect?: DirectMediaRequest | null) => {
     const merged = restoreMessageDraft(getSessionDraft(source, task.id), incoming)
     const imageEditBase = restoreImageEditBase(task.imageEditBase, base)
     const restored = restoreSessionAttachments(task.attachments, task.sources, files, incoming.mentions, base)
     if (imageEditBase) freezeDraftAttachmentReferences(restored.attachments, restored.sources, merged.mentions, imageEditBase)
     return { ...restored, imageEditBase, draft: merged.text, mentions: merged.mentions,
+      mediaTurnDraft: originalDirect === undefined ? task.mediaTurnDraft : mediaTurnDraftFromDirectMedia(originalDirect ?? undefined),
       resources: withDraftResourcePatch(task.resources, restoredResourcePatch(task.resources ?? {}, merged)) }
   }, [source])
 
   const refillTurnDraft = useCallback((taskId: string, incoming: Parameters<typeof restoreMessageDraft>[1],
-    files: readonly ChatAttachment[], base?: ImageEditBase | null): void => {
+    files: readonly ChatAttachment[], base?: ImageEditBase | null, originalDirect?: DirectMediaRequest | null): void => {
     updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(task => task.id === taskId
-      ? { ...task, ...restoredTurnPatch(task, incoming, files, base) } : task) }))
+      ? { ...task, ...restoredTurnPatch(task, incoming, files, base, originalDirect) } : task) }))
     if (base !== undefined) invalidateImageBaseSelection()
     setDraftFocusRequest(previous => ({ source, taskId, token: (previous?.token ?? 0) + 1 }))
   }, [source, restoredTurnPatch, invalidateImageBaseSelection])
@@ -2164,7 +2350,7 @@ export function useSessionController() {
     )
     if (recovered.problem) { setError(recovered.problem); return }
     try {
-      refillTurnDraft(taskId, original, recovered.attachments, original.imageEditBase)
+      refillTurnDraft(taskId, original, recovered.attachments, original.imageEditBase, original.directMedia ?? null)
     } catch (error) { setError(messageOf(error)) }
   }, [activeId, epoch, source, hasSessionWork, messages, restartPending, refillTurnDraft])
 
@@ -2213,15 +2399,18 @@ export function useSessionController() {
       if (action === 'retry') {
         const prepared = buildSessionAgentMessage(draft.text, draft.mentions)
         const retryTask = { ...task, resources: withDraftResourcePatch(task.resources, restoredResourcePatch(task.resources ?? {}, draft)) }
-        const retryOptions = await optionsWithWorkspaceBinding(retryTask, await optionsFor(retryTask))
-        await chat.retryFrom(message, { ...retryOptions, attachments: files,
-          ...(prepared.collaborators.length ? { collaborators: prepared.collaborators } : {}) }, resetHistoryStatus, async (row: EngineHistoryRow) => {
+        const retryDirect = message.run?.requestConfig?.directMedia
+        const retryOptions = await optionsWithWorkspaceBinding(retryTask, await optionsFor(retryTask,
+          { queueModel: retryDirect?.connectionId, directMedia: retryDirect }))
+        await chat.retryFrom(message, { ...retryOptions, attachments: retryDirect ? [] : files,
+          ...(!retryDirect && prepared.collaborators.length ? { collaborators: prepared.collaborators } : {}) }, resetHistoryStatus, async (row: EngineHistoryRow) => {
           const rowContent = extractText(row.content)
           const rowDraft = editableHistoryDraft(rowContent)
           const rowPrepared = buildSessionAgentMessage(rowDraft.text, rowDraft.mentions)
           const latestTask = getSessionState(source).tasks.find(item => item.id === taskId) ?? task
           const scopedTask = { ...latestTask, resources: withDraftResourcePatch(latestTask.resources, restoredResourcePatch(latestTask.resources ?? {}, rowDraft)) }
-          const latestOptions = await optionsWithWorkspaceBinding(scopedTask, await optionsFor(scopedTask))
+          const latestOptions = await optionsWithWorkspaceBinding(scopedTask, await optionsFor(scopedTask,
+            { queueModel: retryDirect?.connectionId, directMedia: retryDirect }))
           const verifiedRoot = latestOptions.workspaceRoot
           const isDefaultWorkspace = Boolean(verifiedRoot && isDefaultMaterialWorkspace(verifiedRoot, latestOptions.workspaceBindingEpoch))
           const verifiedKey = verifiedRoot && validSessionWorkspacePath(verifiedRoot)
@@ -2248,8 +2437,8 @@ export function useSessionController() {
             text: withMaterialBindings(rowPrepared.message, checked.attachments),
             options: {
               ...latestOptions,
-              attachments: checked.attachments,
-              ...(rowPrepared.collaborators.length ? { collaborators: rowPrepared.collaborators } : {})
+              attachments: retryDirect ? [] : checked.attachments,
+              ...(!retryDirect && rowPrepared.collaborators.length ? { collaborators: rowPrepared.collaborators } : {})
             }
           }
         })
@@ -2491,7 +2680,7 @@ export function useSessionController() {
   }, [activeTask, restored, source, chat.assertPendingResponse])
 
   const selectWorkspace = useCallback(async (root: string | null): Promise<boolean> => {
-    if (workspaceSelectionRef.current?.epoch === epoch) return false
+    if (!isCurrentMediaScope() || workspaceRebindRef.current?.epoch === epoch) return false
     const operation = { source, epoch, activeId }
     const initial = getSessionState(source)
     const originalTask = activeId ? initial.tasks.find(task => task.id === activeId) : null
@@ -2532,27 +2721,20 @@ export function useSessionController() {
       assertCurrent()
       if (root !== null && !validSessionWorkspacePath(root)) throw new Error('请输入有效的绝对目录路径。')
       setError(null)
-      if ((!root && !originalRoot) || root && originalRoot && sessionWorkspacePathKey(root) === sessionWorkspacePathKey(originalRoot)) {
-        // A persisted remoteWorkspaceRoot is only a renderer hint.  It may
-        // match the selected path while the Engine session is still using its
-        // private scratch directory (for example on the first launch or after
-        // an Engine restart).  Do not let the unchanged-path fast path skip
-        // the explicit session binding in that case.
-        if (remote && root && originalSession) {
-          const context = await bindSessionWorkspace(originalSession, root)
-          assertCurrent()
-          updateSessionState(source, previous => activeId
-            ? { ...previous, tasks: previous.tasks.map(task => task.id === activeId ? { ...task, workspacePath: context.root } : task) }
-            : { ...previous, homeWorkspacePath: context.root })
-        } else {
-          updateSessionState(source, previous => activeId
-            ? { ...previous, tasks: previous.tasks.map(task => task.id === activeId ? { ...task, workspacePath: root } : task) }
-            : { ...previous, homeWorkspacePath: root })
-        }
-        return true
-      }
+      workspaceSelectionRevision.current++
       workspaceSelectionRef.current = operation
       setWorkspaceSelection(operation)
+      if ((!root && !originalRoot) || root && originalRoot && sessionWorkspacePathKey(root) === sessionWorkspacePathKey(originalRoot)) {
+        // A persisted remoteWorkspaceRoot is only a renderer hint; even an unchanged path may need a real binding.
+        const context = remote && root && originalSession ? await bindSessionWorkspace(originalSession, root) : undefined
+        assertCurrent()
+        const workspacePath = context?.root ?? root
+        const mediaTurnDraft = mediaDraftForWorkspace(activeId, originalRoot, workspacePath)
+        updateSessionState(source, previous => activeId
+          ? { ...previous, tasks: previous.tasks.map(task => task.id === activeId ? { ...task, workspacePath, mediaTurnDraft } : task) }
+          : { ...previous, homeWorkspacePath: workspacePath, homeMediaTurnDraft: mediaTurnDraft })
+        return true
+      }
       // Stage through a separate session so an interrupted copy never changes
       // the original draft's binding. Only one file's bytes are held at a time.
       const hasFiles = originalAttachments.length || originalSources.length ||
@@ -2627,11 +2809,12 @@ export function useSessionController() {
         assertCurrent()
       }
       if (!activeId) saveSessionThinkingMode(destinationSession, thinkingMode, source)
+      const mediaTurnDraft = mediaDraftForWorkspace(activeId, originalRoot, canonicalRoot)
       updateSessionState(source, previous => activeId
         ? { ...previous, tasks: previous.tasks.map(task => task.id === activeId ? { ...task, workspacePath: canonicalRoot,
-          attachments, sources, draft: draft.text, mentions: draft.mentions } : task) }
+          attachments, sources, draft: draft.text, mentions: draft.mentions, mediaTurnDraft } : task) }
         : { ...previous, homeWorkspacePath: canonicalRoot, homeSessionId: destinationSession,
-          homeAttachments: attachments, homeSources: sources, homeDraft: draft.text, homeMentions: draft.mentions })
+          homeAttachments: attachments, homeSources: sources, homeDraft: draft.text, homeMentions: draft.mentions, homeMediaTurnDraft: mediaTurnDraft })
       if (canonicalRoot) rememberSessionWorkspace(source, canonicalRoot)
       return true
     } catch (cause) {
@@ -2656,7 +2839,7 @@ export function useSessionController() {
       if (workspaceSelectionRef.current === operation) workspaceSelectionRef.current = null
       setWorkspaceSelection(previous => previous === operation ? null : previous)
     }
-  }, [source, epoch, activeId, selectedView, thinkingMode, hasSessionWork, isHistoryReady, messages.length, draftHasWorkspaceReferences])
+  }, [source, epoch, activeId, selectedView, isCurrentMediaScope, mediaDraftForWorkspace, thinkingMode, hasSessionWork, isHistoryReady, messages.length, draftHasWorkspaceReferences])
 
   const clearWorkspace = useCallback((): Promise<boolean> => selectWorkspace(null), [selectWorkspace])
 
@@ -3149,18 +3332,48 @@ export function useSessionController() {
     (draft: ResourceDraft) => updateDraftResources(draft, true),
     [updateDraftResources]
   )
-  const setNextQueueModel = useCallback((value: string) => {
-    if (!activeId) return
-    const selected = resolveCatalogModel(getModelState(), value)
-    setNextModel({ source, taskId: activeId, modelId: selected.value || value,
+  const setNextQueueModel = useCallback((value: string): void => {
+    if (!activeId || !isCurrentMediaScope() || preparing) return
+    const catalog = getModelState()
+    const selected = resolveCatalogModel(catalog, value)
+    const draft = getSessionDraft(source, activeId).mediaTurnDraft
+    rememberDraftMediaDelegates(currentMediaScopeKey, draft)
+    const primary = selected.model ?? (!value ? resolveCatalogModel(catalog, defaultModelId).model : undefined)
+    updateSessionMediaTurnDraft(source, activeId, retainMediaTurnPrimary(draft, primary,
+      selected.model?.modelKind === 'image' ? selected.model.id : undefined))
+    mediaModelRevision.current++
+    setNextModel({ source, epoch, taskId: activeId, modelId: selected.value || value,
       ...imageRequestRequirement(selected.model) })
-  }, [activeId, source])
+  }, [activeId, currentMediaScopeKey, defaultModelId, epoch, isCurrentMediaScope, preparing, rememberDraftMediaDelegates, source])
+  const editMediaTurnParameter = useCallback((slot: MediaTurnSlot, connectionId: string, field: MediaTurnField, value: string, queueIntent: boolean): boolean => {
+    if (!isCurrentMediaScope() || preparing) return false
+    const before = getSessionDraft(source, activeId).mediaTurnDraft
+    const catalog = getModelState()
+    const primary = (queueIntent ? nextModelForView?.modelId ?? resolvedModelId : resolvedModelId) || defaultModelId
+    const selections = restoreMediaTurnDelegates(mediaSelectionsRef.current.get(currentMediaScopeKey), before)
+    const choices = selectedMediaTurnModels(catalog, primary, queueIntent ? nextQueueImageModelChoice : explicitImageModelId, selections)
+    if (choices[slot]?.id !== connectionId) return false
+    const next = editMediaTurnDraft(before, slot, connectionId, field, value)
+    if (next === before) return false
+    rememberDraftMediaDelegates(currentMediaScopeKey, before)
+    updateSessionMediaTurnDraft(source, activeId, next)
+    return true
+  }, [activeId, currentMediaScopeKey, defaultModelId, explicitImageModelId, isCurrentMediaScope, nextQueueImageModelChoice,
+    nextModelForView?.modelId, preparing, rememberDraftMediaDelegates, resolvedModelId, source])
+  const clearMediaTurnParameters = useCallback((): boolean => {
+    if (!isCurrentMediaScope() || preparing) return false
+    const draft = getSessionDraft(source, activeId).mediaTurnDraft
+    if (!draft) return false
+    rememberDraftMediaDelegates(currentMediaScopeKey, draft)
+    updateSessionMediaTurnDraft(source, activeId, undefined)
+    return true
+  }, [activeId, currentMediaScopeKey, isCurrentMediaScope, preparing, rememberDraftMediaDelegates, source])
   const loadArchive = useCallback(
     (action: ArchivePageAction = 'older') => activeId ? chat.loadArchive(activeId, action) : Promise.resolve(),
     [activeId, chat.loadArchive]
   )
   const loadDisplayTurn = useCallback(
-    (userMessageId?: string) => activeId ? chat.loadDisplayTurn(activeId, userMessageId) : Promise.resolve(false),
+    (userMessageId?: string, complete = false, background = false) => activeId ? chat.loadDisplayTurn(activeId, userMessageId, complete, background) : Promise.resolve(false),
     [activeId, chat.loadDisplayTurn]
   )
   const clearError = useCallback(() => setError(null), [])
@@ -3201,10 +3414,13 @@ export function useSessionController() {
     setThinkingMode,
     modelId,
     pickerModelId: resolvedModelId,
-    defaultModelId: followsEngineDefault ? '' : canonicalModelId(settings.lastModelId || agentIdentity.model),
+    explicitImageModelId,
+    defaultModelId,
     defaultModelSource: followsEngineDefault ? undefined : settings.lastModelId ? '客户端默认' : agentIdentity.model ? 'Agent 配置' : undefined,
     mediaDelegates,
     setMediaDelegate,
+    editMediaTurnParameter,
+    clearMediaTurnParameters,
     mediaScopeKey: currentMediaScopeKey,
     models,
     commandJobs,
@@ -3219,7 +3435,8 @@ export function useSessionController() {
     nextTurnQueue,
     restartPending,
     enqueueNextTurn,
-    nextQueueModelId: nextModel?.source === source && nextModel.taskId === activeId ? nextModel.modelId : resolvedModelId,
+    nextQueueModelId: nextModelForView?.modelId ?? resolvedModelId,
+    nextQueueImageModelChoice,
     setNextQueueModel,
     workspaceRunId,
     currentRun,

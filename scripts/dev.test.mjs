@@ -24,7 +24,7 @@ function fixture(t) {
   const write = (name, data = 'asset') => { const file = join(engine, name); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, data) }
   write('package.json', JSON.stringify({ type: 'module', version: 'test' })); write('dist/main.js', 'RUNNING SHARED DIST')
   write('src/api/http/admin/icon.png', brandIcon)
-  for (const path of ['src/terminal/workspace-shell.mjs', 'src/workspace/assets/repository-supervisor.exe', 'src/workspace/assets/repository-supervisor.sha256', 'src/workspace/assets/repository-supervisor.cs', 'src/skills/builtin/test/SKILL.md', 'node_modules/node-pty/.aether-node-pty-patch.json']) write(path)
+  for (const path of ['src/terminal/workspace-shell.mjs', 'src/workspace/assets/repository-supervisor.exe', 'src/workspace/assets/repository-supervisor.sha256', 'src/workspace/assets/repository-supervisor.cs', 'src/workspace/assets/repository-supervisor-linux-amd64', 'src/workspace/assets/repository-supervisor-linux-amd64.sha256', 'src/workspace/repository-supervisor-linux.go', 'src/skills/builtin/test/SKILL.md', 'node_modules/node-pty/.aether-node-pty-patch.json']) write(path)
   const manifest = { buildId: 'sha256:' + 'a'.repeat(64), version: 'test', protocolVersion: 1, subagentSchemaVersion: 1, toolProfiles: ['general', 'code'] }
   const calls = [], runs = async (binary, args, options) => {
     calls.push({ binary, args, options })

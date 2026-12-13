@@ -1,4 +1,5 @@
-import { IMAGE_ENGINE_UPDATE_REQUIRED, modelKindOf, requiresImageEngineUpgrade, type ImageRequestRequirement } from '../../../../shared/model-kind'
+import { DIRECT_MEDIA_OPERATIONS, DIRECT_MEDIA_UNAVAILABLE, type DirectMediaRequest } from '../../../../shared/direct-media-contract'
+import { IMAGE_ENGINE_UPDATE_REQUIRED, directMediaSlotOf, modelKindOf, requiresImageEngineUpgrade, type ImageRequestRequirement } from '../../../../shared/model-kind'
 import { matchCatalogConnection, selectionValue } from '../../../../shared/model-catalog-identity'
 import type { QueueModelSelection } from '../../../../shared/next-turn-queue'
 import type { EngineModel } from './models'
@@ -80,7 +81,9 @@ const modelSelectionErrors = {
   'image-engine': IMAGE_ENGINE_UPDATE_REQUIRED,
   'image-changed': '原先选择的连接已不再用于出图，请重新选择图像模型。草稿已保留。',
   'host-changed': '出图接口或调用模型已变更，请重新选择图像模型。草稿已保留。',
-  'media-not-chat': '视频或音频生成模型不能用于普通对话，请在画布媒体节点中使用或切换对话模型。草稿已保留。'
+  'media-not-chat': '视频或音频生成模型不能用于普通对话，请在画布媒体节点中使用或切换对话模型。草稿已保留。',
+  'direct-media-engine': DIRECT_MEDIA_UNAVAILABLE,
+  'direct-media-operation': '此连接不支持直接媒体生成。文生视频、文本配音和文生音乐以外的模型仍只能通过对话委派使用。草稿已保留。'
 }
 
 export class UnavailableSessionModelError extends Error {
@@ -88,7 +91,8 @@ export class UnavailableSessionModelError extends Error {
 }
 
 /** An explicit selection and an inherited default have different admission rules. */
-export function resolveSubmissionModel(catalog: ModelCatalog, explicit: string, inherited = '', requiredModelKind?: 'image', requiredImageHostModel?: string) {
+export function resolveSubmissionModel(catalog: ModelCatalog, explicit: string, inherited = '', requiredModelKind?: 'image', requiredImageHostModel?: string,
+  options?: { directMedia?: boolean }) {
   const resolved = resolveCatalogModel(catalog, explicit || inherited)
   if (resolved.needsSelection) throw new UnavailableSessionModelError('selection')
   if (requiredModelKind === 'image') {
@@ -98,7 +102,19 @@ export function resolveSubmissionModel(catalog: ModelCatalog, explicit: string, 
   }
   if (explicit && resolved.unavailable) throw new UnavailableSessionModelError(resolved.needsCredential ? 'credential' : 'missing')
   if (resolved.model && (resolved.model.modelKind === 'video' || resolved.model.modelKind === 'audio')) {
-    throw new UnavailableSessionModelError('media-not-chat')
+    if (!options?.directMedia || !explicit || resolved.model.id !== explicit || resolved.model.isEnabled === false) {
+      throw new UnavailableSessionModelError('media-not-chat')
+    }
+    const slot = directMediaSlotOf(resolved.model)
+    if (!slot) throw new UnavailableSessionModelError('direct-media-operation')
+    const directMedia: DirectMediaRequest = {
+      version: 1,
+      slot,
+      connectionId: resolved.model.id,
+      operation: DIRECT_MEDIA_OPERATIONS[slot],
+      params: {}
+    }
+    return { ...resolved, directMedia }
   }
   if (resolved.model && requiresImageEngineUpgrade(resolved.model)) throw new UnavailableSessionModelError('image-engine')
   return resolved

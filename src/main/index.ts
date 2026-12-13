@@ -27,6 +27,8 @@ import { registerPluginHost } from './plugin-host'
 import { attachPluginBackground } from './plugin-background'
 import { registerMediaStreamProtocol } from './engine/media-stream'
 import { documentationServer } from './docs-server'
+import { canvasBoardStore } from './canvas-board-store-instance'
+import { registerNativeApplicationMenu } from './native-application-menu'
 
 // An explicit instance profile is opt-in. It is applied before settings,
 // graphics recovery, or engine state are read so each desktop process gets an
@@ -125,9 +127,8 @@ function createWindow(): void {
     minHeight: 600,
     show: false,
     autoHideMenuBar: true,
-    // 自绘标题栏：去掉系统边框，最小化/最大化/关闭由渲染层的菜单栏按钮驱动
-    // （Windows/Linux 生效；macOS 保留原生红绿灯更符合平台习惯）
-    ...(process.platform === 'darwin' ? {} : { frame: false }),
+    // macOS 由系统绘制内缩红绿灯；窗口内不再重复标题和窗口控制按钮。
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const } : { frame: false }),
     backgroundColor: '#1e1e1e',
     icon: nativeWindowIcon,
     webPreferences: {
@@ -140,6 +141,7 @@ function createWindow(): void {
     }
   })
   if (winState.maximized) mainWindow.maximize()
+  registerNativeApplicationMenu(mainWindow)
   trackWindowState(mainWindow)
   attachPluginBackground(mainWindow, appIcon)
   const browser = registerBrowserIpc(mainWindow)
@@ -367,12 +369,21 @@ if (!gotTheLock) {
     if (shutdown) return
     cancelPendingEngineConnection()
     abortAllStreams()
-    shutdown = Promise.allSettled([disposeAllTerminals(), remoteTerminalService.disposeAll(), closeSessionNextTurnQueue(), documentationServer.stop()]).then(async results => {
+    shutdown = (async () => {
+      // Renderer beforeunload/pagehide flushes the last camera or note edit.
+      // Wait for that IPC to reach the store before taking the write-queue tail.
+      const windows = BrowserWindow.getAllWindows()
+      await Promise.all(windows.map(win => new Promise<void>(resolve => {
+        if (win.isDestroyed()) { resolve(); return }
+        win.once('closed', resolve)
+        win.close()
+      })))
+      const results = await Promise.allSettled([disposeAllTerminals(), remoteTerminalService.disposeAll(), closeSessionNextTurnQueue(), documentationServer.stop(), canvasBoardStore.flush()])
       for (const result of results) if (result.status === 'rejected') console.error('[shutdown] owned cleanup failed:', result.reason)
       disposeLsp()
       try { await engineHost.stop() }
       catch (error) { console.error('[shutdown] engine cleanup failed:', error) }
-    })
+    })()
     let timer: ReturnType<typeof setTimeout> | undefined
     void Promise.race([shutdown, new Promise<void>(resolve => {
       timer = setTimeout(() => { console.error('[shutdown] cleanup deadline exceeded'); resolve() }, 25_000)

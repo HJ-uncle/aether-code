@@ -9,12 +9,22 @@
 
 import type { GraphicsMode, VisualEffects } from './graphics'
 
+export interface CanvasBoardReadResult {
+  serialized: string | null
+  migrated: boolean
+  removedLegacy: boolean
+  error: string | null
+}
+
 export type HelpKind = 'docs'
 
 export const IPC = {
   /** 渲染进程 → 主进程（invoke） */
   invoke: {
     conversationLinksTake: 'conversation-links:take',
+    canvasBoardRead: 'canvas-board:read',
+    canvasBoardWrite: 'canvas-board:write',
+    canvasBoardRemove: 'canvas-board:remove',
     appQuit: 'app:quit',
     appGetDiagnostics: 'app:get-diagnostics',
     appOpenDiagnostics: 'app:open-diagnostics',
@@ -38,8 +48,10 @@ export const IPC = {
     engineUploadAttachment: 'engine:upload-attachment',
     engineReadWorkspaceAttachment: 'engine:read-workspace-attachment',
     engineReadWorkspaceImageThumbnail: 'engine:read-workspace-image-thumbnail',
+    engineCancelWorkspaceImageThumbnail: 'engine:cancel-workspace-image-thumbnail',
     engineReadResultImage: 'engine:read-result-image',
     engineReadResultImageThumbnail: 'engine:read-result-image-thumbnail',
+    engineCancelResultImageThumbnail: 'engine:cancel-result-image-thumbnail',
     engineSaveWorkspaceFile: 'engine:save-workspace-file',
     engineAuthorizeMediaAsset: 'engine:authorize-media-asset',
     engineSaveMediaAsset: 'engine:save-media-asset',
@@ -674,6 +686,7 @@ export type EngineWorkspaceAttachmentInput = {
 
 export interface EngineResultImageInput {
   expectedEngine: NonNullable<EngineRequestInput['expectedEngine']>
+  requestId?: string
   sessionId: string
   runId: string
   assetId: string
@@ -683,6 +696,7 @@ export interface EngineResultImageInput {
 }
 
 export interface EngineWorkspaceImageThumbnailInput {
+  requestId?: string
   sessionId?: string
   path: string
   workspaceRoot?: string
@@ -711,7 +725,9 @@ export interface ImageThumbnailUnavailable {
 /** 主进程与渲染层共用的「成果已撤回/不可用」终态消息：渲染层据此识别并停止重试。 */
 export const RESULT_IMAGE_UNAVAILABLE_MESSAGE = '成果图片不可用或已撤回'
 
-export type ResultImageThumbnailResult = ImageThumbnailResult | ImageThumbnailUnavailable
+export interface ImageThumbnailAborted { aborted: true }
+export type WorkspaceImageThumbnailResult = ImageThumbnailResult | ImageThumbnailAborted
+export type ResultImageThumbnailResult = ImageThumbnailResult | ImageThumbnailUnavailable | ImageThumbnailAborted
 
 /** A user-initiated save retains the original engine and session binding. */
 export interface EngineFileSaveInput {

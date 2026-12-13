@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { listMediaAssets, type MediaAssetRecord } from '@renderer/core/engine/media'
 import { Icon } from '@renderer/ui/icons'
@@ -6,7 +6,9 @@ import { Select } from '@renderer/ui/Select'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { SessionArtifacts, type SessionArtifactsProps } from './SessionArtifacts'
 import { FinalResult } from './FinalResult'
+import { FinalDeliverables } from './FinalDeliverables'
 import { MediaAssetPlayer } from './MediaAssetPlayer'
+import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { sessionFinalResultCatalog, type FinalResultSelection } from './final-results'
 import { finalResultPreviewFormat, publishedMediaFormat } from './final-result-preview-format'
 import './final-result.css'
@@ -23,7 +25,20 @@ export function ArtifactsWorkspace(props: ArtifactsWorkspaceProps): JSX.Element 
 
 function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspaceProps): JSX.Element {
   const { sessionId, messages, selection, active = true } = props
+  const localPositions = useRef(new Map<string, number>()).current
+  const positions = localPositions
   const catalog = useMemo(() => sessionFinalResultCatalog(messages, sessionId), [messages, sessionId])
+  const canvas = useSessionCanvas()
+  const publicationVersion = canvas?.sessionId === sessionId ? canvas.version : 0
+  const archivedMediaResults = useMemo(() => {
+    const results = new Map<string, (typeof catalog.results)[number]>()
+    const publications = canvas?.sessionId === sessionId ? [...canvas.publications(), ...catalog.results] : catalog.results
+    for (const result of publications) for (const item of result.items) {
+      if (item.mediaAssetId) results.set(`${item.mediaAssetId}:${item.sha256}`, { ...result, items: [item] })
+    }
+    return results
+  }, [catalog.results, canvas, sessionId, publicationVersion])
+  const archivedMediaResult = (asset: MediaAssetRecord) => archivedMediaResults.get(`${asset.assetId}:${asset.sha256}`)
   const [mediaAssets, setMediaAssets] = useState<MediaAssetRecord[]>([])
   const [mediaVersion, setMediaVersion] = useState(0)
   const [viewMediaDeliverables, setViewMediaDeliverables] = useState(false)
@@ -91,9 +106,11 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
           <button type="button" className="btn btn--sm" onClick={() => setViewFallbackChanges(true)}>查看文件改动</button>
         </header>
         <div className="work-artifacts-workspace__media-list">
-          {mediaAssets.map(asset => (
-            <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} />
-          ))}
+          {mediaAssets.map(asset => {
+            const result = archivedMediaResult(asset)
+            return result ? <FinalDeliverables key={asset.assetId} result={result} positions={positions} />
+              : <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} positions={positions} />
+          })}
         </div>
       </section>
     }
@@ -133,9 +150,11 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
     </header>
     {viewMediaDeliverables && mediaAssets.length > 0 ? (
       <div className="work-artifacts-workspace__media-list">
-        {mediaAssets.map(asset => (
-          <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} />
-        ))}
+        {mediaAssets.map(asset => {
+          const result = archivedMediaResult(asset)
+          return result ? <FinalDeliverables key={asset.assetId} result={result} positions={positions} />
+            : <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} positions={positions} />
+        })}
       </div>
     ) : result?.items.length ? <div className="work-artifacts-workspace__split">
       <nav className="work-artifacts-workspace__files" data-scroll-axis="x" aria-label="本轮交付物">

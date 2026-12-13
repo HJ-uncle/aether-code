@@ -44,6 +44,7 @@
 <ul>
   <li><strong>生效范围与配置位置</strong>：仅在<strong>桌面端内置本机无鉴权模式</strong>（桌面托管且 <code>AUTH_ENABLED=false</code>）下豁免白名单，独立部署即使关闭鉴权仍强制校验；该变量<strong>禁止写入系统托管 <code>settings.json</code></strong>，仅能通过进程启动环境变量配置并<strong>重启引擎生效</strong>。</li>
   <li><strong>零重叠租户隔离</strong>：多租户环境下，不同租户的工作区目录必须完全独立，既不能共享同一目录，也不允许父子目录嵌套，从文件系统边界上彻底隔离源码与产物。</li>
+  <li><strong>linked worktree 的共享元数据</strong>：认证或受管引擎上，工作树目录和共享 Git 元数据目录必须分别获准，且工作树与 Git 登记项必须互相指向。共享元数据涉及 Git 对象、引用和配置，不互信的租户不要共用，即使各自的工作树没有重叠。</li>
 </ul>
 
 <h2 id="source-change-protocol">源码变更保护协议</h2>

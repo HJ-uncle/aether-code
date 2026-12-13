@@ -9,6 +9,8 @@ import { useTheme } from '@renderer/core/useTheme'
 import { useVisualEffects } from '@renderer/core/useVisualEffects'
 import { CommandPalette } from '../ui/CommandPalette'
 import { MenuBar } from './MenuBar'
+import { MacTitleBar } from './MacTitleBar'
+import { isMacPlatform } from '@renderer/core/platform/platform'
 import { StatusBar } from './StatusBar'
 import { GitDiffHost } from '@renderer/features/git/GitDiffHost'
 import { HelpDialogs } from '@renderer/features/help/help-menu'
@@ -32,7 +34,7 @@ export function ApplicationShell(): JSX.Element {
 
   return (
     <div className="workbench">
-      <MenuBar />
+      {isMacPlatform() ? <><MacTitleBar /><MenuBar /></> : <MenuBar />}
       <div className="mode-deck">
         <IconProvider variant="outline">
           <ApplicationView />

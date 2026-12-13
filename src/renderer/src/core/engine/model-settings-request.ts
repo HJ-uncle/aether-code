@@ -1,4 +1,6 @@
 import type { EngineRequestInput, EngineRequestResult } from '@shared/ipc'
+import { MEDIA_TURN_CAPABILITY, MEDIA_TURN_UNAVAILABLE } from '@shared/media-turn-overrides-contract'
+import { DIRECT_MEDIA_CAPABILITY, DIRECT_MEDIA_UNAVAILABLE } from '@shared/direct-media-contract'
 import {
   IMAGE_ENGINE_UPDATE_REQUIRED,
   MULTIMODAL_ENGINE_UPDATE_REQUIRED,
@@ -58,18 +60,19 @@ export async function requireImageProtocol(
   return { responsesImageGeneration, imageRequestHeaders: result.data.imageRequestHeaders === true, multimodalCatalog }
 }
 
-let featureProbe: { source: number; features: ReadonlySet<ImageEngineFeature> } | undefined
-let readingFeatures: { source: number; result: Promise<ReadonlySet<ImageEngineFeature>> } | undefined
+type MediaEngineFeature = ImageEngineFeature | typeof MEDIA_TURN_CAPABILITY | typeof DIRECT_MEDIA_CAPABILITY
+let featureProbe: { source: number; features: ReadonlySet<MediaEngineFeature> } | undefined
+let readingFeatures: { source: number; result: Promise<ReadonlySet<MediaEngineFeature>> } | undefined
 
-async function readImageFeatures(source: number, expectedEngine: ReturnType<typeof getExpectedEngine>): Promise<ReadonlySet<ImageEngineFeature>> {
+async function readImageFeatures(source: number, expectedEngine: ReturnType<typeof getExpectedEngine>): Promise<ReadonlySet<MediaEngineFeature>> {
   assertEngineSource(source)
   if (featureProbe?.source === source) return featureProbe.features
   if (readingFeatures?.source === source) return readingFeatures.result
-  const load = async (): Promise<ReadonlySet<ImageEngineFeature>> => {
-    const result = await request<Partial<Record<ImageEngineFeature, unknown>>>({ method: 'GET', path: '/model-gateways/capabilities', expectedEngine })
+  const load = async (): Promise<ReadonlySet<MediaEngineFeature>> => {
+    const result = await request<Partial<Record<MediaEngineFeature, unknown>>>({ method: 'GET', path: '/model-gateways/capabilities', expectedEngine })
     assertEngineSource(source)
-    if (!result.ok && ![404, 40400, 405, 40500, 501, 50100].includes(result.code)) throw new ImageHostCapabilityError('未能确认图像能力，请检查引擎连接和登录状态后重试。')
-    const features = new Set((['delegatedImageGeneration', 'delegatedVideoGeneration', 'delegatedAudioGeneration', 'delegatedAudioTranscription', 'delegatedAudioMusicGeneration', 'imageReferenceEditing', 'imageEditBase'] as const).filter(key => result.ok && result.data?.[key] === true))
+    if (!result.ok && ![404, 40400, 405, 40500, 501, 50100].includes(result.code)) throw new ImageHostCapabilityError('未能确认媒体能力，请检查引擎连接和登录状态后重试。')
+    const features = new Set((['delegatedImageGeneration', 'delegatedVideoGeneration', 'delegatedAudioGeneration', 'delegatedAudioTranscription', 'delegatedAudioMusicGeneration', 'imageReferenceEditing', 'imageEditBase', MEDIA_TURN_CAPABILITY, DIRECT_MEDIA_CAPABILITY] as const).filter(key => result.ok && result.data?.[key] === true))
     featureProbe = { source, features }
     return features
   }
@@ -91,6 +94,34 @@ export async function canOfferMediaDelegation(
   source: number
 ): Promise<boolean> {
   try { await requireImageFeature(feature, source); return true }
+  catch { assertEngineSource(source); return false }
+}
+
+export async function requireMediaTurnOverrides(source: number): Promise<void> {
+  assertEngineSource(source)
+  const result = await request<Partial<Record<typeof MEDIA_TURN_CAPABILITY, unknown>>>({
+    method: 'GET', path: '/model-gateways/capabilities', expectedEngine: getExpectedEngine()
+  })
+  assertEngineSource(source)
+  if (!result.ok || result.data?.[MEDIA_TURN_CAPABILITY] !== true) throw new ImageHostCapabilityError(MEDIA_TURN_UNAVAILABLE)
+}
+
+export async function requireDirectMedia(source: number): Promise<void> {
+  assertEngineSource(source)
+  const result = await request<Partial<Record<typeof DIRECT_MEDIA_CAPABILITY, unknown>>>({
+    method: 'GET', path: '/model-gateways/capabilities', expectedEngine: getExpectedEngine()
+  })
+  assertEngineSource(source)
+  if (!result.ok || result.data?.[DIRECT_MEDIA_CAPABILITY] !== true) throw new ImageHostCapabilityError(DIRECT_MEDIA_UNAVAILABLE)
+}
+
+export async function canOfferDirectMedia(source: number): Promise<boolean> {
+  try { return (await readImageFeatures(source, getExpectedEngine())).has(DIRECT_MEDIA_CAPABILITY) }
+  catch { assertEngineSource(source); return false }
+}
+
+export async function canOfferMediaTurnOverrides(source: number): Promise<boolean> {
+  try { return (await readImageFeatures(source, getExpectedEngine())).has(MEDIA_TURN_CAPABILITY) }
   catch { assertEngineSource(source); return false }
 }
 

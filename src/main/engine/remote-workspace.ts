@@ -1,5 +1,7 @@
 import { posix, win32 } from 'node:path'
 import { imageEditBaseForChat, INVALID_IMAGE_EDIT_BASE, isImageHostId, isImageConnectionRef, isImageReferenceMime, requireImageEditBaseAttachment } from '../../shared/model-kind'
+import { mediaTurnOverridesForChat } from '../../shared/media-turn-overrides-contract'
+import { directMediaForChat } from '../../shared/direct-media-contract'
 import type { EngineSnapshot } from '../../shared/ipc'
 import { remoteAttachmentsForRequest } from './remote-attachments'
 import type { AgentCollaborator } from '../../shared/subagent'
@@ -50,6 +52,8 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
   if (typeof input.sessionId !== 'string' || !input.sessionId.trim()) throw new Error('远端聊天缺少会话 ID')
   if (input.message !== undefined && typeof input.message !== 'string') throw new Error('远端聊天消息必须是文本；文件请使用附件上传入口')
   const imageEditBase = imageEditBaseForChat(input)
+  const directMedia = directMediaForChat(input)
+  const mediaTurnOverrides = mediaTurnOverridesForChat(input)
   if (imageEditBase && Array.isArray(input.attachments)) {
     const base = requireImageEditBaseAttachment(imageEditBase, input.attachments)
     if (base.remoteUploadId !== undefined && base.name !== undefined) throw new Error(INVALID_IMAGE_EDIT_BASE)
@@ -139,6 +143,8 @@ export async function prepareRemoteChatBody(body: unknown, context: RemoteChatCo
     // The server restores the immutable original request when answering an approval.
     return clean
   }
+  if (mediaTurnOverrides) clean.mediaTurnOverrides = mediaTurnOverrides
+  if (directMedia) clean.directMedia = directMedia
   const response = await fetch(`${context.baseUrl}/api/v1/chat/runs?${new URLSearchParams({ sessionId: input.sessionId })}`, {
     redirect: 'error',
     headers: { ...context.headers, Accept: 'application/json' },

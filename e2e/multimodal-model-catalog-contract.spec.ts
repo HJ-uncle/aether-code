@@ -5,6 +5,7 @@ import { test, expect } from '@playwright/test'
 import { groupModelsByKind, isChatModel, isMediaModel, modelKindOf } from '../src/shared/model-kind'
 import { matchCatalogConnection, selectionValue } from '../src/shared/model-catalog-identity'
 import { buildMediaConfigFromForm, buildModelUpdate, initialModelForm, newModelOverrides } from '../src/renderer/src/core/engine/model-form'
+import { mediaPixelPresets, readMediaResolutionDraft } from '../src/renderer/src/core/engine/media-resolution-contract'
 import { imageSettingsProtocol } from '../src/renderer/src/core/engine/model-settings-request'
 import { resolveSubmissionModel, UnavailableSessionModelError } from '../src/renderer/src/core/engine/model-selection'
 import { GATEWAY_BATCH_TEST_CONCURRENCY, modelConnectionFeedback, runWithConcurrency } from '../src/renderer/src/features/models/model-connection-feedback'
@@ -54,6 +55,52 @@ test('四类模型分组、身份寻址与聊天路由隔离保持严格边界',
   // 聊天提交拒绝视频/音频模型
   expect(() => resolveSubmissionModel({ models: all, loaded: true }, 'vid-1')).toThrow(UnavailableSessionModelError)
   expect(() => resolveSubmissionModel({ models: all, loaded: true }, 'aud-1')).toThrow(UnavailableSessionModelError)
+})
+
+test('像素预设按画幅生成 1K–4K 档，尺寸与档位标签分离', () => {
+  expect(mediaPixelPresets('16:9')).toEqual(expect.arrayContaining([
+    { value: '1024x576', label: '1024x576', note: '1K' },
+    { value: '2048x1152', label: '2048x1152', note: '2K' },
+    { value: '3072x1728', label: '3072x1728', note: '3K' },
+    { value: '4096x2304', label: '4096x2304', note: '4K' },
+    { value: '3840x2160', label: '3840x2160', note: '4K' }
+  ]))
+  expect(mediaPixelPresets('9:16')).toContainEqual({ value: '1152x2048', label: '1152x2048', note: '2K' })
+  expect(mediaPixelPresets('9:16').map(preset => preset.value)).not.toContain('2048x1152')
+  expect(mediaPixelPresets('')).toContainEqual({ value: '1024x1024', label: '1024x1024', note: '1K' })
+  for (const aspect of ['1:1', '16:9', '9:16', '21:9', '9:21', '5:4', '14:10', '11：13']) {
+    const presets = mediaPixelPresets(aspect)
+    expect(presets.length).toBeGreaterThanOrEqual(4)
+    for (const { value } of presets) {
+      const [width, height] = value.split('x').map(Number)
+      const [a, b] = aspect.split(/[:：]/u).map(Number)
+      expect(width * b).toBe(height * a)
+    }
+  }
+})
+
+test('图像和视频保存时拒绝错配像素尺寸，保留表单中原有的非像素档与旧值', () => {
+  const image = { ...initialModelForm(), modelKind: 'image' as const, imageAspectRatio: '16：9' }
+  expect(buildMediaConfigFromForm({ ...image, imageSize: ' 2560 × 1440 ' })).toEqual({ aspectRatio: '16:9', size: '2560x1440' })
+  expect(buildMediaConfigFromForm({ ...image, imageSize: 'auto' })).toEqual({ aspectRatio: '16:9', size: 'auto' })
+  expect(buildMediaConfigFromForm(image)).toEqual({ aspectRatio: '16:9' })
+  expect(buildMediaConfigFromForm({ ...image, imageAspectRatio: '', imageSize: '2560x1536' })).toEqual({ size: '2560x1536' })
+  expect(() => buildMediaConfigFromForm({ ...image, imageSize: '2560x1536' })).toThrow(/尺寸与 16:9 画幅不匹配/)
+  expect(() => buildMediaConfigFromForm({ ...image, imageSize: '0x1152' })).toThrow(/正整数宽×高/)
+  expect(() => buildMediaConfigFromForm({ ...image, imageAspectRatio: '16:0' })).toThrow(/画幅须由两个正整数/)
+  expect(readMediaResolutionDraft('16:9', '2048x1152（2K）').problem?.field).toBe('resolution')
+
+  const video = { ...initialModelForm(), modelKind: 'video' as const, videoAspectRatio: '9:16' }
+  expect(buildMediaConfigFromForm({ ...video, videoResolution: ' 1152X2048 ' })).toMatchObject({ aspectRatio: '9:16', resolution: '1152x2048' })
+  expect(buildMediaConfigFromForm({ ...video, videoResolution: '720p' })).toMatchObject({ resolution: '720p' })
+  expect(() => buildMediaConfigFromForm({ ...video, videoResolution: '2048x1152' })).toThrow(/尺寸与 9:16 画幅不匹配/)
+  expect(() => buildMediaConfigFromForm({ ...video, videoResolution: '1153x2048' })).toThrow(/尺寸与 9:16 画幅不匹配/)
+
+  const saved = stubModel({ modelKind: 'image', mediaConfig: { aspectRatio: '16:9', size: '2560x1536' } })
+  const savedForm = initialModelForm(saved)
+  expect(buildModelUpdate(saved, { ...savedForm, displayName: '更名' })).toEqual({ displayName: '更名' })
+  expect(() => buildModelUpdate(saved, { ...savedForm, imageAspectRatio: '9:16' })).toThrow(/画幅不匹配/)
+  expect(() => buildMediaConfigFromForm(savedForm)).toThrow(/画幅不匹配/)
 })
 
 test('视频与音频表单构建 mediaConfig、支持自定义手填/留空/extraParams，且协议门禁归入 multimodal', () => {

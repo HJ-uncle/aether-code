@@ -211,7 +211,7 @@ function isAssistantMessageCompleted(message: ChatMessage): boolean {
   if (message.error) return false
   if (message.pending || message.interactions?.length) return false
   if (message.run && message.run.status !== 'succeeded') return false
-  if (message.run?.requestConfig?.modelKind === 'image') return false
+  if (message.run?.requestConfig?.modelKind === 'image' || message.run?.requestConfig?.directMedia) return false
   return true
 }
 

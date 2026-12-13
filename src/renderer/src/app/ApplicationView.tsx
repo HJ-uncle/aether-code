@@ -122,6 +122,9 @@ export function ApplicationView(): JSX.Element {
   const selectWorkspaceTab = workspaceTabs.setTab
   const workspaceMotion = useMotionPresence(view.workspace)
   const [workspaceFocusRequest, setWorkspaceFocusRequest] = useState(0)
+  const [projectSearchFocusRequest, setProjectSearchFocusRequest] = useState(0)
+  const [projectOpenRequest, setProjectOpenRequest] = useState(0)
+  const acknowledgeProjectSearchFocus = useCallback(() => setProjectSearchFocusRequest(0), [])
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<HomeFilter>('all')
   const [artifactSelection, setArtifactSelection] = useState<{ scope: string; id: string | null } | null>(null)
@@ -652,11 +655,21 @@ export function ApplicationView(): JSX.Element {
   const project = useMemo(() => {
     const projectPath = task?.workspacePath ? normalizeProjectPath(task.workspacePath) : projectPreferences.selectedPath
     if (!projectPath) return null
-    return buildProjectGroups(controller.tasks, projectPreferences, 'all').find(item => item.path === projectPath) ?? (task?.workspacePath ? {
+    return buildProjectGroups(controller.tasks, projectPreferences, 'all', { includeRegistered: true }).find(item => item.path === projectPath) ?? (task?.workspacePath ? {
       path: projectPath, name: projectDisplayName(projectPath, projectPreferences), tasks: [], updatedAt: task.updatedAt,
       pinned: projectPreferences.pinnedPaths.includes(projectPath), archived: projectPreferences.archivedPaths.includes(projectPath)
     } : null)
   }, [task?.workspacePath, task?.updatedAt, controller.tasks, projectPreferences])
+  const projects = useMemo(
+    () => buildProjectGroups(controller.tasks, projectPreferences, 'current', { includeRegistered: true }),
+    [controller.tasks, projectPreferences]
+  )
+  // 标题栏只选择要查看的项目；进入任务仍由项目页的显式操作决定。
+  const openProject = useCallback((path: string): void => {
+    patchProjectPreferences(projectPreferencesKey, { selectedPath: normalizeProjectPath(path), selectedCollection: 'projects' })
+    setProjectOpenRequest(request => request + 1)
+    navigate('projects')
+  }, [projectPreferencesKey, navigate])
   const updateProjectPreference = useCallback(async (change: { pinned?: boolean; archived?: boolean }): Promise<void> => {
     if (!project || change.archived === true && !await confirmDialog({
       title: '归档项目',
@@ -726,8 +739,8 @@ export function ApplicationView(): JSX.Element {
       requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="搜索 Work 任务"]')?.focus())
     },
     onProjectSearch: () => {
+      setProjectSearchFocusRequest(request => request + 1)
       menuHandlersLiveRef.current.navigate('projects')
-      requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="搜索项目或任务"]')?.focus())
     },
     onShowArchivedTasks: () => {
       const latest = menuHandlersLiveRef.current
@@ -761,6 +774,8 @@ export function ApplicationView(): JSX.Element {
     tasks: controller.tasks,
     taskActions: menuTaskActions,
     project,
+    projects,
+    onOpenProject: openProject,
     ...menuHandlers
   }), [
     view.page,
@@ -775,6 +790,8 @@ export function ApplicationView(): JSX.Element {
     controller.tasks,
     menuTaskActions,
     project,
+    projects,
+    openProject,
     menuHandlers
   ])
   usePublishApplicationMenu(menuValue)
@@ -1159,7 +1176,9 @@ export function ApplicationView(): JSX.Element {
         ) : view.page === 'projects' ? (
           <Projects key={getEngineStorageKey()} source={getEngineStorageKey()}
             tasks={controller.tasks} ready={controller.ready} controller={controller} onOpenTask={openTask} onNewTask={newProjectTask}
-            remote={controller.remote} uploading={controller.uploading} workspaceHistory={controller.workspaceHistory} />
+            remote={controller.remote} uploading={controller.uploading} workspaceHistory={controller.workspaceHistory}
+            searchFocusRequest={projectSearchFocusRequest} onSearchFocused={acknowledgeProjectSearchFocus}
+            projectOpenRequest={projectOpenRequest} />
         ) : view.page === 'monitor' ? (
           <EngineMonitorView tasks={controller.tasks} />
         ) : view.page === 'plugins' ? (

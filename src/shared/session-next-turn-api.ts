@@ -8,6 +8,8 @@ export interface SessionQueueDraft {
   thinking: NextTurnQueueEnvelope['thinking']; subagentModel?: string; utilityModel?: string
   imageGenerationModelRef?: string; videoGenerationModelRef?: string; audioTtsModelRef?: string; audioTranscriptionModelRef?: string; audioMusicModelRef?: string
   imageEditBase?: NextTurnQueueEnvelope['imageEditBase']
+  mediaTurnOverrides?: NextTurnQueueEnvelope['mediaTurnOverrides']
+  directMedia?: NextTurnQueueEnvelope['directMedia']
   attachments: { path: string; name: string; type: string; size: number; material?: MaterialReceipt; sourceImage?: import('./final-result').ImageAssetLocator; sourceAttachment?: import('./final-result').ImageSourceAttachment; remoteUploadId?: string; attachmentId?: string; referenceLabel?: string }[]
 }
 export type SessionQueueAction =

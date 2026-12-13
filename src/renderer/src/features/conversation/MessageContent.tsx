@@ -361,6 +361,10 @@ export function SessionUserMessageBody({
       id: identity, label: '', file
     }))
   }
+  const documentAttachment = (mention: Mention): ChatAttachment | undefined =>
+    message.attachments?.find(file => file.name && file.type && !isImageAttachment(file) && referencesAttachment(mention, {
+      id: attachmentIdentity(file), label: '', file
+    }))
   const unavailable = message.attachmentUnavailable === true
   return (
     <div className="work-message__user">
@@ -400,6 +404,7 @@ export function SessionUserMessageBody({
           <UserMessageContent
             content={message.content}
             imageAttachment={imageAttachment}
+            documentAttachment={documentAttachment}
             attachmentRoot={root}
             attachmentSessionId={fileContext?.sessionId}
             collapsible={collapsible}

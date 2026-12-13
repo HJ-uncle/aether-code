@@ -1,5 +1,5 @@
 /** File previews and original-file saves for a turn's changes. Uses real Electron IPC,
- * document rendering and audio playback with an isolated read-only engine fixture. */
+ * document rendering, image and video sizing, and audio playback with an isolated read-only engine fixture. */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
@@ -12,6 +12,7 @@ import ExcelJS from 'exceljs'
 import type { EngineFileChange } from '../src/shared/ipc'
 import type { RootRun } from '../src/shared/root-run'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
+import { recordVideoClip, VIDEO_CLIP_MIME } from './fixtures/video-clip'
 
 const root = resolve(__dirname, '..'), output = join(root, '.e2e-tmp/artifact-document-preview')
 const sessionId = 'work-artifact-document-preview', modelId = 'preview-fixture', token = 'preview-fixture-token'
@@ -433,6 +434,111 @@ test('PDF 演示文稿和表格复用同一标题行，PDF 页数紧挨文件名
   }
 })
 
+test('PDF 切回页签立即采用新宽度，固定缩放与快速切换保留预览', async ({}, info) => {
+  if (!app) throw new Error('Missing Electron application')
+  const name = '回切尺寸验收.pdf'
+  const pdf = await PDFDocument.create(), font = await pdf.embedFont(StandardFonts.Helvetica)
+  for (let index = 1; index <= 2; index++) pdf.addPage([595, 842]).drawText(`RETURN_PDF_BODY_${index}`, { x: 40, y: 780, font, size: 20 })
+  const data = Buffer.from(await pdf.save())
+  formatFiles.set(name, data)
+  changes.push({ id: 'preview-pdf-return', sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${name}`,
+    kind: 'write', oldContent: null, newContent: null, isNew: true, oldHash: 'missing', newHash: createHash('sha256').update(data).digest('hex'),
+    truncated: true, status: 'pending', createdAt: now + 850 })
+  const resource = () => page.locator('.work-resource-file:visible')
+  const resourceBody = () => resource().locator('.document-preview__body--pdf')
+  const resourcePage = () => resource().locator('[data-document-page="1"]')
+  const resourceCanvas = () => resourcePage().locator('canvas')
+  const workspaceTabs = page.getByRole('tablist', { name: '已打开的工作区', exact: true })
+  const changeTab = workspaceTabs.getByRole('tab', { name: '成果', exact: true })
+  const pdfTab = workspaceTabs.getByRole('tab', { name, exact: true })
+  const records: unknown[] = []
+  const resize = async (width: number): Promise<void> => {
+    await app!.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 1000), width)
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+  }
+  const sampleReturn = async (): Promise<Array<{ width: number; height: number; contentWidth: number; expectedWidth: number }>> => {
+    const probe = await page.evaluateHandle(() => {
+      const frames: Array<{ width: number; height: number; contentWidth: number; expectedWidth: number }> = []
+      const until = performance.now() + 500
+      let frame = requestAnimationFrame(sample)
+      function sample(): void {
+        const body = Array.from(document.querySelectorAll<HTMLElement>('.work-resource-file .document-preview__body--pdf'))
+          .find(body => body.getClientRects().length > 0 && body.clientWidth > 0)
+        const shell = body?.querySelector<HTMLElement>('[data-document-page="1"]')
+        const canvas = shell?.querySelector('canvas')
+        if (body && shell && canvas && canvas.getClientRects().length > 0 && getComputedStyle(canvas).visibility === 'visible') {
+          const style = getComputedStyle(body), contentWidth = body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+          const expectedWidth = Math.min(2, Math.max(32, contentWidth - 32) / 595) * 595
+          const { width, height } = shell.getBoundingClientRect()
+          frames.push({ width, height, contentWidth, expectedWidth })
+        }
+        if (performance.now() < until) frame = requestAnimationFrame(sample)
+      }
+      return { frames, until, stop: () => cancelAnimationFrame(frame) }
+    })
+    try {
+      await pdfTab.click()
+      await expect(resourceBody()).toBeVisible()
+      await expect.poll(() => probe.evaluate(probe => performance.now() >= probe.until)).toBe(true)
+      const frames = await probe.evaluate(probe => probe.frames)
+      expect(frames.length, '必须在切回后采样到实际可见的 PDF 页面').toBeGreaterThan(2)
+      return frames
+    } finally { await probe.evaluate(probe => probe.stop()); await probe.dispose() }
+  }
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await selectFile(name)
+    await expect(header().locator('strong')).toHaveText(name)
+    await expect(detail().locator('.document-preview__body--pdf canvas').first()).toBeVisible()
+    await fileMenu().click()
+    await page.getByRole('menuitem', { name: '在工作区打开', exact: true }).click()
+    const workspacePreview = page.locator('.work-files-workspace__preview:visible')
+    await workspacePreview.locator('.work-artifact-panel-v2__header').getByRole('button', { name: '文件操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '在新标签页打开', exact: true }).click()
+    await expect.poll(() => resourcePage().evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(0)
+    await expect(resourcePage().locator('[data-text-status]')).toHaveAttribute('data-text-status', 'ready')
+    const host = await resource().locator('.document-preview-host').elementHandle()
+    try {
+      for (const targetWidth of [1760, 1440]) {
+        const before = await resourcePage().evaluate(element => element.getBoundingClientRect().width)
+        await changeTab.click()
+        await expect(artifacts()).toBeVisible()
+        await resize(targetWidth)
+        await expect(artifacts()).toBeVisible()
+        const frames = await sampleReturn()
+        const first = frames[0]
+        expect(Math.abs(first.expectedWidth - before)).toBeGreaterThan(20)
+        for (const frame of frames) {
+          expect(Math.abs(frame.contentWidth - first.contentWidth), '回切后容器宽度保持稳定').toBeLessThanOrEqual(1)
+          expect(Math.abs(frame.width - frame.expectedWidth), '首个可见帧及其后的纸面都使用新宽度').toBeLessThanOrEqual(2)
+          expect(Math.abs(frame.height - first.height), '纸面高度不先沿用旧比例').toBeLessThanOrEqual(2)
+        }
+        await expect.poll(() => resourceCanvas().evaluate(element => element.getBoundingClientRect().width)).toBeCloseTo(first.expectedWidth, 0)
+        expect(await resource().locator('.document-preview-host').evaluate((element, original) => element === original, host)).toBe(true)
+        records.push({ targetWidth, frames })
+      }
+      const fixedWidth = 595 * 1.25
+      await resource().locator('.work-artifact-panel-v2__header').getByRole('button', { name: '缩放', exact: true }).click()
+      await page.getByRole('menuitem', { name: '125%', exact: true }).click()
+      await expect.poll(() => resourcePage().evaluate(element => element.getBoundingClientRect().width)).toBeCloseTo(fixedWidth, 0)
+      await changeTab.click(); await resize(1560)
+      await pdfTab.click()
+      await expect.poll(() => resourcePage().evaluate(element => element.getBoundingClientRect().width)).toBeCloseTo(595 * 1.25, 0)
+      expect(await resourcePage().evaluate(element => element.getBoundingClientRect().width)).toBeCloseTo(fixedWidth, 0)
+      await changeTab.click(); await pdfTab.click(); await changeTab.click(); await pdfTab.click()
+      await expect(resourceBody()).toBeVisible()
+      expect(await resource().locator('.document-preview-host').evaluate((element, original) => element === original, host)).toBe(true)
+    } finally { await host.dispose() }
+  } finally {
+    await resize(1600)
+    await changeTab.click()
+    await info.attach('pdf-return-first-frames', { body: JSON.stringify(records, null, 2), contentType: 'application/json' })
+    changes.splice(changes.findIndex(change => change.id === 'preview-pdf-return'), 1)
+    formatFiles.delete(name)
+    await selectFile(filename); await expectDocument()
+  }
+})
+
 test('文本保持本轮历史差异，切回 Word 不继承文本视图', async () => {
   await selectFile(textName)
   await expect(scope()).toContainText('本轮改动')
@@ -481,6 +587,155 @@ test('已删除的文档显示删除状态，历史页不提供无效预览入�
     await expect(detail().getByRole('button', { name: '预览当前文件', exact: true })).toHaveCount(0)
     expect(reads).toHaveLength(count)
   } finally { changes.splice(changes.findIndex(change => change.id === 'deleted-document'), 1) }
+})
+
+test('成果图片首帧即适配，切换和重开不跳变，仍可手动缩放', async () => {
+  const large = '大图预览.png', small = '小图预览.png'
+  const names = [large, small]
+  const pngs = await page.evaluate(() => [[3072, 2048], [96, 64]].map(([width, height]) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = width; canvas.height = height
+    canvas.getContext('2d')!.fillRect(0, 0, width, height)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }))
+  const start = changes.length
+  for (const [index, name] of names.entries()) {
+    const data = Buffer.from(pngs[index], 'base64')
+    formatFiles.set(name, data)
+    changes.push({ id: 'preview-' + name, sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${name}`,
+      kind: 'write', oldContent: null, newContent: null, isNew: true, oldHash: 'missing', newHash: createHash('sha256').update(data).digest('hex'),
+      truncated: true, status: 'pending', createdAt: now + 900 + index })
+  }
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    for (const name of [large, small, large]) {
+      const probe = await page.evaluateHandle(name => {
+        const frames: Array<{ width: number; height: number; fitWidth: number; fitHeight: number; scale: number }> = []
+        let frame = requestAnimationFrame(sample)
+        function sample(): void {
+          const image = Array.from(document.querySelectorAll<HTMLImageElement>('.work-session-artifacts__detail .preview__image'))
+            .find(image => image.alt === name && image.complete && image.naturalWidth > 0 && image.getClientRects().length > 0 &&
+              getComputedStyle(image).visibility === 'visible')
+          if (image) {
+            const { width, height } = image.getBoundingClientRect()
+            const body = image.parentElement!
+            const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(body)
+            const fitW = body.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
+            const fitH = body.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom)
+            const scale = Math.min(fitW / image.naturalWidth, fitH / image.naturalHeight, 1)
+            frames.push({ width, height, fitWidth: image.naturalWidth * scale, fitHeight: image.naturalHeight * scale, scale })
+          }
+          if (frames.length < 6) frame = requestAnimationFrame(sample)
+        }
+        return { frames, stop: () => cancelAnimationFrame(frame) }
+      }, name)
+      try {
+        await selectFile(name)
+        await expect(scope()).toContainText('当前内容')
+        await expect.poll(() => probe.evaluate(probe => probe.frames.length)).toBe(6)
+        const frames = await probe.evaluate(probe => probe.frames)
+        const first = frames[0]
+        if (name === large) expect(first.scale).toBeLessThan(0.9)
+        else expect(first.scale).toBe(1)
+        for (const frame of frames) {
+          expect(Math.abs(frame.width - frame.fitWidth), `${name} 的可见宽度`).toBeLessThanOrEqual(2)
+          expect(Math.abs(frame.height - frame.fitHeight), `${name} 的可见高度`).toBeLessThanOrEqual(2)
+          expect(Math.abs(frame.width - first.width), `${name} 的首帧宽度不应跳变`).toBeLessThanOrEqual(2)
+          expect(Math.abs(frame.height - first.height), `${name} 的首帧高度不应跳变`).toBeLessThanOrEqual(2)
+        }
+      } finally {
+        await probe.evaluate(probe => probe.stop())
+        await probe.dispose()
+      }
+    }
+
+    const image = detail().getByRole('img', { name: large, exact: true })
+    const width = () => image.evaluate(element => element.getBoundingClientRect().width)
+    const fitted = await width()
+    const enlarge = detail().getByRole('button', { name: '放大', exact: true })
+    await enlarge.click()
+    await expect.poll(width).toBeGreaterThan(fitted + 10)
+    await detail().getByRole('button', { name: '适应窗口', exact: true }).click()
+    await expect.poll(async () => Math.abs(await width() - fitted)).toBeLessThanOrEqual(2)
+    await enlarge.click()
+    await expect.poll(width).toBeGreaterThan(fitted + 10)
+    await image.dblclick()
+    await expect.poll(async () => Math.abs(await width() - fitted)).toBeLessThanOrEqual(2)
+  } finally {
+    changes.splice(start)
+    for (const name of names) formatFiles.delete(name)
+  }
+})
+
+test('成果视频首帧等到尺寸就绪，播放框直接适配面板', async () => {
+  test.skip(!await page.evaluate(mime => MediaRecorder.isTypeSupported(mime), VIDEO_CLIP_MIME), '当前 Electron 无法合成 MP4 夹具')
+  const name = '分镜视频.mp4'
+  const bytes = await recordVideoClip(page, 320, 240)
+  expect(bytes.length).toBeGreaterThan(100)
+  formatFiles.set(name, bytes)
+  const start = changes.length
+  changes.push({ id: 'preview-video-geometry', sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${name}`,
+    kind: 'write', oldContent: null, newContent: null, isNew: true, oldHash: 'missing', newHash: createHash('sha256').update(bytes).digest('hex'),
+    truncated: true, status: 'pending', createdAt: now + 900 })
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    const gate = await page.evaluateHandle(() => {
+      const prototype = HTMLVideoElement.prototype
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, 'setAttribute')
+      const set = prototype.setAttribute
+      let connect: (() => void) | undefined
+      Object.defineProperty(prototype, 'setAttribute', { configurable: true, value(this: HTMLVideoElement, name: string, value: string) {
+        if (name === 'src' && !connect) connect = () => set.call(this, name, value)
+        else set.call(this, name, value)
+      } })
+      return {
+        pending: () => connect !== undefined,
+        release: () => {
+          if (descriptor) Object.defineProperty(prototype, 'setAttribute', descriptor)
+          else Reflect.deleteProperty(prototype, 'setAttribute')
+          const load = connect; connect = undefined; load?.()
+        }
+      }
+    })
+    try {
+      await selectFile(name)
+      await expect(scope()).toContainText('当前内容')
+      const player = detail().locator('video')
+      await expect(player).toBeAttached()
+      await expect.poll(() => gate.evaluate(g => g.pending())).toBe(true)
+      await expect(player).toBeHidden()
+      await expect(detail().getByRole('status')).toContainText('正在读取视频尺寸')
+      expect(await player.evaluate((video: HTMLVideoElement) => [video.readyState, video.controls])).toEqual([0, false])
+
+      await gate.evaluate(g => g.release())
+      await expect(player).toBeVisible()
+      await expect(player).toHaveAccessibleName(`播放视频：${name}`)
+      const frames = await player.evaluate(async (video: HTMLVideoElement) => {
+        const body = video.closest<HTMLElement>('.preview__body')!
+        const style = getComputedStyle(body)
+        const scale = Math.min(1, (body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)) / 320,
+          (body.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)) / 240)
+        const samples = []
+        for (let i = 0; i < 4; i++) {
+          await new Promise(requestAnimationFrame)
+          const { width, height } = video.getBoundingClientRect()
+          samples.push({ width, height })
+        }
+        return { width: video.videoWidth, height: video.videoHeight, controls: video.controls, scale, samples }
+      })
+      expect([frames.width, frames.height, frames.controls]).toEqual([320, 240, true])
+      for (const frame of frames.samples) {
+        expect(Math.abs(frame.width - 320 * frames.scale)).toBeLessThanOrEqual(2)
+        expect(Math.abs(frame.height - 240 * frames.scale)).toBeLessThanOrEqual(2)
+      }
+    } finally {
+      await gate.evaluate(g => g.release())
+      await gate.dispose()
+    }
+  } finally {
+    changes.splice(start)
+    formatFiles.delete(name)
+  }
 })
 
 test('WAV 在成果中实际播放，损坏和截断可区分，另存保持完整原件', async ({}, info) => {

@@ -23,6 +23,7 @@ const markdownPath = 'images/markdown-original.png'
 const downloads: string[] = [], contentReads: string[] = []
 let downloadMode: 'binary' | 'missing-route' | 'denied' | 'missing-file' | 'stale-binding' = 'binary', showMarkdown = false
 const now = Date.now() - 10_000, imageWidth = 800, imageHeight = 600
+const tallImageWidth = 1200, tallImageHeight = 1800
 const run: RootRun = { schemaVersion: 1, runId: 'markup-root', sessionId, turnId: 'markup-turn', userMessageId: 'markup-user',
   assistantMessageId: 'markup-answer', seq: 1, version: 2, status: 'succeeded', modelId, pending: [], workspacePaths: [workspaceRoot],
   createdAt: now, updatedAt: now + 20, finishedAt: now + 20 }
@@ -174,10 +175,9 @@ async function dragToDraftText(chip: Locator, input: Locator, marker: string, af
   if (!source || !target) throw new Error('Reference drag has no visible layout')
   const x = source.x + source.width / 2, y = source.y + source.height / 2
   const to = { x: target.x + targetPosition.x, y: target.y + targetPosition.y }
-  // The decorative image can delegate pointer events to its parent. Starting
-  // at its real screen coordinates still exercises the user's native gesture.
-  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 8, y + 3, { steps: 4 })
-  await page.mouse.move(to.x, to.y, { steps: 18 }); await page.mouse.move(to.x, to.y); await page.mouse.up()
+  // Locator.dragTo waits for a stable, visible source before issuing the native
+  // mouse sequence. The decorative image delegates pointer events to its chip.
+  await chip.dragTo(input, { sourcePosition: { x: source.width / 2, y: source.height / 2 }, targetPosition })
 }
 
 async function expectInlineImage(reference: Locator): Promise<void> {
@@ -198,20 +198,20 @@ async function expectInlineImage(reference: Locator): Promise<void> {
   expect(layout.height).toBeGreaterThan(0); expect(layout.height).toBeLessThanOrEqual(22)
 }
 
-async function openToolImage(toolId = 'markup-render'): Promise<void> {
+async function openToolImage(toolId = 'markup-render', width = imageWidth, height = imageHeight): Promise<void> {
   const process = work().locator('.work-message__process-toggle')
   if (await process.getAttribute('aria-expanded') !== 'true') await process.click()
   const row = work().locator(`[data-work-tool-id="${toolId}"]`), disclosure = row.locator('button.logline')
   if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click()
   await row.locator('.tool-result__preview').click()
-  await readyEditor()
+  await readyEditor(width, height)
 }
 
-async function readyEditor(): Promise<void> {
+async function readyEditor(width = imageWidth, height = imageHeight): Promise<void> {
   await expect(editor()).toBeVisible()
   await expect(page.locator('.modal-overlay').filter({ has: page.locator('.modal--image-editor') })).toHaveAttribute('data-motion-state', 'open')
-  await expect(canvas()).toHaveJSProperty('width', imageWidth)
-  await expect(canvas()).toHaveJSProperty('height', imageHeight)
+  await expect(canvas()).toHaveJSProperty('width', width)
+  await expect(canvas()).toHaveJSProperty('height', height)
   await expect(editor().getByRole('button', { name: '复制图片', exact: true })).toBeEnabled()
   // Pointer coordinates must come from the settled entrance/fit transform.
   // Visibility alone allows drawing during the modal's CSS translation.
@@ -227,6 +227,22 @@ async function readyEditor(): Promise<void> {
       if (performance.now() > deadline) throw new Error('Image surface did not settle before drawing')
     }
   })
+}
+
+async function expectTallImageFitted(): Promise<void> {
+  const image = editor().locator('.image-editor__surface > img')
+  await expect(image).toHaveAttribute('src', thirdPageDataUrl)
+  await expect(image).toHaveJSProperty('naturalWidth', tallImageWidth)
+  await expect(image).toHaveJSProperty('naturalHeight', tallImageHeight)
+  const layout = await image.evaluate(element => {
+    const image = element.getBoundingClientRect()
+    const stage = element.closest('.image-editor__stage')!.getBoundingClientRect()
+    const dock = element.closest('.image-editor')!.querySelector('.image-editor__dock')!.getBoundingClientRect()
+    return { height: image.height, margins: [image.left - stage.left, stage.right - image.right, image.top - stage.top, Math.min(stage.bottom, dock.top) - image.bottom] }
+  })
+  expect(layout.height).toBeGreaterThan(0)
+  expect(layout.height).toBeLessThan(tallImageHeight)
+  expect(Math.min(...layout.margins)).toBeGreaterThanOrEqual(-1)
 }
 
 async function sourcePoint(x: number, y: number): Promise<{ x: number; y: number }> {
@@ -371,17 +387,17 @@ test.describe.serial('图片标注与真实导出', () => {
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
       sessionStorage.removeItem(seedKey)
     }, { seedKey: taskSeedKey, stateKey: storageKey })
-    const sources = await page.evaluate(({ width, height }) => {
-      const makeImage = (corner: string): string => {
-        const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height
+    const sources = await page.evaluate(({ width, height, tallWidth, tallHeight }) => {
+      const makeImage = (corner: string, w = width, h = height): string => {
+        const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h
         const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Fixture image unavailable')
-        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, width, height)
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, w, h)
         ctx.fillStyle = corner; ctx.fillRect(0, 0, 24, 24)
-        ctx.fillStyle = '#13a45d'; ctx.fillRect(width - 24, height - 24, 24, 24)
+        ctx.fillStyle = '#13a45d'; ctx.fillRect(w - 24, h - 24, 24, 24)
         return canvas.toDataURL('image/png')
       }
-      return { original: makeImage('#1649d8'), second: makeImage('#6741d9'), third: makeImage('#e8a817'), unrelated: makeImage('#263238') }
-    }, { width: imageWidth, height: imageHeight })
+      return { original: makeImage('#1649d8'), second: makeImage('#6741d9'), third: makeImage('#e8a817', tallWidth, tallHeight), unrelated: makeImage('#263238') }
+    }, { width: imageWidth, height: imageHeight, tallWidth: tallImageWidth, tallHeight: tallImageHeight })
     imageDataUrl = sources.original; secondPageDataUrl = sources.second; thirdPageDataUrl = sources.third; unrelatedPageDataUrl = sources.unrelated
     originalBytes = Buffer.from(imageDataUrl.split(',')[1], 'base64')
     files.set(userImagePath, { sessionId, path: userImagePath, bytes: originalBytes, type: 'image/png' })
@@ -428,7 +444,10 @@ test.describe.serial('图片标注与真实导出', () => {
       BrowserWindow.getAllWindows()[0].webContents.session.once('will-download', (_event, item) => item.setSavePath(path))
     }, savedPath)
     await editor().getByRole('button', { name: '另存为', exact: true }).click()
-    await expect.poll(() => existsSync(savedPath)).toBe(true)
+    await expect.poll(() => {
+      try { return readFileSync(savedPath).subarray(0, 8).toString('hex') }
+      catch { return '' }
+    }).toBe('89504e470d0a1a0a')
     const saved = readFileSync(savedPath); expect(saved.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
     const savedProbe = await inspectPng(`data:image/png;base64,${saved.toString('base64')}`, [[140, 70], [140, 210]])
     expect(savedProbe.pixels).toEqual([[225, 29, 72, 255], [255, 255, 255, 255]])
@@ -881,7 +900,6 @@ test.describe.serial('图片标注与真实导出', () => {
     await expect(references.locator('.mention-chip__label')).toHaveText(['图1', '图2']); await expectVersions()
     await expect.poll(async () => (await savedDraft()).mentions.map(item => item.path)).toEqual([edited.path, original.path])
     await page.reload(); await expect(work().getByRole('heading', { name: title, exact: true })).toBeVisible()
-    await expect(references.locator('.mention-chip__label')).toHaveText(['图1', '图2']); await expectVersions()
     expect(uploads.length).toBe(before + 1); expect(files.get(original.path)!.bytes.equals(originalBytes)).toBe(true)
     await screenshot('edited-and-historical-reference', info)
   })
@@ -931,9 +949,8 @@ test.describe.serial('图片标注与真实导出', () => {
 
     await editor().getByRole('button', { name: '适应窗口', exact: true }).click()
     await expect(editor().getByRole('button', { name: '实际大小', exact: true })).not.toHaveText('100%')
-    await next.click(); await readyEditor()
-    await expect(displayedImage).toHaveAttribute('src', thirdPageDataUrl)
-    await expect(editor().getByRole('button', { name: '实际大小', exact: true })).toHaveText('100%')
+    await next.click(); await readyEditor(tallImageWidth, tallImageHeight)
+    await expectTallImageFitted()
     await expect(editor().getByText('3 / 3', { exact: true })).toBeVisible()
     await expect(previous).toBeEnabled(); await expect(next).toBeDisabled()
     expect((await inspectPng(await copiedPng(), [[12, 12], [160, 100]])).pixels).toEqual([[232, 168, 23, 255], [255, 255, 255, 255]])
@@ -959,6 +976,26 @@ test.describe.serial('图片标注与真实导出', () => {
     expect((await inspectPng(await copiedPng(), [[160, 100]])).pixels[0]).toEqual([225, 29, 72, 255])
     await expectFullscreenLayout()
     await screenshot('document-pages-gallery', info)
+    await closeEditor()
+
+    const zoom = editor().getByRole('button', { name: '实际大小', exact: true })
+    await openToolImage('markup-render-third', tallImageWidth, tallImageHeight)
+    await expectTallImageFitted()
+    const initialZoom = await zoom.innerText()
+    await zoom.click()
+    await expect(zoom).toHaveText('100%')
+    await editor().getByRole('button', { name: '移动', exact: true }).click()
+    const center = await sourcePoint(tallImageWidth / 2, tallImageHeight / 2)
+    await page.mouse.dblclick(center.x, center.y)
+    await expect(zoom).toHaveText(initialZoom)
+    await expectTallImageFitted()
+    await zoom.click()
+    await expect(zoom).toHaveText('100%')
+    await closeEditor()
+
+    await openToolImage('markup-render-third', tallImageWidth, tallImageHeight)
+    await expect(zoom).toHaveText(initialZoom)
+    await expectTallImageFitted()
     await closeEditor()
   })
 

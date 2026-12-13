@@ -182,11 +182,28 @@ export function registerMediaStreamProtocol(): void {
       }
       responseHeaders.set('cache-control', 'private, no-store')
       responseHeaders.set('x-content-type-options', 'nosniff')
+      // The unguessable, window-bound grant remains the access check. Anonymous
+      // CORS lets the player inspect decoded frames without disabling web security.
+      responseHeaders.set('access-control-allow-origin', '*')
+      responseHeaders.set('access-control-expose-headers', 'content-range, accept-ranges, etag, x-content-sha256')
       return new Response(request.method === 'HEAD' ? null : upstream.body, {
         status: upstream.status,
         headers: responseHeaders
       })
-    } catch {
+    } catch (error) {
+      // Removing a player releases its request; do not report that lifecycle
+      // cancellation as a server failure or leak the authorization token.
+      if (request.signal.aborted) {
+        console.info('[media-stream] request cancelled by renderer')
+        return new Response(null, { status: 204 })
+      }
+      console.error('[media-stream] upstream request failed ' + JSON.stringify({
+        name: error instanceof Error ? error.name : typeof error,
+        code: error instanceof Error && error.cause && typeof error.cause === 'object' && 'code' in error.cause ? String(error.cause.code) : undefined,
+        message: error instanceof Error ? error.message : String(error),
+        rendererAborted: request.signal.aborted,
+        engineAborted: engineHost.requestSignal.aborted
+      }))
       return new Response('Media stream unavailable', { status: 502 })
     }
   })

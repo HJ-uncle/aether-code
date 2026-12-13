@@ -6,7 +6,7 @@ import { getEngineSource, getEngineStorageKey } from '@renderer/core/engine/sour
 import { useModels } from '@renderer/core/engine/model-store'
 import { useApp } from '@renderer/core/app-context'
 import { canDelegateImages, resolveImageDelegate } from '@renderer/core/engine/image-delegate'
-import { readFinalResultAsset } from '../artifacts/useFinalResultAsset'
+import { prewarmFinalResultThumbnail, readFinalResultAsset } from '../artifacts/useFinalResultAsset'
 import { toast } from '@renderer/core/toast'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Select } from '@renderer/ui/Select'
@@ -16,6 +16,7 @@ import { openAppSettings } from '../settings/app-settings-navigation'
 import type { RootRun } from '@shared/root-run'
 import { canvasMediaSyncMeta, canvasMediaTools, legacyImagePrompt } from './legacy-image-prompts'
 import { type CanvasBoard, type CanvasContentSummary, type CanvasNode, CanvasPublicationHistory, sessionCanvasBoard, summarizeCanvasNodes } from './canvas-board'
+import { referenceThumbnailsToPrewarm } from './canvas-reference-warmup'
 import { listMediaAssets, listMediaJobs, type MediaAssetRecord, type MediaJobRecord } from '@renderer/core/engine/media'
 
 
@@ -39,9 +40,13 @@ function finalResultFingerprint(result: FinalResult): string {
 
 interface CanvasActions {
   board: CanvasBoard
+  ready: boolean
   sessionId: string
   pin: (result: FinalResult, item: FinalResultItem, size?: { width: number; height: number }) => void
   revealMedia: (result: FinalResult, item: FinalResultItem) => void
+  publications: () => Iterable<FinalResult>,
+  version: number
+  positions: Map<string, number>
   prepare: (text: string) => void
   attach: (result: FinalResult, role?: 'base') => Promise<void>
   imageEditBaseStatus: 'checking' | 'supported' | 'unavailable'
@@ -66,8 +71,10 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
 }): JSX.Element {
   const { settings } = useApp()
   const source = getEngineSource(), storage = getEngineStorageKey(), sessionId = controller.activeTask?.id
-  const board = useMemo(() => sessionId && controller.ready ? sessionCanvasBoard(localStorage, storage, sessionId) : null,
+  const board = useMemo(() => sessionId && controller.ready ? sessionCanvasBoard(localStorage, storage, sessionId, window.aether.canvasBoard) : null,
     [storage, sessionId, source, controller.ready])
+  const subscribeBoard = useCallback((listener: () => void) => board ? board.subscribe(listener) : () => {}, [board])
+  const boardReady = useSyncExternalStore(subscribeBoard, () => board?.ready ?? false)
   const current = useCallback(() => source === getEngineSource() && storage === getEngineStorageKey() && sessionId === getSessionState(storage).activeTaskId, [source, storage, sessionId])
   const [baseCapability, setBaseCapability] = useState<{ source: number; supported: boolean }>()
   const imageEditBaseStatus = baseCapability?.source !== source ? 'checking' : baseCapability.supported ? 'supported' : 'unavailable'
@@ -81,13 +88,42 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
     return () => { current = false }
   }, [board, source])
   const publicationHistory = useMemo(() => board && sessionId ? new CanvasPublicationHistory(sessionId) : null, [board, sessionId, source])
+  const positions = useMemo(() => new Map<string, number>(), [board, source])
   const seenPlans = useMemo(() => new Map<string, string>(), [board])
   const seenLegacyMessages = useMemo(() => new WeakSet<object>(), [board])
   const messagesRef = useRef(controller.messages)
   messagesRef.current = controller.messages
+  const restoringPublications = useRef<{ board: CanvasBoard; sessionId: string } | null>(null)
+  const [publicationRecovery, retryPublicationRecovery] = useState(0)
+  const displayTurns = controller.displayTurns
+  const displayLoadedTurnIds = controller.displayLoadedTurnIds
+  const displayHistoryLoading = controller.displayHistoryLoading
+  const displayHistoryError = controller.displayHistoryError
+  const loadDisplayTurn = controller.loadDisplayTurn
+  const missingPublications = Boolean(displayTurns?.some(turn => !displayLoadedTurnIds.includes(turn.userMessageId)))
+
+  useEffect(() => {
+    if (!board || !boardReady || !sessionId || !controller.historyReady || !current() ||
+      !missingPublications || displayHistoryLoading || displayHistoryError || restoringPublications.current) return
+    const restoration = { board, sessionId }
+    restoringPublications.current = restoration
+    // Canvas needs the complete publication catalog, not only the visible tail.
+    // Each page is published as it arrives; conversation DOM remains windowed.
+    void loadDisplayTurn(undefined, true, true).then(() => {
+      if (restoringPublications.current !== restoration) return
+      restoringPublications.current = null
+      // A foreground navigation can supersede this idle read. Resume from the
+      // pages already cached rather than restarting or losing older publications.
+      retryPublicationRecovery(value => value + 1)
+    })
+    return () => {
+      if (restoringPublications.current === restoration) restoringPublications.current = null
+    }
+  }, [board, boardReady, sessionId, controller.historyReady, current, missingPublications,
+    displayHistoryLoading, displayHistoryError, loadDisplayTurn, publicationRecovery])
 
   const syncDigest = useMemo(() => {
-    if (!board || !sessionId || !controller.historyReady) {
+    if (!board || !boardReady || !sessionId || !controller.historyReady) {
       return {
         videoReferenceKey: '',
         mediaToolsKey: '',
@@ -140,12 +176,12 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
       publicationKey: publicationParts.join('\u001e'),
       legacyPromptKey: legacyParts ? legacyParts.join('\u001e') : ''
     }
-  }, [board, sessionId, controller.historyReady, controller.messages])
+  }, [board, boardReady, sessionId, controller.historyReady, controller.messages])
 
   const [referencesState, setReferencesState] = useState<{ board: CanvasBoard; key: string } | null>(null)
   const lastClearedBoardRef = useRef<CanvasBoard | null>(null)
   const referencesReady = Boolean(
-    board && (
+    board && boardReady && (
       !syncDigest.videoReferenceKey ||
       (referencesState?.board === board && referencesState.key === syncDigest.videoReferenceKey)
     )
@@ -240,6 +276,35 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
     syncDigest.imageBatchKey,
     syncDigest.legacyPromptKey
   ])
+
+  useEffect(() => {
+    if (!board || !sessionId || !referencesReady || !controller.historyReady || !current()) return
+    const controllerForWarmup = new AbortController()
+    let idle: number | undefined, fallback: number | undefined
+    const delay = window.setTimeout(() => {
+      const warm = (): void => {
+        if (!current()) return
+        // Every locator is still authorized independently by loadThumbnail.
+        for (const node of referenceThumbnailsToPrewarm(board.snapshot().nodes)) {
+          void prewarmFinalResultThumbnail(node.result, node.result.items[0], controllerForWarmup.signal, source)
+            .catch(error => { if (!controllerForWarmup.signal.aborted) console.debug('画布参考快照预热未完成。', error) })
+        }
+      }
+      const browserWindow = window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }
+      idle = browserWindow.requestIdleCallback?.(warm, { timeout: 1500 })
+      if (idle === undefined) fallback = window.setTimeout(warm, 0)
+    }, 500)
+    return () => {
+      window.clearTimeout(delay)
+      window.clearTimeout(fallback)
+      if (idle !== undefined) {
+        const browserWindow = window as Window & { cancelIdleCallback?: (id: number) => void }
+        browserWindow.cancelIdleCallback?.(idle)
+      }
+      controllerForWarmup.abort()
+    }
+  }, [board, sessionId, source, referencesReady, controller.historyReady, syncDigest.publicationKey, current])
+
   const { loaded, loading, error: catalogError, refresh } = useModels()
   const choices = useMemo(() => controller.models.filter(canDelegateImages), [controller.models])
   // A text model and an image gateway can share the same upstream slug. Only a saved connection ID is an image choice.
@@ -258,7 +323,8 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
       toast.info('描述已放入对话输入框，确认后即可生成。')
     } catch (error) { toast.info(error instanceof Error ? error.message : '无法准备出图，请稍后重试。') }
   }, [current, prepareDraft, onDraftReady])
-  const actions = useMemo<CanvasActions | null>(() => board && sessionId ? { board, sessionId,
+  const actions = useMemo<CanvasActions | null>(() => board && sessionId ? { board, ready: boardReady, sessionId,
+    publications: () => publicationHistory?.values() ?? [], version: publicationRecovery, positions,
     pin(result, item, size) {
       if (!current() || result.sessionId !== sessionId) return
       try { board.addImage(result, item, size, publicationHistory?.values()); onOpen() } catch (error) { toast.info(error instanceof Error ? error.message : '无法在画布中查看这张图。') }
@@ -299,8 +365,8 @@ export function CanvasSessionProvider({ controller, onOpen, onDraftReady, childr
         if (!choices.length && !loaded && !loading) void refresh()
       }
     }
-  } : null, [board, sessionId, current, onOpen, selected, delegate, choices, apply, loaded, loading, refresh, source,
-    controller.addImage, controller.setCanvasImageEditBase, onDraftReady, publicationHistory, imageEditBaseStatus])
+  } : null, [board, boardReady, sessionId, current, onOpen, selected, delegate, choices, apply, loaded, loading, refresh, source,
+    controller.addImage, controller.setCanvasImageEditBase, onDraftReady, publicationHistory, imageEditBaseStatus, publicationRecovery, positions])
   return <CanvasContext.Provider value={actions}>{children}
     {pending ? <Dialog title="选择出图模型" width={380} onClose={() => setPrompt(null)}
       footer={choices.length ? <button type="button" className="btn btn--primary" disabled={!choices.some(m => m.id === pending.modelId)} onClick={() => apply(pending.text, pending.modelId)}>放入输入框</button>

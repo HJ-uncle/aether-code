@@ -48,6 +48,7 @@ import { ATTACHMENT_CHIP_DRAG_TYPE, ATTACHMENT_CLIPBOARD_TYPE, attachmentDragKey
 import { createMentionEditHistory, sameAuthoredDraft } from './mention-edit-history'
 import { createMentionDragPreview, mentionDropTarget } from './mention-drag-feedback'
 import { pastedTextLabel } from '@shared/pasted-text-label'
+import './attachment-references.css'
 import './attachment-mention-input.css'
 export { formatPathDisplay, type Mention, type MentionSource } from './mention-context'
 

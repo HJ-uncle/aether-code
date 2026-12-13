@@ -19,10 +19,14 @@ import {
   contextPresentationLimit
 } from '@renderer/features/conversation/shared/context-presentation'
 import { DEFAULT_CONTEXT_WINDOW_BUDGET } from '@renderer/core/engine/models'
-import { IMAGE_REFERENCE_ACCEPT, INVALID_IMAGE_EDIT_BASE, imageDraftProblem, isImageModel, isImageReferenceMime } from '@shared/model-kind'
+import { IMAGE_REFERENCE_ACCEPT, INVALID_IMAGE_EDIT_BASE, directMediaSlotOf, imageDraftProblem, isImageModel, isImageReferenceMime } from '@shared/model-kind'
 import { UnavailableMediaDelegateError } from '@renderer/core/engine/image-delegate'
+import { mediaTurnDraftIssue, restoreMediaTurnDelegates, selectedMediaTurnModels } from '@renderer/core/engine/media-turn-draft'
+import { canOfferMediaTurnOverrides, ImageHostCapabilityError } from '@renderer/core/engine/model-settings-request'
+import { MEDIA_TURN_UNAVAILABLE } from '@shared/media-turn-overrides-contract'
 import { resolveCatalogModel, UnavailableSessionModelError } from '@renderer/core/engine/model-selection'
 import { ModelPicker } from '@renderer/features/models/ModelPicker'
+import { MediaTurnParameters } from './MediaTurnParameters'
 import { editableHistoryDraft, preserveMentions } from '@renderer/features/conversation/shared/mention-context'
 import { RootFollowupDelivery, RootFollowupFeedback, useRootFollowup } from '@renderer/features/conversation/shared/RootFollowup'
 import { rootFollowupCanSubmit, rootFollowupLimitation, rootFollowupMessage, rootFollowupRun } from '@renderer/features/conversation/shared/root-followup'
@@ -51,7 +55,7 @@ import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { AttachmentStrip } from '../conversation/shared/AttachmentStrip'
 import { AttachmentRefPicker } from '../conversation/shared/AttachmentRefPicker'
 import { attachmentIdentity, attachmentMention, attachmentReferences, referencesAttachment } from '../conversation/shared/attachment-references'
-import { historyImageReferences, imageDraftHasPrompt, isDraftImageReference, mergeSessionAttachments } from './attachments'
+import { draftAttachments, historyImageReferences, imageDraftHasPrompt, isDraftImageReference, mergeSessionAttachments } from './attachments'
 import { sameToolkits, toolkitName } from '@shared/toolkits'
 import { appendSessionMentions } from '../conversation/reference-draft'
 import { draftToolkitIds } from './toolkit-mentions'
@@ -100,8 +104,9 @@ export function useSessionRootFollowup(controller: SessionController, home = fal
   const currentSelection = controller.pickerModelId || controller.defaultModelId
   const runningImage = taskActive && (controller.currentRun?.requestConfig?.modelKind === 'image' ||
     showsImages(controller.currentRun?.modelId || currentSelection))
+  const runningDirectMedia = taskActive && Boolean(controller.currentRun?.requestConfig?.directMedia)
   const rootWaiting = awaitingAnswer || followupRun?.status === 'waiting'
-  const rootAccepting = taskActive && !controller.stopping && !rootWaiting && !runningImage && followupRun?.status === 'running'
+  const rootAccepting = taskActive && !controller.stopping && !rootWaiting && !runningImage && !runningDirectMedia && followupRun?.status === 'running'
   return { ...useRootFollowup({ sessionId: controller.activeTask?.id ?? null, rootRunId: followupRun?.runId,
     source: getEngineSource(), active: rootAccepting, ready: controller.ready && controller.historyReady, toolProfile: 'general' }), active: rootAccepting, waiting: rootWaiting, run: followupRun, thinkingMode: controller.thinkingMode, catalog }
 }
@@ -250,11 +255,50 @@ function ComposerView({
   const runningImage = taskActive && (controller.currentRun?.requestConfig?.modelKind === 'image' ||
     showsImages(controller.currentRun?.modelId || currentSelection))
   const rootAccepting = rootFollowup.active
-  const immediateIntent = taskActive && imageEditBase === undefined && !runningImage && rootFollowup.delivery === 'current'
+  const currentPrimaryModel = resolveCatalogModel(catalog, currentSelection).model
+  const currentDirectMedia = taskActive && Boolean(controller.currentRun?.requestConfig?.directMedia ||
+    currentPrimaryModel?.isEnabled !== false && currentPrimaryModel?.id === controller.pickerModelId && directMediaSlotOf(currentPrimaryModel))
+  const immediateIntent = taskActive && !currentDirectMedia && imageEditBase === undefined && !runningImage && rootFollowup.delivery === 'current'
   const busy = controller.streaming || controller.uploading || controller.loading || !controller.historyReady || awaitingAnswer || controller.messageActionBusy || controller.workspaceSelectionBusy
-  const queueIntent = !home && !immediateIntent && (taskActive || controller.nextTurnQueue.pendingCount > 0 || controller.nextTurnQueue.state?.entries.some(entry => ['dispatching', 'admission-unknown', 'accepted'].includes(entry.phase))) && !controller.pendingInitialStart
+  const queueIntent = !home && !immediateIntent && (taskActive || controller.nextTurnQueue.pendingCount > 0 ||
+    (controller.nextTurnQueue.state?.entries.some(entry => ['dispatching', 'admission-unknown', 'accepted'].includes(entry.phase)) ?? false)) && !controller.pendingInitialStart
   const queueBusy = controller.uploading || controller.loading || !controller.historyReady || controller.restartPending || controller.nextTurnQueue.saving || !controller.nextTurnQueue.ready || queuingDraft
-  const imageMode = showsImages(queueIntent ? controller.nextQueueModelId || controller.defaultModelId : currentSelection)
+  const selectedPrimary = queueIntent ? controller.nextQueueModelId || controller.defaultModelId : currentSelection
+  const imageMode = showsImages(selectedPrimary)
+  const selectedPrimaryModel = resolveCatalogModel(catalog, selectedPrimary).model
+  const explicitPrimary = queueIntent ? controller.nextQueueModelId : controller.pickerModelId
+  const directSlot = selectedPrimaryModel && selectedPrimaryModel.isEnabled !== false && selectedPrimaryModel.id === explicitPrimary
+    ? directMediaSlotOf(selectedPrimaryModel) : null
+  const directMediaMode = directSlot !== null
+  const mediaDraft = draftState.mediaTurnDraft
+  const mediaSelections = restoreMediaTurnDelegates(controller.mediaDelegates, mediaDraft)
+  const mediaModels = selectedMediaTurnModels(catalog, selectedPrimary,
+    queueIntent ? controller.nextQueueImageModelChoice : controller.explicitImageModelId, mediaSelections)
+  const hasMediaModels = Object.keys(mediaModels).length > 0
+  const [mediaCapability, setMediaCapability] = useState<{ epoch: number; supported: boolean }>()
+  useEffect(() => {
+    if (directMediaMode || !controller.ready || (!hasMediaModels && !mediaDraft)) return
+    let current = true
+    void canOfferMediaTurnOverrides(materialSource).then(supported => {
+      if (current) setMediaCapability({ epoch: materialSource, supported })
+    }, () => {
+      if (current) setMediaCapability({ epoch: materialSource, supported: false })
+    })
+    return () => { current = false }
+  }, [controller.ready, hasMediaModels, Boolean(mediaDraft), materialSource])
+  const mediaSupported = controller.ready && mediaCapability?.epoch === materialSource && mediaCapability.supported
+  const mediaLimitation = mediaDraft && immediateIntent ? '本轮媒体参数只能用于新一轮，请选择排到下一轮或清空参数。' : ''
+  const mediaIssue = mediaLimitation || (directMediaMode ? mediaTurnDraftIssue(mediaDraft, mediaModels, true) : mediaDraft ?
+    (!mediaSupported ? MEDIA_TURN_UNAVAILABLE : mediaTurnDraftIssue(mediaDraft, mediaModels)) : '')
+  const submittedAttachments = draftAttachments(controller.attachments, controller.sources, draftState.mentions, imageEditBase)
+  const directDraftIssue = directMediaMode ? [
+    draftState.mentions.length ? '直接媒体生成不支持 @ 引用、Agent 或工具包。请先移除这些引用，或切换到对话模型；草稿已保留。' : '',
+    submittedAttachments.length ? '直接媒体生成不支持附件。请先移除附件，或切换到对话模型；草稿已保留。' : '',
+    imageEditBase !== undefined || controller.imageEditBasePending ? '直接媒体生成不支持图像编辑底图。请先解除底图，或切换到对话模型；草稿已保留。' : '',
+    selectedToolkits.length || controller.resources.skills.length || controller.resources.mcpServers.length || controller.resources.knowledgeBases.length
+      ? '直接媒体生成不支持工具包、技能、MCP 或知识库。请清除资源选择，或切换到对话模型；草稿已保留。' : ''
+  ].find(Boolean) ?? '' : ''
+  const draftIssue = directDraftIssue
   const invalidBase = imageEditBase !== undefined && !baseReference
   const materialNeedsPrompt = referencedAttachments.some(file => file.material) && !imageDraftHasPrompt(draft, draftState.mentions)
   const imageDraftIssue = invalidBase ? INVALID_IMAGE_EDIT_BASE :
@@ -264,7 +308,7 @@ function ComposerView({
     (materialNeedsPrompt ? '请补充说明本轮希望如何使用所选素材。' : '')
   const canContinue = Boolean(!home && !taskActive && !hasPrompt && !referencedAttachments.length &&
     continuation?.messageId && onContinue)
-  const sendDisabled = Boolean(imageDraftIssue) || resolvingReference || controller.stopping || (immediateIntent && Boolean(rootFollowup.pending)) ||
+  const sendDisabled = Boolean(imageDraftIssue || mediaIssue || draftIssue) || resolvingReference || controller.stopping || (immediateIntent && Boolean(rootFollowup.pending)) ||
     (queueIntent ? queuingDraft : sendingDraft) || (immediateIntent
       ? controller.uploading || controller.loading || !controller.historyReady || !rootFollowupCanSubmit(rootAccepting, rootFollowup.capability) || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending))
       : queueIntent ? queueBusy : taskActive || busy) || !controller.ready || (!hasPrompt && !referencedAttachments.length)
@@ -275,8 +319,8 @@ function ComposerView({
   useEffect(() => {
     inputRef.current?.closeCompletion()
     setMentionQuery(null); setResourceQuery(null)
-  }, [imageMode])
-  const canAddFiles = controller.ready && !(queueIntent ? queueBusy : taskActive || busy)
+  }, [imageMode, directMediaMode])
+  const canAddFiles = controller.ready && !directMediaMode && !(queueIntent ? queueBusy : taskActive || busy)
   const materialProblem = (images: readonly MaterialMedia[]): string => !materialTarget ? materialUnavailable :
     !canAddFiles || addingFilesRef.current || sendingDraft ? '请等当前操作完成，或切换为排到下一轮，再加入参考图。' :
     imageMode ? imageDraftProblem([...referencedAttachments, ...images.map(image => ({ type: image.mime, size: image.size }))], false) : ''
@@ -315,6 +359,7 @@ function ComposerView({
   const materialOptions = home ? undefined : { cards: materialCatalogue.cards, notice: !materialTarget ? materialUnavailable : materialCatalogue.error ?? (materialCatalogue.loading ? '正在读取项目素材…' : undefined), onSelect: selectMaterial }
   const addFiles = (files: File[]): void => {
     if (!files.length) return
+    if (directMediaMode) { toast.info('直接媒体生成不支持附件，请切换到对话或图像模型。'); return }
     if (imageMode) {
       const problem = imageDraftProblem([...referencedAttachments, ...files], false)
       if (problem) { toast.info(problem); return }
@@ -344,7 +389,7 @@ function ComposerView({
     const source = getEngineSource(), original = getSessionDraft(controller.draftSource, sessionId), revision = draftRevisionRef.current
     const sentResources = controller.resources
     let sameDraft = false
-    try { sameDraft = rootFollowupMessage(original.text, original.mentions, controller.attachmentsForMentions(original.mentions), resourceChangePending) === sentMessage } catch { /* Keep later attachment edits. */ }
+    try { sameDraft = !original.mediaTurnDraft && rootFollowupMessage(original.text, original.mentions, controller.attachmentsForMentions(original.mentions), resourceChangePending) === sentMessage } catch { /* Keep later attachment edits. */ }
     flushSessionDrafts(controller.draftSource)
     void operation().then(accepted => {
       if (!accepted || !sameDraft || source !== getEngineSource() || taskLiveRef.current !== sessionId || draftRevisionRef.current !== revision
@@ -357,7 +402,10 @@ function ComposerView({
   }
   const submit = (): void => {
     onPreserveReading?.()
-    if (imageDraftIssue) { toast.info(imageDraftIssue); return }
+    if (imageDraftIssue || mediaIssue || draftIssue) { toast.info(imageDraftIssue || mediaIssue || draftIssue); return }
+    if (immediateIntent && getSessionDraft(controller.draftSource, controller.activeTask?.id ?? null).mediaTurnDraft) {
+      toast.info('本轮媒体参数只能用于新一轮，请选择排到下一轮或清空参数。'); return
+    }
     if (addingFilesRef.current || (queueIntent ? queuingDraft : sendingDraft) || (immediateIntent && (rootFollowup.busy || Boolean(rootFollowup.pending))) || controller.stopping) return
     if (immediateIntent) {
       if (toolkitChangePending) { toast.info(toolkitLimitation); return }
@@ -377,7 +425,7 @@ function ComposerView({
         ? controller.createTask(draft, mentionsRef.current)
         : controller.send(draft, mentionsRef.current)
     ).catch((cause: unknown) => {
-      if (cause instanceof UnavailableSessionModelError || cause instanceof UnavailableMediaDelegateError) toast.info(cause.message)
+      if (cause instanceof UnavailableSessionModelError || cause instanceof UnavailableMediaDelegateError || cause instanceof ImageHostCapabilityError) toast.info(cause.message)
       else if (ipcErrorMessage(cause).includes('The private workspace root or its parent cannot be selected')) {
         toast.info('这个目录用于存放会话，不能用作项目工作区。请选择项目文件夹，或清除工作区选择后再发送。草稿已保留。')
       } else {
@@ -420,15 +468,15 @@ function ComposerView({
     }
   }, [controller.activeTask?.id, controller.draftSource, home])
   useEffect(() => {
-    if (!inputRef.current || controller.workspaceSelectionBusy) return
+    if (!inputRef.current || controller.workspaceSelectionBusy || directMediaMode) return
     controller.inlinePendingFiles(file => {
       const reference = attachmentReferences([file])[0]
       return mentionsRef.current.some(mention => referencesAttachment(mention, reference)) ||
         inputRef.current?.insertMention(attachmentMention(reference)) === true
     })
-  }, [controller.attachments, controller.inlinePendingFiles, controller.workspaceSelectionBusy, draftState, mentionRevision])
+  }, [controller.attachments, controller.inlinePendingFiles, controller.workspaceSelectionBusy, draftState, mentionRevision, directMediaMode])
   useResourceMentions({ scope: JSON.stringify([controller.draftSource, controller.activeTask?.id ?? null]),
-    active: !controller.workspaceSelectionBusy && !controller.loading && !sendingDraft && !controller.launching &&
+    active: !directMediaMode && !controller.workspaceSelectionBusy && !controller.loading && !sendingDraft && !controller.launching &&
       !controller.pendingInitialStart && !controller.nextTurnQueue.saving && !rootFollowup.busy && (home || controller.historyReady),
     projectPath: controller.workspacePath ?? undefined, sessionId: controller.securitySessionId ?? undefined, bindings: controller.resources,
     consumedKnowledgeBases: controller.resources.knowledgeBaseMentionsConsumed,
@@ -440,7 +488,7 @@ function ComposerView({
   }, [controller.draftFocusRequest])
   useEffect(() => {
     const scope = JSON.stringify([controller.draftSource, controller.activeTask?.id ?? null])
-    if (restoredToolkitDraftScopes.current.has(scope) || controller.resources.toolkits === undefined ||
+    if (restoredToolkitDraftScopes.current.has(scope) || directMediaMode || controller.resources.toolkits === undefined ||
       controller.loading || controller.streaming || controller.launching || !home && !controller.historyReady) return
     restoredToolkitDraftScopes.current.add(scope)
     const draft = getSessionDraft(controller.draftSource, controller.activeTask?.id ?? null)
@@ -587,9 +635,10 @@ function ComposerView({
           includeMentionClass={false}
           disabled={controller.workspaceSelectionBusy}
           placeholder={
-            imageMode ? referencedAttachments.length ? '想怎样修改这些图片？例如：把鱼换成乌龟，其他保持不变…' : '描述想生成的图片，或添加参考图进行修改…' : home
-              ? '想完成什么？@ 引用文件或 Agent，/ 添加资源'
-              : '补充要求；@ 添加引用、Agent 或工具包…'
+            directSlot === 'video' ? '描述想生成的视频…' : directSlot === 'audioTts' ? '输入要配音的文字…' : directSlot === 'audioMusic' ? '描述想生成的音乐…' :
+              imageMode ? referencedAttachments.length ? '想怎样修改这些图片？例如：把鱼换成乌龟，其他保持不变…' : '描述想生成的图片，或添加参考图进行修改…' : home
+                ? '想完成什么？@ 引用文件或 Agent，/ 添加资源'
+                : '补充要求；@ 添加引用、Agent 或工具包…'
           }
           onChange={(text, mentions) => {
             if (!controller.editDraft(text, mentions)) {
@@ -610,6 +659,14 @@ function ComposerView({
           onPasteFiles={addFiles}
           onOpenMention={references?.openMention}
           onPasteText={(text, insertion) => {
+            if (directMediaMode) {
+              if (parseConversationLink(text.trim()) || shouldAttachPastedText(text)) {
+                toast.info('直接媒体生成仅接受文字，不会添加引用或附件。')
+                insertion.cancel()
+                return true
+              }
+              return false
+            }
             if (imageMode) return false
             if (parseConversationLink(text.trim())) {
               if (!controller.ready || addingFilesRef.current) {
@@ -650,13 +707,28 @@ function ComposerView({
             }).finally(() => { addingFilesRef.current = false })
             return true
           }}
-          onMentionQuery={(query) => {
+          onMentionQuery={directMediaMode ? undefined : (query) => {
             setMentionQuery(query)
             if (query !== null) setResourceQuery(null)
           }}
-          onSlashQuery={imageMode ? undefined : (query) => {
+          onSlashQuery={imageMode || directMediaMode ? undefined : (query) => {
             setResourceQuery(query)
             if (query !== null) setMentionQuery(null)
+          }}
+        />
+        {draftIssue && <div className="media-turn-parameters__notice" role="status">{draftIssue}</div>}
+        <MediaTurnParameters
+          models={directMediaMode || mediaSupported && !immediateIntent ? mediaModels : {}}
+          draft={mediaDraft}
+          issue={mediaIssue}
+          imageEdit={referencedAttachments.length > 0}
+          directMode={directMediaMode}
+          disabled={controller.workspaceSelectionBusy || controller.pendingInitialStart || controller.messageActionBusy}
+          onEdit={(slot, connectionId, field, value) => {
+            if (controller.editMediaTurnParameter(slot, connectionId, field, value, queueIntent)) draftRevisionRef.current++
+          }}
+          onClear={() => {
+            if (controller.clearMediaTurnParameters()) draftRevisionRef.current++
           }}
         />
         <ComposerToolbar
@@ -686,7 +758,7 @@ function ComposerView({
                   >
                     {controller.uploading ? <Spinner /> : <Icon name="plus" size={18} />}
                   </button>
-              {!imageMode && !controller.agentLocked ? (
+              {!imageMode && !directMediaMode && !controller.agentLocked ? (
                 <button
                   type="button"
                   className="work-quiet-button work-agent-button"
@@ -704,7 +776,7 @@ function ComposerView({
                   </span>
                 </button>
               ) : null}
-              {!imageMode ? <ComposerPreferences
+              {!imageMode && !directMediaMode ? <ComposerPreferences
                 sessionId={controller.securitySessionId}
                 workspacePath={controller.workspacePath ?? undefined}
                 modelId={controller.modelId}
@@ -716,7 +788,7 @@ function ComposerView({
           trailing={
             <>
               {pluginActions.map(item => <button key={item.id} type="button" className="chat__toolbar-btn" aria-label={item.label} title={item.label} disabled={item.disabled} onClick={item.onSelect}><Icon name={extensionIcon(item.icon ?? 'puzzle')} size={16} /></button>)}
-              {!imageMode ? <ComposerPolish busy={polishing} disabled={!hasPrompt || busy || !controller.ready}
+              {!imageMode && !directMediaMode ? <ComposerPolish busy={polishing} disabled={!hasPrompt || busy || !controller.ready}
                 title="AI 润色" onClick={() => void polish()} /> : null}
               {!imageMode && (contextUsage !== null || controller.contextCompaction) ? (
                 <ContextUsageIndicator
@@ -738,8 +810,8 @@ function ComposerView({
                 ariaLabel="使用的模型"
                 value={queueIntent ? controller.nextQueueModelId : controller.pickerModelId}
                 defaultModelId={controller.defaultModelId}
-                mediaSelections={controller.mediaDelegates}
-                onMediaChange={controller.setMediaDelegate}
+                mediaSelections={directMediaMode ? undefined : mediaSelections}
+                onMediaChange={directMediaMode ? undefined : controller.setMediaDelegate}
                 onChange={queueIntent ? controller.setNextQueueModel : controller.setModel}
                 disabled={
                   !controller.ready ||
@@ -752,7 +824,7 @@ function ComposerView({
                 onManage={() => openAppSettings('models')}
               />
               {taskActive && !runningImage && imageEditBase === undefined ?
-                <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} /> : null}
+                <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} queueOnly={currentDirectMedia} /> : null}
               {taskActive ? <ComposerStop loading={controller.stopping} disabled={!controller.ready}
                 onClick={() => { void controller.stop().catch(reportError) }} /> : canContinue ? <ComposerContinue
                 disabled={!controller.ready || !controller.historyReady || controller.messageActionBusy || controller.workspaceSelectionBusy}
@@ -760,7 +832,7 @@ function ComposerView({
                 unconfirmed={continuation?.restart?.status === 'unconfirmed'}
                 onClick={() => { if (onContinue) void onContinue().catch(reportError) }} /> : <ComposerSend
                 className="work-send"
-                label={immediateIntent ? '立即补充' : queueIntent ? '排到下一轮' : imageMode ? referencedAttachments.length ? '按参考图生成' : '生成图片' : home ? '开始任务' : '发送'}
+                label={immediateIntent ? '立即补充' : queueIntent ? '排到下一轮' : directSlot === 'video' ? '生成视频' : directSlot === 'audioTts' ? '生成配音' : directSlot === 'audioMusic' ? '生成音乐' : imageMode ? referencedAttachments.length ? '按参考图生成' : '生成图片' : home ? '开始任务' : '发送'}
                 loading={addingMaterial || resolvingReference || rootFollowup.busy || (!taskActive && controller.loading)}
                 loadingLabel={addingMaterial ? '正在加入素材参考图…' : resolvingReference ? '正在读取引用会话…' : '正在发送…'}
                 onClick={submit}
@@ -838,7 +910,7 @@ function ComposerView({
             />
           </CompletionPopover>
       </InputComposer>
-      <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage} limitation={rootFollowup.waiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '正在确认当前任务是否可接收补充，草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending)}
+      <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage && !currentDirectMedia} limitation={mediaLimitation || (rootFollowup.waiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '正在确认当前任务是否可接收补充，草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending))}
         onFocusInput={() => inputRef.current?.focus()}
         fallbackHint={imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
           !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像模型，并在指令中使用图号。' :

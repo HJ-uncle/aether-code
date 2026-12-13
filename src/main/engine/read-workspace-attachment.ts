@@ -28,6 +28,17 @@ function sameRoot(left: string, right: string): boolean {
   return /^(?:[a-z]:\/|\/\/)/i.test(a) ? a.toLowerCase() === b.toLowerCase() : a === b
 }
 
+function sessionAttachmentPath(root: string, candidate: string): string {
+  const normalizedRoot = root.replace(/\\/g, '/').replace(/\/+$/, '')
+  const normalized = candidate.replace(/\\/g, '/')
+  const windows = /^(?:[A-Za-z]:\/|\/\/)/.test(normalizedRoot)
+  const rootForCompare = windows ? normalizedRoot.toLowerCase() : normalizedRoot
+  const candidateForCompare = windows ? normalized.toLowerCase() : normalized
+  if (candidateForCompare.startsWith(`${rootForCompare}/`)) return normalized.slice(normalizedRoot.length + 1)
+  if (/^(?:[A-Za-z]:|\/)/.test(normalized)) throw new Error('资料不属于原工作区')
+  return candidate
+}
+
 function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const abort = (): void => reject(signal.reason)
@@ -215,69 +226,72 @@ export async function readWorkspaceImageThumbnail(
 
   const headers = await untilAborted(engineHost.prepareRequestHeaders(baseUrl, 'general'), signal)
   assertLive()
-  const query = new URLSearchParams({ sessionId: input.sessionId, path: input.path })
-  if (input.workspaceRoot) query.set('expectedRoot', input.workspaceRoot)
-  if (input.bindingEpoch) query.set('bindingEpoch', input.bindingEpoch)
-
-  const response = await fetch(`${baseUrl}${routePath}?${query}`, {
-    headers: { ...headers, Accept: 'image/webp, image/png, image/jpeg, application/json' },
-    signal,
-    redirect: 'error'
-  })
-  const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
-  if (response.ok && WORKSPACE_THUMB_MIMES.has(contentType)) {
-    const bytes = await responseBytes(response, MAX_THUMBNAIL_OUTPUT_BYTES, assertLive, '图片缩略图')
-    const width = parseHeaderPositiveInt(response.headers.get('x-image-width'))
-    const height = parseHeaderPositiveInt(response.headers.get('x-image-height'))
-    const thumbWidth = parseHeaderPositiveInt(response.headers.get('x-thumb-width')) ?? width ?? 0
-    const thumbHeight = parseHeaderPositiveInt(response.headers.get('x-thumb-height')) ?? height ?? 0
-    if (!bytes.byteLength || !width || !height) {
-      throw new Error('缩略图响应不完整，请重试')
-    }
-    assertLive()
-    return { bytes, mimeType: contentType, width, height, thumbWidth, thumbHeight }
-  }
-
-  const errorText = await response.text().catch(() => '')
-  assertLive()
-  if (isLegacyMissingWorkspaceThumbRoute(response.status, contentType, errorText)) {
-    // Compatibility fallback for older engines/mocks without /workspace/file/thumbnail:
-    // keep the raw read inside main and only deliver a bounded thumbnail to the renderer.
-    const mimeType = thumbnailMimeForPath(input.path)
-    if (!mimeType) throw new Error('此图片格式暂不支持生成缩略图，可选择查看原图')
-    const contentQuery = new URLSearchParams({ sessionId: input.sessionId, path: input.path })
-    const fallbackRes = await fetch(`${baseUrl}${normalizeEnginePath('/workspace/file/content')}?${contentQuery}`, {
-      headers: { ...headers, Accept: 'application/json' },
+  const context: AttachmentReadContext = { baseUrl, headers, signal }
+  const boundInput = { ...input, sessionId: input.sessionId }
+  const { result } = await withBoundAttachment(boundInput, context, assertLive, async query => {
+    const response = await fetch(`${baseUrl}${routePath}?${query}`, {
+      headers: { ...headers, Accept: 'image/webp, image/png, image/jpeg, application/json' },
       signal,
       redirect: 'error'
     })
-    const wire = await responseBytes(fallbackRes, Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4 + 128 * 1024, assertLive, '图片附件')
-    const parsed = JSON.parse(Buffer.from(wire.buffer, wire.byteOffset, wire.byteLength).toString('utf8')) as {
-      code?: number
-      data?: { content?: unknown; encoding?: unknown; isBinary?: unknown; tooLarge?: unknown }
-    } | null
-    const data = parsed?.data
-    if ((parsed?.code !== 0 && parsed?.code !== 200) || !data || typeof data.content !== 'string' ||
-      (data.isBinary !== true && data.encoding !== 'base64') || data.tooLarge === true) {
-      throw new Error('图片附件不可用或超过读取限制')
+    const contentType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    if (response.ok && WORKSPACE_THUMB_MIMES.has(contentType)) {
+      const bytes = await responseBytes(response, MAX_THUMBNAIL_OUTPUT_BYTES, assertLive, '图片缩略图')
+      const width = parseHeaderPositiveInt(response.headers.get('x-image-width'))
+      const height = parseHeaderPositiveInt(response.headers.get('x-image-height'))
+      const thumbWidth = parseHeaderPositiveInt(response.headers.get('x-thumb-width')) ?? width ?? 0
+      const thumbHeight = parseHeaderPositiveInt(response.headers.get('x-thumb-height')) ?? height ?? 0
+      if (!bytes.byteLength || !width || !height) throw new Error('缩略图响应不完整，请重试')
+      assertLive()
+      return { bytes, mimeType: contentType, width, height, thumbWidth, thumbHeight }
     }
-    const raw = Buffer.from(data.content, 'base64')
-    assertLive()
-    return await generateMainImageThumbnail(raw, mimeType, signal)
-  }
 
-  let message = ''
-  try {
-    const parsed = JSON.parse(errorText) as { message?: unknown } | null
-    if (typeof parsed?.message === 'string' && parsed.message.trim()) message = parsed.message.trim()
-  } catch { /* ignore */ }
-  if (response.status === 404) throw new Error('图片附件不可用')
-  throw new Error(message || `缩略图加载失败（HTTP ${response.status}）`)
+    const errorText = await response.text().catch(() => '')
+    assertLive()
+    if (isLegacyMissingWorkspaceThumbRoute(response.status, contentType, errorText)) {
+      // Only an absent thumbnail route may reuse the guarded original-image read.
+      const mimeType = thumbnailMimeForPath(query.get('path')!)
+      if (!mimeType) throw new Error('此图片格式暂不支持生成缩略图，可选择查看原图')
+      const legacy = await fetch(`${baseUrl}/api/v1/workspace/file/content?${query}`, {
+        headers: { ...headers, Accept: 'application/json' },
+        signal,
+        redirect: 'error'
+      })
+      const bytes = await readLegacyImageContent(legacy, query, assertLive)
+      return await generateMainImageThumbnail(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), mimeType, signal)
+    }
+
+    let message = ''
+    try {
+      const parsed = JSON.parse(errorText) as { message?: unknown } | null
+      if (typeof parsed?.message === 'string' && parsed.message.trim()) message = parsed.message.trim()
+    } catch { /* The HTTP status below still reports non-JSON engine failures. */ }
+    if (response.status === 404) throw new Error('图片附件不可用')
+    throw new Error(message || `缩略图加载失败（HTTP ${response.status}）`)
+  })
+  return result
 }
 
 interface AttachmentReadContext { baseUrl: string; headers: Record<string, string>; signal: AbortSignal; fetch?: typeof fetch }
 
 const DOWNLOAD_ROUTE = '/api/v1/workspace/file/download'
+
+async function readLegacyImageContent(response: Response, query: URLSearchParams, assertLive: () => void): Promise<Uint8Array> {
+  const wire = await responseBytes(response, 4 * Math.ceil(MAX_BINARY_BYTES / 3) + 128 * 1024, assertLive, '工作区图片')
+  const result = JSON.parse(new TextDecoder().decode(wire)) as { code?: number; data?: { root?: string; bindingEpoch?: string;
+    isBinary?: boolean; encoding?: string; content?: string; totalSize?: number; tooLarge?: boolean; truncated?: boolean } }
+  const file = result?.data
+  if ((result?.code !== 0 && result?.code !== 200) || !file || typeof file.content !== 'string' || file.tooLarge || file.truncated ||
+      typeof file.totalSize !== 'number' || !Number.isSafeInteger(file.totalSize) || file.totalSize <= 0 || file.totalSize > MAX_BINARY_BYTES ||
+      (file.root !== undefined && !sameRoot(file.root, query.get('expectedRoot')!)) ||
+      (file.bindingEpoch !== undefined && file.bindingEpoch !== query.get('bindingEpoch'))) throw new Error('工作区图片响应无效或已变化')
+  const binary = file.isBinary === true || file.encoding === 'base64'
+  if (binary ? file.content.length !== 4 * Math.ceil(file.totalSize / 3) : file.isBinary !== false || !/\.svg$/i.test(query.get('path')!)) throw new Error('工作区图片内容不完整')
+  const bytes = Buffer.from(file.content, binary ? 'base64' : 'utf8')
+  if (bytes.byteLength !== file.totalSize) throw new Error('工作区图片长度不符')
+  assertLive()
+  return bytes
+}
 
 async function readImageDownload(response: Response, query: URLSearchParams, { baseUrl, headers, signal, fetch: send = fetch }: AttachmentReadContext,
   assertLive: () => void): Promise<Uint8Array> {
@@ -302,24 +316,16 @@ async function readImageDownload(response: Response, query: URLSearchParams, { b
 
   assertLive()
   const legacy = await send(`${baseUrl}/api/v1/workspace/file/content?${query}`, { headers: { ...headers, Accept: 'application/json' }, signal, redirect: 'error' })
-  const wire = await responseBytes(legacy, 4 * Math.ceil(MAX_BINARY_BYTES / 3) + 128 * 1024, assertLive, '工作区图片')
-  const result = JSON.parse(new TextDecoder().decode(wire)) as { code?: number; data?: { root?: string; bindingEpoch?: string;
-    isBinary?: boolean; encoding?: string; content?: string; totalSize?: number; tooLarge?: boolean; truncated?: boolean } }
-  const file = result?.data
-  if ((result?.code !== 0 && result?.code !== 200) || !file || typeof file.content !== 'string' || file.tooLarge || file.truncated ||
-      typeof file.totalSize !== 'number' || !Number.isSafeInteger(file.totalSize) || file.totalSize <= 0 || file.totalSize > MAX_BINARY_BYTES ||
-      (file.root !== undefined && !sameRoot(file.root, query.get('expectedRoot')!)) ||
-      (file.bindingEpoch !== undefined && file.bindingEpoch !== query.get('bindingEpoch'))) throw new Error('工作区图片响应无效或已变化')
-  const binary = file.isBinary === true || file.encoding === 'base64'
-  if (binary ? file.content.length !== 4 * Math.ceil(file.totalSize / 3) : file.isBinary !== false || !/\.svg$/i.test(query.get('path')!)) throw new Error('工作区图片内容不完整')
-  const bytes = Buffer.from(file.content, binary ? 'base64' : 'utf8')
-  if (bytes.byteLength !== file.totalSize) throw new Error('工作区图片长度不符')
-  assertLive()
-  return bytes
+  return readLegacyImageContent(legacy, query, assertLive)
 }
 
-async function readBoundAttachment(input: Pick<EngineWorkspaceAttachmentInput, 'path' | 'workspaceRoot' | 'bindingEpoch'> & { sessionId: string; purpose?: EngineWorkspaceAttachmentInput['purpose'] },
-  { baseUrl, headers, signal, fetch: send = fetch }: AttachmentReadContext, assertLive: () => void, resolvePath: (root: string, path: string) => string = (_root, path) => path) {
+async function withBoundAttachment<T>(
+  input: Pick<EngineWorkspaceAttachmentInput, 'path' | 'workspaceRoot' | 'bindingEpoch'> & { sessionId: string },
+  { baseUrl, headers, signal, fetch: send = fetch }: AttachmentReadContext,
+  assertLive: () => void,
+  read: (query: URLSearchParams) => Promise<T>,
+  resolvePath: (root: string, path: string) => string = sessionAttachmentPath
+): Promise<{ result: T; binding: { root: string; epoch: string } }> {
   const requiredRoot = input.workspaceRoot === undefined ? undefined : validateRemoteWorkspaceRoot(input.workspaceRoot)
   const binding = async (): Promise<{ root: string; epoch: string }> => {
     const query = new URLSearchParams({ sessionId: input.sessionId, path: '.' })
@@ -338,14 +344,24 @@ async function readBoundAttachment(input: Pick<EngineWorkspaceAttachmentInput, '
   const before = await binding()
   const path = relativeAttachmentPath(resolvePath(before.root, input.path))
   const query = new URLSearchParams({ sessionId: input.sessionId, path, expectedRoot: before.root, bindingEpoch: before.epoch })
-  const response = await send(`${baseUrl}${DOWNLOAD_ROUTE}?${query}`, { headers, signal, redirect: 'error' })
-  const bytes = input.purpose === 'image-preview'
-    ? await readImageDownload(response, query, { baseUrl, headers, signal, fetch: send }, assertLive)
-    : await responseBytes(response, MAX_ATTACHMENT_BYTES, assertLive)
+  const result = await read(query)
   const after = await binding()
   assertLive()
   if (!sameRoot(before.root, after.root) || before.epoch !== after.epoch) throw new Error('资料工作区在读取时已变化，原草稿保持不变')
-  return { bytes, binding: before }
+  return { result, binding: before }
+}
+
+async function readBoundAttachment(input: Pick<EngineWorkspaceAttachmentInput, 'path' | 'workspaceRoot' | 'bindingEpoch'> & { sessionId: string; purpose?: EngineWorkspaceAttachmentInput['purpose'] },
+  context: AttachmentReadContext, assertLive: () => void, resolvePath: (root: string, path: string) => string = sessionAttachmentPath) {
+  const { baseUrl, headers, signal } = context
+  const send = context.fetch ?? fetch
+  const { result: bytes, binding } = await withBoundAttachment(input, context, assertLive, async query => {
+    const response = await send(`${baseUrl}${DOWNLOAD_ROUTE}?${query}`, { headers, signal, redirect: 'error' })
+    return input.purpose === 'image-preview'
+      ? await readImageDownload(response, query, context, assertLive)
+      : await responseBytes(response, MAX_ATTACHMENT_BYTES, assertLive)
+  }, resolvePath)
+  return { bytes, binding }
 }
 
 export function verifyChatImageEditBase(body: Record<string, unknown>, context: AttachmentReadContext): Promise<Record<string, unknown>>

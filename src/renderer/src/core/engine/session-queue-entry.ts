@@ -28,6 +28,8 @@ export function queueSubmission(text: string, options: SendOptions): SessionQueu
     ...(options.audioTranscriptionModelRef ? { audioTranscriptionModelRef: options.audioTranscriptionModelRef } : {}),
     ...(options.audioMusicModelRef ? { audioMusicModelRef: options.audioMusicModelRef } : {}),
     ...(options.imageEditBase ? { imageEditBase: structuredClone(options.imageEditBase) } : {}),
+    ...(options.mediaTurnOverrides ? { mediaTurnOverrides: structuredClone(options.mediaTurnOverrides) } : {}),
+    ...(options.directMedia ? { directMedia: structuredClone(options.directMedia) } : {}),
     ...(options.subagentModel ? { subagentModel: options.subagentModel } : {}),
     ...(options.utilityModel ? { utilityModel: options.utilityModel } : {}),
     attachments: structuredClone(options.attachments ?? [])
@@ -44,6 +46,8 @@ export function queueEntryDraft(entry: NextTurnQueueEntry): SessionQueueDraft {
     ...(envelope.audioTranscriptionModelRef ? { audioTranscriptionModelRef: envelope.audioTranscriptionModelRef } : {}),
     ...(envelope.audioMusicModelRef ? { audioMusicModelRef: envelope.audioMusicModelRef } : {}),
     ...(envelope.imageEditBase ? { imageEditBase: structuredClone(envelope.imageEditBase) } : {}),
+    ...(envelope.mediaTurnOverrides ? { mediaTurnOverrides: structuredClone(envelope.mediaTurnOverrides) } : {}),
+    ...(envelope.directMedia ? { directMedia: structuredClone(envelope.directMedia) } : {}),
     ...(envelope.subagentModel ? { subagentModel: envelope.subagentModel } : {}),
     ...(envelope.utilityModel ? { utilityModel: envelope.utilityModel } : {}),
     attachments: envelope.attachments.map(file => ({ path: file.path, name: file.name, type: file.mime, size: file.bytes,

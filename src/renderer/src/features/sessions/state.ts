@@ -8,6 +8,7 @@ import { isStoredMention, type Mention } from '@renderer/features/conversation/s
 import { storedAttachments } from '@renderer/features/conversation/shared/attachment-storage'
 import { cloneMaterialReceipt, isMaterialReceipt, type MaterialReceipt } from '@shared/project-material-contract'
 import { createDraftPersistenceScheduler } from './draft-persistence'
+import { persistedMediaTurnDraft, type MediaTurnDraft } from '@renderer/core/engine/media-turn-draft'
 import type { RootRun, RootRunActivity, RootRunStatus } from '@shared/root-run'
 import { normalizeSessionTaskActivity, sessionTaskStatusFromRun } from './status-poller'
 import { trackSessionTaskCompletion } from '../conversation/completion-state'
@@ -71,6 +72,7 @@ export interface SessionTask {
   modelId: string
   attachments: ChatAttachment[]
   imageEditBase?: ImageEditBase | null
+  mediaTurnDraft?: MediaTurnDraft
   sources: ChatAttachment[]
   /** Immutable material receipts keyed by submitted attachmentId for history replay/retry. */
   materialReceipts?: Record<string, MaterialReceipt>
@@ -101,6 +103,9 @@ export interface SessionState {
   tasks: SessionTask[]
   activeTaskId: string | null
   homeDraft: string
+  homeMediaTurnDraft?: MediaTurnDraft
+  homeImageModelChoice?: string
+  homeDirectMediaChoice?: string
   homeWorkspacePath: string | null
   homeAttachments: ChatAttachment[]
   homeSources: ChatAttachment[]
@@ -113,8 +118,9 @@ export interface SessionState {
 
 const states = new Map<string, SessionState>()
 const listeners = new Map<string, Set<() => void>>()
-export interface SessionDraft { text: string; mentions: Mention[]; imageEditBase?: ImageEditBase | null }
+export interface SessionDraft { text: string; mentions: Mention[]; imageEditBase?: ImageEditBase | null; mediaTurnDraft?: MediaTurnDraft }
 const drafts = new Map<string, Map<string | null, SessionDraft>>()
+const draftMessageVersions = new WeakMap<SessionDraft, symbol>()
 const draftListeners = new Map<string, Map<string | null, Set<() => void>>>()
 const dirtyDrafts = new Map<string, Set<string | null>>()
 const draftSaves = new Map<string, ReturnType<typeof createDraftPersistenceScheduler>>()
@@ -141,14 +147,31 @@ export function getSessionDraft(source: string, taskId: string | null): SessionD
   const draft: SessionDraft = {
     text: taskId ? task?.draft ?? '' : state.homeDraft,
     mentions: taskId ? task?.mentions ?? [] : state.homeMentions,
-    ...(task?.imageEditBase !== undefined ? { imageEditBase: task.imageEditBase } : {})
+    ...(task?.imageEditBase !== undefined ? { imageEditBase: task.imageEditBase } : {}),
+    mediaTurnDraft: taskId ? task?.mediaTurnDraft : state.homeMediaTurnDraft
   }
   entries.set(taskId, draft)
   return draft
 }
+function draftMessageVersion(draft: SessionDraft): symbol {
+  const existing = draftMessageVersions.get(draft)
+  if (existing) return existing
+  const version = Symbol()
+  draftMessageVersions.set(draft, version)
+  return version
+}
+
+export function sameSessionDraftMessageVersion(left: SessionDraft, right: SessionDraft): boolean {
+  return left === right || draftMessageVersion(left) === draftMessageVersion(right)
+}
+
 function publishDraft(source: string, taskId: string | null, draft: SessionDraft): void {
   const previous = getSessionDraft(source, taskId)
-  if (previous.text === draft.text && sameMentions(previous.mentions, draft.mentions) && sameImageEditBase(previous.imageEditBase, draft.imageEditBase)) return
+  if (previous.text === draft.text && sameMentions(previous.mentions, draft.mentions) &&
+    sameImageEditBase(previous.imageEditBase, draft.imageEditBase)) {
+    if (previous.mediaTurnDraft === draft.mediaTurnDraft) return
+    draftMessageVersions.set(draft, draftMessageVersion(previous))
+  }
   sourceDrafts(source).set(taskId, draft)
   for (const listener of draftListeners.get(source)?.get(taskId) ?? []) listener()
 }
@@ -158,6 +181,17 @@ export function updateSessionDraft(source: string, taskId: string | null, text: 
   const previous = getSessionDraft(source, taskId)
   if (previous.text === text && sameMentions(previous.mentions, mentions)) return
   publishDraft(source, taskId, { ...previous, text, mentions })
+  scheduleDraftSave(source, taskId)
+}
+
+export function updateSessionMediaTurnDraft(source: string, taskId: string | null, mediaTurnDraft: MediaTurnDraft | undefined): void {
+  const previous = getSessionDraft(source, taskId)
+  if (previous.mediaTurnDraft === mediaTurnDraft) return
+  publishDraft(source, taskId, { ...previous, mediaTurnDraft })
+  scheduleDraftSave(source, taskId)
+}
+
+function scheduleDraftSave(source: string, taskId: string | null): void {
   let dirty = dirtyDrafts.get(source)
   if (!dirty) { dirty = new Set(); dirtyDrafts.set(source, dirty) }
   dirty.add(taskId)
@@ -284,6 +318,7 @@ export function normalizeSessionState(value: unknown): SessionState {
           modelId: typeof task.modelId === 'string' ? task.modelId : '',
           attachments: attachments(task.attachments),
           ...(task.imageEditBase !== undefined ? { imageEditBase: storedImageEditBase(task.imageEditBase) } : {}),
+          ...(task.mediaTurnDraft !== undefined ? { mediaTurnDraft: persistedMediaTurnDraft(task.mediaTurnDraft) } : {}),
           sources: attachments(task.sources),
           ...(storedMaterialReceipts(task.materialReceipts) ? { materialReceipts: storedMaterialReceipts(task.materialReceipts) } : {}),
           ...(typeof task.agentId === 'string' && task.agentId.trim() ? { agentId: task.agentId } : {}),
@@ -313,6 +348,9 @@ export function normalizeSessionState(value: unknown): SessionState {
     tasks,
     activeTaskId: tasks.some((task) => task.id === data.activeTaskId) ? data.activeTaskId! : null,
     homeDraft: typeof data.homeDraft === 'string' ? data.homeDraft : '',
+    ...(data.homeMediaTurnDraft !== undefined ? { homeMediaTurnDraft: persistedMediaTurnDraft(data.homeMediaTurnDraft) } : {}),
+    ...(typeof data.homeImageModelChoice === 'string' && data.homeImageModelChoice === data.homeModelId ? { homeImageModelChoice: data.homeImageModelChoice } : {}),
+    ...(typeof data.homeDirectMediaChoice === 'string' && data.homeDirectMediaChoice === data.homeModelId ? { homeDirectMediaChoice: data.homeDirectMediaChoice } : {}),
     homeWorkspacePath: typeof data.homeWorkspacePath === 'string' ? data.homeWorkspacePath : null,
     homeAttachments: attachments(data.homeAttachments),
     homeSources: attachments(data.homeSources),
@@ -402,9 +440,11 @@ export function updateSessionState(
   // race a delayed autosave and restore text that has already been submitted.
   const previous = dirty?.size ? {
     ...original,
-    ...(dirty.has(null) ? { homeDraft: getSessionDraft(source, null).text, homeMentions: getSessionDraft(source, null).mentions } : {}),
+    ...(dirty.has(null) ? { homeDraft: getSessionDraft(source, null).text, homeMentions: getSessionDraft(source, null).mentions,
+      homeMediaTurnDraft: getSessionDraft(source, null).mediaTurnDraft } : {}),
     tasks: original.tasks.map(task => dirty.has(task.id)
-      ? { ...task, draft: getSessionDraft(source, task.id).text, mentions: getSessionDraft(source, task.id).mentions }
+      ? { ...task, draft: getSessionDraft(source, task.id).text, mentions: getSessionDraft(source, task.id).mentions,
+        mediaTurnDraft: getSessionDraft(source, task.id).mediaTurnDraft }
       : task)
   } : original
   const updated = update(previous)
@@ -421,12 +461,13 @@ export function updateSessionState(
     original.tasks.length === next.tasks.length && original.tasks.every((task, index) => sameFields(task, next.tasks[index]))
   )) return
   states.set(source, next)
-  publishDraft(source, null, { text: next.homeDraft, mentions: next.homeMentions })
+  publishDraft(source, null, { text: next.homeDraft, mentions: next.homeMentions, mediaTurnDraft: next.homeMediaTurnDraft })
   const originalTasks = new Map(original.tasks.map(task => [task.id, task]))
   for (const task of next.tasks) {
     const oldTask = originalTasks.get(task.id)
-    if (!oldTask || oldTask.draft !== task.draft || oldTask.mentions !== task.mentions || !sameImageEditBase(oldTask.imageEditBase, task.imageEditBase))
-      publishDraft(source, task.id, { text: task.draft, mentions: task.mentions ?? [],
+    if (!oldTask || oldTask.draft !== task.draft || oldTask.mentions !== task.mentions || oldTask.mediaTurnDraft !== task.mediaTurnDraft ||
+      !sameImageEditBase(oldTask.imageEditBase, task.imageEditBase))
+      publishDraft(source, task.id, { text: task.draft, mentions: task.mentions ?? [], mediaTurnDraft: task.mediaTurnDraft,
         ...(task.imageEditBase !== undefined ? { imageEditBase: task.imageEditBase } : {}) })
   }
   const nextTaskIds = new Set(next.tasks.map(task => task.id))

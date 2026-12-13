@@ -56,15 +56,22 @@
   overflow: hidden;
 }
 
-.media-asset-player__stage video {
-  display: block;
-  width: 100%;
+.media-asset-player__stage--video {
+  position: relative;
   max-height: 360px;
-  background: var(--bg-inset);
 }
 
-.media-asset-player--compact .media-asset-player__stage video {
+.media-asset-player--compact .media-asset-player__stage--video {
   max-height: 180px;
+}
+
+.media-asset-player__stage--video video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--bg-inset);
 }
 
 .media-asset-player__stage audio {

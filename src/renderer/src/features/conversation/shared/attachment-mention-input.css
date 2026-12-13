@@ -12,14 +12,6 @@
   user-select: none;
 }
 .mention-chip__thumbnail {
-  align-self: center;
-  flex: 0 0 18px;
-  width: 18px;
-  height: 18px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-mark);
-  object-fit: cover;
-  background: var(--bg-elevated);
   pointer-events: none;
   user-select: none;
 }

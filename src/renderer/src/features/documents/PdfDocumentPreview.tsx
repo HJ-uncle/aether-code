@@ -5,7 +5,7 @@ import { cachePdfPageSize, cachedPdfPageSize, retainPdfPageBitmap, restorePdfPag
 import { pdfPreviewRenderIdentity } from './pdf-preview-render'
 import { startPdfTextLayer, type PdfTextStatus } from './pdf-preview-text'
 import { DOCUMENT_LIMITS, ensureMapGetOrInsertComputed, pdfCanvasSize, previewErrorMessage } from './document-kind'
-import { PreviewMessage, PreviewPageCount, PreviewToolbar, PreviewZoom, usePreviewVisibility, usePreviewWidth, useStablePreviewWidth } from './preview-controls'
+import { PreviewMessage, PreviewPageCount, PreviewToolbar, PreviewZoom, usePreviewVisibility, usePreviewWidth } from './preview-controls'
 
 type PdfPreviewProps = { data: ArrayBuffer; name: string; sessionKey: string; active?: boolean; onRetry?: () => void }
 
@@ -126,7 +126,8 @@ export default function PdfDocumentPreview({ data, name, sessionKey, active = tr
   const [source, setSource] = useState(data)
   if (source !== data) { setSource(data); setPdf(null); setError('') }
   const body = useRef<HTMLDivElement>(null)
-  const width = usePreviewWidth(body, Boolean(pdf) && active), layoutReady = usePreviewVisibility(body, Boolean(pdf)), stableWidth = useStablePreviewWidth(width)
+  // 切回保留页签时立即采用有效宽度，连续调整分栏才等待稳定，避免先显示旧比例。
+  const width = usePreviewWidth(body, Boolean(pdf) && active, 160), layoutReady = usePreviewVisibility(body, Boolean(pdf))
   const disposeDocument = useRef<() => void>(() => {})
   useEffect(() => {
     let disposed = false
@@ -171,7 +172,7 @@ export default function PdfDocumentPreview({ data, name, sessionKey, active = tr
       <PreviewPageCount pages={pdf.numPages} />
     </PreviewToolbar>
     <div className="document-preview__body document-preview__body--pdf document-preview__body--continuous" ref={body} data-document-pages={pdf.numPages}>
-      {layoutReady ? Array.from({ length: pdf.numPages }, (_, index) => <PdfPage key={index + 1} pdf={pdf} name={name} page={index + 1} zoom={zoom} width={stableWidth} active={active}
+      {layoutReady ? Array.from({ length: pdf.numPages }, (_, index) => <PdfPage key={index + 1} pdf={pdf} name={name} page={index + 1} zoom={zoom} width={width} active={active}
         onFailure={failure} onActive={onPageActive} />) : <PreviewMessage />}
     </div>
   </>

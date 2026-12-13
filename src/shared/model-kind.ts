@@ -171,6 +171,25 @@ export function isAudioMusicModel(
   return audioModelRole(model) === 'music'
 }
 
+export type DirectMediaSlot = 'video' | 'audioTts' | 'audioMusic'
+
+/** Only the frozen directMediaV1 operations can bypass the ordinary chat/delegation route. */
+export function directMediaSlotOf(
+  model: ModelIdentity & { provider?: string; mediaConfig?: MediaModelConfig | null }
+): DirectMediaSlot | null {
+  const operation = model.mediaConfig && 'operation' in model.mediaConfig ? model.mediaConfig.operation : undefined
+  if (isVideoModel(model)) return operation === 'text-to-video' ? 'video' : null
+  if (audioModelRole(model) === 'tts') return operation === 'text-to-speech' ? 'audioTts' : null
+  if (audioModelRole(model) === 'music') return operation === 'text-to-music' ? 'audioMusic' : null
+  return null
+}
+
+export function isDirectMediaModel(
+  model: ModelIdentity & { provider?: string; mediaConfig?: MediaModelConfig | null }
+): boolean {
+  return directMediaSlotOf(model) !== null
+}
+
 export function isMediaModel(model: ModelIdentity): boolean {
   return modelKindOf(model) !== 'chat'
 }

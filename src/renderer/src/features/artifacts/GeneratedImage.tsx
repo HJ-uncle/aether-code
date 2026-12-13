@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type JSX, type KeyboardEvent, type RefObject } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
+import { formatSize } from '@renderer/core/editor/preview'
 import { CanvasImageViewer } from '../canvas/CanvasImageViewer'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
+import { formatElapsedDuration } from '../conversation/shared/usage'
 import { useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail } from './useFinalResultAsset'
 
 type Size = { width: number; height: number }
@@ -95,6 +97,7 @@ function GeneratedImage({ result, item, active, position }: Props & { position?:
   const visible = active && (near || focused)
   const { url: src, width, height, current, error, retry } = useFinalResultThumbnail(result, item, visible)
   const size: Size | undefined = width && height ? { width, height } : undefined
+  const frameDuration = formatElapsedDuration(item.imageFrame?.durationMs)
   const failure = error || (src && failed === src ? '缩略图暂时无法显示' : '')
   const openOriginal = (): void => {
     if (!current) return
@@ -122,6 +125,8 @@ function GeneratedImage({ result, item, active, position }: Props & { position?:
     </button>) : <ImageSpace size={size} />}
     <figcaption title={item.path}><span>{item.mimeType === 'image/jpeg' ? 'JPEG' : item.mimeType === 'image/webp' ? 'WebP' : item.mimeType.slice('image/'.length).toUpperCase()} 原图</span>{size ? <span>{size.width} × {size.height}</span> : null}
       {position ? <span aria-label={`第 ${position.replace(' / ', ' 张，共 ')} 张`}>{position}</span> : null}
+      <span title={`原图文件大小：${item.size.toLocaleString()} 字节`}>{formatSize(item.size)}</span>
+      {frameDuration ? <span title="从发起本帧出图请求到收齐原图并完成格式校验，不含参考图准备与写盘。">本帧请求耗时 {frameDuration}</span> : null}
       {active && current && canvas?.sessionId === result.sessionId ? <button className="work-generated-image__pin" type="button" aria-label="在画布中查看" title="在当前会话的 AI 画布中定位这张图" onClick={() => canvas.pin(result, item, size)}><Icon name="canvas-board" size={14} />在画布中查看</button> : null}</figcaption>
     {expanded && active && current && canvas?.sessionId === result.sessionId ? <CanvasImageViewer board={canvas.board} sessionId={result.sessionId}
       initialRef={{ runId: result.runId, assetId: item.assetId }} onClose={() => setExpanded(false)} />

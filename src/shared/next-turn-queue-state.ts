@@ -24,6 +24,8 @@ import { builtinAgentReference } from './builtin-agents'
 import { parseConversationLink } from './conversation-link'
 import type { BuiltinAgentRole } from './subagent'
 import { isToolkitId } from './toolkits'
+import { MEDIA_TURN_INVALID, readMediaTurnOverrides, sameMediaTurnOverrides } from './media-turn-overrides-contract'
+import { DIRECT_MEDIA_INVALID, readDirectMedia, sameDirectMedia } from './direct-media-contract'
 
 function fail(message: string): never {
   throw new NextTurnQueueError('INVALID', message)
@@ -414,12 +416,16 @@ export function assertQueueEnvelope(
       'audioTranscriptionModelRef',
       'audioMusicModelRef',
       'imageEditBase',
+      'mediaTurnOverrides',
+      'directMedia',
       'attachments'
     ],
     'envelope'
   )
   if (envelope.recovery !== undefined) {
-    const recovery = object(envelope.recovery, ['runId', 'attemptId', 'version', 'turnId', 'childRunId'], 'task recovery')
+    const recovery = object(envelope.recovery, ['runId', 'attemptId', 'version', 'turnId', 'childRunId', 'mediaTurnOverridesVersion', 'directMediaVersion'], 'task recovery')
+    if (recovery.directMediaVersion !== undefined && recovery.directMediaVersion !== 1) fail('任务恢复的直接媒体版本无效。')
+    if (recovery.mediaTurnOverridesVersion !== undefined && recovery.mediaTurnOverridesVersion !== 1) fail('任务恢复的媒体参数版本无效。')
     string(recovery.runId, 'recovery run')
     if (recovery.attemptId !== undefined || recovery.version !== undefined || recovery.turnId !== undefined) {
       string(recovery.attemptId, 'recovery attempt')
@@ -447,12 +453,35 @@ export function assertQueueEnvelope(
   for (const key of ['videoGenerationModelRef', 'audioTtsModelRef', 'audioTranscriptionModelRef', 'audioMusicModelRef'] as const) {
     if (envelope[key] !== undefined && (!isImageConnectionRef(envelope[key]) || model.requiredModelKind === 'image')) fail('Invalid media tool connection for this queued turn')
   }
+  if (envelope.mediaTurnOverrides !== undefined) {
+    if (envelope.recovery !== undefined) fail('任务恢复只能沿用原轮的媒体参数。')
+    try {
+      readMediaTurnOverrides(envelope.mediaTurnOverrides, {
+        requiredModelKind: model.requiredModelKind, model: model.modelId,
+        videoGenerationModelRef: envelope.videoGenerationModelRef, audioTtsModelRef: envelope.audioTtsModelRef,
+        audioMusicModelRef: envelope.audioMusicModelRef
+      })
+    } catch (error) { fail(error instanceof Error ? error.message : MEDIA_TURN_INVALID) }
+  }
+  if (envelope.directMedia !== undefined) {
+    if (envelope.recovery !== undefined) fail('任务恢复只能沿用原轮的直接媒体请求。')
+    try {
+      readDirectMedia(envelope.directMedia, {
+        model: model.modelId,
+        requiredModelKind: model.requiredModelKind,
+        videoGenerationModelRef: envelope.videoGenerationModelRef,
+        audioTtsModelRef: envelope.audioTtsModelRef,
+        audioMusicModelRef: envelope.audioMusicModelRef
+      })
+    } catch (error) { fail(error instanceof Error ? error.message : DIRECT_MEDIA_INVALID) }
+  }
   const workspace = object(envelope.workspace, ['kind', 'identity'], 'workspace')
   oneOf(workspace.kind, ['local-workspace', 'local-scratch', 'remote-session'], 'workspace kind')
   string(workspace.identity, 'workspace identity', 4096)
   if ((scope.source.mode === 'remote') !== (workspace.kind === 'remote-session'))
     fail('Workspace kind belongs to another source mode')
   const agent = object(envelope.agent, ['primaryAgentId', 'collaborators'], 'agent')
+  if (envelope.directMedia !== undefined && agent.primaryAgentId !== null) fail('直接媒体不能混用 Agent 选择。')
   if (agent.primaryAgentId !== null) string(agent.primaryAgentId, 'primary Agent ID')
   list(agent.collaborators, 'collaborators', 8)
   const selected = new Set<string>(),
@@ -505,6 +534,16 @@ export function assertQueueEnvelope(
   for (const name of ['subagentModel', 'utilityModel'])
     if (envelope[name] !== undefined) string(envelope[name], name)
   list(envelope.attachments, 'attachments', limits.maxAttachments)
+  if (envelope.directMedia !== undefined) {
+    if (draft.mentions.length || agent.collaborators.length || envelope.attachments.length ||
+      envelope.imageGenerationModelRef || envelope.audioTranscriptionModelRef || envelope.imageEditBase || envelope.mediaTurnOverrides)
+      fail('直接媒体不能混用引用、附件、图像编辑或委派工具。')
+    for (const key of ['skills', 'mcpServers', 'knowledgeBases', 'toolkits'] as const) {
+      const item = resources[key]
+      if (item !== undefined && (typeof item !== 'object' || item === null || !('kind' in item) || item.kind !== 'inherit'))
+        fail('直接媒体不能混用知识库、技能、MCP 或工具包。')
+    }
+  }
   const imageEditBase = storedImageEditBase(envelope.imageEditBase)
   if (imageEditBase === null) fail(INVALID_IMAGE_EDIT_BASE)
   const attachmentIds = new Set<string>()
@@ -799,10 +838,18 @@ export function applyNextTurnQueueMutation(
         const replacement = replacements.find(item => item.id === entry.id)
         if (entry.envelope.imageEditBase && (!replacement || !keepsImageEditBase(entry.envelope, replacement.envelope)))
           throw new NextTurnQueueError('CONFLICT', '待发消息的底图已固定，不能在编辑或合并时替换。')
+        if (entry.envelope.mediaTurnOverrides && !sameMediaTurnOverrides(entry.envelope.mediaTurnOverrides, replacement?.envelope.mediaTurnOverrides))
+          throw new NextTurnQueueError('CONFLICT', '待发消息的媒体参数已固定，不能在编辑或合并时替换。')
+        if (!sameDirectMedia(entry.envelope.directMedia, replacement?.envelope.directMedia))
+          throw new NextTurnQueueError('CONFLICT', '待发消息的直接媒体身份和参数已固定，不能在编辑或合并时替换。')
         if (!replacement) next.removed.push({ id: entry.id, entryRevision: entry.revision, removedAt: operation.at })
       }
       if (replacements.some(item => item.envelope.imageEditBase && !next.entries.find(entry => entry.id === item.id)?.envelope.imageEditBase))
         throw new NextTurnQueueError('CONFLICT', '合并不能给待发消息指定新的底图。')
+      if (replacements.some(item => item.envelope.mediaTurnOverrides && !next.entries.find(entry => entry.id === item.id)?.envelope.mediaTurnOverrides))
+        throw new NextTurnQueueError('CONFLICT', '合并不能给待发消息添加新的媒体参数。')
+      if (replacements.some(item => item.envelope.directMedia && !next.entries.find(entry => entry.id === item.id)?.envelope.directMedia))
+        throw new NextTurnQueueError('CONFLICT', '合并不能给待发消息添加新的直接媒体请求。')
       if (replacements.length === ids.size && replacements.every(entry => ids.has(entry.id))) {
         const byId = new Map(replacements.map(entry => [entry.id, entry]))
         next.entries = next.entries.map(entry => byId.get(entry.id) ?? entry)
@@ -835,8 +882,9 @@ export function applyNextTurnQueueMutation(
       string(operation.reason, 'submission error', 1024)
       integer(operation.at, 'submission check time')
       const entry = next.entries.find(item => item.id === operation.id)
-      if (!entry || entry.phase !== 'dispatching' || !(entry.envelope.imageEditBase || entry.envelope.attachments.some(file => file.material)))
-        throw new NextTurnQueueError('CONFLICT', 'Only an unsent bottom-image or material claim can return to pending')
+      if (!entry || entry.phase !== 'dispatching' || !(entry.envelope.imageEditBase || entry.envelope.mediaTurnOverrides || entry.envelope.directMedia ||
+        entry.envelope.recovery?.mediaTurnOverridesVersion || entry.envelope.recovery?.directMediaVersion || entry.envelope.attachments.some(file => file.material)))
+        throw new NextTurnQueueError('CONFLICT', 'Only an unsent bottom-image, media parameter or material claim can return to pending')
       const { frozen: _frozen, reason: _reason, ...unclaimed } = entry
       next.entries = next.entries.map(item => item.id === entry.id
         ? { ...unclaimed, phase: 'pending', updatedAt: Math.max(entry.updatedAt, operation.at) } : item)
@@ -920,6 +968,10 @@ export function applyNextTurnQueueMutation(
       if (operation.envelope.recovery) fail('Task recovery requires the recovery owner')
       if (!keepsImageEditBase(entry.envelope, operation.envelope))
         throw new NextTurnQueueError('CONFLICT', '待发消息的底图已固定，不能在编辑时替换。')
+      if (!sameMediaTurnOverrides(entry.envelope.mediaTurnOverrides, operation.envelope.mediaTurnOverrides))
+        throw new NextTurnQueueError('CONFLICT', '待发消息的媒体参数已固定，不能在编辑时替换。')
+      if (!sameDirectMedia(entry.envelope.directMedia, operation.envelope.directMedia))
+        throw new NextTurnQueueError('CONFLICT', '待发消息的直接媒体身份和参数已固定，不能在编辑时替换。')
       entry.envelope = structuredClone(operation.envelope)
       entry.revision++
       entry.updatedAt = operation.at

@@ -4,6 +4,36 @@ import type { NavTurn } from './shared/MessageNavRail'
 import { userMessageText } from './shared/mention-context'
 import { isRootFollowupFor } from '@renderer/core/engine/root-followup-message'
 
+export interface ConversationCatalogEntry<T extends SessionNavigationGroup = SessionNavigationGroup> {
+  id: string
+  userMessageId: string
+  preview: string
+  group?: T
+}
+/** The catalog is authoritative even before all bodies are merged into messages. */
+export function sessionConversationCatalog<T extends SessionNavigationGroup>(groups: readonly T[], index?: readonly DisplayHistoryTurn[] | null): ConversationCatalogEntry<T>[] {
+  const byUser = new Map(groups.flatMap(group => {
+    const user = group.messages.find(message => message.role === 'user')
+    return user ? [[user.id, group] as const] : []
+  }))
+  const known = new Set(index?.map(turn => turn.userMessageId))
+  return [
+    ...(index ?? []).map(turn => ({ id: `message:${turn.userMessageId}`, userMessageId: turn.userMessageId,
+      preview: turn.preview, group: byUser.get(turn.userMessageId) })),
+    ...groups.flatMap(group => {
+      const user = group.messages.find(message => message.role === 'user')
+      if (user && known.has(user.id)) return []
+      const preview = group.messages.map(message => userMessageText(message.content).trim()).find(Boolean) ??
+        group.messages.flatMap(message => message.attachments ?? [])[0]?.name ?? '附件消息'
+      return [{ id: group.id, userMessageId: user?.id ?? '', preview, group }]
+    })
+  ]
+}
+
+export function selectedConversationIds<T extends SessionNavigationGroup>(catalog: readonly ConversationCatalogEntry<T>[], all: boolean, changed: ReadonlySet<string>): Set<string> {
+  return new Set(catalog.filter(entry => all ? !changed.has(entry.id) : changed.has(entry.id)).map(entry => entry.id))
+}
+
 export interface SessionNavigationGroup {
   id: string
   startIndex: number

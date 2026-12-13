@@ -140,6 +140,12 @@ export function toDataUrl(base64: string, name: string): string {
   return `data:${mimeFor(name) ?? 'application/octet-stream'};base64,${base64}`
 }
 
+export function videoAspectRatio(width?: number, height?: number): number | undefined {
+  if (!width || !height || width < 0 || height < 0) return undefined
+  const ratio = width / height
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : undefined
+}
+
 /** 人类可读的文件大小 */
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`

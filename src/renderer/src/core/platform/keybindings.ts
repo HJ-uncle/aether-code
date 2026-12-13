@@ -8,7 +8,9 @@
  * 永远优先；默认绑定里被用户负规则删除的不再响应。
  */
 import { evaluateWhen } from './context-keys'
+import { isMacPlatform } from './platform'
 import { executeCommand, getCommand } from './commands'
+import { shouldDeferToNativeMenu } from './native-menu-shortcuts'
 import {
   getEffectiveUserBinding,
   getUserKeybindingRules,
@@ -104,7 +106,7 @@ export function getDefaultKeybinding(command: string): string | undefined {
 /** 把 key 串转成展示串（Windows/Linux: 'Ctrl+Shift+P'，macOS: 'Cmd+Shift+P'） */
 export function formatKeybinding(key: string): string {
   const { ctrl, alt, shift, key: name } = parseKeybinding({ key, command: '' }).parts
-  const isMac = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac')
+  const isMac = isMacPlatform()
   return [ctrl ? (isMac ? 'Cmd' : 'Ctrl') : '', alt ? 'Alt' : '', shift ? 'Shift' : '', name.toUpperCase()]
     .filter(Boolean)
     .join('+')
@@ -154,6 +156,21 @@ export function findKeybindingConflicts(
   return [...conflicts.values()]
 }
 
+/** Raw effective binding shared by the DOM hint, native accelerator and shortcut dispatcher. */
+export function getEffectiveKeybinding(command: string): string | undefined {
+  const userKey = getEffectiveUserBinding(command)
+  if (userKey) return userKey
+  const binding = bindings.find(item => item.command === command)
+  if (!binding || isDefaultKeybindingRemoved(binding.key, command)) return undefined
+  return binding.key
+}
+
+export function formatNativeAccelerator(key: string): string {
+  const { ctrl, alt, shift, key: name } = parseKeybinding({ key, command: '' }).parts
+  const keyName = name === 'space' ? 'Space' : name === ',' || name === '`' ? name : name.toUpperCase()
+  return [ctrl ? 'CommandOrControl' : '', alt ? 'Alt' : '', shift ? 'Shift' : '', keyName].filter(Boolean).join('+')
+}
+
 /** 取某命令的键位展示串（优先用户自定义，其次默认绑定），无绑定返回 undefined */
 export function getKeybindingHint(command: string): string | undefined {
   const userKey = getEffectiveUserBinding(command)
@@ -172,7 +189,7 @@ function eventKeyName(event: KeyboardEvent): string {
 }
 
 function matches(binding: ResolvedBinding, event: KeyboardEvent): boolean {
-  const isMac = navigator.platform.toLowerCase().includes('mac')
+  const isMac = isMacPlatform()
   // mac 上 ctrl 语义映射为 Cmd，与 VS Code 一致
   const ctrlPressed = isMac ? event.metaKey : event.ctrlKey
 
@@ -204,7 +221,7 @@ const MODIFIER_KEY_NAMES = new Set([
  */
 export function serializeKeybindingEvent(event: KeyboardEvent): string | null {
   if (MODIFIER_KEY_NAMES.has(event.key.toLowerCase())) return null
-  const isMac = navigator.platform.toLowerCase().includes('mac')
+  const isMac = isMacPlatform()
   const parts: string[] = []
   if (isMac ? event.metaKey : event.ctrlKey) parts.push('ctrl')
   if (event.altKey) parts.push('alt')
@@ -235,6 +252,7 @@ export function installKeybindingDispatcher(): () => void {
       if (binding.command.startsWith('-')) continue // 负规则只负责屏蔽默认绑定
       if (!matches(binding, event)) continue
       if (!evaluateWhen(binding.when)) continue
+      if (shouldDeferToNativeMenu(binding.command, event)) { event.preventDefault(); return }
 
       // 在输入框里时只放行带修饰键的绑定，避免吞掉正常打字
       const hasModifier = binding.parts.ctrl || binding.parts.alt
@@ -250,6 +268,7 @@ export function installKeybindingDispatcher(): () => void {
       if (!matches(binding, event)) continue
       if (!evaluateWhen(binding.when)) continue
       if (isDefaultKeybindingRemoved(binding.key, binding.command)) continue
+      if (shouldDeferToNativeMenu(binding.command, event)) { event.preventDefault(); return }
 
       const hasModifier = binding.parts.ctrl || binding.parts.alt
       if (editing && !hasModifier) continue

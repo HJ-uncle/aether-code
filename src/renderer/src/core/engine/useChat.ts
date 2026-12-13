@@ -51,6 +51,7 @@ import { createIdleRootDiscovery } from './idle-root-discovery'
 import { createHistoryMutationGuard } from './history-mutation'
 import { mergeDisplayHistory, type DisplayHistoryCache, type DisplayHistoryCompleteness, type DisplayHistoryTurn } from './display-history'
 import { DisplayHistoryUnsupportedError, loadCompleteDisplayHistory } from './complete-display-history'
+import { DisplayHistoryReadScheduler } from './display-history-read-scheduler'
 import { normalizeRootFollowupMessage, type RootFollowupMessage } from './root-followup-message'
 import { applyProjectedFinalResult } from './final-result'
 import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
@@ -214,6 +215,9 @@ export interface SendOptions {
   audioTtsModelRef?: string
   audioTranscriptionModelRef?: string
   audioMusicModelRef?: string
+  mediaTurnOverrides?: import('@shared/media-turn-overrides-contract').MediaTurnOverrides
+  /** Frozen V1 route; selection UI and generation are enabled only by later stages. */
+  directMedia?: import('@shared/direct-media-contract').DirectMediaRequest
   imageEditBase?: ImageEditBase
   /** Knowledge-base IDs selected for this session; an empty array explicitly disables RAG. */
   knowledgeBases?: string[]
@@ -315,7 +319,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   displayHistoryLoading: boolean
   displayHistoryError: string | null
   displayHistoryCompleteness: DisplayHistoryCompleteness | null
-  loadDisplayTurn: (sessionId: string, userMessageId?: string) => Promise<boolean>
+  loadDisplayTurn: (sessionId: string, userMessageId?: string, complete?: boolean, background?: boolean) => Promise<boolean>
   /** 会话待办清单（引擎 todo 工具维护，随 \x00__todo__ 帧整表下发） */
   todos: EngineTodo[]
   assignTodos: (groups: readonly { id: string; identity?: string; owners?: readonly string[] }[]) => Map<string, EngineTodo[]>
@@ -548,8 +552,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   const [displayHistory, setDisplayHistory] = useState<DisplayHistoryCache | null>(null)
   const displayHistoryRef = useRef<DisplayHistoryCache | null>(null)
   const displayLiveTurnIdsRef = useRef(new Set<string>())
-  const displayReadQueueRef = useRef<Promise<unknown>>(Promise.resolve())
-  const displayReadTokenRef = useRef<object | null>(null)
+  const displayReadQueueRef = useRef(new DisplayHistoryReadScheduler())
   const [displayHistoryLoading, setDisplayHistoryLoading] = useState(false)
   const [displayHistoryError, setDisplayHistoryError] = useState<string | null>(null)
   const [displayRefreshVersion, setDisplayRefreshVersionState] = useState(0)
@@ -562,8 +565,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     hydratedDisplayKeyRef.current = null
     displayHistoryRef.current = null
     displayLiveTurnIdsRef.current.clear()
-    displayReadQueueRef.current = Promise.resolve()
-    displayReadTokenRef.current = null
+    displayReadQueueRef.current.reset()
     displayUnsupportedRef.current = false
     setDisplayHistory(null)
     setDisplayHistoryLoading(false)
@@ -931,8 +933,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     optimisticIdsRef.current = {}
     answeringRef.current.clear()
     approvalRefreshRef.current = null
-    displayReadQueueRef.current = Promise.resolve()
-    displayReadTokenRef.current = null
+    displayReadQueueRef.current.reset()
     archiveLoadingRef.current = null
     if (opts?.archived !== undefined) cached.archived = opts.archived
     if (opts?.activity && !fingerprintMatchesActivity(cached.versionFingerprint, opts.activity)) cached.stale = true
@@ -1585,24 +1586,26 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     if (hydration && hydration.source === source && hydration.sessionId === snapshot.sessionId &&
       hydration.snapshotId === snapshot.publishedUsage?.snapshotId) hydration.activate()
   }, [])
-  const loadDisplayTurn = useCallback((sessionId: string, userMessageId?: string): Promise<boolean> => {
+  const loadDisplayTurn = useCallback((sessionId: string, userMessageId?: string, complete = false, background = false): Promise<boolean> => {
     if (commandOwner !== 'work' || !sessionId || !isEngineReady() || renderSource !== getEngineSource() ||
       viewSessionRef.current !== sessionId) return Promise.resolve(false)
     const scope = recoveryScope(sessionId)
     const current = (): boolean => scopeIsCurrent(scope) && !historyMutationGuard.blocked(scope)
-    const read = async (): Promise<boolean> => {
-      if (!current()) return false
-      const token = {}
-      displayReadTokenRef.current = token
-      setDisplayHistoryLoading(true)
+    const read = async (scheduledCurrent: () => boolean): Promise<boolean> => {
+      const valid = (): boolean => current() && scheduledCurrent()
       setDisplayHistoryError(null)
       try {
         const previous = displayHistoryRef.current
-        const loaded = await loadCompleteDisplayHistory({ sessionId, previous, userMessageId,
-          current: () => current() && displayReadTokenRef.current === token,
+        const loaded = await loadCompleteDisplayHistory({ sessionId, previous, userMessageId, complete,
+          current: valid,
+          onPage: cache => {
+            if (!valid()) return
+            displayHistoryRef.current = cache
+            setDisplayHistory(cache)
+          },
           request: (anchor, limit) => engine.request<unknown>({ method: 'GET', path: '/conversation/display',
             query: { sessionId, limit: String(limit), groupRootFollowups: 'true', ...(anchor ? { anchorMessageId: anchor } : {}) } }) })
-        if (!loaded || !current() || displayReadTokenRef.current !== token) return false
+        if (!loaded || !valid()) return false
         const { cache, missingAnchor } = loaded
         displayUnsupportedRef.current = false
         const mutated = previous?.sessionId === sessionId && previous.page.mutationRevision !== cache.page.mutationRevision
@@ -1618,20 +1621,17 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         if (missingAnchor) setDisplayHistoryError('这轮对话已被删除或回退，已刷新对话列表')
         return !missingAnchor && (!userMessageId || cache.bodies.has(userMessageId))
       } catch (cause) {
-        if (current() && displayReadTokenRef.current === token) {
+        if (valid()) {
           displayUnsupportedRef.current = cause instanceof DisplayHistoryUnsupportedError
           setDisplayHistoryError(cause instanceof Error ? cause.message : '加载完整对话失败，请重试')
         }
         return false
-      } finally {
-        if (displayReadTokenRef.current === token) { displayReadTokenRef.current = null; setDisplayHistoryLoading(false) }
       }
     }
-    // Serialize display reads only. They never hold up stream attachment or use
-    // historyRequestRef, whose generation belongs to the recovery protocol.
-    const result = displayReadQueueRef.current.then(read, read)
-    displayReadQueueRef.current = result
-    return result
+    if (background) return displayReadQueueRef.current.request(read, true)
+    setDisplayHistoryLoading(true)
+    const result = displayReadQueueRef.current.request(read)
+    return result.finally(() => setDisplayHistoryLoading(false))
   }, [commandOwner, renderSource, recoveryScope, scopeIsCurrent, historyMutationGuard])
   let latestUserId: string | undefined
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -2341,6 +2341,11 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         if (!row?.id) throw new Error('未能定位该消息的稳定记录，请重新加载会话')
         if (row.metadata?.imageEditBase !== undefined) throw new ChatRequestRejectedError(baseRetryNotice)
         const prepared = prepareRetry ? await prepareRetry(row) : { text: userMessage.content, options: { ...options, attachments: userMessage.attachments } }
+        const originalDirectMedia = userMessage.run?.requestConfig?.directMedia
+        if (originalDirectMedia) {
+          prepared.options = { ...prepared.options, directMedia: structuredClone(originalDirectMedia), attachments: [] }
+          delete prepared.options.collaborators
+        }
         assertEngineSource(source)
         if (!scopeIsCurrent(scope)) return
         if (row.id) {

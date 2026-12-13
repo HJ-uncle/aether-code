@@ -13,12 +13,25 @@
 .attachment-strip__item.is-drop-after::after { content: ''; position: absolute; top: 0; bottom: 0; width: 2px; border-radius: var(--radius-sm); background: var(--accent); }
 .attachment-strip__item.is-drop-before::before { left: -5px; }
 .attachment-strip__item.is-drop-after::after { right: -5px; }
-.attachment-strip .attach-chip--image .attach-chip__thumb { width: 52px; height: 52px; }
+:is(.attachment-strip, .work-message__attachments) .attach-chip--image :is(.attach-chip__thumb, .attach-chip__image-btn) {
+  width: 52px;
+  height: 52px;
+}
 .attachment-strip__item.is-referenced .attach-chip__image-btn { opacity: 0.42; }
 .attachment-strip__item.is-referenced .attach-chip__image-btn:hover { opacity: 0.8; }
-.mention-chip__image { align-self: center; flex: none; width: 24px; height: 24px; object-fit: cover; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.mention-chip__thumbnail,
+.mention-chip__image {
+  align-self: center;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-mark);
+  object-fit: cover;
+  background: var(--bg-elevated);
+}
 .attach-chip--image .attach-chip__image-btn { min-width: 32px; min-height: 32px; }
-.attachment-strip .attach-chip__image-btn { width: 52px; height: 52px; cursor: grab; }
+.attachment-strip .attach-chip__image-btn { cursor: grab; }
 .attachment-strip .attach-chip__remove { top: 2px; right: 2px; width: 22px; height: 22px; background: var(--bg-elevated); }
 .attachment-strip .attach-chip__remove:hover { background: var(--danger); color: var(--danger-contrast); }
 .attachment-strip .attach-chip__remove:disabled { cursor: default; opacity: 0.4; }

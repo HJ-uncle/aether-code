@@ -7672,15 +7672,31 @@ select.field__input {
   overflow: hidden;
 }
 
-.preview__image,
-.preview__video {
+.preview__body--video {
+  container-type: size;
+}
+
+.preview__video-frame {
+  display: grid;
+  place-items: center;
+  position: relative;
+  flex: none;
   max-width: 100%;
-  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.preview__video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
 
 /* 原生图片拖拽（拖出幽灵图）必须关掉，否则与平移手势打架 */
 .preview__image {
+  flex: none;
   -webkit-user-drag: none;
   user-select: none;
 }

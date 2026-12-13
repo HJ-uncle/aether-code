@@ -13,6 +13,7 @@ import { PLUGIN_HOST_IPC, type PluginHostApi } from '../shared/plugin-host'
 import { BROWSER_IPC, type BrowserApi, type BrowserConnectionState } from '../shared/browser-api'
 import type { BrowserEvent } from '../shared/browser'
 import type { AccountApi, AccountBootstrapInput, AccountState } from '../shared/account'
+import { NATIVE_APPLICATION_MENU_IPC, type NativeMenuInvoke, type NativeMenuSnapshot } from '../shared/native-application-menu'
 import type { EngineImportProgress, EngineRuntimeCatalog, EngineRuntimeInfo } from '../shared/engine-import'
 import type { EngineDiagnostics, EngineDiagnosticsInput } from '../shared/engine-diagnostics'
 import type { ApplicationDiagnostics } from '../shared/application-diagnostics'
@@ -33,6 +34,7 @@ import type {
   EngineMediaAuthorizeInput,
   EngineMediaAuthorizeResult,
   EngineMediaSaveInput,
+  CanvasBoardReadResult,
   FfmpegInstallProgress,
   FfmpegInstallResult,
   FfmpegPickDirectoryResult,
@@ -41,6 +43,7 @@ import type {
   EngineResultImageInput,
   ImageThumbnailResult,
   ResultImageThumbnailResult,
+  WorkspaceImageThumbnailResult,
   RemoteAttachmentInput,
   RemoteAttachmentResult,
   EngineRequestResult,
@@ -161,11 +164,24 @@ const browserApi: BrowserApi = {
 }
 
 const api = {
+  canvasBoard: {
+    read: (key: string, legacy: string | null): Promise<CanvasBoardReadResult> => ipcRenderer.invoke(IPC.invoke.canvasBoardRead, key, legacy),
+    write: (key: string, payload: Record<string, unknown>): Promise<void> => ipcRenderer.invoke(IPC.invoke.canvasBoardWrite, key, JSON.stringify(payload)),
+    remove: (key: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.canvasBoardRemove, key)
+  },
   application: {
     quit: (): Promise<void> => ipcRenderer.invoke(IPC.invoke.appQuit),
     getDiagnostics: (): Promise<ApplicationDiagnostics> => ipcRenderer.invoke(IPC.invoke.appGetDiagnostics),
     openDiagnostics: (): Promise<boolean> => ipcRenderer.invoke(IPC.invoke.appOpenDiagnostics),
     openHelp: (kind: HelpKind = 'docs'): Promise<boolean> => ipcRenderer.invoke(IPC.invoke.appOpenHelp, kind)
+  },
+  nativeMenu: {
+    sync: (snapshot: NativeMenuSnapshot): Promise<void> => ipcRenderer.invoke(NATIVE_APPLICATION_MENU_IPC.sync, snapshot),
+    onInvoke: (listener: (request: NativeMenuInvoke) => void): (() => void) => {
+      const handler = (_event: unknown, request: NativeMenuInvoke): void => listener(request)
+      ipcRenderer.on(NATIVE_APPLICATION_MENU_IPC.invoke, handler)
+      return () => ipcRenderer.removeListener(NATIVE_APPLICATION_MENU_IPC.invoke, handler)
+    }
   },
   pluginHost: {
     dialog: (identity, input) => ipcRenderer.invoke(PLUGIN_HOST_IPC.dialog, identity, input),
@@ -261,8 +277,13 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.engineUploadAttachment, input),
     readWorkspaceAttachment: (input: EngineWorkspaceAttachmentInput): Promise<Uint8Array> =>
       ipcRenderer.invoke(IPC.invoke.engineReadWorkspaceAttachment, input),
-    readWorkspaceImageThumbnail: (input: EngineWorkspaceImageThumbnailInput): Promise<ImageThumbnailResult> =>
-      ipcRenderer.invoke(IPC.invoke.engineReadWorkspaceImageThumbnail, input),
+    readWorkspaceImageThumbnail: async (input: EngineWorkspaceImageThumbnailInput): Promise<ImageThumbnailResult> => {
+      const result: WorkspaceImageThumbnailResult = await ipcRenderer.invoke(IPC.invoke.engineReadWorkspaceImageThumbnail, input)
+      if ('aborted' in result) throw new DOMException('工作区缩略图读取已取消', 'AbortError')
+      return result
+    },
+    cancelWorkspaceImageThumbnail: (requestId: string): Promise<{ cancelled: boolean }> =>
+      ipcRenderer.invoke(IPC.invoke.engineCancelWorkspaceImageThumbnail, requestId),
     readResultImage: (input: EngineResultImageInput): Promise<Uint8Array<ArrayBuffer>> =>
       ipcRenderer.invoke(IPC.invoke.engineReadResultImage, input),
     readResultImageThumbnail: async (input: EngineResultImageInput): Promise<ImageThumbnailResult> => {
@@ -270,8 +291,11 @@ const api = {
       // The main process reports expected "asset revoked" states as data so it
       // does not log a handler stack; restore the rejection the renderer expects.
       if ('unavailable' in result) throw new Error(result.message)
+      if ('aborted' in result) throw new DOMException('成果缩略图读取已取消', 'AbortError')
       return result
     },
+    cancelResultImageThumbnail: (requestId: string): Promise<{ cancelled: boolean }> =>
+      ipcRenderer.invoke(IPC.invoke.engineCancelResultImageThumbnail, requestId),
     saveWorkspaceFile: (input: EngineFileSaveInput): Promise<EngineFileSaveResult> =>
       ipcRenderer.invoke(IPC.invoke.engineSaveWorkspaceFile, input),
     authorizeMediaAsset: (input: EngineMediaAuthorizeInput): Promise<EngineMediaAuthorizeResult> =>

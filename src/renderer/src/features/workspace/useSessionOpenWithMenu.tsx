@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { OPEN_WITH_APP_IDS, type OpenWithApp, type OpenWithAppId } from '@shared/ipc'
 import { getEngineSource, isEngineReady, isRemoteEngine, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
 import { sessionWorkspaceContext } from '@renderer/core/workspace/fs-client'
 import { toast } from '@renderer/core/toast'
 import type { ContextMenuItem } from '@renderer/ui/ContextMenu'
+import { isMacPlatform } from '@renderer/core/platform/platform'
 import type { SessionTask } from '../sessions/state'
 
 const supportedApplications = new Set<string>(OPEN_WITH_APP_IDS)
@@ -41,6 +42,10 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
       if (scopeRef.current === scope) setCatalog({ scope, error: error instanceof Error ? error.message : '无法检测应用，请重新打开菜单' })
     }).finally(() => { if (pending.current === scope) pending.current = null })
   }, [disabledReason, scope])
+  // Native macOS menus cannot wait for a renderer submenu's onOpen callback.
+  // Load only the installed-app labels; workspace authorization still happens
+  // only after the user explicitly chooses an application.
+  useEffect(() => { if (isMacPlatform()) loadApps() }, [loadApps])
   const openWith = useCallback((app: OpenWithAppId): void => {
     if (opening.current) return
     opening.current = true

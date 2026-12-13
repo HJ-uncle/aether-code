@@ -19,7 +19,7 @@ export function AccountMenu(): JSX.Element {
       onKeyDown={(event) => { if (event.key === 'Escape') setAnchor(null) }}
       onClick={() => { setAnchor(null); openAppSettings('account') }}>
       <AccountAvatar name={user?.name} avatarUrl={user?.avatarUrl} />
-      {!user ? <span>登录</span> : null}
+      {!user ? <span className="account-menu__login-label">登录</span> : null}
       {user && account.status !== 'authenticated' ? <span className="account-menu__status-dot" /> : null}
     </button>
     {anchor ? createPortal(<div id={tooltipId} role="tooltip" className="account-hover material"

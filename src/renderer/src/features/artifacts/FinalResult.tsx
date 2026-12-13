@@ -1,6 +1,6 @@
 import { useRef, useState, type JSX } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
-import { formatSize } from '@renderer/core/editor/preview'
+import { formatSize, previewKindFor, videoAspectRatio } from '@renderer/core/editor/preview'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -55,7 +55,10 @@ export function FinalResult({ result, itemId, active = true }: FinalResultProps)
 }
 
 function FinalAssetPreview({ result, item, active }: { result: FinalResult; item: FinalResultItem; active: boolean }): JSX.Element {
-  const { asset, error, loading, retry, current, source } = useFinalResultAsset(result, item, active)
+  const { asset, error, retry, current, source } = useFinalResultAsset(result, item, active)
+  const formatName = finalResultPreviewFormat(item)
+  const reserveVideo = active && item.kind !== 'image' && previewKindFor(formatName) === 'video' &&
+    videoAspectRatio(item.width, item.height) !== undefined
   const src = useFinalAssetUrl(item.kind === 'image' ? asset : undefined)
   const [failedSource, setFailedSource] = useState('')
   const [actionError, setActionError] = useState('')
@@ -75,7 +78,7 @@ function FinalAssetPreview({ result, item, active }: { result: FinalResult; item
     <section className="work-final-result" aria-label="交付物预览" data-final-result-session={result.sessionId}
     data-final-result-run={result.runId} data-final-result-item={item.id} data-final-result-asset={item.assetId}>
     <header className="work-final-result__toolbar">
-      <FileGlyph name={finalResultPreviewFormat(item)} size={16} />
+      <FileGlyph name={formatName} size={16} />
       <div className="work-final-result__title"><strong title={item.path}>{item.name}</strong><div ref={setPreviewTitle} className="work-final-result__page-count" /></div>
       <span className="work-final-result__size">{formatSize(item.size)}</span>
       <div ref={setPreviewToolbar} className="work-final-result__preview-tools file-preview-tools" />
@@ -86,12 +89,12 @@ function FinalAssetPreview({ result, item, active }: { result: FinalResult; item
     <div className="work-final-result__body">
       {failure ? <div className="work-final-result__status work-final-result__status--error" role="alert">
         <span>{failure}</span>{current ? <button type="button" disabled={!active} onClick={reload}>重新加载</button> : null}
-      </div> : loading || !asset ? <div className="work-final-result__status" role="status"><Spinner size={16} />正在加载交付物…</div>
+      </div> : !asset && !reserveVideo ? <div className="work-final-result__status" role="status"><Spinner size={16} />正在加载交付物…</div>
         : item.kind === 'image' ? src ? <FinalImage src={src} name={item.name} className="work-final-result__image"
           disabled={!active} onExpand={() => setExpanded(true)} onError={() => setFailedSource(src)} />
-          : <span role="status">正在加载图片…</span> : asset.text !== undefined ? <TextPreview content={asset.text} name={item.name} active={active} />
-          : <FilePreview name={item.name} formatName={finalResultPreviewFormat(item)} path={item.path} groupId={`${result.sessionId}:${result.runId}:${item.assetId}`}
-            bytes={asset.bytes} size={item.size} active={active} />}
+          : <span role="status">正在加载图片…</span> : asset?.text !== undefined ? <TextPreview content={asset.text} name={item.name} active={active} />
+          : <FilePreview name={item.name} formatName={formatName} path={item.path} groupId={`${result.sessionId}:${result.runId}:${item.assetId}`}
+            bytes={asset?.bytes} size={item.size} videoWidth={item.width} videoHeight={item.height} active={active} />}
     </div>
     <ImageViewerDialog src={src ?? null} title={item.name} filePath={item.path}
       originalReference={asset && current ? { bytes: asset.bytes, mimeType: asset.mimeType, source: { runId: result.runId, assetId: item.assetId } } : undefined}

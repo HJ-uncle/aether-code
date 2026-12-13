@@ -91,6 +91,12 @@ const server = createServer((request, response) => { void (async () => {
   }
   const parsed: unknown = bytes.length ? JSON.parse(bytes.toString('utf8')) : {}, input = isRecord(parsed) ? parsed : {}
   const current = latestRun(sessionId), rows = histories.get(sessionId) ?? []
+  const outputRun = path.match(/^\/api\/v1\/chat\/runs\/([^/]+)\/output-metrics$/)
+  if (outputRun && request.method === 'PUT') {
+    const run = runs.get(sessionId)?.find(row => row.runId === decodeURIComponent(outputRun[1]))
+    if (!run || !isRecord(input.metrics)) throw new Error(`Unexpected output metrics for ${sessionId}: ${path}`)
+    response.end(envelope({ run })); return
+  }
   if (path === '/api/v1/workspace/file/info' || path === '/api/v1/workspace/file/content') {
     const relative = url.searchParams.get('path') ?? '', file = files.get(fileKey(sessionId, relative))
     if (!file) throw new Error(`Read crossed task ownership or missing file: ${sessionId}/${relative}`)
@@ -389,7 +395,17 @@ test.describe.serial('Work 长文本资料与纯正文输入上限', () => {
     await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
     await expect(chips()).toHaveCount(1); expect((await savedTask()).draft).toBe(stored.draft)
     const label = '查看引用：粘贴文本 · 精确原文_START'
-    await composer().getByRole('button', { name: label, exact: true }).click()
+    const draftReference = composer().getByRole('button', { name: label, exact: true })
+    const iconAppearance = (icon: Element) => {
+      const { color, width, height } = getComputedStyle(icon)
+      return { markup: icon.innerHTML, color, width, height }
+    }
+    const draftIcon = draftReference.locator('svg.mention-chip__file-icon')
+    await expect(draftIcon).toBeVisible()
+    const draftIconAppearance = await draftIcon.evaluate(iconAppearance)
+    expect(draftIconAppearance).toMatchObject({ width: '14px', height: '14px' })
+    expect(draftIconAppearance.markup).not.toBe('')
+    await draftReference.click()
     await expect(sourcePanel()).toBeVisible()
     const previewLines = original.split('\r\n')
     await expect.poll(async () => JSON.stringify(await sourcePanel().getByRole('gridcell').allTextContents()) === JSON.stringify(previewLines)).toBe(true)
@@ -403,12 +419,19 @@ test.describe.serial('Work 长文本资料与纯正文输入上限', () => {
     const userMessage = work().locator(`[data-message-id="${latestRun(taskA)!.userMessageId}"]`)
     const sentReference = userMessage.getByRole('button', { name: label, exact: true })
     await expect(sentReference).toHaveCount(1); await expect(userMessage.locator('.work-message__attachments')).toHaveCount(0)
+    const sentIcon = sentReference.locator('svg.mention-chip__file-icon')
+    await expect(sentIcon).toBeVisible()
+    expect(await sentIcon.evaluate(iconAppearance)).toEqual(draftIconAppearance)
+    await work().getByRole('tab', { name: '资料', exact: true }).hover()
     await work().getByRole('button', { name: '关闭资料', exact: true }).click()
     await expect(sourcePanel()).not.toBeVisible(); await sentReference.click(); await expect(sourcePanel()).toBeVisible()
     await expect.poll(async () => JSON.stringify(await sourcePanel().getByRole('gridcell').allTextContents()) === JSON.stringify(previewLines)).toBe(true)
     const screenshot = info.outputPath('long-paste-reference-preview.png')
     await page.screenshot({ path: screenshot, animations: 'disabled' })
     await info.attach('超过十万字符的原文资料预览', { path: screenshot, contentType: 'image/png' })
+    await page.reload()
+    await expect(sentIcon).toBeVisible()
+    expect(await sentIcon.evaluate(iconAppearance)).toEqual(draftIconAppearance)
     expect(uploads).toHaveLength(before + 1)
   })
 

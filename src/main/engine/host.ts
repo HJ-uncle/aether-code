@@ -25,6 +25,8 @@ import { assertTrustedCredentialTransport, CredentialTransportError } from '../a
 import { prepareRemoteChatBody, validateRemoteWorkspaceRoot } from './remote-workspace'
 import { clearRemoteAttachments } from './remote-attachments'
 import { verifyChatImageEditBase } from './read-workspace-attachment'
+import { verifyChatMediaTurnOverrides } from './verify-media-turn-overrides'
+import { verifyChatDirectMedia } from './verify-direct-media'
 import { embeddedStartupStage } from './startup-diagnostics'
 import { reserveAvailablePort } from './sdk/port-finder'
 import { startProcess, type ProcessHandle } from './sdk/process-manager'
@@ -835,7 +837,14 @@ export class EngineHost extends EventEmitter {
       const prepared = chat && snapshot.mode === 'remote'
         ? await prepareRemoteChatBody(body, { baseUrl, headers, signal: requestSignal, configuredRoot: this.remoteWorkspaceRoot, target: snapshot })
         : body
-      const requestBody = chat ? await verifyChatImageEditBase(prepared, { baseUrl, headers, signal: requestSignal }) : prepared
+      const withVerifiedBase = chat ? await verifyChatImageEditBase(prepared, { baseUrl, headers, signal: requestSignal }) : prepared
+      const requestBody = chat ? await verifyChatDirectMedia(await verifyChatMediaTurnOverrides(withVerifiedBase, { baseUrl, headers, signal: requestSignal, assertCurrent: () => {
+        const stale = engineTargetError(this.snapshot, boundExpectedEngine)
+        if (stale) throw new Error(stale)
+      } }), { baseUrl, headers, signal: requestSignal, assertCurrent: () => {
+        const stale = engineTargetError(this.snapshot, boundExpectedEngine)
+        if (stale) throw new Error(stale)
+      } }) : withVerifiedBase
       requestSignal.throwIfAborted()
       dispatched = true
       const res = await fetch(url, {

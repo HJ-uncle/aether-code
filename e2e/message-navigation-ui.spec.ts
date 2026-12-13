@@ -1,6 +1,7 @@
 /** Real Electron: Default workspace message navigation advances through short turns,
- * loads all Work history before ordinary navigation, respects boundaries and keyboard operation,
- * and keeps its compact popover within the reading pane in both appearances.
+ * loads the complete Work catalog while fetching only requested or nearby bodies,
+ * respects boundaries and keyboard operation, and keeps its compact popover within
+ * the reading pane in both appearances. Long conversations use a bounded turn window.
  * The isolated HTTP fixture does not send prompts or mutate conversation data. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
@@ -38,7 +39,10 @@ const errors: string[] = [], mutations: string[] = []
 const reads: Array<{ sessionId: string; anchor: string | null; limit: number }> = []
 let heldAnchor: string | undefined, held: { response: ServerResponse; body: string } | undefined
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
-function releaseRead(nextAnchor?: string): void { held?.response.end(held.body); held = undefined; heldAnchor = nextAnchor }
+function releaseRead(nextAnchor?: string, preserveHeldAnchor = false): void {
+  held?.response.end(held.body); held = undefined
+  if (!preserveHeldAnchor) heldAnchor = nextAnchor
+}
 function appendServerTurn(id: string): number {
   const ownRuns = runs.get(id)!, index = ownRuns.length, previous = ownRuns.at(-1)!, createdAt = previous.createdAt + 1000
   const next: RootRun = { ...previous, runId: `${id}-run-${index}`, turnId: `${id}-turn-${index}`,
@@ -109,8 +113,8 @@ const scroller = (mode: Mode): Locator => surface(mode).locator('.work-conversat
 const row = (mode: Mode, index: number): Locator => nav(mode).locator(`[data-nav-index="${index}"]`)
 const turnId = (mode: Mode, index: number, targetSessionId = session(mode)): string => `message:${userId(targetSessionId, index)}`
 
-async function seed(mode: Mode, targetSessionId = session(mode), initialHold?: string): Promise<void> {
-  releaseRead(initialHold)
+async function seed(mode: Mode, targetSessionId = session(mode), preserveReadHold = false): Promise<void> {
+  releaseRead(undefined, preserveReadHold)
   await app!.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900) })
   await page.evaluate(({ key, id, model, workspaceRoot, now }) => {
     localStorage.setItem(key, JSON.stringify({ tasks: [{ id, title: 'Work 消息导航', status: 'done', draft: '', mentions: [],
@@ -119,14 +123,8 @@ async function seed(mode: Mode, targetSessionId = session(mode), initialHold?: s
   }, { key: storageKey, id: sessionId, model, workspaceRoot, now })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
   const expectedCount = runs.get(targetSessionId)!.length
-  if (initialHold) {
-    await expect.poll(() => Boolean(held)).toBe(true)
-    await expect(nav(mode)).toHaveAttribute('data-variant', 'waves')
-    await expect(nav(mode).locator('[data-nav-index]')).toHaveCount(2)
-  } else {
-    await expect(nav(mode)).toHaveAttribute('data-variant', 'radar')
-    await expect(nav(mode).locator('[data-nav-index]')).toHaveCount(expectedCount)
-  }
+  await expect(nav(mode)).toHaveAttribute('data-variant', 'radar')
+  await expect(nav(mode).locator('[data-nav-index]')).toHaveCount(expectedCount)
   await expect(scroller(mode)).toContainText(`ANSWER_${expectedCount}`)
   await page.locator('html').evaluate(element => element.setAttribute('data-appearance', 'light'))
 }
@@ -195,15 +193,20 @@ test.describe.serial('默认工作台消息导航', () => {
     }
   })
 
-  test('Work 初次自动加载全部12轮，上一条下一条直接定位且不再读取分页', async () => {
+  test('Work 初次加载完整目录和尾部正文，导航按需读取未加载目标', async () => {
     const beforeSeed = reads.length
     await seed('work')
-    await expect(scroller('work').locator('.work-conversation__content > .work-conversation-turn')).toHaveCount(count)
-    await expect(scroller('work').locator('.work-message')).toHaveCount(count * 2)
-    await expect(scroller('work')).toContainText('ANSWER_1：已检查。')
+    await expect(scroller('work').locator('.work-conversation-turn')).toHaveCount(count)
+    await expect(scroller('work').locator('.conversation-turn-window')).not.toHaveAttribute('data-virtualized', 'true')
+    // Canvas publication recovery shares the validated tail and fills the two
+    // older bodies in the background; it must not issue a second tail request.
+    await expect(scroller('work').locator('.work-message')).toHaveCount(24)
+    await expect(scroller('work')).toContainText('ANSWER_12：已检查。')
+    await expect.poll(() => reads.slice(beforeSeed).filter(read => read.sessionId === sessionId).map(read => read.anchor))
+      .toEqual([null, userId(sessionId, 0)])
     expect(reads.slice(beforeSeed).filter(read => read.sessionId === sessionId))
-      .toEqual(expect.arrayContaining([{ sessionId, anchor: null, limit: 10 }, { sessionId, anchor: userId(sessionId, 0), limit: 10 }]))
-    const beforeNavigation = reads.length
+      .toEqual([{ sessionId, anchor: null, limit: 10 }, { sessionId, anchor: userId(sessionId, 0), limit: 10 }])
+    const cachedReadCount = reads.length
     await select('work', 7)
     for (const index of [6, 5, 4]) {
       await nav('work').getByRole('button', { name: '上一条', exact: true }).click(); await assertTarget('work', index)
@@ -211,100 +214,71 @@ test.describe.serial('默认工作台消息导航', () => {
     for (const index of [5, 6, 7]) {
       await nav('work').getByRole('button', { name: '下一条', exact: true }).click(); await assertTarget('work', index)
     }
+    expect(reads.length, 'cached tail navigation must not reread bodies').toBe(cachedReadCount)
+    const firstNavigationReadCount = reads.filter(read => read.anchor === userId(sessionId, 0)).length
     await select('work', 0); await expect(nav('work').getByRole('button', { name: '上一条', exact: true })).toBeDisabled()
+    expect(reads.filter(read => read.anchor === userId(sessionId, 0)), 'selecting an already recovered publication must not reread its body')
+      .toHaveLength(firstNavigationReadCount)
+    await expect(scroller('work').locator(`[data-turn-id="${turnId('work', 0)}"]`)).toContainText('ANSWER_1：已检查。')
     await select('work', count - 1); await expect(nav('work').getByRole('button', { name: '下一条', exact: true })).toBeDisabled()
-    expect(reads.slice(beforeNavigation).filter(read => read.sessionId === sessionId && read.anchor !== null)).toEqual([])
-    await expect(scroller('work').locator('.work-conversation__content > .work-conversation-turn')).toHaveCount(count)
+    expect(reads.length, 'returning to the cached tail must not reread any body').toBe(cachedReadCount)
+    await expect(scroller('work').locator('.work-conversation-turn')).toHaveCount(count)
+    await expect(scroller('work').locator(`[data-turn-id="${turnId('work', 1)}"]`)).not.toHaveClass(/conversation-turn-placeholder/)
   })
 
-  test('Work 冷历史加载期间切换目标，迟到的完整响应保留最新导航意图', async () => {
-    await seed('work', sessionId, userId(sessionId, 0))
-    expect(reads.at(-1)).toEqual({ sessionId, anchor: userId(sessionId, 0), limit: 10 })
-    await expect(scroller('work').locator('.work-conversation__content > .work-conversation-turn')).toHaveCount(2)
-    await expect(scroller('work').locator(`[data-turn-id="${turnId('work', 0)}"]`)).toHaveCount(0)
-    // The full cache commits atomically. Only the two snapshot turns are
-    // navigable while the first older body is deliberately held by the server.
-    await row('work', 0).click()
-    await expect(row('work', 0)).toHaveAttribute('aria-current', 'true')
-    await row('work', 1).click()
-    await expect(row('work', 1)).toHaveAttribute('aria-current', 'true')
-    expect(Boolean(held), 'both navigation choices must precede the late response').toBe(true)
-    releaseRead()
-    await expect(nav('work')).toHaveAttribute('data-variant', 'radar')
-    await expect(nav('work').locator('[data-nav-index]')).toHaveCount(count)
-    await expect(scroller('work').locator('.work-conversation__content > .work-conversation-turn')).toHaveCount(count)
-    // The selected message moves from local index 1 to global index 11. A
-    // stale hydration must not retain index 1 or restore the earlier selection.
-    await assertTarget('work', count - 1)
-    await expect(row('work', count - 2)).not.toHaveAttribute('aria-current', 'true')
+  test('Work 未加载正文迟到返回时保留最新导航意图', async () => {
+    heldAnchor = userId(sessionId, 0)
+    await seed('work', sessionId, true)
+    await expect.poll(() => Boolean(held)).toBe(true)
     await openNav('work')
-    await nav('work').getByRole('button', { name: '上一条', exact: true }).click(); await assertTarget('work', count - 2)
-    await nav('work').getByRole('button', { name: '下一条', exact: true }).click(); await assertTarget('work', count - 1)
+    await row('work', 0).click()
+    // The click supersedes the held canvas read. It can reuse the response's
+    // published body without fetching the same page a second time.
+    await expect(scroller('work').locator(`[data-turn-id="${turnId('work', 0)}"]`)).toContainText('此轮正文尚未加载')
+    await row('work', count - 1).click()
+    await assertTarget('work', count - 1)
+    releaseRead()
+    await expect(scroller('work').locator(`[data-turn-id="${turnId('work', 0)}"]`)).toContainText('ANSWER_1：已检查。')
+    await assertTarget('work', count - 1)
+    await expect(row('work', 0)).not.toHaveAttribute('aria-current', 'true')
   })
 
-  test('Work 冷历史补齐保留用户实际滚动后的阅读位置，之后仍可自由滚动', async () => {
-    const original = histories.get(sessionId)!
-    histories.set(sessionId, original.map((message, index) => index === original.length - 1 ? { ...message,
-      content: `ANSWER_${count}：已检查。\n\n` + Array.from({ length: 50 }, (_, index) =>
-        `READING_PARAGRAPH_${index + 1}：完整历史还未返回时，先阅读这一段长回复。`).join('\n\n') } : message))
-    try {
-      await seed('work', sessionId, userId(sessionId, 0))
-      await row('work', 1).click()
-      await expect(row('work', 1)).toHaveAttribute('aria-current', 'true')
-      const beforeWheel = await scroller('work').evaluate(element => element.scrollTop)
-      await scroller('work').hover({ position: { x: 8, y: 32 } })
-      await page.mouse.wheel(0, 500)
-      await expect.poll(() => scroller('work').evaluate(element => element.scrollTop)).toBeGreaterThan(beforeWheel + 100)
-      const readPosition = () => scroller('work').evaluate((element, messageId) => {
-        const message = element.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`)!
-        return { top: element.scrollTop, offset: message.getBoundingClientRect().top - element.getBoundingClientRect().top }
-      }, `${sessionId}-assistant-${count - 1}`)
-      await scroller('work').evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-      const reading = await readPosition()
-      expect(reading.offset, 'the user must actually be reading inside the long reply').toBeLessThan(-100)
-      expect(Boolean(held)).toBe(true)
-      releaseRead()
-      await expect(scroller('work').locator('.work-conversation__content > .work-conversation-turn')).toHaveCount(count)
-      await expect.poll(async () => Math.abs((await readPosition()).offset - reading.offset)).toBeLessThanOrEqual(3)
-      const restored = await readPosition()
-      expect(restored.top, 'the prepended prefix must be compensated without moving the visible reply').toBeGreaterThan(reading.top + 100)
-      await page.mouse.wheel(0, -240)
-      await expect.poll(() => scroller('work').evaluate(element => element.scrollTop)).toBeLessThan(restored.top - 100)
-      await scroller('work').evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-      expect((await readPosition()).top, 'restoring history must not lock later manual scrolling').toBeLessThan(restored.top - 100)
-    } finally {
-      releaseRead()
-      histories.set(sessionId, original)
-    }
-  })
-
-  test('Work 140轮完整历史保留已有节点与最新导航锚点，滚动不改变全量挂载', async () => {
+  test('Work 140轮完整目录跨未挂载轮次导航，正文懒加载且DOM窗口有界', async () => {
     const originalHistory = histories.get(sessionId)!, originalRuns = runs.get(sessionId)!
     const total = 140
     while (runs.get(sessionId)!.length < total) appendServerTurn(sessionId)
     try {
-      await seed('work', sessionId, userId(sessionId, 0))
-      await row('work', 1).click()
-      await expect(row('work', 1)).toHaveAttribute('aria-current', 'true')
-      const existing = await scroller('work').evaluateHandle(element =>
-        Array.from(element.querySelectorAll<HTMLElement>('.work-conversation__content > .work-conversation-turn')))
-      try {
-        releaseRead()
-        await expect(scroller('work').locator('.work-conversation__content > .work-conversation-turn')).toHaveCount(total)
-        await expect(scroller('work').locator('.work-message')).toHaveCount(total * 2)
-        await expect(scroller('work')).toHaveCSS('visibility', 'visible')
-        await assertTarget('work', total - 1)
-        expect(await existing.evaluate(nodes => nodes.every(node => node.isConnected)), 'the original tail nodes must remain mounted').toBe(true)
-        const height = await scroller('work').evaluate(element => element.scrollHeight)
-        for (const index of [0, 70, total - 1]) {
-          await select('work', index)
-          await expect(scroller('work').locator('.work-conversation__content > .work-conversation-turn')).toHaveCount(total)
-          expect(await scroller('work').evaluate(element => element.scrollHeight), 'navigation must retain the full transcript height').toBe(height)
-        }
-        expect(await existing.evaluate(nodes => nodes.every(node => node.isConnected))).toBe(true)
-      } finally {
-        await existing.dispose()
+      await seed('work')
+      const window = scroller('work').locator('.conversation-turn-window')
+      const turns = window.locator('.work-conversation-turn')
+      const expectBoundedWindow = async (): Promise<void> => {
+        await expect(window).toHaveAttribute('data-virtualized', 'true')
+        await expect.poll(() => turns.count()).toBeLessThanOrEqual(26)
+        const range = await window.evaluate(element => ({ start: Number(element.dataset.windowStart), end: Number(element.dataset.windowEnd) }))
+        expect(range.start).toBeGreaterThanOrEqual(0)
+        expect(range.end).toBeLessThanOrEqual(total)
+        expect(range.end - range.start, 'the base window mounts at most 24 turns; focus and navigation may retain two more').toBeLessThanOrEqual(24)
       }
+      await expectBoundedWindow()
+      await expect(window.locator(`[data-turn-id="${turnId('work', 0)}"]`)).toHaveCount(0)
+      await expect(window.locator(`[data-turn-id="${turnId('work', total - 1)}"] .work-message`)).toHaveCount(2)
+      // Canvas may fill old publication bodies in the background, but that must
+      // not mount distant conversation DOM or make navigation reread cached data.
+      await expect.poll(() => reads.some(read => read.anchor === userId(sessionId, 70))).toBe(true)
+      await expect.poll(() => reads.filter(read => read.anchor === userId(sessionId, 120)).length).toBe(1)
+      await expectBoundedWindow()
+      for (const index of [0, 70, total - 1]) {
+        if (index !== 0) await expect(window.locator(`[data-turn-id="${turnId('work', index)}"]`)).toHaveCount(0)
+        const targetReadsBefore = reads.filter(read => read.anchor === userId(sessionId, index)).length
+        await select('work', index)
+        await expectBoundedWindow()
+        await expect(window.locator(`[data-turn-id="${turnId('work', index)}"]`)).not.toHaveClass(/conversation-turn-placeholder/)
+        await expect(window.locator(`[data-turn-id="${turnId('work', index)}"] .work-message`)).toHaveCount(2)
+        await expect(window.locator(`[data-turn-id="${turnId('work', index)}"]`)).toContainText(`ANSWER_${index + 1}`)
+        const targetReadsAfter = reads.filter(read => read.anchor === userId(sessionId, index)).length
+        expect(targetReadsAfter, `navigation must reuse recovered turn ${index + 1}`).toBe(targetReadsBefore)
+      }
+      await expect(window.locator(`[data-turn-id="${turnId('work', 0)}"]`)).toHaveCount(0)
     } finally {
       releaseRead()
       histories.set(sessionId, originalHistory)

@@ -21,6 +21,7 @@ import { FinalResult as FinalResultPreview } from '../artifacts/FinalResult'
 import { canvasImageLinks, centerCamera, fitCamera, isRemovableImageFrame, isRemovableMediaFrame, isRemovableNode, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasMediaFrame, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
 import { canvasEdgePath } from './canvas-edge'
 import { canvasCardViews, canvasVisibleLinks, type CardView } from './canvas-viewport'
+import { CanvasNodeIndex, CanvasSpatialIndex, windowCanvasNodes } from './canvas-spatial-index'
 import { CanvasMediaWorkflow } from './CanvasMediaWorkflow'
 import { currentMaterialTarget, NO_PROJECT, requestCanvasMaterial, requestOpenMaterialLibrary, sameMaterialTarget, type MaterialTarget } from '../materials/material-ui-scope'
 import { canvasShortcutTitles, isMacPlatform } from './canvas-shortcuts'
@@ -53,11 +54,11 @@ function previewPoint(node: CanvasNode, preview: Preview | null): CanvasPoint {
   return origin && preview?.kind === 'nodes' ? { x: origin.x + preview.delta.x, y: origin.y + preview.delta.y } : node
 }
 
-function selectMarquee(preview: Extract<Preview, { kind: 'marquee' }>): void {
+function selectMarquee(preview: Extract<Preview, { kind: 'marquee' }>, spatial: CanvasSpatialIndex<CanvasNode>): void {
   const { board, rect, camera, baseSelection } = preview
   const left = (rect.left - camera.x) / camera.zoom, top = (rect.top - camera.y) / camera.zoom
   const right = left + rect.width / camera.zoom, bottom = top + rect.height / camera.zoom
-  const hits = board.snapshot().nodes.filter(n => n.x < right && n.x + n.width > left && n.y < bottom && n.y + n.height > top).map(n => n.id)
+  const hits = spatial.query({ x: left, y: top, width: right - left, height: bottom - top }).map(n => n.id)
   board.setSelection([...baseSelection, ...hits], hits.at(-1) ?? baseSelection.at(-1))
 }
 type CanvasMenu =
@@ -154,7 +155,7 @@ function useCanvasMediaSource(node: CanvasMedia, visible: boolean, mediaReady: b
   } else if (visible && mediaReady && activatedKey !== key) {
     setActivatedKey(key)
   }
-  const activeEnabled = mediaReady && (visible || activatedKey === key)
+  const activeEnabled = mediaReady && visible
   const streamKey = `${key}:${streamAttempt}`
 
   useEffect(() => {
@@ -215,28 +216,34 @@ function imageSourceDescription(node: CanvasImage): string | undefined {
 
 type ImageDecoded = (node: CanvasImage, size: Size) => void
 
-const NodeImage = memo(function NodeImage({ node, visible, onDecode }: {
-  node: CanvasImage; visible: boolean; onDecode: ImageDecoded
+const NodeImage = memo(function NodeImage({ node, visible, fetchMissing, onDecode, onOpen }: {
+  node: CanvasImage; visible: boolean; fetchMissing: boolean; onDecode: ImageDecoded; onOpen: () => void
 }): JSX.Element {
   const item = node.result.items[0]
-  const thumbnail = useFinalResultThumbnail(node.result, item, true)
+  const thumbnail = useFinalResultThumbnail(node.result, item, fetchMissing, false, visible ? 'visible' : 'near')
   const [failedThumbnail, setFailedThumbnail] = useState<string>()
+  const [slow, setSlow] = useState(false)
   const thumbnailFailed = Boolean(thumbnail.url && thumbnail.url === failedThumbnail)
   const src = !thumbnailFailed ? thumbnail.url : undefined
   useLayoutEffect(() => {
     if (thumbnail.width && thumbnail.height) onDecode(node, { width: thumbnail.width, height: thumbnail.height })
   }, [node, onDecode, thumbnail.width, thumbnail.height])
+  useEffect(() => {
+    if (src || thumbnail.error || !visible) return
+    const timer = window.setTimeout(() => setSlow(true), 6000)
+    return () => window.clearTimeout(timer)
+  }, [src, thumbnail.error, visible, thumbnail.source])
   const failure = !src && (thumbnail.error || (thumbnailFailed && '图片暂时无法显示'))
   return <div className="session-canvas__image-area">
     {failure ? <div className="session-canvas__image-state" role="status"><span>{failure}</span>
-      {visible && thumbnail.current && <button type="button" onClick={event => {
+      {visible && thumbnail.current && <span className="session-canvas__image-actions"><button type="button" onClick={event => {
         retainCanvasCardFocus(event.currentTarget)
         setFailedThumbnail(undefined)
         thumbnail.retry()
-      }}>重新加载图片</button>}</div>
+      }}>重新加载图片</button><button type="button" onClick={event => { retainCanvasCardFocus(event.currentTarget); onOpen() }}>查看原图</button></span>}</div>
       : src ? <img alt={item.name} src={src} data-canvas-image-quality="thumbnail" draggable={false}
         decoding="async" onError={() => setFailedThumbnail(src)} />
-      : <div className="session-canvas__image-state" role="status">{visible && '正在加载图片…'}</div>}
+      : <div className="session-canvas__image-state" role="status">{visible && <><Spinner size={16} /><span>{slow ? '正在加载图片（队列较忙）…' : '正在加载图片…'}</span>{slow && thumbnail.current && <button type="button" onClick={event => { retainCanvasCardFocus(event.currentTarget); onOpen() }}>查看原图</button>}</>}</div>}
   </div>
 })
 
@@ -403,13 +410,21 @@ function RemoveButton({ onRemove, className }: { onRemove: () => void; className
   return <button type="button" className={className ? `session-canvas__node-action ${className}` : 'session-canvas__node-action'} aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
 }
 
-function ImageContents({ node, visible, prewarm, onOpen, onDecode, onRemove, onMenu }: {
-  node: CanvasImage; visible: boolean; prewarm: boolean; onOpen: () => void;
+function ImageContents({ node, visible, prewarm, moving, onOpen, onDecode, onRemove, onMenu }: {
+  node: CanvasImage; visible: boolean; prewarm: boolean; moving: boolean; onOpen: () => void;
   onDecode: ImageDecoded; onRemove: () => void; onMenu: (el: HTMLElement) => void
 }): JSX.Element {
   const item = node.result.items[0]
+  const [warmWhenIdle, setWarmWhenIdle] = useState(false)
+  useEffect(() => {
+    if (visible) return
+    if (moving) return
+    const timer = window.setTimeout(() => setWarmWhenIdle(true), 180)
+    return () => window.clearTimeout(timer)
+  }, [visible, moving])
+  const fetchMissing = visible || (!moving && warmWhenIdle)
   return <>
-    {prewarm ? <NodeImage key={imageKey(node)} node={node} visible={visible} onDecode={onDecode} /> : null}
+    {prewarm ? <NodeImage key={imageKey(node)} node={node} visible={visible} fetchMissing={fetchMissing} onDecode={onDecode} onOpen={onOpen} /> : null}
     {visible && node.input && <span className="session-canvas__reference-badge">参考快照</span>}
     {visible && <div className="session-canvas__floating-actions">
       <button type="button" className="session-canvas__glass-btn session-canvas__original" data-open-original aria-label={`查看原图：${item.name}`} title="查看原图" onClick={onOpen}><Icon name="magnify" size={14} /></button>
@@ -425,6 +440,7 @@ function ImageContents({ node, visible, prewarm, onOpen, onDecode, onRemove, onM
 
 interface CanvasMediaContentsProps {
   node: CanvasMedia; visible: boolean; mediaReady: boolean
+  positions: Map<string, number>
   onMeta: (node: CanvasMedia, meta: MediaMeta) => void
   playback: CanvasPlayback
   onPreview?: () => void; onRemove: () => void; onMenu: (el: HTMLElement) => void
@@ -480,14 +496,31 @@ function retainCanvasCardFocus(button: HTMLButtonElement): void {
   if (document.activeElement === button) button.closest<HTMLElement>('[data-node-id]')?.focus({ preventScroll: true })
 }
 
-function VideoContents({ node, visible, mediaReady, onMeta, playback, onPreview, onRemove, onMenu }: CanvasMediaContentsProps): JSX.Element {
+function VideoContents({ node, visible, mediaReady, positions, onMeta, playback, onPreview, onRemove, onMenu }: CanvasMediaContentsProps): JSX.Element {
   const item = node.result.items[0]
   const { src, loading, error, current, retry } = useCanvasMediaSource(node, visible, mediaReady)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const setVideoRef = useCallback((element: HTMLVideoElement | null): void => {
-    if (!element) videoRef.current?.pause()
+  const positionKey = mediaItemKey(node)
+  const positionRef = useRef(positions.get(positionKey) ?? 0)
+  const releasing = useRef(false)
+  const rememberPosition = (time: number): void => {
+    if (releasing.current || !Number.isFinite(time)) return
+    positionRef.current = time
+    positions.set(positionKey, time)
+  }
+  const attachVideo = useCallback((element: HTMLVideoElement | null): void => {
+    const previous = videoRef.current
+    if (!element && previous) {
+      // Chromium resets currentTime when load() releases the stream. Pause and
+      // clear first, then restore the last position captured during playback.
+      releasing.current = true
+      previous.pause()
+      previous.removeAttribute('src')
+      previous.load()
+      positions.set(positionKey, positionRef.current)
+    } else releasing.current = false
     videoRef.current = element
-  }, [])
+  }, [positionKey, positions])
   const [playing, setPlaying] = useState(false)
   const [muted, setMuted] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
@@ -515,14 +548,17 @@ function VideoContents({ node, visible, mediaReady, onMeta, playback, onPreview,
     if (!el || !duration) return
     const next = Math.max(0, Math.min(duration, ratio * duration))
     el.currentTime = next
+    rememberPosition(next)
     setCurrentTime(next)
   }
 
   const failure = error || (src && decodeFailed === src ? '视频暂时无法播放' : '')
 
-  useEffect(() => {
+  const [previousSrc, setPreviousSrc] = useState(src)
+  if (previousSrc !== src) {
+    setPreviousSrc(src)
     if (!src) { setPlaying(false); setCurrentTime(0) }
-  }, [src])
+  }
 
   return (
     <div className="session-canvas__video-surface">
@@ -537,8 +573,9 @@ function VideoContents({ node, visible, mediaReady, onMeta, playback, onPreview,
         </div>
       ) : src ? (
         <video
-          ref={setVideoRef}
+          ref={attachVideo}
           src={src}
+          crossOrigin="anonymous"
           preload="metadata"
           playsInline
           muted={muted}
@@ -546,6 +583,10 @@ function VideoContents({ node, visible, mediaReady, onMeta, playback, onPreview,
           onLoadedMetadata={event => {
             const el = event.currentTarget
             const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : undefined
+            const position = positions.get(positionKey) ?? 0
+            rememberPosition(position)
+            if (position > 0 && (!dur || position < dur)) el.currentTime = position
+            setCurrentTime(position)
             if (dur) setDuration(dur)
             onMeta(node, {
               width: el.videoWidth || undefined,
@@ -554,9 +595,9 @@ function VideoContents({ node, visible, mediaReady, onMeta, playback, onPreview,
             })
           }}
           onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
+          onPause={event => { rememberPosition(event.currentTarget.currentTime); setPlaying(false) }}
           onEnded={() => setPlaying(false)}
-          onTimeUpdate={event => setCurrentTime(event.currentTarget.currentTime)}
+          onTimeUpdate={event => { rememberPosition(event.currentTarget.currentTime); setCurrentTime(event.currentTarget.currentTime) }}
           onError={() => { setPlaying(false); setDecodeFailed(src) }}
         />
       ) : (
@@ -597,23 +638,40 @@ function VideoContents({ node, visible, mediaReady, onMeta, playback, onPreview,
 
 const audioPlayFailure = '暂时无法直接播放此音频，可打开预览重试。'
 
-function AudioContents({ node, visible, mediaReady, onMeta, playback, onPreview, onRemove, onMenu }: CanvasMediaContentsProps): JSX.Element {
+function AudioContents({ node, visible, mediaReady, positions, onMeta, playback, onPreview, onRemove, onMenu }: CanvasMediaContentsProps): JSX.Element {
   const item = node.result.items[0]
   const { src, loading, error, current, retry } = useCanvasMediaSource(node, visible, mediaReady)
   const audioRef = useRef<HTMLAudioElement>(null)
+  const positionKey = mediaItemKey(node)
+  const positionRef = useRef(positions.get(positionKey) ?? 0)
+  const releasing = useRef(false)
+  const rememberPosition = (time: number): void => {
+    if (releasing.current || !Number.isFinite(time)) return
+    positionRef.current = time
+    positions.set(positionKey, time)
+  }
   const setAudioRef = useCallback((element: HTMLAudioElement | null): void => {
-    if (!element) audioRef.current?.pause()
+    const previous = audioRef.current
+    if (!element && previous) {
+      releasing.current = true
+      previous.pause()
+      previous.removeAttribute('src')
+      previous.load()
+      positions.set(positionKey, positionRef.current)
+    } else releasing.current = false
     audioRef.current = element
-  }, [])
+  }, [positionKey, positions])
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(item.durationMs ? item.durationMs / 1000 : 0)
   const [decodeFailed, setDecodeFailed] = useState('')
   const pendingPlay = useRef<number | null>(null)
 
-  useEffect(() => {
+  const [previousSrc, setPreviousSrc] = useState(src)
+  if (previousSrc !== src) {
+    setPreviousSrc(src)
     if (!src) { setPlaying(false); setCurrentTime(0) }
-  }, [src])
+  }
 
   useEffect(() => {
     if (error || !mediaReady) pendingPlay.current = null
@@ -645,6 +703,7 @@ function AudioContents({ node, visible, mediaReady, onMeta, playback, onPreview,
     if (!el || !duration) return
     const next = Math.max(0, Math.min(duration, ratio * duration))
     el.currentTime = next
+    rememberPosition(next)
     setCurrentTime(next)
   }
 
@@ -656,18 +715,23 @@ function AudioContents({ node, visible, mediaReady, onMeta, playback, onPreview,
         <audio
           ref={setAudioRef}
           src={src}
+          crossOrigin="anonymous"
           preload="metadata"
           aria-label={`画布音频：${item.name}`}
           onLoadedMetadata={event => {
             const el = event.currentTarget
             const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : undefined
+            const position = positions.get(positionKey) ?? 0
+            rememberPosition(position)
+            if (position > 0 && (!dur || position < dur)) el.currentTime = position
+            setCurrentTime(position)
             if (dur) setDuration(dur)
             onMeta(node, { durationSec: dur })
           }}
           onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
+          onPause={event => { rememberPosition(event.currentTarget.currentTime); setPlaying(false) }}
           onEnded={() => setPlaying(false)}
-          onTimeUpdate={event => setCurrentTime(event.currentTarget.currentTime)}
+          onTimeUpdate={event => { rememberPosition(event.currentTarget.currentTime); setCurrentTime(event.currentTarget.currentTime) }}
           onError={() => { pendingPlay.current = null; setPlaying(false); setDecodeFailed(src) }}
         />
       )}
@@ -748,18 +812,23 @@ const CanvasLinks = memo(function CanvasLinks({ links, marker, register }: {
 
 type MenuNode = CanvasImage | CanvasMedia | CanvasImageFrame | CanvasMediaFrame
 const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZoom, selected, multiSelected, mediaReady, playback,
-  register, onFocus, onOpenImage, onOpenMedia, onDecode, onMediaMeta, onRemove, onMenu, onPrepare }: {
+  register, onFocus, onOpenImage, onOpenMedia, onDecode, onMediaMeta, onRemove, onMenu, onPrepare, dragging, wheelMoving, positions }: {
   board: CanvasBoard; node: CanvasNode; view: CardView; frameZoom?: number; selected: boolean; multiSelected: boolean;
   mediaReady: boolean; playback: CanvasPlayback; register: (id: string, element: HTMLElement | null) => void;
+  positions: Map<string, number>
   onFocus: (id: string) => void; onOpenImage: (id: string) => void; onOpenMedia: (node: CanvasMedia) => void;
   onDecode: ImageDecoded; onMediaMeta: (node: CanvasMedia, meta: MediaMeta) => void;
   onRemove: (id: string) => void; onMenu: (node: MenuNode | null, x: number, y: number, anchor?: HTMLElement) => void;
   onPrepare: (text: string) => void
+  dragging: boolean
+  wheelMoving: boolean
 }): JSX.Element {
   const [editingNote, setEditingNote] = useState(false)
   const [activatedMedia, setActivatedMedia] = useState(false)
   const visible = view.visibility === 2, lod = editingNote && view.lod === 0 ? 1 : view.lod
+  const moving = dragging || wheelMoving
   if (node.kind === 'media' && visible && lod !== 0 && !activatedMedia) setActivatedMedia(true)
+  else if (node.kind === 'media' && !visible && activatedMedia) setActivatedMedia(false)
   const saveElement = useCallback((element: HTMLElement | null) => register(node.id, element), [register, node.id])
   const remove = (): void => onRemove(node.id)
   const openMenu = (anchor: HTMLElement): void => {
@@ -795,9 +864,9 @@ const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZo
       if (event.target instanceof HTMLTextAreaElement) setEditingNote(false)
     } : undefined}>
     {node.kind === 'media' ? activatedMedia && <div className="session-canvas__media-content">
-      <MediaContents key={mediaItemKey(node)} node={node} visible={visible && lod !== 0} mediaReady={mediaReady}
+      <MediaContents key={mediaItemKey(node)} node={node} visible={visible && lod !== 0} mediaReady={mediaReady} positions={positions}
         onMeta={onMediaMeta} playback={playback} onPreview={mediaReady ? () => onOpenMedia(node) : undefined} onRemove={remove} onMenu={openMenu} />
-    </div> : lod !== 0 && (node.kind === 'image' ? <ImageContents node={node} visible={visible} prewarm={view.visibility > 0}
+    </div> : lod !== 0 && (node.kind === 'image' ? <ImageContents node={node} visible={visible} prewarm={view.visibility > 0} moving={moving}
       onOpen={() => onOpenImage(node.id)} onDecode={onDecode} onRemove={remove} onMenu={openMenu} />
       : node.kind === 'image-frame' ? (view.visibility > 0 && <FrameContents node={node} visible={visible} selected={selected && !multiSelected && visible}
         onRemove={isRemovableImageFrame(node) ? remove : undefined} />)
@@ -809,11 +878,19 @@ const CanvasNodeCard = memo(function CanvasNodeCard({ board, node, view, frameZo
 })
 
 /** Drag and wheel previews belong to the viewport. Commit only the finished motion so moving a pointer doesn't continually serialize every note. */
-export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, getMessages, detailsVersion = 0, onPrepare, onAttach, imageEditBaseStatus, mediaReady }: {
+export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, getMessages, detailsVersion = 0, onPrepare, onAttach, imageEditBaseStatus, mediaReady, positions }: {
   board: CanvasBoard; sessionId: string; getMessages: () => readonly ChatMessage[]; detailsVersion?: number; onPrepare: (text: string) => void
   onAttach: (result: FinalResult, role?: 'base') => Promise<void>; imageEditBaseStatus: 'checking' | 'supported' | 'unavailable'; mediaReady: boolean
+  positions: Map<string, number>
 }): JSX.Element {
   const state = useSyncExternalStore(board.subscribe, board.snapshot)
+  const nodeIndex = useMemo(() => new CanvasNodeIndex<CanvasNode>().setNodes(state.nodes), [state.nodes])
+  const spatial = useMemo(() => {
+    const index = new CanvasSpatialIndex<CanvasNode>()
+    index.setNodes(state.nodes)
+    return index
+  }, [state.nodes])
+  const [focusedNode, setFocusedNode] = useState<string | null>(null)
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const [openedMedia, setOpenedMedia] = useState<{ board: CanvasBoard; source: number; id: string } | null>(null)
   const [workflowOpen, setWorkflowOpen] = useState(false)
@@ -821,14 +898,17 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const [pendingWorkflowImport, setPendingWorkflowImport] = useState<CanvasImage | null>(null)
   const canvasImages = useMemo(() => state.nodes.filter((n): n is CanvasImage => n.kind === 'image'), [state.nodes])
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const imageMeasures = useMemo(() => ({ known: new Map<string, Size>(), pending: new Map<string, { key: string; size: Size }>(), frame: undefined as number | undefined }), [board, source])
+  const imageMeasures = useMemo(() => ({ known: new Map<string, Size>(), pending: new Map<string, { key: string; size: Size }>() }), [board, source])
+  const imageMeasureFrame = useRef<number | undefined>(undefined)
   const [, renderImageDetails] = useState(0)
   useLayoutEffect(() => () => {
-    if (imageMeasures.frame !== undefined) cancelAnimationFrame(imageMeasures.frame)
-    imageMeasures.frame = undefined
+    if (imageMeasureFrame.current !== undefined) cancelAnimationFrame(imageMeasureFrame.current)
+    imageMeasureFrame.current = undefined
     imageMeasures.pending.clear()
   }, [imageMeasures])
   const [mediaMeta, setMediaMeta] = useState<Readonly<Record<string, MediaMeta>>>({})
+  // Card contents unmount offscreen; the provider retains progress across workspaces.
+  const mediaPositions = positions
   const [jobCache, setJobCache] = useState<Readonly<Record<string, { status: 'loading' | 'ready' | 'error'; job?: MediaJobRecord }>>>({})
   const requestedJobs = useRef(new Map<string, symbol>())
   useLayoutEffect(() => () => requestedJobs.current.clear(), [board, source, mediaReady])
@@ -873,9 +953,9 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     const previous = imageMeasures.pending.get(node.id)?.size ?? imageMeasures.known.get(key)
     if (previous?.width === size.width && previous.height === size.height) return
     imageMeasures.pending.set(node.id, { key, size })
-    if (imageMeasures.frame !== undefined) return
-    imageMeasures.frame = requestAnimationFrame(() => {
-      imageMeasures.frame = undefined
+    if (imageMeasureFrame.current !== undefined) return
+    imageMeasureFrame.current = requestAnimationFrame(() => {
+      imageMeasureFrame.current = undefined
       const snapshot = board.snapshot(), sizes = new Map<string, Size>()
       let inspectChanged = false
       for (const card of snapshot.nodes) {
@@ -933,8 +1013,10 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const nodeElements = useRef(new Map<string, HTMLElement>()), edgeElements = useRef(new Map<string, SVGPathElement>())
   const paintedNodes = useRef(new Set<string>()), paintedEdges = useRef(new Set<string>())
   const registerNode = useCallback((id: string, element: HTMLElement | null): void => {
-    if (element) nodeElements.current.set(id, element)
-    else nodeElements.current.delete(id)
+    if (element) {
+      nodeElements.current.set(id, element)
+      if (element.contains(document.activeElement)) setFocusedNode(id)
+    } else nodeElements.current.delete(id)
   }, [])
   const registerEdge = useCallback((id: string, element: SVGPathElement | null): void => {
     if (element) edgeElements.current.set(id, element)
@@ -944,12 +1026,14 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const [cardViews, setCardViews] = useState<ReadonlyMap<string, CardView>>(() => new Map())
   const pending = useRef<Preview | null>(null), draw = useRef<(next: Preview | null) => void>(() => {})
   const gesture = useRef<Gesture | null>(null), [dragging, setDragging] = useState(false)
+  const [wheelMoving, setWheelMoving] = useState(false), wheelTimer = useRef<number | undefined>(undefined)
+  const [draggedIds, setDraggedIds] = useState<ReadonlySet<string>>(new Set())
   const frame = useRef<number | undefined>(undefined), commitTimer = useRef<number | undefined>(undefined)
   const focusNewNote = useRef(false), suppressDoubleClick = useRef(0), suppressFocusSelect = useRef(false)
   const [undoBoard, setUndoBoard] = useState<CanvasBoard | null>(null)
   const [previousBoard, setPreviousBoard] = useState(board)
   if (previousBoard !== board) {
-    setPreviousBoard(board); setCardViews(new Map()); setDragging(false); setUndoBoard(null); setMenu(null); setShortcutsOpen(false); setExpandedId(null); setPendingWorkflowImport(null); setToolMode('pan'); setSpaceHeld(false); setWorkflowOpen(false); setWorkflowMounted(false); setMediaMeta({})
+    setPreviousBoard(board); setCardViews(new Map()); setDragging(false); setDraggedIds(new Set()); setWheelMoving(false); setUndoBoard(null); setMenu(null); setShortcutsOpen(false); setExpandedId(null); setPendingWorkflowImport(null); setToolMode('pan'); setSpaceHeld(false); setWorkflowOpen(false); setWorkflowMounted(false); setMediaMeta({})
   }
   const activeMedia = openedMedia?.board === board && openedMedia.source === source && mediaReady
     ? state.nodes.find((node): node is CanvasMedia => node.kind === 'media' && node.id === openedMedia.id) : undefined
@@ -1008,9 +1092,9 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       frame.current = undefined
       const live = pending.current
       draw.current(live)
-      if (live?.kind === 'marquee') selectMarquee(live)
+      if (live?.kind === 'marquee') selectMarquee(live, spatial)
     })
-  }, [])
+  }, [spatial])
   const settle = useCallback((commit: boolean, updateView = true): void => {
     if (frame.current !== undefined) cancelAnimationFrame(frame.current)
     if (commitTimer.current !== undefined) window.clearTimeout(commitTimer.current)
@@ -1023,10 +1107,10 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
         const updates = new Map<string, CanvasPoint>()
         for (const [id, origin] of last.origins) updates.set(id, { x: origin.x + last.delta.x, y: origin.y + last.delta.y })
         last.board.moveMany(updates)
-      } else if (updateView) selectMarquee(last)
+      } else if (updateView) selectMarquee(last, spatial)
     }
     if (updateView) draw.current(null)
-  }, [])
+  }, [spatial])
   const commitSoon = useCallback((): void => {
     if (commitTimer.current !== undefined) window.clearTimeout(commitTimer.current)
     commitTimer.current = window.setTimeout(() => settle(true), 140)
@@ -1055,8 +1139,8 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       const active = gesture.current; gesture.current = null
       if (active?.capture.hasPointerCapture(active.id)) active.capture.releasePointerCapture(active.id)
       settle(true, updateView)
-      board.flush()
-      if (updateView) setDragging(false)
+      board.flush(updateView)
+      if (updateView) { setDragging(false); setDraggedIds(new Set()) }
     }
     const pageHide = (): void => finish(true)
     const visibility = (): void => { if (document.visibilityState === 'hidden') finish(true) }
@@ -1067,7 +1151,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       window.removeEventListener('beforeunload', pageHide)
       window.removeEventListener('pagehide', pageHide)
       document.removeEventListener('visibilitychange', visibility)
-      focusNewNote.current = false; finish(false)
+      finish(false)
     }
   }, [board, settle])
   useLayoutEffect(() => {
@@ -1106,11 +1190,21 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
         ? { ...cam, x: cam.x - (event.shiftKey && !dx ? dy : dx), y: cam.y - (event.shiftKey ? 0 : dy) }
         : zoomCamera(cam, { x: event.clientX - rect.left, y: event.clientY - rect.top }, cam.zoom * Math.exp(-Math.max(-240, Math.min(240, dy)) * (event.ctrlKey ? 0.008 : 0.003)))
       if (live?.kind === 'nodes') settle(true)
+      setWheelMoving(true)
+      if (wheelTimer.current !== undefined) window.clearTimeout(wheelTimer.current)
+      wheelTimer.current = window.setTimeout(() => {
+        wheelTimer.current = undefined
+        setWheelMoving(false)
+      }, 180)
       paint({ board, kind: 'camera', camera: next })
       commitSoon()
     }
     element.addEventListener('wheel', wheel, { passive: false })
-    return () => element.removeEventListener('wheel', wheel)
+    return () => {
+      element.removeEventListener('wheel', wheel)
+      if (wheelTimer.current !== undefined) window.clearTimeout(wheelTimer.current)
+      wheelTimer.current = undefined
+    }
   }, [board, paint, settle, commitSoon])
 
   const nodeElement = (id: string): HTMLElement | null => nodeElements.current.get(id) ?? null
@@ -1134,6 +1228,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   }, [board, settle])
   const remove = useCallback((id: string): void => removeIds([id]), [removeIds])
   const focusNode = useCallback((id: string): void => {
+    setFocusedNode(id)
     if (!suppressFocusSelect.current && !gesture.current && !board.snapshot().selectedIds.includes(id)) board.select(id)
   }, [board])
   const openImage = useCallback((id: string): void => {
@@ -1176,7 +1271,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     const snap = board.snapshot()
     const temporaryPan = event.button === 0 && spaceHeld
     const shell = target.closest<HTMLElement>('[data-node-id]')
-    const node = event.button === 0 && !temporaryPan && shell ? snap.nodes.find(n => n.id === shell.dataset.nodeId) : undefined
+    const node = event.button === 0 && !temporaryPan && shell ? nodeIndex.get(shell.dataset.nodeId) : undefined
     if (node) {
       const isInteractiveTarget = Boolean(target.closest(interactive) || (node.kind === 'note' && shell?.dataset.canvasLod !== '0' && !target.closest('[data-note-handle]')))
       const toggleMod = event.ctrlKey || event.metaKey || event.shiftKey
@@ -1193,7 +1288,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       const dragIds = inMulti ? snap.selectedIds : [node.id]
       const origins = new Map<string, CanvasPoint>()
       for (const id of dragIds) {
-        const item = snap.nodes.find(n => n.id === id)
+        const item = nodeIndex.get(id)
         if (item) origins.set(id, { x: item.x, y: item.y })
       }
       const rect = element.getBoundingClientRect()
@@ -1231,7 +1326,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     if (!g || g.id !== event.pointerId) return
     const dx = event.clientX - g.start.x, dy = event.clientY - g.start.y
     if (!g.moved && Math.hypot(dx, dy) < 3) return
-    if (!g.moved) { g.moved = true; setDragging(true) }
+    if (!g.moved) { g.moved = true; setDragging(true); if (g.kind === 'nodes') setDraggedIds(new Set(g.origins.keys())) }
     if (g.kind === 'nodes') {
       paint({
         board, kind: 'nodes',
@@ -1259,12 +1354,12 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       else if (g.kind !== 'nodes' && g.primary && !g.additive) board.select(null)
     }
     if (g.moved) suppressDoubleClick.current = performance.now() + 350
-    settle(!cancel || document.visibilityState === 'hidden'); setDragging(false)
+    settle(!cancel || document.visibilityState === 'hidden'); setDragging(false); setDraggedIds(new Set())
   }
   const keys = (event: KeyboardEvent<HTMLElement>): void => {
     const el = event.target
     if (!(el instanceof Element) || !event.currentTarget.contains(el) || event.nativeEvent.isComposing || event.altKey) return
-    const { selection, selectedIds: currentIds, nodes } = board.snapshot(), node = nodes.find(n => n.id === selection)
+    const { selection, selectedIds: currentIds, nodes } = board.snapshot(), node = nodeIndex.get(selection)
     if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
       if (currentIds.length >= 2 && node) {
         const bounds = nodeElement(node.id)?.getBoundingClientRect()
@@ -1315,7 +1410,10 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       if (currentIds.length) {
         const moving = live?.kind === 'nodes' && live.origins.size === currentIds.length && currentIds.every(id => live.origins.has(id)) ? live : null
         if (!moving) settle(true)
-        const origins = moving?.origins ?? new Map(board.snapshot().nodes.filter(n => currentIds.includes(n.id)).map(n => [n.id, { x: n.x, y: n.y }]))
+        const origins = moving?.origins ?? new Map(currentIds.flatMap(id => {
+          const node = nodeIndex.get(id)
+          return node ? [[id, { x: node.x, y: node.y }] as const] : []
+        }))
         paint({ board, kind: 'nodes', origins, delta: { x: (moving?.delta.x ?? 0) + dx * step, y: (moving?.delta.y ?? 0) + dy * step } })
       } else {
         if (live?.kind === 'nodes') settle(true)
@@ -1337,7 +1435,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     event.preventDefault(); event.stopPropagation()
   }
   const { models } = useModels()
-  const selectedNode = selectedIds.length === 1 ? state.nodes.find(n => n.id === selectedIds[0]) : undefined
+  const selectedNode = selectedIds.length === 1 ? nodeIndex.get(selectedIds[0]) : undefined
   const inspect = selectedNode?.kind === 'image-frame' || selectedNode?.kind === 'media-frame' || selectedNode?.kind === 'image' || selectedNode?.kind === 'media' ? selectedNode : undefined
   const inspectMediaJobId = inspect?.kind === 'media' ? inspect.result.items[0].mediaJobId : undefined
   const inspectJobKey = inspectMediaJobId ? JSON.stringify([source, sessionId, inspectMediaJobId]) : ''
@@ -1465,7 +1563,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
           Object.assign(marqueeRect.current.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` })
         }
       }
-      const views = canvasCardViews(snapshot.nodes, cam, size, viewCache.value, node => previewPoint(node, live))
+      const views = canvasCardViews(snapshot.nodes, cam, size, viewCache.value, node => previewPoint(node, live), spatial, draggedIds)
       if (views !== viewCache.value) { viewCache.value = views; setCardViews(views) }
       const panel = inspector.current
       if (panel) {
@@ -1481,8 +1579,15 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       }
     }
     draw.current(pending.current)
-  }, [board, state.nodes, state.camera, geometry, size, viewCache, inspect, inspectorMounted, drawerInset])
+  }, [board, state.nodes, state.camera, geometry, size, viewCache, inspect, inspectorMounted, drawerInset, spatial, draggedIds])
   const selectModeActive = toolMode === 'select' && !spaceHeld
+  const renderedNodes = windowCanvasNodes(state.nodes, cardViews, node => ({
+    // A marquee may select the whole board without making every offscreen card live.
+    // The focused drag anchor owns pointer capture and must remain mounted.
+    selected: !multiSelected && selectedSet.has(node.id),
+    focused: focusedNode === node.id,
+    expanded: expandedId === node.id
+  }))
   return <section ref={canvasRoot} className="session-canvas" aria-label="AI 画布" onKeyDown={keys} onKeyUp={event => { if (event.code === 'Space' || event.key === ' ') setSpaceHeld(false) }}>
     <div ref={viewport} className={`session-canvas__viewport${dragging ? ' is-dragging' : ''}${selectModeActive ? ' is-select-mode' : ''}`} data-testid="ai-canvas-viewport" tabIndex={0} aria-label="画布工作区"
       onPointerDown={start} onPointerMove={move} onPointerUp={e => end(e, false)} onPointerCancel={e => end(e, true)} onLostPointerCapture={e => end(e, true)}
@@ -1500,11 +1605,11 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       <div ref={grid} className="session-canvas__grid" aria-hidden="true" />
       <div ref={world} className="session-canvas__world">
         <CanvasLinks links={visibleLinks} marker={marker} register={registerEdge} />
-        {state.nodes.map(node => <CanvasNodeCard key={node.id} board={board} node={node} view={cardViews.get(node.id) ?? EMPTY_CARD_VIEW}
+        {renderedNodes.map(node => <CanvasNodeCard key={node.id} board={board} node={node} view={cardViews.get(node.id) ?? EMPTY_CARD_VIEW}
           frameZoom={node.kind === 'image-frame' || node.kind === 'media-frame' ? state.camera.zoom : undefined} selected={selectedSet.has(node.id)}
           multiSelected={multiSelected && selectedSet.has(node.id)} mediaReady={mediaReady} playback={playback} register={registerNode}
           onFocus={focusNode} onOpenImage={openImage} onOpenMedia={openMedia} onDecode={onDecode} onMediaMeta={onMediaMeta}
-          onRemove={remove} onMenu={openMenu} onPrepare={onPrepare} />)}
+          onRemove={remove} onMenu={openMenu} onPrepare={onPrepare} dragging={dragging} wheelMoving={wheelMoving} positions={mediaPositions} />)}
       </div>
       <div ref={marqueeRect} hidden className="session-canvas__marquee" data-testid="canvas-marquee" aria-hidden="true" />
       {!state.nodes.length && <div className="session-canvas__empty"><div className="session-canvas__empty-art" aria-hidden="true"><i><Icon name="image" size={25} /></i><i><Icon name="pencil" size={20} /></i></div>

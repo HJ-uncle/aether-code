@@ -30,6 +30,15 @@
 
 <h2 id="git-scm">Git 源代码管理</h2>
 <p>右侧<strong>「Git」</strong>页签（对应顶部菜单与设置分组中的「源代码管理」）提供完整的日常 Git 工作流，方便在 AI 改完代码后直接核对差异、暂存提交与同步分支。</p>
+<p>Git 命令由<strong>引擎所在机器</strong>执行，受该平台的原生进程隔离保护：Windows 使用 Job Object，Linux x64 使用 cgroup v2。</p>
+<div class="callout callout--pitfall">
+  <p class="callout__title">远端引擎的平台前提</p>
+  <p>Linux 部署必须为引擎账号提供可写、受委托的 cgroup 子树；不支持的平台、未委托或只读 cgroup 会明确拒绝 Git 操作，不会退回无隔离执行。取消、超时和引擎退出均会清理 Git 后代；清理证据不足时保留仓库隔离锁，可通过「恢复中断占用」重试验证。</p>
+</div>
+
+<h3 id="linked-worktree">linked worktree 的目录授权</h3>
+<p>绑定工作树目录不代表 Git 一定能访问主仓的共享元数据。认证或受管引擎需由部署方同时允许工作树目录和共享元数据目录，并保证两边路径互相指向。</p>
+<p>工作树能正常使用后，变更状态、差异、提交及中断占用恢复仍在同一工作区授权和进程隔离边界内。若 Git 被拒，请管理员核对<a href="config-workspace.html#tenant-isolation">目录白名单与租户隔离</a>及引擎服务账号对共享元数据目录的读写权限。</p>
 
 <table>
   <thead>

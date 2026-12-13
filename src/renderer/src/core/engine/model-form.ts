@@ -22,6 +22,7 @@ import {
   type VideoProtocol
 } from '../../../../shared/model-kind'
 import { imageHeaderLimit, requestHeaderName, requestHeaderValue } from './model-request-headers'
+import { readMediaResolutionDraft, type MediaResolutionDraft } from './media-resolution-contract'
 
 export interface ModelHeaderDraft { id: number; name: string; value: string; saved?: true }
 
@@ -321,9 +322,27 @@ export function videoEndpointProblem(form: ModelFormState): string | undefined {
   return undefined
 }
 
-export function buildMediaConfigFromForm(form: ModelFormState): MediaModelConfig | undefined {
+export function mediaResolutionDraftFromForm(form: ModelFormState, model?: EngineModel): MediaResolutionDraft | undefined {
+  const kind = modelKindOf(form)
+  if (kind !== 'image' && kind !== 'video') return undefined
+  const isImage = kind === 'image'
+  const aspectRatio = isImage ? form.imageAspectRatio : form.videoAspectRatio
+  const resolution = isImage ? form.imageSize : form.videoResolution
+  const saved = model?.mediaConfig
+  if (model && saved && modelKindOf(model) === kind) {
+    const savedAspect = 'aspectRatio' in saved ? saved.aspectRatio : undefined
+    const savedSize = isImage ? ('size' in saved ? saved.size : undefined) : ('resolution' in saved ? saved.resolution : undefined)
+    // Leave legacy values alone when an edit does not change either field.
+    if (aspectRatio === (savedAspect ?? '') && resolution === (savedSize ?? '')) return { aspectRatio, resolution }
+  }
+  return readMediaResolutionDraft(aspectRatio, resolution)
+}
+
+export function buildMediaConfigFromForm(form: ModelFormState, model?: EngineModel): MediaModelConfig | undefined {
   const kind = modelKindOf(form)
   if (kind === 'chat') return undefined
+  const dimensions = mediaResolutionDraftFromForm(form, model)
+  if (dimensions?.problem) throw new Error(dimensions.problem.message)
   const extraParams = parseMediaExtraParams(form.mediaExtraParams)
   if (kind === 'video') {
     const endpointProblem = videoEndpointProblem(form)
@@ -333,8 +352,8 @@ export function buildMediaConfigFromForm(form: ModelFormState): MediaModelConfig
       operation: form.videoOperation
     }
     if (form.videoDuration.trim()) cfg.duration = form.videoDuration.trim()
-    if (form.videoAspectRatio.trim()) cfg.aspectRatio = form.videoAspectRatio.trim()
-    if (form.videoResolution.trim()) cfg.resolution = form.videoResolution.trim()
+    if (dimensions?.aspectRatio) cfg.aspectRatio = dimensions.aspectRatio
+    if (dimensions?.resolution) cfg.resolution = dimensions.resolution
     if (typeof form.videoGenerateAudio === 'boolean') cfg.generateAudio = form.videoGenerateAudio
     const seed = parseOptionalSeed(form.videoSeed, '视频随机种子')
     if (seed !== undefined) cfg.seed = seed
@@ -384,8 +403,8 @@ export function buildMediaConfigFromForm(form: ModelFormState): MediaModelConfig
   }
   // kind === 'image'
   const cfg: ImageMediaConfig = {}
-  if (form.imageAspectRatio.trim()) cfg.aspectRatio = form.imageAspectRatio.trim()
-  if (form.imageSize.trim()) cfg.size = form.imageSize.trim()
+  if (dimensions?.aspectRatio) cfg.aspectRatio = dimensions.aspectRatio
+  if (dimensions?.resolution) cfg.size = dimensions.resolution
   if (form.imageQuality.trim()) cfg.quality = form.imageQuality.trim()
   const seed = parseOptionalSeed(form.imageSeed, '图像随机种子')
   if (seed !== undefined) cfg.seed = seed
@@ -490,14 +509,14 @@ export function buildModelUpdate(model: EngineModel, form: ModelFormState): Upda
   if (nextKind === 'image') {
     const host = form.imageHostModel?.trim() || null
     if (host !== (model.imageHostModel ?? null)) patch.imageHostModel = host
-    const nextMedia = buildMediaConfigFromForm(form) ?? null
+    const nextMedia = buildMediaConfigFromForm(form, model) ?? null
     if (JSON.stringify(nextMedia) !== JSON.stringify(model.mediaConfig ?? null)) {
       patch.mediaConfig = nextMedia
     }
     return patch
   }
   if (nextKind === 'video' || nextKind === 'audio') {
-    const nextMedia = buildMediaConfigFromForm(form) ?? null
+    const nextMedia = buildMediaConfigFromForm(form, model) ?? null
     if (JSON.stringify(nextMedia) !== JSON.stringify(model.mediaConfig ?? null)) {
       patch.mediaConfig = nextMedia
     }
