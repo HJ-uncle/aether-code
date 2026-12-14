@@ -1,9 +1,11 @@
 import { fileTreePathKey } from '../workspace/file-tree-memory'
+import { clearSessionFileReadCache, invalidateSessionFileReadCachePaths } from '@renderer/features/workspace/file-read-cache'
 
 /** Explicit opens and file decisions request a fresh read; tab switching and
  * background ledger polls retain their cache. */
 const revisions = new Map<string, number>()
 const sessionRevisions = new Map<string, number>()
+const treeRevisions = new Map<string, number>()
 const MAX_REVISIONS = 128
 const listeners = new Set<() => void>()
 let nextRevision = 0
@@ -15,6 +17,14 @@ function rememberSessionRevision(source: number, sessionId: string, revision: nu
   sessionRevisions.delete(id)
   sessionRevisions.set(id, next)
   if (sessionRevisions.size > MAX_REVISIONS) sessionRevisions.delete(sessionRevisions.keys().next().value!)
+}
+
+function rememberTreeRevision(source: number, sessionId: string, revision: number): void {
+  const id = sessionKey(source, sessionId)
+  const next = Math.max(treeRevisions.get(id) ?? 0, revision)
+  treeRevisions.delete(id)
+  treeRevisions.set(id, next)
+  if (treeRevisions.size > MAX_REVISIONS) treeRevisions.delete(treeRevisions.keys().next().value!)
 }
 
 function previewPath(path: string | undefined, workspaceRoot?: string | null): string | undefined {
@@ -41,6 +51,8 @@ export function requestSessionPreviews(source: number, sessionId: string, paths:
   const ids = new Set(targets.map(path => key(source, sessionId, path, workspaceRoot)))
   if (!ids.size) return nextRevision
   const revision = ++nextRevision
+  rememberTreeRevision(source, sessionId, revision)
+  invalidateSessionFileReadCachePaths(targets, workspaceRoot)
   // Private workspaces may report relative receipts before their root is
   // known. A bounded session revision also covers batches larger than the
   // per-path cache, without refreshing unrelated tasks or engine sources.
@@ -69,12 +81,18 @@ export function requestSessionPreview(source: number, sessionId: string, path: s
 export function requestSessionRefresh(source: number, sessionId: string): number {
   const revision = ++nextRevision
   rememberSessionRevision(source, sessionId, revision)
+  rememberTreeRevision(source, sessionId, revision)
+  clearSessionFileReadCache()
   for (const listener of listeners) listener()
   return revision
 }
 export function sessionPreviewRevision(source: number, sessionId: string | undefined, path: string | undefined, workspaceRoot?: string | null): number {
   // Existing callers may issue an unrooted request; retain its exact-path
   // lookup while also matching relative receipts to absolute file previews.
+  if (path === undefined) {
+    return Math.max(sessionRevisions.get(sessionKey(source, sessionId)) ?? 0,
+      treeRevisions.get(sessionKey(source, sessionId)) ?? 0)
+  }
   return Math.max(sessionRevisions.get(sessionKey(source, sessionId)) ?? 0,
     revisions.get(key(source, sessionId, path)) ?? 0, revisions.get(key(source, sessionId, path, workspaceRoot)) ?? 0)
 }

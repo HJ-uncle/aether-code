@@ -11,6 +11,10 @@ function waiting(id: string, pendingPermission: number, pendingAsk: number): Ses
   return task(id, 'waiting', { activity: { runId: `run-${id}`, seq: 1, version: 1, status: 'waiting', updatedAt: 2, pendingAsk, pendingPermission } })
 }
 
+function sourceWaiting(id: string, pendingSourceWait: number): SessionTask {
+  return task(id, 'waiting', { activity: { runId: `run-${id}`, seq: 1, version: 1, status: 'waiting', updatedAt: 2, pendingAsk: 0, pendingPermission: 0, pendingSourceWait } })
+}
+
 test('full project includes running sessions beyond the first six rows and counts sessions', () => {
   const tasks = Array.from({ length: 6 }, (_, index) => task(String(index), 'done'))
   tasks.push(task('hidden-running', 'running'), task('another-running', 'running'), task('unread', 'done', { completionUnread: true }))
@@ -32,6 +36,13 @@ test('questions and unknown waiting use the same session status labels', () => {
   expect(projectSidebarStatus([waiting('question', 0, 1), task('waiting', 'waiting')], true)).toMatchObject({ kind: 'question', label: '等你补充', icon: 'chat', count: 2 })
   expect(projectSidebarStatus([task('waiting', 'waiting')], true)).toMatchObject({ kind: 'question', label: '待处理', count: 1 })
   expect(projectSidebarStatus([waiting('permission', 1, 0)], true)).toMatchObject({ kind: 'permission', label: '待授权', count: 1 })
+})
+
+test('auto-resuming source guards never read as approvals and rank below real work', () => {
+  expect(projectSidebarStatus([sourceWaiting('guard', 2)], true)).toMatchObject({ kind: 'waiting', label: '源码保护', icon: 'clock-outline', count: 1 })
+  expect(projectSidebarStatus([sourceWaiting('guard', 1)], true)?.detail).toContain('源码保护 · 1 个会话')
+  expect(projectSidebarStatus([sourceWaiting('guard', 1), task('running', 'running')], true)).toMatchObject({ kind: 'running', count: 1 })
+  expect(projectSidebarStatus([sourceWaiting('guard', 1), waiting('permission', 1, 0)], true)).toMatchObject({ kind: 'permission', label: '待授权', count: 1 })
 })
 
 test('disconnected active sessions do not claim to be running or ready for a response', () => {

@@ -106,7 +106,9 @@
       background-clip: text;
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
-      animation: work-process-section-sweep 2.2s linear infinite;
+      /* 扫光比全局 processing 扫光慢一档：这里扫的是随工具输入不断变长的一整行命令，
+       * 2.2s 的节奏在长句上读起来像闪烁，拉长到 4.6s 才跟得上阅读。 */
+      animation: work-process-section-sweep 4.6s linear infinite;
     }
   }
 }

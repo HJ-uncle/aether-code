@@ -6,7 +6,6 @@ import type { ChatAttachment, ChatMessage } from '@renderer/core/engine/useChat'
 import { isImageAttachment } from '@renderer/core/engine/chat-attachments'
 import { finalAnswerForMessage, getMessageFinalResult } from '@renderer/core/engine/final-result'
 import { getEngineSource, getExpectedEngine, isEngineReady } from '@renderer/core/engine/source'
-import { isNotExecutedTool } from '@renderer/core/engine/subagent-state'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -36,7 +35,6 @@ import { sessionDeliveryProse } from './delivery-prose'
 import { parseMentionContent, type Mention } from './shared/mention-context'
 import { useSessionReferenceNavigation } from './ReferenceNavigation'
 import { sessionChangePathKey } from '../artifacts/file-changes'
-import { sessionActivityState } from './inline-activity-state'
 
 export interface MessageContentProps {
   message: ChatMessage
@@ -126,8 +124,6 @@ export const MessageContent = memo(function MessageContent({
     tool.name === 'generate_image' || tool.name === 'generate_video' || tool.name === 'generate_audio' || tool.name === 'generate_music' || tool.name === 'transcribe_audio'
   )
   const imageOutcome = hasImageStep ? imageProcessOutcome(processTools, message.run?.assistantMessageId === message.id ? message.run.imageBatch : undefined) : undefined
-  const failedSteps = processTools.filter(tool => ['error', 'interrupted'].includes(sessionActivityState(tool)) && !isNotExecutedTool(tool)).length
-  const failedStepLabel = failedSteps ? `${failedSteps} 步未通过` : undefined
   const processScope = `${getEngineSource()}:${sessionId}:${processKey ?? message.id}`
   const processPhase = turnRunning ? 'running' : 'settled'
   const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${hasImageStep ? 'image-process' : processPhase}`)
@@ -240,7 +236,6 @@ export const MessageContent = memo(function MessageContent({
           >
             <span>过程</span>
             {processTools.length ? <small>{processTools.length} 步</small> : null}
-            {failedStepLabel ? <small className="work-message__process-failures">{failedStepLabel}</small> : null}
             {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
             <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
           </button>

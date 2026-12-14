@@ -32,10 +32,20 @@ function appendRun(status: RootRun['status'], prompt: string): RootRun {
     userMessageId: `${id}-user`, assistantMessageId: `${id}-assistant`, seq, version: 1, status, modelId,
     pending: [], workspacePaths: [workspaceRoot], createdAt: at, updatedAt: at, startedAt: at,
     ...(['running', 'waiting'].includes(status) ? {} : { finishedAt: at }) }
-  const metadata = { rootRunId: run.runId, turnId: run.turnId }
+  // The engine stamps every segment with the root assistant identity so merged
+  // replay keeps owning the final-result manifest.
+  const metadata = { rootRunId: run.runId, turnId: run.turnId, assistantSegmentId: run.assistantMessageId }
   runs.push(run)
+  // Mirror the engine's durable plan receipts: recovery attributes each item to
+  // the turn whose successful plan_update first introduced it. Plans land before
+  // the final answer, which stays the turn's last assistant row.
+  const plan = [{ id: `${id}-todo-done`, step: `第 ${seq} 轮：生成文件`, status: 'done' },
+    { id: `${id}-todo-active`, step: `第 ${seq} 轮：核对文件`, status: 'in_progress' }]
   history.push({ id: run.userMessageId, role: 'user', content: prompt, conversationId: run.turnId, createdAt: at, metadata },
-    { id: run.assistantMessageId, role: 'assistant', content: `RESULT_CONTENT_${seq}`, conversationId: run.turnId, createdAt: at + 1, metadata })
+    { id: `${id}-plan-call`, role: 'assistant', content: '', conversationId: run.turnId, createdAt: at + 1, metadata,
+      toolCall: { id: `${id}-plan`, name: 'plan_update', args: { plan } } },
+    { id: `${id}-plan-result`, role: 'tool', toolCallId: `${id}-plan`, content: JSON.stringify({ plan, revision: 1 }), conversationId: run.turnId, createdAt: at + 2, metadata },
+    { id: run.assistantMessageId, role: 'assistant', content: `RESULT_CONTENT_${seq}`, conversationId: run.turnId, createdAt: at + 3, metadata })
   changes.push({ id: `${id}-change`, sessionId, turnId: run.turnId, runId: run.runId, path: `${workspaceRoot}/result-${seq}.txt`,
     kind: 'write', oldContent: null, newContent: `RESULT_FILE_${seq}`, isNew: true, truncated: false, status: 'pending', createdAt: at + 1 })
   // Retain a stale in-progress row at settlement: root status, not todo counts,
@@ -60,8 +70,10 @@ function transition(status: RootRun['status']): void {
 function publishDelivery(): FinalResult {
   const result: FinalResult = { schemaVersion: 1, sessionId, runId: current.runId, turnId: current.turnId,
     assistantMessageId: current.assistantMessageId, text: '结果已准备，仍在收尾。', publishedAt: Date.now(),
-    items: [{ id: `${current.runId}-item`, assetId: `${current.runId}-asset`, path: 'report.txt', name: 'report.txt',
-      kind: 'file', mimeType: 'text/plain', size: 6, sha256: 'a'.repeat(64) }] }
+    // Deliverable cards cover Office documents and media; incidental .txt assets
+    // stay in the results workspace (e5123b0), so publish a real document.
+    items: [{ id: `${current.runId}-item`, assetId: `${current.runId}-asset`, path: 'report.docx', name: 'report.docx',
+      kind: 'file', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', size: 6, sha256: 'a'.repeat(64) }] }
   const row = history.find(item => item.id === current.assistantMessageId)!
   row.metadata = { ...row.metadata, finalResult: result }
   publish({ finalResult: result })
@@ -99,7 +111,7 @@ const server = createServer((request, response) => { void (async () => {
     if (record(input.admission)) admissions.set(String(input.admission.requestKey), { admission: input.admission, run: current })
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }); stream = response
     response.once('close', () => { if (stream === response) stream = undefined })
-    publish({ run: current }); publish({ userMessage: history.at(-2)! }); publish({ content: `RESULT_CONTENT_${current.seq}` })
+    publish({ run: current }); publish({ userMessage: history.find(row => row.id === current.userMessageId)! }); publish({ content: `RESULT_CONTENT_${current.seq}` })
     publish({ todo: { todos: [...todos], runId: current.runId, turnId: current.turnId } })
     response.flushHeaders(); return
   }
@@ -120,6 +132,8 @@ const server = createServer((request, response) => { void (async () => {
       revision: `visibility-${generation}-${rows.length}-${current.version}`, mutationRevision: `visibility-${generation}`, backend: 'jsonl', completeness: 'complete' })); return
   }
   if (path === '/api/v1/utility/chat' && request.method === 'POST') { response.end(envelope({ text: '[]' })); return }
+  // The turn-output recorder flushes metrics on settlement/reload; accept like other fixtures.
+  if (/^\/api\/v1\/chat\/runs\/[^/]+\/output-metrics$/.test(path) && request.method === 'PUT') { response.end(envelope({})); return }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
@@ -232,6 +246,23 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(taskLists()).toHaveCount(0)
   })
 
+  test('新一轮运行中重载后，旧轮已完成清单不挂到新一轮', async () => {
+    const old = runs[0]
+    const run = await begin('新一轮开始执行')
+    await expect(taskList(run)).toBeVisible()
+    await page.reload()
+    await expect(turn(run)).toContainText(`RESULT_CONTENT_${run.seq}`)
+    await expect(taskList(run)).toBeVisible()
+    const items = taskList(run).locator('.work-progress-panel__todos li')
+    await expect(items).toHaveCount(2)
+    await expect(items.first()).toContainText(`第 ${run.seq} 轮：生成文件`)
+    await expect(taskList(run)).not.toContainText(`第 ${old.seq} 轮`)
+    await expect(taskList(old)).toHaveCount(0)
+    await expect(taskLists()).toHaveCount(1)
+    transition('succeeded')
+    await expect(taskLists()).toHaveCount(0)
+  })
+
   test('失败和停止后仍显示已有成果，提前发布的交付物也等待本轮结束', async () => {
     const completed = [runs[0]]
     for (const status of ['failed', 'cancelled'] as const) {
@@ -251,7 +282,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     for (const old of completed) await expect(card(old)).toBeVisible()
     transition('succeeded')
     await expect(turn(run).getByRole('region', { name: '最终交付物', exact: true })).toBeVisible()
-    await expect(turn(run).getByRole('button', { name: '预览 report.txt', exact: true })).toBeVisible()
+    await expect(turn(run).getByRole('button', { name: '预览 report.docx', exact: true })).toBeVisible()
     await expect(card(run)).toBeVisible()
     await expect(card(run)).toContainText('1 个文件')
     await expect(taskLists()).toHaveCount(0)

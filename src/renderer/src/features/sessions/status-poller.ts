@@ -1,4 +1,5 @@
-import { normalizeRootRunActivity, type RootRunStatus } from '@shared/root-run'
+import { normalizeRootRunActivity, type RootPending, type RootRunStatus } from '@shared/root-run'
+import { isSourceChangeWaitPending } from '@renderer/core/engine/pending'
 import type { SessionTaskActivity, TaskStatus } from './state'
 
 export interface SessionStatusTask {
@@ -24,25 +25,34 @@ export function normalizeSessionTaskActivity(value: unknown): SessionTaskActivit
   return { runId: item.runId, attemptId: typeof item.attemptId === 'string' && item.attemptId.trim() ? item.attemptId : undefined,
     seq: item.seq, version: item.version, status: item.status, updatedAt: item.updatedAt,
     pendingAsk: item.status === 'waiting' ? item.pendingAsk : 0, pendingPermission: item.status === 'waiting' ? item.pendingPermission : 0,
+    // Legacy persisted rows lack this counter; absence means no source-guard wait.
+    pendingSourceWait: item.status === 'waiting' && count(item.pendingSourceWait) ? item.pendingSourceWait : 0,
     execution: item.status === 'running' ? normalizeRootRunActivity(item.execution) : undefined }
 }
 
 export function sessionTaskActivityFromRun(response: SessionRunStatus, sessionId: string): SessionTaskActivity | undefined {
   const run = response.run
   if (!run || run.schemaVersion !== 1 || run.sessionId !== sessionId || !Array.isArray(run.pending)) return undefined
-  let pendingAsk = 0, pendingPermission = 0
+  let pendingAsk = 0, pendingPermission = 0, pendingSourceWait = 0
   for (const item of run.pending) {
     if (!item || typeof item !== 'object' || (item.kind !== 'ask' && item.kind !== 'permission') ||
       (item.status !== 'pending' && item.status !== 'answered')) return undefined
-    if (item.status === 'pending') { if (item.kind === 'ask') pendingAsk++; else pendingPermission++ }
+    if (item.status === 'pending') {
+      if (item.kind === 'ask') pendingAsk++
+      // Same classification as the live pending cards: an auto-resuming source
+      // guard is not a user approval and must never inflate 「待授权」.
+      else if (isSourceChangeWaitPending(item as RootPending, typeof run.runId === 'string' ? run.runId : '')) pendingSourceWait++
+      else pendingPermission++
+    }
   }
-  return normalizeSessionTaskActivity({ ...run, pendingAsk, pendingPermission, execution: run.activity })
+  return normalizeSessionTaskActivity({ ...run, pendingAsk, pendingPermission, pendingSourceWait, execution: run.activity })
 }
 
 export function sameSessionTaskActivity(left: SessionTaskActivity | undefined, right: SessionTaskActivity | undefined): boolean {
   return left === right || Boolean(left && right && left.runId === right.runId && left.seq === right.seq && left.version === right.version &&
     left.attemptId === right.attemptId &&
     left.status === right.status && left.updatedAt === right.updatedAt && left.pendingAsk === right.pendingAsk && left.pendingPermission === right.pendingPermission &&
+    (left.pendingSourceWait ?? 0) === (right.pendingSourceWait ?? 0) &&
     JSON.stringify(left.execution) === JSON.stringify(right.execution))
 }
 

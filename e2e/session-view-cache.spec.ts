@@ -20,7 +20,7 @@ import {
 } from '../src/renderer/src/core/engine/session-view-cache'
 import { invalidateHistoryRuntimeCache } from '../src/renderer/src/core/engine/history-runtime-cache'
 import { revertChanges } from '../src/renderer/src/core/engine/change-revert'
-import { SessionTurnTodoLedger } from '../src/renderer/src/features/conversation/turn-todos'
+import { SessionTurnTodoLedger, sessionTodoOrigins } from '../src/renderer/src/features/conversation/turn-todos'
 import {
   activateCommandSession,
   deactivateCommandSession,
@@ -183,7 +183,8 @@ test('compares version fingerprints against task activity and root runs', () => 
     status: 'waiting',
     lastEventId: 'stream-1:5',
     pendingAsk: 1,
-    pendingPermission: 0
+    pendingPermission: 0,
+    pendingSourceWait: 0
   })
   expect(fingerprintMatchesRootRun(fp, waitingRun)).toBe(true)
   expect(fingerprintMatchesRootRun(fp, { ...waitingRun, version: 6 })).toBe(false)
@@ -212,6 +213,31 @@ test('compares version fingerprints against task activity and root runs', () => 
   expect(fingerprintMatchesRootRun(emptyFp, undefined)).toBe(true)
   expect(fingerprintMatchesActivity(emptyFp, undefined)).toBe(true)
   expect(fingerprintMatchesRootRun(emptyFp, waitingRun)).toBe(false)
+})
+
+test('source-guard waits stay out of the approval counter in fingerprints', () => {
+  const run = makeRun({
+    status: 'waiting',
+    version: 6,
+    pending: [
+      { kind: 'permission', requestId: 'req-source', toolCallId: 'call-source', toolName: 'write_file', args: {},
+        options: ['pause', 'recheck', 'rebuild', 'skip'], status: 'pending',
+        sourceChangeWait: { mode: 'external-writer', startedAt: 1, pollMs: 1000, stableWindowMs: 1000, blockers: [{ kind: 'run', id: 'other', status: 'running' }] } },
+      { kind: 'permission', requestId: 'req-approval', toolCallId: 'call-approval', toolName: 'execute_cmd', args: {}, status: 'pending' }
+    ]
+  })
+  const fp = buildVersionFingerprint(run, null)
+  expect(fp.pendingSourceWait).toBe(1)
+  expect(fp.pendingPermission).toBe(1)
+  expect(fingerprintMatchesRootRun(fp, run)).toBe(true)
+  const activity = { runId: 'run-1', attemptId: 'attempt-1', seq: 1, version: 6, status: 'waiting' as const,
+    updatedAt: 2000, pendingAsk: 0, pendingPermission: 1, pendingSourceWait: 1 }
+  expect(fingerprintMatchesActivity(fp, activity)).toBe(true)
+  expect(fingerprintMatchesActivity(fp, { ...activity, pendingSourceWait: 0, pendingPermission: 2 })).toBe(false)
+  // Legacy activity rows without the counter compare as zero, not as a mismatch.
+  const legacyFp = buildVersionFingerprint(makeRun({ status: 'waiting' }), null)
+  expect(fingerprintMatchesActivity(legacyFp, { runId: 'run-1', attemptId: 'attempt-1', seq: 1, version: 3,
+    status: 'waiting', updatedAt: 2000, pendingAsk: 0, pendingPermission: 0 })).toBe(true)
 })
 
 test('global sessionViewCache clears on disconnect or engine switch, marks stale on readiness transition, and evicts on history invalidation', () => {
@@ -298,6 +324,60 @@ test('SessionTurnTodoLedger snapshot and restore preserve turn ownership across 
   ])
   expect(assigned.get('g1')?.map(item => item.content)).toEqual(['task 1'])
   expect(assigned.get('g2')?.map(item => item.content)).toEqual(['task 2'])
+})
+
+test('recovery attribution keeps an old plan on its own turn while a later turn runs', () => {
+  const ledger = new SessionTurnTodoLedger()
+  const oldTodos = [
+    { id: 'o1', title: '旧轮步骤一', status: 'done' as const, priority: 'medium' as const },
+    { id: 'o2', title: '旧轮步骤二', status: 'done' as const, priority: 'medium' as const }
+  ]
+  const newTodos = [{ id: 'n1', title: '新轮步骤', status: 'in_progress' as const, priority: 'medium' as const }]
+  // Recovery replays the whole session table without per-item identity.
+  ledger.update({ todos: [...oldTodos, ...newTodos] })
+  ledger.attribute(new Map([['o1', 'conversation:turn-a'], ['o2', 'conversation:turn-a'], ['n1', 'conversation:turn-b']]))
+  const assigned = ledger.assign([
+    { id: 'g1', identity: 'conversation:turn-a' },
+    { id: 'g2', identity: 'conversation:turn-b' }
+  ])
+  expect(assigned.get('g1')?.map(item => item.id)).toEqual(['o1', 'o2'])
+  expect(assigned.get('g2')?.map(item => item.id)).toEqual(['n1'])
+  expect(assigned.has('')).toBe(false)
+  // A later whole-table frame from the running turn must not steal old ids.
+  ledger.update({ todos: [...oldTodos, ...newTodos], turnId: 'turn-b' }, 'run:run-b')
+  expect(ledger.assign([{ id: 'g1', identity: 'conversation:turn-a' }, { id: 'g2', identity: 'conversation:turn-b' }]).get('g1')?.map(item => item.id)).toEqual(['o1', 'o2'])
+})
+
+test('owned todos whose turn is not loaded never leak into the tail card', () => {
+  const ledger = new SessionTurnTodoLedger()
+  ledger.update({ todos: [{ id: 'o1', title: '旧轮步骤', status: 'done', priority: 'medium' }], turnId: 'turn-a' })
+  // Partial history: only the later turn is loaded and running.
+  expect(ledger.assign([{ id: 'g2', identity: 'conversation:turn-b' }]).size).toBe(0)
+  // Legacy rows without any origin remain visible at the tail.
+  const legacy = new SessionTurnTodoLedger()
+  legacy.update({ todos: [{ id: 'l1', title: '无归属步骤', status: 'in_progress', priority: 'medium' }] })
+  expect(legacy.assign([{ id: 'g2', identity: 'conversation:turn-b' }]).get('')?.map(item => item.id)).toEqual(['l1'])
+})
+
+test('sessionTodoOrigins credits creation, not later plan touches', () => {
+  const planReceipt = (ids: string[]): string => JSON.stringify({ plan: ids.map(id => ({ id, step: id, status: 'done' })) })
+  const message = (turn: string, tools: ChatMessage['tools']): ChatMessage => ({
+    id: `m-${turn}-${tools[0]?.id ?? 'x'}`, role: 'assistant', conversationId: turn, content: '', thinking: '',
+    tools, items: [], status: 'done', createdAt: 1
+  })
+  const origins = sessionTodoOrigins([
+    message('turn-a', [{ id: 'p1', name: 'plan_update', args: '{}', result: planReceipt(['o1', 'o2']), state: 'done' }]),
+    message('turn-b', [
+      { id: 'p2', name: 'plan_update', args: '{}', result: planReceipt(['o1', 'o2', 'n1']), state: 'done' },
+      { id: 'c1', name: 'todo_create', args: '{}', result: '已创建待办 [n2]: 新轮待办', state: 'done' },
+      { id: 'p3', name: 'plan_update', args: '{}', result: planReceipt(['failed']), state: 'error' }
+    ])
+  ])
+  expect(origins.get('o1')).toBe('conversation:turn-a')
+  expect(origins.get('o2')).toBe('conversation:turn-a')
+  expect(origins.get('n1')).toBe('conversation:turn-b')
+  expect(origins.get('n2')).toBe('conversation:turn-b')
+  expect(origins.has('failed')).toBe(false)
 })
 
 test('command-job-store parks up to 6 recent sessions while releasing output buffers immediately on switch', async () => {

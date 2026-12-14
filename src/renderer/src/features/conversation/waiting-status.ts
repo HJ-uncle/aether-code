@@ -15,5 +15,5 @@ export function sessionWaitingStatus(pendingAsk = 0, pendingPermission = 0, pend
 
 export function sessionTaskWaitingStatus(task: Pick<SessionTask, 'status' | 'activity'>) {
   const activity = task.status === 'waiting' && task.activity?.status === 'waiting' ? task.activity : undefined
-  return sessionWaitingStatus(activity?.pendingAsk, activity?.pendingPermission)
+  return sessionWaitingStatus(activity?.pendingAsk, activity?.pendingPermission, activity?.pendingSourceWait)
 }

@@ -31,6 +31,10 @@ test('运行、等待回答、等待授权和停止的状态表达保持独立',
   expect(sessionSidebarStatus(task('waiting'), true)).toMatchObject({ kind: 'question', icon: 'chat' })
   expect(sessionSidebarStatus(task('waiting', { activity: { runId: 'permission-run', seq: 1, version: 1,
     status: 'waiting', updatedAt: now, pendingAsk: 0, pendingPermission: 1 } }), true)).toMatchObject({ kind: 'permission', icon: 'shield' })
+  // An auto-resuming source guard is not an approval: clock, not shield.
+  expect(sessionSidebarStatus(task('waiting', { activity: { runId: 'source-wait-run', seq: 1, version: 1,
+    status: 'waiting', updatedAt: now, pendingAsk: 0, pendingPermission: 0, pendingSourceWait: 1 } }), true))
+    .toEqual({ kind: 'waiting', label: '源码保护', icon: 'clock-outline' })
   expect(sessionSidebarStatus(task('stopped'), true)).toEqual({ kind: 'stopped', label: '已停止' })
 })
 

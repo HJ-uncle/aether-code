@@ -4,6 +4,7 @@ import type { ChatSsePayload, EngineFileChange, EngineTodo } from '@shared/ipc'
 import type { RootRun } from '@shared/root-run'
 import type { ChatMessage } from './useChat'
 import { replayMessages, type EngineHistoryRow } from './chat-history'
+import { sessionTodoOrigins } from '@renderer/features/conversation/turn-todos'
 import { restoreProjectedTimeline } from './chat-snapshot-timeline'
 import { applyRootRuns } from './root-run-state'
 import { inspectStreamCursor } from '@shared/stream-event'
@@ -50,8 +51,11 @@ export function acceptEventId(consumed: string | null, incoming?: string): boole
 }
 
 /** Replace the current assistant turn, never append a snapshot to already replayed partial text. */
-export function restoreChatSnapshot(snapshot: ChatRecoverySnapshot): { messages: ChatMessage[]; todos: EngineTodo[] } {
+export function restoreChatSnapshot(snapshot: ChatRecoverySnapshot): { messages: ChatMessage[]; todos: EngineTodo[]; todoOrigins: Map<string, string> } {
   let messages = replayMessages(snapshot.history)
+  // The live projection replaces the running turn's rows and successful plan
+  // controls emit no tool frames, so origins must come from the durable replay.
+  const todoOrigins = sessionTodoOrigins(messages)
   let todos = snapshot.todos ?? []
   const run = snapshot.run
   if ((snapshot.source === 'live' || snapshot.source === 'persisted-published') && run && snapshot.projection.length) {
@@ -83,5 +87,5 @@ export function restoreChatSnapshot(snapshot: ChatRecoverySnapshot): { messages:
     const current = tool.change && changes.get(tool.change.id)
     return current ? { ...tool, change: { ...tool.change, ...current } } : tool
   }) }))
-  return { messages: attachCommandJobs(messages, snapshot.commandJobs ?? [], snapshot.sessionId), todos }
+  return { messages: attachCommandJobs(messages, snapshot.commandJobs ?? [], snapshot.sessionId), todos, todoOrigins }
 }

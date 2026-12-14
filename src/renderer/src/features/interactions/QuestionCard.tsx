@@ -12,6 +12,8 @@ interface Props {
   submitting: boolean
   onSelect: (index: number, value: string, checked: boolean) => void
   onText: (index: number, value: string) => void
+  onDecline?: () => void
+  onCancel?: () => void
   onSkip?: () => void
   allowIncomplete?: boolean
   docked?: boolean
@@ -26,6 +28,8 @@ export function QuestionCard({
   submitting,
   onSelect,
   onText,
+  onDecline,
+  onCancel,
   onSkip,
   allowIncomplete = false,
   docked = false
@@ -176,6 +180,16 @@ export function QuestionCard({
               : ''}
         </span>
         <div className="work-permission__decisions">
+          {onCancel ? (
+            <button className="btn" type="button" disabled={submitting} onClick={onCancel}>
+              取消
+            </button>
+          ) : null}
+          {onDecline ? (
+            <button className="btn" type="button" disabled={blocked} onClick={onDecline}>
+              拒绝回答
+            </button>
+          ) : null}
           {onSkip ? (
             <button className="btn" type="button" disabled={blocked} onClick={onSkip}>
               跳过

@@ -4477,6 +4477,9 @@
   justify-content: center;
   width: 18px;
   height: 18px;
+  /* UA 按钮默认内边距与行高会把 18px 的盒子挤成偏心，需显式清零再居中 */
+  padding: 0;
+  line-height: 0;
   border: none;
   border-radius: var(--radius-round);
   background: var(--bg-active);
@@ -4498,6 +4501,11 @@
 .attach-chip__remove:hover {
   background: var(--danger);
   color: var(--danger-contrast);
+}
+
+/* inline SVG 会按基线对齐并多出底部空隙，改为块级才能与圆形按钮同心 */
+.attach-chip__remove svg {
+  display: block;
 }
 
 .attach-chip--busy {

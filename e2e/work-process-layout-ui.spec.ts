@@ -303,13 +303,12 @@ async function expectProcessToggleFeedback(): Promise<void> {
 async function expectWholeProcessToggle(): Promise<void> {
   await expect(toggle()).toHaveJSProperty('tagName', 'BUTTON')
   await expect(toggle().locator('button, a, input, select, textarea, [role="button"], [tabindex]')).toHaveCount(0)
-  await expect(toggle().locator('.work-message__process-failures')).toHaveText('1 步未通过')
+  await expect(toggle().locator('.work-message__process-failures')).toHaveCount(0)
   await toggle().locator(':scope > small').first().hover()
   await expectProcessToggleFeedback()
   const targets = [
     toggle().locator(':scope > span'),
     toggle().locator(':scope > small:not(.work-message__process-failures)'),
-    toggle().locator('.work-message__process-failures'),
     toggle().locator('.work-message__process-chevron')
   ]
   for (const target of targets) {
@@ -673,8 +672,9 @@ test.describe.serial('Work 展开过程阅读', () => {
     const files = group.locator('.work-file-change-row')
     await expect(group).toHaveAttribute('data-tool-count', '1')
     await expect(button).toHaveAttribute('aria-expanded', 'true')
-    await expect(button).toContainText('工具调用 1')
-    await expect(button).toContainText('文件变更 150')
+    // 运行中的阶段只报告正在做什么，结束后才回到调用/变更计数。
+    await expect(button).toHaveAttribute('data-running', 'true')
+    await expect(button.locator('.work-process-section__running')).toHaveText(/…$/)
     await expect(files).toHaveCount(150)
     const naturalFlow = await viewport().evaluate(element => ({ maxHeight: getComputedStyle(element).maxHeight,
       overflowY: getComputedStyle(element).overflowY }))
@@ -710,7 +710,9 @@ test.describe.serial('Work 展开过程阅读', () => {
     await expect(viewport()).toContainText('BULK_FINAL_NOTE')
     await expect(button).toHaveAttribute('aria-expanded', 'true')
     await expect(group).toHaveAttribute('data-tool-count', '1')
+    await expect(button.locator('.work-process-section__running')).toHaveCount(0)
     await expect(button).toContainText('工具调用 1')
+    await expect(button).toContainText('文件变更 150')
     const path = info.outputPath('bulk-file-receipts.png')
     await page.screenshot({ path, animations: 'disabled' }); await info.attach('批量文件回执', { path, contentType: 'image/png' })
   })

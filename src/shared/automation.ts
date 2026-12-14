@@ -1,6 +1,7 @@
 /** Shared Cron v2 HTTP contract. Capabilities report the engine's actual support. */
 export type CronThinkingMode = boolean | 'low' | 'medium' | 'high' | null
 export type CronSchedule =
+  | { kind: 'once'; runAt: number; timeZone: string }
   | { kind: 'interval'; everyMinutes: number; anchorAt: number }
   | { kind: 'calendar'; localTime: string; daysOfWeek?: number[]; timeZone: string }
   | { kind: 'legacy'; expression: string; timeZone: string }
@@ -49,7 +50,7 @@ export interface CronCapabilities {
   version: 2
   executionSupported: boolean
   reason?: 'authenticated_dispatch_not_supported'
-  schedules: Array<'interval' | 'calendar' | 'legacy'>
+  schedules: Array<'once' | 'interval' | 'calendar' | 'legacy'>
   targets: Array<'session' | 'standalone' | 'workspace'>
   notificationPolicies: Array<'all_runs' | 'silent'>
   overlapPolicy: 'skip'

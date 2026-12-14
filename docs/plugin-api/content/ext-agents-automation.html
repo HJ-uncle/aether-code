@@ -202,6 +202,11 @@
   </thead>
   <tbody>
     <tr>
+      <td>运行一次（<code>once</code>）</td>
+      <td>指定日期时间与 IANA 时区（精确到分钟）</td>
+      <td>一次性延迟或定时任务（如 10 分钟后、明天 10:00），执行一次后自动停用</td>
+    </tr>
+    <tr>
       <td>间隔（<code>interval</code>）</td>
       <td>固定时间间隔</td>
       <td>按固定周期轮询检查或定时汇总状态</td>
@@ -222,7 +227,7 @@
 <h3 id="execution-targets">编辑器字段、运行目标与限制</h3>
 <p>在「新建自动化」或「编辑计划」表单中，可按真实界面区块配置以下字段：</p>
 <ul>
-  <li><strong>基础信息与计划</strong>：填写<strong>「名称」</strong>、<strong>「每次运行的目标」</strong>（触发时发给 AI 的执行指令）以及<strong>「执行计划」</strong>（间隔 / 日历 / 传统 Cron）。</li>
+  <li><strong>基础信息与计划</strong>：填写<strong>「名称」</strong>、<strong>「每次运行的目标」</strong>（触发时发给 AI 的执行指令）以及<strong>「执行计划」</strong>（运行一次 / 间隔 / 日历 / 传统 Cron）。</li>
   <li><strong>「运行目标」</strong>（三选一）：
     <ul>
       <li><strong>「复用已有聊天」</strong>（<code>session</code>）：在指定的既有会话中续跑，沿用其历史上下文；</li>

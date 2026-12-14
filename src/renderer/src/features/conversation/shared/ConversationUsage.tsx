@@ -238,10 +238,12 @@ export function TurnUsage({
 
   const duration = formatDuration(startedAt, end)
   const stamp = formatTimestamp(askedAt)
-  const liveRate = streaming ? output.liveTokensPerSecond : undefined
-  const averageRate = output.averageTokensPerSecond
+  const liveRate = streaming && output.liveTokensPerSecond !== undefined && output.liveTokensPerSecond > 0
+    ? output.liveTokensPerSecond : undefined
+  const averageRate = output.averageTokensPerSecond !== undefined && output.averageTokensPerSecond > 0
+    ? output.averageTokensPerSecond : undefined
   const speed = streaming
-    ? liveRate === undefined ? '— Token/秒' : `≈ ${turnOutputSpeed(liveRate)}`
+    ? liveRate === undefined ? undefined : `≈ ${turnOutputSpeed(liveRate)}`
     : averageRate === undefined ? undefined : `平均 ≈ ${turnOutputSpeed(averageRate)}`
   const speedTitle = streaming ? '实时 Token 速度，每秒刷新，按可见正文估算' : '平均 Token 速度，按可见正文估算'
   const hasTotal = tokens > 0

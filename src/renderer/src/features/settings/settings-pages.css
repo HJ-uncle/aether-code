@@ -339,10 +339,50 @@
   vertical-align: 1px;
 }
 
-/* Keep the two actions in the same column when the active connection changes. */
-.settings-view--models .model-row__image-choice { min-inline-size: 6em; justify-content: center; white-space: nowrap; }
-.settings-view--models .model-row__image-choice[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg); opacity: 1; }
-.settings-view--models .model-row__image-choice[aria-pressed="true"] > svg { color: var(--accent); }
+/* 多媒体默认选用单选框：固定宽度，避免选中项变化时行内控件左右跳动。 */
+.settings-view--models .model-row__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  min-inline-size: 6em;
+  justify-content: flex-end;
+  white-space: nowrap;
+}
+
+.settings-view--models .model-row__radio {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.settings-view--models .model-row__radio:disabled { cursor: default; }
+
+.settings-view--models .model-row__switch-label {
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+/* 行内操作已改成纯图标：固定正方形尺寸，避免文字宽度不同导致行内控件左右跳动。 */
+.settings-view--models .model-row__action {
+  flex: none;
+  min-inline-size: 0;
+  inline-size: var(--control-h);
+  padding: 0;
+  justify-content: center;
+  /* 去掉描边：每行三四个圆圈在视觉上盖过模型名，图标本身已足够表达动作。
+     悬停/按下的底色由 .btn 基础规则提供，保留。 */
+  border-color: transparent;
+}
+
+.settings-view--models .model-row__action:focus-visible {
+  /* 无边框后不能让键盘焦点环跟着消失，否则键盘操作看不到当前位置。 */
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 
 .settings-view--models .model-row__details {
   display: flex;

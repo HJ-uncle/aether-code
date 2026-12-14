@@ -168,3 +168,21 @@ export async function resetPolicies(): Promise<void> {
   const result = await request({ method: 'POST', path: '/security/policies/reset' })
   if (!result.ok) throw new Error(result.message || '恢复默认规则失败')
 }
+
+// ==================== 源码变更保护 ====================
+
+export async function getSourceChangeProtection(): Promise<boolean> {
+  const result = await request<{ enabled?: unknown }>({ method: 'GET', path: '/security/source-change-protection' })
+  if (!result.ok) throw new Error(result.message || '读取源码变更保护设置失败')
+  return result.data?.enabled === true
+}
+
+export async function setSourceChangeProtection(enabled: boolean): Promise<boolean> {
+  const result = await request<{ enabled?: unknown }>({
+    method: 'PUT',
+    path: '/security/source-change-protection',
+    body: { enabled }
+  })
+  if (!result.ok) throw new Error(result.message || '保存源码变更保护设置失败')
+  return result.data?.enabled === true
+}

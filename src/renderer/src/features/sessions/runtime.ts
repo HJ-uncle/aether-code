@@ -76,7 +76,7 @@ import { appendSessionMentions, workspaceReferenceMentions } from '../conversati
 import { buildSessionAgentMessage } from '../agents/agent-collaboration'
 import { attachPublishedSources, draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, mergeSessionAttachments, publishedAttachmentSources, restoreImageEditBase, restoreSessionAttachments, sessionMessageAttachments } from '../composer/attachments'
 import { attachmentIdentity, reorderAttachments as orderAttachments } from '../conversation/shared/attachment-references'
-import { assertSessionNextTurnQueueIdle, queuedDraft, useSessionNextTurnQueue, visibleQueueEntries } from '../conversation/next-turn-queue'
+import { assertSessionNextTurnQueueIdle, queuedDraft, queuedTurnOutputRequests, readQueuedTurnOutputRequests, useSessionNextTurnQueue, visibleQueueEntries } from '../conversation/next-turn-queue'
 import type { SessionQueueDraft } from '@shared/session-next-turn-api'
 import { ATTACHMENTS_DIRECTORY } from '@shared/attachments'
 import { loadSessionThinkingMode, saveSessionThinkingMode, type SessionThinkingMode } from '../conversation/shared/session-thinking-store'
@@ -422,11 +422,9 @@ export function useSessionController() {
   const activeTask = state.tasks.find((task) => task.id === state.activeTaskId) ?? null
   const activeId = activeTask?.id ?? null
   const nextTurnQueue = useSessionNextTurnQueue(activeId, epoch, engineReady)
-  const turnOutputRequests = useMemo(() => (nextTurnQueue.state?.entries ?? []).flatMap(entry =>
-    (entry.phase === 'accepted' || entry.phase === 'terminal') && entry.submittedAt !== undefined
-      ? [{ runId: entry.receipt.runId, turnId: entry.receipt.turnId, submittedAt: entry.submittedAt }] : []
-  ), [nextTurnQueue.state])
-  const chat = useChat({ commandOwner: 'work', turnOutputRequests })
+  const turnOutputRequests = useMemo(() => queuedTurnOutputRequests(nextTurnQueue.state), [nextTurnQueue.state])
+  const readTurnOutputRequests = useCallback((sessionId: string) => readQueuedTurnOutputRequests(sessionId, epoch), [epoch])
+  const chat = useChat({ commandOwner: 'work', turnOutputRequests, readTurnOutputRequests })
   const selectedView = useMemo(() => ({ epoch, activeId }), [epoch, activeId])
   const selectedViewRef = useRef(selectedView)
   selectedViewRef.current = selectedView

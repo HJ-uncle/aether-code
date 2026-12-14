@@ -301,10 +301,15 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
         const shownTasks = group.tasks.slice(0, groupLimit)
         const groupHasMore = group.tasks.length > groupLimit
         const status = projectSidebarStatus(group.tasks, ready, { includeArchived: scope === 'archived' })
+        // 展开时运行中的会话行自己就在转圈，项目标题再转一份是重复噪声；
+        // 只有收起后才用标题转圈汇总运行态。待授权/未读等需要行动的状态不受影响。
+        const headingStatus = status && !status.active ? status : collapsed ? status : undefined
         const headingId = panelId + '-' + groupKey(group).replace(/[^a-zA-Z0-9_-]/g, '-')
         return <section key={groupKey(group)} className="work-sidebar__project-group" data-project-key={groupKey(group)}
           data-collapsed={collapsed || undefined} aria-labelledby={headingId}>
-          <div className="work-sidebar__project-heading-row" data-workspace-drop-target={dropTarget === targetPath || undefined}
+          {/* 独立会话组没有目录（targetPath 为 null），而 dropTarget 空闲时也是 null；
+              不加非空守卫会让它永远命中拖放高亮，看起来像被选中。 */}
+          <div className="work-sidebar__project-heading-row" data-workspace-drop-target={(targetPath !== null && dropTarget === targetPath) || undefined}
             onDragEnter={event => {
               if (!project || !acceptsDrop(event)) return
               event.preventDefault()
@@ -347,12 +352,12 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
               <Icon name="folder-outline" size={14} aria-hidden="true" />
               <span className="work-sidebar__project-name">{group.name}</span>
               {group.pinned ? <Icon name="pin" size={12} className="work-sidebar__project-pin" aria-label="已置顶" /> : null}
-              {status ? <span className="work-sidebar__project-status" data-project-status={status.kind}
-                role="img" aria-label={status.detail} title={status.detail}>
-                {status.active ? <Spinner size={14} />
-                  : status.kind === 'unread' ? <i className="work-sidebar__completion-dot" aria-hidden="true" />
-                  : status.icon ? <Icon name={status.icon} size={14} aria-hidden="true" /> : null}
-                {status.count > 1 ? <span aria-hidden="true">{status.count}</span> : null}
+              {headingStatus ? <span className="work-sidebar__project-status" data-project-status={headingStatus.kind}
+                role="img" aria-label={headingStatus.detail} title={headingStatus.detail}>
+                {headingStatus.active ? <Spinner size={14} />
+                  : headingStatus.kind === 'unread' ? <i className="work-sidebar__completion-dot" aria-hidden="true" />
+                  : headingStatus.icon ? <Icon name={headingStatus.icon} size={14} aria-hidden="true" /> : null}
+                {headingStatus.count > 1 ? <span aria-hidden="true">{headingStatus.count}</span> : null}
               </span> : null}
             </button>
             {!group.archived && <button type="button" className="work-sidebar__project-create" title="在此项目中新建会话" aria-label={'在' + group.name + '中新建会话'}

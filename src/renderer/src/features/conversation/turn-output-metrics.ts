@@ -32,6 +32,8 @@ interface OutputInterval { at: number; tokens: number; elapsed: number }
 interface LiveTurnOutput {
   runId: string
   requestStartedAt?: number
+  firstOutputAt?: number
+  hasQueuedSubmission?: boolean
   firstOutputMs?: number
   firstOutputMissed?: boolean
   previousText: string
@@ -112,12 +114,25 @@ export class TurnOutputMetricsRecorder {
     const id = key({ source, sessionId: run.sessionId, turnId: run.turnId })
     const live = this.turns.get(id)
     if (live?.runId === run.runId) {
+      if (options.submittedAt !== undefined) live.hasQueuedSubmission = true
       if (live.requestStartedAt === undefined) live.requestStartedAt = requestStartedAt
+      // Queue state may hydrate after an empty recovery snapshot. Only an actually
+      // observed stream frame supplies the arrival time; restored prose never does.
+      if (!live.finished && live.firstOutputMs === undefined && !live.firstOutputMissed &&
+        live.requestStartedAt !== undefined && live.firstOutputAt !== undefined) {
+        live.firstOutputMs = Math.max(0, live.firstOutputAt - live.requestStartedAt)
+        this.persist({ schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer',
+          source, sessionId: run.sessionId, turnId: run.turnId, runId: run.runId,
+          firstOutputMs: live.firstOutputMs, measuredAt: Date.now() })
+        this.changed(id)
+      }
       if (options.continued) this.resume(id, live)
       return true
     }
     this.turns.set(id, {
-      runId: run.runId, requestStartedAt, previousText: '', intervals: [],
+      runId: run.runId, requestStartedAt,
+      ...(options.submittedAt === undefined ? {} : { hasQueuedSubmission: true }),
+      previousText: '', intervals: [],
       sampleTokens: 0, sampleDurationMs: 0, finished: false, revision: 0
     })
     this.restored.set(id, Promise.resolve(undefined))
@@ -164,10 +179,10 @@ export class TurnOutputMetricsRecorder {
     const live = this.turns.get(id)
     if (!live || live.finished || live.runId !== identity.runId) return
     const text = visibleTurnCharacters(messages, identity.sessionId).join('')
-    // A queue receipt can arrive after the recovered stream has already delivered
-    // prose. That prose was never timed from the real request, so its later delta
-    // must not retroactively become the first visible token.
-    if (live.requestStartedAt === undefined && text.length > 0) live.firstOutputMissed = true
+    // Queue state may hydrate after several stream frames. Retain the first
+    // frame's own arrival time so its later receipt can still supply the clock.
+    if (live.requestStartedAt === undefined && live.firstOutputAt === undefined && text.length > 0)
+      live.firstOutputAt = now
     const requestStartedAt = live.requestStartedAt
     const first = live.firstOutputMs === undefined && requestStartedAt !== undefined && !live.firstOutputMissed && text.length > 0
     if (first) {
@@ -222,6 +237,11 @@ export class TurnOutputMetricsRecorder {
       if (run.runId !== activeRunId) continue
       const id = key(identity)
       let live = this.turns.get(id)
+      const restoredText = visibleTurnCharacters(messages.filter(message => message.runId === run.runId ||
+        (!message.runId && message.conversationId === run.turnId)), run.sessionId).join('')
+      // A duplicate snapshot may carry a newer cursor but exactly the prose
+      // already observed on the attached stream. Re-basing it would erase samples.
+      if (live?.runId === run.runId && !live.finished && live.previousText === restoredText) continue
       if (!live || live.runId !== run.runId) {
         if (!this.bind(source, run, { recovered: true })) continue
         live = this.turns.get(id)!
@@ -229,9 +249,10 @@ export class TurnOutputMetricsRecorder {
       // A recovered transcript has no original SSE arrival timestamps. Bind its
       // text as the baseline and measure only frames actually received afterwards.
       this.resume(id, live)
-      live.previousText = visibleTurnCharacters(messages.filter(message => message.runId === run.runId ||
-        (!message.runId && message.conversationId === run.turnId)), run.sessionId).join('')
-      if (live.firstOutputMs === undefined && live.previousText) live.firstOutputMissed = true
+      live.previousText = restoredText
+      // A durable queue receipt supplies the original request clock after a reload.
+      // Ordinary recovery has no request timestamp, so restored prose never invents one.
+      if (live.firstOutputMs === undefined && live.previousText && !live.hasQueuedSubmission) live.firstOutputMissed = true
     }
   }
 

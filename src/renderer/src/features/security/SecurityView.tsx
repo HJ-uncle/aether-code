@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { useApp } from '@renderer/core/app-context'
 import { getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { useSessionState } from '@renderer/features/sessions/state'
-import { ACTION_LABELS, MODE_DESCRIPTORS, deletePolicy, listPolicies, resetPolicies, updatePolicy,
+import { ACTION_LABELS, MODE_DESCRIPTORS, deletePolicy, getSourceChangeProtection, listPolicies, resetPolicies, setSourceChangeProtection, updatePolicy,
   type PolicyAction, type PolicyRule, type SecurityMode } from '@renderer/core/engine/security'
 import { changeSecurityMode, useSecurityMode } from '@renderer/core/engine/security-store'
 import { Icon } from '@renderer/ui/icons'
@@ -38,6 +38,10 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
   const [rules, setRules] = useState<PolicyRule[]>([])
   const [rulesLoading, setRulesLoading] = useState(false)
   const [rulesError, setRulesError] = useState('')
+  const [sourceProtection, setSourceProtection] = useState(false)
+  const [sourceProtectionLoading, setSourceProtectionLoading] = useState(false)
+  const [sourceProtectionSaving, setSourceProtectionSaving] = useState(false)
+  const [sourceProtectionError, setSourceProtectionError] = useState('')
   const [busy, setBusy] = useState(false)
   const [query, setQuery] = useState('')
   const [actionFilter, setActionFilter] = useState('all')
@@ -62,7 +66,20 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
       if (current() && request === sequence.current) setRulesLoading(false)
     }
   }, [current])
-  useEffect(() => { if (ready) void loadRules() }, [ready, loadRules])
+  const loadSourceProtection = useCallback(async (): Promise<void> => {
+    if (!current()) return
+    setSourceProtectionLoading(true)
+    setSourceProtectionError('')
+    try {
+      const enabled = await getSourceChangeProtection()
+      if (current()) setSourceProtection(enabled)
+    } catch (error) {
+      if (current()) setSourceProtectionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (current()) setSourceProtectionLoading(false)
+    }
+  }, [current])
+  useEffect(() => { if (ready) { void loadRules(); void loadSourceProtection() } }, [ready, loadRules, loadSourceProtection])
   useEffect(() => { if (ready) void refreshMode(sessionId) }, [ready, sessionId, refreshMode])
   useLayoutEffect(() => {
     if (!focusAfterRemoval.current) return
@@ -71,6 +88,24 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
     ;(searchInput.current ?? rulesSection.current)?.focus({ preventScroll: true })
   }, [rules])
 
+  const toggleSourceProtection = async (next: boolean): Promise<void> => {
+    if (!ready || !current() || sourceProtectionSaving) return
+    const previous = sourceProtection
+    setSourceProtection(next)
+    setSourceProtectionSaving(true)
+    setSourceProtectionError('')
+    try {
+      const saved = await setSourceChangeProtection(next)
+      if (current()) setSourceProtection(saved)
+    } catch (error) {
+      if (current()) {
+        setSourceProtection(previous)
+        setSourceProtectionError(error instanceof Error ? error.message : String(error))
+      }
+    } finally {
+      if (current()) setSourceProtectionSaving(false)
+    }
+  }
   const changeMode = async (next: SecurityMode): Promise<void> => {
     if (!ready || !sessionId || modeLoading || next === mode) return
     try { await changeSecurityMode(sessionId, next) } catch { /* The shared mode store owns the error. */ }
@@ -150,6 +185,29 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
         {ready && sessionId && !modeLoading && mode === null ? <button type="button" className="btn" onClick={() => void refreshMode(sessionId)}>重新读取安全模式</button> : null}
       </div>
       {modeError ? <p className="resource-feedback is-error" role="alert">{modeError}</p> : null}
+    </section>
+
+    <section className="security-section" aria-label="源码变更保护">
+      <ResourceSettingsHeader title="源码变更保护" description="默认关闭，允许多个会话并行修改同一工作区；单文件哈希冲突仍会报错，由 Agent 重读最新代码后重试（单文件每轮最多 5 次）。" />
+      <div className="resource-list" role="list" aria-label="源码变更保护设置">
+        <article role="listitem" className="resource-row">
+          <div className="resource-row__main">
+            <span className="resource-row__copy">
+              <strong>启用目录级源码变更保护与同目录等待</strong>
+              <span className="security-rule__description">开启后，写入与构建命令会做目录快照校验，检测到同目录其他会话写入时自动等待或弹出冲突确认卡片。</span>
+            </span>
+          </div>
+          <div className="resource-row__actions">
+            <Toggle
+              checked={sourceProtection}
+              disabled={!ready || sourceProtectionLoading || sourceProtectionSaving}
+              label="启用目录级源码变更保护与同目录等待"
+              onChange={next => void toggleSourceProtection(next)}
+            />
+          </div>
+        </article>
+      </div>
+      {sourceProtectionError ? <p className="resource-feedback is-error" role="alert">{sourceProtectionError}</p> : null}
     </section>
 
     <section ref={rulesSection} tabIndex={-1} className="security-section" aria-label="策略规则">

@@ -7,6 +7,8 @@ import { applyRootRun, finishTransport, mergeRootRun, normalizeRootRun } from '.
 import { applyToolResult, normalizeTool, type EngineHistoryRow } from './chat-history'
 import { hasAgentCatalogueChange, notifyAgentCatalogueChanged } from './agent-catalogue'
 import { resourceCatalogueChange, notifyResourceCatalogueChanged } from './resource-catalogue'
+import { mergeFileChanges } from './tool-file-changes'
+import { requestSessionPreviews } from '../workbench/preview-request'
 export { extractText } from './chat-history'
 import { attachSubagentRuns, applySubagentDeletions } from './subagent-state'
 import { ingestSubagentEventResult, ingestSubagentRun, ingestSubagentRunResult, getSubagentRuns, refreshSubagentRuns, subscribeSubagents, subscribeSubagentDeletions, hasActiveSubagents } from './subagent-store'
@@ -289,6 +291,7 @@ export interface ChatSessionModelContext {
 export function useChat(options: {
   commandOwner?: 'work'
   turnOutputRequests?: readonly { runId: string; turnId: string; submittedAt: number }[]
+  readTurnOutputRequests?: (sessionId: string) => Promise<readonly { runId: string; turnId: string; submittedAt: number }[]>
 } = {}): {
   messages: ChatMessage[]
   /** Authoritative lifetime billing plus only usage added after the current snapshot. */
@@ -686,7 +689,9 @@ export function useChat(options: {
   const [historyMutationGuard] = useState(createHistoryMutationGuard)
   const [turnOutputRecorder] = useState(() => new TurnOutputMetricsRecorder())
   const turnOutputRequestsRef = useRef(options.turnOutputRequests)
+  const readTurnOutputRequestsRef = useRef(options.readTurnOutputRequests)
   turnOutputRequestsRef.current = options.turnOutputRequests
+  readTurnOutputRequestsRef.current = options.readTurnOutputRequests
   useEffect(() => {
     for (const request of options.turnOutputRequests ?? []) {
       const run = rootRunsRef.current.get(request.runId)
@@ -1384,6 +1389,20 @@ export function useChat(options: {
       if (hasAgentCatalogueChange(payload.toolEnd ?? payload.toolResult)) notifyAgentCatalogueChanged(eventScope.source)
       const resourceChange = resourceCatalogueChange(payload.toolEnd ?? payload.toolResult)
       if (resourceChange) notifyResourceCatalogueChanged(resourceChange, eventScope.source)
+      if (eventScope.sessionId) {
+        const rawToolResult = (payload.toolEnd ?? payload.toolResult) as {
+          metadata?: { change?: unknown; changes?: unknown }
+          commandJob?: { changes?: unknown }
+        } | undefined
+        const mutatedFiles = mergeFileChanges(
+          payload.fileChange,
+          rawToolResult?.metadata?.change,
+          rawToolResult?.metadata?.changes,
+          rawToolResult?.commandJob?.changes
+        )
+        const mutatedPaths = mutatedFiles.map(change => change.path).filter(Boolean)
+        if (mutatedPaths.length) requestSessionPreviews(eventScope.source, eventScope.sessionId, mutatedPaths)
+      }
       const receipt = { now: Date.now(), fallbackId: newId() }
       const ownerRunId = activeRunIdRef.current ?? undefined
       const ownerRun = ownerRunId ? rootRunsRef.current.get(ownerRunId) : undefined
@@ -1784,8 +1803,15 @@ export function useChat(options: {
         if (tool.commandJob) ingestCommandJob(tool.commandJob)
       }
       const restoredMessages = attachCommandJobs(attachSubagentRuns(restored.messages, getSubagentRuns(sessionId), true), getCommandJobs(sessionId), sessionId)
+      let turnOutputRequests = turnOutputRequestsRef.current
+      if (activeRun && readTurnOutputRequestsRef.current) {
+        try {
+          turnOutputRequests = await readTurnOutputRequestsRef.current(sessionId)
+        } catch { /* Queue storage is optional; history recovery must still proceed. */ }
+      }
+      if (!current()) return { kind: 'stale' }
       if (activeRun) {
-        const queued = turnOutputRequestsRef.current?.find(request => request.runId === activeRun.runId && request.turnId === activeRun.turnId)
+        const queued = turnOutputRequests?.find(request => request.runId === activeRun.runId && request.turnId === activeRun.turnId)
         if (queued) turnOutputRecorder.bind(getEngineStorageKey(), activeRun, { submittedAt: queued.submittedAt })
       }
       turnOutputRecorder.restoreProjection(getEngineStorageKey(), rootRunsRef.current.values(), restoredMessages, activeRunIdRef.current ?? undefined, previousActiveRunId)
@@ -1793,7 +1819,11 @@ export function useChat(options: {
       commitMessages(restoredMessages)
       activatePublishedSnapshot(snapshot, source)
       setCommandJobs(getCommandJobs(sessionId))
-      updateTodos(restored.todos)
+      // Recovery has no per-item frames: stamping the whole table with the last
+      // plan tool or the running root would hang an old plan under a new turn.
+      todoLedgerRef.current.update({ todos: restored.todos })
+      todoLedgerRef.current.attribute(restored.todoOrigins)
+      setTodos(restored.todos)
       setHistoryError(null)
       setRecoveryNoticeState(notice => snapshotRecoveryNotice(snapshot, notice))
       setStreaming((snapshot.executionRun ?? snapshot.run)?.status === 'running')
@@ -1816,7 +1846,7 @@ export function useChat(options: {
       return typeof failure === 'object' ? { kind: 'blocked', message: failure.blocked } : { kind: 'retry' }
     }
     })
-  }, [selectView, renderSource, snapshotReads, recoveryScope, scopeIsCurrent, commitUsageAnchor, commitMessages, prepareInView, activatePublishedSnapshot, bumpDisplayRefreshVersion, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, turnOutputRecorder, updateTodos])
+  }, [selectView, renderSource, snapshotReads, recoveryScope, scopeIsCurrent, commitUsageAnchor, commitMessages, prepareInView, activatePublishedSnapshot, bumpDisplayRefreshVersion, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, turnOutputRecorder, setTodos])
 
   useEffect(() => {
     let lastReport: ReturnType<typeof getRevertReport> = null
@@ -1883,7 +1913,9 @@ export function useChat(options: {
       commitMessages(restoredMessages)
       activatePublishedSnapshot(snapshot, source)
       setCommandJobs(getCommandJobs(sessionId))
-      updateTodos(restored.todos)
+      todoLedgerRef.current.update({ todos: restored.todos })
+      todoLedgerRef.current.attribute(restored.todoOrigins)
+      setTodos(restored.todos)
       archiveWindowRef.current = window
       setArchiveRemaining((window.firstPage - 1) * ARCHIVE_PAGE_SIZE)
       setArchivePage({ firstPage: window.firstPage, lastPage: window.lastPage, totalPages: Math.max(1, Math.ceil(window.total / ARCHIVE_PAGE_SIZE)), unversioned: window.revision === undefined })
@@ -1893,7 +1925,7 @@ export function useChat(options: {
     } finally {
       if (archiveLoadingRef.current === loading) { archiveLoadingRef.current = null; setArchiveLoading(false) }
     }
-  }, [renderSource, hasSessionWork, historyMutationGuard, recoveryScope, commitUsageAnchor, commitMessages, prepareInView, activatePublishedSnapshot, setArchiveExpanded, setArchivePage, setArchiveRemaining, setSessionModel, updateTodos])
+  }, [renderSource, hasSessionWork, historyMutationGuard, recoveryScope, commitUsageAnchor, commitMessages, prepareInView, activatePublishedSnapshot, setArchiveExpanded, setArchivePage, setArchiveRemaining, setSessionModel, setTodos])
 
   const startResumedStream = useCallback(async (
     scope: RecoveryScope,

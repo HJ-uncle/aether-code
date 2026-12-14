@@ -7,6 +7,7 @@ import type { ArchivePageInfo, ArchiveWindow } from './archive-pages'
 import type { ChatRecoverySnapshot } from './chat-recovery'
 import type { DisplayHistoryCache } from './display-history'
 import { getRevertReport, subscribeReverts, type RevertReport } from './change-revert'
+import { isSourceChangeWaitPending } from './pending'
 import { isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from './source'
 import type { StreamRecoveryNotice } from './stream-recovery-notice'
 import type { ChatMessage, ChatSessionModelContext } from './useChat'
@@ -24,6 +25,8 @@ export interface SessionViewVersionFingerprint {
   lastEventId?: string | null
   pendingAsk: number
   pendingPermission: number
+  /** Auto-resuming source-guard waits, kept out of the approval counter. */
+  pendingSourceWait: number
 }
 
 export interface SessionViewSnapshot {
@@ -78,14 +81,18 @@ export function buildVersionFingerprint(
   lastEventId: string | null
 ): SessionViewVersionFingerprint {
   if (!run) {
-    return { lastEventId, pendingAsk: 0, pendingPermission: 0 }
+    return { lastEventId, pendingAsk: 0, pendingPermission: 0, pendingSourceWait: 0 }
   }
   let pendingAsk = 0
   let pendingPermission = 0
+  let pendingSourceWait = 0
   if (run.status === 'waiting' && Array.isArray(run.pending)) {
     for (const item of run.pending) {
       if (item.status !== 'pending') continue
       if (item.kind === 'ask') pendingAsk++
+      // Same classification as the live pending cards so cache staleness and
+      // task badges agree on what actually needs a user approval.
+      else if (isSourceChangeWaitPending(item, run.runId)) pendingSourceWait++
       else if (item.kind === 'permission') pendingPermission++
     }
   }
@@ -97,7 +104,8 @@ export function buildVersionFingerprint(
     status: run.status,
     lastEventId,
     pendingAsk,
-    pendingPermission
+    pendingPermission,
+    pendingSourceWait
   }
 }
 
@@ -113,7 +121,8 @@ export function fingerprintMatchesActivity(
     fingerprint.version === activity.version &&
     fingerprint.status === activity.status &&
     fingerprint.pendingAsk === activity.pendingAsk &&
-    fingerprint.pendingPermission === activity.pendingPermission
+    fingerprint.pendingPermission === activity.pendingPermission &&
+    (fingerprint.pendingSourceWait ?? 0) === (activity.pendingSourceWait ?? 0)
   )
 }
 
@@ -130,7 +139,8 @@ export function fingerprintMatchesRootRun(
     fingerprint.version === incoming.version &&
     fingerprint.status === incoming.status &&
     fingerprint.pendingAsk === incoming.pendingAsk &&
-    fingerprint.pendingPermission === incoming.pendingPermission
+    fingerprint.pendingPermission === incoming.pendingPermission &&
+    (fingerprint.pendingSourceWait ?? 0) === (incoming.pendingSourceWait ?? 0)
   )
 }
 

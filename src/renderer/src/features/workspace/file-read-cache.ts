@@ -68,6 +68,50 @@ export function invalidateSessionFileReadCache(key: string): void {
   entries.delete(key)
 }
 
+function normalizeCachePath(path: string, workspaceRoot?: string | null): string {
+  let value = path.replace(/\\/g, '/')
+  if (!/^(?:[a-z]:\/|\/)/i.test(value) && workspaceRoot) {
+    value = `${workspaceRoot.replace(/\\/g, '/')}/${value}`
+  }
+  const prefix = value.startsWith('//') ? '//' : value.startsWith('/') ? '/' : ''
+  const parts: string[] = []
+  for (const part of value.split('/')) {
+    if (!part || part === '.') continue
+    if (part === '..' && parts.length && parts.at(-1) !== '..' && !/^[a-z]:$/i.test(parts.at(-1)!)) parts.pop()
+    else if (part !== '..' || !prefix) parts.push(part)
+  }
+  return (prefix + parts.join('/')).toLowerCase()
+}
+
+function keyMatchesPaths(key: string, targets: ReadonlySet<string>, workspaceRoot?: string | null): boolean {
+  try {
+    const parsed = JSON.parse(key)
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string' && targets.has(normalizeCachePath(item, workspaceRoot))) return true
+      }
+      return false
+    }
+  } catch {
+    // Non-JSON keys fall back to direct path comparison.
+  }
+  return targets.has(normalizeCachePath(key, workspaceRoot))
+}
+
+/** Invalidate cached reads for any cache key referencing the mutated paths. */
+export function invalidateSessionFileReadCachePaths(paths: readonly string[], workspaceRoot?: string | null): void {
+  const targets = new Set<string>()
+  for (const path of paths) {
+    if (!path) continue
+    targets.add(normalizeCachePath(path))
+    if (workspaceRoot) targets.add(normalizeCachePath(path, workspaceRoot))
+  }
+  if (!targets.size) return
+  for (const key of [...entries.keys()]) {
+    if (keyMatchesPaths(key, targets, workspaceRoot)) invalidateSessionFileReadCache(key)
+  }
+}
+
 export function clearSessionFileReadCache(): void {
   entries.clear()
   pending.clear()

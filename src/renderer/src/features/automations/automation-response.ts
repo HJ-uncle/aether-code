@@ -16,6 +16,7 @@ function invalid(name: string): never { throw new Error(`自动化${name}协议�
 /** Validate transport shape without rewriting saved values or reparsing legacy cron syntax. */
 export function isAutomationSchedule(value: unknown): value is CronSchedule {
   if (!record(value)) return false
+  if (value.kind === 'once') return time(value.runAt) && text(value.timeZone)
   if (value.kind === 'interval') return positive(value.everyMinutes) && time(value.anchorAt)
   if (value.kind === 'legacy') return typeof value.expression === 'string' && text(value.timeZone)
   return value.kind === 'calendar' && typeof value.localTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.localTime)
@@ -30,7 +31,7 @@ export function isAutomationConfiguration(value: unknown): value is CronConfigur
 }
 export function validateAutomationCapabilities(value: unknown): CronCapabilities {
   if (!record(value) || value.version !== 2 || typeof value.executionSupported !== 'boolean'
-    || !Array.isArray(value.schedules) || !value.schedules.every(item => ['interval', 'calendar', 'legacy'].includes(item))
+    || !Array.isArray(value.schedules) || !value.schedules.every(item => ['once', 'interval', 'calendar', 'legacy'].includes(item))
     || !Array.isArray(value.targets) || !value.targets.every(item => ['session', 'standalone', 'workspace'].includes(item))
     || !Array.isArray(value.notificationPolicies) || !value.notificationPolicies.every(item => ['all_runs', 'silent'].includes(item))
     || value.overlapPolicy !== 'skip' || value.missedRunPolicy !== 'skip' || value.manualRun !== false || value.authEnabledDispatch !== false

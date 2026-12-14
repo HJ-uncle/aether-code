@@ -63,6 +63,24 @@ test('continued attempt updates task status and timing while old attempt observa
   expect(sessionTaskRunPatch(legacy, { run: resumed() }, 11)?.status).toBe('running')
 })
 
+test('durable source-guard waits are counted apart from real approvals', () => {
+  const sourceWait = { requestId: 'req-source', kind: 'permission' as const, toolCallId: 'call-source', toolName: 'write_file',
+    args: { path: 'D:/isolated/app.ts' }, options: ['pause', 'recheck', 'rebuild', 'skip'], status: 'pending' as const,
+    sourceChangeWait: { mode: 'external-writer', startedAt: 1, pollMs: 1000, stableWindowMs: 1000, blockers: [{ kind: 'run', id: 'other-root', status: 'running' }] } }
+  const approval = { requestId: 'req-approval', kind: 'permission' as const, toolCallId: 'call-approval', toolName: 'execute_cmd', args: {}, status: 'pending' as const }
+  const waitingRun = { ...initial(), status: 'waiting' as const, version: 4, updatedAt: 4, pending: [sourceWait, approval] }
+  const activity = sessionTaskActivityFromRun({ run: waitingRun }, 'task')
+  expect(activity).toMatchObject({ status: 'waiting', pendingAsk: 0, pendingPermission: 1, pendingSourceWait: 1 })
+  // Answered entries never count, and a source choice without a wait payload
+  // still needs a user decision, so it stays an approval.
+  const answered = sessionTaskActivityFromRun({ run: { ...waitingRun, pending: [{ ...sourceWait, status: 'answered' as const }, { ...sourceWait, requestId: 'req-choice', toolCallId: 'call-choice', sourceChangeWait: undefined }] } }, 'task')
+  expect(answered).toMatchObject({ pendingPermission: 1, pendingSourceWait: 0 })
+  // Legacy persisted rows lack the counter; absence hydrates as zero.
+  const legacy = normalizeSessionTaskActivity({ ...activity!, pendingSourceWait: undefined })
+  expect(legacy).toMatchObject({ pendingPermission: 1, pendingSourceWait: 0 })
+  expect(normalizeSessionTaskActivity(JSON.parse(JSON.stringify(activity)))).toMatchObject({ pendingSourceWait: 1 })
+})
+
 test('same-run idle discovery recognizes a new attempt even if it completed between probes', () => {
   expect(idleRootChanged('task', initial(), resumed())).toBe(true)
   expect(idleRootChanged('task', initial(), { ...resumed(), status: 'succeeded', version: 5 })).toBe(true)

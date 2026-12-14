@@ -19,11 +19,13 @@ import { requireImageFeature } from '@renderer/core/engine/model-settings-reques
 import { assertEngineSource, getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { audioModelRole, groupModelsByKind, isChatModel, isImageModel, modelKindOf, type AudioMediaConfig, type ImageEngineFeature, type ImageMediaConfig, type ModelVerificationLevel, type VideoMediaConfig } from '@shared/model-kind'
 import { Icon } from '@renderer/ui/icons'
+import { Spinner } from '@renderer/ui/ui-primitives'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
 import { SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import type { SessionController } from '../sessions/session-presentation'
 import { SessionMediaDelegateSettings } from './SessionMediaDelegateSettings'
+import { StreamUsageSetting } from './StreamUsageSetting'
 import { ModelFormDialog } from './ModelFormDialog'
 import { GATEWAY_BATCH_TEST_CONCURRENCY, modelConnectionError, modelConnectionFeedback, runWithConcurrency, type ModelConnectionFeedback } from './model-connection-feedback'
 import { ModelGatewayImportDialog } from './ModelGatewayImportDialog'
@@ -75,8 +77,6 @@ function mediaUnavailableReason(model: EngineModel, slot: MediaDelegateSlot): st
 const MEDIA_DELEGATE_COPY: Record<
   MediaDelegateSlot,
   {
-    currentText: string
-    chooseText: string
     currentTitle: string
     chooseTitle: string
     currentAria: string
@@ -86,8 +86,6 @@ const MEDIA_DELEGATE_COPY: Record<
   }
 > = {
   image: {
-    currentText: '默认',
-    chooseText: '设为默认',
     currentTitle: '对话出图时默认使用此连接',
     chooseTitle: '将此连接设为默认出图模型',
     currentAria: '默认出图模型',
@@ -96,8 +94,6 @@ const MEDIA_DELEGATE_COPY: Record<
     saveError: '未能保存默认出图模型，请重试。'
   },
   video: {
-    currentText: '默认',
-    chooseText: '设为默认',
     currentTitle: '画布新建视频节点时默认使用此连接',
     chooseTitle: '将此连接设为默认视频模型',
     currentAria: '默认视频模型',
@@ -106,8 +102,6 @@ const MEDIA_DELEGATE_COPY: Record<
     saveError: '未能保存默认视频模型，请重试。'
   },
   'audio-tts': {
-    currentText: '默认配音',
-    chooseText: '设为默认配音',
     currentTitle: '画布新建旁白配音节点时默认使用此连接',
     chooseTitle: '将此连接设为默认配音模型',
     currentAria: '默认配音模型',
@@ -116,8 +110,6 @@ const MEDIA_DELEGATE_COPY: Record<
     saveError: '未能保存默认配音模型，请重试。'
   },
   'audio-transcription': {
-    currentText: '默认转写',
-    chooseText: '设为默认转写',
     currentTitle: '画布新建音频转写节点时默认使用此连接',
     chooseTitle: '将此连接设为默认转写模型',
     currentAria: '默认转写模型',
@@ -126,8 +118,6 @@ const MEDIA_DELEGATE_COPY: Record<
     saveError: '未能保存默认转写模型，请重试。'
   },
   'audio-music': {
-    currentText: '默认音乐',
-    chooseText: '设为默认音乐',
     currentTitle: '对话生成音乐时默认使用此连接',
     chooseTitle: '将此连接设为默认音乐模型',
     currentAria: '默认音乐模型',
@@ -137,7 +127,13 @@ const MEDIA_DELEGATE_COPY: Record<
   }
 }
 
-function MediaDelegateButton({
+/**
+ * 多媒体默认连接的单选框。
+ *
+ * 每个槽位只能有一个默认，所以用单选组（同 slot 同名）表达互斥：
+ * 选中某行即抢占默认位置，其余行自动取消，不需要再维护“关闭”分支。
+ */
+function MediaDelegateSwitch({
   model,
   slot,
   current,
@@ -156,11 +152,21 @@ function MediaDelegateButton({
   const reason = mediaUnavailableReason(model, slot)
   const copy = MEDIA_DELEGATE_COPY[slot]
   const title = reason || (current ? copy.currentTitle : copy.chooseTitle)
-  return <button type="button" className="btn btn--sm model-row__image-choice" aria-pressed={current}
-    aria-label={`${current ? copy.currentAria : copy.chooseAria}：${name}（${model.provider.replace(/^gateway:/, '')}）${reason ? `，${reason}` : ''}`}
-    title={title} disabled={disabled || current || waiting || !!reason} onClick={onChoose}>
-    {current && <Icon name="check" size={13} />}{current ? copy.currentText : waiting ? '保存中…' : copy.chooseText}
-  </button>
+  return (
+    <span className="model-row__switch" title={title}>
+      <input
+        type="radio"
+        className="model-row__radio"
+        name={`media-default-${slot}`}
+        checked={current}
+        disabled={disabled || !!reason}
+        aria-busy={waiting || undefined}
+        aria-label={`${current ? copy.currentAria : copy.chooseAria}：${name}（${model.provider.replace(/^gateway:/, '')}）${reason ? `，${reason}` : ''}`}
+        onChange={onChoose}
+      />
+      <span className="model-row__switch-label" aria-hidden="true">默认</span>
+    </span>
+  )
 }
 
 function mediaRouteLabel(model: EngineModel): string {
@@ -213,14 +219,14 @@ function GatewayModelRow({ model, children, onEdit, onDelete, batchTesting, stat
       </>}
     >
       {children}
-      {onEdit ? <button type="button" className="btn btn--sm" aria-label={`编辑网关模型 ${name}`}
-        disabled={batchTesting} title="编辑此模型的上下文、输出上限与能力参数，不改变所属网关的地址和凭据" onClick={onEdit}>编辑</button> : null}
-      <button type="button" className="btn btn--sm" aria-label={`删除网关模型 ${name}`} title="从此客户端移除该模型"
-        disabled={batchTesting} onClick={onDelete}>删除</button>
-      <button type="button" className="btn btn--sm" aria-label={`测试网关模型 ${name}`} aria-describedby={result ? resultId : undefined}
-        disabled={state.kind === 'testing' || batchTesting} title={kind !== 'chat' ? '仅做只读连接探测，不发起付费生成' : '会向供应商发送一条测试消息，可能产生费用'} onClick={onTest}>
-        {state.kind === 'testing' ? '测试中…' : '测试连接'}
+      {onEdit ? <button type="button" className="btn btn--sm model-row__action" aria-label={`编辑网关模型 ${name}`}
+        disabled={batchTesting} title="编辑此模型的上下文、输出上限与能力参数，不改变所属网关的地址和凭据" onClick={onEdit}><Icon name="pencil" size={14} /></button> : null}
+      <button type="button" className="btn btn--sm model-row__action" aria-label={`测试网关模型 ${name}`} aria-describedby={result ? resultId : undefined}
+        aria-busy={state.kind === 'testing'} disabled={state.kind === 'testing' || batchTesting} title={kind !== 'chat' ? '仅做只读连接探测，不发起付费生成' : '会向供应商发送一条测试消息，可能产生费用'} onClick={onTest}>
+        {state.kind === 'testing' ? <Spinner size={14} /> : <Icon name="plug" size={14} />}
       </button>
+      <button type="button" className="btn btn--sm model-row__action" aria-label={`删除网关模型 ${name}`} title="从此客户端移除该模型"
+        disabled={batchTesting} onClick={onDelete}><Icon name="trash" size={14} /></button>
     </SettingsRow>
   )
 }
@@ -246,8 +252,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
   const [importNotice, setImportNotice] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const delegateLock = useRef(false)
-  const [pendingChoice, setPendingChoice] = useState<string | null>(null)
-  const delegateBusy = pendingChoice !== null
+  const [pendingChoice, setPendingChoice] = useState<{ slot: MediaDelegateSlot; id: string } | null>(null)
   const [verified, setVerified] = useState<{ source: number; key: string; error?: string } | null>(null)
   const [verificationAttempt, setVerificationAttempt] = useState(0)
   const [lastFailure, setDelegateError] = useState<{ source: number; message: string } | null>(null)
@@ -314,22 +319,41 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
   const chooseDelegate = async (slot: MediaDelegateSlot, id: string): Promise<void> => {
     if (delegateLock.current || id === defaultIdBySlot[slot]) return
     const copy = MEDIA_DELEGATE_COPY[slot]
-    delegateLock.current = true; setPendingChoice(id); setDelegateError(null)
+    delegateLock.current = true; setPendingChoice({ slot, id }); setDelegateError(null)
     try {
       assertEngineSource(engineSource)
       const live = getModelState(), model = live.models.find(item => item.id === id)
       if (!live.loaded || live.error || !model || !canDelegateMediaSlot(model, slot)) throw new Error(copy.unavailableError)
       const key = MEDIA_DELEGATE_SETTINGS_KEY[slot]
       await updateSettings({ [key]: { [storage]: id } })
+      // 不在这里清 pendingChoice：设置回写到 defaultIdBySlot 要下一帧才生效，
+      // 提前清空会让选中点在两帧之间先消失再回来，就是点下去看见的那下闪。
+      // 正常情况下由下面的 effect 等默认值真的指向该 id 后释放；
+      // 这里只留一个兵底，防止解析因模型被移除等情形而永远匹配不上。
+      setTimeout(() => {
+        setPendingChoice(previous => previous?.slot === slot && previous.id === id ? null : previous)
+      }, 800)
     } catch (cause) {
       if (getEngineSource() === engineSource) setDelegateError({ source: engineSource, message: cause instanceof Error ? cause.message : copy.saveError })
-    } finally { delegateLock.current = false; setPendingChoice(null) }
+      setPendingChoice(null)
+    } finally { delegateLock.current = false }
   }
+  // pending 已落到真实默认值（或源变了、槽位里已无此项）时释放，不做定时器：
+  // 用状态反推而非计时，慢引擎下也不会提前释放而出现回跳。
+  const pendingSettled = pendingChoice !== null &&
+    (defaultIdBySlot[pendingChoice.slot] === pendingChoice.id || !models.some(item => item.id === pendingChoice.id))
+  useEffect(() => {
+    if (pendingSettled) setPendingChoice(null)
+  }, [pendingSettled])
   const mediaChoice = (model: EngineModel): JSX.Element | null => {
     const slot = mediaDelegateSlotOf(model)
     if (!slot) return null
-    return <MediaDelegateButton model={model} slot={slot}
-      waiting={pendingChoice === model.id} current={model.id === defaultIdBySlot[slot]} disabled={!ready || loading || !!error || delegateBusy || !!busyId}
+    // 保存中就用待保存的 id 当选中值：否则受控值要等设置回写才变，点击后圆点会先亮再灭再亮。
+    // 这里也不拿 pendingChoice 禁用整组：Chromium 的禁用单选会整体变灰，那一瞬更像闪烁。
+    const pending = pendingChoice?.slot === slot ? pendingChoice.id : null
+    const activeId = pending ?? defaultIdBySlot[slot]
+    return <MediaDelegateSwitch model={model} slot={slot}
+      waiting={pendingChoice?.id === model.id && pendingChoice?.slot === slot} current={model.id === activeId} disabled={!ready || loading || !!error || !!busyId}
       onChoose={() => void chooseDelegate(slot, model.id)} />
   }
   const hasUsableAudio = Boolean(
@@ -530,6 +554,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
       {actionError ? <div className="notice notice--error" role="alert">{actionError}</div> : null}
 
       {controller ? <SessionMediaDelegateSettings key={controller.mediaScopeKey} controller={controller} /> : null}
+      <StreamUsageSetting />
 
       {loading && (!loaded || !models.length) ? (
         <div className="settings-view__saved">加载中…</div>
@@ -570,9 +595,10 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
               if (!isChatModel(model)) return [mediaRouteLabel(model), model.baseUrl, `key ${model.apiKey || '未设置'}`, reason].filter(Boolean).join(' · ')
               return `${model.baseUrl} · key ${model.apiKey || '未设置'}`
             })()}>
+              {mediaChoice(model)}
               <button
                 type="button"
-                className="btn btn--sm"
+                className="btn btn--sm model-row__action"
                 disabled={busyId === model.id || model.credentialStatus === 'unavailable'}
                 title={model.credentialStatus === 'unavailable'
                   ? '密钥已无法读取，请先更新密钥再复制'
@@ -580,20 +606,21 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
                 aria-label={`复制模型 ${model.displayName?.trim() || model.modelId}`}
                 onClick={() => setCopying(model.id)}
               >
-                复制
+                <Icon name="content-copy" size={14} />
               </button>
-              {mediaChoice(model)}
               <button
                 type="button"
-                className="btn btn--sm"
+                className="btn btn--sm model-row__action"
                 disabled={busyId === model.id}
+                title={model.credentialStatus === 'unavailable' ? '更新密钥' : '编辑模型'}
+                aria-label={model.credentialStatus === 'unavailable' ? '更新密钥' : '编辑'}
                 onClick={() => setEditing(model.id)}
               >
-                {model.credentialStatus === 'unavailable' ? '更新密钥' : '编辑'}
+                <Icon name={model.credentialStatus === 'unavailable' ? 'lock-open' : 'pencil'} size={14} />
               </button>
               <button
                 type="button"
-                className="exclude-row__remove"
+                className="btn btn--sm model-row__action"
                 aria-label={`删除模型 ${model.modelId}`}
                 title="删除该模型"
                 disabled={busyId === model.id}
@@ -609,7 +636,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
                   })
                 }}
               >
-                ×
+                <Icon name="trash" size={14} />
               </button>
             </SettingsRow>
           ))}

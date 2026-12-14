@@ -551,7 +551,11 @@ test('项目页和侧栏实时同步置顶、名称、归档与恢复，保留�
   await expect(sideGroup().locator('.work-sidebar__task-row')).toHaveCount(2)
   await expect(option(alpha)).toHaveAccessibleName(/2 项任务.*已置顶/)
   await expect(projects.locator('.work-project-task')).toHaveCount(2)
+  // 展开时运行态由会话行自己呈现；收起后标题才显示运行汇总。
+  await expect(sideGroup().locator('.work-sidebar__project-status')).toHaveCount(0)
+  await sideHeading().click()
   await expect(sideGroup().locator('.work-sidebar__project-status')).toHaveAttribute('data-project-status', 'running')
+  await sideHeading().click()
   expect((await savedTask(active.id))?.status).toBe('running')
   expect(Boolean((await savedTask(active.id))?.archived)).toBe(false)
   expect((await savedTask(archived.id))?.archived).toBe(true)
@@ -645,13 +649,11 @@ test('项目标题汇总分页外状态，收起后持续更新且不自动展�
   }
   await expect(group.locator('.work-sidebar__task-row')).toHaveCount(6)
   await expect(group.locator(`[data-task-id="${projectTasks[6].id}"]`)).toHaveCount(0)
-  await expect(status).toHaveAttribute('data-project-status', 'running')
-  await expect(status).toHaveAccessibleName('运行中 · 2 个会话')
-  await expect(status).toHaveText('2')
-  await expect(status.locator('.ui-spinner')).toHaveCount(1)
-  await verifyRest(group, true)
-  await verifyHover(group, true)
-  await verifyRest(group, true)
+  // 展开时运行中的会话行自己就在转圈，项目标题不重复显示运行汇总。
+  await expect(status).toHaveCount(0)
+  await verifyRest(group, false)
+  await verifyHover(group, false)
+  await verifyRest(group, false)
   await verifyRest(quietGroup, false)
   await verifyHover(quietGroup, false)
   await verifyRest(quietGroup, false)
@@ -660,6 +662,11 @@ test('项目标题汇总分页外状态，收起后持续更新且不自动展�
   await expect.poll(() => content.evaluate(element => element.getBoundingClientRect().height)).toBe(0)
   await expect(content).toHaveAttribute('inert', '')
   expect(await heading.evaluate(element => element.matches(':focus-visible'))).toBe(false)
+  // 收起后标题用转圈汇总分页外的运行态。
+  await expect(status).toHaveAttribute('data-project-status', 'running')
+  await expect(status).toHaveAccessibleName('运行中 · 2 个会话')
+  await expect(status).toHaveText('2')
+  await expect(status.locator('.ui-spinner')).toHaveCount(1)
   await verifyRest(group, true)
 
   const update = (index: number, next: 'running' | 'waiting' | 'done', pendingPermission = 0, pendingAsk = 0): void => {

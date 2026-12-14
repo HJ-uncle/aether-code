@@ -182,6 +182,10 @@ test.afterAll(async () => {
 })
 
 test('取消确认和运行中会话不提交，独立组不接收', async () => {
+  // 空闲时 dropTarget 为 null；独立组没有目录（targetPath 也是 null）。
+  // 旧实现 null === null 恒命中，独立组标题会永久呈现拖放高亮，像被选中。
+  const independentHeading = group('__independent__').locator('.work-sidebar__project-heading-row')
+  await expect(independentHeading).not.toHaveAttribute('data-workspace-drop-target', /./)
   await expect(taskButton('idle')).toHaveAttribute('draggable', 'true')
   await expect(taskButton('running')).toHaveAttribute('draggable', 'false')
   await expect(taskButton('waiting')).toHaveAttribute('draggable', 'false')
@@ -200,6 +204,7 @@ test('取消确认和运行中会话不提交，独立组不接收', async () =>
   expect((await savedState()).tasks.find(item => item.id === 'work-idle')?.workspacePath).toBe(sourceRoot)
   await drag('idle', '__independent__')
   await expect(dialog).toHaveCount(0); expect(rebindRequests).toEqual([])
+  await expect(independentHeading).not.toHaveAttribute('data-workspace-drop-target', /./)
   await taskButton('idle').click()
   await expect.poll(() => savedState().then(state => state.activeTaskId)).toBe('work-idle')
 })

@@ -18,14 +18,6 @@ function within(root: string, path: string): boolean {
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
 }
 
-function publicPath(path: string): boolean {
-  const parts = path.replace(/\\/g, '/').split('/')
-  // Code artifacts deliberately live in .ae. Other hidden files stay private,
-  // including when a public-looking symlink resolves to a hidden target.
-  return parts.every((part, index) => !part.startsWith('.') ||
-    (index === 0 && part === '.ae' && ['brainstorm', 'tmp'].includes(parts[1])))
-}
-
 interface PreviewEntry { server: Server; origin: string; token: string }
 
 /** Issued only by the main process after checking the authenticated session.
@@ -56,7 +48,6 @@ export class BrowserPreviewServer {
     if (!within(root, target) || !['.html', '.htm'].includes(extname(target).toLowerCase())) {
       throw new Error('请选择当前工作区中的 HTML 文件，应用项目请使用开发服务器地址')
     }
-    if (!publicPath(relative(root, target))) throw new Error('此目录不用于网页预览，请使用工作区中的网页或 .ae 产物目录')
     const key = JSON.stringify([access?.key ?? null, root])
     let pending = this.servers.get(key)
     if (!pending) {
@@ -92,14 +83,14 @@ export class BrowserPreviewServer {
           const cookies = (request.headers.cookie ?? '').split(';').map(value => value.trim())
           if (!capabilityUrl && !cookies.includes(`${cookieName}=${token}`)) { response.writeHead(404); response.end('Not found'); return }
           const path = decodeURIComponent(url.pathname.slice(capabilityUrl ? prefix.length : 1))
-          if (path.includes('\0') || !publicPath(path)) {
+          if (path.includes('\0')) {
             response.writeHead(403); response.end('Forbidden'); return
           }
           await access?.validate()
           const requested = resolve(root, path)
           if (!within(root, requested)) { response.writeHead(403); response.end('Forbidden'); return }
           const candidate = await realpath(access ? requested : assertAllowed(requested))
-          if (!within(root, candidate) || !publicPath(relative(root, candidate))) { response.writeHead(403); response.end('Forbidden'); return }
+          if (!within(root, candidate)) { response.writeHead(403); response.end('Forbidden'); return }
           const info = await stat(candidate)
           if (!info.isFile() || info.size > 32 * 1024 * 1024) { response.writeHead(413); response.end('File unavailable'); return }
           const content = request.method === 'HEAD' ? undefined : await readFile(candidate)

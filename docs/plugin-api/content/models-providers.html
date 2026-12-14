@@ -130,7 +130,7 @@
     <tr>
       <td>能力开关（4 项）</td>
       <td>默认 / 开启 / 关闭</td>
-      <td>覆盖 <code>vision</code>（图片输入）、<code>thinking</code>（思考模式）、<code>toolCalling</code>（工具调用）与 <code>streamUsage</code>（流式用量统计）。关闭 <code>toolCalling</code> 后不再向该模型下发工具定义；关闭 <code>streamUsage</code> 可兼容拒收 <code>stream_options</code> 的代理。</td>
+      <td>覆盖 <code>vision</code>（图片输入）、<code>thinking</code>（思考模式）、<code>toolCalling</code>（工具调用）与 <code>streamUsage</code>（流式用量统计）。流式用量默认请求开启，已知不兼容或拒绝 <code>stream_options</code> 的代理会回退，也可手动关闭。关闭 <code>toolCalling</code> 后不再向该模型下发工具定义。</td>
     </tr>
     <tr>
       <td>上下文窗口</td>

@@ -17,7 +17,7 @@
   width: 52px;
   height: 52px;
 }
-.attachment-strip__item.is-referenced .attach-chip__image-btn { opacity: 0.42; }
+.attachment-strip__item.is-referenced .attach-chip__image-btn { opacity: 0.25; }
 .attachment-strip__item.is-referenced .attach-chip__image-btn:hover { opacity: 0.8; }
 .mention-chip__thumbnail,
 .mention-chip__image {

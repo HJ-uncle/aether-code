@@ -1225,13 +1225,13 @@ function ChatCapabilitiesGroup({
       </SettingsRow>
       <SettingsRow
         label="流式用量统计"
-        description="OpenAI 兼容接口流式返回时是否请求 usage；若代理拒绝 stream_options 可设为关闭。"
+        description="OpenAI 兼容接口默认请求流式 usage；已知不兼容或拒绝 stream_options 的代理会回退，也可手动关闭。"
       >
         <div role="group" aria-label="流式用量统计">
           <Segmented
             disabled={saving}
             options={[
-              { value: 'default', label: '默认' },
+              { value: 'default', label: '默认开启' },
               { value: 'on', label: '开启' },
               { value: 'off', label: '关闭' }
             ]}

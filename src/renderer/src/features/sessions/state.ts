@@ -28,6 +28,8 @@ export interface SessionTaskActivity {
   updatedAt: number
   pendingAsk: number
   pendingPermission: number
+  /** Auto-resuming source-guard waits; absent on legacy persisted rows means 0. */
+  pendingSourceWait?: number
   execution?: RootRunActivity
 }
 export interface SessionResources {

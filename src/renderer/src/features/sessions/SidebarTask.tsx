@@ -32,6 +32,8 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
   const statusLabel = unread ? '已完成，未查看' : status.label
   const statusText: Record<string, string> = {
     permission: status.label, question: status.label,
+    // Auto-resuming source guard: name the wait instead of an empty slot.
+    waiting: status.label,
     error: '失败', interrupted: '已中断', disconnected: '连接中断', stopped: '已停止'
   }
   const label = SESSION_TASK_COLORS.find(item => item.color === task.labelColor)?.label

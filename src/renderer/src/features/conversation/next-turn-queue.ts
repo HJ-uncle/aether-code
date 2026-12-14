@@ -189,13 +189,31 @@ export function useSessionNextTurnQueue(taskId: string | null, source: number, r
     pendingCount: currentRead?.state.entries.filter(entry => entry.phase === 'pending' && !entry.envelope.recovery).length ?? 0 }
 }
 /** Reads any session's queue, not just the currently rendered conversation. */
-export async function assertSessionNextTurnQueueIdle(taskId: string | null, source: number): Promise<void> {
-  if (!taskId) return
+export async function readSessionNextTurnQueue(taskId: string, source: number): Promise<NextTurnQueueState> {
   assertEngineSource(source)
   const response = await window.aether.workQueue.invoke({ taskId, expectedEngine: getExpectedEngine(), action: { kind: 'read' } })
   assertEngineSource(source)
-  if (!response.ok) throw new Error(response.message || '无法确认下一轮消息，请稍后重试。')
-  if (response.value.state.entries.some(entry => entry.phase !== 'terminal')) {
+  if (!response.ok) throw new Error(response.message || '无法读取下一轮消息队列。')
+  assertQueueState(response.value.state, response.value.state.scope)
+  if (response.value.state.scope.taskId !== taskId) throw new Error('队列回执属于另一个任务')
+  return response.value.state
+}
+
+export function queuedTurnOutputRequests(state: NextTurnQueueState | null) {
+  return (state?.entries ?? []).flatMap(entry =>
+    (entry.phase === 'accepted' || entry.phase === 'terminal') && entry.submittedAt !== undefined
+      ? [{ runId: entry.receipt.runId, turnId: entry.receipt.turnId, submittedAt: entry.submittedAt }] : []
+  )
+}
+
+export async function readQueuedTurnOutputRequests(taskId: string, source: number) {
+  return queuedTurnOutputRequests(await readSessionNextTurnQueue(taskId, source))
+}
+
+/** Reads any session's queue, not just the currently rendered conversation. */
+export async function assertSessionNextTurnQueueIdle(taskId: string | null, source: number): Promise<void> {
+  if (!taskId) return
+  if ((await readSessionNextTurnQueue(taskId, source)).entries.some(entry => entry.phase !== 'terminal')) {
     throw new Error('请先处理或移除待发送、正在核对的下一轮消息，再切换工作区。')
   }
 }

@@ -51,7 +51,10 @@
 
 <h3 id="why-source-change">为什么需要源码变更保护</h3>
 <p>当你让 AI 改写代码的同时，自己也在外部编辑器保存了同一文件，或在终端执行了 <code>git checkout</code>、<code>git pull</code>、代码格式化工具，若 AI 直接按旧上下文落盘，就会静默覆盖你刚做好的修改。</p>
-<p>源码变更保护协议正是为此设置的防覆盖底线。它<strong>独立于任何会话安全模式</strong>——即便当前会话切到 <code>full-access</code>（见 <a href="config-security.html#security-modes">三档会话安全模式</a>），只要检测到磁盘源码已被外部改写，协议仍会强制拦截并弹窗确认。</p>
+<ul>
+  <li><strong>默认关闭</strong>（设置 → 高级 → 安全 → 源码变更保护）：允许多个会话并行修改同目录文件；单文件写入仍校验 <code>expectedHash</code>，冲突直接返回 <code>WRITE_VERSION_CONFLICT</code> 由 Agent 重读最新代码后重试（单文件每轮最多连续重试 <strong>5</strong> 次，超出后返回 <code>WRITE_VERSION_CONFLICT_EXHAUSTED</code>）。</li>
+  <li><strong>开启后</strong>：独立于会话安全模式——即便切到 <code>full-access</code>（见 <a href="config-security.html#security-modes">三档会话安全模式</a>），检测到磁盘源码被外部改写时仍会等待同目录其他任务结束或弹窗确认。</li>
+</ul>
 
 <h3 id="source-change-workflow">快照校验与终态复验流程</h3>
 <ol>
@@ -60,6 +63,7 @@
   <li><strong>弹出冲突确认卡片</strong>：对话输入栏上方弹出确认卡片，列出被外部改写的文件范围，等待你决定如何处置；</li>
   <li><strong>落盘前终态复验</strong>：即便选择「跳过」，最终写入磁盘前仍会再校验一次终态哈希，防止确认到落盘之间产生新的竞态覆盖。</li>
 </ol>
+<p><strong>同目录写入等待会自动继续</strong>：若冲突来源是同一目录里另一个会话或后台命令正在执行，确认卡片会改为「源码保护」等待态，列出占用方并自动轮询；对方结束后自动复核并继续，无需你操作。此时会话页签与侧栏显示时钟图标的「源码保护」状态，而不是「待授权」；只有真正需要你决策的冲突确认才计入待授权。</p>
 
 <h3 id="source-change-actions">冲突确认卡片的 4 个操作按钮</h3>
 <table>

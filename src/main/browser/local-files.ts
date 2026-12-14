@@ -28,7 +28,7 @@ function within(root: string, target: string): boolean {
   return name === '' || !isAbsolute(name) && name !== '..' && !name.startsWith(`..${sep}`)
 }
 function publicPath(value: string): boolean {
-  return !value.includes('\0') && !value.includes(':') && value.split(/[\\/]/).every(part => part !== '..' && !part.startsWith('.'))
+  return !value.includes('\0') && !value.includes(':') && value.split(/[\\/]/).every(part => part !== '..')
 }
 export function localPath(input: string): string {
   const url = new URL(input.trim())
@@ -84,7 +84,7 @@ export class BrowserLocalFiles {
     const info = await inspectLocalFile(target)
     if (this.disposed) throw new Error('本地文件预览已关闭')
     if (info.kind !== 'html') return { info }
-    if (!publicPath(basename(target))) throw new Error('本地网页名称不支持隐藏文件')
+    if (!publicPath(basename(target))) throw new Error('本地网页名称无效')
     const origin = `${SCHEME}://${randomBytes(24).toString('hex')}`
     const hash = isLocalFileUrl(localBrowserInput(input) ?? '') ? new URL(localBrowserInput(input)!).hash : ''
     const grant: LocalBrowserGrant = { root: dirname(target), origin, url: `${origin}/${encodeURIComponent(basename(target))}${hash}`, userSelected: true }

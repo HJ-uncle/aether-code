@@ -5,7 +5,8 @@ export interface AutomationDraft {
   name: string
   message: string
   description: string
-  repeat: 'interval' | 'daily' | 'weekdays' | 'weekly' | 'legacy'
+  repeat: 'once' | 'interval' | 'daily' | 'weekdays' | 'weekly' | 'legacy'
+  runAt: number
   everyMinutes: string
   anchorAt: number
   localTime: string
@@ -51,10 +52,11 @@ export function createAutomationDraft(options: { job?: AutomationJob; sessionId?
   const target = job?.configuration?.target
   return {
     name: job?.name ?? '', message: job?.message ?? '', description: job?.description ?? '',
-    repeat: schedule?.kind === 'interval' ? 'interval' : schedule?.kind === 'calendar'
+    repeat: schedule?.kind === 'once' ? 'once' : schedule?.kind === 'interval' ? 'interval' : schedule?.kind === 'calendar'
       ? !schedule.daysOfWeek?.length || schedule.daysOfWeek.length === 7 ? 'daily'
         : schedule.daysOfWeek.length === 5 && [1, 2, 3, 4, 5].every(day => schedule.daysOfWeek!.includes(day)) ? 'weekdays' : 'weekly'
       : job || !capabilities ? 'legacy' : 'daily',
+    runAt: schedule?.kind === 'once' ? schedule.runAt : Math.floor(((options.now ?? Date.now()) + 10 * 60000) / 60000) * 60000,
     everyMinutes: String(schedule?.kind === 'interval' ? schedule.everyMinutes : 60),
     anchorAt: schedule?.kind === 'interval' ? schedule.anchorAt : Math.floor((options.now ?? Date.now()) / 60000) * 60000,
     localTime: schedule?.kind === 'calendar' ? schedule.localTime : '09:00',
@@ -80,6 +82,10 @@ export function scheduleFromDraft(draft: AutomationDraft): CronSchedule {
     return { kind: 'interval', everyMinutes: minutes, anchorAt: draft.anchorAt }
   }
   try { new Intl.DateTimeFormat('zh-CN', { timeZone: draft.timeZone }).format(0) } catch { throw new Error('请输入有效的 IANA 时区，例如 Asia/Shanghai。') }
+  if (draft.repeat === 'once') {
+    if (!Number.isSafeInteger(draft.runAt) || draft.runAt < 0 || draft.runAt > 8640000000000000 || draft.runAt % 60000 !== 0) throw new Error('请选择有效的执行日期与时间（精确到分钟）。')
+    return { kind: 'once', runAt: draft.runAt, timeZone: draft.timeZone }
+  }
   if (draft.repeat === 'legacy') {
     if (!draft.expression.trim()) throw new Error('请输入时间表达式。')
     return { kind: 'legacy', expression: draft.expression.trim(), timeZone: draft.timeZone }
@@ -128,6 +134,7 @@ export function automationWriteBody(draft: AutomationDraft, capabilities: CronCa
 export function scheduleLabel(job: Pick<AutomationJob, 'configuration' | 'cronExpr'>): string {
   const schedule = job.configuration?.schedule
   if (!schedule) return job.cronExpr || '规则不可用'
+  if (schedule.kind === 'once') return `运行一次 · ${new Date(schedule.runAt).toLocaleString('zh-CN', { timeZone: schedule.timeZone, hour12: false })} · ${schedule.timeZone}`
   if (schedule.kind === 'interval') return `每 ${schedule.everyMinutes} 分钟`
   if (schedule.kind === 'legacy') return `${schedule.expression} · ${schedule.timeZone}`
   const days = schedule.daysOfWeek

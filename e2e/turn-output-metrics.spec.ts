@@ -404,6 +404,22 @@ test('a recovered snapshot is a baseline, not a timed first frame or a throughpu
   expect(recorder.presentation(current, stored)).toEqual({ averageTokensPerSecond: 30 })
 })
 
+test('repeated recovery with unchanged prose preserves samples from the attached stream', async () => {
+  const storage = new MemoryTurnOutputStorage()
+  const recorder = new TurnOutputMetricsRecorder(storage)
+  const root = run('turn')
+  const current = identity(root.turnId)
+  const received = (content: string): ChatMessage => ({ ...message(content), runId: root.runId })
+  recorder.restoreProjection('source', [root], [received('已有正文')], root.runId)
+  recorder.observeFrame(current, [received('已有正文第一段')], 100)
+  recorder.observeFrame(current, [received('已有正文第一段第二段')], 200)
+  recorder.restoreProjection('source', [root], [received('已有正文第一段第二段')], root.runId)
+  recorder.restoreProjection('source', [{ ...root, status: 'cancelled' }], [received('已有正文第一段第二段')], undefined, root.runId)
+  expect(await recorder.read(current)).toMatchObject({
+    sampleTokens: Math.ceil(estimateVisibleTokens('第二段')), sampleDurationMs: 100
+  })
+})
+
 test('binds an unobserved recovered run and measures only subsequently received prose', async () => {
   const storage = new MemoryTurnOutputStorage()
   const recorder = new TurnOutputMetricsRecorder(storage)
@@ -494,9 +510,70 @@ test('queue submission uses its wall-clock send time and repeated binding retain
   expect(storage.puts[1]).toMatchObject({ firstOutputMs, sampleTokens: Math.ceil(estimateVisibleTokens('续写后续')) })
   expect(storage.puts[1]?.sampleDurationMs).toBeCloseTo(200, 8)
   expect(recorder.bind('', root, { submittedAt })).toBe(true)
-  expect(recorder.presentation(identityForLocal, await recorder.read(identityForLocal))).toEqual({
-    firstOutputMs, averageTokensPerSecond: Math.ceil(estimateVisibleTokens('续写后续')) * 1000 / 200
+  expect(recorder.presentation(identityForLocal, await recorder.read(identityForLocal))).toMatchObject({ firstOutputMs })
+  expect(recorder.presentation(identityForLocal, await recorder.read(identityForLocal)).averageTokensPerSecond)
+    .toBeCloseTo(Math.ceil(estimateVisibleTokens('续写后续')) * 1000 / 200, 8)
+})
+
+test('a queued recovery with restored prose measures only its next observed stream frame', async () => {
+  const storage = new MemoryTurnOutputStorage()
+  const recorder = new TurnOutputMetricsRecorder(storage)
+  const root = run('turn')
+  const current = identity(root.turnId)
+  const received = (content: string): ChatMessage => ({ ...message(content), runId: root.runId })
+  const submittedAt = Date.now() - 60
+  const requestStartedAt = performance.now()
+  expect(recorder.bind('source', root, { submittedAt })).toBe(true)
+  recorder.restoreProjection('source', [root], [received('快照已有正文')], root.runId)
+  expect(recorder.presentation(current, undefined).firstOutputMs).toBeUndefined()
+  recorder.observeFrame(current, [received('快照已有正文流式第一段')], requestStartedAt + 40)
+  expect(recorder.presentation(current, undefined).firstOutputMs).toBeCloseTo(100, -1)
+  recorder.observeFrame(current, [received('快照已有正文流式第一段第二段')], requestStartedAt + 140)
+  recorder.finish(current)
+  expect(await recorder.read(current)).toMatchObject({
+    firstOutputMs: expect.any(Number),
+    sampleTokens: Math.ceil(estimateVisibleTokens('第二段')),
+    sampleDurationMs: 100
   })
+})
+
+test('a late queue receipt measures an observed stream frame without inventing one from recovery', async () => {
+  const storage = new MemoryTurnOutputStorage()
+  const recorder = new TurnOutputMetricsRecorder(storage)
+  const root = run('turn')
+  const current = identity(root.turnId)
+  const received = (content: string): ChatMessage => ({ ...message(content), runId: root.runId })
+  const submittedAt = Date.now() - 60
+  const requestStartedAt = performance.now()
+  recorder.restoreProjection('source', [root], [], root.runId)
+  recorder.observeFrame(current, [received('流式第一段')], requestStartedAt + 40)
+  expect(recorder.bind('source', root, { submittedAt })).toBe(true)
+  expect(recorder.presentation(current, undefined).firstOutputMs).toBeCloseTo(100, -1)
+  recorder.observeFrame(current, [received('流式第一段第二段')], requestStartedAt + 140)
+  recorder.finish(current)
+  expect(await recorder.read(current)).toMatchObject({
+    firstOutputMs: expect.any(Number), sampleTokens: Math.ceil(estimateVisibleTokens('第二段')), sampleDurationMs: 100
+  })
+})
+
+test('a queue receipt after several stream frames uses the first frame arrival time', async () => {
+  const storage = new MemoryTurnOutputStorage()
+  const recorder = new TurnOutputMetricsRecorder(storage)
+  const root = run('turn')
+  const current = identity(root.turnId)
+  const received = (content: string): ChatMessage => ({ ...message(content), runId: root.runId })
+  const requestStartedAt = performance.now()
+  recorder.restoreProjection('source', [root], [], root.runId)
+  recorder.observeFrame(current, [received('流式第一段')], requestStartedAt + 40)
+  recorder.observeFrame(current, [received('流式第一段第二段')], requestStartedAt + 140)
+  recorder.bind('source', root, { submittedAt: Date.now() - 60 })
+  expect(recorder.presentation(current, undefined).firstOutputMs).toBeCloseTo(100, -1)
+  recorder.observeFrame(current, [received('流式第一段第二段第三段')], requestStartedAt + 240)
+  recorder.finish(current)
+  const stored = await recorder.read(current)
+  expect(stored?.firstOutputMs).toBeCloseTo(100, -1)
+  expect(stored).toMatchObject({ sampleTokens: Math.ceil(estimateVisibleTokens('第二段第三段')) })
+  expect(stored?.sampleDurationMs).toBeCloseTo(200, 8)
 })
 
 test('the local engine empty source retains direct-send measurement', async () => {

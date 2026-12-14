@@ -30,7 +30,8 @@ const continuations = new Map<string, { receipt: Record<string, unknown>; run: R
 let activeRun: RootRun | undefined, activeStream: ServerResponse | undefined, activeSequence = 0
 let liveFrames: ChatSsePayload[] = [], queueCase = false, recoveryCase = false
 let queueInitialGate: Promise<void> | undefined, queueContentStarted = Promise.resolve()
-let releaseQueueContent = (): void => {}
+let queueContentAttached = Promise.resolve(), queueContentStreamStarted = false
+let releaseQueueContent = (): void => {}, releaseQueueContentAttached = (): void => {}
 const recoverySnapshots: string[] = [], recoveryStreams: string[] = [], queueReceiptReads: string[] = []
 queueContentStarted = new Promise<void>(resolve => { releaseQueueContent = resolve })
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
@@ -268,7 +269,14 @@ const server = createServer((request, response) => { void (async () => {
         })
       } else if (recoveryCase) {
         void streamLiveContent(['恢复后第一段。', '恢复后第二段。', '恢复后第三段。'])
-      } else void queueContentStarted.then(() => streamLiveContent(['队列第一段。', '队列第二段。', '队列第三段。']))
+      } else if (!queueContentStreamStarted) {
+        // A reload may open a second recovery GET while the first content task
+        // is still pending. The fixture owns one run, not one producer per GET.
+        queueContentStreamStarted = true
+        void queueContentStarted.then(() => queueContentAttached).then(() =>
+          streamLiveContent(['队列第一段。', '队列第二段。', '队列第三段。'])
+        )
+      }
       return
     }
     response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n')
@@ -381,7 +389,9 @@ test.beforeEach(async () => {
   activeSequence = 0
   liveFrames = []
   queueInitialGate = undefined
+  queueContentStreamStarted = false
   queueContentStarted = new Promise<void>(resolve => { releaseQueueContent = resolve })
+  queueContentAttached = new Promise<void>(resolve => { releaseQueueContentAttached = resolve })
 })
 
 test.beforeAll(async () => {
@@ -452,7 +462,8 @@ test('shows live estimated token speed, restores engine metrics without cache, a
   finalFrameGate = new Promise<void>(resolve => { releaseFinal = resolve })
   try {
     await startTask('第一次')
-    await expect(speed()).toHaveText('— Token/秒')
+    await expect(trigger()).toBeVisible()
+    await expect(speed()).toHaveCount(0)
     await expect(trigger().locator('.turn-usage__tokens')).toHaveCount(0)
     await trigger().click()
     await expect(page.getByText('总 Token 未报告', { exact: true })).toBeVisible()
@@ -465,8 +476,8 @@ test('shows live estimated token speed, restores engine metrics without cache, a
     await expect(trigger().locator('.turn-usage__tokens')).toHaveCount(0)
     releaseUsage()
     await expect(trigger().locator('.turn-usage__value')).toHaveText('16')
-    await expect(trigger().locator('.turn-usage__tokens + .turn-usage__time + .turn-usage__speed')).toBeVisible()
-    await expect(speed()).toHaveText('— Token/秒')
+    await expect(trigger().locator('.turn-usage__time')).toBeVisible()
+    await expect(speed()).toHaveCount(0)
   } finally {
     releaseFirst()
     releaseUsage()
@@ -558,7 +569,7 @@ test('queued automatic admission binds first wait and samples its own run', asyn
   await expect.poll(() => queueReceiptReads.length).toBeGreaterThan(0)
   const [requestKey, accepted] = [...admissions.entries()][0]
   const queuedRunId = accepted.run.runId
-  const manualRunId = session.roots.find(run => run.runId !== queuedRunId)?.runId
+  const manualRunId = session.roots.at(-2)?.runId
   expect(manualRunId).toBeTruthy()
   const queuePanel = conversation().getByRole('region', { name: '下一轮消息队列', exact: true })
   const queueSummary = queuePanel.locator('.work-next-turn__summary')
@@ -572,11 +583,15 @@ test('queued automatic admission binds first wait and samples its own run', asyn
   // This is a real renderer reload: the queue receipt, not the direct-send clock,
   // must bind the accepted run before recovery attaches its GET stream.
   await page.reload()
+  await expect.poll(() => recoveryStreams).toContain(`${accepted.run.attemptId}:2`)
+  releaseQueueContentAttached()
   await expect(conversation()).toContainText('队列第三段。')
+  expect(session.history.find(row => row.id === accepted.run.assistantMessageId)?.content)
+    .toBe('队列第一段。队列第二段。队列第三段。')
   await expect.poll(() => submissions.filter(item => item.runId === queuedRunId).length).toBe(1)
   expect(submissions.find(item => item.runId === queuedRunId)?.metrics).toMatchObject({ firstOutputMs: expect.any(Number) })
   expect(submissions.filter(item => item.runId === manualRunId).at(-1)?.metrics).toHaveProperty('sampleTokens')
-  expect(session.roots.map(run => run.runId)).toEqual([manualRunId, queuedRunId])
+  expect(session.roots.slice(-2).map(run => run.runId)).toEqual([manualRunId, queuedRunId])
   await expect.poll(() => recoveryStreams).toContain(`${accepted.run.attemptId}:2`)
 
   // Reload preserves an accepted draft until its send outcome is reconciled.
@@ -591,8 +606,9 @@ test('queued automatic admission binds first wait and samples its own run', asyn
   expect(queued!.firstOutputMs).toBeGreaterThanOrEqual(0)
   expect(queued!.sampleTokens).toBeGreaterThan(0)
   await conversation().locator('.input-composer .input-composer__continue').click()
-  await expect.poll(() => continuations.size).toBe(1)
-  expect([...continuations.values()][0].receipt).toMatchObject({ rootRunId: queuedRunId,
+  await expect.poll(() => [...continuations.values()].some(item => item.run.runId === queuedRunId)).toBe(true)
+  const continuedAdmission = [...continuations.values()].find(item => item.run.runId === queuedRunId)!
+  expect(continuedAdmission.receipt).toMatchObject({ rootRunId: queuedRunId,
     previousAttemptId: accepted.run.attemptId, attemptId: `${accepted.run.attemptId}-continued` })
   await expect(conversation()).toContainText('续跑第三段。')
   await expect.poll(() => submissions.filter(item => item.runId === queuedRunId).length).toBe(3)
@@ -600,7 +616,7 @@ test('queued automatic admission binds first wait and samples its own run', asyn
   expect(continued?.firstOutputMs).toBe(queued!.firstOutputMs)
   expect(continued!.sampleTokens).toBeGreaterThan(queued!.sampleTokens!)
   expect(continued!.sampleDurationMs).toBeGreaterThan(queued!.sampleDurationMs!)
-  await expect.poll(() => recoveryStreams).toContain(`${accepted.run.attemptId}-continued:1`)
+  await expect.poll(() => recoveryStreams).toContain(`${continuedAdmission.run.attemptId}:1`)
 })
 
 test('recovered streaming does not backfill first wait and continuation keeps accumulating', async () => {
@@ -627,8 +643,8 @@ test('recovered streaming does not backfill first wait and continuation keeps ac
   expect(recovered?.sampleTokens).toBeGreaterThan(0)
   expect(recovered?.sampleDurationMs).toBeGreaterThan(0)
   await conversation().locator('.input-composer .input-composer__continue').click()
-  await expect.poll(() => continuations.size).toBe(1)
-  const accepted = [...continuations.values()][0]
+  await expect.poll(() => [...continuations.values()].some(item => item.run.runId === runId)).toBe(true)
+  const accepted = [...continuations.values()].find(item => item.run.runId === runId)!
   expect(accepted.receipt).toMatchObject({ rootRunId: runId, previousAttemptId: attemptId,
     attemptId: `${attemptId}-continued` })
   await expect(conversation()).toContainText('续跑第三段。')

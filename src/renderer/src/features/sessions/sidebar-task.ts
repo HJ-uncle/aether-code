@@ -51,7 +51,9 @@ export function projectSidebarStatus(tasks: readonly SessionTask[], ready: boole
     if (previous) previous.count++
     else counts.set(key, { status, count: 1 })
   }
-  const priority = ['permission', 'question', 'disconnected', 'running', 'error', 'interrupted', 'unread']
+  // 'waiting' is the auto-resuming source guard: it needs no user action, so
+  // it must not outrank real approvals or questions in the project summary.
+  const priority = ['permission', 'question', 'disconnected', 'running', 'waiting', 'error', 'interrupted', 'unread']
   const states = [...counts.values()].sort((a, b) => priority.indexOf(a.status.kind) - priority.indexOf(b.status.kind) || a.status.label.localeCompare(b.status.label, 'zh-CN'))
   if (!states.length) return undefined
   const detail = states.map(({ status, count }) => `${status.label} · ${count} 个会话`).join('；')

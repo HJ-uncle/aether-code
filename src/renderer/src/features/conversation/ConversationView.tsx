@@ -448,13 +448,17 @@ export function Conversation({
     }
     return items
   }, [task.archived, controller.messages, controller.pending])
+  const [dismissedPendingIds, setDismissedPendingIds] = useState<Set<string>>(() => new Set())
   const pendingEntries = useMemo(() => {
     const source = getEngineSource()
-    return dockedPending.map(item => ({
-      id: JSON.stringify([source, task.id, item.runId, item.requestId, item.toolCallId]),
-      item
-    }))
-  }, [dockedPending, task.id])
+    return dockedPending
+      .map(item => ({
+        id: JSON.stringify([source, task.id, item.runId, item.requestId, item.toolCallId]),
+        item
+      }))
+      .filter(entry => !dismissedPendingIds.has(entry.id))
+  }, [dockedPending, task.id, dismissedPendingIds])
+  const canCancelPending = task.status === 'stopped'
   const [selectedPendingId, setSelectedPendingId] = useState<string | null>(null)
   const [pendingCollapsed, setPendingCollapsed] = useState(false)
   const seenPendingIds = useRef<Set<string>>(new Set())
@@ -1399,6 +1403,15 @@ export function Conversation({
                         stopping={controller.stopping}
                         respond={respond}
                         assertPendingResponse={assertPendingResponse}
+                        onCancel={canCancelPending ? () => {
+                          pendingDrafts.delete(activePendingEntry.id)
+                          setDismissedPendingIds(previous => {
+                            if (previous.has(activePendingEntry.id)) return previous
+                            const next = new Set(previous)
+                            next.add(activePendingEntry.id)
+                            return next
+                          })
+                        } : undefined}
                         docked
                       />
                     ) : null
@@ -1676,6 +1689,7 @@ function SessionPending({
   stopping,
   respond,
   assertPendingResponse,
+  onCancel,
   docked = false
 }: {
   pending: PendingInteraction
@@ -1684,6 +1698,7 @@ function SessionPending({
   stopping: boolean
   respond: SessionController['respond']
   assertPendingResponse: SessionController['assertPendingResponse']
+  onCancel?: () => void
   docked?: boolean
 }): JSX.Element {
   const source = getEngineSource()
@@ -1754,6 +1769,10 @@ function SessionPending({
     if (isPermission || answers.some(answer => !answer)) return
     void reply(answers)
   }
+  const decline = (): void => {
+    if (isPermission) return
+    void reply(pending.groups.map(() => '用户拒绝回答'))
+  }
   return (
     <form
       className={`work-pending${isPermission ? ' work-pending--permission' : ' work-pending--question'}${docked ? ' work-pending--docked' : ''}`}
@@ -1768,6 +1787,8 @@ function SessionPending({
         onReply={(values, fullAccess) => { void reply(values, fullAccess) }} /> : (
         <QuestionCard pending={pending} values={values} freeText={freeText} blocked={blocked}
           submitting={submitting !== null} docked={docked}
+          onDecline={decline}
+          onCancel={onCancel}
           onSelect={(index, value, checked) => setValues(previous => previous.map((list, groupIndex) =>
             groupIndex !== index ? list : pending.groups[index].multiSelect
               ? checked ? [...list, value] : list.filter(item => item !== value)
