@@ -2,7 +2,7 @@ import { normalizeCommandJob, mergeCommandJob, commandToolState } from './comman
 import { retainConfirmedContext } from './context-input'
 import { mergeFileChanges } from './tool-file-changes'
 import { normalizeFinalResult } from '@shared/final-result'
-import { boundedToolResultJson, boundedToolResultText } from '@shared/tool-result-limit'
+import { boundedToolResultJson, boundedToolResultText, boundedToolResultTextKeepingImages } from '@shared/tool-result-limit'
 import { isImageReferenceMime, storedImageEditBase } from '@shared/model-kind'
 import { normalizePublishedChildReference } from './published-child-recovery'
 import { normalizeRootFollowupMessage } from './root-followup-message'
@@ -420,20 +420,23 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
   if (!raw || typeof raw !== 'object') return {}
   const record = raw as Record<string, unknown>
 
-  const readString = (...keys: string[]): string => {
+  const readField = (keys: string[], keepImages: boolean): string => {
     for (const key of keys) {
       const value = record[key]
-      if (typeof value === 'string' && value) return boundedToolResultText(value)
+      // 工具输出可能整体就是图片载荷；散文预算不能先把它截半，
+      // 否则展示层永远解不出可渲染的图片。
+      if (typeof value === 'string' && value) return keepImages ? boundedToolResultTextKeepingImages(value) : boundedToolResultText(value)
       if (value !== undefined && value !== null && typeof value === 'object') {
         return boundedToolResultJson(value)
       }
     }
     return ''
   }
+  const readString = (...keys: string[]): string => readField(keys, false)
 
   const metadata = record.metadata && typeof record.metadata === 'object' ? record.metadata as Record<string, unknown> : undefined
-  const output = readString('output', 'result', 'content', 'text', 'outputPreview')
-  const preview = typeof metadata?.outputPreview === 'string' ? boundedToolResultText(metadata.outputPreview) : ''
+  const output = readField(['output', 'result', 'content', 'text', 'outputPreview'], true)
+  const preview = typeof metadata?.outputPreview === 'string' ? boundedToolResultTextKeepingImages(metadata.outputPreview) : ''
   // Context compaction changes what the model reads, not the user's evidence.
   // Older SQLite records may have lost the original bytes; disclose that loss.
   const result = output.trim() === '[tool result cleared]'

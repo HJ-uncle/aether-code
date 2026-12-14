@@ -675,6 +675,7 @@ export function assertQueueState(
         'frozen',
         'reason',
         'receipt',
+        'submittedAt',
         'startedAt',
         'outcome'
       ],
@@ -700,6 +701,7 @@ export function assertQueueState(
         entry.receipt !== undefined ||
         entry.outcome !== undefined ||
         entry.startedAt !== undefined ||
+        entry.submittedAt !== undefined ||
         entry.reason !== undefined
       )
         fail('Pending entry cannot claim delivery')
@@ -713,6 +715,7 @@ export function assertQueueState(
     string(frozen.requestKey, 'request key')
     if (frozen.wireBody !== undefined) string(frozen.wireBody, 'frozen wire body', 2 * 1024 * 1024)
     string(frozen.bodyDigest, 'body digest', 64)
+    if (entry.submittedAt !== undefined) integer(entry.submittedAt, 'submission attempt time')
     integer(frozen.entryRevision, 'frozen entry revision', 1)
     if (frozen.entryRevision !== entry.revision || !/^[a-f0-9]{64}$/.test(frozen.bodyDigest))
       fail('Frozen submission revision/digest is invalid')
@@ -767,7 +770,7 @@ export function applyNextTurnQueueMutation(
   const next = structuredClone(state)
   const op = object(
     operation,
-    ['kind', 'id', 'envelope', 'entryRevision', 'at', 'beforeId', 'reason', 'frozen', 'receipt', 'startedAt', 'outcome', 'anchor', 'entries', 'replacements'],
+    ['kind', 'id', 'envelope', 'entryRevision', 'at', 'beforeId', 'reason', 'frozen', 'receipt', 'submittedAt', 'startedAt', 'outcome', 'anchor', 'entries', 'replacements'],
     'mutation'
   )
   oneOf(
@@ -885,7 +888,7 @@ export function applyNextTurnQueueMutation(
       if (!entry || entry.phase !== 'dispatching' || !(entry.envelope.imageEditBase || entry.envelope.mediaTurnOverrides || entry.envelope.directMedia ||
         entry.envelope.recovery?.mediaTurnOverridesVersion || entry.envelope.recovery?.directMediaVersion || entry.envelope.attachments.some(file => file.material)))
         throw new NextTurnQueueError('CONFLICT', 'Only an unsent bottom-image, media parameter or material claim can return to pending')
-      const { frozen: _frozen, reason: _reason, ...unclaimed } = entry
+      const { frozen: _frozen, reason: _reason, submittedAt: _submittedAt, ...unclaimed } = entry
       next.entries = next.entries.map(item => item.id === entry.id
         ? { ...unclaimed, phase: 'pending', updatedAt: Math.max(entry.updatedAt, operation.at) } : item)
       next.paused = true
@@ -894,25 +897,30 @@ export function applyNextTurnQueueMutation(
     }
     case 'admission-unknown': {
       string(operation.reason, 'unknown reason', 1024)
+      if (operation.submittedAt !== undefined) integer(operation.submittedAt, 'submission attempt time')
       integer(operation.at, 'unknown time')
       const entry = next.entries.find(item => item.id === operation.id)
       if (!entry || (entry.phase !== 'dispatching' && entry.phase !== 'admission-unknown'))
         throw new NextTurnQueueError('CONFLICT', 'Only an unconfirmed admission can become unknown')
       next.entries = next.entries.map(item => item.id === entry.id
-        ? { ...entry, phase: 'admission-unknown', reason: operation.reason, updatedAt: Math.max(entry.updatedAt, operation.at) }
+        ? { ...entry, phase: 'admission-unknown', reason: operation.reason,
+            ...(operation.submittedAt === undefined ? {} : { submittedAt: operation.submittedAt }),
+            updatedAt: Math.max(entry.updatedAt, operation.at) }
         : item)
       if (!entry.envelope.recovery) { next.paused = true; next.pauseReason = operation.reason }
       break
     }
     case 'accepted': {
       integer(operation.at, 'acceptance time')
+      if (operation.submittedAt !== undefined) integer(operation.submittedAt, 'submission attempt time')
       if (operation.startedAt !== undefined) integer(operation.startedAt, 'confirmed execution start', 1)
       const entry = next.entries.find(item => item.id === operation.id)
       if (!entry || (entry.phase !== 'dispatching' && entry.phase !== 'admission-unknown'))
         throw new NextTurnQueueError('CONFLICT', 'Only an unconfirmed admission can be accepted')
       next.entries = next.entries.map(item => item.id === entry.id
-        ? { id: entry.id, revision: entry.revision, createdAt: entry.createdAt, updatedAt: Math.max(entry.updatedAt, operation.at),
-            envelope: entry.envelope, phase: 'accepted', frozen: entry.frozen, receipt: structuredClone(operation.receipt),
+        ? { ...entry, phase: 'accepted', updatedAt: Math.max(entry.updatedAt, operation.at),
+            receipt: structuredClone(operation.receipt),
+            ...(operation.submittedAt === undefined ? {} : { submittedAt: operation.submittedAt }),
             ...(operation.startedAt === undefined ? {} : { startedAt: operation.startedAt }) }
         : item)
       break

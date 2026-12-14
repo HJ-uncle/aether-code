@@ -24,6 +24,10 @@ export interface NavTurn {
   preview: string
 }
 
+/** 20 轮以内逐条铺开短横线（一眼能扫完），超过 20 轮才折叠成雷达面板。
+ * 阈值同时决定面板是否存在，改小会让一屏之内的对话过早藏进浮层。 */
+const RADAR_TURN_THRESHOLD = 20
+
 /** Short conversations expose each turn; long ones fold into a bounded list. */
 export function MessageNavRail({
   sessionId,
@@ -61,7 +65,7 @@ export function MessageNavRail({
   navigationKey?: string | number | null
   className?: string
 }): JSX.Element | null {
-  const radar = turns.length > 10
+  const radar = turns.length > RADAR_TURN_THRESHOLD
   const visible = turns.length >= 2
   const storageKey = `aether:navMarks:${sessionId}`
   const [marks, setMarks] = useState<Record<string, string>>(() => readMarks(storageKey))

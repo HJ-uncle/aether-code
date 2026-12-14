@@ -15,7 +15,8 @@ type Mode = 'work'
 const root = resolve(__dirname, '..'), fixtures = join(root, '.e2e-tmp')
 const sessionId = 'work-message-nav', model = 'message-nav-fixture'
 const token = 'disposable-message-navigation-token', workspaceRoot = '/remote/message-navigation'
-const count = 12, now = Date.now() - 180_000
+// 21 轮 = 阈值 20 的上一档，保证雷达面板流程仍被覆盖。
+const count = 21, now = Date.now() - 180_000
 const session = (_mode: Mode): string => sessionId
 const prompt = (index: number): string => `导航第 ${String(index + 1).padStart(2, '0')} 条：检查这一项。`
 const userId = (id: string, index: number): string => `${id}-user-${index}`
@@ -113,7 +114,7 @@ const scroller = (mode: Mode): Locator => surface(mode).locator('.work-conversat
 const row = (mode: Mode, index: number): Locator => nav(mode).locator(`[data-nav-index="${index}"]`)
 const turnId = (mode: Mode, index: number, targetSessionId = session(mode)): string => `message:${userId(targetSessionId, index)}`
 
-async function seed(mode: Mode, targetSessionId = session(mode), preserveReadHold = false): Promise<void> {
+async function seed(mode: Mode, targetSessionId = session(mode), preserveReadHold = false, variant: 'waves' | 'radar' = 'radar'): Promise<void> {
   releaseRead(undefined, preserveReadHold)
   await app!.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900) })
   await page.evaluate(({ key, id, model, workspaceRoot, now }) => {
@@ -123,7 +124,7 @@ async function seed(mode: Mode, targetSessionId = session(mode), preserveReadHol
   }, { key: storageKey, id: sessionId, model, workspaceRoot, now })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
   const expectedCount = runs.get(targetSessionId)!.length
-  await expect(nav(mode)).toHaveAttribute('data-variant', 'radar')
+  await expect(nav(mode)).toHaveAttribute('data-variant', variant)
   await expect(nav(mode).locator('[data-nav-index]')).toHaveCount(expectedCount)
   await expect(scroller(mode)).toContainText(`ANSWER_${expectedCount}`)
   await page.locator('html').evaluate(element => element.setAttribute('data-appearance', 'light'))
@@ -198,14 +199,16 @@ test.describe.serial('默认工作台消息导航', () => {
     await seed('work')
     await expect(scroller('work').locator('.work-conversation-turn')).toHaveCount(count)
     await expect(scroller('work').locator('.conversation-turn-window')).not.toHaveAttribute('data-virtualized', 'true')
-    // Canvas publication recovery shares the validated tail and fills the two
-    // older bodies in the background; it must not issue a second tail request.
-    await expect(scroller('work').locator('.work-message')).toHaveCount(24)
-    await expect(scroller('work')).toContainText('ANSWER_12：已检查。')
-    await expect.poll(() => reads.slice(beforeSeed).filter(read => read.sessionId === sessionId).map(read => read.anchor))
-      .toEqual([null, userId(sessionId, 0)])
-    expect(reads.slice(beforeSeed).filter(read => read.sessionId === sessionId))
-      .toEqual([{ sessionId, anchor: null, limit: 10 }, { sessionId, anchor: userId(sessionId, 0), limit: 10 }])
+    // 尾部先回来，Canvas 再按需补齐较早轮次的正文：允许逐个读旧轮次，
+    // 但尾次只能读一次，同一目标也不能重复读。
+    await expect(scroller('work')).toContainText(`ANSWER_${count}：已检查。`)
+    await expect.poll(() => reads.slice(beforeSeed).filter(read => read.sessionId === sessionId && read.anchor === null).length).toBe(1)
+    expect(reads.slice(beforeSeed).filter(read => read.sessionId === sessionId)[0]).toEqual({ sessionId, anchor: null, limit: 10 })
+    // 较早轮次的正文可以后续补齐，但每个轮次只能读一次。
+    await expect.poll(() => {
+      const anchors = reads.slice(beforeSeed).filter(read => read.sessionId === sessionId && read.anchor !== null).map(read => read.anchor)
+      return new Set(anchors).size === anchors.length
+    }).toBe(true)
     const cachedReadCount = reads.length
     await select('work', 7)
     for (const index of [6, 5, 4]) {
@@ -283,6 +286,30 @@ test.describe.serial('默认工作台消息导航', () => {
       releaseRead()
       histories.set(sessionId, originalHistory)
       runs.set(sessionId, originalRuns)
+    }
+  })
+
+  test('消息导航阈值：20 轮逐条铺开，21 轮才折叠成面板', async () => {
+    const originalRuns = runs.get(sessionId)!, originalHistory = histories.get(sessionId)!
+    try {
+      // 恰好 20 轮：仍是逐条横线，不发雷达浮层。
+      const twenty = originalRuns.slice(0, 20)
+      const twentyIds = new Set(twenty.map(run => run.turnId))
+      runs.set(sessionId, twenty)
+      histories.set(sessionId, originalHistory.filter(row => twentyIds.has(row.conversationId)))
+      await seed('work', sessionId, false, 'waves')
+      await expect(nav('work').getByRole('button', { name: '展开消息导航', exact: true })).toHaveCount(0)
+      await expect(nav('work').locator('[data-nav-index]')).toHaveCount(20)
+
+      // 回到 21 轮：越过阈值，折叠成雷达面板。
+      runs.set(sessionId, originalRuns)
+      histories.set(sessionId, originalHistory)
+      await seed('work', sessionId, false, 'radar')
+      await expect(nav('work').getByRole('button', { name: '展开消息导航', exact: true })).toHaveCount(1)
+    } finally {
+      releaseRead()
+      runs.set(sessionId, originalRuns)
+      histories.set(sessionId, originalHistory)
     }
   })
 

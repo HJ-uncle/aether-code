@@ -325,22 +325,29 @@ test('cancelled pending still requires its real decision and cannot use ordinary
   expect(messages.at(-1)?.pending).toMatchObject({ requestId: 'permission', status: 'pending' })
 })
 
-test('durable continue survives unknown ACK and restart; repeating source is observation, later source can continue again', async () => {
+test('durable continue persists submission time across restart and refreshes it on an exact absent retry', async () => {
   const parent = resolve(__dirname, '../.e2e-tmp/continuation-journal')
   await mkdir(parent, { recursive: true }); const directory = await mkdtemp(join(parent, 'case-'))
   let current = initial(), posts = 0, loseAck = true
+  const submissionTimes: { before: number; after: number }[] = []
   const accepted = new Map<string, ExactAdmission>()
   const gateway: QueueDispatchGateway = {
     capture: async () => ({ scope, generation: 'one' }), assertCurrent: () => {},
     context: async (): Promise<AdmissionContext> => ({ protocolVersion: 1, tenantId: scope.tenantId, sessionId: scope.taskId, namespace: scope.namespace,
       predecessor: { runId: current.runId, attemptId: current.attemptId!, version: current.version }, root: { ...current, attemptId: current.attemptId!, workspacePaths: ['D:/isolated'] }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 } }),
     envelope: async () => { const normal = envelope(); delete normal.recovery; normal.draft.text = 'Later user task'; return normal }, editDraft: original => original,
-    recoveryEnvelope: async (_scope, source) => envelope(source), prepare: async (_scope, source) => body(source.recovery as QueueContinuationTarget),
+    recoveryEnvelope: async (_scope, source) => envelope(source),
+    prepare: async (_scope, source) => {
+      await new Promise(resolve => setTimeout(resolve, 2))
+      return body(source.recovery as QueueContinuationTarget)
+    },
     submit: async (_scope, wire) => {
+      const before = Date.now()
       const request = JSON.parse(wire).continuation; posts++
       current = { ...resumed(), attemptId: `attempt-${posts + 1}`, version: current.version + 1 }
       accepted.set(request.requestKey, { status: 'accepted', root: { ...current, workspacePaths: ['D:/isolated'] },
         receipt: { runId: current.runId, attemptId: current.attemptId, turnId: current.turnId, userMessageId: current.userMessageId, assistantMessageId: current.assistantMessageId } })
+      submissionTimes.push({ before, after: Date.now() })
       if (loseAck) { loseAck = false; throw new Error('Lost response after durable acceptance') }
     }, receipt: async (_scope, entry) => accepted.get(entry.frozen.requestKey) ?? { status: 'absent' }
   }
@@ -348,10 +355,25 @@ test('durable continue survives unknown ACK and restart; repeating source is obs
   let dispatcher = create()
   try {
     const lost = await dispatcher.restart('task', target)
+    expect(lost.dispatchError).toBe('Lost response after durable acceptance')
     expect(lost.state.entries[0].phase).toBe('admission-unknown'); expect(posts).toBe(1)
+    expect(lost.state.entries[0].submittedAt).toBeGreaterThanOrEqual(submissionTimes[0].before)
+    expect(lost.state.entries[0].submittedAt).toBeLessThanOrEqual(submissionTimes[0].after)
+    expect(lost.state.entries[0].submittedAt).not.toBe(lost.state.entries[0].createdAt)
     await dispatcher.close(); dispatcher = create()
+    const restored = await dispatcher.read('task')
+    expect(restored.state.entries[0].phase).toBe('admission-unknown')
+    expect(restored.state.entries[0].submittedAt).toBe(lost.state.entries[0].submittedAt)
+    accepted.clear()
+    await new Promise(resolve => setTimeout(resolve, 2))
     const observed = await dispatcher.restart('task', target)
-    expect(posts).toBe(1); expect(observed.state.entries[0].phase).toBe('accepted')
+    expect(posts).toBe(2); expect(observed.state.entries[0].phase).toBe('accepted')
+    expect(observed.state.entries[0].submittedAt).toBeGreaterThanOrEqual(submissionTimes[1].before)
+    expect(observed.state.entries[0].submittedAt).toBeLessThanOrEqual(submissionTimes[1].after)
+    expect(observed.state.entries[0].submittedAt).not.toBe(lost.state.entries[0].submittedAt)
+    expect(observed.state.entries[0].submittedAt).not.toBe(observed.state.entries[0].createdAt)
+    expect(observed.state.entries[0].submittedAt).not.toBe(observed.state.entries[0].startedAt)
+    expect(observed.state.entries[0].startedAt).toBe(4)
     expect(continuationObserved(observed.state.entries[0], [{ ...replayMessages([{ id: 'user', role: 'user', content: 'x' }])[0], run: initial() }])).toBe(false)
     const receipt = accepted.values().next().value!
     if (receipt.status !== 'accepted') throw new Error('Expected accepted fixture')
@@ -360,10 +382,10 @@ test('durable continue survives unknown ACK and restart; repeating source is obs
     current = { ...current, status: 'cancelled', version: current.version + 1 }
     receipt.root = { ...current, workspacePaths: ['D:/isolated'] }
     await dispatcher.reconcile('task')
-    await dispatcher.restart('task', target); expect(posts).toBe(1)
+    await dispatcher.restart('task', target); expect(posts).toBe(2)
     const nextTarget = continuationTarget(current)!
     const next = await dispatcher.restart('task', nextTarget)
-    expect(posts).toBe(2); expect(next.state.entries).toHaveLength(3)
+    expect(posts).toBe(3); expect(next.state.entries).toHaveLength(3)
     expect(next.state.recoveryBarrier).toBeDefined()
     expect(next.state.entries.find(entry => entry.id === 'queued-next')?.phase).toBe('pending')
     expect(sessionTaskRestart('task', current, next, []).status).toBe('unavailable')

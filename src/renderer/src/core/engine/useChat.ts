@@ -286,7 +286,10 @@ export interface ChatSessionModelContext {
   compaction?: RootRunCompaction
 }
 
-export function useChat(options: { commandOwner?: 'work' } = {}): {
+export function useChat(options: {
+  commandOwner?: 'work'
+  turnOutputRequests?: readonly { runId: string; turnId: string; submittedAt: number }[]
+} = {}): {
   messages: ChatMessage[]
   /** Authoritative lifetime billing plus only usage added after the current snapshot. */
   sessionUsage: UsageTotal
@@ -682,6 +685,15 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
   const [idleRootDiscovery] = useState(createIdleRootDiscovery)
   const [historyMutationGuard] = useState(createHistoryMutationGuard)
   const [turnOutputRecorder] = useState(() => new TurnOutputMetricsRecorder())
+  const turnOutputRequestsRef = useRef(options.turnOutputRequests)
+  turnOutputRequestsRef.current = options.turnOutputRequests
+  useEffect(() => {
+    for (const request of options.turnOutputRequests ?? []) {
+      const run = rootRunsRef.current.get(request.runId)
+      if (run?.sessionId === viewSessionRef.current && run.turnId === request.turnId)
+        turnOutputRecorder.bind(getEngineStorageKey(), run, { submittedAt: request.submittedAt })
+    }
+  }, [options.turnOutputRequests, turnOutputRecorder])
   const forgetTurnOutputFrom = useCallback((sessionId: string, message: ChatMessage): void => {
     const target = [...rootRunsRef.current.values()].find(run => run.sessionId === sessionId &&
       (message.conversationId ? run.turnId === message.conversationId : run.runId === message.runId))
@@ -1308,10 +1320,14 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         const optimistic = { ...optimisticIdsRef.current }
         setMessages((prev) => scopeIsCurrent(eventScope) ? applyRootRun(prev, merged, optimistic) : prev, { merged, optimistic, eventScope })
         acknowledgeOutgoingSend(event.streamId, merged)
+        const queued = turnOutputRequestsRef.current?.find(request => request.runId === merged.runId && request.turnId === merged.turnId)
+        const continued = merged.status === 'running' && previous?.attemptId !== merged.attemptId
+        if (queued || continued)
+          turnOutputRecorder.bind(getEngineStorageKey(), merged, { submittedAt: queued?.submittedAt, continued })
         const identity = outputIdentityForRun(merged)
         if (merged.status === 'failed' || merged.status === 'cancelled' || merged.status === 'interrupted') {
           turnOutputRecorder.finish(identity)
-        } else if (merged.status === 'waiting' || previous && previous.attemptId !== merged.attemptId) {
+        } else if (merged.status === 'waiting') {
           turnOutputRecorder.pause(identity)
         }
         finishPublishedOutput(merged, messagesRef.current, receivedAt)
@@ -1748,13 +1764,15 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       setArchiveError(null)
       for (const job of snapshot.commandJobs ?? []) ingestCommandJob(job)
       for (const run of snapshot.subagentRuns ?? []) ingestSubagentRun(run)
+      const previousActiveRunId = activeRunIdRef.current ?? undefined
       rootRunsRef.current.clear()
       for (const run of snapshot.runs) rootRunsRef.current.set(run.runId, run)
       if (snapshot.run) rootRunsRef.current.set(snapshot.run.runId, snapshot.run)
       if (snapshot.executionRun) rootRunsRef.current.set(snapshot.executionRun.runId, snapshot.executionRun)
       const configuredRun = snapshot.executionRun ?? snapshot.run ?? [...snapshot.runs].filter(run => run.sessionId === sessionId).sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt)[0]
       setSessionModel({ source, sessionId, modelId: configuredRun?.modelId, runId: configuredRun?.runId, requestConfig: normalizeRootRunRequestConfig(configuredRun?.requestConfig), compaction: normalizeRootRunCompaction(configuredRun?.compaction) })
-      activeRunIdRef.current = configuredRun?.runId ?? null
+      const activeRun = snapshot.executionRun ?? snapshot.run
+      activeRunIdRef.current = activeRun && ['running', 'waiting'].includes(activeRun.status) ? activeRun.runId : null
       activeSessionRef.current = sessionId
       todoLedgerRef.current.reset()
       todoToolOwnersRef.current = sessionTodoToolOwners(restored.messages)
@@ -1766,7 +1784,11 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         if (tool.commandJob) ingestCommandJob(tool.commandJob)
       }
       const restoredMessages = attachCommandJobs(attachSubagentRuns(restored.messages, getSubagentRuns(sessionId), true), getCommandJobs(sessionId), sessionId)
-      turnOutputRecorder.restoreProjection(getEngineStorageKey(), rootRunsRef.current.values(), restoredMessages)
+      if (activeRun) {
+        const queued = turnOutputRequestsRef.current?.find(request => request.runId === activeRun.runId && request.turnId === activeRun.turnId)
+        if (queued) turnOutputRecorder.bind(getEngineStorageKey(), activeRun, { submittedAt: queued.submittedAt })
+      }
+      turnOutputRecorder.restoreProjection(getEngineStorageKey(), rootRunsRef.current.values(), restoredMessages, activeRunIdRef.current ?? undefined, previousActiveRunId)
       commitUsageAnchor(createSessionUsageAnchor(restoredMessages, snapshot.sessionUsage, snapshot.sessionSubagentUsage, snapshot.subagentRuns, snapshot.publishedUsage))
       commitMessages(restoredMessages)
       activatePublishedSnapshot(snapshot, source)

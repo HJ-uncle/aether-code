@@ -284,8 +284,8 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     </tr>
     <tr>
       <td><code class="code-wrap">ENABLE_LONG_TERM_MEMORY</code><br><code class="code-wrap">MEMORY_CONSOLIDATION_INTERVAL_HOURS</code><br><code class="code-wrap">MEMORY_DECAY_THRESHOLD</code></td>
-      <td><code>full: true</code><br><code>24</code> 小时 / <code>0.05</code></td>
-      <td>长期记忆总开关（需 <code>full</code> 运行档案，<code>cli-lite</code> 默认禁用）、巩固间隔与衰减阈值；开启后在「设置 → 高级 → 记忆」控制租户/会话开关。向量服务可配 <code class="code-wrap">EMBEDDING_BASE_URL</code> / <code>MODEL</code> / <code>API_KEY</code> / <code>DIMENSIONS</code>（1536）/ <code class="code-wrap">SEND_DIMENSIONS</code></td>
+      <td><code>true</code><br><code>24</code> 小时 / <code>0.05</code></td>
+      <td>长期记忆服务端总开关（默认开启，设为 <code>false</code> 可在服务端禁用）、巩固间隔与衰减阈值；租户与会话偏好默认关闭，在「设置 → 高级 → 记忆」或单会话「对话偏好」按需开启。向量服务可配 <code class="code-wrap">EMBEDDING_BASE_URL</code> / <code>MODEL</code> / <code>API_KEY</code> / <code>DIMENSIONS</code>（1536）/ <code class="code-wrap">SEND_DIMENSIONS</code></td>
     </tr>
     <tr>
       <td><code class="code-wrap">KNOWLEDGE_DATA_DIR</code><br><code class="code-wrap">KNOWLEDGE_OCR_LANGUAGE</code><br><code class="code-wrap">KNOWLEDGE_PDF_OCR_PAGES</code></td>

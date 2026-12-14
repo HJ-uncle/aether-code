@@ -12,6 +12,7 @@ import { CodeGraphSettingsView } from './CodeGraphSettingsView'
 import { FilesExcludeSettingsView } from './FilesExcludeSettingsView'
 import { SearchExcludeSettingsView } from './SearchExcludeSettingsView'
 import { ModelsSettingsView } from '../models/ModelsSettingsView'
+import type { SessionController } from '../sessions/session-presentation'
 import { SecurityView } from '../security/SecurityView'
 import { KeybindingsSettingsView } from './KeybindingsSettingsView'
 import { SkillsSettingsView } from './SkillsSettingsView'
@@ -206,7 +207,7 @@ const SECTION_GROUPS: { label: Section['group']; items: Section[] }[] = [
   { label: '高级', items: SECTIONS.filter((item) => item.group === '高级') }
 ]
 
-export function AppSettingsView(): JSX.Element {
+export function AppSettingsView({ controller }: { controller: SessionController }): JSX.Element {
   // Keep the address when switching tabs; closing Preferences discards the draft.
   useEffect(() => () => connectionEditor.clearDraft(), [])
   const extensionContext = useExtensionContext()
@@ -353,7 +354,7 @@ export function AppSettingsView(): JSX.Element {
           <h1 className="app-settings__title">{visibleSection.label}</h1>
           <p className="app-settings__subtitle">{visibleSection.description}</p>
         </header>
-        <SectionBody />
+        {selectedSectionId === 'models' ? <ModelsSettingsView controller={controller} /> : <SectionBody />}
       </main>
     </div>
   )

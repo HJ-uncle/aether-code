@@ -377,7 +377,7 @@
 
 <h2 id="runtime-profiles">运行档案（runtimeProfile）对比</h2>
 <p><code>runtimeProfile</code> 决定引擎启动时的默认存储后端与常驻维护服务组合。无论独立 CLI 还是桌面端内置宿主，均默认以 <code>cli-lite</code> 启动以减少本机内存与磁盘开销。</p>
-<p>如需在桌面端开启长期记忆、定时任务（Cron）或 SQLite 持久化，请在 <code>~/.aether/aether.json</code> 写入 <code>"runtimeProfile": "full"</code> 或设 <code>AETHER_RUNTIME_PROFILE=full</code>，再到「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。</p>
+<p>如需在桌面端开启定时任务（Cron）或 SQLite 持久化，请在 <code>~/.aether/aether.json</code> 写入 <code>"runtimeProfile": "full"</code> 或设 <code>AETHER_RUNTIME_PROFILE=full</code>，再到「设置 → 基础 → 引擎管理 → 当前连接 → 连接详情」点「重启引擎」生效。</p>
 
 <table>
   <thead>
@@ -400,8 +400,8 @@
     </tr>
     <tr>
       <td class="nowrap">长期记忆与定时调度</td>
-      <td>默认关闭长期记忆、Cron 调度、审计维护与历史维护四类后台常驻任务</td>
-      <td>默认开启上述四类后台常驻任务</td>
+      <td>默认开启长期记忆服务端能力（租户与会话偏好仍默认关闭）；默认关闭 Cron 调度、审计维护与历史维护三类后台常驻任务</td>
+      <td>默认开启长期记忆及上述三类后台常驻任务</td>
     </tr>
   </tbody>
 </table>

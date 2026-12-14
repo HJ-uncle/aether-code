@@ -1,6 +1,6 @@
 import { browserScreenshotOmission, parseBrowserSnapshot, type ToolBrowserSnapshot } from './browser-snapshot'
 import { rasterDataUrl, viewportScreenshot } from './tool-image'
-import { boundedToolResultJson, boundedToolResultText, TOOL_RESULT_TEXT_LIMIT } from '@shared/tool-result-limit'
+import { boundedToolResultJson, boundedToolResultText, TOOL_RESULT_IMAGE_CHAR_LIMIT, TOOL_RESULT_TEXT_LIMIT } from '@shared/tool-result-limit'
 
 export interface ToolResultImage {
   src: string
@@ -55,6 +55,8 @@ export interface ParsedToolResult {
   browserSnapshots?: ToolBrowserSnapshot[]
 }
 
+/** 尝试 JSON.parse 的硬上限；超过后仍走正则路径提取内联图片，避免巨型字符串解析撑爆渲染进程。 */
+const MEDIA_JSON_PARSE_LIMIT = 16 * 1024 * 1024
 const INVALID_IMAGE = '[图片数据无效或格式不支持]'
 const IMAGE_DATA_URL = /data:image\/[a-z0-9.+-]+(?:;[a-z0-9=.+-]+)*,[^\s"'<>\\)\]}]*/gi
 const IMAGE_DATA_FIELDS = new Set(['dataurl', 'data_url', 'url', 'image_url'])
@@ -75,6 +77,7 @@ export function parseToolResult(value: unknown): ParsedToolResult {
 
   const image = (dataUrl: string, label?: string, document?: ToolImageDocumentPage, fileVersion?: ToolResultImage['documentFileVersion']): string => {
     replacements++
+    if (dataUrl.length > TOOL_RESULT_IMAGE_CHAR_LIMIT) return '[图片超出大小上限，已省略]'
     const src = rasterDataUrl(dataUrl)
     if (!src) return INVALID_IMAGE
     // Identical slide pixels can belong to different pages. Their page identity
@@ -94,8 +97,9 @@ export function parseToolResult(value: unknown): ParsedToolResult {
     if (depth > 32) { replacements++; return '[结果嵌套过深，已省略]' }
     if (typeof item === 'string') {
       const trimmed = item.trim()
-      if (trimmed.length > TOOL_RESULT_TEXT_LIMIT) return boundedToolResultText(trimmed)
-      if (/^[{[\"]/.test(trimmed)) {
+      // 先解码媒体包装再套散文预算：64 KiB 截断会把 Base64 拦腰切断，
+      // 留下无法渲染的 JSON 碎片而不是一张图片。
+      if (/^[{[\"]/.test(trimmed) && trimmed.length <= MEDIA_JSON_PARSE_LIMIT) {
         try {
           const before = replacements
           const decoded: unknown = JSON.parse(trimmed)
@@ -109,6 +113,10 @@ export function parseToolResult(value: unknown): ParsedToolResult {
       if (/^data:image\//i.test(trimmed)) {
         const standalone = rasterDataUrl(trimmed)
         if (standalone) return image(standalone, label, document, fileVersion)
+      }
+      if (trimmed.length > TOOL_RESULT_TEXT_LIMIT) {
+        // 先提取内联图片，预算只裁剪散文，不裁剪像素。
+        return boundedToolResultText(item.replace(IMAGE_DATA_URL, candidate => image(candidate, label, document, fileVersion)))
       }
       return item.replace(IMAGE_DATA_URL, candidate => image(candidate, label, document, fileVersion))
     }

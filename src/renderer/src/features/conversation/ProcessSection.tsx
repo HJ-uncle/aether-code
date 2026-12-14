@@ -3,22 +3,38 @@ import { Icon } from '@renderer/ui/icons'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { useCollapseMemory } from './shared/useCollapseMemory'
 import { ProcessPanel } from './ProcessPanel'
+import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import type { ProcessSection as Section } from './process-sections'
 import { sessionActivityState } from './inline-activity-state'
+import { sessionToolTarget } from './message-timeline'
 
-export function ProcessSection({ section, memoryKey, running, showThinking, isLatest = false, revealTool, children }: {
+export function ProcessSection({ section, memoryKey, running, showThinking, isLatest = false, workspacePath, revealTool, children }: {
   section: Section; memoryKey: string; running: boolean; showThinking: boolean
-  isLatest?: boolean
+  isLatest?: boolean; workspacePath?: string | null
   revealTool?: { toolId: string; revision: number } | null; children: ReactNode
 }) {
   const root = useRef<HTMLDivElement>(null)
   const id = useId()
   const [manual, setOpen] = useCollapseMemory(`work-process-section:${memoryKey}`)
   const collapsible = section.activityCount > 3
-  const inProgress = running && section.segments.some(item => {
-    const tools = item.kind === 'tool' ? [item.tool] : item.kind === 'tools' || item.kind === 'collaboration' ? item.tools : []
-    return tools.some(tool => ['running', 'waiting'].includes(sessionActivityState(tool)))
-  })
+  const sectionTools = section.segments.flatMap(item =>
+    item.kind === 'tool' ? [item.tool] : item.kind === 'tools' || item.kind === 'collaboration' ? item.tools : []
+  )
+  const activeTool = running
+    ? sectionTools.findLast(tool => ['running', 'waiting'].includes(sessionActivityState(tool)))
+    : undefined
+  const inProgress = Boolean(activeTool)
+  const sectionRunning = running && (inProgress || isLatest)
+  const runningText = sectionRunning ? (() => {
+    if (activeTool) {
+      const action = toolDisplayName(activeTool.name)
+      const target = sessionToolTarget(activeTool, workspacePath)
+      return target ? `${action} ${target}` : action
+    }
+    const lastSegment = section.segments.at(-1)
+    if (showThinking && lastSegment?.kind === 'thinking' && lastSegment.text.trim()) return '思考中…'
+    return '处理中…'
+  })() : ''
   // Keep only the latest stage visible while a run advances. Earlier stages
   // stay compact, and a manual choice always wins in either phase.
   const open = manual ?? (isLatest || inProgress || !collapsible)
@@ -68,13 +84,22 @@ export function ProcessSection({ section, memoryKey, running, showThinking, isLa
   return <div ref={root} className="work-process-section" data-process-section={section.key}
     data-tool-count={section.toolCount} data-file-change-count={section.fileChangeCount} data-thinking-count={section.thinkingCount}>
     {collapsible ? <button type="button" className="work-process-section__toggle" aria-expanded={open} aria-controls={id}
-      aria-label={`${open ? '收起' : '展开'}阶段过程，${section.toolCount} 次工具调用${section.fileChangeCount ? `，${section.fileChangeCount} 条文件变更` : ''}`}
+      data-running={sectionRunning ? 'true' : undefined}
+      aria-label={sectionRunning
+        ? `${open ? '收起' : '展开'}阶段过程，正在运行：${runningText}`
+        : `${open ? '收起' : '展开'}阶段过程，${section.toolCount} 次工具调用${section.fileChangeCount ? `，${section.fileChangeCount} 条文件变更` : ''}`}
       onClick={() => setOpen(!open)}>
       <span className="work-process-section__dot" aria-hidden="true" />
-      <span>过程</span>
-      <span className="work-process-section__count">工具调用 {section.toolCount}</span>
-      {section.fileChangeCount ? <span className="work-process-section__count">文件变更 {section.fileChangeCount}</span> : null}
-      {showThinking && section.thinkingCount ? <span className="work-process-section__count">思考 {section.thinkingCount} 段</span> : null}
+      {sectionRunning ? (
+        <span className="work-process-section__running" title={runningText}>{runningText}</span>
+      ) : (
+        <>
+          <span>过程</span>
+          <span className="work-process-section__count">工具调用 {section.toolCount}</span>
+          {section.fileChangeCount ? <span className="work-process-section__count">文件变更 {section.fileChangeCount}</span> : null}
+          {showThinking && section.thinkingCount ? <span className="work-process-section__count">思考 {section.thinkingCount} 段</span> : null}
+        </>
+      )}
       <Icon name="chevron-right" size={12} className="work-process-section__chevron" />
     </button> : null}
     {collapsible ? <MotionPresence show={open} className="work-process-section__disclosure" id={id}>

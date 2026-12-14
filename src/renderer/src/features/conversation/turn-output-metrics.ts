@@ -31,7 +31,7 @@ const storage: TurnOutputStorage = {
 interface OutputInterval { at: number; tokens: number; elapsed: number }
 interface LiveTurnOutput {
   runId: string
-  requestStartedAt: number
+  requestStartedAt?: number
   firstOutputMs?: number
   firstOutputMissed?: boolean
   previousText: string
@@ -100,23 +100,35 @@ export class TurnOutputMetricsRecorder {
   }
 
   request(source: string, sessionId: string, requestedAt = performance.now()): void {
-    if (source && sessionId) this.pending.set(key({ source, sessionId, turnId: '' }), { requestedAt })
+    if (sessionId) this.pending.set(key({ source, sessionId, turnId: '' }), { requestedAt })
   }
 
-  /** Optimistic rows and resumed runs never start a fresh measurement. */
-  bind(source: string, run: RootRun): boolean {
+  bind(source: string, run: RootRun, options: { submittedAt?: number; continued?: boolean; recovered?: boolean } = {}): boolean {
     const pendingKey = key({ source, sessionId: run.sessionId, turnId: '' })
     const pending = this.pending.get(pendingKey)
     if (pending) this.pending.delete(pendingKey)
-    if (!pending || !run.runId || !run.turnId) return false
+    if (!run.runId || !run.turnId || !pending && options.submittedAt === undefined && !options.continued && !options.recovered) return false
+    const requestStartedAt = pending?.requestedAt ?? (options.submittedAt === undefined ? undefined : performance.now() - (Date.now() - options.submittedAt))
     const id = key({ source, sessionId: run.sessionId, turnId: run.turnId })
+    const live = this.turns.get(id)
+    if (live?.runId === run.runId) {
+      if (live.requestStartedAt === undefined) live.requestStartedAt = requestStartedAt
+      if (options.continued) this.resume(id, live)
+      return true
+    }
     this.turns.set(id, {
-      runId: run.runId, requestStartedAt: pending.requestedAt, previousText: '', intervals: [],
+      runId: run.runId, requestStartedAt, previousText: '', intervals: [],
       sampleTokens: 0, sampleDurationMs: 0, finished: false, revision: 0
     })
     this.restored.set(id, Promise.resolve(undefined))
     this.changed(id)
     return true
+  }
+
+  private resume(id: string, live: LiveTurnOutput): void {
+    live.finished = false
+    live.previousText = ''
+    this.resetWindow(id, live)
   }
 
   invalidate(): void {
@@ -152,9 +164,14 @@ export class TurnOutputMetricsRecorder {
     const live = this.turns.get(id)
     if (!live || live.finished || live.runId !== identity.runId) return
     const text = visibleTurnCharacters(messages, identity.sessionId).join('')
-    const first = live.firstOutputMs === undefined && !live.firstOutputMissed && text.length > 0
+    // A queue receipt can arrive after the recovered stream has already delivered
+    // prose. That prose was never timed from the real request, so its later delta
+    // must not retroactively become the first visible token.
+    if (live.requestStartedAt === undefined && text.length > 0) live.firstOutputMissed = true
+    const requestStartedAt = live.requestStartedAt
+    const first = live.firstOutputMs === undefined && requestStartedAt !== undefined && !live.firstOutputMissed && text.length > 0
     if (first) {
-      live.firstOutputMs = Math.max(0, now - live.requestStartedAt)
+      live.firstOutputMs = Math.max(0, now - requestStartedAt)
       this.persist({ schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer', ...identity,
         firstOutputMs: live.firstOutputMs, measuredAt: Date.now() })
     }
@@ -192,20 +209,29 @@ export class TurnOutputMetricsRecorder {
     }
   }
 
-  restoreProjection(source: string, runs: Iterable<RootRun>, messages: ChatMessage[]): void {
+  restoreProjection(source: string, runs: Iterable<RootRun>, messages: ChatMessage[], activeRunId?: string, previousActiveRunId?: string): void {
     for (const run of runs) {
+      if (run.runId !== activeRunId && run.runId !== previousActiveRunId) continue
       const identity = { source, sessionId: run.sessionId, turnId: run.turnId, runId: run.runId }
-      const id = key(identity)
-      const live = this.turns.get(id)
-      if (!live || live.finished || live.runId !== run.runId) continue
       if (run.status !== 'running' && run.status !== 'waiting') {
         this.finish(identity)
         continue
       }
+      // A new root owns subsequent unlabelled stream frames. The previous root
+      // may only finish from its terminal snapshot, never restart its window.
+      if (run.runId !== activeRunId) continue
+      const id = key(identity)
+      let live = this.turns.get(id)
+      if (!live || live.runId !== run.runId) {
+        if (!this.bind(source, run, { recovered: true })) continue
+        live = this.turns.get(id)!
+      }
+      // A recovered transcript has no original SSE arrival timestamps. Bind its
+      // text as the baseline and measure only frames actually received afterwards.
+      this.resume(id, live)
       live.previousText = visibleTurnCharacters(messages.filter(message => message.runId === run.runId ||
         (!message.runId && message.conversationId === run.turnId)), run.sessionId).join('')
       if (live.firstOutputMs === undefined && live.previousText) live.firstOutputMissed = true
-      this.resetWindow(id, live)
     }
   }
 

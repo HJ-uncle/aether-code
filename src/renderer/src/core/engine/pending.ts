@@ -366,3 +366,10 @@ export function normalizeRunPending(item: RootPending, runId: string): PendingIn
   return { ...parsed, requestId: item.requestId, runId, status: item.status, output: item.output,
     ...(wait && parsed.sourceChange ? { sourceChange: { ...parsed.sourceChange, wait } } : {}) }
 }
+
+/** Task-list counters must classify a durable pending entry exactly like the
+ * live pending cards do: an external-writer source guard resumes on its own
+ * and is not a user approval, so it must never surface as 「待授权」. */
+export function isSourceChangeWaitPending(item: RootPending, runId: string): boolean {
+  return item.kind === 'permission' && Boolean(normalizeRunPending(item, runId)?.sourceChange?.wait)
+}

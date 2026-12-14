@@ -22,6 +22,8 @@ import { Icon } from '@renderer/ui/icons'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
 import { SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
+import type { SessionController } from '../sessions/session-presentation'
+import { SessionMediaDelegateSettings } from './SessionMediaDelegateSettings'
 import { ModelFormDialog } from './ModelFormDialog'
 import { GATEWAY_BATCH_TEST_CONCURRENCY, modelConnectionError, modelConnectionFeedback, runWithConcurrency, type ModelConnectionFeedback } from './model-connection-feedback'
 import { ModelGatewayImportDialog } from './ModelGatewayImportDialog'
@@ -229,7 +231,7 @@ function GatewayModelRow({ model, children, onEdit, onDelete, batchTesting, stat
  * 与输入框旁的快捷选择器共用同一份 store，因此这里的改动会立刻反映到选择器。
  * 出图委托按连接记录区分同名模型；设置它不会改变输入框中的主模型。
  */
-export function ModelsSettingsView(): JSX.Element {
+export function ModelsSettingsView({ controller }: { controller?: SessionController } = {}): JSX.Element {
   const { ready, settings, updateSettings } = useApp()
   const engineSource = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const { models, removedGatewayModels, loading, error, loaded, refresh } = useModels()
@@ -526,6 +528,8 @@ export function ModelsSettingsView(): JSX.Element {
       {delegationNotice ? <div className="notice" role="status">{delegationNotice}</div> : null}
       {loadNotice ? <div className="notice">{loadNotice}</div> : null}
       {actionError ? <div className="notice notice--error" role="alert">{actionError}</div> : null}
+
+      {controller ? <SessionMediaDelegateSettings key={controller.mediaScopeKey} controller={controller} /> : null}
 
       {loading && (!loaded || !models.length) ? (
         <div className="settings-view__saved">加载中…</div>

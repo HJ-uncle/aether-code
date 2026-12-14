@@ -89,9 +89,9 @@
   <tbody>
     <tr>
       <td>运行环境前置</td>
-      <td><code>full</code> 运行档案与 <code class="code-wrap">ENABLE_LONG_TERM_MEMORY</code></td>
-      <td><code>full</code> 下<strong>默认开启</strong></td>
-      <td>处于 <code>full</code> 运行档案时默认启用；仅当显式设为 <code>false</code> 或处于默认 <code>cli-lite</code> 档案时禁用。变更档案或环境变量需<strong>重启引擎</strong></td>
+      <td><code class="code-wrap">ENABLE_LONG_TERM_MEMORY</code></td>
+      <td><strong>默认开启</strong></td>
+      <td>所有运行档案默认启用服务端能力；仅当显式设为 <code>false</code> 时在服务端禁用。变更环境变量需<strong>重启引擎</strong></td>
     </tr>
     <tr>
       <td>租户级双开关</td>
@@ -112,7 +112,7 @@
 
 <div class="callout callout--pitfall">
   <p class="callout__title">注意</p>
-  <p>即使处于 <code>full</code> 运行档案且未禁用 <code>ENABLE_LONG_TERM_MEMORY</code>，界面中的<strong>「全局记忆」</strong>与<strong>「默认开启会话记忆」</strong>默认仍均为关闭，且两者相互独立。请进入「设置 → 高级 → 记忆 → 使用偏好」按需打开，或在单会话「对话偏好 → 本会话记忆」中单独开启。</p>
+  <p>即使服务端默认开启了 <code>ENABLE_LONG_TERM_MEMORY</code>，界面中的<strong>「全局记忆」</strong>与<strong>「默认开启会话记忆」</strong>默认仍均为关闭，且两者相互独立。请进入「设置 → 高级 → 记忆 → 使用偏好」按需打开，或在单会话「对话偏好 → 本会话记忆」中单独开启。</p>
 </div>
 
 <h3 id="memory-graph-model">记忆图谱数据模型</h3>

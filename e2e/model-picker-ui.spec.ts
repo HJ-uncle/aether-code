@@ -6,6 +6,7 @@ import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
+import { MEDIA_TURN_SLOTS } from '../src/shared/media-turn-overrides-contract'
 import type { EngineModel } from '../src/renderer/src/core/engine/models'
 import { engineStorageKey, sessionStorageKey } from '../src/renderer/src/core/engine/source'
 
@@ -85,7 +86,7 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/model-gateways/capabilities') {
     mediaCapabilityReads++
     response.end(envelope({ standaloneImageGeneration: true, delegatedVideoGeneration: true, delegatedAudioGeneration: true,
-      delegatedAudioMusicGeneration: true, ...(mediaTurnSupported ? { mediaTurnOverridesV1: true } : {}) })); return
+      delegatedAudioMusicGeneration: true, ...(mediaTurnSupported ? { mediaTurnOverridesV1: true, mediaTurnOverridesSlots: MEDIA_TURN_SLOTS } : {}) })); return
   }
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'picker-ui-fixture' }
@@ -142,6 +143,14 @@ async function manageModels(mode: Mode): Promise<Locator> {
   await expect(settings.getByRole('tab', { name: '模型', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(settings.locator('.settings-view--models')).toBeVisible(); return settings
 }
+const delegateControl = (name: string): Locator => settingsSurface('work').getByRole('button', { name, exact: true })
+async function chooseDelegate(name: string, choice: RegExp): Promise<void> {
+  await delegateControl(name).click()
+  await page.getByRole('menu', { name, exact: true }).getByRole('menuitem', { name: choice }).click()
+}
+const videoDelegate = '视频模型 · 对话委派'
+const voiceDelegate = '音频模型 · 配音 · 对话委派'
+const musicDelegate = '音频模型 · 音乐 · 对话委派'
 async function setWindow(width: number, height: number): Promise<void> {
   await app!.evaluate(({ BrowserWindow }, size) => {
     const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(520, 600); win.setContentSize(size.width, size.height)
@@ -315,13 +324,13 @@ test.describe.serial('模型选择器', () => {
     await expect(options().locator('.select__item-desc')).toHaveText(['DeepSeek', 'OpenAI 兼容', '自定义', '自定义'])
     await expect(options().filter({ hasText: /默认|fixture-/ })).toHaveCount(0)
     await assertFooter()
-    await menu().getByRole('menuitem', { name: '自定义推理 自定义', exact: true }).click()
+    await menu().getByRole('menuitem', { name: '对话模型 自定义推理 自定义', exact: true }).click()
     await expect(menu()).toHaveCount(0)
     await expect(trigger.locator('.select__value')).toHaveText('自定义推理')
     await expect.poll(() => selection(sessionId)).toEqual({ modelId: alternateConnection, anchorRunId: `root-${sessionId}` })
 
     await openPicker('work')
-    await menu().getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true }).click()
+    await menu().getByRole('menuitem', { name: '对话模型 深度推理 DeepSeek', exact: true }).click()
     await expect(menu()).toHaveCount(0)
     await expect(trigger.locator('.select__value')).toHaveText('深度推理')
     await expect.poll(() => selection(sessionId)).toEqual({ modelId: alphaConnection, anchorRunId: `root-${sessionId}` })
@@ -338,9 +347,9 @@ test.describe.serial('模型选择器', () => {
     await closeSettings('work')
     await openPicker('work')
     await expect(options()).toHaveCount(6)
-    await expect(menu().getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true })).toHaveAttribute('aria-current', 'true')
+    await expect(menu().getByRole('menuitem', { name: '对话模型 深度推理 DeepSeek', exact: true })).toHaveAttribute('aria-current', 'true')
     for (const gateway of ['one', 'two']) {
-      const option = menu().getByRole('menuitem', { name: `共享模型 gateway:${gateway}`, exact: true })
+      const option = menu().getByRole('menuitem', { name: `对话模型 共享模型 gateway:${gateway}`, exact: true })
       await expect(option.locator('.select__item-desc')).toHaveText(gateway)
       await option.click()
       await expect.poll(() => selection(sessionId)).toEqual({ modelId: `gateway-record-${gateway}`, anchorRunId: `root-${sessionId}` })
@@ -352,8 +361,8 @@ test.describe.serial('模型选择器', () => {
 
   test('详情可侧边悬停与键盘跟随阅读，选择后更新当前模型并关闭菜单', async () => {
     const trigger = await openPicker('work')
-    const alpha = menu().getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true })
-    const beta = menu().getByRole('menuitem', { name: '轻快写作 OpenAI 兼容', exact: true })
+    const alpha = menu().getByRole('menuitem', { name: '对话模型 深度推理 DeepSeek', exact: true })
+    const beta = menu().getByRole('menuitem', { name: '对话模型 轻快写作 OpenAI 兼容', exact: true })
     const alphaSelection = { modelId: alphaConnection, anchorRunId: `root-${sessionId}` }
     await alpha.click()
     await expect.poll(() => selection(sessionId)).toEqual(alphaSelection)
@@ -401,7 +410,7 @@ test.describe.serial('模型选择器', () => {
         const panel = menu().getByRole('menu'), list = panel.locator('.select__options')
         await expect(options()).toHaveCount(catalog.length)
         await assertFooter()
-        const name = list.getByRole('menuitem', { name: `${longName} gateway:${longProvider}`, exact: true })
+        const name = list.getByRole('menuitem', { name: `对话模型 ${longName} gateway:${longProvider}`, exact: true })
         const truncation = await name.evaluate(row => {
           const head = row.querySelector<HTMLElement>('.select__item-head')!, desc = row.querySelector<HTMLElement>('.select__item-desc')!
           return { name: head.scrollWidth > head.clientWidth && getComputedStyle(head).textOverflow === 'ellipsis',
@@ -413,7 +422,7 @@ test.describe.serial('模型选择器', () => {
         expect(bounds.x).toBeGreaterThanOrEqual(0); expect(bounds.x + bounds.width).toBeLessThanOrEqual(width)
         expect(bounds.y).toBeGreaterThanOrEqual(0); expect(bounds.y + bounds.height).toBeLessThanOrEqual(height)
         expect(bounds.y + bounds.height <= anchor.y || bounds.y >= anchor.y + anchor.height).toBe(true)
-        const alpha = list.getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true })
+        const alpha = list.getByRole('menuitem', { name: '对话模型 深度推理 DeepSeek', exact: true })
         await alpha.hover()
         const info = detail('深度推理'); await expect(info).toBeVisible()
         const geometry = await info.evaluate(element => {
@@ -462,70 +471,44 @@ test.describe.serial('模型选择器', () => {
 
     const trigger = await openPicker('work')
     // Ensure main chat model is selected first.
-    await menu().getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true }).click()
+    await menu().getByRole('menuitem', { name: '对话模型 深度推理 DeepSeek', exact: true }).click()
     await expect(trigger.locator('.select__value')).toHaveText('深度推理')
     await expect.poll(() => selection(sessionId)).toEqual({ modelId: alphaConnection, anchorRunId: `root-${sessionId}` })
 
     await openPicker('work')
-    const videoGroup = menu().getByRole('group', { name: '视频模型 · 对话委派', exact: true })
-    const ttsGroup = menu().getByRole('group', { name: '音频模型 · 配音 · 对话委派', exact: true })
-    const musicGroup = menu().getByRole('group', { name: '音频模型 · 音乐 · 对话委派', exact: true })
-    await expect(videoGroup).toBeVisible()
-    await expect(ttsGroup).toBeVisible()
-    await expect(musicGroup).toBeVisible()
-    // Transcription must not appear in composer model picker.
+    await expect(menu().getByRole('group', { name: /对话委派/ })).toHaveCount(0)
     await expect(menu()).not.toContainText('Whisper 转写')
-    // Video items show their declared operation.
-    await expect(videoGroup).toContainText('图生视频 · 需首帧')
-    await expect(videoGroup).toContainText('文生视频')
-    // Follow-default is selected initially for each media group, while only primary chat model has aria-current="true".
-    await expect(menu().locator('.select__item[aria-current="true"]')).toHaveCount(1)
-    await expect(videoGroup.locator('.select__item[data-media-selected="true"]')).toContainText('跟随设置默认')
-    await expect(ttsGroup.locator('.select__item[data-media-selected="true"]')).toContainText('跟随设置默认')
-    await expect(musicGroup.locator('.select__item[data-media-selected="true"]')).toContainText('跟随设置默认')
+    await closePicker()
 
-    // Hover a video item to confirm detail tooltip shows media facts.
-    const veoOption = videoGroup.getByRole('menuitem', { name: /Veo 文生视频/ })
-    await veoOption.hover()
-    const videoInfo = detail('Veo 文生视频')
-    await expect(videoInfo).toBeVisible()
-    await expect(videoInfo).toContainText('仅本会话视频生成，不改对话模型')
-
-    // Select Veo video model: primary trigger and persisted chat selection stay unchanged.
-    await veoOption.click()
-    await expect(menu()).toHaveCount(0)
+    const mediaSettings = await manageModels('work')
+    const delegates = mediaSettings.getByRole('region', { name: '当前会话 · 对话委派', exact: true })
+    await expect(delegates).toBeVisible()
+    await expect(delegates).not.toContainText('Whisper 转写')
+    for (const slot of [videoDelegate, voiceDelegate, musicDelegate]) {
+      await expect(delegateControl(slot)).toContainText('跟随设置默认')
+    }
+    await delegateControl(videoDelegate).click()
+    const videoOptions = page.getByRole('menu', { name: videoDelegate, exact: true })
+    await expect(videoOptions).toContainText('图生视频 · 需首帧')
+    await expect(videoOptions).toContainText('文生视频')
+    await videoOptions.getByRole('menuitem', { name: /^Veo 文生视频/ }).click()
+    await chooseDelegate(musicDelegate, /^MiniMax 音乐/)
+    await chooseDelegate(voiceDelegate, /本轮不使用/)
+    await closeSettings('work')
     await expect(trigger.locator('.select__value')).toHaveText('深度推理')
     await expect.poll(() => selection(sessionId)).toEqual({ modelId: alphaConnection, anchorRunId: `root-${sessionId}` })
 
-    // Reopen and select music model + opt out TTS; verify all three slots are independent.
-    await openPicker('work')
-    await expect(videoGroup.locator('.select__item[data-media-selected="true"]')).toContainText('Veo 文生视频')
-    await musicGroup.getByRole('menuitem', { name: '音频模型 · 音乐 MiniMax 音乐 fal.ai', exact: true }).click()
-    await expect(trigger.locator('.select__value')).toHaveText('深度推理')
-
-    await openPicker('work')
-    await ttsGroup.getByRole('menuitem', { name: /本轮不使用/ }).click()
-    await expect(trigger.locator('.select__value')).toHaveText('深度推理')
-
-    await openPicker('work')
-    await expect(menu().locator('.select__item[aria-current="true"]')).toHaveCount(1)
-    await expect(menu().getByRole('menuitem', { name: '深度推理 DeepSeek', exact: true })).toHaveAttribute('aria-current', 'true')
-    await expect(videoGroup.locator('.select__item[data-media-selected="true"]')).toContainText('Veo 文生视频')
-    await expect(musicGroup.locator('.select__item[data-media-selected="true"]')).toContainText('MiniMax 音乐')
-    await expect(ttsGroup.locator('.select__item[data-media-selected="true"]')).toContainText('本轮不使用')
-
-    // Disabling the explicitly selected video connection surfaces an inline unavailable marker without reverting to default.
-    catalog = [...configuredModels, videoI2v, { ...videoT2v, isEnabled: false }, ttsModel, musicModel, sttModel]
-    await closePicker()
     const settingsAfterDisable = await manageModels('work')
+    await expect(delegateControl(videoDelegate)).toContainText('Veo 文生视频')
+    await expect(delegateControl(musicDelegate)).toContainText('MiniMax 音乐')
+    await expect(delegateControl(voiceDelegate)).toContainText('本轮不使用')
+    catalog = [...configuredModels, videoI2v, { ...videoT2v, isEnabled: false }, ttsModel, musicModel, sttModel]
     await settingsAfterDisable.getByRole('button', { name: '刷新', exact: true }).click()
+    await expect(delegateControl(videoDelegate)).toContainText('已停用')
+    await delegateControl(videoDelegate).click()
+    await expect(page.getByRole('menu', { name: videoDelegate, exact: true }).getByRole('menuitem', { name: /Veo 文生视频.*已停用/ })).toBeDisabled()
+    await page.getByRole('menu', { name: videoDelegate, exact: true }).getByRole('menuitem', { name: /跟随设置默认/ }).click()
     await closeSettings('work')
-    await openPicker('work')
-    const brokenVideoRow = videoGroup.locator('.select__item[data-media-selected="true"]')
-    await expect(brokenVideoRow).toContainText('Veo 文生视频')
-    await expect(brokenVideoRow).toContainText('已停用')
-    await expect(brokenVideoRow).toBeDisabled()
-    await closePicker()
     await expect.poll(() => mediaCapabilityReads).toBeGreaterThan(0)
     await expect(page.getByRole('group', { name: '本轮媒体参数', exact: true })).toHaveCount(0)
   })
@@ -567,8 +550,8 @@ test.describe.serial('模型选择器', () => {
     await expect(quality).toHaveCount(0)
     await expect(more).toBeFocused()
     await expect(more).toHaveAttribute('aria-expanded', 'false')
-    await expect(more).toContainText('画质 high')
-    await expect(more).not.toContainText('高清')
+    await expect(more).toContainText('1')
+    await expect(more).not.toContainText('画质 high')
     const modelSettings = await manageModels('work')
     const imageRow = modelSettings.getByRole('group', { name: '模型 参数测试出图', exact: true })
     await imageRow.getByRole('button', { name: '编辑', exact: true }).click()
@@ -655,12 +638,11 @@ test.describe.serial('模型选择器', () => {
     const conversation = page.getByRole('textbox', { name: '继续对话', exact: true })
     await expect(conversation).toBeVisible()
     await expect(bar).toHaveCount(0)
-    await openPicker('work')
-    await menu().getByRole('group', { name: '视频模型 · 对话委派', exact: true }).getByRole('menuitem', { name: /^视频模型 Veo 文生视频 / }).click()
-    await openPicker('work')
-    await menu().getByRole('group', { name: '音频模型 · 配音 · 对话委派', exact: true }).getByRole('menuitem', { name: '音频模型 · 配音 ElevenLabs 配音 ElevenLabs', exact: true }).click()
-    await openPicker('work')
-    await menu().getByRole('group', { name: '音频模型 · 音乐 · 对话委派', exact: true }).getByRole('menuitem', { name: '音频模型 · 音乐 MiniMax 音乐 fal.ai', exact: true }).click()
+    await manageModels('work')
+    await chooseDelegate(videoDelegate, /^Veo 文生视频/)
+    await chooseDelegate(voiceDelegate, /^ElevenLabs 配音/)
+    await chooseDelegate(musicDelegate, /^MiniMax 音乐/)
+    await closeSettings('work')
     await expect(bar.getByRole('group', { name: '本轮图像参数', exact: true })).toHaveCount(0)
     const video = bar.getByRole('group', { name: '本轮视频参数', exact: true })
     const voice = bar.getByRole('group', { name: '本轮配音参数', exact: true })
@@ -699,8 +681,8 @@ test.describe.serial('模型选择器', () => {
     await page.screenshot({ path: moreScreenshot, animations: 'disabled' })
     await testInfo.attach('1440px 视频更多参数浮层', { path: moreScreenshot, contentType: 'image/png' })
     await resolution.press('Escape')
-    await expect(resolutionMore).toContainText('清晰度 720p')
-    await expect(resolutionMore).not.toContainText('高清')
+    await expect(resolutionMore).toContainText('1')
+    await expect(resolutionMore).not.toContainText('清晰度 720p')
     const videoRatio = video.getByRole('combobox', { name: '本轮视频画幅', exact: true })
     const clearButton = bar.getByRole('button', { name: '清空本轮参数', exact: true })
     const [videoBox, voiceBox, musicBox, musicDurationBox, clearBox] = await Promise.all([
@@ -717,20 +699,21 @@ test.describe.serial('模型选择器', () => {
     await page.screenshot({ path: groupedScreenshot, animations: 'disabled' })
     await testInfo.attach('1440px 分行媒体参数与画幅对齐', { path: groupedScreenshot, contentType: 'image/png' })
     await aspectOption(videoRatios, '9:16').click()
+    await page.mouse.move(0, 0)
     await expect(videoRatio).toHaveValue('9:16')
     await expect(videoRatio).toBeFocused()
     await expect(videoRatio).not.toHaveValue(/竖幅宽屏/)
     await expect(videoRatio).toBeFocused()
     await videoRatio.press('ArrowDown')
-    await expect(aspectOption(videoRatios, '9:16')).toHaveAttribute('id', await videoRatio.getAttribute('aria-activedescendant'))
+    await expect(videoRatio).toHaveAttribute('aria-activedescendant', (await aspectOption(videoRatios, '9:16').getAttribute('id'))!)
     await videoRatio.press('ArrowDown')
     await expect(videoRatio).toBeFocused()
-    await expect(aspectOption(videoRatios, '1:1')).toHaveAttribute('id', await videoRatio.getAttribute('aria-activedescendant'))
+    await expect(videoRatio).toHaveAttribute('aria-activedescendant', (await aspectOption(videoRatios, '1:1').getAttribute('id'))!)
     await videoRatio.press('ArrowDown')
-    await expect(aspectOption(videoRatios, '4:3')).toHaveAttribute('id', await videoRatio.getAttribute('aria-activedescendant'))
+    await expect(videoRatio).toHaveAttribute('aria-activedescendant', (await aspectOption(videoRatios, '4:3').getAttribute('id'))!)
     await videoRatio.press('ArrowUp')
     await videoRatio.press('ArrowUp')
-    await expect(aspectOption(videoRatios, '9:16')).toHaveAttribute('id', await videoRatio.getAttribute('aria-activedescendant'))
+    await expect(videoRatio).toHaveAttribute('aria-activedescendant', (await aspectOption(videoRatios, '9:16').getAttribute('id'))!)
     await videoRatio.press('Enter')
     await expect(videoRatio).toHaveValue('9:16')
     await expect(videoRatio).toBeFocused()
@@ -764,8 +747,8 @@ test.describe.serial('模型选择器', () => {
     await expect(speedMore).toHaveAttribute('aria-expanded', 'true')
     await speed.press('Escape')
     await expect(speedMore).toBeFocused()
-    await expect(speedMore).toContainText('语速 1.25×')
-    await expect(speedMore).not.toContainText('稍快')
+    await expect(speedMore).toContainText('1')
+    await expect(speedMore).not.toContainText('语速 1.25×')
     await music.getByRole('button', { name: '本轮音乐更多参数', exact: true }).click()
     await page.getByRole('dialog', { name: '本轮音乐更多参数', exact: true }).getByRole('combobox', { name: '本轮音乐输出格式', exact: true }).fill('wav')
     await page.getByRole('dialog', { name: '本轮音乐更多参数', exact: true }).getByRole('combobox', { name: '本轮音乐输出格式', exact: true }).press('Escape')
@@ -774,7 +757,7 @@ test.describe.serial('模型选择器', () => {
     await expect(music).toBeVisible()
     expect(await bar.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
     await setWindow(520, 720)
-    await expect(speedMore).toContainText('语速 1.25×')
+    await expect(speedMore).toContainText('1')
     expect(await bar.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true)
     await setAppearance('dark', 'work')
@@ -791,14 +774,17 @@ test.describe.serial('模型选择器', () => {
     await page.screenshot({ path: narrowScreenshot, animations: 'disabled' })
     await testInfo.attach('520px 媒体画幅下拉', { path: narrowScreenshot, contentType: 'image/png' })
     await videoRatio.press('Escape')
-    await openPicker('work')
-    await menu().getByRole('group', { name: '视频模型 · 对话委派', exact: true }).getByRole('menuitem', { name: /^视频模型 MiniMax 图生视频 / }).click()
+    await manageModels('work')
+    await chooseDelegate(videoDelegate, /^MiniMax 图生视频/)
+    await closeSettings('work')
     await expect(video.getByRole('combobox', { name: '本轮视频时长', exact: true })).toHaveValue('')
-    await expect(speedMore).toContainText('语速 1.25×')
-    await bar.getByRole('button', { name: '清空本轮参数', exact: true }).click()
-    await expect(speedMore).not.toContainText('语速')
-    await openPicker('work')
-    await menu().getByRole('group', { name: '视频模型 · 对话委派', exact: true }).getByRole('menuitem', { name: /跟随设置默认/ }).click()
+    await expect(speedMore).toContainText('1')
+    await speedMore.click()
+    await page.getByRole('dialog', { name: '更多配音参数', exact: true }).getByRole('button', { name: '清空本轮参数', exact: true }).click()
+    await expect(speedMore).not.toContainText('1')
+    await manageModels('work')
+    await chooseDelegate(videoDelegate, /跟随设置默认/)
+    await closeSettings('work')
     await expect(video).toHaveCount(0)
     await expect(voice).toBeVisible()
     await setWindow(1440, 960)

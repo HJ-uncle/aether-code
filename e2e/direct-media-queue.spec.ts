@@ -304,8 +304,10 @@ test('合法 directMedia 恢复保持原身份；POST 前确定未发送可回�
   const claimed = applyNextTurnQueueMutation(state, state.revision, { kind: 'claim', id: 'recovery-entry', entryRevision: 1,
     frozen: { requestKey: 'request-key', bodyDigest: 'b'.repeat(64), entryRevision: 1, anchor: null,
       wireBody: JSON.stringify({ sessionId: scope.taskId, continuation: { turnId: 'original-turn' } }) }, at: 2 })
-  const returned = applyNextTurnQueueMutation(claimed, claimed.revision, { kind: 'not-submitted', id: 'recovery-entry', reason: 'POST 前能力核实失败', at: 3 })
+  const attempted = { ...claimed, entries: [{ ...claimed.entries[0], submittedAt: 20 as number | undefined }] }
+  const returned = applyNextTurnQueueMutation(attempted, attempted.revision, { kind: 'not-submitted', id: 'recovery-entry', reason: 'POST 前能力核实失败', at: 3 })
   expect(returned.entries[0].phase).toBe('pending')
+  expect(returned.entries[0]).not.toHaveProperty('submittedAt')
   expect(returned.entries[0]).not.toHaveProperty('frozen')
   expect(returned.entries[0].envelope.recovery).toEqual(recovery.recovery)
   expect(returned.paused).toBe(true)
@@ -321,4 +323,30 @@ test('合法 directMedia 恢复保持原身份；POST 前确定未发送可回�
   expect(unsent.entries[0].phase).toBe('pending')
   expect(unsent.entries[0].envelope.directMedia).toEqual(video)
   expect(unsent.entries[0].envelope.model).toEqual(entry.envelope.model)
+})
+
+test('队列发送时间独立于创建与执行开始时间，旧记录可缺省且 pending 不可携带', () => {
+  const state = applyNextTurnQueueMutation(queued(), 1, { kind: 'claim', id: 'direct-entry', entryRevision: 1,
+    frozen: { requestKey: 'submission-time', bodyDigest: 'd'.repeat(64), entryRevision: 1, anchor: null,
+      wireBody: JSON.stringify(directBody()) }, at: 10 })
+  const unknown = applyNextTurnQueueMutation(state, state.revision, { kind: 'admission-unknown', id: 'direct-entry',
+    reason: '回执未知', submittedAt: 20, at: 21 })
+  expect(unknown.entries[0].submittedAt).toBe(20)
+  expect(unknown.entries[0].createdAt).toBe(1)
+  const accepted = applyNextTurnQueueMutation(unknown, unknown.revision, { kind: 'accepted', id: 'direct-entry',
+    receipt: { runId: 'run', turnId: 'turn', userMessageId: 'user', assistantMessageId: 'assistant' }, startedAt: 30, at: 31 })
+  expect(accepted.entries[0]).toMatchObject({ phase: 'accepted', submittedAt: 20, startedAt: 30, createdAt: 1,
+    frozen: unknown.entries[0].frozen, reason: '回执未知' })
+  expect(accepted.entries[0].submittedAt).not.toBe(accepted.entries[0].createdAt)
+  expect(accepted.entries[0].submittedAt).not.toBe(accepted.entries[0].startedAt)
+  const legacy = applyNextTurnQueueMutation(state, state.revision, { kind: 'accepted', id: 'direct-entry',
+    receipt: { runId: 'run', turnId: 'turn', userMessageId: 'user', assistantMessageId: 'assistant' }, at: 20 })
+  expect(legacy.entries[0]).not.toHaveProperty('submittedAt')
+  for (const submittedAt of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => applyNextTurnQueueMutation(state, state.revision, { kind: 'accepted', id: 'direct-entry', submittedAt,
+      receipt: { runId: 'run', turnId: 'turn', userMessageId: 'user', assistantMessageId: 'assistant' }, at: 20 }))
+      .toThrow('submission attempt time is invalid')
+  }
+  expect(() => applyNextTurnQueueMutation({ ...queued(), entries: [{ ...queued().entries[0], submittedAt: 20 } as NextTurnQueueState['entries'][number]] }, 1,
+    { kind: 'remove', id: 'direct-entry', entryRevision: 1, at: 20 })).toThrow('Pending entry cannot claim delivery')
 })

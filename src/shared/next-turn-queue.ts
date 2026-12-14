@@ -102,14 +102,18 @@ interface QueueEntryBase {
   updatedAt: number
   envelope: NextTurnQueueEnvelope
 }
+interface QueueSubmitted {
+  /** Actual gateway submission attempt, distinct from engine execution start. */
+  submittedAt?: number
+}
 export type NextTurnQueueEntry =
   | (QueueEntryBase & { phase: 'pending' })
-  | (QueueEntryBase & {
+  | (QueueEntryBase & QueueSubmitted & {
       phase: 'dispatching' | 'admission-unknown'
       frozen: FrozenQueueSubmission
       reason?: string
     })
-  | (QueueEntryBase & {
+  | (QueueEntryBase & QueueSubmitted & {
       phase: 'accepted' | 'terminal'
       frozen: FrozenQueueSubmission
       receipt: QueueAdmissionReceipt
@@ -148,8 +152,8 @@ export type NextTurnQueueOwnerMutation =
   | { kind: 'recover-interrupted-submissions'; at: number }
   | { kind: 'claim'; id: string; entryRevision: number; frozen: FrozenQueueSubmission; at: number }
   | { kind: 'not-submitted'; id: string; reason: string; at: number }
-  | { kind: 'admission-unknown'; id: string; reason: string; at: number }
-  | { kind: 'accepted'; id: string; receipt: QueueAdmissionReceipt; startedAt?: number; at: number }
+  | { kind: 'admission-unknown'; id: string; reason: string; submittedAt?: number; at: number }
+  | { kind: 'accepted'; id: string; receipt: QueueAdmissionReceipt; submittedAt?: number; startedAt?: number; at: number }
   | { kind: 'confirmed-start'; id: string; startedAt: number; at: number }
   | { kind: 'terminal'; id: string; outcome: 'succeeded' | 'failed' | 'cancelled' | 'interrupted'; at: number }
 

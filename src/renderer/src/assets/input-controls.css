@@ -46,6 +46,17 @@
   background: transparent;
 }
 
+/* 模型选择器与内联媒体参数胶囊保持同一背景与边框层次，避免被通用输入框深色底色覆盖。 */
+:root .input-composer.chat__surface .model-picker .select__trigger:not([aria-invalid='true']):not(.is-invalid) {
+  background: var(--bg-hover);
+  border-color: transparent;
+}
+
+:root .input-composer.chat__surface .model-picker .select__trigger:is(:hover, [aria-expanded='true']):not(:disabled) {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+}
+
 :root .input-composer.chat__surface .composer-access-picker .select__trigger:hover:not(:disabled),
 :root .input-composer.chat__surface .composer-access-picker .select__trigger[aria-expanded='true'] {
   background: var(--bg-hover);

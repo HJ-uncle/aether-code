@@ -49,13 +49,14 @@ interface MediaPresetInputProps {
   problem?: string
   maxLength?: number
   clearLabel?: string
+  clearButton?: boolean
   placement?: 'up' | 'down'
   onChange: (value: string) => void
   onSubmit?: (event: KeyboardEvent<HTMLInputElement>) => void
 }
 
 export function MediaPresetInput({
-  ariaLabel, value, placeholder, disabled, presets, problem, maxLength, clearLabel, placement, onChange, onSubmit
+  ariaLabel, value, placeholder, disabled, presets, problem, maxLength, clearLabel, clearButton = false, placement, onChange, onSubmit
 }: MediaPresetInputProps): JSX.Element {
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
@@ -148,6 +149,7 @@ export function MediaPresetInput({
               aria-activedescendant={active ? `${listId}-${activeIndex}` : undefined}
               aria-invalid={Boolean(problem) || undefined}
               aria-describedby={problem ? hintId : undefined}
+              data-input-unstyled={clearButton ? '' : undefined}
               value={value}
               placeholder={placeholder}
               disabled={disabled}
@@ -165,7 +167,24 @@ export function MediaPresetInput({
               onBlur={() => setOpen(false)}
               onKeyDown={onKeyDown}
             />
-            {hasOptions && (
+            {clearButton && current ? (
+              <button
+                type="button"
+                className="media-preset-input__toggle media-preset-input__clear"
+                aria-label={clearLabel ?? `清空${ariaLabel}`}
+                title={clearLabel ?? `清空${ariaLabel}`}
+                tabIndex={-1}
+                disabled={disabled}
+                onMouseDown={event => event.preventDefault()}
+                onClick={event => {
+                  event.stopPropagation()
+                  onChange('')
+                  setOpen(false)
+                }}
+              >
+                <Icon name="close" size={12} />
+              </button>
+            ) : hasOptions && (
               <button
                 type="button"
                 className="media-preset-input__toggle"

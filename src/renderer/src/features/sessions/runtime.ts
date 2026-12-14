@@ -412,7 +412,6 @@ export function useSessionController() {
   const source = getEngineStorageKey()
   const epoch = getEngineSource()
   const state = useSessionState(source)
-  const chat = useChat({ commandOwner: 'work' })
   const { models, loaded: modelsLoaded } = useModels()
   // Standalone images and gateways keep their exact connection across drafts and restarts.
   const canonicalModelId = useCallback((value: string): string => {
@@ -422,10 +421,15 @@ export function useSessionController() {
   }, [models, modelsLoaded])
   const activeTask = state.tasks.find((task) => task.id === state.activeTaskId) ?? null
   const activeId = activeTask?.id ?? null
+  const nextTurnQueue = useSessionNextTurnQueue(activeId, epoch, engineReady)
+  const turnOutputRequests = useMemo(() => (nextTurnQueue.state?.entries ?? []).flatMap(entry =>
+    (entry.phase === 'accepted' || entry.phase === 'terminal') && entry.submittedAt !== undefined
+      ? [{ runId: entry.receipt.runId, turnId: entry.receipt.turnId, submittedAt: entry.submittedAt }] : []
+  ), [nextTurnQueue.state])
+  const chat = useChat({ commandOwner: 'work', turnOutputRequests })
   const selectedView = useMemo(() => ({ epoch, activeId }), [epoch, activeId])
   const selectedViewRef = useRef(selectedView)
   selectedViewRef.current = selectedView
-  const nextTurnQueue = useSessionNextTurnQueue(activeId, epoch, engineReady)
   const restartBlockingRef = useRef(false)
   const [nextModel, setNextModel] = useState<({ source: string; epoch: number; taskId: string; modelId: string } & ImageRequestRequirement) | null>(null)
   const [selectedModel, setSelectedModel] = useState<{ source: string; id: string; selection: SessionModelSelection | null; defaultSelection: SessionDefaultModelSelection | null } | null>(null)

@@ -205,6 +205,7 @@ export const MessageContent = memo(function MessageContent({
     return sections.map(item => item.kind === 'section' ? (
       <ProcessSection key={item.key} section={item} memoryKey={`${processScope}:${item.key}`} running={turnRunning}
         isLatest={item.key === latestSectionKey}
+        workspacePath={fileContext.workspaceRoot}
         showThinking={thinkingOpen} revealTool={revealTool}>
         {item.segments.map(child => renderProcessItem(child, item.key === latestSectionKey, latestItemKey))}
       </ProcessSection>

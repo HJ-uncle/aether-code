@@ -79,7 +79,9 @@ const EMPTY_MENU_TASK: SessionTask = {
 const EMPTY_MENU_ITEMS: ContextMenuItem[] = []
 
 /** Application assembly owns navigation; domain views retain their own session state. */
-export function ApplicationView(): JSX.Element {
+export function ApplicationView({ renderSettings }: {
+  renderSettings: (controller: ReturnType<typeof useSessionController>) => JSX.Element
+}): JSX.Element {
   const controller = useSessionController()
   const browser = useBrowserState('work')
   const browserSource = getEngineSource()
@@ -1216,6 +1218,7 @@ export function ApplicationView(): JSX.Element {
     </SessionReferenceProvider>
     </CanvasSessionProvider>
     </ToolImageGalleryProvider></ImageConversationProvider>
+    {renderSettings(controller)}
     {menuDialogsHost}
     {workspaceDialog?.scope === workspaceOpenScope && controller.ready && <WorkspacePathDialog
       key={workspaceDialog.id} action="打开新工作区" history={controller.workspaceHistory}

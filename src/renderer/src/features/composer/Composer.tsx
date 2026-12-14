@@ -732,12 +732,12 @@ function ComposerView({
           }}
         />
         {draftIssue && <div className="media-turn-parameters__notice" role="status">{draftIssue}</div>}
-        <MediaTurnParameters
-          models={directMediaMode || mediaSupported && !immediateIntent ? mediaModels : {}}
+        {!(imageMode || directMediaMode) && <MediaTurnParameters
+          models={mediaSupported && !immediateIntent ? mediaModels : {}}
           draft={mediaDraft}
           issue={mediaIssue}
           imageEdit={referencedAttachments.length > 0}
-          directMode={directMediaMode}
+          directMode={false}
           disabled={controller.workspaceSelectionBusy || controller.pendingInitialStart || controller.messageActionBusy}
           onEdit={(slot, connectionId, field, value) => {
             if (controller.editMediaTurnParameter(slot, connectionId, field, value, queueIntent)) draftRevisionRef.current++
@@ -745,7 +745,7 @@ function ComposerView({
           onClear={() => {
             if (controller.clearMediaTurnParameters()) draftRevisionRef.current++
           }}
-        />
+        />}
         <ComposerToolbar
           leading={
             <>
@@ -773,6 +773,21 @@ function ComposerView({
                   >
                     {controller.uploading ? <Spinner /> : <Icon name="plus" size={18} />}
                   </button>
+              {(imageMode || directMediaMode) && <MediaTurnParameters
+                inline
+                models={directMediaMode || mediaSupported && !immediateIntent ? mediaModels : {}}
+                draft={mediaDraft}
+                issue={mediaIssue}
+                imageEdit={referencedAttachments.length > 0}
+                directMode={directMediaMode}
+                disabled={controller.workspaceSelectionBusy || controller.pendingInitialStart || controller.messageActionBusy}
+                onEdit={(slot, connectionId, field, value) => {
+                  if (controller.editMediaTurnParameter(slot, connectionId, field, value, queueIntent)) draftRevisionRef.current++
+                }}
+                onClear={() => {
+                  if (controller.clearMediaTurnParameters()) draftRevisionRef.current++
+                }}
+              />}
               {!imageMode && !directMediaMode && !controller.agentLocked ? (
                 <button
                   type="button"
@@ -825,8 +840,6 @@ function ComposerView({
                 ariaLabel="使用的模型"
                 value={queueIntent ? controller.nextQueueModelId : controller.pickerModelId}
                 defaultModelId={controller.defaultModelId}
-                mediaSelections={directMediaMode ? undefined : mediaSelections}
-                onMediaChange={directMediaMode ? undefined : controller.setMediaDelegate}
                 onChange={queueIntent ? controller.setNextQueueModel : controller.setModel}
                 disabled={
                   !controller.ready ||

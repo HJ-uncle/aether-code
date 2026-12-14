@@ -331,6 +331,7 @@ export class NextTurnDispatcher {
       let entry = state.entries.find(item => ['dispatching', 'admission-unknown', 'accepted'].includes(item.phase))
       if (entry && entry.phase !== 'pending' && entry.phase !== 'terminal') {
         let exact = await this.gateway.receipt(job.scope, entry)
+        let submittedAt: number | undefined
         if (exact.status === 'absent') {
           if (entry.phase === 'accepted') throw new NextTurnQueueError('AUTHORITY', 'Accepted admission disappeared; automatic sending is paused')
           if (!retryIfAbsent || recoveryId !== undefined && entry.id !== recoveryId) {
@@ -339,11 +340,21 @@ export class NextTurnDispatcher {
             return
           }
           // No preparation, new key, or changed predecessor occurs on an exact absent retry.
-          await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, entry.frozen), this.controller.signal, entry.envelope)
-          exact = await this.gateway.receipt(job.scope, entry)
-          if (exact.status === 'absent') throw new NextTurnQueueError('AUTHORITY', '重试后仍未取得接纳回执；未继续发送')
+          submittedAt = Date.now()
+          try {
+            await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, entry.frozen), this.controller.signal, entry.envelope)
+            exact = await this.gateway.receipt(job.scope, entry)
+          } catch (error) {
+            await update({ kind: 'admission-unknown', id: entry.id, submittedAt,
+              reason: error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知', at: Date.now() })
+            throw error
+          }
+          if (exact.status === 'absent') {
+            await update({ kind: 'admission-unknown', id: entry.id, submittedAt, reason: '重试后仍未取得接纳回执；未继续发送', at: Date.now() })
+            throw new NextTurnQueueError('AUTHORITY', '重试后仍未取得接纳回执；未继续发送')
+          }
         }
-        if (entry.phase !== 'accepted') await update({ kind: 'accepted', id: entry.id, receipt: exact.receipt,
+        if (entry.phase !== 'accepted') await update({ kind: 'accepted', id: entry.id, receipt: exact.receipt, submittedAt,
           ...(exact.root.startedAt === undefined ? {} : { startedAt: exact.root.startedAt }), at: Date.now() })
         else if (exact.root.startedAt !== undefined && entry.startedAt !== exact.root.startedAt)
           await update({ kind: 'confirmed-start', id: entry.id, startedAt: exact.root.startedAt, at: Date.now() })
@@ -383,11 +394,13 @@ export class NextTurnDispatcher {
       await update({ kind: 'claim', id: entry.id, entryRevision: entry.revision, frozen, at: Date.now() })
       const claimed = state.entries.find(item => item.id === entry?.id)
       if (!claimed || claimed.phase !== 'dispatching') throw new NextTurnQueueError('CONFLICT', 'Dispatch claim was not committed')
+      let submittedAt: number | undefined
       try {
+        submittedAt = Date.now()
         await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, frozen), this.controller.signal, claimed.envelope)
         const exact = await this.gateway.receipt(job.scope, claimed)
         if (exact.status !== 'accepted') throw new NextTurnQueueError('AUTHORITY', '接纳回执尚未确认；核对后可重试')
-        await update({ kind: 'accepted', id: entry.id, receipt: exact.receipt,
+        await update({ kind: 'accepted', id: entry.id, receipt: exact.receipt, submittedAt,
           ...(exact.root.startedAt === undefined ? {} : { startedAt: exact.root.startedAt }), at: Date.now() })
         if (exact.root.status !== 'running' && exact.root.status !== 'waiting') await update({ kind: 'terminal', id: entry.id, outcome: exact.root.status, at: Date.now() })
         delete job.error
@@ -398,7 +411,7 @@ export class NextTurnDispatcher {
         const guarded = claimed.envelope.imageEditBase || claimed.envelope.mediaTurnOverrides || claimed.envelope.directMedia ||
           claimed.envelope.recovery?.mediaTurnOverridesVersion || claimed.envelope.recovery?.directMediaVersion || claimed.envelope.attachments.some(file => file.material)
         await update({ kind: error instanceof QueueDispatchNotSentError && guarded ? 'not-submitted' : 'admission-unknown',
-          id: entry.id, reason, at: Date.now() })
+          id: entry.id, reason, ...(error instanceof QueueDispatchNotSentError && guarded ? {} : { submittedAt }), at: Date.now() })
         throw error
       }
     } catch (error) {

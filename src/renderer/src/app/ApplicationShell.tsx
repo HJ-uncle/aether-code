@@ -37,19 +37,20 @@ export function ApplicationShell(): JSX.Element {
       {isMacPlatform() ? <><MacTitleBar /><MenuBar /></> : <MenuBar />}
       <div className="mode-deck">
         <IconProvider variant="outline">
-          <ApplicationView />
+          <ApplicationView renderSettings={controller => (
+            <Dialog
+              open={sessionSettingsOpen}
+              title="设置"
+              width={1000}
+              className="work-settings-dialog"
+              onClose={() => setSessionSettingsOpen(false)}
+            >
+              <AppSettingsView controller={controller} />
+            </Dialog>
+          )} />
         </IconProvider>
       </div>
       <StatusBar />
-      <Dialog
-        open={sessionSettingsOpen}
-        title="设置"
-        width={1000}
-        className="work-settings-dialog"
-        onClose={() => setSessionSettingsOpen(false)}
-      >
-        <AppSettingsView />
-      </Dialog>
       <CommandPalette />
       <GitDiffHost />
       <HelpDialogs />
