@@ -22,6 +22,7 @@ import { collaboratorIdentity } from '../shared/builtin-agents'
 import { canonicalAdmissionJson, parseAdmissionContext, parseExactAdmission, parseExactContinuation, isFrozenContinuation, QueueDispatchNotSentError, type AdmissionContext } from './next-turn-admission-protocol'
 import { labelQueueAttachments, remapQueueAttachmentReferences } from '../shared/queue-attachment-references'
 import { withMaterialBindings, MATERIAL_MAX_FILE_BYTES } from '../shared/project-material-contract'
+import { withOriginalDeliveryGuidance } from '../shared/delivery-fallback-contract'
 import { engineStorageKey } from '../renderer/src/core/engine/source'
 import { MEDIA_TURN_CAPABILITY, MEDIA_TURN_CONNECTION_CHANGED, MEDIA_TURN_UNAVAILABLE, mediaTurnOverridesForChat, readMediaTurnOverrides, sameMediaTurnOverrides } from '../shared/media-turn-overrides-contract'
 import { DIRECT_MEDIA_CAPABILITY, DIRECT_MEDIA_UNAVAILABLE, directMediaForChat, readDirectMedia, sameDirectMedia, type DirectMediaRequest } from '../shared/direct-media-contract'
@@ -499,7 +500,9 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       if (bytes.length !== file.bytes || hash(bytes) !== file.sha256) fail('队列附件丢失或已改变，未发送消息')
     }
     const prepared = buildAgentMentionMessage(envelope.draft.text, envelope.draft.mentions)
-    const body: Record<string, unknown> = { sessionId: scope.taskId, message: withMaterialBindings(prepared.message, envelope.attachments), ...modelFields,
+    const message = withMaterialBindings(prepared.message, envelope.attachments)
+    const body: Record<string, unknown> = { sessionId: scope.taskId,
+      message: scope.owner === 'work' && !directMedia && requiredKind !== 'image' ? withOriginalDeliveryGuidance(message) : message, ...modelFields,
       ...(requiredKind ? { requiredModelKind: requiredKind } : {}), ...(requiredHost ? { requiredImageHostModel: requiredHost } : {}) }
     if (envelope.agent.primaryAgentId) body.agentId = envelope.agent.primaryAgentId
     if (envelope.agent.collaborators.length) body.collaborators = structuredClone(envelope.agent.collaborators)

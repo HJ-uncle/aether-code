@@ -1,6 +1,7 @@
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type MouseEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type { EngineFileChange } from '@shared/ipc'
 import type { FinalResult } from '@shared/final-result'
+import { deliveryFallbackCandidates } from '@shared/delivery-fallback-contract'
 import type { ChatAttachment, ChatMessage } from '@renderer/core/engine/useChat'
 import { isImageAttachment } from '@renderer/core/engine/chat-attachments'
 import { finalAnswerForMessage, getMessageFinalResult } from '@renderer/core/engine/final-result'
@@ -24,6 +25,7 @@ import { useCollapseMemory } from './shared/useCollapseMemory'
 import { useSessionThinkingVisible } from './shared/session-display-store'
 import { CollaborationSummary } from '../collaboration/CollaborationSummary'
 import { InlineActivity } from './InlineActivity'
+import { DeliveryOriginalFiles } from './DeliveryOriginalFiles'
 import { ProcessPanel } from './ProcessPanel'
 import { ProcessSection } from './ProcessSection'
 import { sessionProcessSections, type ProcessItem } from './process-sections'
@@ -95,6 +97,13 @@ export const MessageContent = memo(function MessageContent({
   const processTools = useMemo(() => segments.flatMap(segment => segment.kind === 'tools' ? segment.tools : []), [segments])
   const collaborationMembership = useRef<SessionCollaborationMembership | undefined>(undefined)
   const finalResult = getMessageFinalResult(message, sessionId)
+  const originalRoot = message.run?.workspacePaths?.[0] ?? fileContext.workspaceRoot
+  const publishedResult = deliveryResult?.sessionId === sessionId ? deliveryResult : finalResult
+  const deliveryCandidates = useMemo(() => {
+    if (message.role !== 'assistant' || fileContext.receiptParentSessionId || message.run && message.run.sessionId !== sessionId) return []
+    const publishedPaths = new Set(publishedResult?.items.map(item => sessionChangePathKey(item.path, originalRoot)))
+    return deliveryFallbackCandidates(processTools).filter(item => !publishedPaths.has(sessionChangePathKey(item.path, originalRoot)))
+  }, [fileContext.receiptParentSessionId, message.role, message.run, originalRoot, processTools, publishedResult, sessionId])
   const turnRunning = sessionMessageRunning(message)
   const presentation = useMemo(() => showAllContent ? sessionTranscriptPresentation(segments) : sessionMessagePresentation(segments, collaborationMembership.current,
     finalAnswer === undefined ? finalAnswerForMessage(message, sessionId) : finalAnswer, turnRunning), [segments, message, sessionId, finalAnswer, turnRunning, showAllContent])
@@ -251,6 +260,7 @@ export const MessageContent = memo(function MessageContent({
               </ProcessPanel>
             </MotionPresence> : null}
             {!showAllContent && hasProcess && hasReplyContent ? <hr className="work-message__process-divider" /> : null}
+            {active && onFileLink && deliveryCandidates.length > 0 ? <DeliveryOriginalFiles sessionId={sessionId} workspaceRoot={originalRoot} candidates={deliveryCandidates} /> : null}
             {presentation.filter(segment => showAllContent || segment.kind !== 'process').map(segment => segment.kind === 'tool' ? (
               <ToolActivity key={segment.key} tool={segment.tool} fileContext={fileContext} onOpenFile={onOpenFile} onOpenChange={onOpenChange}
                 revealRevision={revealTool?.toolId === segment.tool.id ? revealTool.revision : undefined} turnRunning={turnRunning} active={active} readOnly={readOnly} />

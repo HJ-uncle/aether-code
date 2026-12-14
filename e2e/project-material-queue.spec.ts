@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import type { EngineQueueGateway } from '../src/main/next-turn-engine-gateway'
 import { assertFrozenQueueRequest, freezeQueueRequest } from '../src/main/next-turn-admission-protocol'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import { prepareRemoteChatBody } from '../src/main/engine/remote-workspace'
 import type { NextTurnQueueEnvelope, NextTurnQueueScope, QueueAttachmentReceipt } from '../src/shared/next-turn-queue'
 import { assertQueueEnvelope } from '../src/shared/next-turn-queue-state'
@@ -264,7 +265,7 @@ test('默认临时工作区的素材消费收据可入队，且不能用于绑�
   } finally { f.gateway.close() }
 })
 
-test('未选素材的旧队列消息和历史重试均保持原始正文、附件映射及接纳摘要', async () => {
+test('未选素材的旧队列首次派发添加交付指导，历史重试保持冻结请求', async () => {
   const f = fixture(), legacy = receipt('legacy')
   f.state.requireBinding = false; f.files.set(legacy.path, png)
   try {
@@ -273,8 +274,11 @@ test('未选素材的旧队列消息和历史重试均保持原始正文、附�
       displayName: legacy.name, size: legacy.bytes, attachmentId: legacy.attachmentId, referenceLabel: legacy.referenceLabel }] }
     const frozen = freezeQueueRequest(scope, oldBody, 1, predecessor)
     const body = await f.gateway.prepare(scope, original, await f.gateway.context(scope))
-    expect(body).toEqual(oldBody); expect(freezeQueueRequest(scope, body, 1, predecessor).bodyDigest).toBe(frozen.bodyDigest)
+    expect(body.message).toContain('<!--aether-delivery:v1-->')
+    expect({ ...body, message: stripOriginalDeliveryGuidance(String(body.message)) }).toEqual(oldBody)
+    expect(freezeQueueRequest(scope, body, 1, predecessor).bodyDigest).not.toBe(frozen.bodyDigest)
     const wire = assertFrozenQueueRequest(scope, frozen)
+    expect(JSON.parse(wire)).toMatchObject({ ...oldBody, admission: { bodyDigest: frozen.bodyDigest } })
     await f.gateway.submit(scope, wire, f.signal, original)
     expect(f.posts).toEqual([wire]); expect(f.state.directoryReads).toBe(0); expect(f.downloads).toEqual([legacy.path])
   } finally { f.gateway.close() }

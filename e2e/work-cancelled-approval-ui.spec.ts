@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
@@ -198,7 +199,7 @@ const conversation = (): Locator => work().getByRole('region', { name: '协作�
 const composer = (): Locator => conversation().getByRole('textbox', { name: '继续对话', exact: true })
 const send = (): Locator => conversation().locator('.work-send')
 const cards = (): Locator => conversation().locator('.work-pending')
-const stop = (): Locator => conversation().locator('.input-composer__active-action').getByRole('button', { name: '停止任务', exact: true })
+const stop = (): Locator => conversation().getByRole('button', { name: '停止任务', exact: true })
 const permissions = (): Locator => conversation().getByRole('button', { name: /^切换本会话访问权限：/ })
 async function expectCancelledUi(busy = false): Promise<void> {
   await expect(cards()).toHaveCount(1)
@@ -280,7 +281,7 @@ test('取消保留待决策并保留草稿，新 root 不继承旧请求，排�
   await composer().press('Enter')
   await expect(conversation()).toContainText('CANCEL_ACTIVE_2')
   await expect(cards()).toHaveCount(0)
-  expect(chats.filter(item => !record(item.toolResponse)).map(item => item.message)).toEqual(['取消等待审批的隔离验收', draft])
+  expect(chats.filter(item => !record(item.toolResponse)).map(item => stripOriginalDeliveryGuidance(String(item.message)))).toEqual(['取消等待审批的隔离验收', draft])
   expect(roots[1].sessionId).toBe(roots[0].sessionId)
   requestPermission()
   await expect(cards()).toHaveCount(1)

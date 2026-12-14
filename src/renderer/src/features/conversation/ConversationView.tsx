@@ -234,15 +234,7 @@ function sameToolListRefs(a: readonly (readonly ToolActivity[])[], b: readonly (
 
 function usageForTurn(group: SessionConversationGroup, assistant: ChatMessage | undefined): TurnUsageInfo | undefined {
   if (conversationUsage.has(group)) return conversationUsage.get(group)
-  const usage = summarizeTurnUsage(group.messages) ?? (assistant?.conversationId && assistant.runId ? {
-    tokens: 0,
-    summary: [],
-    askedAt: group.messages.find(message => message.role === 'user')?.createdAt ?? assistant.createdAt,
-    ...(assistant.startedAt ? { startedAt: assistant.startedAt } : {}),
-    ...(assistant.endedAt ? { endedAt: assistant.endedAt } : {}),
-    model: assistant.modelId,
-    streaming: sessionMessageRunning(assistant)
-  } : undefined)
+  const usage = summarizeTurnUsage(group.messages, assistant)
   conversationUsage.set(group, usage)
   return usage
 }

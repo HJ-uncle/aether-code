@@ -6,6 +6,7 @@
  * and wraps long filenames without changing ordinary code rendering.
  * File-link menus preserve session ownership for copy/save/open operations,
  * stay lazy on right-click, and are also available from the keyboard.
+ * Oversize delivery failures still expose the original without a preview or a final answer.
  * Archived text links and tree selections show the same session snapshot after rebinding.
  * Explicit local picks are isolated from the remote workspace and close with their tabs.
  * Build first and run with the dedicated workers: 1 configuration. */
@@ -23,17 +24,22 @@ import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp', 'file-link-menu')
 const token = 'inline-file-links-token', modelId = 'inline-file-links-model', now = Date.now() - 10_000
-const taskA = 'work-inline-links-a', taskB = 'work-inline-links-b'
+const taskA = 'work-inline-links-a', taskB = 'work-inline-links-b', deliveryTask = 'work-inline-links-oversize'
+const originalPath = 'outputs/#成片 50%.mp4', archiveOriginalPath = 'outputs/大型项目原件.zip'
+const aggregatePaths = Array.from({ length: 5 }, (_, index) => `outputs/文档-${index}.pdf`)
+const wrongTypePath = 'outputs/不是文件.mp4', underLimitPath = 'outputs/没有超限.mp4'
+const refusedPath = 'outputs/没有访问权限.mp4', otherFailurePath = 'outputs/未通过验收.mp4'
+const fileSizeError = 'Result file must be a regular file no larger than 32 MiB'
 const names = ['2048-项目说明书.docx', '2048-项目台账与测试矩阵.xlsx', '2048-项目汇报.pptx']
 const literalName = '#设计 50% 终版.xlsx'
 const textName = '复制 #50%.txt'
 const longName = '2048-项目交付与质量验收说明-包含玩法规则操作指南测试矩阵与已知限制-跨平台预览和数据存储核对-最终审核版本.docx'
-const titles = new Map([[taskA, '工具记录中的项目文件'], [taskB, '另一个任务的同名文件']])
+const titles = new Map([[taskA, '工具记录中的项目文件'], [taskB, '另一个任务的同名文件'], [deliveryTask, '超限的交付原件']])
 const chatHttp = 'http://example.com/aether-chat-inline', chatHttps = 'https://example.com/aether-chat-inline'
 const chatMailto = 'mailto:chat-links@example.com'
-const roots = new Map([[taskA, '/remote/inline-links-a'], [taskB, '/remote/inline-links-b']])
+const roots = new Map([[taskA, '/remote/inline-links-a'], [taskB, '/remote/inline-links-b'], [deliveryTask, '/remote/delivery-originals']])
 const directories = new Map([[taskA, 'outputs'], [taskB, 'deliverables']])
-const runs = new Map<string, RootRun>([taskA, taskB].map(sessionId => [sessionId, {
+const runs = new Map<string, RootRun>([...titles.keys()].map(sessionId => [sessionId, {
   schemaVersion: 1, runId: `${sessionId}-run`, sessionId, turnId: `${sessionId}-turn`, userMessageId: `${sessionId}-user`,
   assistantMessageId: `${sessionId}-answer`, seq: 1, version: 2, status: 'succeeded', modelId,
   pending: [], workspacePaths: [roots.get(sessionId)!], createdAt: now, updatedAt: now, finishedAt: now
@@ -62,11 +68,12 @@ const sourceMarkdown = new Map([taskA, taskB].map(id => [id, [
     : '本任务独有文件：`only-in-b.txt`。', '',
   id === taskA ? `特殊文件：\`${literalName}\`。\n\n长文件名：\`${longName}\`。\n\n其他会话证据不能使用：\`only-in-b.txt\`。` : '另一个会话的路径不能使用：`outputs/2048-项目说明书.docx`。'
 ].join('\n')]))
-interface Asset { bytes: Buffer; marker: string; kind: 'docx' | 'xlsx' | 'pptx' | 'txt' }
+interface Asset { bytes: Buffer; marker: string; kind: 'docx' | 'xlsx' | 'pptx' | 'txt' | 'mp4' }
 const assets = new Map<string, Asset>()
 const errors: string[] = [], mutations: string[] = [], scans: string[] = []
 const contentReads: Array<{ sessionId: string; path: string; expectedRoot: string | null; bindingEpoch: string | null }> = []
 const downloads: Array<{ sessionId: string; path: string }> = []
+const originalStats: string[] = []
 const directoryReads: Array<{ sessionId: string; path: string }> = []
 let app: ElectronApplication | undefined, page: Page, fixture = '', previewAllowed = false
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
@@ -100,12 +107,33 @@ async function createAssets(): Promise<void> {
   assets.set(assetKey(taskB, 'notes/only-in-b.txt'), { bytes: Buffer.from('B_ONLY_FILE'), marker: 'B_ONLY_FILE', kind: 'txt' })
   assets.set(assetKey(taskA, literalName), assets.get(assetKey(taskA, `outputs/${names[1]}`))!)
   assets.set(assetKey(taskA, longName), assets.get(assetKey(taskA, `outputs/${names[0]}`))!)
+  assets.set(assetKey(deliveryTask, originalPath), { bytes: Buffer.alloc(33 * 1024 * 1024, 0x51), marker: '', kind: 'mp4' })
+}
+function deliveryHistory(run: RootRun, rows: EngineHistoryRow[]): EngineHistoryRow[] {
+  const attempts = [
+    { paths: [originalPath, wrongTypePath, underLimitPath, refusedPath, '../outside.mp4', `${roots.get(taskB)}/same-name.mp4`], output: fileSizeError },
+    { paths: [archiveOriginalPath], output: fileSizeError },
+    { paths: aggregatePaths, output: 'Result files exceed the 128 MiB total limit' },
+    { paths: [otherFailurePath], output: 'File is not available for delivery' }
+  ]
+  const metadata = { rootRunId: run.runId, turnId: run.turnId }
+  for (const [index, attempt] of attempts.entries()) {
+    const toolCallId = `delivery-attempt-${index}`
+    const receipt = { ...metadata, code: 'FINAL_DELIVERY_FAILED', success: false }
+    rows.push({ id: `call-${toolCallId}`, role: 'assistant', content: '', createdAt: now - 50 + index * 2,
+      conversationId: run.turnId, metadata, toolCall: { id: toolCallId, name: 'deliver_files', args: { items: attempt.paths.map(path => ({ path })) } } },
+    { id: `result-${toolCallId}`, role: 'tool', toolCallId, content: attempt.output, success: false,
+      createdAt: now - 49 + index * 2, conversationId: run.turnId, metadata: receipt })
+  }
+  rows.push({ id: run.assistantMessageId, role: 'assistant', content: '', createdAt: now, conversationId: run.turnId, metadata })
+  return rows
 }
 function history(sessionId: string): EngineHistoryRow[] {
   const run = runs.get(sessionId)
   if (!run) return []
   const metadata = { rootRunId: run.runId, turnId: run.turnId }, conversationId = run.turnId
   const rows: EngineHistoryRow[] = [{ id: run.userMessageId, role: 'user', content: titles.get(sessionId), createdAt: now - 100, conversationId, metadata }]
+  if (sessionId === deliveryTask) return deliveryHistory(run, rows)
   const calls = names.map((name, index) => ({ name: index ? 'office_inspect' : 'read_file',
     args: { [index === 0 ? 'path' : index === 1 ? 'filePath' : 'file_path']: `${directories.get(sessionId)}/${name}` }, success: true }))
   calls.push({ name: 'read_file', args: { path: `${directories.get(sessionId)}/${textName}` }, success: true })
@@ -147,8 +175,19 @@ const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, id = url.searchParams.get('sessionId') ?? ''
   response.setHeader('content-type', 'application/json')
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
+  if (path === '/api/v1/workspace/file/info' && id === deliveryTask) {
+    const relative = url.searchParams.get('path') ?? ''
+    if (url.searchParams.get('expectedRoot') !== roots.get(id) || url.searchParams.get('bindingEpoch') !== `binding-${id}`) throw new Error('Original file metadata escaped its workspace binding')
+    originalStats.push(relative)
+    if (relative === refusedPath) { response.writeHead(403).end(JSON.stringify({ code: 403, message: 'Permission denied', data: null })); return }
+    const size = relative === archiveOriginalPath ? 100 * 1024 ** 3 : aggregatePaths.includes(relative) ? 26 * 1024 ** 2
+      : relative === wrongTypePath ? 40 * 1024 ** 2 : relative === underLimitPath ? 1024 : assets.get(assetKey(id, relative))?.bytes.length
+    if (size === undefined) throw new Error(`Unexpected file metadata request: ${relative}`)
+    response.end(envelope({ isDirectory: relative === wrongTypePath, size, root: roots.get(id), bindingEpoch: `binding-${id}`, mtimeMs: now })); return
+  }
   if (path === '/api/v1/workspace/file/download') {
     const relative = url.searchParams.get('path') ?? '', asset = assets.get(assetKey(id, relative))
+    if (id === deliveryTask && (url.searchParams.get('expectedRoot') !== roots.get(id) || url.searchParams.get('bindingEpoch') !== `binding-${id}`)) throw new Error('Original file download escaped its workspace binding')
     downloads.push({ sessionId: id, path: relative })
     if (!asset) throw new Error(`Invalid download ownership ${id}: ${relative}`)
     response.setHeader('content-type', 'application/octet-stream')
@@ -677,6 +716,43 @@ test('正文文件右键菜单：另存为保存原字节，取消不下载', as
     await app!.evaluate(({ dialog }) => {
       dialog.showSaveDialog = (globalThis as unknown as { fileLinkSaveOriginal: typeof dialog.showSaveDialog }).fileLinkSaveOriginal
     })
+  }
+})
+
+test('登记超限时无需正文或预览即可保存原件，超大原件仍提供路径', async () => {
+  const beforeReads = contentReads.length, beforeDownloads = downloads.length
+  previewAllowed = false
+  await work().locator('.work-sidebar__task').filter({ hasText: titles.get(deliveryTask)! }).click()
+  await expect(work().getByRole('heading', { name: titles.get(deliveryTask)!, exact: true })).toBeVisible()
+  const originals = answer().getByRole('region', { name: '登记超限的原件' })
+  await expect(originals).toBeVisible()
+  await expect(answer().locator('[data-process-expanded="true"], .work-message__answer')).toHaveCount(0)
+  await expect(originals.getByRole('listitem')).toHaveCount(2 + aggregatePaths.length)
+  expect(new Set(originalStats)).toEqual(new Set([originalPath, archiveOriginalPath, ...aggregatePaths, wrongTypePath, underLimitPath, refusedPath]))
+  const big = originals.getByRole('listitem').filter({ hasText: archiveOriginalPath })
+  await expect(big).toContainText('超过 50 MiB，请在远端工作区取用')
+  await expect(big.getByRole('button', { name: '另存原件…' })).toHaveCount(0)
+  await big.getByRole('button', { name: '复制路径' }).click()
+  await expect.poll(() => app!.evaluate(({ clipboard }) => clipboard.readText())).toBe(`${roots.get(deliveryTask)}/${archiveOriginalPath}`)
+  expect(downloads).toHaveLength(beforeDownloads)
+
+  const destination = join(fixture, 'saved-delivery-original.mp4')
+  await app!.evaluate(({ dialog }, filePath) => {
+    Object.assign(globalThis, { originalSaveDialog: dialog.showSaveDialog })
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+  }, destination)
+  try {
+    const save = originals.getByRole('listitem').filter({ hasText: originalPath }).getByRole('button', { name: '另存原件…' })
+    await save.press('Enter')
+    await expect.poll(() => existsSync(destination)).toBe(true)
+    expect(readFileSync(destination).equals(assets.get(assetKey(deliveryTask, originalPath))!.bytes)).toBe(true)
+    expect(downloads.slice(beforeDownloads)).toEqual([{ sessionId: deliveryTask, path: originalPath }])
+    expect(contentReads).toHaveLength(beforeReads)
+  } finally {
+    await app!.evaluate(({ dialog }) => {
+      dialog.showSaveDialog = (globalThis as unknown as { originalSaveDialog: typeof dialog.showSaveDialog }).originalSaveDialog
+    })
+    await selectMenuTask(taskA)
   }
 })
 

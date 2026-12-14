@@ -19,6 +19,7 @@
 
 import { toolkitName } from '@shared/toolkits'
 import { formatMaterialBindingsForDisplay, stripTrailingMaterialBindings } from '@shared/project-material-contract'
+import { stripOriginalDeliveryGuidance } from '@shared/delivery-fallback-contract'
 
 export type ResourceMentionSource = 'skill' | 'mcp' | 'kb'
 export type MentionSource = 'file' | 'dir' | 'code' | 'terminal' | 'agent' | 'browser' | 'conversation' | 'toolkit' | ResourceMentionSource
@@ -400,7 +401,7 @@ export function recoverRefsFromReferenceBlocks(body: string): PromptRef[] {
  * 旧协议（正文末尾追加说明块）在此截断，历史消息不会再把内部说明显示出来。
  */
 export function parseMentionContent(content: string): { body: string; refs: PromptRef[] } {
-  const full = content ?? ''
+  const full = stripOriginalDeliveryGuidance(content ?? '')
   let body = full
   let dataText: string | null = null
 

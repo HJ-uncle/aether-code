@@ -16,7 +16,9 @@ import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'usage-duration-token', model = 'usage-duration-model', longModel = 'deepseek-v4.1-flash-1017-extended-preview', now = Date.now()
 const settled = 'work-usage-three-turns', live = 'work-usage-live-turn', long = 'work-usage-long-turn', unknown = 'work-usage-unknown', partial = 'work-usage-partial', withSubagent = 'work-usage-subagent-turn'
-const titles = new Map([[settled, '三个简短回合'], [live, '继续执行的会话'], [long, '超过三十分钟的会话'], [unknown, '缺少计时的历史'], [partial, '部分计时的历史'], [withSubagent, '含子代理与长模型名']])
+const durationOnly = 'work-usage-duration-only', cacheOnly = 'work-usage-cache-only', waitOnly = 'work-usage-wait-only', empty = 'work-usage-empty'
+const titles = new Map([[settled, '三个简短回合'], [live, '继续执行的会话'], [long, '超过三十分钟的会话'], [unknown, '缺少计时的历史'], [partial, '部分计时的历史'], [withSubagent, '含子代理与长模型名'],
+  [durationOnly, '只有耗时'], [cacheOnly, '只有缓存分项'], [waitOnly, '只有首次等待'], [empty, '无用量和计时']])
 const prompts = ['你是谁', '项目需要生成 Excel 和文档、PPT', '你好']
 const histories = new Map<string, EngineHistoryRow[]>(), roots = new Map<string, RootRun[]>(), subagentRunsBySession = new Map<string, SubagentRunV1[]>()
 const errors: string[] = [], requests: string[] = []
@@ -25,22 +27,26 @@ let activeStream: ServerResponse | undefined, eventSequence = 0
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const latestRun = (id: string): RootRun | undefined => roots.get(id)?.at(-1)
 
-function appendRun(id: string, index: number, start: number | undefined, finish: number | undefined, status: RootRun['status']): void {
+function appendRun(id: string, index: number, start: number | undefined, finish: number | undefined, status: RootRun['status'],
+  overrides?: Pick<EngineHistoryRow, 'usage'> & Pick<RootRun, 'outputMetrics'>): void {
   const at = start ?? now - 120_000
   const run: RootRun = { schemaVersion: 1, runId: `${id}-root-${index}`, sessionId: id,
     turnId: `${id}-turn-${index}`, userMessageId: `${id}-user-${index}`, assistantMessageId: `${id}-assistant-${index}`,
     seq: index, version: status === 'running' ? 1 : 2, status, modelId: model, pending: [],
     createdAt: at, updatedAt: finish ?? at, workspacePaths: ['/remote/usage-test'],
-    ...(start === undefined ? {} : { startedAt: start }), ...(finish === undefined ? {} : { finishedAt: finish }) }
+    ...(start === undefined ? {} : { startedAt: start }), ...(finish === undefined ? {} : { finishedAt: finish }),
+    ...(overrides?.outputMetrics ? { outputMetrics: overrides.outputMetrics } : {}) }
   roots.set(id, [...(roots.get(id) ?? []), run])
   const metadata = { rootRunId: run.runId }, conversationId = run.turnId
+  const usage = overrides ? overrides.usage : {
+    promptTokens: 7000, completionTokens: index === 3 ? 400 : 300, totalTokens: index === 3 ? 7400 : 7300,
+    systemPromptTokens: 1400, messagesTokens: 2800, toolResultsTokens: 1400, builtinToolsTokens: 700,
+    mcpToolsTokens: 350, skillTokens: 350, cacheHitTokens: 4200, cacheMissTokens: 2800, reasoningTokens: 100
+  }
   const rows: EngineHistoryRow[] = [
     { id: run.userMessageId, role: 'user', content: prompts[index - 1] ?? '继续处理', conversationId, metadata, createdAt: at },
     { id: run.assistantMessageId, role: 'assistant', content: status === 'running' ? 'LIVE_EXECUTION' : `FINAL_${id}_${index}`,
-      conversationId, metadata, createdAt: finish ?? at,
-      usage: { promptTokens: 7000, completionTokens: index === 3 ? 400 : 300, totalTokens: index === 3 ? 7400 : 7300,
-        systemPromptTokens: 1400, messagesTokens: 2800, toolResultsTokens: 1400, builtinToolsTokens: 700,
-        mcpToolsTokens: 350, skillTokens: 350, cacheHitTokens: 4200, cacheMissTokens: 2800, reasoningTokens: 100 } }
+      conversationId, metadata, createdAt: finish ?? at, usage }
   ]
   histories.set(id, [...(histories.get(id) ?? []), ...rows])
 }
@@ -62,6 +68,12 @@ function resetHistory(): void {
   appendRun(long, 1, now - (31 * 60_000), now, 'succeeded')
   appendRun(unknown, 1, undefined, undefined, 'succeeded')
   appendRun(partial, 4, undefined, undefined, 'succeeded')
+  appendRun(durationOnly, 1, now - 7000, now, 'succeeded', {})
+  appendRun(cacheOnly, 1, undefined, undefined, 'succeeded', { usage: { cacheHitTokens: 1200 } })
+  appendRun(waitOnly, 1, undefined, undefined, 'succeeded', {
+    outputMetrics: { schemaVersion: 1, reporter: 'aether-renderer', firstOutputMs: 0, measuredAt: now }
+  })
+  appendRun(empty, 1, undefined, undefined, 'succeeded', {})
   const start = now - 22_000, finish = now
   const subRunRoot: RootRun = {
     schemaVersion: 1, runId: `${withSubagent}-root-1`, sessionId: withSubagent,
@@ -414,6 +426,41 @@ test.describe.serial('会话累计执行用时', () => {
     await expect(time()).toHaveText('30秒')
   })
 
+  test('已结束问答省略空字段，但保留可查看的耗时和明细', async () => {
+    const trigger = work().locator('.turn-usage__trigger')
+    const fields = trigger.locator('.turn-usage__text > span')
+    const dialog = page.getByRole('dialog', { name: '本次问答用量', exact: true })
+    const metric = (label: string): Locator => dialog.locator('.usage-detail__row')
+      .filter({ has: page.getByText(label, { exact: true }) }).locator('.usage-detail__value')
+
+    await selectTask(durationOnly)
+    await expect(fields).toHaveText(['7秒'])
+    expect(await fields.evaluate(node => getComputedStyle(node, '::before').content)).toMatch(/^(none|normal)$/)
+    await trigger.click()
+    await expect(dialog.getByText('总 Token 未报告', { exact: true })).toBeVisible()
+    await expect(metric('首次 Token 等待')).toHaveText('—')
+    await expect(metric('平均 Token 速度')).toHaveText('—')
+    await page.keyboard.press('Escape')
+
+    await selectTask(cacheOnly)
+    await expect(fields).toHaveText(['问答用量'])
+    await trigger.click()
+    await detailRow('缓存命中', dialog).hover()
+    await expect(detailTip('缓存命中').locator('.usage-detail-tip__amount')).toHaveText('1,200 tokens')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+
+    await selectTask(waitOnly)
+    await expect(fields).toHaveText(['问答用量'])
+    await trigger.click()
+    await expect(metric('首次 Token 等待')).toHaveText('0.00 秒')
+    await page.keyboard.press('Escape')
+
+    await selectTask(empty)
+    await expect(work().locator('.work-message--assistant')).toContainText(`FINAL_${empty}_1`)
+    await expect(trigger).toHaveCount(0)
+  })
+
   test('明暗主题的用量行默认显示占比，悬停与键盘详情说明精确量和分母', async ({}, info) => {
     for (const appearance of ['light', 'dark'] as const) {
       await setAppearance(appearance)
@@ -512,23 +559,27 @@ test.describe.serial('会话累计执行用时', () => {
     try {
       await selectTask(withSubagent)
       const footer = work().locator('.work-message__reply-actions').last()
-      const modelEl = footer.locator('.turn-usage__model')
-      await expect(modelEl).toHaveText(longModel)
-      const wideModelMetrics = await footer.evaluate(element => {
-        const modelNode = element.querySelector<HTMLElement>('.turn-usage__model')!
+      const turnTrigger = footer.locator('.turn-usage__trigger')
+      const turnDialog = page.getByRole('dialog', { name: '本次问答用量', exact: true })
+      const speed = turnTrigger.locator('.turn-usage__speed')
+      await expect(turnTrigger.locator('.turn-usage__tokens + .turn-usage__time')).toBeVisible()
+      await expect(speed).toHaveCount(0)
+      const wideMetrics = await footer.evaluate(element => {
         const spans = Array.from(element.querySelectorAll<HTMLElement>('.turn-usage__text > span'))
         const tops = spans.map(node => node.getBoundingClientRect().top)
-        return {
-          width: modelNode.getBoundingClientRect().width,
-          truncated: modelNode.scrollWidth - modelNode.clientWidth,
-          lineSpread: Math.max(...tops) - Math.min(...tops),
-          rowOverflow: element.scrollWidth - element.clientWidth
-        }
+        return { lineSpread: Math.max(...tops) - Math.min(...tops), rowOverflow: element.scrollWidth - element.clientWidth }
       })
-      expect(wideModelMetrics.width).toBeGreaterThan(160)
-      expect(wideModelMetrics.truncated).toBeLessThanOrEqual(1)
-      expect(wideModelMetrics.lineSpread).toBeLessThanOrEqual(2)
-      expect(wideModelMetrics.rowOverflow).toBeLessThanOrEqual(1)
+      expect(wideMetrics.lineSpread).toBeLessThanOrEqual(2)
+      expect(wideMetrics.rowOverflow).toBeLessThanOrEqual(1)
+
+      const expectModelName = async (): Promise<void> => {
+        const value = turnDialog.locator('.usage-detail__row--model .usage-detail__value')
+        await expect(value).toBeVisible()
+        await expect(value).toHaveText(longModel)
+        await expect.poll(() => value.evaluate(node => Math.max(
+          node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight
+        ))).toBeLessThanOrEqual(1)
+      }
 
       const expectSubagentBreakdownRows = async (dialog: Locator, tag: string): Promise<void> => {
         const outputRow = detailRow('输出 Completion', dialog)
@@ -610,9 +661,8 @@ test.describe.serial('会话累计执行用时', () => {
 
       for (const appearance of ['light', 'dark'] as const) {
         await setAppearance(appearance)
-        await footer.locator('.turn-usage__trigger').click()
-        const turnDialog = page.getByRole('dialog', { name: '本次问答用量', exact: true })
-        await expect(turnDialog).toBeVisible()
+        await turnTrigger.click()
+        await expectModelName()
         await expectSubagentBreakdownRows(turnDialog, `turn-${appearance}`)
         await page.keyboard.press('Escape')
         await page.keyboard.press('Escape')
@@ -634,23 +684,26 @@ test.describe.serial('会话累计执行用时', () => {
       })
       await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(560)
       await footer.scrollIntoViewIfNeeded()
+      await expect(turnTrigger.locator('.turn-usage__tokens + .turn-usage__time')).toBeVisible()
+      await expect(speed).toHaveCount(0)
       const narrowMetrics = await footer.evaluate(element => {
         const row = element.getBoundingClientRect()
         const scroll = element.closest('.work-conversation__scroll')!
-        const spans = Array.from(element.querySelectorAll<HTMLElement>('.turn-usage__text > span'))
-        const tops = spans.map(node => node.getBoundingClientRect().top)
-        const controls = Array.from(element.querySelectorAll<HTMLElement>('.turn-usage, .message__action')).map(node => node.getBoundingClientRect())
+        const fields = Array.from(element.querySelectorAll<HTMLElement>('.turn-usage, .message__action, .turn-usage__text > span'))
         return {
-          lineSpread: Math.max(...tops) - Math.min(...tops),
           rowOverflow: element.scrollWidth - element.clientWidth,
           scrollOverflow: scroll.scrollWidth - scroll.clientWidth,
-          controlsInside: controls.every(rect => rect.left >= row.left - 1 && rect.right <= row.right + 1 && rect.bottom <= row.bottom + 1)
+          fieldsInside: fields.every(node => {
+            const rect = node.getBoundingClientRect()
+            return rect.left >= row.left - 1 && rect.right <= row.right + 1 && rect.bottom <= row.bottom + 1
+          })
         }
       })
-      expect(narrowMetrics.lineSpread).toBeLessThanOrEqual(2)
       expect(narrowMetrics.rowOverflow).toBeLessThanOrEqual(1)
       expect(narrowMetrics.scrollOverflow).toBeLessThanOrEqual(1)
-      expect(narrowMetrics.controlsInside).toBe(true)
+      expect(narrowMetrics.fieldsInside).toBe(true)
+      await turnTrigger.click()
+      await expectModelName()
     } finally {
       await app.evaluate(({ BrowserWindow }, saved) => {
         const window = BrowserWindow.getAllWindows()[0]

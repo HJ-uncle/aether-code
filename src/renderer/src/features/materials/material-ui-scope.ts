@@ -5,6 +5,8 @@ import { getEngineSource, getEngineStorageKey, isEngineReady } from '@renderer/c
 import { getSessionState } from '../sessions/state'
 import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePath } from '../workspace/workspace-history'
 import { assertMaterialScope, forMaterialLibrary, listMaterialCards, openMaterialScope, type MaterialLibraryKind, type MaterialScope } from './material-store'
+import { readMaterialTagCatalogue } from './material-tags'
+import type { MaterialTags } from './material-tags-contract'
 
 export interface MaterialTarget { readonly source: number; readonly sessionId: string; readonly root: string | null }
 export const NO_PROJECT = '请先进入活动会话后再打开共享素材库。'
@@ -61,9 +63,9 @@ export function requestOpenMaterialLibrary(target: MaterialTarget): boolean {
   return false
 }
 
-type LibraryContents = { scope: MaterialScope; cards: readonly MaterialCard[] }
+type LibraryContents = { scope: MaterialScope; cards: readonly MaterialCard[]; tags?: Readonly<Record<string, MaterialTags | undefined>> }
 type Libraries = Record<MaterialLibraryKind, LibraryContents>
-type Catalogue = { target: MaterialTarget; attempt: number; libraries?: Libraries; error?: string }
+type Catalogue = { target: MaterialTarget; attempt: number; libraries?: Libraries; error?: string; tagError?: string }
 export interface MaterialChoice { readonly scope: MaterialScope; readonly card: MaterialCard }
 
 /** Load metadata on an explicit library visit or @ trigger, not on every keystroke or composer render. */
@@ -83,10 +85,14 @@ export function useMaterialCatalogue(target: MaterialTarget | null, visible: boo
       assertMaterialTarget(target)
       const legacy = forMaterialLibrary(shared, 'legacy')
       const [sharedCards, legacyCards] = await Promise.all([listMaterialCards(shared), listMaterialCards(legacy)])
+      const sharedTags = await readMaterialTagCatalogue(shared, sharedCards).catch((error: unknown) => {
+        if (active && live.current === target) setLoaded({ target, attempt, tagError: `标签读取失败，不影响素材选图。${materialError(error)}` })
+        return undefined
+      })
       assertMaterialTarget(target)
-      if (active && live.current === target) setLoaded({ target, attempt, libraries: {
-        shared: { scope: shared, cards: sharedCards }, legacy: { scope: legacy, cards: legacyCards }
-      } })
+      if (active && live.current === target) setLoaded(prev => ({ target, attempt, tagError: prev?.tagError, libraries: {
+        shared: { scope: shared, cards: sharedCards, tags: sharedTags }, legacy: { scope: legacy, cards: legacyCards }
+      } }))
     })().catch(error => { if (active && live.current === target) setLoaded({ target, attempt, error: materialError(error) }) })
     return () => { active = false }
   }, [target, visible, attempt])
@@ -95,14 +101,21 @@ export function useMaterialCatalogue(target: MaterialTarget | null, visible: boo
   const choices = useMemo<readonly MaterialChoice[]>(() => libraries
     ? [libraries.shared, libraries.legacy].flatMap(({ scope, cards }) => cards.map(card => ({ scope, card }))) : [], [libraries])
   return {
-    libraries, choices, loading: Boolean(target && visible && !current), error: current?.error,
+    libraries, choices, loading: Boolean(target && visible && !current), error: current?.error, tagError: current?.tagError,
     retry: () => setAttempt(n => n + 1),
     saved(scope: MaterialScope, card: MaterialCard) {
       setLoaded(prev => {
         const library = prev?.libraries?.[scope.library]
         if (!prev?.libraries || prev.target !== target || library?.scope !== scope) return prev
         const cards = [...(card.archived ? [] : [card]), ...library.cards.filter(item => item.id !== card.id)]
-        return { ...prev, libraries: { ...prev.libraries, [scope.library]: { scope, cards } } }
+        return { ...prev, libraries: { ...prev.libraries, [scope.library]: { ...library, scope, cards } } }
+      })
+    },
+    tagsSaved(scope: MaterialScope, cardId: string, tags: MaterialTags) {
+      setLoaded(prev => {
+        const library = prev?.libraries?.[scope.library]
+        if (!prev?.libraries || prev.target !== target || library?.scope !== scope || !library.tags) return prev
+        return { ...prev, libraries: { ...prev.libraries, [scope.library]: { ...library, tags: { ...library.tags, [cardId]: tags } } } }
       })
     }
   }

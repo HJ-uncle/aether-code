@@ -1,14 +1,25 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { TurnUsageInfo } from './ConversationUsage'
+import { sessionMessageRunning } from '../tool-presentation'
 import { sumUsage } from './usage'
 
 /** Work groups durable turns by conversation identity, so aggregate the whole
  * group once instead of summing smaller groups and charging a child twice. */
-export function summarizeTurnUsage(messages: ChatMessage[]): TurnUsageInfo | null {
+export function summarizeTurnUsage(messages: ChatMessage[], finalAssistant?: ChatMessage): TurnUsageInfo | undefined {
   const assistants = messages.filter(message => message.role === 'assistant')
-  if (!assistants.length) return null
+  if (!assistants.length) return undefined
   const total = sumUsage(messages)
-  if (total.total <= 0 && total.unknownSubagents === 0) return null
+  if (total.total <= 0 && total.unknownSubagents === 0) {
+    return finalAssistant ? {
+      tokens: 0,
+      summary: total.summary,
+      askedAt: messages.find(message => message.role === 'user')?.createdAt ?? finalAssistant.createdAt,
+      startedAt: finalAssistant.startedAt ?? finalAssistant.run?.startedAt,
+      endedAt: finalAssistant.endedAt ?? finalAssistant.run?.finishedAt,
+      model: finalAssistant.modelId ?? finalAssistant.run?.modelId,
+      streaming: sessionMessageRunning(finalAssistant)
+    } : undefined
+  }
   const starts = assistants.map(message => message.startedAt ?? message.run?.startedAt ?? message.createdAt)
     .filter(value => Number.isFinite(value) && value > 0)
   const ends = assistants.map(message => message.endedAt ?? message.run?.finishedAt ?? message.createdAt)

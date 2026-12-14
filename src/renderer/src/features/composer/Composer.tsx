@@ -840,18 +840,16 @@ function ComposerView({
               />
               {taskActive && !runningImage && imageEditBase === undefined ?
                 <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} queueOnly={currentDirectMedia} /> : null}
-              {taskActive ? <>
-                {immediateIntent || queueIntent ? <ComposerSend
-                  className="work-send"
-                  label={immediateIntent ? '立即补充' : '排到下一轮'}
-                  loading={rootFollowup.busy}
-                  loadingLabel="正在补充当前任务…"
-                  onClick={submit}
-                  disabled={sendDisabled}
-                /> : null}
-                <ComposerStop loading={controller.stopping} disabled={!controller.ready}
-                  onClick={() => { void controller.stop().catch(reportError) }} />
-              </> : canContinue ? <ComposerContinue
+              {taskActive ? hasPrompt || referencedAttachments.length ? <ComposerSend
+                className="work-send"
+                label={immediateIntent ? '立即补充' : '排到下一轮'}
+                loading={rootFollowup.busy}
+                loadingLabel="正在补充当前任务…"
+                onClick={submit}
+                disabled={sendDisabled}
+              /> : <ComposerStop loading={controller.stopping} disabled={!controller.ready}
+                onClick={() => { void controller.stop().catch(reportError) }} />
+              : canContinue ? <ComposerContinue
                 disabled={!controller.ready || !controller.historyReady || controller.messageActionBusy || controller.workspaceSelectionBusy}
                 loading={continuation?.restart?.busy}
                 unconfirmed={continuation?.restart?.status === 'unconfirmed'}

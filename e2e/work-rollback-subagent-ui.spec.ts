@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
 import type { SubagentRun } from '../src/shared/subagent'
 import type { ChatSsePayload } from '../src/shared/ipc'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { toSubagentView } from '../src/renderer/src/core/engine/subagent-state'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
@@ -103,7 +104,7 @@ const server = createServer((request, response) => { void (async () => {
       : { protocolVersion: 1, status: 'absent', namespace: body.namespace, sessionId: body.sessionId, requestKey: body.requestKey })); return
   }
   if (path === '/api/v1/chat' && request.method === 'POST') {
-    expect(stage).toBe(1); expect(body.message).toBe(removedPrompt); expect(body.sessionId).toBe(sessionId)
+    expect(stage).toBe(1); expect(stripOriginalDeliveryGuidance(String(body.message))).toBe(removedPrompt); expect(body.sessionId).toBe(sessionId)
     const run = { ...makeRoot(3, Date.now(), 0), status: 'running' as const, version: 1, finishedAt: undefined }
     roots.push(run); stage = 2; writes.push(path)
     const user: EngineHistoryRow = { id: run.userMessageId, role: 'user', content: removedPrompt, createdAt: run.createdAt,

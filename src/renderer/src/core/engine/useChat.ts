@@ -53,13 +53,17 @@ import { mergeDisplayHistory, type DisplayHistoryCache, type DisplayHistoryCompl
 import { DisplayHistoryUnsupportedError, loadCompleteDisplayHistory } from './complete-display-history'
 import { DisplayHistoryReadScheduler } from './display-history-read-scheduler'
 import { normalizeRootFollowupMessage, type RootFollowupMessage } from './root-followup-message'
-import { applyProjectedFinalResult } from './final-result'
+import { applyProjectedFinalResult, getMessageFinalResult } from './final-result'
 import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
 import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-request'
 import { requireImageProtocol, requireImageFeature, requireMediaTurnOverrides } from './model-settings-request'
 import { imageEditBaseForChat, type ImageEditBase } from '@shared/model-kind'
 import { TurnOutputMetricsRecorder } from '@renderer/features/conversation/turn-output-metrics'
+import { TURN_OUTPUT_SAMPLE_INTERVAL_MS } from '@renderer/features/conversation/turn-output-contract'
 
+function outputIdentityForRun(run: RootRun) {
+  return { source: getEngineStorageKey(), sessionId: run.sessionId, turnId: run.turnId, runId: run.runId }
+}
 
 // ==================== 模型 ====================
 
@@ -583,7 +587,10 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
    * 与直接 setMessages 的 updater 语义一致，不会丢帧。
    */
   const STREAM_THROTTLE_MS = 80
-  const pendingPatchesRef = useRef<Array<(prev: ChatMessage[]) => ChatMessage[]>>([])
+  const pendingPatchesRef = useRef<Array<{
+    patch: (prev: ChatMessage[]) => ChatMessage[]
+    observe?: (messages: ChatMessage[]) => void
+  }>>([])
   const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastFlushAtRef = useRef(0)
   // Subagent store notifications can arrive for every child tool delta. Keep
@@ -611,21 +618,23 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         hydration.buffer.record(previous => attachSubagentRuns(previous, runs))
       }
     }
-    commitMessages((prev) => {
-      let next = prev
-      for (const patch of patches) next = patch(next)
-      return runs.length > 0 ? attachSubagentRuns(next, runs) : next
-    })
+    let next = messagesRef.current
+    for (const { patch, observe } of patches) {
+      const previous = next
+      next = patch(previous)
+      if (next !== previous) observe?.(next)
+    }
+    commitMessages(runs.length > 0 ? attachSubagentRuns(next, runs) : next)
   }, [commitMessages])
 
   const scheduleStreamPatch = useCallback(
-    (patch: (prev: ChatMessage[]) => ChatMessage[], input?: unknown): void => {
+    (patch: (prev: ChatMessage[]) => ChatMessage[], input?: unknown, observe?: (messages: ChatMessage[]) => void): void => {
       const hydration = publishedHydrationRef.current
       if (hydration?.active()) {
         if (input !== undefined) hydration.buffer.account(input)
         hydration.buffer.record(patch)
       }
-      pendingPatchesRef.current.push(patch)
+      pendingPatchesRef.current.push({ patch, observe })
       const elapsed = Date.now() - lastFlushAtRef.current
       if (elapsed >= STREAM_THROTTLE_MS) {
         flushStreamPatches()
@@ -683,13 +692,13 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     }
   }, [turnOutputRecorder])
   useEffect(() => {
-    turnOutputRecorder.observe(messages, [...rootRunsRef.current.values()], performance.now())
-  }, [messages, streaming, turnOutputRecorder])
-  useEffect(() => {
     if (!streaming) return
-    const timer = window.setInterval(() => turnOutputRecorder.sampleAll(performance.now()), 1000)
+    const timer = window.setInterval(() => {
+      if (pendingPatchesRef.current.length) flushStreamPatches()
+      turnOutputRecorder.sampleAll(performance.now())
+    }, TURN_OUTPUT_SAMPLE_INTERVAL_MS)
     return () => window.clearInterval(timer)
-  }, [streaming, turnOutputRecorder])
+  }, [streaming, flushStreamPatches, turnOutputRecorder])
   const [recoveryLoop] = useState(() => createRecoveryLoop({
     attempt: lease => recoveryAttemptRef.current(lease),
     isScopeCurrent: scope => mountedRef.current && sourceRef.current === getEngineSource() &&
@@ -748,9 +757,10 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     // Only a new, validated root on this submission's stream proves admission.
     // Keep stream completion separate so callers that await execution still do.
     submission.admitted = true
+    turnOutputRecorder.bind(getEngineStorageKey(), run)
     restoredEmptySessionRef.current = null
     submission.onAdmitted?.({ run, firstTurn: submission.firstTurn })
-  }, [scopeIsCurrent])
+  }, [scopeIsCurrent, turnOutputRecorder])
   const recoverRef = useRef<(sessionId: string) => Promise<boolean>>(async () => false)
   const [publishedUsageRefresh] = useState(() => createPublishedUsageRefresh({
     current: scope => scopeIsCurrent(scope) && scope.historyEpoch === historyRequestRef.current &&
@@ -1210,16 +1220,29 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         /^(Run is no longer waiting|Request already answered differently|Pending request not found(?: for this run and session)?|Run not found)$/.test(message)
     }
 
+    function finishPublishedOutput(run: RootRun, messages: ChatMessage[], receivedAt: number): void {
+      if (run.status !== 'succeeded') return
+      const assistant = messages.findLast(message => message.id === run.assistantMessageId)
+      const result = assistant && getMessageFinalResult(assistant, run.sessionId)
+      if (!result || result.incremental) return
+      const identity = outputIdentityForRun(run)
+      turnOutputRecorder.observeFrame(identity, messages, receivedAt, true)
+      turnOutputRecorder.finish(identity)
+    }
+
     function applyEvent(event: StreamEvent): void {
+      const receivedAt = performance.now()
       const eventScope = recoveryScope(viewSessionRef.current ?? '')
       if (event.type === 'error' && event.requestRejected && rejectOutgoingSend(event.streamId, event.message)) return
       if (event.type === 'snapshot-required' || (event.type === 'payload' && (event.payload as { code?: string }).code === 'snapshot_required')) {
+        flushStreamPatches()
         setRecoveryNoticeState({ reason: event.type === 'snapshot-required' ? event.reason ?? 'retention-gap' : 'retention-gap', restored: false })
         const sessionId = activeSessionRef.current
         const previousStream = activeStreamRef.current
         activeStreamRef.current = null
         if (previousStream) void engine.abortStream(previousStream)
         const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
+        if (run) turnOutputRecorder.pause(outputIdentityForRun(run), true)
         setStreaming(run?.status === 'running')
         if (sessionId && viewSessionRef.current === sessionId) recover(sessionId)
         return
@@ -1237,9 +1260,14 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         // 否则最后一波正文会晚 80ms 出现在「已完成」的消息上
         flushStreamPatches()
         const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
+        if (run) {
+          const identity = outputIdentityForRun(run)
+          if (run.status === 'running' || run.status === 'waiting') turnOutputRecorder.pause(identity, true)
+          else turnOutputRecorder.finish(identity)
+        }
         // A closed subscription cannot turn a still-running durable task into a failure.
-        const receivedAt = Date.now()
-        if (!run || run.status !== 'running') setMessages((prev) => patchLastAssistant(prev, (msg) => finishTransport(msg, event.type === 'error' && !run ? event.message : undefined, receivedAt)), { event, receivedAt })
+        const closedAt = Date.now()
+        if (!run || run.status !== 'running') setMessages((prev) => patchLastAssistant(prev, (msg) => finishTransport(msg, event.type === 'error' && !run ? event.message : undefined, closedAt)), { event, receivedAt: closedAt })
         setStreaming(run?.status === 'running')
         activeStreamRef.current = null
         answeringRef.current.clear()
@@ -1271,8 +1299,8 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       const run = normalizeRootRun(event.payload.run)
       if (run && run.sessionId === activeSessionRef.current) {
         flushStreamPatches()
-        const merged = mergeRootRun(rootRunsRef.current.get(run.runId), run)
-        turnOutputRecorder.bind(getEngineStorageKey(), merged)
+        const previous = rootRunsRef.current.get(run.runId)
+        const merged = mergeRootRun(previous, run)
         rootRunsRef.current.set(run.runId, merged)
         displayLiveTurnIdsRef.current.add(merged.userMessageId)
         activeRunIdRef.current = run.runId
@@ -1280,6 +1308,13 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         const optimistic = { ...optimisticIdsRef.current }
         setMessages((prev) => scopeIsCurrent(eventScope) ? applyRootRun(prev, merged, optimistic) : prev, { merged, optimistic, eventScope })
         acknowledgeOutgoingSend(event.streamId, merged)
+        const identity = outputIdentityForRun(merged)
+        if (merged.status === 'failed' || merged.status === 'cancelled' || merged.status === 'interrupted') {
+          turnOutputRecorder.finish(identity)
+        } else if (merged.status === 'waiting' || previous && previous.attemptId !== merged.attemptId) {
+          turnOutputRecorder.pause(identity)
+        }
+        finishPublishedOutput(merged, messagesRef.current, receivedAt)
         return
       }
       if (event.payload.assistantSegment) {
@@ -1335,6 +1370,20 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       if (resourceChange) notifyResourceCatalogueChanged(resourceChange, eventScope.source)
       const receipt = { now: Date.now(), fallbackId: newId() }
       const ownerRunId = activeRunIdRef.current ?? undefined
+      const ownerRun = ownerRunId ? rootRunsRef.current.get(ownerRunId) : undefined
+      const final = payload.finalResult
+      const identity = ownerRun ? outputIdentityForRun(ownerRun) : undefined
+      const observesText = final ? !final.incremental && identity && final.runId === identity.runId &&
+        final.turnId === identity.turnId && final.sessionId === identity.sessionId
+        : typeof payload.content === 'string' && payload.content.length > 0 &&
+          (ownerRun?.status === 'running' || ownerRun?.status === 'succeeded')
+      const pausesText = Boolean(payload.toolStart || payload.toolCall || payload.toolArgs || payload.toolEnd || payload.toolResult ||
+        payload.permissionRequest || payload.ask_user || payload.thinking)
+      const observe = identity && (observesText || pausesText) ? (next: ChatMessage[]): void => {
+        if (!observesText) turnOutputRecorder.pause(identity)
+        else if (!final) turnOutputRecorder.observeFrame(identity, next, receivedAt)
+        else if (ownerRun) finishPublishedOutput(ownerRun, next, receivedAt)
+      } : undefined
       const rawPlanTool = payload.toolEnd ?? payload.toolResult ?? payload.toolCall
       if (rawPlanTool && typeof rawPlanTool === 'object' && 'id' in rawPlanTool && 'name' in rawPlanTool &&
         typeof rawPlanTool.id === 'string' && typeof rawPlanTool.name === 'string' && ['plan_update', 'todo_create', 'todo_update', 'todo_delete'].includes(rawPlanTool.name)) {
@@ -1361,9 +1410,9 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
           ...(msg.startedAt ? {} : { startedAt: receipt.now }),
           ...reducePayload(msg, payload, receipt)
         }))
-      }, { payload, receipt, ownerRunId, eventScope })
+      }, { payload, receipt, ownerRunId, eventScope }, observe)
     }
-  }, [flushStreamPatches, scheduleStreamPatch, recoveryLoop, recoveryScope, scopeIsCurrent, commandOwner, idleRootDiscovery, historyMutationGuard, publishedUsageRefresh, rejectOutgoingSend, acknowledgeOutgoingSend])
+  }, [flushStreamPatches, scheduleStreamPatch, recoveryLoop, recoveryScope, scopeIsCurrent, commandOwner, idleRootDiscovery, historyMutationGuard, publishedUsageRefresh, rejectOutgoingSend, acknowledgeOutgoingSend, turnOutputRecorder])
 
   /** 统一起流：设置激活流 ID 并发出请求 */
   const runStream = useCallback(async (body: Record<string, unknown>, onAdmitted?: OnChatSendAdmitted) => {
@@ -1422,6 +1471,9 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         throw rejection
       }
       if (!scopeIsCurrent(scope) || activeStreamRef.current !== streamId) return
+      flushStreamPatches()
+      const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
+      if (run) turnOutputRecorder.pause(outputIdentityForRun(run), true)
       activeStreamRef.current = null
       setHistoryError(error instanceof Error ? error.message : '连接中断，正在重新连接')
       if (scope.sessionId) {
@@ -1430,7 +1482,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       }
       throw error
     }
-  }, [commandOwner, renderSource, invalidateRecovery, recoveryLoop, recoveryScope, scopeIsCurrent, rejectOutgoingSend])
+  }, [commandOwner, renderSource, invalidateRecovery, recoveryLoop, recoveryScope, scopeIsCurrent, rejectOutgoingSend, flushStreamPatches, turnOutputRecorder])
 
   const send = useCallback(
     async (text: string, options: SendOptions, onAdmitted?: OnChatSendAdmitted) => {
@@ -1714,6 +1766,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         if (tool.commandJob) ingestCommandJob(tool.commandJob)
       }
       const restoredMessages = attachCommandJobs(attachSubagentRuns(restored.messages, getSubagentRuns(sessionId), true), getCommandJobs(sessionId), sessionId)
+      turnOutputRecorder.restoreProjection(getEngineStorageKey(), rootRunsRef.current.values(), restoredMessages)
       commitUsageAnchor(createSessionUsageAnchor(restoredMessages, snapshot.sessionUsage, snapshot.sessionSubagentUsage, snapshot.subagentRuns, snapshot.publishedUsage))
       commitMessages(restoredMessages)
       activatePublishedSnapshot(snapshot, source)
@@ -1741,7 +1794,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
       return typeof failure === 'object' ? { kind: 'blocked', message: failure.blocked } : { kind: 'retry' }
     }
     })
-  }, [selectView, renderSource, snapshotReads, recoveryScope, scopeIsCurrent, commitUsageAnchor, commitMessages, prepareInView, activatePublishedSnapshot, bumpDisplayRefreshVersion, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, updateTodos])
+  }, [selectView, renderSource, snapshotReads, recoveryScope, scopeIsCurrent, commitUsageAnchor, commitMessages, prepareInView, activatePublishedSnapshot, bumpDisplayRefreshVersion, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, turnOutputRecorder, updateTodos])
 
   useEffect(() => {
     let lastReport: ReturnType<typeof getRevertReport> = null
@@ -1840,6 +1893,9 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
     // short-lived admission result is needed by the caller.
     const disconnected = (error?: unknown): void => {
       if (!isCurrent() || activeStreamRef.current !== streamId) return
+      flushStreamPatches()
+      const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
+      if (run) turnOutputRecorder.pause(outputIdentityForRun(run), true)
       activeStreamRef.current = null
       // Keep session/run ownership so Stop works even with no active subscription.
       setStreaming(fallbackRunning())
@@ -1856,7 +1912,7 @@ export function useChat(options: { commandOwner?: 'work' } = {}): {
         if (!result.ok) disconnected()
       }).catch(disconnected)
     return true
-  }, [recoveryLoop, setHistoryError, setStreaming])
+  }, [flushStreamPatches, recoveryLoop, setHistoryError, setStreaming, turnOutputRecorder])
 
   /** Snapshot and watermark describe the same state; subscribe only after replacing the current turn. */
   const attemptRecovery = useCallback((lease: RecoveryLease): Promise<RecoveryOutcome> => recoverSnapshot(lease,

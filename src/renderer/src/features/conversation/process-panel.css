@@ -114,6 +114,7 @@
   margin-top: 20px;
 }
 .work-message[data-process-view='focused'] .work-message__body { margin-top: 14px; }
+.work-message__original-path { overflow-wrap: anywhere; }
 .work-message__process-divider {
   margin: 0 0 14px;
   border: 0;

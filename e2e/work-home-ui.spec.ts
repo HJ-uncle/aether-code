@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import type { SessionState, SessionTask } from '../src/renderer/src/features/sessions/state'
 import type { ChatAttachment } from '../src/renderer/src/core/engine/useChat'
@@ -288,7 +289,8 @@ const server = createServer((request, response) => { void (async () => {
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'c'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'work-home-fixture' }
     : path === '/api/v1/model-gateways/capabilities' ? { standaloneImageGeneration: true, ...(mediaTurnSupported ? {
-      mediaTurnOverridesV1: true, delegatedVideoGeneration: true, delegatedAudioGeneration: true, delegatedAudioMusicGeneration: true
+      mediaTurnOverridesV1: true, mediaTurnOverridesSlots: ['image', 'video', 'audioTts', 'audioMusic'],
+      delegatedVideoGeneration: true, delegatedAudioGeneration: true, delegatedAudioMusicGeneration: true
     } : {}) }
     : path === '/api/v1/models' ? [
       { id: modelId, modelId, provider: 'openai', displayName: modelName, isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } },
@@ -329,6 +331,9 @@ const home = (): Locator => page.locator('.work-home')
 const composer = (): Locator => home().getByRole('textbox', { name: '任务目标', exact: true })
 const conversation = (): Locator => page.locator('.work-conversation')
 const conversationComposer = (): Locator => conversation().getByRole('textbox', { name: '继续对话', exact: true })
+const mediaMore = (slot: string): Locator => page.getByRole('button', { name: `本轮${slot}更多参数`, exact: true })
+const mediaMoreDialog = (slot: string): Locator => page.getByRole('dialog', { name: `本轮${slot}更多参数`, exact: true })
+const closeMediaMore = (slot: string): Promise<void> => mediaMoreDialog(slot).getByRole('button', { name: `关闭本轮${slot}更多参数`, exact: true }).click()
 const taskHeading = (): Locator => page.locator('.work-task-heading')
 const sidebarTask = (id: string): Locator => page.locator(`.work-sidebar__task-row[data-task-id="${id}"]`)
 const savedTask = async (id = homeId): Promise<SessionTask | undefined> => (await savedHome()).tasks.find(task => task.id === id)
@@ -675,6 +680,10 @@ test.describe.serial('Work 首页', () => {
     saved = await savedHome()
     expect(saved.homeDraft).toBe('请分析我提供的资料，提取关键数据、变化趋势和需要关注的问题。\n重点关注：')
     expect(saved.homeMentions).toEqual([])
+    await home().getByRole('button', { name: '生成一张图片', exact: true }).click()
+    saved = await savedHome()
+    expect(saved.homeDraft).toBe('请生成一张图片。\n画面主体：\n风格与氛围：\n画幅比例：\n如需参考图，请附上图片：')
+    expect(saved.homeMentions).toEqual([])
     expect(chats).toHaveLength(0)
   })
 
@@ -682,7 +691,7 @@ test.describe.serial('Work 首页', () => {
     await expect(home().getByRole('region', { name: '最近任务', exact: true })).toHaveCount(0)
     await expect(home().getByRole('searchbox', { name: '搜索 Work 任务', exact: true })).toHaveCount(0)
     await expect(composer()).toBeVisible()
-    await expect(home().getByRole('group', { name: '任务模板', exact: true }).getByRole('button')).toHaveCount(5)
+    await expect(home().getByRole('group', { name: '任务模板', exact: true }).getByRole('button')).toHaveCount(6)
 
     const sidebar = page.locator('.work-sidebar')
     await expect(sidebar.getByRole('tab', { name: '最近', exact: true })).toHaveAttribute('aria-selected', 'true')
@@ -750,7 +759,7 @@ test.describe.serial('Work 首页', () => {
       await conversationComposer().fill('停止后重新发送')
       await conversation().getByRole('button', { name: '发送', exact: true }).click()
       await expect.poll(() => chats.length).toBe(1)
-      expect(chats[0].message).toBe('停止后重新发送')
+      expect(stripOriginalDeliveryGuidance(String(chats[0].message))).toBe('停止后重新发送')
     } finally {
       history.release()
       holdInitialRestore = undefined
@@ -823,9 +832,9 @@ test.describe.serial('Work 首页', () => {
     await page.reload()
     await expect(home()).toBeVisible()
     await home().getByRole('button', { name: '使用的模型', exact: true }).click()
-    await page.getByRole('menuitem', { name: /^首页出图连接 / }).click()
+    await page.getByRole('menuitem', { name: /^图像模型 首页出图连接 / }).click()
     await composer().fill(text)
-    const field = (label: string): Locator => page.getByRole('combobox', { name: `本轮图像${label}`, exact: true })
+    const field = (label: string): Locator => page.getByLabel(`本轮图像${label}`, { exact: true })
     await field('画幅').fill('9:16')
     await field('像素尺寸').fill('1152x2048')
     rejectChatOnce = true
@@ -869,10 +878,10 @@ test.describe.serial('Work 首页', () => {
     await page.reload()
     await expect(home()).toBeVisible()
     await home().getByRole('button', { name: '使用的模型', exact: true }).click()
-    await page.getByRole('menuitem', { name: /^首页出图连接 / }).click()
+    await page.getByRole('menuitem', { name: /^图像模型 首页出图连接 / }).click()
     await composer().fill(text)
-    const size = page.getByRole('combobox', { name: '本轮图像像素尺寸', exact: true })
-    await page.getByRole('combobox', { name: '本轮图像画幅', exact: true }).fill('9:16')
+    const size = page.getByLabel('本轮图像像素尺寸', { exact: true })
+    await page.getByLabel('本轮图像画幅', { exact: true }).fill('9:16')
     await size.fill(initial)
 
     const admission = gate()
@@ -913,26 +922,31 @@ test.describe.serial('Work 首页', () => {
       await picker.click()
       await page.getByRole('menuitem', { name }).click()
     }
-    const field = (name: string): Locator => media.getByRole('combobox', { name: `本轮${name}`, exact: true })
-    const more = (slot: string): Locator => media.getByRole('button', { name: `本轮${slot}更多参数`, exact: true })
-    const voice = media.getByRole('textbox', { name: '本轮配音音色 ID', exact: true })
+    const field = (name: string): Locator => media.getByLabel(`本轮${name}`, { exact: true })
+    const resolution = mediaMoreDialog('视频').getByLabel('本轮视频清晰度', { exact: true })
+    const format = mediaMoreDialog('音乐').getByLabel('本轮音乐输出格式', { exact: true })
+    const voice = field('配音音色 ID')
     await expect(field('视频时长')).toHaveAttribute('placeholder', '默认：8s')
     await expect(field('音乐时长')).toHaveAttribute('placeholder', '默认：30s')
     await field('视频画幅').fill('9：16')
-    await more('视频').click()
-    await field('视频清晰度').fill('720p')
+    await mediaMore('视频').click()
+    await resolution.fill('720p')
+    await closeMediaMore('视频')
     await voice.fill('alternate-voice')
-    await more('配音').click()
-    await field('配音语速').fill('1.25')
-    await more('音乐').click()
-    await field('音乐输出格式').fill('wav')
+    await mediaMore('配音').click()
+    await mediaMoreDialog('配音').getByLabel('本轮配音语速', { exact: true }).fill('1.25')
+    await closeMediaMore('配音')
+    await mediaMore('音乐').click()
+    await format.fill('wav')
+    await closeMediaMore('音乐')
 
     const routes = { videoGenerationModelRef: videoConnectionId, audioTtsModelRef: voiceConnectionId, audioMusicModelRef: musicConnectionId }
     const first = '做一段竖屏短片，配上旁白和音乐'
     await composer().fill(first)
     await composer().press('Enter')
     await expect.poll(() => chats.length).toBe(1)
-    expect(chats[0]).toMatchObject({ sessionId: homeId, model: modelId, message: first, ...routes })
+    expect(chats[0]).toMatchObject({ sessionId: homeId, model: modelId, ...routes })
+    expect(stripOriginalDeliveryGuidance(String(chats[0].message))).toBe(first)
     expect(chats[0]).not.toHaveProperty('requiredModelKind')
     expect(chats[0].mediaTurnOverrides).toEqual({
       version: 1,
@@ -942,18 +956,21 @@ test.describe.serial('Work 首页', () => {
     })
     await expect(conversation()).toContainText('HOME_SEND_OK')
     await expect(conversationComposer()).toBeEmpty()
-    await more('视频').click()
-    await expect(field('视频清晰度')).toHaveValue('')
+    await mediaMore('视频').click()
+    await expect(resolution).toHaveValue('')
+    await closeMediaMore('视频')
     await expect(voice).toHaveAttribute('placeholder', '默认：default-voice')
-    await more('音乐').click()
-    await expect(field('音乐输出格式')).toHaveAttribute('placeholder', '默认：mp3')
+    await mediaMore('音乐').click()
+    await expect(format).toHaveAttribute('placeholder', '默认：mp3')
+    await closeMediaMore('音乐')
     expect((await savedTask())?.mediaTurnDraft).toBeUndefined()
 
     const second = '下一轮继续使用这些模型的默认参数'
     await conversationComposer().fill(second)
     await conversationComposer().press('Enter')
     await expect.poll(() => chats.length).toBe(2)
-    expect(chats[1]).toMatchObject({ sessionId: homeId, model: modelId, message: second, ...routes })
+    expect(chats[1]).toMatchObject({ sessionId: homeId, model: modelId, ...routes })
+    expect(stripOriginalDeliveryGuidance(String(chats[1].message))).toBe(second)
     expect(chats[1]).not.toHaveProperty('mediaTurnOverrides')
     await expect(conversationComposer()).toBeEmpty()
   })
@@ -978,11 +995,12 @@ test.describe.serial('Work 首页', () => {
       await expect(delivery).toHaveText('排到下一轮')
       await conversation().getByRole('button', { name: '使用的模型', exact: true }).click()
       await page.getByRole('menuitem', { name: /^视频模型 首页视频连接 / }).click()
-      await conversation().getByRole('button', { name: '本轮视频更多参数', exact: true }).click()
-      const resolution = conversation().getByRole('combobox', { name: '本轮视频清晰度', exact: true })
-      const aspect = conversation().getByRole('combobox', { name: '本轮视频画幅', exact: true })
+      const resolution = mediaMoreDialog('视频').getByLabel('本轮视频清晰度', { exact: true })
+      const aspect = conversation().getByLabel('本轮视频画幅', { exact: true })
       const queued = '按分镜生成一段预览视频'
+      await mediaMore('视频').click()
       await resolution.fill('720p')
+      await closeMediaMore('视频')
       await conversationComposer().fill(queued)
       await conversationComposer().press('Enter')
 
@@ -991,7 +1009,9 @@ test.describe.serial('Work 首页', () => {
       await expect(summary).toContainText('1 条待发')
       await expect(summary).toContainText(queued)
       await expect(conversationComposer()).toBeEmpty()
+      await mediaMore('视频').click()
       await expect(resolution).toHaveValue('')
+      await closeMediaMore('视频')
       expect(chats).toHaveLength(1)
       await summary.click()
 
@@ -1003,8 +1023,9 @@ test.describe.serial('Work 首页', () => {
       await expect.poll(() => chats.length).toBe(2)
       const predecessor = succeededPredecessors.get(firstRunId)
       expect(predecessor).toBeDefined()
-      expect(chats[1]).toMatchObject({ sessionId: homeId, model: modelId, message: queued, videoGenerationModelRef: videoConnectionId,
+      expect(chats[1]).toMatchObject({ sessionId: homeId, model: modelId, videoGenerationModelRef: videoConnectionId,
         admission: { predecessor } })
+      expect(stripOriginalDeliveryGuidance(String(chats[1].message))).toBe(queued)
       expect(chats[1].mediaTurnOverrides).toEqual({ version: 1, video: { connectionId: videoConnectionId, resolution: '720p' } })
       await expect(queue.getByText('已接纳，正在执行', { exact: true })).toBeVisible()
       await expect(delivery).toHaveText('立即补充')
@@ -1107,8 +1128,7 @@ test.describe.serial('Work 首页', () => {
       await page.getByRole('menuitem', { name: /^排到下一轮(?:\s|$)/ }).click()
       await conversation().getByRole('button', { name: '使用的模型', exact: true }).click()
       await page.getByRole('menuitem', { name: /^视频模型 首页视频连接 / }).click()
-      await conversation().getByRole('button', { name: '本轮视频更多参数', exact: true }).click()
-      const resolution = conversation().getByRole('combobox', { name: '本轮视频清晰度', exact: true })
+      const resolution = mediaMoreDialog('视频').getByLabel('本轮视频清晰度', { exact: true })
 
       await main.evaluate(({ ipcMain }, { channel, taskId, queued }) => {
         const state = globalThis as HomeQueueMain
@@ -1137,28 +1157,33 @@ test.describe.serial('Work 首页', () => {
         })
       }, { channel: SESSION_QUEUE_IPC.invoke, taskId: homeId, queued })
 
+      await mediaMore('视频').click()
       await resolution.fill(initial)
+      await closeMediaMore('视频')
       await conversationComposer().fill(queued)
       await conversationComposer().press('Enter')
       await expect.poll(() => main.evaluate(() => (globalThis as HomeQueueMain).__heldHomeQueueAck?.observed))
         .toEqual({ phase: 'pending', text: queued, mediaTurnOverrides: overrides })
       expect(chats).toHaveLength(1)
       await expect(conversationComposer()).toHaveText(queued)
-      await expect(resolution).toBeDisabled()
-      await expect(resolution).toHaveValue(initial)
+      await expect(mediaMore('视频')).toBeDisabled()
+      await expect.poll(readDraft).toEqual({ draft: queued, mediaTurnDraft })
       await conversationComposer().fill(edited)
       await expect.poll(readDraft).toEqual({ draft: edited, mediaTurnDraft })
 
       await main.evaluate(() => (globalThis as HomeQueueMain).__heldHomeQueueAck?.release())
+      await mediaMore('视频').click()
       await expect(resolution).toBeEditable()
       await expect(resolution).toHaveValue('')
+      await closeMediaMore('视频')
       await expect(conversationComposer()).toHaveText(edited)
       await expect.poll(readDraft).toEqual({ draft: edited, mediaTurnDraft: undefined })
 
       holdChatReply = undefined
       firstReply.release()
       await expect.poll(() => chats.length).toBe(2)
-      expect(chats[1]).toMatchObject({ sessionId: homeId, message: queued, videoGenerationModelRef: videoConnectionId })
+      expect(chats[1]).toMatchObject({ sessionId: homeId, videoGenerationModelRef: videoConnectionId })
+      expect(stripOriginalDeliveryGuidance(String(chats[1].message))).toBe(queued)
       expect(chats[1].mediaTurnOverrides).toEqual(overrides)
       await expect(conversation().getByRole('region', { name: '下一轮消息队列', exact: true })).toHaveCount(0)
       await expect(conversationComposer()).toHaveText(edited)
@@ -1532,7 +1557,8 @@ test.describe.serial('Work 首页', () => {
     expect(bindings.get(homeId)).toBe(otherWorkspace); expect(bindings.has(safeSessionId)).toBe(false)
     await expect(home().getByRole('button', { name: '开始任务', exact: true })).toBeEnabled()
     await composer().press('Enter'); await expect.poll(() => chats.length).toBe(1)
-    expect(chats[0].sessionId).toBe(safeSessionId); expect(chats[0].workspacePaths).toEqual([]); expect(chats[0].message).toBe(draft)
+    expect(chats[0].sessionId).toBe(safeSessionId); expect(chats[0].workspacePaths).toEqual([])
+    expect(stripOriginalDeliveryGuidance(String(chats[0].message))).toBe(draft)
     expect(chatWorkspaces).toEqual([{ sessionId: safeSessionId, root: `/remote/home-ui/scratch/${safeSessionId}` }])
     await expect(page.locator('.work-conversation')).toContainText('HOME_SEND_OK')
     expect(latest(safeSessionId)?.workspacePaths).toEqual([`/remote/home-ui/scratch/${safeSessionId}`])

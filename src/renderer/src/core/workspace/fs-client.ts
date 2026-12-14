@@ -239,6 +239,26 @@ function sessionAbsolutePath(root: string, relative: string): string {
   return `${root.replace(/\\/g, '/').replace(/\/+$/, '')}/${relative}`
 }
 
+export async function statSessionDeliveryOriginal(target: SessionFileTarget, candidate: string, originalRoot?: string | null): Promise<FsStat> {
+  const path = sessionRelativePath(target.root, candidate)
+  const rootKey = (value: string): string => {
+    const normalized = value.replace(/\\/g, '/').replace(/\/+$/, '')
+    return /^(?:[A-Za-z]:|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized
+  }
+  if (originalRoot && rootKey(originalRoot) !== rootKey(target.root)) throw new Error('交付时的工作区已变化')
+  await verifySessionBinding(target)
+  const info = await sessionRequest<{ isDirectory: boolean; isFile?: boolean; size: number; mtime?: number; mtimeMs?: number; root?: string; bindingEpoch?: string }>(target.sessionId, target, {
+    method: 'GET', path: '/workspace/file/info', query: { ...readQuery(target, path), expectedRoot: target.root }
+  })
+  assertSessionFileTarget(target)
+  if (info?.isDirectory !== false || info.isFile === false || !Number.isSafeInteger(info.size) || info.size < 0 ||
+      info.root !== undefined && rootKey(info.root) !== rootKey(target.root) ||
+      info.bindingEpoch !== undefined && info.bindingEpoch !== target.bindingEpoch) {
+    throw new Error('原件不存在、工作区已变化或没有访问权限')
+  }
+  return { path: sessionAbsolutePath(target.root, path), isDirectory: false, size: info.size, mtimeMs: info.mtimeMs ?? info.mtime ?? 0 }
+}
+
 /** Both embedded scratch and remote files remain under the engine's session allow-list. */
 export async function resolveSessionFilePath(sessionId: string, candidate: string, workspaceRoot?: string | null): Promise<{ path: string; root: string; target: SessionFileTarget }> {
   const target = await sessionFileTarget(sessionId, { source: getEngineSource(), expectedEngine: getExpectedEngine() }, workspaceRoot)

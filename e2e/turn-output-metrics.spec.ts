@@ -86,19 +86,29 @@ test('live throughput only notifies the matching turn in the matching session', 
   const unsubscribeOther = recorder.subscribe(otherSession, () => updates.push('other'))
   const before = recorder.snapshot(current)
   recorder.update(current, [message('abcdefgh')], 120)
+  recorder.update(current, [message('abcdefghijkl')], 220)
+  expect(updates).toEqual([])
+  expect(recorder.presentation(current, undefined)).toEqual({ firstOutputMs: 20 })
+  recorder.sampleAll(1000)
+  expect(recorder.presentation(current, undefined)).toEqual({ firstOutputMs: 20, liveTokensPerSecond: 12.5, averageTokensPerSecond: 12.5 })
+  recorder.update(current, [message('abcdefghijklmnopqrstuvwx')], 1050)
   expect(updates).toEqual(['active'])
+  expect(recorder.presentation(current, undefined).liveTokensPerSecond).toBe(12.5)
   expect(recorder.snapshot(current)).toBeGreaterThan(before)
   expect(recorder.snapshot(history)).toBe(0)
   expect(recorder.snapshot(otherSession)).toBe(0)
 
-  recorder.invalidate()
+  recorder.sampleAll(2000)
   expect(updates).toEqual(['active', 'active'])
+  expect(recorder.presentation(current, undefined).liveTokensPerSecond).toBeCloseTo(3000 / 830)
+  recorder.invalidate()
+  expect(updates).toEqual(['active', 'active', 'active'])
   expect(recorder.presentation(current, undefined).liveTokensPerSecond).toBeUndefined()
   unsubscribe()
   unsubscribeHistory()
   unsubscribeOther()
   await recorder.delete(current)
-  expect(updates).toEqual(['active', 'active'])
+  expect(updates).toEqual(['active', 'active', 'active'])
 })
 
 test('writes only first output and finish, in order even when the first write is blocked', async () => {
@@ -115,7 +125,7 @@ test('writes only first output and finish, in order even when the first write is
   expect(storage.puts[0]?.sampleTokens).toBeUndefined()
 
   recorder.update(identity('turn'), [message('abcd')], 200)
-  recorder.finish(identity('turn'), [message('abcd')], 250)
+  recorder.finish(identity('turn'))
   await expect.poll(() => storage.operations).toEqual(['put:turn'])
   expect(storage.puts).toHaveLength(1)
   await storage.releaseNextWrite()
@@ -136,7 +146,7 @@ test('a fresh recorder loads persisted metrics and presents their weighted avera
   recorder.update(identity('turn'), [message('a😀')], 20)
   recorder.update(identity('turn'), [message('a😀bc')], 120)
   recorder.update(identity('turn'), [message('a😀bcdef')], 420)
-  recorder.finish(identity('turn'), [message('a😀bcdef')], 450)
+  recorder.finish(identity('turn'))
   expect(await recorder.read(identity('turn'))).toMatchObject({ sampleTokens: 2, sampleDurationMs: 400 })
 
   const reopened = new TurnOutputMetricsRecorder(storage)
@@ -155,7 +165,7 @@ test('per-turn and session deletion clear persisted rows without touching anothe
     recorder.bind('source', current)
     const id = identity('turn', current.runId, sessionId)
     recorder.update(id, [message('answer')], 10)
-    recorder.finish(id, [message('answer')], 20)
+    recorder.finish(id)
     await recorder.read(id)
   }
   await recorder.delete(identity('turn', 'run-session'))
@@ -175,7 +185,7 @@ test('session deletion waits for all turn writes, including writes queued behind
   storage.pauseWrites = true
   recorder.update(identity('turn'), [message('ab')], 150)
   recorder.update(identity('turn'), [message('abcd')], 200)
-  recorder.finish(identity('turn'), [message('abcd')], 250)
+  recorder.finish(identity('turn'))
   const deletion = recorder.deleteSession('source', 'session')
   await expect.poll(() => storage.puts).toHaveLength(1)
   expect(storage.operations).toEqual(['put:turn'])
@@ -197,7 +207,7 @@ test('regeneration starts an independent measurement instead of inheriting the p
   recorder.bind('source', run('first', 'first-run'))
   recorder.update(identity('first', 'first-run'), [message('original')], 140)
   recorder.update(identity('first', 'first-run'), [message('original answer')], 240)
-  recorder.finish(identity('first', 'first-run'), [message('original answer')], 250)
+  recorder.finish(identity('first', 'first-run'))
   await recorder.read(identity('first', 'first-run'))
 
   expect(recorder.bind('source', run('second', 'second-run'))).toBe(false)
@@ -222,14 +232,21 @@ test('estimates answer tokens, excludes reasoning, and averages total tokens ove
   recorder.update(identity('turn'), [message('abcdefghij', 'not visible output')], 10)
   recorder.update(identity('turn'), [message('abcdefghijabcdefghij')], 110)
   recorder.update(identity('turn'), [message('abcdefghijabcdefghijabcdefghijabcdefghij')], 410)
-  expect(recorder.presentation(identity('turn'), undefined)).toEqual({ firstOutputMs: 10, liveTokensPerSecond: 18.75 })
+  recorder.sampleAll(1000)
+  expect(recorder.presentation(identity('turn'), undefined)).toEqual({
+    firstOutputMs: 10, liveTokensPerSecond: 18.75, averageTokensPerSecond: 18.75
+  })
+  recorder.pause(identity('turn'))
   recorder.update(identity('turn'), [message('abcdefghijabcdefghijabcdefghijabcdefghijabcdefghij')], 2000)
   recorder.update(identity('turn'), [message('abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij')], 2100)
-  expect(recorder.presentation(identity('turn'), undefined)).toEqual({ firstOutputMs: 10, liveTokensPerSecond: 25 })
+  recorder.sampleAll(2100)
+  expect(recorder.presentation(identity('turn'), undefined)).toEqual({
+    firstOutputMs: 10, liveTokensPerSecond: 25, averageTokensPerSecond: 20
+  })
   recorder.sampleAll(3101)
   expect(recorder.presentation(identity('turn'), undefined).liveTokensPerSecond).toBeUndefined()
 
-  recorder.finish(identity('turn'), [message('abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij')], 2150)
+  recorder.finish(identity('turn'))
   const stored = await recorder.read(identity('turn'))
   expect(stored).toMatchObject({ sampleTokens: 10, sampleDurationMs: 500 })
   expect(recorder.presentation(identity('turn'), stored)).toEqual({ firstOutputMs: 10, averageTokensPerSecond: 20 })
@@ -258,20 +275,27 @@ test('measures visible process prose before tools without counting reasoning or 
     tools: [{ ...reading.tools[0], state: 'done' as const, result: '工具结果不计入正文' }],
     thinking: '思考不计入正文'
   }
+  recorder.pause(identity('turn'))
   recorder.update(identity('turn'), [finishedTool], 500)
   const answer = {
     ...finishedTool, content: `${finishedTool.content}检查完成，开始修改。`,
     items: [...finishedTool.items, { kind: 'content', text: '检查完成，开始修改。' } as const]
   }
-  recorder.update(identity('turn'), [answer], 110)
-  const live = recorder.presentation(identity('turn'), undefined)
-  expect(live.firstOutputMs).toBe(10)
-  expect(live.liveTokensPerSecond).toBeGreaterThan(0)
+  recorder.update(identity('turn'), [answer], 600)
+  recorder.sampleAll(600)
+  expect(recorder.presentation(identity('turn'), undefined)).toEqual({ firstOutputMs: 10 })
+  recorder.update(identity('turn'), [{
+    ...answer, content: `${answer.content}再确认。`,
+    items: [...answer.items, { kind: 'content', text: '再确认。' } as const]
+  }], 700)
+  recorder.sampleAll(1000)
+  expect(recorder.presentation(identity('turn'), undefined)).toEqual({
+    firstOutputMs: 10, liveTokensPerSecond: 47.5, averageTokensPerSecond: 47.5
+  })
 
-  recorder.finish(identity('turn'), [{ ...answer, status: 'done' }], 210,
-    { ...root, status: 'succeeded', version: 2 })
+  recorder.finish(identity('turn'))
   const stored = await recorder.read(identity('turn'))
-  expect(stored).toMatchObject({ firstOutputMs: 10 })
+  expect(stored).toMatchObject({ firstOutputMs: 10, sampleTokens: 5, sampleDurationMs: 100 })
   expect(storage.puts).toHaveLength(2)
   expect(storage.puts.every(value => !JSON.stringify(value).includes('工具结果不计入正文'))).toBe(true)
   expect(storage.puts.every(value => !JSON.stringify(value).includes('思考不计入正文'))).toBe(true)
@@ -296,8 +320,9 @@ test('keeps a stable append-only text stream across assistant segment identities
     ...second, content: `${second.content}继续输出。`,
     items: [...second.items, { kind: 'content', text: '继续输出。' } as const]
   }], 210)
+  recorder.sampleAll(1000)
   expect(recorder.presentation(identity('turn'), undefined).liveTokensPerSecond).toBe(85)
-  recorder.finish(identity('turn'), [first, second], 310)
+  recorder.finish(identity('turn'))
   await recorder.read(identity('turn'))
   expect(storage.puts).toHaveLength(2)
   expect(storage.puts[1]).toMatchObject({ sampleTokens: 17, sampleDurationMs: 200 })
@@ -313,7 +338,8 @@ test('resumes throughput sampling after reconnect without counting the interrupt
   recorder.update(identity('turn'), [initial], 10)
   const streaming = message('正在输出。继续')
   recorder.update(identity('turn'), [streaming], 60)
-  expect(recorder.presentation(identity('turn'), undefined).liveTokensPerSecond).toBeGreaterThan(0)
+  recorder.sampleAll(1000)
+  expect(recorder.presentation(identity('turn'), undefined).liveTokensPerSecond).toBe(60)
 
   recorder.invalidate()
   expect(recorder.presentation(identity('turn'), undefined).liveTokensPerSecond).toBeUndefined()
@@ -321,13 +347,39 @@ test('resumes throughput sampling after reconnect without counting the interrupt
   recorder.update(identity('turn'), [reconnected], 1010)
   expect(recorder.presentation(identity('turn'), undefined).liveTokensPerSecond).toBeUndefined()
   recorder.update(identity('turn'), [message('正在输出。继续恢复完成')], 1110)
+  recorder.sampleAll(2000)
   expect(recorder.presentation(identity('turn'), undefined).liveTokensPerSecond).toBe(30)
 
-  recorder.finish(identity('turn'), [{ ...message('正在输出。继续恢复完成'), status: 'done' }], 1210,
-    { ...root, status: 'succeeded', version: 2 })
+  recorder.finish(identity('turn'))
   await recorder.read(identity('turn'))
   expect(storage.puts).toHaveLength(2)
   expect(storage.puts[1]).toMatchObject({ sampleTokens: 6, sampleDurationMs: 150 })
+})
+
+test('a recovered snapshot is a baseline, not a timed first frame or a throughput sample', async () => {
+  const storage = new MemoryTurnOutputStorage()
+  const recorder = new TurnOutputMetricsRecorder(storage)
+  const current = identity('turn')
+  const root = run(current.turnId)
+  const received = (content: string): ChatMessage => ({ ...message(content), runId: root.runId })
+  recorder.request(current.source, current.sessionId, 0)
+  recorder.bind(current.source, root)
+  recorder.restoreProjection(current.source, [root], [received('已存在的正文')])
+
+  recorder.observeFrame(current, [received('已存在的正文恢复')], 1010)
+  recorder.sampleAll(1010)
+  expect(recorder.presentation(current, undefined)).toEqual({})
+  recorder.observeFrame(current, [received('已存在的正文恢复完成')], 1110)
+  recorder.sampleAll(2000)
+  expect(recorder.presentation(current, undefined)).toEqual({ liveTokensPerSecond: 30, averageTokensPerSecond: 30 })
+  expect(storage.puts).toHaveLength(0)
+
+  recorder.restoreProjection(current.source, [{ ...root, status: 'succeeded' }], [received('已存在的正文恢复完成。快照中的结尾。')])
+  const stored = await recorder.read(current)
+  expect(stored).toMatchObject({ sampleTokens: 3, sampleDurationMs: 100 })
+  expect(stored).not.toHaveProperty('firstOutputMs')
+  expect(storage.puts).toHaveLength(1)
+  expect(recorder.presentation(current, stored)).toEqual({ averageTokensPerSecond: 30 })
 })
 
 test('remote protocol permits only the run-scoped output measurement submission', () => {

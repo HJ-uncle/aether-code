@@ -13,6 +13,7 @@ import type { MediaTurnOverrides } from '../src/shared/media-turn-overrides-cont
 import { applyNextTurnQueueMutation } from '../src/shared/next-turn-queue-state'
 import { prepareRemoteChatBody } from '../src/main/engine/remote-workspace'
 import { dispatchChatRequest } from '../src/renderer/src/core/engine/chat-send-request'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { queueSubmission as draft } from '../src/renderer/src/core/engine/session-queue-entry'
 import { normalizeFinalResult } from '../src/shared/final-result'
 import { streamMediaDeliverableKind } from '../src/renderer/src/features/artifacts/final-result-preview-format'
@@ -386,8 +387,8 @@ test('视频与音频（配音/转写/音乐）委派引用：直发、远端白
     { ...options, mediaTurnOverrides },
     true
   )
+  expect(stripOriginalDeliveryGuidance(String(direct.message))).toBe('帮我做一段视频并配音和背景音乐')
   expect(direct).toMatchObject({
-    message: '帮我做一段视频并配音和背景音乐',
     videoGenerationModelRef: 'video-1',
     audioTtsModelRef: 'tts-1',
     audioTranscriptionModelRef: 'stt-1',

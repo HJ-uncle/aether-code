@@ -5,6 +5,7 @@ import { Icon } from '@renderer/ui/icons'
 import { MaterialImagePreview, MaterialSubjectGallery, MaterialVoice, OriginPrompt } from './MaterialPreview'
 import type { MaterialScope } from './material-store'
 import { materialError, type MaterialTarget } from './material-ui-scope'
+import type { MaterialTags } from './material-tags-contract'
 
 export interface MaterialAddProps {
   firstImageNumber: number
@@ -12,10 +13,11 @@ export interface MaterialAddProps {
   onAdd: (scope: MaterialScope, card: MaterialCard, imageIds: readonly string[]) => Promise<void>
 }
 
-export function MaterialDetails({ scope, target, card, firstImageNumber, addProblem, onAdd, onEdit, onArchive, onSwitchPrimary, onCopy }: MaterialAddProps & {
+export function MaterialDetails({ scope, target, card, tags, firstImageNumber, addProblem, onAdd, onEdit, onArchive, onSwitchPrimary, onCopy }: MaterialAddProps & {
   scope: MaterialScope
   target: MaterialTarget
   card: MaterialCard
+  tags?: MaterialTags
   onEdit?: () => void
   onArchive?: () => Promise<void>
   onSwitchPrimary?: (imageId: string) => Promise<void>
@@ -61,6 +63,9 @@ export function MaterialDetails({ scope, target, card, firstImageNumber, addProb
             </div>
             <h3>{card.name}</h3>
             {card.aliases.length > 0 && <p className="material-card__sub">历史别名：{card.aliases.join('、')}</p>}
+            {scope.library === 'shared' && <div className="material-tags" role="group" aria-label="素材标签">
+              {tags?.labels.length ? tags.labels.map(label => <span className="material-tag" key={label}>{label}</span>) : <span className="material-hint">未打标签</span>}
+            </div>}
           </div>
           {!card.archived && (onEdit || onCopy) && <div className="material-row">
             {onEdit && <button type="button" className="btn btn--sm" disabled={busy} onClick={onEdit}><Icon name="file-edit-outline" size={13} />编辑素材</button>}

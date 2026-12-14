@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootPending, RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { normalizeTurnOutputMetrics, TURN_OUTPUT_METRICS_SCHEMA_VERSION } from '../src/shared/turn-output'
 
@@ -306,7 +307,8 @@ const server = createServer((request, response) => { void (async () => {
       response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }); activeStream = response
       finishDecision(pending.requestId, expectedDecision); expectedDecision = null; return
     }
-    if (typeof input.sessionId !== 'string' || input.message !== `PERMISSION_SCENARIO_${scenario}`) throw new Error('Unexpected initial message')
+    if (typeof input.sessionId !== 'string' || typeof input.message !== 'string' ||
+        stripOriginalDeliveryGuidance(input.message) !== `PERMISSION_SCENARIO_${scenario}`) throw new Error('Unexpected initial message')
     const now = Date.now(), sequence = ++ordinal
     current = { schemaVersion: 1, runId: `permission-run-${sequence}`, sessionId: input.sessionId, turnId: `permission-turn-${sequence}`,
       userMessageId: `permission-user-${sequence}`, assistantMessageId: `permission-assistant-${sequence}`, seq: sequence, version: 1,

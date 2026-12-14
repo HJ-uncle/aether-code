@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
@@ -109,7 +110,7 @@ const server = createServer((request, response) => { void (async () => {
     const user: EngineHistoryRow = { id: current.userMessageId, role: 'user', content: String(input.message), createdAt: now,
 
       conversationId: current.turnId, metadata: { rootRunId: current.runId, turnId: current.turnId,
-        ...(String(input.message) === 'ATTACHMENT_REGRESSION' ? { attachments: [
+        ...(stripOriginalDeliveryGuidance(String(input.message)) === 'ATTACHMENT_REGRESSION' ? { attachments: [
           { name: '.ae/attachments/valid.png', displayName: '有效图片.png', type: 'image/png', size: 1 },
           { name: '.ae/attachments/degraded.png', displayName: '合成图片.png', type: 42, size: 1, attachmentId: 'synthetic-image', referenceLabel: '图1' },
           null, { displayName: '缺少路径' }
@@ -318,7 +319,7 @@ test('审批等待禁用立即补充，恢复后草稿只发一次且使用新 a
   await expect(composer()).toBeEditable()
   await expect(send()).toHaveAttribute('aria-label', '立即补充')
   await expect(send()).toBeDisabled()
-  await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toBeVisible()
+  await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toHaveCount(0)
   await expect(conversation().locator('.work-run-status').getByRole('button', { name: '停止任务', exact: true })).toHaveCount(0)
   await expect(conversation().locator('.input-composer__followup')).toContainText('请先处理上方确认')
   const before = requests.length
@@ -375,7 +376,7 @@ test('审批等待禁用立即补充，恢复后草稿只发一次且使用新 a
   await composer().press('Enter')
   await expect(conversation()).toContainText('FOLLOW_ACTIVE_2')
   expect(supplements).toHaveLength(1)
-  expect(chats.filter(item => !record(item.toolResponse)).map(item => item.message)).toEqual(['启动审批等待补充的隔离验收', '开启新的独立一轮'])
+  expect(chats.filter(item => !record(item.toolResponse)).map(item => stripOriginalDeliveryGuidance(String(item.message)))).toEqual(['启动审批等待补充的隔离验收', '开启新的独立一轮'])
   expect(chats).toHaveLength(3)
   finishRun()
 })
@@ -387,12 +388,17 @@ test('运行中文字可连续补充，粘贴、选择和拖入附件后明确�
   await work().getByRole('button', { name: '开始任务', exact: true }).click()
   await expect(conversation()).toContainText(`FOLLOW_ACTIVE_${runBefore + 1}`)
   const chatCount = chats.length, supplementBefore = supplements.length
+  await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toBeEnabled()
+  await expect(send()).toHaveCount(0)
   await composer().fill('通过 Enter 补充当前任务')
+  await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toHaveCount(0)
   await expect(send()).toHaveAttribute('aria-label', '立即补充')
   await expect(send()).toBeEnabled()
   await composer().press('Enter')
   await expect.poll(() => supplements.length).toBe(supplementBefore + 1)
   await expect(composer()).toHaveText('')
+  await expect(send()).toHaveCount(0)
+  await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toBeEnabled()
   await composer().fill('通过发送按钮补充当前任务')
   await send().click()
   await expect.poll(() => supplements.length).toBe(supplementBefore + 2)
@@ -438,7 +444,7 @@ test('运行中文字可连续补充，粘贴、选择和拖入附件后明确�
   expect(chats).toHaveLength(chatCount)
   finishRun()
   await expect.poll(() => chats.length).toBe(chatCount + 1)
-  expect(chats.at(-1)).toMatchObject({ message: '携带三张图片的下一轮消息' })
+  expect(stripOriginalDeliveryGuidance(String(chats.at(-1)?.message))).toBe('携带三张图片的下一轮消息')
   expect(chats.at(-1)!.attachments).toHaveLength(3)
   finishRun()
 })

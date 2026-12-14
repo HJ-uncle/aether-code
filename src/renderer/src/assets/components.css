@@ -2900,21 +2900,29 @@
   white-space: nowrap;
 }
 
-/* 耗时与模型：与 token 同排，用细竖线分隔，避免读成一串数字 */
+.turn-usage__tokens {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--message-meta-gap, 6px);
+  flex: none;
+}
+
 .turn-usage__time,
+.turn-usage__speed,
 .turn-usage__model {
   color: var(--fg-faint);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-/* 耗时是定长短文本，禁止收缩换行（否则会被挤压成上下两行，见 token 胶囊） */
-.turn-usage__time {
+.turn-usage__time,
+.turn-usage__speed {
   flex: none;
   white-space: nowrap;
 }
 
-.turn-usage__time::before,
+.turn-usage__text > span + .turn-usage__time::before,
+.turn-usage__text > span + .turn-usage__speed::before,
 .turn-usage__model::before {
   content: '·';
   /* 分隔点两侧等距：容器 gap 已给左侧 6px，这里只补右侧；

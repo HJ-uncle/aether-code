@@ -33,13 +33,14 @@ interface LiveTurnOutput {
   runId: string
   requestStartedAt: number
   firstOutputMs?: number
+  firstOutputMissed?: boolean
   previousText: string
-  previousTokens: number
   lastOutputAt?: number
   intervals: OutputInterval[]
   sampleTokens: number
   sampleDurationMs: number
   liveTokensPerSecond?: number
+  averageTokensPerSecond?: number
   finished: boolean
   revision: number
 }
@@ -53,35 +54,25 @@ function key(identity: TurnOutputIdentity): string {
 // message object identity so streaming deltas skip re-running timeline analysis.
 const settledVisibleCache = new WeakMap<ChatMessage, { sessionId: string; chunks: string[] }>()
 
-export function visibleTurnCharacters(messages: ChatMessage[], sessionId: string, terminalRun?: RootRun): string[] {
-  const assistants = messages.filter(message => message.role === 'assistant')
-  const last = assistants.at(-1)
-  if (!last) return []
-  const settled = terminalRun && !['running', 'waiting'].includes(terminalRun.status) ? terminalRun : undefined
+function visibleTurnCharacters(messages: ChatMessage[], sessionId: string): string[] {
   const chunks: string[] = []
-  for (let index = 0; index < assistants.length; index++) {
-    const message = assistants[index]
-    const override = index === assistants.length - 1 && settled
-    const current = override
-      ? { ...message, run: settled, status: settled.status === 'succeeded' ? 'done' as const : message.status }
-      : message
-    const running = ['streaming', 'waiting'].includes(current.status)
-    if (!override && !running) {
+  for (const message of messages) {
+    if (message.role !== 'assistant') continue
+    const running = ['streaming', 'waiting'].includes(message.status)
+    if (!running) {
       const cached = settledVisibleCache.get(message)
       if (cached && cached.sessionId === sessionId) {
         for (const chunk of cached.chunks) chunks.push(chunk)
         continue
       }
     }
-    const extracted = sessionMessagePresentation(sessionMessageTimeline(current), undefined,
-      finalAnswerForMessage(current, sessionId), running).flatMap(segment => {
+    const extracted = sessionMessagePresentation(sessionMessageTimeline(message), undefined,
+      finalAnswerForMessage(message, sessionId), running).flatMap(segment => {
       if (segment.kind === 'process') return segment.segments.flatMap(item =>
         item.kind === 'content' && item.text.trim() ? [item.text] : [])
       return (segment.kind === 'answer' || segment.kind === 'content') && segment.text.trim() ? [segment.text] : []
     })
-    if (!override && !running) {
-      settledVisibleCache.set(message, { sessionId, chunks: extracted })
-    }
+    if (!running) settledVisibleCache.set(message, { sessionId, chunks: extracted })
     for (const chunk of extracted) chunks.push(chunk)
   }
   return chunks
@@ -120,7 +111,7 @@ export class TurnOutputMetricsRecorder {
     if (!pending || !run.runId || !run.turnId) return false
     const id = key({ source, sessionId: run.sessionId, turnId: run.turnId })
     this.turns.set(id, {
-      runId: run.runId, requestStartedAt: pending.requestedAt, previousText: '', previousTokens: 0, intervals: [],
+      runId: run.runId, requestStartedAt: pending.requestedAt, previousText: '', intervals: [],
       sampleTokens: 0, sampleDurationMs: 0, finished: false, revision: 0
     })
     this.restored.set(id, Promise.resolve(undefined))
@@ -130,54 +121,52 @@ export class TurnOutputMetricsRecorder {
 
   invalidate(): void {
     this.pending.clear()
-    for (const [id, live] of this.turns) {
-      live.lastOutputAt = undefined
-      live.intervals = []
-      if (live.liveTokensPerSecond === undefined) continue
-      live.liveTokensPerSecond = undefined
-      this.changed(id)
-    }
+    for (const [id, live] of this.turns) if (!live.finished) this.resetWindow(id, live)
   }
 
-  private refreshLiveRate(id: string, live: LiveTurnOutput, now: number): void {
-    live.intervals = live.intervals.filter(interval => now - interval.at <= TURN_OUTPUT_SAMPLE_INTERVAL_MS)
-    const tokens = live.intervals.reduce((sum, interval) => sum + interval.tokens, 0)
-    const elapsed = live.intervals.reduce((sum, interval) => sum + interval.elapsed, 0)
-    const next = tokens > 0 && elapsed > 0 ? tokens * 1000 / elapsed : undefined
-    if (next !== live.liveTokensPerSecond) { live.liveTokensPerSecond = next; this.changed(id) }
+  private resetWindow(id: string, live: LiveTurnOutput): void {
+    live.lastOutputAt = undefined
+    live.intervals = []
+    if (live.liveTokensPerSecond === undefined) return
+    live.liveTokensPerSecond = undefined
+    this.changed(id)
   }
 
-  update(identity: LiveTurnOutputIdentity, messages: ChatMessage[], now: number, terminalRun?: RootRun): void {
+  pause(identity: LiveTurnOutputIdentity, disconnect = false): void {
     const id = key(identity)
     const live = this.turns.get(id)
     if (!live || live.finished || live.runId !== identity.runId) return
-    const text = visibleTurnCharacters(messages, identity.sessionId, terminalRun).join('')
-    if (live.firstOutputMs === undefined && text.trim()) {
+    if (disconnect) this.resetWindow(id, live)
+    else live.lastOutputAt = undefined
+  }
+
+  observeFrame(identity: LiveTurnOutputIdentity, messages: ChatMessage[], receivedAt: number, published = false): void {
+    const live = this.turns.get(key(identity))
+    if (!live || live.finished || live.runId !== identity.runId) return
+    this.update(identity, messages.filter(message => message.runId === identity.runId ||
+      (!message.runId && message.conversationId === identity.turnId)), receivedAt, published)
+  }
+
+  update(identity: LiveTurnOutputIdentity, messages: ChatMessage[], now: number, published = false): void {
+    const id = key(identity)
+    const live = this.turns.get(id)
+    if (!live || live.finished || live.runId !== identity.runId) return
+    const text = visibleTurnCharacters(messages, identity.sessionId).join('')
+    const first = live.firstOutputMs === undefined && !live.firstOutputMissed && text.length > 0
+    if (first) {
       live.firstOutputMs = Math.max(0, now - live.requestStartedAt)
-      live.previousText = text
-      live.previousTokens = estimateVisibleTokens(text)
-      live.lastOutputAt = now
       this.persist({ schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer', ...identity,
         firstOutputMs: live.firstOutputMs, measuredAt: Date.now() })
-      this.changed(id)
-      return
     }
-    const previousTokens = live.previousTokens
     const appended = text.startsWith(live.previousText)
-    // Token estimation is additive over concatenated strings, so appending
-    // frames only scan the newly arrived delta instead of the whole turn.
-    const tokens = appended
-      ? previousTokens + estimateVisibleTokens(text.slice(live.previousText.length))
-      : estimateVisibleTokens(text)
-    if (tokens < previousTokens || !appended) {
-      // Reclassified process prose starts a fresh window, never a negative delta.
+    // Only count additions from streamed prose. The final publication can
+    // repeat or replace the transcript; it is not a timed burst of tokens.
+    if (!appended || published) {
       live.lastOutputAt = undefined
-      live.intervals = []
-    } else if (tokens > previousTokens) {
+    } else if (text.length > live.previousText.length) {
       const elapsed = live.lastOutputAt === undefined ? 0 : now - live.lastOutputAt
-      // Tool, approval and other long pauses are not generation throughput.
-      if (elapsed > 0 && elapsed <= TURN_OUTPUT_SAMPLE_INTERVAL_MS) {
-        const delta = tokens - previousTokens
+      if (elapsed > 0) {
+        const delta = estimateVisibleTokens(text.slice(live.previousText.length))
         live.intervals.push({ at: now, tokens: delta, elapsed })
         live.sampleTokens += delta
         live.sampleDurationMs += elapsed
@@ -185,42 +174,58 @@ export class TurnOutputMetricsRecorder {
       live.lastOutputAt = now
     }
     live.previousText = text
-    live.previousTokens = tokens
-    this.refreshLiveRate(id, live, now)
+    if (first) this.changed(id)
   }
 
   sampleAll(now: number): void {
-    for (const [id, live] of this.turns) if (!live.finished) this.refreshLiveRate(id, live, now)
-  }
-
-  /** Observe committed projections, never run storage work in a React updater. */
-  observe(messages: ChatMessage[], runs: readonly RootRun[], now: number): void {
     for (const [id, live] of this.turns) {
       if (live.finished) continue
-      const [source, sessionId, turnId] = JSON.parse(id) as [string, string, string]
-      const identity = { source, sessionId, turnId, runId: live.runId }
-      const turn = messages.filter(message => message.conversationId === turnId || message.runId === live.runId)
-      const run = runs.find(candidate => candidate.runId === live.runId) ?? turn.find(message => message.run?.runId === live.runId)?.run
-      if (run && !['running', 'waiting'].includes(run.status)) this.finish(identity, turn, now, run)
-      else if (turn.length) this.update(identity, turn, now)
+      live.intervals = live.intervals.filter(interval => now - interval.at <= TURN_OUTPUT_SAMPLE_INTERVAL_MS)
+      const tokens = live.intervals.reduce((sum, interval) => sum + interval.tokens, 0)
+      const elapsed = live.intervals.reduce((sum, interval) => sum + interval.elapsed, 0)
+      const rate = elapsed > 0 ? tokens * 1000 / elapsed : undefined
+      const average = live.sampleDurationMs > 0 ? live.sampleTokens * 1000 / live.sampleDurationMs : undefined
+      if (rate === live.liveTokensPerSecond && average === live.averageTokensPerSecond) continue
+      live.liveTokensPerSecond = rate
+      live.averageTokensPerSecond = average
+      this.changed(id)
     }
   }
 
-  finish(identity: LiveTurnOutputIdentity, messages: ChatMessage[], now: number, run?: RootRun): void {
+  restoreProjection(source: string, runs: Iterable<RootRun>, messages: ChatMessage[]): void {
+    for (const run of runs) {
+      const identity = { source, sessionId: run.sessionId, turnId: run.turnId, runId: run.runId }
+      const id = key(identity)
+      const live = this.turns.get(id)
+      if (!live || live.finished || live.runId !== run.runId) continue
+      if (run.status !== 'running' && run.status !== 'waiting') {
+        this.finish(identity)
+        continue
+      }
+      live.previousText = visibleTurnCharacters(messages.filter(message => message.runId === run.runId ||
+        (!message.runId && message.conversationId === run.turnId)), run.sessionId).join('')
+      if (live.firstOutputMs === undefined && live.previousText) live.firstOutputMissed = true
+      this.resetWindow(id, live)
+    }
+  }
+
+  finish(identity: LiveTurnOutputIdentity): void {
     const id = key(identity)
     const live = this.turns.get(id)
     if (!live || live.finished || live.runId !== identity.runId) return
-    this.update(identity, messages, now, run)
     live.finished = true
     live.previousText = ''
-    live.previousTokens = 0
+    live.lastOutputAt = undefined
+    live.intervals = []
     live.liveTokensPerSecond = undefined
-    if (live.firstOutputMs !== undefined) this.persist({
+    const sampleTokens = Math.ceil(live.sampleTokens)
+    const sample = sampleTokens > 0 && live.sampleDurationMs > 0
+      ? { sampleTokens, sampleDurationMs: live.sampleDurationMs } : undefined
+    live.averageTokensPerSecond = sample ? sample.sampleTokens * 1000 / sample.sampleDurationMs : undefined
+    if (live.firstOutputMs !== undefined || sample) this.persist({
       schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer', ...identity,
-      firstOutputMs: live.firstOutputMs,
-      ...(live.sampleTokens > 0 && live.sampleDurationMs > 0
-        ? { sampleTokens: Math.ceil(live.sampleTokens), sampleDurationMs: live.sampleDurationMs } : {}),
-      measuredAt: Date.now()
+      ...(live.firstOutputMs !== undefined ? { firstOutputMs: live.firstOutputMs } : {}),
+      ...sample, measuredAt: Date.now()
     })
     this.changed(id)
   }
@@ -283,18 +288,17 @@ export class TurnOutputMetricsRecorder {
 
   presentation(identity: LiveTurnOutputIdentity, stored: TurnOutputMetrics | undefined): TurnOutputPresentation {
     const live = this.turns.get(key(identity))
-    if (live && live.runId === identity.runId) {
-      const average = live.sampleTokens > 0 && live.sampleDurationMs > 0 ? live.sampleTokens * 1000 / live.sampleDurationMs : undefined
-      return {
-        ...(live.firstOutputMs === undefined ? {} : { firstOutputMs: live.firstOutputMs }),
-        ...(!live.finished && live.liveTokensPerSecond !== undefined ? { liveTokensPerSecond: live.liveTokensPerSecond } : {}),
-        ...(live.finished && average !== undefined ? { averageTokensPerSecond: average } : {})
-      }
-    }
+    const matches = stored?.source === identity.source && stored.sessionId === identity.sessionId && stored.turnId === identity.turnId &&
+      (!('runId' in stored) || !stored.runId || stored.runId === identity.runId)
+    const saved = matches ? stored : undefined
+    const current = live?.runId === identity.runId ? live : undefined
+    const firstOutputMs = current?.firstOutputMs ?? saved?.firstOutputMs
+    const average = current?.averageTokensPerSecond ?? (saved && 'sampleTokens' in saved && saved.sampleTokens && saved.sampleDurationMs
+      ? saved.sampleTokens * 1000 / saved.sampleDurationMs : undefined)
     return {
-      ...(stored?.firstOutputMs === undefined ? {} : { firstOutputMs: stored.firstOutputMs }),
-      ...(stored && 'sampleTokens' in stored && stored.sampleTokens && stored.sampleDurationMs
-        ? { averageTokensPerSecond: stored.sampleTokens * 1000 / stored.sampleDurationMs } : {})
+      ...(firstOutputMs === undefined ? {} : { firstOutputMs }),
+      ...(current?.liveTokensPerSecond === undefined ? {} : { liveTokensPerSecond: current.liveTokensPerSecond }),
+      ...(average === undefined ? {} : { averageTokensPerSecond: average })
     }
   }
 }

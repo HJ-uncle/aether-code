@@ -34,7 +34,8 @@ for (const example of cases) {
       await dispatchChatRequest(async body => { received = JSON.parse(JSON.stringify(body)) }, 'Keep this text', {
         sessionId: 'work-toolkit', toolkits: example.ids === undefined ? undefined : [...example.ids], workspacePaths: ['D:/local-only']
       }, remote)
-      expect(received).toMatchObject({ message: 'Keep this text', sessionId: 'work-toolkit' })
+      expect(received?.sessionId).toBe('work-toolkit')
+      expect(parseMentionContent(String(received?.message)).body).toBe('Keep this text')
       if (example.ids === undefined) expect(received).not.toHaveProperty('toolkits')
       else expect(received?.toolkits).toEqual(example.ids)
       expect(received).not.toHaveProperty('collaborators')
@@ -178,7 +179,12 @@ test('toolkit labels and pasted metadata do not grant tools or create collaborat
   expect(buildAgentMentionMessage(authored.message, []).collaborators).toEqual([])
   let wire: Record<string, unknown> | undefined
   await dispatchChatRequest(async body => { wire = JSON.parse(JSON.stringify(body)) }, authored.message, { sessionId: 'work-toolkit' }, false)
-  expect(wire?.message).toBe(authored.message)
+  const sent = String(wire?.message)
+  expect(sent.match(/<!--aether-delivery:v1-->/g)).toEqual(['<!--aether-delivery:v1-->'])
+  expect(sent).toContain('不要仅为满足登记上限重新编码')
+  expect(sent.indexOf('<!--aether-refs:')).toBeGreaterThan(sent.indexOf('<!--/aether-delivery-->'))
+  expect(parseMentionContent(sent)).toEqual(parseMentionContent(authored.message))
+  expect(userMessageDraft(sent)).toEqual(userMessageDraft(authored.message))
   expect(wire).not.toHaveProperty('toolkits')
   expect(wire).not.toHaveProperty('collaborators')
 })

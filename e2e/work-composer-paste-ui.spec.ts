@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 import { userMessageDraft } from '../src/renderer/src/features/conversation/shared/mention-context'
@@ -630,7 +631,7 @@ test.describe.serial('Work 长文本资料与纯正文输入上限', () => {
     await expect.poll(async () => (await savedTask()).draft === shortened).toBe(true)
     expect(Array.from(shortened).length).toBeGreaterThan(previousInputLimit)
     const request = await send()
-    expect(request.message === shortened).toBe(true); expect(request.attachments ?? []).toEqual([])
+    expect(stripOriginalDeliveryGuidance(String(request.message))).toBe(shortened); expect(request.attachments ?? []).toEqual([])
   })
 
   test('既有粘贴资料仍可打开全文，删除引用后不随新正文发送', async () => {

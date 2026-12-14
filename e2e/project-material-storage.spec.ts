@@ -10,6 +10,7 @@ type Store = typeof import('../src/renderer/src/features/materials/material-stor
 type Source = typeof import('../src/renderer/src/core/engine/source')
 interface Fixture {
   store: Store
+  tags: typeof import('../src/renderer/src/features/materials/material-tags')
   source: Source
   connect(account?: string, endpoint?: string): void
   bindings: Record<string, { root: string; epoch?: string }>
@@ -43,10 +44,10 @@ test.afterAll(async () => { await server?.close() })
 
 test.beforeEach(async ({ page }) => {
   await page.goto(url)
-  await page.evaluate(async ({ baseUrl, storePath, sourcePath }) => {
-    const store: Store = await import(storePath), source: Source = await import(sourcePath)
+  await page.evaluate(async ({ baseUrl, storePath, tagsPath, sourcePath }) => {
+    const store: Store = await import(storePath), tags: Fixture['tags'] = await import(tagsPath), source: Source = await import(sourcePath)
     const f: Fixture = {
-      store, source, bindings: { a: { root: '/projects/art', epoch: 'one' }, b: { root: '/projects/art', epoch: 'two' }, c: { root: '/projects/other', epoch: 'one' } },
+      store, tags, source, bindings: { a: { root: '/projects/art', epoch: 'one' }, b: { root: '/projects/art', epoch: 'two' }, c: { root: '/projects/other', epoch: 'one' } },
       asset: null, assetCalls: 0, directoryCalls: 0,
       connect(accountId = 'account', endpoint = baseUrl) { source.publishEngineSource({ mode: 'remote', baseUrl: endpoint, instanceId: 'fixture', accountId, phase: 'ready' }) },
       async png(name, color = 'red') {
@@ -78,7 +79,7 @@ test.beforeEach(async ({ page }) => {
       }
     } } })
     f.connect()
-  }, { baseUrl: endpoint, storePath: '/src/renderer/src/features/materials/material-store.ts', sourcePath: '/src/renderer/src/core/engine/source.ts' })
+  }, { baseUrl: endpoint, storePath: '/src/renderer/src/features/materials/material-store.ts', tagsPath: '/src/renderer/src/features/materials/material-tags.ts', sourcePath: '/src/renderer/src/core/engine/source.ts' })
 })
 
 test('真实绑定而非路径或收据授权；默认临时工作区共享独立默认库；epoch、账号、端点与在途连接变化失效', async ({ page }) => {
@@ -235,6 +236,53 @@ test('旧卡按需复制到共享库，保留独立原件、来源和版本，�
   expect(report.oldAfter).toEqual(report.old)
   expect(report.foreignLegacy).toEqual([])
   expect([report.accountCount, report.endpointCount, report.calls]).toEqual([0, 0, 1])
+})
+
+test('独立标签库：旧版整卡保存不丢标签，跨工作区共用，版本与授权隔离', async ({ page }) => {
+  const report = await page.evaluate(async () => {
+    const f = window.storageProbe, s = f.store, t = f.tags
+    const a = await s.openMaterialScope('a', '/projects/art'), b = await s.openMaterialScope('c', '/projects/other')
+    const media = await s.prepareMaterialMedia(await f.png('night-port.png'))
+    const card = await s.saveMaterialCard(a, f.card('港口仓库', [media.media]), [media])
+    const created = await t.saveSharedMaterialTags(a, card, 0, [' 夜景 ', 'ＡＰＮＧ', 'apng', '待审核'])
+    const legacyEdit = { ...card, name: '旧版改名', version: card.version + 1 }
+    // Reproduce the old client's write: rebuild only legacy fields, then replace
+    // both head and version. It never opens the independently stored tag database.
+    await new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open('aether-project-materials', 1)
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction(['heads', 'versions'], 'readwrite'), row = { project: a.key, card: legacyEdit }
+        tx.oncomplete = () => { db.close(); resolve() }
+        tx.onerror = () => { db.close(); reject(tx.error) }
+        tx.objectStore('heads').put(row)
+        tx.objectStore('versions').add(row)
+      }
+    })
+    const afterLegacy = await t.readMaterialTagCatalogue(b, [legacyEdit])
+    const concurrent = await Promise.allSettled([
+      t.saveMaterialTags(a, card.id, created.revision, ['中式']),
+      t.saveMaterialTags(b, card.id, created.revision, ['夜景'])
+    ])
+    const originalCard = await s.getMaterialCard(a, card.id) as MaterialCard & { tags?: unknown }
+    const legacyScope = s.forMaterialLibrary(a, 'legacy')
+    const legacyError = await f.reason(() => t.readMaterialTagCatalogue(legacyScope, []))
+    f.connect('other-account')
+    const accountError = await f.reason(() => t.readMaterialTagCatalogue(b, [legacyEdit]))
+    const otherAccount = await s.openMaterialScope('a', '/projects/art')
+    const accountCatalogue = await t.readMaterialTagCatalogue(otherAccount, [legacyEdit])
+    return { afterLegacy: afterLegacy[card.id], concurrent: concurrent.map(r => r.status).sort(), legacyError, accountError, accountCatalogue,
+      originalCard, revision: created.revision }
+  })
+  expect(report.afterLegacy.labels).toEqual(['APNG', '夜景', '待审核'])
+  expect(report.afterLegacy.revision).toBe(1)
+  expect(report.concurrent).toEqual(['fulfilled', 'rejected'])
+  expect(report.originalCard.tags).toBeUndefined()
+  expect(report.originalCard.version).toBe(2)
+  expect(report.legacyError).toContain('仅用于共享素材库')
+  expect(report.accountError).toContain('引擎连接')
+  expect(report.accountCatalogue[report.originalCard.id]?.labels).toEqual([])
+  expect(report.accountCatalogue[report.originalCard.id]?.revision).toBe(0)
 })
 
 test('拒绝错 SHA、缺失字节和无效卡字段；6 类素材、图片与音频类型、大小和上限生效', async ({ page }) => {

@@ -71,7 +71,7 @@
   <tbody>
     <tr>
       <td class="nowrap"><code>成果</code></td>
-      <td>集中展示文件改动评审树，以及会话产出的图片、音视频、文档与报告，支持预览与下载</td>
+      <td>集中展示文件改动评审树、已发布的媒体和已登记的普通文件，支持预览与下载。因登记超限未发布的普通文件，可<a href="multimedia.html#delivery-original-fallback">在对话里取用工作区原件</a></td>
     </tr>
     <tr>
       <td class="nowrap"><code>工作区</code></td>
@@ -116,7 +116,7 @@
   <li><strong>「对话偏好」弹窗</strong>：对话模式下点齿轮图标打开，内含 5 项控件——<strong>「本会话记忆」</strong>（三态下拉：本会话开启 / 本会话关闭 / 恢复默认）、<strong>「思考档位」</strong>（<code>Off</code> / <code>Low</code> / <code>High</code> / <code>Max</code>）、<strong>「显示思考」</strong>开关、<strong>「代码索引」</strong>状态/建库按钮（建索引 / 索引中… / 已建立 / 重试 / 重新读取）与<strong>「安全模式」</strong>下拉框（详见 <a href="config-workbench.html#session-overrides">会话级覆盖偏好</a>）。</li>
   <li><strong>恢复或改绑工作区</strong>：遇到「原工作区不可用」时，可重试原目录，或点<a href="config-workspace.html#workspace-recovery">「打开新工作区」</a>进入独立新会话；若要保留原会话 ID、历史与草稿，可在「项目」中拖会话到另一项目标题，<a href="config-workspace.html#switch-workspace">显式改绑同一会话</a>。</li>
   <li><strong>输入 <code>/</code> 附加扩展资源</strong>：对话模式下键入 <code>/</code> 按顺序选择<strong>「技能」「MCP 服务」「知识库」</strong>附加到本轮（图像模式下禁用 <code>/</code>）。</li>
-  <li><strong>输入 <code>@</code> 精准引用</strong>：对话模式可选<strong>「当前附件」「历史图片」「文件与目录」「协作 Agent」「内置工具包」「插件工具包」</strong>。空关键词时文件默认展示前 3 条，输入关键词实时筛选；可用 <code>@agent</code> / <code>@智能体</code> 仅筛选协作 Agent。图像模式只展示图片候选。进入会话后，两种模式都能在「素材库」分组按名称或别名选图。候选包含跨工作区可用的共享素材，以及当前工作区的旧素材；不会列出其他项目的旧素材。见<a href="multimedia.html#project-material-library">共享素材库</a>。本地图片与文档仍可通过附件入口上传，图像模式只接受图片。</li>
+  <li><strong>输入 <code>@</code> 精准引用</strong>：对话模式可选<strong>「当前附件」「历史图片」「文件与目录」「协作 Agent」「内置工具包」「插件工具包」</strong>。空关键词时文件默认展示前 3 条，输入关键词实时筛选；可用 <code>@agent</code> / <code>@智能体</code> 仅筛选协作 Agent。图像模式只展示图片候选。进入会话后，两种模式都能在「素材库」分组按名称或别名选图。候选包含跨工作区可用的共享素材，以及当前工作区的旧素材；不会列出其他项目的旧素材。共享库的自定义标签只用于库内多维筛选，不改变这里的名称／别名匹配和候选范围。见<a href="multimedia.html#project-material-library">共享素材库</a>。本地图片与文档仍可通过附件入口上传，图像模式只接受图片。</li>
 </ul>
 
 <h3 id="prompt-polish">内置「AI 润色」</h3>
@@ -127,7 +127,7 @@
 <p>生成成功后，标题会在会话页头和侧栏原地更新并保存。仅发送附件、无可用对话模型或生成失败时，保留本地标题；后续消息不会重试。手动修改的标题不会被覆盖。选模顺序见 <a href="models-overview.html#utility-model">轻任务模型</a>。</p>
 
 <h3 id="next-turn-queue">执行中补充与排队追问</h3>
-<p>任务运行中仍可输入、粘贴图片、添加或拖入附件。纯文字可按 <strong>Enter</strong> 或点击提交按钮，按当前<strong>「发送方式」</strong>投递。添加附件后，发送方式自动切为<strong>「排到下一轮」</strong>；草稿提交后才入队，附件不会发给当前任务。提交与<strong>「停止任务」</strong>按钮独立显示。</p>
+<p>任务运行中仍可输入、粘贴图片、添加或拖入附件。纯文字可按 <strong>Enter</strong> 或点击提交按钮，按当前<strong>「发送方式」</strong>投递。添加附件后，发送方式自动切为<strong>「排到下一轮」</strong>；草稿提交后才入队，附件不会发给当前任务。草稿为空时显示<strong>「停止任务」</strong>；输入文字或添加附件后，同一位置切换为提交按钮，不再同时显示两个按钮。</p>
 <ol>
   <li><strong>「立即补充」</strong>：沿用当前模型与配置把指令补充到运行中的任务；若补充遇到状态异常，可点<strong>「核对补充」</strong>或<strong>「查看详情」</strong>确认送达结果。当前轮次在生成图像、等待人工确认，或草稿包含附件、协作 Agent、底图指定、资源变更及单轮思考/记忆覆盖时，不能立即补充。</li>
   <li><strong>「排到下一轮」</strong>：把消息暂存到输入栏上方的<strong>「下一轮」</strong>队列条中，不打断正在进行的工具调用；当前回合结束后，系统会按顺序自动触发下一条消息。若选了<a href="multimedia.html#project-material-library">素材库的参考图</a>，入队时就固定图片原件、素材版本与描述。等待期间即使更换主图，待发消息仍使用入队时的图，回看历史也不会取最新版。</li>
@@ -136,10 +136,12 @@
 </ol>
 
 <h3 id="turn-output-measurement">「本次问答」输出测量</h3>
-<p>开启<a href="config-settings.html#common-settings">「显示会话用量」</a>后，可通过每轮回答的<strong>「本次问答」</strong>弹层查看首次 Token 等待和平均 Token 速度；输出期间，外部用量按钮显示动态估算 Token/秒。</p>
+<p>开启<a href="config-settings.html#common-settings">「显示会话用量」</a>后，回复底部按总 Token、任务耗时、输出速度排列。运行中，实时速度每秒刷新，没有新样本时显示「— Token/秒」。结束后，底部只显示有数值的项，已测得的速度标为「平均」。</p>
+<p>点击底部用量打开<strong>「本次问答」</strong>。「首次 Token 等待」和「平均 Token 速度」固定保留，未测到的数值显示为「—」；没有总用量时显示「总 Token 未报告」。</p>
 <ul>
-  <li><strong>测量口径</strong>：首次 Token 等待从客户端发出请求计到首段可见正文出现；工具前后的可见过程正文和最终回答均参与测量，思考、工具参数与工具结果不计入。Token 速度按可见正文估算，不是模型逐字报告的精确 Token 数；任务耗时包含工具执行与人工等待，平均速度只累计有效输出间隔。</li>
-  <li><strong>随历史保存</strong>：标量测量随引擎会话中的问答运行记录保存，不保存问答正文。首字与终态各提交一次，重开应用后从会话历史恢复；本机缓存用于旧记录和旧引擎回退。</li>
+  <li><strong>没有用量或测速时</strong>：只有耗时就只显示耗时，仍可点击。底部三项都没有、但有首次等待或用量分项等明细时，保留「问答用量」按钮；没有可查看的数据时不显示按钮。</li>
+  <li><strong>测量口径</strong>：首次 Token 等待从客户端发出请求计到收到首段可见正文。速度按连续收到的可见正文估算（含工具前后的过程说明），不是模型报告的精确 Token 数；思考、工具执行和人工等待不计入速度。只收到一个正文片段时无法计算速度。</li>
+  <li><strong>随历史保存</strong>：只保存测量数值，不额外保存正文。测到首段正文时提交首次等待，输出结束时提交有效的测量摘要。重开应用后从会话历史恢复；本机缓存用于旧记录和旧引擎回退。</li>
   <li><strong>记录生命周期</strong>：重新生成不继承上一轮测量；删除问答或会话、截断与回退会随历史清理对应记录。旧字符测量仍按字符口径展示，没有原始测量的历史不补造数值。</li>
 </ul>
 

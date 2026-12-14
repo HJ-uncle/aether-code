@@ -1,6 +1,7 @@
 import type { SendOptions } from './useChat'
 import { readMediaTurnOverrides } from '@shared/media-turn-overrides-contract'
 import { directMediaForChat } from '@shared/direct-media-contract'
+import { withOriginalDeliveryGuidance } from '@shared/delivery-fallback-contract'
 import { getEngineSource } from './source'
 import { requireDirectMedia } from './model-settings-request'
 import { clientCapabilities } from '../workbench/capabilities'
@@ -53,7 +54,7 @@ export async function dispatchChatRequest(
     ...(options.memoryScope !== undefined ? { memoryScope: options.memoryScope } : {}),
     clientCapabilities: clientCapabilities(getEngineSource(), options.sessionId, 'work')
   } : {
-    message: text,
+    message: options.requiredModelKind === 'image' ? text : withOriginalDeliveryGuidance(text),
     sessionId: options.sessionId || undefined,
     agentId: options.agentId || undefined,
     collaborators: options.collaborators,

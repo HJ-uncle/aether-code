@@ -3,8 +3,7 @@ import { createWriteStream, linkSync, lstatSync, renameSync, rmSync } from 'node
 import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-
-const MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
+import { MAX_WORKSPACE_FILE_DOWNLOAD_BYTES } from '../../shared/delivery-fallback-contract'
 
 interface DownloadOptions {
   baseUrl: string
@@ -68,7 +67,7 @@ export async function downloadWorkspaceToFile(options: DownloadOptions): Promise
     if (!response.body) throw new Error('引擎没有返回文件数据')
     const length = response.headers.get('content-length')
     const declared = length !== null && /^\d+$/.test(length) ? Number(length) : undefined
-    if (declared !== undefined && (!Number.isSafeInteger(declared) || declared > MAX_DOWNLOAD_BYTES)) {
+    if (declared !== undefined && (!Number.isSafeInteger(declared) || declared > MAX_WORKSPACE_FILE_DOWNLOAD_BYTES)) {
       await response.body.cancel()
       throw new Error('原文件超过 50 MiB，无法在此下载')
     }
@@ -81,7 +80,7 @@ export async function downloadWorkspaceToFile(options: DownloadOptions): Promise
           if (chunk.done) break
           assertLive()
           bytes += chunk.value.byteLength
-          if (bytes > MAX_DOWNLOAD_BYTES) throw new Error('原文件超过 50 MiB，已停止下载')
+          if (bytes > MAX_WORKSPACE_FILE_DOWNLOAD_BYTES) throw new Error('原文件超过 50 MiB，已停止下载')
           hash.update(chunk.value)
           yield chunk.value
         }

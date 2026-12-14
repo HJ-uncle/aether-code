@@ -42,14 +42,15 @@ export const PRODUCT_SURFACE_GROUPS = [
   {
     id: 'learn-collaboration-review',
     section: '快速上手',
-    title: '变更回滚、分支、建议与排队队列',
-    pages: ['workflow', 'collaboration', 'review-and-studio'],
+    title: '变更回滚、分支、建议、排队与文件交付',
+    pages: ['workflow', 'collaboration', 'review-and-studio', 'multimedia'],
     files: [
       'engine/src/storage/changes/index.ts',
       'engine/src/storage/changes/net-projection.ts',
       'engine/src/storage/changes/rollback-journal.ts',
       'engine/src/core/final-result.ts',
       'engine/src/tools/results/index.ts',
+      'frontend/src/shared/delivery-fallback-contract.ts',
       'engine/src/storage/session/fork-lineage.ts',
       'frontend/src/renderer/src/features/sessions/conversation-fork.ts',
       'frontend/src/renderer/src/features/conversation/next-step-recommendations.ts',
@@ -65,6 +66,7 @@ export const PRODUCT_SURFACE_GROUPS = [
     pages: ['multimedia', 'workflow', 'review-and-studio'],
     files: [
       'frontend/src/shared/project-material-contract.ts',
+      'frontend/src/renderer/src/features/materials/material-tags-contract.ts',
       'frontend/src/renderer/src/features/conversation/shared/image-annotations.ts',
       'frontend/src/shared/conversation-link.ts',
       'frontend/src/shared/taskbar.ts',

@@ -20,6 +20,9 @@ import { MaterialAssetPickerDialog } from './MaterialProjectImages'
 import { MaterialSubjectGallery, MaterialVoice, OriginPrompt } from './MaterialPreview'
 import { prepareMaterialMedia, saveMaterialCard, type MaterialScope } from './material-store'
 import { assertMaterialTarget, materialError, sameMaterialTarget, verifyMaterialTarget, type CanvasMaterialSeed, type MaterialTarget } from './material-ui-scope'
+import { MaterialTagEditor } from './MaterialTags'
+import { EMPTY_MATERIAL_TAGS, saveMaterialTags, saveSharedMaterialTags } from './material-tags'
+import type { MaterialTags } from './material-tags-contract'
 
 const MATERIAL_KIND_OPTIONS = Object.entries(MATERIAL_KINDS).map(([value, label]) => ({ value, label }))
 
@@ -36,9 +39,10 @@ function initialCard(original?: MaterialCard): MaterialCard {
   return { ...original, description: merged, details: '' }
 }
 
-export function MaterialEditor({ original, seed, scope, target, cards, onSaved, onCancel }: {
+export function MaterialEditor({ original, seed, scope, target, cards, initialTags, suggestions, onSaved, onCancel }: {
   original?: MaterialCard; seed?: CanvasMaterialSeed; scope: MaterialScope; target: MaterialTarget; cards: readonly MaterialCard[]
-  onSaved: (card: MaterialCard) => void; onCancel: () => void
+  initialTags?: MaterialTags; suggestions: readonly string[]
+  onSaved: (card: MaterialCard, tags: MaterialTags) => void; onCancel: () => void
 }): JSX.Element {
   const nameId = useId()
   const kindId = useId()
@@ -46,6 +50,9 @@ export function MaterialEditor({ original, seed, scope, target, cards, onSaved, 
   const imageInputRef = useRef<HTMLInputElement>(null)
   const voiceInputRef = useRef<HTMLInputElement>(null)
   const [card, setCard] = useState<MaterialCard>(() => initialCard(original))
+  const [labels, setLabels] = useState<readonly string[]>(initialTags?.labels ?? [])
+  const [savedCard, setSavedCard] = useState<MaterialCard | null>(null)
+  const [tagRevision, setTagRevision] = useState(initialTags?.revision ?? 0)
   const [pending, setPending] = useState<Prepared[]>([])
   const [addMenuOpen, setAddMenuOpen] = useState(false)
   const [assetPickerOpen, setAssetPickerOpen] = useState(false)
@@ -121,8 +128,15 @@ export function MaterialEditor({ original, seed, scope, target, cards, onSaved, 
       const used = media.find(image => image.id === item.media.id)
       return used ? [{ media: used, blob: item.blob }] : []
     })
-    const saved = await saveMaterialCard(scope, clean, blobs)
-    if (current()) onSaved(saved)
+    const saved = savedCard ?? await saveMaterialCard(scope, clean, blobs)
+    if (!current()) return
+    setSavedCard(saved)
+    const tags = scope.library === 'shared'
+      ? savedCard ? await saveMaterialTags(scope, saved.id, tagRevision, labels)
+        : await saveSharedMaterialTags(scope, saved, tagRevision, labels)
+      : EMPTY_MATERIAL_TAGS
+    setTagRevision(tags.revision)
+    if (current()) onSaved(saved, tags)
   })
 
   const removeImage = (id: string): void => {
@@ -217,7 +231,7 @@ export function MaterialEditor({ original, seed, scope, target, cards, onSaved, 
 
   return <form className="material-form" onSubmit={e => { e.preventDefault(); void save() }}>
     <div className="material-scroll">
-      <fieldset className="material-form__fields" disabled={Boolean(busy)}>
+      <fieldset className="material-form__fields" disabled={Boolean(busy) || Boolean(savedCard)}>
         <div className="material-param-grid">
           <div className="material-field">
             <div className="material-field__label">
@@ -249,6 +263,7 @@ export function MaterialEditor({ original, seed, scope, target, cards, onSaved, 
             />
           </div>
         </div>
+        {scope.library === 'shared' && <MaterialTagEditor labels={labels} suggestions={suggestions} disabled={Boolean(busy)} onChange={setLabels} />}
 
         <section className="material-subject-section" aria-label="参考主体">
           <div className="material-section-title">

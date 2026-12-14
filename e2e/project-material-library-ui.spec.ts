@@ -3,7 +3,7 @@
  * is substituted; only the upgrade case seeds a card in the old IndexedDB format. */
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchBackgroundDesktop } from './fixtures/background-desktop'
 import { entry, isolatedEnv, root } from './fixtures/embedded-gateway'
@@ -84,15 +84,24 @@ async function makeSwatches(page: Page): Promise<Buffer[]> {
   return pngs.map(png => Buffer.from(png, 'base64'))
 }
 
-async function saveImage(dialog: Locator, name: string, imagePaths: string | string[]): Promise<void> {
+async function saveImage(dialog: Locator, name: string, imagePaths: string | string[], labels: readonly string[] = []): Promise<void> {
   await dialog.getByLabel(/^素材名称/).fill(name)
+  const tagInput = dialog.getByLabel(/^自定义标签/)
+  for (const label of labels) {
+    await tagInput.fill(label)
+    const suggestion = dialog.getByRole('group', { name: '已有标签建议', exact: true })
+      .getByRole('button', { name: label, exact: true })
+    if (await suggestion.count()) await suggestion.click()
+    else await dialog.getByRole('button', { name: '添加标签', exact: true }).click()
+  }
+  await expect(dialog.getByRole('group', { name: '已选标签' })).toHaveCount(labels.length ? 1 : 0)
   await dialog.getByLabel('参考图', { exact: true }).setInputFiles(imagePaths)
   await expect(dialog.locator('[data-material-primary="true"]')).toBeVisible()
   await dialog.getByRole('button', { name: '保存素材', exact: true }).click()
   await expect(dialog.getByRole('heading', { name, exact: true })).toBeVisible()
 }
 
-async function createCard(dialog: Locator, name: string, kind: '角色' | '场景' | '道具' | '产品' | '风格' | '其他', imagePaths: string | string[]): Promise<void> {
+async function createCard(dialog: Locator, name: string, kind: '角色' | '场景' | '道具' | '产品' | '风格' | '其他', imagePaths: string | string[], labels: readonly string[] = []): Promise<void> {
   await dialog.getByRole('button', { name: '新建素材', exact: true }).click()
   await expect(dialog.locator('select')).toHaveCount(0)
   const type = dialog.getByRole('button', { name: '素材类型', exact: true })
@@ -104,7 +113,7 @@ async function createCard(dialog: Locator, name: string, kind: '角色' | '场�
   await expect(menu.getByRole('menuitem')).toHaveText(['角色', '场景', '道具', '产品', '风格', '其他'])
   await menu.getByRole('menuitem').filter({ has: dialog.page().getByText(kind, { exact: true }) }).click()
   await expect(type).toHaveText(kind)
-  await saveImage(dialog, name, imagePaths)
+  await saveImage(dialog, name, imagePaths, labels)
 }
 
 async function seedLegacyCard(page: Page, project: string, bytes: Buffer): Promise<void> {
@@ -160,7 +169,7 @@ async function sendAndExpect(page: Page, engine: ReturnType<typeof materialEngin
 }
 
 test('共享素材库：不同工作区双向引用，草稿隔离，旧卡手动复制，临时会话可用且历史不随改版', async () => {
-  test.setTimeout(240_000)
+  test.setTimeout(300_000)
   mkdirSync(area, { recursive: true })
   const dir = mkdtempSync(join(area, 'run-')), profile = join(dir, 'profile')
   const engine = materialEngine(), problems: string[] = []
@@ -171,6 +180,8 @@ test('共享素材库：不同工作区双向引用，草稿隔离，旧卡手�
     writeFileSync(join(profile, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin,
       remoteWorkspaceRoot: '', autoStartEngine: true, lastModelId: resourceModel, lastSessionId: '', lastFolder: '', thinkingMode: 'off' }))
     app = await launchBackgroundDesktop(root, entry, profile, { ...isolatedEnv(dir, 'file'), ...env })
+    app.process().once('exit', (code, signal) => console.error(`[material-library] Electron exited: code=${code} signal=${signal}`))
+    app.process().once('error', error => console.error(`[material-library] Electron process error: ${error.message}`))
     const page = await app.firstWindow()
     page.on('pageerror', error => problems.push(error.message)); page.on('crash', () => problems.push('Renderer crashed'))
     await page.setViewportSize({ width: 1360, height: 920 })
@@ -221,7 +232,7 @@ test('共享素材库：不同工作区双向引用，草稿隔离，旧卡手�
     expect(editorBox).toBeTruthy()
     expect(Math.abs(editorBox!.height - emptyBox!.height)).toBeLessThanOrEqual(2)
     await dialog.getByRole('button', { name: '取消编辑', exact: true }).click()
-    await createCard(dialog, building, '场景', [imagePath, otherImage])
+    await createCard(dialog, building, '场景', [imagePath, otherImage], ['夜景', '中式'])
     const detailBox = await dialog.boundingBox()
     expect(detailBox).toBeTruthy()
     expect(Math.abs(detailBox!.height - emptyBox!.height)).toBeLessThanOrEqual(2)
@@ -232,6 +243,23 @@ test('共享素材库：不同工作区双向引用，草稿隔离，旧卡手�
     await expect(dialog).toContainText('「道具」分类暂无素材')
     await classifier.locator('[data-material-kind="scene"]').click()
     await expect(dialog).toContainText(building)
+    const tagFilter = dialog.getByRole('group', { name: '素材标签筛选', exact: true })
+    await tagFilter.getByRole('button', { name: '中式', exact: true }).click()
+    await expect(dialog.getByRole('heading', { name: building, exact: true })).toBeVisible()
+    await tagFilter.getByRole('button', { name: '夜景', exact: true }).click()
+    await expect(dialog.getByRole('heading', { name: building, exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: '未打标签', exact: true }).click()
+    await expect(dialog.getByText('没有匹配的素材', { exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: '清除标签筛选', exact: true }).click()
+    await dialog.getByRole('searchbox', { name: '搜索素材', exact: true }).fill('不存在的建筑')
+    await expect(dialog.getByText('没有匹配的素材', { exact: true })).toBeVisible()
+    await dialog.getByRole('searchbox', { name: '搜索素材', exact: true }).fill('')
+    await typeMention('', '中式')
+    await expect(materialOption(page, building)).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await typeMention('', building)
+    await expect(materialOption(page, building)).toHaveAttribute('data-material-library', 'shared')
+    await page.keyboard.press('Escape')
     expect(engine.chats).toHaveLength(0)
 
     // Reopen after reload, so the shared card must come from persisted bytes.
@@ -259,8 +287,10 @@ test('共享素材库：不同工作区双向引用，草稿隔离，旧卡手�
     dialog = await openLibrary(page)
     await expect(dialog.getByRole('heading', { name: building, exact: true })).toBeVisible()
     await dialog.getByRole('button', { name: '旧素材（当前工作区）', exact: true }).click()
-    await expect(dialog.getByText('没有匹配的素材', { exact: true })).toBeVisible()
-    await createCard(dialog, hero, '角色', otherImage)
+    await expect(dialog.getByText('还没有素材', { exact: true })).toBeVisible()
+    await createCard(dialog, hero, '角色', otherImage, ['中式'])
+    await expect(dialog.getByLabel('素材标签', { exact: true })).toContainText('中式')
+    await expect(dialog.getByRole('button', { name: '旧素材（当前工作区）', exact: true })).toHaveAttribute('aria-pressed', 'false')
     await expect(dialog.getByRole('button', { name: '共享素材', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await expectSwatch(dialog.locator('[data-material-primary="true"]'), true)
     await close(dialog)
@@ -294,6 +324,16 @@ test('共享素材库：不同工作区双向引用，草稿隔离，旧卡手�
     await dialog.getByRole('button', { name: '旧素材（当前工作区）', exact: true }).click()
     await expect(dialog.getByRole('heading', { name: oldName, exact: true })).toBeVisible()
     await dialog.getByRole('button', { name: '共享素材', exact: true }).click()
+    const copiedTags = dialog.getByRole('group', { name: '素材标签筛选', exact: true })
+    await copiedTags.getByRole('button', { name: '中式', exact: true }).click()
+    await copiedTags.getByRole('button', { name: '夜景', exact: true }).click()
+    await expect(dialog.getByRole('heading', { name: copiedName, exact: true })).toHaveCount(0)
+    await copiedTags.getByRole('button', { name: '中式', exact: true }).click()
+    await expect(dialog.getByRole('heading', { name: copiedName, exact: true })).toHaveCount(0)
+    await copiedTags.getByRole('button', { name: '清除标签筛选', exact: true }).click()
+    await copiedTags.getByRole('button', { name: '未打标签', exact: true }).click()
+    await expect(dialog.getByRole('heading', { name: copiedName, exact: true })).toBeVisible()
+    await copiedTags.getByRole('button', { name: '清除标签筛选', exact: true }).click()
     await selectLibraryCard(dialog, hero)
     await dialog.getByRole('button', { name: '加入本轮', exact: true }).click()
     await expect(dialog).toBeHidden()
@@ -337,6 +377,12 @@ test('共享素材库：不同工作区双向引用，草稿隔离，旧卡手�
     expect(engine.chats).toHaveLength(4)
     expect(engine.errors).toEqual([]); expect(problems).toEqual([])
   } finally {
+    const diagnostics = test.info().outputPath('native-diagnostics')
+    mkdirSync(diagnostics, { recursive: true })
+    const journal = join(profile, 'logs', 'native-processes.jsonl')
+    if (existsSync(journal)) copyFileSync(journal, join(diagnostics, 'native-processes.jsonl'))
+    const crashes = join(profile, 'Crashpad', 'reports')
+    if (existsSync(crashes)) for (const file of readdirSync(crashes)) copyFileSync(join(crashes, file), join(diagnostics, file))
     try { await app?.close() } finally {
       try { await engine.close() } finally { removeFixture(dir, area) }
     }

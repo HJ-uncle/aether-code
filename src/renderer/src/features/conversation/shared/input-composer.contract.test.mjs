@@ -74,9 +74,9 @@ test('the shared input always has an accessible name and preserves a contextual 
   assert.equal(composer.ComposerInput({ value: '', ariaLabel: '' }).props.ariaLabel, '')
 })
 
-function sessionFixture(overrides = {}, upload, delivery = 'current') {
+function sessionFixture(overrides = {}, upload, delivery = 'current', draftText = '补充要求') {
   const uploads = [], notices = [], deliveries = [], followups = [], stops = []
-  const draft = { text: '补充要求', mentions: [] }
+  const draft = { text: draftText, mentions: [] }
   const controller = {
     activeTask: { id: 'task-a', status: 'running' },
     draftSource: 'test-source', messages: [], models: [], pending: [], attachments: [],
@@ -100,7 +100,7 @@ function sessionFixture(overrides = {}, upload, delivery = 'current') {
     '@renderer/core/engine/model-settings-request': { canOfferMediaTurnOverrides: async () => false },
     '../conversation/ReferenceNavigation': { useSessionReferenceNavigation: () => null },
     '../conversation/shared/image-conversation': { useImageConversation: () => null },
-    '../conversation/shared/resource-mentions': { hasNonResourceContent: () => true },
+    '../conversation/shared/resource-mentions': { hasNonResourceContent: value => Boolean(value.text.trim()) },
     '../conversation/shared/attachment-references': { attachmentReferences: () => [] },
     './attachments': { mergeSessionAttachments: () => [], historyImageReferences: () => [], draftAttachments: () => [], imageDraftHasPrompt: () => true, isDraftImageReference: () => false },
     '../workspace/resource-selection': { sessionResourceSelection: () => [], sessionResourceFollowupChanges: () => false },
@@ -129,8 +129,8 @@ function sessionFixture(overrides = {}, upload, delivery = 'current') {
   return {
     uploads, notices, deliveries, followups, stops, tree, view,
     button: tree.find(node => node.props['aria-label'] === '添加资料'),
-    send: sendComponent.type(sendComponent.props),
-    stop: stopComponent.type(stopComponent.props),
+    send: sendComponent?.type(sendComponent.props),
+    stop: stopComponent?.type(stopComponent.props),
     submit: () => tree.find(node => node.type === composer.ComposerInput).props.onSubmit(),
     paste: tree.find(node => node.type === composer.ComposerInput).props.onPasteFiles,
     drop: files => tree.find(node => node.type === composer.InputComposer).props.onDrop({ dataTransfer: { files }, preventDefault() {} }),
@@ -182,9 +182,12 @@ test('ordinary sending already admitted does not lock immediate text follow-ups'
   await settle()
   assert.deepEqual(fixture.followups, ['补充要求', '补充要求'])
   assert.equal(fixture.stops.length, 0)
-  fixture.stop.props.onClick()
+  const empty = sessionFixture({}, undefined, 'current', '')
+  assert.equal(empty.send, undefined)
+  assert.equal(empty.stop.props['aria-label'], '停止任务')
+  empty.stop.props.onClick()
   await settle()
-  assert.equal(fixture.stops.length, 1)
+  assert.equal(empty.stops.length, 1)
 })
 
 test('approval waiting cannot dispatch to the current run but can enqueue', async () => {

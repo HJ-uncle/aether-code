@@ -9,7 +9,9 @@ import { createServer, type ServerResponse } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { ChatSsePayload } from '../src/shared/ipc'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { RootRun } from '../src/shared/root-run'
+import { normalizeTurnOutputMetrics, TURN_OUTPUT_METRICS_SCHEMA_VERSION } from '../src/shared/turn-output'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 import { SESSION_TITLE_SYSTEM_PROMPT } from '../src/renderer/src/features/sessions/task-title'
@@ -216,10 +218,10 @@ const server = createServer((request, response) => {
       }
       chats.push(input)
       const streamedText = multiSegmentStream
-        ? `第一段已完成：${input.message.slice(0, 12)}第二段补充说明。`
-        : `已完成处理：${input.message.slice(0, 20)}`
+        ? `第一段已完成：${stripOriginalDeliveryGuidance(input.message).slice(0, 12)}第二段补充说明。`
+        : `已完成处理：${stripOriginalDeliveryGuidance(input.message).slice(0, 20)}`
       const persistedText = multiSegmentStream
-        ? `第一段已完成：${input.message.slice(0, 12)}\n\n第二段补充说明。`
+        ? `第一段已完成：${stripOriginalDeliveryGuidance(input.message).slice(0, 12)}\n\n第二段补充说明。`
         : streamedText
       current = appendRun('running', input.message, persistedText)
       projection.length = 0
@@ -267,6 +269,23 @@ const server = createServer((request, response) => {
     }
     if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
       response.writeHead(404).end(envelope(null))
+      return
+    }
+    const metricsRoute = /^\/api\/v1\/chat\/runs\/([^/]+)\/output-metrics$/.exec(path)
+    if (metricsRoute && request.method === 'PUT') {
+      const runId = decodeURIComponent(metricsRoute[1])
+      const run = runs.find(candidate => candidate.runId === runId && candidate.sessionId === id)
+      const metrics = record(input.metrics) && normalizeTurnOutputMetrics({
+        schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer', ...run?.outputMetrics, ...input.metrics
+      })
+      if (!run || !metrics) {
+        response.writeHead(run ? 400 : 404).end(envelope(null))
+        return
+      }
+      run.outputMetrics = metrics
+      run.version++
+      run.updatedAt = Date.now()
+      response.end(envelope({ run }))
       return
     }
     if (request.method !== 'GET') throw new Error(`Unexpected mutation ${request.method} ${path}`)
@@ -493,7 +512,7 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
     await secondRow.hover()
     await secondRow.locator('[data-next-step-send="dark-contrast"]').click()
     await expect.poll(() => chats.length).toBe(2)
-    expect(chats[1].message).toBe('请评估当前深色主题下模型菜单悬停底色的文字与图标对比度。')
+    expect(stripOriginalDeliveryGuidance(String(chats[1].message))).toBe('请评估当前深色主题下模型菜单悬停底色的文字与图标对比度。')
     await expect(composer()).toContainText('我写到一半的草稿')
     await expect(list).toHaveCount(0)
 
@@ -634,7 +653,7 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
     // 2. 第一轮结束后，队列自动派发第二轮；第二轮完成后转为 terminal（保留在 entries 中）
     finishCurrentRun()
     await expect.poll(() => chats.length, { timeout: 15_000 }).toBe(2)
-    expect(chats[1].message).toBe('队列里跟进的第二轮')
+    expect(stripOriginalDeliveryGuidance(String(chats[1].message))).toBe('队列里跟进的第二轮')
     finishCurrentRun()
 
     // 队列面板因无活跃条目而隐藏，且保留的 terminal 条目不得阻断下一步建议生成与展示

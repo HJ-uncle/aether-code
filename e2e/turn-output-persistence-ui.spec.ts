@@ -15,20 +15,24 @@ const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'turn-output-token', modelId = 'turn-output-model', workspaceRoot = '/remote/turn-output'
 const errors: string[] = []
 const submissions: Array<{ runId: string; metrics: Record<string, unknown> }> = []
-let outputGate: Promise<void> | undefined
-let releaseOutput: () => void = () => {}
+let firstFrameGate: Promise<void> | undefined
+let usageFrameGate: Promise<void> | undefined
+let finalFrameGate: Promise<void> | undefined
 const session: SessionStore = { history: [], roots: [] }
 let nextRun = 0, app: ElectronApplication | undefined, page: Page, fixture = ''
 let launchEnvironment: Record<string, string> = {}
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
-async function sendSse(response: ServerResponse, runId: string, payloads: ChatSsePayload[]): Promise<void> {
+async function sendSse(response: ServerResponse, runId: string, payloads: ChatSsePayload[], options?: {
+  before?: Map<number, Promise<void> | undefined>
+  frameIntervalMs: number
+}): Promise<void> {
   response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
   for (const [index, payload] of payloads.entries()) {
-    if (index === 6 && outputGate) await outputGate
+    await options?.before?.get(index)
     response.write(`id: ${runId}:${index + 1}\ndata: ${JSON.stringify(payload)}\n\n`)
-    await sleep(index === 2 ? 140 : 35)
+    await sleep(options?.frameIntervalMs ?? 20)
   }
   response.end('data: [DONE]\n\n')
 }
@@ -95,16 +99,24 @@ const server = createServer((request, response) => { void (async () => {
       metadata: { rootRunId: run.runId, turnId: run.turnId, finalResult } }
     session.history.push(userRow, assistantRow)
     session.roots.push(run)
-    await sendSse(response, run.runId, [
+    const start: ChatSsePayload[] = [
       { run: { ...run, status: 'running', version: 1, finishedAt: undefined } },
-      { userMessage: userRow },
-      { content: ordinal === 1 ? '先检查文件。' : answerText.slice(0, 3) },
-      { toolStart: { id: 'output-read', name: 'read_file', args: { path: 'input.txt' } } },
-      { toolEnd: { id: 'output-read', name: 'read_file', args: { path: 'input.txt' }, output: '工具输出不计入测量', success: true } },
-      { content: ordinal === 1 ? '文件已读取。' : answerText.slice(3) },
-      { content: ordinal === 1 ? '正在修改。' : '' },
-      { usage }, { finalResult }, { run }
-    ])
+      { userMessage: userRow }
+    ]
+    if (ordinal === 1) {
+      await sendSse(response, run.runId, [...start,
+        { content: '先检查文件。' },
+        { toolStart: { id: 'output-read', name: 'read_file', args: { path: 'input.txt' } } },
+        { toolEnd: { id: 'output-read', name: 'read_file', args: { path: 'input.txt' }, output: '工具输出不计入测量', success: true } },
+        { content: '文件已读取。' }, { content: '正在修改。' }, { usage },
+        { run }, { finalResult }
+      ], { before: new Map([[2, firstFrameGate], [7, usageFrameGate], [8, finalFrameGate]]), frameIntervalMs: 20 })
+    } else {
+      const frames: ChatSsePayload[] = ordinal === 2
+        ? [{ content: answerText.slice(0, 3) }, { content: answerText.slice(3) }, { run }]
+        : [{ run }, { content: answerText }]
+      await sendSse(response, run.runId, [...start, ...frames, { finalResult }, { usage }])
+    }
     return
   }
   if (path === '/api/v1/chat/stream') {
@@ -244,15 +256,47 @@ test('shows live estimated token speed, restores engine metrics without cache, a
     request.onblocked = () => reject(new Error('Turn-output cache is still open'))
   }))
   const trigger = (): Locator => conversation().locator('.turn-usage__trigger')
-  outputGate = new Promise<void>(resolve => { releaseOutput = resolve })
-  await work().getByRole('button', { name: '新任务', exact: true }).click()
-  await work().getByRole('textbox', { name: '任务目标', exact: true }).fill('第一次')
-  await work().getByRole('button', { name: '开始任务', exact: true }).click()
-  await expect(conversation()).toContainText('先检查文件。')
-  await expect(trigger()).toContainText('Token/秒')
-  await expect(trigger()).toContainText('≈')
-  releaseOutput()
-  outputGate = undefined
+  const speed = (): Locator => trigger().locator('.turn-usage__time + .turn-usage__speed')
+  const metric = (label: string): Locator => page.getByRole('dialog', { name: '本次问答用量', exact: true })
+    .locator('.usage-detail__row').filter({ has: page.getByText(label, { exact: true }) }).locator('.usage-detail__value')
+  const firstWait = (): Locator => metric('首次 Token 等待')
+  const averageSpeed = (): Locator => metric('平均 Token 速度')
+  const startTask = async (text: string): Promise<void> => {
+    await work().getByRole('button', { name: '新任务', exact: true }).click()
+    await work().getByRole('textbox', { name: '任务目标', exact: true }).fill(text)
+    await work().getByRole('button', { name: '开始任务', exact: true }).click()
+  }
+  let releaseFirst = (): void => {}
+  let releaseUsage = (): void => {}
+  let releaseFinal = (): void => {}
+  firstFrameGate = new Promise<void>(resolve => { releaseFirst = resolve })
+  usageFrameGate = new Promise<void>(resolve => { releaseUsage = resolve })
+  finalFrameGate = new Promise<void>(resolve => { releaseFinal = resolve })
+  try {
+    await startTask('第一次')
+    await expect(speed()).toHaveText('— Token/秒')
+    await expect(trigger().locator('.turn-usage__tokens')).toHaveCount(0)
+    await trigger().click()
+    await expect(page.getByText('总 Token 未报告', { exact: true })).toBeVisible()
+    await expect(firstWait()).toHaveText('—')
+    await expect(averageSpeed()).toHaveText('—')
+    await page.keyboard.press('Escape')
+    releaseFirst()
+    await expect(conversation()).toContainText('先检查文件。')
+    await expect(speed()).toHaveText(/^≈ [\d.]+ Token\/秒$/)
+    await expect(trigger().locator('.turn-usage__tokens')).toHaveCount(0)
+    releaseUsage()
+    await expect(trigger().locator('.turn-usage__value')).toHaveText('16')
+    await expect(trigger().locator('.turn-usage__tokens + .turn-usage__time + .turn-usage__speed')).toBeVisible()
+    await expect(speed()).toHaveText('— Token/秒')
+  } finally {
+    releaseFirst()
+    releaseUsage()
+    releaseFinal()
+    firstFrameGate = undefined
+    usageFrameGate = undefined
+    finalFrameGate = undefined
+  }
   await expect.poll(() => submissions.filter(item => item.runId === 'output-run-1').length).toBe(2)
   const first = session.roots.find(run => run.runId === 'output-run-1')?.outputMetrics
   expect(first).toMatchObject({ schemaVersion: 1, reporter: 'aether-renderer', firstOutputMs: expect.any(Number),
@@ -264,18 +308,22 @@ test('shows live estimated token speed, restores engine metrics without cache, a
     expect(submission.metrics).not.toHaveProperty('reporter')
     expect(JSON.stringify(submission)).not.toContain('回答_')
   }
+  await expect(speed()).toHaveText(/^平均 ≈ [\d.]+ Token\/秒$/)
+  const settledSpeed = await speed().innerText()
   await trigger().click()
-  await expect(page.getByText('首次 Token 等待', { exact: true })).toBeVisible()
-  await expect(page.getByText('平均 Token 速度', { exact: true })).toBeVisible()
+  await expect(firstWait()).toHaveText(/^[\d.]+ 秒$/)
+  await expect(averageSpeed()).toHaveText(/^≈ [\d.]+ Token\/秒$/)
+  const settledFirstWait = await firstWait().innerText()
+  const settledAverage = await averageSpeed().innerText()
   await page.keyboard.press('Escape')
 
   await clearCache()
   await reopenApplication()
   await expect(conversation()).toContainText('回答_第一次')
-  await expect(trigger()).toBeVisible()
+  await expect(speed()).toHaveText(settledSpeed)
   await trigger().click()
-  await expect(page.getByText('首次 Token 等待', { exact: true })).toBeVisible()
-  await expect(page.getByText('平均 Token 速度', { exact: true })).toBeVisible()
+  await expect(firstWait()).toHaveText(settledFirstWait)
+  await expect(averageSpeed()).toHaveText(settledAverage)
   await page.keyboard.press('Escape')
   expect(submissions.filter(item => item.runId === 'output-run-1')).toHaveLength(2)
 
@@ -285,8 +333,10 @@ test('shows live estimated token speed, restores engine metrics without cache, a
   await page.getByRole('dialog').getByRole('button', { name: '重新生成', exact: true }).click()
   await expect.poll(() => submissions.filter(item => item.runId === 'output-run-2').length).toBe(2)
   const regenerated = session.roots.find(run => run.runId === 'output-run-2')?.outputMetrics
-  expect(regenerated?.firstOutputMs).not.toBe(first?.firstOutputMs)
+  expect(regenerated).toMatchObject({ firstOutputMs: expect.any(Number), sampleTokens: expect.any(Number), sampleDurationMs: expect.any(Number) })
+  expect(submissions.find(item => item.runId === 'output-run-2')?.metrics).not.toHaveProperty('sampleTokens')
   expect(regenerated?.measuredAt).not.toBe(first?.measuredAt)
+  await expect(speed()).toHaveText(/^平均 ≈ [\d.]+ Token\/秒$/)
 
   const userMessage = conversation().locator('.work-message--user').filter({ hasText: '第一次' })
   await userMessage.hover()
@@ -297,4 +347,16 @@ test('shows live estimated token speed, restores engine metrics without cache, a
   await reopenApplication()
   expect(await rows()).toEqual([])
   expect(session.roots).toEqual([])
+
+  await startTask('单段回复')
+  await expect(conversation()).toContainText('回答_单段回复')
+  await expect.poll(() => submissions.filter(item => item.runId === 'output-run-3').length).toBe(2)
+  const single = session.roots.find(run => run.runId === 'output-run-3')?.outputMetrics
+  expect(single?.firstOutputMs).toEqual(expect.any(Number))
+  expect(single?.sampleDurationMs).toBeUndefined()
+  await expect(trigger().locator('.turn-usage__value')).toHaveText('16')
+  await expect(trigger().locator('.turn-usage__speed')).toHaveCount(0)
+  await trigger().click()
+  await expect(firstWait()).toHaveText(/^[\d.]+ 秒$/)
+  await expect(averageSpeed()).toHaveText('—')
 })

@@ -671,6 +671,47 @@ textarea.material-input {
   line-height: 1.5;
 }
 
+.material-tags,
+.material-tag-input,
+.material-tag-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.material-tag-input {
+  flex-wrap: nowrap;
+}
+
+.material-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  color: var(--fg-muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.material-tag > button {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.material-tag > button:disabled {
+  cursor: default;
+}
+
 /* Visually hidden file input: keeps programmatic click + accessible label intact without ugly native chrome. */
 .material-file-input {
   position: absolute;

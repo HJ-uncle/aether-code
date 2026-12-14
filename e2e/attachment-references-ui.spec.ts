@@ -11,6 +11,7 @@ import type { FinalResult } from '../src/shared/final-result'
 import type { ImageEditBase } from '../src/shared/model-kind'
 import { board, showCanvas } from './fixtures/work-ai-canvas'
 import type { ChatSsePayload } from '../src/shared/ipc'
+import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 import { canvasStorageKey } from '../src/renderer/src/features/canvas/canvas-board'
@@ -281,7 +282,7 @@ const server = createServer((request, response) => { void (async () => {
       } }
       return
     }
-    if (input.message === 'MCP_RECEIPT_REFRESH_PROBE') {
+    if (stripOriginalDeliveryGuidance(String(input.message)) === 'MCP_RECEIPT_REFRESH_PROBE') {
       let sequence = 0
       const emit = (payload: ChatSsePayload): void => { response.write(`id: ${run.runId}:${++sequence}\ndata: ${JSON.stringify(payload)}\n\n`) }
       runs.set(owner, [...(runs.get(owner) ?? []).slice(0, -1), run])
@@ -818,8 +819,9 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
       await input.fill(queuedText)
       await mentionHistoricalImage()
       deferredQueueStage = new Promise<void>(resolve => { release = resolve })
-      await expect(surface('work').getByRole('button', { name: '发送方式', exact: true })).toBeDisabled()
-      await expect(surface('work').locator('.input-composer__active-action').getByRole('button', { name: '停止任务', exact: true })).toBeVisible()
+      await expect(surface('work').getByRole('button', { name: '发送方式', exact: true })).toHaveCount(0)
+      await expect(surface('work').getByRole('button', { name: '排到下一轮', exact: true })).toBeEnabled()
+      await expect(surface('work').getByRole('button', { name: '停止任务', exact: true })).toBeVisible()
       await input.press('Enter')
       await expect.poll(() => queuedImageWrites.slice(stagedBefore).map(file => sha256(file.bytes))).toEqual([sha256(redPng)])
       await input.focus()

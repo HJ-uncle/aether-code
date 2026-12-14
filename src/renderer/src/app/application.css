@@ -1111,7 +1111,7 @@
 .work-message__reply-actions .turn-usage > .popover__trigger { min-width: 0; max-width: 100%; }
 /* Offset the -7px left bleed so max-width does not clip 7px off the model name in wide rows. */
 .work-message__reply-actions .turn-usage__trigger { min-width: 0; max-width: calc(100% + 7px); height: auto; min-height: 28px; }
-.work-message__reply-actions .turn-usage__text { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+.work-message__reply-actions .turn-usage__text { flex: 0 1 auto; min-width: 0; }
 .work-message__reply-actions .turn-usage__model { flex: 0 1 auto; min-width: 0; max-width: none; }
 .work-message__branch-badges {
   display: flex;
