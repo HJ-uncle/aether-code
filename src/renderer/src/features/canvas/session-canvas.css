@@ -26,10 +26,10 @@
 .session-canvas__more { opacity: 0; transition: opacity 150ms ease; }
 .session-canvas__node:is(:hover, :focus-within, .is-selected) .session-canvas__more { opacity: 1; }
 .session-canvas__world { position: absolute; inset: 0; pointer-events: none; transform-origin: 0 0; }
-/* A stationary world layer makes hundreds of moving cards invalidate the entire layer tree. */
-.session-canvas__viewport.is-camera-moving .session-canvas__world,
+/* Only the lightweight grid is promoted: promoting and restoring thousands of cards as one world layer makes software rendering rebuild the whole layer tree after wheel input. */
 .session-canvas__viewport.is-dragging .session-canvas__grid { will-change: transform; }
 .session-canvas__node { contain: layout style; }
+.session-canvas__drag-lod0-overview { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .session-canvas__media-content { display: contents; }
 .session-canvas__prompt[hidden] { display: none; }
 
@@ -219,96 +219,16 @@
   font-size: 11px; color: var(--canvas-glass-muted); font-variant-numeric: tabular-nums;
 }
 
-/* Frameless live video card */
-.session-canvas__video-surface {
-  position: relative; isolation: isolate; width: 100%; height: 100%; overflow: hidden; container-type: inline-size;
-  display: flex; align-items: center; justify-content: center; background: var(--bg-inset);
-}
-.session-canvas__video-surface > video {
-  /* Keep the composited video surface below the HTML playback controls. */
-  position: relative; z-index: 0; pointer-events: none;
-  display: block; width: 100%; height: 100%; object-fit: cover;
-}
-.session-canvas__video-hud {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 22px 10px 9px;
-  background: linear-gradient(to top, var(--canvas-scrim), transparent);
-  color: var(--canvas-glass-fg);
-  opacity: 0; pointer-events: none; transition: opacity 160ms ease;
-}
-.session-canvas__node:is(:hover, :focus-within, .is-selected) .session-canvas__video-hud {
+.session-canvas__video { --video-player-fit: cover; }
+.session-canvas__video .video-player__hud { opacity: 0; pointer-events: none; }
+.session-canvas__node:is(:hover, :focus-within, .is-selected) .session-canvas__video .video-player__hud {
   opacity: 1; pointer-events: auto;
 }
-.session-canvas__video-hud-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.session-canvas__video-hud-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.session-canvas__hud-time { flex: none; font-size: 10px; color: var(--canvas-glass-muted); font-variant-numeric: tabular-nums; }
-@container (max-width: 176px) {
-  .session-canvas__hud-time { display: none; }
-}
-.session-canvas__viewport button.session-canvas__hud-play,
-.session-canvas__viewport button.session-canvas__hud-icon {
-  display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 26px; height: 26px; padding: 0; border-radius: var(--radius-pill);
-  border: 1px solid var(--canvas-glass-border);
-  background: var(--canvas-glass-bg); color: var(--canvas-glass-fg);
-}
-.session-canvas__viewport button.session-canvas__hud-play:hover:not(:disabled),
-.session-canvas__viewport button.session-canvas__hud-icon:hover:not(:disabled) {
-  background: var(--canvas-glass-bg-hover);
-}
 
-/* Interactive scrubber shared by video HUD and audio card (16px hit target, 4px visual track) */
-.session-canvas__scrubber {
-  position: relative; display: flex; align-items: center;
-  height: 16px; margin: -6px 0; width: 100%; cursor: pointer; touch-action: none;
-}
-.session-canvas__scrubber-track {
-  position: relative; display: block; width: 100%; height: 4px; border-radius: var(--radius-pill);
-  background: var(--canvas-glass-border); overflow: hidden; transition: height 120ms ease;
-}
-.session-canvas__scrubber:not([aria-disabled='true']):hover .session-canvas__scrubber-track { height: 5px; }
-.session-canvas__scrubber[aria-disabled='true'] { cursor: default; }
-.session-canvas__scrubber:focus-visible { outline: 2px solid var(--list-focus-outline); outline-offset: 1px; border-radius: var(--radius-pill); }
-.session-canvas__scrubber-fill {
-  display: block; height: 100%; border-radius: inherit; background: var(--canvas-glass-fg);
-  pointer-events: none;
-}
-.session-canvas__scrubber--audio {
-  flex: 1; min-width: 0;
-}
-.session-canvas__scrubber--audio .session-canvas__scrubber-track {
-  background: var(--segmented-bg);
-}
-.session-canvas__scrubber--audio .session-canvas__scrubber-fill {
-  background: var(--accent);
-}
-
-/* Direct-play Apple HIG Audio card */
 .session-canvas__audio-card {
-  position: relative; display: flex; align-items: center; gap: 11px; flex: 1; min-width: 0; min-height: 0;
+  position: relative; display: flex; align-items: center; flex: 1; min-width: 0; min-height: 0;
   padding: 10px 14px; box-sizing: border-box;
 }
-.session-canvas__viewport button.session-canvas__audio-play {
-  display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 38px; height: 38px; padding: 0; border: 0; border-radius: var(--radius-round);
-  background: var(--accent); color: var(--accent-fg);
-  box-shadow: var(--shadow-control);
-  transition: background-color 140ms ease, transform 120ms ease;
-}
-.session-canvas__viewport button.session-canvas__audio-play:hover:not(:disabled) { background: var(--accent-hover); }
-.session-canvas__viewport button.session-canvas__audio-play:active:not(:disabled) { transform: scale(0.95); }
-.session-canvas__audio-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
-.session-canvas__audio-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; }
-.session-canvas__audio-name {
-  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-size: 13px; font-weight: 600; color: var(--fg-strong);
-}
-.session-canvas__audio-badge {
-  flex: none; font-size: 10px; font-weight: 500; color: var(--fg-muted); font-variant-numeric: tabular-nums;
-}
-.session-canvas__audio-track-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.session-canvas__audio-time { flex: none; font-size: 11px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
 .session-canvas__audio-error { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--danger-fg); }
 .session-canvas__audio-error button { border: 0; background: transparent; color: var(--accent); text-decoration: underline; padding: 0; }
 .session-canvas__audio-actions {
@@ -326,7 +246,7 @@
   opacity: 1; pointer-events: auto;
 }
 
-.modal.modal--canvas-audio .modal__body { height: min(240px, 60vh); }
+.session-canvas__audio-card:has(.session-canvas__audio-actions) .audio-player__header { padding-inline-end: 78px; }
 
 /* Floating toolbars (macOS glass pill) */
 .session-canvas__tools, .session-canvas__selection-bar, .session-canvas__zoom {

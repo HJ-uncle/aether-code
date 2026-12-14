@@ -143,6 +143,22 @@ test('全部 HTML 离线可读，5 分栏顶栏、导航与页内链接有效，
   } finally { await context.close() }
 })
 
+test('搜索「打开本机文件」可找到只读预览和定位的权限说明', async () => {
+  const page = await browser.newPage()
+  try {
+    await open(page)
+    await page.locator('#search-open').click()
+    const dialog = page.getByRole('dialog', { name: /搜索/ })
+    await dialog.getByRole('combobox').or(dialog.getByRole('searchbox')).fill('打开本机文件')
+    await dialog.locator('a[href="workspace-tools.html#file-tree-and-open-with"]').click()
+    await expect(page.locator('h2:target')).toHaveText('工作区文件树与外部打开')
+    const localPreview = page.getByRole('listitem').filter({ hasText: '打开工作区外本机文件' })
+    await expect(localPreview).toContainText('打开本机文件（只读预览）')
+    await expect(localPreview).toContainText('预览在本机读取，不上传，也不会授权所在目录')
+    await expect(page.getByRole('listitem').filter({ hasText: '本机文件定位' })).toContainText('远端工作区条目不会交给本机资源管理器')
+  } finally { await page.close() }
+})
+
 test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空结果与关闭后恢复焦点', async () => {
   const context = await browser.newContext()
   const page = await context.newPage()
@@ -200,6 +216,16 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href^="review-and-studio.html"]').first()).toBeVisible()
     await input.fill('参考快照')
     await expect(dialog.locator('a[href^="multimedia.html"]').first()).toBeVisible()
+    await input.fill('主预览和缩略条')
+    await expect(dialog.locator('a[href^="multimedia.html"]').first()).toBeVisible()
+    await input.fill('画布视频预览')
+    await expect(dialog.locator('a[href="multimedia.html#canvas-playback-and-shortcuts"]').first()).toBeVisible()
+    await input.fill('统一的音频播放器')
+    await expect(dialog.locator('a[href="multimedia.html#canvas-playback-and-shortcuts"]').first()).toBeVisible()
+    await input.fill('音频播放选项')
+    await expect(dialog.locator('a[href="multimedia.html#canvas-playback-and-shortcuts"]').first()).toBeVisible()
+    await input.fill('Windows 安装与数字签名')
+    await expect(dialog.locator('a[href="index.html#windows-install-signature"]')).toBeVisible()
     await input.fill('zzzz-no-such-reference-598231')
     await expect(dialog).toContainText(/没有|未找到/)
     await page.keyboard.press('Escape')
@@ -210,21 +236,27 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
   } finally { await context.close() }
 })
 
-test('项目素材库：搜索直达显式选图说明，队列说明区分入队原图与新主图', async () => {
+test('共享素材库：搜索直达跨工作区选图与旧素材复制说明，排队仍选用入队原图', async () => {
   const page = await browser.newPage()
   try {
     await open(page)
     await page.locator('#search-open').click()
     const dialog = page.getByRole('dialog', { name: /搜索/ })
-    await dialog.getByRole('combobox').or(dialog.getByRole('searchbox')).fill('项目素材库')
+    await dialog.getByRole('combobox').or(dialog.getByRole('searchbox')).fill('共享素材库')
     await dialog.locator('a[href="multimedia.html#project-material-library"]').click()
-    await expect(page.locator('h2:target')).toHaveText('项目素材库')
+    await expect(page.locator('h2:target')).toHaveText('共享素材库')
+    await expect(page.getByText(/绑定不同项目的会话与临时工作区的会话都能使用共享素材/)).toContainText('也不会共享未收藏的产物或草稿')
     const choice = page.getByRole('listitem').filter({ hasText: '显式选图' })
     await expect(choice).toContainText(/普通文字.*不会自动取图/)
+    await expect(page.getByRole('listitem').filter({ hasText: '复制旧素材' })).toContainText(/复制到共享库.*不会覆盖/)
     await page.getByRole('link', { name: '排到下一轮', exact: true }).click()
     await expect(page.locator('h3:target')).toHaveAttribute('id', 'next-turn-queue')
-    const queued = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: '项目素材库的参考图', exact: true }) })
+    const queued = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: '素材库的参考图', exact: true }) })
     await expect(queued).toContainText(/更换主图.*仍使用入队时的图/)
+    await open(page, 'page.html')
+    const imageMode = page.getByRole('row').filter({ hasText: '出图与参考图' })
+    await imageMode.getByRole('link', { name: '素材库', exact: true }).click()
+    await expect(page.locator('h2:target')).toHaveAttribute('id', 'project-material-library')
   } finally { await page.close() }
 })
 

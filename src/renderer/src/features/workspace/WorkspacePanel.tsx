@@ -40,7 +40,7 @@ export interface WorkspacePanelProps {
   active?: boolean
   revealRequest?: SessionFileRevealRequest | null
   onDidReveal?: (request: SessionFileRevealRequest) => void
-  onOpenFile?: (path: string, reveal?: TextPreviewReveal) => void
+  onOpenFile?: (path: string, target: SessionFileTarget, reveal?: TextPreviewReveal) => void
   onAddToConversation?: (entries: SessionWorkspaceReferenceEntry[]) => void
 }
 
@@ -493,9 +493,9 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
     updateMemory({ cursorPath: path, selection: [path] })
     treeRef.current?.focus({ preventScroll: true })
     if (row.entry.isDirectory) toggleDirectory(path)
-    else {
+    else if (target) {
       updateMemory({ activeFilePath: path })
-      onOpenFile?.(path)
+      onOpenFile?.(path, target)
     }
   }
 
@@ -687,7 +687,7 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
       updateMemory({ expanded: [...new Set([...latest.expanded.map(moved), captured.root, directory])],
         selection: [path], cursorPath: path, filter: '',
         ...(latest.activeFilePath ? { activeFilePath: moved(latest.activeFilePath) } : {}) })
-      if (latest.activeFilePath && moved(latest.activeFilePath) !== latest.activeFilePath) onOpenFile?.(moved(latest.activeFilePath))
+      if (latest.activeFilePath && moved(latest.activeFilePath) !== latest.activeFilePath) onOpenFile?.(moved(latest.activeFilePath), captured)
       await loadDirectory(captured, directory, generation.current, true)
     }, true)
   }
@@ -714,7 +714,7 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
             if (activePath && paths.contains(path, activePath)) {
               const moved = `${next}${activePath.replace(/\\/g, '/').slice(path.replace(/\\/g, '/').length)}`
               updateMemory({ activeFilePath: moved })
-              onOpenFile?.(moved)
+              onOpenFile?.(moved, captured)
             }
           }
           // Consume each successful move; a later conflict must not leave
@@ -846,7 +846,7 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
     </header>
     {target && visitedSearchScope === requestKey ? <div className="work-workspace-panel__search" hidden={!searchVisible}>
       <WorkspaceSearch key={target.key} target={target} active={active && searchVisible} onOpenFile={(path, reveal) => {
-        updateMemory({ activeFilePath: path }); onOpenFile?.(path, reveal)
+        updateMemory({ activeFilePath: path }); onOpenFile?.(path, target, reveal)
       }} />
     </div> : null}
     <div className="work-workspace-panel__files" hidden={searchVisible}>

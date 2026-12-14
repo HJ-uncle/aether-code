@@ -50,6 +50,7 @@ import type {
   EngineSnapshot,
   FsEntry,
   FsFileContent,
+  LocalFileSelection,
   FsStat,
   FilesExclude,
   LspExitInfo,
@@ -391,7 +392,10 @@ const api = {
    */
   fs: {
     pickFolder: (): Promise<string | null> => ipcRenderer.invoke(IPC.invoke.fsPickFolder),
-    pickFile: (): Promise<string | null> => ipcRenderer.invoke(IPC.invoke.fsPickFile),
+    pickFile: (): Promise<LocalFileSelection | null> => ipcRenderer.invoke(IPC.invoke.fsPickFile),
+    readPickedFile: (token: string): Promise<FsFileContent> => ipcRenderer.invoke(IPC.invoke.fsReadPickedFile, token, 'preview'),
+    readPickedFileBytes: (token: string): Promise<ArrayBuffer> => ipcRenderer.invoke(IPC.invoke.fsReadPickedFile, token, 'attachment'),
+    releasePickedFile: (token: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.fsReleasePickedFile, token),
     allowRoot: (root: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.fsAllowRoot, root),
     readDir: (dir: string): Promise<FsEntry[]> => ipcRenderer.invoke(IPC.invoke.fsReadDir, dir),
     readFile: (path: string): Promise<FsFileContent> =>

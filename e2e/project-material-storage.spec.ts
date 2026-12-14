@@ -88,14 +88,14 @@ test('真实绑定而非路径或收据授权；默认临时工作区共享独�
     const scratchOne = `/data/work-home-${crypto.randomUUID()}`, scratchTwo = `/data/work-transfer-${crypto.randomUUID()}`
     f.bindings.scratchOne = { root: scratchOne, epoch: 'scratch:one' }
     f.bindings.scratchTwo = { root: scratchTwo, epoch: 'scratch:two' }
-    const defaultA = await open('scratchOne', null), defaultB = await open('scratchTwo', scratchTwo)
+    const defaultA = await open('scratchOne', null, 'legacy'), defaultB = await open('scratchTwo', scratchTwo, 'legacy')
     const crossHintError = await f.reason(() => open('scratchOne', '/projects/art'))
     const defaultMismatchError = await f.reason(() => open('a', null))
     const emptyError = await f.reason(() => open('a', ''))
     const media = await prepare(await f.png('default-hero.png'), '正面')
     const savedDefault = await save(defaultA, f.card('默认主角', [media.media]), [media])
     const sharedDefaultCards = (await list(defaultB)).map(card => card.name)
-    const a = await open('a', '/projects/art'), b = await open('b', '/projects/art')
+    const a = await open('a', '/projects/art', 'legacy'), b = await open('b', '/projects/art', 'legacy')
     const projectCards = (await list(a)).map(card => card.name)
     const forged = await f.reason(() => list({ ...a, key: JSON.stringify(['', '/projects/other']) }))
     f.bindings.a = { root: '/projects/art', epoch: 'rebound' }
@@ -105,9 +105,9 @@ test('真实绑定而非路径或收据授权；默认临时工作区共享独�
     f.bindings.scratchOne = { root: '/projects/art', epoch: 'bound-now' }
     const scratchReboundError = await f.reason(() => check(defaultA))
     f.bindings.win = { root: 'D:\\Art\\', epoch: 'one' }
-    const win = await open('win', 'd:/art')
+    const win = await open('win', 'd:/art', 'legacy')
     f.connect('another'); const accountError = await f.reason(() => list(win))
-    const another = await open('win', 'D:/Art'); f.connect('another', 'https://another.invalid')
+    const another = await open('win', 'D:/Art', 'legacy'); f.connect('another', 'https://another.invalid')
     const engineError = await f.reason(() => check(another))
     f.directoryHook = () => { f.directoryHook = undefined; f.connect('another', 'https://replacement.invalid') }
     const inFlight = await f.reason(() => open('a', '/projects/art'))
@@ -127,9 +127,9 @@ test('真实绑定而非路径或收据授权；默认临时工作区共享独�
   for (const error of [report.accountError, report.engineError, report.inFlight]) expect(error).toContain('引擎连接')
 })
 
-test('同项目跨会话：并发编辑仅一方提交，名称别名抢占原子，旧版本不变，归档后禁选', async ({ page }) => {
+test('不同工作区共享素材：并发编辑仅一方提交，名称别名抢占原子，旧版本不变，归档后禁选', async ({ page }) => {
   const report = await page.evaluate(async () => {
-    const f = window.storageProbe, s = f.store, a = await s.openMaterialScope('a', '/projects/art'), b = await s.openMaterialScope('b', '/projects/art')
+    const f = window.storageProbe, s = f.store, a = await s.openMaterialScope('a', '/projects/art'), b = await s.openMaterialScope('c', '/projects/other')
     const image = await s.prepareMaterialMedia(await f.png('face.png'), '正面')
     const draft = { ...f.card('　Ａlice　', [image.media]), aliases: ['女主'] }
     const saved = await s.saveMaterialCard(a, draft, [image])
@@ -157,7 +157,9 @@ test('同项目跨会话：并发编辑仅一方提交，名称别名抢占原�
 
 test('同 SHA 仅去重字节；图序、首选和各自来源固定，项目/账号间不可借用原件', async ({ page }) => {
   const r = await page.evaluate(async () => {
-    const f = window.storageProbe, s = f.store, a = await s.openMaterialScope('a', '/projects/art'), b = await s.openMaterialScope('b', '/projects/art'), c = await s.openMaterialScope('c', '/projects/other')
+    const f = window.storageProbe, s = f.store
+    const a = await s.openMaterialScope('a', '/projects/art', 'legacy'), b = await s.openMaterialScope('b', '/projects/art', 'legacy')
+    const c = await s.openMaterialScope('c', '/projects/other', 'legacy')
     const origin = { sessionId: 'a', runId: 'run', assetId: 'asset-a', prompt: '日出' }, image = await f.png('view.png'), local = await s.prepareMaterialMedia(image, '本地图')
     const generated = await s.prepareMaterialMedia(image, '输出', origin)
     const draft = { ...f.card('场景', [generated.media, local.media]), kind: 'scene' as const, defaultImageId: local.media.id }
@@ -192,6 +194,47 @@ test('同 SHA 仅去重字节；图序、首选和各自来源固定，项目/�
     op.onsuccess = () => { const request = op.result.transaction('bytes').objectStore('bytes').count(); request.onsuccess = () => { op.result.close(); resolve(request.result) }; request.onerror = () => reject(request.error) }
   }))
   expect(byteCount).toBe(2) // one digest in each of the two projects
+})
+
+test('旧卡按需复制到共享库，保留独立原件、来源和版本，不覆盖名称或别名，不跨端点或账号', async ({ page }) => {
+  const report = await page.evaluate(async () => {
+    const f = window.storageProbe, s = f.store
+    const a = await s.openMaterialScope('a', '/projects/art'), c = await s.openMaterialScope('c', '/projects/other')
+    const legacy = s.forMaterialLibrary(a, 'legacy'), secondReader = await s.openMaterialScope('b', '/projects/art', 'legacy')
+    const origin = { sessionId: 'a', runId: 'run', assetId: 'original', prompt: '原场景' }
+    const file = await f.png('original.png'), generated = await s.prepareMaterialMedia(file, '正面', origin)
+    f.asset = { id: origin.assetId, sha: generated.media.sha256, bytes: new Uint8Array(await file.arrayBuffer()) }
+    const old = await s.saveMaterialCard(legacy, { ...f.card('旧场景', [generated.media]), aliases: ['庭院'], description: '原始描述' }, [generated])
+    f.asset = null
+    const other = await s.prepareMaterialMedia(await f.png('other.png', 'blue'))
+    const occupied = await s.saveMaterialCard(c, { ...f.card(old.name, [other.media]), aliases: ['占用别名'] }, [other])
+    const before = await s.listMaterialCards(c)
+    const conflict = await f.reason(() => s.copyMaterialToShared(secondReader, old.id, old.version, old.name, old.aliases))
+    const aliasConflict = await f.reason(() => s.copyMaterialToShared(secondReader, old.id, old.version, '新场景', occupied.aliases))
+    const copied = await s.copyMaterialToShared(secondReader, old.id, old.version, '新场景', old.aliases)
+    const fromShared = await s.getMaterialCard(c, copied.id)
+    const bytes = [...new Uint8Array(await (await s.readMaterialBlob(c, fromShared.images[0])).arrayBuffer())]
+    const oldAfter = await s.getMaterialCard(legacy, old.id)
+    const foreignLegacy = await s.listMaterialCards(s.forMaterialLibrary(c, 'legacy'))
+    const names = (await s.listMaterialCards(c)).map(card => card.id).sort()
+    f.connect('another'); const otherAccount = await s.openMaterialScope('c', '/projects/other')
+    const accountCount = (await s.listMaterialCards(otherAccount)).length
+    f.connect('account', 'https://other-engine.invalid'); const otherEndpoint = await s.openMaterialScope('c', '/projects/other')
+    const endpointCount = (await s.listMaterialCards(otherEndpoint)).length
+    return { before: before.map(card => card.id), occupied: occupied.id, names, old, oldAfter, copied, fromShared, bytes,
+      expectedBytes: [...new Uint8Array(await file.arrayBuffer())], conflict, aliasConflict, foreignLegacy, accountCount, endpointCount, calls: f.assetCalls,
+      keys: [a.key === c.key, a.projectKey !== c.projectKey, legacy.key === a.projectKey] }
+  })
+  expect(report.keys).toEqual([true, true, true])
+  expect(report.before).toEqual([report.occupied])
+  expect(report.conflict).toContain('名称或别名'); expect(report.aliasConflict).toContain('名称或别名')
+  expect(report.names).toEqual([report.occupied, report.copied.id].sort())
+  expect(report.copied.id).not.toBe(report.old.id)
+  expect(report.fromShared).toEqual({ ...report.old, id: report.copied.id, name: '新场景', version: 1 })
+  expect(report.bytes).toEqual(report.expectedBytes)
+  expect(report.oldAfter).toEqual(report.old)
+  expect(report.foreignLegacy).toEqual([])
+  expect([report.accountCount, report.endpointCount, report.calls]).toEqual([0, 0, 1])
 })
 
 test('拒绝错 SHA、缺失字节和无效卡字段；6 类素材、图片与音频类型、大小和上限生效', async ({ page }) => {

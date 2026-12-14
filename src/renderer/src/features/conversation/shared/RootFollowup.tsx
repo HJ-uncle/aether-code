@@ -37,8 +37,8 @@ export function RootFollowupDelivery({ controller, disabled = false, queueOnly =
 
 /** A reserved row outside the editor keeps asynchronous receipts from moving
  * the draft. Full errors and recovery stay accessible in an anchored panel. */
-export function RootFollowupFeedback({ controller, active, limitation, canRestore, onRestore, onResolve, fallbackHint, footerAction, onFocusInput }: {
-  controller: ReturnType<typeof useRootFollowup>; active: boolean; limitation: string
+export function RootFollowupFeedback({ controller, active, limitation, currentHint = '', canRestore, onRestore, onResolve, fallbackHint, footerAction, onFocusInput }: {
+  controller: ReturnType<typeof useRootFollowup>; active: boolean; limitation: string; currentHint?: string
   canRestore: boolean; onRestore: (message: string) => void
   onResolve: (operation: () => Promise<boolean>, message: string) => void
   fallbackHint: string; footerAction?: ReactNode
@@ -48,7 +48,7 @@ export function RootFollowupFeedback({ controller, active, limitation, canRestor
   const detailsButton = useRef<HTMLButtonElement>(null)
   const detailsCloseButton = useRef<HTMLButtonElement>(null)
   const hint = controller.error || controller.notice || (active && controller.delivery === 'current'
-    ? limitation || (controller.capability === false ? '当前引擎未启用立即补充，可选择排到下一轮。' : controller.capability === undefined ? '正在确认立即补充能力…' : 'Enter 补充当前任务 · Shift + Enter 换行') : '') || fallbackHint
+    ? limitation || currentHint || (controller.capability === false ? '当前引擎未启用立即补充，可选择排到下一轮。' : controller.capability === undefined ? '正在确认立即补充能力…' : 'Enter 补充当前任务 · Shift + Enter 换行') : '') || fallbackHint
   const needsDetails = Boolean(controller.error || controller.pending || controller.restoredDraft || (active && controller.capability === false))
   const closeDetails = (): void => {
     setDetailsOpen(false)

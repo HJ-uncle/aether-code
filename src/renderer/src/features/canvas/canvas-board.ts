@@ -603,6 +603,26 @@ export function canvasPublishedImageLinks(nodes: readonly CanvasNode[]): { from:
 }
 
 type ImageCanvasLink = { from: CanvasImage; to: CanvasImage | CanvasImageFrame }
+/** Moving cards changes endpoint coordinates, never their publication lineage. */
+export function canvasLinksAfterMove(previous: readonly CanvasNode[], nodes: readonly CanvasNode[], links: readonly ImageCanvasLink[]): ImageCanvasLink[] | null {
+  if (previous.length !== nodes.length || !links.length) return null
+  const current = new Map(nodes.map(node => [node.id, node]))
+  for (let index = 0; index < nodes.length; index++) {
+    const before = previous[index], after = nodes[index]
+    if (before.id !== after.id || before.kind !== after.kind) return null
+    const beforeKeys = Object.keys(before) as (keyof CanvasNode)[], afterKeys = Object.keys(after)
+    if (beforeKeys.length !== afterKeys.length) return null
+    for (const key of beforeKeys) if (key !== 'x' && key !== 'y' && !Object.is(before[key], after[key])) return null
+  }
+  const moved: ImageCanvasLink[] = []
+  for (const { from, to } of links) {
+    const nextFrom = current.get(from.id), nextTo = current.get(to.id)
+    if (nextFrom?.kind !== 'image' || nextTo?.kind !== 'image' && nextTo?.kind !== 'image-frame') return null
+    moved.push({ from: nextFrom, to: nextTo })
+  }
+  return moved
+}
+
 export function canvasImageLinks(nodes: readonly CanvasNode[]): ImageCanvasLink[] {
   const published = canvasPublishedImageLinks(nodes), links: ImageCanvasLink[] = [...published]
   const images = nodes.filter((node): node is CanvasImage => node.kind === 'image')
@@ -1482,7 +1502,8 @@ export class CanvasBoard {
     }))
     for (const tool of tools) {
       const id = mediaFrameKey(tool.runId, tool.toolCallId)
-      if (published.has(id) || hidden.has(id)) {
+      const failedVideo = tool.mediaKind === 'video' && tool.state === 'failed'
+      if (published.has(id) || hidden.has(id) || failedVideo) {
         if (frames.has(id)) {
           const index = nodes.findIndex(node => node.id === id)
           if (index >= 0) {
@@ -1492,6 +1513,7 @@ export class CanvasBoard {
           }
           frames.delete(id)
         }
+        if (failedVideo) this.releaseFrame(id)
         continue
       }
       const old = frames.get(id)

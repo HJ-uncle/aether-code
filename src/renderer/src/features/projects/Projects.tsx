@@ -195,9 +195,8 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
       onSelect: () => perform(async () => { await navigator.clipboard.writeText(menuProject.directory); toast.success('已复制项目路径') }) },
     { id: 'folder', label: '在文件夹中打开', icon: <Icon name="folder-outline" size={16} />, disabled: remote,
       hint: remote ? '远端目录' : undefined, title: remote ? '远端项目不能通过本机文件管理器打开' : undefined,
-      onSelect: () => perform(async assertCurrent => {
+      onSelect: () => perform(async () => {
         if (remote) throw new Error('远端项目不能通过本机文件管理器打开')
-        await window.aether.fs.allowRoot(menuProject.directory); assertCurrent()
         await window.aether.system.openWith(menuProject.directory, 'file-explorer')
       }) },
     { id: 'archive', label: menuProject.archived ? '恢复项目' : '归档项目', icon: <Icon name={menuProject.archived ? 'undo' : 'archive'} size={16} />, separatorBefore: true,

@@ -6,7 +6,8 @@
  * banner genuinely starts in "FFmpeg 未就绪" state, then serves a local zip
  * containing verified FFmpeg/FFprobe binaries over loopback HTTP. Checks that
  * cancellation during download or verification leaves no installation behind,
- * and that retry, manual detection and directory selection work without restart.
+ * and covers platform-specific system install guides, manual re-detection and
+ * directory selection without changing the host system.
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { execFile } from 'node:child_process'
@@ -227,6 +228,7 @@ test.describe('FFmpeg 一键安装与自动发现', () => {
     const progress = workflow.getByTestId('ffmpeg-install-progress')
     const cancel = workflow.getByTestId('ffmpeg-cancel-install')
     const setupError = workflow.getByTestId('ffmpeg-install-error')
+    const guide = workflow.getByTestId('ffmpeg-system-install-guide')
     const managed = join(globalDir, 'tools', 'ffmpeg')
     const ffName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
     const fpName = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'
@@ -250,6 +252,23 @@ test.describe('FFmpeg 一键安装与自动发现', () => {
       expect(existsSync(cfgPath)).toBe(false)
       expect(existsSync(join(managed, 'bin'))).toBe(false)
       expect(existsSync(managed) ? readdirSync(managed) : []).toEqual([])
+    }
+
+    const refresh = workflow.getByRole('button', { name: '刷新工作流', exact: true })
+    try {
+      for (const [platform, label, instruction] of [
+        ['Win32', 'Windows', '「系统变量」的 Path'],
+        ['Linux x86_64', 'Linux', 'sudo apt install ffmpeg'],
+        ['MacIntel', 'macOS', '/usr/local/bin'],
+      ]) {
+        await page.evaluate(value => { Object.defineProperty(navigator, 'platform', { configurable: true, value }) }, platform)
+        await refresh.click()
+        await expect(guide).toContainText(`${label} 系统安装指引`)
+        await expect(guide).toContainText(instruction)
+        await expect(guide).toContainText('装好后点击「重新检测」')
+      }
+    } finally {
+      await page.evaluate(() => { Reflect.deleteProperty(navigator, 'platform') })
     }
 
     await check.click()
@@ -286,17 +305,32 @@ test.describe('FFmpeg 一键安装与自动发现', () => {
     assertNothingInstalled()
 
     const localInstall = join(fixtureDir, 'pkg-stage', 'ffmpeg-mock-essentials')
+    const localFfmpegPath = join(localInstall, 'bin', ffName)
     await choose(localInstall)
     await expect(badge).toContainText('FFmpeg 就绪', { timeout: 30_000 })
     await expect(banner).toHaveCount(0)
-    expect(await installed()).toMatchObject({ available: true, source: 'configured', ffmpegPath: join(localInstall, 'bin', ffName) })
+    expect(await installed()).toMatchObject({ available: true, source: 'configured', ffmpegPath: localFfmpegPath })
     expect(downloads).toBe(2)
     expect(existsSync(join(managed, 'bin'))).toBe(false)
 
-    writeFileSync(cfgPath, JSON.stringify({ ffmpegPath: ffBin, ffprobePath: fpBin }), 'utf8')
-    await workflow.getByRole('button', { name: '刷新工作流', exact: true }).click()
+    const localConfiguration = readFileSync(cfgPath, 'utf8')
+    const missingConfiguration = JSON.stringify({ ffmpegPath: ffBin, ffprobePath: fpBin })
+    writeFileSync(cfgPath, missingConfiguration, 'utf8')
+    await refresh.click()
     await expect(badge).toContainText('FFmpeg 未就绪')
+    await expect(guide).toBeVisible()
 
+    // Restore the known-good path without changing the host's installation or PATH.
+    writeFileSync(cfgPath, localConfiguration, 'utf8')
+    await check.click()
+    await expect(badge).toContainText('FFmpeg 就绪', { timeout: 30_000 })
+    await expect(guide).toHaveCount(0)
+    expect(await installed()).toMatchObject({ available: true, source: 'configured', ffmpegPath: localFfmpegPath })
+    expect(downloads).toBe(2)
+
+    writeFileSync(cfgPath, missingConfiguration, 'utf8')
+    await refresh.click()
+    await expect(badge).toContainText('FFmpeg 未就绪')
     await install.click()
     await expect(badge).toContainText('FFmpeg 就绪', { timeout: 60_000 })
     await expect(banner).toHaveCount(0)

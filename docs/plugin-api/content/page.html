@@ -99,7 +99,7 @@ await $AE.ui.clipboard.write(&#39;报告摘要&#39;)
 </code></pre>
 <p><code>read()</code> 返回完整 <code>{ text }</code>；<code>write(text)</code> 返回 <code>{ written: true }</code>。文本读写不附加插件专属长度限制。不支持图片或文件剪贴板。</p>
 <h2 id="editor">ui.editor</h2>
-<p>操作当前会话中已接入插件能力的代码预览。权限：<code>ui.editor</code>。需要存在唯一可用目标；普通成果文本、PDF、图片等预览不是此接口的编辑目标。</p>
+<p>操作当前会话中已接入插件能力的代码预览。权限：<code>ui.editor</code>。需要存在唯一可用目标；普通成果文本、PDF、图片及通过<a href="workspace-tools.html#code-preview-and-lsp">「打开本机文件（只读预览）…」</a>打开的独立本机文件都不是此接口的编辑目标。</p>
 <table>
 <thead>
 <tr>
@@ -186,7 +186,7 @@ await $AE.ui.composer.submit()
       <td><strong>出图与参考图</strong></td>
       <td>
         <ul>
-          <li>选择图像生成模型可提交描述生图，或附加 PNG / JPEG / WebP 参考图（最多 4 张，单张 ≤ 20 MiB，合计 ≤ 32 MiB）；键入 <kbd>@</kbd> 可选当前附件或历史图片（仅列在历史中的图片不会随消息发送；引用本身不算编辑描述，需另写修改说明）。其他文件/资源引用需切回对话模型。</li>
+          <li>选择图像生成模型可提交描述生图，或附加 PNG / JPEG / WebP 参考图（最多 4 张，单张 ≤ 20 MiB，合计 ≤ 32 MiB）；键入 <kbd>@</kbd> 可选当前附件或历史图片，进入会话后也可从<a href="multimedia.html#project-material-library">素材库</a>选用参考图。仅列在历史中的图片不会随消息发送；引用本身不算编辑描述，需另写修改说明。其他文件/资源引用需切回对话模型。</li>
           <li>首次添加图像模型时自动选定为当前出图模型；默认连接不可用时回退至其余可用图像连接，全部不可用时不调用出图工具。支持工具调用的普通对话模型可按需委派当前出图模型，输入框的主模型保持不变且主模型无需具备视觉能力。</li>
           <li>正在出图时新提交会排到下一轮，不能更改已发出的描述。</li>
         </ul>

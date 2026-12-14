@@ -13,15 +13,18 @@ import { CanvasImageViewer } from './CanvasImageViewer'
 import { canvasInspectorPosition, CanvasPromptInspector, type ImageDetailRow } from './CanvasPromptInspector'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
+import { AudioPlayer } from '@renderer/ui/AudioPlayer'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { VideoPlayer } from '@renderer/ui/VideoPlayer'
 import { useFinalAssetUrl, useFinalResultAsset, useFinalResultThumbnail } from '../artifacts/useFinalResultAsset'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { Dialog } from '@renderer/ui/Dialog'
 import { FinalResult as FinalResultPreview } from '../artifacts/FinalResult'
-import { canvasImageLinks, centerCamera, fitCamera, isRemovableImageFrame, isRemovableMediaFrame, isRemovableNode, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasMediaFrame, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
+import { canvasImageLinks, canvasLinksAfterMove, centerCamera, fitCamera, isRemovableImageFrame, isRemovableMediaFrame, isRemovableNode, MAX_CANVAS_NODES, MAX_NOTE_LENGTH, MAX_ZOOM, MIN_ZOOM, zoomCamera, type CanvasBoard, type CanvasCamera, type CanvasImage, type CanvasImageFrame, type CanvasMedia, type CanvasMediaFrame, type CanvasNode, type CanvasNote, type CanvasPoint } from './canvas-board'
 import { canvasEdgePath } from './canvas-edge'
 import { canvasCardViews, canvasVisibleLinks, type CardView } from './canvas-viewport'
 import { CanvasNodeIndex, CanvasSpatialIndex, windowCanvasNodes } from './canvas-spatial-index'
+import { CanvasOverview, shouldUseCanvasOverview } from './canvas-overview'
 import { CanvasMediaWorkflow } from './CanvasMediaWorkflow'
 import { currentMaterialTarget, NO_PROJECT, requestCanvasMaterial, requestOpenMaterialLibrary, sameMaterialTarget, type MaterialTarget } from '../materials/material-ui-scope'
 import { canvasShortcutTitles, isMacPlatform } from './canvas-shortcuts'
@@ -78,7 +81,7 @@ interface Gesture {
   moved: boolean
   primary: boolean
 }
-const interactive = 'button, textarea, input, select, a[href], [contenteditable="true"], [data-canvas-interactive]'
+const interactive = 'button, textarea, input, select, a[href], [contenteditable="true"], [data-canvas-interactive], [data-media-scrubber]'
 
 const generatedImageName = /^图片-\d{4}-\d{2}-\d{2}-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\.(?:png|jpg|webp)$/i
 
@@ -116,14 +119,6 @@ const PARAM_LABELS: Record<string, string> = {
   speed: '语速',
   generate_audio: '生成原声',
   seed: '种子',
-}
-
-function formatMediaClock(sec?: number): string {
-  if (sec === undefined || !Number.isFinite(sec) || sec < 0) return '--:--'
-  const rounded = Math.floor(sec)
-  const m = Math.floor(rounded / 60)
-  const s = rounded % 60
-  return `${m}:${String(s).padStart(2, '0')}`
 }
 
 function formatMediaDurationLabel(ms?: number): string | undefined {
@@ -446,52 +441,6 @@ interface CanvasMediaContentsProps {
   onPreview?: () => void; onRemove: () => void; onMenu: (el: HTMLElement) => void
 }
 
-function MediaScrubber({ kind, name, visible, currentTime, duration, onSeek }: {
-  kind: 'video' | 'audio'; name: string; visible: boolean; currentTime: number; duration: number; onSeek: (ratio: number) => void
-}): JSX.Element {
-  const enabled = visible && duration > 0
-  const time = Math.max(0, Math.min(currentTime, duration))
-  const seekAt = (element: HTMLElement, clientX: number): void => {
-    const rect = element.getBoundingClientRect()
-    if (rect.width > 0) onSeek((clientX - rect.left) / rect.width)
-  }
-  return <div
-    className={`session-canvas__scrubber${kind === 'audio' ? ' session-canvas__scrubber--audio' : ''}`}
-    data-canvas-interactive role="slider" tabIndex={enabled ? 0 : -1}
-    aria-label={`调整${kind === 'video' ? '视频' : '音频'}进度：${name}`}
-    aria-disabled={!enabled} aria-valuemin={0} aria-valuemax={duration} aria-valuenow={time}
-    aria-valuetext={`${formatMediaClock(time)} / ${formatMediaClock(duration)}`}
-    onPointerDown={event => {
-      if (event.button !== 0 || !event.isPrimary || !enabled) return
-      event.stopPropagation()
-      event.currentTarget.focus({ preventScroll: true })
-      event.currentTarget.setPointerCapture(event.pointerId)
-      seekAt(event.currentTarget, event.clientX)
-    }}
-    onPointerMove={event => {
-      if (enabled && event.currentTarget.hasPointerCapture(event.pointerId)) seekAt(event.currentTarget, event.clientX)
-    }}
-    onPointerUp={event => {
-      if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
-      if (enabled) seekAt(event.currentTarget, event.clientX)
-      event.currentTarget.releasePointerCapture(event.pointerId)
-    }}
-    onKeyDown={event => {
-      if (!enabled) return
-      const target = event.key === 'Home' ? 0 : event.key === 'End' ? duration
-        : event.key === 'ArrowRight' || event.key === 'ArrowUp' ? time + 2
-          : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? time - 2 : undefined
-      if (target === undefined) return
-      event.preventDefault(); event.stopPropagation()
-      onSeek(target / duration)
-    }}
-  >
-    <span className="session-canvas__scrubber-track">
-      <span className="session-canvas__scrubber-fill" style={{ width: `${duration ? time / duration * 100 : 0}%` }} />
-    </span>
-  </div>
-}
-
 function retainCanvasCardFocus(button: HTMLButtonElement): void {
   if (document.activeElement === button) button.closest<HTMLElement>('[data-node-id]')?.focus({ preventScroll: true })
 }
@@ -499,141 +448,60 @@ function retainCanvasCardFocus(button: HTMLButtonElement): void {
 function VideoContents({ node, visible, mediaReady, positions, onMeta, playback, onPreview, onRemove, onMenu }: CanvasMediaContentsProps): JSX.Element {
   const item = node.result.items[0]
   const { src, loading, error, current, retry } = useCanvasMediaSource(node, visible, mediaReady)
-  const videoRef = useRef<HTMLVideoElement>(null)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
   const positionKey = mediaItemKey(node)
-  const positionRef = useRef(positions.get(positionKey) ?? 0)
-  const releasing = useRef(false)
-  const rememberPosition = (time: number): void => {
-    if (releasing.current || !Number.isFinite(time)) return
-    positionRef.current = time
-    positions.set(positionKey, time)
-  }
+  const [decodeFailed, setDecodeFailed] = useState('')
+  const failure = error || (src && decodeFailed === src ? '视频暂时无法播放' : '')
+
   const attachVideo = useCallback((element: HTMLVideoElement | null): void => {
     const previous = videoRef.current
-    if (!element && previous) {
-      // Chromium resets currentTime when load() releases the stream. Pause and
-      // clear first, then restore the last position captured during playback.
-      releasing.current = true
+    if (previous && previous !== element) {
       previous.pause()
       previous.removeAttribute('src')
       previous.load()
-      positions.set(positionKey, positionRef.current)
-    } else releasing.current = false
+    }
     videoRef.current = element
-  }, [positionKey, positions])
-  const [playing, setPlaying] = useState(false)
-  const [muted, setMuted] = useState(false)
-  const [currentTime, setCurrentTime] = useState(0)
-  const [duration, setDuration] = useState(item.durationMs ? item.durationMs / 1000 : 0)
-  const [decodeFailed, setDecodeFailed] = useState('')
+  }, [])
 
-  const togglePlay = (): void => {
-    const el = videoRef.current
-    if (!el) return
-    const shouldPlay = el.paused || el.ended
-    const ticket = playback.request()
-    if (shouldPlay) playback.play(el, ticket, '暂时无法直接播放此视频，可打开预览重试。')
-    else el.pause()
-  }
-
-  const toggleMute = (): void => {
-    const el = videoRef.current
-    if (!el) return
-    el.muted = !el.muted
-    setMuted(el.muted)
-  }
-
-  const seekTo = (ratio: number): void => {
-    const el = videoRef.current
-    if (!el || !duration) return
-    const next = Math.max(0, Math.min(duration, ratio * duration))
-    el.currentTime = next
-    rememberPosition(next)
-    setCurrentTime(next)
-  }
-
-  const failure = error || (src && decodeFailed === src ? '视频暂时无法播放' : '')
-
-  const [previousSrc, setPreviousSrc] = useState(src)
-  if (previousSrc !== src) {
-    setPreviousSrc(src)
-    if (!src) { setPlaying(false); setCurrentTime(0) }
-  }
-
-  return (
-    <div className="session-canvas__video-surface">
-      {failure ? (
-        <div className="session-canvas__image-state" role="status">
-          <span>{failure}</span>
-          {current && <button type="button" tabIndex={visible ? 0 : -1} onClick={event => {
-            retainCanvasCardFocus(event.currentTarget)
-            setDecodeFailed('')
-            retry()
-          }}>重新加载</button>}
-        </div>
-      ) : src ? (
-        <video
-          ref={attachVideo}
-          src={src}
-          crossOrigin="anonymous"
-          preload="metadata"
-          playsInline
-          muted={muted}
-          aria-label={`画布视频：${item.name}`}
-          onLoadedMetadata={event => {
-            const el = event.currentTarget
-            const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : undefined
-            const position = positions.get(positionKey) ?? 0
-            rememberPosition(position)
-            if (position > 0 && (!dur || position < dur)) el.currentTime = position
-            setCurrentTime(position)
-            if (dur) setDuration(dur)
-            onMeta(node, {
-              width: el.videoWidth || undefined,
-              height: el.videoHeight || undefined,
-              durationSec: dur
-            })
-          }}
-          onPlay={() => setPlaying(true)}
-          onPause={event => { rememberPosition(event.currentTarget.currentTime); setPlaying(false) }}
-          onEnded={() => setPlaying(false)}
-          onTimeUpdate={event => { rememberPosition(event.currentTarget.currentTime); setCurrentTime(event.currentTarget.currentTime) }}
-          onError={() => { setPlaying(false); setDecodeFailed(src) }}
-        />
-      ) : (
-        <div className="session-canvas__image-state" role="status">
-          {loading ? <><Spinner size={16} /><span>正在加载视频…</span></> : <><Icon name="video" size={22} /><span>{node.format.toUpperCase()}</span></>}
-        </div>
-      )}
-
-      {visible && (
-        <div className="session-canvas__floating-actions">
-          <button type="button" className="session-canvas__glass-btn" aria-haspopup="dialog" aria-label={`预览 ${item.name}`} title="打开预览与下载" disabled={!onPreview} onClick={onPreview}><Icon name="magnify" size={14} /></button>
-          <button type="button" className="session-canvas__glass-btn session-canvas__more" aria-haspopup="menu" aria-label={`视频操作：${item.name}`} title="视频操作" onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={15} /></button>
-          <button type="button" className="session-canvas__glass-btn" aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
-        </div>
-      )}
-
-      {src && !failure && (
-        <div className="session-canvas__video-hud">
-          <div className="session-canvas__video-hud-row">
-            <button type="button" className="session-canvas__hud-play" tabIndex={visible ? 0 : -1} aria-label={playing ? `暂停视频：${item.name}` : `播放视频：${item.name}`} title={playing ? '暂停' : '播放'} onClick={togglePlay}>
-              <Icon name={playing ? 'pause' : 'play'} size={13} />
-            </button>
-            <div className="session-canvas__video-hud-info">
-              <span className="session-canvas__hover-title" title={item.name}>{item.name}</span>
-              <span className="session-canvas__hover-meta">{node.format.toUpperCase()} · {formatSize(item.size)}</span>
-            </div>
-            <span className="session-canvas__hud-time">{formatMediaClock(currentTime)} / {formatMediaClock(duration)}</span>
-            <button type="button" className="session-canvas__hud-icon" tabIndex={visible ? 0 : -1} aria-label={muted ? `取消静音：${item.name}` : `静音：${item.name}`} title={muted ? '取消静音' : '静音'} onClick={toggleMute}>
-              <Icon name={muted ? 'volume-off' : 'volume-high'} size={13} />
-            </button>
-          </div>
-          <MediaScrubber kind="video" name={item.name} visible={visible} duration={duration} currentTime={currentTime} onSeek={seekTo} />
-        </div>
-      )}
-    </div>
-  )
+  return <VideoPlayer
+    className="session-canvas__video"
+    name={item.name}
+    details={`${node.format.toUpperCase()} · ${formatSize(item.size)}`}
+    src={visible && !failure ? src : undefined}
+    durationSec={item.durationMs === undefined ? undefined : item.durationMs / 1000}
+    videoLabel={`画布视频：${item.name}`}
+    onVideoRef={attachVideo}
+    onMetadata={video => {
+      const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : undefined
+      const position = positions.get(positionKey) ?? 0
+      if (position > 0 && (!duration || position < duration)) video.currentTime = position
+      onMeta(node, { width: video.videoWidth || undefined, height: video.videoHeight || undefined, durationSec: duration })
+    }}
+    onPositionChange={video => {
+      if (Number.isFinite(video.currentTime)) positions.set(positionKey, video.currentTime)
+    }}
+    onTogglePlayback={video => {
+      const ticket = playback.request()
+      if (video.paused || video.ended) playback.play(video, ticket, '暂时无法直接播放此视频，可打开预览重试。')
+      else video.pause()
+    }}
+    onError={() => setDecodeFailed(src ?? '')}
+    fallback={<div className="session-canvas__image-state" role="status">
+      {failure ? <>
+        <span>{failure}</span>
+        {visible && current && <button type="button" onClick={event => {
+          retainCanvasCardFocus(event.currentTarget)
+          setDecodeFailed('')
+          retry()
+        }}>重新加载</button>}
+      </> : loading ? <><Spinner size={16} /><span>正在加载视频…</span></> : <><Icon name="video" size={22} /><span>{node.format.toUpperCase()}</span></>}
+    </div>}
+    actions={visible && <div className="session-canvas__floating-actions">
+      <button type="button" className="session-canvas__glass-btn" aria-haspopup="dialog" aria-label={`预览 ${item.name}`} title="打开预览与下载" disabled={!onPreview} onClick={onPreview}><Icon name="magnify" size={14} /></button>
+      <button type="button" className="session-canvas__glass-btn session-canvas__more" aria-haspopup="menu" aria-label={`视频操作：${item.name}`} title="视频操作" onClick={e => onMenu(e.currentTarget)}><Icon name="dots-horizontal" size={15} /></button>
+      <button type="button" className="session-canvas__glass-btn" aria-label="从画布移除" title="从画布移除，可撤销" onClick={onRemove}><Icon name="close" size={14} /></button>
+    </div>}
+  />
 }
 
 const audioPlayFailure = '暂时无法直接播放此音频，可打开预览重试。'
@@ -642,36 +510,21 @@ function AudioContents({ node, visible, mediaReady, positions, onMeta, playback,
   const item = node.result.items[0]
   const { src, loading, error, current, retry } = useCanvasMediaSource(node, visible, mediaReady)
   const audioRef = useRef<HTMLAudioElement>(null)
+  const positionReady = useRef(false)
   const positionKey = mediaItemKey(node)
-  const positionRef = useRef(positions.get(positionKey) ?? 0)
-  const releasing = useRef(false)
-  const rememberPosition = (time: number): void => {
-    if (releasing.current || !Number.isFinite(time)) return
-    positionRef.current = time
-    positions.set(positionKey, time)
-  }
   const setAudioRef = useCallback((element: HTMLAudioElement | null): void => {
     const previous = audioRef.current
     if (!element && previous) {
-      releasing.current = true
+      if (positionReady.current && Number.isFinite(previous.currentTime)) positions.set(positionKey, previous.currentTime)
       previous.pause()
       previous.removeAttribute('src')
       previous.load()
-      positions.set(positionKey, positionRef.current)
-    } else releasing.current = false
+    }
+    positionReady.current = false
     audioRef.current = element
   }, [positionKey, positions])
-  const [playing, setPlaying] = useState(false)
-  const [currentTime, setCurrentTime] = useState(0)
-  const [duration, setDuration] = useState(item.durationMs ? item.durationMs / 1000 : 0)
   const [decodeFailed, setDecodeFailed] = useState('')
   const pendingPlay = useRef<number | null>(null)
-
-  const [previousSrc, setPreviousSrc] = useState(src)
-  if (previousSrc !== src) {
-    setPreviousSrc(src)
-    if (!src) { setPlaying(false); setCurrentTime(0) }
-  }
 
   useEffect(() => {
     if (error || !mediaReady) pendingPlay.current = null
@@ -685,91 +538,40 @@ function AudioContents({ node, visible, mediaReady, positions, onMeta, playback,
     }
   }, [src, playback])
 
-  const togglePlay = (): void => {
-    const el = audioRef.current
-    const shouldPlay = !el || el.paused || el.ended
-    const ticket = playback.request()
-    if (!el || !src) {
-      if (loading) pendingPlay.current = ticket
-    } else if (shouldPlay) {
-      playback.play(el, ticket, audioPlayFailure)
-    } else {
-      el.pause()
-    }
-  }
-
-  const seekTo = (ratio: number): void => {
-    const el = audioRef.current
-    if (!el || !duration) return
-    const next = Math.max(0, Math.min(duration, ratio * duration))
-    el.currentTime = next
-    rememberPosition(next)
-    setCurrentTime(next)
-  }
-
   const failure = error || (src && decodeFailed === src ? '音频暂时无法播放' : '')
 
   return (
-    <div className={`session-canvas__audio-card${playing ? ' is-playing' : ''}`}>
-      {src && !failure && (
-        <audio
-          ref={setAudioRef}
-          src={src}
-          crossOrigin="anonymous"
-          preload="metadata"
-          aria-label={`画布音频：${item.name}`}
-          onLoadedMetadata={event => {
-            const el = event.currentTarget
-            const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : undefined
-            const position = positions.get(positionKey) ?? 0
-            rememberPosition(position)
-            if (position > 0 && (!dur || position < dur)) el.currentTime = position
-            setCurrentTime(position)
-            if (dur) setDuration(dur)
-            onMeta(node, { durationSec: dur })
-          }}
-          onPlay={() => setPlaying(true)}
-          onPause={event => { rememberPosition(event.currentTarget.currentTime); setPlaying(false) }}
-          onEnded={() => setPlaying(false)}
-          onTimeUpdate={event => { rememberPosition(event.currentTarget.currentTime); setCurrentTime(event.currentTarget.currentTime) }}
-          onError={() => { pendingPlay.current = null; setPlaying(false); setDecodeFailed(src) }}
-        />
-      )}
-      <button
-        type="button"
-        className="session-canvas__audio-play"
-        aria-label={playing ? `暂停音频：${item.name}` : `播放音频：${item.name}`}
-        title={playing ? '暂停' : '在画布中直接播放'}
-        tabIndex={visible ? 0 : -1}
-        disabled={Boolean(failure) || (!src && !loading)}
-        onClick={togglePlay}
-      >
-        {loading && !src ? <Spinner size={15} /> : <Icon name={playing ? 'pause' : 'play'} size={16} />}
-      </button>
-      <div className="session-canvas__audio-main">
-        <div className="session-canvas__audio-top">
-          <span className="session-canvas__audio-name" title={item.name}>{item.name}</span>
-          <span className="session-canvas__audio-badge">{node.format.toUpperCase()} · {formatSize(item.size)}</span>
-        </div>
-        {failure ? (
-          <div className="session-canvas__audio-error" role="status">
-            <span>{failure}</span>
-            {current && <button type="button" tabIndex={visible ? 0 : -1} onClick={event => {
-              retainCanvasCardFocus(event.currentTarget)
-              pendingPlay.current = null
-              setDecodeFailed('')
-              retry()
-            }}>重试</button>}
-          </div>
-        ) : (
-          <div className="session-canvas__audio-track-row">
-            <MediaScrubber kind="audio" name={item.name} visible={visible && Boolean(src)} duration={duration} currentTime={currentTime} onSeek={seekTo} />
-            <span className="session-canvas__audio-time">
-              {playing || currentTime > 0 ? `${formatMediaClock(currentTime)} / ${formatMediaClock(duration)}` : formatMediaClock(duration)}
-            </span>
-          </div>
-        )}
-      </div>
+    <div className="session-canvas__audio-card">
+      <AudioPlayer name={item.name} details={`${node.format.toUpperCase()} · ${formatSize(item.size)}`} compact visible={visible}
+        src={failure ? undefined : src} loading={!failure && loading} durationSec={item.durationMs === undefined ? undefined : item.durationMs / 1000}
+        audioLabel={`画布音频：${item.name}`} onAudioRef={setAudioRef}
+        onMetadata={audio => {
+          const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : undefined
+          const position = positions.get(positionKey) ?? 0
+          if (position > 0 && (!duration || position < duration)) audio.currentTime = position
+          positionReady.current = true
+          onMeta(node, { durationSec: duration })
+        }}
+        onPositionChange={audio => {
+          if (positionReady.current && Number.isFinite(audio.currentTime)) positions.set(positionKey, audio.currentTime)
+        }}
+        onTogglePlayback={audio => {
+          const ticket = playback.request()
+          if (!audio) {
+            if (loading) pendingPlay.current = ticket
+          } else if (audio.paused || audio.ended) playback.play(audio, ticket, audioPlayFailure)
+          else audio.pause()
+        }}
+        onError={() => { pendingPlay.current = null; if (src) setDecodeFailed(src) }}
+        fallback={failure ? <div className="session-canvas__audio-error" role="status">
+          <span>{failure}</span>
+          {current && <button type="button" tabIndex={visible ? 0 : -1} onClick={event => {
+            retainCanvasCardFocus(event.currentTarget)
+            pendingPlay.current = null
+            setDecodeFailed('')
+            retry()
+          }}>重试</button>}
+        </div> : null} />
       {visible && (
         <div className="session-canvas__audio-actions">
           <button type="button" className="session-canvas__node-action" aria-haspopup="dialog" aria-label={`预览 ${item.name}`} title="打开预览与下载" disabled={!onPreview} onClick={onPreview}><Icon name="magnify" size={14} /></button>
@@ -996,7 +798,15 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   }
 
   const marker = `canvas-arrow-${useId().replace(/[^a-z0-9_-]/gi, '')}`
-  const links = useMemo(() => canvasImageLinks(state.nodes), [state.nodes])
+  const previousNodes = useRef<readonly CanvasNode[]>([])
+  const previousLinks = useRef<ReturnType<typeof canvasImageLinks>>([])
+  const links = useMemo(() => {
+    const moved = canvasLinksAfterMove(previousNodes.current, state.nodes, previousLinks.current)
+    previousNodes.current = state.nodes
+    previousLinks.current = moved ?? canvasImageLinks(state.nodes)
+    return previousLinks.current
+  }, [state.nodes])
+  useLayoutEffect(() => () => { previousNodes.current = []; previousLinks.current = [] }, [board])
   const shortcutTitles = useMemo(() => canvasShortcutTitles(isMacPlatform()), [])
   const [menu, setMenu] = useState<CanvasMenu | null>(null)
   const menuSeq = useRef(0)
@@ -1012,6 +822,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   const zoomOut = useRef<HTMLButtonElement>(null), zoomIn = useRef<HTMLButtonElement>(null)
   const nodeElements = useRef(new Map<string, HTMLElement>()), edgeElements = useRef(new Map<string, SVGPathElement>())
   const paintedNodes = useRef(new Set<string>()), paintedEdges = useRef(new Set<string>())
+  const overviewCanvas = useRef<HTMLCanvasElement>(null), overview = useRef<CanvasOverview | null>(null)
   const registerNode = useCallback((id: string, element: HTMLElement | null): void => {
     if (element) {
       nodeElements.current.set(id, element)
@@ -1046,6 +857,11 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       setOpenedMedia({ board, source, id: node.id })
     }
   }, [board, source, mediaReady, pauseCanvasMedia])
+  const closeMedia = (): void => {
+    if (document.fullscreenElement?.classList.contains('video-player--viewer')) {
+      void document.exitFullscreen().catch(() => toast.warning('无法退出视频全屏。'))
+    } else setOpenedMedia(null)
+  }
   const center = (): CanvasPoint => ({ x: size.width / 2, y: size.height / 2 })
   const selectedIds = state.selectedIds
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
@@ -1158,9 +974,11 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   useLayoutEffect(() => {
     const element = viewport.current, node = state.nodes.find(item => item.id === state.selection)
     const autoFit = state.fitLineageOnReveal === state.reveal
-    if (!element || (!node && !autoFit) || !size.width || !size.height || !element.getClientRects().length || !board.consumeReveal(state.reveal)) return
+    if (!element || (!node && !autoFit) || !size.width || !size.height || !board.consumeReveal(state.reveal)) return
     // A result can arrive during a drag or zoom. The active pointer always owns the viewport.
     if (gesture.current || pending.current) return
+    // Ordinary camera commits must not force layout merely to discover that there is no reveal request.
+    if (!element.getClientRects().length) return
     if (autoFit) { board.setCamera(fitCamera(state.nodes, size), true); return }
     if (!node) return
     const view = state.camera, x = view.x + node.x * view.zoom, y = view.y + node.y * view.zoom
@@ -1518,6 +1336,10 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     draw.current = next => {
       const live = next?.board === board ? next : null
       const snapshot = board.snapshot(), cam = live?.kind === 'camera' ? live.camera : snapshot.camera
+      if (!overview.current && overviewCanvas.current && world.current) overview.current = new CanvasOverview(overviewCanvas.current, world.current)
+      const overviewPreview = live?.kind === 'camera' || live?.kind === 'nodes' ? live : null
+      const showOverview = overviewPreview !== null && shouldUseCanvasOverview(snapshot.nodes, cardViews, overviewPreview)
+      if (!showOverview) overview.current?.restoreAfterFrame()
       if (world.current) {
         const transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.zoom})`
         if (world.current.style.transform !== transform) world.current.style.transform = transform
@@ -1533,6 +1355,10 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       if (zoomOut.current) zoomOut.current.disabled = cam.zoom <= MIN_ZOOM
       if (zoomIn.current) zoomIn.current.disabled = cam.zoom >= MAX_ZOOM
 
+      if (showOverview && overviewPreview) {
+        overview.current?.paint(snapshot.nodes, cam, overviewPreview, size, nodeElements.current)
+        return
+      }
       const moved = live?.kind === 'nodes' ? live.origins : null
       if (moved || paintedNodes.current.size) {
         const nodes = snapshot.nodes === state.nodes ? geometry.nodes : new Map(snapshot.nodes.map(node => [node.id, node]))
@@ -1580,7 +1406,8 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       }
     }
     draw.current(pending.current)
-  }, [board, state.nodes, state.camera, geometry, size, viewCache, inspect, inspectorMounted, drawerInset, spatial, draggedIds])
+  }, [board, state.nodes, state.camera, geometry, size, viewCache, inspect, inspectorMounted, drawerInset, spatial, draggedIds, cardViews])
+  useLayoutEffect(() => () => overview.current?.restore(), [board])
   const selectModeActive = toolMode === 'select' && !spaceHeld
   const renderedNodes = windowCanvasNodes(state.nodes, cardViews, node => ({
     // A marquee may select the whole board without making every offscreen card live.
@@ -1610,8 +1437,9 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
           frameZoom={node.kind === 'image-frame' || node.kind === 'media-frame' ? state.camera.zoom : undefined} selected={selectedSet.has(node.id)}
           multiSelected={multiSelected && selectedSet.has(node.id)} mediaReady={mediaReady} playback={playback} register={registerNode}
           onFocus={focusNode} onOpenImage={openImage} onOpenMedia={openMedia} onDecode={onDecode} onMediaMeta={onMediaMeta}
-          onRemove={remove} onMenu={openMenu} onPrepare={onPrepare} dragging={dragging} wheelMoving={wheelMoving} positions={mediaPositions} />)}
+          onRemove={remove} onMenu={openMenu} onPrepare={onPrepare} dragging={(cardViews.get(node.id) ?? EMPTY_CARD_VIEW).lod !== 0 && dragging} wheelMoving={(cardViews.get(node.id) ?? EMPTY_CARD_VIEW).lod !== 0 && wheelMoving} positions={mediaPositions} />)}
       </div>
+      <canvas ref={overviewCanvas} hidden className="session-canvas__drag-lod0-overview" data-testid="canvas-drag-lod0-overview" aria-hidden="true" />
       <div ref={marqueeRect} hidden className="session-canvas__marquee" data-testid="canvas-marquee" aria-hidden="true" />
       {!state.nodes.length && <div className="session-canvas__empty"><div className="session-canvas__empty-art" aria-hidden="true"><i><Icon name="image" size={25} /></i><i><Icon name="pencil" size={20} /></i></div>
         <strong>这张画布还是空的</strong><span>生成的图片、视频和音频会显示在这里。也可以添加便签记下想法。</span></div>}
@@ -1657,10 +1485,10 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
       <span className="session-canvas__tools-sep" aria-hidden="true" />
       <button type="button" className="session-canvas__add" onClick={addNote} aria-label="添加便签" title="添加便签"><Icon name="file-plus-outline" size={16} /><span>添加便签</span></button>
       <button ref={workflowToggle} type="button" className={`session-canvas__add${workflowOpen ? ' is-active' : ''}`} onClick={() => toggleWorkflow()} aria-pressed={workflowOpen} aria-label="短片工作流" title="打开短片执行图与时间线" data-testid="toggle-canvas-workflow"><Icon name="sparkles" size={15} /><span>短片工作流</span></button>
-      <button type="button" className="session-canvas__add" aria-label="项目素材库" aria-haspopup="dialog" title="项目素材库" data-testid="open-canvas-materials" onClick={() => {
+      <button type="button" className="session-canvas__add" aria-label="共享素材库" aria-haspopup="dialog" title="共享素材库" data-testid="open-canvas-materials" onClick={() => {
         const owner = mediaReady ? currentMaterialTarget(source, sessionId) : null
         if (!owner) { toast.info(mediaReady ? NO_PROJECT : '正在确认会话与工作区，请稍后重试。'); return }
-        if (!requestOpenMaterialLibrary(owner)) toast.info('请回到当前活动会话后再打开项目素材库。')
+        if (!requestOpenMaterialLibrary(owner)) toast.info('请回到当前活动会话后再打开共享素材库。')
       }}><Icon name="library" size={15} /><span>素材库</span></button>
       {state.nodes.length > 1 && <button type="button" aria-label="整理排列" title="自动排列画布上的全部内容" onClick={() => { board.arrange(); fit(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="sort" size={16} /></button>}
       {undoBoard === board && <button type="button" aria-label="撤销移除" title={shortcutTitles.undo} onClick={() => { undo(); viewport.current?.focus({ preventScroll: true }) }}><Icon name="undo" size={16} /></button>}
@@ -1674,10 +1502,11 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     </div>}
     {workflowMounted && <CanvasMediaWorkflow key={JSON.stringify([source, sessionId])} open={workflowOpen} sessionId={sessionId} canvasImages={canvasImages} pendingImport={pendingWorkflowImport} onConsumedImport={() => setPendingWorkflowImport(null)} onClose={closeWorkflow} />}
     {expandedId && <CanvasImageViewer key={expandedId} board={board} initialId={expandedId} onClose={() => setExpandedId(null)} />}
-    {activeMedia && <Dialog title={activeMedia.result.items[0].name} width={activeMedia.mediaKind === 'video' ? 960 : 560}
-      className={activeMedia.mediaKind === 'audio' ? 'modal--final-result-file modal--canvas-audio' : 'modal--final-result-file'}
-      open onClose={() => setOpenedMedia(null)}>
-      <FinalResultPreview result={activeMedia.result} itemId={activeMedia.result.items[0].id} />
+    {activeMedia && <Dialog title={activeMedia.result.items[0].name}
+      width={activeMedia.mediaKind === 'video' ? 'fit-content' : 560} hideHeader
+      className={activeMedia.mediaKind === 'video' ? 'modal--canvas-video' : 'modal--canvas-audio'}
+      open onClose={closeMedia}>
+      <FinalResultPreview result={activeMedia.result} itemId={activeMedia.result.items[0].id} onCloseMediaPreview={closeMedia} />
     </Dialog>}
     {(() => {
       if (!menu || menu.board !== board) return null
@@ -1705,7 +1534,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
             disabled: imageEditBaseStatus !== 'supported' || !isImageReferenceMime(target.result.items[0].mimeType),
             hint: imageEditBaseStatus === 'checking' ? '正在确认' : imageEditBaseStatus === 'unavailable' ? '当前引擎未确认支持' : undefined,
             onSelect: () => { void onAttach(target.result, 'base') } },
-          ...(!target.input && target.result.sessionId === sessionId ? [{ id: 'project-material', label: '存入项目素材库', icon: <Icon name="library" size={15} />,
+          ...(!target.input && target.result.sessionId === sessionId ? [{ id: 'project-material', label: '存入共享素材库', icon: <Icon name="library" size={15} />,
             disabled: !mediaReady || !menu.materialTarget, hint: !mediaReady ? '正在读取会话' : !menu.materialTarget ? '请先回到活动会话' : undefined,
             onSelect: () => {
               const owner = menu.materialTarget, item = target.result.items[0]

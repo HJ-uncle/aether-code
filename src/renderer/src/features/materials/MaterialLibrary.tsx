@@ -6,21 +6,27 @@ import { MaterialDetails, type MaterialAddProps } from './MaterialDetails'
 import { MaterialEditor } from './MaterialEditor'
 import { MaterialThumbnail } from './MaterialPreview'
 import { matchesMaterial } from './MaterialOptions'
-import { saveMaterialCard } from './material-store'
+import { copyMaterialToShared, saveMaterialCard, type MaterialLibraryKind, type MaterialScope } from './material-store'
 import { assertMaterialTarget, verifyMaterialTarget, type CanvasMaterialSeed, type MaterialCatalogue, type MaterialTarget } from './material-ui-scope'
 
 const KIND_ENTRIES = Object.entries(MATERIAL_KINDS) as [MaterialKind, string][]
+const EMPTY_CARDS: readonly MaterialCard[] = []
 
-export type LibraryPage = { mode: 'manage' } | { mode: 'canvas'; seed: CanvasMaterialSeed } | { mode: 'pick'; card: MaterialCard }
+export type LibraryPage = { mode: 'manage' } | { mode: 'canvas'; seed: CanvasMaterialSeed } | { mode: 'pick'; card: MaterialCard; library: MaterialLibraryKind }
 
 export function MaterialLibrary({ target, catalogue, page, adding, onClose, ...add }: MaterialAddProps & {
   target: MaterialTarget; catalogue: MaterialCatalogue; page: LibraryPage; adding: boolean; onClose: () => void
 }): JSX.Element {
-  const [editor, setEditor] = useState<{ card?: MaterialCard; seed?: CanvasMaterialSeed } | null>(() => page.mode === 'canvas' ? { seed: page.seed } : null)
+  const [library, setLibrary] = useState<MaterialLibraryKind>(() => page.mode === 'pick' ? page.library : 'shared')
+  const [editor, setEditor] = useState<{ library: MaterialLibraryKind; card?: MaterialCard; seed?: CanvasMaterialSeed } | null>(
+    () => page.mode === 'canvas' ? { library: 'shared', seed: page.seed } : null
+  )
   const [search, setSearch] = useState(''), [kind, setKind] = useState<'' | MaterialKind>('')
   const [selected, setSelected] = useState<string | null>(page.mode === 'pick' ? page.card.id : null)
-  const scope = catalogue.scope, choosing = page.mode === 'pick'
-  const activeCards = useMemo(() => catalogue.cards.filter(item => !item.archived), [catalogue.cards])
+  const contents = catalogue.libraries?.[editor?.library ?? library]
+  const sharedScope = catalogue.libraries?.shared.scope
+  const scope = contents?.scope, choosing = page.mode === 'pick'
+  const activeCards = contents?.cards ?? EMPTY_CARDS
   const kindCounts = useMemo(() => {
     const counts: Record<MaterialKind, number> = { character: 0, scene: 0, object: 0, product: 0, style: 0, other: 0 }
     for (const item of activeCards) counts[item.kind] = (counts[item.kind] ?? 0) + 1
@@ -30,10 +36,15 @@ export function MaterialLibrary({ target, catalogue, page, adding, onClose, ...a
   const card = choosing
     ? activeCards.find(item => item.id === page.card.id && item.version === page.card.version)
     : filtered.find(item => item.id === selected) ?? filtered[0]
-  const saved = (next: MaterialCard): void => { catalogue.saved(next); setEditor(null); setSelected(next.id); setKind(''); setSearch('') }
+  const switchLibrary = (next: MaterialLibraryKind): void => {
+    setLibrary(next); setSelected(null); setKind(''); setSearch('')
+  }
+  const saved = (savedScope: MaterialScope, next: MaterialCard): void => {
+    catalogue.saved(savedScope, next); switchLibrary(savedScope.library); setEditor(null); setSelected(next.id)
+  }
   const activeCount = activeCards.length
-  const isDefaultWorkspace = target.root === null
-  const title = choosing ? '选择素材参考图' : '项目素材库'
+  const legacyLabel = target.root === null ? '旧素材（临时工作区）' : '旧素材（当前工作区）'
+  const title = choosing ? '选择素材参考图' : '共享素材库'
 
   return <Dialog title={title} hideHeader width={choosing ? 560 : 860} className="material-library" open closeDisabled={adding} onClose={onClose}>
     <header className="material-header">
@@ -44,10 +55,9 @@ export function MaterialLibrary({ target, catalogue, page, adding, onClose, ...a
           {scope && (editor
             ? <span className="material-badge material-badge--accent">{editor.card?.version ? `编辑 v${editor.card.version}` : '新建素材'}</span>
             : <span className="material-badge">{activeCount} 张素材</span>)}
-          <span className={`material-badge${isDefaultWorkspace ? ' material-badge--ok' : ''}`} title={target.root ?? '默认素材库（临时工作区共享）'}>
-            <Icon name="folder-outline" size={12} />
-            <bdi>{isDefaultWorkspace ? '默认素材库（临时工作区共享）' : target.root}</bdi>
-          </span>
+          {scope && <span className={`material-badge${scope.library === 'shared' ? ' material-badge--ok' : ''}`} title={scope.library === 'legacy' ? target.root ?? legacyLabel : undefined}>
+            {scope.library === 'shared' ? '跨工作区可用' : legacyLabel}
+          </span>}
         </div>
         <div className="material-header__actions">
           <button type="button" className="material-icon-btn" aria-label="关闭" title="关闭" disabled={adding} onClick={onClose}>
@@ -55,32 +65,43 @@ export function MaterialLibrary({ target, catalogue, page, adding, onClose, ...a
           </button>
         </div>
       </div>
+      {scope && !editor && !choosing && <div className="material-kind-tabs" role="group" aria-label="素材库范围">
+        <button type="button" className={`material-kind-tab${library === 'shared' ? ' is-active' : ''}`} aria-pressed={library === 'shared'} disabled={adding} onClick={() => switchLibrary('shared')}>共享素材</button>
+        <button type="button" className={`material-kind-tab${library === 'legacy' ? ' is-active' : ''}`} aria-pressed={library === 'legacy'} disabled={adding} onClick={() => switchLibrary('legacy')}>{legacyLabel}</button>
+      </div>}
     </header>
     <div className="material-body">
       {!scope ? <div className="material-empty-card material-empty-card--fill" role={catalogue.error ? 'alert' : 'status'}><span>{catalogue.error || '正在确认工作区并读取素材…'}</span>
         {catalogue.error && <button type="button" className="btn btn--sm" onClick={catalogue.retry}>重试读取素材库</button>}</div> : editor ?
-        <MaterialEditor key={editor.card?.id ?? 'new'} target={target} scope={scope} cards={catalogue.cards} original={editor.card} seed={editor.seed} onSaved={saved} onCancel={() => page.mode === 'canvas' ? onClose() : setEditor(null)} /> :
+        <MaterialEditor key={`${scope.library}:${editor.card?.id ?? 'new'}`} target={target} scope={scope} cards={activeCards} original={editor.card} seed={editor.seed}
+          onSaved={next => saved(scope, next)} onCancel={() => page.mode === 'canvas' ? onClose() : setEditor(null)} /> :
         <div className={choosing ? 'material-pick' : 'material-layout'}>
           <div className="material-main">
-            {card ? <MaterialDetails key={`${card.id}:${card.version}`} scope={scope} target={target} card={card} {...add}
-              onEdit={choosing ? undefined : () => setEditor({ card })}
+            {card ? <MaterialDetails key={`${scope.library}:${card.id}:${card.version}`} scope={scope} target={target} card={card} {...add}
+              onEdit={choosing ? undefined : () => setEditor({ library: scope.library, card })}
+              onCopy={!choosing && scope.library === 'legacy' && sharedScope ? async (name, aliases) => {
+                await verifyMaterialTarget(target, scope)
+                const copied = await copyMaterialToShared(scope, card.id, card.version, name, aliases)
+                assertMaterialTarget(target)
+                saved(sharedScope, copied)
+              } : undefined}
               onSwitchPrimary={choosing ? undefined : async imageId => {
                 await verifyMaterialTarget(target, scope)
                 const updated = await saveMaterialCard(scope, { ...card, defaultImageId: imageId })
                 assertMaterialTarget(target)
-                catalogue.saved(updated)
+                catalogue.saved(scope, updated)
               }}
               onArchive={choosing ? undefined : async () => {
                 await verifyMaterialTarget(target, scope)
-                const updated = await saveMaterialCard(scope, { ...card, archived: !card.archived })
-                assertMaterialTarget(target); catalogue.saved(updated); setSelected(null)
+                const updated = await saveMaterialCard(scope, { ...card, archived: true })
+                assertMaterialTarget(target); catalogue.saved(scope, updated); setSelected(null)
               }} /> : <div className="material-empty-card material-empty-card--fill"><Icon name="library" size={24} /><strong>{choosing ? '素材版本已变化或已归档' : kind ? `「${MATERIAL_KINDS[kind]}」分类暂无素材` : '没有匹配的素材'}</strong>
-              <span>{choosing ? '请关闭后重新搜索并确认要使用的版本。' : '可按分类浏览或搜索名称，或新建一张角色、场景、道具、产品、风格素材卡。'}</span></div>}
+              <span>{choosing ? '请关闭后重新搜索并确认要使用的版本。' : library === 'legacy' ? '这里保留当前工作区的旧素材。在卡片详情里可将需要复用的素材复制到共享库。' : '收藏的素材可在其他工作区的会话中选用。可按分类浏览、搜索名称，或新建素材。'}</span></div>}
           </div>
-          {!choosing && <aside className="material-list" aria-label="项目素材列表">
+          {!choosing && <aside className="material-list" aria-label="素材列表">
             <div className="material-section-title">
               <span>素材分类</span>
-              <button type="button" className="btn btn--sm btn--primary" onClick={() => setEditor({})}><Icon name="plus" size={13} />新建素材</button>
+              <button type="button" className="btn btn--sm btn--primary" onClick={() => setEditor({ library: 'shared' })}><Icon name="plus" size={13} />新建素材</button>
             </div>
             <div className="material-list__controls">
               <input className="material-input" type="search" aria-label="搜索素材" value={search} onChange={e => setSearch(e.target.value)} placeholder="查找素材名称" />

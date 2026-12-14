@@ -21,6 +21,7 @@ function fixture() {
       { app: { id: 'file-explorer', label: '项目目录', available: true } }
     ]
   }
+  const assertAllowed = value => { if (!state.allowed) throw new Error('outside workspace'); return value }
   const dependencies = {
     electron: {
       ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
@@ -28,7 +29,10 @@ function fixture() {
     },
     'node:path': path.win32,
     'node:os': os,
-    'node:fs/promises': { stat: async () => { if (state.missing) throw new Error('ENOENT'); return { isFile: () => state.file, isDirectory: () => state.directory } } },
+    'node:fs/promises': {
+      realpath: async value => { if (state.missing) throw new Error('ENOENT'); return value },
+      stat: async () => { if (state.missing) throw new Error('ENOENT'); return { isFile: () => state.file, isDirectory: () => state.directory } }
+    },
     'node:child_process': { execFile: (command, args, options, callback) => {
       recoveries.push({ command, args, options })
       callback(state.recoveryError, JSON.stringify({ status: state.recoveryStatus }))
@@ -45,7 +49,10 @@ function fixture() {
       return child
     } },
     './ipc-security': { assertTrustedRenderer: () => { if (!state.trusted) throw new Error('untrusted sender') } },
-    './fs/file-service': { assertAllowed: value => { if (!state.allowed) throw new Error('outside workspace'); return value } },
+    './fs/file-service': {
+      assertAllowed,
+      assertLocalExplorerPath: value => value.startsWith('\\\\') ? assertAllowed(value) : value
+    },
     './settings-store': { getSettings: () => ({ engineMode: state.settingsMode }) },
     './engine/host': { engineHost: { getSnapshot: () => ({ mode: state.mode }) } }
   }
@@ -245,9 +252,10 @@ test('files launch as one literal argument from their parent directory without p
     ['-a', '/Applications/Cursor.app', '/Users/me/正文.md'])
 })
 
-test('File Explorer selects a file without opening its contents or waiting for app discovery', async () => {
+test('File Explorer selects an unregistered local file without reading it or waiting for app discovery', async () => {
   const f = fixture(), file = 'C:\\project\\file.txt'
   f.state.directory = false
+  f.state.allowed = false
   f.state.beforeDetected = () => { throw new Error('File reveal should not wait for application discovery') }
   await f.open(file, 'file-explorer')
   assert.deepEqual(f.selected, [file])
@@ -255,8 +263,11 @@ test('File Explorer selects a file without opening its contents or waiting for a
   assert.equal(f.launches.length, 0)
 })
 
-test('File Explorer opens the directory itself and reports native open errors', async () => {
+test('File Explorer opens an unregistered local directory without authorizing editors', async () => {
   const f = fixture()
+  f.state.allowed = false
+  await assert.rejects(f.open('C:\\project', 'vscode'), /outside workspace/)
+  await assert.rejects(f.open('\\\\server\\share', 'file-explorer'), /outside workspace/)
   f.state.beforeDetected = () => { throw new Error('Project directory should not wait for application discovery') }
   await f.open('C:\\project', 'file-explorer')
   assert.deepEqual(f.revealed, ['C:\\project'])
@@ -272,8 +283,12 @@ test('untrusted senders and remote engines cannot launch local apps', async () =
   await assert.rejects(f.open('C:\\project', 'vscode'), /untrusted/)
   f.state.trusted = true; f.state.mode = 'remote'
   await assert.rejects(f.open('C:\\project', 'vscode'), /远程/)
+  await assert.rejects(f.open('C:\\project', 'file-explorer'), /远程/)
   f.state.mode = 'embedded'; f.state.settingsMode = 'remote'
   await assert.rejects(f.open('C:\\project', 'vscode'), /远程/)
+  await assert.rejects(f.open('C:\\project', 'file-explorer'), /远程/)
+  assert.deepEqual(f.revealed, [])
+  assert.deepEqual(f.selected, [])
   assert.equal(f.launches.length, 0)
 })
 

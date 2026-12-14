@@ -7,6 +7,7 @@
  * File-link menus preserve session ownership for copy/save/open operations,
  * stay lazy on right-click, and are also available from the keyboard.
  * Archived text links and tree selections show the same session snapshot after rebinding.
+ * Explicit local picks are isolated from the remote workspace and close with their tabs.
  * Build first and run with the dedicated workers: 1 configuration. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
@@ -497,6 +498,97 @@ async function openFileMenu(link: Locator, keyboard = false): Promise<void> {
   await expect(fileMenu()).toHaveAttribute('data-motion-state', 'open')
   await expect(fileMenu()).toHaveCSS('opacity', '1')
 }
+
+test('远程连接不会把路径交给本机资源管理器', async () => {
+  const localFile = join(fixture, '本机文件.txt')
+  writeFileSync(localFile, 'Local file reveal fixture', 'utf8')
+  await app!.evaluate(({ shell }) => {
+    const state = globalThis as typeof globalThis & { restoreReveal?: () => void; localReveals?: string[] }
+    const reveal = shell.showItemInFolder
+    state.localReveals = []
+    shell.showItemInFolder = path => { state.localReveals!.push(path) }
+    state.restoreReveal = () => { shell.showItemInFolder = reveal }
+  })
+  try {
+    await expect(page.evaluate(path => window.aether.fs.reveal(path), localFile))
+      .rejects.toThrow('远程工作区的文件无法在本机文件资源管理器中显示')
+    expect(await app!.evaluate(() => (globalThis as typeof globalThis & { localReveals?: string[] }).localReveals)).toEqual([])
+  } finally {
+    await app!.evaluate(() => { (globalThis as typeof globalThis & { restoreReveal?: () => void }).restoreReveal?.() })
+  }
+})
+
+test('远程连接时顶部菜单只预览显式选中的本机文件，关标签即撤销', async () => {
+  await selectMenuTask(taskA)
+  await expect(work().locator('.work-workspace')).toHaveCount(0)
+  await page.reload()
+  await selectMenuTask(taskA)
+  await expect(work().locator('.work-workspace')).toHaveCount(0)
+  const name = '本机独立 #20%.md', file = join(fixture, name), sibling = join(fixture, '未选中的本机文件.txt')
+  const marker = 'LOCAL_SELECTION_ONLY', bytes = Buffer.from(`﻿# ${marker}\n\n[其他文件](./未选中的本机文件.txt)\n`)
+  writeFileSync(file, bytes)
+  writeFileSync(sibling, 'Unselected sibling')
+  await app!.evaluate(({ dialog, ipcMain }, path) => {
+    const state = globalThis as typeof globalThis & { issuedPick?: { token: string; path: string } | null; restorePick?: () => void }
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => Promise<{ token: string; path: string } | null>> })._invokeHandlers
+    const handlePick = handlers.get('fs:pick-file')
+    if (!handlePick) throw new Error('Missing production file picker')
+    const show = dialog.showOpenDialog
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+    ipcMain.removeHandler('fs:pick-file')
+    ipcMain.handle('fs:pick-file', async (event, ...args) => {
+      state.issuedPick = await handlePick(event, ...args)
+      return state.issuedPick
+    })
+    state.restorePick = () => {
+      dialog.showOpenDialog = show
+      ipcMain.removeHandler('fs:pick-file')
+      ipcMain.handle('fs:pick-file', (event, ...args) => handlePick(event, ...args))
+      state.issuedPick = null
+    }
+  }, file)
+  const label = '打开本机文件（只读预览）…'
+  const before = [contentReads.length, downloads.length, mutations.length]
+  try {
+    await expect(page.evaluate(path => window.aether.fs.readFile(path), file)).rejects.toThrow('拒绝访问工作区之外的路径')
+    if (process.platform === 'darwin') {
+      await expect.poll(() => app!.evaluate(({ Menu }, label) => Boolean(Menu.getApplicationMenu()?.items.find(item => item.label === '文件')
+        ?.submenu?.items.find(item => item.label === '工作区标签')?.submenu?.items.find(item => item.label === label && item.enabled)), label)).toBe(true)
+      await app!.evaluate(({ Menu }, label) => {
+        const item = Menu.getApplicationMenu()?.items.find(item => item.label === '文件')
+          ?.submenu?.items.find(item => item.label === '工作区标签')?.submenu?.items.find(item => item.label === label)
+        if (!item) throw new Error('Missing Open Local File menu item')
+        Reflect.apply(item.click, item, [])
+      }, label)
+    } else {
+      await page.locator('.menu-bar__menus').getByRole('button', { name: '文件', exact: true }).click()
+      await page.getByRole('menuitem', { name: '工作区标签', exact: true }).click()
+      await page.getByRole('menu', { name: '工作区标签', exact: true }).getByRole('menuitem', { name: label, exact: true }).click()
+    }
+    const preview = work().locator('.work-resource-file:visible .work-artifact-panel-v2')
+    await expect(preview).toHaveAttribute('data-file-read-status', 'current')
+    await expect(preview.getByText(marker, { exact: true })).toBeVisible()
+    await expect(preview.getByRole('link', { name: '其他文件', exact: true })).toHaveCount(0)
+    const issued = await app!.evaluate(() => (globalThis as typeof globalThis & { issuedPick?: { token: string; path: string } | null }).issuedPick)
+    expect(issued?.path).toBe(file)
+    const token = issued!.token
+    expect(await page.evaluate(async token => [...new Uint8Array(await window.aether.fs.readPickedFileBytes(token))], token)).toEqual([...bytes])
+    await expect(page.evaluate(path => window.aether.fs.readPickedFile(path), sibling)).rejects.toThrow('本机文件引用已失效')
+    await expect(page.evaluate(path => window.aether.fs.readExternalFile(path), sibling)).rejects.toThrow('远端引擎不能读取本机恢复文件')
+    await expect(page.evaluate(path => window.aether.fs.readFile(path), file)).rejects.toThrow('拒绝访问工作区之外的路径')
+    await expect(page.evaluate(path => window.aether.fs.writeFile(path, 'should not write'), file)).rejects.toThrow('拒绝访问工作区之外的路径')
+    expect(readFileSync(file)).toEqual(bytes)
+    const tab = work().getByRole('tab', { name, exact: true })
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await tab.press('Delete')
+    await expect(tab).toHaveCount(0)
+    await expect(work().getByRole('tabpanel', { name: '工作区首页', exact: true })).toBeVisible()
+    await expect(page.evaluate(token => window.aether.fs.readPickedFile(token), token)).rejects.toThrow('本机文件引用已失效')
+    expect([contentReads.length, downloads.length, mutations.length]).toEqual(before)
+  } finally {
+    await app!.evaluate(() => { (globalThis as typeof globalThis & { restorePick?: () => void }).restorePick?.() })
+  }
+})
 
 test('正文文件右键菜单：按需操作、键盘入口及外链边界', async ({}, info) => {
   await selectMenuTask(taskA)

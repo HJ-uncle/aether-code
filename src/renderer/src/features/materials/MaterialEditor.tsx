@@ -375,6 +375,7 @@ export function MaterialEditor({ original, seed, scope, target, cards, onSaved, 
     </div>
 
     <div className="material-pane-footer">
+      {!original && <p className="material-hint">保存到共享素材库后，同一客户端、引擎与账号下的其他会话也可选用。</p>}
       {busy && <div className="material-banner" role="status"><span>{busy}</span></div>}
       {error && <div className="material-error-bar" role="alert"><span className="material-error">{error}</span>{seed && !card.images.length && <button type="button" className="btn btn--sm" onClick={() => setSeedAttempt(n => n + 1)}>重试读取画布原图</button>}</div>}
       <div className="material-footer-actions material-footer-actions--end">

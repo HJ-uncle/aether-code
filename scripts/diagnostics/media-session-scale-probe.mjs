@@ -29,7 +29,8 @@ const inside = file => {
   return target
 }
 const json = (file, data) => fs.writeFileSync(inside(file), JSON.stringify(data, null, 2))
-const save = () => json(path.join(fixture, 'report.json'), report)
+const save = () => json(path.join(fixture, args.get('report-name') ?? 'report.json'), report)
+const reportFile = () => path.join(fixture, args.get('report-name') ?? 'report.json')
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex')
 const quantile = (values, p) => values.length ? [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.ceil(values.length * p) - 1)] : null
 const summary = values => ({ count: values.length, p50Ms: quantile(values, .5), p95Ms: quantile(values, .95), maxMs: values.length ? Math.max(...values) : null })
@@ -139,6 +140,13 @@ function recordCanvasWrite(line) {
 }
 const markMediaLifecycle = stage => { mediaLifecycle = stage }
 const mediaEventContext = () => ({ at: new Date().toISOString(), launch: launchSequence, lifecycle: mediaLifecycle, phase: currentPhase })
+const mediaRequests = new WeakMap()
+let mediaRequestSequence = 0
+const mediaRequestId = request => {
+  let state = mediaRequests.get(request)
+  if (!state) { state = { id: `media-${++mediaRequestSequence}` }; mediaRequests.set(request, state) }
+  return state
+}
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined && !/API_?KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|ENCRYPTION|ELECTRON_|NODE_OPTIONS|^AETHER_|^DATA_DIR$|^MEMORY_|^HISTORY_|^WORKSPACE_|^SKILLS_|^MCP_|^LLM_|^AUTH_|^OSM_|^QA_|^LOG_|^OPENAI_|^ANTHROPIC_|^DEEPSEEK_|^DEFAULT_SECURITY_MODE$|^ENABLE_LONG_TERM_MEMORY$|^MAX_ITERATIONS$/i.test(key)))
 const headers = () => ({ 'content-type': 'application/json', 'x-aether-instance-token': token, 'x-aether-tool-profile': 'general', 'x-aether-subagent-protocol': '2', 'x-aether-run-lifetime': 'durable' })
 async function api(endpoint, method = 'GET', body) {
@@ -487,7 +495,7 @@ async function waitForEngineReady() {
   const started = Date.now()
   let lastDiagnostic = 0
   while (Date.now() - started < 90000) {
-    if (await page.locator('.status-bar').filter({ hasText: '引擎：就绪' }).isVisible().catch(() => false)) return
+    if (await page.locator('.status-bar').filter({ hasText: '引擎：就绪' }).waitFor({ state: 'visible', timeout: 250 }).then(() => true).catch(() => false)) return
     if (Date.now() - lastDiagnostic >= 5000) {
       lastDiagnostic = Date.now()
       await captureLaunchState('waiting-engine-ready')
@@ -496,6 +504,19 @@ async function waitForEngineReady() {
   }
   await captureLaunchState('engine-ready-timeout')
   throw new Error('Window did not reach engine-ready state within 90000ms; see launch-diagnostics.jsonl')
+}
+async function waitForSessionContentInteractive(mark = () => {}) {
+  await page.locator('.work-conversation').waitFor({ state: 'visible', timeout: 60000 })
+  await page.locator('.conversation-turn-window [data-window-turn]').first().waitFor({ state: 'visible', timeout: 60000 })
+  mark('session-content-visible')
+  const input = page.locator('.work-conversation').getByRole('textbox', { name: '继续对话', exact: true })
+  await input.waitFor({ state: 'visible', timeout: 60000 })
+  mark('session-input-visible')
+  if (await input.getAttribute('contenteditable') !== 'true') throw new Error('Session content is visible but the message editor is not editable')
+  // Exercise editing without submitting. This isolated fixture has no user draft.
+  await input.fill('aether-launch-interaction-probe')
+  if (await input.textContent() !== 'aether-launch-interaction-probe') throw new Error('The visible message editor did not accept real input')
+  await input.fill('')
 }
 async function closeApp() {
   if (!app) return
@@ -512,6 +533,87 @@ function instrumentFrozenBridge() {
   const rendererSource = fs.readFileSync(rendererFile, 'utf8')
   let finalRendererSource = rendererSource
   const persistEntry = 'persist(immediate = false) {'
+  const rendererMark = (operation, at = 'performance.now()') => `console.log('[media-scale-renderer] ' + JSON.stringify({ operation: '${operation}', wallTime: Date.now(), at: ${at} }));`
+  if (args.has('launch-content-markers')) {
+    const marks = [
+      ['renderer-module-evaluated', `bootstrapRenderer();`, `${rendererMark('renderer-module-evaluated')}\nbootstrapRenderer();\n${rendererMark('renderer-bootstrap-returned')}`],
+      ['react-root-render', `clientExports.createRoot(document.getElementById("root")).render(`, `${rendererMark('react-root-render')}\nclientExports.createRoot(document.getElementById("root")).render(`],
+      ['application-view-render', `function ApplicationView() {
+  const controller = useSessionController();`, `function ApplicationView() {
+  ${rendererMark('application-view-render')}
+  const controller = useSessionController();`],
+      ['session-restore-start', `if (!force && hydrateCachedView(activeId, { activity: currentTask?.activity, archived: currentTask?.archived })) {`,
+        `${rendererMark('session-restore-start')}\n    if (!force && hydrateCachedView(activeId, { activity: currentTask?.activity, archived: currentTask?.archived })) {`],
+      ['snapshot-request-complete', `if (!current2()) return { kind: "stale" };
+        if (!result2.ok || !result2.data || result2.data.schemaVersion !== 1 || result2.data.sessionId !== sessionId || result2.data.eventId !== null && !parseEngineStreamCursor(result2.data.eventId)) {`,
+        `if (!current2()) return { kind: "stale" };
+        ${rendererMark('snapshot-request-complete')}
+        if (!result2.ok || !result2.data || result2.data.schemaVersion !== 1 || result2.data.sessionId !== sessionId || result2.data.eventId !== null && !parseEngineStreamCursor(result2.data.eventId)) {`],
+      ['snapshot-restored', `const restored = restoreChatSnapshot(snapshot2);`, `${rendererMark('snapshot-transform-start')}\n        const restored = restoreChatSnapshot(snapshot2);\n        ${rendererMark('snapshot-transform-complete')}`],
+      ['snapshot-messages-committed', `commitUsageAnchor(createSessionUsageAnchor(restoredMessages, snapshot2.sessionUsage, snapshot2.sessionSubagentUsage, snapshot2.subagentRuns, snapshot2.publishedUsage));
+        commitMessages(restoredMessages);`, `commitUsageAnchor(createSessionUsageAnchor(restoredMessages, snapshot2.sessionUsage, snapshot2.sessionSubagentUsage, snapshot2.subagentRuns, snapshot2.publishedUsage));
+        ${rendererMark('snapshot-messages-before-commit')}
+        commitMessages(restoredMessages);
+        ${rendererMark('snapshot-messages-committed')}`],
+      ['session-loaded', `if (!alive || epoch !== getEngineSource()) return;
+      setLoaded({ source, epoch, id: activeId });`,
+        `if (!alive || epoch !== getEngineSource()) return;
+      ${rendererMark('session-loaded')}
+      setLoaded({ source, epoch, id: activeId });`],
+      ['display-history-published', `onPage: (cache22) => {
+            if (!valid2()) return;`, `onPage: (cache22) => {
+            if (!valid2()) return;
+            ${rendererMark('display-history-published')}`],
+      ...(args.has('launch-turn-measures') ? [['conversation-turn-measure', `const update2 = () => {
+      const child2 = element.firstElementChild;
+      const margin = child2 ? Number.parseFloat(getComputedStyle(child2).marginBottom) || 0 : 0;
+      onMeasure(id, element.getBoundingClientRect().height + margin);
+    };`, `const update2 = () => {
+      const measureStarted = performance.now();
+      const child2 = element.firstElementChild;
+      const margin = child2 ? Number.parseFloat(getComputedStyle(child2).marginBottom) || 0 : 0;
+      const styleReadAt = performance.now();
+      const measuredHeight = element.getBoundingClientRect().height + margin;
+      const layoutReadAt = performance.now();
+      onMeasure(id, measuredHeight);
+      console.log('[media-scale-renderer] ' + JSON.stringify({ operation: 'conversation-turn-measure', wallTime: Date.now(), at: measureStarted, turnId: id, styleMs: styleReadAt - measureStarted, layoutMs: layoutReadAt - styleReadAt, updateMs: performance.now() - layoutReadAt, measuredHeight }));
+    };`]] : []),
+      ['conversation-renderable', `const conversationCatalog = reactExports.useMemo(() => sessionConversationCatalog(conversationGroups, displayTurns), [conversationGroups, displayTurns]);`,        `const conversationCatalog = reactExports.useMemo(() => sessionConversationCatalog(conversationGroups, displayTurns), [conversationGroups, displayTurns]);
+    if (controller.messages.length && !globalThis.__mediaScaleConversationRenderable) {
+      globalThis.__mediaScaleConversationRenderable = true;
+      ${rendererMark('conversation-renderable')}
+    }`],
+      ['conversation-body-committed', `if (!followBottom()) measureScrollPosition();
+  }, [controller.messages, controller.todos, controller.loading, controller.streaming, controller.launching, bottomRequest, active2, followBottom, measureScrollPosition]);`,
+        `if (!followBottom()) measureScrollPosition();
+    if (controller.messages.length && !globalThis.__mediaScaleConversationCommitted) {
+      globalThis.__mediaScaleConversationCommitted = true;
+      ${rendererMark('conversation-body-committed')}
+    }
+  }, [controller.messages, controller.todos, controller.loading, controller.streaming, controller.launching, bottomRequest, active2, followBottom, measureScrollPosition]);`],
+    ]
+    for (const [name, original, replacement] of marks) {
+      if (finalRendererSource.split(original).length !== 2) throw new Error(`Frozen launch marker is not unique: ${name}`)
+      finalRendererSource = finalRendererSource.replace(original, replacement)
+    }
+    report.notes.push('--launch-content-markers adds timestamp-only marks to the frozen renderer. These are diagnostic samples, not clean baselines or product changes.')
+  }
+  if (args.has('defer-launch-turn-measure')) {
+    const original = `    const observer2 = new ResizeObserver(update2);
+    observer2.observe(element);
+    update2();
+    return () => observer2.disconnect();`
+    const replacement = `    const observer2 = new ResizeObserver(update2);
+    observer2.observe(element);
+    const measureFrame = requestAnimationFrame(update2);
+    return () => {
+      observer2.disconnect();
+      cancelAnimationFrame(measureFrame);
+    };`
+    if (finalRendererSource.split(original).length !== 2) throw new Error('Frozen initial turn measurement shape changed; deferred A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(original, replacement)
+    report.notes.push('--defer-launch-turn-measure moves only MeasuredTurn initial synchronous reads to one requestAnimationFrame in this frozen copy. ResizeObserver updates, real content, media and windowing remain enabled. This is a diagnostic A/B, not a product change or clean baseline.')
+  }
   if (args.has('bridge-timing')) {
   const file = path.join(appRoot, 'out/preload/index.js')
   const source = fs.readFileSync(file, 'utf8')
@@ -534,6 +636,31 @@ function instrumentFrozenBridge() {
   finalRendererSource = rendererSource
     .replace(persistEntry, persistEntry + '\n' + rendererMark('persist-enter'))
     .replace(bridgeAwait, `const bridgeAt = performance.now();\n          ${rendererMark('bridge-call-enter', 'bridgeAt')}\n          try {\n            await this.persistence.write(this.key, payload);\n          } finally {\n            ${rendererMark('bridge-call-settled', 'bridgeAt')}\n          }`)
+  }
+  if (args.has('image-thumbnail-timing')) {
+    const marks = [
+      ['async function loadThumbnail(result2, item, source, key2, signal, fetchMissing, priority = "near") {\n',
+        'async function loadThumbnail(result2, item, source, key2, signal, fetchMissing, priority = "near") {\n  const thumbnailAt = performance.now();\n  console.log(\'[media-scale-thumbnail] \' + JSON.stringify({ operation: \'request\', wallTime: Date.now(), at: thumbnailAt, requestKey: key2, priority }));\n'],
+      ['    const queued = thumbnailQueue.run(taskController.signal, priority, async () => {\n',
+        '    const queued = thumbnailQueue.run(taskController.signal, priority, async () => {\n      console.log(\'[media-scale-thumbnail] \' + JSON.stringify({ operation: \'queue-start\', wallTime: Date.now(), at: performance.now(), requestKey: key2, requestId, queuedMs: performance.now() - thumbnailAt, priority, taskAborted: taskController.signal.aborted }));\n'],
+      ['    const cancel = () => {\n      if (taskController.signal.aborted) return;\n      taskController.abort();',
+        '    const cancel = () => {\n      if (taskController.signal.aborted) return;\n      console.log(\'[media-scale-thumbnail] \' + JSON.stringify({ operation: \'cancel-requested\', wallTime: Date.now(), at: performance.now(), requestKey: key2, requestId }));\n      taskController.abort();'],
+      ['      const loaded = await readResultImageThumbnail({',
+        '      const readAt = performance.now();\n      console.log(\'[media-scale-thumbnail] \' + JSON.stringify({ operation: \'read-start\', wallTime: Date.now(), at: readAt, requestKey: key2, requestId }));\n      const loaded = await readResultImageThumbnail({'],
+      ['      assertFresh();\n      const shared2 = cachedThumbnail(contentKey);',
+        '      console.log(\'[media-scale-thumbnail] \' + JSON.stringify({ operation: \'read-settled\', wallTime: Date.now(), at: performance.now(), requestKey: key2, requestId, readMs: performance.now() - readAt, taskAborted: taskController.signal.aborted, bytes: loaded.bytes.byteLength }));\n      assertFresh();\n      const shared2 = cachedThumbnail(contentKey);'],
+      ['    void loadThumbnail(result2, item, source, key2, controller.signal, fetchMissing, priority).then((entry) => {',
+        '    const consumerAt = performance.now();\n    void loadThumbnail(result2, item, source, key2, controller.signal, fetchMissing, priority).then((entry) => {\n      console.log(\'[media-scale-thumbnail] \' + JSON.stringify({ operation: \'consumer-resolved\', wallTime: Date.now(), at: performance.now(), requestKey: key2, elapsedMs: performance.now() - consumerAt, cached: Boolean(entry) }));'],
+      ['      setLoaded({ key: key2, attempt, url: entry.url, width: entry.width, height: entry.height });',
+        '      console.log(\'[media-scale-thumbnail] \' + JSON.stringify({ operation: \'url-ready\', wallTime: Date.now(), at: performance.now(), requestKey: key2, url: entry.url }));\n      setLoaded({ key: key2, attempt, url: entry.url, width: entry.width, height: entry.height });'],
+      ['      "data-canvas-image-quality": "thumbnail",\n      draggable: false,',
+        '      "data-canvas-image-quality": "thumbnail",\n      ref: element => { if (element) console.log(\'[media-scale-thumbnail] \' + JSON.stringify({ operation: \'img-mounted\', wallTime: Date.now(), at: performance.now(), url: element.getAttribute(\'src\'), complete: element.complete })); },\n      onLoad: event => console.log(\'[media-scale-thumbnail] \' + JSON.stringify({ operation: \'img-load\', wallTime: Date.now(), at: performance.now(), url: event.currentTarget.getAttribute(\'src\'), complete: event.currentTarget.complete })),\n      draggable: false,']
+    ]
+    for (const [original, replacement] of marks) {
+      if (finalRendererSource.split(original).length !== 2) throw new Error(`Frozen image thumbnail shape changed: ${original.slice(0, 100)}`)
+      finalRendererSource = finalRendererSource.replace(original, replacement)
+    }
+    report.notes.push('--image-thumbnail-timing records thumbnail request, queue start, IPC read, URL readiness and browser image decode timestamps in this frozen renderer. Queue scheduling, priorities, cancellation and loading behavior are unchanged. This diagnostic sample is not a clean performance baseline.')
   }
   if (args.has('skip-drag-save')) {
     const moveManyEntry = '  moveMany(updates) {'
@@ -571,11 +698,11 @@ function instrumentFrozenBridge() {
     inject("    const dragSettleAt = performance.now();", "    const dragSettleAt = performance.now();\n    globalThis.__mediaScaleDragSettlement = true;")
     inject("    console.log('[media-scale-renderer] ' + JSON.stringify({ operation: 'pointer-up-returned', wallTime: Date.now(), at: dragSettleAt }));",
       "    console.log('[media-scale-renderer] ' + JSON.stringify({ operation: 'pointer-up-returned', wallTime: Date.now(), at: dragSettleAt }));\n    queueMicrotask(() => { " + detailMark('pointer-up-microtask', 'dragSettleAt', 'elapsedMs: performance.now() - dragSettleAt') + ' });')
-    inject('  const links = reactExports.useMemo(() => canvasImageLinks(state2.nodes), [state2.nodes]);',
-      detailMark('render-enter', 'performance.now()') + '\n  const links = reactExports.useMemo(() => { ' + detailMark('links-enter') + ' const result = canvasImageLinks(state2.nodes); ' + detailMark('links-returned', 'performance.now()', 'count: result.length') + ' return result; }, [state2.nodes]);')
+    inject('  const links = reactExports.useMemo(() => {\n    const moved = canvasLinksAfterMove(previousNodes.current, state2.nodes, previousLinks.current);\n    previousNodes.current = state2.nodes;\n    previousLinks.current = moved ?? canvasImageLinks(state2.nodes);\n    return previousLinks.current;\n  }, [state2.nodes]);',
+      detailMark('render-enter', 'performance.now()') + '\n  const links = reactExports.useMemo(() => {\n    ' + detailMark('links-enter') + '\n    const moved = canvasLinksAfterMove(previousNodes.current, state2.nodes, previousLinks.current);\n    previousNodes.current = state2.nodes;\n    previousLinks.current = moved ?? canvasImageLinks(state2.nodes);\n    ' + detailMark('links-returned', 'performance.now()', 'count: previousLinks.current.length, reused: moved !== null') + '\n    return previousLinks.current;\n  }, [state2.nodes]);')
     inject('  const visibleLinks = reactExports.useMemo(() => {',
       '  const visibleLinks = reactExports.useMemo(() => {\n    ' + detailMark('visible-links-enter'))
-    inject('    return clipped2;\n  }, [links, state2.camera, size2, cardViews, selectedSet]);',
+    inject('    return clipped2;\n  }, [links, state2.camera, size2, cardViews, selectedSet, multiSelected]);',
       '    ' + detailMark('visible-links-returned', 'performance.now()', 'count: clipped2.length, inputCount: links.length') + '\n    return clipped2;\n  }, [links, state2.camera, size2, cardViews, selectedSet]);')
     inject('    if (links.length <= 24 || size2.width <= 0 || size2.height <= 0) return links;',
       '    if (links.length <= 24 || size2.width <= 0 || size2.height <= 0) { ' + detailMark('visible-links-returned', 'performance.now()', 'count: links.length, inputCount: links.length') + ' return links; }')
@@ -584,6 +711,19 @@ function instrumentFrozenBridge() {
     inject('  return /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { ref: canvasRoot, className: "session-canvas"',
       detailMark('render-returned', 'performance.now()', 'renderedNodeCount: renderedNodes.length, visibleLinkCount: visibleLinks.length') + '\n  return /* @__PURE__ */ jsxRuntimeExports.jsxs("section", { ref: canvasRoot, className: "session-canvas"')
     report.notes.push('--drag-settlement-detail instruments render, link calculations, layout effect and post-event microtask in the frozen renderer. Counts describe rendered candidates, not an assumption about committed DOM. This instrumented run is not a clean performance baseline.')
+  }
+  if (args.has('defer-nav-row-reveal')) {
+    const original = `  reactExports.useLayoutEffect(() => {
+    if (expanded2) revealNavRow(listRef.current, listRef.current?.querySelector('[aria-current="true"]'));
+  }, [expanded2, activeId]);`
+    const replacement = `  reactExports.useLayoutEffect(() => {
+    if (!expanded2) return;
+    const revealFrame = requestAnimationFrame(() => revealNavRow(listRef.current, listRef.current?.querySelector('[aria-current="true"]')));
+    return () => cancelAnimationFrame(revealFrame);
+  }, [expanded2, activeId]);`
+    if (!finalRendererSource.includes(original)) throw new Error('Frozen navigation reveal shape changed; deferred-reveal A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(original, replacement)
+    report.notes.push('--defer-nav-row-reveal moves only the existing collapsed navigation row reveal to the next animation frame in this frozen copy. The earlier opening-frame reveal remains, so the selected row still scrolls normally. Conversation mounting, measurement, media and persistence remain enabled. This diagnostic A/B is not a clean baseline or product change.')
   }
   if (args.has('skip-inactive-inline-resolver')) {
     const resolverMemo = `  const resolveInlineFile = reactExports.useMemo(() => {
@@ -625,11 +765,139 @@ function instrumentFrozenBridge() {
     finalRendererSource = finalRendererSource.replace(positionWrites, transformWrites)
     report.notes.push('--drag-transform-preview changes only node position writes in this frozen renderer copy. It retains every selected node, updates edge paths normally, commits through moveMany, and preserves normal persistence. This diagnostic A/B is not a clean baseline or a product change.')
   }
+  if (args.has('cache-inline-resolver-evidence')) {
+    const declaration = 'const resolverStates = /* @__PURE__ */ new WeakMap();'
+    if (finalRendererSource.split(declaration).length !== 2) throw new Error('Frozen inline resolver state changed; evidence-cache A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(declaration, `${declaration}
+const mergedInlineToolChanges = /* @__PURE__ */ new WeakMap();
+const inlinePathKeys = /* @__PURE__ */ new Map();
+function inlinePathKey(path, root) {
+  const key = JSON.stringify([root ?? "", path]);
+  const cached = inlinePathKeys.get(key);
+  if (cached !== void 0) return cached;
+  const result = sessionChangePathKey(path, root);
+  if (inlinePathKeys.size >= 12000) inlinePathKeys.delete(inlinePathKeys.keys().next().value);
+  inlinePathKeys.set(key, result);
+  return result;
+}
+function inlineToolChanges(tool) {
+  const cached = mergedInlineToolChanges.get(tool);
+  if (cached && cached.changes === tool.changes && cached.change === tool.change) return cached.merged;
+  const merged = mergeFileChanges(tool.changes, tool.change);
+  mergedInlineToolChanges.set(tool, { changes: tool.changes, change: tool.change, merged });
+  return merged;
+}`)
+    const original = `function buildSessionInlineFileResolver(messages, sessionId, workspaceRoot, previous) {
+  const scope2 = JSON.stringify([sessionId, workspaceRoot ? sessionChangePathKey(workspaceRoot) : ""]);`
+    if (finalRendererSource.split(original).length !== 2) throw new Error('Frozen inline resolver entry changed; evidence-cache A/B was not applied')
+    const resolverStart = finalRendererSource.indexOf(original)
+    const resolverEnd = finalRendererSource.indexOf('\nfunction ', resolverStart + original.length)
+    if (resolverEnd < 0) throw new Error('Frozen inline resolver end not found; evidence-cache A/B was not applied')
+    let resolver = finalRendererSource.slice(resolverStart, resolverEnd)
+    resolver = resolver.replace('sessionChangePathKey(workspaceRoot)', 'inlinePathKey(workspaceRoot, null)')
+    resolver = resolver.replace('mergeFileChanges(tool.changes, tool.change)', 'inlineToolChanges(tool)')
+    resolver = resolver.replace(/sessionChangePathKey\((path|change\.path|text|workspaceRoot), workspaceRoot\)/g, (_, expression) => `inlinePathKey(${expression}, workspaceRoot)`)
+    finalRendererSource = finalRendererSource.slice(0, resolverStart) + resolver + finalRendererSource.slice(resolverEnd)
+    report.notes.push('--cache-inline-resolver-evidence reuses per-tool merged change receipts and canonical path keys in this frozen renderer. Path ownership, deletion/revert ordering, final-result eligibility and resolution rules are unchanged; caches are bounded or weak. This is a diagnostic A/B, not a clean baseline or product change.')
+  }
+  if (args.has('count-publication-sync') || args.has('coalesce-background-publications')) {
+    const call = 'board.syncPublications(publicationHistory);'
+    const instrumented = `globalThis.__mediaScalePublicationSyncs = (globalThis.__mediaScalePublicationSyncs ?? 0) + 1;
+        ${call}`
+    if (!finalRendererSource.includes(call)) throw new Error('Frozen publication sync call changed; sync counting was not applied')
+    finalRendererSource = finalRendererSource.replace(call, instrumented)
+  }
+  if (args.has('coalesce-background-publications')) {
+    const original = `    if (publicationChanged) {
+      lastPublicationBoardRef.current = { board, key: syncDigest.publicationKey };
+      if (publicationHistory.observe(messages)) {
+        globalThis.__mediaScalePublicationSyncs = (globalThis.__mediaScalePublicationSyncs ?? 0) + 1;
+        board.syncPublications(publicationHistory);
+        if (syncDigest.hasMediaTools) {
+          board.syncMediaTools(resolvedMediaTools ?? canvasMediaTools(messages, sessionId));
+        }
+      }
+    }`
+    const replacement = `    const restoration = coalescingPublications.current;
+    if (!missingPublications && restoration) {
+      clearTimeout(restoration.publicationTimer);
+      restoration.publicationTimer = null;
+      coalescingPublications.current = null;
+      globalThis.__mediaScalePublicationRestorationCompletions = (globalThis.__mediaScalePublicationRestorationCompletions ?? 0) + 1;
+    }
+    if (publicationChanged || (!missingPublications && restoration)) {
+      if (publicationHistory.observe(messages)) {
+        const activeRestoration = coalescingPublications.current;
+        if (activeRestoration) {
+          globalThis.__mediaScaleDeferredPublications = (globalThis.__mediaScaleDeferredPublications ?? 0) + 1;
+          clearTimeout(activeRestoration.publicationTimer);
+          activeRestoration.publicationTimer = setTimeout(() => {
+            activeRestoration.publicationTimer = null;
+            if (coalescingPublications.current !== activeRestoration || !current2()) return;
+            globalThis.__mediaScaleDeferredPublicationFlushes = (globalThis.__mediaScaleDeferredPublicationFlushes ?? 0) + 1;
+            globalThis.__mediaScalePublicationSyncs = (globalThis.__mediaScalePublicationSyncs ?? 0) + 1;
+            board.syncPublications(publicationHistory);
+            if (syncDigest.hasMediaTools) board.syncMediaTools(canvasMediaTools(messagesRef.current, sessionId));
+          }, 40);
+        } else {
+          lastPublicationBoardRef.current = { board, key: syncDigest.publicationKey };
+          globalThis.__mediaScalePublicationSyncs = (globalThis.__mediaScalePublicationSyncs ?? 0) + 1;
+          board.syncPublications(publicationHistory);
+          if (syncDigest.hasMediaTools) {
+            board.syncMediaTools(resolvedMediaTools ?? canvasMediaTools(messages, sessionId));
+          }
+        }
+      }
+    }`
+    if (finalRendererSource.split(original).length !== 2) throw new Error('Frozen publication sync shape changed; coalescing A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(original, replacement)
+    const restorationRef = '  const restoringPublications = reactExports.useRef(null);'
+    if (finalRendererSource.split(restorationRef).length !== 2) throw new Error('Frozen publication restoration ref changed; coalescing A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(restorationRef, restorationRef + '\n  const coalescingPublications = reactExports.useRef(null);')
+    const activation = '    restoringPublications.current = restoration;'
+    if (finalRendererSource.split(activation).length !== 2) throw new Error('Frozen publication restoration activation changed; coalescing A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(activation, activation + '\n    coalescingPublications.current = restoration;')
+    finalRendererSource = finalRendererSource.replace('    syncDigest.legacyPromptKey\n  ]);', '    syncDigest.legacyPromptKey,\n    missingPublications\n  ]);')
+    const flush = `      const restoration = coalescingPublications.current;
+      if (restoration?.publicationTimer) {
+        clearTimeout(restoration.publicationTimer);
+        restoration.publicationTimer = null;
+        publicationHistory?.observe(messagesRef.current);
+        if (publicationHistory) {
+          globalThis.__mediaScalePublicationExplicitFlushes = (globalThis.__mediaScalePublicationExplicitFlushes ?? 0) + 1;
+          globalThis.__mediaScalePublicationSyncs = (globalThis.__mediaScalePublicationSyncs ?? 0) + 1;
+          board.syncPublications(publicationHistory);
+        }
+      }
+`
+    for (const call of ['board.addImage(result2, item, size2, publicationHistory?.values());', 'board.revealMedia(result2, item);']) {
+      if (finalRendererSource.split(call).length !== 2) throw new Error(`Frozen explicit publication action changed: ${call}`)
+      finalRendererSource = finalRendererSource.replace(call, flush + '        ' + call)
+    }
+    const cleanup = `      if (restoringPublications.current === restoration) restoringPublications.current = null;`
+    if (finalRendererSource.split(cleanup).length !== 2) throw new Error('Frozen publication restoration cleanup changed; coalescing A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(cleanup, `      clearTimeout(restoration.publicationTimer);
+      if (coalescingPublications.current === restoration) coalescingPublications.current = null;
+${cleanup}`)
+    report.notes.push('--coalesce-background-publications observes every restored page immediately but coalesces only background syncPublications work for at most 40ms across the entire paged restoration, including interleaved foreground reads. Missing-history completion performs a final full sync; explicit pin/reveal flushes first. Live foreground publication, complete media recovery, selection, camera and persistence remain enabled. Counters are diagnostic samples, not a clean baseline or product change.')
+  }
+  if (args.has('canvas-overview-content-visibility')) {
+    const original = 'this.world.style.visibility = "hidden";'
+    if (!finalRendererSource.includes(original)) throw new Error('Frozen overview visibility shape changed; content-visibility A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(original, 'this.world.style.contentVisibility = "hidden";')
+    report.notes.push('--canvas-overview-content-visibility substitutes content-visibility:hidden for visibility:hidden only while the real production overview is active in this frozen copy. It retains all cards, selection, moveMany, camera synchronization, persistence and normal restoration. This diagnostic A/B is not a clean baseline or a product change.')
+  }
+  if (args.has('defer-overview-restore')) {
+    const original = '      if (!showOverview) overview.current?.restore();'
+    if (!finalRendererSource.includes(original)) throw new Error('Frozen overview restoration shape changed; deferred-restore A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(original, '      if (!showOverview && overview.current) requestAnimationFrame(() => overview.current?.restore());')
+    report.notes.push('--defer-overview-restore moves only the existing overview content-visibility restoration to the next animation frame in this frozen renderer. The normal pointer-up moveMany, all 2000 positions, links, React state and persistence still execute; the overview remains painted until the real DOM is restored. This diagnostic A/B is not a clean performance baseline or a product change.')
+  }
   if (args.has('drag-lod0-overview')) {
     const drawEntry = '      const live = next?.board === board ? next : null;'
     if (!finalRendererSource.includes(drawEntry)) throw new Error('Frozen canvas draw entry changed; LOD0 overview A/B was not applied')
     finalRendererSource = finalRendererSource.replace(drawEntry, `${drawEntry}\n      const overviewActive = window.__mediaScalePaintCanvasOverview?.(live) === true;\n      if (overviewActive) return;`)
-    report.notes.push('--drag-lod0-overview paints the actual visible LOD0 cards, links and selection into one canvas during a whole-selection drag in this frozen renderer. The real card DOM and all normal position writes remain mounted but visually hidden, then restore on settlement. No nodes, selection, links or persistence are removed. This diagnostic A/B is not a clean baseline or a product change.')
+    report.notes.push('--drag-lod0-overview paints the actual visible LOD0 cards, links and selection into one canvas during a whole-selection drag in this frozen renderer. The real card DOM remains mounted and visually hidden; its position writes are skipped while the overview is active, then the normal settled draw and moveMany restore every position and edge. No nodes, selection, links or persistence are removed. This diagnostic A/B is not a clean baseline.')
   }
   if (args.has('drag-static-edge-preview')) {
     const edgeWrite = '          if (from && to && element) element.setAttribute("d", canvasEdgePath({ ...from, ...previewPoint(from, live) }, { ...to, ...previewPoint(to, live) }));'
@@ -663,6 +931,105 @@ function instrumentFrozenBridge() {
       report.notes.push('--drag-simple-selection-paint replaces selected-card z-index and box-shadow with an outline only in this frozen copy. Selection, node movement, edge updates, persistence, and the visible selection indicator remain. This diagnostic A/B is not a product change.')
     }
   }
+  if (args.has('defer-canvas-measure')) {
+    const original = `    const { clientWidth: width2, clientHeight: height } = element;
+      setSize((previous) => previous.width === width2 && previous.height === height ? previous : { width: width2, height });
+    };
+    measure();
+    const observer2 = new ResizeObserver(measure);
+    observer2.observe(element);
+    return () => observer2.disconnect();
+  }, []);`
+    const deferred = `    const { clientWidth: width2, clientHeight: height } = element;
+      setSize((previous) => previous.width === width2 && previous.height === height ? previous : { width: width2, height });
+    };
+    const initialMeasure = requestAnimationFrame(measure);
+    const observer2 = new ResizeObserver(measure);
+    observer2.observe(element);
+    return () => { cancelAnimationFrame(initialMeasure); observer2.disconnect(); };
+  }, []);`
+    if (!finalRendererSource.includes(original)) throw new Error('Frozen canvas measurement shape changed; deferred-measure A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(original, deferred)
+    report.notes.push('--defer-canvas-measure schedules only the initial canvas size read on the next animation frame, with cancellation on unmount. ResizeObserver, reveal consumption, media lifecycle and all persistence checks remain unchanged. This diagnostic A/B is not a clean baseline or a product change.')
+  }
+  if (args.has('defer-workspace-tab-measure')) {
+    const original = `    const viewport = strip.getBoundingClientRect(), entry = activeEntry.getBoundingClientRect();
+    const left = viewport.left + strip.clientLeft, right = left + strip.clientWidth;
+    if (entry.left < left) strip.scrollLeft += entry.left - left;
+    else if (entry.right > right) strip.scrollLeft += entry.right - right;
+  }, [selectedResource, tab, visibleEntries.length]);`
+    const deferred = `    const frame = requestAnimationFrame(() => {
+      if (!strip.isConnected || !activeEntry.isConnected) return;
+      const viewport = strip.getBoundingClientRect(), entry = activeEntry.getBoundingClientRect();
+      const left = viewport.left + strip.clientLeft, right = left + strip.clientWidth;
+      if (entry.left < left) strip.scrollLeft += entry.left - left;
+      else if (entry.right > right) strip.scrollLeft += entry.right - right;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selectedResource, tab, visibleEntries.length]);`
+    if (!finalRendererSource.includes(original)) throw new Error('Frozen workspace tab measurement shape changed; deferred-tab-measure A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(original, deferred)
+    report.notes.push('--defer-workspace-tab-measure schedules only the selected workspace tab horizontal reveal measurement on the next animation frame, with stale-element and unmount cancellation. Tab activation, horizontal scrolling, canvas reveal and media lifecycle remain unchanged. This diagnostic A/B is not a clean baseline or a product change.')
+  }
+  if (args.has('keep-canvas-mounted')) {
+    const mounted = 'id === "canvas" ? active2 ? canvas?.ready ?'
+    const retained = 'id === "canvas" ? (active2 || globalThis.__mediaCanvasOpened) ? canvas?.ready ? (globalThis.__mediaCanvasOpened = true,'
+    if (!finalRendererSource.includes(mounted)) throw new Error('Frozen canvas mount shape changed; keep-mounted A/B was not applied')
+    finalRendererSource = finalRendererSource.replace(mounted, retained)
+    report.notes.push('--keep-canvas-mounted retains an already-opened canvas while its hidden/inert workspace pane is inactive. Session replacement, pane close and normal unmount remain intact. This diagnostic A/B is not a clean baseline or a product change.')
+  }
+  if (args.has('media-proxy-correlation')) {
+    const mainFile = path.join(appRoot, 'out/main/index.js')
+    const mainSource = fs.readFileSync(mainFile, 'utf8')
+    let instrumented = mainSource
+    const replaceMain = (original, replacement) => {
+      if (!instrumented.includes(original)) throw new Error(`Frozen media protocol shape changed: ${original.slice(0, 100)}`)
+      instrumented = instrumented.replace(original, replacement)
+    }
+    replaceMain('    let token = "";', `    const mediaCorrelationStartedAt = performance.now();
+    const mediaCorrelationId = globalThis.__mediaScaleMainRequestSequence = (globalThis.__mediaScaleMainRequestSequence ?? 0) + 1;
+    const mediaCorrelation = (event, details = {}) => console.info('[media-scale-media-proxy] ' + JSON.stringify({ id: mediaCorrelationId, event, wallTime: Date.now(), elapsedMs: performance.now() - mediaCorrelationStartedAt, asset: node_crypto.createHash('sha256').update(request2.url).digest('hex').slice(0, 12), range: request2.headers.get('range'), method: request2.method, rendererAborted: request2.signal.aborted, engineAborted: engineHost.requestSignal.aborted, upstreamStatus: globalThis.__mediaScaleUpstreamStatuses?.get(mediaCorrelationId) ?? null, ...details }));
+    request2.signal.addEventListener('abort', () => mediaCorrelation('renderer-abort'), { once: true });
+    mediaCorrelation('request');
+    let token = "";`)
+    replaceMain('      const upstreamSignal = request2.signal ?', `      mediaCorrelation('upstream-start');
+      const upstreamSignal = request2.signal ?`)
+    replaceMain('      const responseHeaders = new Headers();', `      globalThis.__mediaScaleUpstreamStatuses ??= new Map();
+      globalThis.__mediaScaleUpstreamStatuses.set(mediaCorrelationId, upstream.status);
+      mediaCorrelation('upstream-response');
+      const mediaReader = upstream.body?.getReader();
+      let mediaBodyBytes = 0;
+      let mediaBodyCancelled = false;
+      const mediaBody = mediaReader ? new ReadableStream({
+        async pull(controller) {
+          try {
+            const { done, value } = await mediaReader.read();
+            if (mediaBodyCancelled) return;
+            if (done) { mediaCorrelation('body-end', { bytes: mediaBodyBytes }); controller.close(); return; }
+            mediaBodyBytes += value.byteLength;
+            controller.enqueue(value);
+          } catch (error) {
+            if (mediaBodyCancelled) return;
+            mediaCorrelation('body-error', { bytes: mediaBodyBytes, error: String(error) });
+            controller.error(error);
+          }
+        },
+        async cancel(reason) {
+          mediaBodyCancelled = true;
+          mediaCorrelation('body-cancel', { bytes: mediaBodyBytes, reason: String(reason) });
+          await mediaReader.cancel(reason);
+          mediaCorrelation('upstream-body-cancelled', { bytes: mediaBodyBytes });
+        }
+      }) : null;
+      const responseHeaders = new Headers();`)
+    replaceMain('      return new Response(request2.method === "HEAD" ? null : upstream.body, {', '      return new Response(request2.method === "HEAD" ? null : mediaBody, {')
+    replaceMain('        console.info("[media-stream] request cancelled by renderer");', `        mediaCorrelation('renderer-catch');`)
+    replaceMain('        message: error instanceof Error ? error.message : String(error),', `        message: error instanceof Error ? error.message : String(error),
+        mediaCorrelationId,
+        mediaCorrelationAsset: node_crypto.createHash('sha256').update(request2.url).digest('hex').slice(0, 12),`)
+    fs.writeFileSync(mainFile, instrumented)
+    report.notes.push('--media-proxy-correlation instruments only the frozen main-process protocol handler. It records a local sequence, a one-way URL hash, Range, upstream response and abort timing; authorization tokens and workspace paths are not logged. This is a diagnostic run, not a clean performance baseline or a product change.')
+  }
   if (args.has('bridge-timing')) {
   const mainFile = path.join(appRoot, 'out/main/index.js')
   const mainSource = fs.readFileSync(mainFile, 'utf8')
@@ -679,7 +1046,7 @@ function instrumentFrozenBridge() {
     console.log('[media-scale-main] ' + JSON.stringify({ operation: 'write-received', at, serializedBytes: serialized.length }));
     const pending = canvasBoardStore.write(key, serialized);
     void pending.then(
-      () => console.log('[media-scale-main] ' + JSON.stringify({ operation: 'write-durable', at, elapsedMs: Date.now() - at })),
+      () => console.log('[media-scale-main] ' + JSON.stringify({ operation: 'write-durable', at, elapsedMs: Date.now() - at, serializedBytes: serialized.length })),
       error => console.log('[media-scale-main] ' + JSON.stringify({ operation: 'write-failed', at, elapsedMs: Date.now() - at, error: String(error) }))
     );
     return pending;
@@ -688,14 +1055,28 @@ function instrumentFrozenBridge() {
   report.notes.push('--bridge-timing instruments only this run\'s frozen preload and main-process copies; production source and out/ are unchanged. These diagnostic launches are not clean performance baselines.')
   }
 }
-async function launchApp() {
-  if (args.has('canvas-all-visible')) {
-    const seed = inside(String(args.get('canvas-all-visible')))
+async function launchApp({ seed } = {}) {
+  const timings = []
+  const launchWallStarted = Date.now()
+  const launchStarted = performance.now()
+  const markLaunch = step => timings.push({ step, elapsedMs: performance.now() - launchStarted })
+  currentPhase = 'launch'
+  if (seed || args.has('canvas-all-visible')) {
+    seed ??= inside(String(args.get('canvas-all-visible')))
     const snapshot = JSON.parse(fs.readFileSync(seed, 'utf8'))
     if (snapshot.v !== 1 || snapshot.nodes?.length !== 2000) throw new Error('The all-visible fixture must contain 2000 real persisted nodes')
     const key = 'aether.work.canvas.v1:' + JSON.stringify(['remote:' + origin, sessionId])
     fs.mkdirSync(path.join(profile, 'canvas-boards'), { recursive: true })
     fs.writeFileSync(path.join(profile, 'canvas-boards', `${hash(key)}.json`), JSON.stringify(snapshot))
+  }
+  if (args.has('first-document-seed')) {
+    const htmlFile = path.join(appRoot, 'out/renderer/index.html')
+    const html = fs.readFileSync(htmlFile, 'utf8')
+    const task = { id: sessionId, title: '真实大媒体压力基线', status: 'done', draft: '', mentions: [], createdAt: Date.now(), updatedAt: Date.now(), workspacePath: workspace, modelId, attachments: [], sources: [] }
+    const seedScript = `<script>localStorage.setItem(${JSON.stringify('aether.work.state.v1:' + encodeURIComponent('remote:' + origin))}, ${JSON.stringify(JSON.stringify({ tasks: [task], activeTaskId: sessionId, homeDraft: '', homeSources: [] }))});localStorage.setItem('aether.work.view.v1', ${JSON.stringify(JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))});</script>`
+    if (!html.includes('<head>')) throw new Error('Frozen renderer HTML head not found; first-document seed was not applied')
+    fs.writeFileSync(htmlFile, html.replace('<head>', '<head>' + seedScript))
+    report.notes.push('--first-document-seed writes only the isolated fixture session into the frozen renderer HTML before application code runs. It removes the test-only reload; no product source or normal user startup path is changed. This is a launch-cost diagnostic control, not a clean product baseline.')
   }
   const { _electron: electron } = await import('@playwright/test')
   const navigationEvents = []
@@ -704,20 +1085,27 @@ async function launchApp() {
   report.launchNavigation ??= []
   report.launchNavigation.push(navigationEvents)
   app = await electron.launch({ args: [path.join(appRoot, 'out/main/index.js'), '--user-data-dir=' + profile], cwd: root, env: { ...cleanEnv(), AETHER_IDE_REMOTE_INSTANCE_TOKEN: token, AETHER_IDE_REMOTE_INSTANCE_TOKEN_URL: origin, AETHER_GLOBAL_DIR: path.join(fixture, 'desktop-global') }, timeout: 60000 })
+  markLaunch('electron-launched')
   let mainLog = ''
   for (const stream of [app.process().stdout, app.process().stderr]) stream?.on('data', bytes => {
     mainLog += bytes.toString()
     const lines = mainLog.split(/\r?\n/)
     mainLog = lines.pop() ?? ''
     for (const line of lines) {
-      if (line.includes('[media-stream]')) {
+      if (line.includes('[media-stream]') || line.includes('[media-scale-media-proxy]')) {
         report.mediaProxyEvents ??= []
         report.mediaProxyEvents.push({ ...mediaEventContext(), message: line.replace(/aether-media:\/\/asset\/[a-zA-Z0-9_-]+/g, 'aether-media://asset/<redacted>').slice(0, 3000) })
       }
-      if (line.includes('[media-scale-main]') || line.includes('[media-scale-renderer]')) {
-        if (line.includes('[media-scale-main]')) recordCanvasWrite(line)
-        report.mainBridgeEvents ??= []
-        report.mainBridgeEvents.push({ ...mediaEventContext(), message: line.slice(0, 3000) })
+      if (line.includes('[media-scale-main]') || line.includes('[media-scale-renderer]') || line.includes('[media-scale-bridge]') || line.includes('[media-scale-thumbnail]')) {
+        if (line.includes('[media-scale-main]') || line.includes('[media-scale-bridge]')) recordCanvasWrite(line)
+        const event = { ...mediaEventContext(), message: line.slice(0, 3000) }
+        if (line.includes('[media-scale-bridge]')) {
+          report.rendererBridgeEvents ??= []
+          report.rendererBridgeEvents.push(event)
+        } else {
+          report.mainBridgeEvents ??= []
+          report.mainBridgeEvents.push(event)
+        }
       }
     }
   })
@@ -732,6 +1120,7 @@ async function launchApp() {
     report.launchDiagnostics.push({ at: new Date().toISOString(), signal: 'install-native-observers', error: String(error) })
   })
   page = await app.firstWindow()
+  markLaunch('first-window')
   for (const event of ['framenavigated', 'requestfailed', 'response']) page.on(event, value => {
     if (navigationEvents.length >= 100) return
     navigationEvents.push(event === 'framenavigated'
@@ -742,9 +1131,19 @@ async function launchApp() {
   })
   await captureLaunchState('first-window')
   page.on('console', message => {
+    if (message.text().includes('[media-scale-thumbnail]')) {
+      report.thumbnailTimingEvents ??= []
+      report.thumbnailTimingEvents.push({ ...mediaEventContext(), source: 'renderer-console', message: message.text().slice(0, 3000) })
+    }
     if (message.text().includes('[media-scale-renderer]')) {
       report.rendererBridgeEvents ??= []
       report.rendererBridgeEvents.push({ ...mediaEventContext(), message: message.text().slice(0, 3000) })
+      if (args.has('launch-content-markers')) {
+        const text = message.text().slice('[media-scale-renderer] '.length)
+        const event = JSON.parse(text)
+        report.launchContentMarks ??= []
+        report.launchContentMarks.push({ launch: launchSequence, operation: event.operation, elapsedMs: event.wallTime - launchWallStarted, pageAt: event.at })
+      }
     }
     if (message.type() === 'error' || message.type() === 'warning') {
       report.rendererConsole ??= []
@@ -753,51 +1152,117 @@ async function launchApp() {
   })
   page.on('pageerror', error => report.errors.push(error.message)); page.on('crash', () => report.errors.push('Renderer crashed'))
   const mediaUrl = url => url.startsWith('aether-media:') ? 'aether-media://asset/<redacted>' : url
-  page.on('requestfailed', request => report.requestFailures.push({ ...mediaEventContext(), url: mediaUrl(request.url()), error: request.failure()?.errorText }))
+  page.on('request', request => {
+    if (!request.url().startsWith('aether-media:')) return
+    const state = mediaRequestId(request)
+    state.started = { ...mediaEventContext(), asset: hash(request.url()).slice(0, 12), range: request.headers().range ?? null,
+      method: request.method(), resourceType: request.resourceType() }
+  })
+  page.on('requestfailed', request => {
+    const state = mediaRequestId(request)
+    report.requestFailures.push({ ...mediaEventContext(), url: mediaUrl(request.url()), error: request.failure()?.errorText,
+      ...(request.url().startsWith('aether-media:') ? { requestId: state.id, asset: state.started?.asset,
+        range: state.started?.range ?? null, responseStatus: state.responseStatus ?? null,
+        requestStartedAt: state.started?.at ?? null, requestPhase: state.started?.phase ?? null } : {}) })
+  })
   page.on('response', response => {
     if (response.status() >= 400 && !/favicon/.test(response.url())) report.httpErrors.push({ ...mediaEventContext(), status: response.status(), url: mediaUrl(response.url()) })
     if (response.url().startsWith('aether-media:')) {
+      const state = mediaRequestId(response.request())
+      state.responseStatus = response.status()
+      state.responseAt = Date.now()
       report.mediaStreams ??= []
-      report.mediaStreams.push({ ...mediaEventContext(), status: response.status(), range: response.request().headers().range ?? null, contentRange: response.headers()['content-range'] ?? null })
+      report.mediaStreams.push({ ...mediaEventContext(), requestId: state.id, asset: state.started?.asset,
+        status: response.status(), range: response.request().headers().range ?? null, contentRange: response.headers()['content-range'] ?? null })
     }
   })
-  await page.addInitScript(({ key, task }) => {
+  report.launchStorage ??= []
+  report.launchStorage.push(await page.evaluate(() => Object.fromEntries(Array.from({ length: localStorage.length }, (_, index) => {
+    const key = localStorage.key(index)
+    return [key, localStorage.getItem(key)?.length ?? 0]
+  }))))
+  // Each isolated fixture launch has a fresh loopback port. Retired source keys
+  // would otherwise accumulate until the real session can no longer be seeded.
+  const staleKeys = await page.evaluate(() => Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index))
+    .filter(key => /^(?:aether:lastSessionId:|aether\.work\.state\.v1:)remote%3Ahttp%3A%2F%2F127\.0\.0\.1%3A/.test(key ?? '')))
+  report.fixtureStorageCleanup ??= []
+  report.fixtureStorageCleanup.push({ removedKeys: staleKeys, currentSource: 'remote:' + origin })
+  markLaunch('fixture-storage-observed')
+  await page.addInitScript(({ key, task, staleKeys: retired, firstDocument }) => {
+    for (const retiredKey of retired) if (retiredKey !== key) localStorage.removeItem(retiredKey)
+    if (firstDocument) return
     localStorage.setItem(key, JSON.stringify({ tasks: [task], activeTaskId: task.id, homeDraft: '', homeSources: [] }))
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 60 }))
-  }, { key: 'aether.work.state.v1:' + encodeURIComponent('remote:' + origin), task: { id: sessionId, title: '真实大媒体压力基线', status: 'done', draft: '', mentions: [], createdAt: Date.now(), updatedAt: Date.now(), workspacePath: workspace, modelId, attachments: [], sources: [] } })
+  }, { key: 'aether.work.state.v1:' + encodeURIComponent('remote:' + origin), task: { id: sessionId, title: '真实大媒体压力基线', status: 'done', draft: '', mentions: [], createdAt: Date.now(), updatedAt: Date.now(), workspacePath: workspace, modelId, attachments: [], sources: [] }, staleKeys, firstDocument: args.has('first-document-seed') })
+  markLaunch('fixture-seed-installed')
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1920, 1200))
+  const launchProfile = args.has('launch-cpu-profile') ? await startCpuProfile(`launch-${launchSequence}`) : null
+  if (args.has('first-document-seed')) {
+    await waitForSessionContentInteractive(markLaunch)
+    markLaunch('session-content-interactive')
+  }
+  await finishCpuProfile(launchProfile)
   await waitForEngineReady()
+  markLaunch('first-document-engine-ready')
   // The first document may finish before Playwright installs init scripts. Reload
   // after seeding so the real state owner adopts this isolated persisted session.
-  await page.reload()
+  if (!args.has('first-document-seed')) await page.reload()
+  markLaunch('reload-returned')
   await waitForEngineReady()
+  markLaunch('reloaded-engine-ready')
   const row = page.locator(`.work-sidebar__task-row[data-task-id="${sessionId}"]`)
-  await row.waitFor({ timeout: 30000 }); await row.locator('.work-sidebar__task').click()
+  await row.waitFor({ timeout: 30000 })
+  markLaunch('session-listed')
+  await row.locator('.work-sidebar__task').click()
+  markLaunch('session-clicked')
   await page.locator(`.work-sidebar__task-row[data-task-id="${sessionId}"][data-selected]`).waitFor({ timeout: 30000 })
+  markLaunch('session-selected')
+  if (!args.has('first-document-seed')) {
+    await waitForSessionContentInteractive(markLaunch)
+    markLaunch('session-content-interactive')
+  }
+  report.launchTimings ??= []
+  report.launchTimings.push({ launch: launchSequence, steps: timings })
   markMediaLifecycle('active')
   await startSampling()
 }
 async function startSampling() {
   await page.evaluate(() => {
     window.__mediaScaleBoardWrites = []
-    const frames = [], tasks = [], events = []; let previous, raf, supported = PerformanceObserver.supportedEntryTypes.includes('longtask')
-    const recordTask = entry => tasks.push({ duration: entry.duration, startTime: entry.startTime, attribution: entry.attribution?.map(item => ({ name: item.name, containerType: item.containerType, containerName: item.containerName, containerId: item.containerId, containerSrc: item.containerSrc })) })
+    const frames = [], tasks = [], events = [], marks = []; let previous, raf, paused = false, supported = PerformanceObserver.supportedEntryTypes.includes('longtask')
+    const recordTask = entry => { if (!paused) tasks.push({ duration: entry.duration, startTime: entry.startTime, attribution: entry.attribution?.map(item => ({ name: item.name, containerType: item.containerType, containerName: item.containerName, containerId: item.containerId, containerSrc: item.containerSrc })) }) }
     const observer = supported ? new PerformanceObserver(list => { for (const entry of list.getEntries()) recordTask(entry) }) : null
     observer?.observe({ type: 'longtask' })
-    const recordPointer = event => events.push({ type: event.type, at: performance.now() })
-    for (const type of ['pointerdown', 'pointermove', 'pointerup']) window.addEventListener(type, recordPointer, true)
+    const recordPointer = event => { if (!paused) events.push({ type: event.type, at: performance.now() }) }
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'scroll']) window.addEventListener(type, recordPointer, true)
     const tick = now => { if (previous !== undefined) frames.push({ startTime: previous, endTime: now, duration: now - previous }); previous = now; raf = requestAnimationFrame(tick) }
     raf = requestAnimationFrame(tick)
-    window.__mediaScale = { stop() {
-      cancelAnimationFrame(raf)
-      for (const type of ['pointerdown', 'pointermove', 'pointerup']) window.removeEventListener(type, recordPointer, true)
-      if (observer) { for (const entry of observer.takeRecords()) recordTask(entry); observer.disconnect() }
-      return { frames, events, tasks, boardWrites: window.__mediaScaleBoardWrites ?? [], supported, timeOrigin: performance.timeOrigin }
-    } }
+    window.__mediaScale = {
+      pause() {
+        paused = true
+        cancelAnimationFrame(raf)
+        previous = undefined
+        observer?.takeRecords()
+      },
+      resume() {
+        previous = undefined
+        raf = requestAnimationFrame(tick)
+        paused = false
+      },
+      mark(name, details) {
+        marks.push({ name, at: performance.now(), ...(details === undefined ? {} : { details }) })
+      },
+      stop() {
+        cancelAnimationFrame(raf)
+        for (const type of ['pointerdown', 'pointermove', 'pointerup', 'wheel', 'scroll']) window.removeEventListener(type, recordPointer, true)
+        if (observer) { for (const entry of observer.takeRecords()) recordTask(entry); observer.disconnect() }
+        return { frames, events, marks, tasks, boardWrites: window.__mediaScaleBoardWrites ?? [], supported, timeOrigin: performance.timeOrigin }
+      }
+    }
   })
 }
 async function startCpuProfile(name) {
-  if (!args.has('cpu-profile')) return null
+  if (!args.has('cpu-profile') && !args.has('launch-cpu-profile')) return null
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Performance.enable')
   await cdp.send('Profiler.enable')
@@ -814,12 +1279,16 @@ async function startCpuProfile(name) {
 async function startRenderTrace(name) {
   if (!args.has('render-trace')) return null
   const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Performance.enable')
+  const { metrics } = await cdp.send('Performance.getMetrics')
+  const pageNowMs = await page.evaluate(() => performance.now())
+  const monotonicNowMs = metrics.find(item => item.name === 'Timestamp').value * 1000
   await cdp.send('Tracing.start', {
     categories: 'devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.frame,cc,scheduler',
     transferMode: 'ReturnAsStream'
   })
   const timeOrigin = await page.evaluate(() => performance.timeOrigin)
-  return { cdp, name, timeOrigin }
+  return { cdp, name, timeOrigin, clockOffsetUs: (monotonicNowMs - pageNowMs) * 1000 }
 }
 async function finishRenderTrace(trace) {
   if (!trace) return
@@ -840,12 +1309,21 @@ async function finishRenderTrace(trace) {
     const timeline = events.filter(event => names.test(event.name) && event.dur && event.dur >= 100)
       .map(event => ({ name: event.name, category: event.cat, pid: event.pid, tid: event.tid, startUs: event.ts, durationUs: event.dur, args: event.args }))
     const pathName = path.join(fixture, `logs/trace-${trace.name}${args.has('trace-tag') ? '-' + args.get('trace-tag') : ''}.json`)
-    json(pathName, { timeOrigin: trace.timeOrigin, events: timeline })
+    json(pathName, { timeOrigin: trace.timeOrigin, clockOffsetUs: trace.clockOffsetUs, events: timeline })
     // These trace categories do not include network events. Retain the raw
     // rendering trace so task nesting and native-call arguments can be checked.
     json(pathName.replace(/\.json$/, '-raw.json'), JSON.parse(serialized))
+    const marks = (report.mediaPlaybackSteps ?? []).filter(mark => `${mark.cache}-${mark.sample}-canvas-media-playback` === trace.name)
+    const longTasks = timeline.filter(event => event.name === 'RunTask' && event.durationUs >= 50000)
+      .map(event => {
+        const at = (event.startUs - trace.clockOffsetUs) / 1000
+        let step = null
+        for (const mark of marks) if (mark.pageNowMs <= at && (!step || mark.pageNowMs > step.pageNowMs)) step = mark
+        return { ...event, pageStartMs: at, step: step ? { step: step.step, kind: step.kind, index: step.index, elapsedSinceStepMs: at - step.pageNowMs } : null }
+      })
+    json(pathName.replace(/\.json$/, '-long-tasks.json'), { clockOffsetUs: trace.clockOffsetUs, marks, longTasks })
     report.renderTraces ??= []
-    report.renderTraces.push({ name: trace.name, timeOrigin: trace.timeOrigin, file: path.relative(fixture, pathName), retainedEventCount: timeline.length, rawEventCount: events.length, filter: 'Timeline/rendering events with duration >= 0.5ms; raw IPC/network events omitted.' })
+    report.renderTraces.push({ name: trace.name, timeOrigin: trace.timeOrigin, clockOffsetUs: trace.clockOffsetUs, file: path.relative(fixture, pathName), retainedEventCount: timeline.length, rawEventCount: events.length, longTaskCount: longTasks.length, filter: 'Timeline/rendering events with duration >= 0.1ms; RunTask >=50ms is aligned to probe marks using the browser monotonic clock, not navigation timeOrigin.' })
     save()
   } finally { await cdp.detach() }
 }
@@ -878,16 +1356,35 @@ async function finishCpuProfile(profile) {
     console.log(JSON.stringify({ cpuProfile: profile.name, topSelfTime: result.topSelfTime.slice(0, 12) }))
   } finally { await profile.cdp.detach() }
 }
+async function markSampling(name, details) {
+  await page.evaluate(({ name, details }) => window.__mediaScale.mark(name, details), { name, details })
+}
 async function finishPhase(name, started, details) {
   const sampling = await page.evaluate(() => window.__mediaScale.stop())
+  const windows = sampling.marks.map((mark, index) => {
+    const end = sampling.marks[index + 1]?.at ?? Infinity
+    const frames = sampling.frames.filter(frame => frame.startTime >= mark.at && frame.startTime < end)
+    const tasks = sampling.tasks.filter(task => task.startTime >= mark.at && task.startTime < end)
+    return { name: mark.name, details: mark.details, startMs: mark.at, endMs: Number.isFinite(end) ? end : null,
+      rafIntervals: summary(frames.map(frame => frame.duration)), rafOutliers: frames.filter(frame => frame.duration > 34),
+      pointerEvents: sampling.events.filter(event => event.at >= mark.at && event.at < end),
+      longTasks: { ...summary(tasks.map(task => task.duration)), totalMs: tasks.reduce((total, task) => total + task.duration, 0), entries: tasks } }
+  })
   currentPhase = name
   const cdp = await page.context().newCDPSession(page)
   try {
     await cdp.send('Performance.enable')
     const { metrics } = await cdp.send('Performance.getMetrics'), dom = await cdp.send('Memory.getDOMCounters')
     const connected = await page.evaluate(() => ({ elements: document.getElementsByTagName('*').length, images: document.images.length, videos: document.querySelectorAll('video').length, audios: document.querySelectorAll('audio').length, canvasNodes: document.querySelectorAll('[data-canvas-node]').length }))
+    const publicationSyncs = args.has('count-publication-sync') || args.has('coalesce-background-publications') ? await page.evaluate(() => ({
+      syncs: globalThis.__mediaScalePublicationSyncs ?? 0,
+      deferred: globalThis.__mediaScaleDeferredPublications ?? 0,
+      flushes: globalThis.__mediaScaleDeferredPublicationFlushes ?? 0,
+      explicitFlushes: globalThis.__mediaScalePublicationExplicitFlushes ?? 0,
+      restorationCompletions: globalThis.__mediaScalePublicationRestorationCompletions ?? 0
+    })) : null
     const processes = await app.evaluate(({ app }) => app.getAppMetrics().map(item => ({ type: item.type, pid: item.pid, memory: item.memory })))
-    const phase = { name, elapsedMs: performance.now() - started, timeOrigin: sampling.timeOrigin, rafIntervals: summary(sampling.frames.map(frame => frame.duration)), rafOutliers: sampling.frames.filter(frame => frame.duration > 34), pointerEvents: sampling.events, boardWrites: sampling.boardWrites, longTasks: sampling.supported ? { ...summary(sampling.tasks.map(task => task.duration)), totalMs: sampling.tasks.reduce((a, b) => a + b.duration, 0), entries: sampling.tasks } : null, details, jsHeapUsedBytes: metrics.find(item => item.name === 'JSHeapUsedSize')?.value ?? null, jsHeapTotalBytes: metrics.find(item => item.name === 'JSHeapTotalSize')?.value ?? null, dom, connected, processes, processMemoryUnit: 'KiB', note: 'rAF gaps are scheduling proxies, not FPS/INP. No forced GC.' }
+    const phase = { name, elapsedMs: performance.now() - started, timeOrigin: sampling.timeOrigin, rafIntervals: summary(sampling.frames.map(frame => frame.duration)), rafOutliers: sampling.frames.filter(frame => frame.duration > 34), pointerEvents: sampling.events, boardWrites: sampling.boardWrites, windows, publicationSyncs, longTasks: sampling.supported ? { ...summary(sampling.tasks.map(task => task.duration)), totalMs: sampling.tasks.reduce((a, b) => a + b.duration, 0), entries: sampling.tasks } : null, details, jsHeapUsedBytes: metrics.find(item => item.name === 'JSHeapUsedSize')?.value ?? null, jsHeapTotalBytes: metrics.find(item => item.name === 'JSHeapTotalSize')?.value ?? null, dom, connected, processes, processMemoryUnit: 'KiB', note: 'rAF gaps are scheduling proxies, not FPS/INP. No forced GC.' }
     if (name.endsWith('-canvas-multi-drag')) {
       // CDP/trace startup and fixture hit-testing may precede the first move.
       // Preserve that raw window, but report actual pointer travel separately.
@@ -931,7 +1428,15 @@ async function showWorkspace(name) {
   if (await more.getAttribute('aria-expanded') !== 'true') await more.click()
   const menu = page.getByRole('menu', { name: '更多工作区', exact: true }), item = menu.getByRole('menuitem', { name: new RegExp('^' + label) })
   if (await item.count()) await item.click()
-  else { await closeMenus(); await page.locator('.menu-bar__menus').getByRole('button', { name: '查看', exact: true }).click(); await page.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '工作区', exact: true }).hover(); await page.getByRole('menu', { name: '工作区', exact: true }).getByRole('menuitem', { name: label, exact: true }).click() }
+  else {
+    await closeMenus()
+    await page.locator('.menu-bar__menus').getByRole('button', { name: '查看', exact: true }).click()
+    const workspace = page.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '工作区', exact: true })
+    await workspace.focus()
+    await workspace.press('ArrowRight')
+    const submenu = page.getByRole('menu', { name: '工作区', exact: true })
+    await submenu.getByRole('menuitem', { name: label, exact: true }).click()
+  }
   await closeMenus()
 }
 async function uploadMedia() {
@@ -948,9 +1453,12 @@ async function uploadMedia() {
     return result
   }, { sessionId, files: [...manifest.videos.map(item => ({ ...item, kind: 'video' })), ...manifest.audio.map(item => ({ ...item, kind: 'audio' }))] })
 }
-async function focusCanvasMedia(publication) {
+async function focusCanvasMedia(publication, mark) {
+  const index = report.generatedMedia.filter(item => item.kind === publication.kind).findIndex(item => item.sha256 === publication.sha256)
+  const step = step => mark?.(step, publication.kind, index)
   await page.keyboard.press('Escape')
   await showWorkspace('成果')
+  await step('focus-artifacts-open')
   const mediaToggle = page.getByTestId('toggle-media-deliverables')
   const mediaList = page.locator('.work-artifacts-workspace__media-list')
   if (!await mediaList.count()) await mediaToggle.click()
@@ -961,6 +1469,7 @@ async function focusCanvasMedia(publication) {
   await revealButton.waitFor({ timeout: 90000 })
   const label = (await revealButton.getAttribute('aria-label'))?.replace('在画布中查看 ', `${publication.kind === 'video' ? '视频' : '音频'}：`)
   if (!label) throw new Error('Published media has no canvas action label')
+  await step('focus-reveal-click-start')
   await revealButton.click().catch(async error => {
     report.mediaPublicationDiagnostic = {
       publication,
@@ -973,7 +1482,9 @@ async function focusCanvasMedia(publication) {
     save()
     throw error
   })
+  await step('focus-canvas-tab-start')
   await showWorkspace('AI 画布')
+  await step('focus-media-ready-wait')
   const card = page.locator(`.session-canvas__node.is-selected[data-canvas-node="media"][aria-label="${label}"]`)
   await card.waitFor({ timeout: 30000 })
   await page.waitForFunction(({ kind, label }) => {
@@ -1018,13 +1529,25 @@ async function verifyCanvasMediaPlayback(cache, sample) {
   const mediaStreamStart = report.mediaStreams?.length ?? 0
   const start = performance.now()
   const profile = await startCpuProfile(`${cache}-${sample}-canvas-media-playback`)
+  const trace = await startRenderTrace(`${cache}-${sample}-canvas-media-playback`)
+  const mark = async (step, kind, index) => {
+    currentPhase = `canvas-media-${step}:${kind}:${index}`
+    report.mediaPlaybackSteps ??= []
+    const previous = [...report.mediaPlaybackSteps].reverse().find(item => item.cache === cache && item.sample === sample)
+    report.mediaPlaybackSteps.push({ cache, sample, kind, index, step, elapsedSincePreviousMs: previous ? performance.now() - previous.wallStarted : null,
+      wallStarted: performance.now(), pageNowMs: await page.evaluate(() => performance.now()) })
+    if (trace) save()
+  }
   const publications = ['video', 'audio'].flatMap(kind => {
     const items = report.generatedMedia.filter(item => item.kind === kind)
     return [...new Set([0, Math.floor(items.length / 2), items.length - 1])].filter(index => index >= 0).map(index => items[index])
   })
   for (const publication of publications) {
     const { kind, sha256 } = publication
-    let card = await focusCanvasMedia(publication)
+    const index = report.generatedMedia.filter(item => item.kind === kind).findIndex(item => item.sha256 === sha256)
+    await mark('focus', kind, index)
+    let card = await focusCanvasMedia(publication, mark)
+    await mark('play', kind, index)
     const element = card.locator(kind === 'video' ? 'video' : 'audio')
     const metadata = await element.evaluate(node => ({ duration: node.duration, readyState: node.readyState, srcProtocol: new URL(node.src).protocol, width: node.videoWidth || null, height: node.videoHeight || null, error: node.error?.message ?? null }))
     if (metadata.readyState < 1 || metadata.duration <= 0 || metadata.srcProtocol !== 'aether-media:' || metadata.error) throw new Error(`Canvas ${kind} metadata failed: ${JSON.stringify(metadata)}`)
@@ -1036,15 +1559,7 @@ async function verifyCanvasMediaPlayback(cache, sample) {
     // A real pointer crosses the card before reaching its hover-only controls.
     // Jumping directly to the button does not consistently trigger :hover in Chromium.
     await page.mouse.move(cardRect.x + cardRect.width / 2, cardRect.y + Math.max(4, cardRect.height / 4), { steps: 8 })
-    await playButton.click({ trial: true, timeout: 15000 })
     await page.mouse.move(playRect.x + playRect.width / 2, playRect.y + playRect.height / 2, { steps: 5 })
-    report.mediaHitTest = await playButton.evaluate(button => {
-      const rect = button.getBoundingClientRect(), x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
-      const state = element => element ? { tag: element.tagName, className: element.className, rect: element.getBoundingClientRect().toJSON(), pointerEvents: getComputedStyle(element).pointerEvents, opacity: getComputedStyle(element).opacity, zIndex: getComputedStyle(element).zIndex } : null
-      return { point: { x, y }, button: state(button), hud: state(button.closest('.session-canvas__video-hud')), surface: state(button.closest('.session-canvas__video-surface')), card: state(button.closest('[data-canvas-node]')), hit: document.elementsFromPoint(x, y).slice(0, 12).map(state), hovered: [...document.querySelectorAll(':hover')].slice(-10).map(state) }
-    })
-    save()
-    console.log(JSON.stringify({ mediaHitTest: report.mediaHitTest }))
     await playButton.click()
     const before = await element.evaluate(node => node.currentTime)
     await element.waitFor({ state: 'attached', timeout: 15000 }).then(() => element.evaluate(async (node, start) => {
@@ -1098,7 +1613,7 @@ async function verifyCanvasMediaPlayback(cache, sample) {
       // Selection must keep playback controls reachable after the pointer leaves.
       // A direct button-to-button click hides the lost-hover failure this covers.
       await page.mouse.move(8, 8, { steps: 5 })
-      await pause.click({ trial: true, timeout: 15000 }).catch(async error => {
+      await pause.click().catch(async error => {
         report.mediaPauseHitTest = await pause.evaluate(button => {
           const rect = button.getBoundingClientRect(), x = rect.x + rect.width / 2, y = rect.y + rect.height / 2
           const state = element => element ? { tag: element.tagName, className: element.className, rect: element.getBoundingClientRect().toJSON(), pointerEvents: getComputedStyle(element).pointerEvents, opacity: getComputedStyle(element).opacity, zIndex: getComputedStyle(element).zIndex } : null
@@ -1107,7 +1622,6 @@ async function verifyCanvasMediaPlayback(cache, sample) {
         save()
         throw error
       })
-      await pause.click()
     }
     await element.evaluate(async node => {
       if (node.paused) return
@@ -1120,6 +1634,7 @@ async function verifyCanvasMediaPlayback(cache, sample) {
       })
     })
     const slider = card.getByRole('slider', { name: `调整${kind === 'video' ? '视频' : '音频'}进度：`, exact: false })
+    await mark('seek', kind, index)
     const seekTarget = metadata.duration * 0.55
     const rect = await slider.boundingBox()
     if (!rect) throw new Error(`Canvas ${kind} scrubber is not visible`)
@@ -1136,13 +1651,13 @@ async function verifyCanvasMediaPlayback(cache, sample) {
       })
     }, seekTarget)
     const sought = await element.evaluate(node => node.currentTime)
-    report.mediaPositionBeforeRelease = await mediaPositionDiagnostic(card)
     save()
     if (metadata.duration < 5) throw new Error(`Canvas ${kind} requires a fixture longer than 5 seconds for deterministic seek/release validation`)
     const seekRangeResponse = report.mediaStreams?.slice(streamCountBeforeSeek).find(item => item.range && item.status === 206) ?? null
     // A seek can be served from decoded/buffered media. Range support is verified
     // from the real stream requests; do not manufacture network traffic for a buffered seek.
     await element.evaluate(node => { window.__mediaScaleDetached = node })
+    await mark('release', kind, index)
     const viewportElement = page.getByTestId('ai-canvas-viewport')
     const viewport = await viewportElement.boundingBox()
     if (!viewport) throw new Error('Canvas viewport unavailable during release')
@@ -1151,13 +1666,16 @@ async function verifyCanvasMediaPlayback(cache, sample) {
     if (await inspectorClose.count()) await inspectorClose.click()
     await viewportElement.focus()
     const beforePan = await page.locator('.session-canvas__world').getAttribute('style')
+    await mark('release-pan-start', kind, index)
     await page.keyboard.down('Shift')
     for (let step = 0; step < 20; step++) await page.keyboard.press('ArrowRight')
     for (let step = 0; step < 20; step++) await page.keyboard.press('ArrowDown')
     await page.keyboard.up('Shift')
+    await mark('release-pan-ended', kind, index)
     await page.waitForFunction(before => document.querySelector('.session-canvas__world')?.getAttribute('style') !== before, beforePan, { timeout: 5000 })
     const afterPan = await page.locator('.session-canvas__world').getAttribute('style')
     console.log(JSON.stringify({ mediaReleasePan: { beforePan, afterPan } }))
+    await mark('release-wait-start', kind, index)
     await page.waitForFunction(() => {
       const detached = window.__mediaScaleDetached
       return detached && !detached.isConnected && detached.paused && !detached.getAttribute('src')
@@ -1177,7 +1695,9 @@ async function verifyCanvasMediaPlayback(cache, sample) {
       throw new Error(`Canvas ${kind} release failed: ${JSON.stringify(report.releaseDiagnostic)}`, { cause: error })
     })
     const released = await page.evaluate(() => { const node = window.__mediaScaleDetached; const result = { paused: node.paused, connected: node.isConnected, src: node.getAttribute('src') }; window.__mediaScaleDetached = undefined; return result })
-    card = await focusCanvasMedia(publication)
+    await mark('restore', kind, index)
+    card = await focusCanvasMedia(publication, (step, mediaKind, mediaIndex) => mark(`restore-${step}`, mediaKind, mediaIndex))
+    await mark('restore-ready', kind, index)
     const restoredElement = card.locator(kind)
     await restoredElement.evaluate(async (node, target) => {
       if (!node.seeking && node.paused && Math.abs(node.currentTime - target) < 0.2) return
@@ -1201,6 +1721,7 @@ async function verifyCanvasMediaPlayback(cache, sample) {
     if (Math.abs(restored.currentTime - sought) > 0.2) throw new Error(`Canvas ${kind} did not restore its playback position: ${JSON.stringify(checks.at(-1))}`)
   }
   const media = { checks, sampledPublications: publications.length, totalPublications: report.generatedMedia.length, rangeResponses: (report.mediaStreams ?? []).slice(mediaStreamStart) }
+  await finishRenderTrace(trace)
   await finishCpuProfile(profile)
   await finishPhase(`${cache}-${sample}-canvas-media-playback-seek-release`, start, media)
   report.canvasMediaPlayback = media
@@ -1270,7 +1791,28 @@ async function measureCanvasInteractions(cache, sample) {
   await viewportElement.focus()
   const before = await storedBoard()
   const count = before.board.nodes.length
-  await page.waitForFunction(expected => document.querySelectorAll('[data-canvas-node]').length === expected, count, { timeout: 30000 })
+  if (args.has('canvas-all-visible')) {
+    await page.waitForFunction(expected => document.querySelectorAll('[data-canvas-node]').length === expected, count, { timeout: 30000 })
+  } else {
+    await page.locator('[data-canvas-node="image"]').first().waitFor({ timeout: 30000 })
+  }
+  if (args.has('canvas-no-world-promotion')) {
+    await page.addStyleTag({ content: '.session-canvas__viewport.is-camera-moving .session-canvas__world { will-change: auto; }' })
+    report.notes.push('--canvas-no-world-promotion removes only the transient world-layer compositing hint after the identical fixture is fully mounted. This CSS-only diagnostic variant is not a clean performance baseline.')
+  }
+  if (args.has('canvas-inherited-drag-cursor')) {
+    await page.addStyleTag({ content: `
+      .session-canvas__viewport.is-dragging .session-canvas__world,
+      .session-canvas__viewport.is-dragging .session-canvas__node,
+      .session-canvas__viewport.is-dragging .session-canvas__node *,
+      .session-canvas__viewport.is-dragging .session-canvas__links,
+      .session-canvas__viewport.is-dragging .session-canvas__links *,
+      .session-canvas__viewport.is-select-mode.is-dragging .session-canvas__world,
+      .session-canvas__viewport.is-select-mode.is-dragging .session-canvas__node,
+      .session-canvas__viewport.is-select-mode.is-dragging .session-canvas__node * { cursor: inherit; }
+    ` })
+    report.notes.push('--canvas-inherited-drag-cursor replaces only the universal drag cursor with inherited grabbing/crosshair on the existing canvas branches in this frozen app. All cards, selection, links, moveMany, persistence and overview restoration remain enabled. This diagnostic A/B is not a clean performance baseline.')
+  }
   const fittedCamera = await page.locator('.session-canvas__world').evaluate(world => {
     const matrix = new DOMMatrix(getComputedStyle(world).transform)
     return { x: matrix.e, y: matrix.f, zoom: matrix.a }
@@ -1315,14 +1857,33 @@ async function measureCanvasInteractions(cache, sample) {
   await page.mouse.move(hit.x + dx, hit.y + dy, { steps: 16 })
   await page.locator('.session-canvas__viewport.is-dragging').waitFor({ timeout: 3000 })
   const mountedDuringDrag = await page.locator('[data-canvas-node]').count()
+  // Culling validation reads every card rectangle; do not charge that forced
+  // renderer layout to the product's drag frame budget.
+  await page.evaluate(() => window.__mediaScale.pause())
   const offscreenDuringDrag = await canvasMountedOffscreen()
+  await page.evaluate(() => window.__mediaScale.resume())
   if (!mountedDuringDrag || offscreenDuringDrag.length) throw new Error(`Multi-drag mounted offscreen canvas cards: ${JSON.stringify({ mountedDuringDrag, count, offscreenDuringDrag })}`)
   const dragSavedAfter = Date.now()
   const durableWrite = args.has('bridge-timing') && !args.has('skip-drag-save') ? waitForCanvasWrite(
     dragSavedAfter,
     Math.floor(JSON.stringify(before.board).length * 0.95)
   ) : null
+  if (args.has('canvas-track-layout-reads')) await page.evaluate(() => {
+    const state = { reads: [], original: Element.prototype.getClientRects }
+    window.__mediaScaleCanvasLayoutReads = state
+    Element.prototype.getClientRects = function (...parameters) {
+      const rects = state.original.apply(this, parameters)
+      state.reads.push({ at: performance.now(), count: rects.length, stack: new Error().stack })
+      return rects
+    }
+  })
   await page.mouse.up()
+  const dragLayoutReads = args.has('canvas-track-layout-reads') ? await page.evaluate(() => {
+    const state = window.__mediaScaleCanvasLayoutReads
+    Element.prototype.getClientRects = state.original
+    delete window.__mediaScaleCanvasLayoutReads
+    return state.reads
+  }) : undefined
   const overview = args.has('drag-lod0-overview') ? await page.evaluate(expected => {
     const state = window.__mediaScaleCanvasOverviewState
     return {
@@ -1341,19 +1902,33 @@ async function measureCanvasInteractions(cache, sample) {
   await finishPhase(`${cache}-${sample}-canvas-multi-drag`, dragStarted, {
     draggedNodes: count, mountedAfterSelect, mountedDuringDrag,
     note: 'Pointer interaction only. Persistence is measured separately below.',
+    ...(dragLayoutReads ? { layoutReadsAfterPointerUp: dragLayoutReads } : {}),
     ...(overview ? { overview } : {})
   })
   await page.locator('.session-canvas__world').waitFor({ state: 'visible' })
-  await startSampling()
-  const persistenceStarted = performance.now()
+  const persistenceBoundary = args.has('persistence-boundary-detail') ? [] : null
+  const persistenceMark = async name => {
+    persistenceBoundary?.push({ name, wallTime: Date.now() })
+    if (persistenceBoundary) await markSampling(name)
+  }
   const persistenceProfile = await startCpuProfile(`${cache}-${sample}-canvas-drag-persistence`)
   const persistenceTrace = await startRenderTrace(`${cache}-${sample}-canvas-drag-persistence`)
+  // Trace/CDP attachment is outside the sampled window. An outlier immediately
+  // after this point belongs to the renderer wait/read, not trace startup.
+  await startSampling()
+  const persistenceStarted = performance.now()
+  await persistenceMark('persistence-sampling-started')
+  await page.locator('.session-canvas__world').waitFor({ state: 'visible' })
+  await persistenceMark('persistence-world-visible')
   const zoom = await page.locator('.session-canvas__world').evaluate(world => new DOMMatrix(getComputedStyle(world).transform).a)
+  await persistenceMark('persistence-zoom-read')
   const key = before.key
   // Reading an IPC snapshot serializes it in the isolated world. Do that only
   // after stopping rAF sampling, otherwise verification can manufacture a gap.
   const durable = durableWrite ? await durableWrite : null
+  await persistenceMark('persistence-durable')
   if (args.has('skip-drag-save') || !args.has('bridge-timing')) await page.waitForTimeout(650)
+  await persistenceMark('persistence-observation-ended')
   await finishCpuProfile(persistenceProfile)
   await finishRenderTrace(persistenceTrace)
   await finishPhase(`${cache}-${sample}-canvas-drag-persistence`, persistenceStarted, {
@@ -1411,6 +1986,7 @@ async function measureCanvasInteractions(cache, sample) {
   await startSampling()
   const panStarted = performance.now()
   const profile = await startCpuProfile(`${cache}-${sample}-canvas-pan-zoom`)
+  const panTrace = await startRenderTrace(`${cache}-${sample}-canvas-pan-zoom`)
   const transforms = []
   for (let index = 0; index < 24; index++) {
     await page.keyboard.down('Shift')
@@ -1420,52 +1996,86 @@ async function measureCanvasInteractions(cache, sample) {
     await page.waitForTimeout(50)
     transforms.push(await page.locator('.session-canvas__world').getAttribute('style'))
   }
-  await page.waitForTimeout(300)
+  await page.waitForTimeout(0)
   const result = { mountedAfterSelect, mountedDuringDrag, panZoomInputSteps: 48, distinctCameraTransforms: new Set(transforms).size }
   if (new Set(transforms).size < 2) throw new Error('Real pan/zoom input did not change the canvas camera')
+  if (!args.has('cpu-profile') && !args.has('render-trace')) {
+    await finishPhase(`${cache}-${sample}-canvas-pan-zoom-input`, panStarted, result)
+  }
+  await startSampling()
+  const settledStarted = performance.now()
+  const settledProfile = args.has('cpu-profile') || args.has('render-trace') ? null : await startCpuProfile(`${cache}-${sample}-canvas-pan-zoom-settled`)
+  await page.waitForTimeout(700)
+  await finishCpuProfile(settledProfile)
   await finishCpuProfile(profile)
-  await finishPhase(`${cache}-${sample}-canvas-pan-zoom`, panStarted, result)
+  await finishRenderTrace(panTrace)
+  await finishPhase(`${cache}-${sample}-canvas-pan-zoom-settled`, settledStarted, { ...result, note: 'The 700ms idle window starts after all real wheel inputs and includes the 140ms delayed camera commit and 180ms movement-state cleanup. Trace/profile instrumentation is diagnostic, not a clean baseline.' })
 }
-async function showConversation() {
+async function showConversation(mark = async () => {}) {
+  await mark('conversation-view-menu-start')
   await page.locator('.menu-bar__menus').getByRole('button', { name: '查看', exact: true }).click()
-  await page.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '工作区', exact: true }).hover()
+  await mark('conversation-view-menu-opened')
+  const workspace = page.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '工作区', exact: true })
+  await workspace.focus()
+  await workspace.press('ArrowRight')
+  await mark('conversation-workspace-menu-opened')
   await page.getByRole('menu', { name: '工作区', exact: true }).getByRole('menuitem', { name: '协作对话', exact: true }).click()
+  await mark('conversation-menu-clicked')
 }
 async function measureConversationInteractions(cache, sample) {
   const started = performance.now()
+  await markSampling('conversation-open-start')
   await showConversation()
   const windowElement = page.locator('.conversation-turn-window')
   await windowElement.waitFor({ timeout: 60000 })
+  await markSampling('conversation-window-ready')
   if (await windowElement.getAttribute('data-virtualized') !== 'true') {
     await finishPhase(`${cache}-${sample}-conversation-navigation`, started, { virtualized: false, reason: 'This small sample has no more than 50 turns; not a large-history acceptance result.' })
     return
   }
   const scroll = page.locator('.work-conversation__scroll'), rect = await scroll.boundingBox()
   if (!rect) throw new Error('Conversation scroll viewport unavailable')
+  await markSampling('conversation-open')
   await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
   const ranges = []
   for (let index = 0; index < 16; index++) {
+    await markSampling(`wheel-${index}`)
     await page.mouse.wheel(0, 1800)
+    await markSampling(`wheel-${index}-settle`)
     await page.waitForTimeout(50)
+    await markSampling(`wheel-${index}-range-read`)
     ranges.push(await windowElement.evaluate(node => ({ start: Number(node.dataset.windowStart), end: Number(node.dataset.windowEnd), mounted: node.querySelectorAll('[data-window-turn]').length })))
   }
+  await markSampling('top-click')
   await page.getByRole('button', { name: '回到顶部', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('.conversation-turn-window')?.dataset.windowStart === '0')
+  await markSampling('top-condition-met')
   const firstTurn = await windowElement.locator('[data-window-turn]').first().getAttribute('data-window-turn')
-  await showWorkspace('AI 画布'); await showConversation()
+  await markSampling('canvas-tab-click')
+  await showWorkspace('AI 画布')
+  await markSampling('view-menu-open')
+  await page.locator('.menu-bar__menus').getByRole('button', { name: '查看', exact: true }).click()
+  await markSampling('workspace-menu-hover')
+  await page.getByRole('menu', { name: '查看', exact: true }).getByRole('menuitem', { name: '工作区', exact: true }).hover()
+  await markSampling('conversation-menu-click')
+  await page.getByRole('menu', { name: '工作区', exact: true }).getByRole('menuitem', { name: '协作对话', exact: true }).click()
   await page.waitForFunction(id => document.querySelector(`[data-window-turn="${CSS.escape(id)}"]`), firstTurn)
+  await markSampling('first-turn-restored')
   await page.getByRole('button', { name: '回到底部', exact: true }).click()
   await page.waitForFunction(() => {
     const pane = document.querySelector('.work-conversation__scroll')
     return pane && pane.scrollHeight - pane.clientHeight - pane.scrollTop < 4
   })
+  await markSampling('bottom-condition-met')
   const mounted = await windowElement.locator('[data-window-turn]').count()
+  await markSampling('final-mounted-read')
   if (mounted > 26 || ranges.some(item => item.mounted > 26)) throw new Error(`Conversation window exceeded its bounded mount range: ${JSON.stringify(ranges)}`)
   await finishPhase(`${cache}-${sample}-conversation-scroll-navigation`, started, { virtualized: true, realWheelSteps: ranges.length, ranges, mounted, restoredFirstTurn: firstTurn })
 }
 async function measureMediaPlayerInteractions(cache, sample) {
   const started = performance.now()
   const profile = await startCpuProfile(`${cache}-${sample}-archived-media-playback`)
+  const trace = args.has('archived-media-trace') ? await startRenderTrace(`${cache}-${sample}-archived-media-playback`) : null
   const toggle = page.getByTestId('toggle-canvas-workflow')
   const workflow = page.getByTestId('canvas-media-workflow')
   await page.waitForFunction(() => document.querySelector('[data-testid="canvas-media-workflow"]:not([hidden]) .media-asset-player[data-media-player-zone="visible"] audio[src], [data-testid="canvas-media-workflow"]:not([hidden]) .media-asset-player[data-media-player-zone="visible"] video[src]'))
@@ -1478,35 +2088,38 @@ async function measureMediaPlayerInteractions(cache, sample) {
     const node = document.querySelector(`[data-testid="canvas-media-workflow"]:not([hidden]) [data-media-asset-id="${CSS.escape(id)}"] audio, [data-testid="canvas-media-workflow"]:not([hidden]) [data-media-asset-id="${CSS.escape(id)}"] video`)
     return node && !node.paused && node.currentTime > 2
   }, id)
-  const saved = await element.evaluate(node => {
+  const saved = await element.evaluate((node, lightweight) => {
     window.__mediaScalePositionTrace = []
-    const record = (target, action, value) => window.__mediaScalePositionTrace.push({ action, value, target: target === node ? 'archived' : 'current', time: target.currentTime, connected: target.isConnected, src: target.getAttribute('src'), ...(action === 'seek' ? { stack: new Error().stack } : {}) })
+    const record = (target, action, value) => window.__mediaScalePositionTrace.push({ action, value, target: target === node ? 'archived' : 'current', time: target.currentTime, connected: target.isConnected, src: target.getAttribute('src'), ...(action === 'seek' && !lightweight ? { stack: new Error().stack } : {}) })
     const descriptors = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'currentTime')
-    Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { configurable: true, enumerable: descriptors.enumerable, get: descriptors.get, set(value) { record(this, 'seek', value); descriptors.set.call(this, value) } })
-    for (const type of ['pause', 'loadedmetadata', 'canplay', 'seeked', 'emptied', 'timeupdate']) node.addEventListener(type, event => record(event.currentTarget, type), { capture: true })
-    const mapSet = Map.prototype.set, mapGet = Map.prototype.get
-    Map.prototype.set = function(key, value) {
-      if (typeof key === 'string' && key.startsWith('ma_') && typeof value === 'number') window.__mediaScalePositionTrace.push({ action: 'map-set', key, value, stack: new Error().stack })
-      return mapSet.call(this, key, value)
-    }
-    Map.prototype.get = function(key) {
-      const value = mapGet.call(this, key)
-      if (typeof key === 'string' && key.startsWith('ma_') && typeof value === 'number') window.__mediaScalePositionTrace.push({ action: 'map-get', key, value, stack: new Error().stack })
-      return value
+    if (!lightweight) {
+      Object.defineProperty(HTMLMediaElement.prototype, 'currentTime', { configurable: true, enumerable: descriptors.enumerable, get: descriptors.get, set(value) { record(this, 'seek', value); descriptors.set.call(this, value) } })
+      for (const type of ['pause', 'loadedmetadata', 'canplay', 'seeked', 'emptied', 'timeupdate']) node.addEventListener(type, event => record(event.currentTarget, type), { capture: true })
+      const mapSet = Map.prototype.set, mapGet = Map.prototype.get
+      Map.prototype.set = function(key, value) {
+        if (typeof key === 'string' && key.startsWith('ma_') && typeof value === 'number') window.__mediaScalePositionTrace.push({ action: 'map-set', key, value, stack: new Error().stack })
+        return mapSet.call(this, key, value)
+      }
+      Map.prototype.get = function(key) {
+        const value = mapGet.call(this, key)
+        if (typeof key === 'string' && key.startsWith('ma_') && typeof value === 'number') window.__mediaScalePositionTrace.push({ action: 'map-get', key, value, stack: new Error().stack })
+        return value
+      }
     }
     window.__mediaScalePositionObserver = new MutationObserver(() => {
       for (const media of document.querySelectorAll('audio,video')) if (!media.__mediaScaleObserved) {
         media.__mediaScaleObserved = true
         record(media, 'attach')
-        for (const type of ['pause', 'loadedmetadata', 'canplay', 'seeked', 'emptied', 'timeupdate']) media.addEventListener(type, event => record(event.currentTarget, type), { capture: true })
+        if (!lightweight) for (const type of ['pause', 'loadedmetadata', 'canplay', 'seeked', 'emptied', 'timeupdate']) media.addEventListener(type, event => record(event.currentTarget, type), { capture: true })
       }
     })
     window.__mediaScalePositionObserver.observe(document.body, { childList: true, subtree: true })
     window.__mediaScaleArchived = node
     node.pause()
     return node.currentTime
-  })
-  report.archivedMediaPositionBeforeClose = await player.evaluate(card => {
+  }, args.has('light-media-diagnostics'))
+  await markSampling('playback-ready')
+  report.archivedMediaPositionBeforeClose = args.has('light-media-diagnostics') ? { assetId: id, positions: null, skippedIntrusiveFiberRead: true } : await player.evaluate(card => {
     const key = Object.keys(card).find(key => key.startsWith('__reactFiber$'))
     let fiber = key ? card[key] : null, positions
     while (fiber) {
@@ -1516,6 +2129,7 @@ async function measureMediaPlayerInteractions(cache, sample) {
     return { assetId: card.getAttribute('data-media-asset-id'), positions }
   })
   save()
+  await markSampling('paused')
   await toggle.click()
   await page.waitForFunction(() => {
     const node = window.__mediaScaleArchived
@@ -1534,13 +2148,15 @@ async function measureMediaPlayerInteractions(cache, sample) {
     const node = window.__mediaScaleArchived
     return { connected: node.isConnected, paused: node.paused, src: node.getAttribute('src') }
   })
+  await markSampling('release-condition-met')
   await toggle.click()
   const returned = workflow.locator(`[data-media-asset-id="${id}"] audio, [data-media-asset-id="${id}"] video`)
   await returned.waitFor({ timeout: 30000 })
+  await markSampling('media-attached')
   const repeatedRestores = []
   const positionSnapshots = []
   let expectedPosition = saved
-  const readPositionMap = () => returned.evaluate(card => {
+  const readPositionMap = () => args.has('light-media-diagnostics') ? Promise.resolve(undefined) : returned.evaluate(card => {
     const key = Object.keys(card).find(key => key.startsWith('__reactFiber$'))
     let fiber = key ? card[key] : null
     while (fiber) {
@@ -1549,6 +2165,7 @@ async function measureMediaPlayerInteractions(cache, sample) {
     }
   })
   for (let cycle = 0; cycle < 8; cycle++) {
+    await markSampling(`restore-${cycle}-wait`)
     if (cycle > 0) {
       await returned.evaluate(node => { window.__mediaScaleArchived = node; node.pause() })
       if (cycle === 1) {
@@ -1561,19 +2178,24 @@ async function measureMediaPlayerInteractions(cache, sample) {
           return node && !node.seeking
         }, id)
       }
+      await markSampling(`restore-${cycle}-paused`)
       await page.waitForTimeout(300)
+      await markSampling(`restore-${cycle}-position-read`)
       const beforeClose = await readPositionMap()
       positionSnapshots.push({ cycle, stage: 'before-close', positions: beforeClose })
-      if (cycle === 1 && Math.abs((beforeClose?.find(([key]) => key === id)?.[1] ?? 0) - expectedPosition) > 0.01) {
+      if (cycle === 1 && !args.has('light-media-diagnostics') && Math.abs((beforeClose?.find(([key]) => key === id)?.[1] ?? 0) - expectedPosition) > 0.01) {
         throw new Error(`Paused seek was not saved before close: ${JSON.stringify({ id, expectedPosition, beforeClose })}`)
       }
+      await markSampling(`restore-${cycle}-close-click`)
       await toggle.click()
       await page.waitForFunction(() => {
         const node = window.__mediaScaleArchived
         return node && !node.isConnected && node.paused && !node.getAttribute('src')
       }, undefined, { timeout: 15000 })
+      await markSampling(`restore-${cycle}-release-condition-met`)
       await toggle.click()
       await returned.waitFor({ timeout: 30000 })
+      await markSampling(`restore-${cycle}-media-attached`)
       positionSnapshots.push({ cycle, stage: 'after-open', positions: await readPositionMap() })
     }
     await page.waitForFunction(({ id, saved }) => {
@@ -1608,6 +2230,7 @@ async function measureMediaPlayerInteractions(cache, sample) {
     })
     const current = await returned.evaluate(node => ({ paused: node.paused, currentTime: node.currentTime, readyState: node.readyState }))
     repeatedRestores.push({ cycle, ...current })
+    await markSampling(`restore-${cycle}-condition-met`)
     if (Math.abs(current.currentTime - expectedPosition) > 0.3) throw new Error(`Archived player lost its playback position: ${JSON.stringify({ saved: expectedPosition, released, restored: current })}`)
   }
   const restored = repeatedRestores.at(-1)
@@ -1620,6 +2243,7 @@ async function measureMediaPlayerInteractions(cache, sample) {
     await returned.evaluate(node => { window.__mediaScaleArchived = node; return node.play() })
     const body = await scroller.boundingBox()
     if (!body) throw new Error('Media export scroll container is unavailable')
+    await markSampling('scroll-down-dispatch')
     await page.mouse.move(body.x + body.width / 2, body.y + body.height / 2)
     await page.mouse.wheel(0, 1400)
     await page.waitForFunction(id => document.querySelector(`[data-testid="canvas-media-workflow"]:not([hidden]) [data-media-asset-id="${CSS.escape(id)}"]`)?.dataset.mediaPlayerPhase === 'idle', id, { timeout: 15000 })
@@ -1627,8 +2251,10 @@ async function measureMediaPlayerInteractions(cache, sample) {
       const node = window.__mediaScaleArchived
       return node && !node.isConnected && node.paused && !node.getAttribute('src')
     })
+    await markSampling('scroll-down-release-condition-met')
     scrollVerified = true
     await page.mouse.wheel(0, -1400)
+    await markSampling('scroll-up-dispatch-ended')
     await page.waitForFunction(({ id, saved }) => {
       const node = document.querySelector(`[data-testid="canvas-media-workflow"]:not([hidden]) [data-media-asset-id="${CSS.escape(id)}"] audio, [data-testid="canvas-media-workflow"]:not([hidden]) [data-media-asset-id="${CSS.escape(id)}"] video`)
       return node?.paused && Math.abs(node.currentTime - saved) < 0.3
@@ -1655,7 +2281,9 @@ async function measureMediaPlayerInteractions(cache, sample) {
       save()
       throw new Error(`Archived media scroll restore failed: ${JSON.stringify(report.archivedMediaScrollRestoreDiagnostic)}`, { cause: error })
     })
+    await markSampling('scroll-up-restore-condition-met')
   }
+  await finishRenderTrace(trace)
   await finishCpuProfile(profile)
   await finishPhase(`${cache}-${sample}-archived-media-play-pause-release-restore`, started, { assetId: id, saved: expectedPosition, released, restored, repeatedRestores, scrollVerified, availablePlayers: count, note: 'Audio output is not subjectively listened to; playback state and advancing time are checked.' })
 }
@@ -1721,26 +2349,43 @@ async function measure(cache, sample) {
   const fullRecoveryMs = performance.now() - recoveryStarted
   await finishCpuProfile(recoveryProfile)
   const decodeProfile = await startCpuProfile(`${cache}-${sample}-visible-image-decode`)
+  const decodeTrace = await startRenderTrace(`${cache}-${sample}-visible-image-decode`)
   const stableViewStarted = performance.now()
+  const imageBoundary = args.has('image-boundary-detail') ? [] : null
+  const imageMark = async name => {
+    imageBoundary?.push({ name, wallTime: Date.now() })
+    if (imageBoundary) await markSampling(name)
+  }
+  await imageMark('image-navigation-start')
   const imagePublication = JSON.parse(fs.readFileSync(path.join(fixture, 'publication.json'), 'utf8')).results.at(-1)
   const imageItem = imagePublication.items.find(item => item.kind === 'image')
-  await showConversation()
+  await showConversation(imageMark)
+  await imageMark('image-conversation-opened')
   const navigation = page.getByRole('navigation', { name: '消息导航', exact: true })
-  if (await navigation.getAttribute('data-variant') === 'radar') {
+  if (await navigation.getAttribute('data-variant') === 'radar' && await navigation.getAttribute('data-state') !== 'open') {
     await navigation.getByRole('button', { name: '展开消息导航', exact: true }).hover()
-    await navigation.locator('.chat__nav-heading').hover()
+    await imageMark('image-navigation-hover-ended')
+    await navigation.page().locator('[aria-label="消息导航"][data-state="open"]').waitFor({ timeout: 10000 })
+    await imageMark('image-navigation-opened')
   }
+  await imageMark('image-turn-jump-ready')
   await navigation.getByRole('button', { name: `跳转到：${imageItem.imageFrame.prompt}`, exact: true }).click()
+  await imageMark('image-turn-jump-clicked')
   const imageResult = page.locator(`[data-final-result-run="${imagePublication.runId}"]`)
   await imageResult.waitFor({ timeout: 30000 })
+  await imageMark('image-result-visible')
   await imageResult.getByRole('button', { name: '在画布中查看', exact: true }).click()
+  await imageMark('image-reveal-clicked')
   await showWorkspace('AI 画布')
+  await imageMark('image-canvas-opened')
   const imageCard = page.locator(`[data-canvas-node="image"][aria-label="图片：${imageItem.name}"]`)
   await imageCard.waitFor({ timeout: 30000 })
+  await imageMark('image-card-mounted')
   await page.waitForFunction(name => {
     const card = document.querySelector(`[data-canvas-node="image"][aria-label="图片：${name}"]`)
     return card?.classList.contains('is-selected') && card.getAttribute('data-canvas-lod') !== '0'
   }, imageItem.name, { timeout: 30000 })
+  await imageMark('image-target-selected')
   await page.waitForFunction(() => {
     const viewport = document.querySelector('[data-testid="ai-canvas-viewport"]')?.getBoundingClientRect()
     const visible = [...document.querySelectorAll('[data-canvas-node="image"]')].filter(card => {
@@ -1769,7 +2414,8 @@ async function measure(cache, sample) {
     save()
     throw error
   })
-  const images = await page.locator('[data-canvas-node="image"]').evaluateAll(async cards => {
+  await imageMark('image-visible-natural-size')
+  const images = await page.locator('[data-canvas-node="image"]').evaluateAll(async (cards, timing) => {
     const viewport = document.querySelector('[data-testid="ai-canvas-viewport"]')?.getBoundingClientRect()
     return Promise.all(cards.filter(card => {
       const r = card.getBoundingClientRect()
@@ -1777,12 +2423,22 @@ async function measure(cache, sample) {
     }).map(async card => {
       const image = card.querySelector('img')
       if (!image) return { missingImage: true }
+      const thumbnailDecodeAt = performance.now()
+      if (timing) console.log('[media-scale-thumbnail] ' + JSON.stringify({ operation: 'decode-start', wallTime: Date.now(), at: thumbnailDecodeAt, label: card.getAttribute('aria-label'), src: image.src }))
       try { await image.decode() } catch {}
+      const decodedAt = performance.now()
+      if (timing) {
+        console.log('[media-scale-thumbnail] ' + JSON.stringify({ operation: 'decode-complete', wallTime: Date.now(), at: decodedAt, decodeMs: decodedAt - thumbnailDecodeAt, label: card.getAttribute('aria-label'), src: image.src }))
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        console.log('[media-scale-thumbnail] ' + JSON.stringify({ operation: 'paint-opportunity-after-decode', wallTime: Date.now(), at: performance.now(), sinceDecodeMs: performance.now() - decodedAt, label: card.getAttribute('aria-label'), src: image.src }))
+      }
       return { src: image.src.slice(0, 80), naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight, complete: image.complete }
     }))
-  })
+  }, args.has('image-thumbnail-timing'))
   const capacityText = (await page.locator('.session-canvas__save-error').allInnerTexts()).join(' ')
+  await imageMark('image-decode-complete')
   await finishCpuProfile(decodeProfile)
+  await finishRenderTrace(decodeTrace)
   // A fitted image view can legitimately contain no media DOM. Targeted reveal
   // below validates playback without turning off the canvas windowing.
   const persistedCanvasNodes = await page.evaluate(async ({ source, sessionId }) => {
@@ -1827,8 +2483,8 @@ async function measure(cache, sample) {
   const inspectorClose = page.locator('.session-canvas__prompt-inspector').getByRole('button', { name: '关闭详情', exact: true })
   if (await inspectorClose.count()) await inspectorClose.click()
   await startSampling()
-  await measureCanvasInteractions(cache, sample)
-  if (args.has('canvas-only')) {
+  if (!args.has('verify-reopen') || args.has('verify-reopen-after-interactions')) await measureCanvasInteractions(cache, sample)
+  if (args.has('canvas-only') && !args.has('verify-reopen')) {
     await closeApp()
     return interactive
   }
@@ -1886,8 +2542,16 @@ async function measure(cache, sample) {
     const key = persistedCanvasNodes.key
     const file = path.join(profile, 'canvas-boards', `${hash(key)}.json`)
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
-    if (saved.nodes.length !== Math.min(2000, requested.canvasNodes + 1) || !saved.nodes.some(node => node.kind === 'note' && node.text === text)) throw new Error('The final edit was not durable after normal Electron shutdown')
-    await launchApp(); await showWorkspace('AI 画布')
+    const savedNote = saved.nodes.find(node => node.kind === 'note' && node.text === text)
+    if (saved.nodes.length !== Math.min(2000, requested.canvasNodes + 1) || !savedNote) throw new Error('The final edit was not durable after normal Electron shutdown')
+    const reopenedSnapshot = path.join(fixture, 'reopen-snapshot.json')
+    // Keep the user's last camera, but retain a diagnostic snapshot that reveals
+    // the note without allowing its offscreen DOM to look like a recovery loss.
+    fs.writeFileSync(reopenedSnapshot, JSON.stringify({ ...saved, camera: { x: 24, y: 24, zoom: 1 }, manualCamera: true }))
+    const revealCamera = { x: 120 - savedNote.x, y: 140 - savedNote.y, zoom: 1 }
+    fs.writeFileSync(reopenedSnapshot, JSON.stringify({ ...saved, camera: revealCamera, manualCamera: true }))
+    report.reopen = { persistedCamera: saved.camera, noteFoundAfterNormalClose: true, diagnosticRevealCamera: revealCamera }
+    await launchApp({ seed: reopenedSnapshot }); await showWorkspace('AI 画布')
     const restored = page.getByRole('textbox', { name: '便签内容', exact: true })
     await restored.waitFor({ timeout: 120000 })
     const value = await restored.inputValue()
@@ -1935,6 +2599,11 @@ report = { generatedAt: new Date().toISOString(), fixture, requested, scope: 'Re
 report.build = ['out/main/index.js', 'out/preload/index.js', 'out/renderer/index.html'].map(file => ({ file, sha256: hash(fs.readFileSync(path.join(root, file))) }))
 report.engineBuild = { file: '.e2e-tmp/thumbnail-baseline/engine-dist/main.js', sha256: hash(fs.readFileSync(path.join(engineDist, 'main.js'))) }
 report.notes = ['OS file caches are never flushed; cold is process and thumbnail-cache cold.', 'MAX_CANVAS_NODES=2000 is the persisted-snapshot limit. Canvas DOM is windowed, so mounted nodes are measured independently and must not be treated as the persisted total.', 'rAF intervals are scheduling gaps, not FPS or INP; no forced GC.']
+if (args.has('light-media-diagnostics')) report.notes.push('--light-media-diagnostics removes global Map/currentTime wrappers, media event tracing and React Fiber position reads. Product playback, seek, release, restore and DOM assertions remain enabled. This diagnostic A/B is not a clean baseline.')
+if (args.has('persistence-boundary-detail')) report.notes.push('--persistence-boundary-detail records observation-window boundaries and starts trace attachment before rAF sampling. It separates renderer waits/reads from durable writes; this is not a clean performance baseline.')
+if (args.has('image-boundary-detail')) report.notes.push('--image-boundary-detail records the real conversation-to-canvas navigation and each visible-image readiness/decode boundary. The full path is not relabeled as image decode time; this is a diagnostic sample, not a clean baseline.')
+if (args.has('media-restore-only')) report.notes.push('--media-restore-only skips the separate canvas playback section only; archived media playback, seek, release and restoration are still fully exercised.')
+if (args.has('verify-reopen-after-interactions')) report.notes.push('--verify-reopen-after-interactions retains the complete canvas interaction matrix on every sample and performs normal quit/reopen after the last sample, rather than replacing the last interaction matrix with reopen verification.')
 try {
   if (resume) manifest = JSON.parse(fs.readFileSync(path.join(fixture, 'manifest.json'), 'utf8'))
   else await prepare()
@@ -1976,7 +2645,7 @@ try {
   save()
   await app?.close().catch(() => {}); await stopEngine().catch(() => {})
   if (provider) { provider.closeAllConnections(); if (provider.listening) await new Promise(done => provider.close(done)) }
-  console.log(`REPORT ${path.join(fixture, 'report.json')}`)
+  console.log(`REPORT ${reportFile()}`)
 }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main()

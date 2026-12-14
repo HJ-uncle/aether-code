@@ -13,6 +13,7 @@ export const MATERIAL_MAX_IMAGES = 12
 export const MATERIAL_MAX_FILE_BYTES = 20 * 1024 * 1024
 /** Sentinel partition for sessions using the default temporary scratch workspace (never a valid absolute path). */
 export const DEFAULT_MATERIAL_SCOPE_KEY = '__default__'
+export const SHARED_MATERIAL_SCOPE_KEY = '__shared__'
 
 /** Generated task sandboxes are not projects the user deliberately picked. */
 export function isSessionScratchPath(path: string): boolean {
@@ -65,6 +66,7 @@ export interface MaterialCard {
   archived: boolean
 }
 export interface MaterialReceipt {
+  /** The receiving workspace, not the catalogue partition the image came from. */
   projectKey: string
   materialId: string
   version: number

@@ -2,8 +2,15 @@ import { useSyncExternalStore } from 'react'
 import { assertSessionFileTarget, paths, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import type { BrowserTabState } from '@shared/browser'
+import type { LocalFileSelection } from '@shared/ipc'
+import type { TextPreviewReveal } from '@renderer/core/editor/TextPreview'
 import { browserTabInScope } from '@renderer/core/browser/scope'
 import { getBrowserPresentationScope } from '@renderer/core/browser/presentation'
+
+export interface WorkspaceFileSelection {
+  target: SessionFileTarget
+  reveal?: TextPreviewReveal
+}
 
 export interface SessionFileResource {
   id: string
@@ -15,10 +22,11 @@ export interface SessionFileResource {
    * read only when that tab becomes visible, so opening several files does not
    * duplicate their contents in the resource store. */
   externalFile?: File
-  /** Absolute path selected from an artifact or native file chooser. It is
-   * read through the read-only main-process preview bridge; never a write
-   * target for the engine session. */
+  /** Local path from the bounded historical artifact recovery flow. */
   externalPath?: string
+  pickedFile?: LocalFileSelection
+  exactPath?: boolean
+  reveal?: TextPreviewReveal
 }
 interface ResourceState {
   files: readonly SessionFileResource[]
@@ -34,7 +42,15 @@ const notify = (): void => { for (const listener of listeners) listener() }
 
 // Only lightweight tab descriptors survive selection changes; decoded document
 // bytes and renderer workers belong to the one visible preview component.
-subscribeEngineSource(() => { sessions.clear(); notify() })
+function releasePickedFile(file: SessionFileResource): void {
+  if (file.pickedFile) void window.aether.fs.releasePickedFile(file.pickedFile.token).catch(error => console.warn('无法释放本机文件引用', error))
+}
+
+subscribeEngineSource(() => {
+  for (const state of sessions.values()) state.files.forEach(releasePickedFile)
+  sessions.clear()
+  notify()
+})
 export function getSessionResources(sessionId: string): ResourceState {
   return sessions.get(keyFor(sessionId)) ?? EMPTY
 }
@@ -58,24 +74,27 @@ function update(sessionId: string, next: ResourceState): void {
   const key = keyFor(sessionId)
   sessions.delete(key)
   sessions.set(key, next)
-  while (sessions.size > 64) sessions.delete(sessions.keys().next().value!)
+  while (sessions.size > 64) {
+    const oldest = sessions.keys().next().value!
+    sessions.get(oldest)?.files.forEach(releasePickedFile)
+    sessions.delete(oldest)
+  }
   notify()
 }
-export function openSessionFileResource(path: string, target: SessionFileTarget): void {
+export function openSessionFileResource(path: string, target: SessionFileTarget, selection?: Pick<WorkspaceFileSelection, 'reveal'>): void {
   assertSessionFileTarget(target)
   const previous = getSessionResources(target.sessionId)
   const normalized = path.replace(/\\/g, '/')
   const id = `file:${/^(?:[A-Za-z]:|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized}`
   const existing = previous.files.find(file => file.id === id)
   if (!existing && previous.files.length >= 32) throw new Error('此会话已打开 32 个文件，请先关闭不需要的标签。')
-  const file = { id, path, name: normalized.split('/').pop() || path, target }
+  const exactPath = Boolean(selection || (existing?.target?.key === target.key && existing?.exactPath))
+  const file = { id, path, name: normalized.split('/').pop() || path, target, exactPath, reveal: selection?.reveal }
   update(target.sessionId, { files: existing ? previous.files.map(item => item.id === id ? file : item) : [...previous.files, file], selected: id, reveal: ++revision })
 }
 
 /**
- * Add a file supplied by the user through the native file picker or a desktop
- * drag. It intentionally carries no workspace target: this is a read-only
- * viewer resource and must not make an untrusted path part of an engine task.
+ * A desktop drop owns its own bytes and never becomes an engine workspace target.
  */
 export function openExternalSessionFileResource(file: File, sessionId: string): void {
   const name = file.name || '未命名文件'
@@ -98,6 +117,17 @@ export function openExternalSessionPathResource(path: string, sessionId: string)
   }
   update(sessionId, { files: existing ? previous.files.map(item => item.id === id ? resource : item) : [...previous.files, resource], selected: id, reveal: ++revision })
 }
+export function openPickedSessionFileResource(pickedFile: LocalFileSelection, sessionId: string): void {
+  const normalized = pickedFile.path.replace(/\\/g, '/')
+  const id = `picked:${/^(?:[A-Za-z]:|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized}`
+  const previous = getSessionResources(sessionId)
+  const existing = previous.files.find(item => item.id === id)
+  if (!existing && previous.files.length >= 32) throw new Error('此会话已打开 32 个文件，请先关闭不需要的标签。')
+  const file: SessionFileResource = { id, path: pickedFile.path, name: paths.basename(pickedFile.path), target: null, pickedFile }
+  if (existing) releasePickedFile(existing)
+  update(sessionId, { files: existing ? previous.files.map(item => item.id === id ? file : item) : [...previous.files, file], selected: id, reveal: ++revision })
+}
+
 export function selectSessionResource(sessionId: string, id: string): void {
   const previous = getSessionResources(sessionId)
   update(sessionId, { ...previous, selected: id, reveal: ++revision })
@@ -105,6 +135,7 @@ export function selectSessionResource(sessionId: string, id: string): void {
 export function closeSessionResource(sessionId: string, id: string): void {
   const previous = getSessionResources(sessionId)
   const index = previous.files.findIndex(file => file.id === id)
+  if (index >= 0) releasePickedFile(previous.files[index]!)
   const files = previous.files.filter(file => file.id !== id)
   update(sessionId, { ...previous, files,
     selected: previous.selected === id ? files[Math.min(Math.max(index, 0), files.length - 1)]?.id ?? null : previous.selected })

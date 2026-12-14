@@ -374,9 +374,10 @@ export async function readSessionFile(sessionId: string, candidate: string, work
 
 /** Original binary bytes bypass renderer text previews and retain this session's
  * binding across the save dialog and the complete authenticated transfer. */
-export async function saveSessionFile(sessionId: string, candidate: string, workspaceRoot?: string | null): Promise<import('@shared/ipc').EngineFileSaveResult> {
-  const target = await sessionFileTarget(sessionId, { source: getEngineSource(), expectedEngine: getExpectedEngine() }, workspaceRoot)
-  const relatives = sessionRelativePathsForHint(target.root, candidate, workspaceRoot)
+export async function saveSessionFile(sessionId: string, candidate: string, workspaceRoot?: string | null, previewTarget?: SessionFileTarget): Promise<import('@shared/ipc').EngineFileSaveResult> {
+  if (previewTarget && previewTarget.sessionId !== sessionId) throw new Error('文件不属于当前任务工作区')
+  const target = previewTarget ?? await sessionFileTarget(sessionId, { source: getEngineSource(), expectedEngine: getExpectedEngine() }, workspaceRoot)
+  const relatives = previewTarget ? [sessionRelativePath(target.root, candidate)] : sessionRelativePathsForHint(target.root, candidate, workspaceRoot)
   let lastError: unknown
   for (let index = 0; index < relatives.length; index += 1) {
     const relative = relatives[index]!
@@ -765,11 +766,6 @@ export function isWorkspaceRecoveryPath(filePath: string, workspaceRoot?: string
   if (!workspaceRoot) return false
   const clean = filePath.replace(/^path:/i, '').replace(/\\/g, '/')
   return workspaceRecoveryCandidates(clean, workspaceRoot).some(candidate => recoveryPathEqual(candidate, clean))
-}
-
-export function pickExternalFile(): Promise<string | null> {
-  if (isRemoteEngine()) return Promise.reject(new Error('远端引擎不能选择本机文件'))
-  return bridge().fs.pickFile()
 }
 
 async function remoteStat(context: RemoteWorkspaceContext, path: string): Promise<FsStat> {

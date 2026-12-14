@@ -76,6 +76,8 @@ export const IPC = {
     fsPickFolder: 'fs:pick-folder',
     /** Native file chooser for the read-only external document viewer. */
     fsPickFile: 'fs:pick-file',
+    fsReadPickedFile: 'fs:read-picked-file',
+    fsReleasePickedFile: 'fs:release-picked-file',
     modelImportReadCatalog: 'model-import:read-catalog',
     fsAllowRoot: 'fs:allow-root',
     fsReadDir: 'fs:read-dir',
@@ -1002,6 +1004,11 @@ export interface FsFileContent {
    * 足以让主进程 OOM。因此超限时明确拒绝预览，而不是硬读。
    */
   tooLarge?: boolean
+}
+
+export interface LocalFileSelection {
+  token: string
+  path: string
 }
 
 export interface FsStat {

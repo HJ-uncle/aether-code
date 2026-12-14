@@ -6,7 +6,7 @@
  *
  * 流式对话例外：SSE 需要主进程持续推送，用 start/abort + 事件通道实现。
  */
-import { app, dialog, ipcMain, webContents, BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, dialog, ipcMain, shell, webContents, BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { IPC } from '../shared/ipc'
 import { readWindowVisibility } from './window-visibility'
 import { updateTaskbarCompletionBadge } from './window-taskbar'
@@ -65,6 +65,7 @@ import type { AppSettings, RemoteAuthCredential, RemoteAuthStatus, RemoteTokenSt
 import type { GitCloneOptions, GitLogQuery, GitResult } from '../shared/git-types'
 import { addSshKeyToAgent } from './git/ssh-agent'
 import { cancelClone, cloneRepository } from './git/git-clone'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { assertLocalRuntimeAvailable, resolveBundledTlsEntry, resolveBundledToolchainNode, resolveRuntime } from './engine/runtime'
@@ -726,15 +727,62 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     assertTrustedRenderer(event, '导入模型清单')
     return readSelectedCodexCatalog(config, reference)
   })
-  ipcMain.handle(IPC.invoke.fsPickFile, event => fileService.pickFile(BrowserWindow.fromWebContents(event.sender)))
+  type PickedFile = NonNullable<Awaited<ReturnType<typeof fileService.pickFile>>>
+  const pickedFileOwners = new WeakMap<WebContents, { generation: number; files: Map<string, PickedFile> }>()
+  ipcMain.handle(IPC.invoke.fsPickFile, async event => {
+    const owner = assertTrustedRenderer(event, '打开本机文件')
+    const sender = event.sender
+    let state = pickedFileOwners.get(sender)
+    if (!state) {
+      const tracked = { generation: 0, files: new Map<string, PickedFile>() }
+      const clear = (): void => { tracked.generation++; tracked.files.clear() }
+      sender.on('did-start-navigation', details => { if (details.isMainFrame && !details.isSameDocument) clear() })
+      sender.on('render-process-gone', clear)
+      sender.once('destroyed', clear)
+      pickedFileOwners.set(sender, tracked)
+      state = tracked
+    }
+    const generation = state.generation
+    const picked = await fileService.pickFile(owner)
+    assertTrustedRenderer(event, '打开本机文件')
+    if (!picked || generation !== state.generation) return null
+    if (state.files.size >= 2048) throw new Error('已打开过多本机文件，请先关闭不需要的标签')
+    const token = randomUUID()
+    state.files.set(token, picked)
+    return { token, path: picked.path }
+  })
+  ipcMain.handle(IPC.invoke.fsReadPickedFile, async (event, token: unknown, purpose: unknown) => {
+    assertTrustedRenderer(event, '读取已选本机文件')
+    if (typeof token !== 'string' || (purpose !== 'preview' && purpose !== 'attachment')) throw new Error('本机文件引用无效')
+    const files = pickedFileOwners.get(event.sender)?.files
+    const picked = files?.get(token)
+    if (!picked) throw new Error('本机文件引用已失效，请重新打开')
+    const result = await fileService.readPickedFile(picked, purpose)
+    assertTrustedRenderer(event, '读取已选本机文件')
+    if (files?.get(token) !== picked) throw new Error('本机文件引用已失效，请重新打开')
+    return result
+  })
+  ipcMain.handle(IPC.invoke.fsReleasePickedFile, (event, token: unknown) => {
+    assertTrustedRenderer(event, '关闭本机文件')
+    if (typeof token === 'string') pickedFileOwners.get(event.sender)?.files.delete(token)
+  })
   ipcMain.handle(IPC.invoke.fsAllowRoot, (_event, root: string) => fileService.allowRoot(root))
   ipcMain.handle(IPC.invoke.fsReadDir, (_event, dir: string) => fileService.readDirectory(dir))
   ipcMain.handle(IPC.invoke.fsReadFile, (_event, filePath: string) =>
     fileService.readFile(filePath)
   )
-  ipcMain.handle(IPC.invoke.fsReadExternalFile, (_event, filePath: string) =>
-    fileService.readExternalFile(filePath)
-  )
+  ipcMain.handle(IPC.invoke.fsReadExternalFile, async (event, filePath: string) => {
+    const assertLocalRecovery = (): void => {
+      assertTrustedRenderer(event, '读取本机恢复文件')
+      if (getSettings().engineMode === 'remote' || engineHost.getSnapshot().mode === 'remote') {
+        throw new Error('远端引擎不能读取本机恢复文件')
+      }
+    }
+    assertLocalRecovery()
+    const result = await fileService.readExternalFile(filePath)
+    assertLocalRecovery()
+    return result
+  })
   ipcMain.handle(IPC.invoke.fsWriteFile, (_event, filePath: string, content: string) =>
     fileService.writeFile(filePath, content)
   )
@@ -752,7 +800,18 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   )
   ipcMain.handle(IPC.invoke.fsTrash, (_event, target: string) => fileService.trashPath(target))
   ipcMain.handle(IPC.invoke.fsStat, (_event, target: string) => fileService.statPath(target))
-  ipcMain.handle(IPC.invoke.fsReveal, (_event, target: string) => fileService.revealPath(target))
+  ipcMain.handle(IPC.invoke.fsReveal, async (event, target: unknown) => {
+    const assertLocalWorkbench = (): void => {
+      assertTrustedRenderer(event, '在文件资源管理器中显示')
+      if (getSettings().engineMode === 'remote' || engineHost.getSnapshot().mode === 'remote') {
+        throw new Error('远程工作区的文件无法在本机文件资源管理器中显示')
+      }
+    }
+    assertLocalWorkbench()
+    const localPath = await fileService.resolveRevealTarget(target)
+    assertLocalWorkbench()
+    shell.showItemInFolder(localPath)
+  })
   const documentWatchers = new Map<number, () => void>()
   const watcherOwners = new Set<number>()
   ipcMain.handle(IPC.invoke.fsWatchDocuments, (event, paths: string[]) => {

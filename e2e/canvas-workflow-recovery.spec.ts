@@ -43,7 +43,7 @@ test('短片状态恢复保留草稿，核对与窄布局支持键盘操作且�
     return job
   }
   let jobsReadable = false
-  let ffmpegReadable = false
+  let ffmpegStatus: 'error' | 'unavailable' | 'ready' = 'error'
   let heldCancel: ServerResponse | undefined
   let heldResume: ServerResponse | undefined
   const cancelPath = '/api/v1/media/jobs/active-shot/cancel'
@@ -58,11 +58,14 @@ test('短片状态恢复保留草稿，核对与窄布局支持键盘操作且�
     if (!path.startsWith('/api/v1/media/')) return false
     receipts.push(receipt)
     if (method === 'GET' && path === '/api/v1/media/export/capabilities') {
-      if (ffmpegReadable) answer(response, {
+      if (ffmpegStatus === 'error') answer(response, null, 503, '测试：合成检测暂时失败')
+      else if (ffmpegStatus === 'unavailable') answer(response, {
+        available: false, hasLibx264: false, hasAac: false, missingReasons: ['远端主机未安装 FFmpeg'],
+      })
+      else answer(response, {
         available: true, ffmpegPath: 'remote-ffmpeg', ffprobePath: 'remote-ffprobe', videoEncoder: 'libx264',
         hasLibx264: true, hasAac: true, missingReasons: [],
       })
-      else answer(response, null, 503, '测试：合成检测暂时失败')
       return true
     }
     if (method === 'GET' && query.sessionId === task.id) {
@@ -132,13 +135,23 @@ test('短片状态恢复保留草稿，核对与窄布局支持键盘操作且�
     const active = drawer.getByTestId('active-media-jobs-panel')
     const reconcile = drawer.getByTestId('reconcile-jobs-panel')
     const badge = drawer.getByTestId('ffmpeg-capability-badge')
+    const guide = drawer.getByTestId('ffmpeg-system-install-guide')
+    const recheck = drawer.getByRole('button', { name: '重新检测', exact: true })
     await expect(badge).toContainText('FFmpeg 状态未确认')
     await expect(drawer.getByTestId('ffmpeg-install-error')).toContainText('合成检测暂时失败')
+    await expect(guide).toHaveCount(0)
     await expect(drawer.getByTestId('ffmpeg-one-click-install')).toHaveCount(0)
     await expect(drawer.getByTestId('ffmpeg-pick-directory')).toHaveCount(0)
+
+    ffmpegStatus = 'unavailable'
+    await recheck.click()
+    await expect(badge).toContainText('FFmpeg 未就绪')
+    await expect(drawer.getByTestId('ffmpeg-setup-banner')).toContainText('需要在远端主机安装 FFmpeg')
+    await expect(guide).toHaveCount(0)
+
     const ffmpegReads = reads('export/capabilities')
-    ffmpegReadable = true
-    await drawer.getByTestId('ffmpeg-recheck').click()
+    ffmpegStatus = 'ready'
+    await recheck.click()
     await expect(badge).toContainText('FFmpeg 就绪 (libx264/AAC)')
     await expect(drawer.getByTestId('ffmpeg-install-error')).toHaveCount(0)
     expect(reads('export/capabilities')).toBeGreaterThan(ffmpegReads)

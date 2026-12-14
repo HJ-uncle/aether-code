@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import type { MaterialCard } from '@shared/project-material-contract'
 import { getEngineSource, getEngineStorageKey, isEngineReady } from '@renderer/core/engine/source'
 import { getSessionState } from '../sessions/state'
 import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePath } from '../workspace/workspace-history'
-import { assertMaterialScope, listMaterialCards, openMaterialScope, type MaterialScope } from './material-store'
+import { assertMaterialScope, forMaterialLibrary, listMaterialCards, openMaterialScope, type MaterialLibraryKind, type MaterialScope } from './material-store'
 
 export interface MaterialTarget { readonly source: number; readonly sessionId: string; readonly root: string | null }
-export const NO_PROJECT = '请先进入活动会话后再打开项目素材库。'
+export const NO_PROJECT = '请先进入活动会话后再打开共享素材库。'
 export const materialError = (error: unknown): string => error instanceof Error ? error.message : '素材暂时不可用，请检查工作区与连接后重试。'
 
 /** A home selection or a restored path is not a binding. The store verifies the engine's actual root before we show any cards. */
@@ -61,8 +61,11 @@ export function requestOpenMaterialLibrary(target: MaterialTarget): boolean {
   return false
 }
 
-type Catalogue = { target: MaterialTarget; attempt: number; scope?: MaterialScope; cards?: readonly MaterialCard[]; error?: string }
-const EMPTY: readonly MaterialCard[] = []
+type LibraryContents = { scope: MaterialScope; cards: readonly MaterialCard[] }
+type Libraries = Record<MaterialLibraryKind, LibraryContents>
+type Catalogue = { target: MaterialTarget; attempt: number; libraries?: Libraries; error?: string }
+export interface MaterialChoice { readonly scope: MaterialScope; readonly card: MaterialCard }
+
 /** Load metadata on an explicit library visit or @ trigger, not on every keystroke or composer render. */
 export function useMaterialCatalogue(target: MaterialTarget | null, visible: boolean) {
   const [attempt, setAttempt] = useState(0)
@@ -75,21 +78,32 @@ export function useMaterialCatalogue(target: MaterialTarget | null, visible: boo
     let active = true
     void (async () => {
       assertMaterialTarget(target)
-      const scope = await openMaterialScope(target.sessionId, target.root)
+      const shared = await openMaterialScope(target.sessionId, target.root)
       if (!active || live.current !== target) return
       assertMaterialTarget(target)
-      const cards = await listMaterialCards(scope)
+      const legacy = forMaterialLibrary(shared, 'legacy')
+      const [sharedCards, legacyCards] = await Promise.all([listMaterialCards(shared), listMaterialCards(legacy)])
       assertMaterialTarget(target)
-      if (active && live.current === target) setLoaded({ target, attempt, scope, cards })
+      if (active && live.current === target) setLoaded({ target, attempt, libraries: {
+        shared: { scope: shared, cards: sharedCards }, legacy: { scope: legacy, cards: legacyCards }
+      } })
     })().catch(error => { if (active && live.current === target) setLoaded({ target, attempt, error: materialError(error) }) })
     return () => { active = false }
   }, [target, visible, attempt])
   const current = visible && target && loaded?.target === target && loaded.attempt === attempt ? loaded : null
+  const libraries = current?.libraries
+  const choices = useMemo<readonly MaterialChoice[]>(() => libraries
+    ? [libraries.shared, libraries.legacy].flatMap(({ scope, cards }) => cards.map(card => ({ scope, card }))) : [], [libraries])
   return {
-    scope: current?.scope, cards: current?.cards ?? EMPTY, loading: Boolean(target && visible && !current), error: current?.error,
+    libraries, choices, loading: Boolean(target && visible && !current), error: current?.error,
     retry: () => setAttempt(n => n + 1),
-    saved(card: MaterialCard) {
-      setLoaded(prev => prev?.target === target && prev.cards ? { ...prev, cards: [...(card.archived ? [] : [card]), ...prev.cards.filter(item => item.id !== card.id)] } : prev)
+    saved(scope: MaterialScope, card: MaterialCard) {
+      setLoaded(prev => {
+        const library = prev?.libraries?.[scope.library]
+        if (!prev?.libraries || prev.target !== target || library?.scope !== scope) return prev
+        const cards = [...(card.archived ? [] : [card]), ...library.cards.filter(item => item.id !== card.id)]
+        return { ...prev, libraries: { ...prev.libraries, [scope.library]: { scope, cards } } }
+      })
     }
   }
 }

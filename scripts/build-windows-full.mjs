@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { createReadStream, lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import windowsRelease from './sign-windows-release.cjs'
+
+const { artifactPaths, assertVendorCopies, makeManifest, manifestName, runVerification, sha256, signingOptions } = windowsRelease
 
 const appRoot = fileURLToPath(new URL('../', import.meta.url))
 const platform = 'win32-x64'
@@ -26,12 +28,6 @@ function requireNewArtifact(file, before) {
   return after
 }
 
-async function sha256(file) {
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(file)) hash.update(chunk)
-  return `sha256:${hash.digest('hex')}`
-}
-
 function runNpm(npmCli, cwd, env, ...args) {
   const result = spawnSync(process.execPath, [npmCli, ...args], { cwd, env, stdio: 'inherit' })
   if (result.error) throw result.error
@@ -40,10 +36,23 @@ function runNpm(npmCli, cwd, env, ...args) {
   }
 }
 
-async function buildWindowsFull() {
+function createReleaseOutput() {
+  const dist = join(appRoot, 'dist')
+  mkdirSync(dist, { recursive: true })
+  if (!fileInfo(dist)?.isDirectory() || relative(dist, realpathSync(dist))) {
+    throw new Error('Windows 发行要求 dist 是仓库中真实的目录，不能是链接')
+  }
+  return mkdtempSync(join(dist, 'win-release-'))
+}
+
+async function buildWindowsFull(releaseMode) {
   if (`${process.platform}-${process.arch}` !== platform) throw new Error('请在 Windows 上使用 x64 Node.js 执行此命令')
   const npmCli = process.env.npm_execpath
-  if (!npmCli) throw new Error('请运行 npm run build:win:full')
+  if (!npmCli) throw new Error('请使用对应的 npm 打包入口')
+
+  const signOptions = releaseMode ? signingOptions() : null
+  if (signOptions) runVerification('Preflight')
+  const output = signOptions ? createReleaseOutput() : join(appRoot, 'dist')
 
   const engineSource = resolve(appRoot, process.env.AETHER_ENGINE_SOURCE || '../ai-agent-engine')
   const engineRoot = realpathSync(engineSource)
@@ -52,9 +61,12 @@ async function buildWindowsFull() {
     throw new Error(`引擎源码目录缺少有效的版本号或 build:cdn 命令：${engineRoot}`)
   }
   const app = readJson(join(appRoot, 'package.json'))
-  const output = join(appRoot, 'dist')
-  const installer = join(output, `${app.name}-${app.version}-setup.exe`)
-  const exe = join(output, 'win-unpacked', `${app.name}.exe`)
+  const paths = signOptions ? artifactPaths(app) : {
+    installer: `${app.name}-${app.version}-setup.exe`,
+    application: join('win-unpacked', `${app.name}.exe`)
+  }
+  const installer = join(output, paths.installer)
+  const exe = join(output, paths.application)
   const release = join(engineRoot, 'release')
   const tgz = join(release, `agent-engine-${engine.version}-${platform}.tgz`)
   const env = {
@@ -84,8 +96,10 @@ async function buildWindowsFull() {
 
   console.log(`[build:win:full] 使用 ${tgz} 构建 Windows x64 安装包`)
   const oldInstaller = fileInfo(installer)
-  runNpm(npmCli, appRoot, { ...env, AETHER_ENGINE_TGZ: tgz, AETHER_ENGINE_SOURCE_DIR: engineRoot },
-    'run', 'build:win', '--', '--x64', '--publish', 'never')
+  const appEnv = { ...env, AETHER_ENGINE_TGZ: tgz, AETHER_ENGINE_SOURCE_DIR: engineRoot }
+  if (signOptions) appEnv.AETHER_WIN_RELEASE_OUTPUT = output
+  runNpm(npmCli, appRoot, appEnv, 'run', 'build:win', '--', '--x64', '--publish', 'never',
+    ...(signOptions ? ['--config', './scripts/electron-builder.win-release.cjs'] : []))
   requireNewArtifact(installer, oldInstaller)
   if (!fileInfo(exe)?.isFile()) throw new Error(`缺少解包后的客户端：${exe}`)
 
@@ -97,12 +111,27 @@ async function buildWindowsFull() {
     throw new Error('安装包内的引擎与本次构建的引擎归档不一致')
   }
 
-  console.log(`[build:win:full] 打包完成（${build.buildId}）\n  安装包：${installer}\n  引擎归档：${tgz}`)
+  if (signOptions) {
+    await assertVendorCopies(output)
+    const manifest = await makeManifest(app, output, signOptions, build.buildId)
+    const pending = join(output, `.${manifestName}.pending`)
+    writeFileSync(pending, `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' })
+    runVerification('Candidate', ['-Manifest', pending])
+    const manifestFile = join(output, manifestName)
+    const manifestSha256 = await sha256(pending)
+    renameSync(pending, manifestFile)
+    console.log(`[release:win:x64] 候选包通过构建端验签，装机与 360 验收后方可分发\n  安装包：${installer}\n  安装包 SHA-256：${manifest.sha256.installer}\n  签名清单：${manifestFile}\n  清单 SHA-256：${manifestSha256}`)
+  } else {
+    console.log(`[build:win:full] 打包完成（${build.buildId}）\n  安装包：${installer}\n  引擎归档：${tgz}`)
+  }
 }
 
+const args = process.argv.slice(2)
+const releaseMode = args.length === 1 && args[0] === '--release'
 try {
-  await buildWindowsFull()
+  if (args.length && !releaseMode) throw new Error('未知的 Windows 打包参数')
+  await buildWindowsFull(releaseMode)
 } catch (error) {
-  console.error(`[build:win:full] ${error instanceof Error ? error.message : String(error)}`)
+  console.error(`[${releaseMode ? 'release:win:x64' : 'build:win:full'}] ${error instanceof Error ? error.message : String(error)}`)
   process.exitCode = 1
 }

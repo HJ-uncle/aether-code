@@ -1,6 +1,6 @@
 import {
   cleanMaterialName, isDefaultMaterialWorkspace, materialNameKey, materialScopeKey,
-  MATERIAL_KINDS, MATERIAL_MAX_DESCRIPTION, MATERIAL_MAX_FILE_BYTES, MATERIAL_MAX_IMAGES,
+  MATERIAL_KINDS, MATERIAL_MAX_DESCRIPTION, MATERIAL_MAX_FILE_BYTES, MATERIAL_MAX_IMAGES, SHARED_MATERIAL_SCOPE_KEY,
   type MaterialCard, type MaterialMedia, type MaterialOrigin
 } from '@shared/project-material-contract'
 import { readResultImage } from '@renderer/core/engine/client'
@@ -8,9 +8,13 @@ import { assertEngineSource, getEngineSource, getEngineStorageKey, getExpectedEn
 import { sessionWorkspaceContext } from '@renderer/core/workspace/fs-client'
 import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePath } from '../workspace/workspace-history'
 
+export type MaterialLibraryKind = 'shared' | 'legacy'
+
 export interface MaterialScope {
   readonly sessionId: string
   readonly root: string
+  readonly projectKey: string
+  readonly library: MaterialLibraryKind
   readonly key: string
   readonly isDefault: boolean
   readonly source: number
@@ -21,15 +25,23 @@ export interface MaterialScope {
 type Connection = Pick<MaterialScope, 'source' | 'expectedEngine'>
 const issued = new WeakSet<MaterialScope>()
 const bindingChanged = (): Error => new Error('素材库的工作区绑定已变化，请重新打开。')
-const scopeKeyFor = (verifiedRoot: string, isDefault: boolean): string =>
+const projectKeyFor = (verifiedRoot: string, isDefault: boolean): string =>
   materialScopeKey(getEngineStorageKey(), isDefault ? null : sessionWorkspacePathKey(verifiedRoot))
+const libraryKeyFor = (library: MaterialLibraryKind, projectKey: string): string =>
+  library === 'shared' ? materialScopeKey(getEngineStorageKey(), SHARED_MATERIAL_SCOPE_KEY) : projectKey
 
 function checkConnection(target: Connection): void {
   assertEngineSource(target.source)
   if (JSON.stringify(target.expectedEngine) !== JSON.stringify(getExpectedEngine())) throw bindingChanged()
 }
 
-export async function openMaterialScope(sessionId: string, projectRoot: string | null): Promise<MaterialScope> {
+function issueScope(workspace: Omit<MaterialScope, 'key' | 'library'>, library: MaterialLibraryKind): MaterialScope {
+  const scope = Object.freeze({ ...workspace, library, key: libraryKeyFor(library, workspace.projectKey) })
+  issued.add(scope)
+  return scope
+}
+
+export async function openMaterialScope(sessionId: string, projectRoot: string | null, library: MaterialLibraryKind = 'shared'): Promise<MaterialScope> {
   if (!sessionId.trim()) throw new Error('请先进入会话，再打开素材库。')
   if (projectRoot !== null && !validSessionWorkspacePath(projectRoot)) throw new Error('请先为任务选择有效的项目目录。')
   const wantDefault = projectRoot === null || isSessionScratchPath(projectRoot)
@@ -41,23 +53,26 @@ export async function openMaterialScope(sessionId: string, projectRoot: string |
   const liveIsDefault = isDefaultMaterialWorkspace(context.root, context.epoch)
   if (liveIsDefault !== wantDefault) throw bindingChanged()
   if (!wantDefault && sessionWorkspacePathKey(context.root) !== sessionWorkspacePathKey(projectRoot!)) throw bindingChanged()
-  const scope = Object.freeze({
+  return issueScope({
     ...target,
     sessionId,
     root: context.root,
-    key: scopeKeyFor(context.root, wantDefault),
+    projectKey: projectKeyFor(context.root, wantDefault),
     isDefault: wantDefault,
     bindingEpoch: context.epoch
-  })
-  issued.add(scope)
-  return scope
+  }, library)
+}
+
+export function forMaterialLibrary(scope: MaterialScope, library: MaterialLibraryKind): MaterialScope {
+  checkScope(scope)
+  return scope.library === library ? scope : issueScope(scope, library)
 }
 
 function checkScope(scope: MaterialScope): void {
-  // A persisted project key, a cloned scope or a card receipt is not a grant.
+  // A persisted key or receipt is not a grant to the current session or library.
   if (!issued.has(scope)) throw bindingChanged()
   checkConnection(scope)
-  if (scope.key !== scopeKeyFor(scope.root, scope.isDefault)) throw bindingChanged()
+  if (scope.projectKey !== projectKeyFor(scope.root, scope.isDefault) || scope.key !== libraryKeyFor(scope.library, scope.projectKey)) throw bindingChanged()
 }
 
 export async function assertMaterialScope(scope: MaterialScope): Promise<void> {
@@ -70,7 +85,7 @@ export async function assertMaterialScope(scope: MaterialScope): Promise<void> {
   if (liveIsDefault !== scope.isDefault || sessionWorkspacePathKey(current.root) !== sessionWorkspacePathKey(scope.root) || current.epoch !== scope.bindingEpoch) throw bindingChanged()
 }
 
-// All stores use compound keys starting with the authenticated project key. Only
+// All stores use compound keys starting with the authenticated library key. Only
 // `bytes` holds Blobs: listing heads or checking occupied names never reads them.
 const DB_NAME = 'aether-project-materials'
 const HEADS = 'heads', VERSIONS = 'versions', NAMES = 'names', MEDIA = 'media', BYTES = 'bytes'
@@ -275,7 +290,7 @@ export async function getMaterialCard(scope: MaterialScope, id: string, version?
   if (!UUID.test(id) || (version !== undefined && (!Number.isSafeInteger(version) || version <= 0))) throw new Error('素材卡标识或版本无效。')
   return transaction(scope, [HEADS, VERSIONS], 'readonly', async tx => {
     const head: CardRow | undefined = await result(tx.objectStore(HEADS).get([scope.key, id]))
-    if (!head) throw new Error('当前项目中没有这张素材卡。')
+    if (!head) throw new Error('当前素材库中没有这张素材卡。')
     // A stale suggestion must not select even a pinned version after archival.
     // Already-sent messages have their own receipt and bytes, not a live card.
     if (head.card.archived) throw new Error('素材卡已归档，不能再选用。')
@@ -329,15 +344,40 @@ export async function saveMaterialCard(scope: MaterialScope, card: MaterialCard,
       }
     }
   }
+  return writeMaterialCard(scope, draft, newBlobs)
+}
+
+export async function copyMaterialToShared(scope: MaterialScope, id: string, version: number, name: string, aliases: readonly string[]): Promise<MaterialCard> {
+  checkScope(scope)
+  if (scope.library !== 'legacy') throw new Error('只能将旧素材库中的卡片复制到共享库。')
+  const shared = forMaterialLibrary(scope, 'shared')
+  const selectedAliases = [...aliases]
+  const original = await getMaterialCard(scope, id)
+  if (original.version !== version) throw new Error('旧素材版本已变化，请重新打开后再复制。')
+  const draft = copyCard({ ...original, id: crypto.randomUUID(), version: 0, name, aliases: selectedAliases })
+  const blobs = new Map<string, Blob>()
+  for (const media of draft.voice ? [...draft.images, draft.voice] : draft.images) {
+    // Only a verified original from the bound legacy library may carry its provenance across.
+    blobs.set(media.id, await readMaterialBlob(scope, media))
+  }
+  return writeMaterialCard(shared, draft, blobs, { key: scope.key, id, version })
+}
+
+async function writeMaterialCard(scope: MaterialScope, draft: MaterialCard, newBlobs: ReadonlyMap<string, Blob>, copiedFrom?: { key: string; id: string; version: number }): Promise<MaterialCard> {
+  const members = draft.voice ? [...draft.images, draft.voice] : draft.images
   return transaction(scope, [HEADS, VERSIONS, NAMES, MEDIA, BYTES], 'readwrite', async tx => {
     const project = scope.key, heads = tx.objectStore(HEADS), names = tx.objectStore(NAMES), originals = tx.objectStore(MEDIA), bytes = tx.objectStore(BYTES)
+    if (copiedFrom) {
+      const original: CardRow | undefined = await result(heads.get([copiedFrom.key, copiedFrom.id]))
+      if (!original || original.card.archived || original.card.version !== copiedFrom.version) throw new Error('旧素材已归档或版本已变化，未复制到共享库。')
+    }
     const head: CardRow | undefined = await result(heads.get([project, draft.id]))
     if ((head?.card.version ?? 0) !== draft.version) throw new Error('素材卡版本冲突，请重新加载后再编辑。')
     if (head?.card.archived) throw new Error('素材卡已归档，不能再编辑。')
     const nextNames = new Set(namesOf(draft))
     for (const name of nextNames) {
       const claim: NameRow | undefined = await result(names.get([project, name]))
-      if (claim && claim.owner !== draft.id) throw new Error('当前项目已有相同的素材名称或别名。')
+      if (claim && claim.owner !== draft.id) throw new Error('当前素材库已有相同的素材名称或别名。')
     }
     for (const member of members) {
       const stored: MediaRow | undefined = await result(originals.get([project, member.id]))

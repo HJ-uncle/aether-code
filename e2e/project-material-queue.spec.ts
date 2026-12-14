@@ -11,7 +11,7 @@ import { assertFrozenQueueRequest, freezeQueueRequest } from '../src/main/next-t
 import { prepareRemoteChatBody } from '../src/main/engine/remote-workspace'
 import type { NextTurnQueueEnvelope, NextTurnQueueScope, QueueAttachmentReceipt } from '../src/shared/next-turn-queue'
 import { assertQueueEnvelope } from '../src/shared/next-turn-queue-state'
-import { DEFAULT_MATERIAL_SCOPE_KEY, type MaterialReceipt, MATERIAL_MAX_FILE_BYTES, withMaterialBindings } from '../src/shared/project-material-contract'
+import { DEFAULT_MATERIAL_SCOPE_KEY, SHARED_MATERIAL_SCOPE_KEY, type MaterialReceipt, MATERIAL_MAX_FILE_BYTES, withMaterialBindings } from '../src/shared/project-material-contract'
 import { mergeQueueAttachmentReferences } from '../src/shared/queue-attachment-references'
 import type { SessionQueueDraft } from '../src/shared/session-next-turn-api'
 import type { buildAgentMentionMessage as BuildMessage } from '../src/renderer/src/features/conversation/shared/agent-references'
@@ -155,6 +155,7 @@ test('素材冻结拒绝跨账号、端点、项目、动态换根、缺失工�
   f.files.set(original.path, png)
   try {
     for (const projectKey of [materialProjectKey(engineStorageKey(target), '/fixture/elsewhere'),
+      materialProjectKey(engineStorageKey(target), SHARED_MATERIAL_SCOPE_KEY),
       materialProjectKey(engineStorageKey({ ...target, accountId: 'other-account' }), project),
       materialProjectKey(engineStorageKey({ ...target, baseUrl: 'https://elsewhere.invalid' }), project)]) {
       await expect(f.gateway.envelope(scope, submission([{ ...original, material: { ...original.material!, projectKey } }]))).rejects.toThrow(/工作区|账号|引擎/)
@@ -237,7 +238,7 @@ test('合并按最终真实附件次序重编号；相同逻辑附件仅相同�
     expect(() => mergeQueueAttachmentReferences(draft, [a, { ...duplicate, material: conflicting }])).toThrow(/素材快照/)
 })
 
-test('默认临时工作区支持独立默认素材库队列冻结，且与绑定项目互不串用', async () => {
+test('默认临时工作区的素材消费收据可入队，且不能用于绑定项目', async () => {
   const f = fixture(), scratchRoot = `/fixture/scratch/work-${'11111111-2222-3333-4444-555555555555'}`
   f.state.primary = ''; f.state.root = scratchRoot; f.state.epoch = 'scratch:default-v1'
   const defaultKey = materialProjectKey(engineStorageKey(target), DEFAULT_MATERIAL_SCOPE_KEY)

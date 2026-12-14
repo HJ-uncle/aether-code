@@ -1,10 +1,12 @@
-import { useEffect, useId, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '@shared/final-result'
 import { extensionOf, formatSize } from '@renderer/core/editor/preview'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { FileGlyph } from '../explorer/FileGlyph'
+import { DeliveryCaption, DeliveryGallery, DeliveryStage, DeliveryThumbnail } from './DeliveryGallery'
 import { GeneratedImageGallery } from './GeneratedImage'
 import { FinalResult as FinalResultPreview } from './FinalResult'
 import { MediaAssetPlayer } from './MediaAssetPlayer'
@@ -42,28 +44,84 @@ function toStreamMediaAsset(result: FinalResult, item: FinalResultItem, kind: 'v
   }
 }
 
+function readVideoThumbnail(video: HTMLVideoElement): string | undefined {
+  if (!video.isConnected || video.seeking || video.readyState < video.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) return
+  const scale = Math.min(144 / video.videoWidth, 112 / video.videoHeight, 1)
+  const frame = document.createElement('canvas')
+  frame.width = Math.max(1, Math.round(video.videoWidth * scale))
+  frame.height = Math.max(1, Math.round(video.videoHeight * scale))
+  const context = frame.getContext('2d')
+  if (!context) return
+  try {
+    context.drawImage(video, 0, 0, frame.width, frame.height)
+    const pixels = context.getImageData(0, 0, frame.width, frame.height).data
+    for (let alpha = 3; alpha < pixels.length; alpha += 4) {
+      if (pixels[alpha] !== 0) return frame.toDataURL('image/webp', 0.8)
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
+const MAX_VIDEO_THUMBNAILS = 32
+
+function mediaThumbnailKey(source: number, item: FinalResultItem): string {
+  return JSON.stringify([source, item.mediaAssetId, item.sha256])
+}
+
 function StreamMediaGallery({ result, items, active, positions }: { result: FinalResult; items: FinalResultItem[]; active: boolean; positions?: Map<string, number> }): JSX.Element | null {
   const canvas = useSessionCanvas()
+  const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const localPositions = useRef(new Map<string, number>()).current
+  const [frames, setFrames] = useState(() => new Map<string, string>())
   const [selectedId, setSelectedId] = useState<string>()
-  const latest = items.at(-1)
-  const item = items.find(candidate => candidate.assetId === selectedId) ?? latest
-  if (!item || !latest) return null
+  const explicitIndex = items.findIndex(candidate => candidate.assetId === selectedId)
+  const index = explicitIndex === -1 ? items.length - 1 : explicitIndex
+  const item = items[index]
+  const key = item ? mediaThumbnailKey(source, item) : ''
+  const capture = useCallback((video: HTMLVideoElement): boolean => {
+    if (!key || source !== getEngineSource()) return true
+    const frame = readVideoThumbnail(video)
+    if (!frame) return false
+    setFrames(current => {
+      if (current.has(key)) return current
+      const next = new Map(current)
+      next.set(key, frame)
+      const oldest = next.keys().next()
+      if (next.size > MAX_VIDEO_THUMBNAILS && !oldest.done) next.delete(oldest.value)
+      return next
+    })
+    return true
+  }, [key, source])
+  if (!item) return null
   const kind = streamMediaDeliverableKind(item)!
-  return <div className="work-final-deliverables__media" data-final-result-item={item.id}>
-    <MediaAssetPlayer key={item.mediaAssetId} sessionId={result.sessionId} asset={toStreamMediaAsset(result, item, kind)} active={active} positions={positions ?? localPositions} />
-    {canvas?.sessionId === result.sessionId ? <button type="button"
-      className="work-final-deliverable__action work-final-deliverables__canvas-action"
-      aria-label={`在画布中查看 ${item.name}`} title="在画布中查看"
-      disabled={!active} onClick={() => canvas.revealMedia(result, item)}>在画布中查看</button> : null}
-    {items.length > 1 ? <details>
-      <summary>音视频 {items.length} 项</summary>
-      <div role="group" aria-label="切换音视频">
-        {items.map(candidate => <button key={candidate.assetId} type="button" aria-pressed={item.assetId === candidate.assetId}
-          onClick={() => setSelectedId(candidate === latest ? undefined : candidate.assetId)}>{candidate.name}</button>)}
-      </div>
-    </details> : null}
-  </div>
+  const select = (next: number): void => setSelectedId(next === items.length - 1 ? undefined : items[next].assetId)
+  return <DeliveryGallery count={items.length} selectedIndex={index} active={active} label="批量音视频缩略图" onSelect={select}
+    thumbnails={items.length > 1 && items.map((candidate, offset) => {
+      const frame = frames.get(mediaThumbnailKey(source, candidate))
+      return <DeliveryThumbnail key={candidate.assetId} index={offset + 1} label={`查看第 ${offset + 1} 项：${candidate.name}`}
+        name={candidate.name} selected={index === offset} disabled={!active} onSelect={() => select(offset)}>
+        {frame ? <img src={frame} alt="" decoding="async" draggable={false} />
+          : <Icon name={streamMediaDeliverableKind(candidate) === 'audio' ? 'music' : 'video'} size={20} />}
+      </DeliveryThumbnail>
+    })}>
+    <figure className="work-delivery-gallery__figure work-final-deliverables__media" data-final-result-item={item.id}>
+      <DeliveryStage>
+        <MediaAssetPlayer key={key} className="work-delivery-gallery__player" sessionId={result.sessionId} asset={toStreamMediaAsset(result, item, kind)}
+          active={active} positions={positions ?? localPositions} presentation="conversation"
+          onVideoFrame={active && items.length > 1 && kind === 'video' && !frames.has(key) ? capture : undefined} />
+      </DeliveryStage>
+      <DeliveryCaption title={item.path} canvasAction={canvas?.sessionId === result.sessionId ? {
+        label: `在画布中查看 ${item.name}`, title: '在当前会话的 AI 画布中定位这项媒体',
+        disabled: !active, onClick: () => canvas.revealMedia(result, item)
+      } : undefined}>
+        <span>{extensionOf(finalResultPreviewFormat(item)).toUpperCase()} 原件</span>
+        {items.length > 1 && <span aria-label={`第 ${index + 1} 项，共 ${items.length} 项`}>{index + 1} / {items.length}</span>}
+        <span title={`原件文件大小：${item.size.toLocaleString()} 字节`}>{formatSize(item.size)}</span>
+      </DeliveryCaption>
+    </figure>
+  </DeliveryGallery>
 }
 
 export function FinalDeliverables({ result, active = true, live = false, onOpenItem, positions }: FinalDeliverablesProps): JSX.Element | null {

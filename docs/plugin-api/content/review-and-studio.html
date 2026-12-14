@@ -11,7 +11,7 @@
 <p>在长任务推进与多模态制作中，你常需要边跑边补充指引、精准撤回某轮文件修改、在图上圈出修改位置，或把镜头与配音合成为成片。本页给出这些进阶功能的完整界面路径。</p>
 
 <h2 id="followup-and-queue">运行中补充与「下一轮」队列</h2>
-<p>AI 正在运行耗时工具或长任务时，通过底部输入栏的<strong>「发送方式」</strong>下拉框，可按需要选择两种不冲突的追加方式：</p>
+<p>运行中可以正常输入、粘贴图片或添加附件。纯文字可按 <strong>Enter</strong> 或点击提交按钮，按当前<strong>「发送方式」</strong>立即补充或排到下一轮。添加附件会自动切换到<strong>「排到下一轮」</strong>，提交草稿后才入队，不会把图片和文件发给当前任务。提交按钮与<strong>「停止任务」</strong>分别保留。</p>
 
 <table>
   <thead>
@@ -102,7 +102,15 @@
 <h3 id="studio-limits-and-ffmpeg">成片导出规格与 FFmpeg 向导</h3>
 <ul>
   <li><strong>时间线与画质上限</strong>：单次 MP4 合成最多支持 <strong>32 个视频片段</strong>、<strong>8 条音轨</strong>、总时长最长 <strong>10 分钟</strong>；输出宽高须为偶数（宽 <code>160–1920</code>、高 <code>160–1080</code>），帧率 <code>12–60 fps</code>（最高 <strong>1080p / 60 fps</strong>）。</li>
-  <li><strong>本机 FFmpeg 安装向导</strong>：导出短片依赖 FFmpeg 与 FFprobe。未检测到可用环境时，向导初始显示<strong>「一键安装 FFmpeg」</strong>、<strong>「选择已有目录」</strong>与<strong>「重新检测」</strong>三个按钮；开始一键安装后显示<strong>「取消安装」</strong>。</li>
+  <li><strong>本机 FFmpeg 安装向导</strong>：导出 MP4 需要 FFmpeg、FFprobe 和 H.264 / AAC 编码支持。未检测到可用环境时，可选<strong>「一键安装 FFmpeg」</strong>（安装到 Aether 托管目录）、<strong>「选择已有目录」</strong>与<strong>「重新检测」</strong>；开始一键安装后显示<strong>「取消安装」</strong>。</li>
+  <li><strong>系统安装指引</strong>：本机引擎确认 FFmpeg 未就绪后，向导按当前平台显示供管理员操作的步骤，不自动安装或修改系统设置。
+    <ul>
+      <li><strong>Windows</strong>：装到所有用户可用的目录。在「编辑系统环境变量 → 环境变量」中，将含有两个程序的 <code>bin</code> 新增到系统变量 <code>Path</code>，而不是用户 <code>Path</code>。修改后若仍检测不到，请重启 Aether 再试。</li>
+      <li><strong>Linux</strong>：通过发行版包管理器为系统安装。Ubuntu / Debian 可运行 <code>sudo apt install ffmpeg</code>。</li>
+      <li><strong>macOS</strong>：按 Apple Silicon 或 Intel 选择二进制文件，装到所有用户可执行、仅管理员可写的目录，例如 <code>/usr/local/bin</code>。</li>
+    </ul>
+    安装后点击<strong>「重新检测」</strong>。若仍未识别，可点<strong>「选择已有目录」</strong>，选中同时包含两个程序的目录。
+  </li>
   <li><strong>远端引擎环境要求</strong>：若当前连接的是远端引擎，无法由本机向导代装，需在远端主机自行安装包含 H.264 与 AAC 编码器的 FFmpeg 及 FFprobe 后，回到界面点击<strong>「重新检测」</strong>。</li>
 </ul>
 

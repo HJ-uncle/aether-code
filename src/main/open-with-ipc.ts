@@ -1,9 +1,9 @@
 import { ipcMain, shell } from 'electron'
-import { stat } from 'node:fs/promises'
+import { realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { IPC, OPEN_WITH_APP_IDS, type OpenWithAppId } from '../shared/ipc'
 import { assertTrustedRenderer } from './ipc-security'
-import { assertAllowed } from './fs/file-service'
+import { assertAllowed, assertLocalExplorerPath } from './fs/file-service'
 import { getSettings } from './settings-store'
 import { engineHost } from './engine/host'
 import { detectOpenWithApplications, launchOpenWithApplication } from './open-with'
@@ -26,19 +26,22 @@ export function registerOpenWithIpc(): void {
     assertLocalEngine()
     if (typeof application !== 'string' || !applicationIds.has(application as OpenWithAppId)) throw new Error('不支持此打开方式')
     if (typeof target !== 'string' || !target || target.includes('\0') || !path.isAbsolute(target)) throw new Error('请选择有效的本地文件或工作区目录')
-    const targetPath = assertAllowed(target)
-    let targetKind: 'directory' | 'file' | undefined
-    try {
-      const info = await stat(targetPath)
-      targetKind = info.isDirectory() ? 'directory' : info.isFile() ? 'file' : undefined
-    } catch { /* A removed target needs a readable error. */ }
+    const explorer = application === 'file-explorer'
+    const targetPath = explorer ? assertLocalExplorerPath(target) : assertAllowed(target)
+    const checkedPath = explorer ? assertLocalExplorerPath(await realpath(targetPath).catch(cause => {
+      throw new Error('文件或工作区目录不存在或已不可访问', { cause })
+    })) : targetPath
+    const info = await stat(checkedPath).catch(cause => {
+      throw new Error('文件或工作区目录不存在或已不可访问', { cause })
+    })
+    const targetKind = info.isDirectory() ? 'directory' : info.isFile() ? 'file' : undefined
     if (!targetKind) throw new Error('文件或工作区目录不存在或已不可访问')
-    if (application === 'file-explorer') {
+    if (explorer) {
       assertLocalEngine()
       assertTrustedRenderer(event, '在外部应用中打开')
-      assertAllowed(targetPath)
+      assertLocalExplorerPath(checkedPath)
       if (targetKind === 'file') { shell.showItemInFolder(targetPath); return }
-      const error = await shell.openPath(targetPath)
+      const error = await shell.openPath(checkedPath)
       if (error) throw new Error(`无法打开项目目录：${error}`)
       return
     }

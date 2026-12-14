@@ -56,10 +56,12 @@ async function startDesktop(selected: boolean, engine: boolean): Promise<void> {
   const port = probe.address()
   await new Promise<void>((done, reject) => probe.close(error => error ? reject(error) : done()))
   if (!port || typeof port === 'string') throw new Error('Could not obtain test engine port')
+  const userData = join(fixture, 'profile'), instanceId = 'toolchains-qa'
+  profile = join(userData, 'instances', instanceId)
   mkdirSync(profile, { recursive: true })
   writeFileSync(join(profile, 'settings.json'), JSON.stringify({ autoStartEngine: false, engineMode: 'embedded', preferredPort: port.port }))
   const env = environment(selected)
-  app = await electron.launch({ executablePath: installed, args: [`--user-data-dir=${profile}`], cwd: root, artifactsDir: test.info().outputPath('electron'), env })
+  app = await electron.launch({ executablePath: installed, args: [`--user-data-dir=${userData}`, `--aether-instance=${instanceId}`], cwd: root, artifactsDir: test.info().outputPath('electron'), env })
   const state = await app.evaluate(({ app }) => ({ packaged: app.isPackaged, profile: app.getPath('userData'), resources: process.resourcesPath, path: process.env.PATH }))
   expect(state.packaged).toBe(true)
   expect(canonical(state.profile)).toBe(canonical(profile))

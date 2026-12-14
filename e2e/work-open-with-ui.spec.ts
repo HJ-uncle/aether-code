@@ -5,7 +5,7 @@
  * workspace resolution and filesystem authorization use production bridges. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { OpenWithApp } from '../src/shared/ipc'
 import type { RootRun } from '../src/shared/root-run'
@@ -37,6 +37,7 @@ type ProbeGlobal = typeof globalThis & {
   __restoreNativeOpenWithTest?: () => void
 }
 const errors: string[] = [], workspaceReads: string[] = [], writes: string[] = []
+const previewReads: Array<{ sessionId: string; path: string; root: string | null; epoch: string | null }> = []
 const runs = new Map<string, RootRun>()
 let app: ElectronApplication | undefined, page: Page, fixture = '', cwdA = '', cwdB = '', staleHint = ''
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
@@ -59,6 +60,24 @@ const server = createServer((request, response) => { void (async () => {
     if (path === '/api/v1/workspace/bind') { response.end(envelope({ workspaceRoot: cwdA })); return }
     throw new Error(`Unexpected mutation: ${path}`)
   }
+  if (path === '/api/v1/workspace/directory') {
+    workspaceReads.push(id)
+    const entries = id === taskB && url.searchParams.get('path') === '.' ? (() => {
+      const { size, mtimeMs } = statSync(join(cwdB, linkedFile))
+      return [{ name: linkedFile, path: linkedFile, isDirectory: false, size, mtimeMs }]
+    })() : []
+    response.end(envelope({ root: workspace(id), entries, bindingEpoch: id }))
+    return
+  }
+  if (path === '/api/v1/workspace/file/content') {
+    const read = { sessionId: id, path: url.searchParams.get('path') ?? '', root: url.searchParams.get('expectedRoot'), epoch: url.searchParams.get('bindingEpoch') }
+    previewReads.push(read)
+    if (id !== taskB || read.path !== linkedFile || read.root !== cwdB || read.epoch !== taskB) {
+      response.writeHead(409).end(JSON.stringify({ code: 409, message: '工作区绑定已变化' })); return
+    }
+    const content = readFileSync(join(cwdB, linkedFile), 'utf8')
+    response.end(envelope({ content, root: cwdB, bindingEpoch: taskB, isBinary: false, totalSize: Buffer.byteLength(content), truncated: false })); return
+  }
   const rows = history(id), run = runs.get(id)
   if (path === '/api/v1/conversation/display') {
     const users = rows.filter(row => row.role === 'user')
@@ -67,7 +86,6 @@ const server = createServer((request, response) => { void (async () => {
       loadedTurnIds: users.map(row => row.id), revision: 'one', mutationRevision: 'one', backend: 'jsonl', completeness: 'complete' })); return
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
-  if (path === '/api/v1/workspace/directory') workspaceReads.push(id)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { ...manifest, instanceId: 'open-with-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '打开方式测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
@@ -85,7 +103,6 @@ const server = createServer((request, response) => { void (async () => {
     : /\/sessions\/[^/]+\/binding$/.test(path) ? { started: true, agentId: null, metadata: null, agent: null }
     : path === '/api/v1/security/mode' ? { mode: 'standard', sessionId: id }
     : path === '/api/v1/memory/settings' ? { memoryScope: 'session', effectiveScope: 'session', enabled: false, sessionId: id }
-    : path === '/api/v1/workspace/directory' ? { root: workspace(id), entries: [], bindingEpoch: id }
     : path === '/api/v1/command-jobs' ? { jobs: [] } : []
   response.end(envelope(data))
 })().catch(error => { errors.push(String(error)); if (!response.headersSent) response.writeHead(500); response.end(String(error)) }) })
@@ -222,7 +239,68 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
     }
   })
 
+  test('本机工作区文件可直接在资源管理器中定位，无需重新授权', async () => {
+    const file = join(cwdB, linkedFile)
+    const taskButton = (id: string): Locator => work().locator(`.work-sidebar__task-row[data-task-id="${id}"] .work-sidebar__task`)
+    const panel = work().getByRole('region', { name: '任务工作区', exact: true })
+    await app!.evaluate(({ shell }) => {
+      const state = globalThis as ProbeGlobal
+      const reveal = shell.showItemInFolder, open = shell.openPath
+      state.__nativeFileReveals = []; state.__nativeDirectoryOpens = []
+      shell.showItemInFolder = path => { state.__nativeFileReveals!.push(path) }
+      shell.openPath = async path => { state.__nativeDirectoryOpens!.push(path); return '' }
+      state.__restoreNativeOpenWithTest = () => { shell.showItemInFolder = reveal; shell.openPath = open }
+    })
+    try {
+      await taskButton(taskB).click()
+      await expect(work().getByRole('heading', { name: titles.get(taskB)!, exact: true })).toBeVisible()
+      await work().getByRole('button', { name: '更多工作区', exact: true }).click()
+      await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '工作区', exact: true }).click()
+      const tree = panel.getByRole('region', { name: '工作区文件', exact: true }).getByRole('tree')
+      const rootRow = tree.getByRole('treeitem').first()
+      await expect(rootRow).toBeVisible()
+      if (await rootRow.getAttribute('aria-expanded') === 'false') await rootRow.click()
+      const fileRow = tree.getByRole('treeitem').filter({ hasText: linkedFile })
+      await expect(fileRow).toBeVisible()
+      await expect(page.evaluate(path => window.aether.fs.stat(path), file)).rejects.toThrow('拒绝访问工作区之外的路径')
+      await fileRow.click({ button: 'right' })
+      await parentMenu().getByRole('menuitem', { name: '在文件资源管理器中显示', exact: true }).click()
+      const reveals = async (): Promise<string[]> => (await app!.evaluate(() => (globalThis as ProbeGlobal).__nativeFileReveals ?? [])).map(path => resolve(path))
+      await expect.poll(reveals).toEqual([resolve(file)])
+      const before = await probe()
+      const link = work().locator(`[data-message-id="answer-${taskB}"]`).getByRole('link', { name: '正文文件', exact: true })
+      await link.click({ button: 'right' })
+      await parentMenu().getByRole('menuitem', { name: '在资源管理器中显示', exact: true }).click()
+      await expect.poll(reveals).toEqual([resolve(file), resolve(file)])
+      const reads = previewReads.length
+      const requests = writes.length
+      await fileRow.click()
+      const preview = panel.locator('.work-files-workspace__preview:visible')
+      const marker = `File belongs to ${cwdB}`
+      await expect(preview.locator('.view-lines')).toContainText(marker)
+      await preview.getByRole('button', { name: '文件操作', exact: true }).click()
+      await page.getByRole('menuitem', { name: '在新标签页打开', exact: true }).click()
+      await expect(panel.getByRole('tab', { name: linkedFile, exact: true })).toHaveAttribute('aria-selected', 'true')
+      await expect(panel.locator('.work-resource-file:visible .view-lines')).toContainText(marker)
+      const expectedRead = { sessionId: taskB, path: linkedFile, root: cwdB, epoch: taskB }
+      expect(previewReads.slice(reads)).toContainEqual(expectedRead)
+      for (const read of previewReads.slice(reads)) expect(read).toEqual(expectedRead)
+      expect(writes).toHaveLength(requests)
+      expect((await probe()).authorized).toEqual(before.authorized)
+      expect(await app!.evaluate(() => (globalThis as ProbeGlobal).__nativeDirectoryOpens)).toEqual([])
+      await expect(page.evaluate(path => window.aether.fs.stat(path), file)).rejects.toThrow('拒绝访问工作区之外的路径')
+      await panel.getByRole('tab', { name: linkedFile, exact: true }).press('Delete')
+      await expect(panel.getByRole('tab', { name: linkedFile, exact: true })).toHaveCount(0)
+    } finally {
+      await app!.evaluate(() => { (globalThis as ProbeGlobal).__restoreNativeOpenWithTest?.() })
+      if (await panel.isVisible()) await panel.getByRole('button', { name: '收起工作区', exact: true }).click()
+      await taskButton(taskA).click()
+      await expect(work().getByRole('heading', { name: titles.get(taskA)!, exact: true })).toBeVisible()
+    }
+  })
+
   test('右键菜单按需检测应用，并打开未选中任务的实际目录', async ({}, info) => {
+    await app!.evaluate(() => { (globalThis as ProbeGlobal).__openWithProbe.hold = true })
     expect((await probe()).discoveries).toBe(0)
     await expect(work().locator('.work-sidebar__task-menu')).toHaveCount(0)
     const taskButton = work().locator(`.work-sidebar__task-row[data-task-id="${taskB}"] .work-sidebar__task`)
@@ -330,8 +408,10 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
     await expect(page.getByRole('menuitem', { name: /VS Code|Cursor|Terminal|Git Bash/ })).toHaveCount(0)
     const path = info.outputPath('open-with-directory-only.png'); await page.screenshot({ path, animations: 'disabled' })
     await info.attach('仅项目目录', { path, contentType: 'image/png' })
+    const authorized = (await probe()).authorized
     await item('项目目录').click()
     await expect.poll(async () => (await probe()).launches.at(-1)).toEqual({ path: cwdB, app: 'file-explorer' })
+    expect((await probe()).authorized).toEqual(authorized)
     await expect(page.getByRole('menu')).toHaveCount(0)
   })
 
@@ -449,9 +529,12 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
     await expect(work().getByRole('heading', { name: titles.get(taskB)!, exact: true })).toBeVisible()
   })
 
-  test('真实打开方式 IPC 定位文件并保留目录行为，不执行目标文件', async () => {
-    const file = join(cwdA, "正文 #20% & '内容'.txt")
-    writeFileSync(file, 'Native file reveal fixture', 'utf8')
+  test('真实打开方式 IPC 可定位文件、打开目录，不授予普通读写权限', async () => {
+    const directory = join(fixture, '未登记的本机目录')
+    const file = join(directory, "正文 #20% & '内容'.txt")
+    const content = 'Native file reveal fixture'
+    mkdirSync(directory)
+    writeFileSync(file, content, 'utf8')
     await app!.evaluate(({ ipcMain, shell }) => {
       const state = globalThis as ProbeGlobal
       const native = state.__nativeOpenWith
@@ -471,13 +554,18 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
       }
     })
     try {
+      const authorized = (await probe()).authorized
+      await expect(page.evaluate(path => window.aether.fs.stat(path), file)).rejects.toThrow('拒绝访问工作区之外的路径')
       await page.evaluate(async ({ file, directory }) => {
-        await window.aether.fs.allowRoot(directory)
         await window.aether.system.openWith(file, 'file-explorer')
         await window.aether.system.openWith(directory, 'file-explorer')
-      }, { file, directory: cwdA })
+      }, { file, directory })
       expect(await app!.evaluate(() => (globalThis as ProbeGlobal).__nativeFileReveals)).toEqual([file])
-      expect(await app!.evaluate(() => (globalThis as ProbeGlobal).__nativeDirectoryOpens)).toEqual([cwdA])
+      expect(await app!.evaluate(() => (globalThis as ProbeGlobal).__nativeDirectoryOpens)).toEqual([directory])
+      expect((await probe()).authorized).toEqual(authorized)
+      await expect(page.evaluate(path => window.aether.fs.readFile(path), file)).rejects.toThrow('拒绝访问工作区之外的路径')
+      await expect(page.evaluate(path => window.aether.fs.writeFile(path, 'should not write'), file)).rejects.toThrow('拒绝访问工作区之外的路径')
+      expect(readFileSync(file, 'utf8')).toBe(content)
       const missing = await page.evaluate(async path => {
         try { await window.aether.system.openWith(path, 'file-explorer'); return '' }
         catch (error) { return error instanceof Error ? error.message : String(error) }

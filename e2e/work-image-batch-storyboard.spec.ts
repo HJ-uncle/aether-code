@@ -169,8 +169,13 @@ async function selectFrame(p: Page, card: Locator, expected: string): Promise<vo
   ])
   const [c, b, v] = metrics
   if (!c || !b || !v) throw Error('Missing prompt bounds')
-  if (v.y + v.height - (c.y + c.height) >= 169) {
-    expect(b.y, 'prompt should be below the frame when there is room').toBeGreaterThanOrEqual(c.y + c.height - 2)
+  const frameBottom = c.y + c.height
+  const spaceBelow = v.y + v.height - frameBottom
+  if (spaceBelow >= 484) {
+    expect(b.y, 'full-height prompt should fit below the frame').toBeGreaterThanOrEqual(frameBottom - 2)
+  } else if (spaceBelow >= 169) {
+    const clearance = Math.max(b.y - frameBottom, c.y - (b.y + b.height))
+    expect(clearance, 'prompt can flip above the frame, but should not cover it').toBeGreaterThanOrEqual(-2)
   }
   expect(b.x).toBeGreaterThanOrEqual(v.x - 2)
   expect(b.x + b.width).toBeLessThanOrEqual(v.x + v.width + 2)
@@ -694,7 +699,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await expect(detailRow(details, '文件大小').locator('span')).toHaveAttribute('title', `${seq.items[2].size.toLocaleString()} 字节`)
     await expect(detailRow(details, '帧号')).toHaveText('第 3 帧')
     await expect(detailRow(details, '使用模型')).toHaveText(batchModel)
-    await expect(detailRow(details, '参考图（1）')).toContainText(seq.items[1].name)
+    await expect(detailRow(details, '参考图').getByRole('listitem')).toHaveText([`${seq.items[1].name} · 会话原图`])
     await expect(detailRow(details, '更新时间')).toContainText(/\d{4}-\d{2}-\d{2}/)
     await expect(detailRow(details, '整批耗时')).toContainText(/秒/)
     await expect(detailRow(details, '本帧请求耗时')).toContainText(/秒/)
@@ -845,6 +850,8 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await restored.setViewportSize({ width: 1140, height: 850 })
     await board(restored).getByRole('button', { name: '适应全部', exact: true }).click()
     await selectFrame(restored, originalNode(restored, seq.items[1]), scenes.sequence[1])
+    await promptBubble(restored).getByRole('button', { name: '关闭详情', exact: true }).click()
+    await expect(promptBubble(restored)).toHaveCount(0)
     await selectFrame(restored, originalNode(restored, seq.items[2]), scenes.sequence[2])
     await shot(restored, '05-reopened-narrow-prompt')
     await blank(restored)
@@ -1280,27 +1287,25 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
     await originalPixels(preview(merge), merge)
     await restored.keyboard.press('Escape')
     await expect(preview(merge)).toHaveCount(0)
-    await clickChatButton(
-      restored,
-      (await pickGalleryImage(restored, independent, parents[1], evidence)).getByRole('button', {
-        name: '查看原图：' + parents[1].name,
-        exact: true
-      }),
-      evidence
-    )
-    await originalPixels(preview(parents[1]), parents[1])
-    await expect(preview(parents[1]).getByRole('button', { name: /^(上|下)一张$/ })).toHaveCount(0)
+    const independentOriginal = tile(restored, outputId)
+    await independentOriginal.hover()
+    await independentOriginal.getByRole('button', { name: '查看原图：' + parents[1].name, exact: true }).click()
+    const independentViewer = preview(parents[1])
+    await originalPixels(independentViewer, parents[1])
+    await expect(independentViewer.getByRole('button', { name: /^(上一张|下一张|关联图片)$/ })).toHaveCount(0)
+    for (const key of ['ArrowLeft', 'ArrowRight']) {
+      await restored.keyboard.press(key)
+      await expect(independentViewer).toBeVisible()
+    }
     await restored.keyboard.press('Escape')
-    await expect(preview(parents[1])).toHaveCount(0)
+    await expect(independentViewer).toHaveCount(0)
+    await blank(restored)
     await originalNode(restored, parents[0]).click({ button: 'right' })
     await restored.getByRole('menuitem', { name: '从画布移除', exact: true }).click()
     await expect(originalNode(restored, parents[0])).toHaveCount(0)
     await clickChatButton(
       restored,
-      (await pickGalleryImage(restored, seq, parents[0], evidence)).getByRole('button', {
-        name: '查看原图：' + parents[0].name,
-        exact: true
-      }),
+      sourceMsg.getByRole('button', { name: '查看 ' + parents[0].name, exact: true }),
       evidence
     )
     await originalPixels(preview(parents[0]), parents[0])
@@ -1332,7 +1337,7 @@ test('Work：连贯三帧逐张参照，画布等待原位替换，翻图、提�
           noFakeWaitingAfterRestart: true,
           promptUnderCardChecked: true,
           originalNavigation:
-            'canvas and conversation entrances; navigation buttons and keyboard restricted to lineage, no controls on independent pictures',
+            'conversation deliveries follow the current batch; canvas and sent references follow lineage without linking independent originals by name or pixels',
           branches:
             'verified viewer reference + independent original upload with matching name/hash; 2 parents/children, removal retains history',
           viewerPixels:

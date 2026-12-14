@@ -36,7 +36,7 @@ import { useBrowserState, hideBrowserSurfaces, selectBrowserTab, openBrowser, cr
 import { registerBrowserMenuNavigation } from '../features/browser/browser-menu'
 import './application.css'
 import '../features/conversation/shared/apple-chat-panels.css'
-import { useSessionResources, sessionResourceBrowserTabs, selectSessionResource } from '../features/workspace/resource-store'
+import { useSessionResources, sessionResourceBrowserTabs, selectSessionResource, openPickedSessionFileResource, type WorkspaceFileSelection } from '../features/workspace/resource-store'
 import { Home } from '../features/sessions/Home'
 import { TaskStatus as TaskStatus } from '../features/sessions/TaskStatus'
 import { currentAppearance } from '@renderer/core/theme/palette'
@@ -70,7 +70,6 @@ import { PromptDialog } from '../ui/PromptDialog'
 import { pickFolder } from '@renderer/core/workspace/fs-client'
 import { WorkspacePathDialog } from '../features/workspace/WorkspacePathDialog'
 import { readProjectPreferences, patchProjectPreferences, subscribeProjectPreferences, normalizeProjectPath, projectDisplayName, buildProjectGroups } from '../features/projects/project-preferences'
-import { openExternalSessionPathResource } from '../features/workspace/resource-store'
 import { confirmDialog } from '../ui/ConfirmDialog'
 
 const EMPTY_MENU_TASK: SessionTask = {
@@ -125,7 +124,7 @@ export function ApplicationView(): JSX.Element {
   const [projectSearchFocusRequest, setProjectSearchFocusRequest] = useState(0)
   const [projectOpenRequest, setProjectOpenRequest] = useState(0)
   const acknowledgeProjectSearchFocus = useCallback(() => setProjectSearchFocusRequest(0), [])
-  const [artifactSelection, setArtifactSelection] = useState<{ scope: string; id: string | null } | null>(null)
+  const [artifactSelection, setArtifactSelection] = useState<{ scope: string; id: string | null; file?: WorkspaceFileSelection } | null>(null)
   const [fileRevealRequest, setFileRevealRequest] = useState<SessionFileRevealRequest | null>(null)
   const [terminalReveal, setTerminalReveal] = useState<{ scope: string; request: TerminalPanelProps['reveal'] } | null>(null)
   const terminalRevision = useRef(0)
@@ -235,9 +234,10 @@ export function ApplicationView(): JSX.Element {
   const fileTreeScope = JSON.stringify([browserSource, task?.id, task?.workspacePath ?? ''])
   // Filter before rendering children: an effect-only reset lets the old path
   // start a read using the newly selected task's session during that commit.
-  const selectedArtifact = artifactSelection?.scope === fileTreeScope ? artifactSelection.id : null
-  const setSelectedArtifact = useCallback((id: string | null): void => {
-    setArtifactSelection({ scope: fileTreeScope, id })
+  const scopedArtifact = artifactSelection?.scope === fileTreeScope ? artifactSelection : null
+  const selectedArtifact = scopedArtifact?.id ?? null
+  const setSelectedArtifact = useCallback((id: string | null, file?: WorkspaceFileSelection): void => {
+    setArtifactSelection({ scope: fileTreeScope, id, file })
   }, [fileTreeScope])
   const revealWorkspaceFile = useCallback((path: string): void => {
     setFileRevealRequest({ scope: fileTreeScope, path, revision: ++fileRevealRevision.current })
@@ -301,14 +301,14 @@ export function ApplicationView(): JSX.Element {
     // Resource tabs and Git previews share one active workspace file. Only
     // authenticated files from this task may move its tree selection.
     if (file.target?.sessionId === task.id && file.target.source === browserSource) {
-      setSelectedArtifact(`path:${file.path}`)
+      setSelectedArtifact(`path:${file.path}`, file.exactPath ? { target: file.target, reveal: file.reveal } : undefined)
       if (foregroundRequest) revealWorkspaceFile(file.path)
     }
     // Renames update resource identities without requesting navigation. Keep
     // the user's tree/history surface while its selected preview follows them.
     if (!foregroundRequest) return
     set({ page: 'home', workspace: true, tab: 'browser', pane: 'workspace' })
-  }, [task?.id, browserSource, fileResourceScope, fileResources.reveal, fileResources.selected, fileResources.files, revealWorkspaceFile, set])
+  }, [task?.id, browserSource, fileResourceScope, fileResources.reveal, fileResources.selected, fileResources.files, revealWorkspaceFile, setSelectedArtifact, set])
   useEffect(() => {
     // Browser tool requests can arrive while Work's workspace is closed. Open
     // the owning surface before BrowserService waits for fresh native bounds.
@@ -564,10 +564,19 @@ export function ApplicationView(): JSX.Element {
   menuCommandsRef.current = {
     'aether.workspace.openLocal': async () => {
       if (!task) return
-      const path = await window.aether.fs.pickFile()
-      if (!path || !controller.tasks.some(item => item.id === task.id)) return
-      openExternalSessionPathResource(path, task.id)
-      set({ page: 'home', workspace: true, tab: 'browser', pane: 'workspace' })
+      const source = getEngineSource()
+      const picked = await window.aether.fs.pickFile()
+      if (!picked) return
+      let opened = false
+      try {
+        const current = getSessionState(getEngineStorageKey())
+        if (source !== getEngineSource() || current.activeTaskId !== task.id || !current.tasks.some(item => item.id === task.id)) return
+        openPickedSessionFileResource(picked, task.id)
+        opened = true
+        set({ page: 'home', workspace: true, tab: 'browser', pane: 'workspace' })
+      } finally {
+        if (!opened) await window.aether.fs.releasePickedFile(picked.token).catch(error => console.warn('无法释放本机文件引用', error))
+      }
     },
     'aether.workspace.reveal': () => openWorkspaceHome(),
     'aether.workspace.home': () => openWorkspaceHome(),
@@ -818,9 +827,9 @@ export function ApplicationView(): JSX.Element {
     setFinalSelection(previous => ({ sessionId: result.sessionId, runId: result.runId, itemId: item.id, revision: (previous?.revision ?? 0) + 1 }))
     openWorkspace('files')
   }, [task?.id, openWorkspace])
-  const openArtifact = useCallback((id: string, _openResource = true): void => {
+  const openArtifact = useCallback((id: string, file?: WorkspaceFileSelection): void => {
     setFinalSelection(null)
-    setSelectedArtifact(id)
+    setSelectedArtifact(id, file)
     const artifact = !id.startsWith('path:') ? controller.artifacts.find(item => item.id === id) : null
     const path = id.startsWith('path:') ? id.slice(5) : artifact?.path
     if (path) revealWorkspaceFile(path)
@@ -1137,6 +1146,7 @@ export function ApplicationView(): JSX.Element {
                     onClose={closeWorkspace}
                     onOpenHome={openWorkspaceHome}
                     selectedArtifact={selectedArtifact}
+                    selectedWorkspaceFile={scopedArtifact?.file}
                     fileRevealRequest={fileRevealRequest?.scope === fileTreeScope ? fileRevealRequest : null}
                     onDidReveal={acknowledgeFileReveal}
                     selectArtifact={openArtifact}

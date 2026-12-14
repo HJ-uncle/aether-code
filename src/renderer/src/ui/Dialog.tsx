@@ -1,4 +1,4 @@
-import { useRef, useState, type JSX, type ReactNode } from 'react'
+import { useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './icons'
 import { useMotionPresence } from './MotionPresence'
@@ -14,7 +14,7 @@ interface DialogProps {
   /** 底部操作区；不传则不渲染 footer */
   footer?: ReactNode
   /** 面板宽度；默认 520px */
-  width?: number
+  width?: CSSProperties['width']
   /** 附加到面板的类名（比如 modal--prompt 这类宽度/形态微调） */
   className?: string
   onClose: () => void

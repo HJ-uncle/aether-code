@@ -81,6 +81,29 @@ const JOB_STATUS_LABELS: Record<MediaJobRecord['status'], string> = {
   needs_reconcile: '待人工核对',
 }
 
+function getSystemFfmpegInstallGuide(platform: string): { label: string; instructions: string } {
+  const name = platform.toLowerCase()
+  if (name.startsWith('win')) {
+    return {
+      label: 'Windows',
+      instructions: '由管理员将 FFmpeg 和 FFprobe 安装到所有用户可用的目录（例如 C:\\Program Files\\FFmpeg）。打开「编辑系统环境变量 → 环境变量」，把包含两个程序的 bin 目录新增到「系统变量」的 Path。若改了 Path 仍检测不到，重启 Aether 后再试。',
+    }
+  }
+  if (name.startsWith('linux')) {
+    return {
+      label: 'Linux',
+      instructions: '由管理员使用发行版的包管理器为系统安装 FFmpeg 和 FFprobe。Ubuntu / Debian 可在系统终端运行：sudo apt install ffmpeg。',
+    }
+  }
+  if (name.startsWith('mac')) {
+    return {
+      label: 'macOS',
+      instructions: '由管理员安装适合本机芯片（Apple Silicon 或 Intel）的 FFmpeg 和 FFprobe，放到所有用户可执行、仅管理员可写的目录，例如 /usr/local/bin。',
+    }
+  }
+  return { label: '本机', instructions: '请管理员为所有用户安装 FFmpeg 和 FFprobe。' }
+}
+
 function nextId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
 }
@@ -1062,6 +1085,9 @@ export function CanvasMediaWorkflow({
     () => clipDurations.reduce((sum, ms) => sum + ms, 0),
     [clipDurations],
   )
+  const ffmpegInstallGuide = ffmpeg?.available === false && !ffmpegSetupBusy && !ffmpegInstalling && !isRemoteEngine()
+    ? getSystemFfmpegInstallGuide(navigator.platform)
+    : null
 
   return (
     <section
@@ -1169,6 +1195,13 @@ export function CanvasMediaWorkflow({
                   )}
                   {ffmpeg && ffmpeg.missingReasons.length > 0 && (
                     <span className="canvas-workflow__ffmpeg-detail">当前检测结果：{ffmpeg.missingReasons.join('；')}</span>
+                  )}
+                  {ffmpegInstallGuide && (
+                    <div data-testid="ffmpeg-system-install-guide">
+                      <strong>{ffmpegInstallGuide.label} 系统安装指引</strong>
+                      <div>{ffmpegInstallGuide.instructions}</div>
+                      <div>装好后点击「重新检测」。若仍未识别，可点击「选择已有目录」，选中同时包含两个程序的目录。</div>
+                    </div>
                   )}
                 </div>
 

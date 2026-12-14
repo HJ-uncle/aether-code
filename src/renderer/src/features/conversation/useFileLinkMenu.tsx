@@ -85,13 +85,15 @@ function FileLinkMenu({ request, context, assertCurrent, openFile, onClose }: {
   const localAction = async (app?: OpenWithAppId): Promise<void> => {
     if (isRemoteEngine()) throw new Error('远端文件无法使用本机应用打开。')
     const resolved = await resolve()
-    // Access is granted by the explicit action, never by right clicking a link.
+    if (!app) {
+      await revealFile(resolved.path)
+      return
+    }
     await window.aether.fs.allowRoot(resolved.root)
     assertCurrent()
     assertSessionFileTarget(resolved.target)
     if (isRemoteEngine()) throw new Error('工作区连接已变化，请重新打开菜单。')
-    if (app) await window.aether.system.openWith(resolved.path, app)
-    else await revealFile(resolved.path)
+    await window.aether.system.openWith(resolved.path, app)
   }
   const loadApps = (): void => {
     if (remote || detecting.current || catalog.apps) return

@@ -1,5 +1,5 @@
-import { useState, type JSX } from 'react'
-import { MATERIAL_KINDS, type MaterialCard, type MaterialMedia } from '@shared/project-material-contract'
+import { useId, useState, type JSX } from 'react'
+import { MATERIAL_KINDS, MATERIAL_MAX_NAME, type MaterialCard, type MaterialMedia } from '@shared/project-material-contract'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
 import { MaterialImagePreview, MaterialSubjectGallery, MaterialVoice, OriginPrompt } from './MaterialPreview'
@@ -12,19 +12,23 @@ export interface MaterialAddProps {
   onAdd: (scope: MaterialScope, card: MaterialCard, imageIds: readonly string[]) => Promise<void>
 }
 
-export function MaterialDetails({ scope, target, card, firstImageNumber, addProblem, onAdd, onEdit, onArchive, onSwitchPrimary }: MaterialAddProps & {
+export function MaterialDetails({ scope, target, card, firstImageNumber, addProblem, onAdd, onEdit, onArchive, onSwitchPrimary, onCopy }: MaterialAddProps & {
   scope: MaterialScope
   target: MaterialTarget
   card: MaterialCard
   onEdit?: () => void
   onArchive?: () => Promise<void>
   onSwitchPrimary?: (imageId: string) => Promise<void>
+  onCopy?: (name: string, aliases: readonly string[]) => Promise<void>
 }): JSX.Element {
   const [localPrimaryId, setLocalPrimaryId] = useState(card.defaultImageId)
   const [preview, setPreview] = useState<MaterialMedia | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [confirmArchive, setConfirmArchive] = useState(false)
+  const [copyDraft, setCopyDraft] = useState<{ name: string; keepAliases: boolean } | null>(null)
+  const copyNameId = useId()
+  const closeCopy = (): void => { setCopyDraft(null); setError('') }
 
   const activePrimaryId = onSwitchPrimary ? card.defaultImageId : localPrimaryId
   const primary = card.images.find(image => image.id === activePrimaryId) ?? card.images[0]
@@ -58,7 +62,12 @@ export function MaterialDetails({ scope, target, card, firstImageNumber, addProb
             <h3>{card.name}</h3>
             {card.aliases.length > 0 && <p className="material-card__sub">历史别名：{card.aliases.join('、')}</p>}
           </div>
-          {onEdit && !card.archived && <button type="button" className="btn btn--sm" disabled={busy} onClick={onEdit}><Icon name="file-edit-outline" size={13} />编辑素材</button>}
+          {!card.archived && (onEdit || onCopy) && <div className="material-row">
+            {onEdit && <button type="button" className="btn btn--sm" disabled={busy} onClick={onEdit}><Icon name="file-edit-outline" size={13} />编辑素材</button>}
+            {onCopy && <button type="button" className="btn btn--sm" disabled={busy} onClick={() => {
+              setError(''); setCopyDraft({ name: card.name, keepAliases: true })
+            }}>复制到共享库</button>}
+          </div>}
         </header>
 
         <div className="material-section-title">
@@ -113,7 +122,7 @@ export function MaterialDetails({ scope, target, card, firstImageNumber, addProb
         </div>
       </div>}
       {issue && <div className="material-banner material-banner--warn">{issue}</div>}
-      {error && <div className="material-error-bar" role="alert"><span className="material-error">{error}</span></div>}
+      {error && !copyDraft && <div className="material-error-bar" role="alert"><span className="material-error">{error}</span></div>}
 
       <div className="material-footer-actions">
         {onArchive ? <button type="button" className="btn btn--sm btn--danger-ghost" disabled={busy} onClick={() => setConfirmArchive(true)}><Icon name="archive" size={13} />归档素材</button> : <span />}
@@ -121,9 +130,31 @@ export function MaterialDetails({ scope, target, card, firstImageNumber, addProb
       </div>
     </div>
 
+    {copyDraft && onCopy && <Dialog title="复制到共享库" width={440} open closeDisabled={busy} onClose={closeCopy}>
+      <form className="material-field" onSubmit={event => {
+        event.preventDefault()
+        const { name, keepAliases } = copyDraft
+        void action(() => onCopy(name, keepAliases ? card.aliases : []))
+      }}>
+        <p>复制后，其他工作区的会话也能选用这张卡。原卡片和已发送的图片不变。</p>
+        <label htmlFor={copyNameId}>副本名称</label>
+        <input id={copyNameId} className="material-input" autoFocus required value={copyDraft.name} disabled={busy}
+          maxLength={MATERIAL_MAX_NAME * 2} onChange={event => { setCopyDraft({ ...copyDraft, name: event.target.value }); setError('') }} />
+        {card.aliases.length > 0 && <label className="material-row">
+          <input type="checkbox" checked={copyDraft.keepAliases} disabled={busy}
+            onChange={event => { setCopyDraft({ ...copyDraft, keepAliases: event.target.checked }); setError('') }} />
+          保留旧别名
+        </label>}
+        {error && <p className="material-error" role="alert">{error}</p>}
+        <div className="material-footer-actions material-footer-actions--end">
+          <button type="button" className="btn btn--sm" disabled={busy} onClick={closeCopy}>取消</button>
+          <button type="submit" className="btn btn--sm btn--primary" disabled={busy || !copyDraft.name.trim()}>{busy ? '正在复制…' : '确认复制'}</button>
+        </div>
+      </form>
+    </Dialog>}
     {confirmArchive && onArchive && <Dialog title="归档素材" open closeDisabled={busy} onClose={() => setConfirmArchive(false)}
       footer={<><button type="button" className="btn" disabled={busy} onClick={() => setConfirmArchive(false)}>取消</button><button type="button" className="btn btn--danger" disabled={busy} onClick={() => { setConfirmArchive(false); void action(onArchive) }}>确认归档</button></>}>
-      <p>归档「{card.name}」后，将不能再编辑或选择它。已发送的参考图不受影响。</p></Dialog>}
+      <p>归档「{card.name}」后，{scope.library === 'shared' ? '其他会话也将无法再选用它。' : '将不能再编辑或选择它。'}已发送的参考图不受影响。</p></Dialog>}
     {preview && <Dialog title="查看素材主图" width={760} open onClose={() => setPreview(null)}><MaterialImagePreview scope={scope} target={target} media={preview} /><OriginPrompt media={preview} /></Dialog>}
   </article>
 }

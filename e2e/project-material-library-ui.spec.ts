@@ -1,7 +1,8 @@
-/** Real Electron: project isolation, reuse across distinct bound sessions, and a sent
- * image which must survive edits to the library card. Only the remote HTTP engine is
- * substituted. No session, material or receipt is seeded. */
+/** Real Electron: two bound workspaces exchange image references without sharing
+ * drafts, then a temporary session reuses those materials. The remote HTTP engine
+ * is substituted; only the upgrade case seeds a card in the old IndexedDB format. */
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchBackgroundDesktop } from './fixtures/background-desktop'
@@ -10,10 +11,13 @@ import { initializeImageProfile, removeFixture } from './fixtures/work-image-ses
 import { resourceModel } from './fixtures/resource-settings'
 import { materialEngine, projectA, projectB, replyText } from './fixtures/project-material-library'
 import { board, showCanvas } from './fixtures/work-ai-canvas'
+import { engineStorageKey } from '../src/renderer/src/core/engine/source'
+import { materialNameKey, materialScopeKey, type MaterialCard } from '../src/shared/project-material-contract'
 
 const area = join(root, '.e2e-tmp', 'project-material-library')
-const hero = '主角', defaultHero = '临时角色', original = 'pose-front.png', prompt = '请核对本轮参考图的造型。'
-const library = (p: Page): Locator => p.getByRole('dialog', { name: '项目素材库', exact: true })
+const building = '建筑', hero = '主角', oldName = '旧建筑', copiedName = '共享街景'
+const original = 'pose-front.png', prompt = '请核对本轮参考图的造型。'
+const library = (p: Page): Locator => p.getByRole('dialog', { name: '共享素材库', exact: true })
 const composer = (p: Page): Locator => p.locator('.work-composer-wrap').filter({ has: p.getByRole('textbox', { name: '继续对话', exact: true }) })
 const homeComposer = (p: Page): Locator => p.locator('.work-composer-wrap').filter({ has: p.getByRole('textbox', { name: '任务目标', exact: true }) })
 
@@ -44,13 +48,14 @@ async function startScratchSession(page: Page, intro: string): Promise<void> {
 }
 
 async function openLibrary(page: Page): Promise<Locator> {
-  await expect(composer(page).getByRole('button', { name: '项目素材库', exact: true })).toHaveCount(0)
+  await expect(composer(page).getByRole('button', { name: '共享素材库', exact: true })).toHaveCount(0)
   const button = board(page).getByTestId('open-canvas-materials')
   if (!(await button.isVisible())) await showCanvas(page)
   await expect(button).toBeVisible()
   await button.click()
   const dialog = library(page)
   await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button', { name: '新建素材', exact: true })).toBeVisible()
   await expect(dialog.locator('select')).toHaveCount(0)
   return dialog
 }
@@ -102,7 +107,59 @@ async function createCard(dialog: Locator, name: string, kind: '角色' | '场�
   await saveImage(dialog, name, imagePaths)
 }
 
-test('项目素材库：6类分类器、精简表单、单主图与备用图切换、默认临时工作区共享与项目隔离、改版不替换已发送的图', async () => {
+async function seedLegacyCard(page: Page, project: string, bytes: Buffer): Promise<void> {
+  const key = materialScopeKey(engineStorageKey(await page.evaluate(() => window.aether.engine.getSnapshot())), project)
+  const image = { id: randomUUID(), name: 'old-building.png', mime: 'image/png', size: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'), label: '旧版正面' }
+  const card: MaterialCard = { id: randomUUID(), version: 1, kind: 'scene', name: oldName, aliases: ['古城'],
+    description: '旧项目保存的街景。', details: '', images: [image], defaultImageId: image.id, archived: false }
+  await page.evaluate(({ key, card, nameKeys, base64 }) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open('aether-project-materials', 1)
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result, media = card.images[0]
+      const tx = db.transaction(['heads', 'versions', 'names', 'media', 'bytes'], 'readwrite')
+      tx.oncomplete = () => { db.close(); resolve() }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+      const row = { project: key, card }
+      tx.objectStore('heads').add(row)
+      tx.objectStore('versions').add(row)
+      for (const name of nameKeys) tx.objectStore('names').add({ project: key, name, owner: card.id })
+      tx.objectStore('media').add({ project: key, media })
+      const blob = new Blob([Uint8Array.from(atob(base64), char => char.charCodeAt(0))], { type: media.mime })
+      tx.objectStore('bytes').add(blob, [key, media.sha256])
+    }
+  }), { key, card, nameKeys: [card.name, ...card.aliases].map(materialNameKey), base64: bytes.toString('base64') })
+}
+
+const materialOption = (page: Page, name: string): Locator => page.getByRole('group', { name: '素材库', exact: true })
+  .getByRole('option').filter({ has: page.getByText(name, { exact: true }) })
+
+async function selectLibraryCard(dialog: Locator, name: string): Promise<void> {
+  await dialog.getByRole('complementary', { name: '素材列表', exact: true }).getByRole('button')
+    .filter({ has: dialog.page().getByText(name, { exact: true }) }).click()
+}
+
+async function sendAndExpect(page: Page, engine: ReturnType<typeof materialEngine>, sessionId: string, workspace: string,
+  text: string, materials: readonly { name: string; bytes: Buffer }[]): Promise<void> {
+  const before = engine.chats.length
+  await composer(page).getByRole('button', { name: '发送', exact: true }).click()
+  await expect.poll(() => engine.chats.length).toBe(before + 1)
+  const uploads = engine.uploads.filter(upload => upload.sessionId === sessionId)
+  expect(uploads).toHaveLength(materials.length)
+  const attachments = materials.map(({ bytes }, index) => {
+    const upload = uploads[index]
+    expect(upload.root).toBe(workspace)
+    expect(upload.bytes).toEqual(bytes)
+    return { name: upload.path, type: 'image/png', referenceLabel: `图${index + 1}`, size: bytes.length }
+  })
+  const chat = engine.chats[before]
+  expect(chat).toMatchObject({ sessionId, message: expect.stringContaining(text), attachments })
+  materials.forEach(({ name }, index) => expect(String(chat.message)).toContain(`图${index + 1}=${name}`))
+  await expect(page.getByRole('region', { name: '协作对话', exact: true })).toContainText(replyText)
+}
+
+test('共享素材库：不同工作区双向引用，草稿隔离，旧卡手动复制，临时会话可用且历史不随改版', async () => {
   test.setTimeout(240_000)
   mkdirSync(area, { recursive: true })
   const dir = mkdtempSync(join(area, 'run-')), profile = join(dir, 'profile')
@@ -123,29 +180,40 @@ test('项目素材库：6类分类器、精简表单、单主图与备用图切�
     const imagePath = join(dir, original), otherImage = join(dir, 'other.png')
     writeFileSync(imagePath, blueLeft); writeFileSync(otherImage, orangeLeft)
 
-    // Home composer must not expose the material library button or @ material picker before entering a session.
     const homeInput = homeComposer(page).getByRole('textbox', { name: '任务目标', exact: true })
     await expect(homeInput).toBeVisible()
-    await expect(homeComposer(page).getByRole('button', { name: '项目素材库', exact: true })).toHaveCount(0)
+    await expect(homeComposer(page).getByRole('button', { name: '共享素材库', exact: true })).toHaveCount(0)
     await homeInput.click()
     await page.keyboard.type('@')
-    await expect(page.getByRole('group', { name: '项目素材', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('group', { name: '素材库', exact: true })).toHaveCount(0)
     await page.keyboard.press('Escape')
     await homeInput.fill('')
 
-    const newSession = async (path: string, register: boolean): Promise<string> => {
+    const newSession = async (path: string): Promise<string> => {
       const before = new Set(engine.bindings.keys())
-      await startProjectSession(page, path, register)
+      await startProjectSession(page, path, true)
       const created = [...engine.bindings].filter(([id, bound]) => !before.has(id) && bound === path).map(([id]) => id)
       expect(created, 'The picker must establish exactly one new engine-owned session in the chosen root').toHaveLength(1)
       return created[0]
     }
-    const author = await newSession(projectA, true)
+    const author = await newSession(projectA)
+    const box = composer(page)
+    const input = box.getByRole('textbox', { name: '继续对话', exact: true })
+    const selection = box.getByLabel('本轮素材', { exact: true })
+    const close = async (dialog: Locator): Promise<void> => {
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
+    }
+    const typeMention = async (text: string, keyword: string): Promise<void> => {
+      await input.fill(text)
+      await input.focus()
+      await page.keyboard.press('Control+End')
+      await page.keyboard.insertText(`${text ? ' ' : ''}@${keyword}`)
+    }
     let dialog = await openLibrary(page)
-    // Verify swapped columns (main area on left, list sidebar on right) and fixed dialog height across states.
     const emptyBox = await dialog.boundingBox()
     const mainBox = await dialog.locator('.material-main').boundingBox()
-    const listBox = await dialog.getByRole('complementary', { name: '项目素材列表' }).boundingBox()
+    const listBox = await dialog.getByRole('complementary', { name: '素材列表', exact: true }).boundingBox()
     expect(emptyBox && mainBox && listBox).toBeTruthy()
     expect(mainBox!.x).toBeLessThan(listBox!.x)
     await dialog.getByRole('button', { name: '新建素材', exact: true }).click()
@@ -153,118 +221,120 @@ test('项目素材库：6类分类器、精简表单、单主图与备用图切�
     expect(editorBox).toBeTruthy()
     expect(Math.abs(editorBox!.height - emptyBox!.height)).toBeLessThanOrEqual(2)
     await dialog.getByRole('button', { name: '取消编辑', exact: true }).click()
-    // Create hero with primary image (blueLeft) + alternate image (orangeLeft).
-    await createCard(dialog, hero, '角色', [imagePath, otherImage])
+    await createCard(dialog, building, '场景', [imagePath, otherImage])
     const detailBox = await dialog.boundingBox()
     expect(detailBox).toBeTruthy()
     expect(Math.abs(detailBox!.height - emptyBox!.height)).toBeLessThanOrEqual(2)
     await expectSwatch(dialog.locator('[data-material-primary="true"]'))
-    // Verify 6-kind classifier tabs in the sidebar.
     const classifier = dialog.getByRole('group', { name: '素材类型分类器', exact: true })
     await expect(classifier.getByRole('button')).toHaveCount(7)
     await classifier.locator('[data-material-kind="object"]').click()
     await expect(dialog).toContainText('「道具」分类暂无素材')
-    await classifier.locator('[data-material-kind="character"]').click()
-    await expect(dialog).toContainText(hero)
-    await classifier.getByRole('button', { name: /^全部/ }).click()
+    await classifier.locator('[data-material-kind="scene"]').click()
+    await expect(dialog).toContainText(building)
     expect(engine.chats).toHaveLength(0)
 
-    // A fresh renderer has no catalogue, thumbnail or File object left in memory.
+    // Reopen after reload, so the shared card must come from persisted bytes.
     await page.reload()
     dialog = await openLibrary(page)
-    await expect(dialog).toContainText(hero)
+    await expect(dialog).toContainText(building)
     await expectSwatch(dialog.locator('[data-material-primary="true"]'))
-    await page.keyboard.press('Escape'); await expect(dialog).toBeHidden()
-
-    const foreign = await newSession(projectB, true)
+    await close(dialog)
+    await seedLegacyCard(page, projectA, orangeLeft)
+    await typeMention('', '古城')
+    await expect(materialOption(page, oldName)).toHaveAttribute('data-material-library', 'legacy')
+    await page.keyboard.press('Escape')
+    await input.fill(prompt)
     dialog = await openLibrary(page)
-    // A positive control in B prevents an unfinished or unauthorized blank dialog from
-    // satisfying the negative assertion. A and B even have the same displayed folder name.
-    await createCard(dialog, '法杖', '道具', otherImage)
-    await expect(dialog).not.toContainText(hero)
-    await expectSwatch(dialog.locator('[data-material-primary="true"]'), true)
-    await page.keyboard.press('Escape'); await expect(dialog).toBeHidden()
-
-    // Default temporary workspace sessions share an isolated default library.
-    await startScratchSession(page, '默认临时会话一')
-    dialog = await openLibrary(page)
-    await expect(dialog).toContainText('默认素材库（临时工作区共享）')
-    await expect(dialog).not.toContainText(hero)
-    await expect(dialog).not.toContainText('法杖')
-    await createCard(dialog, defaultHero, '产品', imagePath)
-    await page.keyboard.press('Escape'); await expect(dialog).toBeHidden()
-
-    await startScratchSession(page, '默认临时会话二')
-    dialog = await openLibrary(page)
-    await expect(dialog).toContainText('默认素材库（临时工作区共享）')
-    await expect(dialog).toContainText(defaultHero)
-    await expect(dialog).not.toContainText(hero)
-    await dialog.getByRole('complementary', { name: '项目素材列表' }).getByRole('button', { name: new RegExp(defaultHero) }).click()
     await dialog.getByRole('button', { name: '加入本轮', exact: true }).click()
     await expect(dialog).toBeHidden()
-    const scratchBox = composer(page)
-    await scratchBox.getByRole('textbox', { name: '继续对话', exact: true }).fill('使用默认素材库参考图。')
-    const chatsBeforeScratch = engine.chats.length
-    await scratchBox.getByRole('button', { name: '发送', exact: true }).click()
-    await expect.poll(() => engine.chats.length).toBe(chatsBeforeScratch + 1)
-    const scratchChat = engine.chats[engine.chats.length - 1]
-    expect(String(scratchChat.message)).toContain(`图1=${defaultHero}`)
-    expect(engine.uploads.some(file => file.sessionId === scratchChat.sessionId && file.bytes.equals(blueLeft))).toBe(true)
-
-    const reader = await newSession(projectA, false)
-    expect(new Set([author, reader, foreign]).size).toBe(3)
-    const box = composer(page)
-    await box.getByRole('textbox', { name: '继续对话', exact: true }).fill(prompt)
-    dialog = await openLibrary(page)
-    await expect(dialog).toContainText(hero); await expect(dialog).not.toContainText('法杖'); await expect(dialog).not.toContainText(defaultHero)
-    await dialog.getByRole('complementary', { name: '项目素材列表' }).getByRole('button', { name: /主角/ }).click()
-    await dialog.getByRole('button', { name: '加入本轮', exact: true }).click()
-    await expect(dialog).toBeHidden()
-    const selection = box.getByLabel('本轮项目素材', { exact: true })
-    await expect(selection).toContainText(hero)
-    await expect(selection).toContainText('v1')
-    await expect(selection).toContainText('图1')
+    await expect(selection).toContainText(`${building} · v1 · 预计图1`)
     await expectSwatch(box)
-    const chatsBeforeProject = engine.chats.length
-    await box.getByRole('button', { name: '发送', exact: true }).click()
-    await expect.poll(() => engine.chats.length).toBe(chatsBeforeProject + 1)
-    const uploaded = engine.uploads.filter(file => file.sessionId === reader)
-    expect(uploaded).toHaveLength(1)
-    expect(uploaded[0].root).toBe(projectA); expect(uploaded[0].bytes.equals(blueLeft)).toBe(true)
-    const projectChat = engine.chats[engine.chats.length - 1]
-    expect(projectChat).toMatchObject({ sessionId: reader, message: expect.stringContaining(prompt), attachments: [
-      { name: uploaded[0].path, type: 'image/png', referenceLabel: '图1', size: blueLeft.length }
-    ] })
-    const bindingLines = String(projectChat.message).split(/\r?\n/u).filter(line => line.includes(hero))
-    expect(bindingLines, 'The model-facing material binding must name the image number actually submitted')
-      .toContainEqual(expect.stringContaining('图1'))
-    const conversation = page.getByRole('region', { name: '协作对话', exact: true })
-    await expect(conversation).toContainText(replyText)
 
-    // Switch the alternate image (orangeLeft) to primary right from details, creating v2.
+    const foreign = await newSession(projectB)
+    expect(foreign).not.toBe(author)
+    await expect(input).toBeEmpty()
+    await expect(selection).toHaveCount(0)
+    expect(engine.uploads.map(upload => upload.sessionId)).toEqual([author])
     dialog = await openLibrary(page)
+    await expect(dialog.getByRole('heading', { name: building, exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: '旧素材（当前工作区）', exact: true }).click()
+    await expect(dialog.getByText('没有匹配的素材', { exact: true })).toBeVisible()
+    await createCard(dialog, hero, '角色', otherImage)
+    await expect(dialog.getByRole('button', { name: '共享素材', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expectSwatch(dialog.locator('[data-material-primary="true"]'), true)
+    await close(dialog)
+
+    const foreignPrompt = '请根据建筑参考图设计这个场景。'
+    await typeMention(foreignPrompt, building)
+    await expect(materialOption(page, building)).toHaveAttribute('data-material-library', 'shared')
+    await expect(materialOption(page, oldName)).toHaveCount(0)
+    await materialOption(page, building).click()
+    await expect(selection).toContainText(`${building} · v1 · 预计图1`)
+    await sendAndExpect(page, engine, foreign, projectB, foreignPrompt, [{ name: building, bytes: blueLeft }])
+
+    const history = page.getByRole('region', { name: '会话历史', exact: true })
+    await history.getByRole('tab', { name: '最近', exact: true }).click()
+    await history.locator(`.work-sidebar__task-row[data-task-id="${author}"] .work-sidebar__task`).click()
+    await expect(box.getByRole('button', { name: `当前工作区：${projectA}`, exact: true })).toBeVisible()
+    await expect(input).toHaveText(prompt)
+    await expect(selection).toContainText(`${building} · v1 · 预计图1`)
+    await expectSwatch(box)
+
+    dialog = await openLibrary(page)
+    await dialog.getByRole('button', { name: '旧素材（当前工作区）', exact: true }).click()
+    await expect(dialog.getByRole('heading', { name: oldName, exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: '复制到共享库', exact: true }).click()
+    const copy = page.getByRole('dialog', { name: '复制到共享库', exact: true })
+    await copy.getByRole('textbox', { name: '副本名称', exact: true }).fill(copiedName)
+    await copy.getByRole('button', { name: '确认复制', exact: true }).click()
+    await expect(copy).toBeHidden()
+    await expect(dialog.getByRole('heading', { name: copiedName, exact: true })).toBeVisible()
+    await expectSwatch(dialog.locator('[data-material-primary="true"]'), true)
+    await dialog.getByRole('button', { name: '旧素材（当前工作区）', exact: true }).click()
+    await expect(dialog.getByRole('heading', { name: oldName, exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: '共享素材', exact: true }).click()
+    await selectLibraryCard(dialog, hero)
+    await dialog.getByRole('button', { name: '加入本轮', exact: true }).click()
+    await expect(dialog).toBeHidden()
+    await expect(selection).toContainText(`${hero} · v1 · 预计图2`)
+    await sendAndExpect(page, engine, author, projectA, prompt, [{ name: building, bytes: blueLeft }, { name: hero, bytes: orangeLeft }])
+
+    dialog = await openLibrary(page)
+    await selectLibraryCard(dialog, building)
     const details = dialog.getByRole('article')
     await details.getByRole('button', { name: /将备用图 1 设为主图/ }).click()
     await expect(details).toContainText('v2')
     await expectSwatch(details.locator('[data-material-primary="true"]'), true)
-
-    // Also verify editing & renaming produces v3 without altering the sent historical turn.
-    const revised = '改版角色'
+    const revised = '改版建筑'
     await dialog.getByRole('button', { name: '编辑素材', exact: true }).click()
     await dialog.getByLabel(/^素材名称/).fill(revised)
     await dialog.getByRole('button', { name: '保存素材', exact: true }).click()
     await expect(details).toContainText('v3')
     await expect(dialog.getByRole('heading', { name: revised, exact: true })).toBeVisible()
-    await expectSwatch(details.locator('[data-material-primary="true"]'), true)
-    await page.keyboard.press('Escape'); await expect(dialog).toBeHidden()
-
+    await close(dialog)
     await page.reload()
-    const sent = conversation.getByRole('article', { name: '用户消息', exact: true }).filter({ hasText: prompt })
+    const sent = page.getByRole('region', { name: '协作对话', exact: true })
+      .getByRole('article', { name: '用户消息', exact: true }).filter({ hasText: prompt })
     await expect(sent).toBeVisible()
     await expectSwatch(sent)
     await expect(sent).not.toContainText(revised)
-    expect(engine.chats).toHaveLength(chatsBeforeProject + 1)
-    expect(engine.uploads.filter(file => file.sessionId === reader)).toHaveLength(1)
+
+    await startScratchSession(page, '临时会话：测试共享素材')
+    const scratch = engine.chats.at(-1)?.sessionId
+    expect(typeof scratch).toBe('string')
+    dialog = await openLibrary(page)
+    await expect(dialog).toContainText(hero)
+    await expect(dialog).toContainText(copiedName)
+    await expect(dialog.getByRole('button', { name: '旧素材（临时工作区）', exact: true })).toBeVisible()
+    await close(dialog)
+    const scratchPrompt = '使用共享库里的旧街景副本。'
+    await typeMention(scratchPrompt, '古城')
+    await expect(materialOption(page, copiedName)).toHaveAttribute('data-material-library', 'shared')
+    await materialOption(page, copiedName).click()
+    await expect(selection).toContainText(`${copiedName} · v1 · 预计图1`)
+    await sendAndExpect(page, engine, String(scratch), `/fixture/scratch/${scratch}`, scratchPrompt, [{ name: copiedName, bytes: orangeLeft }])
+    expect(engine.chats).toHaveLength(4)
     expect(engine.errors).toEqual([]); expect(problems).toEqual([])
   } finally {
     try { await app?.close() } finally {

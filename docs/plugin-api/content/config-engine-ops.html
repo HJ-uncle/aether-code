@@ -52,14 +52,15 @@
 
 <div class="callout callout--pitfall">
   <p class="callout__title">说明：当前版本无客户端在线自动更新</p>
-  <p>桌面端未内置静默在线自动升级器；客户端更新请使用官方新安装包覆盖安装，本地引擎版本升级推荐在「设置 → 基础 → 引擎管理 → 连接设置 → 高级设置」导入离线 <code>.tgz</code> 运行包并切换。</p>
+  <p>桌面端未内置静默在线自动升级器；客户端更新请使用官方新安装包覆盖安装。Windows 用户可先<a href="index.html#windows-install-signature">核对数字签名与发布者</a>。本地引擎版本升级推荐在「设置 → 基础 → 引擎管理 → 连接设置 → 高级设置」导入离线 <code>.tgz</code> 运行包并切换。</p>
 </div>
 
 <h3 id="bundled-toolchains">Windows 内置本地工具链与托管 FFmpeg</h3>
 <p>在 Windows x64 环境下，桌面端将精简版 <strong>Node.js</strong>、<strong>Python</strong>（含 Office 文档依赖）与 <strong>MinGit</strong> 独立于引擎归档随安装包分发，按「用户系统 <code>PATH</code> 优先、内置工具链兜底追加、位于 <code>WindowsApps</code> 占位程序之前」的顺序装配。</p>
 <p>为兼容只读安装目录与安全边界，桌面端会注入 <code>NoDefaultCurrentDirectoryInExePath=1</code>，并在用户未自定义时默认设置 <code>PYTHONDONTWRITEBYTECODE=1</code> 与用户级 <code>NPM_CONFIG_PREFIX</code>，避免向程序目录写入缓存。</p>
 <ul>
-  <li><strong>FFmpeg 按需托管</strong>：缓存位于 <code>&lt;AETHER_GLOBAL_DIR&gt;/tools/ffmpeg/</code>（归档上限 <strong>512 MiB</strong>）；下列覆盖变量均不在 <code>aether.json</code> 白名单内。</li>
+  <li><strong>FFmpeg 系统安装</strong>：短片工作流确认本机导出依赖未就绪时，会显示 Windows、Linux 或 macOS 的<a href="review-and-studio.html#studio-limits-and-ffmpeg">系统安装指引</a>。管理员自行安装后点击「重新检测」；应用不会代改系统 <code>PATH</code>。</li>
+  <li><strong>FFmpeg 按需托管</strong>：一键安装使用 <code>&lt;AETHER_GLOBAL_DIR&gt;/tools/ffmpeg/</code>（归档上限 <strong>512 MiB</strong>），不是系统安装；下列覆盖变量均不在 <code>aether.json</code> 白名单内。</li>
   <li><strong><code>AETHER_FFMPEG_DOWNLOAD_URL</code></strong>：由桌面主进程读取（限 HTTPS 或回环地址），修改后需<strong>重启桌面应用</strong>生效。</li>
   <li><strong><code>AETHER_FFMPEG_PATH</code> / <code>AETHER_FFPROBE_PATH</code></strong>：由引擎进程读取，修改后需<strong>重启引擎</strong>生效。</li>
 </ul>

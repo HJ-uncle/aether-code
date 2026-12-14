@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react'
-import { formatSize, videoAspectRatio } from '@renderer/core/editor/preview'
+import { extensionOf, formatSize, videoAspectRatio } from '@renderer/core/editor/preview'
 import {
   authorizeMediaStreamUrl,
   saveMediaAssetToFile,
@@ -9,6 +9,8 @@ import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/so
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { AudioPlayer } from '@renderer/ui/AudioPlayer'
+import { VideoPlayer } from '@renderer/ui/VideoPlayer'
 import {
   initialMediaPlayerLifecycle,
   mediaPlayerShouldAuthorize,
@@ -18,6 +20,7 @@ import {
   transitionMediaPlayer,
   type MediaPlayerZone
 } from './media-player-visibility'
+import { finalResultPreviewFormat } from './final-result-preview-format'
 import '../canvas/canvas-media-workflow.css'
 
 export interface MediaAssetPlayerProps {
@@ -27,6 +30,9 @@ export interface MediaAssetPlayerProps {
   className?: string
   active?: boolean
   positions?: Map<string, number>
+  onVideoFrame?: (video: HTMLVideoElement) => boolean
+  presentation?: 'conversation' | 'published'
+  onCloseMediaPreview?: () => void
 }
 
 function formatDuration(ms?: number): string {
@@ -45,7 +51,7 @@ export function MediaAssetPlayer(props: MediaAssetPlayerProps): JSX.Element {
   return <MediaAssetPlayerView key={`${source}:${props.sessionId}:${props.asset.assetId}`} {...props} source={source} />
 }
 
-function MediaAssetPlayerView({ sessionId, asset, compact = false, className, active = true, source, positions }: MediaAssetPlayerProps & { source: ReturnType<typeof getEngineSource> }): JSX.Element {
+function MediaAssetPlayerView({ sessionId, asset, compact = false, className, active = true, source, positions, onVideoFrame, presentation, onCloseMediaPreview }: MediaAssetPlayerProps & { source: ReturnType<typeof getEngineSource> }): JSX.Element {
   const cardRef = useRef<HTMLDivElement>(null)
   const mediaRef = useRef<HTMLMediaElement | null>(null)
   const localPositions = useRef(new Map<string, number>())
@@ -60,7 +66,9 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
   const [attempt, setAttempt] = useState(0)
   const [resolvedVideoRatio, setResolvedVideoRatio] = useState<number>()
   const isVideo = asset.kind === 'video'
+  const sharedAudio = asset.kind === 'audio' && presentation !== undefined
   const videoRatio = isVideo ? resolvedVideoRatio ?? videoAspectRatio(asset.width, asset.height) : undefined
+  const viewer = isVideo && onCloseMediaPreview ? { aspectRatio: videoRatio, onClose: onCloseMediaPreview } : undefined
   const streamMedia = isVideo || asset.kind === 'audio'
   const phase = !active && streamMedia ? 'idle' : streamMedia && typeof IntersectionObserver !== 'undefined' ? lifecycle.phase : 'active'
   const shouldAuthorize = mediaPlayerShouldAuthorize(phase)
@@ -141,7 +149,8 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
   }, [phase, rememberPosition])
 
   const onVideoMetadata = (video: HTMLVideoElement): void => {
-    const ratio = videoRatio ?? videoAspectRatio(video.videoWidth, video.videoHeight)
+    const decodedRatio = videoAspectRatio(video.videoWidth, video.videoHeight)
+    const ratio = viewer ? decodedRatio : videoRatio ?? decodedRatio
     if (ratio === undefined) {
       setError('无法读取视频画面尺寸，请重试。')
       return
@@ -184,10 +193,68 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
     formatDuration(asset.durationMs)
   ].filter(Boolean)
 
+  const saveButton = <button
+    type="button"
+    className={isVideo ? 'video-player__button video-player__button--label' : sharedAudio ? 'audio-player__button audio-player__button--label' : 'btn btn--sm'}
+    disabled={saving || (sharedAudio && !active)}
+    onClick={() => void handleSave()}
+    data-testid={`save-media-asset-${asset.assetId}`}
+    aria-label={`另存 ${asset.name}`}
+  >
+    {saving ? <Spinner size={12} /> : <Icon name="download" size={13} />}
+    <span>另存原件</span>
+  </button>
+  const status = error ? (
+    <div className="media-asset-player__status" role="alert"><span>{error}</span><button type="button" className="btn btn--sm" onClick={retry}>重试</button></div>
+  ) : !shouldMount ? (
+    <div className="media-asset-player__status" role="status">
+      <span>{phase === 'retained' ? '媒体已暂停，返回视口可继续。' : '进入视口后加载预览。'}</span>
+      {phase !== 'retained' ? <button type="button" className="btn btn--sm" onClick={activate}>加载预览</button> : null}
+    </div>
+  ) : !mountedStreamUrl ? (
+    <div className="media-asset-player__status" role="status"><Spinner size={14} /> 正在连接媒体流…</div>
+  ) : null
+
+  const video = isVideo ? <VideoPlayer
+    name={asset.name}
+    details={`${asset.mimeType.replace(/^video\//i, '').toUpperCase()} · ${formatSize(asset.sizeBytes)}`}
+    detailsTitle={`${metaParts.join(' · ')}\nSHA-256: ${asset.sha256}`}
+    src={status ? null : mountedStreamUrl}
+    showVideo={videoRatio !== undefined}
+    durationSec={asset.durationMs === undefined ? undefined : asset.durationMs / 1000}
+    extendedControls
+    hideControlsOnLeave={presentation === 'conversation'}
+    viewer={viewer}
+    actions={viewer ? saveButton : <div className="video-player__actions">{saveButton}</div>}
+    fallback={status ?? <div className="media-asset-player__status" role="status"><Spinner size={14} /> 正在读取视频尺寸…</div>}
+    onVideoRef={attachMedia}
+    onMetadata={onVideoMetadata}
+    onFrameReady={onVideoFrame}
+    onPositionChange={rememberPosition}
+    onError={() => setError('媒体内容无法解码或加载，请重试。')}
+    videoTestId={`media-video-${asset.assetId}`}
+  /> : null
+  const audio = sharedAudio ? <AudioPlayer
+    name={asset.name}
+    details={`${extensionOf(finalResultPreviewFormat({ mimeType: asset.mimeType, path: asset.name })).toUpperCase()} · ${formatSize(asset.sizeBytes)}`}
+    detailsTitle={`${metaParts.join(' · ')}\nSHA-256: ${asset.sha256}`}
+    src={status ? null : mountedStreamUrl}
+    durationSec={asset.durationMs === undefined ? undefined : asset.durationMs / 1000}
+    visible={active}
+    actions={saveButton}
+    onClose={onCloseMediaPreview}
+    fallback={status}
+    onAudioRef={attachMedia}
+    onMetadata={restorePosition}
+    onPositionChange={rememberPosition}
+    onError={() => setError('媒体内容无法解码或加载，请重试。')}
+    audioTestId={`media-audio-${asset.assetId}`}
+  /> : null
+
   return (
     <div
       ref={cardRef}
-      className={`media-asset-player${compact ? ' media-asset-player--compact' : ''}${className ? ` ${className}` : ''}`}
+      className={`media-asset-player${isVideo ? ' media-asset-player--video' : sharedAudio ? ' media-asset-player--shared-audio' : ''}${compact ? ' media-asset-player--compact' : ''}${className ? ` ${className}` : ''}`}
       data-media-asset-id={asset.assetId}
       data-media-asset-kind={asset.kind}
       data-media-asset-sha256={asset.sha256}
@@ -196,54 +263,16 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
       onPointerDownCapture={activate}
       onFocusCapture={activate}
     >
-      <div className="media-asset-player__header">
+      {!isVideo && !sharedAudio && <div className="media-asset-player__header">
         <div className="media-asset-player__title">
           <strong title={asset.name}>{asset.name}</strong>
           <span title={`SHA-256: ${asset.sha256}`}>{metaParts.join(' · ')}</span>
         </div>
-        <button
-          type="button"
-          className="btn btn--sm"
-          disabled={saving}
-          onClick={() => void handleSave()}
-          data-testid={`save-media-asset-${asset.assetId}`}
-          aria-label={`另存 ${asset.name}`}
-        >
-          {saving ? <Spinner size={12} /> : <Icon name="download" size={13} />}
-          <span>另存原件</span>
-        </button>
-      </div>
-      <div className={`media-asset-player__stage${isVideo ? ' media-asset-player__stage--video' : ''}`}
+        {saveButton}
+      </div>}
+      {viewer ? video : <div className={`media-asset-player__stage${isVideo ? ' media-asset-player__stage--video' : sharedAudio ? ' media-asset-player__stage--shared-audio' : ''}`}
         style={videoRatio === undefined ? undefined : { aspectRatio: String(videoRatio) }}>
-        {error ? (
-          <div className="media-asset-player__status" role="alert"><span>{error}</span><button type="button" className="btn btn--sm" onClick={retry}>重试</button></div>
-        ) : !shouldMount ? (
-          <div className="media-asset-player__status" role="status">
-            <span>{phase === 'retained' ? '媒体已暂停，返回视口可继续。' : '进入视口后加载预览。'}</span>
-            {phase !== 'retained' ? <button type="button" className="btn btn--sm" onClick={activate}>加载预览</button> : null}
-          </div>
-        ) : !mountedStreamUrl ? (
-          <div className="media-asset-player__status" role="status"><Spinner size={14} /> 正在连接媒体流…</div>
-        ) : isVideo ? (
-          <>
-            {videoRatio === undefined ? <div className="media-asset-player__status" role="status"><Spinner size={14} /> 正在读取视频尺寸…</div> : null}
-            <video
-              key={mountedStreamUrl}
-              ref={attachMedia}
-              src={mountedStreamUrl}
-              crossOrigin="anonymous"
-              controls={videoRatio !== undefined}
-              preload="metadata"
-              playsInline
-              style={videoRatio === undefined ? { visibility: 'hidden' } : undefined}
-              onLoadedMetadata={event => onVideoMetadata(event.currentTarget)}
-              onPause={event => rememberPosition(event.currentTarget)}
-              onSeeked={event => rememberPosition(event.currentTarget)}
-              onError={() => setError('媒体内容无法解码或加载，请重试。')}
-              data-testid={`media-video-${asset.assetId}`}
-            />
-          </>
-        ) : asset.kind === 'audio' ? (
+        {isVideo ? video : sharedAudio ? audio : status ?? (mountedStreamUrl && (asset.kind === 'audio' ? (
           <audio
             key={mountedStreamUrl}
             ref={attachMedia}
@@ -265,8 +294,8 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
             decoding="async"
             data-testid={`media-image-${asset.assetId}`}
           />
-        )}
-      </div>
+        )))}
+      </div>}
     </div>
   )
 }

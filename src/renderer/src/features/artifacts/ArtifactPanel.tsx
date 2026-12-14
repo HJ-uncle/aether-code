@@ -1,6 +1,6 @@
-import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import type { SessionArtifact } from '../sessions/state'
-import { isWorkspaceRecoveryPath, paths, readFile, readLocalRecoveryFile, readSessionFile, saveSessionFile, workspaceRecoveryCandidates } from '@renderer/core/workspace/fs-client'
+import { isWorkspaceRecoveryPath, paths, readFile, readLocalRecoveryFile, readSessionFile, saveSessionFile, workspaceRecoveryCandidates, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { openFileFromChat } from '@renderer/features/conversation/shared/open-file'
 import { Markdown } from '@renderer/features/conversation/shared/Markdown'
 import { Icon } from '@renderer/ui/icons'
@@ -30,6 +30,8 @@ export interface ArtifactPanelProps {
   artifact: SessionArtifact | null
   workspaceRoot?: string | null
   sessionId?: string
+  fileTarget?: SessionFileTarget
+  pickedFileToken?: string
   onAddToConversation?: (artifact: SessionArtifact, selection?: string, selectionCoverage?: SessionArtifactContent['coverage'], reference?: Mention) => void
   onOpenFile?: (artifact: SessionArtifact) => void
   openFileLabel?: string
@@ -40,11 +42,9 @@ export interface ArtifactPanelProps {
   /** Retained Work previews stay mounted but stop background interaction work. */
   active?: boolean
   reveal?: TextPreviewReveal
-  /** File supplied by the desktop picker/drop target. It never enters the
-   * engine workspace and is read only when this panel is visible. */
+  /** Browser-owned file supplied by a desktop drop. */
   externalFile?: File
-  /** Absolute local path for a read-only resource opened outside the current
-   * task workspace. */
+  /** Local path from the bounded historical artifact recovery flow. */
   externalPath?: string
 }
 
@@ -54,13 +54,8 @@ function isMarkdown(name: string): boolean {
 async function readArtifactFile(
   path: string,
   sessionId: string | undefined,
-  workspaceRoot: string | null | undefined,
-  allowExternal = false
+  workspaceRoot: string | null | undefined
 ): Promise<FsFileContent> {
-  // A normal Work receipt is always read through its authenticated session.
-  // Only a resource explicitly opened outside that session may use the
-  // read-only local bridge; this keeps model-supplied paths from becoming an
-  // implicit arbitrary-file read.
   if (sessionId) {
     try { return await readSessionFile(sessionId, path, workspaceRoot) } catch (error) {
       // A local Work task may have been admitted with a project root that the
@@ -71,10 +66,9 @@ async function readArtifactFile(
       if (!isRemoteEngine() && isWorkspaceRecoveryPath(path, workspaceRoot)) {
         try { return await readLocalRecoveryFile(path) } catch { /* retain the session error below */ }
       }
-      if (!allowExternal || isRemoteEngine()) throw error
+      throw error
     }
   }
-  if (allowExternal && !isRemoteEngine()) return readLocalRecoveryFile(path)
   return readFile(path)
 }
 
@@ -121,7 +115,7 @@ export function ArtifactPanel(props: ArtifactPanelProps): JSX.Element {
   const [previewTitle, setPreviewTitle] = useState<HTMLSpanElement | null>(null)
   // Remount at an identity change so old content and selections never become
   // actionable during the first render of another task or engine connection.
-  const content = <ArtifactContent key={JSON.stringify([epoch, props.sessionId, props.workspaceRoot, props.externalPath, props.externalFile?.name, props.artifact?.id, props.artifact?.path])} {...props} epoch={epoch} />
+  const content = <ArtifactContent key={JSON.stringify([epoch, props.sessionId, props.workspaceRoot, props.fileTarget?.key, props.pickedFileToken, props.externalPath, props.externalFile?.name, props.artifact?.id, props.artifact?.path])} {...props} epoch={epoch} />
   if (inheritedHeader !== undefined || !props.artifact) return content
   const active = props.active !== false
   // Workspace and external-file tabs need the same title-row slots as the
@@ -144,6 +138,8 @@ function ArtifactContent({
   artifact,
   workspaceRoot,
   sessionId,
+  fileTarget,
+  pickedFileToken,
   onAddToConversation,
   onOpenFile,
   openFileLabel = '在新标签页打开',
@@ -155,6 +151,7 @@ function ArtifactContent({
   externalPath,
   epoch
 }: ArtifactPanelProps & { epoch: number }): JSX.Element {
+  const localResource = Boolean(externalFile || externalPath || pickedFileToken)
   const [readVersion, setReadVersion] = useState(0)
   const previousReadVersion = useRef(-1)
   const requestRevision = useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(epoch, sessionId, artifact?.path, workspaceRoot))
@@ -225,40 +222,28 @@ function ArtifactContent({
       }
       throw last ?? new Error('读取文件失败')
     }
-    const cacheKey = JSON.stringify([epoch, sessionId, workspaceRoot, externalPath, externalFile?.name, externalFile?.size, externalFile?.lastModified, artifact?.id, artifact?.path, artifact?.content])
+    const cacheKey = fileTarget ? JSON.stringify(['workspace-file', fileTarget.key, artifact.path])
+      : JSON.stringify([epoch, sessionId, workspaceRoot, externalPath, externalFile?.name, externalFile?.size, externalFile?.lastModified, artifact.id, artifact.path, artifact.content])
     const refresh = (readVersion > 0 && readVersion > previousReadVersion.current) || requestRevision > previousRequestRevision.current
     previousReadVersion.current = readVersion
     previousRequestRevision.current = requestRevision
-    if (externalFile) {
-      void readSessionFileCached(cacheKey, () => readWithRetry(() => readExternalFile(externalFile)), refresh)
-        .then((result) => {
-          if (active && epoch === getEngineSource()) setRead({ receipt: readKey, value: sessionArtifactReadResult(result) })
-        })
-        .catch((reason: unknown) => {
-          if (active && epoch === getEngineSource()) setRead({ receipt: readKey, value: sessionArtifactReadFailure(artifact.content, reason) })
-        })
-      return () => { active = false }
-    }
-    // Always try the authenticated session path first.  A receipt can point
-    // at a valid session file outside the selected project root (for example
-    // after restoring a task or switching projects), while the local recovery
-    // candidates intentionally filter paths that are outside that root.  The
-    // session reader remains the security boundary; recovery paths are only
-    // fallbacks for a local engine whose workspace binder is not ready yet.
-    const candidates = externalPath
-      ? [externalPath]
-      : [artifact.path, ...externalArtifactCandidates(artifact.path, workspaceRoot)]
     const load = async (): Promise<FsFileContent> => {
+      if (pickedFileToken) return window.aether.fs.readPickedFile(pickedFileToken)
+      if (externalFile) return readExternalFile(externalFile)
+      if (fileTarget) return readFile(artifact.path, fileTarget)
+      if (externalPath) return readLocalRecoveryFile(externalPath)
+      // Historical receipts may need recovery; an exact file selection must not change paths.
+      const candidates = new Set([artifact.path, ...externalArtifactCandidates(artifact.path, workspaceRoot)])
       let last: unknown
       for (const candidate of candidates) {
         try {
-          return await readArtifactFile(candidate, externalPath ? undefined : sessionId, workspaceRoot, Boolean(externalPath))
+          return await readArtifactFile(candidate, sessionId, workspaceRoot)
         } catch (error) { last = error }
       }
       throw last ?? new Error('文件不在当前工作区。请使用“打开文件”或将文件拖到资源栏。')
     }
-    void readSessionFileCached(cacheKey, () => readWithRetry(load), refresh)
-      .then((result) => {
+    const reading = pickedFileToken ? load() : readSessionFileCached(cacheKey, fileTarget ? load : () => readWithRetry(load), refresh)
+    void reading.then((result) => {
         if (active && epoch === getEngineSource()) setRead({ receipt: readKey, value: sessionArtifactReadResult(result), path: result.path })
       })
       .catch((reason: unknown) => {
@@ -267,16 +252,19 @@ function ArtifactContent({
     return () => {
       active = false
     }
-  }, [artifact?.id, artifact?.path, artifact?.content, artifact?.status, workspaceRoot, sessionId, externalFile, externalPath, readVersion, requestRevision, epoch])
+  }, [artifact?.id, artifact?.path, artifact?.content, artifact?.status, workspaceRoot, sessionId, fileTarget, pickedFileToken, externalFile, externalPath, readVersion, requestRevision, epoch])
 
   const language = useMemo(
     () => artifact?.name.split('.').pop()?.toUpperCase() ?? 'TEXT',
     [artifact?.name]
   )
 
+  useLayoutEffect(() => {
+    setCodeSelections(previous => previous.length ? [] : previous)
+  }, [artifact?.id, active, readKey, mode, sourcePreview])
+
   useEffect(() => {
     setSelection('')
-    setCodeSelections([])
     return active && !sourcePreview && previewRef.current ? observePreviewSelection(previewRef.current, setSelection) : undefined
   }, [artifact?.id, active, readKey, mode, sourcePreview])
 
@@ -309,10 +297,10 @@ function ArtifactContent({
   }
   const download = async (): Promise<void> => {
     if (saving || epoch !== getEngineSource()) return
-    if (value?.isBinary && sessionId && !externalFile && !externalPath) {
+    if (value?.isBinary && sessionId && !localResource) {
       setSaving(true)
       try {
-        const saved = await saveSessionFile(sessionId, artifact.path, workspaceRoot)
+        const saved = await saveSessionFile(sessionId, artifact.path, workspaceRoot, fileTarget)
         if (mounted.current && epoch === getEngineSource() && saved.saved) toast.success('原文件已保存')
       } catch (reason: unknown) {
         if (mounted.current && epoch === getEngineSource()) toast.error(reason instanceof Error ? reason.message : String(reason))
@@ -321,7 +309,7 @@ function ArtifactContent({
       }
       return
     }
-    if (value?.isBinary && (externalFile || externalPath)) {
+    if (value?.isBinary && localResource) {
       if (!value.base64 && !value.bytes) return
       const bytes = value.bytes ? new Uint8Array(value.bytes.slice(0)) : Uint8Array.from(atob(value.base64!), char => char.charCodeAt(0))
       const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }))
@@ -365,7 +353,7 @@ function ArtifactContent({
   const runPath = read.receipt === readKey ? read.path : undefined
   const runRoot = runPath && workspaceRoot && paths.contains(workspaceRoot, runPath)
     ? workspaceRoot : runPath ? paths.dirname(runPath) : undefined
-  const canRun = /\.html?$/i.test(artifact.name) && !externalFile && !isRemoteEngine()
+  const canRun = /\.html?$/i.test(artifact.name) && !externalFile && !pickedFileToken && !isRemoteEngine()
   const referenceLabel = '添加到对话'
   const copyLabel = value?.coverage === 'partial' ? '复制片段' : value?.coverage === 'receipt' ? '复制回执' : '复制'
   const saveLabel = saving ? '正在保存…' : value?.isBinary ? '保存原文件' : value?.coverage === 'partial' ? '保存预览片段' : value?.coverage === 'receipt' ? '保存历史回执' : '保存副本'
@@ -384,7 +372,7 @@ function ArtifactContent({
       onSelect: () => { if (epoch === getEngineSource()) setReadVersion(version => version + 1) } },
     ...(content !== null ? [{ id: 'copy', label: copyLabel, icon: 'copy' as const, onSelect: copy }] : []),
     { id: 'save', label: saveLabel, icon: 'download', onSelect: download,
-      disabled: saving || (content === null && !(value?.isBinary && (externalFile || externalPath ? Boolean(value.base64 || value.bytes) : Boolean(sessionId)))) }
+      disabled: saving || (content === null && !(value?.isBinary && (localResource ? Boolean(value.base64 || value.bytes) : Boolean(sessionId)))) }
   ]
   return (
     <section className="work-artifact-panel-v2" aria-label="成果预览" data-document-session={sessionId} data-document-path={artifact.path} data-document-active={active ? 'true' : 'false'} data-workbench-request={requestRevision} data-file-read-status={loading ? 'loading' : value?.coverage ?? 'unavailable'} data-resource-tab={inResourceTab ? 'true' : 'false'} data-producer-child-session={artifact.producerChildSessionId} data-producer-run={artifact.producerRunId}>
@@ -449,15 +437,14 @@ function ArtifactContent({
           <div className="work-artifact-panel-v2__markdown">
             <Markdown
               text={content}
-              fileContext={
-                sessionId ? { sessionId, workspaceRoot: workspaceRoot ?? undefined } : undefined
-              }
+              fileContext={sessionId && !pickedFileToken ? { sessionId, workspaceRoot: workspaceRoot ?? undefined } : undefined}
+              readOnly={Boolean(pickedFileToken)} renderImages={!pickedFileToken}
             />
           </div>
         ) : (
           <CodePreview key={`${artifact.id}:${readVersion}`} content={content} name={artifact.name}
-            sessionId={sessionId} workspacePath={workspaceRoot}
-            path={read.path ?? artifact.path} origin={inResourceTab ? 'workspace' : 'artifact'} reveal={reveal} active={active}
+            sessionId={sessionId} workspacePath={workspaceRoot} extensionAccess={!pickedFileToken}
+            path={pickedFileToken ? artifact.name : read.path ?? artifact.path} origin={inResourceTab ? 'workspace' : 'artifact'} reveal={reveal} active={active}
             onSelectionChange={setCodeSelections} onAddToConversation={onAddToConversation ? addCodeReference : undefined} />
         )}
       </div></DocumentMenuProvider>

@@ -16,7 +16,7 @@ import './code-preview.css'
 
 /** A preview owns a temporary read-only model; remote paths never acquire a
  * writable local workspace model. Plugin actions use that same scoped preview. */
-export function CodePreview({ content, name, path, sessionId, workspacePath, origin = 'workspace', reveal, active = true, onAddToConversation, onSelectionChange }: {
+export function CodePreview({ content, name, path, sessionId, workspacePath, origin = 'workspace', reveal, active = true, extensionAccess = true, onAddToConversation, onSelectionChange }: {
   content: string
   name: string
   path: string
@@ -25,6 +25,7 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
   origin?: MentionOrigin
   reveal?: TextPreviewReveal
   active?: boolean
+  extensionAccess?: boolean
   onAddToConversation?: (reference?: Mention) => void
   onSelectionChange?: (references: Mention[]) => void
 }): JSX.Element {
@@ -32,10 +33,19 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
   const instanceRef = useRef<editor.IStandaloneCodeEditor | null>(null)
   const targetId = useId()
   const [selectionText, setSelectionText] = useState('')
-  const extensionContext = useMemo(() => ({ sessionId, workspacePath, filePath: path, selectionText, engineReady: active && isEngineReady(), targetId: `editor:${targetId}` }), [sessionId, workspacePath, path, selectionText, active, targetId])
-  const pluginMenu = useExtensionMenuItems('editor.context', extensionContext)
-  const pluginToolbar = useExtensionMenuItems('editor.toolbar', extensionContext)
-  const decorations = useExtensionEditorDecorations(extensionContext)
+  const extensionContext = useMemo(() => ({
+    sessionId: extensionAccess ? sessionId : undefined,
+    workspacePath: extensionAccess ? workspacePath : undefined,
+    filePath: extensionAccess ? path : undefined,
+    selectionText: extensionAccess ? selectionText : '',
+    engineReady: extensionAccess && active && isEngineReady(), targetId: `editor:${targetId}`
+  }), [sessionId, workspacePath, path, selectionText, active, targetId, extensionAccess])
+  const contextMenuItems = useExtensionMenuItems('editor.context', extensionContext)
+  const toolbarItems = useExtensionMenuItems('editor.toolbar', extensionContext)
+  const editorDecorations = useExtensionEditorDecorations(extensionContext)
+  const pluginMenu = extensionAccess ? contextMenuItems : []
+  const pluginToolbar = extensionAccess ? toolbarItems : []
+  const decorations = extensionAccess ? editorDecorations : []
   const extensionLive = useRef({ context: extensionContext, menu: pluginMenu })
   extensionLive.current = { context: extensionContext, menu: pluginMenu }
   const pluginMenuContext = useRef<typeof extensionContext | null>(null)
@@ -95,7 +105,7 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
       setSelectionText(text.slice(0, 8000))
       clearTimeout(selectionTimer)
       if (latest.current.active && extensionLive.current.context.sessionId) selectionTimer = setTimeout(() => {
-        if (latest.current.active) publishExtensionEvent('editor.selectionChanged', { ...extensionLive.current.context, selectionText: text.slice(0, 4000) }, { range, truncated: text.length > 4000 })
+        if (latest.current.active && extensionLive.current.context.sessionId) publishExtensionEvent('editor.selectionChanged', { ...extensionLive.current.context, selectionText: text.slice(0, 4000) }, { range, truncated: text.length > 4000 })
       }, 150)
     })
     const actions = [
@@ -141,7 +151,7 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
 
   useEffect(() => {
     const instance = instanceRef.current
-    if (!instance || !active) return
+    if (!instance || !active || !extensionAccess) return
     return registerExtensionTarget('editor', extensionContext, (action, args) => {
       const model = instance.getModel(), selection = instance.getSelection()
       if (!model) throw new Error('编辑器已关闭。')
@@ -154,7 +164,7 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
       instance.setPosition(position); instance.revealPositionInCenter(position); instance.focus()
       return { revealed: true, ...position }
     })
-  }, [active, extensionContext, path])
+  }, [active, extensionContext, path, extensionAccess])
   useEffect(() => {
     const instance = instanceRef.current
     if (!instance || !active) return

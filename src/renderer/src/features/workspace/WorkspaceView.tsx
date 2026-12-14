@@ -1,7 +1,7 @@
 import { memo, type JSX, useRef, useState, useCallback, useEffect, type KeyboardEvent, useLayoutEffect, type DragEvent, type CSSProperties, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction, type FormEvent } from 'react'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { toast } from '@renderer/core/toast'
-import { getEngineSource, getEngineStorageKey } from '@renderer/core/engine/source'
+import { getEngineSource, getEngineStorageKey, isRemoteEngine } from '@renderer/core/engine/source'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { type IconName, Icon } from '@renderer/ui/icons'
 import { IconButton } from '@renderer/ui/ui-primitives'
@@ -17,7 +17,7 @@ import type { TextPreviewReveal } from '@renderer/core/editor/TextPreview'
 import { attachmentIdentity } from '../conversation/shared/attachment-references'
 import { useAttachmentImageThumbnail } from '../conversation/shared/AttachmentChip'
 import { SourcePreview } from './SourcePreview'
-import { assertSessionFileTarget, paths, readLocalRecoveryFile, resolveSessionFilePath, workspaceRecoveryCandidates } from '@renderer/core/workspace/fs-client'
+import { assertSessionFileTarget, paths, readLocalRecoveryFile, resolveSessionFilePath, workspaceRecoveryCandidates, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { GitPanel } from '../git/GitPanel'
 import { type SessionFileRevealRequest, WorkspacePanel } from './WorkspacePanel'
 import { SubagentsPanel } from '../collaboration/SubagentsPanel'
@@ -32,7 +32,7 @@ import { useSessionCanvas, useSessionCanvasSummary } from '../canvas/CanvasSessi
 import { formatSubagentCountSummary, type SessionSubagentCounts } from '../collaboration/subagents'
 import { workspaceSurfaceTabs } from './workspace-tabs'
 import './resource-tabs.css'
-import { useSessionResources, sessionResourceBrowserTabs, resolvedSessionResourceId, selectSessionResource, closeSessionResource, openExternalSessionFileResource } from './resource-store'
+import { useSessionResources, sessionResourceBrowserTabs, resolvedSessionResourceId, selectSessionResource, closeSessionResource, openExternalSessionFileResource, openSessionFileResource, type WorkspaceFileSelection } from './resource-store'
 import { type SessionFileChange, sessionChangePathKey } from '../artifacts/file-changes'
 import { type TerminalPanelProps, TerminalPanel } from '../terminal/TerminalPanel'
 import { type SessionSubagentReveal } from '../collaboration/subagent-navigation'
@@ -60,6 +60,7 @@ export function Workspace({
   onClose,
   onOpenHome,
   selectedArtifact,
+  selectedWorkspaceFile,
   fileRevealRequest,
   onDidReveal,
   selectArtifact,
@@ -80,9 +81,10 @@ export function Workspace({
   onClose: () => void
   onOpenHome: () => void
   selectedArtifact: string | null
+  selectedWorkspaceFile?: WorkspaceFileSelection
   fileRevealRequest: SessionFileRevealRequest | null
   onDidReveal: (request: SessionFileRevealRequest) => void
-  selectArtifact: (id: string, openResource?: boolean) => void
+  selectArtifact: (id: string, file?: WorkspaceFileSelection) => void
   changeSelection: SessionArtifactSelection | null
   finalSelection: FinalSelection | null
   terminalReveal: TerminalPanelProps['reveal']
@@ -339,6 +341,7 @@ export function Workspace({
             active={active && tab === id}
             controller={controller}
             selectedArtifact={selectedArtifact}
+            selectedWorkspaceFile={selectedWorkspaceFile}
             fileRevealRequest={fileRevealRequest}
             onDidReveal={onDidReveal}
             selectArtifact={selectArtifact}
@@ -470,15 +473,16 @@ function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activitie
 
 /** Visited panes retain local drafts and selection, but hidden panes do not
  * rebuild message-derived diffs/activity on every incoming token. */
-const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controller, selectedArtifact, fileRevealRequest, onDidReveal, selectArtifact, changeSelection, finalSelection, terminalReveal, subagentReveal, onOpenArtifacts, openTab }: {
+const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controller, selectedArtifact, selectedWorkspaceFile, fileRevealRequest, onDidReveal, selectArtifact, changeSelection, finalSelection, terminalReveal, subagentReveal, onOpenArtifacts, openTab }: {
   id: WorkspaceTab
   hidden: boolean
   active: boolean
   controller: SessionController
   selectedArtifact: string | null
+  selectedWorkspaceFile?: WorkspaceFileSelection
   fileRevealRequest: SessionFileRevealRequest | null
   onDidReveal: (request: SessionFileRevealRequest) => void
-  selectArtifact: (id: string, openResource?: boolean) => void
+  selectArtifact: (id: string, file?: WorkspaceFileSelection) => void
   changeSelection: SessionArtifactSelection | null
   finalSelection: FinalSelection | null
   onOpenArtifacts: (request: ArtifactNavigation) => void
@@ -488,16 +492,11 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   subagentReveal: SessionSubagentReveal | null
 }): JSX.Element {
   const previewRevision = useRef(0)
-  const previewScope = JSON.stringify([getEngineSource(), controller.activeTask?.id, controller.activeTask?.workspacePath])
-  const [previewReveal, setPreviewReveal] = useState<{ path: string; reveal: TextPreviewReveal; scope: string } | null>(null)
-  const selectWorkspaceFile = useCallback((path: string, reveal?: TextPreviewReveal): void => {
-    // Keep the workspace tree as its own tab while reusing the same preview
-    // component for the selected session-scoped file.
-    setPreviewReveal(reveal ? { path, reveal: { ...reveal, revision: ++previewRevision.current }, scope: previewScope } : null)
-    selectArtifact(`path:${path}`)
+  const selectWorkspaceFile = useCallback((path: string, target: SessionFileTarget, reveal?: TextPreviewReveal): void => {
+    selectArtifact(`path:${path}`, { target, reveal: reveal ? { ...reveal, revision: ++previewRevision.current } : undefined })
     openTab('workspace')
-  }, [openTab, selectArtifact, previewScope])
-  const openGitFile = useCallback((path: string): void => {
+  }, [openTab, selectArtifact])
+  const openWorkspacePath = useCallback((path: string): void => {
     selectArtifact(`path:${path}`)
     openTab('workspace')
   }, [openTab, selectArtifact])
@@ -542,7 +541,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     {id === 'canvas' ? (active ? (canvas?.ready ? <SessionCanvas board={canvas.board} sessionId={canvas.sessionId} getMessages={getCanvasMessages} detailsVersion={canvasDetailsRef.current.version} onPrepare={canvas.prepare} onAttach={canvas.attach} imageEditBaseStatus={canvas.imageEditBaseStatus} mediaReady={controller.historyReady} positions={canvas.positions} /> : <EmptyState icon="canvas-board" title="正在读取画布" description="已有内容恢复后即可编辑，不会覆盖旧画布。" />) : null) : !active && id === 'sources' ? null : id === 'files' ? (
             <ArtifactsWorkspace sessionId={controller.activeTask!.id} workspacePath={controller.activeTask?.workspacePath}
               ready={controller.ready} streaming={controller.streaming || controller.launching || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')}
-              active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={selectWorkspaceFile}
+              active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={openWorkspacePath}
               onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'artifact', ...args)} />
           ) : id === 'workspace' ? (
             <div className="work-files-workspace" style={{ '--work-panel-split-ratio': `${workspaceSplitRatio}%` } as CSSProperties}>
@@ -563,8 +562,15 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
                   controller={controller}
                   active={active}
                   selectedId={selectedArtifact}
-                  revealTarget={previewReveal?.scope === previewScope ? previewReveal : null}
+                  selection={selectedWorkspaceFile}
                   onOpenFile={(item) => {
+                    if (selectedWorkspaceFile) {
+                      try {
+                        openSessionFileResource(item.path, selectedWorkspaceFile.target, selectedWorkspaceFile)
+                        openTab('browser')
+                      } catch (error) { reportError(error) }
+                      return
+                    }
                     void openFileFromChat(item.path, {
                       sessionId: controller.activeTask?.id ?? '',
                       workspaceRoot: controller.activeTask?.workspacePath
@@ -599,7 +605,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
               sessionId={controller.activeTask?.id}
               workspaceRunId={controller.workspaceRunId}
               active={active}
-              onOpenFile={openGitFile}
+              onOpenFile={openWorkspacePath}
             />
           ) : (
             <SessionResourcePane key={JSON.stringify([getEngineSource(), controller.activeTask?.id, controller.activeTask?.workspacePath])} controller={controller} onOpenArtifacts={onOpenArtifacts} active={active} />
@@ -687,27 +693,38 @@ function SessionResourceFile({ controller, file, onOpenArtifacts, active }: {
     } catch (reason) { toast.error(reason instanceof Error ? reason.message : String(reason)) }
   }
   const addExternalToConversation = async (): Promise<void> => {
+    const source = getEngineSource()
     let input = file.externalFile
-    if (!input && file.externalPath) {
+    if (file.pickedFile) {
+      const bytes = await window.aether.fs.readPickedFileBytes(file.pickedFile.token)
+      input = new File([bytes], file.name)
+    } else if (!input && file.externalPath) {
       const result = await readLocalRecoveryFile(file.externalPath)
       if (result.tooLarge || result.size > 20 * 1024 * 1024) throw new Error('文件超过 20 MB，请缩小文件后重试')
       const bytes = fileContentBytes(result)
       input = new File([bytes.buffer as ArrayBuffer], file.name, { type: 'application/octet-stream', lastModified: Date.now() })
     }
     if (!input) throw new Error('外部文件已失效，请重新选择或拖拽文件')
+    if (source !== getEngineSource() || getSessionState(getEngineStorageKey()).activeTaskId !== sessionId) return
     await controller.addFiles([input])
     toast.success('已加入对话资料，发送时将上传副本')
   }
   return <div className="work-artifacts-shell__detail work-resource-file" hidden={!active}>
     <ArtifactPanel
     artifact={{ id: file.id, path: file.path, name: file.name, content: null, status: 'ready', createdAt: 0 }}
-    workspaceRoot={file.target?.root ?? controller.activeTask?.workspacePath} sessionId={sessionId} externalFile={file.externalFile} externalPath={file.externalPath} inResourceTab active={active}
+    workspaceRoot={file.target?.root ?? controller.activeTask?.workspacePath} sessionId={sessionId} externalFile={file.externalFile} externalPath={file.externalPath}
+    pickedFileToken={file.pickedFile?.token} fileTarget={file.exactPath ? file.target ?? undefined : undefined} reveal={file.reveal}
+    inResourceTab active={active}
     onShowHistory={artifactPath ? openArtifactHistory : undefined}
     onAddToConversation={(item, selection, coverage, mention) => {
-      if (mention || selection) {
+      if (file.pickedFile && (mention || selection)) {
+        const text = mention?.content ?? selection
+        if (text !== undefined) controller.addMentions([{ ...mention, source: mention?.source ?? 'file', origin: 'attachment',
+          path: file.name, displayText: `${file.name}（${coverage === 'partial' ? '预览片段' : '选区'}）`, content: text }])
+      } else if (mention || selection) {
         addSessionArtifactToConversation(controller, 'workspace', item, selection, coverage, mention)
-      } else if (file.externalFile || file.externalPath) {
-        void addExternalToConversation().catch((reason: unknown) => toast.error(reason instanceof Error ? reason.message : String(reason)))
+      } else if (file.externalFile || file.externalPath || file.pickedFile) {
+        void addExternalToConversation().catch(reportError)
       } else {
         try { controller.addWorkspaceReferences([{ path: item.path, kind: 'file' }]) }
         catch (reason) { toast.error(reason instanceof Error ? reason.message : String(reason)) }
@@ -729,21 +746,19 @@ function addSessionArtifactToConversation(controller: SessionController, origin:
   } catch (reason) { toast.error(reason instanceof Error ? reason.message : String(reason)) }
 }
 
-function TaskArtifactPanel({ controller, active, selectedId, revealTarget, onOpenFile }: {
+function TaskArtifactPanel({ controller, active, selectedId, selection, onOpenFile }: {
   controller: SessionController
   active: boolean
   selectedId: string | null
-  revealTarget?: { path: string; reveal: TextPreviewReveal } | null
+  selection?: WorkspaceFileSelection
   onOpenFile: (item: SessionArtifact) => void
 }): JSX.Element {
   const path = selectedId?.startsWith('path:') ? selectedId.slice(5) : null
   const artifact = path ? { id: selectedId!, path, name: filename(path), content: null, status: 'ready' as const, createdAt: 0 }
     : controller.artifacts.find(item => item.id === selectedId) ?? null
-  const root = controller.activeTask?.workspacePath
-  const reveal = artifact && revealTarget && sessionChangePathKey(artifact.path, root) === sessionChangePathKey(revealTarget.path, root)
-    ? revealTarget.reveal : undefined
-  return <ArtifactPanel artifact={artifact} sessionId={controller.activeTask?.id} workspaceRoot={controller.activeTask?.workspacePath}
-    active={active} reveal={reveal} onOpenFile={onOpenFile} onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'workspace', ...args)} />
+  return <ArtifactPanel artifact={artifact} sessionId={controller.activeTask?.id} workspaceRoot={selection?.target.root ?? controller.activeTask?.workspacePath}
+    active={active} fileTarget={selection?.target} reveal={selection?.reveal} onOpenFile={onOpenFile}
+    onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'workspace', ...args)} />
 }
 
 function SourcePanel({ controller }: { controller: SessionController }): JSX.Element {
@@ -836,29 +851,29 @@ function SourceRow({
     return () => clearTimeout(timer)
   }, [confirming])
   const reveal = async (): Promise<void> => {
+    const epoch = getEngineSource()
+    const sessionId = controller.activeTask?.id
+    const isCurrent = (): boolean => epoch === getEngineSource() && !controller.remote && !isRemoteEngine() &&
+      (!sessionId || getSessionState(getEngineStorageKey()).activeTaskId === sessionId)
+    if (!isCurrent()) return
+    let attempted: string | undefined
     try {
-      if (controller.remote) throw new Error('远端资料无法在本机文件夹中显示，可在右侧预览')
-      const sessionId = controller.activeTask?.id
-      let target = sessionId ? await resolveSessionFilePath(sessionId, source.path, root)
+      const target = sessionId ? await resolveSessionFilePath(sessionId, source.path, root)
         : root ? { path: paths.join(root, source.path) } : null
+      if (!isCurrent()) return
       if (!target) throw new Error('资料没有关联任务')
-      await window.aether.fs.reveal(target.path)
+      attempted = target.path
+      await window.aether.fs.reveal(attempted)
     } catch (error) {
-      // A restored local task can still point at a project root that the
-      // engine's session binder has not persisted.  Reveal the same bounded
-      // task-root candidates used by the read-only preview instead of hiding
-      // the file behind a misleading session-path error.
-      if (!controller.remote && root) {
-        const candidates = workspaceRecoveryCandidates(source.path, root)
-        for (const candidate of candidates) {
-          try {
-            await readLocalRecoveryFile(candidate)
-            await window.aether.fs.reveal(candidate)
-            return
-          } catch { /* try the next bounded root */ }
-        }
+      for (const candidate of root ? workspaceRecoveryCandidates(source.path, root) : []) {
+        if (!isCurrent()) return
+        if (candidate === attempted) continue
+        try {
+          await window.aether.fs.reveal(candidate)
+          return
+        } catch { /* Try the next bounded candidate without reading file contents. */ }
       }
-      toast.error(error instanceof Error ? error.message : String(error))
+      if (isCurrent()) toast.error(error instanceof Error ? error.message : String(error))
     }
   }
   const remove = (): void => {

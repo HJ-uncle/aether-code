@@ -25,7 +25,7 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
   const current = catalog?.scope === scope ? catalog : undefined
   const disabledReason = remote ? '远端工作区无法使用本机应用打开'
     : draft && !task.workspacePath ? '请先选择工作目录'
-    : !draft && !ready ? '连接引擎后可打开当前工作区' : undefined
+    : !draft && !ready && !task.workspacePath ? '连接引擎后可打开当前工作区' : undefined
 
   const taskRef = useRef(task)
   taskRef.current = task
@@ -52,12 +52,11 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
     void (async () => {
       assertCurrent()
       const currentTask = taskRef.current
-      const root = draft ? currentTask.workspacePath : (await sessionWorkspaceContext(currentTask.id)).root
+      const root = draft || (app === 'file-explorer' && !isEngineReady())
+        ? currentTask.workspacePath : (await sessionWorkspaceContext(currentTask.id)).root
       assertCurrent()
       if (!root) throw new Error('请先为任务选择工作目录。')
-      // This explicit local action authorizes the resolved directory, just as
-      // choosing a folder does; merely opening the menu never grants access.
-      await window.aether.fs.allowRoot(root)
+      if (app !== 'file-explorer') await window.aether.fs.allowRoot(root)
       assertCurrent()
       await window.aether.system.openWith(root, app)
     })().catch((error: unknown) => {
@@ -69,7 +68,7 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
   // project tools from this UI's contract belong in the menu, even then.
   return useMemo<ContextMenuItem>(() => {
     const apps = current?.apps?.filter(app => app.available && supportedApplications.has(app.id))
-    const tools = apps?.filter(app => app.id !== 'file-explorer') ?? []
+    const tools = draft || ready ? apps?.filter(app => app.id !== 'file-explorer') ?? [] : []
     const directory = apps?.find(app => app.id === 'file-explorer')
     const children: ContextMenuItem[] = tools.map(app => ({
       id: `open-with-${app.id}`, label: app.label, onSelect: () => openWith(app.id)
@@ -83,5 +82,5 @@ export function useSessionOpenWithMenu(task: SessionTask): ContextMenuItem {
       children: children.length ? children : [{ id: 'open-with-loading', label: current?.error ? '无法检测应用' : '正在检测应用…',
         title: current?.error, disabled: true, onSelect: () => {} }]
     }
-  }, [current, disabledReason, loadApps, openWith])
+  }, [current, disabledReason, draft, ready, loadApps, openWith])
 }

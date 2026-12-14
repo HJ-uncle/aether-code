@@ -3040,26 +3040,26 @@ export function useSessionController() {
       throw new Error('同一张素材参考图不能重复加入同一批选择。')
     }
     const taskId = activeId
-    if (!taskId) throw new Error('请先进入会话，再选择项目素材。')
+    if (!taskId) throw new Error('请先进入会话，再选择素材。')
     const assertCurrent = (): SessionTask => {
       assertEngineSource(epoch)
       if (source !== getEngineStorageKey()) throw new Error('引擎或账号已变化，请重新选择素材。')
-      if (selectedViewRef.current !== selectedView) throw new Error('会话已切换，未加入项目素材。')
+      if (selectedViewRef.current !== selectedView) throw new Error('会话已切换，未加入素材。')
       if (workspaceSelectionRef.current?.epoch === epoch || workspaceRebindRef.current?.epoch === epoch) {
         throw new Error('正在切换工作区，请稍后再选择素材。')
       }
       const state = getSessionState(source)
-      if (state.activeTaskId !== taskId) throw new Error('会话已切换，未加入项目素材。')
+      if (state.activeTaskId !== taskId) throw new Error('会话已切换，未加入素材。')
       const currentTask = state.tasks.find(item => item.id === taskId)
-      if (!currentTask || currentTask.archived) throw new Error('当前会话已不可用或已归档，未加入项目素材。')
+      if (!currentTask || currentTask.archived) throw new Error('当前会话已不可用或已归档，未加入素材。')
       const root = currentTask.workspacePath
       if (root !== null && !validSessionWorkspacePath(root)) {
-        throw new Error('当前会话工作区无效，未加入项目素材。')
+        throw new Error('当前会话工作区无效，未加入素材。')
       }
       const taskIsDefault = root === null || isSessionScratchPath(root)
       if (scope.sessionId !== taskId || scope.source !== epoch || scope.isDefault !== taskIsDefault ||
         (!scope.isDefault && sessionWorkspacePathKey(scope.root) !== sessionWorkspacePathKey(root!)) ||
-        scope.key !== materialScopeKey(source, scope.isDefault ? null : sessionWorkspacePathKey(scope.root))) {
+        scope.projectKey !== materialScopeKey(source, scope.isDefault ? null : sessionWorkspacePathKey(scope.root))) {
         throw new Error('素材所属的工作区或会话已变化，请重新打开素材库。')
       }
       return currentTask
@@ -3152,7 +3152,7 @@ export function useSessionController() {
         staged.push({
           attachmentId: crypto.randomUUID(),
           ...(verifiedSourceImage ? { sourceImage: verifiedSourceImage } : {}),
-          material: makeMaterialReceipt(scope.key, card, image),
+          material: makeMaterialReceipt(scope.projectKey, card, image),
           path: storedPath,
           ...('remoteUploadId' in result ? { remoteUploadId: result.remoteUploadId } : {}),
           name: image.name,
@@ -3170,7 +3170,7 @@ export function useSessionController() {
           (owner.workspacePath !== null && !validSessionWorkspacePath(owner.workspacePath)) ||
           ownerIsDefault !== scope.isDefault ||
           (!scope.isDefault && sessionWorkspacePathKey(owner.workspacePath!) !== sessionWorkspacePathKey(scope.root))) {
-          throw new Error('会话或工作区已变化，未加入项目素材。')
+          throw new Error('会话或工作区已变化，未加入素材。')
         }
         const existingKeys = new Set(owner.attachments.map(file =>
           sessionWorkspacePathKey(workspaceTransferRelativePath(scope.root, file.path))

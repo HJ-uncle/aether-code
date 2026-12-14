@@ -42,7 +42,7 @@ let waitForAudioBytes: Promise<void> | undefined, waitForAudioJob: Promise<void>
 const temporarilyUnavailable = new Set<string>()
 const temporarilyUnavailableThumbnails = new Set<string>()
 const mediaRetryGates = new Map<string, Promise<void>>()
-const streamedVideos = new Map<string, { bytes: Buffer; ready: Promise<void>; requested: boolean }>()
+const streamedMedia = new Map<string, { bytes: Buffer; mimeType: string; ready: Promise<void>; requested: boolean; rangeRequested: boolean }>()
 const thumbnailCache = new Map<string, { bytes: Buffer; mimeType: string; width: number; height: number; thumbWidth: number; thumbHeight: number }>()
 
 async function buildFixtureThumbnail(assetId: string, asset: Asset): Promise<{ bytes: Buffer; mimeType: string; width: number; height: number; thumbWidth: number; thumbHeight: number }> {
@@ -141,20 +141,21 @@ const server = createServer((request, response) => { void (async () => {
     response.writeHead(404).end(envelope(null)); return
   }
   const streamId = /^\/api\/v1\/media\/assets\/([^/]+)\/stream$/.exec(path)?.[1]
-  const stream = streamId ? streamedVideos.get(streamId) : undefined
+  const stream = streamId ? streamedMedia.get(streamId) : undefined
   if (stream && (request.method === 'GET' || request.method === 'HEAD')) {
-    if (id !== sessionId) throw new Error('Foreign video stream')
+    if (id !== sessionId) throw new Error('Foreign media stream')
+    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '')
     stream.requested = true
+    stream.rangeRequested ||= Boolean(range)
     await stream.ready
     if (response.destroyed) return
-    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '')
     const start = range ? Number(range[1]) : 0
     const end = Math.min(range?.[2] ? Number(range[2]) : stream.bytes.length - 1, stream.bytes.length - 1)
     if (start > end) {
       response.writeHead(416, { 'content-range': `bytes */${stream.bytes.length}` }).end(); return
     }
     const bytes = stream.bytes.subarray(start, end + 1)
-    response.writeHead(range ? 206 : 200, { 'content-type': 'video/mp4', 'content-length': bytes.length, 'accept-ranges': 'bytes',
+    response.writeHead(range ? 206 : 200, { 'content-type': stream.mimeType, 'content-length': bytes.length, 'accept-ranges': 'bytes',
       ...(range ? { 'content-range': `bytes ${start}-${end}/${stream.bytes.length}` } : {}) })
       .end(request.method === 'HEAD' ? undefined : bytes)
     return
@@ -226,8 +227,7 @@ const server = createServer((request, response) => { void (async () => {
     const start = anchor ? users.findIndex(row => row.id === anchor) : Math.max(0, turns.length - 10)
     const loadedTurnIds = turns.slice(start, start + 10).map(turn => turn.userMessageId), loaded = new Set(loadedTurnIds)
     const loadedConversations = new Set(turns.filter(turn => loaded.has(turn.userMessageId)).map(turn => turn.conversationId))
-    const pageRows = rows.filter(row => row.role === 'user' ? loaded.has(row.id!) : loadedConversations.has(row.conversationId)).map(row =>
-      row.id === run.assistantMessageId ? { ...row, content: result.text, metadata: { ...row.metadata, finalResult: result } } : row)
+    const pageRows = rows.filter(row => row.role === 'user' ? loaded.has(row.id!) : loadedConversations.has(row.conversationId))
     if (anchor && start < 0) { response.writeHead(404).end(envelope({ code: 40400, message: '历史轮次不存在' })); return }
     if (recovering) await waitForCanvasPublicationRecovery
     const payload = { schemaVersion: 1 as const, grouping: 'root' as const, turns, messages: pageRows.filter(row => !loaded.size || row.role !== 'user' || loaded.has(row.id!)),
@@ -685,7 +685,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
     } finally { result = originalResult }
   })
 
-  test('普通对话音视频工具从生成占位逐件原位发布，失败停止可见且重载不复活占位', async () => {
+  test('普通对话音视频工具从生成占位逐件原位发布，失败视频自动移除、停止音频保留且重载不复活占位', async () => {
     await closeWorkspace()
     const originalResult = result, originalRunStatus = run.status
     const video = { ...mediaItem('chatMp4', Buffer.from('Synthetic video bytes; playback is not required.')), toolCallId: 'video-call' }
@@ -774,11 +774,9 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await refreshCanvas()
       const failed = canvas.getByRole('group', { name: '视频：未能生成', exact: true })
       const stopped = canvas.getByRole('group', { name: '音频：已停止', exact: true })
-      await expect(failed).toHaveAttribute('data-media-status', 'failed')
-      await expect(failed.locator('[title="测试：视频生成失败"]')).toBeVisible()
       await expect(stopped).toHaveAttribute('data-media-status', 'cancelled')
+      await expect(failed).toHaveCount(0)
       await expect(canvas.locator('[data-canvas-node="media"]')).toHaveCount(0)
-      expect(await nodeId(failed)).toBe(videoPlacement.id)
       expect(await nodeId(stopped)).toBe(audioPlacement.id)
 
       mediaHistoryTail = toolRows(done('video-call', now + 800), done('audio-call', now + 900))
@@ -792,7 +790,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(canvas.getByRole('group', { name: `音频：${audio.name}`, exact: true })).toBeVisible()
       await expect(canvas.getByLabel(`画布音频：${audio.name}`, { exact: true })).toBeAttached()
       await expect(publishedAudio.getByRole('button', { name: `播放音频：${audio.name}`, exact: true })).toBeVisible()
-      expect(await nodeId(publishedVideo)).toBe(videoPlacement.id)
+      expect(await nodeId(publishedVideo)).not.toBe(videoPlacement.id)
       expect(await nodeId(publishedAudio)).toBe(audioPlacement.id)
       await expect(publishedVideo).toHaveAttribute('data-canvas-node', 'media')
       await expect(publishedAudio).toHaveAttribute('data-canvas-node', 'media')
@@ -832,6 +830,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await activeCanvas(page)
     }
     const openFromCanvas = async (node: Locator, asset: FinalResultItem): Promise<Locator> => {
+      await node.hover()
       await node.getByRole('button', { name: `预览 ${asset.name}`, exact: true }).click()
       const dialog = page.getByRole('dialog', { name: asset.name, exact: true })
       const preview = dialog.getByRole('region', { name: '交付物预览', exact: true })
@@ -840,10 +839,10 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(preview).toHaveAttribute('data-final-result-asset', asset.assetId)
       return dialog
     }
-    const saveOriginal = async (dialog: Locator, asset: FinalResultItem): Promise<void> => {
+    const saveOriginal = async (dialog: Locator, asset: FinalResultItem, action = '下载'): Promise<void> => {
       const target = join(downloadDirectory, asset.name)
       expect(existsSync(target)).toBe(false)
-      await dialog.getByRole('button', { name: `下载 ${asset.name}`, exact: true }).click()
+      await dialog.getByRole('button', { name: `${action} ${asset.name}`, exact: true }).click()
       await expect.poll(() => {
         if (!existsSync(target)) return null
         const bytes = readFileSync(target)
@@ -894,7 +893,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       expect(await seconds(inlineAudio)).toBe(0)
       await expect(canvas.getByText(audioPrompt, { exact: true })).toHaveCount(0)
 
-      await voiceNode.locator('.session-canvas__audio-name').click()
+      await voiceNode.locator('.audio-player__name').click()
       await expect(audioInspector).toContainText(audioPrompt)
       const detail = (label: string) => audioInspector.locator(`dt:text-is(${JSON.stringify(label)}) + dd`)
       await expect(detail('文件名')).toHaveText(wav.name)
@@ -965,19 +964,26 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await canvas.getByRole('button', { name: '撤销移除', exact: true }).click()
       await expect(mediaNodes()).toHaveCount(3)
       expect(await nodeIds()).toEqual(savedIds)
-      await voiceNode.locator('.session-canvas__audio-name').click()
+      await voiceNode.locator('.audio-player__name').click()
       await expect.poll(() => isPaused(inlineAudio)).toBe(true)
       await mainPlay.click()
       await expect.poll(() => isPaused(inlineAudio)).toBe(false)
       const audioDialog = await openFromCanvas(voiceNode, wav)
       await expect.poll(() => isPaused(inlineAudio)).toBe(true)
-      const audio = audioDialog.getByLabel(`播放音频：${wav.name}`, { exact: true })
-      await expect.poll(() => audio.evaluate(element => (element as HTMLAudioElement).duration)).toBeCloseTo(2, 1)
-      await saveOriginal(audioDialog, wav)
+      await expect(audioDialog.getByText(wav.name, { exact: true })).toHaveCount(1)
+      const audio = audioDialog.locator('.audio-player audio')
+      await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.duration)).toBeCloseTo(2, 1)
+      expect(await audio.evaluate((element: HTMLAudioElement) => element.controls)).toBe(false)
+      await info.attach('画布共享音频预览', { body: await audioDialog.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
+      await saveOriginal(audioDialog, wav, '另存')
+      const dialogSlider = audioDialog.getByRole('slider', { name: `调整音频进度：${wav.name}`, exact: true })
+      await dragPlayback(page, dialogSlider, audio, 0.15, 0.55)
+      await dialogSlider.press('Home')
+      await expect.poll(() => seconds(audio)).toBeLessThan(0.03)
       const playing = await audio.elementHandle()
       if (!playing) throw new Error('Audio player was not mounted')
-      await playing.evaluate(element => (element as HTMLAudioElement).play())
-      await expect.poll(() => playing.evaluate(element => (element as HTMLAudioElement).currentTime)).toBeGreaterThan(0.15)
+      await audioDialog.getByRole('button', { name: `播放音频：${wav.name}`, exact: true }).click()
+      await expect.poll(() => playing.evaluate((element: HTMLAudioElement) => element.currentTime)).toBeGreaterThan(0.15)
       await audioDialog.getByRole('button', { name: '关闭', exact: true }).click()
       await expect(audioDialog).toHaveCount(0)
       await expect.poll(() => playing.evaluate(element => {
@@ -1011,9 +1017,11 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(videoNode).toContainText('MP4 ·')
       await expect(mediaNodes()).toHaveCount(3)
       expect(await nodeIds()).toEqual(savedIds)
-      const hud = videoNode.locator('.session-canvas__video-hud')
+      const hud = videoNode.locator('.video-player__hud')
       const videoActions = videoNode.locator('.session-canvas__floating-actions')
-      await canvasViewport(page).focus()
+      await expect(hud).toHaveCSS('opacity', '1')
+      await canvasViewport(page).press('Escape')
+      await expect(videoNode).not.toHaveClass(/is-selected/)
       await page.getByRole('tab', { name: 'AI 画布', exact: true }).hover()
       await expect(hud).toHaveCSS('opacity', '0')
       await expect(videoActions).toHaveCSS('pointer-events', 'none')
@@ -1032,11 +1040,14 @@ test.describe.serial('Work 最终交付附件列表', () => {
       expect(videoBorderWidth).toBe(0)
 
       const videoDialog = await openFromCanvas(videoNode, mp4)
-      const video = videoDialog.getByLabel(`播放视频：${mp4.name}`, { exact: true })
-      await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).videoWidth)).toBe(64)
+      await expect(videoDialog.getByText(mp4.name, { exact: true })).toHaveCount(1)
+      const video = videoDialog.locator('.video-player video')
+      await expect.poll(() => video.evaluate((element: HTMLVideoElement) => ({ width: element.videoWidth, controls: element.controls })))
+        .toEqual({ width: 64, controls: false })
+      await expect(video).toHaveCSS('object-fit', 'contain')
       expectClipColor(await videoFrameAt(video, 0.25), 'red')
       expectClipColor(await videoFrameAt(video, 0.75), 'blue')
-      await saveOriginal(videoDialog, mp4)
+      await saveOriginal(videoDialog, mp4, '另存')
       await videoDialog.getByRole('button', { name: '关闭', exact: true }).click()
       await expect(videoDialog).toHaveCount(0)
 
@@ -1064,12 +1075,123 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await voiceFile.click()
       await expect(voiceFile).toHaveAttribute('aria-current', 'true')
       await expect(preview()).toHaveAttribute('data-final-result-asset', wav.assetId)
-      await expect.poll(() => preview().getByLabel(`播放音频：${wav.name}`, { exact: true })
-        .evaluate(element => (element as HTMLAudioElement).duration)).toBeCloseTo(2, 1)
+      await expect.poll(() => preview().locator('.audio-player audio')
+        .evaluate((element: HTMLAudioElement) => element.duration)).toBeCloseTo(2, 1)
     } finally {
       releaseBytes(); releaseJob()
       waitForAudioBytes = waitForAudioJob = undefined
       result = originalResult
+    }
+  })
+
+  test('画布流式视频预览只有一层画面，按画幅收放并可另存原件', async ({}, info) => {
+    test.skip(!await page.evaluate(mime => MediaRecorder.isTypeSupported(mime), VIDEO_CLIP_MIME), '当前 Electron 无法合成 MP4 夹具')
+    await closeWorkspace()
+    const originalResult = result
+    const originalWindow = await app!.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      return { content: window.getContentSize(), minimum: window.getMinimumSize() }
+    })
+    const resize = async (width: number): Promise<void> => {
+      await app!.evaluate(({ BrowserWindow }, width) => {
+        const window = BrowserWindow.getAllWindows()[0]
+        window.setMinimumSize(520, 600)
+        window.setContentSize(width, 1000)
+      }, width)
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+    }
+    const id = 'canvas-portrait-stream', name = '画布竖幅视频预览-完整画面-仍可另存原件-2026-12-13-长文件名.mp4'
+    const bytes = await recordVideoClip(page, 240, 320), mimeType = 'video/mp4'
+    const item: FinalResultItem = { id, assetId: id, mediaAssetId: id, kind: 'file', name, mimeType,
+      size: bytes.length, sha256: hash(bytes), path: `交付/${name}`, width: 240, height: 320 }
+    const stream = { bytes, mimeType, ready: Promise.resolve(), requested: false, rangeRequested: false }
+    streamedMedia.set(id, stream)
+    try {
+      result = { ...result, presentation: undefined, items: [item] }
+      await resize(1440)
+      await page.reload()
+      await deliveries().getByRole('button', { name: `在画布中查看 ${name}`, exact: true }).click()
+      await activeCanvas(page)
+      const card = canvasRegion(page).getByRole('group', { name: `视频：${name}`, exact: true })
+      await card.hover()
+      await expect(card.locator('.session-canvas__floating-actions')).toHaveCSS('pointer-events', 'auto')
+      await card.getByRole('button', { name: `预览 ${name}`, exact: true }).click()
+      const dialog = page.getByRole('dialog', { name, exact: true })
+      const player = dialog.locator('.video-player')
+      const video = player.locator('video')
+      await expect(player).toHaveCount(1)
+      await expect(dialog.getByText(name, { exact: true })).toHaveCount(1)
+      await expect(dialog.locator('.modal__header, .media-asset-player__stage')).toHaveCount(0)
+      await expect.poll(() => video.evaluate((el: HTMLVideoElement) => [el.videoWidth, el.videoHeight, el.controls])).toEqual([240, 320, false])
+      await expect(video).toHaveCSS('object-fit', 'contain')
+      expect(stream.rangeRequested).toBe(true)
+
+      const close = dialog.getByRole('button', { name: '关闭', exact: true })
+      const save = dialog.getByRole('button', { name: `另存 ${name}`, exact: true })
+      let wideWidth = 0
+      for (const width of [1440, 560]) {
+        await resize(width)
+        await expect.poll(() => dialog.evaluate(element => {
+          const outer = element.getBoundingClientRect()
+          const surface = element.querySelector('.video-player')!.getBoundingClientRect()
+          const within = (inner: DOMRect, frame: DOMRect): boolean => inner.left >= frame.left - 1 && inner.right <= frame.right + 1
+            && inner.top >= frame.top - 1 && inner.bottom <= frame.bottom + 1
+          return {
+            fillsDialog: Math.abs(outer.width - surface.width) <= 2 && Math.abs(outer.height - surface.height) <= 2,
+            fitsWindow: within(outer, new DOMRect(0, 0, innerWidth, innerHeight)),
+            fitsRatio: Math.abs(surface.width - surface.height * 240 / 320) <= 1,
+            controlsInside: Array.from(element.querySelectorAll('button, [role="slider"]'))
+              .every(control => within(control.getBoundingClientRect(), surface))
+          }
+        })).toEqual({ fillsDialog: true, fitsWindow: true, fitsRatio: true, controlsInside: true })
+        await expect(close).toBeInViewport({ ratio: 1 })
+        await expect(save).toBeInViewport({ ratio: 1 })
+        const widthNow = await player.evaluate(element => element.getBoundingClientRect().width)
+        if (width === 1440) wideWidth = widthNow
+        else expect(widthNow).toBeLessThan(wideWidth)
+        const path = info.outputPath(`canvas-video-viewer-${width === 1440 ? 'wide' : 'narrow'}.png`)
+        await dialog.screenshot({ path, animations: 'disabled' })
+        await info.attach(width === 1440 ? '宽窗视频预览' : '窄窗视频预览', { path, contentType: 'image/png' })
+      }
+
+      await dialog.getByRole('button', { name: `播放视频：${name}`, exact: true }).click()
+      await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(false)
+      await dialog.getByRole('button', { name: `暂停视频：${name}`, exact: true }).click()
+      await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.paused)).toBe(true)
+      await dialog.getByRole('button', { name: `静音：${name}`, exact: true }).click()
+      expect(await video.evaluate((el: HTMLVideoElement) => el.muted)).toBe(true)
+      await dragPlayback(page, dialog.getByRole('slider', { name: `调整视频进度：${name}`, exact: true }), video, 0.2, 0.7)
+      await dialog.getByRole('button', { name: '视频播放选项', exact: true }).click()
+      await page.getByRole('menuitem', { name: '播放速度 1.5×', exact: true }).click()
+      expect(await video.evaluate((el: HTMLVideoElement) => el.playbackRate)).toBe(1.5)
+      await dialog.getByRole('button', { name: '全屏', exact: true }).click()
+      await expect(dialog.locator('.video-player:fullscreen')).toHaveCount(1)
+      await dialog.getByRole('button', { name: '退出全屏', exact: true }).click()
+      await expect(dialog.locator('.video-player:fullscreen')).toHaveCount(0)
+
+      const destination = join(downloadDirectory, 'canvas-stream-saved.mp4')
+      await app!.evaluate(({ dialog }, filePath) => {
+        Object.assign(globalThis, { canvasVideoSaveDialog: dialog.showSaveDialog })
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+      }, destination)
+      try {
+        await save.click()
+        await expect.poll(() => existsSync(destination) ? hash(readFileSync(destination)) : null).toBe(item.sha256)
+      } finally {
+        await app!.evaluate(({ dialog }) => {
+          dialog.showSaveDialog = (globalThis as unknown as { canvasVideoSaveDialog: typeof dialog.showSaveDialog }).canvasVideoSaveDialog
+        })
+      }
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+    } finally {
+      result = originalResult
+      streamedMedia.delete(id)
+      await app!.evaluate(({ BrowserWindow }, { content, minimum }) => {
+        const window = BrowserWindow.getAllWindows()[0]
+        window.setMinimumSize(minimum[0], minimum[1])
+        window.setContentSize(content[0], content[1])
+      }, originalWindow)
     }
   })
 
@@ -1279,7 +1401,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
     }
   })
 
-  test('画布只在相机移动时提升世界层，框选、平移取消和重开都清理交互状态', async () => {
+  test('画布相机移动不提升卡片世界层，框选、平移取消和重开都清理交互状态', async () => {
     await closeWorkspace()
     const before = result
     const first = before.items.find(item => item.id === 'landscape')!
@@ -1297,7 +1419,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
       await page.mouse.wheel(0, -120)
       await expect(surface).toHaveClass(/is-camera-moving/)
-      await expect(world).toHaveCSS('will-change', 'transform')
+      await expect(world).toHaveCSS('will-change', 'auto')
       await expect(surface).not.toHaveClass(/is-camera-moving/)
       await expect(world).toHaveCSS('will-change', 'auto')
 
@@ -1325,7 +1447,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await page.mouse.move(blank.x, blank.y); await page.mouse.down()
       await page.mouse.move(blank.x + 38, blank.y + 26, { steps: 4 })
       await expect(surface).toHaveClass(/is-camera-moving/)
-      await expect(world).toHaveCSS('will-change', 'transform')
+      await expect(world).toHaveCSS('will-change', 'auto')
       await expect(world).not.toHaveCSS('transform', transform)
       await surface.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true })
       await expect(surface).not.toHaveClass(/is-dragging/)
@@ -1352,6 +1474,101 @@ test.describe.serial('Work 最终交付附件列表', () => {
     } finally {
       result = before
     }
+  })
+
+  test('全组轮廓卡片拖动与相机概览保留真实 DOM，取消、松手和重开均恢复', async () => {
+    await closeWorkspace()
+    await page.getByRole('region', { name: '会话历史', exact: true }).getByRole('button', { name: otherSession.title, exact: true }).click()
+    const source = (JSON.parse(canvasKey.slice('aether.work.canvas.v1:'.length)) as [string, string])[0]
+    const key = canvasStorageKey(source, otherSession.sessionId)
+    await page.evaluate(async storageKey => {
+      localStorage.removeItem(storageKey)
+      await window.aether.canvasBoard.remove(storageKey)
+    }, key)
+    await page.reload(); await showCanvas(page)
+    const canvas = canvasRegion(page), surface = canvasViewport(page), world = surface.locator('.session-canvas__world')
+    await canvas.getByRole('button', { name: '添加便签', exact: true }).click()
+    await canvas.getByRole('button', { name: '添加便签', exact: true }).click()
+    await expect.poll(() => page.evaluate(async storageKey => {
+      const snapshot = await window.aether.canvasBoard.read(storageKey, null)
+      return snapshot.serialized ? JSON.parse(snapshot.serialized).nodes.length : 0
+    }, key)).toBe(2)
+    await page.evaluate(async storageKey => {
+      const snapshot = await window.aether.canvasBoard.read(storageKey, null)
+      const board = JSON.parse(snapshot.serialized!)
+      await window.aether.canvasBoard.write(storageKey, { ...board, camera: { x: 400, y: 350, zoom: 0.05 }, manualCamera: true })
+    }, key)
+    await page.reload(); await showCanvas(page)
+    const cards = surface.locator('[data-canvas-node]'), overview = surface.getByTestId('canvas-drag-lod0-overview')
+    await expect(cards).toHaveCount(2)
+    await expect(cards.first()).toHaveAttribute('data-canvas-lod', '0')
+    await expect(cards.nth(1)).toHaveAttribute('data-canvas-lod', '0')
+    const before = await cards.evaluateAll(elements => elements.map(element => ({ id: element.getAttribute('data-node-id'), left: (element as HTMLElement).style.left, top: (element as HTMLElement).style.top })))
+    await surface.click({ position: { x: 10, y: 10 } })
+    await page.keyboard.press('Control+a')
+    await expect(canvas.locator('.session-canvas__selection-bar')).toContainText('已选 2 项')
+    const hit = await cards.first().boundingBox()
+    if (!hit) throw new Error('LOD0 card is not available for a real pointer drag')
+    await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2)
+    await page.mouse.down(); await page.mouse.move(hit.x + hit.width / 2 + 50, hit.y + hit.height / 2 + 20, { steps: 4 })
+    await expect(overview).toBeVisible()
+    await expect(world).toHaveCSS('content-visibility', 'hidden')
+    await expect(cards).toHaveCount(2)
+    expect(await overview.evaluate(element => {
+      const context = (element as HTMLCanvasElement).getContext('2d')!
+      const pixels = context.getImageData(0, 0, (element as HTMLCanvasElement).width, (element as HTMLCanvasElement).height).data
+      return pixels.some((value, index) => index % 4 === 3 && value !== 0)
+    })).toBe(true)
+    await page.mouse.up()
+    await expect(overview).toBeHidden(); await expect(world).toHaveCSS('content-visibility', 'visible')
+    await expect.poll(() => cards.evaluateAll(elements => elements.map(element => (element as HTMLElement).style.left).join('|'))).not.toBe(before.map(node => node.left).join('|'))
+
+    const moved = await cards.evaluateAll(elements => elements.map(element => ({ id: element.getAttribute('data-node-id'), left: (element as HTMLElement).style.left, top: (element as HTMLElement).style.top })))
+    const nextHit = await cards.first().boundingBox()
+    if (!nextHit) throw new Error('Settled LOD0 card is not available')
+    await page.mouse.move(nextHit.x + nextHit.width / 2, nextHit.y + nextHit.height / 2)
+    await page.mouse.down(); await page.mouse.move(nextHit.x + nextHit.width / 2 + 35, nextHit.y + nextHit.height / 2 + 15, { steps: 3 })
+    await expect(overview).toBeVisible()
+    await surface.dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true })
+    await page.mouse.up()
+    await expect(overview).toBeHidden(); await expect(world).toHaveCSS('content-visibility', 'visible')
+    await expect.poll(() => cards.evaluateAll(elements => elements.map(element => (element as HTMLElement).style.left + ':' + (element as HTMLElement).style.top).join('|'))).toBe(moved.map(node => node.left + ':' + node.top).join('|'))
+
+    const blank = await surface.evaluate(element => {
+      const rect = element.getBoundingClientRect()
+      for (const fy of [0.6, 0.4, 0.8]) for (const fx of [0.75, 0.4, 0.6]) {
+        const x = rect.left + rect.width * fx, y = rect.top + rect.height * fy
+        const hit = document.elementFromPoint(x, y)
+        if (hit && element.contains(hit) && !hit.closest('[data-canvas-node],button,textarea,input,[role="group"],[role="toolbar"]')) return { x, y }
+      }
+      throw new Error('No blank canvas point is available for camera overview')
+    })
+    await page.mouse.move(blank.x, blank.y)
+    const cameraTransform = await world.evaluate(element => getComputedStyle(element).transform)
+    await page.mouse.down(); await page.mouse.move(blank.x - 40, blank.y - 40, { steps: 3 })
+    await expect(overview).toBeVisible()
+    await expect(world).not.toHaveCSS('transform', cameraTransform)
+    await page.mouse.up(); await expect(overview).toBeHidden(); await expect(world).toHaveCSS('content-visibility', 'visible')
+    await expect(world).not.toHaveCSS('transform', cameraTransform)
+    await page.mouse.wheel(0, -240); await page.mouse.wheel(0, -240); await page.mouse.wheel(0, -240); await page.mouse.wheel(0, -240)
+    await expect.poll(() => cards.first().getAttribute('data-canvas-lod')).not.toBe('0')
+    await expect(overview).toBeHidden(); await expect(world).toHaveCSS('content-visibility', 'visible')
+    await expect.poll(() => page.evaluate(async ({ storageKey, origins }) => {
+      const snapshot = await window.aether.canvasBoard.read(storageKey, null)
+      if (!snapshot.serialized) return false
+      const nodes = JSON.parse(snapshot.serialized).nodes
+      return nodes.length === 2 && nodes.every((node: { id: string; x: number; y: number }) => {
+        const previous = origins.find(item => item.id === node.id)
+        return node.x === Number(previous?.left.replace('px', '')) + 1000 && node.y === Number(previous?.top.replace('px', '')) + 400
+      })
+    }, { storageKey: key, origins: before })).toBe(true)
+    await canvas.getByRole('button', { name: '适应全部', exact: true }).click()
+    const lastNote = canvas.getByRole('textbox', { name: '便签内容', exact: true }).last()
+    await lastNote.fill('概览恢复后保留最后一笔')
+    await lastNote.blur()
+    await page.reload(); await showCanvas(page)
+    await expect(canvas.getByRole('textbox', { name: '便签内容', exact: true }).last()).toHaveValue('概览恢复后保留最后一笔')
+    await page.getByRole('region', { name: '会话历史', exact: true }).getByRole('button', { name: title, exact: true }).click()
   })
 
   test('画布普通浏览与放大只加载缩略图，仅点击查看原图读取原件；缩略图失败可单独重试，未编辑另存保留原始字节', async () => {
@@ -1730,7 +1947,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
     }
   })
 
-  test('对话流式视频首帧：已知比例提前占位，未知比例等画面尺寸', async () => {
+  test('对话流式视频首帧与共享播控：已知比例提前占位，未知比例等画面尺寸', async ({}, info) => {
     test.skip(!await page.evaluate(mime => MediaRecorder.isTypeSupported(mime), VIDEO_CLIP_MIME), '当前 Electron 无法合成 MP4 夹具')
     await closeWorkspace()
     const originalResult = result
@@ -1743,12 +1960,14 @@ test.describe.serial('Work 最终交付附件列表', () => {
         path: `交付/${name}`, mimeType: 'video/mp4', size: bytes.length, sha256: hash(bytes), ...(known ? { width: 320, height: 240 } : {}) }
       let release = (): void => undefined
       const ready = new Promise<void>(resolve => { release = resolve })
-      const stream = { bytes, ready, requested: false }
-      streamedVideos.set(assetId, stream)
+      const stream = { bytes, mimeType: item.mimeType, ready, requested: false, rangeRequested: false }
+      streamedMedia.set(assetId, stream)
       return { item, stream, release }
     }
     const known = makeVideo(true), unknown = makeVideo(false)
     const delivery = deliveries()
+    const rail = delivery.getByRole('group', { name: '批量音视频缩略图', exact: true })
+    const thumb = (index: number, item: FinalResultItem) => rail.getByRole('button', { name: `查看第 ${index} 项：${item.name}`, exact: true })
     const card = (item: FinalResultItem) => delivery.locator(`[data-media-asset-id="${item.mediaAssetId}"]`)
     const size = (stage: Locator) => stage.evaluate(el => {
       const { width, height } = el.getBoundingClientRect()
@@ -1757,63 +1976,357 @@ test.describe.serial('Work 最终交付附件列表', () => {
     try {
       result = { ...result, items: [unknown.item, known.item] }
       await page.reload()
-      await card(known.item).scrollIntoViewIfNeeded()
-      const knownPlayer = card(known.item).locator('video')
-      const knownStage = card(known.item).locator('.media-asset-player__stage')
+      const knownCard = card(known.item)
+      await knownCard.scrollIntoViewIfNeeded()
+      const knownPlayer = knownCard.locator('video')
+      const knownStage = knownCard.locator('.media-asset-player__stage')
       await expect.poll(() => known.stream.requested).toBe(true)
       await expect(knownPlayer).toBeVisible()
       expect(await knownPlayer.evaluate((video: HTMLVideoElement) => video.readyState)).toBe(0)
       const reserved = await size(knownStage)
-      const expectedHeight = (width: number) => Math.min(360, Math.max(48, width * 3 / 4))
       expect(reserved.height).toBeGreaterThan(150)
-      expect(Math.abs(reserved.height - expectedHeight(reserved.width))).toBeLessThanOrEqual(2)
+      await expect(knownStage).toHaveCSS('aspect-ratio', '1.33333 / 1')
       known.release()
       await expect.poll(() => knownPlayer.evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(320)
       const settled = await size(knownStage)
       expect(Math.abs(settled.height - reserved.height)).toBeLessThanOrEqual(2)
       expect(Math.abs(settled.width - reserved.width)).toBeLessThanOrEqual(2)
+      expect(await knownPlayer.evaluate((video: HTMLVideoElement) => video.controls)).toBe(false)
+      const hud = knownCard.locator('.video-player__hud')
+      const actions = knownCard.locator('.video-player__actions')
+      const play = knownCard.getByRole('button', { name: `播放视频：${known.item.name}`, exact: true })
+      const pause = knownCard.getByRole('button', { name: `暂停视频：${known.item.name}`, exact: true })
+      const mute = knownCard.getByRole('button', { name: `静音：${known.item.name}`, exact: true })
+      await expect(knownPlayer).toHaveAttribute('data-frame-ready', 'true')
+      await expect(hud).toContainText(known.item.name)
+      await expect(hud).toContainText('MP4 ·')
+      await expect(knownCard.getByRole('button', { name: `另存 ${known.item.name}`, exact: true })).toBeEnabled()
 
-      await delivery.getByText('音视频 2 项', { exact: true }).click()
-      await delivery.getByRole('button', { name: unknown.item.name, exact: true }).click()
+      await knownStage.hover()
+      await expect(hud).toHaveCSS('opacity', '1')
+      await expect(actions).toHaveCSS('opacity', '1')
+      await play.click()
+      const timeBeforeLeave = await knownPlayer.evaluate((video: HTMLVideoElement) => video.currentTime)
+      await thumb(1, unknown.item).hover()
+      await expect(hud).toHaveCSS('pointer-events', 'none')
+      await expect(actions).toHaveCSS('pointer-events', 'none')
+      await expect.poll(() => knownPlayer.evaluate((video: HTMLVideoElement) => video.paused ? -1 : video.currentTime)).toBeGreaterThan(timeBeforeLeave + 0.03)
+      await expect(hud).toHaveCSS('opacity', '0')
+      await expect(actions).toHaveCSS('opacity', '0')
+      await expect(pause).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(mute).toBeFocused()
+      await expect(hud).toHaveCSS('opacity', '1')
+      await expect(actions).toHaveCSS('pointer-events', 'auto')
+      await page.keyboard.press('Space')
+      expect(await knownPlayer.evaluate((video: HTMLVideoElement) => video.muted)).toBe(true)
+      await knownStage.hover()
+      await pause.click()
+      await expect.poll(() => knownPlayer.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true)
+      await knownCard.getByRole('button', { name: `取消静音：${known.item.name}`, exact: true }).click()
+      expect(await knownPlayer.evaluate((video: HTMLVideoElement) => video.muted)).toBe(false)
+      const slider = knownCard.getByRole('slider', { name: `调整视频进度：${known.item.name}`, exact: true })
+      await dragPlayback(page, slider, knownPlayer, 0.2, 0.7)
+      await slider.press('Home')
+      await expect.poll(() => knownPlayer.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeLessThan(0.03)
+      await dragPlayback(page, slider, knownPlayer, 0.1, 0.65)
+      await expect(hud).toHaveCSS('opacity', '1')
+      await expect(knownPlayer).toHaveCSS('object-fit', 'contain')
+      const screenshot = info.outputPath('chat-video-player.png')
+      await knownStage.screenshot({ path: screenshot, animations: 'disabled' })
+      await info.attach('对话共享视频播放器', { path: screenshot, contentType: 'image/png' })
+
+      await knownCard.getByRole('button', { name: '视频播放选项', exact: true }).click()
+      await page.getByRole('menuitem', { name: '播放速度 1.5×', exact: true }).click()
+      expect(await knownPlayer.evaluate((video: HTMLVideoElement) => video.playbackRate)).toBe(1.5)
+      await knownCard.getByRole('button', { name: '全屏', exact: true }).click()
+      await expect(knownCard.locator('.video-player:fullscreen')).toHaveCount(1)
+      await expect(hud).toBeVisible()
+      await knownCard.getByRole('button', { name: '退出全屏', exact: true }).click()
+      await expect(knownCard.locator('.video-player:fullscreen')).toHaveCount(0)
+
+      await thumb(1, unknown.item).click()
       const unknownCard = card(unknown.item)
       const unknownPlayer = unknownCard.locator('video')
+      const unknownStage = unknownCard.locator('.media-asset-player__stage')
       await unknownCard.scrollIntoViewIfNeeded()
       await expect.poll(() => unknown.stream.requested).toBe(true)
       await expect(unknownPlayer).toBeAttached()
       await expect(unknownPlayer).toBeHidden()
       await expect(unknownCard.getByRole('status')).toContainText('正在读取视频尺寸')
+      const unknownPlay = unknownCard.getByRole('button', { name: `播放视频：${unknown.item.name}`, exact: true })
+      await expect(unknownPlay).toHaveCount(0)
       expect(await unknownPlayer.evaluate((video: HTMLVideoElement) => [video.readyState, video.controls])).toEqual([0, false])
+      const unknownReserved = await size(unknownStage)
+      expect(Math.abs(unknownReserved.height - reserved.height)).toBeLessThanOrEqual(2)
       unknown.release()
       await expect(unknownPlayer).toBeVisible()
-      expect(await unknownPlayer.evaluate((video: HTMLVideoElement) => [video.videoWidth, video.videoHeight, video.controls])).toEqual([320, 240, true])
-      const revealed = await size(unknownCard.locator('.media-asset-player__stage'))
-      expect(Math.abs(revealed.height - expectedHeight(revealed.width))).toBeLessThanOrEqual(2)
+      await expect(unknownPlay).toBeVisible()
+      expect(await unknownPlayer.evaluate((video: HTMLVideoElement) => [video.videoWidth, video.videoHeight, video.controls])).toEqual([320, 240, false])
+      const revealed = await size(unknownStage)
+      expect(Math.abs(revealed.height - unknownReserved.height)).toBeLessThanOrEqual(2)
+      expect(Math.abs(revealed.width - unknownReserved.width)).toBeLessThanOrEqual(2)
+
+      await thumb(2, known.item).click()
+      await expect.poll(() => knownPlayer.evaluate((video: HTMLVideoElement) => video.seeking || !video.paused || !video.duration
+        ? 1 : Math.abs(video.currentTime / video.duration - 0.65))).toBeLessThan(0.08)
     } finally {
       known.release(); unknown.release()
       result = originalResult
-      streamedVideos.delete(known.item.assetId); streamedVideos.delete(unknown.item.assetId)
+      streamedMedia.delete(known.item.assetId); streamedMedia.delete(unknown.item.assetId)
     }
   })
 
-  test('多项流式音视频只展示一个播放器，展开后可切换', async () => {
+  test('多项流式音视频与图片同款布局，默认最新且只加载选中项', async ({}, info) => {
+    test.skip(!await page.evaluate(mime => MediaRecorder.isTypeSupported(mime), VIDEO_CLIP_MIME), '当前 Electron 无法合成 MP4 夹具')
     await closeWorkspace()
     const originalResult = result
-    const video = { ...mediaItem('chatMp4', Buffer.from('fixture video')), mediaAssetId: 'fixture-video' }
-    const audio = { ...mediaItem('chatWav', wavClip()), mediaAssetId: 'fixture-audio' }
+    const clip = await recordVideoClip(page, 320, 240)
+    const images: FinalResultItem[] = Array.from({ length: 2 }, (_, index) => {
+      const id = `mixed-gallery-image-${index}`, name = `分镜-${index + 1}.png`
+      const bytes = png(192, 108, [40, 110 + index * 70, 190, 255])
+      assets.set(id, { name, bytes, mimeType: 'image/png', kind: 'image' })
+      return { id, assetId: id, name, kind: 'image', mimeType: 'image/png', path: `交付/${name}`, size: bytes.length, sha256: hash(bytes) }
+    })
+    const media: FinalResultItem[] = Array.from({ length: 6 }, (_, index) => {
+      const id = `mixed-gallery-media-${index}`, video = index % 2 === 1
+      const name = video ? `生成镜头-第 ${index + 1} 项.mp4` : `分镜旁白-第 ${index + 1} 项.wav`
+      const bytes = video ? clip : wavClip(440 + index * 55), mimeType = video ? 'video/mp4' : 'audio/wav'
+      assets.set(id, { name, bytes, mimeType, kind: 'file' })
+      streamedMedia.set(id, { bytes, mimeType, ready: Promise.resolve(), requested: false, rangeRequested: false })
+      return { id, assetId: id, mediaAssetId: id, name, kind: 'file', mimeType, path: `交付/${name}`, size: bytes.length,
+        sha256: hash(bytes), ...(video ? { width: 320, height: 240 } : {}) }
+    })
+    const originalWindow = await app!.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]
+      return { content: window.getContentSize(), minimum: window.getMinimumSize() }
+    })
+    const resize = async (width: number): Promise<void> => {
+      await app!.evaluate(({ BrowserWindow }, width) => {
+        const window = BrowserWindow.getAllWindows()[0]
+        window.setMinimumSize(520, 600)
+        window.setContentSize(width, 1000)
+      }, width)
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+    }
+    const delivery = deliveries()
+    const rail = delivery.getByRole('group', { name: '批量音视频缩略图', exact: true })
+    const imageRail = delivery.getByRole('group', { name: '批量图片缩略图', exact: true })
+    const main = delivery.locator('figure.work-final-deliverables__media')
+    const thumb = (index: number): Locator => rail.getByRole('button', { name: `查看第 ${index + 1} 项：${media[index].name}`, exact: true })
+    const received = (): string[] => media.filter(item => streamedMedia.get(item.assetId)?.requested).map(item => item.assetId)
+    const selected = async (index: number): Promise<void> => {
+      await expect(rail.locator('[aria-pressed="true"]')).toHaveCount(1)
+      await expect(thumb(index)).toHaveAttribute('aria-pressed', 'true')
+      await expect(thumb(index)).toHaveAttribute('tabindex', '0')
+      await expect(main).toHaveAttribute('data-final-result-item', media[index].id)
+      const player = main.locator(index % 2 ? 'video' : 'audio')
+      await expect.poll(() => player.evaluate((element: HTMLMediaElement) => element.readyState)).toBeGreaterThan(0)
+      await expect(delivery.locator('video, audio')).toHaveCount(1)
+      expect(streamedMedia.get(media[index].assetId)?.rangeRequested).toBe(true)
+    }
+    const expectMatchingLayout = async (wide: boolean, kind: 'video' | 'audio'): Promise<void> => {
+      await expect.poll(() => delivery.evaluate((section, kind) => {
+        const near = (a: number, b: number): boolean => Math.abs(a - b) <= 1
+        const measure = (label: string) => {
+          const rail = section.querySelector<HTMLElement>(`[aria-label="${label}"]`)!
+          const figure = rail.previousElementSibling!
+          const stage = figure.querySelector<HTMLElement>('.work-delivery-gallery__stage')!
+          const caption = figure.querySelector<HTMLElement>('figcaption')!
+          const selectedThumb = rail.querySelector<HTMLElement>('[aria-pressed="true"]')!
+          const unselectedThumb = rail.querySelector<HTMLElement>('[aria-pressed="false"]')!
+          const preview = stage.getBoundingClientRect(), track = rail.getBoundingClientRect()
+          const styles = getComputedStyle(stage), railStyles = getComputedStyle(rail)
+          const selectedStyle = getComputedStyle(selectedThumb), unselectedStyle = getComputedStyle(unselectedThumb)
+          const gap = parseFloat(getComputedStyle(rail.parentElement!).gap)
+          const captionGap = caption.getBoundingClientRect().top - preview.bottom
+          return {
+            stage, preview, captionGap, gap,
+            radius: styles.borderTopLeftRadius, background: styles.backgroundColor,
+            direction: railStyles.flexDirection,
+            railAligned: railStyles.flexDirection === 'column'
+              ? near(track.left - preview.right, gap) && near(track.top, preview.top) && track.height <= preview.height + 1
+              : near(track.top - figure.getBoundingClientRect().bottom, gap) && near(track.left, preview.left) && near(track.width, preview.width),
+            thumbHeight: selectedThumb.getBoundingClientRect().height,
+            border: selectedStyle.borderTopColor, fill: selectedStyle.backgroundColor,
+            highlighted: selectedStyle.borderTopColor !== unselectedStyle.borderTopColor && selectedStyle.boxShadow !== 'none'
+          }
+        }
+        const image = measure('批量图片缩略图'), media = measure('批量音视频缩略图')
+        const player = media.stage.querySelector<HTMLElement>('.media-asset-player')!
+        const innerStage = player.querySelector<HTMLElement>('.media-asset-player__stage')!
+        const playerBounds = player.getBoundingClientRect(), innerBounds = innerStage.getBoundingClientRect()
+        const playerStyle = getComputedStyle(player), innerStyle = getComputedStyle(innerStage)
+        const video = innerStage.querySelector('video')
+        const audio = innerStage.querySelector('.audio-player audio')
+        const progress = innerStage.querySelector('.audio-player [data-media-scrubber]')?.getBoundingClientRect()
+        const options = innerStage.querySelector('.audio-player [aria-label="音频播放选项"]')?.getBoundingClientRect()
+        const transparent = 'rgba(0, 0, 0, 0)'
+        return {
+          directions: [image.direction, media.direction],
+          stageSize: image.preview.height >= 168 && near(image.preview.left, media.preview.left)
+            && near(image.preview.width, media.preview.width) && near(image.preview.height, media.preview.height),
+          stageSkin: parseFloat(image.radius) > 0 && image.radius === media.radius
+            && image.background !== transparent && image.background === media.background,
+          railAligned: image.railAligned && media.railAligned && image.gap > 0 && near(image.gap, media.gap),
+          selectedStyle: image.highlighted && media.highlighted && image.border === media.border
+            && image.fill === media.fill && near(image.thumbHeight, media.thumbHeight),
+          captionGap: image.captionGap > 0 && near(image.captionGap, media.captionGap),
+          playerFillsStage: near(playerBounds.width, media.preview.width) && near(playerBounds.height, media.preview.height),
+          controlsFit: kind === 'video' ? !!video && near(innerBounds.width, media.preview.width)
+            && near(innerBounds.height, media.preview.height) && getComputedStyle(video).objectFit === 'contain'
+            : !!audio && !audio.controls && !!progress && !!options && progress.width > 20
+              && progress.left >= media.preview.left && options.right <= media.preview.right + 1,
+          singleFrame: playerStyle.borderTopStyle === 'none' && playerStyle.backgroundColor === transparent
+            && innerStyle.backgroundColor === transparent && innerStyle.boxShadow === 'none'
+            && (!video || getComputedStyle(video.closest('.video-player')!).backgroundColor === transparent)
+        }
+      }, kind)).toEqual({
+        directions: wide ? ['column', 'column'] : ['row', 'row'],
+        stageSize: true, stageSkin: true, railAligned: true, selectedStyle: true, captionGap: true,
+        playerFillsStage: true, controlsFit: true, singleFrame: true
+      })
+    }
     try {
-      result = { ...result, items: [video, audio] }
+      result = { ...result, presentation: 'generated-image', items: [...images, ...media] }
+      await resize(1440)
       await page.reload()
-      const delivery = deliveries()
-      const player = delivery.locator('.work-final-deliverables__media')
-      await expect(player).toHaveCount(1)
-      await expect(player).toHaveAttribute('data-final-result-item', audio.id)
-      await expect(delivery.getByRole('button', { name: video.name, exact: true })).toBeHidden()
-      await delivery.getByText('音视频 2 项', { exact: true }).click()
-      await delivery.getByRole('button', { name: video.name, exact: true }).click()
-      await expect(player).toHaveAttribute('data-final-result-item', video.id)
-      await expect(player).toHaveCount(1)
+      await main.scrollIntoViewIfNeeded()
+      await expect(rail.getByRole('button')).toHaveCount(6)
+      await expect(rail.locator('small')).toHaveText(['1', '2', '3', '4', '5', '6'])
+      await expect(rail.locator('video, audio')).toHaveCount(0)
+      await expect(delivery.locator('details')).toHaveCount(0)
+      await selected(5)
+      expect(received()).toEqual([media[5].assetId])
+      await expect(thumb(0).locator('svg')).toHaveCount(1)
+      await expect(thumb(1).locator('svg')).toHaveCount(1)
+      const thumbnail = thumb(5).locator('img')
+      await expect.poll(() => thumbnail.evaluate((image: HTMLImageElement) => {
+        const { width, height } = image.getBoundingClientRect()
+        if (!image.complete || !image.naturalWidth || width <= 20 || height <= 20) return 'no thumbnail'
+        const sample = document.createElement('canvas')
+        sample.width = sample.height = 1
+        const context = sample.getContext('2d')!
+        context.drawImage(image, Math.floor(image.naturalWidth / 2), Math.floor(image.naturalHeight / 2), 1, 1, 0, 0, 1, 1)
+        const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data
+        return alpha === 255 && green < 30 && Math.max(red, blue) > 220 ? 'video frame' : `rgba(${red}, ${green}, ${blue}, ${alpha})`
+      })).toBe('video frame')
+      expect(await main.locator('video').evaluate((video: HTMLVideoElement) => video.paused)).toBe(true)
+
+      const screenshot = async (gallery: Locator, name: string): Promise<void> => {
+        const path = info.outputPath(`${name}.png`)
+        await gallery.screenshot({ path, animations: 'disabled' })
+        await info.attach(name, { path, contentType: 'image/png' })
+      }
+      for (const width of [1440, 560]) {
+        await resize(width)
+        const wide = width === 1440
+        const layout = wide ? 'wide' : 'narrow'
+        await expect.poll(() => delivery.evaluate(element => element.clientWidth > 459)).toBe(wide)
+        await expectMatchingLayout(wide, 'video')
+        await screenshot(main.locator('..'), `chat-video-gallery-${layout}`)
+
+        await thumb(0).click()
+        await selected(0)
+        await expectMatchingLayout(wide, 'audio')
+        await expect(thumbnail).toBeAttached()
+        expect(received()).toEqual([media[0].assetId, media[5].assetId])
+        const audio = main.locator('.audio-player audio')
+        const name = media[0].name
+        const slider = main.getByRole('slider', { name: `调整音频进度：${name}`, exact: true })
+        if (wide) {
+          await screenshot(main.locator('..'), 'chat-audio-gallery-wide')
+          await screenshot(imageRail.locator('..'), 'chat-image-gallery-wide')
+          await main.getByRole('button', { name: `播放音频：${name}`, exact: true }).click()
+          await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.paused ? 0 : element.currentTime)).toBeGreaterThan(0.1)
+          await main.getByRole('button', { name: `暂停音频：${name}`, exact: true }).click()
+          await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.paused)).toBe(true)
+          await main.getByRole('button', { name: `静音：${name}`, exact: true }).click()
+          expect(await audio.evaluate((element: HTMLAudioElement) => element.muted)).toBe(true)
+          await main.getByRole('button', { name: `取消静音：${name}`, exact: true }).click()
+          expect(await audio.evaluate((element: HTMLAudioElement) => element.muted)).toBe(false)
+
+          await main.getByRole('button', { name: '音频播放选项', exact: true }).click()
+          const options = page.getByRole('dialog', { name: '音频播放选项', exact: true })
+          const volume = options.getByRole('slider', { name: '音量', exact: true })
+          await volume.press('Home')
+          await volume.press('ArrowRight')
+          await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.volume)).toBeCloseTo(0.01, 2)
+          await options.getByRole('combobox', { name: '播放速度', exact: true }).selectOption('1.25')
+          await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.playbackRate)).toBe(1.25)
+          await page.keyboard.press('Escape')
+          await expect(options).toHaveCount(0)
+          await dragPlayback(page, slider, audio, 0.2, 0.65)
+
+          const destination = info.outputPath('saved-chat-audio.wav')
+          await app!.evaluate(({ dialog }, filePath) => {
+            Object.assign(globalThis, { chatAudioSaveDialog: dialog.showSaveDialog })
+            dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+          }, destination)
+          try {
+            await main.getByRole('button', { name: `另存 ${name}`, exact: true }).click()
+            await expect.poll(() => existsSync(destination) ? hash(readFileSync(destination)) : null).toBe(media[0].sha256)
+          } finally {
+            await app!.evaluate(({ dialog }) => {
+              dialog.showSaveDialog = (globalThis as unknown as { chatAudioSaveDialog: typeof dialog.showSaveDialog }).chatAudioSaveDialog
+            })
+          }
+        } else {
+          await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.seeking || !element.paused || !element.duration
+            ? 1 : Math.abs(element.currentTime / element.duration - 0.65))).toBeLessThan(0.08)
+          await screenshot(main.locator('..'), 'chat-audio-gallery-narrow')
+        }
+        await thumb(0).press('End')
+        await expect(thumb(5)).toBeFocused()
+        await selected(5)
+      }
+
+      await thumb(5).press('ArrowLeft')
+      await expect(thumb(4)).toBeFocused()
+      await selected(4)
+      expect(received()).toEqual([media[0].assetId, media[4].assetId, media[5].assetId])
+      await expect(rail.locator('video, audio')).toHaveCount(0)
+
+      await resize(1440)
+      const canvasAudio = media[4]
+      await main.locator('figcaption').getByRole('button', { name: `在画布中查看 ${canvasAudio.name}`, exact: true }).click()
+      await activeCanvas(page)
+      const card = canvasRegion(page).getByRole('group', { name: `音频：${canvasAudio.name}`, exact: true })
+      await expect(card).toHaveClass(/is-selected/)
+      const inlineAudio = card.locator('.audio-player audio')
+      await expect.poll(() => inlineAudio.evaluate((audio: HTMLAudioElement) => audio.readyState)).toBeGreaterThan(0)
+      await card.getByRole('button', { name: `播放音频：${canvasAudio.name}`, exact: true }).click()
+      await expect.poll(() => inlineAudio.evaluate((audio: HTMLAudioElement) => audio.paused)).toBe(false)
+      await card.hover()
+      await card.getByRole('button', { name: `预览 ${canvasAudio.name}`, exact: true }).click()
+
+      const audioPreview = page.getByRole('dialog', { name: canvasAudio.name, exact: true })
+      await expect(audioPreview.getByText(canvasAudio.name, { exact: true })).toHaveCount(1)
+      await expect.poll(() => inlineAudio.evaluate((audio: HTMLAudioElement) => audio.paused)).toBe(true)
+      const previewAudio = audioPreview.locator('.audio-player audio')
+      await expect.poll(() => previewAudio.evaluate((audio: HTMLAudioElement) => audio.duration)).toBeCloseTo(2, 1)
+      expect(await previewAudio.evaluate((audio: HTMLAudioElement) => audio.controls)).toBe(false)
+      await expect(audioPreview.getByRole('button', { name: `另存 ${canvasAudio.name}`, exact: true })).toBeEnabled()
+      await audioPreview.getByRole('button', { name: '音频播放选项', exact: true }).click()
+      const previewOptions = page.getByRole('dialog', { name: '音频播放选项', exact: true })
+      await expect(previewOptions.getByRole('slider', { name: '音量', exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(previewOptions).toHaveCount(0)
+      await expect(audioPreview).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(audioPreview).toHaveCount(0)
+      await closeWorkspace()
     } finally {
       result = originalResult
+      for (const item of [...images, ...media]) {
+        streamedMedia.delete(item.assetId)
+        assets.delete(item.assetId)
+      }
+      await app!.evaluate(({ BrowserWindow }, { content, minimum }) => {
+        const window = BrowserWindow.getAllWindows()[0]
+        window.setMinimumSize(minimum[0], minimum[1])
+        window.setContentSize(content[0], content[1])
+      }, originalWindow)
     }
   })
 

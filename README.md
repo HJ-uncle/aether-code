@@ -135,7 +135,7 @@ npx playwright test --config e2e/config/playwright.config.ts -g "资源管理器
 
 ## Windows 打包
 
-客户端和引擎依赖已安装时，可在客户端仓库一键构建 Windows x64 安装包：
+客户端和引擎依赖已安装时，可在客户端仓库一键构建 Windows x64 本地测试安装包。此命令不做正式发行验签：
 
 ```powershell
 npm run build:win:full
@@ -162,6 +162,36 @@ npm run build:unpack
 $env:AETHER_E2E_PACKAGED_EXE = (Resolve-Path '.\dist\win-unpacked\aether-code.exe').Path
 npx --no-install playwright test --config e2e/config/playwright.config.ts e2e/windows-bundled-toolchains.spec.ts --output .e2e-tmp/windows-toolchain-qa/e2e
 ```
+
+### Windows 正式签名与装机验收
+
+在获批的 Windows x64 发行机、发行账户下运行。把公信 CA 签发的组织代码签名证书注册在 `Cert:\CurrentUser\My`，私钥留在可供 Windows SignTool 使用的 HSM 中。通过发行机配置提供以下非秘密值（不要提交证书私钥、PIN 或令牌）：
+
+| 环境变量 | 值 |
+|---|---|
+| `AETHER_WIN_SIGNTOOL` | 锁定版本的 Windows SDK `signtool.exe` 完整路径 |
+| `AETHER_WIN_SIGN_THUMBPRINT` | 本次获批证书的 40 位十六进制指纹；文件摘要仍是 SHA-256 |
+| `AETHER_WIN_SIGN_SUBJECT` | 获批证书的完整 Windows `Subject`，不是简称 |
+| `AETHER_WIN_SIGN_TIMESTAMP_URL` | 批准的 HTTPS RFC 3161 SHA-256 时间戳地址；不可含凭据 |
+
+```powershell
+npm run release:win:x64
+```
+
+该命令复用完整打包，验证引擎归档，在 `dist/win-release-*/` 中签名并生成本轮候选包。只有三个目标都已签名且构建端验签通过，才写出 `windows-release-manifest.json`。命令不会上传；没有通过验签的目录不能分发，不能用 `build:win` 或 `build:win:full` 的产物代替。若缺证书、签名权限或可用的时间戳服务，先由发行负责人恢复这些条件，不使用 PFX 环境变量或关闭时间戳。签名机应只运行获批的构建，并串行打包。
+
+发行机和无私钥的 Windows 验收 VM 必须按现行组织策略运行本地验签脚本。若要求脚本签名，由发行管理员签署同一份验签脚本；若机器禁止运行脚本，使用已获批准的发行或验收主机，不放宽策略。验收 VM 配置 SignTool，并从发行审批记录独立取得发布者、证书指纹、最终安装包和签名清单的 SHA-256。先验最终安装包，再安装；用实际安装目录验主程序和卸载器。`$candidate` 指包含这份安装包与原样签名清单的目录。
+
+```powershell
+.\scripts\verify-windows-release.ps1 -Mode File -Artifact $setup -ExpectedInstallerSha256 $approvedSha256
+.\scripts\verify-windows-release.ps1 -Mode Installed -Manifest "$candidate\windows-release-manifest.json" `
+  -InstallDirectory $installedAppDirectory -ExpectedInstallerSha256 $approvedSha256 `
+  -ExpectedManifestSha256 $approvedManifestSha256
+```
+
+`$setup` 是实际下载的安装包；两个获批摘要均采用 `sha256:<小写十六进制>`。第二条命令输出同时绑定包和清单摘要的已装产物验签回执；将回执、安装结果和脱敏证据保存到 `.e2e-tmp/windows-release/`。验签成功后还要完成真实窗口及 360 验收：保持默认防护，使用可还原 VM 串行测试干净安装、原样历史包覆盖升级、签名版覆盖升级到下一签名版、卸载及重装。确认首启、工具链以及升级与重装后测试用户数据仍可读取；分别记录 360 和 SmartScreen 的版本、触发阶段、进程、目标和结果。可将上面的打包用例指向实际安装后的主程序（`AETHER_E2E_PACKAGED_EXE`）再运行。
+
+若出现拦截、隔离、数据丢失、安装异常或验签失败，停止分发。旧版卸载器的非阻断提示须单独记录，由发行负责人评估是否仅做限量灰度；干净安装、签名版升级或正常卸载仍有同类提示时，不扩大分发。用 360 官方误报渠道提交脱敏证据；若要提交产物样本须先获外发授权。灰度和正式渠道使用同一份已验收文件，上传后复核 SHA-256，不重新打包或补签已验收产物。
 
 ## macOS 打包
 

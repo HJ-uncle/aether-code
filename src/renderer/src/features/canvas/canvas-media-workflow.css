@@ -56,22 +56,36 @@
   overflow: hidden;
 }
 
+.media-asset-player:is(.media-asset-player--video, .media-asset-player--shared-audio) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.media-asset-player__stage--shared-audio {
+  background: transparent;
+  overflow: visible;
+}
+
 .media-asset-player__stage--video {
   position: relative;
+  min-height: 112px;
   max-height: 360px;
+  border-radius: var(--radius);
+  box-shadow: var(--canvas-media-shadow);
 }
 
 .media-asset-player--compact .media-asset-player__stage--video {
   max-height: 180px;
 }
 
-.media-asset-player__stage--video video {
+.media-asset-player__stage--video > .video-player {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  background: var(--bg-inset);
+}
+
+.media-asset-player__stage--video .media-asset-player__status {
+  padding-block: 0;
 }
 
 .media-asset-player__stage audio {

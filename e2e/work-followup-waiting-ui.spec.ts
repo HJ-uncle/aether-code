@@ -22,6 +22,8 @@ const receipts = new Map<string, Record<string, unknown>>()
 let attempt = 'attempt-initial', rejectSupplement = false
 let current: RootRun | undefined, activeStream: ServerResponse | undefined
 let app: ElectronApplication | undefined, page: Page, fixture = ''
+const storedFiles = new Map<string, Buffer>()
+const uploadedFiles = new Map<string, number>()
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 
@@ -58,8 +60,18 @@ const server = createServer((request, response) => { void (async () => {
   requests.push({ method: request.method ?? 'GET', path, attempt: url.searchParams.get('rootAttemptId'), runStatus: current?.status })
   response.setHeader('content-type', 'application/json')
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
-  let raw = ''; for await (const part of request) raw += part.toString()
-  const value: unknown = raw ? JSON.parse(raw) : {}, input = record(value) ? value : {}
+  const parts: Buffer[] = []; for await (const part of request) parts.push(Buffer.from(part))
+  const raw = Buffer.concat(parts), multipart = request.headers['content-type']?.includes('multipart/form-data') ?? false
+  if (multipart) {
+    const boundary = request.headers['content-type']!.split('boundary=')[1]
+    const start = raw.lastIndexOf(Buffer.from('\r\n\r\n')) + 4
+    const end = raw.lastIndexOf(Buffer.from(`\r\n--${boundary}--`))
+    if (start < 4 || end < start) throw new Error('Invalid multipart attachment fixture')
+    const uploadedPath = /name="path"\r\n\r\n([^\r\n]+)/.exec(raw.toString('latin1'))?.[1]
+    if (!uploadedPath) throw new Error('Missing multipart attachment path')
+    storedFiles.set(uploadedPath, raw.subarray(start, end))
+  }
+  const value: unknown = raw.length && !multipart ? JSON.parse(raw.toString()) : {}, input = record(value) ? value : {}
   if (path === '/api/v1/chat/admission/context') {
     const matching = current?.sessionId === sessionId ? { ...current, attemptId: attempt } : null
     response.end(envelope({ protocolVersion: 1, tenantId: 'follow-tenant', sessionId,
@@ -109,6 +121,19 @@ const server = createServer((request, response) => { void (async () => {
     appendContent(`FOLLOW_ACTIVE_${ordinal}：正在执行当前任务。`)
     if (record(input.admission)) admissions.set(String(input.admission.requestKey), { admission: input.admission, run: current })
     return
+  }
+  if (path === '/api/v1/workspace/upload' || path === '/api/v1/workspace/file/info') {
+    const uploadedPath = url.searchParams.get('path') ?? [...storedFiles.keys()].at(-1)
+    response.end(envelope({ workspacePath: `${workspaceRoot}${uploadedPath ?? '/.ae/attachments/unknown.png'}`, size: storedFiles.get(uploadedPath ?? '')?.length ?? 3 })); return
+  }
+  if (path === '/api/v1/workspace/file/download') {
+    const bytes = storedFiles.get(url.searchParams.get('path') ?? '')
+    if (!bytes) { response.writeHead(404).end(envelope(null)); return }
+    response.setHeader('content-type', 'application/octet-stream').end(bytes); return
+  }
+  if (path === '/api/v1/workspace/file' && request.method === 'POST') {
+    storedFiles.set(String(input.path), Buffer.from(String(input.content), 'base64'))
+    response.end(envelope({ path: input.path })); return
   }
   if (path.endsWith('/controller-context') && current) {
     if (current.status !== 'running') { response.writeHead(409).end(JSON.stringify({ code: 409, message: 'Controller root is not running', data: null })); return }
@@ -160,7 +185,7 @@ const server = createServer((request, response) => { void (async () => {
     : /\/sessions\/[^/]+\/binding$/.test(path) ? { started: true, agentId: null, metadata: null, agent: null }
     : path === '/api/v1/security/mode' ? { mode: 'safe', sessionId }
     : path === '/api/v1/memory/settings' ? { memoryScope: 'session', effectiveScope: 'session', enabled: false, sessionId }
-    : path === '/api/v1/workspace/directory' ? { root: workspaceRoot, entries: [] }
+    : path === '/api/v1/workspace/directory' ? { root: workspaceRoot, bindingEpoch: 'follow-binding-1', entries: [] }
     : path === '/api/v1/workspace/bind' ? { workspaceRoot } : []
   response.end(envelope(data))
 })().catch(error => { errors.push(String(error)); if (!response.headersSent) response.writeHead(500); response.end(String(error)) }) })
@@ -291,7 +316,8 @@ test('审批等待禁用立即补充，恢复后草稿只发一次且使用新 a
   const draft = '请保留真实截图，只调整排版，不额外重复全量检查。'
   await composer().fill(draft)
   await expect(composer()).toBeEditable()
-  await expect(send()).toHaveCount(0)
+  await expect(send()).toHaveAttribute('aria-label', '立即补充')
+  await expect(send()).toBeDisabled()
   await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toBeVisible()
   await expect(conversation().locator('.work-run-status').getByRole('button', { name: '停止任务', exact: true })).toHaveCount(0)
   await expect(conversation().locator('.input-composer__followup')).toContainText('请先处理上方确认')
@@ -351,6 +377,69 @@ test('审批等待禁用立即补充，恢复后草稿只发一次且使用新 a
   expect(supplements).toHaveLength(1)
   expect(chats.filter(item => !record(item.toolResponse)).map(item => item.message)).toEqual(['启动审批等待补充的隔离验收', '开启新的独立一轮'])
   expect(chats).toHaveLength(3)
+  finishRun()
+})
+
+test('运行中文字可连续补充，粘贴、选择和拖入附件后明确排队', async ({}, info) => {
+  const runBefore = roots.length
+  await work().getByRole('button', { name: '新任务', exact: true }).click()
+  await work().getByRole('textbox', { name: '任务目标', exact: true }).fill('启动运行中输入区回归')
+  await work().getByRole('button', { name: '开始任务', exact: true }).click()
+  await expect(conversation()).toContainText(`FOLLOW_ACTIVE_${runBefore + 1}`)
+  const chatCount = chats.length, supplementBefore = supplements.length
+  await composer().fill('通过 Enter 补充当前任务')
+  await expect(send()).toHaveAttribute('aria-label', '立即补充')
+  await expect(send()).toBeEnabled()
+  await composer().press('Enter')
+  await expect.poll(() => supplements.length).toBe(supplementBefore + 1)
+  await expect(composer()).toHaveText('')
+  await composer().fill('通过发送按钮补充当前任务')
+  await send().click()
+  await expect.poll(() => supplements.length).toBe(supplementBefore + 2)
+  expect(supplements.slice(supplementBefore).map(item => item.input.message)).toEqual(['通过 Enter 补充当前任务', '通过发送按钮补充当前任务'])
+  expect(chats).toHaveLength(chatCount)
+  await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toBeEnabled()
+
+  const attach = conversation().getByRole('button', { name: '添加资料', exact: true })
+  await expect(attach).toBeEnabled()
+  await conversation().locator('input[type="file"]').setInputFiles({ name: '运行中选择.png', mimeType: 'image/png', buffer: Buffer.from([1, 2, 3]) })
+  await expect(conversation().getByRole('button', { name: '发送方式', exact: true })).toContainText('排到下一轮')
+  await expect(conversation().getByRole('button', { name: '移除附件 运行中选择.png', exact: true })).toBeVisible()
+  await expect(attach).toBeEnabled()
+  await expect(send()).toHaveAttribute('aria-label', '排到下一轮')
+  const uploadBeforePaste = requests.filter(item => item.path === '/api/v1/workspace/upload').length
+  await app!.evaluate(({ clipboard, nativeImage }) => {
+    const image = nativeImage.createFromBitmap(Buffer.from([0, 0, 0, 255]), { width: 1, height: 1 })
+    if (image.isEmpty()) throw new Error('The clipboard fixture image is empty')
+    clipboard.writeImage(image)
+  })
+  await composer().press('Control+V')
+  await expect.poll(() => requests.filter(item => item.path === '/api/v1/workspace/upload').length).toBe(uploadBeforePaste + 1)
+  await expect(conversation().getByRole('button', { name: /^移除附件 / })).toHaveCount(2)
+  await expect(attach).toBeEnabled()
+  await composer().evaluate(input => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([new Uint8Array([1, 2, 3])], '运行中拖入.png', { type: 'image/png' }))
+    if (transfer.files.length !== 1) throw new Error('The drop fixture did not retain its file')
+    input.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  })
+  await expect(conversation().getByRole('button', { name: '移除附件 运行中拖入.png', exact: true })).toBeVisible()
+  await expect(attach).toBeEnabled()
+  await expect(send()).toHaveAttribute('aria-label', '排到下一轮')
+  await expect(send()).toBeEnabled()
+  await expect(conversation()).not.toContainText('正在准备任务，请稍后添加资料。')
+  expect(supplements).toHaveLength(supplementBefore + 2)
+  await page.screenshot({ path: info.outputPath('running-composer-attachments.png') })
+  await composer().fill('携带三张图片的下一轮消息')
+  await composer().press('Enter')
+  const queue = conversation().getByRole('region', { name: '下一轮消息队列', exact: true })
+  await expect(queue).toContainText('携带三张图片的下一轮消息')
+  expect(supplements).toHaveLength(supplementBefore + 2)
+  expect(chats).toHaveLength(chatCount)
+  finishRun()
+  await expect.poll(() => chats.length).toBe(chatCount + 1)
+  expect(chats.at(-1)).toMatchObject({ message: '携带三张图片的下一轮消息' })
+  expect(chats.at(-1)!.attachments).toHaveLength(3)
   finishRun()
 })
 

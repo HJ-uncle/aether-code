@@ -10,6 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
 import { parseConversationLink } from '../src/shared/conversation-link'
+import { normalizeTurnOutputMetrics, TURN_OUTPUT_METRICS_SCHEMA_VERSION } from '../src/shared/turn-output'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 
@@ -36,7 +37,7 @@ const codeLines = ["const before = 'OUTSIDE_BEFORE'", 'const alpha = 1', 'const 
 const code = codeLines.join('\n') + '\n'
 const selectedCode = codeLines.slice(1, 3).join('\n') + '\n'
 const files = new Map([['demo.ts', code], ['notes.txt', 'The project notes.\n'], ['docs/guide.md', '# Guide\n']])
-const fileReads: Array<{ sessionId: string; path: string; operation: string }> = []
+const fileReads: Array<{ sessionId: string; path: string; operation: string; expectedRoot: string | null; bindingEpoch: string | null }> = []
 const workspaceSearches: Record<string, unknown>[] = []
 let holdStat = false
 let heldStat: { response: ServerResponse; data: unknown } | undefined
@@ -116,7 +117,8 @@ const server = createServer((request, response) => { void (async () => {
     const relative = relativePath(url.searchParams.get('path') ?? '', sessionId)
     const isDirectory = !relative || relative === 'docs', content = files.get(relative)
     if (!isDirectory && content === undefined) throw new Error(`Missing fixture file: ${relative}`)
-    fileReads.push({ sessionId, path: relative, operation: path })
+    fileReads.push({ sessionId, path: relative, operation: path, expectedRoot: url.searchParams.get('expectedRoot'),
+      bindingEpoch: url.searchParams.get('bindingEpoch') })
     const data = path.endsWith('/info') ? { workspacePath: `${ownerRoot}/${relative}`, isDirectory, size: Buffer.byteLength(content ?? ''), mtimeMs: 1 }
       : { content, isBinary: false, totalSize: Buffer.byteLength(content ?? ''), root: ownerRoot, bindingEpoch: `binding-${sessionId}` }
     if (holdStat && path.endsWith('/info') && sessionId === taskA && relative === 'docs') { heldStat = { response, data }; return }
@@ -159,6 +161,15 @@ const server = createServer((request, response) => { void (async () => {
     response.end('data: [DONE]\n\n'); return
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
+  const metricsRoute = /^\/api\/v1\/chat\/runs\/([^/]+)\/output-metrics$/.exec(path)
+  if (request.method === 'PUT' && metricsRoute) {
+    const run = runs.get(sessionId)?.find(item => item.runId === decodeURIComponent(metricsRoute[1]))
+    const outputMetrics = isRecord(input.metrics) && normalizeTurnOutputMetrics({ ...input.metrics,
+      schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer' })
+    if (!titles.has(sessionId) || !outputMetrics) throw new Error('Invalid output metrics report')
+    if (!run) { response.writeHead(404).end(envelope(null)); return }
+    response.end(envelope({ run: { ...run, outputMetrics } })); return
+  }
   if (path === '/api/v1/workspace/bind') { response.end(envelope({ workspaceRoot: input.workspaceRoot })); return }
   if (path === '/api/v1/conversation/display') {
     reads.push({ path, sessionId, limit: url.searchParams.get('limit') })
@@ -686,6 +697,44 @@ test.describe.serial('Work 资源添加到对话', () => {
     const defaultShot = info.outputPath('workspace-search-icon-default.png')
     await tree().screenshot({ path: defaultShot, animations: 'disabled' })
     await info.attach('工作区放大镜默认状态', { path: defaultShot, contentType: 'image/png' })
+
+    const read = { sessionId: taskA, path: 'docs/guide.md', operation: '/api/v1/workspace/file/content',
+      expectedRoot: roots.get(taskA), bindingEpoch: `binding-${taskA}` }
+    const expectBoundRead = async (after: number): Promise<void> => {
+      const contentRequests = () => fileReads.slice(after).filter(item => item.operation === read.operation)
+      await expect.poll(contentRequests).toContainEqual(read)
+      for (const request of contentRequests()) expect(request).toEqual(read)
+    }
+    const expectHitSelection = async (host: Locator): Promise<void> => {
+      const editor = host.getByRole('region', { name: 'guide.md 代码预览', exact: true })
+      await expect(editor.locator('.monaco-editor .selected-text').first()).toBeVisible()
+      await host.getByRole('button', { name: '添加到对话', exact: true }).click()
+      expect((await waitMentions(1)).mentions[0]).toMatchObject({ source: 'code', path: `${roots.get(taskA)}/docs/guide.md`,
+        content: 'Guide', startLine: 1, startColumn: 3, endLine: 1, endColumn: 8 })
+    }
+    await toggle.click()
+    const beforeHit = fileReads.length
+    await tree().locator('.search-view__hit').click()
+    const workspacePreview = work().locator('.work-files-workspace__preview')
+    await expectHitSelection(workspacePreview)
+    await expectBoundRead(beforeHit)
+    await chips().first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: '移除引用', exact: false }).click()
+    await waitMentions(0)
+    await workspacePreview.getByRole('button', { name: '文件操作', exact: true }).click()
+    await page.getByRole('menuitem', { name: '在新标签页打开', exact: true }).click()
+    const resourceTab = work().getByRole('tab', { name: 'guide.md', exact: true })
+    await expect(resourceTab).toHaveAttribute('aria-selected', 'true')
+    const resourcePreview = work().locator('#work-panel-browser .work-resource-file:visible')
+    await expectHitSelection(resourcePreview)
+    await resourcePreview.getByRole('button', { name: '文件操作', exact: true }).click()
+    const beforeRefresh = fileReads.length
+    await page.getByRole('menuitem', { name: '刷新成果预览', exact: true }).click()
+    await expectBoundRead(beforeRefresh)
+    await resourceTab.press('Delete')
+    await expect(resourceTab).toHaveCount(0)
+    await toggle.click()
+
     // File-tree memory survives reloads, so restore only this case's changes.
     await fileFilter.fill('')
     if (!wasExpanded) await docs.click()

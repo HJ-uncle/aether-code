@@ -1,9 +1,10 @@
 /** Pure spatial/identity/windowing tests. No engine, Electron, account data or real media. */
 import { test, expect } from '@playwright/test'
-import { CanvasBoard, CanvasPublicationHistory, MAX_CANVAS_NODES, canvasImageLinks, type CanvasNode } from '../src/renderer/src/features/canvas/canvas-board'
+import { CanvasBoard, CanvasPublicationHistory, MAX_CANVAS_NODES, canvasImageLinks, canvasLinksAfterMove, type CanvasNode } from '../src/renderer/src/features/canvas/canvas-board'
 import { placeCanvasGeneration } from '../src/renderer/src/features/canvas/canvas-generation-placement'
 import { CanvasNodeIndex, CanvasSpatialIndex, boxesOverlap, placeSpatialCanvasBox, shouldRetainCanvasCard, windowCanvasNodes, type SpatialCanvasBox } from '../src/renderer/src/features/canvas/canvas-spatial-index'
 import { canvasCardViews } from '../src/renderer/src/features/canvas/canvas-viewport'
+import { shouldUseCanvasOverview } from '../src/renderer/src/features/canvas/canvas-overview'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
 
 type Box = SpatialCanvasBox & { turnId?: string }
@@ -93,6 +94,25 @@ test('2000 节点视口仅计算 near 和交互候选，拖拽预览与离屏清
   expect(next.get('node-0')?.visibility).toBe(0); expect(next.get('node-1')?.visibility).toBe(0); expect(next.get('node-1999')?.visibility).toBe(0)
 })
 
+test('概览只用于全组 LOD0 交互，部分选择、缺失视图和放大均退回真实卡片', () => {
+  const nodes = Array.from({ length: 20 }, (_, i): CanvasNode => ({ id: `node-${i}`, kind: 'note', x: i * 20, y: 0, width: 240, height: 184, text: String(i) }))
+  const views = new Map(nodes.map(node => [node.id, { lod: 0 as const, visibility: 2 as const }]))
+  const origins = new Map(nodes.map(node => [node.id, { x: node.x, y: node.y }]))
+  expect(shouldUseCanvasOverview(nodes, views, null)).toBe(false)
+  expect(shouldUseCanvasOverview(nodes, views, { kind: 'nodes', origins, delta: { x: 20, y: 10 } })).toBe(true)
+  expect(shouldUseCanvasOverview(nodes, views, { kind: 'camera', camera: { x: 20, y: 10, zoom: 0.05 } })).toBe(true)
+  expect(shouldUseCanvasOverview(nodes, views, { kind: 'nodes', origins: new Map(origins).set('extra', { x: 0, y: 0 }), delta: { x: 1, y: 0 } })).toBe(false)
+  expect(shouldUseCanvasOverview(nodes, views, { kind: 'camera', camera: { x: 0, y: 0, zoom: 1 } })).toBe(false)
+  views.set(nodes[0].id, { lod: 1, visibility: 2 })
+  expect(shouldUseCanvasOverview(nodes, views, { kind: 'nodes', origins, delta: { x: 20, y: 10 } })).toBe(false)
+  expect(shouldUseCanvasOverview([nodes[0]], new Map([[nodes[0].id, { lod: 0, visibility: 2 }]]), { kind: 'nodes', origins: new Map([[nodes[0].id, nodes[0]]]), delta: { x: 1, y: 0 } })).toBe(false)
+  // Offscreen cards need no view entry or DOM mount; an entirely empty scene has no overview to show.
+  views.set(nodes[0].id, { lod: 0, visibility: 2 }); views.delete(nodes[19].id)
+  expect(shouldUseCanvasOverview(nodes, views, { kind: 'nodes', origins, delta: { x: 20, y: 10 } })).toBe(true)
+  views.delete(nodes[0].id)
+  expect(shouldUseCanvasOverview(nodes, new Map(), { kind: 'nodes', origins, delta: { x: 20, y: 10 } })).toBe(false)
+})
+
 class MemoryStorage implements Storage {
   private data = new Map<string, string>()
   get length(): number { return this.data.size }
@@ -107,6 +127,26 @@ function publication(index: number, inputs?: FinalResultItem[]): FinalResult {
   const item: FinalResultItem = { id: `asset-${index}`, assetId: `asset-${index}`, kind: 'image', name: `${index}.png`, path: `generated/${index}.png`, mimeType: 'image/png', size: 100, sha256: String(index % 10).repeat(64) }
   return { schemaVersion: 1, presentation: 'generated-image', sessionId: session, runId: `run-${index}`, turnId: `turn-${index}`, assistantMessageId: `message-${index}`, publishedAt: index + 1, text: '', items: [item], ...(inputs ? { imageInputs: inputs } : {}) }
 }
+
+test('纯位置变化复用连线关系，来源、身份或顺序变化必须重新解析', () => {
+  const original = publication(0)
+  const nodes: CanvasNode[] = [
+    { id: 'from', kind: 'image', x: 0, y: 0, width: 100, height: 80, result: original },
+    { id: 'to', kind: 'image', x: 200, y: 0, width: 100, height: 80,
+      result: { ...publication(1), imageInputs: [{ ...original.items[0], sourceImage: { runId: original.runId, assetId: original.items[0].assetId } }] } }
+  ]
+  const links = canvasImageLinks(nodes)
+  expect(links).toHaveLength(1)
+  const moved = nodes.map(node => ({ ...node, x: node.x + 40, y: node.y + 20 }))
+  const reused = canvasLinksAfterMove(nodes, moved, links)
+  expect(reused).toHaveLength(1)
+  expect(reused?.[0].from.x).toBe(40)
+  expect(reused?.[0].to.y).toBe(20)
+  expect(canvasLinksAfterMove(nodes, [{ ...moved[0], result: publication(2) }, moved[1]], links)).toBeNull()
+  expect(canvasLinksAfterMove(nodes, [moved[1], moved[0]], links)).toBeNull()
+  expect(canvasLinksAfterMove(nodes, [moved[0]], links)).toBeNull()
+  expect(canvasLinksAfterMove(nodes, moved, [])).toBeNull()
+})
 
 test('2000 个已发布成果批量恢复后完整快照、全选、来源、重开和幂等同步一致', () => {
   const disk = new MemoryStorage(), board = new CanvasBoard(disk, 'owner', session), history = new CanvasPublicationHistory(session)

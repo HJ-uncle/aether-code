@@ -4,15 +4,15 @@
  * IDE 的资源管理器与编辑器直接读写真实文件系统 —— 引擎的 workspace API
  * 只能操作它自己的沙箱目录，无法承载"打开任意文件夹"这个需求。
  *
- * 安全边界：只允许访问「已打开的工作区根目录」内的路径。
+ * 安全边界：工作区文件读写只允许访问「已打开的工作区根目录」内的路径。
  * 渲染进程虽然是我们自己的代码，但一旦出现 XSS 或依赖投毒，通用 fs 访问
  * 会变成任意文件写入。用根目录白名单把影响面收敛到用户显式打开的项目内。
  */
 import { shell, dialog, type BrowserWindow, type OpenDialogOptions } from 'electron'
-import fsp from 'node:fs/promises'
+import fsp, { type FileHandle } from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
+import { constants, existsSync, realpathSync } from 'node:fs'
 import { createGitignoreMatcher, markGitignored } from './gitignore-matcher'
 import { ATTACHMENTS_DIRECTORY } from '../../shared/attachments'
 import { warmLocalImageThumbnail } from '../image-thumbnail'
@@ -234,58 +234,39 @@ export async function readDirectory(dir: string): Promise<FsEntry[]> {
  * generated log cannot pin the main process.  The caller is responsible for
  * applying its own path policy before entering this helper.
  */
-async function readFileContents(safePath: string): Promise<FsFileContent> {
+async function readPrefix(handle: FileHandle, length: number): Promise<Buffer> {
+  const buffer = Buffer.alloc(length)
+  let offset = 0
+  while (offset < length) {
+    const { bytesRead } = await handle.read(buffer, offset, length - offset, offset)
+    if (bytesRead === 0) break
+    offset += bytesRead
+  }
+  return buffer.subarray(0, offset)
+}
 
+function bufferBytes(buffer: Buffer): ArrayBuffer {
+  return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer
+}
+
+async function readFilePreview(handle: FileHandle, safePath: string, size: number): Promise<FsFileContent> {
+  const sample = await readPrefix(handle, Math.min(BINARY_SAMPLE_BYTES, size))
+  if (hasBinaryFileSignature(sample)) {
+    if (size > MAX_BINARY_BYTES) return { path: safePath, content: '', isBinary: true, size, truncated: false, tooLarge: true }
+    const buffer = await readPrefix(handle, size)
+    const data = hasOfficeFileSignature(sample, safePath) ? { bytes: bufferBytes(buffer) } : { base64: buffer.toString('base64') }
+    return { path: safePath, content: '', ...data, isBinary: true, size, truncated: false }
+  }
+  const buffer = await readPrefix(handle, Math.min(MAX_TEXT_BYTES, size))
+  const text = buffer.toString('utf8')
+  const content = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+  return { path: safePath, content, isBinary: false, size, truncated: size > MAX_TEXT_BYTES }
+}
+
+async function readFileContents(safePath: string): Promise<FsFileContent> {
   const handle = await fsp.open(safePath, 'r')
   try {
-    const stat = await handle.stat()
-    const sampleSize = Math.min(BINARY_SAMPLE_BYTES, stat.size)
-    const sample = Buffer.alloc(sampleSize)
-    if (sampleSize > 0) await handle.read(sample, 0, sampleSize, 0)
-
-    const isBinary = hasBinaryFileSignature(sample)
-    if (isBinary) {
-      // 超限不读：见 MAX_BINARY_BYTES 的说明
-      if (stat.size > MAX_BINARY_BYTES) {
-        return {
-          path: safePath,
-          content: '',
-          isBinary: true,
-          size: stat.size,
-          truncated: false,
-          tooLarge: true
-        }
-      }
-
-      const buffer = await fsp.readFile(safePath)
-      const bytes = hasOfficeFileSignature(sample, safePath)
-        ? buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer : undefined
-      return {
-        path: safePath,
-        content: '',
-        ...(bytes ? { bytes } : { base64: buffer.toString('base64') }),
-        isBinary: true,
-        size: stat.size,
-        truncated: false
-      }
-    }
-
-    const truncated = stat.size > MAX_TEXT_BYTES
-    const readSize = truncated ? MAX_TEXT_BYTES : stat.size
-    const buffer = Buffer.alloc(readSize)
-    if (readSize > 0) await handle.read(buffer, 0, readSize, 0)
-
-    let content = buffer.toString('utf-8')
-    // 去掉 UTF-8 BOM，否则 Monaco 会在首行显示一个不可见字符
-    if (content.charCodeAt(0) === 0xfeff) content = content.slice(1)
-
-    return {
-      path: safePath,
-      content,
-      isBinary: false,
-      size: stat.size,
-      truncated
-    }
+    return await readFilePreview(handle, safePath, (await handle.stat()).size)
   } finally {
     await handle.close()
   }
@@ -295,13 +276,7 @@ export async function readFile(filePath: string): Promise<FsFileContent> {
   return readFileContents(assertAllowed(filePath))
 }
 
-/**
- * Read one explicitly user-selected local file without granting that path to
- * the workspace/editor write surface.  This is used by the Work resource
- * viewer for files dragged from the OS or chosen with the native file dialog.
- * It intentionally has no matching write/rename/reveal API and never adds the
- * path to the workspace allow-list.
- */
+/** The Work receipt recovery flow uses this read-only bridge without registering a root. */
 export async function readExternalFile(filePath: string): Promise<FsFileContent> {
   if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('外部文件路径无效')
   const candidate = path.resolve(filePath)
@@ -311,28 +286,74 @@ export async function readExternalFile(filePath: string): Promise<FsFileContent>
   return readFileContents(canonical)
 }
 
-/** Native file chooser for the read-only external preview surface. */
-export async function pickFile(owner?: BrowserWindow | null): Promise<string | null> {
-  const options: OpenDialogOptions = {
-    title: '打开文件',
-    properties: ['openFile']
-  }
-  const result = owner && !owner.isDestroyed()
-    ? await dialog.showOpenDialog(owner, options)
-    : await dialog.showOpenDialog(options)
-  if (result.canceled || result.filePaths.length === 0) return null
-  const picked = path.resolve(result.filePaths[0])
-  const stat = await fsp.stat(picked)
-  if (!stat.isFile()) throw new Error('只能打开文件，不能预览文件夹')
-  return picked
+interface PickedLocalFile {
+  path: string
+  canonical: string
+  dev: bigint
+  ino: bigint
 }
 
-/** 系统文件管理器只接受授权工作区路径，不能由渲染进程绕过文件访问边界。 */
-export async function revealPath(target: string): Promise<void> {
-  const safePath = assertAllowed(target)
-  // shell 的 void 返回值无法报告缺失文件；先检查，避免给用户一个无响应的菜单动作。
-  await fsp.access(safePath)
-  shell.showItemInFolder(safePath)
+export async function pickFile(owner: BrowserWindow): Promise<PickedLocalFile | null> {
+  const result = await dialog.showOpenDialog(owner, { title: '打开文件', properties: ['openFile'] })
+  if (result.canceled || result.filePaths.length === 0) return null
+  const picked = path.resolve(result.filePaths[0])
+  const canonical = await fsp.realpath(picked)
+  const info = await fsp.lstat(canonical, { bigint: true })
+  if (!info.isFile()) throw new Error('只能打开普通文件，不能预览文件夹')
+  return { path: picked, canonical, dev: info.dev, ino: info.ino }
+}
+
+export async function readPickedFile(file: PickedLocalFile, purpose: 'preview' | 'attachment'): Promise<FsFileContent | ArrayBuffer> {
+  const assertSameFile = (info: { isFile(): boolean; dev: bigint; ino: bigint }): void => {
+    if (!info.isFile() || info.dev !== file.dev || info.ino !== file.ino) throw new Error('文件已被替换，请重新打开')
+  }
+  const assertSamePath = async (): Promise<void> => {
+    if (await fsp.realpath(file.path) !== file.canonical) throw new Error('文件路径已变化，请重新打开')
+    assertSameFile(await fsp.lstat(file.canonical, { bigint: true }))
+  }
+  await assertSamePath()
+  const handle = await fsp.open(file.canonical, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+  try {
+    const before = await handle.stat({ bigint: true })
+    assertSameFile(before)
+    if (purpose === 'attachment' && before.size > BigInt(20 * 1024 * 1024)) throw new Error('文件超过 20 MB，请缩小文件后重试')
+    const size = Number(before.size)
+    const result = purpose === 'attachment'
+      ? bufferBytes(await readPrefix(handle, size))
+      : await readFilePreview(handle, file.path, size)
+    const after = await handle.stat({ bigint: true })
+    if (after.size !== before.size || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) {
+      throw new Error('读取期间文件发生了变化，请刷新后重试')
+    }
+    await assertSamePath()
+    return result
+  } finally {
+    await handle.close()
+  }
+}
+
+export function assertLocalExplorerPath(target: unknown): string {
+  if (typeof target !== 'string' || target.includes('\0') || !path.isAbsolute(target)) {
+    throw new Error('请选择有效的本机文件或文件夹')
+  }
+  const resolved = path.resolve(target)
+  if (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(target)) {
+    // Keep the existing workspace scope for UNC shares; never pass drive-relative or device paths to the shell.
+    if (!/^[\\/]{2}[^\\/.?][^\\/]*[\\/][^\\/]+/.test(target)) {
+      throw new Error('请选择有效的本机文件或文件夹')
+    }
+    assertAllowed(resolved)
+  }
+  return resolved
+}
+
+export async function resolveRevealTarget(target: unknown): Promise<string> {
+  const resolved = assertLocalExplorerPath(target)
+  const info = await fsp.lstat(resolved).catch(error => {
+    throw new Error('文件或文件夹不存在或已不可访问', { cause: error })
+  })
+  if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink()) throw new Error('只能定位文件或文件夹')
+  return resolved
 }
 
 /** 写入文本内容，自动创建父目录 */

@@ -11,9 +11,12 @@ import ts from 'typescript'
 const directory = dirname(fileURLToPath(import.meta.url))
 const react = {
   forwardRef: render => props => render(props, null),
+  lazy: () => () => null,
+  Suspense: ({ children }) => children,
   useRef: value => ({ current: value }),
   useState: value => [typeof value === 'function' ? value() : value, () => {}],
   useMemo: compute => compute(),
+  useSyncExternalStore: (subscribe, read) => read(),
   useEffect: () => {}
 }
 const jsx = (type, props) => ({ type, props })
@@ -50,7 +53,7 @@ test('sending and stopping remain distinct actions and busy buttons cannot dispa
   assert.equal(stops, 1)
   assert.equal(send.props['aria-label'], '排到下一轮')
   assert.equal(send.props.title, '排到下一轮（Enter）')
-  assert.equal(stop.props.title, '停止生成')
+  assert.equal(stop.props.title, '停止任务')
   for (const button of [
     composer.ComposerSend({ loading: true, loadingLabel: '正在加入下一轮…', disabled: false, onClick: () => sends++ }),
     composer.ComposerStop({ loading: true, disabled: false, onClick: () => stops++ })
@@ -71,8 +74,9 @@ test('the shared input always has an accessible name and preserves a contextual 
   assert.equal(composer.ComposerInput({ value: '', ariaLabel: '' }).props.ariaLabel, '')
 })
 
-function sessionFixture(overrides = {}, upload) {
-  const uploads = [], notices = []
+function sessionFixture(overrides = {}, upload, delivery = 'current') {
+  const uploads = [], notices = [], deliveries = [], followups = [], stops = []
+  const draft = { text: '补充要求', mentions: [] }
   const controller = {
     activeTask: { id: 'task-a', status: 'running' },
     draftSource: 'test-source', messages: [], models: [], pending: [], attachments: [],
@@ -82,37 +86,59 @@ function sessionFixture(overrides = {}, upload) {
     agentLocked: true, workspaceLocked: true,
     attachmentsForMentions: () => [],
     addFiles: async files => { uploads.push(files); await upload?.() },
+    setDraft: () => {}, consumeDraftResources: () => {}, stop: async () => { stops.push(true) },
     ...overrides
   }
-  const { Composer } = load('../../composer/Composer.tsx', {
+  const { ConversationComposer } = load('../../composer/Composer.tsx', {
     '@renderer/features/conversation/shared/InputComposer': composer,
     '@renderer/features/conversation/shared/context-presentation': { contextPresentation: () => ({ primary: null }), contextPresentationLimit: () => 0 },
-    '@renderer/core/engine/source': { getEngineSource: () => 1, isRemoteEngine: () => false },
+    '@renderer/core/engine/source': { getEngineSource: () => 1, isRemoteEngine: () => false, subscribeEngineSource: () => () => {} },
+    '../materials/material-ui-scope': { currentMaterialTarget: () => null, sameMaterialTarget: () => false, receiveCanvasMaterial: () => () => {}, receiveOpenMaterialLibrary: () => () => {}, useMaterialCatalogue: () => ({ choices: [], loading: false }), NO_PROJECT: '无项目' },
     '@renderer/core/engine/model-selection': { resolveCatalogModel: () => ({ model: undefined }) },
+    '@shared/model-kind': { directMediaSlotOf: () => null, isImageModel: () => false, isImageReferenceMime: () => false },
+    '@renderer/core/engine/media-turn-draft': { restoreMediaTurnDelegates: () => ({}), selectedMediaTurnModels: () => ({}), mediaTurnDraftIssue: () => '' },
+    '@renderer/core/engine/model-settings-request': { canOfferMediaTurnOverrides: async () => false },
     '../conversation/ReferenceNavigation': { useSessionReferenceNavigation: () => null },
     '../conversation/shared/image-conversation': { useImageConversation: () => null },
     '../conversation/shared/resource-mentions': { hasNonResourceContent: () => true },
     '../conversation/shared/attachment-references': { attachmentReferences: () => [] },
-    './attachments': { mergeSessionAttachments: () => [], historyImageReferences: () => [] },
+    './attachments': { mergeSessionAttachments: () => [], historyImageReferences: () => [], draftAttachments: () => [], imageDraftHasPrompt: () => true, isDraftImageReference: () => false },
     '../workspace/resource-selection': { sessionResourceSelection: () => [], sessionResourceFollowupChanges: () => false },
-    '@renderer/features/conversation/shared/root-followup': { rootFollowupRun: () => null, rootFollowupLimitation: () => '' },
-    '@renderer/features/conversation/shared/RootFollowup': { useRootFollowup: () => ({ delivery: 'next', busy: false, pending: null }) },
+    '@renderer/features/conversation/shared/root-followup': {
+      rootFollowupRun: () => ({ runId: 'root-a', status: 'running' }),
+      rootFollowupCanSubmit: active => active,
+      rootFollowupLimitation: () => '',
+      rootFollowupMessage: text => text
+    },
+    '@renderer/features/conversation/shared/RootFollowup': {
+      useRootFollowup: () => ({ delivery, busy: false, pending: null,
+        setDelivery: value => deliveries.push(value), send: async text => { followups.push(text); return true } })
+    },
     '../conversation/shared/useResourceMentions': { useResourceMentions: () => {} },
     '../extensions': { useExtensionMenuItems: () => [] },
     '@renderer/core/toast': { toast: { info: message => notices.push(message) } },
-    '../sessions/state': { useSessionDraft: () => ({ text: '补充要求', mentions: [] }) }
+    '../sessions/state': { useSessionDraft: () => draft, getSessionDraft: () => draft, flushSessionDrafts: () => {} }
   })
-  const tree = nodes(Composer({ controller }))
+  const view = ConversationComposer({ controller, rootFollowup: {
+    delivery, active: controller.pending.length === 0, waiting: controller.pending.length > 0, busy: false, pending: null,
+    setDelivery: value => deliveries.push(value), send: async text => { followups.push(text); return true }
+  } })
+  const tree = nodes(view.type(view.props))
+  const sendComponent = tree.find(node => node.type === composer.ComposerSend)
+  const stopComponent = tree.find(node => node.type === composer.ComposerStop)
   return {
-    uploads, notices, tree,
+    uploads, notices, deliveries, followups, stops, tree, view,
     button: tree.find(node => node.props['aria-label'] === '添加资料'),
+    send: sendComponent.type(sendComponent.props),
+    stop: stopComponent.type(stopComponent.props),
+    submit: () => tree.find(node => node.type === composer.ComposerInput).props.onSubmit(),
     paste: tree.find(node => node.type === composer.ComposerInput).props.onPasteFiles,
     drop: files => tree.find(node => node.type === composer.InputComposer).props.onDrop({ dataTransfer: { files }, preventDefault() {} }),
     pick: files => tree.find(node => node.type === 'input' && node.props.type === 'file').props.onChange({ target: { files, value: 'chosen' } })
   }
 }
 
-test('a running Work task accepts next-turn attachments through picker, paste and drop', async () => {
+test('running immediate mode accepts attachments through every route and moves them to the next turn', async () => {
   const files = [{ name: 'sample.txt', size: 12 }]
   for (const route of ['pick', 'paste', 'drop']) {
     const fixture = sessionFixture()
@@ -121,22 +147,65 @@ test('a running Work task accepts next-turn attachments through picker, paste an
     await settle()
     assert.equal(fixture.uploads.length, 1)
     assert.deepEqual(fixture.uploads[0], files)
+    assert.deepEqual(fixture.deliveries, ['next'])
+    assert.equal(fixture.notices.length, 0)
   }
 })
 
-test('all attachment routes respect connection, upload, history and queue readiness', async () => {
+test('attachment draft edits respect connection and upload readiness, not queue saving', async () => {
   for (const overrides of [
-    { ready: false }, { uploading: true }, { historyReady: false }, { loading: true }, { pendingInitialStart: true },
+    { ready: false }, { uploading: true }, { historyReady: false }, { loading: true },
+    { pendingInitialStart: true },
     { nextTurnQueue: { pendingCount: 0, saving: true, ready: true } },
     { nextTurnQueue: { pendingCount: 0, saving: false, ready: false } }
   ]) {
-    const fixture = sessionFixture(overrides)
-    assert.equal(fixture.button.props.disabled, true)
-    for (const route of ['pick', 'paste', 'drop']) fixture[route]([{ name: 'sample.txt', size: 12 }])
+    const blocked = ['ready', 'uploading', 'historyReady', 'loading'].some(key => key in overrides)
+    const fixture = sessionFixture(overrides, undefined, 'nextTurnQueue' in overrides ? 'next' : 'current')
+    assert.equal(fixture.button.props.disabled, blocked)
+    for (const route of ['pick', 'paste', 'drop']) {
+      fixture[route]([{ name: 'sample.txt', size: 12 }])
+      await settle()
+    }
     await settle()
-    assert.equal(fixture.uploads.length, 0)
-    assert.equal(fixture.notices.length, 3)
+    assert.equal(fixture.uploads.length, blocked ? 0 : 3)
+    assert.equal(fixture.notices.length, blocked ? 3 : 0)
+    assert.equal(fixture.notices.some(message => message.includes('正在准备任务')), false)
   }
+})
+
+test('ordinary sending already admitted does not lock immediate text follow-ups', async () => {
+  const fixture = sessionFixture()
+  assert.equal(fixture.send.props['aria-label'], '立即补充')
+  assert.equal(fixture.send.props.disabled, false)
+  fixture.send.props.onClick()
+  fixture.submit()
+  await settle()
+  assert.deepEqual(fixture.followups, ['补充要求', '补充要求'])
+  assert.equal(fixture.stops.length, 0)
+  fixture.stop.props.onClick()
+  await settle()
+  assert.equal(fixture.stops.length, 1)
+})
+
+test('approval waiting cannot dispatch to the current run but can enqueue', async () => {
+  let queued = 0
+  const overrides = { pending: [{ requestId: 'approval' }], enqueueNextTurn: async () => { queued++ } }
+  const fixture = sessionFixture(overrides)
+  assert.equal(fixture.send.props['aria-label'], '立即补充')
+  assert.equal(fixture.send.props.disabled, true)
+  fixture.submit()
+  assert.equal(fixture.followups.length, 0)
+  assert.equal(queued, 0)
+  fixture.paste([{ name: 'sample.txt', size: 12 }])
+  await settle()
+  assert.deepEqual(fixture.deliveries, ['next'])
+  const queuedFixture = sessionFixture(overrides, undefined, 'next')
+  assert.equal(queuedFixture.send.props['aria-label'], '排到下一轮')
+  assert.equal(queuedFixture.send.props.disabled, false)
+  queuedFixture.submit()
+  await settle()
+  assert.equal(queued, 1)
+  assert.equal(queuedFixture.followups.length, 0)
 })
 
 test('an upload in flight blocks a same-frame second route before controller state updates', async () => {
