@@ -10,10 +10,21 @@ import { useSyncExternalStore } from 'react'
 
 export type ToastKind = 'success' | 'error' | 'warning' | 'info'
 
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
+export interface ToastOptions {
+  durationMs?: number
+  action?: ToastAction
+}
+
 export interface ToastItem {
   id: number
   kind: ToastKind
   message: string
+  action?: ToastAction
 }
 
 interface ToastState {
@@ -48,12 +59,13 @@ export function useToasts(): ToastItem[] {
 /** 上限与淘汰：同屏最多 4 条，超出丢最旧的，长队列不会把屏幕糊满 */
 const MAX_VISIBLE = 4
 
-function push(kind: ToastKind, message: string, durationMs: number): void {
-  const item: ToastItem = { id: nextId++, kind, message }
+function push(kind: ToastKind, message: string, durationMs: number, options?: ToastOptions): number {
+  const item: ToastItem = { id: nextId++, kind, message, ...(options?.action ? { action: options.action } : {}) }
   const items = [...state.items, item]
   setState({ items: items.length > MAX_VISIBLE ? items.slice(-MAX_VISIBLE) : items })
-  const timer = setTimeout(() => dismissToast(item.id), durationMs)
+  const timer = setTimeout(() => dismissToast(item.id), options?.durationMs ?? durationMs)
   timers.set(item.id, timer)
+  return item.id
 }
 
 export function dismissToast(id: number): void {
@@ -66,9 +78,15 @@ export function dismissToast(id: number): void {
   setState({ items: state.items.filter((item) => item.id !== id) })
 }
 
+export function pushToast(kind: ToastKind, message: string, options?: ToastOptions): number {
+  const defaultDuration = kind === 'error' ? 5000 : kind === 'warning' ? 4000 : 3000
+  return push(kind, message, defaultDuration, options)
+}
+
 export const toast = {
-  success: (message: string): void => push('success', message, 3000),
-  error: (message: string): void => push('error', message, 5000),
-  warning: (message: string): void => push('warning', message, 4000),
-  info: (message: string): void => push('info', message, 3000)
+  success: (message: string, options?: ToastOptions): void => { push('success', message, 3000, options) },
+  error: (message: string, options?: ToastOptions): void => { push('error', message, 5000, options) },
+  warning: (message: string, options?: ToastOptions): void => { push('warning', message, 4000, options) },
+  info: (message: string, options?: ToastOptions): void => { push('info', message, 3000, options) },
+  dismiss: (id: number): void => dismissToast(id)
 }

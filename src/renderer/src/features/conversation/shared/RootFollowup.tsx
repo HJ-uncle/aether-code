@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { useCollaborationController } from '@renderer/core/engine/useCollaborationController'
+import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { Popover } from '@renderer/ui/Popover'
 import { Select } from '@renderer/ui/Select'
 import { Icon } from '@renderer/ui/icons'
@@ -40,7 +41,9 @@ export function RootFollowupDelivery({ controller, disabled = false, queueOnly =
 export function RootFollowupFeedback({ controller, active, limitation, currentHint = '', canRestore, onRestore, onResolve, fallbackHint, footerAction, onFocusInput }: {
   controller: ReturnType<typeof useRootFollowup>; active: boolean; limitation: string; currentHint?: string
   canRestore: boolean; onRestore: (message: string) => void
-  onResolve: (operation: () => Promise<boolean>, message: string) => void
+  // Reconcile/retry resend whatever the pending record already holds, so they
+  // omit this and only compare message text against the current draft.
+  onResolve: (operation: () => Promise<boolean>, message: string, sentAttachments?: readonly ChatAttachment[]) => void
   fallbackHint: string; footerAction?: ReactNode
   onFocusInput: () => void
 }): JSX.Element {

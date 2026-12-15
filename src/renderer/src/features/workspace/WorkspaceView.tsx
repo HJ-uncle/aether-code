@@ -58,7 +58,6 @@ export function Workspace({
   openEntries,
   setOpenEntries,
   onClose,
-  onOpenHome,
   selectedArtifact,
   selectedWorkspaceFile,
   fileRevealRequest,
@@ -79,7 +78,6 @@ export function Workspace({
   openEntries: WorkspaceEntry[]
   setOpenEntries: Dispatch<SetStateAction<WorkspaceEntry[]>>
   onClose: () => void
-  onOpenHome: () => void
   selectedArtifact: string | null
   selectedWorkspaceFile?: WorkspaceFileSelection
   fileRevealRequest: SessionFileRevealRequest | null
@@ -185,10 +183,10 @@ export function Workspace({
       !(removingLastResource && entry.kind === 'surface' && entry.id === 'browser')
     ))
     if (!fallback) {
-      // Browser is only a host for resource tabs. Reopening a closed, empty
-      // workspace should return to a real surface rather than an empty host.
-      setTab('files')
-      onOpenHome()
+      // Browser is only a host for resource tabs. Closing the last visible tab
+      // collapses the pane instead of leaving an empty host behind.
+      setTab('home')
+      onClose()
     }
     else if (tab === 'browser' && selectedResource === id) {
       if (fallback.kind === 'resource') activateResource(fallback.id)
@@ -204,20 +202,20 @@ export function Workspace({
       if (source !== getEngineSource() || getSessionState(getEngineStorageKey()).activeTaskId !== sessionId) return
       if (resources.selected === id) closeSessionResource(sessionId, id)
     })
-  }, [activateResource, browserAction, getEngineStorageKey, onOpenHome, orderedResources, resourceById, resources.selected, selectedResource, sessionId, setTab, tab, visibleEntries])
+  }, [activateResource, browserAction, getEngineStorageKey, onClose, orderedResources, resourceById, resources.selected, selectedResource, sessionId, setTab, tab, visibleEntries])
   const closeTab = useCallback((closed: WorkspaceTab): void => {
     if (closed === 'home') return
     const index = visibleEntries.findIndex(entry => entry.kind === 'surface' && entry.id === closed)
     const remaining = openEntries.filter(entry => !(entry.kind === 'surface' && entry.id === closed))
     const remainingVisible = visibleEntries.filter(entry => !(entry.kind === 'surface' && entry.id === closed))
     setOpenEntries(remaining)
-    if (!remainingVisible.length) { onOpenHome(); return }
+    if (!remainingVisible.length) { setTab('home'); onClose(); return }
     if (tab !== closed) return
     const fallback = remainingVisible[Math.max(0, Math.min(index - 1, remainingVisible.length - 1))]
     if (!fallback) return
     if (fallback.kind === 'resource') activateResource(fallback.id)
     else setTab(fallback.id)
-  }, [activateResource, onOpenHome, openEntries, setTab, tab, visibleEntries])
+  }, [activateResource, onClose, openEntries, setTab, tab, visibleEntries])
   const closeActiveTab = useRef(closeTab)
   const closeActiveResource = useRef(closeResource)
   closeActiveTab.current = closeTab
@@ -352,6 +350,7 @@ export function Workspace({
             source={getEngineSource()}
             terminalReveal={terminalReveal}
             subagentReveal={subagentReveal}
+            onClosePane={() => closeTab(id)}
           />
         ))}
       </div>
@@ -473,7 +472,7 @@ function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activitie
 
 /** Visited panes retain local drafts and selection, but hidden panes do not
  * rebuild message-derived diffs/activity on every incoming token. */
-const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controller, selectedArtifact, selectedWorkspaceFile, fileRevealRequest, onDidReveal, selectArtifact, changeSelection, finalSelection, terminalReveal, subagentReveal, onOpenArtifacts, openTab }: {
+const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controller, selectedArtifact, selectedWorkspaceFile, fileRevealRequest, onDidReveal, selectArtifact, changeSelection, finalSelection, terminalReveal, subagentReveal, onOpenArtifacts, openTab, onClosePane }: {
   id: WorkspaceTab
   hidden: boolean
   active: boolean
@@ -490,6 +489,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   source: number
   terminalReveal: TerminalPanelProps['reveal']
   subagentReveal: SessionSubagentReveal | null
+  onClosePane: () => void
 }): JSX.Element {
   const previewRevision = useRef(0)
   const selectWorkspaceFile = useCallback((path: string, target: SessionFileTarget, reveal?: TextPreviewReveal): void => {
@@ -528,7 +528,28 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     [controller.activeTask?.sources, controller.attachments]
   )
   const canvas = useSessionCanvas()
-  const [workspaceSplitRatio, setWorkspaceSplitRatio] = useState(32)
+  const [workspaceSplitRatio, setWorkspaceSplitRatioState] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('aether:work-files-tree-ratio'))
+      if (Number.isFinite(saved) && saved >= 20 && saved <= 56) return saved
+    } catch { /* ignore storage errors */ }
+    return 32
+  })
+  const setWorkspaceSplitRatio = useCallback((next: number | ((previous: number) => number)) => {
+    setWorkspaceSplitRatioState(previous => {
+      const raw = typeof next === 'function' ? next(previous) : next
+      const clamped = Math.min(56, Math.max(20, Math.round(raw * 10) / 10))
+      try { window.localStorage.setItem('aether:work-files-tree-ratio', String(clamped)) } catch { /* ignore storage errors */ }
+      return clamped
+    })
+  }, [])
+  const [workspaceTreeOpen, setWorkspaceTreeOpen] = useState<boolean>(() => {
+    try { return window.localStorage.getItem('aether:work-files-tree-open') === 'true' } catch { return false }
+  })
+  const toggleWorkspaceTree = useCallback((open: boolean) => {
+    setWorkspaceTreeOpen(open)
+    try { window.localStorage.setItem('aether:work-files-tree-open', open ? 'true' : 'false') } catch { /* ignore storage errors */ }
+  }, [])
   return <div
     className={`work-workspace__body work-workspace__body--${id}`}
     hidden={hidden}
@@ -544,19 +565,44 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
               active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={openWorkspacePath}
               onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'artifact', ...args)} />
           ) : id === 'workspace' ? (
-            <div className="work-files-workspace" style={{ '--work-panel-split-ratio': `${workspaceSplitRatio}%` } as CSSProperties}>
-              <div className="work-files-workspace__tree">
-                <WorkspacePanel
-                  sessionId={controller.activeTask?.id}
-                  workspaceRoot={controller.activeTask?.workspacePath}
-                  active={active}
-                  revealRequest={fileRevealRequest}
-                  onDidReveal={onDidReveal}
-                  onOpenFile={selectWorkspaceFile}
-                  onAddToConversation={controller.addWorkspaceReferences}
-                />
-              </div>
-              <SessionPanelDivider ratio={workspaceSplitRatio} setRatio={setWorkspaceSplitRatio} label="调整工作区文件与预览宽度" min={24} max={54} />
+            <div className={`work-files-workspace${workspaceTreeOpen ? '' : ' work-files-workspace--tree-collapsed'}`} data-split-container="true" style={{ '--work-panel-split-ratio': `${workspaceSplitRatio}%` } as CSSProperties}>
+              {workspaceTreeOpen ? (
+                <>
+                  <div className="work-files-workspace__tree">
+                    <WorkspacePanel
+                      sessionId={controller.activeTask?.id}
+                      workspaceRoot={controller.activeTask?.workspacePath}
+                      active={active}
+                      revealRequest={fileRevealRequest}
+                      onDidReveal={onDidReveal}
+                      onOpenFile={selectWorkspaceFile}
+                      onAddToConversation={controller.addWorkspaceReferences}
+                    />
+                  </div>
+                  <div className="work-files-workspace__divider-wrap">
+                    <SessionPanelDivider ratio={workspaceSplitRatio} setRatio={setWorkspaceSplitRatio} label="调整工作区文件与预览宽度" min={20} max={56} />
+                    <button
+                      type="button"
+                      className="work-files-workspace__tree-toggle"
+                      title="收起工作区目录"
+                      aria-label="收起工作区目录"
+                      onClick={() => toggleWorkspaceTree(false)}
+                    >
+                      <Icon name="chevron-left" size={13} />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="work-files-workspace__tree-toggle work-files-workspace__tree-toggle--collapsed"
+                  title="展开工作区目录"
+                  aria-label="展开工作区目录"
+                  onClick={() => toggleWorkspaceTree(true)}
+                >
+                  <Icon name="chevron-right" size={13} />
+                </button>
+              )}
               <div className="work-files-workspace__preview">
                 <TaskArtifactPanel
                   controller={controller}
@@ -595,7 +641,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
             />
           ) : id === 'terminal' ? (
             <TerminalPanel sessionId={controller.activeTask!.id} cwd={controller.activeTask?.workspacePath}
-              jobs={controller.commandJobs} active={active} reveal={terminalReveal} />
+              jobs={controller.commandJobs} active={active} reveal={terminalReveal} onClosePane={onClosePane} />
           ) : id === 'git' ? (
             <StableSessionGitPanel
               // Never fall back to the Code workspace when Work has no active

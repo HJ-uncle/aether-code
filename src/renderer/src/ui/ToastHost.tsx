@@ -32,6 +32,31 @@ export function ToastHost(): JSX.Element | null {
 function ToastRow({ item, show, onExited }: { item: ToastItem; show: boolean; onExited: () => void }): JSX.Element | null {
   const motion = useMotionPresence(show, { onExited })
   if (!motion.present) return null
+  if (item.action) {
+    const action = item.action
+    return (
+      <div
+        {...motion.motionProps}
+        data-motion-axis="x"
+        className={`toast-host__item toast-host__item--${item.kind}`}
+        onClick={() => dismissToast(item.id)}
+      >
+        <Icon name={ICON_OF[item.kind]} size={16} />
+        <span className="toast-host__text">{item.message}</span>
+        <button
+          type="button"
+          className="toast-host__action"
+          onClick={(event) => {
+            event.stopPropagation()
+            dismissToast(item.id)
+            action.onClick()
+          }}
+        >
+          {action.label}
+        </button>
+      </div>
+    )
+  }
   return <button
           {...motion.motionProps}
           data-motion-axis="x"

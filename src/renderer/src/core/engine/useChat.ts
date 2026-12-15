@@ -11,6 +11,7 @@ import { mergeFileChanges } from './tool-file-changes'
 import { requestSessionPreviews } from '../workbench/preview-request'
 export { extractText } from './chat-history'
 import { attachSubagentRuns, applySubagentDeletions } from './subagent-state'
+import { pushToast, toast } from '../toast'
 import { ingestSubagentEventResult, ingestSubagentRun, ingestSubagentRunResult, getSubagentRuns, refreshSubagentRuns, subscribeSubagents, subscribeSubagentDeletions, hasActiveSubagents } from './subagent-store'
 import { invalidateHistoryRuntimeCache } from './history-runtime-cache'
 import {
@@ -55,18 +56,11 @@ import { mergeDisplayHistory, type DisplayHistoryCache, type DisplayHistoryCompl
 import { DisplayHistoryUnsupportedError, loadCompleteDisplayHistory } from './complete-display-history'
 import { DisplayHistoryReadScheduler } from './display-history-read-scheduler'
 import { normalizeRootFollowupMessage, type RootFollowupMessage } from './root-followup-message'
-import { applyProjectedFinalResult, getMessageFinalResult } from './final-result'
+import { applyProjectedFinalResult } from './final-result'
 import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjectedAssistantId, applyProjectedUsage } from './chat-timeline'
 import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-request'
 import { requireImageProtocol, requireImageFeature, requireMediaTurnOverrides } from './model-settings-request'
 import { imageEditBaseForChat, type ImageEditBase } from '@shared/model-kind'
-import { TurnOutputMetricsRecorder } from '@renderer/features/conversation/turn-output-metrics'
-import { TURN_OUTPUT_SAMPLE_INTERVAL_MS } from '@renderer/features/conversation/turn-output-contract'
-
-function outputIdentityForRun(run: RootRun) {
-  return { source: getEngineStorageKey(), sessionId: run.sessionId, turnId: run.turnId, runId: run.runId }
-}
-
 // ==================== 模型 ====================
 
 export interface ToolActivity {
@@ -290,8 +284,6 @@ export interface ChatSessionModelContext {
 
 export function useChat(options: {
   commandOwner?: 'work'
-  turnOutputRequests?: readonly { runId: string; turnId: string; submittedAt: number }[]
-  readTurnOutputRequests?: (sessionId: string) => Promise<readonly { runId: string; turnId: string; submittedAt: number }[]>
 } = {}): {
   messages: ChatMessage[]
   /** Authoritative lifetime billing plus only usage added after the current snapshot. */
@@ -359,7 +351,7 @@ export function useChat(options: {
   /** 清空当前会话；传入 sessionId 时同步删除引擎侧历史；失败时抛错且不清理界面 */
   clear: (sessionId?: string) => Promise<void>
   /** 删除一整轮对话（引擎侧 + 界面） */
-  deleteTurn: (sessionId: string, message: ChatMessage, onHistoryChanged?: () => void) => Promise<void>
+  deleteTurn: (sessionId: string, message: ChatMessage, onHistoryChanged?: () => void, onBeforeLocalRemove?: () => Promise<void>) => Promise<void>
   /** 从某条用户消息处截断重发（重新发送 / 重新生成共用） */
   retryFrom: (
     userMessage: ChatMessage,
@@ -405,7 +397,6 @@ export function useChat(options: {
   reconcileCachedView: (sessionId: string, activity?: SessionTaskActivity) => Promise<boolean>
   /** Detach the active view (e.g. navigating Home or deleting the active session). */
   detachView: (options?: { sessionId?: string; saveSnapshot?: boolean }) => void
-  turnOutputRecorder: TurnOutputMetricsRecorder
 } {
   // Work is the sole mounted chat owner after Code mode removal. Keep the
   // optional argument for callers compiled against the older hook contract,
@@ -593,10 +584,7 @@ export function useChat(options: {
    * 与直接 setMessages 的 updater 语义一致，不会丢帧。
    */
   const STREAM_THROTTLE_MS = 80
-  const pendingPatchesRef = useRef<Array<{
-    patch: (prev: ChatMessage[]) => ChatMessage[]
-    observe?: (messages: ChatMessage[]) => void
-  }>>([])
+  const pendingPatchesRef = useRef<Array<(prev: ChatMessage[]) => ChatMessage[]>>([])
   const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastFlushAtRef = useRef(0)
   // Subagent store notifications can arrive for every child tool delta. Keep
@@ -625,22 +613,18 @@ export function useChat(options: {
       }
     }
     let next = messagesRef.current
-    for (const { patch, observe } of patches) {
-      const previous = next
-      next = patch(previous)
-      if (next !== previous) observe?.(next)
-    }
+    for (const patch of patches) next = patch(next)
     commitMessages(runs.length > 0 ? attachSubagentRuns(next, runs) : next)
   }, [commitMessages])
 
   const scheduleStreamPatch = useCallback(
-    (patch: (prev: ChatMessage[]) => ChatMessage[], input?: unknown, observe?: (messages: ChatMessage[]) => void): void => {
+    (patch: (prev: ChatMessage[]) => ChatMessage[], input?: unknown): void => {
       const hydration = publishedHydrationRef.current
       if (hydration?.active()) {
         if (input !== undefined) hydration.buffer.account(input)
         hydration.buffer.record(patch)
       }
-      pendingPatchesRef.current.push({ patch, observe })
+      pendingPatchesRef.current.push(patch)
       const elapsed = Date.now() - lastFlushAtRef.current
       if (elapsed >= STREAM_THROTTLE_MS) {
         flushStreamPatches()
@@ -687,35 +671,13 @@ export function useChat(options: {
   const [snapshotReads] = useState(() => createRecoverySingleFlight<RecoveryRestoreResult<ChatRecoverySnapshot>>())
   const [idleRootDiscovery] = useState(createIdleRootDiscovery)
   const [historyMutationGuard] = useState(createHistoryMutationGuard)
-  const [turnOutputRecorder] = useState(() => new TurnOutputMetricsRecorder())
-  const turnOutputRequestsRef = useRef(options.turnOutputRequests)
-  const readTurnOutputRequestsRef = useRef(options.readTurnOutputRequests)
-  turnOutputRequestsRef.current = options.turnOutputRequests
-  readTurnOutputRequestsRef.current = options.readTurnOutputRequests
-  useEffect(() => {
-    for (const request of options.turnOutputRequests ?? []) {
-      const run = rootRunsRef.current.get(request.runId)
-      if (run?.sessionId === viewSessionRef.current && run.turnId === request.turnId)
-        turnOutputRecorder.bind(getEngineStorageKey(), run, { submittedAt: request.submittedAt })
-    }
-  }, [options.turnOutputRequests, turnOutputRecorder])
-  const forgetTurnOutputFrom = useCallback((sessionId: string, message: ChatMessage): void => {
-    const target = [...rootRunsRef.current.values()].find(run => run.sessionId === sessionId &&
-      (message.conversationId ? run.turnId === message.conversationId : run.runId === message.runId))
-    if (!target) return
-    for (const run of rootRunsRef.current.values()) {
-      if (run.sessionId !== sessionId || run.seq < target.seq || !run.turnId) continue
-      turnOutputRecorder.delete({ source: getEngineStorageKey(), sessionId, turnId: run.turnId }).catch(() => {})
-    }
-  }, [turnOutputRecorder])
   useEffect(() => {
     if (!streaming) return
     const timer = window.setInterval(() => {
       if (pendingPatchesRef.current.length) flushStreamPatches()
-      turnOutputRecorder.sampleAll(performance.now())
-    }, TURN_OUTPUT_SAMPLE_INTERVAL_MS)
+    }, 1000)
     return () => window.clearInterval(timer)
-  }, [streaming, flushStreamPatches, turnOutputRecorder])
+  }, [streaming, flushStreamPatches])
   const [recoveryLoop] = useState(() => createRecoveryLoop({
     attempt: lease => recoveryAttemptRef.current(lease),
     isScopeCurrent: scope => mountedRef.current && sourceRef.current === getEngineSource() &&
@@ -728,7 +690,6 @@ export function useChat(options: {
   const scopeIsCurrent = useCallback((scope: RecoveryScope): boolean => mountedRef.current &&
     sourceRef.current === getEngineSource() && sameRecoveryScope(scope, recoveryScope(viewSessionRef.current ?? '')), [recoveryScope])
   const invalidateRecovery = useCallback((): void => {
-    turnOutputRecorder.invalidate()
     viewEpochRef.current++
     recoveryLoop.cancel()
     snapshotReads.clear()
@@ -745,7 +706,7 @@ export function useChat(options: {
     outgoingSendRef.current = null
     rejectedSendScopeRef.current = null
     if (mountedRef.current) { setStopping(false); setStopError(null) }
-  }, [recoveryLoop, snapshotReads, idleRootDiscovery, turnOutputRecorder])
+  }, [recoveryLoop, snapshotReads, idleRootDiscovery])
   const hasSessionWork = useCallback((sessionId = viewSessionRef.current): boolean => {
     if (!sessionId || sessionId !== viewSessionRef.current) return false
     const scope = recoveryScope(sessionId)
@@ -774,10 +735,9 @@ export function useChat(options: {
     // Only a new, validated root on this submission's stream proves admission.
     // Keep stream completion separate so callers that await execution still do.
     submission.admitted = true
-    turnOutputRecorder.bind(getEngineStorageKey(), run)
     restoredEmptySessionRef.current = null
     submission.onAdmitted?.({ run, firstTurn: submission.firstTurn })
-  }, [scopeIsCurrent, turnOutputRecorder])
+  }, [scopeIsCurrent])
   const recoverRef = useRef<(sessionId: string) => Promise<boolean>>(async () => false)
   const [publishedUsageRefresh] = useState(() => createPublishedUsageRefresh({
     current: scope => scopeIsCurrent(scope) && scope.historyEpoch === historyRequestRef.current &&
@@ -925,6 +885,9 @@ export function useChat(options: {
   }, [commitUsageAnchor, resetDisplayHistory, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setMessages, setSessionModel, setStreaming, setTodos])
 
   const selectView = useCallback((sessionId: string): void => {
+    if (pendingDeleteRef.current && pendingDeleteRef.current.sessionId !== sessionId) {
+      void flushPendingDeleteRef.current(pendingDeleteRef.current.sessionId)
+    }
     if (viewSessionRef.current === sessionId) {
       activateCommandSession(sessionId, commandOwner)
       return
@@ -1237,18 +1200,7 @@ export function useChat(options: {
         /^(Run is no longer waiting|Request already answered differently|Pending request not found(?: for this run and session)?|Run not found)$/.test(message)
     }
 
-    function finishPublishedOutput(run: RootRun, messages: ChatMessage[], receivedAt: number): void {
-      if (run.status !== 'succeeded') return
-      const assistant = messages.findLast(message => message.id === run.assistantMessageId)
-      const result = assistant && getMessageFinalResult(assistant, run.sessionId)
-      if (!result || result.incremental) return
-      const identity = outputIdentityForRun(run)
-      turnOutputRecorder.observeFrame(identity, messages, receivedAt, true)
-      turnOutputRecorder.finish(identity)
-    }
-
     function applyEvent(event: StreamEvent): void {
-      const receivedAt = performance.now()
       const eventScope = recoveryScope(viewSessionRef.current ?? '')
       if (event.type === 'error' && event.requestRejected && rejectOutgoingSend(event.streamId, event.message)) return
       if (event.type === 'snapshot-required' || (event.type === 'payload' && (event.payload as { code?: string }).code === 'snapshot_required')) {
@@ -1259,7 +1211,6 @@ export function useChat(options: {
         activeStreamRef.current = null
         if (previousStream) void engine.abortStream(previousStream)
         const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
-        if (run) turnOutputRecorder.pause(outputIdentityForRun(run), true)
         setStreaming(run?.status === 'running')
         if (sessionId && viewSessionRef.current === sessionId) recover(sessionId)
         return
@@ -1277,11 +1228,6 @@ export function useChat(options: {
         // 否则最后一波正文会晚 80ms 出现在「已完成」的消息上
         flushStreamPatches()
         const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
-        if (run) {
-          const identity = outputIdentityForRun(run)
-          if (run.status === 'running' || run.status === 'waiting') turnOutputRecorder.pause(identity, true)
-          else turnOutputRecorder.finish(identity)
-        }
         // A closed subscription cannot turn a still-running durable task into a failure.
         const closedAt = Date.now()
         if (!run || run.status !== 'running') setMessages((prev) => patchLastAssistant(prev, (msg) => finishTransport(msg, event.type === 'error' && !run ? event.message : undefined, closedAt)), { event, receivedAt: closedAt })
@@ -1325,17 +1271,6 @@ export function useChat(options: {
         const optimistic = { ...optimisticIdsRef.current }
         setMessages((prev) => scopeIsCurrent(eventScope) ? applyRootRun(prev, merged, optimistic) : prev, { merged, optimistic, eventScope })
         acknowledgeOutgoingSend(event.streamId, merged)
-        const queued = turnOutputRequestsRef.current?.find(request => request.runId === merged.runId && request.turnId === merged.turnId)
-        const continued = merged.status === 'running' && previous?.attemptId !== merged.attemptId
-        if (queued || continued)
-          turnOutputRecorder.bind(getEngineStorageKey(), merged, { submittedAt: queued?.submittedAt, continued })
-        const identity = outputIdentityForRun(merged)
-        if (merged.status === 'failed' || merged.status === 'cancelled' || merged.status === 'interrupted') {
-          turnOutputRecorder.finish(identity)
-        } else if (merged.status === 'waiting') {
-          turnOutputRecorder.pause(identity)
-        }
-        finishPublishedOutput(merged, messagesRef.current, receivedAt)
         return
       }
       if (event.payload.assistantSegment) {
@@ -1405,20 +1340,6 @@ export function useChat(options: {
       }
       const receipt = { now: Date.now(), fallbackId: newId() }
       const ownerRunId = activeRunIdRef.current ?? undefined
-      const ownerRun = ownerRunId ? rootRunsRef.current.get(ownerRunId) : undefined
-      const final = payload.finalResult
-      const identity = ownerRun ? outputIdentityForRun(ownerRun) : undefined
-      const observesText = final ? !final.incremental && identity && final.runId === identity.runId &&
-        final.turnId === identity.turnId && final.sessionId === identity.sessionId
-        : typeof payload.content === 'string' && payload.content.length > 0 &&
-          (ownerRun?.status === 'running' || ownerRun?.status === 'succeeded')
-      const pausesText = Boolean(payload.toolStart || payload.toolCall || payload.toolArgs || payload.toolEnd || payload.toolResult ||
-        payload.permissionRequest || payload.ask_user || payload.thinking)
-      const observe = identity && (observesText || pausesText) ? (next: ChatMessage[]): void => {
-        if (!observesText) turnOutputRecorder.pause(identity)
-        else if (!final) turnOutputRecorder.observeFrame(identity, next, receivedAt)
-        else if (ownerRun) finishPublishedOutput(ownerRun, next, receivedAt)
-      } : undefined
       const rawPlanTool = payload.toolEnd ?? payload.toolResult ?? payload.toolCall
       if (rawPlanTool && typeof rawPlanTool === 'object' && 'id' in rawPlanTool && 'name' in rawPlanTool &&
         typeof rawPlanTool.id === 'string' && typeof rawPlanTool.name === 'string' && ['plan_update', 'todo_create', 'todo_update', 'todo_delete'].includes(rawPlanTool.name)) {
@@ -1445,9 +1366,9 @@ export function useChat(options: {
           ...(msg.startedAt ? {} : { startedAt: receipt.now }),
           ...reducePayload(msg, payload, receipt)
         }))
-      }, { payload, receipt, ownerRunId, eventScope }, observe)
+      }, { payload, receipt, ownerRunId, eventScope })
     }
-  }, [flushStreamPatches, scheduleStreamPatch, recoveryLoop, recoveryScope, scopeIsCurrent, commandOwner, idleRootDiscovery, historyMutationGuard, publishedUsageRefresh, rejectOutgoingSend, acknowledgeOutgoingSend, turnOutputRecorder])
+  }, [flushStreamPatches, scheduleStreamPatch, recoveryLoop, recoveryScope, scopeIsCurrent, commandOwner, idleRootDiscovery, historyMutationGuard, publishedUsageRefresh, rejectOutgoingSend, acknowledgeOutgoingSend])
 
   /** 统一起流：设置激活流 ID 并发出请求 */
   const runStream = useCallback(async (body: Record<string, unknown>, onAdmitted?: OnChatSendAdmitted) => {
@@ -1485,7 +1406,6 @@ export function useChat(options: {
       return
     }
     dispatched = true
-    if (newSubmission) turnOutputRecorder.request(getEngineStorageKey(), scope.sessionId)
     const result = await engine.startStream({
       ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}),
       streamId,
@@ -1507,8 +1427,6 @@ export function useChat(options: {
       }
       if (!scopeIsCurrent(scope) || activeStreamRef.current !== streamId) return
       flushStreamPatches()
-      const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
-      if (run) turnOutputRecorder.pause(outputIdentityForRun(run), true)
       activeStreamRef.current = null
       setHistoryError(error instanceof Error ? error.message : '连接中断，正在重新连接')
       if (scope.sessionId) {
@@ -1517,7 +1435,7 @@ export function useChat(options: {
       }
       throw error
     }
-  }, [commandOwner, renderSource, invalidateRecovery, recoveryLoop, recoveryScope, scopeIsCurrent, rejectOutgoingSend, flushStreamPatches, turnOutputRecorder])
+  }, [commandOwner, renderSource, invalidateRecovery, recoveryLoop, recoveryScope, scopeIsCurrent, rejectOutgoingSend, flushStreamPatches])
 
   const send = useCallback(
     async (text: string, options: SendOptions, onAdmitted?: OnChatSendAdmitted) => {
@@ -1536,6 +1454,9 @@ export function useChat(options: {
       }
 
       if (hasSessionWork(options.sessionId)) throw new ChatRequestRejectedError('当前任务正在运行，请使用本轮补充或待发队列')
+      if (options.sessionId && !(await flushPendingDeleteRef.current(options.sessionId))) {
+        throw new ChatRequestRejectedError('上一条删除未能同步，请重试后再发送')
+      }
       await sendInternalRef.current(trimmed, options, onAdmitted)
     },
     [renderSource, hasSessionWork]
@@ -1743,6 +1664,7 @@ export function useChat(options: {
     const scope = recoveryScope(sessionId)
     if (activeStreamRef.current) return Promise.resolve({ kind: 'attached' })
     return snapshotReads.read(scope, async () => {
+    await flushPendingDeleteRef.current(sessionId)
     if (!scopeIsCurrent(scope) || !isEngineReady()) return { kind: 'stale' }
     const source = scope.source
     const generation = ++historyRequestRef.current
@@ -1783,7 +1705,6 @@ export function useChat(options: {
       setArchiveError(null)
       for (const job of snapshot.commandJobs ?? []) ingestCommandJob(job)
       for (const run of snapshot.subagentRuns ?? []) ingestSubagentRun(run)
-      const previousActiveRunId = activeRunIdRef.current ?? undefined
       rootRunsRef.current.clear()
       for (const run of snapshot.runs) rootRunsRef.current.set(run.runId, run)
       if (snapshot.run) rootRunsRef.current.set(snapshot.run.runId, snapshot.run)
@@ -1803,18 +1724,6 @@ export function useChat(options: {
         if (tool.commandJob) ingestCommandJob(tool.commandJob)
       }
       const restoredMessages = attachCommandJobs(attachSubagentRuns(restored.messages, getSubagentRuns(sessionId), true), getCommandJobs(sessionId), sessionId)
-      let turnOutputRequests = turnOutputRequestsRef.current
-      if (activeRun && readTurnOutputRequestsRef.current) {
-        try {
-          turnOutputRequests = await readTurnOutputRequestsRef.current(sessionId)
-        } catch { /* Queue storage is optional; history recovery must still proceed. */ }
-      }
-      if (!current()) return { kind: 'stale' }
-      if (activeRun) {
-        const queued = turnOutputRequests?.find(request => request.runId === activeRun.runId && request.turnId === activeRun.turnId)
-        if (queued) turnOutputRecorder.bind(getEngineStorageKey(), activeRun, { submittedAt: queued.submittedAt })
-      }
-      turnOutputRecorder.restoreProjection(getEngineStorageKey(), rootRunsRef.current.values(), restoredMessages, activeRunIdRef.current ?? undefined, previousActiveRunId)
       commitUsageAnchor(createSessionUsageAnchor(restoredMessages, snapshot.sessionUsage, snapshot.sessionSubagentUsage, snapshot.subagentRuns, snapshot.publishedUsage))
       commitMessages(restoredMessages)
       activatePublishedSnapshot(snapshot, source)
@@ -1846,7 +1755,7 @@ export function useChat(options: {
       return typeof failure === 'object' ? { kind: 'blocked', message: failure.blocked } : { kind: 'retry' }
     }
     })
-  }, [selectView, renderSource, snapshotReads, recoveryScope, scopeIsCurrent, commitUsageAnchor, commitMessages, prepareInView, activatePublishedSnapshot, bumpDisplayRefreshVersion, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, turnOutputRecorder, setTodos])
+  }, [selectView, renderSource, snapshotReads, recoveryScope, scopeIsCurrent, commitUsageAnchor, commitMessages, prepareInView, activatePublishedSnapshot, bumpDisplayRefreshVersion, setArchiveExpanded, setArchivePage, setArchiveRemaining, setForkOrigin, setHistoryCompacted, setHistoryError, setRecoveryNoticeState, setSessionModel, setStreaming, setTodos])
 
   useEffect(() => {
     let lastReport: ReturnType<typeof getRevertReport> = null
@@ -1948,8 +1857,6 @@ export function useChat(options: {
     const disconnected = (error?: unknown): void => {
       if (!isCurrent() || activeStreamRef.current !== streamId) return
       flushStreamPatches()
-      const run = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
-      if (run) turnOutputRecorder.pause(outputIdentityForRun(run), true)
       activeStreamRef.current = null
       // Keep session/run ownership so Stop works even with no active subscription.
       setStreaming(fallbackRunning())
@@ -1966,7 +1873,7 @@ export function useChat(options: {
         if (!result.ok) disconnected()
       }).catch(disconnected)
     return true
-  }, [flushStreamPatches, recoveryLoop, setHistoryError, setStreaming, turnOutputRecorder])
+  }, [flushStreamPatches, recoveryLoop, setHistoryError, setStreaming])
 
   /** Snapshot and watermark describe the same state; subscribe only after replacing the current turn. */
   const attemptRecovery = useCallback((lease: RecoveryLease): Promise<RecoveryOutcome> => recoverSnapshot(lease,
@@ -2278,7 +2185,6 @@ export function useChat(options: {
           assertEngineSource(source)
           if (!result.ok) throw new Error(result.message || '引擎侧历史删除失败')
           invalidateHistoryRuntimeCache(sessionId)
-          turnOutputRecorder.deleteSession(getEngineStorageKey(), sessionId).catch(() => {})
         }
         if (!scopeIsCurrent(scope)) return
         rootRunsRef.current.clear()
@@ -2345,44 +2251,260 @@ export function useChat(options: {
     [commandOwner]
   )
 
-  /** 删除一整轮对话（该消息所在轮：从轮首用户消息到下一个用户消息之前），同步删引擎侧历史 */
+  interface PendingTurnDelete {
+    id: string
+    sessionId: string
+    turnId: string
+    anchorMessageId: string
+    source: number
+    timerId: ReturnType<typeof setTimeout> | null
+    toastId: number | null
+    onHistoryChanged?: () => void
+    snapshot: {
+      removedMessages: ChatMessage[]
+      insertBeforeMessageId: string | null
+      displayHistoryBefore: DisplayHistoryCache | null
+    }
+    commitPromise: Promise<boolean> | null
+  }
+
+  const pendingDeleteRef = useRef<PendingTurnDelete | null>(null)
+  const flushPendingDeleteRef = useRef<(sessionId?: string) => Promise<boolean>>(async () => true)
+
+  const restorePendingDelete = useCallback((pending: PendingTurnDelete, errorReason?: string): void => {
+    if (viewSessionRef.current === pending.sessionId) {
+      setMessages(prev => {
+        const existingIds = new Set(prev.map(m => m.id))
+        const toInsert = pending.snapshot.removedMessages.filter(m => !existingIds.has(m.id))
+        if (toInsert.length === 0) return prev
+        const anchorId = pending.snapshot.insertBeforeMessageId
+        if (anchorId) {
+          const idx = prev.findIndex(m => m.id === anchorId)
+          if (idx >= 0) {
+            return [...prev.slice(0, idx), ...toInsert, ...prev.slice(idx)]
+          }
+        }
+        return [...prev, ...toInsert]
+      })
+      if (pending.snapshot.displayHistoryBefore && pending.snapshot.displayHistoryBefore.sessionId === pending.sessionId) {
+        displayHistoryRef.current = pending.snapshot.displayHistoryBefore
+        setDisplayHistory(pending.snapshot.displayHistoryBefore)
+      }
+      if (errorReason) {
+        toast.error(`删除失败（${errorReason}），已恢复本轮对话`)
+      }
+    } else {
+      invalidateHistoryRuntimeCache(pending.sessionId)
+      if (errorReason) {
+        toast.warning('原会话删除未成功，已保留该轮记录')
+      }
+    }
+  }, [setMessages])
+
+  const commitPendingDelete = useCallback((pending: PendingTurnDelete): Promise<boolean> => {
+    if (pending.commitPromise) return pending.commitPromise
+    if (pending.timerId !== null) {
+      clearTimeout(pending.timerId)
+      pending.timerId = null
+    }
+    if (pending.toastId !== null) {
+      toast.dismiss(pending.toastId)
+      pending.toastId = null
+    }
+    const promise = (async (): Promise<boolean> => {
+      const scope = recoveryScope(pending.sessionId)
+      const mutation = historyMutationGuard.begin(scope)
+      try {
+        const result = await engine.request({
+          method: 'DELETE',
+          path: `/conversation/turns/${encodeURIComponent(pending.turnId)}`,
+          query: { sessionId: pending.sessionId }
+        })
+        if (!result.ok) {
+          throw new Error(result.message || '引擎侧删除失败')
+        }
+        invalidateHistoryRuntimeCache(pending.sessionId)
+        if (scopeIsCurrent(scope)) setSessionModel(null)
+        pending.onHistoryChanged?.()
+        return true
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : '网络或引擎异常'
+        restorePendingDelete(pending, reason)
+        return false
+      } finally {
+        historyMutationGuard.release(mutation)
+        if (pendingDeleteRef.current?.id === pending.id) {
+          pendingDeleteRef.current = null
+        }
+      }
+    })()
+    pending.commitPromise = promise
+    return promise
+  }, [historyMutationGuard, recoveryScope, restorePendingDelete, scopeIsCurrent, setSessionModel])
+
+  const flushPendingDelete = useCallback((sessionId?: string): Promise<boolean> => {
+    const pending = pendingDeleteRef.current
+    if (!pending) return Promise.resolve(true)
+    if (sessionId && pending.sessionId !== sessionId) return Promise.resolve(true)
+    return commitPendingDelete(pending)
+  }, [commitPendingDelete])
+  flushPendingDeleteRef.current = flushPendingDelete
+
+  const undoPendingDelete = useCallback((pendingId: string): void => {
+    const pending = pendingDeleteRef.current
+    if (!pending || pending.id !== pendingId || pending.commitPromise) return
+    if (pending.timerId !== null) {
+      clearTimeout(pending.timerId)
+      pending.timerId = null
+    }
+    if (pending.toastId !== null) {
+      toast.dismiss(pending.toastId)
+      pending.toastId = null
+    }
+    pendingDeleteRef.current = null
+    restorePendingDelete(pending)
+  }, [restorePendingDelete])
+
+  useEffect(() => {
+    const handleBeforeUnload = (): void => {
+      const pending = pendingDeleteRef.current
+      if (pending && !pending.commitPromise) {
+        void commitPendingDelete(pending)
+      }
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      const pending = pendingDeleteRef.current
+      if (pending && !pending.commitPromise) {
+        void commitPendingDelete(pending)
+      }
+    }
+  }, [commitPendingDelete])
+
+  /** 删除一整轮对话（延迟提交 + 5 秒撤销窗口）：先播放收起动画并原地移除，5 秒后或切会话/发新消息时真正提交引擎 */
   const deleteTurn = useCallback(
-    async (sessionId: string, message: ChatMessage, onHistoryChanged?: () => void): Promise<void> => {
+    async (sessionId: string, message: ChatMessage, onHistoryChanged?: () => void, onBeforeLocalRemove?: () => Promise<void>): Promise<void> => {
       const source = getEngineSource()
       assertEngineSource(renderSource)
       if (hasSessionWork(sessionId)) return
       if (viewSessionRef.current !== sessionId) return
+      // 连续删除：先立即后台提交上一条待删记录，关闭其撤销 Toast
+      if (pendingDeleteRef.current) {
+        void commitPendingDelete(pendingDeleteRef.current)
+      }
       invalidateRecovery()
       const scope = recoveryScope(sessionId)
-      const mutation = historyMutationGuard.begin(scope)
-      try {
-        const row = await resolveEngineRow(sessionId, message)
-        assertEngineSource(source)
-        if (!scopeIsCurrent(scope)) return
-        const turnId = message.conversationId ?? row?.conversationId
-        if (!row || !turnId) throw new Error('未能定位该轮对话的引擎记录，请重新加载会话')
-        const result = await engine.request({
-          method: 'DELETE',
-          path: `/conversation/turns/${encodeURIComponent(turnId)}`,
-          query: { sessionId }
-        })
-        assertEngineSource(source)
-        if (!result.ok) throw new Error(result.message || '引擎侧删除失败')
-        invalidateHistoryRuntimeCache(sessionId)
-        turnOutputRecorder.delete({ source: getEngineStorageKey(), sessionId, turnId }).catch(() => {})
-        if (scopeIsCurrent(scope)) setSessionModel(null)
-        onHistoryChanged?.()
-        if (!scopeIsCurrent(scope)) return
-        resetDisplayHistory()
-        const refreshed = await restoreSession(sessionId)
-        if (!scopeIsCurrent(scope)) return
-        if (refreshed.kind !== 'restored') throw new Error('本轮已删除，但未能重新加载会话，请刷新后查看')
-      } finally {
-        historyMutationGuard.release(mutation)
-        if (scopeIsCurrent(scope)) bumpDisplayRefreshVersion()
+      const row = await resolveEngineRow(sessionId, message)
+      assertEngineSource(source)
+      if (!scopeIsCurrent(scope)) return
+      const turnId = message.conversationId ?? row?.conversationId
+      if (!row || !turnId) throw new Error('未能定位该轮对话的引擎记录，请重新加载会话')
+
+      await onBeforeLocalRemove?.()
+      if (!scopeIsCurrent(scope)) return
+
+      const currentList = messagesRef.current
+      const anchorIdx = currentList.findIndex(m => m.id === message.id)
+      const sliceIds = new Set<string>()
+      if (anchorIdx >= 0 && currentList[anchorIdx].role === 'user') {
+        let endIdx = anchorIdx + 1
+        while (endIdx < currentList.length && currentList[endIdx].role !== 'user') endIdx += 1
+        for (let i = anchorIdx; i < endIdx; i++) sliceIds.add(currentList[i].id)
       }
+      const isTarget = (m: ChatMessage): boolean =>
+        m.conversationId === turnId
+        || m.run?.turnId === turnId
+        || m.id === message.id
+        || sliceIds.has(m.id)
+
+      const removedMessages: ChatMessage[] = []
+      let firstRemovedIdx = -1
+      for (let i = 0; i < currentList.length; i++) {
+        if (isTarget(currentList[i])) {
+          if (firstRemovedIdx < 0) firstRemovedIdx = i
+          removedMessages.push(currentList[i])
+        }
+      }
+      let insertBeforeMessageId: string | null = null
+      if (firstRemovedIdx >= 0) {
+        for (let i = firstRemovedIdx + 1; i < currentList.length; i++) {
+          if (!isTarget(currentList[i])) {
+            insertBeforeMessageId = currentList[i].id
+            break
+          }
+        }
+      }
+
+      const displayHistoryBefore = displayHistoryRef.current && displayHistoryRef.current.sessionId === sessionId
+        ? displayHistoryRef.current
+        : null
+
+      setMessages(prev => prev.filter(m => !isTarget(m)))
+
+      if (displayHistoryBefore) {
+        const removedKeys = new Set<string>([turnId, message.id])
+        const turns = displayHistoryBefore.page.turns.filter(turn => {
+          const match = turn.conversationId === turnId || turn.userMessageId === message.id
+          if (match) {
+            removedKeys.add(turn.userMessageId)
+            if (turn.conversationId) removedKeys.add(turn.conversationId)
+          }
+          return !match
+        })
+        const rows = displayHistoryBefore.page.messages.filter(r => {
+          const rTurnId = r.conversationId ?? r.metadata?.turnId
+          return r.id !== message.id && (!rTurnId || !removedKeys.has(rTurnId))
+        })
+        const loadedTurnIds = displayHistoryBefore.page.loadedTurnIds.filter(id => !removedKeys.has(id))
+        const bodies = new Map(displayHistoryBefore.bodies)
+        const invalidatedTurnIds = new Set(displayHistoryBefore.invalidatedTurnIds)
+        for (const key of removedKeys) {
+          bodies.delete(key)
+          invalidatedTurnIds.delete(key)
+        }
+        const nextDisplay: DisplayHistoryCache = {
+          ...displayHistoryBefore,
+          page: { ...displayHistoryBefore.page, turns, messages: rows, loadedTurnIds },
+          bodies,
+          invalidatedTurnIds
+        }
+        displayHistoryRef.current = nextDisplay
+        setDisplayHistory(nextDisplay)
+      }
+
+      const pendingId = `del-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const entry: PendingTurnDelete = {
+        id: pendingId,
+        sessionId,
+        turnId,
+        anchorMessageId: message.id,
+        source,
+        timerId: null,
+        toastId: null,
+        onHistoryChanged,
+        snapshot: {
+          removedMessages,
+          insertBeforeMessageId,
+          displayHistoryBefore
+        },
+        commitPromise: null
+      }
+      pendingDeleteRef.current = entry
+      entry.timerId = setTimeout(() => {
+        if (pendingDeleteRef.current?.id === entry.id) {
+          void commitPendingDelete(entry)
+        }
+      }, 5000)
+      entry.toastId = pushToast('info', '已删除本轮问答', {
+        durationMs: 5000,
+        action: {
+          label: '撤销',
+          onClick: () => undoPendingDelete(entry.id)
+        }
+      })
     },
-    [restoreSession, resolveEngineRow, renderSource, hasSessionWork, invalidateRecovery, recoveryScope, scopeIsCurrent, historyMutationGuard, resetDisplayHistory]
+    [commitPendingDelete, undoPendingDelete, resolveEngineRow, renderSource, hasSessionWork, invalidateRecovery, recoveryScope, scopeIsCurrent, setMessages]
   )
 
   const truncateFrom = useCallback(
@@ -2392,6 +2514,7 @@ export function useChat(options: {
       if (hasSessionWork(sessionId)) throw new Error('会话运行中，请先停止再重新编辑')
       if (viewSessionRef.current !== sessionId) throw new Error('会话已切换，请在原会话重新编辑')
       if (userMessage.role !== 'user') throw new Error('只能从用户消息开始重新编辑')
+      if (!(await flushPendingDeleteRef.current(sessionId))) throw new Error('上一条删除未能同步，请重试')
       if (historyMutationGuard.blocked(recoveryScope(sessionId))) throw new Error('会话历史正在更新，请稍后重试')
       invalidateRecovery()
       const scope = recoveryScope(sessionId)
@@ -2406,7 +2529,6 @@ export function useChat(options: {
         })
         assertEngineSource(source)
         if (!result.ok) throw new Error(result.message || '引擎侧截断失败')
-        forgetTurnOutputFrom(sessionId, userMessage)
         invalidateHistoryRuntimeCache(sessionId)
         if (scopeIsCurrent(scope)) setSessionModel(null)
         onHistoryChanged?.()
@@ -2471,7 +2593,6 @@ export function useChat(options: {
           })
           assertEngineSource(source)
           if (!result.ok) throw new Error(result.message || '引擎侧截断失败')
-          forgetTurnOutputFrom(options.sessionId, userMessage)
           invalidateHistoryRuntimeCache(options.sessionId)
           if (scopeIsCurrent(scope)) setSessionModel(null)
           onHistoryChanged?.()
@@ -2528,7 +2649,6 @@ export function useChat(options: {
         if (!report) return false
         historyRemoved = true
         assertEngineSource(source)
-        forgetTurnOutputFrom(sessionId, userMessage)
         invalidateHistoryRuntimeCache(sessionId)
         if (scopeIsCurrent(scope)) setSessionModel(null)
         onHistoryChanged?.()
@@ -2627,8 +2747,7 @@ export function useChat(options: {
     resumeStream,
     hydrateCachedView,
     reconcileCachedView,
-    detachView,
-    turnOutputRecorder
+    detachView
   }
 }
 

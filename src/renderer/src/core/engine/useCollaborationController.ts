@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { captureControllerConnection, createCollaborationController, subscribeControllerOutbox, type ControllerOutcome } from './collaboration-controller'
 import type { CollaborationController } from './collaboration-controller-core'
-import { controllerConnectionIdentity, controllerStorageIdentity, controllerSavedStatus, isControllerDraft, type ControllerTarget, type ControllerSavedRecord } from './collaboration-contract'
+import { controllerConnectionIdentity, controllerStorageIdentity, controllerSavedStatus, isControllerDraft, type ControllerAttachment, type ControllerTarget, type ControllerSavedRecord } from './collaboration-contract'
 import { getEngineSource } from './source'
 import { controllerDeliveryRecords, startControllerDeliveryRefresh } from './controller-delivery-refresh'
 
-interface ControllerView { identity: string; capability?: boolean; busy?: boolean; notFound?: string; notice?: string; error?: string; receiptError?: string }
+export type ControllerSendStatus = 'accepted' | 'rejected' | 'unknown'
+interface ControllerView { identity: string; capability?: boolean; attachmentsSupported?: boolean; busy?: boolean; notFound?: string; notice?: string; error?: string; receiptError?: string }
 interface Input {
   kind?: 'root' | 'child'
   sessionId: string | null; rootRunId?: string; childSessionId?: string; invocationRunId?: string
@@ -20,8 +21,9 @@ export function useCollaborationController(input: Input): {
   pending: ReturnType<CollaborationController['records']>[number] | undefined
   restoredDraft: ReturnType<CollaborationController['drafts']>[number] | undefined
   history: ControllerSavedRecord[]
-  capability: boolean | undefined; busy: boolean; error: string; notice: string; canRetry: boolean
-  send: (message: string) => Promise<boolean>; reconcile: () => Promise<boolean>; retry: () => Promise<boolean>; discardDraft: () => Promise<boolean>; forgetTracking: () => Promise<boolean>
+  capability: boolean | undefined; attachmentsSupported: boolean | undefined
+  busy: boolean; error: string; notice: string; canRetry: boolean
+  send: (message: string, attachments?: readonly ControllerAttachment[]) => Promise<boolean>; sendWithStatus: (message: string, attachments?: readonly ControllerAttachment[]) => Promise<ControllerSendStatus>; reconcile: () => Promise<boolean>; retry: () => Promise<boolean>; discardDraft: () => Promise<boolean>; forgetTracking: () => Promise<boolean>
   queryHistory: (record: ControllerSavedRecord) => Promise<boolean>; removeHistory: (record: ControllerSavedRecord) => Promise<boolean>
 } {
   const controller = useMemo(() => createCollaborationController(), [])
@@ -54,8 +56,8 @@ export function useCollaborationController(input: Input): {
   useEffect(() => {
     if (!input.active || !input.ready || !input.rootRunId || (input.kind !== 'root' && (!input.childSessionId || !input.invocationRunId))) return
     let alive = true
-    void controller.supported(connection, input.kind ?? 'child').then(capability => {
-      if (alive && current()) setView(previous => ({ ...(previous.identity === identity ? previous : {}), identity, capability }))
+    void controller.capabilities(connection, input.kind ?? 'child').then(({ supported, attachmentsSupported }) => {
+      if (alive && current()) setView(previous => ({ ...(previous.identity === identity ? previous : {}), identity, capability: supported, attachmentsSupported }))
     }, cause => {
       if (alive && current()) setView({ identity, error: cause instanceof Error ? cause.message : String(cause) })
     })
@@ -116,17 +118,74 @@ export function useCollaborationController(input: Input): {
   const sameInstance = pending && controllerConnectionIdentity(connection.expectedEngine) === controllerConnectionIdentity(pending.expectedEngine)
   const sameInvocation = pending?.rootRunId === input.rootRunId && (input.kind === 'root' || pending?.recipientInvocationRunId === input.invocationRunId)
   return {
-    pending, restoredDraft, history, capability: visible.capability, busy: Boolean(visible.busy), error: stored.error || visible.error || visible.receiptError || '',
+    pending, restoredDraft, history, capability: visible.capability, attachmentsSupported: visible.attachmentsSupported,
+    busy: Boolean(visible.busy), error: stored.error || visible.error || visible.receiptError || '',
     notice: visible.notice || (pending ? sameInstance ? '上次补充要求的结果待核对，原文已保存' : '引擎实例已变化；原要求已保存，只能核对，不能重发' : restoredDraft ? '上次补充要求已结束，已恢复原文草稿；不会自动重发' : ''),
     canRetry: Boolean(pending && visible.notFound === pending.requestKey && sameInstance && sameInvocation && input.active && !history.some(item => item.requestKey === pending.requestKey && item.kind === 'refused')),
-    send: message => perform(async () => {
+    send: (message, attachments) => perform(async () => {
       assertCurrent()
       if (!input.active || !input.rootRunId || !input.sessionId || (input.kind !== 'root' && (!input.childSessionId || !input.invocationRunId)) || pending || stored.error)
         throw new Error('当前代理暂时不能接收补充要求，请先核对已有记录')
       const target: ControllerTarget = input.kind === 'root' ? { kind: 'root', rootRunId: input.rootRunId, rootSessionId: input.sessionId }
         : { rootRunId: input.rootRunId, rootSessionId: input.sessionId, childSessionId: input.childSessionId!, invocationRunId: input.invocationRunId! }
-      return controller.submit(connection, target, message, assertCurrent)
+      return controller.submit(connection, target, message, attachments, assertCurrent)
     }, message),
+    sendWithStatus: async (message, attachments): Promise<ControllerSendStatus> => {
+      if (submitting.current === identity || !input.ready) return 'unknown'
+      submitting.current = identity
+      setView(previous => ({ ...(previous.identity === identity ? previous : {}), identity, busy: true, notice: undefined, error: undefined }))
+      const findLatestPending = () => {
+        return controller.records().find(item => item.rootSessionId === input.sessionId && (input.kind === 'root' ? item.recipientParticipantId === 'root' : item.recipientParticipantId === `child:${input.childSessionId}`))
+      }
+      try {
+        assertCurrent()
+        if (!input.active || !input.rootRunId || !input.sessionId || (input.kind !== 'root' && (!input.childSessionId || !input.invocationRunId)) || pending || stored.error) {
+          throw new Error('当前代理暂时不能接收补充要求，请先核对已有记录')
+        }
+        const target: ControllerTarget = input.kind === 'root' ? { kind: 'root', rootRunId: input.rootRunId, rootSessionId: input.sessionId }
+          : { rootRunId: input.rootRunId, rootSessionId: input.sessionId, childSessionId: input.childSessionId!, invocationRunId: input.invocationRunId! }
+        const result = await controller.submit(connection, target, message, attachments, assertCurrent)
+        if (result.outcome === 'accepted') {
+          apply(result, message)
+          return 'accepted'
+        }
+        if (result.outcome === 'unknown') {
+          // Automatic bounded reconciliation before deciding whether to fall back.
+          // Preserve durable outbox & requestKey until engine explicitly confirms accepted or not_found.
+          const delays = [500, 1500, 3000]
+          for (const delay of delays) {
+            await new Promise(resolve => setTimeout(resolve, delay))
+            if (!current()) return 'unknown'
+            const latestPending = findLatestPending()
+            if (!latestPending) return 'unknown'
+            try {
+              const reconciled = await controller.reconcile(connection, latestPending, assertCurrent)
+              if (reconciled.outcome === 'accepted') {
+                apply(reconciled, message)
+                return 'accepted'
+              }
+              if (reconciled.outcome === 'not_found') {
+                await controller.forgetTracking(connection, latestPending, assertCurrent)
+                return 'rejected'
+              }
+            } catch {
+              // Transient error during reconciliation; continue remaining attempts and keep outbox intact.
+            }
+          }
+          apply(result, message)
+          return 'unknown'
+        }
+        apply(result, message)
+        return 'rejected'
+      } catch (cause) {
+        if (current()) setView(previous => ({ ...previous, identity, busy: false, error: cause instanceof Error ? cause.message : String(cause) }))
+        // Explicit refusal clears pending in collaboration-controller-core; if pending still exists, treat as unknown.
+        return findLatestPending() ? 'unknown' : 'rejected'
+      } finally {
+        if (submitting.current === identity) submitting.current = null
+        if (current()) setView(previous => ({ ...previous, identity, busy: false }))
+      }
+    },
     reconcile: () => perform(async () => {
       assertCurrent()
       if (!pending) throw new Error('没有待核对的原请求')

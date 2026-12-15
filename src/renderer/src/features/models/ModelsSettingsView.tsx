@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX, type ReactNode } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import { getModelState, refreshModels, removeGatewayModel, removeModel, useModels } from '@renderer/core/engine/model-store'
-import { isLegacyCatalogCredentialError, isSelectableModel } from '@renderer/core/engine/model-selection'
+import { isLegacyCatalogCredentialError, isSelectableModel, resolveCatalogModel, selectionValue } from '@renderer/core/engine/model-selection'
 import { testModel, type EngineModel } from '@renderer/core/engine/models'
 import {
   MEDIA_DELEGATE_SETTINGS_KEY,
@@ -438,7 +438,14 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
 
   const editingModel = models.find((model) => model.id === editing)
   const copyingModel = models.find((model) => model.id === copying)
-  const assignableModels = models.filter(model => isChatModel(model) && isSelectableModel(model) && !model.provider.startsWith('gateway:'))
+  const assignableModels = models.filter(model => isChatModel(model) && isSelectableModel(model) && model.isEnabled !== false)
+  const assignableOptions = assignableModels.map((model) => ({
+    value: selectionValue(model, models),
+    label: model.displayName?.trim() || model.modelId,
+    ...(model.provider.startsWith('gateway:') ? { description: model.provider.slice('gateway:'.length) } : {})
+  }))
+  const assignedSubagentModel = resolveCatalogModel({ models, loaded }, settings.subagentModelId).value
+  const assignedUtilityModel = resolveCatalogModel({ models, loaded }, settings.utilityModelId).value
 
   const chooseImportFile = (): void => {
     if (busyId) return
@@ -660,14 +667,11 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
             title="子代理使用的模型"
             width={240}
             disabled={!ready || (!assignableModels.length && !settings.subagentModelId)}
-            value={settings.subagentModelId}
+            value={assignedSubagentModel}
             onChange={(value) => void updateSettings({ subagentModelId: value })}
             options={[
               { value: '', label: '跟随主对话模型' },
-              ...assignableModels.map((model) => ({
-                value: model.modelId,
-                label: model.displayName?.trim() || model.modelId
-              }))
+              ...assignableOptions
             ]}
           />
         </SettingsRow>
@@ -680,14 +684,11 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
             title="轻任务使用的模型"
             width={240}
             disabled={!ready || (!assignableModels.length && !settings.utilityModelId)}
-            value={settings.utilityModelId}
+            value={assignedUtilityModel}
             onChange={(value) => void updateSettings({ utilityModelId: value })}
             options={[
               { value: '', label: '跟随主对话模型' },
-              ...assignableModels.map((model) => ({
-                value: model.modelId,
-                label: model.displayName?.trim() || model.modelId
-              }))
+              ...assignableOptions
             ]}
           />
         </SettingsRow>

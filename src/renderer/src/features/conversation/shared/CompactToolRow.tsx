@@ -67,6 +67,7 @@ export const CompactToolRow = memo(function CompactToolRow({
     : summaryOverride ?? toolParamSummary(tool.args, tool.name)
   const failure = toolFailureMessage(tool)
   const feedback = quiet ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
+  const partialSuccess = feedback?.kind === 'partial-success'
   const missingDirectory = feedback?.kind === 'missing-directory'
   // Multi-root lists carry useful per-root sections even when all roots are empty.
   const explainedOutput = missingDirectory || (feedback?.kind === 'empty-directory' && tool.result === 'Directory is empty')
@@ -98,7 +99,7 @@ export const CompactToolRow = memo(function CompactToolRow({
     </>
   })
   const dot = state === 'running' ? 'running' : state === 'done' ? 'done'
-    : (state === 'error' || state === 'interrupted') && !isNotExecutedTool(tool) ? 'error' : state === 'waiting' ? 'waiting' : 'neutral'
+    : (state === 'error' || state === 'interrupted') && !isNotExecutedTool(tool) && !partialSuccess ? 'error' : state === 'waiting' ? 'waiting' : 'neutral'
   const openPath = async (): Promise<void> => {
     if (!openablePath) return
     try {
@@ -110,7 +111,7 @@ export const CompactToolRow = memo(function CompactToolRow({
   }
 
   return (
-    <div className={`logline-wrap compact-tool-row${quiet ? ' compact-tool-row--quiet' : ''}${visibleFiles ? ' compact-tool-row--files' : ''}`} data-tool-id={tool.id} data-tool-state={state}>
+    <div className={`logline-wrap compact-tool-row${quiet ? ' compact-tool-row--quiet' : ''}${visibleFiles ? ' compact-tool-row--files' : ''}`} data-tool-id={tool.id} data-tool-state={partialSuccess ? 'partial' : state}>
       <button
         {...triggerProps}
         type="button"
@@ -124,7 +125,7 @@ export const CompactToolRow = memo(function CompactToolRow({
         {quiet ? <span className={`logline__icon logline__icon--${state}`} aria-hidden="true">
           {state === 'running' ? <Spinner size={13} /> : <Icon size={13} name={state === 'waiting' ? 'clock-outline' : state === 'cancelled' ? 'stop' : state === 'unknown' ? 'info' : quietToolIcon(tool.name)} />}
         </span> : <span className={`logline__dot logline__dot--${dot}`} title={statusLabel} aria-hidden="true" />}
-        <span className={`logline__name${!quiet && state === 'error' ? ' logline__name--error' : ''}`}>{label}</span>
+        <span className={`logline__name${!quiet && state === 'error' && !partialSuccess ? ' logline__name--error' : ''}`}>{label}</span>
         {!quiet ? <span className="pending-card__hint">{statusLabel}{tool.durationMs !== undefined ? ` · ${tool.durationMs} ms` : ''}</span> : null}
         {visibleFiles ? <span className="logline__files">
           {visibleFiles.map((file, index) => <span className="logline__file" key={`${index}:${file.path}`}>

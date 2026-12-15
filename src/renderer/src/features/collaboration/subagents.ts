@@ -100,21 +100,21 @@ export function formatSessionSubagentDuration(durationMs: number | undefined): s
 }
 
 /**
- * A child's list position is a navigation affordance, not a live activity
- * ranking.  `updatedAt` changes on every tool/status event and therefore must
- * never be used as the primary list key: doing so makes rows jump while the
- * user is reading them.  Use the first durable invocation timestamp instead;
- * callers without a timestamp retain their insertion order via the fallback
- * index below.
+ * The list ranks by the newest invocation, not by live activity updates.
+ * `updatedAt` changes on every tool/status event and must never be used as
+ * the list key: doing so makes rows jump while the user is reading them.
+ * Use the latest durable invocation timestamp (start of the newest round)
+ * so a newly started or resumed agent moves to the top once, then stays put
+ * while it works. Callers without a timestamp fall back to insertion order.
  */
-function subagentFirstSeenAt(entries: readonly ToolActivity[]): number | undefined {
-  let first: number | undefined
+function subagentLatestRunAt(entries: readonly ToolActivity[]): number | undefined {
+  let latest: number | undefined
   for (const tool of entries) {
     const candidate = tool.subagentRef?.identity.createdAt ?? tool.subagent?.createdAt ?? tool.startedAt
     if (typeof candidate !== 'number' || !Number.isFinite(candidate)) continue
-    if (first === undefined || candidate < first) first = candidate
+    if (latest === undefined || candidate > latest) latest = candidate
   }
-  return first
+  return latest
 }
 
 function sessionSubagentArgs(value: string): Record<string, unknown> {
@@ -244,24 +244,25 @@ export function sessionSubagentGroups(sessionId: string, tools: ToolActivity[], 
         tools: ordered,
         // Temporary metadata is stripped before returning so the public group
         // shape remains unchanged for callers and tests.
-        order: subagentFirstSeenAt(entries),
+        order: subagentLatestRunAt(entries),
         insertionOrder
       }
     })
     .sort((a, b) => {
-      // Stable creation order mirrors Codex's agent list: active work may
-      // update in place, but it does not move ahead of an older sibling.
+      // Newest run first: a newly started or resumed child leads the list,
+      // while ongoing work keeps its position because order uses the round
+      // start time rather than per-event updates.
       const at = a.order
       const bt = b.order
       if (at !== undefined || bt !== undefined) {
         if (at === undefined) return 1
         if (bt === undefined) return -1
-        if (at !== bt) return at - bt
+        if (at !== bt) return bt - at
       } else {
-        return a.insertionOrder - b.insertionOrder
+        return b.insertionOrder - a.insertionOrder
       }
       const byKey = a.key.localeCompare(b.key)
-      return byKey || a.insertionOrder - b.insertionOrder
+      return byKey || b.insertionOrder - a.insertionOrder
     })
     .map(({ order: _order, insertionOrder: _insertionOrder, ...group }) => group)
 }

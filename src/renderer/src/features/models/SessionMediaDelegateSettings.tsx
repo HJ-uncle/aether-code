@@ -14,7 +14,7 @@ import { useSessionDraft } from '../sessions/state'
 import { compactProviderName, displayName, ModelDetails, videoOperationSummary } from './ModelOptionDetails'
 
 const labels: Record<ComposerMediaDelegateSlot, string> = {
-  video: '视频模型', 'audio-tts': '音频模型 · 配音', 'audio-music': '音频模型 · 音乐'
+  image: '图像模型', video: '视频模型', 'audio-tts': '音频模型 · 配音', 'audio-music': '音频模型 · 音乐'
 }
 
 export function SessionMediaDelegateSettings({ controller }: { controller: SessionController }): JSX.Element | null {

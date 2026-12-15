@@ -140,6 +140,7 @@ export type NextTurnQueueUserMutation =
   | { kind: 'edit'; id: string; entryRevision: number; envelope: NextTurnQueueEnvelope; at: number }
   | { kind: 'move'; id: string; beforeId: string | null }
   | { kind: 'remove'; id: string; entryRevision: number; at: number }
+  | { kind: 'discard-unknown'; id: string; entryRevision: number; at: number }
   | { kind: 'clear-pending'; at: number }
   | { kind: 'pause'; reason: string }
   | { kind: 'resume' }

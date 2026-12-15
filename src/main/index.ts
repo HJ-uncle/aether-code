@@ -28,6 +28,7 @@ import { attachPluginBackground } from './plugin-background'
 import { registerMediaStreamProtocol } from './engine/media-stream'
 import { documentationServer } from './docs-server'
 import { canvasBoardStore } from './canvas-board-store-instance'
+import { nextStepCacheStore } from './next-step-cache-instance'
 import { registerNativeApplicationMenu } from './native-application-menu'
 
 // An explicit instance profile is opt-in. It is applied before settings,
@@ -378,7 +379,7 @@ if (!gotTheLock) {
         win.once('closed', resolve)
         win.close()
       })))
-      const results = await Promise.allSettled([disposeAllTerminals(), remoteTerminalService.disposeAll(), closeSessionNextTurnQueue(), documentationServer.stop(), canvasBoardStore.flush()])
+      const results = await Promise.allSettled([disposeAllTerminals(), remoteTerminalService.disposeAll(), closeSessionNextTurnQueue(), documentationServer.stop(), canvasBoardStore.flush(), Promise.resolve(nextStepCacheStore.close())])
       for (const result of results) if (result.status === 'rejected') console.error('[shutdown] owned cleanup failed:', result.reason)
       disposeLsp()
       try { await engineHost.stop() }

@@ -114,7 +114,6 @@ const server = createServer((request, response) => { void (async () => {
       preview: row.content, createdAt: row.createdAt })), messages: rows, loadedTurnIds: users.map(row => row.id),
       revision: `${sessionId}-${rows.length}`, mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' })); return
   }
-  if (request.method === 'PUT' && /\/output-metrics$/u.test(path)) { response.end(envelope({})); return }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'d'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'direct-media-ui' }

@@ -171,6 +171,10 @@
 :root .work-artifacts-workspace .work-artifacts-workspace__toolbar .select .select__trigger:is(:hover, [aria-expanded='true']) { background: var(--bg-hover); }
 .work-artifacts-workspace__toolbar > span { margin-left: auto; color: var(--fg-muted); white-space: nowrap; }
 .work-artifacts-workspace__toolbar > .work-artifacts-workspace__mode { margin-left: 0; flex: 0 0 auto; color: var(--fg); font-weight: 600; }
+.work-artifacts-workspace__tabs { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 2px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-sidebar); }
+.work-artifacts-workspace__tab { padding: 3px var(--space-2); border: 0; border-radius: calc(var(--radius) - 1px); background: transparent; color: var(--fg-muted); font: inherit; line-height: 1.4; cursor: pointer; white-space: nowrap; }
+.work-artifacts-workspace__tab:hover:not([aria-pressed='true']) { background: var(--bg-hover); color: var(--fg); }
+.work-artifacts-workspace__tab[aria-pressed='true'] { background: var(--bg-surface); color: var(--fg-strong); font-weight: 600; }
 .work-artifacts-workspace__split { display: grid; flex: 1; grid-template-columns: clamp(208px, 29%, 264px) minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
 /* 宽窗仍是纵向文件列表；单轴增强按实际overflow生效，不能把纵向原生条一起隐藏。 */
 .work-artifacts-workspace__files { overflow-x: hidden; overflow-y: auto; scrollbar-width: auto; min-width: 0; min-height: 0; padding: var(--space-2); border-right: 1px solid var(--border); background: var(--bg-sidebar); }

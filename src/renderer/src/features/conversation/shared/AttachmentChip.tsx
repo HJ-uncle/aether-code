@@ -14,6 +14,7 @@ import { pastedTextLabel } from '@shared/pasted-text-label'
 import { AttachmentThumbnailStore, useSharedAttachmentThumbnail, isRetryableAttachmentThumbnailError,
   observeAttachmentThumbnailPriority } from './attachment-thumbnail-store'
 import type { ThumbnailPriority } from '@renderer/features/artifacts/thumbnail-priority-queue'
+import { isManagedAttachmentPath } from '@shared/attachments'
 
 const attachmentThumbnailStore = new AttachmentThumbnailStore({ cancel: cancelWorkspaceImageThumbnail })
 
@@ -32,17 +33,21 @@ export function peekAttachmentImageThumbnail(root: string | null, file: Pick<Cha
 export { isRetryableAttachmentThumbnailError }
 
 export function useAttachmentImageThumbnail(root: string | null, file: ChatAttachment, sessionId?: string,
-  priority: ThumbnailPriority | boolean | null = 'near'): { src: string | null; error?: string; loading: boolean; retry: () => void } {
+  priority: ThumbnailPriority | boolean | null = 'near', { allowLegacyProjectCopy = true } = {}): { src: string | null; error?: string; loading: boolean; retry: () => void } {
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const ready = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
   const enabled = isImageAttachment(file) && Boolean(root || sessionId) && (!sessionId || ready)
-  const key = attachmentThumbnailKey(source, root, file, sessionId)
-  const path = file.path, type = file.type
+  const path = file.path
+  const sessionKey = attachmentThumbnailKey(source, root, file, sessionId)
+  const key = sessionId && !allowLegacyProjectCopy ? `${sessionKey}:session-only` : sessionKey
   const request = useMemo(() => enabled ? {
     key, source,
     read: (requestId: string) => readWorkspaceImageThumbnail({ requestId, sessionId,
-      path: sessionId ? path : (resolveChatPath(path, root)?.filePath ?? path), workspaceRoot: root ?? undefined })
-  } : null, [enabled, key, source, sessionId, path, type, root])
+      path: sessionId ? path : (resolveChatPath(path, root)?.filePath ?? path),
+      ...(sessionId && allowLegacyProjectCopy
+        ? { localWorkspaceHint: isManagedAttachmentPath(path) ? root ?? undefined : undefined }
+        : { workspaceRoot: root ?? undefined }) })
+  } : null, [enabled, key, source, sessionId, path, root, allowLegacyProjectCopy])
   return useSharedAttachmentThumbnail(attachmentThumbnailStore, request,
     enabled ? (typeof priority === 'boolean' ? (priority ? 'near' : null) : priority) : null)
 }
@@ -93,7 +98,7 @@ export function AttachmentPreviewDialog({ root, preview, onClose, images = [], o
     if (isImage && initialSrc && !file.sourceImage && !file.sourceAttachment) return
     if (!root && !sessionId) return
     if (sessionId && !ready) return
-    const request = isImage ? readWorkspaceImageFile(sessionId, file.path, root)
+    const request = isImage ? readWorkspaceImageFile(sessionId, file.path, root, { allowLegacyProjectCopy: true })
       : sessionId ? readSessionFile(sessionId, file.path, root) : readFile(resolveChatPath(file.path, root)?.filePath ?? file.path)
     void request.then(result => {
       if (!active || source !== getEngineSource()) return
@@ -180,6 +185,7 @@ export function AttachmentChip({
   const chipRef = useRef<HTMLSpanElement>(null)
   const [priority, setPriority] = useState<ThumbnailPriority | null>(null)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const autoRetriedPathRef = useRef<string | null>(null)
   useEffect(() => {
     if (!isImage || !chipRef.current) return
     return observeAttachmentThumbnailPriority(chipRef.current, '240px', setPriority)
@@ -206,7 +212,17 @@ export function AttachmentChip({
               data-image-quality="thumbnail"
               draggable={false}
               decoding="async"
-              onError={() => setFailedSrc(src)}
+              onError={() => {
+                // A blob URL can be revoked during fast queue→message handoff;
+                // automatically request one fresh thumbnail before surfacing retry UI.
+                if (autoRetriedPathRef.current !== file.path) {
+                  autoRetriedPathRef.current = file.path
+                  setFailedSrc(null)
+                  retry()
+                  return
+                }
+                setFailedSrc(src)
+              }}
             />
           ) : (
             <Icon name="image" size={18} />

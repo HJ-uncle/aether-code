@@ -12,7 +12,10 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
-    "test": "npm run test:e2e",
+    "test": "node scripts/run-vitest.mjs run",
+    "test:watch": "node scripts/run-vitest.mjs",
+    "pretest:e2e:core": "npm run build",
+    "test:e2e:core": "playwright test --config e2e/config/playwright.config.ts e2e/inline-code-preview-ui.spec.ts e2e/work-inline-file-links-ui.spec.ts e2e/process-lifecycle-tree.spec.ts",
     "pretest:e2e": "npm run build",
     "test:e2e": "playwright test --config e2e/config/playwright.config.ts",
     "test:e2e:headed": "playwright test --config e2e/config/playwright.config.ts --headed",
@@ -90,6 +93,7 @@
     "react-dom": "^19.2.1",
     "typescript": "^5.9.3",
     "typescript-language-server": "^6.0.1",
-    "vite": "^7.2.6"
+    "vite": "^7.2.6",
+    "vitest": "^5.1.2"
   }
 }

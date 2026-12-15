@@ -142,7 +142,7 @@ export function createSessionNextTurnOwner(ports: SessionQueueOwnerPorts) {
       case 'enqueue': return dispatcher.enqueue(input.taskId, action.expectedRevision, action.operationId, action.id, action.submission)
       case 'edit-draft': return dispatcher.editDraft(input.taskId, action.expectedRevision, action.operationId, action.id, action.entryRevision, action.draft)
       case 'mutate':
-        if (!action.operation || !['remove', 'move', 'clear-pending', 'pause', 'resume'].includes(action.operation.kind)) throw new NextTurnQueueError('AUTHORITY', 'Only pending queue controls are allowed')
+        if (!action.operation || !['remove', 'discard-unknown', 'move', 'clear-pending', 'pause', 'resume'].includes(action.operation.kind)) throw new NextTurnQueueError('AUTHORITY', 'Only pending queue controls are allowed')
         return dispatcher.mutate(input.taskId, action.expectedRevision, action.operationId, action)
       case 'reconcile': return dispatcher.reconcile(input.taskId, action.retryIfAbsent === true)
       default: throw new NextTurnQueueError('INVALID', 'Unknown queue action')

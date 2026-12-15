@@ -40,7 +40,7 @@ import { isToolkitNameQuery, toolkitName, pluginToolkitIdentity } from '@shared/
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { agentMentionIcon } from './agent-mention-icon'
 import { acceptsComposerChange, COMPOSER_INPUT_LIMIT_MESSAGE } from './input-limits'
-import { getEngineSource, isEngineReady, isRemoteEngine, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
+import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
 import { formatAttachmentBytes, useAttachmentImageSrc } from './AttachmentChip'
 import { resolveFileIcon } from '../../explorer/file-icons'
 import { ATTACHMENT_DRAG_TYPE, attachmentMention, inlineAttachmentLabel, referencesAttachment, type AttachmentReference } from './attachment-references'
@@ -374,7 +374,6 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
     const imageScopeRef = useRef(imageScope)
     imageScopeRef.current = imageScope
     const imageSourcesRef = useRef(new Map<string, InlineAttachmentImage>())
-    const imageSessionId = !isRemoteEngine() && attachmentRoot ? undefined : attachmentSessionId
     const draftScopeRef = useRef(draftScope)
     draftScopeRef.current = draftScope
     const domDraftScopeRef = useRef(draftScope)
@@ -1553,7 +1552,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
         suppressContentEditableWarning
       />
       {attachmentReferences.filter(reference => reference.file.type.startsWith('image/')).map(reference =>
-        <AttachmentImageSource key={attachmentImageKey(reference)} reference={reference} root={attachmentRoot} sessionId={imageSessionId}
+        <AttachmentImageSource key={attachmentImageKey(reference)} reference={reference} root={attachmentRoot} sessionId={attachmentSessionId}
           scope={imageScope} onImage={updateAttachmentImage} />)}
       {chipMenu && menuMention ? <ContextMenu x={chipMenu.x} y={chipMenu.y} anchor={chipMenu.chip}
         items={menuItems} onClose={() => setChipMenu(null)} /> : null}

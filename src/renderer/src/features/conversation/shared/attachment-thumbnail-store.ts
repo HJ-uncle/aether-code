@@ -249,7 +249,9 @@ export async function readWithBoundedAttachmentThumbnailRetry<T>(read: () => Pro
   retryDelay = 1200): Promise<T> {
   try { return await read() } catch (error) {
     signal.throwIfAborted()
-    if (isAttachmentThumbnailAbort(error) || !isRetryableAttachmentThumbnailError(attachmentThumbnailErrorMessage(error))) throw error
+    // Caller is still mounted (signal not aborted), so an upstream/timeout AbortError
+    // is a transient interruption that deserves one bounded retry instead of stalling.
+    if (!isAttachmentThumbnailAbort(error) && !isRetryableAttachmentThumbnailError(attachmentThumbnailErrorMessage(error))) throw error
   }
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, retryDelay)
@@ -307,7 +309,7 @@ export function useSharedAttachmentThumbnail(store: AttachmentThumbnailStore, re
         held.current = { store, lease }
         setLoaded({ key: requestKey, attempt, src: lease.url })
       }, error => {
-        if (controller.signal.aborted || isAttachmentThumbnailAbort(error)) return
+        if (controller.signal.aborted) return
         setLoaded({ key: requestKey, attempt, error: attachmentThumbnailErrorMessage(error) })
       })
     }

@@ -16,9 +16,9 @@ import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'usage-duration-token', model = 'usage-duration-model', longModel = 'deepseek-v4.1-flash-1017-extended-preview', now = Date.now()
 const settled = 'work-usage-three-turns', live = 'work-usage-live-turn', long = 'work-usage-long-turn', unknown = 'work-usage-unknown', partial = 'work-usage-partial', withSubagent = 'work-usage-subagent-turn'
-const durationOnly = 'work-usage-duration-only', cacheOnly = 'work-usage-cache-only', waitOnly = 'work-usage-wait-only', empty = 'work-usage-empty'
+const durationOnly = 'work-usage-duration-only', cacheOnly = 'work-usage-cache-only', empty = 'work-usage-empty'
 const titles = new Map([[settled, '三个简短回合'], [live, '继续执行的会话'], [long, '超过三十分钟的会话'], [unknown, '缺少计时的历史'], [partial, '部分计时的历史'], [withSubagent, '含子代理与长模型名'],
-  [durationOnly, '只有耗时'], [cacheOnly, '只有缓存分项'], [waitOnly, '只有首次等待'], [empty, '无用量和计时']])
+  [durationOnly, '只有耗时'], [cacheOnly, '只有缓存分项'], [empty, '无用量和计时']])
 const prompts = ['你是谁', '项目需要生成 Excel 和文档、PPT', '你好']
 const histories = new Map<string, EngineHistoryRow[]>(), roots = new Map<string, RootRun[]>(), subagentRunsBySession = new Map<string, SubagentRunV1[]>()
 const errors: string[] = [], requests: string[] = []
@@ -28,14 +28,13 @@ const envelope = (data: unknown): string => JSON.stringify({ code: 200, message:
 const latestRun = (id: string): RootRun | undefined => roots.get(id)?.at(-1)
 
 function appendRun(id: string, index: number, start: number | undefined, finish: number | undefined, status: RootRun['status'],
-  overrides?: Pick<EngineHistoryRow, 'usage'> & Pick<RootRun, 'outputMetrics'>): void {
+  overrides?: Pick<EngineHistoryRow, 'usage'>): void {
   const at = start ?? now - 120_000
   const run: RootRun = { schemaVersion: 1, runId: `${id}-root-${index}`, sessionId: id,
     turnId: `${id}-turn-${index}`, userMessageId: `${id}-user-${index}`, assistantMessageId: `${id}-assistant-${index}`,
     seq: index, version: status === 'running' ? 1 : 2, status, modelId: model, pending: [],
     createdAt: at, updatedAt: finish ?? at, workspacePaths: ['/remote/usage-test'],
-    ...(start === undefined ? {} : { startedAt: start }), ...(finish === undefined ? {} : { finishedAt: finish }),
-    ...(overrides?.outputMetrics ? { outputMetrics: overrides.outputMetrics } : {}) }
+    ...(start === undefined ? {} : { startedAt: start }), ...(finish === undefined ? {} : { finishedAt: finish }) }
   roots.set(id, [...(roots.get(id) ?? []), run])
   const metadata = { rootRunId: run.runId }, conversationId = run.turnId
   const usage = overrides ? overrides.usage : {
@@ -70,9 +69,6 @@ function resetHistory(): void {
   appendRun(partial, 4, undefined, undefined, 'succeeded')
   appendRun(durationOnly, 1, now - 7000, now, 'succeeded', {})
   appendRun(cacheOnly, 1, undefined, undefined, 'succeeded', { usage: { cacheHitTokens: 1200 } })
-  appendRun(waitOnly, 1, undefined, undefined, 'succeeded', {
-    outputMetrics: { schemaVersion: 1, reporter: 'aether-renderer', firstOutputMs: 0, measuredAt: now }
-  })
   appendRun(empty, 1, undefined, undefined, 'succeeded', {})
   const start = now - 22_000, finish = now
   const subRunRoot: RootRun = {
@@ -198,6 +194,23 @@ const time = (owner = work()): Locator => meter(owner).locator('.usage-meter__ti
 const popover = (): Locator => page.getByRole('dialog', { name: '会话用量明细', exact: true })
 const detailRow = (label: string, owner: Locator = popover()): Locator => owner.locator('.usage-detail__row--interactive').filter({ has: page.getByText(label, { exact: true }) })
 const detailTip = (label: string): Locator => page.getByRole('tooltip', { name: `${label}用量详情`, exact: true })
+async function hoverUsageDetail(row: Locator, owner: Locator): Promise<void> {
+  // Reopened panels can appear under the previous pointer position. Enter the
+  // row afresh so this tests hover, not a transient browser mouse-boundary event.
+  await page.mouse.move(0, 0)
+  await expect(owner).toBeVisible()
+  await expect(row).toBeVisible()
+  // Popover entry animation briefly scales its rows. Wait for the layout to
+  // settle before asking Playwright to verify a stable pointer target.
+  await expect.poll(async () => {
+    const first = await row.boundingBox()
+    if (!first) return null
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    const second = await row.boundingBox()
+    return second ? JSON.stringify([first.x, first.y, first.width, first.height]) === JSON.stringify([second.x, second.y, second.width, second.height]) : false
+  }).toBe(true)
+  await row.hover()
+}
 
 async function detailGeometry(tip: Locator, owner: Locator = popover()) {
   const [detail, surface, viewport] = await Promise.all([
@@ -295,14 +308,28 @@ async function seed(): Promise<void> {
   await page.clock.setFixedTime(now)
   const tasks = [...titles].map(([id, title]) => ({ id, title, status: id === live ? 'running' : 'done', draft: '', mentions: [],
     createdAt: now - 7 * 3600_000, updatedAt: now, workspacePath: '/remote/usage-test', modelId: model, attachments: [], sources: [] }))
-  await page.evaluate(({ key, tasks, activeTaskId }) => {
+  await page.evaluate(async ({ key, tasks, activeTaskId }) => {
     window.dispatchEvent(new Event('blur'))
+    await new Promise<void>((resolve, reject) => {
+      const opening = indexedDB.open('aether-turn-output', 1)
+      opening.onupgradeneeded = () => { opening.result.createObjectStore('turns', { keyPath: ['source', 'sessionId', 'turnId'] }) }
+      opening.onerror = () => reject(opening.error)
+      opening.onsuccess = () => {
+        const db = opening.result
+        db.transaction('turns', 'readwrite').objectStore('turns').put({ source: 'legacy', sessionId: 'legacy', turnId: 'legacy', firstOutputMs: 900 })
+        db.close()
+        resolve()
+      }
+    })
     localStorage.setItem(key, JSON.stringify({ tasks, activeTaskId, homeSources: [] }))
     localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 56 }))
   }, { key: storageKey, tasks, activeTaskId: settled })
   await page.reload()
   await expect(work().getByRole('heading', { name: titles.get(settled)!, exact: true })).toBeVisible()
   await expect(meter().locator('.usage-meter__tokens')).toHaveText('22k')
+  await expect.poll(() => page.evaluate(async () =>
+    (await indexedDB.databases()).some(database => database.name === 'aether-turn-output')
+  )).toBe(false)
 }
 
 async function selectTask(id: string): Promise<void> {
@@ -430,30 +457,22 @@ test.describe.serial('会话累计执行用时', () => {
     const trigger = work().locator('.turn-usage__trigger')
     const fields = trigger.locator('.turn-usage__text > span')
     const dialog = page.getByRole('dialog', { name: '本次问答用量', exact: true })
-    const metric = (label: string): Locator => dialog.locator('.usage-detail__row')
-      .filter({ has: page.getByText(label, { exact: true }) }).locator('.usage-detail__value')
 
     await selectTask(durationOnly)
     await expect(fields).toHaveText(['7秒'])
     expect(await fields.evaluate(node => getComputedStyle(node, '::before').content)).toMatch(/^(none|normal)$/)
     await trigger.click()
     await expect(dialog.getByText('总 Token 未报告', { exact: true })).toBeVisible()
-    await expect(metric('首次 Token 等待')).toHaveText('—')
-    await expect(metric('平均 Token 速度')).toHaveText('—')
+    await expect(dialog.getByText('首次 Token 等待', { exact: true })).toHaveCount(0)
+    await expect(dialog.getByText('平均 Token 速度', { exact: true })).toHaveCount(0)
     await page.keyboard.press('Escape')
 
     await selectTask(cacheOnly)
     await expect(fields).toHaveText(['问答用量'])
     await trigger.click()
-    await detailRow('缓存命中', dialog).hover()
+    await hoverUsageDetail(detailRow('缓存命中', dialog), dialog)
     await expect(detailTip('缓存命中').locator('.usage-detail-tip__amount')).toHaveText('1,200 tokens')
     await page.keyboard.press('Escape')
-    await page.keyboard.press('Escape')
-
-    await selectTask(waitOnly)
-    await expect(fields).toHaveText(['问答用量'])
-    await trigger.click()
-    await expect(metric('首次 Token 等待')).toHaveText('0.00 秒')
     await page.keyboard.press('Escape')
 
     await selectTask(empty)
@@ -515,7 +534,7 @@ test.describe.serial('会话累计执行用时', () => {
       await trigger.click()
       const turn = page.getByRole('dialog', { name: '本次问答用量', exact: true })
       await expect(turn).toBeVisible()
-      await detailRow('累计输入 Prompt', turn).hover()
+      await hoverUsageDetail(detailRow('累计输入 Prompt', turn), turn)
       const tip = detailTip('累计输入 Prompt')
       await expect(tip).toBeVisible()
       const { detail, surface, viewport } = await detailGeometry(tip, turn)
@@ -530,11 +549,12 @@ test.describe.serial('会话累计执行用时', () => {
         BrowserWindow.getAllWindows()[0].setContentSize(size[0], size[1])
       }, original.content)
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(original.content[0])
-      // Resizing moves the trigger away from the pointer. A fresh hover tests
-      // the new layout without requiring an intentionally transient tooltip to stick.
+      // Resizing moves the trigger away from the pointer. Start outside the
+      // reopened panel so the same row receives a fresh pointer-enter event.
+      await page.mouse.move(0, 0)
       await trigger.click()
       await expect(turn).toBeVisible()
-      await detailRow('累计输入 Prompt', turn).hover()
+      await hoverUsageDetail(detailRow('累计输入 Prompt', turn), turn)
       await expect(tip).toBeVisible()
       await expectSideDetail(tip, turn, 'right')
       await readHoveredDetail(tip, turn)
@@ -631,7 +651,7 @@ test.describe.serial('会话累计执行用时', () => {
           expect(row.minHeight).toBeLessThanOrEqual(24)
         }
 
-        await subagentRow.hover()
+        await hoverUsageDetail(subagentRow, dialog)
         const tip = detailTip('子代理')
         await expect(tip).toBeVisible()
         await expect(tip.locator('.usage-detail-tip__amount')).toHaveText('20,000 tokens')

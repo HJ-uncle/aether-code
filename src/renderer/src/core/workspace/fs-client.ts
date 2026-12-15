@@ -343,9 +343,11 @@ function sessionFileContent(path: string, result: SessionContentResponse): FsFil
     truncated: result.truncated ?? (typeof result.originalLength === 'number' && result.originalLength > 500 * 1024) }
 }
 
-export async function readWorkspaceImageFile(sessionId: string | undefined, candidate: string, workspaceRoot?: string | null): Promise<FsFileContent & { bytes: ArrayBuffer }> {
+export async function readWorkspaceImageFile(sessionId: string | undefined, candidate: string, workspaceRoot?: string | null,
+  { allowLegacyProjectCopy = false } = {}): Promise<FsFileContent & { bytes: ArrayBuffer }> {
   const source = getEngineSource(), expectedEngine = getExpectedEngine()
-  const target = sessionId === undefined ? undefined : await sessionFileTarget(sessionId, { source, expectedEngine }, workspaceRoot)
+  const session = sessionId === undefined ? undefined : await readSessionWorkspaceContext(sessionId, { source, expectedEngine }, workspaceRoot)
+  const target = session && asSessionFileTarget({ source, expectedEngine }, session)
   const root = target?.root ?? workspaceRoot
   if (!root || (!target && expectedEngine.mode !== 'embedded')) throw new Error('图片没有关联工作区')
   const relatives = target ? sessionRelativePathsForHint(root, candidate, workspaceRoot) : [sessionRelativePath(root, candidate)]
@@ -353,7 +355,8 @@ export async function readWorkspaceImageFile(sessionId: string | undefined, cand
     if (target) assertSessionFileTarget(target)
     try {
       const raw = await bridge().engine.readWorkspaceAttachment({ purpose: 'image-preview', sessionId: target?.sessionId,
-        path: relative, workspaceRoot: root, bindingEpoch: target?.bindingEpoch, expectedEngine })
+        path: relative, workspaceRoot: root, bindingEpoch: target?.bindingEpoch,
+        localWorkspaceHint: target && allowLegacyProjectCopy && expectedEngine.mode === 'embedded' ? workspaceRoot ?? undefined : undefined, expectedEngine })
       if (target) assertSessionFileTarget(target)
       else if (source !== getEngineSource()) throw new Error('图片所属连接已变化，请重新打开')
       const bytes = raw.buffer instanceof ArrayBuffer && raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength

@@ -144,7 +144,7 @@ export function MenuBar(): JSX.Element {
   // second visual title bar or the Windows/Linux window controls on macOS.
   if (isMacPlatform()) return <header className="menu-bar mac-titlebar__native-host" ref={ref} />
   return <header className="menu-bar" ref={ref}>
-    <span className="menu-bar__brand"><img className="menu-bar__logo" src={brandIcon} alt="" draggable={false} /><span className="menu-bar__brand-name">Aether</span></span>
+    <span className="menu-bar__brand"><img className="menu-bar__logo" src={brandIcon} alt="" draggable={false} /></span>
     <div className="menu-bar__menus">{menus.map(menu => <div key={menu.label} className="menu-bar__menu">
       <button type="button" className={`menu-bar__trigger${open?.label === menu.label ? ' is-open' : ''}`} aria-haspopup="menu" aria-expanded={open?.label === menu.label}
         onClick={event => toggleMenu(event.currentTarget, menu.label)} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); toggleMenu(event.currentTarget, menu.label, true) } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); navigateTopMenu(event.currentTarget, event.key === 'ArrowLeft' ? -1 : 1) } }}

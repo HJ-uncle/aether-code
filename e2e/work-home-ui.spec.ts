@@ -138,15 +138,6 @@ const server = createServer((request, response) => { void (async () => {
   }
   const parsed: unknown = bytes.length ? JSON.parse(bytes.toString('utf8')) : {}, input = record(parsed) ? parsed : {}
   const current = latest(id), rows = histories.get(id) ?? []
-  const outputRun = path.match(/^\/api\/v1\/chat\/runs\/([^/]+)\/output-metrics$/)
-  if (outputRun && request.method === 'PUT') {
-    const runId = decodeURIComponent(outputRun[1]), previous = (runs.get(id) ?? []).find(run => run.runId === runId)
-    if (!previous || !record(input.metrics)) { response.writeHead(previous ? 400 : 404).end(envelope(null)); return }
-    const run: RootRun = { ...previous, outputMetrics: { schemaVersion: 1, reporter: 'aether-renderer', ...previous.outputMetrics,
-      ...input.metrics } as RootRun['outputMetrics'], version: previous.version + 1, updatedAt: Date.now() }
-    runs.set(id, (runs.get(id) ?? []).map(candidate => candidate.runId === runId ? run : candidate))
-    response.end(envelope({ run })); return
-  }
   if (path === '/api/v1/workspace/bind') {
     const owner = String(input.sessionId), workspace = String(input.workspaceRoot)
     bindingEvents.push({ sessionId: owner, workspaceRoot: workspace })
@@ -1027,7 +1018,7 @@ test.describe.serial('Work 首页', () => {
         admission: { predecessor } })
       expect(stripOriginalDeliveryGuidance(String(chats[1].message))).toBe(queued)
       expect(chats[1].mediaTurnOverrides).toEqual({ version: 1, video: { connectionId: videoConnectionId, resolution: '720p' } })
-      await expect(queue.getByText('已接纳，正在执行', { exact: true })).toBeVisible()
+      await expect(queue).toHaveCount(0)
       await expect(delivery).toHaveText('立即补充')
       await expect(conversation().getByRole('group', { name: '本轮媒体参数', exact: true }))
         .toContainText('本轮媒体参数只能用于新一轮')

@@ -1,26 +1,29 @@
-/** Embedded Electron regression: native clipboard images in an unsent Work home
- * must read the same local project that copyIntoWorkspace wrote;
- * home inline image/directory references open their real viewer and local files.
- * The mock engine resolves unbound sessions to a different real scratch root;
- * local filesystem IPC remains production code throughout this test.
+/** Embedded Electron regression: pasted and historical attachments resolve through
+ * the owning session, whether or not a local project is selected or bound.
+ * Actual project file/directory references still open local files.
  * Build first; run serially with --config e2e/config/playwright.work-local-attachment-preview.config.ts. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
+import { ATTACHMENTS_DIRECTORY } from '../src/shared/attachments'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'work-local-attachment-fixture', modelId = 'local-attachment-model'
 const homeId = 'work-home-692a5914-8bdb-4613-9801-051398088ede'
+const historyId = 'work-attachment-preview-history'
 const manifest = { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1 }
 interface StoredFile { path: string; name: string; type: string; size: number; attachmentId?: string }
 interface HomeState { homeSessionId: string; homeWorkspacePath: string | null; homeDraft: string; homeAttachments: StoredFile[]; homeMentions: Array<{ attachmentId?: string; displayText: string; source?: string; path?: string }> }
 interface ClipboardSnapshot { text: string; html: string; rtf: string; image: string | null }
 const errors: string[] = [], directories: Array<{ sessionId: string; root: string }> = []
 type FileRead = { sessionId: string; path: string; root: string }
-const contentReads: FileRead[] = [], infoReads: FileRead[] = [], downloads: FileRead[] = []
-const fileWrites: Array<{ sessionId: string; path: string; root: string }> = []
+const contentReads: FileRead[] = [], infoReads: FileRead[] = [], downloads: FileRead[] = [], thumbnails: FileRead[] = []
+const fileWrites: FileRead[] = []
 const missingReads: string[] = [], bindings = new Map<string, string>()
+let history: EngineHistoryRow[] = [], legacyHistory = false
+const bindingEpoch = (owner: string): string | undefined => owner === historyId && legacyHistory ? undefined : `local-preview-${owner}`
 let app: ElectronApplication | undefined, page: Page, fixture = '', project = '', savedClipboard: ClipboardSnapshot | undefined
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -70,41 +73,54 @@ const server = createServer((request, response) => { void (async () => {
     mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, Buffer.from(input.content, 'base64'))
     fileWrites.push({ sessionId: id, path: candidate, root: directory }); response.end(envelope({ path: target })); return
   }
-  if (path === '/api/v1/workspace/file/download') {
-    const directory = sessionRoot(owner), candidate = url.searchParams.get('path') ?? ''
-    if (request.method !== 'GET' || isAbsolute(candidate) || url.searchParams.get('expectedRoot') !== directory || url.searchParams.get('bindingEpoch') !== `local-preview-${owner}`) throw new Error('Original download did not pin the session binding')
-    downloads.push({ sessionId: owner, path: candidate, root: directory })
-    const data = readFileSync(inside(directory, candidate))
-    response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': data.length }).end(data); return
+  if (path === '/api/v1/workspace/file/download' || path === '/api/v1/workspace/file/thumbnail') {
+    const directory = sessionRoot(owner), candidate = url.searchParams.get('path') ?? '', epoch = bindingEpoch(owner)
+    const thumbnail = path.endsWith('/thumbnail')
+    if (request.method !== 'GET' || isAbsolute(candidate) || url.searchParams.get('expectedRoot') !== (epoch ? directory : null) ||
+        url.searchParams.get('bindingEpoch') !== (epoch ?? null)) throw new Error('Image read did not match the session binding')
+    const reads = thumbnail ? thumbnails : downloads
+    reads.push({ sessionId: owner, path: candidate, root: directory })
+    if (thumbnail && !epoch) {
+      response.writeHead(404).end(JSON.stringify({ statusCode: 404, error: 'Not Found', message: `Route GET:${path} not found` })); return
+    }
+    const target = inside(candidate.startsWith(`${ATTACHMENTS_DIRECTORY}/`) ? scratch(owner) : directory, candidate)
+    if (!existsSync(target)) { response.writeHead(404).end(JSON.stringify({ code: 40400, message: 'File not found' })); return }
+    const data = readFileSync(target)
+    response.writeHead(200, { 'content-type': thumbnail ? 'image/png' : 'application/octet-stream', 'content-length': data.length,
+      ...(thumbnail ? { 'x-image-width': data.readUInt32BE(16), 'x-image-height': data.readUInt32BE(20) } : {}) }).end(data); return
   }
   if (path === '/api/v1/workspace/file/content' || path === '/api/v1/workspace/file/info') {
-    const directory = sessionRoot(owner), candidate = url.searchParams.get('path') ?? '', target = inside(directory, candidate)
+    const directory = sessionRoot(owner), candidate = url.searchParams.get('path') ?? '', epoch = bindingEpoch(owner)
+    const target = inside(candidate.startsWith(`${ATTACHMENTS_DIRECTORY}/`) ? scratch(owner) : directory, candidate)
+    if (!epoch && (url.searchParams.has('expectedRoot') || url.searchParams.has('bindingEpoch'))) throw new Error('Legacy image read used unsupported binding fields')
     const reads = path.endsWith('/info') ? infoReads : contentReads
     reads.push({ sessionId: owner, path: candidate, root: directory })
-    if (!existsSync(target)) { missingReads.push(target); response.writeHead(404).end(JSON.stringify({ code: 404, message: 'File not found in session scratch', data: null })); return }
+    if (!existsSync(target)) { missingReads.push(target); response.writeHead(404).end(JSON.stringify({ code: 40400, message: 'File not found', data: null })); return }
     const data = readFileSync(target)
     response.end(envelope(path.endsWith('/info') ? { workspacePath: target, size: data.length, isDirectory: false }
-      : { content: data.toString('base64'), isBinary: true, totalSize: data.length, root: directory, bindingEpoch: `local-preview-${owner}` })); return
+      : { content: data.toString('base64'), isBinary: true, totalSize: data.length, root: directory, bindingEpoch: epoch })); return
   }
   if (path === '/api/v1/workspace/directory') {
-    // Never return project merely because the renderer hints at it. This is
-    // the distinction that the original remote-only preview tests omitted.
     const directory = sessionRoot(owner)
     directories.push({ sessionId: owner, root: directory })
-    response.end(envelope({ root: directory, entries: [], bindingEpoch: `local-preview-${owner}` })); return
+    response.end(envelope({ root: directory, entries: [], bindingEpoch: bindingEpoch(owner) })); return
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
   if (path === '/api/v1/chat/admission/receipt') { response.end(envelope({ protocolVersion: 1, status: 'absent', namespace: input.namespace, sessionId: input.sessionId, requestKey: input.requestKey })); return }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${path}`)
+  const rows = owner === historyId ? history : []
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { ...manifest, instanceId: 'local-attachment-preview' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '本地附件测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
-    : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: owner, source: 'persisted', eventId: null, finished: true, history: [], projection: [], runs: [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
+    : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: owner, source: 'persisted', eventId: null, finished: true, history: rows, projection: [], runs: [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
+    : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/chat/status' ? { running: false, finished: true, lastEventId: null }
     : path === '/api/v1/chat/runs' ? { runs: [] }
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'local-preview', sessionId: owner, namespace: { id: 'test', generation: 'one' },
       transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
-    : path === '/api/v1/conversation/display' ? { schemaVersion: 1, grouping: 'root', turns: [], messages: [], loadedTurnIds: [], revision: 'empty', mutationRevision: 'empty', backend: 'jsonl', completeness: 'complete' }
+    : path === '/api/v1/conversation/display' ? { schemaVersion: 1, grouping: 'root',
+      turns: rows.map(row => ({ userMessageId: row.id, conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })),
+      messages: rows, loadedTurnIds: rows.map(row => row.id), revision: `${owner}-${rows.length}`, mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' }
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
@@ -121,24 +137,24 @@ const thumbnail = (): Locator => work().locator('.attachment-strip .attach-chip_
 async function home(): Promise<HomeState> {
   return page.evaluate(() => { window.dispatchEvent(new Event('blur')); return JSON.parse(localStorage.getItem('aether.work.state.v1') ?? '{}') as HomeState })
 }
-async function writeClipboardImage(width: number, height: number, color: string): Promise<void> {
-  const dataUrl = await page.evaluate(({ width, height, color }) => {
+async function fixtureImage(width: number, height: number, color: string): Promise<string> {
+  return page.evaluate(({ width, height, color }) => {
     const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height
     const ctx = canvas.getContext('2d'); if (!ctx) throw new Error('Fixture canvas unavailable')
     ctx.fillStyle = color; ctx.fillRect(0, 0, width, height); ctx.fillStyle = '#ffffff'; ctx.fillRect(10, 10, 14, 14)
     return canvas.toDataURL('image/png')
   }, { width, height, color })
-  await app!.evaluate(({ clipboard, nativeImage }, src) => { clipboard.writeImage(nativeImage.createFromDataURL(src)) }, dataUrl)
 }
 async function nativePasteImage(width: number, height: number, color: string): Promise<void> {
-  await writeClipboardImage(width, height, color)
+  const dataUrl = await fixtureImage(width, height, color)
+  await app!.evaluate(({ clipboard, nativeImage }, src) => { clipboard.writeImage(nativeImage.createFromDataURL(src)) }, dataUrl)
   await composer().focus(); await page.keyboard.press('Control+V')
   await expect(thumbnail()).toHaveCount(1); await expect(thumbnail()).toHaveJSProperty('naturalWidth', width)
   await expect(thumbnail()).toHaveJSProperty('naturalHeight', height)
   await expect.poll(async () => (await home()).homeAttachments.length).toBe(1)
 }
-async function inspectPreview(width: number, height: number): Promise<void> {
-  await work().locator('.attachment-strip .attach-chip__image-btn').click()
+async function inspectPreview(width: number, height: number, button = work().locator('.attachment-strip .attach-chip__image-btn')): Promise<void> {
+  await button.click()
   const canvas = page.locator('.image-editor__canvas')
   await expect(canvas).toBeVisible(); await expect(canvas).toHaveJSProperty('width', width); await expect(canvas).toHaveJSProperty('height', height)
   await expect(page.locator('.image-editor').getByRole('button', { name: '复制图片', exact: true })).toBeEnabled()
@@ -254,55 +270,85 @@ http.createServer((req, res) => {
     }
   })
 
-  test('本地项目粘贴图片在缩略图、大图、@和刷新后可读，清除项目后只读会话沙箱', async ({}, info) => {
+  test('本地项目粘贴图片后，从会话读取缩略图、原图和 @ 引用，刷新仍可读', async ({}, info) => {
     const beforeSelection = await home()
     await work().getByRole('button', { name: `当前工作区：${project}`, exact: true }).click()
     const workspacePicker = page.getByRole('dialog', { name: '选择工作区', exact: true })
     await workspacePicker.getByRole('button', { name: `使用工作区：${project}`, exact: true }).click()
     await expect(workspacePicker).toHaveCount(0)
-    expect(await home()).toEqual(beforeSelection); expect(bindings.has(homeId)).toBe(false)
+    const afterSelection = await home()
+    expect(afterSelection).toMatchObject({ homeSessionId: beforeSelection.homeSessionId, homeWorkspacePath: beforeSelection.homeWorkspacePath,
+      homeDraft: beforeSelection.homeDraft, homeAttachments: beforeSelection.homeAttachments, homeMentions: beforeSelection.homeMentions })
+    expect(bindings.has(homeId)).toBe(false)
     await nativePasteImage(96, 64, '#cf4242')
-    const localState = await home(), localFile = localState.homeAttachments[0], localPath = inside(project, localFile.path)
-    expect(localState.homeSessionId).toBe(homeId); expect(localState.homeWorkspacePath).toBe(project)
-    expect(existsSync(localPath)).toBe(true); const localBytes = readFileSync(localPath)
-    expect([...localBytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10])
-    expect(localBytes.readUInt32BE(16)).toBe(96); expect(localBytes.readUInt32BE(20)).toBe(64)
-    expect(existsSync(inside(scratch(homeId), localFile.path))).toBe(false)
+    const draft = await home(), file = draft.homeAttachments[0], originalRoot = scratch(homeId)
+    const original = { sessionId: homeId, path: file.path, root: originalRoot }
+    expect(draft.homeSessionId).toBe(homeId); expect(draft.homeWorkspacePath).toBe(project)
+    expect(existsSync(inside(project, file.path))).toBe(false)
+    const originalBytes = readFileSync(inside(originalRoot, file.path))
+    expect([...originalBytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10])
+    expect(fileWrites).toEqual([original]); expect(thumbnails).toContainEqual(original)
     await inspectPreview(96, 64); await inspectPicker(96); await inspectInlinePreview(96, 64, [207, 66, 66, 255])
     await expect.poll(async () => (await home()).homeMentions.length).toBe(1)
     await page.reload(); await expect(thumbnail()).toHaveJSProperty('naturalWidth', 96)
     await expectInlineImage(composer(), 96)
-    expect((await home()).homeAttachments[0]).toEqual(localFile); await inspectPreview(96, 64); await inspectInlinePreview(96, 64, [207, 66, 66, 255])
-    expect([...infoReads, ...contentReads, ...downloads].filter(read => read.sessionId === homeId)).toEqual([])
-    expect(fileWrites).toEqual([]); expect(bindings.has(homeId)).toBe(false)
+    expect((await home()).homeAttachments[0]).toEqual(file)
+    await inspectPreview(96, 64); await inspectInlinePreview(96, 64, [207, 66, 66, 255])
+    expect(downloads).toContainEqual(original); expect(bindings.has(homeId)).toBe(false)
     const screenshot = info.outputPath('selected-local-project-restored.png'); await page.screenshot({ path: screenshot, animations: 'disabled' })
     await info.attach('本地项目图片刷新恢复', { path: screenshot, contentType: 'image/png' })
-    await work().getByRole('button', { name: `移除附件 ${localFile.name}`, exact: true }).click()
-    await expect(thumbnail()).toHaveCount(0); await expect(composer().locator('.mention-chip--attachment')).toHaveCount(0)
+
+    await composer().fill('保留图片，使用默认工作区')
+    await expect.poll(async () => (await home()).homeMentions.length).toBe(0)
     await work().getByRole('button', { name: '清除工作区选择，使用默认工作区', exact: true }).click()
     await expect.poll(async () => (await home()).homeWorkspacePath).toBeNull()
-    await nativePasteImage(72, 48, '#245fd8')
-    const scratchState = await home(), scratchSessionId = scratchState.homeSessionId, scratchFile = scratchState.homeAttachments[0], scratchPath = inside(scratch(scratchSessionId), scratchFile.path)
-    expect(scratchSessionId).toMatch(/^work-home-[a-f\d-]{36}$/i); expect(existsSync(scratchPath)).toBe(true)
-    const scratchBytes = readFileSync(scratchPath)
-    expect(scratchBytes.readUInt32BE(16)).toBe(72); expect(scratchBytes.readUInt32BE(20)).toBe(48)
-    expect(existsSync(inside(project, scratchFile.path))).toBe(false); expect(readFileSync(localPath).equals(localBytes)).toBe(true)
-    const beforeOriginal = contentReads.length, beforeDownloads = downloads.length
-    await inspectPreview(72, 48)
-    const scratchRead = { sessionId: scratchSessionId, path: scratchFile.path, root: scratch(scratchSessionId) }
-    expect(downloads.slice(beforeDownloads)).toEqual([scratchRead]); expect(contentReads).toHaveLength(beforeOriginal)
-    await inspectPicker(72)
-    expect(fileWrites).toEqual([scratchRead])
-    expect(directories.filter(item => item.sessionId === scratchSessionId).every(item => item.root === scratch(scratchSessionId))).toBe(true)
-    await page.reload(); await expect(thumbnail()).toHaveJSProperty('naturalWidth', 72); await expectInlineImage(composer(), 72); await inspectPreview(72, 48)
-    await inspectInlinePreview(72, 48, [36, 95, 216, 255])
-    expect((await home()).homeAttachments[0]).toEqual(scratchFile); expect(bindings.has(scratchSessionId)).toBe(false)
+    const migrated = await home(), migratedFile = migrated.homeAttachments[0], migratedRoot = scratch(migrated.homeSessionId)
+    expect(migratedFile.attachmentId).toBe(file.attachmentId)
+    expect(readFileSync(inside(migratedRoot, migratedFile.path))).toEqual(originalBytes)
+    expect(existsSync(inside(project, migratedFile.path))).toBe(false)
+    await page.reload(); await expect(thumbnail()).toHaveJSProperty('naturalWidth', 96)
+    await inspectPreview(96, 64)
+    expect(fileWrites).toEqual([original, { sessionId: migrated.homeSessionId, path: migratedFile.path, root: migratedRoot }])
+    expect(bindings.has(migrated.homeSessionId)).toBe(false)
+  })
+
+  test('历史图片按原会话恢复，旧版本地引擎也能打开原图', async () => {
+    const path = `${ATTACHMENTS_DIRECTORY}/restored.png`, width = 80, height = 56
+    const target = inside(scratch(historyId), path)
+    const bytes = Buffer.from((await fixtureImage(width, height, '#245fd8')).split(',')[1], 'base64')
+    mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, bytes)
+    const now = Date.now(), title = '历史图片恢复测试'
+    history = [{ id: 'preview-user', role: 'user', content: title, createdAt: now, conversationId: 'preview-turn',
+      metadata: { attachments: [{ name: path, displayName: 'restored.png', type: 'image/png', size: bytes.length, attachmentId: 'restored-photo' }] } }]
+    await page.evaluate(({ project, historyId, modelId, now, title }) => {
+      window.dispatchEvent(new Event('blur'))
+      const key = 'aether.work.state.v1', state = JSON.parse(localStorage.getItem(key) ?? '{}')
+      localStorage.setItem(key, JSON.stringify({ ...state, activeTaskId: historyId, tasks: [{ id: historyId, title, status: 'done',
+        draft: '', mentions: [], attachments: [], sources: [], workspacePath: project, createdAt: now, updatedAt: now, modelId }] }))
+    }, { project, historyId, modelId, now, title })
+    const button = work().locator('.work-message--user .work-message__attachments .attach-chip__image-btn')
+    const original = { sessionId: historyId, path, root: scratch(historyId) }
+    for (const legacy of [false, true]) {
+      legacyHistory = legacy
+      const beforeThumbs = thumbnails.length, beforeDownloads = downloads.length, beforeContent = contentReads.length
+      await page.reload()
+      await expect(button.locator('.attach-chip__thumb')).toHaveJSProperty('naturalWidth', width)
+      await expect(button.locator('.attach-chip__thumb')).toHaveJSProperty('naturalHeight', height)
+      await inspectPreview(width, height, button)
+      expect(thumbnails.slice(beforeThumbs)).toContainEqual(original)
+      if (legacy) {
+        expect(contentReads.slice(beforeContent)).toEqual([original, original]); expect(downloads).toHaveLength(beforeDownloads)
+      } else {
+        expect(downloads.slice(beforeDownloads)).toEqual([original]); expect(contentReads).toHaveLength(beforeContent)
+      }
+      expect(bindings.has(historyId)).toBe(false)
+    }
   })
 
   test('首页 @ 目录引用显示本地目录列表，可进入子目录、返回上级并打开真实文件', async ({}, info) => {
     await page.evaluate(({ project, homeId }) => {
       const state = JSON.parse(localStorage.getItem('aether.work.state.v1') ?? '{}')
-      localStorage.setItem('aether.work.state.v1', JSON.stringify({ ...state, homeWorkspacePath: project, homeSessionId: homeId,
+      localStorage.setItem('aether.work.state.v1', JSON.stringify({ ...state, activeTaskId: null, homeWorkspacePath: project, homeSessionId: homeId,
         homeDraft: '检查图标目录 ', homeMentions: [], homeAttachments: [], homeSources: [] }))
     }, { project, homeId })
     await page.reload(); await expect(composer()).toBeVisible()

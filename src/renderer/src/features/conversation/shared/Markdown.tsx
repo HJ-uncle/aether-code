@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { createContext, lazy, memo, Suspense, useContext, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Marked, type Token, type Tokens } from 'marked'
 import hljs from 'highlight.js'
 import { ContextMenu } from '@renderer/ui/ContextMenu'
@@ -10,6 +10,10 @@ import { classifyChatLink, type ChatFileContext } from './chat-link'
 import { IDLE_STREAM_REVEAL, revealText, tokenSources, useStreamReveal, type SourceRange, type StreamReveal } from './stream-reveal'
 import { ChatImage } from './ChatImage'
 import { openBrowser } from '@renderer/features/browser/browser-store'
+import { detectInlinePreviewKind, type InlinePreviewKind } from './inline-code-preview-utils'
+
+// Lazy-loaded so ordinary chats without SVG/HTML blocks pay zero bundle/parse cost.
+const LazyInlineCodePreview = lazy(() => import('./InlineCodePreview'))
 
 /** Nested Markdown links inherit their message's workspace instead of the active editor's. */
 const FileContext = createContext<ChatFileContext | undefined>(undefined)
@@ -248,7 +252,12 @@ function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: 
     case 'paragraph':
       return <p key={key}>{renderInline(token.tokens, key, source, reveal)}</p>
     case 'code':
-      return <CodeBlock key={key} token={token as Tokens.Code} source={source} reveal={reveal} deferHighlight={deferCodeHighlight} />
+      const codeToken = token as Tokens.Code
+      const previewKind = detectInlinePreviewKind(codeToken.lang, codeToken.text)
+      if (previewKind) {
+        return <InlinePreviewCodeBlock key={key} kind={previewKind} token={codeToken} deferHighlight={deferCodeHighlight} />
+      }
+      return <CodeBlock key={key} token={codeToken} source={source} reveal={reveal} deferHighlight={deferCodeHighlight} />
     case 'blockquote':
       return (
         <blockquote key={key}>
@@ -343,6 +352,16 @@ function renderHighlight(parts: HighlightPart[], prefix: string, source: SourceR
       ? revealText(part.text, key, source ? { start: source.start + part.offset, end: source.start + part.offset + part.text.length } : undefined, reveal)
       : <span key={key} className={part.className}>{renderHighlight(part.children, key, source, reveal)}</span>
   })
+}
+
+function InlinePreviewCodeBlock({ kind, token, deferHighlight = false }: { kind: InlinePreviewKind; token: Tokens.Code; deferHighlight?: boolean }): JSX.Element {
+  const readOnly = useContext(ReadOnly)
+  const streaming = deferHighlight && isUnclosedFencedCode(token.raw)
+  return (
+    <Suspense fallback={<div className="md-code"><pre className="md-code__pre"><code>{token.text}</code></pre></div>}>
+      <LazyInlineCodePreview kind={kind} code={token.text} streaming={streaming} readOnly={readOnly} />
+    </Suspense>
+  )
 }
 
 function CodeBlock({ token, source, reveal, deferHighlight = false }: { token: Tokens.Code; source?: SourceRange; reveal: StreamReveal; deferHighlight?: boolean }): JSX.Element {

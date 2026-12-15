@@ -11,7 +11,7 @@ import { MEDIA_TURN_CONNECTION_CHANGED, readMediaTurnOverrides, type MediaTurnFi
 import { MEDIA_TURN_DELEGATES, directMediaFromDraft, editMediaTurnDraft, mediaTurnDraftForHistory, mediaTurnDraftIssue, mediaTurnOverridesFromDraft, restoreMediaTurnDelegates, retainMediaTurnDelegates, retainMediaTurnPrimary, retainMediaTurnSlot, selectedMediaTurnModels, type MediaTurnDraft } from '@renderer/core/engine/media-turn-draft'
 import { readDirectMedia, type DirectMediaRequest } from '@shared/direct-media-contract'
 import { displayHistoryAttachments } from '@renderer/core/engine/chat-attachments'
-import { extractText, type EngineHistoryRow } from '@renderer/core/engine/chat-history'
+import { extractText, replayMessages, type EngineHistoryRow } from '@renderer/core/engine/chat-history'
 import type { ArchivePageAction } from '@renderer/core/engine/archive-pages'
 import { getModelState, refreshModels, useModels } from '@renderer/core/engine/model-store'
 import { INVALID_IMAGE_EDIT_BASE, directMediaSlotOf, imageFeatureUnavailable, isImageReferenceMime, requireImageEditBaseRoute, sameImageEditBase, type ImageEditBase, type ImageEngineFeature, type ImageRequestRequirement } from '@shared/model-kind'
@@ -22,7 +22,6 @@ import {
   composerMediaSelectionOf,
   resolveAudioTranscriptionDelegate,
   resolveComposerMediaCandidate,
-  resolveImageDelegate,
   type ComposerMediaDelegateSlot,
   type ComposerMediaSelections,
   type ComposerMediaSlotSelection
@@ -67,7 +66,7 @@ import { forgetSubagentPanelMemory } from '../collaboration/SubagentsPanel'
 import { forgetConversationViewCache } from '../conversation/ConversationView'
 import { patchSessionMeta, removeSessionMeta } from '../history/session-meta'
 import { removePendingSession } from '../history/pending-sessions'
-import { allowRoot, bindSessionWorkspace, copyIntoWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat } from '@renderer/core/workspace/fs-client'
+import { allowRoot, bindSessionWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat } from '@renderer/core/workspace/fs-client'
 import { createPastedTextFile, isSupportedFile } from '@renderer/features/conversation/shared/useAttachments'
 import { editableHistoryDraft, mentionToken, type Mention } from '@renderer/features/conversation/shared/mention-context'
 import { buildConversationLink } from '@shared/conversation-link'
@@ -76,7 +75,7 @@ import { appendSessionMentions, workspaceReferenceMentions } from '../conversati
 import { buildSessionAgentMessage } from '../agents/agent-collaboration'
 import { attachPublishedSources, draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, mergeSessionAttachments, publishedAttachmentSources, restoreImageEditBase, restoreSessionAttachments, sessionMessageAttachments } from '../composer/attachments'
 import { attachmentIdentity, reorderAttachments as orderAttachments } from '../conversation/shared/attachment-references'
-import { assertSessionNextTurnQueueIdle, queuedDraft, queuedTurnOutputRequests, readQueuedTurnOutputRequests, useSessionNextTurnQueue, visibleQueueEntries } from '../conversation/next-turn-queue'
+import { activeQueueEntries, assertSessionNextTurnQueueIdle, queuedDraft, useSessionNextTurnQueue } from '../conversation/next-turn-queue'
 import type { SessionQueueDraft } from '@shared/session-next-turn-api'
 import { ATTACHMENTS_DIRECTORY } from '@shared/attachments'
 import { loadSessionThinkingMode, saveSessionThinkingMode, type SessionThinkingMode } from '../conversation/shared/session-thinking-store'
@@ -93,6 +92,8 @@ import { continuationTarget, continuationObserved } from './task-restart'
 import { restoreMessageDraft } from '../conversation/shared/message-draft-merge'
 import { extractCompletedNextStepContext } from '../conversation/next-step-recommendations'
 import {
+  deleteNextStepRecommendations,
+  hydrateNextStepRecommendations,
   invalidateNextStepRecommendations,
   nextStepScopeKey,
   requestNextStepRecommendations
@@ -123,6 +124,8 @@ import {
   flushSessionDrafts,
   getSessionDraft,
   getSessionState,
+  isWorkspaceMention,
+  useSessionDraftHasWorkspaceMention,
   removeSessionTask,
   updateSessionDraft,
   updateSessionMediaTurnDraft,
@@ -264,9 +267,8 @@ async function verifyMaterialAttachmentsBeforeSend(
     const bytes = await window.aether.engine.readWorkspaceAttachment({
       sessionId,
       path: relativePath,
-      // Embedded scratch roots are owned by the engine rather than local allowed-roots,
-      // so omit workspaceRoot to read through the engine's epoch-checked download route.
-      ...(remote || !isDefaultWorkspace ? { workspaceRoot: verifiedRoot } : {}),
+      workspaceRoot: verifiedRoot,
+      ...(!remote && !isDefaultWorkspace ? { localWorkspaceHint: verifiedRoot } : {}),
       ...(bindingEpoch ? { bindingEpoch } : {}),
       expectedEngine: getExpectedEngine()
     })
@@ -404,11 +406,23 @@ async function persistScratchAttachment(
   return { path: relativePath, relativePath, size: data.byteLength }
 }
 
+/** Retired measurements have no remaining reader; discard only their dedicated database. */
+function discardRetiredTurnOutputCache(): void {
+  try {
+    const deletion = indexedDB.deleteDatabase('aether-turn-output')
+    deletion.onerror = () => console.warn('旧问答测量缓存清理失败，将不会再读取。', deletion.error)
+    deletion.onblocked = () => console.warn('旧问答测量缓存仍被旧页面占用，关闭旧页面后可再次清理。')
+  } catch (error) {
+    console.warn('当前环境不支持旧问答测量缓存清理，将不会再读取。', error)
+  }
+}
+
 /** Work owns its session IDs and drafts. Its transport selects the general
  * profile so task automation, Agent management, memory, MCP and skills are
  * available without widening Code's programming-only registry. */
 export function useSessionController() {
   const { settings, ready: engineReady } = useApp()
+  useEffect(discardRetiredTurnOutputCache, [])
   const source = getEngineStorageKey()
   const epoch = getEngineSource()
   const state = useSessionState(source)
@@ -422,9 +436,7 @@ export function useSessionController() {
   const activeTask = state.tasks.find((task) => task.id === state.activeTaskId) ?? null
   const activeId = activeTask?.id ?? null
   const nextTurnQueue = useSessionNextTurnQueue(activeId, epoch, engineReady)
-  const turnOutputRequests = useMemo(() => queuedTurnOutputRequests(nextTurnQueue.state), [nextTurnQueue.state])
-  const readTurnOutputRequests = useCallback((sessionId: string) => readQueuedTurnOutputRequests(sessionId, epoch), [epoch])
-  const chat = useChat({ commandOwner: 'work', turnOutputRequests, readTurnOutputRequests })
+  const chat = useChat({ commandOwner: 'work' })
   const selectedView = useMemo(() => ({ epoch, activeId }), [epoch, activeId])
   const selectedViewRef = useRef(selectedView)
   selectedViewRef.current = selectedView
@@ -590,6 +602,7 @@ export function useSessionController() {
   const retryToolkitSelection = useCallback(() => setToolkitSelectionAttempt(value => value + 1), [])
   const [draftFocusRequest, setDraftFocusRequest] = useState<{ source: string; taskId: string | null; token: number; collapseToEnd?: boolean } | null>(null)
   const observedRunningRecommendationsRef = useRef(new Set<string>())
+  const backgroundRecommendationAttemptedRef = useRef(new Map<string, string>())
   const messageActionRef = useRef<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
   const [messageAction, setMessageAction] = useState<{ source: string; taskId: string; action: SessionUserMessageAction } | null>(null)
   const sendIntentsRef = useRef(new Map<string, number>())
@@ -797,15 +810,18 @@ export function useSessionController() {
       const isDirectMediaMainModel = Boolean(frozenDirect)
       if (mediaTurnOverrides && !frozenDirect) {
         const imageChoice = queueModel !== undefined ? requiredModelKind === 'image' && queueModel : explicitImageModelId
-        if (mediaTurnOverrides.image && imageChoice !== mediaTurnOverrides.image.connectionId) throw new Error(MEDIA_TURN_CONNECTION_CHANGED)
+        const imageDelegateSel = composerMediaSelectionOf(taskMediaSelections, 'image')
+        const imageDelegateChoice = imageDelegateSel.kind === 'explicit' ? imageDelegateSel.connectionId : undefined
+        if (mediaTurnOverrides.image && imageChoice !== mediaTurnOverrides.image.connectionId && imageDelegateChoice !== mediaTurnOverrides.image.connectionId) {
+          throw new Error(MEDIA_TURN_CONNECTION_CHANGED)
+        }
         await requireMediaTurnOverrides(epoch)
       }
       const canDelegateMedia = !activeRun && !isImageMainModel && !isDirectMediaMainModel && canCallTools !== false
-      const imageCandidate = canDelegateMedia
-        ? resolveImageDelegate({ imageDelegates: settings.imageDelegates }, source, catalog.models) : undefined
       const sttCandidate = canDelegateMedia
         ? resolveAudioTranscriptionDelegate({ audioTranscriptionDelegates: settings.audioTranscriptionDelegates }, source, catalog.models) : undefined
       const mediaSettings = {
+        imageDelegates: settings.imageDelegates,
         videoDelegates: settings.videoDelegates,
         audioTtsDelegates: settings.audioTtsDelegates,
         audioMusicDelegates: settings.audioMusicDelegates
@@ -823,6 +839,7 @@ export function useSessionController() {
               isDirectMediaMainModel,
               canCallTools
             })
+      const imageCandidate = resolveSlotCandidate('image')
       const videoCandidate = resolveSlotCandidate('video')
       const ttsCandidate = resolveSlotCandidate('audio-tts')
       const musicCandidate = resolveSlotCandidate('audio-music')
@@ -850,7 +867,7 @@ export function useSessionController() {
         return undefined
       }
       const [delegate, videoDelegate, ttsDelegate, sttDelegate, musicDelegate] = await Promise.all([
-        imageCandidate ? canOfferImageDelegation(epoch).then(ok => ok ? imageCandidate : undefined) : Promise.resolve(undefined),
+        checkMediaCandidate('image', imageCandidate, canOfferImageDelegation),
         checkMediaCandidate('video', videoCandidate, canOfferVideoDelegation),
         checkMediaCandidate('audio-tts', ttsCandidate, canOfferAudioTtsDelegation),
         sttCandidate ? canOfferAudioTranscriptionDelegation(epoch).then(ok => ok ? sttCandidate : undefined) : Promise.resolve(undefined),
@@ -876,7 +893,7 @@ export function useSessionController() {
           thinkingMode: requestedThinkingMode(thinkingFor(task.id)),
           subagentModel: settings.subagentModelId || undefined,
           utilityModel: settings.utilityModelId || undefined,
-          agentId: task.agentId || undefined,
+          agentId: task.agentId ?? '',
           skills: sessionResourceSelection(task.resources, 'skills'),
           mcpServers: sessionResourceSelection(task.resources, 'mcpServers'),
           knowledgeBases: sessionResourceSelection(task.resources, 'knowledgeBases'),
@@ -1319,13 +1336,14 @@ export function useSessionController() {
   const previewReady = Boolean(chat.publishedRecovery?.source === epoch && chat.publishedRecovery.sessionId === activeId && chat.publishedRecovery.previewAvailable)
   const messages = restored || previewReady ? chat.messages : []
   const preparing = Boolean(activeId && pendingStart.current?.source === source && pendingStart.current.id === activeId)
-  const agentLocked = Boolean(activeTask && (activeTask.agentLocked || activeTask.status !== 'draft' || messages.length > 0 || preparing))
-  const workspaceLocked = agentLocked || Boolean(activeTask?.activity)
+  const workspaceLocked = Boolean(activeTask && (activeTask.agentLocked || activeTask.status !== 'draft' || messages.length > 0 || preparing || activeTask.activity))
+  const agentLocked = Boolean(activeTask && (activeTask.status === 'running' || chat.streaming || preparing))
   const workspaceSelectionBusy = Boolean(workspaceSelection && workspaceSelection.source === source && workspaceSelection.epoch === epoch)
+  const draftHasWorkspaceMention = useSessionDraftHasWorkspaceMention(source, activeId)
   const draftHasWorkspaceReferences = Boolean(
-    (activeTask?.attachments ?? state.homeAttachments).length ||
-    (activeTask?.sources ?? state.homeSources).length ||
-    getSessionDraft(source, activeId).mentions.some(mention => Boolean(mention.path))
+    // Draft attachments/sources now live in the engine's global per-session scratch workspace.
+    // Only explicit project file/dir/code mentions lock workspace switching.
+    draftHasWorkspaceMention
   )
   const workspaceSelectionReason = uploadCount > 0 ? '资料正在上传，完成后可切换工作区。'
     : activeTask && (workspaceLocked || hasSessionWork(activeTask.id)) ? '任务已开始，工作目录保持固定。'
@@ -1488,7 +1506,7 @@ export function useSessionController() {
     }
   }, [epoch, chat.messages, chat.streaming, chat.sessionModel, source, updateTask, isHistoryReady])
 
-  const hasQueuedNextTurns = visibleQueueEntries(nextTurnQueue.state).length > 0
+  const hasQueuedNextTurns = activeQueueEntries(nextTurnQueue.state).length > 0
   const launchingActive = Boolean(activeTask && pendingStart.current?.source === source && pendingStart.current.id === activeTask.id)
   useEffect(() => {
     if (!activeTask || activeTask.archived || !engineReady || !restored || !isHistoryReady(activeTask.id)) return
@@ -1497,11 +1515,16 @@ export function useSessionController() {
       pending.length > 0 || hasQueuedNextTurns || ['running', 'waiting'].includes(activeTask.status)
     if (busy) {
       observedRunningRecommendationsRef.current.add(scopeKey)
+      backgroundRecommendationAttemptedRef.current.delete(scopeKey)
       invalidateNextStepRecommendations(scopeKey, undefined, { resumePending: true })
       return
     }
     if (!settings.showNextStepRecommendations) return
-    if (!observedRunningRecommendationsRef.current.has(scopeKey)) return
+    if (!observedRunningRecommendationsRef.current.has(scopeKey)) {
+      const cachedContext = extractCompletedNextStepContext(messages, activeTask.id)
+      if (cachedContext) void hydrateNextStepRecommendations(scopeKey, cachedContext)
+      return
+    }
     const context = extractCompletedNextStepContext(messages, activeTask.id)
     if (!context) return
     void requestNextStepRecommendations(scopeKey, {
@@ -1530,6 +1553,76 @@ export function useSessionController() {
     messages,
     resolvedModelId,
     modelId,
+    agentIdentity.model,
+    canonicalModelId
+  ])
+
+  // 后台会话完成后立即预生成下一步建议，避免用户切回会话时才开始等待。
+  useEffect(() => {
+    if (!engineReady || !restored) return
+    const activeId = activeTask?.id
+    for (const task of state.tasks) {
+      if (task.id === activeId || task.archived) continue
+      const scopeKey = nextStepScopeKey(source, task.id, epoch)
+      if (['running', 'waiting'].includes(task.status)) {
+        observedRunningRecommendationsRef.current.add(scopeKey)
+        backgroundRecommendationAttemptedRef.current.delete(scopeKey)
+        invalidateNextStepRecommendations(scopeKey, undefined, { resumePending: true })
+        continue
+      }
+      if (!settings.showNextStepRecommendations) continue
+      if (task.status !== 'done') continue
+      if (!observedRunningRecommendationsRef.current.has(scopeKey)) continue
+      if (
+        stoppingTaskIdsRef.current.has(task.id) ||
+        deletingTaskKeysRef.current.has(`${source}\0${task.id}`) ||
+        (pendingStart.current?.source === source && pendingStart.current.id === task.id)
+      ) {
+        continue
+      }
+      const versionKey = `${task.activity?.runId ?? ''}:${task.activity?.version ?? ''}:${task.updatedAt}`
+      if (backgroundRecommendationAttemptedRef.current.get(scopeKey) === versionKey) continue
+      backgroundRecommendationAttemptedRef.current.set(scopeKey, versionKey)
+      const taskId = task.id
+      const sessionModel = canonicalModelId(task.modelId)
+      const defaultModel = canonicalModelId(settings.lastModelId || agentIdentity.model)
+      const utilityModel = settings.utilityModelId
+      void (async () => {
+        try {
+          const rows = await requestOrThrow<EngineHistoryRow[]>({
+            method: 'GET',
+            path: '/conversation/history',
+            query: { sessionId: taskId }
+          })
+          if (epoch !== getEngineSource() || !Array.isArray(rows)) return
+          const latestTask = getSessionState(source).tasks.find(item => item.id === taskId)
+          if (!latestTask || latestTask.archived || latestTask.status !== 'done') return
+          const context = extractCompletedNextStepContext(replayMessages(rows), taskId)
+          if (!context) return
+          await requestNextStepRecommendations(scopeKey, {
+            context,
+            utilityModel,
+            sessionModel,
+            defaultModel,
+            expectedEngine: getExpectedEngine()
+          })
+        } catch {
+          if (backgroundRecommendationAttemptedRef.current.get(scopeKey) === versionKey) {
+            backgroundRecommendationAttemptedRef.current.delete(scopeKey)
+          }
+        }
+      })()
+    }
+  }, [
+    state.tasks,
+    activeTask?.id,
+    engineReady,
+    restored,
+    source,
+    epoch,
+    settings.showNextStepRecommendations,
+    settings.utilityModelId,
+    settings.lastModelId,
     agentIdentity.model,
     canonicalModelId
   ])
@@ -1592,12 +1685,13 @@ export function useSessionController() {
         const isDirectMediaMainModel = Boolean(directMedia)
         const canCallTools = submissionReference?.model?.resolvedCapabilities?.toolCalling ?? submissionReference?.model?.capabilities?.toolCalling
         const mediaSettings = {
+          imageDelegates: settings.imageDelegates,
           videoDelegates: settings.videoDelegates,
           audioTtsDelegates: settings.audioTtsDelegates,
           audioMusicDelegates: settings.audioMusicDelegates
         }
         const explicitSlots: ComposerMediaDelegateSlot[] = []
-        for (const slot of ['video', 'audio-tts', 'audio-music'] as const) {
+        for (const slot of ['image', 'video', 'audio-tts', 'audio-music'] as const) {
           const candidate = resolveComposerMediaCandidate({
             slot,
             selection: composerMediaSelectionOf(homeMediaSelections, slot),
@@ -1958,11 +2052,11 @@ export function useSessionController() {
       if (wasActive && epoch === getEngineSource() && source === getEngineStorageKey()) {
         detachView({ sessionId: id, saveSnapshot: false })
       }
-      chat.turnOutputRecorder.deleteSession(source, id).catch(() => {})
       removeSessionTask(source, id)
       const deletedScope = nextStepScopeKey(source, id, epoch)
       observedRunningRecommendationsRef.current.delete(deletedScope)
-      invalidateNextStepRecommendations(deletedScope)
+      backgroundRecommendationAttemptedRef.current.delete(deletedScope)
+      deleteNextStepRecommendations(deletedScope)
       try { forgetCanvasBoard(localStorage, source, id, window.aether.canvasBoard) } catch { /* task deletion is authoritative; storage may be unavailable */ }
       forgetSessionTaskPreferences(id, source)
       if (submitted.current.get(id)?.source === source) submitted.current.delete(id)
@@ -2037,7 +2131,17 @@ export function useSessionController() {
     flushSessionDrafts(source)
     detachView({ sessionId: activeId ?? undefined, saveSnapshot: true })
     setError(null)
-    updateSessionState(source, (previous) => ({ ...previous, activeTaskId: null }))
+    updateSessionState(source, (previous) => {
+      const currentTask = previous.activeTaskId
+        ? previous.tasks.find((item) => item.id === previous.activeTaskId)
+        : undefined
+      return {
+        ...previous,
+        activeTaskId: null,
+        // Inherit the active session's agent when starting a new task from a conversation.
+        ...(currentTask ? { homeAgentId: currentTask.agentId ?? '' } : {})
+      }
+    })
   }, [activeId, detachView, source])
   const preparePluginTask = useCallback((): void => {
     assertEngineSource(epoch)
@@ -2160,7 +2264,7 @@ export function useSessionController() {
   const setAgent = useCallback(
     (agentId: string): boolean => {
       if (agentLocked || (activeId && pendingStart.current?.source === source && pendingStart.current.id === activeId)) return false
-      if (activeId) updateTask(activeId, { agentId: agentId || undefined })
+      if (activeId) updateTask(activeId, { agentId: agentId || '' })
       else updateSessionState(source, (previous) => ({ ...previous, homeAgentId: agentId }))
       return true
     },
@@ -2357,7 +2461,7 @@ export function useSessionController() {
     } catch (error) { setError(messageOf(error)) }
   }, [activeId, epoch, source, hasSessionWork, messages, restartPending, refillTurnDraft])
 
-  const userMessageAction = useCallback(async (taskId: string, messageId: string, action: SessionUserMessageAction): Promise<boolean> => {
+  const userMessageAction = useCallback(async (taskId: string, messageId: string, action: SessionUserMessageAction, options?: { onBeforeLocalRemove?: () => Promise<void> }): Promise<boolean> => {
     const current = (): boolean => selectedViewRef.current === selectedView && epoch === getEngineSource() && activeId === taskId && getSessionState(source).activeTaskId === taskId
     if (!current()) return false
     const message = messages.find(item => item.id === messageId && item.role === 'user')
@@ -2453,7 +2557,7 @@ export function useSessionController() {
           }
         })
       } else if (action === 'delete') {
-        await chat.deleteTurn(taskId, message, resetHistoryStatus)
+        await chat.deleteTurn(taskId, message, resetHistoryStatus, options?.onBeforeLocalRemove)
       } else {
         if (action === 'revert') { if (!await chat.revertFrom(taskId, message, resetHistoryStatus)) return false }
         else await chat.truncateFrom(taskId, message, resetHistoryStatus)
@@ -2719,7 +2823,12 @@ export function useSessionController() {
       if (latest.activeTaskId !== activeId || activeId && !task || (task ? task.workspacePath : latest.homeWorkspacePath) !== originalRoot
         || (!activeId && latest.homeSessionId !== originalSession)) throw new Error('当前工作区已变化，请重新选择。')
       if (uploadCountRef.current) throw new Error('资料正在上传，工作目录保持不变。')
-      if (draftHasWorkspaceReferences) throw new Error('移除草稿中的资料或文件引用后可切换工作区。')
+      const latestDraftHasWorkspaceReferences = Boolean(
+        // Draft attachments/sources now live in the engine's global per-session scratch workspace.
+        // Only explicit project file/dir/code mentions lock workspace switching.
+        getSessionDraft(source, activeId).mentions.some(isWorkspaceMention)
+      )
+      if (latestDraftHasWorkspaceReferences) throw new Error('移除草稿中的资料或文件引用后可切换工作区。')
       if (task && (task.agentLocked || task.activity || messages.length || task.status !== 'draft' || hasSessionWork(task.id) || workspaceSendRef.current.has(JSON.stringify([source, epoch, task.id])) ||
         pendingStart.current?.source === source && pendingStart.current.id === task.id)) throw new Error('任务已开始，工作目录保持固定。请新建任务以使用另一个目录。')
       if (task && !isHistoryReady(task.id)) throw new Error('正在读取会话，请稍后切换工作区。')
@@ -2756,11 +2865,11 @@ export function useSessionController() {
       destinationSession = !activeId && !hasFiles && originalSession && root !== null
         ? originalSession
         : (activeId ? 'work-transfer-' : 'work-home-') + crypto.randomUUID()
-      const previousContext = originalSession && (!activeId || remote && activeId || hasFiles && (remote || !originalRoot))
+      const previousContext = originalSession && (!activeId || remote || hasFiles)
         ? await sessionWorkspaceContext(originalSession) : undefined
       assertCurrent()
       previousBinding = previousContext?.root
-      const sourceRoot = previousContext?.root ?? originalRoot ?? ''
+      const sourceRoot = (!remote && originalRoot) || previousContext?.root || ''
       if (!remote && originalRoot && hasFiles) await allowRoot(originalRoot)
       let canonicalRoot = root
       if (!activeId && destinationSession === originalSession && (previousBinding || originalRoot)) rebound = true
@@ -2780,7 +2889,7 @@ export function useSessionController() {
         ? (destinationContext ?? await sessionWorkspaceContext(destinationSession)).root : '')
       assertCurrent()
       const plan = planSessionWorkspaceTransfer(originalDraft, originalAttachments, originalSources, sourceRoot, destinationRoot)
-      if (activeId && !root && !plan.files.length) {
+      if (activeId && !root && (!remote || !plan.files.length)) {
         // Listing a fresh scratch scope only resolves its path; binding needs
         // a real directory even when this draft has no file bytes to write.
         await requestOrThrow({ method: 'POST', path: '/workspace/folder/create',
@@ -2791,14 +2900,13 @@ export function useSessionController() {
       for (const file of plan.files) {
         assertCurrent()
         const data = await window.aether.engine.readWorkspaceAttachment({ sessionId: originalSession!, path: workspaceTransferRelativePath(sourceRoot, file.path),
-          ...(remote ? { workspaceRoot: sourceRoot } : originalRoot ? { workspaceRoot: originalRoot } : {}),
-          ...(previousContext?.epoch ? { bindingEpoch: previousContext.epoch } : {}), expectedEngine: getExpectedEngine() })
+          workspaceRoot: previousContext?.root, bindingEpoch: previousContext?.epoch,
+          ...(!remote && originalRoot ? { localWorkspaceHint: originalRoot } : {}), expectedEngine: getExpectedEngine() })
         assertCurrent()
         const result = remote ? await uploadAttachment({ requestId: crypto.randomUUID(), sessionId: destinationSession,
           ...(destinationContext ? { workspaceRoot: destinationContext.root, bindingEpoch: destinationContext.epoch } : {}),
           fileName: file.name, type: file.type, data })
-          : canonicalRoot ? await copyIntoWorkspace({ root: canonicalRoot, fileName: file.name, data })
-            : await persistScratchAttachment(destinationSession, file.name, file.type, data)
+          : await persistScratchAttachment(activeId ?? destinationSession, file.name, file.type, data)
         assertCurrent()
         // An active draft keeps its ID. The new relative receipt remains valid
         // after binding; the staging session's opaque upload token does not.
@@ -2936,9 +3044,7 @@ export function useSessionController() {
                   type: file.type || 'application/octet-stream',
                   data
                 })
-              : root
-                ? copyIntoWorkspace({ root, fileName: file.name, data })
-                : persistScratchAttachment(sessionId, file.name, file.type, data),
+              : persistScratchAttachment(sessionId, file.name, file.type, data),
             timeout
           ]).finally(() => clearTimeout(timer))
           assertEngineSource(epoch)
@@ -3142,7 +3248,7 @@ export function useSessionController() {
                   expectedRoot: scope.root,
                   ...(scope.bindingEpoch ? { bindingEpoch: scope.bindingEpoch } : {})
                 })
-              : copyIntoWorkspace({ root: scope.root, fileName: image.name, data }),
+              : persistScratchAttachment(taskId, image.name, image.mime, data),
           timeout
         ]).finally(() => clearTimeout(timer))
         assertCurrent()
@@ -3401,7 +3507,6 @@ export function useSessionController() {
     get draft() { return getSessionDraft(source, activeId).text },
     attachments: activeTask?.attachments ?? state.homeAttachments,
     messages,
-    turnOutputRecorder: chat.turnOutputRecorder,
     sources: activeTask?.sources ?? state.homeSources,
     workspacePath: activeWorkspacePath,
     agentId,

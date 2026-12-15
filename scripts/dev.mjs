@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { homedir } from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -82,6 +83,7 @@ export async function prepareDevEngine({ root = appRoot, env = process.env, run 
   writeFileSync(join(runtime, 'build-manifest.json'), JSON.stringify(after, null, 2) + '\n', { flag: 'wx' })
   writeFileSync(join(output, 'dev-runtime.json'), JSON.stringify({ sourceRoot: engineRoot, buildId: after.buildId, builtAt: new Date().toISOString() }, null, 2) + '\n', { flag: 'wx' })
   const environment = { AETHER_IDE_ENGINE_ENTRY: entryPath }
+  if (!env.AETHER_GLOBAL_DIR?.trim()) environment.AETHER_GLOBAL_DIR = join(homedir(), '.aether-dev')
   if (!env.SKILLS_ROOT && readdirSync(engineRoot, { withFileTypes: true }).some(entry => entry.name === 'SKILLs' && entry.isDirectory())) environment.SKILLS_ROOT = join(engineRoot, 'SKILLs')
   log(`[dev-engine] 独立引擎已就绪：${entryPath}\n[dev-engine] 本次运行固定使用这份快照。修改引擎后，请等任务结束，再重新运行 npm run dev。`)
   return { entryPath, manifest: after, source: 'built', environment }

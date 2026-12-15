@@ -60,9 +60,43 @@
   outline-offset: -2px;
 }
 
-.usage-detail__row--interactive .usage-detail__value {
-  min-width: 45px;
+.usage-detail__row--interactive .usage-detail__metrics {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-left: 8px;
+}
+
+.usage-detail__row--interactive .usage-detail__tokens {
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg);
   text-align: right;
+  white-space: nowrap;
+}
+
+.usage-detail__row--interactive.usage-detail__row--cache .usage-detail__tokens {
+  color: var(--usage-cache);
+}
+
+.usage-detail__row--interactive .usage-detail__value {
+  min-width: 46px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  color: var(--fg-muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+  text-align: right;
+}
+
+.usage-detail__row--interactive.usage-detail__row--cache .usage-detail__value {
+  background: color-mix(in srgb, var(--usage-cache) 10%, transparent);
+  color: var(--usage-cache);
 }
 
 .usage-detail-tip {

@@ -388,6 +388,13 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
 
   useEffect(() => {
     if (!active || !ready || !target || !scope || !revealRequest || revealRequest.scope !== requestKey || handledReveal.current === revealRequest) return
+    // Files opened from outside the bound workspace (e.g. sibling repos) cannot
+    // be revealed in this tree; skip quietly instead of flashing an error banner.
+    if (/^(?:[A-Za-z]:|\/)/.test(revealRequest.path) && !paths.contains(target.root, revealRequest.path)) {
+      handledReveal.current = revealRequest
+      onDidReveal?.(revealRequest)
+      return
+    }
     let cancelled = false
     const requestGeneration = generation.current
     const current = (): boolean => !cancelled && requestKeyRef.current === requestKey && generation.current === requestGeneration && revealRef.current === revealRequest
@@ -412,7 +419,8 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
         filter: rowsRef.current.some(row => pathKey(row.entry.path) === pathKey(result.path)) ? latest.filter : '' })
     })().catch(reason => {
       if (current()) {
-        setError(reason instanceof Error ? reason.message : String(reason))
+        const message = reason instanceof Error ? reason.message : String(reason)
+        if (!message.includes('文件不属于当前任务工作区')) setError(message)
         onDidReveal?.(revealRequest)
       }
     })

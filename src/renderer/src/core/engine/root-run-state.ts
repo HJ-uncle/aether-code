@@ -2,16 +2,16 @@ import { normalizeImageBatch, normalizeRootRunActivity, normalizeRootRunCompacti
 import type { ChatMessage } from './useChat'
 import { normalizeRunPending } from './pending'
 import { mergeContinuationAssistantSegments } from './chat-timeline'
-import { normalizeTurnOutputMetrics } from '@shared/turn-output'
 
 const statuses: RootRunStatus[] = ['running', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted']
 export function normalizeRootRun(raw: unknown): RootRun | undefined {
   if (!raw || typeof raw !== 'object') return undefined
-  const run = raw as RootRun
+  const run = raw as RootRun & { outputMetrics?: unknown }
   if (run.schemaVersion !== 1 || !run.runId || !run.sessionId || !run.turnId || !run.userMessageId ||
     !statuses.includes(run.status) || !Number.isInteger(run.version) || !Array.isArray(run.pending)) return undefined
-  return { ...run, imageBatch: normalizeImageBatch(run.imageBatch, run.status), requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
-    outputMetrics: normalizeTurnOutputMetrics(run.outputMetrics),
+  // Older engines may still return the retired output-measurement field; never let it back into live state.
+  const { outputMetrics: _retiredOutputMetrics, ...current } = run
+  return { ...current, imageBatch: normalizeImageBatch(run.imageBatch, run.status), requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
     deferredToolCallIds: Array.isArray(run.deferredToolCallIds) && run.deferredToolCallIds.every(id => typeof id === 'string') ? [...run.deferredToolCallIds] : undefined,
     activity: run.status === 'running' ? normalizeRootRunActivity(run.activity) : undefined }
 }

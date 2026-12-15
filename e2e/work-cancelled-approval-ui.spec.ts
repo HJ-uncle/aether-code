@@ -147,9 +147,6 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path.endsWith('/messages') && request.method === 'POST') throw new Error('No immediate supplement is authorized by this regression')
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
-  if (/^\/api\/v1\/chat\/runs\/[^/]+\/output-metrics$/.test(path) && request.method === 'PUT') {
-    response.end(envelope({ run: current })); return
-  }
   if (path === '/api/v1/conversation/display') {
     const rows = current?.sessionId === sessionId ? history : []
     const users = rows.flatMap((row, index) => row.role === 'user' ? [{ row, index }] : [])

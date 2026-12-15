@@ -6,6 +6,10 @@
     "src/preload/**/*",
     "src/shared/**/*"
   ],
+  "exclude": [
+    "src/**/__tests__/**",
+    "src/**/*.test.ts"
+  ],
   "compilerOptions": {
     "tsBuildInfoFile": "./.e2e-tmp/typescript/node.tsbuildinfo",
     "types": ["electron-vite/node"],

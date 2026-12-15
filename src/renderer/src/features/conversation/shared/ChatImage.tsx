@@ -48,7 +48,7 @@ export function ChatImage({ href, alt, title, context }: {
     size: 0
   }), [target, href, label])
   const thumbnail = useAttachmentImageThumbnail(workspaceRoot ?? null, thumbnailFile, sessionId,
-    useThumbnail && current ? (expanded ? 'visible' : priority) : null)
+    useThumbnail && current ? (expanded ? 'visible' : priority) : null, { allowLegacyProjectCopy: false })
 
   // Non-thumbnail formats retain their original-only path; scrolling away drops
   // the URL and its element reference just like the shared thumbnail store.

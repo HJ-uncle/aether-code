@@ -17,6 +17,7 @@ import {
   reduceSubagentEvent,
   reduceSubagentRun,
   isRecoverableSubagentSnapshotConflict,
+  canReconcileAuthoritativeSnapshot,
   subagentResidentBytes,
   toSubagentView,
   SUBAGENT_CACHE_MAX_BYTES,
@@ -373,7 +374,9 @@ async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'mo
       // directory commit.  Other conflicts remain hard failures.
       return isRecoverableSubagentSnapshotConflict(previous, run, update)
         ? { status: 'verified-duplicate' as const, run: previous }
-        : update
+        : canReconcileAuthoritativeSnapshot(previous, run, update, { allowReplaceComplete: false })
+          ? reduceSubagentRun(undefined, run)
+          : update
     })
     if (updates.some(update => update.status === 'invalid' || update.status === 'gap'))
       throw new Error('子代理列表状态或序列冲突，请更新列表后重试')
@@ -639,10 +642,15 @@ export async function refreshSubagentRun(runId: string, expectedScope?: Subagent
         !ref && versionAtStart !== discoveryVersions.get(scope.identity.parentSessionId))) return
       if (runGenerations.has(runId) && latest?.generation !== runGenerations.get(runId)) removeCachedRun(runId)
       const previous = runs.get(runId)
-      const result = ingestSubagentRunResult(run)
+      let result = ingestSubagentRunResult(run)
       if ((result.status === 'invalid' || result.status === 'gap') &&
-        !isRecoverableSubagentSnapshotConflict(previous, run, result))
-        throw new Error('子代理状态或序列冲突，请更新列表后重试')
+        !isRecoverableSubagentSnapshotConflict(previous, run, result)) {
+        if (canReconcileAuthoritativeSnapshot(previous, run, result, { allowReplaceComplete: true })) {
+          result = commit(reduceSubagentRun(undefined, run))
+        }
+        if (result.status === 'invalid' || result.status === 'gap')
+          throw new Error('子代理状态或序列冲突，请更新列表后重试')
+      }
       if (runs.has(runId)) runGenerations.set(runId, latest?.generation)
       if (ref && latest) publishDiscovery(scope.identity.parentSessionId, { ...getSubagentDiscovery(scope.identity.parentSessionId),
         state: acknowledgeSubagentDiscoveryRef(latest, runId, ref.revision) })

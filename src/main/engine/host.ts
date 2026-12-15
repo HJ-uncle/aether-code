@@ -56,8 +56,12 @@ import type { NativeBrowserHostTransport } from '../browser/native-host-manager'
 const PREFERRED_PORT = 12323
 const STARTUP_TIMEOUT_MS = 60_000
 const HEALTH_INTERVAL_MS = 5_000
-const HEALTH_TIMEOUT_MS = 3_000
-const HEALTH_FAILURE_THRESHOLD = 3
+/** Local embedded engines share host CPU/disk with builds; tolerate transient stalls. */
+const EMBEDDED_HEALTH_TIMEOUT_MS = 10_000
+const EMBEDDED_HEALTH_FAILURE_THRESHOLD = 6
+const REMOTE_HEALTH_TIMEOUT_MS = 3_000
+const REMOTE_HEALTH_FAILURE_THRESHOLD = 3
+
 /** Remote links should survive short network flaps and service restarts. */
 const REMOTE_RECONNECT_INITIAL_MS = 1_000
 const REMOTE_RECONNECT_MAX_MS = 30_000
@@ -122,8 +126,8 @@ export class EngineHost extends EventEmitter {
       lastLatencyMs: this.healthLastLatencyMs,
       consecutiveFailures: this.healthFailures,
       checkIntervalMs: HEALTH_INTERVAL_MS,
-      failureThreshold: HEALTH_FAILURE_THRESHOLD,
-      timeoutMs: HEALTH_TIMEOUT_MS,
+      failureThreshold: this.snapshot.mode === 'embedded' ? EMBEDDED_HEALTH_FAILURE_THRESHOLD : REMOTE_HEALTH_FAILURE_THRESHOLD,
+      timeoutMs: this.snapshot.mode === 'embedded' ? EMBEDDED_HEALTH_TIMEOUT_MS : REMOTE_HEALTH_TIMEOUT_MS,
       checking: (this.snapshot.phase === 'ready' || this.snapshot.phase === 'error') && this.healthCheckOwner === this.transportController
     }
   }
@@ -707,7 +711,8 @@ export class EngineHost extends EventEmitter {
     let endpoint: 'health' | 'meta' = 'health'
     let recordProbe = false
     try {
-      const signal = AbortSignal.any([transport.signal, AbortSignal.timeout(HEALTH_TIMEOUT_MS)])
+      const timeoutMs = snapshot.mode === 'embedded' ? EMBEDDED_HEALTH_TIMEOUT_MS : REMOTE_HEALTH_TIMEOUT_MS
+      const signal = AbortSignal.any([transport.signal, AbortSignal.timeout(timeoutMs)])
       const health = await fetch(`${baseUrl}/health`, { signal, redirect: 'error' })
       if (!health.ok) throw new Error(`HTTP ${health.status}`)
       assertEngineHealth(await health.json())
@@ -732,7 +737,9 @@ export class EngineHost extends EventEmitter {
           })
         }
         if (this.snapshot.phase === 'error' && this.snapshot.baseUrl === baseUrl && this.snapshot.mode === 'embedded') {
-          this.patch({ phase: 'ready', error: null })
+          this.patch({ phase: 'ready', error: null, connectionIssue: null })
+        } else if (this.snapshot.connectionIssue && this.snapshot.mode === 'embedded') {
+          this.patch({ connectionIssue: null })
         }
       }
     } catch (error) {
@@ -758,7 +765,8 @@ export class EngineHost extends EventEmitter {
         instanceId: snapshot.instanceId ?? undefined
       })
       logger.warn(`[engine-health] ${endpoint} 检查失败（第 ${failureCount} 次，${Math.round(this.healthLastLatencyMs)}ms）：${reason.slice(0, 256)}`)
-      if (failureCount >= HEALTH_FAILURE_THRESHOLD) {
+      const failureThreshold = snapshot.mode === 'embedded' ? EMBEDDED_HEALTH_FAILURE_THRESHOLD : REMOTE_HEALTH_FAILURE_THRESHOLD
+      if (failureCount >= failureThreshold) {
         if (this.snapshot.mode === 'remote') {
           this.scheduleRemoteReconnect(
             `远端引擎失去响应或已重启（连续 ${this.healthFailures} 次检查失败）`
@@ -768,10 +776,19 @@ export class EngineHost extends EventEmitter {
           // event loop can miss several probes without the process being dead;
           // clearing them here turned a transient stall into a permanent error
           // until the user manually restarted the engine.
-          this.patch({
-            phase: 'error',
-            error: `引擎暂时失去响应（连续 ${this.healthFailures} 次检查失败），正在自动恢复`
-          })
+          const processAlive = Boolean(
+            this.handle
+            && !this.handle.lifecycle.observation().exitObserved
+            && !this.handle.lifecycle.observation().closeObserved
+          )
+          if (processAlive) {
+            logger.warn(`[engine-health] 本机引擎响应较慢（连续 ${this.healthFailures} 次探活超时），进程仍在运行，保持就绪态`)
+          } else {
+            this.patch({
+              phase: 'error',
+              error: `引擎暂时失去响应（连续 ${this.healthFailures} 次检查失败），正在自动恢复`
+            })
+          }
         }
       }
     } finally {

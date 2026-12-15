@@ -210,6 +210,52 @@ test('本地素材只读所选项目；原件和队列内副本分开，附件�
   } finally { gateway.close() }
 })
 
+test('本地队列从原会话暂存区冻结图片；拒绝过期绑定和缺失的普通项目文件', async ({}, info) => {
+  const localRoot = info.outputPath('project')
+  await mkdir(localRoot, { recursive: true })
+  const local = { ...scope, source: { mode: 'embedded' as const, endpoint: '', accountId: null } }
+  const original = upload('session-fallback')
+  let root = localRoot, epoch = 'local-v1', rebindOnRead = false, directoryReads = 0, downloads = 0
+  const signal = new AbortController().signal
+  const gateway = new Gateway({ snapshot: () => ({ mode: 'embedded', baseUrl: 'http://127.0.0.1:1000', phase: 'ready', instanceId: 'local' }),
+    allowed: (name: string) => name, signal: () => signal, headers: async () => ({}),
+    fetch: async (input: string) => {
+      const url = new URL(input)
+      expect(url.pathname).toBe('/api/v1/workspace/file/download')
+      expect(Object.fromEntries(url.searchParams)).toEqual({ sessionId: local.taskId, path: original.path, expectedRoot: localRoot, bindingEpoch: epoch })
+      downloads++
+      if (rebindOnRead) epoch = 'local-v2'
+      return new Response(Uint8Array.from(png))
+    },
+    request: async ({ path, query }: { path: string; query?: Record<string, string> }) => {
+      if (path === '/chat/admission/context') return { ok: true, data: { protocolVersion: 1, sessionId: local.taskId, tenantId: local.tenantId,
+        namespace: local.namespace, predecessor, root: { ...predecessor, status: 'succeeded', workspacePaths: [localRoot] },
+        transport: { runLifetime: 'durable', toolProfile: 'general', subagentProtocol: 2 } } }
+      if (path === '/workspace/directory') {
+        expect(query).toEqual({ sessionId: local.taskId, path: '.' }); directoryReads++
+        return { ok: true, data: { root, bindingEpoch: epoch } }
+      }
+      throw new Error(path)
+    } })
+  try {
+    await expect(gateway.envelope(local, submission([{ ...original, path: 'missing.png' }]))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect({ directoryReads, downloads }).toEqual({ directoryReads: 0, downloads: 0 })
+    const [staged] = (await gateway.envelope(local, submission([original]))).attachments
+    expect(staged).toMatchObject({ kind: 'local-workspace', scope: local, sha256, attachmentId: original.attachmentId })
+    expect(staged.path).toMatch(/^\.ae\/attachments\/next-turn-.*\.png$/)
+    await expect(readFile(join(localRoot, staged.path))).resolves.toEqual(png)
+    await expect(readFile(join(localRoot, original.path))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(downloads).toBe(1)
+
+    root = info.outputPath('other-project')
+    await expect(gateway.envelope(local, submission([original]))).rejects.toThrow(/工作区或绑定版本/)
+    expect(downloads).toBe(1)
+    root = localRoot; rebindOnRead = true
+    await expect(gateway.envelope(local, submission([original]))).rejects.toThrow(/工作区或绑定版本/)
+    expect(downloads).toBe(2)
+  } finally { gateway.close() }
+})
+
 test('日记保留封闭字段白名单、容量及原作用域检查；素材不能冒充另一逻辑附件', () => {
   const photo = receipt('a', material('a', '阿青'))
   const check = (file: unknown) => assertQueueEnvelope({ ...envelope([]), attachments: [file] }, scope)

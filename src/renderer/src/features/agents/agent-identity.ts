@@ -62,7 +62,7 @@ export function useSessionAgentIdentity(
       alive = false
     }
   }, [id, ready, source, revision])
-  if (!id) return { name: '默认助手', model: '', loading: false, error: null }
+  if (!id) return { name: 'Aether Work', model: '', loading: false, error: null }
   const current = identity?.source === source && identity.id === id ? identity : null
   return {
     name: current?.name ?? '',

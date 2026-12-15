@@ -16,7 +16,7 @@ import { engineTargetError, subagentProtocolHeaders } from './engine/protocol'
 import { prepareRemoteChatBody } from './engine/remote-workspace'
 import { verifyChatImageEditBase } from './engine/read-workspace-attachment'
 import { assertAllowed } from './fs/file-service'
-import { ATTACHMENTS_DIRECTORY } from '../shared/attachments'
+import { ATTACHMENTS_DIRECTORY, isManagedAttachmentPath } from '../shared/attachments'
 import { buildAgentMentionMessage } from '../renderer/src/features/conversation/shared/agent-references'
 import { collaboratorIdentity } from '../shared/builtin-agents'
 import { canonicalAdmissionJson, parseAdmissionContext, parseExactAdmission, parseExactContinuation, isFrozenContinuation, QueueDispatchNotSentError, type AdmissionContext } from './next-turn-admission-protocol'
@@ -183,25 +183,41 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       throw new NextTurnQueueError('SCOPE', '任务的素材工作区或绑定版本已变化，请重新选择素材。')
     return { expectedRoot: directory.root, bindingEpoch: directory.bindingEpoch }
   }
-  private async fileBytes(scope: NextTurnQueueScope, path: string, maximum: number, paths?: string[], binding?: QueueWorkspaceBinding): Promise<Buffer> {
+  private async fileBytes(scope: NextTurnQueueScope, path: string, maximum: number, paths?: string[], binding?: QueueWorkspaceBinding, allowSessionUpload = false): Promise<Buffer> {
     const { facts, context } = await this.scoped(scope), roots = paths ?? context.root?.workspacePaths ?? [], root = roots[0]
+    let localUploadBinding: QueueWorkspaceBinding | undefined
     if (scope.source.mode === 'embedded' && root) {
       const localPath = isAbsolute(path) ? path : join(root, relativeFile(path))
-      const safePath = await fs.realpath(this.port.allowed(localPath))
-      let inside = false
-      for (const candidate of roots) {
-        const safeRoot = await fs.realpath(this.port.allowed(candidate)), rel = relative(safeRoot, safePath)
-        if (rel && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep) && resolve(safeRoot, rel) === safePath) { inside = true; break }
+      const safePath = await fs.realpath(this.port.allowed(localPath)).catch((error: unknown) => {
+        if (allowSessionUpload && isManagedAttachmentPath(path) && (error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+        throw error
+      })
+      if (safePath) {
+        let inside = false
+        for (const candidate of roots) {
+          const safeRoot = await fs.realpath(this.port.allowed(candidate)), rel = relative(safeRoot, safePath)
+          if (rel && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep) && resolve(safeRoot, rel) === safePath) { inside = true; break }
+        }
+        if (!inside) fail('附件不属于任务的固定工作区')
+        const handle = await fs.open(safePath, 'r')
+        try {
+          const stat = await handle.stat()
+          if (!stat.isFile() || stat.size > maximum) fail('附件不存在、不是普通文件或超过容量限制')
+          const bytes = await handle.readFile()
+          if (bytes.length > maximum) fail('附件超过容量限制')
+          this.assertFacts(facts); return bytes
+        } finally { await handle.close() }
       }
-      if (!inside) fail('附件不属于任务的固定工作区')
-      const handle = await fs.open(safePath, 'r')
-      try {
-        const stat = await handle.stat()
-        if (!stat.isFile() || stat.size > maximum) fail('附件不存在、不是普通文件或超过容量限制')
-        const bytes = await handle.readFile()
-        if (bytes.length > maximum) fail('附件超过容量限制')
-        this.assertFacts(facts); return bytes
-      } finally { await handle.close() }
+      if (!binding) {
+        const directory = await this.request<{ root?: string; bindingEpoch?: string }>(facts, 'GET', '/workspace/directory', undefined, { sessionId: scope.taskId, path: '.' })
+        if (typeof directory.root !== 'string' || !isAbsolute(directory.root) ||
+            materialUploadPathKey(root, directory.root) !== materialUploadPathKey(root, root) ||
+            typeof directory.bindingEpoch !== 'string' || !directory.bindingEpoch.trim() || directory.bindingEpoch.length > 512) {
+          fail('附件工作区或绑定版本已变化，请重新选择文件')
+        }
+        binding = { expectedRoot: directory.root, bindingEpoch: directory.bindingEpoch }
+      }
+      localUploadBinding = binding
     }
     const name = relativeFile(path), headers = await this.port.headers(facts.target.baseUrl, this.profile)
     this.assertFacts(facts)
@@ -214,6 +230,11 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       while (true) { const part = await reader.read(); if (part.done) break; size += part.value.byteLength
         if (size > maximum) fail('附件超过容量限制'); chunks.push(Buffer.from(part.value)) }
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
+    if (localUploadBinding) {
+      const directory = await this.request<{ root?: unknown; bindingEpoch?: unknown }>(facts, 'GET', '/workspace/directory', undefined, { sessionId: scope.taskId, path: '.' })
+      if (directory.root !== localUploadBinding.expectedRoot || directory.bindingEpoch !== localUploadBinding.bindingEpoch)
+        fail('附件工作区或绑定版本已变化，请重新选择文件')
+    }
     this.assertFacts(facts); return Buffer.concat(chunks)
   }
   private async stageAttachment(scope: NextTurnQueueScope, file: SessionQueueDraft['attachments'][number], budget: number, paths: string[], expectedSha256?: string, binding?: QueueWorkspaceBinding): Promise<QueueAttachmentReceipt> {
@@ -221,7 +242,7 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const source = file.path
     if (!source) fail('远端附件回执无效，请重新上传')
     // A material is one selected image of the primary project, not any other granted workspace root.
-    const bytes = await this.fileBytes(scope, source, file.material ? Math.min(budget, MATERIAL_MAX_FILE_BYTES) : budget, file.material ? paths.slice(0, 1) : paths, binding)
+    const bytes = await this.fileBytes(scope, source, file.material ? Math.min(budget, MATERIAL_MAX_FILE_BYTES) : budget, file.material ? paths.slice(0, 1) : paths, binding, true)
     if (bytes.length !== file.size) fail('附件大小已改变，请重新选择文件')
     const sha256 = hash(bytes)
     if (file.material && sha256 !== file.material.sha256) throw new NextTurnQueueError('INVALID', '所选素材与实际附件的 SHA-256 不一致，未加入队列。')

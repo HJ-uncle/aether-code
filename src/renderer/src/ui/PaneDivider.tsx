@@ -108,10 +108,12 @@ export function SessionPanelDivider({
       current.parent.style.setProperty('--work-panel-split-ratio', `${current.startRatio}%`)
       current.element.setAttribute('aria-valuenow', String(Math.round(current.startRatio)))
     }
+    delete document.body.dataset.resizing
     drag.current = null
   }
   useEffect(() => () => {
     if (frame.current !== null) cancelAnimationFrame(frame.current)
+    delete document.body.dataset.resizing
   }, [])
   return (
     <div
@@ -131,8 +133,9 @@ export function SessionPanelDivider({
       }}
       onPointerDown={(event) => {
         event.preventDefault()
-        const parent = event.currentTarget.parentElement
-        if (!parent) return
+        const parent = (event.currentTarget.closest('[data-split-container="true"]') as HTMLElement | null) ?? event.currentTarget.parentElement
+        if (!parent || parent.clientWidth <= 0) return
+        document.body.dataset.resizing = 'col'
         drag.current = { element: event.currentTarget, parent, startX: event.clientX, startRatio: ratio, width: parent.clientWidth, next: ratio }
         event.currentTarget.setPointerCapture(event.pointerId)
       }}

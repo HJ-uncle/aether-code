@@ -17,7 +17,7 @@ export type MediaTurnDraft = Partial<Record<MediaTurnSlot, DraftSlot>>
 export type MediaTurnModels = Partial<Record<MediaTurnSlot, EngineModel>>
 
 export const mediaTurnFieldLimit = (field: MediaTurnField): number => field === 'voiceId' ? 128 : 64
-export const MEDIA_TURN_DELEGATES = { video: 'video', 'audio-tts': 'audioTts', 'audio-music': 'audioMusic' } as const
+export const MEDIA_TURN_DELEGATES = { image: 'image', video: 'video', 'audio-tts': 'audioTts', 'audio-music': 'audioMusic' } as const
 
 export function persistedMediaTurnDraft(value: unknown): MediaTurnDraft | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
@@ -88,7 +88,7 @@ export function retainMediaTurnPrimary(draft: MediaTurnDraft | undefined, model:
 }
 
 export function retainMediaTurnDelegates(draft: MediaTurnDraft | undefined, delegates: ComposerMediaSelections | undefined): MediaTurnDraft | undefined {
-  for (const slot of ['video', 'audio-tts', 'audio-music'] as const) {
+  for (const slot of ['image', 'video', 'audio-tts', 'audio-music'] as const) {
     const selection = composerMediaSelectionOf(delegates, slot)
     draft = retainMediaTurnSlot(draft, MEDIA_TURN_DELEGATES[slot], selection.kind === 'explicit' ? selection.connectionId : undefined)
   }
@@ -171,7 +171,7 @@ export function selectedMediaTurnModels(
   if (primaryChoice && (!primary || primary.isEnabled === false) ||
     (primary?.resolvedCapabilities?.toolCalling ?? primary?.capabilities?.toolCalling) === false) return {}
   const result: MediaTurnModels = {}
-  for (const slot of ['video', 'audio-tts', 'audio-music'] as const) {
+  for (const slot of ['image', 'video', 'audio-tts', 'audio-music'] as const) {
     const selection = composerMediaSelectionOf(delegates, slot)
     if (selection.kind !== 'explicit') continue
     const { model } = resolveExplicitMediaDelegate(slot, selection.connectionId, catalog)

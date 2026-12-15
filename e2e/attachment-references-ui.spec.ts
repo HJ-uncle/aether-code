@@ -308,9 +308,6 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
-  if (/^\/api\/v1\/chat\/runs\/[^/]+\/output-metrics$/.test(path) && request.method === 'PUT') {
-    response.end(envelope({ run: current })); return
-  }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   if (path === '/api/v1/mcp/servers') mcpReadCount++
   if (path === '/api/v1/skills') {
@@ -1927,7 +1924,8 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await composer(mode).fill('开头 中段 结尾 ')
     await insertReference(mode, '图1'); await insertReference(mode, '图1', true)
     await expect(chips(mode, redId)).toHaveCount(2); await expect(byId(redId).locator('.attach-chip__reference')).toHaveText('图1')
-    await expect(byId(redId).locator('.attach-chip__image-btn')).toHaveCSS('opacity', '0.42')
+    await page.mouse.move(0, 0)
+    await expect(byId(redId).locator('.attach-chip__image-btn')).toHaveCSS('opacity', '0.25')
     await expect(byId(blueId).locator('.attach-chip__image-btn')).toHaveCSS('opacity', '1')
     await expectNoReferenceUnderline(chips(mode, redId).first())
     await byId(redId).hover()

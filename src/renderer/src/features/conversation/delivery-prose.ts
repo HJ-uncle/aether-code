@@ -1,7 +1,8 @@
 import { Marked, type Token, type Tokens } from 'marked'
-import type { FinalResult } from '../../../../shared/final-result'
+import { isGeneratedImageOutput, type FinalResult } from '../../../../shared/final-result'
 import { classifyChatLink, type ChatFileContext } from './shared/chat-link'
 import { sessionChangePathKey } from '../artifacts/file-changes'
+import { isOfficeDocument, publishedMediaFormat, streamMediaDeliverableKind } from '../artifacts/final-result-preview-format'
 
 const markdown = new Marked({ gfm: true })
 
@@ -31,7 +32,17 @@ export function sessionDeliveryProse(text: string, result: FinalResult | undefin
   if (!result?.items.length || result.sessionId !== context.sessionId) return text
   // The engine publishes canonical absolute paths; download URLs keep paths
   // relative to this message's workspace. Compare both in the same namespace.
-  const paths = new Map(result.items.map(item => [sessionChangePathKey(item.path, context.workspaceRoot), item]))
+  // Only strip bare lists for items that actually render as deliverable cards
+  // (images, stream/published media, or Office documents); plain files such as
+  // Markdown rely on inline prose links to open in the right-hand preview pane.
+  const cardItems = result.items.filter(item =>
+    isGeneratedImageOutput(result, item) ||
+    Boolean(streamMediaDeliverableKind(item)) ||
+    isOfficeDocument(item) ||
+    Boolean(publishedMediaFormat(item))
+  )
+  if (!cardItems.length) return text
+  const paths = new Map(cardItems.map(item => [sessionChangePathKey(item.path, context.workspaceRoot), item]))
   const matches = (item: Tokens.ListItem): boolean => {
     if (item.task) return false
     const link = onlyLink(item.tokens)

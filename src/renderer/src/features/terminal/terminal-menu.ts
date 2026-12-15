@@ -1,7 +1,6 @@
 import { notifyCommandsChanged, registerCommands, type CommandDefinition } from '@renderer/core/platform/commands'
 import {
   clearSession,
-  closeSession,
   pasteTerminalClipboard,
   reconnectSession,
   type TerminalStatus
@@ -40,6 +39,7 @@ export interface TerminalMenuActions {
   rename: () => void
   addOutputToChat: () => void | Promise<void>
   restart: () => void | Promise<void>
+  close: () => void
   closeAll: () => void
   copy: () => void | Promise<void>
   selectAll: () => void
@@ -104,7 +104,7 @@ export function registerTerminalMenuCommands(): () => void {
     command(TERMINAL_MENU_COMMANDS.addOutputToChat, '将终端输出添加到对话', () => actions?.addOutputToChat()),
     command(TERMINAL_MENU_COMMANDS.reconnect, '恢复终端连接', value => reconnectSession(value.id)),
     command(TERMINAL_MENU_COMMANDS.restart, '重新启动当前终端…', () => actions?.restart()),
-    command(TERMINAL_MENU_COMMANDS.close, '关闭当前终端', value => closeSession(value.id)),
+    command(TERMINAL_MENU_COMMANDS.close, '关闭当前终端', () => actions?.close()),
     command(TERMINAL_MENU_COMMANDS.closeOthers, '关闭其他终端', () => actions?.closeOthers()),
     command(TERMINAL_MENU_COMMANDS.closeAll, '关闭全部终端', () => actions?.closeAll())
   ])

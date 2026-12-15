@@ -19,7 +19,14 @@ export type SessionQueueAction =
   | { kind: 'edit-draft'; expectedRevision: number; operationId: string; id: string; entryRevision: number; draft: SessionQueueDraft['draft'] }
   | { kind: 'mutate'; expectedRevision: number; operationId: string; operation: Exclude<NextTurnQueueUserMutation, { kind: 'enqueue' | 'edit' | 'replace-pending' }> }
 export interface SessionQueueRequest { taskId: string; expectedEngine: SessionQueueTarget; action: SessionQueueAction }
-export interface SessionQueueRead { state: NextTurnQueueState; dispatchError?: string }
+export interface SessionQueueReconcileState {
+  entryId: string
+  status: 'checking' | 'exhausted'
+  attempts: number
+  maxAttempts: number
+  nextCheckAt?: number
+}
+export interface SessionQueueRead { state: NextTurnQueueState; dispatchError?: string; reconcileState?: SessionQueueReconcileState }
 export interface SessionNextTurnApi {
   /** Keep typed failures as data across contextBridge; custom Error fields are not cloned. */
   invoke(input: SessionQueueRequest): Promise<SessionQueueInvokeResult>

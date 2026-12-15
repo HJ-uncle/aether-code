@@ -1,4 +1,4 @@
-import type { ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 
 export type ProcessStopOutcome =
   | 'exited-unverified'
@@ -163,9 +163,55 @@ export function observeProcessLifecycle(child: ChildProcess): ProcessLifecycle {
     resolveClosed(observation())
   })
 
+  const requestGracefulWindowsShutdown = (): boolean => {
+    let delivered = false
+    if (child.connected && typeof child.send === 'function') {
+      try {
+        child.send({ type: 'aether:shutdown' })
+        delivered = true
+      } catch (error) {
+        signalErrors.push(`IPC_SHUTDOWN: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    if (child.stdin && !child.stdin.destroyed) {
+      try {
+        child.stdin.end()
+        delivered = true
+      } catch (error) {
+        signalErrors.push(`STDIN_END: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return delivered
+  }
+
+  const forceKillWindowsTree = (): boolean => {
+    if (typeof child.pid !== 'number' || !Number.isInteger(child.pid) || child.pid <= 0) return false
+    try {
+      const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+        windowsHide: true,
+        stdio: 'ignore',
+      })
+      killer.on('error', (error: Error) => {
+        signalErrors.push(`taskkill: ${error.message}`)
+        try { child.kill('SIGKILL') } catch { /* ignore fallback error */ }
+      })
+      return true
+    } catch (error) {
+      signalErrors.push(`taskkill: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+  }
+
   const sendSignal = (next: 'SIGTERM' | 'SIGKILL'): void => {
     method = next
     if (next === 'SIGKILL') forced = true
+    if (process.platform === 'win32') {
+      if (next === 'SIGTERM') {
+        if (requestGracefulWindowsShutdown()) return
+      } else if (forceKillWindowsTree()) {
+        return
+      }
+    }
     try {
       if (!child.kill(next)) signalErrors.push(`${next} was not delivered`)
     } catch (error) {

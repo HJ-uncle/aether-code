@@ -66,12 +66,6 @@ export function materialEngine() {
       namespace: { id: 'materials', generation: 'one' }, transport: { toolProfile: id.startsWith('work-') ? 'general' : 'code', runLifetime: 'durable', subagentProtocol: 2 },
       root: run, predecessor: run ? { runId: run.runId, attemptId: run.attemptId, version: run.version } : null })
     else if (route === 'chat/admission/receipt') json(res, { protocolVersion: 1, status: 'absent', namespace: body.namespace, sessionId: body.sessionId, requestKey: body.requestKey })
-    else if (/^chat\/runs\/[^/]+\/output-metrics$/.test(route) && method === 'PUT') {
-      const runId = decodeURIComponent(route.split('/')[2] ?? '')
-      const targetTurn = [...turns.values()].find(item => item.run.runId === runId)
-      if (!targetTurn) { json(res, null, 404); return true }
-      json(res, { run: targetTurn.run })
-    }
     else if (route === 'conversation/sessions') json(res, [...turns].map(([sessionId, t]) => ({ sessionId, title: t.user.content, lastAt: t.run.updatedAt, messageCount: 2 })))
     else if (/^sessions\/[^/]+\/binding$/.test(route)) json(res, { started: turns.has(route.split('/')[1]), agentId: null, metadata: null, agent: null })
     else if (route === 'utility/chat' && method === 'POST') json(res, { text: '参考图确认' })

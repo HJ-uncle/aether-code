@@ -3,7 +3,7 @@ import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { exportToolDiagnostics, toolFailureMessage } from '@renderer/core/engine/tool-feedback'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
-import { sessionToolFeedback, type SessionToolFeedback } from './tool-feedback'
+import { partialBatchSummary, sessionToolFeedback, type SessionToolFeedback } from './tool-feedback'
 import './tool-outcome.css'
 
 /** A step can fail during normal iteration; only the root run owns task alerts. */
@@ -19,7 +19,9 @@ export function ToolOutcome({ tool, feedback = sessionToolFeedback(tool), includ
   if (!feedback) return null
   if (['empty-directory', 'deferred', 'not-executed'].includes(feedback.kind)) return <div className="work-tool-outcome" role="note">{feedback.detail}</div>
   const reason = toolFailureMessage(tool)
+  const partial = feedback.kind === 'partial-success' ? partialBatchSummary(tool) : null
   const diagnostic = [reason && reason !== feedback.detail && !tool.result.includes(reason) ? reason : '',
+    ...(partial?.failures.map(failure => [failure.path, failure.reason].filter(Boolean).join('：')) ?? []),
     includeOutput ? tool.result : ''].filter(Boolean).join('\n')
   const copy = async (): Promise<void> => {
     try { await navigator.clipboard.writeText(exportToolDiagnostics(tool) || feedback.detail); setCopied(true) }

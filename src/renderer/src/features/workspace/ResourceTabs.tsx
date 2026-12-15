@@ -30,11 +30,13 @@ interface ActivitySection {
  * collapsed. It also surfaces live work from the same session context as the
  * global activity tray; empty activity sections stay hidden.
  */
-export function ResourceTabs({ sessionId, onSelect, onNewTab, items, activeTab, visibleWorkspaceIds, subagentCounts, focusRequest = 0 }: {
+export function ResourceTabs({ sessionId, onSelect, onNewTab, onExpand, items, activeTab, visibleWorkspaceIds, subagentCounts, focusRequest = 0 }: {
   sessionId: string
   onSelect: () => void
   /** Opens the Work landing page as a new workspace tab. */
   onNewTab: () => void
+  /** Re-expands the collapsed workspace pane without changing its active tab. */
+  onExpand?: () => void
   items: ActionMenuItem[]
   /** The mounted pane already exposes this destination; keep the card deduplicated. */
   activeTab?: string
@@ -199,8 +201,11 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, items, activeTab, 
     >
       <section ref={menuRef} className="work-workspace-card" role="menu" aria-label="更多工作区" onKeyDown={moveMenuFocus}>
         <header className="work-workspace-card__header">
-          <div><strong>{hasActivity ? '正在进行' : '工作区'}</strong><span>{hasActivity ? '实时活动' : '选择要打开的区域'}</span></div>
-          {activeTab !== 'home' ? <button type="button" className="work-workspace-card__new-tab" role="menuitem" aria-label="新建首页标签" title="新建首页标签" onClick={() => { close(); onNewTab() }}><Icon name="plus" size={15} /></button> : null}
+          <div className="work-workspace-card__title"><strong>{hasActivity ? '正在进行' : '工作区'}</strong><span>{hasActivity ? '实时活动' : '选择要打开的区域'}</span></div>
+          <div className="work-workspace-card__actions">
+            {activeTab !== 'home' ? <button type="button" className="work-workspace-card__new-tab" role="menuitem" aria-label="新建首页标签" title="新建首页标签" onClick={() => { close(); onNewTab() }}><Icon name="plus" size={15} /></button> : null}
+            {activeTab === undefined && onExpand ? <button type="button" className="work-workspace-card__expand" role="menuitem" aria-label="展开工作区" title="展开工作区" onClick={() => { close(); onExpand() }}><Icon name="layout-panel" size={15} /></button> : null}
+          </div>
         </header>
         <div className="work-workspace-card__scroll">
           <>

@@ -71,6 +71,26 @@
   animation: chat-toast-in 0.16s ease;
 }
 
+.toast-host__action {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color var(--motion-hover) var(--motion-ease), border-color var(--motion-hover) var(--motion-ease);
+}
+
+.toast-host__action:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
 .toast-host__text {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -2908,21 +2928,18 @@
 }
 
 .turn-usage__time,
-.turn-usage__speed,
 .turn-usage__model {
   color: var(--fg-faint);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.turn-usage__time,
-.turn-usage__speed {
+.turn-usage__time {
   flex: none;
   white-space: nowrap;
 }
 
 .turn-usage__text > span + .turn-usage__time::before,
-.turn-usage__text > span + .turn-usage__speed::before,
 .turn-usage__model::before {
   content: '·';
   /* 分隔点两侧等距：容器 gap 已给左侧 6px，这里只补右侧；

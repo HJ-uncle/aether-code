@@ -228,6 +228,16 @@ export function onSessionDraftChanged(source: string, taskId: string | null, lis
     if (!byTask.size) draftListeners.delete(source)
   }
 }
+export function isWorkspaceMention(mention: Pick<Mention, 'source' | 'path'>): boolean {
+  return Boolean(mention.path && (mention.source === 'file' || mention.source === 'dir' || mention.source === 'code'))
+}
+/** Subscribe only to the boolean workspace-mention lock state so typing does not re-render session runtime. */
+export function useSessionDraftHasWorkspaceMention(source: string, taskId: string | null): boolean {
+  return useSyncExternalStore(
+    useCallback(listener => onSessionDraftChanged(source, taskId, listener), [source, taskId]),
+    useCallback(() => getSessionDraft(source, taskId).mentions.some(isWorkspaceMention), [source, taskId])
+  )
+}
 export function useSessionDraft(source: string, taskId: string | null): SessionDraft {
   return useSyncExternalStore(
     useCallback(listener => onSessionDraftChanged(source, taskId, listener), [source, taskId]),

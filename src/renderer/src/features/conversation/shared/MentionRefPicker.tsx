@@ -31,7 +31,7 @@ type ReferenceOption = { id: string } & (
 
 /** One list owns keyboard selection; data providers never compete for events. */
 export function MentionRefPicker({ root, query, open = true, showSearch = false, attachments = NO_ATTACHMENTS,
-  historyImages = NO_ATTACHMENTS, sessionId, selectedToolkits = NO_TOOLKITS, materials,
+  historyImages = NO_ATTACHMENTS, sessionId, attachmentSessionId = sessionId, selectedToolkits = NO_TOOLKITS, materials,
   toolkitSessionId, toolkitAgentId, toolkitSelectionReady = true, onSelectToolkit, onSelect, onClose }: {
   materials?: MaterialPickerProps
   root: string | null
@@ -41,6 +41,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
   attachments?: readonly AttachmentReference[]
   historyImages?: readonly AttachmentReference[]
   sessionId?: string
+  attachmentSessionId?: string
   selectedToolkits?: readonly string[]
   toolkitSessionId?: string
   toolkitAgentId?: string
@@ -140,7 +141,7 @@ export function MentionRefPicker({ root, query, open = true, showSearch = false,
     if (option.kind === 'material') return <MaterialOption key={option.id} id={optionId(option)} choice={option.choice} active={selected}
       onActivate={event => { if (pointerSelection.canActivate(event)) setActiveId(option.id) }} onSelect={() => select(option)} />
     if (option.kind === 'attachment' || option.kind === 'history-image') return <AttachmentOption key={option.id} optionId={optionId(option)} tabIndex={-1}
-      root={root} sessionId={sessionId} reference={option.reference} active={selected}
+      root={root} sessionId={attachmentSessionId} reference={option.reference} active={selected}
       onActivate={event => { if (pointerSelection.canActivate(event)) setActiveId(option.id) }} onSelect={() => select(option)} />
     const isFile = option.kind === 'file'
     const name = isFile ? option.entry.path.split('/').pop() ?? option.entry.path : option.kind === 'agent' ? option.agent.name : option.name

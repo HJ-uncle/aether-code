@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type NextTurnQueueState, type QueueCommitResult, type QueueContinuationTarget } from '../shared/next-turn-queue'
 import { queueScopeIdentity, sameQueueScope } from '../shared/next-turn-queue-state'
-import type { SessionQueueDraft, SessionQueueRead } from '../shared/session-next-turn-api'
+import type { SessionQueueDraft, SessionQueueRead, SessionQueueReconcileState } from '../shared/session-next-turn-api'
 import { NextTurnQueueMutationService, type QueueOwnerCapability, type TrustedQueueAuthority } from './next-turn-queue-service'
 import type { AdmissionContext, ExactAdmission } from './next-turn-admission-protocol'
 import { freezeQueueRequest, assertFrozenQueueRequest, canonicalAdmissionJson, QueueDispatchNotSentError } from './next-turn-admission-protocol'
@@ -18,7 +18,8 @@ export interface QueueDispatchGateway extends TrustedQueueAuthority {
   submit(scope: NextTurnQueueScope, wireBody: string, signal: AbortSignal, envelope?: NextTurnQueueEnvelope): Promise<void>
   receipt(scope: NextTurnQueueScope, entry: Exclude<NextTurnQueueState['entries'][number], { phase: 'pending' }>): Promise<ExactAdmission>
 }
-interface Job { capability: QueueOwnerCapability; scope: NextTurnQueueScope; busy?: Promise<void>; error?: string; active: boolean; evictable: boolean; evictionRetryAt?: number; revision: number }
+const AUTO_RECONCILE_DELAYS_MS = [3000, 10000, 30000] as const
+interface Job { capability: QueueOwnerCapability; scope: NextTurnQueueScope; busy?: Promise<void>; error?: string; reconcile?: SessionQueueReconcileState; active: boolean; evictable: boolean; evictionRetryAt?: number; revision: number }
 
 function sameRecoveryTarget(recovery: NextTurnQueueEnvelope['recovery'], target: QueueContinuationTarget): boolean {
   if (!recovery) return false
@@ -68,7 +69,22 @@ export class NextTurnDispatcher {
   private observe(job: Job, state: NextTurnQueueState): void {
     if (state.revision < job.revision) return
     job.revision = state.revision
-    job.active = state.entries.some(entry => entry.phase !== 'terminal' && (entry.phase !== 'pending' || !!entry.envelope.recovery || !state.paused && !state.recoveryBarrier))
+    const unknownEntry = state.entries.find(entry => entry.phase === 'admission-unknown')
+    if (!unknownEntry) delete job.reconcile
+    else if (!job.reconcile || job.reconcile.entryId !== unknownEntry.id) {
+      job.reconcile = {
+        entryId: unknownEntry.id,
+        status: 'checking',
+        attempts: 0,
+        maxAttempts: AUTO_RECONCILE_DELAYS_MS.length,
+        nextCheckAt: Date.now() + AUTO_RECONCILE_DELAYS_MS[0]
+      }
+    }
+    const exhaustedUnknown = Boolean(unknownEntry && job.reconcile?.status === 'exhausted')
+    job.active = state.entries.some(entry => entry.phase !== 'terminal' && (
+      entry.phase === 'admission-unknown' ? !exhaustedUnknown
+        : entry.phase !== 'pending' || !!entry.envelope.recovery || (!state.paused && !state.recoveryBarrier)
+    ))
     // A paused pending item is inactive for polling, but still owns work and must never be evicted.
     job.evictable = state.entries.every(entry => entry.phase === 'terminal')
   }
@@ -221,7 +237,7 @@ export class NextTurnDispatcher {
   private async readOnce(taskId: string): Promise<SessionQueueRead> {
     const job = await this.bind(taskId), current = await this.service.read(job.capability)
     this.observe(job, current.state)
-    return { state: current.state, ...(job.error ? { dispatchError: job.error } : {}) }
+    return { state: current.state, ...(job.error ? { dispatchError: job.error } : {}), ...(job.reconcile ? { reconcileState: { ...job.reconcile } } : {}) }
   }
   enqueue(taskId: string, expectedRevision: number, operationId: string, id: string, submission: SessionQueueDraft) {
     return this.owned(() => this.enqueueOnce(taskId, expectedRevision, operationId, id, submission), taskId)
@@ -287,6 +303,7 @@ export class NextTurnDispatcher {
       ? await this.service.transition(job.capability, expectedRevision, operationId, { kind: 'confirm-resume',
         anchor: resumed ? resumed.state.resumeAnchor ?? null : (await this.gateway.context(job.scope)).predecessor })
       : await this.service.mutate(job.capability, expectedRevision, operationId, operation.operation)
+    if (operation.operation.kind === 'discard-unknown') { delete job.error; delete job.reconcile }
     this.observe(job, result.state)
     this.publish(result.state.scope, result.state.revision); this.wake(job); return result
   }
@@ -314,6 +331,8 @@ export class NextTurnDispatcher {
   }
   private wake(job: Job): void {
     if (this.closing || !job.active || job.busy || this.running >= 2) return
+    if (job.reconcile?.status === 'exhausted') return
+    if (job.reconcile?.status === 'checking' && job.reconcile.nextCheckAt !== undefined && Date.now() < job.reconcile.nextCheckAt) return
     this.running++
     const operation = this.run(job, false)
     job.busy = operation
@@ -337,6 +356,16 @@ export class NextTurnDispatcher {
           if (!retryIfAbsent || recoveryId !== undefined && entry.id !== recoveryId) {
             if (entry.phase !== 'admission-unknown') await update({ kind: 'admission-unknown', id: entry.id, reason: '接纳回执尚未确认；核对后可重试', at: Date.now() })
             if (recoveryId && entry.id !== recoveryId) job.error = '另一条消息的接纳状态尚未确认，请先核对后再恢复任务'
+            if (!retryIfAbsent && recoveryId === undefined && job.reconcile?.entryId === entry.id && job.reconcile.status === 'checking') {
+              const attempts = job.reconcile.attempts + 1
+              if (attempts >= AUTO_RECONCILE_DELAYS_MS.length) {
+                job.reconcile = { entryId: entry.id, status: 'exhausted', attempts, maxAttempts: AUTO_RECONCILE_DELAYS_MS.length }
+                this.observe(job, state)
+              } else {
+                job.reconcile = { entryId: entry.id, status: 'checking', attempts, maxAttempts: AUTO_RECONCILE_DELAYS_MS.length, nextCheckAt: Date.now() + AUTO_RECONCILE_DELAYS_MS[attempts] }
+              }
+              this.publish(state.scope, state.revision)
+            }
             return
           }
           // No preparation, new key, or changed predecessor occurs on an exact absent retry.
@@ -351,6 +380,9 @@ export class NextTurnDispatcher {
           }
           if (exact.status === 'absent') {
             await update({ kind: 'admission-unknown', id: entry.id, submittedAt, reason: '重试后仍未取得接纳回执；未继续发送', at: Date.now() })
+            job.reconcile = { entryId: entry.id, status: 'exhausted', attempts: AUTO_RECONCILE_DELAYS_MS.length, maxAttempts: AUTO_RECONCILE_DELAYS_MS.length }
+            this.observe(job, state)
+            this.publish(state.scope, state.revision)
             throw new NextTurnQueueError('AUTHORITY', '重试后仍未取得接纳回执；未继续发送')
           }
         }

@@ -10,7 +10,6 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
 import { parseConversationLink } from '../src/shared/conversation-link'
-import { normalizeTurnOutputMetrics, TURN_OUTPUT_METRICS_SCHEMA_VERSION } from '../src/shared/turn-output'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 
@@ -161,15 +160,6 @@ const server = createServer((request, response) => { void (async () => {
     response.end('data: [DONE]\n\n'); return
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
-  const metricsRoute = /^\/api\/v1\/chat\/runs\/([^/]+)\/output-metrics$/.exec(path)
-  if (request.method === 'PUT' && metricsRoute) {
-    const run = runs.get(sessionId)?.find(item => item.runId === decodeURIComponent(metricsRoute[1]))
-    const outputMetrics = isRecord(input.metrics) && normalizeTurnOutputMetrics({ ...input.metrics,
-      schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer' })
-    if (!titles.has(sessionId) || !outputMetrics) throw new Error('Invalid output metrics report')
-    if (!run) { response.writeHead(404).end(envelope(null)); return }
-    response.end(envelope({ run: { ...run, outputMetrics } })); return
-  }
   if (path === '/api/v1/workspace/bind') { response.end(envelope({ workspaceRoot: input.workspaceRoot })); return }
   if (path === '/api/v1/conversation/display') {
     reads.push({ path, sessionId, limit: url.searchParams.get('limit') })

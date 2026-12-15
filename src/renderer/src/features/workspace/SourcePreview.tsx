@@ -24,7 +24,7 @@ export function useSessionSourceFile(source: ChatAttachment, sessionId?: string,
     let active = true
     setState({ key })
     if (!enabled || (sessionId && !ready)) return () => { active = false }
-    const request = source.type.startsWith('image/') ? readWorkspaceImageFile(sessionId, source.path, root)
+    const request = source.type.startsWith('image/') ? readWorkspaceImageFile(sessionId, source.path, root, { allowLegacyProjectCopy: true })
       : sessionId ? readSessionFile(sessionId, source.path, root).catch(async (reason: unknown) => {
         if (isRemoteEngine() || !root) throw reason
         const candidates = workspaceRecoveryCandidates(source.path, root)

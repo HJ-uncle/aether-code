@@ -10,8 +10,8 @@ import {
 import type { EngineModel } from './models'
 
 export type MediaDelegateSlot = 'image' | 'video' | 'audio-tts' | 'audio-transcription' | 'audio-music'
-export type ComposerMediaDelegateSlot = 'video' | 'audio-tts' | 'audio-music'
-export const COMPOSER_MEDIA_DELEGATE_SLOTS: readonly ComposerMediaDelegateSlot[] = ['video', 'audio-tts', 'audio-music']
+export type ComposerMediaDelegateSlot = 'image' | 'video' | 'audio-tts' | 'audio-music'
+export const COMPOSER_MEDIA_DELEGATE_SLOTS: readonly ComposerMediaDelegateSlot[] = ['image', 'video', 'audio-tts', 'audio-music']
 
 export type ComposerMediaSlotSelection =
   | { kind: 'default' }
@@ -21,6 +21,7 @@ export type ComposerMediaSlotSelection =
 export type ComposerMediaSelections = Partial<Record<ComposerMediaDelegateSlot, ComposerMediaSlotSelection>>
 
 export const COMPOSER_MEDIA_SLOT_LABELS: Record<ComposerMediaDelegateSlot, string> = {
+  image: '图像',
   video: '视频',
   'audio-tts': '配音',
   'audio-music': '音乐'
@@ -331,7 +332,7 @@ export function resolveAudioMusicDelegate<T extends MediaCandidate>(
 }
 
 export function isComposerMediaDelegateSlot(slot: MediaDelegateSlot | null): slot is ComposerMediaDelegateSlot {
-  return slot === 'video' || slot === 'audio-tts' || slot === 'audio-music'
+  return slot === 'image' || slot === 'video' || slot === 'audio-tts' || slot === 'audio-music'
 }
 
 export function composerMediaSelectionOf(

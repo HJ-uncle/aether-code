@@ -279,7 +279,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
         const viewKey = scope + ':' + groupKey(group)
         const project = 'path' in group ? group : null
         const targetPath = project?.path ?? null
-        const acceptsDrop = (event: DragEvent<HTMLDivElement>): boolean => {
+        const acceptsDrop = (event: DragEvent<HTMLElement>): boolean => {
           if (!project || scope !== 'projects' || moving || moveBusy.current ||
             !event.dataTransfer.types.includes('application/x-aether-session-workspace')) return false
           const id = draggedTaskId.current
@@ -287,7 +287,7 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
           return Boolean(task?.workspacePath && task.status !== 'running' && task.status !== 'waiting' &&
             normalizeProjectPath(task.workspacePath) !== project.path)
         }
-        const readDroppedId = (event: DragEvent<HTMLDivElement>): string | null => {
+        const readDroppedId = (event: DragEvent<HTMLElement>): string | null => {
           const raw = event.dataTransfer.getData('application/x-aether-session-workspace')
           if (!raw) return null
           try {
@@ -305,34 +305,35 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
         // 只有收起后才用标题转圈汇总运行态。待授权/未读等需要行动的状态不受影响。
         const headingStatus = status && !status.active ? status : collapsed ? status : undefined
         const headingId = panelId + '-' + groupKey(group).replace(/[^a-zA-Z0-9_-]/g, '-')
+        const isDropTarget = (targetPath !== null && dropTarget === targetPath) || undefined
         return <section key={groupKey(group)} className="work-sidebar__project-group" data-project-key={groupKey(group)}
-          data-collapsed={collapsed || undefined} aria-labelledby={headingId}>
+          data-collapsed={collapsed || undefined} data-workspace-drop-target={isDropTarget} aria-labelledby={headingId}
+          onDragEnter={event => {
+            if (!project || !acceptsDrop(event)) return
+            event.preventDefault()
+            setDropTarget(project.path)
+          }}
+          onDragOver={event => {
+            if (!project || !acceptsDrop(event)) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'move'
+            if (dropTarget !== project.path) setDropTarget(project.path)
+          }}
+          onDragLeave={event => {
+            if (project && !event.currentTarget.contains(event.relatedTarget as Node | null))
+              setDropTarget(current => current === project.path ? null : current)
+          }}
+          onDrop={event => {
+            if (!project || !acceptsDrop(event)) return
+            event.preventDefault()
+            event.stopPropagation()
+            const id = readDroppedId(event)
+            clearDrag()
+            if (id) void moveTask(id, project)
+          }}>
           {/* 独立会话组没有目录（targetPath 为 null），而 dropTarget 空闲时也是 null；
               不加非空守卫会让它永远命中拖放高亮，看起来像被选中。 */}
-          <div className="work-sidebar__project-heading-row" data-workspace-drop-target={(targetPath !== null && dropTarget === targetPath) || undefined}
-            onDragEnter={event => {
-              if (!project || !acceptsDrop(event)) return
-              event.preventDefault()
-              setDropTarget(project.path)
-            }}
-            onDragOver={event => {
-              if (!project || !acceptsDrop(event)) return
-              event.preventDefault()
-              event.dataTransfer.dropEffect = 'move'
-              if (dropTarget !== project.path) setDropTarget(project.path)
-            }}
-            onDragLeave={event => {
-              if (project && !event.currentTarget.contains(event.relatedTarget as Node | null))
-                setDropTarget(current => current === project.path ? null : current)
-            }}
-            onDrop={event => {
-              if (!project || !acceptsDrop(event)) return
-              event.preventDefault()
-              event.stopPropagation()
-              const id = readDroppedId(event)
-              clearDrag()
-              if (id) void moveTask(id, project)
-            }}
+          <div className="work-sidebar__project-heading-row" data-workspace-drop-target={isDropTarget}
             onContextMenu={event => {
             event.preventDefault(); event.stopPropagation()
             setProjectMenu({ key: groupKey(group), id: ++menuSequence.current, x: event.clientX, y: event.clientY, anchor: projectHeadingRefs.current[groupKey(group)] })

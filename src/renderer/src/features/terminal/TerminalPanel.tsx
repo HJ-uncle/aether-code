@@ -19,6 +19,8 @@ export interface TerminalPanelProps {
   jobs: CommandJobSnapshot[]
   active: boolean
   reveal?: { jobId: string | null; revision: number; view?: 'jobs' | 'terminal' } | null
+  /** Collapse the workspace pane when its last terminal session is closed. */
+  onClosePane?: () => void
 }
 
 interface LogPosition {
@@ -65,7 +67,7 @@ export function TerminalPanel(props: TerminalPanelProps): JSX.Element {
   return <ScopedSessionTerminalPanel key={JSON.stringify([source, props.sessionId])} {...props} source={source} />
 }
 
-function ScopedSessionTerminalPanel({ sessionId, cwd, jobs, active, reveal, source }: TerminalPanelProps & { source: number }): JSX.Element {
+function ScopedSessionTerminalPanel({ sessionId, cwd, jobs, active, reveal, onClosePane, source }: TerminalPanelProps & { source: number }): JSX.Element {
   const { ready } = useApp()
   const visible = useWorkbenchVisible()
   const enabled = active && visible
@@ -157,7 +159,7 @@ function ScopedSessionTerminalPanel({ sessionId, cwd, jobs, active, reveal, sour
         : <div className="work-terminal-panel__empty" role="status"><Icon name="terminal" size={24} /><p>{selectedId ? '此后台运行记录暂不可用，请选择其他记录。' : '此任务还没有后台运行记录。'}</p></div>}
     </div>
     <div className="work-terminal-panel__terminal" id={`${panelId}-terminal`} role="tabpanel" aria-labelledby={`${panelId}-terminal-tab`} hidden={view !== 'terminal'}>
-      <TerminalView sessionId={sessionId} cwd={cwd} active={enabled && view === 'terminal'} />
+      <TerminalView sessionId={sessionId} cwd={cwd} active={enabled && view === 'terminal'} onClosePane={onClosePane} />
     </div>
   </section>
 }

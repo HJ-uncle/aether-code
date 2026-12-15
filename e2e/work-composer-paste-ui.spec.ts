@@ -92,12 +92,6 @@ const server = createServer((request, response) => { void (async () => {
   }
   const parsed: unknown = bytes.length ? JSON.parse(bytes.toString('utf8')) : {}, input = isRecord(parsed) ? parsed : {}
   const current = latestRun(sessionId), rows = histories.get(sessionId) ?? []
-  const outputRun = path.match(/^\/api\/v1\/chat\/runs\/([^/]+)\/output-metrics$/)
-  if (outputRun && request.method === 'PUT') {
-    const run = runs.get(sessionId)?.find(row => row.runId === decodeURIComponent(outputRun[1]))
-    if (!run || !isRecord(input.metrics)) throw new Error(`Unexpected output metrics for ${sessionId}: ${path}`)
-    response.end(envelope({ run })); return
-  }
   if (path === '/api/v1/workspace/file/info' || path === '/api/v1/workspace/file/content') {
     const relative = url.searchParams.get('path') ?? '', file = files.get(fileKey(sessionId, relative))
     if (!file) throw new Error(`Read crossed task ownership or missing file: ${sessionId}/${relative}`)

@@ -10,7 +10,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
-import { normalizeTurnOutputMetrics, TURN_OUTPUT_METRICS_SCHEMA_VERSION } from '../src/shared/turn-output'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
@@ -220,21 +219,6 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
-  }
-  const outputRun = path.match(/^\/api\/v1\/chat\/runs\/([^/]+)\/output-metrics$/)
-  if (request.method === 'PUT' && outputRun) {
-    const runId = decodeURIComponent(outputRun[1])
-    const index = roots.findIndex(run => run.runId === runId && run.sessionId === sessionId)
-    const previous = roots[index]
-    if (!previous) { response.writeHead(404).end(envelope(null)); return }
-    const metrics = record(input.metrics) ? normalizeTurnOutputMetrics({ ...input.metrics,
-      schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer' }) : undefined
-    if (!metrics) { response.writeHead(400).end(envelope(null)); return }
-    const run = { ...previous, outputMetrics: { ...previous.outputMetrics, ...metrics },
-      version: previous.version + 1, updatedAt: Date.now() }
-    roots[index] = run
-    if (current?.runId === runId && current.sessionId === sessionId) current = run
-    response.end(envelope({ run })); return
   }
   if (request.method !== 'GET' && path !== '/api/v1/workspace/bind') throw new Error(`Unexpected fixture mutation ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }

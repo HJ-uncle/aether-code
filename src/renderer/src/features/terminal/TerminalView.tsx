@@ -52,7 +52,7 @@ import './terminal-view.css'
  * 标签栏只是会话切换器——xterm 实例与会话绑定，切换靠 DOM 显隐，
  * 后台会话的 shell 与滚动缓冲始终存活。
  */
-export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd }: { active?: boolean; sessionId?: string; cwd?: string | null } = {}): JSX.Element {
+export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd, onClosePane }: { active?: boolean; sessionId?: string; cwd?: string | null; onClosePane?: () => void } = {}): JSX.Element {
   const { engine, settings, settingsLoaded, ready } = useApp()
   const windowVisible = useWorkbenchVisible()
   const visible = windowVisible && activeProp === true
@@ -81,6 +81,18 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
   const renameTarget = sessions.find(session => session.id === renaming)
   const activeSession = sessions.find(session => session.id === activeId)
   const create = (): void => { if (canCreate) void createLocalSession(root ?? undefined, sessionScoped ? sessionId : undefined) }
+  // Nothing is left to show once the last terminal closes, so collapse the
+  // workspace pane instead of leaving an empty "all closed" placeholder behind.
+  const closeOne = (id: string): void => {
+    const closingLast = sessions.length <= 1
+    closeSession(id)
+    if (closingLast) onClosePane?.()
+  }
+  const closeAll = (): void => {
+    const closingAny = sessions.length > 0
+    closeAllSessions(sessions.map(session => session.id), sessionScoped ? { sessionId, source } : undefined)
+    if (closingAny) onClosePane?.()
+  }
   useEffect(() => { if (visible && activeId) setActiveSession(activeId) }, [visible, activeId, viewScope])
   useEffect(() => { setMenu(null); setRenaming(null) }, [visible, viewScope])
 
@@ -148,8 +160,9 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
       restart: () => restart(activeSession),
       copy: () => copyTerminalSelection(selection || output),
       selectAll: () => activeSession.term.selectAll(),
+      close: () => closeOne(activeSession.id),
       closeOthers: () => closeOtherSessions(activeSession.id, sessions.map(session => session.id)),
-      closeAll: () => closeAllSessions(sessions.map(session => session.id), sessionScoped ? { sessionId, source } : undefined),
+      closeAll,
       select: (id: string) => { if (sessions.some(session => session.id === id)) setActiveSession(id) }
     })
   }, [visible, activeSession, canCreate, state.creating, attaching, sessionScoped, root, sessionId, source, sessions, viewScope])
@@ -244,7 +257,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
         </div>
         <div className="terminal-view__list" data-scroll-axis="x" role="tablist" aria-label="终端标签">
           {sessions.map((session) => (
-            <Item key={session.id} session={session} active={session.id === activeId} onMenu={openMenu} />
+            <Item key={session.id} session={session} active={session.id === activeId} onMenu={openMenu} onClose={closeOne} />
           ))}
         </div>
       </aside>
@@ -267,9 +280,9 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
             { id: 'reconnect', label: getSessionStatus(menuSession.id) === 'reconnecting' ? '正在恢复连接…' : '恢复终端连接', disabled: !canCreate || getSessionStatus(menuSession.id) === 'reconnecting', onSelect: () => { setMenu(null); void reconnectSession(menuSession.id) } }
           ] : []),
           { id: 'restart', label: '重新启动终端', disabled: !canCreate || state.creating || getSessionStatus(menuSession.id) === 'reconnecting', onSelect: () => { setMenu(null); void restart(menuSession) } },
-          { id: 'close', label: '关闭终端', onSelect: () => { setMenu(null); closeSession(menuSession.id) } },
+          { id: 'close', label: '关闭终端', onSelect: () => { setMenu(null); closeOne(menuSession.id) } },
           { id: 'close-others', label: '关闭其他终端', disabled: sessions.length < 2, onSelect: () => { setMenu(null); closeOtherSessions(menuSession.id, sessions.map(session => session.id)) } },
-          { id: 'close-all', label: '关闭全部终端', onSelect: () => { setMenu(null); closeAllSessions(sessions.map(session => session.id), sessionScoped ? { sessionId, source } : undefined) } }
+          { id: 'close-all', label: '关闭全部终端', onSelect: () => { setMenu(null); closeAll() } }
         ]} />
       ) : null}
       {visible && renameTarget ? <PromptDialog title="重命名终端" label="终端名称" initialValue={renameTarget.title} onConfirm={value => renameSession(renameTarget.id, value)} onClose={() => setRenaming(null)} /> : null}
@@ -280,7 +293,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
 /** 右侧列表项：终端图标 + 标题，激活高亮，退出置灰，悬停显示关闭 */
 type TerminalMenuHandler = (session: TerminalSession, event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => void
 
-function Item({ session, active, onMenu }: { session: TerminalSession; active: boolean; onMenu: TerminalMenuHandler }): JSX.Element {
+function Item({ session, active, onMenu, onClose }: { session: TerminalSession; active: boolean; onMenu: TerminalMenuHandler; onClose: (id: string) => void }): JSX.Element {
   const dead = isSessionDead(session.id)
   const suffix = { running: '', disconnected: '（已断开）', exited: '（已退出）', reconnecting: '（正在恢复）' }[getSessionStatus(session.id)]
   return (
@@ -309,7 +322,7 @@ function Item({ session, active, onMenu }: { session: TerminalSession; active: b
         aria-label={`关闭 ${session.title}`}
         onClick={(event) => {
           event.stopPropagation()
-          closeSession(session.id)
+          onClose(session.id)
         }}
       >
         <Icon name="close" size={16} />

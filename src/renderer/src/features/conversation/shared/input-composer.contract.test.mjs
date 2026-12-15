@@ -75,7 +75,7 @@ test('the shared input always has an accessible name and preserves a contextual 
 })
 
 function sessionFixture(overrides = {}, upload, delivery = 'current', draftText = '补充要求') {
-  const uploads = [], notices = [], deliveries = [], followups = [], stops = []
+  const uploads = [], notices = [], deliveries = [], followups = [], followupAttachments = [], removed = [], stops = []
   const draft = { text: draftText, mentions: [] }
   const controller = {
     activeTask: { id: 'task-a', status: 'running' },
@@ -86,7 +86,7 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
     agentLocked: true, workspaceLocked: true,
     attachmentsForMentions: () => [],
     addFiles: async files => { uploads.push(files); await upload?.() },
-    setDraft: () => {}, consumeDraftResources: () => {}, stop: async () => { stops.push(true) },
+    setDraft: () => {}, consumeDraftResources: () => {}, removeAttachment: path => { removed.push(path) }, stop: async () => { stops.push(true) },
     ...overrides
   }
   const { ConversationComposer } = load('../../composer/Composer.tsx', {
@@ -108,7 +108,10 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
       rootFollowupRun: () => ({ runId: 'root-a', status: 'running' }),
       rootFollowupCanSubmit: active => active,
       rootFollowupLimitation: () => '',
-      rootFollowupMessage: text => text
+      rootFollowupMessage: text => text,
+      // Real mapping lives in root-followup.ts; the fixture only needs the shape
+      // Composer forwards so tests can assert what reached the controller.
+      controllerFollowupAttachments: files => files.map(file => ({ name: file.path, type: file.type, displayName: file.name }))
     },
     '@renderer/features/conversation/shared/RootFollowup': {
       useRootFollowup: () => ({ delivery, busy: false, pending: null,
@@ -121,13 +124,14 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
   })
   const view = ConversationComposer({ controller, rootFollowup: {
     delivery, active: controller.pending.length === 0, waiting: controller.pending.length > 0, busy: false, pending: null,
-    setDelivery: value => deliveries.push(value), send: async text => { followups.push(text); return true }
+    setDelivery: value => deliveries.push(value),
+    send: async (text, attachments) => { followups.push(text); followupAttachments.push(attachments); return true }
   } })
   const tree = nodes(view.type(view.props))
   const sendComponent = tree.find(node => node.type === composer.ComposerSend)
   const stopComponent = tree.find(node => node.type === composer.ComposerStop)
   return {
-    uploads, notices, deliveries, followups, stops, tree, view,
+    uploads, notices, deliveries, followups, followupAttachments, removed, stops, tree, view,
     button: tree.find(node => node.props['aria-label'] === '添加资料'),
     send: sendComponent?.type(sendComponent.props),
     stop: stopComponent?.type(stopComponent.props),
@@ -171,6 +175,36 @@ test('attachment draft edits respect connection and upload readiness, not queue 
     assert.equal(fixture.notices.length, blocked ? 3 : 0)
     assert.equal(fixture.notices.some(message => message.includes('正在准备任务')), false)
   }
+})
+
+test('immediate follow-ups forward workspace attachments and consume their cards on acceptance', async () => {
+  const attachment = { path: 'src/a.ts', name: 'a.ts', type: 'text/plain', size: 12, sourceAttachment: true }
+  const fixture = sessionFixture({ attachments: [attachment], attachmentsForMentions: () => [attachment], attachmentsSupported: true })
+  fixture.submit()
+  await settle()
+  assert.deepEqual(fixture.followups, ['补充要求'])
+  assert.deepEqual(fixture.followupAttachments[0], [{ name: 'src/a.ts', type: 'text/plain', displayName: 'a.ts' }])
+  // Accepted immediate sends must clear the same cards a deferred send would.
+  assert.deepEqual(fixture.removed, ['src/a.ts'])
+})
+
+test('attachments are rejected for the immediate channel only when the engine declines them', () => {
+  const mentionContext = load('mention-context.ts', {
+    '@shared/toolkits': { toolkitName: name => name },
+    '@shared/project-material-contract': { formatMaterialBindingsForDisplay: () => '', stripTrailingMaterialBindings: value => value },
+    '@shared/delivery-fallback-contract': { stripOriginalDeliveryGuidance: value => value }
+  })
+  const followup = load('root-followup.ts', { './mention-context': mentionContext })
+  const file = { path: 'src/a.ts', name: 'a.ts', type: 'text/plain' }
+  assert.equal(followup.rootFollowupLimitation([], [file], false, true), '')
+  // An unprobed capability is not a refusal.
+  assert.equal(followup.rootFollowupLimitation([], [file], false, undefined), '')
+  assert.equal(followup.rootFollowupLimitation([], [file], false, false), '当前引擎版本不支持立即补充附件，请排到下一轮。')
+  // Text-only follow-ups stay available on a legacy engine.
+  assert.equal(followup.rootFollowupLimitation([], [], false, false), '')
+  assert.equal(followup.rootFollowupLimitation([], [{ ...file, remoteUploadId: 'upload-1' }], false, true), '远端附件请排到下一轮发送。')
+  assert.deepEqual(followup.controllerFollowupAttachments([{ ...file, size: 12, sourceImage: { runId: 'run-1', assetId: 'asset-1' } }]),
+    [{ name: 'src/a.ts', type: 'text/plain', displayName: 'a.ts', size: 12, sourceImage: { runId: 'run-1', assetId: 'asset-1' } }])
 })
 
 test('ordinary sending already admitted does not lock immediate text follow-ups', async () => {

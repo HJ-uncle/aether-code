@@ -775,6 +775,27 @@ export function isRecoverableSubagentSnapshotConflict(
   return result.reason === 'same-seq scalar conflict' || result.reason === 'same-revision tool conflict'
 }
 
+/**
+ * Authoritative HTTP snapshots (detail GET or directory list) can disagree with
+ * a locally assembled delta/bounded cache at the same watermark or tool revision
+ * (e.g. preview truncation or partial-vs-complete projection differences).
+ * Once identity and sequence ordering are verified, replace the stale local
+ * projection with the server snapshot instead of surfacing a hard error.
+ */
+export function canReconcileAuthoritativeSnapshot(
+  previous: SubagentRun | undefined,
+  incoming: SubagentRun | undefined,
+  result: SubagentReduceResult,
+  options: { allowReplaceComplete: boolean }
+): boolean {
+  if (!previous || !incoming || previous.schemaVersion !== 2 || incoming.schemaVersion !== 2)
+    return false
+  if (!sameRunIdentity(previous, incoming) || incoming.lastSeq < previous.lastSeq) return false
+  if (!options.allowReplaceComplete && previous.coverage.completeness === 'complete') return false
+  if (result.status !== 'invalid') return false
+  return result.reason === 'same-seq scalar conflict' || result.reason === 'same-revision tool conflict'
+}
+
 function deltaIdentity(event: SubagentDeltaEvent, run: SubagentRun): boolean {
   return event.runId === run.runId && IDENTITY_KEYS.every((key) => event.identity[key] === run[key])
 }

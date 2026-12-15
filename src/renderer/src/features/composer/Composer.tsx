@@ -29,15 +29,14 @@ import { ModelPicker } from '@renderer/features/models/ModelPicker'
 import { MediaTurnParameters } from './MediaTurnParameters'
 import { editableHistoryDraft, preserveMentions } from '@renderer/features/conversation/shared/mention-context'
 import { RootFollowupDelivery, RootFollowupFeedback, useRootFollowup } from '@renderer/features/conversation/shared/RootFollowup'
-import { rootFollowupCanSubmit, rootFollowupLimitation, rootFollowupMessage, rootFollowupRun } from '@renderer/features/conversation/shared/root-followup'
+import { controllerFollowupAttachments, rootFollowupCanSubmit, rootFollowupLimitation, rootFollowupMessage, rootFollowupRun } from '@renderer/features/conversation/shared/root-followup'
 import { MentionRefPicker } from '@renderer/features/conversation/shared/MentionRefPicker'
 import { ResourcePicker, type ResourceItem } from '@renderer/features/conversation/shared/ResourcePicker'
 import { ComposerPreferences } from './ComposerPreferences'
 import { ComposerWorkspace } from './ComposerWorkspace'
 import { openAppSettings } from '../settings/app-settings-navigation'
 import { toast } from '@renderer/core/toast'
-import { getEngineSource, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
-import { LazyAgentManager as AgentManager } from '../agents/LazyAgentManager'
+import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { CompletionPopover } from '@renderer/ui/CompletionPopover'
 import type { useSessionController } from '../sessions/runtime'
 import { flushSessionDrafts, getSessionDraft, useSessionDraft } from '../sessions/state'
@@ -185,13 +184,8 @@ function ComposerView({
   const [polishing, setPolishing] = useState(false)
   const [sendingDraft, setSendingDraft] = useState(false)
   const [queuingDraft, setQueuingDraft] = useState(false)
-  const [agentsOpen, setAgentsOpen] = useState(false)
-  const previewScope = JSON.stringify([getEngineSource(), controller.activeTask?.id ?? 'home', controller.workspacePath])
-  // Pending local uploads are written directly into the selected project;
-  // the home session remains unbound until send. Match that write location
-  // without rebinding a session merely to preview a draft attachment.
-  const attachmentPreviewSessionId = !isRemoteEngine() && controller.workspacePath
-    ? undefined : controller.securitySessionId ?? undefined
+  const attachmentPreviewSessionId = controller.securitySessionId ?? undefined
+  const previewScope = JSON.stringify([getEngineSource(), attachmentPreviewSessionId, controller.workspacePath])
   const [previewState, setPreview] = useState<(AttachmentPreview & { scope: string }) | null>(null)
   const preview = previewState?.scope === previewScope ? previewState : null
   const polishEpoch = useRef(0)
@@ -310,7 +304,7 @@ function ComposerView({
     continuation?.messageId && onContinue)
   const sendDisabled = Boolean(imageDraftIssue || mediaIssue || draftIssue) || resolvingReference || controller.stopping || (immediateIntent && (rootFollowup.busy || Boolean(rootFollowup.pending))) ||
     (queueIntent ? queuingDraft : sendingDraft && !taskActive) || (immediateIntent
-      ? controller.uploading || controller.loading || !controller.historyReady || !rootFollowupCanSubmit(rootAccepting, rootFollowup.capability) || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending))
+      ? controller.uploading || controller.loading || !controller.historyReady || !rootFollowupCanSubmit(rootAccepting, rootFollowup.capability) || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))
       : queueIntent ? queueBusy : taskActive || busy) || !controller.ready || (!hasPrompt && !referencedAttachments.length)
   const imageChoices = imageMode && mentionQuery !== null ? [
     ...currentAttachmentReferences.filter(reference => reference.file.type.startsWith('image/')),
@@ -390,18 +384,48 @@ function ComposerView({
     controller.modelId || controller.defaultModelId,
     DEFAULT_CONTEXT_WINDOW_BUDGET
   )
-  const resolveRootFollowup = (operation: () => Promise<boolean>, sentMessage: string): void => {
+  const attachmentSignature = (files: readonly ChatAttachment[]): string => files.map(file => `${file.path}\u0000${file.attachmentId ?? ''}`).join('\n')
+  const taskActiveRef = useRef(taskActive)
+  taskActiveRef.current = taskActive
+  const resolveRootFollowup = (operation: () => Promise<boolean | 'accepted' | 'rejected' | 'unknown'>, sentMessage: string, sentAttachments: readonly ChatAttachment[] = [], fallbackToQueue = false): void => {
     const sessionId = controller.activeTask?.id
     if (!sessionId) return
     const source = getEngineSource(), original = getSessionDraft(controller.draftSource, sessionId), revision = draftRevisionRef.current
     const sentResources = controller.resources
     let sameDraft = false
-    try { sameDraft = !original.mediaTurnDraft && rootFollowupMessage(original.text, original.mentions, controller.attachmentsForMentions(original.mentions), resourceChangePending) === sentMessage } catch { /* Keep later attachment edits. */ }
+    try {
+      const originalAttachments = controller.attachmentsForMentions(original.mentions)
+      sameDraft = !original.mediaTurnDraft && attachmentSignature(originalAttachments) === attachmentSignature(sentAttachments) &&
+        rootFollowupMessage(original.text, original.mentions, originalAttachments, resourceChangePending, rootFollowup.attachmentsSupported) === sentMessage
+    } catch { /* Keep later attachment edits. */ }
     flushSessionDrafts(controller.draftSource)
-    void operation().then(accepted => {
-      if (!accepted || !sameDraft || source !== getEngineSource() || taskLiveRef.current !== sessionId || draftRevisionRef.current !== revision
+    void operation().then(outcome => {
+      if (!sameDraft || source !== getEngineSource() || taskLiveRef.current !== sessionId || draftRevisionRef.current !== revision
         || getSessionDraft(controller.draftSource, sessionId) !== original) return
+      const status = outcome === true ? 'accepted' : outcome === false ? 'unknown' : outcome
+      if (status !== 'accepted') {
+        if (!fallbackToQueue || status !== 'rejected') return
+        // Only fall back after an explicit refusal or automatic reconciliation confirming not_found.
+        // Unknown status preserves the durable outbox & requestKey to prevent duplicate execution.
+        // Pending tracking was already cleared on explicit refusal or confirmed not_found.
+        const shouldQueue = taskActiveRef.current || controller.nextTurnQueue.pendingCount > 0
+        if (shouldQueue) setQueuingDraft(true)
+        else setSendingDraft(true)
+        void (shouldQueue
+          ? controller.enqueueNextTurn(original.text, original.mentions, revision)
+          : controller.send(original.text, original.mentions)
+        ).catch((cause: unknown) => {
+          reportError(cause)
+          toast.error('未能确认提交。请检查会话状态及工作区后再试。')
+        }).finally(() => {
+          if (shouldQueue) setQueuingDraft(false)
+          else setSendingDraft(false)
+        })
+        return
+      }
       controller.consumeDraftResources(original, sentResources)
+      // The immediate channel consumes the same attachment cards a deferred send would.
+      for (const file of sentAttachments) controller.removeAttachment(file.path)
       controller.setDraft('', []); inputRef.current?.setDraft('', [])
       mentionsRef.current = []; draftLiveRef.current = ''
       flushSessionDrafts(controller.draftSource)
@@ -418,16 +442,18 @@ function ComposerView({
     onPreserveReading?.()
     if (imageDraftIssue || mediaIssue || draftIssue) { toast.info(imageDraftIssue || mediaIssue || draftIssue); return }
     if (sendDisabled) {
-      const limitation = immediateIntent ? mediaLimitation || toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending) : ''
+      const limitation = immediateIntent ? mediaLimitation || toolkitLimitation ||
+        rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported) : ''
       if (limitation) toast.info(limitation)
       return
     }
     if (addingFilesRef.current || mentionQuery !== null || resourceQuery !== null) return
     if (immediateIntent) {
       let message: string
-      try { message = rootFollowupMessage(draft, mentionsRef.current, controller.attachmentsForMentions(mentionsRef.current), resourceChangePending) }
+      const sendingAttachments = controller.attachmentsForMentions(mentionsRef.current)
+      try { message = rootFollowupMessage(draft, mentionsRef.current, sendingAttachments, resourceChangePending, rootFollowup.attachmentsSupported) }
       catch (cause) { reportError(cause); return }
-      resolveRootFollowup(() => rootFollowup.send(message), message)
+      resolveRootFollowup(() => rootFollowup.sendWithStatus(message, controllerFollowupAttachments(sendingAttachments)), message, sendingAttachments, true)
       return
     }
     if (mentionQuery !== null || resourceQuery !== null || (!hasPrompt && !referencedAttachments.length) || !controller.ready) return
@@ -475,7 +501,6 @@ function ComposerView({
     setMentionQuery(null)
     setResourceQuery(null)
     inputRef.current?.closeCompletion()
-    setAgentsOpen(false)
     return () => {
       polishEpoch.current += 1
       flushSessionDrafts(controller.draftSource)
@@ -519,7 +544,6 @@ function ComposerView({
       subscribeEngineSource(() => {
         polishEpoch.current += 1
         setPolishing(false)
-        setAgentsOpen(false)
         setMentionQuery(null)
         setResourceQuery(null)
       }),
@@ -788,24 +812,6 @@ function ComposerView({
                   if (controller.clearMediaTurnParameters()) draftRevisionRef.current++
                 }}
               />}
-              {!imageMode && !directMediaMode && !controller.agentLocked ? (
-                <button
-                  type="button"
-                  className="work-quiet-button work-agent-button"
-                  aria-label="管理与选择 Agent"
-                  onClick={() => setAgentsOpen(true)}
-                  disabled={!controller.ready}
-                  title="选择或创建自定义 Agent"
-                >
-                  <Icon name="account-outline" size={16} />
-                  <span>
-                    {controller.agentId
-                      ? controller.agentIdentity.name ||
-                        (controller.agentIdentity.loading ? '读取 Agent…' : '查看 Agent')
-                      : 'Agent'}
-                  </span>
-                </button>
-              ) : null}
               {!imageMode && !directMediaMode ? <ComposerPreferences
                 sessionId={controller.securitySessionId}
                 workspacePath={controller.workspacePath ?? undefined}
@@ -900,7 +906,8 @@ function ComposerView({
               /> : <MentionRefPicker
                 open={mentionQuery !== null}
                 root={controller.workspacePath ?? null}
-                sessionId={attachmentPreviewSessionId}
+                sessionId={!controller.remote && controller.workspacePath ? undefined : attachmentPreviewSessionId}
+                attachmentSessionId={attachmentPreviewSessionId}
                 toolkitSessionId={controller.securitySessionId ?? undefined}
                 toolkitAgentId={controller.agentId || undefined}
                 toolkitSelectionReady={controller.resources.toolkits !== undefined}
@@ -946,7 +953,7 @@ function ComposerView({
             />
           </CompletionPopover>
       </InputComposer>
-      <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage && !currentDirectMedia} limitation={mediaLimitation || (rootFollowup.waiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '当前任务暂时不能接收补充，请选择排到下一轮；草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending))}
+      <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage && !currentDirectMedia} limitation={mediaLimitation || (rootFollowup.waiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '当前任务暂时不能接收补充，请选择排到下一轮；草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))}
         currentHint={currentFollowupHint}
         onFocusInput={() => inputRef.current?.focus()}
         fallbackHint={imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
@@ -981,18 +988,6 @@ function ComposerView({
         key={JSON.stringify([materialTarget.source, materialTarget.sessionId, materialTarget.root])} target={materialTarget} page={activeMaterialPage.page} catalogue={materialCatalogue} adding={addingMaterial}
         firstImageNumber={referencedAttachments.filter(file => file.type.startsWith('image/')).length + 1} addProblem={materialProblem}
         onAdd={(scope, card, ids) => addMaterial(scope, card, ids, activeMaterialPage.query)} onClose={() => setMaterialPage(null)} /></Suspense>}
-      {agentsOpen ? (
-        <Suspense fallback={null}><AgentManager
-          workspacePath={controller.workspacePath}
-          workspaceSessionId={controller.securitySessionId}
-          selectedId={controller.agentId}
-          locked={controller.agentLocked}
-          onSelect={(agent) => {
-            if (controller.setAgent(agent?.id ?? '')) setAgentsOpen(false)
-          }}
-          onClose={() => setAgentsOpen(false)}
-        /></Suspense>
-      ) : null}
       {preview ? (
         <AttachmentPreviewDialog
           sessionId={attachmentPreviewSessionId}

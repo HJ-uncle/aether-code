@@ -11,7 +11,6 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { ChatSsePayload } from '../src/shared/ipc'
 import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { RootRun } from '../src/shared/root-run'
-import { normalizeTurnOutputMetrics, TURN_OUTPUT_METRICS_SCHEMA_VERSION } from '../src/shared/turn-output'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 import { SESSION_TITLE_SYSTEM_PROMPT } from '../src/renderer/src/features/sessions/task-title'
@@ -269,23 +268,6 @@ const server = createServer((request, response) => {
     }
     if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
       response.writeHead(404).end(envelope(null))
-      return
-    }
-    const metricsRoute = /^\/api\/v1\/chat\/runs\/([^/]+)\/output-metrics$/.exec(path)
-    if (metricsRoute && request.method === 'PUT') {
-      const runId = decodeURIComponent(metricsRoute[1])
-      const run = runs.find(candidate => candidate.runId === runId && candidate.sessionId === id)
-      const metrics = record(input.metrics) && normalizeTurnOutputMetrics({
-        schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer', ...run?.outputMetrics, ...input.metrics
-      })
-      if (!run || !metrics) {
-        response.writeHead(run ? 400 : 404).end(envelope(null))
-        return
-      }
-      run.outputMetrics = metrics
-      run.version++
-      run.updatedAt = Date.now()
-      response.end(envelope({ run }))
       return
     }
     if (request.method !== 'GET') throw new Error(`Unexpected mutation ${request.method} ${path}`)

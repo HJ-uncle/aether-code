@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type KeyboardEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX, type KeyboardEvent } from 'react'
 import type { EngineFileChange } from '@shared/ipc'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import { requestOrThrow } from '@renderer/core/engine/client'
@@ -8,6 +8,7 @@ import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibilit
 import { requestSessionPreview } from '@renderer/core/workbench/preview-request'
 import { sessionWorkspaceContext } from '@renderer/core/workspace/fs-client'
 import { Icon } from '@renderer/ui/icons'
+import { SessionPanelDivider } from '@renderer/ui/PaneDivider'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Select } from '@renderer/ui/Select'
 import { Popover } from '@renderer/ui/Popover'
@@ -161,6 +162,28 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
   const [turnScope, setTurnScope] = useState<SessionArtifactTurnScope>({ kind: 'session' })
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
+  const [navOpen, setNavOpen] = useState<boolean>(() => {
+    try { return window.localStorage.getItem('aether:work-artifacts-nav-open') !== 'false' } catch { return true }
+  })
+  const [navRatio, setNavRatioState] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('aether:work-artifacts-nav-ratio'))
+      if (Number.isFinite(saved) && saved >= 20 && saved <= 52) return saved
+    } catch { /* ignore storage errors */ }
+    return 30
+  })
+  const toggleNav = useCallback((open: boolean) => {
+    setNavOpen(open)
+    try { window.localStorage.setItem('aether:work-artifacts-nav-open', open ? 'true' : 'false') } catch { /* ignore storage errors */ }
+  }, [])
+  const setNavRatio = useCallback((next: number | ((previous: number) => number)) => {
+    setNavRatioState(previous => {
+      const raw = typeof next === 'function' ? next(previous) : next
+      const clamped = Math.min(52, Math.max(20, Math.round(raw * 10) / 10))
+      try { window.localStorage.setItem('aether:work-artifacts-nav-ratio', String(clamped)) } catch { /* ignore storage errors */ }
+      return clamped
+    })
+  }, [])
   const [previewToolbar, setPreviewToolbar] = useState<HTMLDivElement | null>(null)
   const [previewActions, setPreviewActions] = useState<HTMLDivElement | null>(null)
   const [previewTitle, setPreviewTitle] = useState<HTMLSpanElement | null>(null)
@@ -399,7 +422,9 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
     {error ? <div className="work-session-artifacts__error" role="alert"><span>改动同步失败，已保留上次记录。</span>
       <button type="button" disabled={!enabled || syncing} onClick={refreshSelectedFile}>重试</button><details><summary>查看原因</summary>{error}</details>
     </div> : null}
-    {scopedFiles.length ? <div className="work-session-artifacts__split">
+    {scopedFiles.length ? <div className={`work-session-artifacts__split${navOpen ? '' : ' work-session-artifacts__split--collapsed'}`} data-split-container="true" style={{ '--work-panel-split-ratio': `${navRatio}%` } as CSSProperties}>
+      {navOpen ? (
+      <>
       <aside className="work-session-artifacts__navigation" aria-label="成果文件导航">
         <div className="work-session-artifacts__navigation-head">
           <label className="work-session-artifacts__search" title="搜索当前范围的全部文件"><span className="work-session-artifacts__control-label">搜索文件</span><Icon name="search" size={14} />
@@ -420,6 +445,30 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
         <ArtifactTree rows={rows} collapsed={collapsed} selectedFile={selectedFile} selectedView={selectedView ?? selected?.view ?? null} active={active}
           selectionRevision={selection?.revision} onSelect={selectFile} onToggle={toggleDirectory} />
       </aside>
+      <div className="work-files-workspace__divider-wrap">
+        <SessionPanelDivider ratio={navRatio} setRatio={setNavRatio} label="调整文件改动列表与预览宽度" min={20} max={52} />
+        <button
+          type="button"
+          className="work-files-workspace__tree-toggle"
+          title="收起成果列表"
+          aria-label="收起成果列表"
+          onClick={() => toggleNav(false)}
+        >
+          <Icon name="chevron-left" size={13} />
+        </button>
+      </div>
+      </>
+      ) : (
+        <button
+          type="button"
+          className="work-files-workspace__tree-toggle work-files-workspace__tree-toggle--collapsed"
+          title="展开成果列表"
+          aria-label="展开成果列表"
+          onClick={() => toggleNav(true)}
+        >
+          <Icon name="chevron-right" size={13} />
+        </button>
+      )}
       <PreviewHeaderTargets.Provider value={{ toolbar: active ? previewToolbar : null, title: active ? previewTitle : null, actions: active ? previewActions : null }}>
       <div className="work-session-artifacts__detail">
         {selectedFile ? <div className="work-session-artifacts__file-chrome"><header className="work-session-artifacts__file-header">

@@ -1,10 +1,10 @@
 import type { EngineRequestInput, EngineRequestResult } from '@shared/ipc'
 import {
   appendControllerPending, CONTROLLER_OUTBOX_KEY, CONTROLLER_HISTORY_KEY, controllerConnectionIdentity, controllerStorageIdentity,
-  parseControllerCapability, parseControllerContext, parseControllerOutbox, parseControllerPending, parseControllerReceipt, parseControllerHistory,
+  controllerPayload, parseControllerCapabilities, parseControllerContext, parseControllerOutbox, parseControllerPending, parseControllerReceipt, parseControllerHistory,
   mergeControllerSaved, sameControllerPending, isControllerDraft,
-  record, utf8Bytes, validateControllerMessage, validateControllerTarget,
-  type ControllerPending, type ControllerReceipt, type ControllerTarget, type ControllerSavedRecord
+  record, validateControllerMessage, validateControllerTarget,
+  type ControllerAttachment, type ControllerCapabilities, type ControllerPending, type ControllerReceipt, type ControllerTarget, type ControllerSavedRecord
 } from './collaboration-contract'
 
 export type ControllerOutcome = { outcome: 'accepted'; receipt: ControllerReceipt; localRecordRetained?: boolean }
@@ -75,21 +75,26 @@ export class CollaborationController {
   }
   private async receipt(value: unknown, pending: ControllerPending): Promise<ControllerReceipt> {
     const receipt = parseControllerReceipt(value, pending)
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(pending.message))
+    // Hash the same preimage the sender persisted, so a retry with attachments
+    // still proves it resent exactly what the engine acknowledged.
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(controllerPayload(pending.message, pending.attachments).hashInput))
     const hash = [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('')
     if (hash !== receipt.payloadHash) throw new Error('排队回执的正文校验不符；已保留原要求，请核对结果')
     return receipt
   }
-  async supported(connection: ControllerConnection, kind: 'child' | 'root' = 'child'): Promise<boolean> {
+  async capabilities(connection: ControllerConnection, kind: 'child' | 'root' = 'child'): Promise<ControllerCapabilities> {
     this.env.current(connection)
     const response = await this.env.request({ method: 'GET', path: '/collaboration/capabilities',
       expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile })
     this.env.current(connection)
     if (!response.ok) {
-      if ([404, 501].includes(response.code)) return false
+      if ([404, 501].includes(response.code)) return { supported: false, attachmentsSupported: false }
       throw new Error(response.message || '暂时无法核对协作能力')
     }
-    return parseControllerCapability(response.data, kind)
+    return parseControllerCapabilities(response.data, kind)
+  }
+  async supported(connection: ControllerConnection, kind: 'child' | 'root' = 'child'): Promise<boolean> {
+    return (await this.capabilities(connection, kind)).supported
   }
   private async context(connection: ControllerConnection, target: ControllerTarget, selected: () => void): Promise<ReturnType<typeof parseControllerContext>> {
     validateControllerTarget(target)
@@ -101,17 +106,19 @@ export class CollaborationController {
     if (!response.ok) throw new Error(response.message || '无法获取当前任务的协作上下文')
     return parseControllerContext(response.data, target)
   }
-  private async prepare(connection: ControllerConnection, target: ControllerTarget, message: string, selected: () => void): Promise<ControllerPending> {
-    validateControllerMessage(message)
+  private async prepare(connection: ControllerConnection, target: ControllerTarget, message: string, attachments: readonly ControllerAttachment[] | undefined, selected: () => void): Promise<ControllerPending> {
+    validateControllerMessage(message, attachments)
     if (!connection.expectedEngine.instanceId) throw new Error('引擎实例尚未确认，请等待连接完成')
     if (!await this.supported(connection, target.kind ?? 'child')) throw new Error('当前引擎尚未启用运行中补充要求')
     selected()
     const context = await this.context(connection, target, selected)
+    const payload = controllerPayload(message, attachments)
     const pending: ControllerPending = {
       version: 1, expectedEngine: { ...connection.expectedEngine }, storageIdentity: controllerStorageIdentity(connection.expectedEngine),
       ...context.scope, ...(target.kind === 'root' ? { targetKind: 'root' as const } : { childSessionId: target.childSessionId }), recipientParticipantId: context.recipient.participantId,
       recipientInvocationRunId: context.recipient.invocationRunId, requestKey: this.env.uuid(), message,
-      payloadBytes: utf8Bytes(message), createdAt: this.env.now()
+      ...(payload.attachments ? { attachments: payload.attachments } : {}),
+      payloadBytes: payload.bytes, createdAt: this.env.now()
     }
     parseControllerPending(pending)
     await this.update(records => {
@@ -128,8 +135,8 @@ export class CollaborationController {
     this.env.current(connection)
     if (controllerStorageIdentity(connection.expectedEngine) !== pending.storageIdentity) throw new Error('此记录属于其他引擎或账号，不能在当前连接核对')
   }
-  async submit(connection: ControllerConnection, target: ControllerTarget, message: string, selected: () => void): Promise<ControllerOutcome> {
-    const pending = await this.prepare(connection, target, message, selected)
+  async submit(connection: ControllerConnection, target: ControllerTarget, message: string, attachments: readonly ControllerAttachment[] | undefined, selected: () => void): Promise<ControllerOutcome> {
+    const pending = await this.prepare(connection, target, message, attachments, selected)
     return this.post(connection, pending, selected)
   }
   private async post(connection: ControllerConnection, pending: ControllerPending, selected: () => void): Promise<ControllerOutcome> {
@@ -146,7 +153,7 @@ export class CollaborationController {
       response = await this.env.request({ method: 'POST', path: `/collaboration/roots/${encodeURIComponent(pending.rootRunId)}/messages`,
         query: { rootAttemptId: pending.rootAttemptId, rootSessionId: pending.rootSessionId },
         body: { recipientParticipantId: pending.recipientParticipantId, recipientInvocationRunId: pending.recipientInvocationRunId,
-          message: pending.message, requestKey: pending.requestKey }, expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile })
+          message: pending.message, ...(pending.attachments?.length ? { attachments: pending.attachments } : {}), requestKey: pending.requestKey }, expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile })
     } catch {
       this.env.current(connection); selected()
       return { outcome: 'unknown', message: '连接中断，发送结果待核对；原要求已保存' }

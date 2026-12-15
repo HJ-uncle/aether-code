@@ -32,7 +32,10 @@ export function enginePlatform(): string {
  * are stored in the file backends selected by the Engine profile.
  */
 export function engineGlobalDir(): string {
-  return process.env.AETHER_GLOBAL_DIR?.trim() || join(homedir(), '.aether')
+  const explicit = process.env.AETHER_GLOBAL_DIR?.trim()
+  if (explicit) return explicit
+  if (process.env.PLAYWRIGHT_TEST || process.env.VITEST || process.env.NODE_ENV === 'test') return join(homedir(), '.aether-test')
+  return app.isPackaged ? join(homedir(), '.aether') : join(homedir(), '.aether-dev')
 }
 
 export function engineDataFile(): string {
@@ -248,7 +251,7 @@ export function runtimeEnvironment(runtime: ResolvedRuntime, selectedProject?: s
     ...(process.env.AETHER_WORKSPACE_ROOT !== undefined ? { AETHER_WORKSPACE_ROOT: privateRoot } : {}),
     AETHER_GLOBAL_DIR: globalDir,
     AETHER_ASSOCIATED_DB: process.env.AETHER_ASSOCIATED_DB?.trim() || join(stateDir, 'associations.db'),
-    AETHER_HISTORY_DATA_DIR: process.env.AETHER_HISTORY_DATA_DIR?.trim() || engineHistoryDataDir(),
+    AETHER_HISTORY_DATA_DIR: process.env.AETHER_HISTORY_DATA_DIR?.trim() || join(stateDir, 'history.jsonl'),
     AETHER_ROLLBACK_JOURNAL_FILE: process.env.AETHER_ROLLBACK_JOURNAL_FILE?.trim() || join(stateDir, 'rollback-journal.json'),
     ...localToolchainEnvironment('engine', standalone ? runtime.nodePath : undefined),
     // The engine and its internal services use the pinned executable independently of project commands.

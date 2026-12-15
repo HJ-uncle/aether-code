@@ -12,6 +12,7 @@ import { useWorkbenchClient, waitForSessionPreview } from '@renderer/core/workbe
 import { requestSessionPreview } from '@renderer/core/workbench/preview-request'
 import { registerCommand, registerCommands } from '@renderer/core/platform/commands'
 import { requestOrThrow } from '@renderer/core/engine/client'
+import { subscribeAgentCatalogueChanges } from '@renderer/core/engine/agent-catalogue'
 import { Icon } from '@renderer/ui/icons'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { IconButton, SectionHeading } from '@renderer/ui/ui-primitives'
@@ -223,6 +224,54 @@ export function ApplicationView({ renderSettings }: {
   useEffect(() => {
     if (isExtensionDestination(view.page) && !extensionHost.loading && !extensions.pages.some(page => page.id === view.page)) set({ page: 'home' })
   }, [view.page, extensionHost.loading, extensions.pages, set])
+  const [modeMenuOpen, setModeMenuOpen] = useState(false)
+  const modeMenuRef = useRef<HTMLDivElement | null>(null)
+  const [customAgents, setCustomAgents] = useState<Array<{ id: string; name: string; description?: string }>>([])
+  const [customAgentsRevision, setCustomAgentsRevision] = useState(0)
+  useEffect(() => subscribeAgentCatalogueChanges(() => setCustomAgentsRevision((value) => value + 1)), [])
+  useEffect(() => {
+    if (!controller.ready) return
+    const source = getEngineSource()
+    let alive = true
+    void requestOrThrow<Array<{ id?: string; name?: string; description?: string; builtIn?: boolean }> | { list?: Array<{ id?: string; name?: string; description?: string; builtIn?: boolean }> }>({
+      method: 'GET',
+      path: '/agents'
+    })
+      .then((res) => {
+        if (!alive || source !== getEngineSource()) return
+        const rows = Array.isArray(res) ? res : res?.list ?? []
+        setCustomAgents(
+          rows
+            .filter((item): item is { id: string; name: string; description?: string; builtIn?: boolean } =>
+              typeof item.id === 'string' && Boolean(item.id.trim()) &&
+              typeof item.name === 'string' && Boolean(item.name.trim()) &&
+              !item.builtIn && item.id !== 'builtin:developer'
+            )
+            .map(({ id, name, description }) => ({ id, name, description: description?.trim() || undefined }))
+        )
+      })
+      .catch(() => {
+        // Keep last known custom agents list on transient fetch failure.
+      })
+    return () => {
+      alive = false
+    }
+  }, [controller.ready, modeMenuOpen, customAgentsRevision, browserSource])
+  useEffect(() => {
+    if (!modeMenuOpen) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (modeMenuRef.current && !modeMenuRef.current.contains(event.target as Node)) setModeMenuOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setModeMenuOpen(false)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [modeMenuOpen])
   const latestUserMessageId = controller.messages.findLast(message => message.role === 'user')?.id
   const latestDeliveryKey = useMemo(() => sessionFinalResultCatalog(controller.messages, task?.id ?? '').deliveryKey,
     [controller.messages, task?.id])
@@ -362,6 +411,24 @@ export function ApplicationView({ renderSettings }: {
     if (hasSelection || selectedArtifact?.startsWith('path:') || next === selectedArtifact) return
     setSelectedArtifact(next)
   }, [controller.artifacts, selectedArtifact, setSelectedArtifact])
+  const [sidebarWidth, setSidebarWidthState] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('aether:work-sidebar-width'))
+      if (Number.isFinite(saved) && saved >= 180 && saved <= 420) return Math.round(saved)
+    } catch { /* ignore storage errors */ }
+    return 216
+  })
+  const sidebarDragRef = useRef<{ startX: number; startWidth: number; next: number; frame: number | null } | null>(null)
+  const commitSidebarWidth = useCallback((width: number) => {
+    const clamped = Math.min(420, Math.max(180, Math.round(width)))
+    setSidebarWidthState(clamped)
+    try { window.localStorage.setItem('aether:work-sidebar-width', String(clamped)) } catch { /* ignore storage errors */ }
+  }, [])
+  useEffect(() => () => {
+    const active = sidebarDragRef.current
+    if (active?.frame !== null && active?.frame !== undefined) cancelAnimationFrame(active.frame)
+    delete document.body.dataset.resizing
+  }, [])
   const navigate = useCallback((page: Page): void => {
     const requested = getExtensionNavigationRequest()
     if (requested) consumedExtensionRequest.current = `${requested.source}:${requested.revision}`
@@ -861,6 +928,11 @@ export function ApplicationView({ renderSettings }: {
   const openWorkspaceHome = useCallback((): void => {
     set({ workspace: true, tab: 'home', pane: 'workspace' })
   }, [set])
+  const expandWorkspace = useCallback((): void => {
+    // Reopen the collapsed pane on its remembered tab instead of replacing
+    // the last destination with the landing page.
+    set({ workspace: true, pane: 'workspace' })
+  }, [set])
   const setRatio = useCallback((ratio: number): void => set({ ratio }), [set])
   const openChange = useCallback((change: EngineFileChange): void => {
     if (!task || (change.sessionId && change.sessionId !== task.id)) return
@@ -898,6 +970,7 @@ export function ApplicationView({ renderSettings }: {
       ref={rootRef}
       data-collapsed={view.collapsed}
       data-nav-open={compactNavigation && navigationOpen}
+      style={{ '--work-sidebar-width': `${sidebarWidth}px` } as CSSProperties}
     >
       <MotionPresence show={compactNavigation && navigationOpen} asChild>
         <button
@@ -909,7 +982,90 @@ export function ApplicationView({ renderSettings }: {
       </MotionPresence>
       <aside className="work-sidebar" aria-label="应用导航">
         <div className="work-sidebar__top">
-          <span className="work-sidebar__brand">我的工作</span>
+          <div className="work-sidebar__mode-picker" ref={modeMenuRef}>
+            <button
+              type="button"
+              className={`work-sidebar__brand-trigger${modeMenuOpen ? ' is-open' : ''}`}
+              aria-haspopup="menu"
+              aria-expanded={modeMenuOpen}
+              aria-label="切换 Agent"
+              disabled={!controller.ready || controller.agentLocked}
+              title={controller.agentLocked ? '运行中暂不可切换，本轮结束后可切换' : '切换 Agent（下一轮生效）'}
+              onClick={() => setModeMenuOpen((open) => !open)}
+            >
+              <span className="work-sidebar__brand">
+                {controller.agentId === 'builtin:developer'
+                  ? 'Aether Code'
+                  : controller.agentId
+                    ? controller.agentIdentity.name || (controller.agentIdentity.loading ? '读取 Agent…' : controller.agentId)
+                    : 'Aether Work'}
+              </span>
+              <Icon name="chevron-down" size={12} className="work-sidebar__brand-chevron" />
+            </button>
+            {modeMenuOpen ? (
+              <div className="work-sidebar__mode-menu" role="menu" aria-label="选择 Agent">
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={!controller.agentId}
+                  className={`work-sidebar__mode-option${!controller.agentId ? ' is-active' : ''}`}
+                  onClick={() => {
+                    controller.setAgent('')
+                    setModeMenuOpen(false)
+                  }}
+                >
+                  <span className="work-sidebar__mode-option-copy">
+                    <strong>Aether Work</strong>
+                    <small>创建、学习和探索</small>
+                  </span>
+                  {!controller.agentId ? <Icon name="check" size={15} className="work-sidebar__mode-check" /> : null}
+                </button>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={controller.agentId === 'builtin:developer'}
+                  className={`work-sidebar__mode-option${controller.agentId === 'builtin:developer' ? ' is-active' : ''}`}
+                  onClick={() => {
+                    controller.setAgent('builtin:developer')
+                    setModeMenuOpen(false)
+                  }}
+                >
+                  <span className="work-sidebar__mode-option-copy">
+                    <strong>Aether Code</strong>
+                    <small>构建、调试和发布</small>
+                  </span>
+                  {controller.agentId === 'builtin:developer' ? <Icon name="check" size={15} className="work-sidebar__mode-check" /> : null}
+                </button>
+                {customAgents.length > 0 ? (
+                  <>
+                    <div className="work-sidebar__mode-divider" role="separator" />
+                    {customAgents.map((agent) => {
+                      const active = controller.agentId === agent.id
+                      return (
+                        <button
+                          key={agent.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={active}
+                          className={`work-sidebar__mode-option${active ? ' is-active' : ''}`}
+                          onClick={() => {
+                            controller.setAgent(agent.id)
+                            setModeMenuOpen(false)
+                          }}
+                        >
+                          <span className="work-sidebar__mode-option-copy">
+                            <strong>{agent.name}</strong>
+                            {agent.description ? <small>{agent.description}</small> : null}
+                          </span>
+                          {active ? <Icon name="check" size={15} className="work-sidebar__mode-check" /> : null}
+                        </button>
+                      )
+                    })}
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
           <IconButton
             icon="layout-sidebar"
             label={
@@ -964,6 +1120,61 @@ export function ApplicationView({ renderSettings }: {
             <span>设置</span>
           </button>
         </div>
+        {!view.collapsed && !compactNavigation ? (
+          <div
+            className="work-sidebar__resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整导航侧边栏宽度"
+            aria-valuemin={180}
+            aria-valuemax={420}
+            aria-valuenow={sidebarWidth}
+            title="拖拽调整侧边栏宽度（双击恢复默认）"
+            onDoubleClick={() => {
+              rootRef.current?.style.setProperty('--work-sidebar-width', '216px')
+              commitSidebarWidth(216)
+            }}
+            onPointerDown={(event) => {
+              event.preventDefault()
+              const root = rootRef.current
+              if (!root) return
+              document.body.dataset.resizing = 'col'
+              sidebarDragRef.current = { startX: event.clientX, startWidth: sidebarWidth, next: sidebarWidth, frame: null }
+              event.currentTarget.setPointerCapture(event.pointerId)
+            }}
+            onPointerMove={(event) => {
+              const current = sidebarDragRef.current
+              if (!current) return
+              current.next = Math.min(420, Math.max(180, Math.round(current.startWidth + (event.clientX - current.startX))))
+              if (current.frame === null) {
+                current.frame = requestAnimationFrame(() => {
+                  const latest = sidebarDragRef.current
+                  if (!latest) return
+                  latest.frame = null
+                  rootRef.current?.style.setProperty('--work-sidebar-width', `${latest.next}px`)
+                })
+              }
+            }}
+            onPointerUp={(event) => {
+              const current = sidebarDragRef.current
+              if (!current) return
+              if (current.frame !== null) cancelAnimationFrame(current.frame)
+              rootRef.current?.style.setProperty('--work-sidebar-width', `${current.next}px`)
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+              delete document.body.dataset.resizing
+              sidebarDragRef.current = null
+              commitSidebarWidth(current.next)
+            }}
+            onPointerCancel={() => {
+              const current = sidebarDragRef.current
+              if (!current) return
+              if (current.frame !== null) cancelAnimationFrame(current.frame)
+              rootRef.current?.style.setProperty('--work-sidebar-width', `${current.startWidth}px`)
+              delete document.body.dataset.resizing
+              sidebarDragRef.current = null
+            }}
+          />
+        ) : null}
       </aside>
       <main className="work-main">
         <Suspense fallback={<div className="application-loading" role="status">正在打开…</div>}>
@@ -1033,14 +1244,14 @@ export function ApplicationView({ renderSettings }: {
                         {activeForkChildren.length > 1 ? <Icon name="chevron-down" size={12} /> : null}
                       </button>
                     ) : null}
-                    {controller.agentId ? (
+                    {controller.agentId && controller.agentId !== 'builtin:developer' ? (
                       <button
                         type="button"
                         className="work-task-heading__agent"
                         aria-label="查看 Agent 配置"
                         title={controller.agentIdentity.error
                           ? `${controller.agentIdentity.error} · Agent ID：${controller.agentId}`
-                          : `${controller.agentIdentity.name || controller.agentId}${controller.agentLocked ? ' · 当前任务使用的 Agent 已固定' : ''}`}
+                          : `${controller.agentIdentity.name || controller.agentId}${controller.agentLocked ? ' · 当前轮运行中' : ''}`}
                         onClick={() => navigate('agents')}
                       >
                         <Icon name="account-outline" size={14} />
@@ -1082,6 +1293,7 @@ export function ApplicationView({ renderSettings }: {
                       ]}
                       onSelect={() => openWorkspace('browser')}
                       onNewTab={openWorkspaceHome}
+                      onExpand={expandWorkspace}
                       items={workspaceSurfaceTabs(extensions.workspaceTabs).map(([id, label, icon]) => ({
                         id, label, icon, onSelect: () => openWorkspaceOverview(id)
                       }))}
@@ -1146,7 +1358,6 @@ export function ApplicationView({ renderSettings }: {
                     openEntries={workspaceTabs.entries}
                     setOpenEntries={workspaceTabs.setEntries}
                     onClose={closeWorkspace}
-                    onOpenHome={openWorkspaceHome}
                     selectedArtifact={selectedArtifact}
                     selectedWorkspaceFile={scopedArtifact?.file}
                     fileRevealRequest={fileRevealRequest?.scope === fileTreeScope ? fileRevealRequest : null}

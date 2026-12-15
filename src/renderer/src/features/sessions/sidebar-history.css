@@ -32,6 +32,11 @@
 .work-sidebar__history-tab:focus-visible,
 .work-sidebar__recent:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .work-sidebar__history .work-sidebar__recent > p { padding-block: var(--space-2); }
+.work-sidebar__project-group { border-radius: var(--radius); transition: background var(--motion-hover) var(--motion-ease), box-shadow var(--motion-hover) var(--motion-ease); }
+.work-sidebar__project-group[data-workspace-drop-target] {
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
 .work-sidebar__project-group + .work-sidebar__project-group { margin-top: var(--space-2); }
 .work-sidebar__project-group[data-collapsed='true'] + .work-sidebar__project-group { margin-top: 0; }
 .work-sidebar__project-heading {

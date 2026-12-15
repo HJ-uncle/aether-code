@@ -217,8 +217,14 @@ function usageDetails(acc: Record<string, number>, display: DisplayInputUsage): 
         : capped ? `部分调用的缓存命中超过其输入总量；按各次输入上限展示（供应商累计报告 ${reportedHit.toLocaleString('en-US')} tokens）。`
         : '已复用的输入，归入累计输入 Prompt；此处作为输入构成明细展示。'
     } else if (row.key === 'cacheMissTokens') {
-      // Some providers report cache creation here, not all uncached prompt tokens.
-      detail.title = '供应商报告的缓存未命中或缓存写入统计，不重复计入总用量。'
+      const promptTokens = acc.promptTokens ?? 0
+      if (detail.tokens === 0 && inputKnown && !inputMissing && !display.inputInvalid && display.hit > 0 && promptTokens > display.hit) {
+        detail.tokens = promptTokens - display.hit
+        detail.title = '未命中缓存的输入（累计输入减去缓存命中），归入累计输入 Prompt；不重复计入合计。'
+      } else {
+        // Some providers report cache creation here, not all uncached prompt tokens.
+        detail.title = '供应商报告的缓存未命中或缓存写入统计，不重复计入总用量。'
+      }
     } else if (row.group === 'input' && row.child) {
       detail.title = '本地估算后分摊，非供应商逐类统计；不重复计入合计。'
     }
@@ -400,7 +406,9 @@ export function summarizeSubagentUsage(
   const outputComplete = effectiveCount > 0 && outputCount === effectiveCount
   const totalBasis: { tokens: number | null; label: string } = effectiveUnknown === 0
     ? { tokens: effectiveTotal, label: '子代理用量' }
-    : { tokens: null, label: '子代理用量' }
+    : effectiveTotal > 0
+      ? { tokens: effectiveTotal, label: '子代理已知用量' }
+      : { tokens: null, label: '子代理用量' }
 
   const breakdown: UsageDetailBreakdownItem[] = []
   if (inputCount > 0 && (inputTokens > 0 || outputTokens > 0 || cacheReadTokens > 0)) {
@@ -426,6 +434,16 @@ export function summarizeSubagentUsage(
       shareOf,
       ...(cacheCapped ? { title: '按各子代理输入上限展示，不重复计入子代理输入。' } : {})
     })
+    if (inputComplete && inputTokens > cacheReadTokens) {
+      breakdown.push({
+        label: '缓存未命中',
+        group: 'input',
+        tokens: inputTokens - cacheReadTokens,
+        child: inputCount > 0,
+        shareOf: { tokens: inputTokens, label: '子代理输入' },
+        title: '未命中缓存的子代理输入（子代理输入减去缓存命中），不重复计入子代理输入。'
+      })
+    }
   }
   if (outputCount > 0 && (outputTokens > 0 || inputTokens > 0)) {
     const shareOf: { tokens: number | null; label: string } = outputComplete

@@ -9,7 +9,7 @@ import { ComposerInput } from './shared/InputComposer'
 import type { MentionInputHandle } from './shared/MentionInput'
 import type { Mention } from './shared/mention-context'
 import type { NextTurnQueueEntry } from '@shared/next-turn-queue'
-import { queuedDraft, queuedDraftPreview, queuedRootFollowupLimitation, visibleQueueEntries, type NextTurnQueue } from './next-turn-queue'
+import { queuedChatAttachments, queuedControllerAttachments, queuedDraft, queuedDraftPreview, queuedRootFollowupLimitation, visibleQueueEntries, type NextTurnQueue } from './next-turn-queue'
 import { rootFollowupCanSubmit, rootFollowupMessage } from './shared/root-followup'
 import type { useRootFollowup } from './shared/RootFollowup'
 import './next-turn-queue.css'
@@ -22,6 +22,7 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
   const current = entries.find(entry => entry.id === editing)
   const source = getEngineSource()
   const confirmationScope = useRef<{ current: boolean } | null>(null)
+  const autoExpandedEntryId = useRef<string | null>(null)
   const latestQueue = useRef(queue), latestRootFollowup = useRef(rootFollowup)
   latestQueue.current = queue
   latestRootFollowup.current = rootFollowup
@@ -30,7 +31,16 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
     confirmationScope.current = scope
     return () => { scope.current = false }
   }, [scopeKey, source])
-  useEffect(() => { setEditing(null); setError(null); setExpanded(false) }, [scopeKey])
+  useEffect(() => { setEditing(null); setError(null); setExpanded(false); autoExpandedEntryId.current = null }, [scopeKey])
+  useEffect(() => {
+    const reconcile = queue.reconcileState
+    if (reconcile?.status === 'exhausted' && autoExpandedEntryId.current !== reconcile.entryId) {
+      autoExpandedEntryId.current = reconcile.entryId
+      setExpanded(true)
+    } else if (!reconcile) {
+      autoExpandedEntryId.current = null
+    }
+  }, [queue.reconcileState])
   useEffect(() => { if (current && current.phase === 'pending') editor.current?.focus() }, [editing])
   const run = async (operation: () => Promise<unknown>) => { try { setError(null); await operation() } catch (cause) {
     setError(cause instanceof Error ? cause.message : '操作未保存'); requestAnimationFrame(() => errorRef.current?.focus())
@@ -57,9 +67,12 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
     if (limitation || queue.saving || rootFollowup.busy || rootFollowup.pending ||
       !rootFollowupCanSubmit(rootFollowup.active, rootFollowup.capability)) return
     void run(async () => {
-      const message = rootFollowupMessage(entry.envelope.draft.text, entry.envelope.draft.mentions, [])
+      // The queue row's cards are rebuilt from the receipt, so the controller body
+      // must be derived from the same envelope rather than a parallel cache.
+      const chatAttachments = queuedChatAttachments(entry)
+      const message = rootFollowupMessage(entry.envelope.draft.text, entry.envelope.draft.mentions, chatAttachments, false, rootFollowup.attachmentsSupported)
       const scope = confirmationScope.current, queueScope = queue.state?.scope
-      if (!await rootFollowup.send(message)) {
+      if (!await rootFollowup.send(message, queuedControllerAttachments(entry))) {
         await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
         throw new Error(latestRootFollowup.current.error || latestRootFollowup.current.notice || '补充未被当前任务接纳，待发消息已保留。')
       }
@@ -91,9 +104,33 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
       requestAnimationFrame(() => { if (currentScope()) errorRef.current?.focus() })
     }
   }
+  const discardUnknown = async (entry: Pick<NextTurnQueueEntry, 'id' | 'revision'>): Promise<void> => {
+    if (queue.saving || rootFollowup.busy || !queue.state) return
+    const scope = confirmationScope.current, state = queue.state
+    const currentScope = (): boolean => Boolean(scope?.current && source === getEngineSource() &&
+      latestQueue.current.state && sameQueueScope(state.scope, latestQueue.current.state.scope))
+    if (!await confirmDialog({ title: '放弃待核对消息', body: '核对未确认这条消息是否已被引擎接纳。确认从队列移除后，可恢复发送新消息。', confirmText: '放弃并移除', danger: true }) || !currentScope()) return
+    setError(null)
+    try {
+      await queue.mutate({ kind: 'discard-unknown', id: entry.id, entryRevision: entry.revision, at: Date.now() })
+    } catch (cause) {
+      if (!currentScope()) return
+      setError(cause instanceof Error ? cause.message : '操作未保存')
+      requestAnimationFrame(() => { if (currentScope()) errorRef.current?.focus() })
+    }
+  }
   // Recovery feedback belongs beside its failed turn, not in a second queue card.
   if (!entries.length && (!queue.error || queue.state?.entries.some(entry => entry.envelope.recovery))) return null
-  const unknown = entries.some(entry => entry.phase === 'admission-unknown' || entry.phase === 'dispatching')
+  const unknownEntry = entries.find(entry => entry.phase === 'admission-unknown')
+  const unknown = Boolean(unknownEntry) || entries.some(entry => entry.phase === 'dispatching')
+  const exhausted = queue.reconcileState?.status === 'exhausted'
+  const checkingAttempts = queue.reconcileState?.status === 'checking' ? queue.reconcileState.attempts : 0
+  const maxAttempts = queue.reconcileState?.maxAttempts ?? 3
+  const noticeText = exhausted
+    ? '多次核对仍未取得引擎接纳回执，队列已暂停。请尝试「核对并重试」，或放弃该消息以恢复发送。'
+    : checkingAttempts > 0
+      ? `正在自动核对接纳结果（第 ${Math.min(checkingAttempts, maxAttempts)}/${maxAttempts} 次），剩余消息保留。`
+      : '正在核对接纳结果，剩余消息保留。重试会先查准确回执。'
   const firstEntry = entries[0], firstPreview = firstEntry ? queuedDraftPreview(firstEntry.envelope.draft) : ''
   return <section className="work-next-turn" aria-label="下一轮消息队列">
     <div className="work-next-turn__header">
@@ -102,11 +139,11 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
         <strong>下一轮</strong><span>{pending.length} 条待发</span>
         <span className="work-next-turn__preview">{paused ? '已暂停' : firstPreview || '队列状态'}</span>
       </button>
-      {entries.length ? <button type="button" className="btn btn--sm" disabled={queue.saving || rootFollowup.busy || unknown} onClick={() => void run(() => queue.mutate(paused ? { kind: 'resume' } : { kind: 'pause', reason: '用户暂停待发队列' }))}>{paused ? '恢复待发' : '暂停待发'}</button> : null}
+      {entries.length ? <button type="button" className="btn btn--sm" title={unknown ? '请先处理待核对消息后再恢复待发' : undefined} disabled={queue.saving || rootFollowup.busy || unknown} onClick={() => void run(() => queue.mutate(paused ? { kind: 'resume' } : { kind: 'pause', reason: '用户暂停待发队列' }))}>{paused ? '恢复待发' : '暂停待发'}</button> : null}
     </div>
     {(error || queue.error) ? <div ref={errorRef} tabIndex={-1} className="work-next-turn__error" role="alert">{error || queue.error}</div> : null}
-    {unknown ? <div className="work-next-turn__notice"><span>正在核对接纳结果，剩余消息保留。重试会先查准确回执。</span>
-      <button type="button" className="btn btn--sm" disabled={queue.saving || rootFollowup.busy} onClick={() => void run(() => queue.reconcile(true))}>核对并重试</button></div> : null}
+    {unknown ? <div className={`work-next-turn__notice${exhausted ? ' work-next-turn__notice--exhausted' : ''}`}><span>{noticeText}</span>
+      <div className="work-next-turn__notice-actions"><button type="button" className="btn btn--sm" disabled={queue.saving || rootFollowup.busy} onClick={() => void run(() => queue.reconcile(true))}>核对并重试</button>{exhausted && unknownEntry ? <button type="button" className="btn btn--sm btn--danger" disabled={queue.saving || rootFollowup.busy} onClick={() => void discardUnknown(unknownEntry)}>放弃并移除</button> : null}</div></div> : null}
     <MotionPresence show={expanded}><div className="work-next-turn__details" tabIndex={0} aria-label="待发消息与队列操作">
       <ol className="work-next-turn__list">
         {entries.map(entry => { const index = pending.findIndex(item => item.id === entry.id), canEdit = entry.phase === 'pending', active = editing === entry.id
@@ -120,7 +157,7 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
           return <li key={entry.id} className="work-next-turn__item">
             <div className="work-next-turn__row"><span className="work-next-turn__number">{canEdit ? index + 1 : '•'}</span><div className="work-next-turn__body">
               <p className="work-next-turn__text" title={preview}>{preview || '附件任务'}</p>
-              <span className="work-next-turn__meta">{directMediaLabel ? `${directMediaLabel} · ` : ''}{entry.phase === 'accepted' ? '已接纳，正在执行' : entry.phase === 'pending' ? paused ? '已保存，恢复待发后继续' : '已保存，上一轮成功后发送' : '接纳结果待核对'}{entry.envelope.attachments.length ? ` · ${entry.envelope.attachments.length} 个附件` : ''}{base ? ` · 底图：${base.name}` : ''}</span>
+              <span className="work-next-turn__meta">{directMediaLabel ? `${directMediaLabel} · ` : ''}{entry.phase === 'pending' ? paused ? '已保存，恢复待发后继续' : '已保存，上一轮成功后发送' : '接纳结果待核对'}{entry.envelope.attachments.length ? ` · ${entry.envelope.attachments.length} 个附件` : ''}{base ? ` · 底图：${base.name}` : ''}</span>
             </div>
             {canEdit ? <div className="work-next-turn__actions">
               <IconButton icon="chevron-up" label="上移待发消息" disabled={queue.saving || rootFollowup.busy || index === 0} onClick={() => void run(() => queue.mutate({ kind: 'move', id: entry.id, beforeId: pending[index - 1].id }))} />
@@ -130,6 +167,8 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
                 onClick={() => { if (entry.phase === 'pending') followup(entry) }} />
               <IconButton icon="pencil" label="编辑待发正文" disabled={queue.saving || rootFollowup.busy} onClick={event => { editTrigger.current = event.currentTarget; if (active) closeEditor(); else { setText(entry.envelope.draft.text); setMentions(entry.envelope.draft.mentions); setEditing(entry.id) } }} />
               <IconButton icon="trash" label="取消这条待发消息" disabled={queue.saving || rootFollowup.busy} onClick={() => void run(() => queue.mutate({ kind: 'remove', id: entry.id, entryRevision: entry.revision, at: Date.now() }))} />
+            </div> : entry.phase === 'admission-unknown' ? <div className="work-next-turn__actions">
+              <IconButton icon="trash" label="放弃这条待核对消息" disabled={queue.saving || rootFollowup.busy} onClick={() => void discardUnknown(entry)} />
             </div> : null}</div>
             <MotionPresence show={active && canEdit}><div className="work-next-turn__editor" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); closeEditor() } }}>
               <ComposerInput ref={editor} value={text} mentions={mentions} ariaLabel="编辑待发消息正文" disabled={queue.saving || rootFollowup.busy} onChange={(value, refs) => {

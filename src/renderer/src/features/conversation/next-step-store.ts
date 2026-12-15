@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react'
 import { utilityChat } from '@renderer/core/engine/utility-chat'
-import { getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
+import { getEngineSource, getEngineStorageKey, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { getModelState } from '@renderer/core/engine/model-store'
 import { resolveUtilityChatModel } from '@renderer/core/engine/model-selection'
-import type { EngineRequestInput } from '@shared/ipc'
+import type { EngineRequestInput, NextStepCacheItem, NextStepCacheReadResult, NextStepCacheTarget } from '@shared/ipc'
 import {
   buildNextStepUserPrompt,
   NEXT_STEP_SYSTEM_PROMPT,
@@ -57,6 +57,13 @@ export interface NextStepGenerator {
   }): Promise<{ text: string }>
 }
 
+export interface NextStepCacheBridge {
+  read(target: NextStepCacheTarget): Promise<NextStepCacheReadResult>
+  write(target: NextStepCacheTarget, items: readonly NextStepCacheItem[]): Promise<void>
+  invalidate(target: NextStepCacheTarget): Promise<void>
+  deleteSession(engineScope: string, sessionId: string): Promise<void>
+}
+
 const LOADING_REVEAL_MS = 300
 const EMPTY_NOTICE = '暂时没有下一步建议'
 const FAILED_NOTICE = '下一步建议暂未生成'
@@ -72,9 +79,43 @@ const EMPTY_SNAPSHOT: NextStepRecommendationSnapshot = Object.freeze({
 
 const entries = new Map<string, SessionRecommendationEntry>()
 const inFlight = new Map<string, Promise<void>>()
+const hydrating = new Map<string, Promise<void>>()
 const listeners = new Set<() => void>()
 
 let generator: NextStepGenerator = utilityChat
+let testCacheBridge: NextStepCacheBridge | null | undefined
+
+function getCacheBridge(): NextStepCacheBridge | null {
+  if (testCacheBridge !== undefined) return testCacheBridge
+  const bridge = (globalThis as { window?: { aether?: { nextStepCache?: NextStepCacheBridge } } }).window?.aether?.nextStepCache
+  return bridge ?? null
+}
+
+function parseScopeKey(scopeKey: string): { source: string; sessionId: string } | null {
+  const first = scopeKey.indexOf(':')
+  if (first < 0) return null
+  const second = scopeKey.indexOf(':', first + 1)
+  if (second < 0) return null
+  const source = scopeKey.slice(first + 1, second)
+  const sessionId = scopeKey.slice(second + 1)
+  if (!source || !sessionId) return null
+  return { source, sessionId }
+}
+
+function resolveCacheSession(scopeKey: string): { engineScope: string; sessionId: string } | null {
+  const parsed = parseScopeKey(scopeKey)
+  if (!parsed) return null
+  const storageKey = getEngineStorageKey()
+  if (!storageKey) return null
+  return { engineScope: `${storageKey}:${parsed.source}`, sessionId: parsed.sessionId }
+}
+
+function resolveCacheTarget(scopeKey: string, answerKey: string): NextStepCacheTarget | null {
+  if (!answerKey) return null
+  const session = resolveCacheSession(scopeKey)
+  if (!session) return null
+  return { ...session, answerKey }
+}
 
 export function nextStepScopeKey(source: string, taskId: string, epoch = getEngineSource()): string {
   return `${epoch}:${source}:${taskId}`
@@ -174,7 +215,12 @@ export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: 
   // A status pulse may resume an in-flight answer; an explicit new turn/edit
   // must not revive recommendations for the old answer.
   if (options?.resumePending) existing.invalidatedAnchor = null
-  else if (rememberedAnchor) existing.invalidatedAnchor = rememberedAnchor
+  else if (rememberedAnchor) {
+    existing.invalidatedAnchor = rememberedAnchor
+    const bridge = getCacheBridge()
+    const target = resolveCacheTarget(scopeKey, rememberedAnchor)
+    if (bridge && target) void bridge.invalidate(target).catch(() => undefined)
+  }
   existing.phase = 'idle'
   existing.loadingVisible = false
   existing.messageId = null
@@ -187,10 +233,78 @@ export function invalidateNextStepRecommendations(scopeKey: string, anchorKey?: 
   emit()
 }
 
+export function deleteNextStepRecommendations(scopeKey: string): void {
+  const existing = entries.get(scopeKey)
+  if (existing) {
+    clearPendingTimer(existing)
+    existing.revision += 1
+    entries.delete(scopeKey)
+    emit()
+  }
+  const bridge = getCacheBridge()
+  const session = resolveCacheSession(scopeKey)
+  if (bridge && session) void bridge.deleteSession(session.engineScope, session.sessionId).catch(() => undefined)
+}
+
+export function hydrateNextStepRecommendations(
+  scopeKey: string,
+  context: Pick<NextStepRecommendationContext, 'messageId' | 'answerKey'>
+): Promise<void> {
+  const bridge = getCacheBridge()
+  const target = resolveCacheTarget(scopeKey, context.answerKey)
+  if (!bridge || !target) return Promise.resolve()
+
+  const existing = entries.get(scopeKey)
+  if (existing) {
+    if (existing.invalidatedAnchor === context.answerKey) return Promise.resolve()
+    if (existing.answerKey === context.answerKey && existing.phase !== 'idle') return Promise.resolve()
+    if (existing.requestedAnchor === context.answerKey) return Promise.resolve()
+  }
+
+  const hydrateKey = `${scopeKey}:${context.answerKey}`
+  const pendingHydration = hydrating.get(hydrateKey)
+  if (pendingHydration) return pendingHydration
+
+  const requestEpoch = getEngineSource()
+  const run = (async () => {
+    try {
+      const cached = await bridge.read(target)
+      if (!cached.hit || requestEpoch !== getEngineSource()) return
+      const current = entries.get(scopeKey)
+      if (current && (current.phase !== 'idle' || current.requestedAnchor !== null || current.invalidatedAnchor === context.answerKey)) {
+        return
+      }
+      const entry = current ?? getOrCreateEntry(scopeKey)
+      if (cached.status === 'invalidated') {
+        entry.invalidatedAnchor = context.answerKey
+        return
+      }
+      entry.messageId = context.messageId
+      entry.answerKey = context.answerKey
+      entry.requestedAnchor = context.answerKey
+      entry.loadingVisible = false
+      entry.items = Object.freeze(cached.items)
+      entry.phase = cached.items.length > 0 ? 'ready' : 'empty'
+      entry.notice = cached.items.length > 0 ? '' : EMPTY_NOTICE
+      refreshSnapshot(entry)
+      emit()
+    } catch {
+      // 本地缓存读取失败不影响主流程
+    }
+  })()
+
+  hydrating.set(hydrateKey, run)
+  void run.finally(() => {
+    if (hydrating.get(hydrateKey) === run) hydrating.delete(hydrateKey)
+  })
+  return run
+}
+
 export function clearAllNextStepRecommendations(): void {
   for (const entry of entries.values()) clearPendingTimer(entry)
   entries.clear()
   inFlight.clear()
+  hydrating.clear()
   emit()
 }
 
@@ -270,6 +384,32 @@ export function requestNextStepRecommendations(
       assistantResponse: context.assistantResponse
     })
     try {
+      const bridge = getCacheBridge()
+      const cacheTarget = resolveCacheTarget(scopeKey, answerKey)
+      if (!forceRetry && bridge && cacheTarget) {
+        const cached = await bridge.read(cacheTarget).catch((): NextStepCacheReadResult => ({ hit: false }))
+        if (entries.get(scopeKey) !== entry || entry.revision !== revision || requestEpoch !== getEngineSource()) return
+        if (cached.hit) {
+          clearPendingTimer(entry)
+          entry.loadingVisible = false
+          if (cached.status === 'invalidated') {
+            entry.invalidatedAnchor = answerKey
+            entry.phase = 'idle'
+            entry.messageId = null
+            entry.answerKey = null
+            entry.requestedAnchor = null
+            entry.items = Object.freeze([])
+            entry.notice = ''
+          } else {
+            entry.items = Object.freeze(cached.items)
+            entry.phase = cached.items.length > 0 ? 'ready' : 'empty'
+            entry.notice = cached.items.length > 0 ? '' : EMPTY_NOTICE
+          }
+          refreshSnapshot(entry)
+          emit()
+          return
+        }
+      }
       const response = await generator({
         model,
         systemPrompt: NEXT_STEP_SYSTEM_PROMPT,
@@ -287,6 +427,7 @@ export function requestNextStepRecommendations(
       entry.notice = items.length > 0 ? '' : EMPTY_NOTICE
       refreshSnapshot(entry)
       emit()
+      if (bridge && cacheTarget) void bridge.write(cacheTarget, items).catch(() => undefined)
     } catch (error) {
       console.warn('[next-step-recommendations] 生成失败:', {
         answerKey,
@@ -322,4 +463,9 @@ export function retryNextStepRecommendations(scopeKey: string, messageId: string
 /** 仅供单测注入 mock 生成器，生产环境不调用。 */
 export function setNextStepGeneratorForTest(next?: NextStepGenerator): void {
   generator = next ?? utilityChat
+}
+
+/** 仅供单测注入 mock 持久化缓存桥接，生产环境不调用。 */
+export function setNextStepCacheForTest(next?: NextStepCacheBridge | null): void {
+  testCacheBridge = next
 }

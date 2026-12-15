@@ -9,6 +9,22 @@
 
 import type { GraphicsMode, VisualEffects } from './graphics'
 
+export interface NextStepCacheItem {
+  id: string
+  label: string
+  userMessage: string
+}
+
+export interface NextStepCacheTarget {
+  engineScope: string
+  sessionId: string
+  answerKey: string
+}
+
+export type NextStepCacheReadResult =
+  | { hit: false }
+  | { hit: true; status: 'active' | 'invalidated'; items: NextStepCacheItem[] }
+
 export interface CanvasBoardReadResult {
   serialized: string | null
   migrated: boolean
@@ -25,6 +41,10 @@ export const IPC = {
     canvasBoardRead: 'canvas-board:read',
     canvasBoardWrite: 'canvas-board:write',
     canvasBoardRemove: 'canvas-board:remove',
+    nextStepCacheRead: 'next-step-cache:read',
+    nextStepCacheWrite: 'next-step-cache:write',
+    nextStepCacheInvalidate: 'next-step-cache:invalidate',
+    nextStepCacheDeleteSession: 'next-step-cache:delete-session',
     appQuit: 'app:quit',
     appGetDiagnostics: 'app:get-diagnostics',
     appOpenDiagnostics: 'app:open-diagnostics',
@@ -684,6 +704,7 @@ export type EngineWorkspaceAttachmentInput = {
   path: string
   workspaceRoot?: string
   bindingEpoch?: string
+  localWorkspaceHint?: string
   expectedEngine?: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
 } & ({ purpose?: 'draft'; sessionId: string } | { purpose: 'image-preview'; sessionId?: string })
 
@@ -703,6 +724,7 @@ export interface EngineWorkspaceImageThumbnailInput {
   sessionId?: string
   path: string
   workspaceRoot?: string
+  localWorkspaceHint?: string
   bindingEpoch?: string
   expectedEngine?: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
 }

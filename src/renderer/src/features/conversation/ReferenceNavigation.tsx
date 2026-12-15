@@ -8,6 +8,7 @@ import { DocumentMenuProvider } from '@renderer/core/editor/useDocumentContextMe
 import { Dialog } from '@renderer/ui/Dialog'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { BUILTIN_AGENTS, parseBuiltinAgentReference } from '@shared/builtin-agents'
+import { isManagedAttachmentPath } from '@shared/attachments'
 import type { AgentReferenceIdentity } from './shared/agent-references'
 import { isResourceSource, type Mention } from './shared/mention-context'
 import type { ChatFileContext } from './shared/chat-link'
@@ -69,10 +70,9 @@ export function SessionReferenceProvider({ controller, onSources, onWorkspaceFil
     const samePath = (file: { path: string }): boolean => sessionChangePathKey(file.path, root) === sessionChangePathKey(path, root)
     const knownSource = sessionId === currentController.securitySessionId ? [...currentController.sources, ...currentController.attachments].find(samePath) : undefined
     const source: ChatAttachment = receipt ?? knownSource ?? { path, name: paths.basename(path) || mention.displayText, type: mimeFor(path) ?? 'text/plain', size: 0 }
+    const sessionImage = mention.origin === 'attachment' && source.type.startsWith('image/') && isManagedAttachmentPath(source.path)
     const showOriginal = (): void => setPreview({ scope, revision: ++dialogRevision.current, mention, source, root,
-      // Current local drafts belong to the explicitly selected project before
-      // their home session is admitted; historical receipts keep session ownership.
-      readSessionId: !currentController.remote && root && !context ? undefined : sessionId,
+      readSessionId: !currentController.remote && root && !context && !sessionImage ? undefined : sessionId,
       editable: !context && currentController.attachments.some(samePath),
       images: !context && knownSource ? currentController.attachments.filter(file => file.type.startsWith('image/')) : [source] })
 

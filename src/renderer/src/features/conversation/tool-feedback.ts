@@ -7,13 +7,64 @@ import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePat
 export interface SessionToolFeedback {
   label: string
   detail: string
-  kind: 'check' | 'command' | 'operation' | 'empty-directory' | 'missing-directory' | 'deferred' | 'not-executed'
+  kind: 'check' | 'command' | 'operation' | 'partial-success' | 'empty-directory' | 'missing-directory' | 'deferred' | 'not-executed'
   /** 命令已跑完、仅退出码非零：属于正常迭代，过程行不必另外提示。
    * 未启动/超时/被终止等真实异常不带这个标记，仍要显示。 */
   routine?: boolean
 }
 
 const COMMAND_TOOLS = new Set(['execute_cmd', 'exec_command', 'run_command', 'run_skill_script'])
+
+export interface PartialBatchSummary {
+  succeeded: number
+  total: number
+  failures: { path: string; reason?: string }[]
+}
+
+function batchFiles(value: Record<string, unknown> | undefined): Record<string, unknown>[] | undefined {
+  if (!value || value.batch !== true || !Array.isArray(value.files) || !value.files.length) return undefined
+  const rows = value.files.map(record)
+  if (rows.some(row => !row || typeof row.path !== 'string' || typeof row.success !== 'boolean')) return undefined
+  return rows as Record<string, unknown>[]
+}
+
+function failureReason(row: Record<string, unknown>): string | undefined {
+  const output = record(row.output)
+  const message = text(output?.message) ?? text(record(output?.error)?.message)
+  if (message) return message
+  const outputText = text(row.output)
+  if (outputText && !/^[[{]/.test(outputText)) return outputText.length > 140 ? `${outputText.slice(0, 137)}…` : outputText
+  const error = text(row.error) ?? text(record(row.error)?.message)
+  return error && error.length > 140 ? `${error.slice(0, 137)}…` : error
+}
+
+/** A batch with both succeeded and failed items is a partial success, not a failed step.
+ * Only structured per-file receipts count; unrelated JSON outputs keep their usual outcome. */
+export function partialBatchSummary(tool: ToolActivity): PartialBatchSummary | null {
+  if (!['read_file', 'write_file', 'office_inspect'].includes(tool.name)) return null
+  let result: Record<string, unknown> | undefined
+  const raw = text(tool.result)
+  if (raw && /^[[{]/.test(raw)) {
+    try { result = record(JSON.parse(raw)) } catch { /* Legacy result texts are not batch receipts. */ }
+  }
+  const rows = batchFiles(result) ?? batchFiles(record(tool.metadata))
+  if (!rows) return null
+  const succeeded = rows.filter(row => row.success === true).length
+  const failures = rows.filter(row => row.success === false)
+    .map(row => ({ path: row.path as string, reason: failureReason(row) }))
+  if (succeeded < 1 || failures.length < 1) return null
+  if (record(tool.metadata)?.batchStatus && record(tool.metadata)?.batchStatus !== 'partial_success') return null
+  return { succeeded, total: rows.length, failures }
+}
+
+/** Neutral feedback for a partially successful batch step; true failures keep their existing outcome. */
+export function partialBatchFeedback(tool: ToolActivity, state = tool.state): SessionToolFeedback | null {
+  if (state !== 'error' && state !== 'done') return null
+  const partial = partialBatchSummary(tool)
+  if (!partial) return null
+  return { kind: 'partial-success', label: `部分完成（${partial.succeeded}/${partial.total}）`,
+    detail: `部分完成（${partial.succeeded}/${partial.total}）：${partial.failures.length} 项未成功，展开可查看失败原因` }
+}
 const EXIT_CODES = new Set(['COMMAND_EXIT_FAILED', 'COMMAND_EXIT_NONZERO'])
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -128,6 +179,8 @@ export function sessionToolFeedback(tool: ToolActivity, state = tool.state): Ses
   }
   const listing = directoryListingFeedback(tool, state)
   if (listing) return listing
+  const partial = partialBatchFeedback(tool, state)
+  if (partial) return partial
   if (state !== 'error' && state !== 'interrupted') return null
   const job = record(tool.commandJob) ?? record(tool.metadata?.commandJob)
   const error = record(job?.error) ?? record(tool.metadata?.error)

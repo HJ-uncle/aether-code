@@ -14,7 +14,7 @@ import { useFileLinkMenu } from './useFileLinkMenu'
 import type { ChatFileContext } from './shared/chat-link'
 import { ConversationComposer as ComposerV2, useSessionRootFollowup } from '../composer/Composer'
 import { NextTurnQueuePanel } from './NextTurnQueue'
-import { visibleQueueEntries } from './next-turn-queue'
+import { activeQueueEntries } from './next-turn-queue'
 import { SelectionCheckbox } from '../../ui/SelectionCheckbox'
 import { getTopOverlayId } from '@renderer/ui/overlay'
 import { markSessionTaskCompletionRead } from '../sessions/state'
@@ -144,10 +144,10 @@ function openSessionFileLink(
   }
   const path = target.path
   const artifact = findSessionArtifact(controller.artifacts, path, controller.activeTask.workspacePath)
-  // A markdown link may point to a workspace file that has no write receipt.
-  // Keep it in the Work surface as a synthetic artifact so the panel performs
-  // the session-scoped read instead of silently routing through Code.
-  openArtifact(artifact?.id ?? `path:${path}`)
+  // Clicking a file link in conversation prose is meant for reading the rendered
+  // workspace preview rather than the change-ledger diff view; only deleted
+  // artifacts fall back to the artifact ledger where their record still exists.
+  openArtifact(artifact?.status === 'deleted' ? artifact.id : `path:${artifact?.path ?? path}`)
 }
 
 function sessionConversationSummary(messages: ChatMessage[]): string {
@@ -428,7 +428,47 @@ export function Conversation({
   const assertPendingResponse = useCallback<SessionController['assertPendingResponse']>((...args) => controllerRef.current.assertPendingResponse(...args), [])
   const restartFailedTask = useCallback<SessionController['restartFailedTask']>((...args) => controllerRef.current.restartFailedTask(...args), [])
   const editSettledTurn = useCallback<SessionController['editSettledTurn']>((...args) => controllerRef.current.editSettledTurn(...args), [])
-  const userMessageAction = useCallback<SessionController['userMessageAction']>((...args) => controllerRef.current.userMessageAction(...args), [])
+  const animateTurnCollapse = useCallback((messageId: string): Promise<void> => {
+    const container = scrollRef.current
+    if (!container) return Promise.resolve()
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return Promise.resolve()
+    }
+    const msgNode = container.querySelector<HTMLElement>(`.work-conversation-turn .work-message[data-message-id="${CSS.escape(messageId)}"]`)
+    const turnNode = msgNode?.closest<HTMLElement>('.work-conversation-turn')
+    if (!turnNode) return Promise.resolve()
+    const height = turnNode.offsetHeight
+    if (height <= 0) return Promise.resolve()
+    turnNode.style.height = `${height}px`
+    turnNode.style.boxSizing = 'border-box'
+    turnNode.style.overflow = 'hidden'
+    // Force layout so the browser registers the starting height before collapsing to 0.
+    void turnNode.offsetHeight
+    turnNode.classList.add('is-collapsing')
+    return new Promise<void>(resolve => {
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        turnNode.removeEventListener('transitionend', onEnd)
+        resolve()
+      }
+      const onEnd = (event: TransitionEvent) => {
+        if (event.target === turnNode && event.propertyName === 'height') finish()
+      }
+      turnNode.addEventListener('transitionend', onEnd)
+      window.setTimeout(finish, 280)
+    })
+  }, [])
+  const userMessageAction = useCallback<SessionController['userMessageAction']>((taskId, messageId, action, options) => {
+    if (action === 'delete' && !options?.onBeforeLocalRemove) {
+      return controllerRef.current.userMessageAction(taskId, messageId, action, {
+        ...options,
+        onBeforeLocalRemove: () => animateTurnCollapse(messageId)
+      })
+    }
+    return controllerRef.current.userMessageAction(taskId, messageId, action, options)
+  }, [animateTurnCollapse])
   const canRespond = !task.archived && controller.ready && controller.historyReady && !controller.streaming
   const dockedPending = useMemo(() => {
     if (task.archived || !controller.pending.length) return []
@@ -490,7 +530,7 @@ export function Conversation({
   }, [pendingEntries, selectedPendingId])
   const activePendingEntry = activePendingIndex >= 0 ? pendingEntries[activePendingIndex] : null
   const nextStepScope = nextStepScopeKey(controller.draftSource, task.id)
-  const hasActiveQueuedTurns = visibleQueueEntries(controller.nextTurnQueue.state).length > 0
+  const hasActiveQueuedTurns = activeQueueEntries(controller.nextTurnQueue.state).length > 0
   const latestRecommendationMessageId = useMemo(() => {
     if (!settings.showNextStepRecommendations || task.archived || controller.pending.length || controller.restartPending || hasActiveQueuedTurns) {
       return null
@@ -657,7 +697,6 @@ export function Conversation({
   // reselecting a turn they explicitly unchecked or eagerly mounting history.
   const selectedIds = useMemo(() => selectMode ? selectedConversationIds(conversationCatalog, selection.all, selection.ids) : new Set<string>(),
   [selectMode, conversationCatalog, selection])
-  const turnOutputSource = getEngineStorageKey()
   const forkParent = useMemo(() => resolveForkParent(task, controller.forkIndex), [task, controller.forkIndex])
   const forkChildren = useMemo(() => getForkChildren(task.id, controller.forkIndex), [task.id, controller.forkIndex])
   const forkDividerGroupId = useMemo(() => {
@@ -1224,8 +1263,6 @@ export function Conversation({
                     processKey={processKey}
                     deliveryResult={message.id === finalResult?.assistantMessageId ? finalResult : undefined}
                     usage={final ? usageForTurn(group, finalMessage) : undefined}
-                    outputRecorder={final ? controller.turnOutputRecorder : undefined}
-                    outputSource={turnOutputSource}
                     active={active}
                     fileContext={fileContext}
                     onFileLink={onFileLink}
@@ -1437,8 +1474,6 @@ const SessionMessage = memo(function SessionMessage({
   processKey,
   deliveryResult,
   usage,
-  outputRecorder,
-  outputSource,
   active,
   fileContext,
   onFileLink,
@@ -1473,8 +1508,6 @@ const SessionMessage = memo(function SessionMessage({
   processKey?: string
   deliveryResult?: FinalResult
   usage?: TurnUsageInfo
-  outputRecorder?: SessionController['turnOutputRecorder']
-  outputSource: string
   active: boolean
   fileContext: ChatFileContext
   onFileLink: (event: MouseEvent<HTMLElement>) => void
@@ -1504,12 +1537,6 @@ const SessionMessage = memo(function SessionMessage({
   showProcessing: boolean
   revealTool: ActivitySelection | null
 }): JSX.Element {
-  const turnOutput = outputRecorder && message.conversationId && message.runId ? {
-    recorder: outputRecorder,
-    identity: { source: outputSource, sessionId: taskId, turnId: message.conversationId },
-    runId: message.runId,
-    synced: message.run?.outputMetrics
-  } : undefined
   const branches = branchCandidates ? matchForkChildrenForMessage(branchCandidates, message) : []
   const footer = branches.length ? <><ReplyBranchBadge branches={branches} onOpenTask={onOpenBranch} />{recommendation}</> : recommendation
   const forkAnchor = useMemo(() => offerFork ? buildConversationForkAnchor(message) : null, [offerFork, message])
@@ -1542,7 +1569,7 @@ const SessionMessage = memo(function SessionMessage({
       turnSegments={turnSegments}
       processKey={processKey}
       deliveryResult={deliveryResult}
-      usage={usage ? <TurnUsage {...usage} turnOutput={turnOutput} /> : null}
+      usage={usage ? <TurnUsage {...usage} /> : null}
       footer={footer}
       showProcessing={showProcessing}
       replyActions={showUserActions && !readOnly && regenerateMessageId ? <SessionRegenerateReplyButton taskId={taskId} messageId={regenerateMessageId}

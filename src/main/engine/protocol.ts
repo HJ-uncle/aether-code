@@ -327,7 +327,6 @@ export function remoteRequestError(mode: 'embedded' | 'remote', method: string, 
   ) return null
   // Truncation only removes engine-owned conversation rows. It is the remote
   // counterpart of retrying a turn; no local workspace path is resolved here.
-  if (method === 'PUT' && /^\/api\/v1\/chat\/runs\/[^/]+\/output-metrics$/.test(pathname)) return null
   if (method === 'POST' && pathname === '/api/v1/conversation/truncate') return null
   if (method === 'POST' && pathname === '/api/v1/conversation/rollback') return null
   if (method === 'POST' && pathname === '/api/v1/conversation/fork') return null

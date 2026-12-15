@@ -7,6 +7,9 @@ export const CONTROLLER_OUTBOX_KEY = 'aether.collaboration-controller-outbox.v1'
 export const CONTROLLER_HISTORY_KEY = 'aether.collaboration-controller-results.v1'
 export const CONTROLLER_HISTORY_COUNT = 64
 export const CONTROLLER_HISTORY_BYTES = 2097152
+/** Immediate follow-ups carry reference metadata only, never attachment bytes. */
+export const CONTROLLER_ATTACHMENT_COUNT = 16
+export const CONTROLLER_ATTACHMENT_BYTES = 16384
 
 export interface ControllerScope { rootRunId: string; rootAttemptId: string; rootSessionId: string }
 export interface ControllerParticipant {
@@ -33,6 +36,8 @@ export interface ControllerPending extends ControllerScope {
   version: 1; expectedEngine: NonNullable<EngineRequestInput['expectedEngine']>; storageIdentity: string
   targetKind?: 'root' | 'child'; childSessionId?: string; recipientParticipantId: string; recipientInvocationRunId: string
   requestKey: string; message: string; payloadBytes: number; createdAt: number
+  /** Records written before attachment support stay valid without this field. */
+  attachments?: ControllerAttachment[]
 }
 export type ControllerSavedRecord = ControllerPending & { draftDismissed?: boolean } & (
   { kind: 'accepted'; receipt: ControllerReceipt }
@@ -56,17 +61,84 @@ export function validateControllerTarget(value: ControllerTarget): void {
       : (value.kind !== undefined && value.kind !== 'child') || !identifier(value.childSessionId) || !identifier(value.invocationRunId)))
     throw new Error('协作代理标识无效，请刷新代理状态')
 }
-export function validateControllerMessage(value: string): void {
-  if (!value.trim() || utf8Bytes(value) > CONTROLLER_MESSAGE_BYTES) throw new Error('补充要求不能为空，且不能超过 32 KB')
+export interface ControllerAttachment {
+  name: string; type: string; attachmentId?: string; referenceLabel?: string; displayName?: string; size?: number
+  sourceImage?: { runId: string; assetId: string }; sourceAttachment?: { messageId: string; attachmentId: string }
 }
-export function parseControllerCapability(value: unknown, kind: 'child' | 'root' = 'child'): boolean {
+function attachmentText(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && value.length > 0 && utf8Bytes(value) <= limit
+}
+/** Fixed key order keeps the hashed payload identical across windows and restarts. */
+export function canonicalizeControllerAttachments(attachments: readonly ControllerAttachment[]): ControllerAttachment[] {
+  if (attachments.length > CONTROLLER_ATTACHMENT_COUNT) throw new Error('一条补充要求最多带 16 个附件')
+  return attachments.map(file => {
+    if (!attachmentText(file.name, 4096) || !attachmentText(file.type, 256)) throw new Error('补充附件缺少有效的名称或类型')
+    const result: ControllerAttachment = { name: file.name, type: file.type }
+    if (file.attachmentId !== undefined) {
+      if (!attachmentText(file.attachmentId, 256)) throw new Error('补充附件标识无效')
+      result.attachmentId = file.attachmentId
+    }
+    if (file.referenceLabel !== undefined) {
+      if (!attachmentText(file.referenceLabel, 256)) throw new Error('补充附件引用标签无效')
+      result.referenceLabel = file.referenceLabel
+    }
+    if (file.displayName !== undefined) {
+      if (!attachmentText(file.displayName, 1024)) throw new Error('补充附件显示名称无效')
+      result.displayName = file.displayName
+    }
+    if (file.size !== undefined) {
+      if (!integer(file.size)) throw new Error('补充附件大小无效')
+      result.size = file.size
+    }
+    if (file.sourceImage !== undefined) {
+      if (!record(file.sourceImage) || !attachmentText(file.sourceImage.runId, 512) || !attachmentText(file.sourceImage.assetId, 512)) throw new Error('补充附件来源标记无效')
+      result.sourceImage = { runId: file.sourceImage.runId, assetId: file.sourceImage.assetId }
+    }
+    if (file.sourceAttachment !== undefined) {
+      if (!record(file.sourceAttachment) || !attachmentText(file.sourceAttachment.messageId, 512) || !attachmentText(file.sourceAttachment.attachmentId, 4096)) throw new Error('补充附件来源标记无效')
+      result.sourceAttachment = { messageId: file.sourceAttachment.messageId, attachmentId: file.sourceAttachment.attachmentId }
+    }
+    return result
+  })
+}
+/** Bytes and hash preimage derive from one canonical form, so a retry can
+ * prove it resent the exact same text and attachments. */
+export function controllerPayload(message: string, attachments?: readonly ControllerAttachment[]): {
+  message: string; attachments?: ControllerAttachment[]; bytes: number; hashInput: string
+} {
+  const canonical = attachments?.length ? canonicalizeControllerAttachments(attachments) : undefined
+  if (!canonical) return { message, bytes: utf8Bytes(message), hashInput: message }
+  const json = JSON.stringify(canonical)
+  if (utf8Bytes(json) > CONTROLLER_ATTACHMENT_BYTES) throw new Error('补充附件信息过大，请减少附件数量')
+  const hashInput = JSON.stringify({ message, attachments: canonical }); return { message, attachments: canonical, bytes: utf8Bytes(hashInput), hashInput }
+}
+export function validateControllerMessage(value: string, attachments: readonly ControllerAttachment[] = []): void {
+  if (!attachments.length) {
+    if (!value.trim() || utf8Bytes(value) > CONTROLLER_MESSAGE_BYTES) throw new Error('补充要求不能为空，且不能超过 32 KB')
+    return
+  }
+  if (utf8Bytes(value) > CONTROLLER_MESSAGE_BYTES) throw new Error('补充要求不能超过 32 KB')
+  controllerPayload(value, attachments)
+}
+export interface ControllerCapabilities { supported: boolean; attachmentsSupported: boolean }
+function controllerAttachmentCapability(value: Record<string, unknown>): boolean {
+  const flag = value.rootUserControllerAttachments
+  if (flag === undefined) return false
+  if (typeof flag !== 'boolean') throw new Error('协作能力响应无效')
+  return flag
+}
+export function parseControllerCapabilities(value: unknown, kind: 'child' | 'root' = 'child'): ControllerCapabilities {
   if (!record(value)) throw new Error('协作能力响应无效')
+  const attachmentsSupported = controllerAttachmentCapability(value)
   const capability = kind === 'root' ? value.rootUserControllerMutation : value.userControllerMutation
   // Older engines expose child capability only. They must not implicitly opt
   // the main composer into root delivery.
-  if (kind === 'root' && capability === undefined) return false
+  if (kind === 'root' && capability === undefined) return { supported: false, attachmentsSupported }
   if (typeof capability !== 'boolean') throw new Error('协作能力响应无效')
-  return capability
+  return { supported: capability, attachmentsSupported }
+}
+export function parseControllerCapability(value: unknown, kind: 'child' | 'root' = 'child'): boolean {
+  return parseControllerCapabilities(value, kind).supported
 }
 function participant(value: unknown): value is ControllerParticipant {
   return record(value) && identifier(value.participantId) && (value.parentParticipantId === undefined || identifier(value.parentParticipantId))
@@ -139,6 +211,7 @@ export function controllerStorageIdentity(value: NonNullable<EngineRequestInput[
   return JSON.stringify([value.mode, value.mode === 'embedded' ? '' : value.baseUrl.replace(/\/+$/, ''), value.accountId ?? null])
 }
 export function parseControllerPending(value: unknown): ControllerPending {
+  const broken = new Error('待核对记录损坏；为避免重复发送，暂时不能提交新的补充要求')
   if (!record(value) || value.version !== 1 || !scope(value) || !record(value.expectedEngine)
     || (value.expectedEngine.mode !== 'embedded' && value.expectedEngine.mode !== 'remote')
     || typeof value.expectedEngine.baseUrl !== 'string' || value.expectedEngine.baseUrl.length > 4096
@@ -147,10 +220,16 @@ export function parseControllerPending(value: unknown): ControllerPending {
     || (value.targetKind === 'root' ? value.childSessionId !== undefined
       : (value.targetKind !== undefined && value.targetKind !== 'child') || !identifier(value.childSessionId) || value.recipientParticipantId !== `child:${value.childSessionId}`)
     || !identifier(value.recipientParticipantId) || !identifier(value.recipientInvocationRunId) || !identifier(value.requestKey)
-    || typeof value.message !== 'string' || !value.message.trim() || utf8Bytes(value.message) > CONTROLLER_MESSAGE_BYTES
-    || value.payloadBytes !== utf8Bytes(value.message) || !integer(value.createdAt)
-    || !value.expectedEngine.instanceId) throw new Error('待核对记录损坏；为避免重复发送，暂时不能提交新的补充要求')
-  const pending = value as unknown as ControllerPending
+    || typeof value.message !== 'string' || !integer(value.payloadBytes) || !integer(value.createdAt)
+    || !value.expectedEngine.instanceId) throw broken
+  let payload: ReturnType<typeof controllerPayload>
+  try {
+    if (value.attachments !== undefined && !Array.isArray(value.attachments)) throw broken
+    payload = controllerPayload(value.message, value.attachments as ControllerAttachment[] | undefined)
+  } catch { throw broken }
+  if (utf8Bytes(value.message) > CONTROLLER_MESSAGE_BYTES || (!payload.attachments && !value.message.trim()) || value.payloadBytes !== payload.bytes) throw broken
+  const pending: ControllerPending = { ...(value as unknown as ControllerPending), ...(payload.attachments ? { attachments: payload.attachments } : {}) }
+  if (!payload.attachments) delete pending.attachments
   if (pending.storageIdentity !== controllerStorageIdentity(pending.expectedEngine)) throw new Error('待核对记录所属连接无效')
   return pending
 }
@@ -201,6 +280,7 @@ export function sameControllerPending(a: ControllerPending, b: ControllerPending
     && (a.targetKind ?? 'child') === (b.targetKind ?? 'child')
     && (['version', 'storageIdentity', 'rootRunId', 'rootAttemptId', 'rootSessionId', 'childSessionId', 'recipientParticipantId',
       'recipientInvocationRunId', 'requestKey', 'message', 'payloadBytes', 'createdAt'] as const).every(key => a[key] === b[key])
+    && JSON.stringify(a.attachments ?? null) === JSON.stringify(b.attachments ?? null)
 }
 /** A late queued response must never roll back a terminal result learned by a
  * different window. The accepted identity itself cannot change under one key. */

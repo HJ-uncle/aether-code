@@ -148,7 +148,6 @@ export function normalizeImageBatch(raw: unknown, status: RootRunStatus): ImageB
   return { frames }
 }
 
-import type { TurnOutputMetrics } from './turn-output'
 import { isImageAssetLocator, isImageSourceAttachment } from './final-result'
 
 function normalizeConfirmedInputs(raw: unknown): ConfirmedImageInput[] | undefined {
@@ -165,7 +164,6 @@ function normalizeConfirmedInputs(raw: unknown): ConfirmedImageInput[] | undefin
 }
 
 export interface RootRun {
-  outputMetrics?: TurnOutputMetrics
   imageBatch?: ImageBatch
   schemaVersion: 1
   runId: string

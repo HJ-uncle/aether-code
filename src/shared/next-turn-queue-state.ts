@@ -783,6 +783,7 @@ export function applyNextTurnQueueMutation(
       'edit',
       'move',
       'remove',
+      'discard-unknown',
       'clear-pending',
       'pause',
       'resume',
@@ -1010,6 +1011,24 @@ export function applyNextTurnQueueMutation(
       next.removed.push({ id: entry.id, entryRevision: entry.revision, removedAt: operation.at })
       next.entries = next.entries.filter((item) => item.id !== entry.id)
       if (!next.entries.some(item => item.phase === 'pending' && !item.envelope.recovery)) delete next.recoveryBarrier
+      break
+    }
+    case 'discard-unknown': {
+      string(operation.id, 'entry ID')
+      integer(operation.entryRevision, 'entry revision', 1)
+      integer(operation.at, 'discard time')
+      const entry = next.entries.find((item) => item.id === operation.id)
+      if (!entry || entry.phase !== 'admission-unknown')
+        throw new NextTurnQueueError('CONFLICT', 'Only an unconfirmed entry can be discarded')
+      if (entry.revision !== operation.entryRevision)
+        throw new NextTurnQueueError('CAS', 'Entry revision changed')
+      next.removed.push({ id: entry.id, entryRevision: entry.revision, removedAt: operation.at })
+      next.entries = next.entries.filter((item) => item.id !== entry.id)
+      if (!next.entries.some((item) => item.phase !== 'terminal')) {
+        next.paused = false
+        delete next.pauseReason
+        delete next.recoveryBarrier
+      }
       break
     }
     case 'clear-pending':

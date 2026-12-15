@@ -81,6 +81,7 @@ import { registerApplicationIpc } from './application-menu'
 import { engineIdentityOf, engineTargetError, normalizeEnginePath } from './engine/protocol'
 import { ResultThumbnailRequests } from './engine/result-thumbnail-requests'
 import { canvasBoardStore } from './canvas-board-store-instance'
+import { nextStepCacheStore } from './next-step-cache-instance'
 
 interface OwnedEngineStream {
   controller: AbortController
@@ -650,6 +651,43 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     assertTrustedRenderer(event, '画布删除')
     if (typeof key !== 'string' || key.length > 256) throw new Error('画布标识无效')
     return canvasBoardStore.remove(key)
+  })
+
+  const parseNextStepTarget = (raw: unknown): { engineScope: string; sessionId: string; answerKey: string } => {
+    if (!raw || typeof raw !== 'object') throw new Error('下一步建议缓存目标无效')
+    const { engineScope, sessionId, answerKey } = raw as Record<string, unknown>
+    if (
+      typeof engineScope !== 'string' || !engineScope || engineScope.length > 256 ||
+      typeof sessionId !== 'string' || !sessionId || sessionId.length > 256 ||
+      typeof answerKey !== 'string' || !answerKey || answerKey.length > 256
+    ) {
+      throw new Error('下一步建议缓存目标无效')
+    }
+    return { engineScope, sessionId, answerKey }
+  }
+
+  ipcMain.handle(IPC.invoke.nextStepCacheRead, (event, target: unknown) => {
+    assertTrustedRenderer(event, '下一步建议缓存读取')
+    return nextStepCacheStore.read(parseNextStepTarget(target))
+  })
+  ipcMain.handle(IPC.invoke.nextStepCacheWrite, (event, target: unknown, items: unknown) => {
+    assertTrustedRenderer(event, '下一步建议缓存写入')
+    if (!Array.isArray(items)) throw new Error('下一步建议缓存内容无效')
+    nextStepCacheStore.write(parseNextStepTarget(target), items)
+  })
+  ipcMain.handle(IPC.invoke.nextStepCacheInvalidate, (event, target: unknown) => {
+    assertTrustedRenderer(event, '下一步建议缓存失效')
+    nextStepCacheStore.invalidate(parseNextStepTarget(target))
+  })
+  ipcMain.handle(IPC.invoke.nextStepCacheDeleteSession, (event, engineScope: unknown, sessionId: unknown) => {
+    assertTrustedRenderer(event, '下一步建议缓存删除')
+    if (
+      typeof engineScope !== 'string' || !engineScope || engineScope.length > 256 ||
+      typeof sessionId !== 'string' || !sessionId || sessionId.length > 256
+    ) {
+      throw new Error('下一步建议缓存会话标识无效')
+    }
+    nextStepCacheStore.deleteSession(engineScope, sessionId)
   })
 
   // ── 设置 ──

@@ -62,7 +62,8 @@ export function validateAutomationPreview(value: unknown, expected: CronSchedule
     || value.nextRunAt !== null && !time(value.nextRunAt) || !Array.isArray(value.occurrences) || !value.occurrences.every(time)) invalid('预览')
   // A preview belongs to the submitted rule; a stale or unrelated response cannot become its next run.
   const received = value.schedule
-  const equal = received.kind === 'interval' && expected.kind === 'interval' ? received.everyMinutes === expected.everyMinutes && received.anchorAt === expected.anchorAt
+  const equal = received.kind === 'once' && expected.kind === 'once' ? received.runAt === expected.runAt && received.timeZone === expected.timeZone
+    : received.kind === 'interval' && expected.kind === 'interval' ? received.everyMinutes === expected.everyMinutes && received.anchorAt === expected.anchorAt
     : received.kind === 'legacy' && expected.kind === 'legacy' ? received.expression === expected.expression && received.timeZone === expected.timeZone
       : received.kind === 'calendar' && expected.kind === 'calendar' && received.localTime === expected.localTime && received.timeZone === expected.timeZone
         && [...new Set(received.daysOfWeek ?? [])].sort().join(',') === [...new Set(expected.daysOfWeek ?? [])].sort().join(',')

@@ -141,14 +141,11 @@ export const PRODUCT_SURFACE_GROUPS = [
   {
     id: 'config-settings-instructions',
     section: '配置',
-    title: '桌面设置、问答输出测量与分层指令文件',
+    title: '桌面设置、会话用量与分层指令文件',
     pages: ['config-settings', 'config-workbench', 'workflow'],
     files: [
       'frontend/src/renderer/src/features/settings/settings-registry.ts',
-      'frontend/src/renderer/src/features/conversation/turn-output-contract.ts',
       'frontend/src/main/engine/protocol.ts',
-      'frontend/src/shared/turn-output.ts',
-      'engine/src/core/turn-output.ts',
       'engine/src/core/project-instructions.ts'
     ]
   },

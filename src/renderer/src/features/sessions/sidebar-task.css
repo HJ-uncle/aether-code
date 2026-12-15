@@ -31,6 +31,28 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.work-sidebar__task-title-text {
+  display: inline-block;
+}
+.work-sidebar__task-title[data-overflow='true'] {
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, var(--fg) calc(100% - 28px), transparent);
+  mask-mode: alpha;
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
+}
+.work-sidebar__task-row:hover .work-sidebar__task-title[data-overflow='true'] {
+  text-overflow: clip;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-sidebar__task-row:hover .work-sidebar__task-title[data-overflow='true'] .work-sidebar__task-title-text {
+    animation: work-sidebar-title-scroll var(--task-title-scroll-duration, 3.5s) ease-in-out infinite alternate;
+  }
+}
+@keyframes work-sidebar-title-scroll {
+  0%, 12% { transform: translateX(0); }
+  82%, 100% { transform: translateX(calc(-1 * var(--task-title-overflow, 0px))); }
+}
 .work-sidebar__task-fork-icon {
   flex: 0 0 auto;
   color: var(--fg-muted);
@@ -45,8 +67,8 @@
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
-/* Status and pin share the trailing slot; keep title width stable on hover. */
-.work-sidebar__task:not(:has(.work-sidebar__task-status)):not(:has(.work-sidebar__task-fork-count))::after {
+/* 平时不预留置顶按钮空位，让标题尽量完整展示；鼠标移入或键盘聚焦时再缩短留出操作位。 */
+.work-sidebar__task-row:is(:hover, :has(button:focus-visible)) .work-sidebar__task:not(:has(.work-sidebar__task-status)):not(:has(.work-sidebar__task-fork-count))::after {
   content: '';
   flex: 0 0 var(--control-h-compact);
 }
@@ -74,6 +96,7 @@
   inset-inline-end: var(--space-2);
   top: 50%;
   transform: translateY(-50%);
+  z-index: 1;
   display: flex;
   opacity: 0;
   pointer-events: none;

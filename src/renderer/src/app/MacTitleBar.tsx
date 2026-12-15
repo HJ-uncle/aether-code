@@ -7,7 +7,7 @@ import './mac-titlebar.css'
 export function MacTitleBar(): JSX.Element {
   return <header className="menu-bar mac-titlebar">
     <div className="mac-titlebar__traffic-inset" aria-hidden="true" />
-    <span className="menu-bar__brand"><img className="menu-bar__logo" src={brandIcon} alt="" draggable={false} /><span className="menu-bar__brand-name">Aether</span></span>
+    <span className="menu-bar__brand"><img className="menu-bar__logo" src={brandIcon} alt="" draggable={false} /></span>
     <div className="menu-bar__spacer" /><div className="menu-bar__actions"><AccountMenu /></div>
   </header>
 }

@@ -1,0 +1,97 @@
+/** Next-turn queue discard-unknown contract tests: state transitions, CAS/phase guards,
+ * auto-unpause when empty, and resume unlock when pending entries remain. */
+import { expect, test } from 'vitest'
+import { NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type NextTurnQueueState } from '../next-turn-queue'
+import { applyNextTurnQueueMutation, emptyNextTurnQueue as createEmptyQueueState } from '../next-turn-queue-state'
+import type { NextTurnQueueMutation } from '../next-turn-queue'
+
+const applyQueueMutation = (state: NextTurnQueueState, operation: NextTurnQueueMutation) =>
+  applyNextTurnQueueMutation(state, state.revision, operation)
+
+const scope: NextTurnQueueScope = {
+  source: { mode: 'embedded', endpoint: '', accountId: null },
+  tenantId: 'tenant-1',
+  namespace: { id: 'ns-1', generation: 'gen-1' },
+  owner: 'work',
+  taskId: 'task-1'
+}
+
+function makeEnvelope(text: string): NextTurnQueueEnvelope {
+  return {
+    draft: { text, revision: 1, mentions: [] },
+    model: { kind: 'engine-default' },
+    workspace: { kind: 'local-workspace', identity: 'ws-1' },
+    security: { policy: 'engine-session' },
+    resources: {
+      skills: { kind: 'inherit' },
+      mcpServers: { kind: 'inherit' },
+      knowledgeBases: { kind: 'inherit' }
+    },
+    thinking: { kind: 'inherit' },
+    memory: { kind: 'inherit' },
+    agent: { primaryAgentId: null, collaborators: [] },
+    attachments: []
+  }
+}
+
+function makeUnknownState(withSecondPending: boolean): NextTurnQueueState {
+  let state = createEmptyQueueState(scope)
+  state = applyQueueMutation(state, { kind: 'enqueue', id: 'e1', envelope: makeEnvelope('first'), at: 1000 })
+  if (withSecondPending) {
+    state = applyQueueMutation(state, { kind: 'enqueue', id: 'e2', envelope: makeEnvelope('second'), at: 1001 })
+  }
+  state = applyQueueMutation(state, {
+    kind: 'claim',
+    id: 'e1',
+    entryRevision: 1,
+    at: 1002,
+    frozen: {
+      requestKey: 'req-1',
+      bodyDigest: 'a'.repeat(64),
+      entryRevision: 1,
+      wireBody: '{}',
+      anchor: { runId: 'run-0', attemptId: 'att-0', version: 1 }
+    }
+  })
+  state = applyQueueMutation(state, {
+    kind: 'admission-unknown',
+    id: 'e1',
+    reason: '重试后仍未取得接纳回执；未继续发送',
+    submittedAt: 1003,
+    at: 1004
+  })
+  return state
+}
+
+test('discard-unknown removes an admission-unknown entry and auto-unpauses when queue becomes empty', () => {
+  const before = makeUnknownState(false)
+  expect(before.paused).toBe(true)
+  expect(before.entries[0]?.phase).toBe('admission-unknown')
+
+  const after = applyQueueMutation(before, { kind: 'discard-unknown', id: 'e1', entryRevision: 1, at: 2000 })
+  expect(after.entries).toHaveLength(0)
+  expect(after.removed).toEqual([{ id: 'e1', entryRevision: 1, removedAt: 2000 }])
+  expect(after.paused).toBe(false)
+  expect(after.pauseReason).toBeUndefined()
+})
+
+test('discard-unknown keeps queue paused when pending entries remain, and unlocks resume', () => {
+  const before = makeUnknownState(true)
+  expect(before.paused).toBe(true)
+  expect(before.entries.map(e => `${e.id}:${e.phase}`)).toEqual(['e1:admission-unknown', 'e2:pending'])
+
+  const afterDiscard = applyQueueMutation(before, { kind: 'discard-unknown', id: 'e1', entryRevision: 1, at: 2000 })
+  expect(afterDiscard.entries.map(e => `${e.id}:${e.phase}`)).toEqual(['e2:pending'])
+  expect(afterDiscard.paused).toBe(true)
+
+  const afterResume = applyQueueMutation(afterDiscard, { kind: 'resume' })
+  expect(afterResume.paused).toBe(false)
+})
+
+test('discard-unknown rejects pending entries and mismatched entryRevision', () => {
+  const state = makeUnknownState(true)
+  expect(() => applyQueueMutation(state, { kind: 'discard-unknown', id: 'e2', entryRevision: 1, at: 2000 }))
+    .toThrow(NextTurnQueueError)
+  expect(() => applyQueueMutation(state, { kind: 'discard-unknown', id: 'e1', entryRevision: 99, at: 2000 }))
+    .toThrow(NextTurnQueueError)
+})

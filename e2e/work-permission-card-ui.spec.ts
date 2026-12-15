@@ -11,7 +11,6 @@ import type { RootPending, RootRun } from '../src/shared/root-run'
 import type { ChatSsePayload } from '../src/shared/ipc'
 import { stripOriginalDeliveryGuidance } from '../src/shared/delivery-fallback-contract'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
-import { normalizeTurnOutputMetrics, TURN_OUTPUT_METRICS_SCHEMA_VERSION } from '../src/shared/turn-output'
 
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'permission-card-ui-token', modelId = 'permission-card-model', workspaceRoot = '/remote/permission-card-fixture'
@@ -321,17 +320,6 @@ const server = createServer((request, response) => { void (async () => {
     if (record(input.admission)) admissions.set(String(input.admission.requestKey), { admission: input.admission, run: current })
     response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }); activeStream = response
     publish({ run: current }); publish({ userMessage: user }); publish({ content: `PERMISSION_ACTIVE_${sequence}` }); return
-  }
-  if (request.method === 'PUT' && path.endsWith('/output-metrics') && record(input.metrics)) {
-    const run = [current, ...Array.from(admissions.values(), entry => entry.run)].find(candidate =>
-      candidate && sessionId === candidate.sessionId &&
-      path === `/api/v1/chat/runs/${encodeURIComponent(candidate.runId)}/output-metrics`)
-    const outputMetrics = normalizeTurnOutputMetrics({
-      ...input.metrics, schemaVersion: TURN_OUTPUT_METRICS_SCHEMA_VERSION, reporter: 'aether-renderer'
-    })
-    if (run && outputMetrics) {
-      response.end(envelope({ run: { ...run, outputMetrics } })); return
-    }
   }
   if (path === '/api/v1/security/mode' && request.method === 'PUT') {
     if (!current || current.status !== 'waiting' || !allowFullAccess || input.sessionId !== current.sessionId || input.mode !== 'full-access')

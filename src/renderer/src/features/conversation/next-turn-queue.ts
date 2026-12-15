@@ -6,7 +6,8 @@ import { assertEngineSource, getEngineSource, getExpectedEngine } from '@rendere
 import type { Mention } from './shared/mention-context'
 import { mentionToken } from './shared/mention-context'
 import { rootFollowupMessage } from './shared/root-followup'
-import { CONTROLLER_MESSAGE_BYTES } from '@renderer/core/engine/collaboration-contract'
+import { CONTROLLER_MESSAGE_BYTES, type ControllerAttachment } from '@renderer/core/engine/collaboration-contract'
+import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import type { RootRun } from '@shared/root-run'
 import { resolveCatalogModel, type ModelCatalog } from '@renderer/core/engine/model-selection'
 
@@ -15,6 +16,31 @@ export interface QueuedRootFollowupContext {
   catalog?: ModelCatalog
   thinkingMode?: boolean | 'low' | 'medium' | 'high' | 'off' | 'max'
   memoryScope?: 'off' | 'session' | 'global'
+  /** Undefined means the capability is still being probed; only false blocks attachments. */
+  attachmentsSupported?: boolean
+}
+
+/** Queue receipts speak the wire vocabulary; the controller wants the queue card's view. */
+export function queuedControllerAttachments(entry: NextTurnQueueEntry): ControllerAttachment[] {
+  return queuedChatAttachments(entry).map(file => ({
+    name: file.path, type: file.type,
+    ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
+    ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}),
+    displayName: file.name,
+    size: file.size,
+    ...(file.sourceImage ? { sourceImage: { runId: file.sourceImage.runId, assetId: file.sourceImage.assetId } } : {}),
+    ...(file.sourceAttachment ? { sourceAttachment: { messageId: file.sourceAttachment.messageId, attachmentId: file.sourceAttachment.attachmentId } } : {})
+  }))
+}
+
+export function queuedChatAttachments(entry: NextTurnQueueEntry): ChatAttachment[] {
+  return entry.envelope.attachments.map(file => ({
+    path: file.path, name: file.name, type: file.mime, size: file.bytes,
+    ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
+    ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}),
+    ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
+    ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {})
+  }))
 }
 
 /** Queue-only settings cannot be silently carried into the active root. */
@@ -23,7 +49,13 @@ export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context:
   if (entry.envelope.directMedia) return '直接媒体生成只能排到下一轮。'
   const envelope = entry.envelope, run = context.run, config = run?.requestConfig
   if (!envelope.draft.text.trim()) return '请先填写要补充的正文。'
-  if (envelope.attachments.length || envelope.imageEditBase) return '带附件或底图的消息请保留到下一轮发送。'
+  if (envelope.imageEditBase) return '带底图的消息请保留到下一轮发送。'
+  if (envelope.attachments.length) {
+    if (context.attachmentsSupported === false) return '当前引擎版本不支持立即补充附件，请保留到下一轮发送。'
+    // Remote queue receipts carry an upload token, not a workspace-relative path
+    // the controller can ask the engine to re-read.
+    if (envelope.attachments.some(file => file.kind === 'remote-session')) return '远端附件请保留到下一轮发送。'
+  }
   if (envelope.agent.collaborators.length || envelope.draft.mentions.some(item => item.source === 'agent') ||
     envelope.agent.primaryAgentId !== (config?.agentId ?? null)) return '带协作 Agent 的消息请保留到下一轮发送。'
   const sameIds = (left: readonly string[] | undefined, right: readonly string[] | undefined): boolean =>
@@ -49,7 +81,7 @@ export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context:
   if (thinking !== currentThinking) return '独立思考设置只能在下一轮生效。'
   if (envelope.memory.kind === 'override' && envelope.memory.scope !== (config?.memoryScope ?? context.memoryScope)) return '独立记忆设置只能在下一轮生效。'
   let message: string
-  try { message = rootFollowupMessage(envelope.draft.text, envelope.draft.mentions, []) }
+  try { message = rootFollowupMessage(envelope.draft.text, envelope.draft.mentions, queuedChatAttachments(entry), false, context.attachmentsSupported) }
   catch (cause) { return cause instanceof Error ? cause.message : '这条消息不能立即补充。' }
   return new TextEncoder().encode(message).byteLength <= CONTROLLER_MESSAGE_BYTES ? '' : '正文转换后超过立即补充的长度限制，请缩短后再发送。'
 }
@@ -183,7 +215,7 @@ export function useSessionNextTurnQueue(taskId: string | null, source: number, r
     if (busy.current || attempt.current) throw new Error('下一轮消息仍在发送或核对，请完成后再切换工作区。')
   }, [taskId, source])
   const currentRead = readOwner.current?.taskId === taskId && readOwner.current.source === source ? read : null
-  return { state: currentRead?.state ?? null, error: error ?? currentRead?.dispatchError ?? null, saving, ready: Boolean(currentRead), assertIdle, enqueue, mutate, editDraft,
+  return { state: currentRead?.state ?? null, error: error ?? currentRead?.dispatchError ?? null, reconcileState: currentRead?.reconcileState ?? null, saving, ready: Boolean(currentRead), assertIdle, enqueue, mutate, editDraft,
     restart,
     reconcile: (retryIfAbsent = false) => commit({ kind: 'reconcile', retryIfAbsent }), refresh,
     pendingCount: currentRead?.state.entries.filter(entry => entry.phase === 'pending' && !entry.envelope.recovery).length ?? 0 }
@@ -199,17 +231,6 @@ export async function readSessionNextTurnQueue(taskId: string, source: number): 
   return response.value.state
 }
 
-export function queuedTurnOutputRequests(state: NextTurnQueueState | null) {
-  return (state?.entries ?? []).flatMap(entry =>
-    (entry.phase === 'accepted' || entry.phase === 'terminal') && entry.submittedAt !== undefined
-      ? [{ runId: entry.receipt.runId, turnId: entry.receipt.turnId, submittedAt: entry.submittedAt }] : []
-  )
-}
-
-export async function readQueuedTurnOutputRequests(taskId: string, source: number) {
-  return queuedTurnOutputRequests(await readSessionNextTurnQueue(taskId, source))
-}
-
 /** Reads any session's queue, not just the currently rendered conversation. */
 export async function assertSessionNextTurnQueueIdle(taskId: string | null, source: number): Promise<void> {
   if (!taskId) return
@@ -219,4 +240,7 @@ export async function assertSessionNextTurnQueueIdle(taskId: string | null, sour
 }
 
 export type NextTurnQueue = ReturnType<typeof useSessionNextTurnQueue>
-export function visibleQueueEntries(state: NextTurnQueueState | null) { return state?.entries.filter(entry => entry.phase !== 'terminal' && !entry.envelope.recovery) ?? [] }
+/** Entries that still own a turn, including accepted rows that have handed off to the conversation. */
+export function activeQueueEntries(state: NextTurnQueueState | null) { return state?.entries.filter(entry => entry.phase !== 'terminal' && !entry.envelope.recovery) ?? [] }
+/** Tray rows only; an accepted message already owns its turn in the conversation and leaves no duplicate row. */
+export function visibleQueueEntries(state: NextTurnQueueState | null) { return activeQueueEntries(state).filter(entry => entry.phase !== 'accepted') }

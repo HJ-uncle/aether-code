@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type JSX } from 'react'
+import { memo, useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
 import { ContextMenu } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -22,8 +22,14 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
   onDragEnd?: () => void
 }): JSX.Element {
   const [menuPosition, setMenuPosition] = useState<{ id: number; x: number; y: number } | null>(null)
+  const [overflowPx, setOverflowPx] = useState(0)
   const menuSequence = useRef(0)
   const taskButtonRef = useRef<HTMLButtonElement>(null)
+  const titleRef = useRef<HTMLSpanElement>(null)
+  const hoverMeasureFrame = useRef<number | null>(null)
+  useEffect(() => () => {
+    if (hoverMeasureFrame.current !== null) cancelAnimationFrame(hoverMeasureFrame.current)
+  }, [])
   const { items, dialogs, busy } = useSessionTaskActions(task, controller, { forkIndex, onOpenTask: onOpen })
   const pluginItems = useExtensionMenuItems('session.context', { sessionId: task.id, workspacePath: task.workspacePath, engineReady: controller.ready })
   const status = sessionSidebarStatus(task, controller.ready, busy === 'stop')
@@ -50,6 +56,24 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
     data-fork-origin={task.forkedFrom?.sourceSessionId || undefined}
     data-fork-count={forkChildren.length || undefined}
     data-menu-open={Boolean(menuPosition) || undefined}
+    onMouseEnter={() => {
+      if (hoverMeasureFrame.current !== null) cancelAnimationFrame(hoverMeasureFrame.current)
+      // 等 hover 缩窄标题区后再测真实溢出宽度，避免短标题误触发滚动。
+      hoverMeasureFrame.current = requestAnimationFrame(() => {
+        hoverMeasureFrame.current = null
+        const element = titleRef.current
+        if (!element) return
+        const diff = element.scrollWidth - element.clientWidth
+        setOverflowPx(diff > 2 ? Math.ceil(diff) : 0)
+      })
+    }}
+    onMouseLeave={() => {
+      if (hoverMeasureFrame.current !== null) {
+        cancelAnimationFrame(hoverMeasureFrame.current)
+        hoverMeasureFrame.current = null
+      }
+      setOverflowPx(0)
+    }}
     onContextMenu={event => {
       // Portaled menu events still bubble through React; only the actual task
       // row owns the context-menu trigger, otherwise the menu can reopen itself.
@@ -80,7 +104,17 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
       aria-current={selected ? 'true' : undefined} onClick={() => onOpen(task.id)}>
       {label ? <i className="work-task-label-dot" data-label-color={task.labelColor} aria-hidden="true" /> : null}
       {forkParent ? <Icon name="source-branch" size={12} className="work-sidebar__task-fork-icon" aria-hidden="true" /> : null}
-      <span className="work-sidebar__task-title">{task.title}</span>
+      <span
+        ref={titleRef}
+        className="work-sidebar__task-title"
+        data-overflow={overflowPx > 0 ? 'true' : undefined}
+        style={overflowPx > 0 ? ({
+          '--task-title-overflow': `${overflowPx}px`,
+          '--task-title-scroll-duration': `${Math.max(2.5, overflowPx / 36).toFixed(2)}s`
+        } as CSSProperties) : undefined}
+      >
+        <span className="work-sidebar__task-title-text">{task.title}</span>
+      </span>
       {!showStatus && forkChildren.length > 0 ? <span className="work-sidebar__task-fork-count" aria-hidden="true">
         <Icon name="source-branch" size={11} />
         <span>{forkChildren.length}</span>

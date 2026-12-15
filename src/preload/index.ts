@@ -35,6 +35,9 @@ import type {
   EngineMediaAuthorizeResult,
   EngineMediaSaveInput,
   CanvasBoardReadResult,
+  NextStepCacheItem,
+  NextStepCacheReadResult,
+  NextStepCacheTarget,
   FfmpegInstallProgress,
   FfmpegInstallResult,
   FfmpegPickDirectoryResult,
@@ -169,6 +172,12 @@ const api = {
     read: (key: string, legacy: string | null): Promise<CanvasBoardReadResult> => ipcRenderer.invoke(IPC.invoke.canvasBoardRead, key, legacy),
     write: (key: string, payload: Record<string, unknown>): Promise<void> => ipcRenderer.invoke(IPC.invoke.canvasBoardWrite, key, JSON.stringify(payload)),
     remove: (key: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.canvasBoardRemove, key)
+  },
+  nextStepCache: {
+    read: (target: NextStepCacheTarget): Promise<NextStepCacheReadResult> => ipcRenderer.invoke(IPC.invoke.nextStepCacheRead, target),
+    write: (target: NextStepCacheTarget, items: readonly NextStepCacheItem[]): Promise<void> => ipcRenderer.invoke(IPC.invoke.nextStepCacheWrite, target, items),
+    invalidate: (target: NextStepCacheTarget): Promise<void> => ipcRenderer.invoke(IPC.invoke.nextStepCacheInvalidate, target),
+    deleteSession: (engineScope: string, sessionId: string): Promise<void> => ipcRenderer.invoke(IPC.invoke.nextStepCacheDeleteSession, engineScope, sessionId)
   },
   application: {
     quit: (): Promise<void> => ipcRenderer.invoke(IPC.invoke.appQuit),
