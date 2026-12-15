@@ -67,8 +67,8 @@
 <pre><code class="language-json">{ &quot;navigation&quot;: [{ &quot;id&quot;: &quot;quality&quot;, &quot;title&quot;: &quot;质量检查&quot;, &quot;page&quot;: &quot;main&quot;, &quot;icon&quot;: &quot;puzzle&quot; }] }
 </code></pre>
 <h2 id="workspace-tabs">workspaceTabs</h2>
-<p>在右侧工作区添加可关闭页签，通过会话标题栏的「更多工作区」菜单打开。收起工作区会保留当前会话已打开的页签及顺序，仍可从该菜单选择插件页签并重新展开；点击页签的关闭按钮才会移除该页签。字段同 <code>navigation</code>。</p>
-<p>工作区首页的「插件」分组也提供插件页签入口；关闭最后一个页签后返回工作区首页。</p>
+<p>在右侧工作区添加可关闭页签，通过会话标题栏的「更多工作区」菜单打开。手动收起工作区会保留当前会话已打开的页签及顺序，重新展开时回到原页签；也可从该菜单选择插件页签直接打开。字段同 <code>navigation</code>。</p>
+<p>工作区首页的「插件」分组也提供插件页签入口。点击关闭按钮会移除该页签；关闭最后一个可见页签后，工作区会自动收起，再展开时显示首页。</p>
 <pre><code class="language-json">{ &quot;workspaceTabs&quot;: [{ &quot;id&quot;: &quot;quality&quot;, &quot;title&quot;: &quot;质量检查&quot;, &quot;page&quot;: &quot;main&quot;, &quot;scope&quot;: &quot;session&quot; }] }
 </code></pre>
 <h2 id="commands">commands</h2>

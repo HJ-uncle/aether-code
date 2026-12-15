@@ -251,8 +251,8 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     </tr>
     <tr>
       <td><code class="code-wrap">HISTORY_MAX_TOKENS</code><br><code class="code-wrap">TOOL_OUTPUT_MAX_CHARS</code><br><code class="code-wrap">CODE_TOOL_OUTPUT_MAX_CHARS</code></td>
-      <td><code>20000</code> / <code>4000</code><br><code>65536</code></td>
-      <td>历史消息预算与工具输出上限；前两项受 OSM 倍率放大，<code>CODE_*</code> 面向研发工具且不乘 OSM 倍率</td>
+      <td><code>20000</code> / <code>12000</code><br><code>65536</code></td>
+      <td>历史消息预算与工具结果截断上限。前两项会应用 OSM 倍率；通用档 <code>TOOL_OUTPUT_MAX_CHARS</code> 未配置或配置无效时，以 <code>12000</code> 字符为基础值再乘 OSM 倍率。<code>CODE_TOOL_OUTPUT_MAX_CHARS</code> 用于 <code>code</code> 档，不乘 OSM 倍率。</td>
     </tr>
     <tr>
       <td><code>SUBAGENT_ENABLED</code><br><code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code><br><code class="code-wrap">SUBAGENT_REASONING_EFFORT</code><br><code class="code-wrap">SUBAGENT_INTERRUPTION_MESSAGE</code></td>
