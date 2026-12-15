@@ -233,7 +233,7 @@
 <ul>
   <li><strong>连接唯一键</strong>：由 <code>(provider, modelId)</code> 组合唯一标识且<strong>区分大小写</strong>，同一供应商下不允许重复注册完全相同的 <code>modelId</code>。</li>
   <li><strong>API Key 长度要求</strong>：填写 API Key 时不得少于 <strong>16 个字符</strong>。</li>
-  <li><strong>「仅自定义请求头」例外</strong>：仅当「模型类型 = 图像」且「出图方式 = 图像接口（Images API）」时，可将「密钥发送方式」选为「仅自定义请求头」跳过 API Key 必填限制；其余组合均须提供有效 API Key。</li>
+  <li><strong>「仅自定义请求头」例外</strong>：当「模型类型 = 对话」，或「模型类型 = 图像」且「出图方式 = 图像接口（Images API）」时，可将鉴权/密钥发送方式选为「仅自定义请求头」跳过 API Key 必填限制；其余组合均须提供有效 API Key。</li>
   <li><strong>复制连接沿用密文</strong>：在模型列表行点击「复制」，服务端可直接复用原连接的已加密密钥，界面<strong>绝不回显明文</strong>。</li>
 </ul>
 
@@ -246,7 +246,7 @@
 </div>
 
 <h2 id="extra-headers">自定义请求头校验规则</h2>
-<p>手工配置自定义请求头的入口仅在「模型类型 = 图像」且「出图方式 = 图像接口（Images API）」时显示：在「连接」区域底部的「自定义请求头」点击「添加请求头」即可逐条添加。对话模型如需额外请求头，请改用<a href="models-gateway.html">导入网关</a>。</p>
+<p>手工配置自定义请求头的入口在「模型类型 = 对话」，以及「模型类型 = 图像」且「出图方式 = 图像接口（Images API）」时显示：在「连接」区域底部的「自定义请求头」点击「添加请求头」即可逐条添加，也可通过<a href="models-gateway.html">导入网关</a>批量配置。</p>
 
 <ul>
   <li><strong>地址前置条件</strong>：配置自定义请求头时，接口地址必须是无查询参数、无 <code>#</code> 片段且无内嵌凭据的 <code>https://</code> 地址，或本机回环 HTTP（<code>localhost</code> / <code>127.0.0.1</code> / <code>[::1]</code>）。</li>
