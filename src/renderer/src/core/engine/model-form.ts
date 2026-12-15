@@ -32,7 +32,6 @@ const FORBIDDEN_EXTRA_PARAM_KEYS = new Set([
   'prototype',
   'api_key',
   'apikey',
-  'authorization',
   'xi-api-key',
   'image_url',
   'first_frame_url',
@@ -78,7 +77,6 @@ const FORBIDDEN_CHAT_EXTRA_PARAM_KEYS = new Set([
   'prototype',
   'api_key',
   'apikey',
-  'authorization',
   'x-api-key',
   'xi-api-key',
   'model',
@@ -244,10 +242,10 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
   return {
     ...(model?.modelKind ? { modelKind: model.modelKind } : {}),
     imageHostModel: model?.imageHostModel ?? null,
-    provider: model?.provider ?? '',
+    provider: model ? (model.provider ?? '') : 'openai',
     displayName: model?.displayName ?? '',
     modelId: model?.modelId ?? '',
-    baseUrl: model?.baseUrl ?? '',
+    baseUrl: model ? (model.baseUrl ?? '') : 'https://api.openai.com/v1',
     apiFormat: model?.apiFormat ?? 'auto',
     apiKey: '',
     headersOnly: Boolean(model?.extraHeaderNames?.length && !model.apiKey),
@@ -416,7 +414,8 @@ export function draftModelCredentials(form: ModelFormState, model?: EngineModel)
   const patch = new Map<string, string | null>()
   const names = new Set<string>()
   if (form.requestHeaders.length > imageHeaderLimit) throw new Error('最多配置 16 个自定义请求头。')
-  if (form.requestHeaders.length && (!isImageModel(form) || form.imageHostModel !== null)) {
+  const allowsHeaders = isChatModel(form) || (isImageModel(form) && form.imageHostModel === null)
+  if (form.requestHeaders.length && !allowsHeaders) {
     throw new Error('请先移除自定义请求头，再切换出图方式或模型类型。')
   }
   const endpoint = (url: string): string => url.trim().replace(/\/+$/, '')

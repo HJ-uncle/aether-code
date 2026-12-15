@@ -2,7 +2,7 @@
    move the controls away. Page and dialog use the same content hierarchy. */
 .work-page.work-page--agents {
   overflow: hidden;
-  padding: 24px 28px 0;
+  padding: 28px 32px 0;
 }
 .work-page__inner.work-page__inner--agents {
   max-width: 1120px;

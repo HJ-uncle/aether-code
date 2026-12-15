@@ -9,12 +9,70 @@
   overflow: hidden;
 }
 .work-code-preview__editor { flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
-.work-code-preview__plugin-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.work-code-preview__plugin-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+.work-code-preview__header-toolbar { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 4px; flex: none; }
+.work-code-preview__conflict { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); color: var(--fg-strong); font-size: 12px; }
+.work-code-preview__conflict-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.work-code-preview__dirty-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 4px; vertical-align: middle; }
+.work-code-preview__change-nav {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  max-width: 100%;
+}
+.work-code-preview__header-toolbar .btn,
+.work-code-preview__plugin-toolbar .btn {
+  height: var(--control-h-compact);
+  padding: 0 var(--space-2);
+  border-color: transparent;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.work-code-preview__header-toolbar .btn--icon,
+.work-code-preview__plugin-toolbar .btn--icon {
+  width: var(--control-h-compact);
+  padding: 0;
+}
+.work-code-preview__header-toolbar .btn:hover:not(:disabled),
+.work-code-preview__header-toolbar .btn:focus-visible,
+.work-code-preview__plugin-toolbar .btn:hover:not(:disabled),
+.work-code-preview__plugin-toolbar .btn:focus-visible {
+  color: var(--fg-strong);
+}
+.work-code-preview__header-toolbar .btn:focus-visible,
+.work-code-preview__plugin-toolbar .btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .work-code-preview__plugin-status { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 5px 10px; border-top: 1px solid var(--border); font-size: 11px; color: var(--fg-muted); }
 .work-code-preview__plugin-status [data-severity='error'] { color: var(--danger-fg); }
+.work-code-git-mark { box-sizing: border-box; }
+.work-code-git-mark--added { border-left: 3px solid var(--git-added); }
+.work-code-git-mark--modified { border-left: 3px solid var(--git-modified); }
+.work-code-git-mark--deleted-before::before,
+.work-code-git-mark--deleted-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  border-block: 4px solid transparent;
+  border-left: 6px solid var(--git-deleted);
+}
+.work-code-git-mark--deleted-before::before { top: 0; }
+.work-code-git-mark--deleted-after::after { bottom: 0; }
+
 .work-code-plugin-mark { background: var(--accent-soft); border-bottom: 1px solid var(--accent); }
 .work-code-plugin-mark--warning { border-bottom-style: dashed; }
 .work-code-plugin-mark--error { border-bottom-color: var(--danger-fg); }
+
+.work-code-preview__definitions { border-bottom: 1px solid var(--border); background: var(--bg-elevated); padding: 6px 10px; font-size: 12px; }
+.work-code-preview__definitions-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; color: var(--fg-muted); }
+.work-code-preview__definitions-list { list-style: none; margin: 0; padding: 0; max-height: 160px; overflow: auto; }
+.work-code-preview__definitions-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 4px 6px; border: 0; background: transparent; color: var(--fg-strong); border-radius: 4px; cursor: pointer; font-size: 12px; }
+.work-code-preview__definitions-item:hover { background: var(--bg-hover); }
+.work-code-preview__definitions-loc { color: var(--fg-muted); flex-shrink: 0; }
+.work-code-preview__definitions-preview { color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .work-artifact-panel-v2__content:has(> .work-code-preview),
 .work-artifact-panel-v2[data-resource-tab='true'] .work-artifact-panel-v2__content:has(> .work-code-preview) {

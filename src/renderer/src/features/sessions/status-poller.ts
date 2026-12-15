@@ -24,6 +24,7 @@ export function normalizeSessionTaskActivity(value: unknown): SessionTaskActivit
     !rootStatuses.includes(item.status) || !timestamp(item.updatedAt) || !count(item.pendingAsk) || !count(item.pendingPermission)) return undefined
   return { runId: item.runId, attemptId: typeof item.attemptId === 'string' && item.attemptId.trim() ? item.attemptId : undefined,
     seq: item.seq, version: item.version, status: item.status, updatedAt: item.updatedAt,
+    ...(timestamp(item.startedAt) && item.startedAt > 0 && item.startedAt <= 8.64e15 ? { startedAt: item.startedAt } : {}),
     pendingAsk: item.status === 'waiting' ? item.pendingAsk : 0, pendingPermission: item.status === 'waiting' ? item.pendingPermission : 0,
     // Legacy persisted rows lack this counter; absence means no source-guard wait.
     pendingSourceWait: item.status === 'waiting' && count(item.pendingSourceWait) ? item.pendingSourceWait : 0,
@@ -50,7 +51,7 @@ export function sessionTaskActivityFromRun(response: SessionRunStatus, sessionId
 
 export function sameSessionTaskActivity(left: SessionTaskActivity | undefined, right: SessionTaskActivity | undefined): boolean {
   return left === right || Boolean(left && right && left.runId === right.runId && left.seq === right.seq && left.version === right.version &&
-    left.attemptId === right.attemptId &&
+    left.attemptId === right.attemptId && left.startedAt === right.startedAt &&
     left.status === right.status && left.updatedAt === right.updatedAt && left.pendingAsk === right.pendingAsk && left.pendingPermission === right.pendingPermission &&
     (left.pendingSourceWait ?? 0) === (right.pendingSourceWait ?? 0) &&
     JSON.stringify(left.execution) === JSON.stringify(right.execution))

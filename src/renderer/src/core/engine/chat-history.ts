@@ -22,7 +22,6 @@ import {
 function newId(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
-
 /**
  * 回放时合并用量帧。
  *
@@ -82,7 +81,7 @@ export interface EngineHistoryRow {
   toolCall?: { id?: string; name?: string; args?: unknown } | null
   success?: boolean
   error?: unknown
-  metadata?: { assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; subagentNotification?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
+  metadata?: { assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
   isSidechain?: boolean
 }
 
@@ -97,6 +96,18 @@ function ownedSubagentNotification(row: EngineHistoryRow): SubagentRun | undefin
     notice.runId !== run.runId || notice.parentToolCallId !== run.parentToolCallId ||
     (row.conversationId ?? row.metadata?.turnId) !== run.parentConversationId) return undefined
   return run
+}
+
+const SUBAGENT_RESULT_PREFIX = '[子代理最终结果；来源为子代理'
+
+/** Recovered child-result and dependency-hook notifications are model-facing
+ * protocol notes; skip them so internal payloads never render as prose. */
+function isInternalSubagentResultRow(row: EngineHistoryRow): boolean {
+  if (row.role !== 'assistant' || row.toolCall) return false
+  if (typeof row.id === 'string' && (row.id.startsWith('subagent-result:') || row.id.startsWith('dependency-hooks:'))) return true
+  if (row.metadata?.dependencyHooks !== undefined) return true
+  const text = extractText(row.content).trimStart()
+  return text.startsWith(SUBAGENT_RESULT_PREFIX) && text.includes('[子任务状态]')
 }
 
 function finishSubagentNotification(previous: ToolActivity, run: SubagentRun): ToolActivity {
@@ -210,6 +221,7 @@ export function replayMessages(rows: EngineHistoryRow[]): ChatMessage[] {
       }
       continue
     }
+    if (isInternalSubagentResultRow(row)) continue
 
     if (row.role === 'user') {
       // Production history records use `rootRunId` for the parent execution

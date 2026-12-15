@@ -568,9 +568,13 @@ test.describe.serial('Work 首页', () => {
     const sidebar = page.getByRole('complementary', { name: '应用导航', exact: true })
     const navigation = [
       ['工作台', 'dashboard'], ['项目', 'folder-outline'], ['Agent', 'account-outline'],
-      ['插件', 'puzzle'], ['自动化', 'clock-outline'], ['引擎监控', 'activity'],
+      ['Skill', 'book-open'], ['MCP', 'plug'], ['插件', 'puzzle'], ['自动化', 'clock-outline'],
     ]
     await expect(sidebar.locator('.work-navigation > button')).toHaveCount(navigation.length)
+    // 引擎监控固定在侧栏底部（设置上方），不再占主导航列表；图标用芯片 engine。
+    const monitorGlyph = sidebar.locator('.work-sidebar__bottom').getByTitle('引擎监控', { exact: true }).locator('svg[data-icon]')
+    await expect(monitorGlyph).toHaveAttribute('data-icon', 'engine')
+    await expect(monitorGlyph).toHaveAttribute('width', '18'); await expect(monitorGlyph).toHaveAttribute('height', '18')
     for (const [label, icon] of navigation) {
       const glyph = sidebar.getByTitle(label, { exact: true }).locator('svg[data-icon]')
       await expect(glyph).toHaveAttribute('data-icon', icon)
@@ -760,7 +764,7 @@ test.describe.serial('Work 首页', () => {
   test('实际添加资料后 Enter 只发送一次，资料字节及草稿会话保持一致', async () => {
     const contents = '真实上传资料\r\n需要保留中文、换行和末尾空格。  \r\n'
     const path = join(fixture, '首页上传资料.txt'); writeFileSync(path, contents)
-    await expect(home().getByRole('button', { name: '添加资料', exact: true })).toBeEnabled()
+    await expect(home().getByRole('button', { name: '添加附件', exact: true })).toBeEnabled()
     await home().locator('input[type="file"]').setInputFiles(path)
     await expect.poll(() => uploads.length).toBe(1)
     expect(uploads[0].sessionId).toBe(homeId); expect(uploads[0].bytes.equals(Buffer.from(contents))).toBe(true)
@@ -1435,7 +1439,7 @@ test.describe.serial('Work 首页', () => {
     await expect(composer().locator('[data-mention-key]')).toHaveCount(1)
     await home().locator('.work-composer-workspace__trigger').click()
     const picker = page.getByRole('dialog', { name: '选择工作区', exact: true })
-    await expect(picker).toContainText('移除草稿中的资料或文件引用后可切换')
+    await expect(picker).toContainText('移除草稿中的附件或文件引用后可切换')
     await expect(picker.getByRole('button', { name: `使用工作区：${otherWorkspace}`, exact: true })).toBeDisabled()
     await expect(picker.getByRole('button', { name: '使用默认工作区', exact: true })).toBeDisabled()
     await expect(home().getByRole('button', { name: '清除工作区选择，使用默认工作区', exact: true })).toBeDisabled()

@@ -132,7 +132,7 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
   const stopComponent = tree.find(node => node.type === composer.ComposerStop)
   return {
     uploads, notices, deliveries, followups, followupAttachments, removed, stops, tree, view,
-    button: tree.find(node => node.props['aria-label'] === '添加资料'),
+    button: tree.find(node => node.props['aria-label'] === '添加附件'),
     send: sendComponent?.type(sendComponent.props),
     stop: stopComponent?.type(stopComponent.props),
     submit: () => tree.find(node => node.type === composer.ComposerInput).props.onSubmit(),
@@ -252,7 +252,7 @@ test('an upload in flight blocks a same-frame second route before controller sta
   fixture.paste([{ name: 'first.txt', size: 12 }])
   fixture.drop([{ name: 'second.txt', size: 12 }])
   assert.equal(fixture.uploads.length, 1)
-  assert.deepEqual(fixture.notices, ['资料正在添加，请稍候。'])
+  assert.deepEqual(fixture.notices, ['附件正在添加，请稍候。'])
   finish()
   await settle()
   fixture.drop([{ name: 'second.txt', size: 12 }])

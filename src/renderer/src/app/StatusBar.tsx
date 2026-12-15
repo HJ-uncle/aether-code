@@ -84,6 +84,9 @@ export function StatusBar(): JSX.Element {
 
       <ServiceTray variant="activity" sessionId={null} jobs={[]} />
       <ServiceTray variant="history" sessionId={null} jobs={[]} />
+      {import.meta.env.DEV || Boolean(window.aether?.window?.isDevInstance) ? (
+        <span className="status-bar__dev-badge" title="开发实例（已与正式版隔离）">DEV</span>
+      ) : null}
 
     </footer>
   )

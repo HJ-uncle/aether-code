@@ -91,6 +91,8 @@ export interface GitFileDiff {
   oldContent: string
   /** 修改后全文，删除文件为空串 */
   newContent: string
+  /** 修改后全文的 SHA-256（sha256:<hex>），供轻量 diff 校验版本 */
+  newContentHash?: string
   hunks: GitHunk[]
 }
 

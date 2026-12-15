@@ -255,7 +255,7 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
       await taskButton(taskB).click()
       await expect(work().getByRole('heading', { name: titles.get(taskB)!, exact: true })).toBeVisible()
       await work().getByRole('button', { name: '更多工作区', exact: true }).click()
-      await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '工作区', exact: true }).click()
+      await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '文件', exact: true }).click()
       const tree = panel.getByRole('region', { name: '工作区文件', exact: true }).getByRole('tree')
       const rootRow = tree.getByRole('treeitem').first()
       await expect(rootRow).toBeVisible()

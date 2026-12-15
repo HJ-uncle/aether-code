@@ -444,8 +444,8 @@ const api = {
     status: (cwd: string): Promise<GitStatusResult> => ipcRenderer.invoke(IPC.invoke.gitStatus, cwd),
     leaseStatus: (cwd: string): Promise<GitLeaseResult> => ipcRenderer.invoke(IPC.invoke.gitLeaseStatus, cwd),
     recoverLease: (cwd: string, generation: string): Promise<GitLeaseResult> => ipcRenderer.invoke(IPC.invoke.gitRecoverLease, cwd, generation),
-    diff: (cwd: string, path: string, staged: boolean, base?: 'index' | 'head'): Promise<GitDiffResult> =>
-      ipcRenderer.invoke(IPC.invoke.gitDiff, cwd, path, staged, base),
+    diff: (cwd: string, path: string, staged: boolean, base?: 'index' | 'head', includeContent?: boolean): Promise<GitDiffResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitDiff, cwd, path, staged, base, includeContent),
     branchInfo: (cwd: string): Promise<GitBranchInfoResult> =>
       ipcRenderer.invoke(IPC.invoke.gitBranchInfo, cwd),
     stage: (cwd: string, path: string): Promise<GitResult> =>
@@ -676,6 +676,7 @@ const api = {
 
   /** 窗口控制：无边框窗口下由自绘标题栏按钮驱动 */
   window: {
+    isDevInstance: process.env.AETHER_DESKTOP_INSTANCE_ID === 'dev' || Boolean(process.env.ELECTRON_RENDERER_URL),
     minimize: (): Promise<void> => ipcRenderer.invoke(IPC.invoke.windowMinimize),
     toggleMaximize: (): Promise<void> => ipcRenderer.invoke(IPC.invoke.windowToggleMaximize),
     close: (): Promise<void> => ipcRenderer.invoke(IPC.invoke.windowClose),

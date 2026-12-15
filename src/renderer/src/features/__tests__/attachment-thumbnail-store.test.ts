@@ -141,22 +141,22 @@ test('source switching also rejects a waiter resuming from an old-source cache h
   expect(revoked).toEqual([lease.url])
 })
 
-test('temporary failure retries once and abort stops a delayed retry without a second read', async () => {
+test('load failure retries up to 3 times and abort stops a delayed retry without another read', async () => {
   let attempts = 0
   const recovered = await readWithBoundedAttachmentThumbnailRetry(async () => {
     attempts++
-    if (attempts === 1) throw new Error('fetch failed')
+    if (attempts <= 3) throw new Error('图片附件不可用')
     return 'ready'
   }, new AbortController().signal, 0)
   expect(recovered).toBe('ready')
-  expect(attempts).toBe(2)
+  expect(attempts).toBe(4)
 
   attempts = 0
   await expect(readWithBoundedAttachmentThumbnailRetry(async () => {
     attempts++
     throw new Error('HTTP 503')
   }, new AbortController().signal, 0)).rejects.toThrow('HTTP 503')
-  expect(attempts).toBe(2)
+  expect(attempts).toBe(4)
 
   attempts = 0
   const controller = new AbortController()

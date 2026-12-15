@@ -404,7 +404,7 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
               {imagesOnly && !remoteHttp && <>
                 <span className="field__hint">请求头值只提交给引擎保存，不会写入配置文件。再次导入时，可填写同名请求头以更新已保存的值。</span>
                 {additions.map((row, index) => <div key={row.id} className="model-gateway-import__header">
-                  <input className="field__input" aria-label={`${gateway.name} 请求头名称 ${index + 1}`} placeholder="例如 X-Project"
+                  <input className="field__input" aria-label={`${gateway.name} 请求头名称 ${index + 1}`} placeholder="请求头名称"
                     value={row.name} disabled={locked} autoComplete="off" spellCheck={false}
                     onChange={event => updateHeaderDrafts(gateway.key, rows => rows.map(item => item.id === row.id ? { ...item, name: event.target.value } : item))} />
                   <input className="field__input" aria-label={`${gateway.name} 请求头值 ${index + 1}`} placeholder="请求头值"

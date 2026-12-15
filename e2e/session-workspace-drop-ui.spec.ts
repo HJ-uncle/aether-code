@@ -28,7 +28,7 @@ const task = (id: string, workspacePath: string | null, status: SessionTask['sta
 })
 const seededTasks: SessionTask[] = [task('idle', sourceRoot), task('running', sourceRoot, 'running'), task('waiting', sourceRoot, 'waiting'), task('other', independentRoot), task('unbound', null)]
 const bindings = new Map(seededTasks.map(item => [item.id, item.workspacePath ?? sourceRoot]))
-const rebindRequests: Array<{ sessionId: string; workspaceRoot: string }> = []
+const rebindRequests: Array<{ sessionId: string; workspaceRoot: string | null }> = []
 const ordinaryBindRequests: Array<{ sessionId: string; workspaceRoot?: string }> = []
 const directoryReads: Array<{ sessionId: string; workspaceRoot: string }> = []
 const chatRequests: Array<{ sessionId: string; workspaceRoot?: string; workspaceBindingEpoch?: string; workspacePaths?: string[] }> = []
@@ -49,11 +49,12 @@ const server = createServer((request, response) => { void (async () => {
   }
   if (path === '/api/v1/workspace/rebind') {
     if (request.method !== 'POST' || !body || typeof body !== 'object' || !('sessionId' in body) || !('workspaceRoot' in body) ||
-      typeof body.sessionId !== 'string' || typeof body.workspaceRoot !== 'string') throw new Error(`Unexpected rebind ${request.method} ${path}: ${raw}`)
+      typeof body.sessionId !== 'string' || (body.workspaceRoot !== null && typeof body.workspaceRoot !== 'string')) throw new Error(`Unexpected rebind ${request.method} ${path}: ${raw}`)
     rebindRequests.push({ sessionId: body.sessionId, workspaceRoot: body.workspaceRoot })
     if (failRebind) { response.writeHead(500).end(JSON.stringify({ code: 500, message: '模拟工作区切换失败', data: null })); return }
-    bindings.set(body.sessionId, body.workspaceRoot)
-    response.end(envelope({ workspaceRoot: body.workspaceRoot, bindingEpoch: 'two', contractVersion: 2 })); return
+    const nextRoot = body.workspaceRoot ?? `D:/workspace-drop/scratch/${body.sessionId}`
+    bindings.set(body.sessionId, nextRoot)
+    response.end(envelope({ workspaceRoot: nextRoot, bindingEpoch: 'two', bound: body.workspaceRoot !== null, contractVersion: 2 })); return
   }
   if (path === '/api/v1/workspace/bind') {
     if (!body || typeof body !== 'object' || typeof body.sessionId !== 'string') throw new Error(`Unexpected bind ${request.method} ${path}: ${raw}`)
@@ -181,17 +182,19 @@ test.afterAll(async () => {
   }
 })
 
-test('取消确认和运行中会话不提交，独立组不接收', async () => {
-  // 空闲时 dropTarget 为 null；独立组没有目录（targetPath 也是 null）。
-  // 旧实现 null === null 恒命中，独立组标题会永久呈现拖放高亮，像被选中。
+test('取消确认和运行中会话不提交，空闲时独立组不高亮', async () => {
+  // 空闲时 dropTarget 为 null；独立组使用固定 key，不会在空闲时误命中拖放高亮。
   const independentHeading = group('__independent__').locator('.work-sidebar__project-heading-row')
   await expect(independentHeading).not.toHaveAttribute('data-workspace-drop-target', /./)
   await expect(taskButton('idle')).toHaveAttribute('draggable', 'true')
   await expect(taskButton('running')).toHaveAttribute('draggable', 'false')
   await expect(taskButton('waiting')).toHaveAttribute('draggable', 'false')
-  await expect(taskButton('unbound')).toHaveAttribute('draggable', 'false')
+  await expect(taskButton('unbound')).toHaveAttribute('draggable', 'true')
   await drag('idle', sourceRoot)
   await expect(page.getByRole('dialog', { name: '切换主工作区', exact: true })).toHaveCount(0)
+  expect(rebindRequests).toEqual([])
+  await drag('unbound', '__independent__')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   expect(rebindRequests).toEqual([])
   await drag('idle', targetRoot)
   const dialog = page.getByRole('dialog', { name: '切换主工作区', exact: true })
@@ -202,11 +205,30 @@ test('取消确认和运行中会话不提交，独立组不接收', async () =>
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
   await expect(dialog).toHaveCount(0); expect(rebindRequests).toEqual([])
   expect((await savedState()).tasks.find(item => item.id === 'work-idle')?.workspacePath).toBe(sourceRoot)
-  await drag('idle', '__independent__')
-  await expect(dialog).toHaveCount(0); expect(rebindRequests).toEqual([])
   await expect(independentHeading).not.toHaveAttribute('data-workspace-drop-target', /./)
   await taskButton('idle').click()
   await expect.poll(() => savedState().then(state => state.activeTaskId)).toBe('work-idle')
+})
+
+test('项目会话可拖到独立会话解绑，独立会话可拖进项目绑定', async () => {
+  await drag('idle', '__independent__')
+  const unbindDialog = page.getByRole('dialog', { name: '解绑项目工作区', exact: true })
+  await expect(unbindDialog).toBeVisible()
+  await expect(unbindDialog).toContainText(sourceRoot)
+  await unbindDialog.getByRole('button', { name: '解绑工作区', exact: true }).click()
+  await expect.poll(() => savedState().then(state => state.tasks.find(item => item.id === 'work-idle')?.workspacePath)).toBeNull()
+  expect(rebindRequests).toEqual([{ sessionId: 'work-idle', workspaceRoot: null }])
+
+  await drag('unbound', targetRoot)
+  const bindDialog = page.getByRole('dialog', { name: '绑定项目工作区', exact: true })
+  await expect(bindDialog).toBeVisible()
+  await expect(bindDialog).toContainText(targetRoot)
+  await bindDialog.getByRole('button', { name: '绑定工作区', exact: true }).click()
+  await expect.poll(() => savedState().then(state => state.tasks.find(item => item.id === 'work-unbound')?.workspacePath)).toBe(targetRoot)
+  expect(rebindRequests).toEqual([
+    { sessionId: 'work-idle', workspaceRoot: null },
+    { sessionId: 'work-unbound', workspaceRoot: targetRoot },
+  ])
 })
 
 test('选中会话移动后仅展开定位目标项目，不额外切换会话', async () => {

@@ -12,7 +12,7 @@ export function workspaceReferencePath(root: string, path: string): string {
 
 export function workspaceTransferRelativePath(root: string, path: string): string {
   const candidate = workspaceReferencePath(root, path)
-  if (!isFileTreePathWithin(root, candidate)) throw new Error('资料不属于原工作区，未更改草稿或目录。')
+  if (!isFileTreePathWithin(root, candidate)) throw new Error('附件不属于原工作区，未更改草稿或目录。')
   return candidate.replace(/\\/g, '/').slice(root.replace(/\\/g, '/').replace(/\/+$/, '').length).replace(/^\/+/, '')
 }
 
@@ -21,7 +21,7 @@ export function workspaceTransferRelativePath(root: string, path: string): strin
 export function planSessionWorkspaceTransfer(draft: SessionDraft, attachments: readonly ChatAttachment[], sources: readonly ChatAttachment[],
   previousRoot: string, nextRoot: string) {
   if (attachments.some(file => file.material) || sources.some(file => file.material))
-    throw new Error('草稿或资料包含当前项目的素材，请先移除后再切换工作区。')
+    throw new Error('草稿或附件包含当前项目的素材，请先移除后再切换工作区。')
   const files = new Map<string, ChatAttachment>()
   const key = (path: string): string => fileTreePathKey(workspaceReferencePath(previousRoot, path))
   for (const file of [...attachments, ...sources]) if (!files.has(key(file.path))) files.set(key(file.path), file)
@@ -29,7 +29,7 @@ export function planSessionWorkspaceTransfer(draft: SessionDraft, attachments: r
     if (!mention.path || !fileSources.has(mention.source) || mention.content !== undefined) continue
     if (mention.source === 'dir') {
       if (!isFileTreePathWithin(nextRoot, workspaceReferencePath(previousRoot, mention.path)))
-        throw new Error(`「${mention.displayText}」引用的是原工作区的整个目录。请改为需要的文件引用后切换；草稿和资料已保留。`)
+        throw new Error(`「${mention.displayText}」引用的是原工作区的整个目录。请改为需要的文件引用后切换；草稿和附件已保留。`)
       continue
     }
     if (!files.has(key(mention.path))) files.set(key(mention.path), {
@@ -49,7 +49,7 @@ export function remapSessionWorkspaceDraft(draft: SessionDraft, previousRoot: st
     const token = mentionToken(mention)
     const start = mention.textOffset ?? draft.text.indexOf(token, cursor)
     if (start < cursor || draft.text.slice(start, start + token.length) !== token)
-      throw new Error('草稿引用的位置已变化，请重试切换工作区。草稿和资料已保留。')
+      throw new Error('草稿引用的位置已变化，请重试切换工作区。草稿和附件已保留。')
     let next = mention
     if (mention.path && fileSources.has(mention.source)) {
       const originalPath = workspaceReferencePath(previousRoot, mention.path)

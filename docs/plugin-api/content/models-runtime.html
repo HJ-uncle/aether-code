@@ -179,8 +179,8 @@
     </tr>
     <tr>
       <td>自定义请求头保存被拒</td>
-      <td>超过 16 条、键名不合法或忽略大小写重复、试图覆盖保留安全头，或接口地址含查询参数 / 非 HTTPS 非回环。</td>
-      <td>精简至 16 条内并移除 <code>authorization</code>、<code>x-api-key</code>、<code>cookie</code>、<code>host</code>、<code>content-type</code> 及 <code>x-forwarded-*</code>、<code>x-aether-*</code>、<code>proxy-*</code>、<code>sec-*</code> 等保留头（见<a href="models-providers.html#extra-headers">自定义请求头校验规则</a>）。</td>
+      <td>超过 16 条、键名不合法或忽略大小写重复，或接口地址含查询参数 / 非 HTTPS 非回环。<code>authorization</code> 等标准鉴权头已允许显式配置。</td>
+      <td>精简至 16 条内，键名只用字母、数字与连字符；显式配置的鉴权头优先于 API Key 生成的鉴权头，请确认值正确（见<a href="models-providers.html#extra-headers">自定义请求头校验规则</a>）。</td>
     </tr>
     <tr>
       <td>网关 JSON 批量导入失败</td>

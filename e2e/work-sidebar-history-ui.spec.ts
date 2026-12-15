@@ -15,6 +15,7 @@ import { engineStorageKey, sessionStorageKey } from '../src/renderer/src/core/en
 const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp/sidebar-history')
 const token = 'sidebar-history-token', modelId = 'sidebar-history-model', workspace = '/remote/sidebar-history'
 const now = Date.now() - 60_000
+const detailStartedAt = now - 3 * 60 * 60_000
 const tasks: SessionTask[] = [false, true].flatMap(archived => Array.from({ length: archived ? 45 : 55 }, (_, index) => ({
   id: `work-sidebar-${archived ? 'archive' : 'recent'}-${index}`,
   title: `${archived ? '归档' : '最近'}资料 ${String(index + 1).padStart(2, '0')}`,
@@ -50,6 +51,7 @@ const server = createServer((request, response) => { void (async () => {
     userMessageId: `user-${id}`, assistantMessageId: `assistant-${id}`, seq: 1, version: task.activity?.version ?? 2,
     status: task.status === 'running' ? 'running' : task.status === 'waiting' ? 'waiting' : task.status === 'error' ? 'failed' : task.status === 'interrupted' ? 'interrupted' : task.status === 'stopped' ? 'cancelled' : 'succeeded', modelId,
     pending, workspacePaths: [workspace], createdAt: task.createdAt, updatedAt: task.updatedAt,
+    ...(id === 'work-sidebar-recent-0' ? { startedAt: detailStartedAt } : {}),
     ...(active ? {} : { finishedAt: task.updatedAt }) } : undefined
   const cursor = run?.status === 'running' ? `${run.runId}:${run.version}` : null
   if (path === '/api/v1/chat/stream') {
@@ -166,6 +168,75 @@ test('最近默认十二条，展开每次增加六条，置顶顺序和最后�
   expect(ids.at(-1)).toBe('work-sidebar-recent-53')
   await panel().evaluate(element => { element.scrollTop = element.scrollHeight })
   await expect(rows()).toHaveCount(55)
+})
+
+test('会话详情卡片悬停显示完整标题并保留原点击行为', async () => {
+  const title = '用于验证侧栏详情卡片能够完整展示的超长会话标题，不必点击或切换会话'
+  const targetId = 'work-sidebar-recent-0'
+  await seed('work-sidebar-recent-2', tasks.map(task => task.id === targetId ? { ...task, title } : task))
+  const button = rows().filter({ has: page.getByRole('button', { name: title, exact: true }) }).getByRole('button', { name: title, exact: true })
+  const card = page.getByRole('tooltip', { name: '会话详情', exact: true })
+  await button.hover()
+  await expect(card).toContainText(title)
+  await expect(card).toHaveAttribute('data-placement', 'right')
+  await expect(card).toHaveCSS('width', '320px')
+  await expect(card).toContainText('所属项目')
+  await expect(card).toContainText('sidebar-history')
+  await expect(card).not.toContainText('已完成')
+  await expect(card.getByText('状态', { exact: true })).toHaveCount(0)
+  await expect(card.getByText('会话来源', { exact: true })).toHaveCount(0)
+  await expect(card.locator('time')).toHaveText('3 小时前')
+  await expect(card.locator('time')).toHaveAttribute('datetime', new Date(detailStartedAt).toISOString())
+  await expect(button).not.toHaveAttribute('aria-current', 'true')
+  await card.hover()
+  await expect(card).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(card).toBeHidden()
+  await page.mouse.move(1, 1)
+  await button.evaluate(element => {
+    const previous = Array.from(document.querySelectorAll<HTMLButtonElement>('.work-sidebar__task')).find(item => item !== element)
+    previous?.focus()
+  })
+  // Enter keyboard modality before focusing the row; focus alone must not open the session.
+  await page.keyboard.press('Tab')
+  await button.focus()
+  await expect(card).toBeVisible()
+  await expect(button).not.toHaveAttribute('aria-current', 'true')
+  await page.keyboard.press('Escape')
+  await expect(card).toBeHidden()
+  await expect(button).toBeFocused()
+  await button.click()
+  await expect(button).toHaveAttribute('aria-current', 'true')
+  await expect(card).toBeHidden()
+})
+
+test('会话详情卡片仅在有来源时显示分支或自动化来源', async () => {
+  const parentId = 'work-sidebar-recent-0'
+  const branchId = 'work-sidebar-recent-1'
+  const automationId = 'work-sidebar-recent-2'
+  await seed(parentId, tasks.map(task => {
+    const seeded: SessionTask = { ...task }
+    if (task.id === branchId) seeded.forkedFrom = { sourceSessionId: parentId, sourceTitle: '旧会话标题', forkedAt: now }
+    if (task.id === automationId) seeded.origin = { kind: 'automation', jobId: 'fixture-job', runId: 'fixture-run' }
+    return seeded
+  }))
+  const card = page.getByRole('tooltip', { name: '会话详情', exact: true })
+  await page.mouse.move(1, 1)
+  await page.keyboard.press('Tab')
+  await row(parentId).locator('.work-sidebar__task').focus()
+  await expect(card).toContainText('包含 1 个分支')
+  await expect(card.getByText('会话来源', { exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(card).toBeHidden()
+  for (const [id, detail] of [[branchId, '分支自：最近资料 01'], [automationId, '由自动化任务创建']]) {
+    const button = row(id).locator('.work-sidebar__task')
+    await button.focus()
+    await expect(card.getByText('会话来源', { exact: true })).toBeVisible()
+    await expect(card.getByText(detail, { exact: true })).toBeVisible()
+    await expect(button).not.toHaveAttribute('aria-current', 'true')
+    await page.keyboard.press('Escape')
+    await expect(card).toBeHidden()
+  }
 })
 
 test('归档与最近同级，分别加载并保留各自浏览位置', async () => {
@@ -482,6 +553,7 @@ test('项目组默认六条，可折叠并通过项目菜单置顶与新建', as
     ...task,
     id: `work-sidebar-project-controls-${index}`,
     title: `项目控制会话 ${index + 1}`,
+    labelColor: index === 0 ? 'blue' as const : task.labelColor,
     workspacePath: '/remote/project-controls'
   }))
   await seed(null, projectTasks)
@@ -489,6 +561,28 @@ test('项目组默认六条，可折叠并通过项目菜单置顶与新建', as
   const group = panel().locator('.work-sidebar__project-group').first()
   await expect(group.locator('.work-sidebar__task-row')).toHaveCount(6)
   await expect(group.getByRole('button', { name: '展开显示', exact: true })).toBeVisible()
+  await expect(group.locator('.work-sidebar__task-markers [data-label-color="blue"]')).toHaveCount(1)
+  const alignment = await group.evaluate(element => {
+    const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()
+    const more = element.querySelector<HTMLButtonElement>('.work-sidebar__project-more')!
+    return {
+      iconEnd: rect('.work-sidebar__project-icon').right,
+      nameStart: rect('.work-sidebar__project-name').left,
+      nameEnd: rect('.work-sidebar__project-name').right,
+      chevronStart: rect('.work-sidebar__project-chevron').left,
+      chevronEnd: rect('.work-sidebar__project-chevron').right,
+      createStart: rect('.work-sidebar__project-create').left,
+      childStarts: Array.from(element.querySelectorAll('.work-sidebar__task-title'), title => title.getBoundingClientRect().left),
+      moreStart: more.getBoundingClientRect().left + parseFloat(getComputedStyle(more).paddingInlineStart)
+    }
+  })
+  expect(alignment.iconEnd).toBeLessThan(alignment.nameStart)
+  expect(alignment.nameEnd).toBeLessThan(alignment.chevronStart)
+  expect(alignment.chevronEnd).toBeLessThan(alignment.createStart)
+  for (const childStart of alignment.childStarts) {
+    expect(childStart).toBeGreaterThan(alignment.nameStart)
+    expect(Math.abs(childStart - alignment.moreStart)).toBeLessThan(1)
+  }
   await group.getByRole('button', { name: '展开显示', exact: true }).click()
   await expect(group.locator('.work-sidebar__task-row')).toHaveCount(8)
   const heading = group.locator('.work-sidebar__project-heading')

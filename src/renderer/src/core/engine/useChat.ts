@@ -1453,13 +1453,22 @@ export function useChat(options: {
         patchSessionMeta(options.sessionId, { workspacePath })
       }
 
-      if (hasSessionWork(options.sessionId)) throw new ChatRequestRejectedError('当前任务正在运行，请使用本轮补充或待发队列')
+      if (hasSessionWork(options.sessionId)) {
+        // When no live stream or stop flight is active, a leftover recovery loop or
+        // stale activeRunId from before an engine restart should not permanently block sends.
+        if (!activeStreamRef.current && !stoppingRef.current) {
+          invalidateRecovery()
+          activeRunIdRef.current = null
+        } else {
+          throw new ChatRequestRejectedError('当前任务正在运行，请使用本轮补充或待发队列')
+        }
+      }
       if (options.sessionId && !(await flushPendingDeleteRef.current(options.sessionId))) {
         throw new ChatRequestRejectedError('上一条删除未能同步，请重试后再发送')
       }
       await sendInternalRef.current(trimmed, options, onAdmitted)
     },
-    [renderSource, hasSessionWork]
+    [renderSource, hasSessionWork, invalidateRecovery]
   )
 
   /**

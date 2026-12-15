@@ -32,7 +32,12 @@
 .work-sidebar__history-tab:focus-visible,
 .work-sidebar__recent:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .work-sidebar__history .work-sidebar__recent > p { padding-block: var(--space-2); }
-.work-sidebar__project-group { border-radius: var(--radius); transition: background var(--motion-hover) var(--motion-ease), box-shadow var(--motion-hover) var(--motion-ease); }
+.work-sidebar__project-group {
+  --project-icon-size: 16px;
+  --project-child-inset: calc(2 * var(--space-2) + var(--project-icon-size) + var(--space-1));
+  border-radius: var(--radius);
+  transition: background var(--motion-hover) var(--motion-ease), box-shadow var(--motion-hover) var(--motion-ease);
+}
 .work-sidebar__project-group[data-workspace-drop-target] {
   background: var(--bg-hover);
   box-shadow: inset 0 0 0 1px var(--accent);
@@ -54,7 +59,7 @@
   border-radius: var(--radius);
   background: transparent;
   color: var(--fg-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 16px;
   text-align: start;
@@ -81,8 +86,10 @@
 .work-sidebar__project-heading:hover,
 .work-sidebar__project-heading:focus-visible { color: var(--fg); }
 .work-sidebar__project-heading:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.work-sidebar__project-heading > svg { flex: 0 0 auto; color: var(--fg-faint); }
-.work-sidebar__project-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-sidebar__project-heading > svg { flex: 0 0 auto; }
+.work-sidebar__project-icon { width: var(--project-icon-size); height: var(--project-icon-size); color: var(--fg-muted); }
+.work-sidebar__project-chevron { color: var(--fg-faint); }
+.work-sidebar__project-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-sidebar__project-pin { flex: 0 0 auto; color: var(--accent); }
 /* Status and creation share the trailing slot without shifting the title. */
 .work-sidebar__project-heading:not(:has(.work-sidebar__project-status))::after {
@@ -146,9 +153,20 @@
 }
 .work-sidebar__project-content > div { min-height: 0; overflow: hidden; }
 .work-sidebar__project-content[data-collapsed='true'] { grid-template-rows: 0fr; }
-/* Indent the text, keeping selection and hover surfaces aligned with the group. */
+/* Use the indent as a gutter so markers never shift a child title. */
 .work-sidebar__project-content .work-sidebar__task-row .work-sidebar__task {
-  padding-inline-start: calc(var(--space-4) + var(--space-2));
+  padding-inline-start: var(--project-child-inset);
+}
+.work-sidebar__project-content .work-sidebar__task-markers {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: var(--space-2) auto;
+  width: calc(var(--project-child-inset) - 2 * var(--space-2));
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  pointer-events: none;
 }
 .work-sidebar__project-more {
   display: block;
@@ -156,7 +174,7 @@
   height: var(--work-sidebar-row-height);
   margin: var(--space-1) 0 0;
   padding: var(--space-1) var(--space-2);
-  padding-inline-start: calc(var(--space-4) + var(--space-2));
+  padding-inline-start: var(--project-child-inset);
   border: 0;
   border-radius: var(--radius);
   background: transparent;

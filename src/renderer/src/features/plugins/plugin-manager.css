@@ -3,7 +3,7 @@
 .work-plugins {
   width: min(1120px, 100%);
   margin: 0 auto;
-  padding: 4px 0 40px;
+  padding: 0 0 24px;
   color: var(--fg);
   min-width: 0;
 }
@@ -27,9 +27,9 @@
 .work-plugins__heading--detail { margin-bottom: 12px; }
 .work-plugins__title { min-width: 0; gap: 10px; }
 .work-plugins__title > .btn { flex: 0 0 auto; }
-.work-plugins h1 { margin: 0; color: var(--fg-strong); font-size: 22px; font-weight: 650; letter-spacing: -.35px; line-height: 1.15; }
+.work-plugins h1 { margin: 0; color: var(--fg-strong); font-size: 24px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.25; }
 .work-plugins h2 { margin: 0; color: var(--fg-strong); font-size: 15px; font-weight: 600; }
-.work-plugins__heading p { margin: 5px 0 0; color: var(--fg-muted); font-size: 12px; line-height: 1.4; }
+.work-plugins__heading p { margin: 5px 0 0; color: var(--fg-muted); font-size: 13px; line-height: 1.5; }
 .work-plugins__actions { flex: 0 0 auto; gap: 8px; }
 .work-plugins .btn { gap: 6px; white-space: nowrap; }
 .work-plugins .btn--icon { min-width: 28px; width: 28px; padding-inline: 0; justify-content: center; }

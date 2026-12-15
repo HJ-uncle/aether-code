@@ -9,6 +9,41 @@
   margin: 6px 0 10px;
 }
 
+.usage-popover__cache-rate {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-left: auto;
+  align-self: center;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.usage-popover__cache-rate:hover,
+.usage-popover__cache-rate:focus-visible {
+  background: var(--bg-hover);
+}
+
+.usage-popover__cache-rate:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.usage-popover__cache-rate-label {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.usage-popover__cache-rate-value {
+  font-size: 12px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--usage-cache) 55%, var(--fg-muted));
+}
+
 .popover__panel:has(> .usage-popover__head) .usage-detail {
   margin-top: 0;
   padding-top: 0;
@@ -80,7 +115,12 @@
 }
 
 .usage-detail__row--interactive.usage-detail__row--cache .usage-detail__tokens {
-  color: var(--usage-cache);
+  color: color-mix(in srgb, var(--usage-cache) 45%, var(--fg-muted));
+}
+
+/* 缓存命中绿色过于饱和，混入中性灰弱化，作为输入构成明细低调展示。 */
+.usage-detail__row--interactive.usage-detail__row--cache .usage-detail__bar {
+  background: color-mix(in srgb, var(--usage-cache) 45%, var(--fg-faint));
 }
 
 .usage-detail__row--interactive .usage-detail__value {
@@ -95,8 +135,8 @@
 }
 
 .usage-detail__row--interactive.usage-detail__row--cache .usage-detail__value {
-  background: color-mix(in srgb, var(--usage-cache) 10%, transparent);
-  color: var(--usage-cache);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  color: color-mix(in srgb, var(--usage-cache) 45%, var(--fg-muted));
 }
 
 .usage-detail-tip {

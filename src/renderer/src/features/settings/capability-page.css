@@ -1,0 +1,66 @@
+/* Apple macOS HIG 风格独立能力管理页：克制留白、清晰层级、全部使用设计令牌 */
+
+.capability-page {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.capability-page__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.capability-page__heading {
+  min-width: 0;
+}
+
+.capability-page__heading h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  color: var(--fg-strong);
+}
+
+.capability-page__heading p {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+
+.capability-page__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.capability-page__return {
+  cursor: pointer;
+}
+
+/* 主内容圆角卡片容器，贴合 macOS 系统设置分组材质 */
+.capability-page__surface {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-card);
+  padding: 20px 22px;
+  min-width: 0;
+}
+
+@media (max-width: 768px) {
+  .capability-page__surface {
+    padding: 16px;
+  }
+}

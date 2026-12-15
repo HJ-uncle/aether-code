@@ -202,7 +202,6 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
     redraw()
   }, [groups, scope, memory])
   const activeRun = selected?.tools.find(tool => !tool.subagentRef && tool.subagent && isSubagentActive(tool.subagent.status))?.subagent
-  const running = groups.filter(group => group.active)
   const filteredGroups = useMemo(() => searchSessionSubagentGroups(groups, memory.query), [groups, memory.query])
   const filteredRunning = filteredGroups.filter(group => group.active)
   const awaitingAnswer = filteredGroups.filter(group => !group.active && isSubagentNeedsUser(group.latest.subagent))
@@ -472,9 +471,10 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
       onOpen={() => openDetail(group)}
       rowRef={node => { if (node) rowRefs.current.set(group.key, node); else rowRefs.current.delete(group.key) }} />
   }
-  const listStatus = publishedFixedChildren ? '已发布记录' : discovery.state?.activeCount
-    ? `${discovery.state.activeCount} 个进行中` : running.length ? `${running.length} 个已载入代理进行中`
-      : groups.length ? '' : discovery.loading ? '正在发现协作代理…' : '暂无协作代理'
+  // 每行自带状态且标题已有计数徽标；再汇总一行“N 个进行中”既重复，
+  // 又会在发现计数滞后时与行内“已完成”矛盾（如子代理刚结束的瞬间）。
+  const listStatus = publishedFixedChildren ? '已发布记录'
+    : groups.length ? '' : discovery.loading ? '正在发现协作代理…' : '暂无协作代理'
 
   return <section className={`work-subagents${selected ? ' work-subagents--detail' : ''}`} aria-label="协作代理" onKeyDown={event => {
     if (!selected && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && searchRef.current) { event.preventDefault(); event.stopPropagation(); searchRef.current.focus() }
@@ -539,9 +539,9 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         <SubagentFollowupInput className="ui-input-field" id={`${followupId}-input`} value={liveFollowup.pending?.message ?? selectedDraft} readOnly={Boolean(liveFollowup.pending)} onChange={value => { memory.drafts.set(selected.key, value); memory.errors.delete(selected.key); redraw() }} placeholder={selected.active ? '补充要求…' : isSubagentNeedsUser(selected.latest.subagent) ? '回答问题…' : isSubagentWaitingForRoot(selected.latest.subagent) ? '待主代理处理，可补充信息…' : '继续安排任务…'} labelledBy={`${followupId}-label`} describedBy={`${followupId}-hint${memory.errors.has(selected.key) ? ` ${followupId}-error` : ''}`}
           onDismiss={() => backRef.current?.focus()} onSubmit={() => void submitFollowup(selected)} />
         <div className="work-subagents__composer-actions">
-          {availableAttachments.length ? <Popover align="start" width={280} label="引用任务资料" panelClassName="work-subagents__attachment-menu"
-            trigger={({ open }) => <button type="button" className="work-subagents__attachment-trigger" aria-label="引用任务资料" title="引用任务资料" aria-expanded={open} disabled={Boolean(liveFollowup.pending) || liveFollowup.busy || sendingKey !== null}><Icon name="paperclip" size={15} />{referencedFiles(selected.key).length ? <span>{referencedFiles(selected.key).length}</span> : null}</button>}>
-            <div role="group" aria-label="可引用的任务资料">{availableAttachments.map(file => <label key={file.path}><input type="checkbox" checked={memory.attachments.get(selected.key)?.has(file.path) ?? false} disabled={Boolean(liveFollowup.pending) || liveFollowup.busy || sendingKey !== null}
+          {availableAttachments.length ? <Popover align="start" width={280} label="引用任务附件" panelClassName="work-subagents__attachment-menu"
+            trigger={({ open }) => <button type="button" className="work-subagents__attachment-trigger" aria-label="引用任务附件" title="引用任务附件" aria-expanded={open} disabled={Boolean(liveFollowup.pending) || liveFollowup.busy || sendingKey !== null}><Icon name="paperclip" size={15} />{referencedFiles(selected.key).length ? <span>{referencedFiles(selected.key).length}</span> : null}</button>}>
+            <div role="group" aria-label="可引用的任务附件">{availableAttachments.map(file => <label key={file.path}><input type="checkbox" checked={memory.attachments.get(selected.key)?.has(file.path) ?? false} disabled={Boolean(liveFollowup.pending) || liveFollowup.busy || sendingKey !== null}
               onChange={event => { const next = new Set(memory.attachments.get(selected.key)); if (event.target.checked) next.add(file.path); else next.delete(file.path); memory.attachments.set(selected.key, next); redraw() }} /><FileGlyph name={file.name} size={16} /><span title={file.path}>{file.name}</span></label>)}</div>
           </Popover> : null}
           <button type="submit" aria-label={liveFollowup.pending ? '核对排队结果' : selected.active ? '发送补充要求' : '继续执行'} title={liveFollowup.pending ? '核对排队结果' : 'Ctrl / ⌘ Enter'} disabled={liveFollowup.busy || sendingKey !== null || !ready || (!liveFollowup.pending && (!selectedDraft.trim() || (selected.active ? !liveFollowup.capability : busy || fixedBusy)))}>{sendingKey === selected.key || liveFollowup.busy ? <Spinner size={14} /> : <Icon name={liveFollowup.pending ? 'refresh' : 'send'} size={15} />}</button>

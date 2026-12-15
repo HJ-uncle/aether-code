@@ -102,7 +102,17 @@ export function toMonacoEditorOptions(
     // Git / diagnostics decorations use the same right-side overview ruler as VS Code.
     // Keep the ruler explicit so a future Monaco default change cannot hide those marks.
     overviewRulerLanes: 3,
-    minimap: { enabled: value.minimapEnabled, maxColumn: 80 }
+    stickyScroll: { enabled: true, maxLineCount: 5 },
+    smoothScrolling: true,
+    cursorSmoothCaretAnimation: 'on',
+    bracketPairColorization: { enabled: true },
+    guides: { bracketPairs: 'active', indentation: true },
+    minimap: {
+      enabled: value.minimapEnabled,
+      maxColumn: 80,
+      showMarkSectionHeaders: true,
+      showRegionSectionHeaders: true
+    }
   }
 }
 

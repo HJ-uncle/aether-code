@@ -19,6 +19,7 @@ interface Input {
  * a previous selection may keep its durable record, but cannot replace this UI. */
 export function useCollaborationController(input: Input): {
   pending: ReturnType<CollaborationController['records']>[number] | undefined
+  blockingPending: boolean
   restoredDraft: ReturnType<CollaborationController['drafts']>[number] | undefined
   history: ControllerSavedRecord[]
   capability: boolean | undefined; attachmentsSupported: boolean | undefined
@@ -33,11 +34,15 @@ export function useCollaborationController(input: Input): {
   const submitting = useRef<string | null>(null)
   const connection = captureControllerConnection(input.toolProfile)
   const selectionKey = JSON.stringify([input.kind ?? 'child', input.source, input.sessionId, input.rootRunId, input.childSessionId, input.invocationRunId, input.active])
+  const scopeKey = JSON.stringify([input.kind ?? 'child', input.source, input.sessionId, input.rootRunId, input.childSessionId, input.invocationRunId])
   const selection = useRef({ key: selectionKey, generation: 0 })
   if (selection.current.key !== selectionKey) selection.current = { key: selectionKey, generation: selection.current.generation + 1 }
   const identity = `${selectionKey}:${selection.current.generation}`
   const currentIdentity = useRef(identity)
   currentIdentity.current = identity
+  const currentScope = useRef(scopeKey)
+  currentScope.current = scopeKey
+  const autoReconciled = useRef<string | null>(null)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => subscribeControllerOutbox(() => setRevision(value => value + 1)), [])
   const stored = useMemo(() => {
@@ -53,6 +58,8 @@ export function useCollaborationController(input: Input): {
   const visible = view.identity === identity ? view : { identity }
   const current = (): boolean => mounted.current && currentIdentity.current === identity && input.source === getEngineSource()
   const assertCurrent = (): void => { if (!current()) throw new Error('当前会话或工作轮次已变化；原要求已保留，请回到原会话核对') }
+  const sameScope = (): boolean => mounted.current && currentScope.current === scopeKey && input.source === getEngineSource()
+  const assertScope = (): void => { if (!sameScope()) throw new Error('当前会话或工作轮次已变化；原要求已保留，请回到原会话核对') }
   useEffect(() => {
     if (!input.active || !input.ready || !input.rootRunId || (input.kind !== 'root' && (!input.childSessionId || !input.invocationRunId))) return
     let alive = true
@@ -63,6 +70,35 @@ export function useCollaborationController(input: Input): {
     })
     return () => { alive = false }
   }, [controller, identity, input.ready, input.refreshKey])
+  const sameInstance = Boolean(pending && controllerConnectionIdentity(connection.expectedEngine) === controllerConnectionIdentity(pending.expectedEngine))
+  const sameInvocation = Boolean(pending && pending.rootRunId === input.rootRunId && (input.kind === 'root' || pending.recipientInvocationRunId === input.invocationRunId))
+  const blockingPending = Boolean(pending && sameInstance && sameInvocation)
+  // Stale outbox records left behind by a restarted engine instance cannot be
+  // resent to the new instance and should not lock future follow-ups.
+  useEffect(() => {
+    if (!input.ready || !pending || sameInstance || submitting.current !== null) return
+    void controller.forgetTracking(connection, pending, assertScope).catch(() => undefined)
+  }, [controller, scopeKey, input.ready, pending?.requestKey, sameInstance])
+  // Once a run settles, reconcile any leftover outbox record once so unconfirmed
+  // follow-ups do not stay pinned after the session has already finished.
+  useEffect(() => {
+    if (input.active || !input.ready || !pending || !sameInstance || submitting.current !== null) return
+    if (autoReconciled.current === pending.requestKey) return
+    autoReconciled.current = pending.requestKey
+    let alive = true
+    void (async () => {
+      try {
+        const reconciled = await controller.reconcile(connection, pending, assertScope)
+        if (!alive || !sameScope()) return
+        if (reconciled.outcome === 'not_found') {
+          await controller.forgetTracking(connection, pending, assertScope)
+        }
+      } catch {
+        // Keep outbox intact on transient errors; user can still reconcile manually.
+      }
+    })()
+    return () => { alive = false }
+  }, [controller, scopeKey, input.active, input.ready, pending?.requestKey])
   useEffect(() => {
     if (!input.ready || !input.sessionId) return
     const records = () => controllerDeliveryRecords(controller.history(), {
@@ -115,16 +151,14 @@ export function useCollaborationController(input: Input): {
       if (current()) setView(previous => ({ ...previous, identity, busy: false }))
     }
   }
-  const sameInstance = pending && controllerConnectionIdentity(connection.expectedEngine) === controllerConnectionIdentity(pending.expectedEngine)
-  const sameInvocation = pending?.rootRunId === input.rootRunId && (input.kind === 'root' || pending?.recipientInvocationRunId === input.invocationRunId)
   return {
-    pending, restoredDraft, history, capability: visible.capability, attachmentsSupported: visible.attachmentsSupported,
+    pending, blockingPending, restoredDraft, history, capability: visible.capability, attachmentsSupported: visible.attachmentsSupported,
     busy: Boolean(visible.busy), error: stored.error || visible.error || visible.receiptError || '',
     notice: visible.notice || (pending ? sameInstance ? '上次补充要求的结果待核对，原文已保存' : '引擎实例已变化；原要求已保存，只能核对，不能重发' : restoredDraft ? '上次补充要求已结束，已恢复原文草稿；不会自动重发' : ''),
     canRetry: Boolean(pending && visible.notFound === pending.requestKey && sameInstance && sameInvocation && input.active && !history.some(item => item.requestKey === pending.requestKey && item.kind === 'refused')),
     send: (message, attachments) => perform(async () => {
       assertCurrent()
-      if (!input.active || !input.rootRunId || !input.sessionId || (input.kind !== 'root' && (!input.childSessionId || !input.invocationRunId)) || pending || stored.error)
+      if (!input.active || !input.rootRunId || !input.sessionId || (input.kind !== 'root' && (!input.childSessionId || !input.invocationRunId)) || blockingPending || stored.error)
         throw new Error('当前代理暂时不能接收补充要求，请先核对已有记录')
       const target: ControllerTarget = input.kind === 'root' ? { kind: 'root', rootRunId: input.rootRunId, rootSessionId: input.sessionId }
         : { rootRunId: input.rootRunId, rootSessionId: input.sessionId, childSessionId: input.childSessionId!, invocationRunId: input.invocationRunId! }
@@ -139,7 +173,7 @@ export function useCollaborationController(input: Input): {
       }
       try {
         assertCurrent()
-        if (!input.active || !input.rootRunId || !input.sessionId || (input.kind !== 'root' && (!input.childSessionId || !input.invocationRunId)) || pending || stored.error) {
+        if (!input.active || !input.rootRunId || !input.sessionId || (input.kind !== 'root' && (!input.childSessionId || !input.invocationRunId)) || blockingPending || stored.error) {
           throw new Error('当前代理暂时不能接收补充要求，请先核对已有记录')
         }
         const target: ControllerTarget = input.kind === 'root' ? { kind: 'root', rootRunId: input.rootRunId, rootSessionId: input.sessionId }
@@ -155,17 +189,20 @@ export function useCollaborationController(input: Input): {
           const delays = [500, 1500, 3000]
           for (const delay of delays) {
             await new Promise(resolve => setTimeout(resolve, delay))
-            if (!current()) return 'unknown'
+            if (!sameScope()) return 'unknown'
             const latestPending = findLatestPending()
             if (!latestPending) return 'unknown'
             try {
-              const reconciled = await controller.reconcile(connection, latestPending, assertCurrent)
+              const reconciled = await controller.reconcile(connection, latestPending, assertScope)
               if (reconciled.outcome === 'accepted') {
-                apply(reconciled, message)
-                return 'accepted'
+                if (current()) apply(reconciled, message)
+                const unconsumed = reconciled.receipt.state === 'rejected'
+                  || reconciled.receipt.state === 'interrupted'
+                  || reconciled.receipt.delivery?.state === 'suppressed'
+                return unconsumed ? 'rejected' : 'accepted'
               }
               if (reconciled.outcome === 'not_found') {
-                await controller.forgetTracking(connection, latestPending, assertCurrent)
+                await controller.forgetTracking(connection, latestPending, assertScope)
                 return 'rejected'
               }
             } catch {
@@ -189,7 +226,11 @@ export function useCollaborationController(input: Input): {
     reconcile: () => perform(async () => {
       assertCurrent()
       if (!pending) throw new Error('没有待核对的原请求')
-      return controller.reconcile(connection, pending, assertCurrent)
+      const result = await controller.reconcile(connection, pending, assertCurrent)
+      if (!input.active && result.outcome === 'not_found') {
+        await controller.forgetTracking(connection, pending, assertCurrent)
+      }
+      return result
     }, pending?.message),
     retry: () => perform(async () => {
       assertCurrent()

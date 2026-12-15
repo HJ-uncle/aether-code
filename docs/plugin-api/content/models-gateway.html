@@ -126,7 +126,7 @@
     </tr>
     <tr>
       <td>必填请求头声明</td>
-      <td><code>auth.requiredHeaders</code> 最多声明 16 个名称；<code>openai-responses</code> 拦截核心鉴权与转发保留头，纯图像网关适用完整<a href="models-providers.html#extra-headers">自定义请求头黑名单</a>。</td>
+      <td><code>auth.requiredHeaders</code> 最多声明 16 个名称；所有协议统一只做键名格式校验，允许声明 <code>authorization</code> 等标准鉴权头，显式配置时优先于 API Key 生成的鉴权头（见<a href="models-providers.html#extra-headers">自定义请求头校验规则</a>）。</td>
     </tr>
   </tbody>
 </table>
@@ -230,7 +230,7 @@ X-Team-Code = "platform"</code></pre>
     <tr>
       <td>支持</td>
       <td><code>http_headers</code></td>
-      <td>导入为加密保存的静态自定义请求头，受 16 条上限与保留安全头黑名单约束。</td>
+      <td>导入为加密保存的静态自定义请求头，受 16 条上限与键名格式校验约束；允许 <code>Authorization</code> 等标准鉴权头，显式配置时优先于 API Key 生成的鉴权头。</td>
     </tr>
     <tr>
       <td>支持</td>

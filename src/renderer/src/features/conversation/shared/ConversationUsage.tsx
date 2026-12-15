@@ -3,7 +3,7 @@ import { Icon } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { formatDuration, formatVisibleDuration, formatElapsedDuration, formatVisibleElapsedDuration, formatTimestamp, formatTokens, type UsageDetailBreakdownItem, type UsageDetailRow } from './usage'
-import { usagePercentage } from './usage-percentage'
+import { overallCacheHitRate, usagePercentage, type OverallCacheHitRate } from './usage-percentage'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { useApp } from '@renderer/core/app-context'
 import { sessionExecutionDuration, sessionExecutionTiming } from './session-duration'
@@ -267,6 +267,59 @@ export function TurnUsage({
   )
 }
 
+function OverallCacheHitBadge({ rate }: { rate: OverallCacheHitRate }): JSX.Element {
+  const { triggerProps, tooltip } = useHoverDetail<HTMLDivElement>({
+    enabled: true,
+    placement: 'side',
+    sideAnchor: '.popover__panel',
+    label: '总缓存命中率详情',
+    content: <div className="usage-detail-tip">
+      <div className="usage-detail-tip__label">总缓存命中率</div>
+      <div className="usage-detail-tip__amount">{rate.value}</div>
+      <div className="usage-detail-tip__ratio">
+        命中 <strong>{rate.hitTokens.toLocaleString('en-US')}</strong> <span>tokens</span>
+      </div>
+      <div className="usage-detail-tip__base">
+        总输入：{rate.inputTokens.toLocaleString('en-US')} tokens
+      </div>
+      {rate.hasSubagent ? (
+        <div className="usage-detail-tip__breakdown">
+          <div className="usage-detail-tip__item usage-detail-tip__item--cache">
+            <span aria-hidden="true" className="usage-detail__bar usage-detail__bar--cache" />
+            <span className="usage-detail-tip__item-label">主代理</span>
+            <span className="usage-detail-tip__item-value">
+              {formatTokens(rate.mainHitTokens)} / {formatTokens(rate.mainInputTokens)}
+            </span>
+          </div>
+          <div className="usage-detail-tip__item">
+            <span aria-hidden="true" className="usage-detail__bar usage-detail__bar--subagent" />
+            <span className="usage-detail-tip__item-label">子代理</span>
+            <span className="usage-detail-tip__item-value">
+              {formatTokens(rate.subagentHitTokens)} / {formatTokens(rate.subagentInputTokens)}
+            </span>
+          </div>
+        </div>
+      ) : null}
+      <p className="usage-detail-tip__note">
+        {rate.hasSubagent ? '全会话合算：含主代理与子代理输入。' : '主代理缓存命中占累计输入比例。'}
+      </p>
+    </div>
+  })
+  return <>
+    <div
+      {...triggerProps}
+      tabIndex={0}
+      role="group"
+      aria-label={`总缓存命中率：${rate.value}，命中 ${formatTokens(rate.hitTokens)} / 总输入 ${formatTokens(rate.inputTokens)}`}
+      className="usage-popover__cache-rate"
+    >
+      <span className="usage-popover__cache-rate-label">缓存命中</span>
+      <span className="usage-popover__cache-rate-value">{rate.value}</span>
+    </div>
+    {tooltip}
+  </>
+}
+
 /**
  * 页脚会话用量仪表
  *
@@ -305,6 +358,8 @@ export function UsageMeter({
   const durationTitle = '已加载轮次的累计执行用时，含轮内等待，不含轮间空闲；并行时段只计算一次。' +
     (timing.incomplete ? '部分历史记录缺少起止时间，未计入用时。' : '')
 
+  const cacheHitRate = useMemo(() => overallCacheHitRate(summary), [summary])
+
   if (!settings.showConversationUsage) return null
 
   return (
@@ -336,6 +391,7 @@ export function UsageMeter({
       <div className="usage-popover__total">
         <span className="usage-popover__total-value" title={`${total.toLocaleString('en-US')} tokens`}>{formatTokens(total)}</span>
         <span className="usage-popover__total-unit">tokens</span>
+        {cacheHitRate ? <OverallCacheHitBadge rate={cacheHitRate} /> : null}
       </div>
       <UsageBreakdown summary={summary} total={total} />
     </Popover>

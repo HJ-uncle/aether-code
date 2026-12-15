@@ -710,22 +710,22 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
       }
       await assertTabs(['终端'], '终端')
     }
-    await openSurface('资料')
+    await openSurface('附件')
     await openExternalFile(taskA, pathA, markerA)
-    await openSurface('工作区')
-    const allA = ['终端', '资料', fileA, '工作区']
-    await assertTabs(allA, '工作区')
+    await openSurface('文件')
+    const allA = ['终端', '附件', fileA, '文件']
+    await assertTabs(allA, '文件')
     await closeWorkspace(); await expect(work().locator('.work-workspace')).toHaveCount(0)
-    await openSurface('资料'); await assertTabs(allA, '资料')
+    await openSurface('附件'); await assertTabs(allA, '附件')
     await tabs().getByRole('tab', { name: fileA, exact: true }).click()
     await assertExternalFile(taskA, fileA, markerA)
     await assertTabs(allA, fileA)
-    await closeWorkspaceTab(tabs().getByRole('button', { name: '关闭资料', exact: true }))
-    const retainedA = ['终端', fileA, '工作区']
+    await closeWorkspaceTab(tabs().getByRole('button', { name: '关闭附件', exact: true }))
+    const retainedA = ['终端', fileA, '文件']
     await assertTabs(retainedA, fileA)
-    await closeWorkspace(); await openSurface('工作区')
-    await assertTabs(retainedA, '工作区')
-    await expect(tabs().getByRole('tab', { name: '资料', exact: true })).toHaveCount(0)
+    await closeWorkspace(); await openSurface('文件')
+    await assertTabs(retainedA, '文件')
+    await expect(tabs().getByRole('tab', { name: '附件', exact: true })).toHaveCount(0)
 
     await selectTask(taskB); await showWorkspacePane()
     await assertTabs(['终端'], '终端')
@@ -748,7 +748,7 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
     // Resource closure must update the retained order too, not only the file store.
     await closeWorkspaceTab(tabs().getByRole('button', { name: `关闭文档 ${fileA}`, exact: true }))
     await assertTabs(['终端', '工作区'], '终端')
-    await closeWorkspace(); await openSurface('工作区')
+    await closeWorkspace(); await openSurface('文件')
     await assertTabs(['终端', '工作区'], '工作区')
     await expect(tabs().getByRole('tab', { name: fileA, exact: true })).toHaveCount(0)
     await openTerminalFromMenu()

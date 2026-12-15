@@ -261,7 +261,9 @@ export class EngineHost extends EventEmitter {
    * preference change may retire it and adopt this main-process-only proof. */
   async startVerifiedRemote(proof: RemoteConnectionProof, root: string, signal?: AbortSignal): Promise<EngineSnapshot> {
     signal?.throwIfAborted()
-    if (this.stopping || this.starting) await this.stop()
+    // Only abort an in-flight start here; any pending or failed this.stopping is
+    // awaited and recovered by this.start() once owned processes confirm closure.
+    if (this.starting) await this.stop()
     signal?.throwIfAborted()
     return this.start('remote', proof.url, root, false, proof, signal)
   }
@@ -440,7 +442,9 @@ export class EngineHost extends EventEmitter {
     })
     logger.info(`使用引擎运行时（来源：${runtime.source}）：${runtime.entryPath}`)
     this.patch({ startupStage: 'port' })
-    const preferredPort = getSettings().preferredPort || PREFERRED_PORT
+    const devPort = Number(process.env.AETHER_DEV_PREFERRED_PORT)
+    const defaultPort = Number.isInteger(devPort) && devPort >= 1 && devPort <= 65535 ? devPort : PREFERRED_PORT
+    const preferredPort = getSettings().preferredPort || defaultPort
     this.patch({ preferredPort })
     // Restoring the project selects its configuration; the engine keeps session
     // storage under userData and binds the selected folder per conversation.
@@ -454,7 +458,7 @@ export class EngineHost extends EventEmitter {
     // A probe that closes its socket immediately can otherwise let two desktop
     // instances select the same port before either child binds it.
     const reservation = await reserveAvailablePort(
-      getSettings().preferredPort || PREFERRED_PORT,
+      preferredPort,
       100,
       // Keep the lease directory outside userData so separate --user-data-dir
       // profiles still coordinate when they launch embedded engines together.

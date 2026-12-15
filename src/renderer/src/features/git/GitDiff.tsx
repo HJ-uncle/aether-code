@@ -31,6 +31,7 @@ export function GitDiff({
 }): JSX.Element {
   const container = useRef<HTMLDivElement>(null)
   const editor = useRef<monaco.editor.IStandaloneDiffEditor | null>(null)
+  const models = useRef<{ original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel } | null>(null)
   const [diff, setDiff] = useState<GitFileDiff | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -62,11 +63,9 @@ export function GitDiff({
     }
   }, [store, path, staged, commit, revision])
   useEffect(() => {
-    if (!container.current || !diff || diff.binary) return
+    if (!container.current) return
     setupMonacoEnvironment()
     refreshEditorTheme()
-    const original = monaco.editor.createModel(diff.oldContent, languageForPath(path))
-    const modified = monaco.editor.createModel(diff.newContent, languageForPath(path))
     const view = monaco.editor.createDiffEditor(container.current, {
       ...toMonacoEditorOptions(getEditorDisplayOptions()),
       theme: currentEditorThemeName(),
@@ -74,13 +73,14 @@ export function GitDiff({
       readOnly: true,
       originalEditable: false,
       renderSideBySide: sideBySide,
+      diffAlgorithm: 'advanced',
+      hideUnchangedRegions: { enabled: true },
       // The explicit layout choice must survive Monaco's narrow-pane breakpoint.
       useInlineViewWhenSpaceIsLimited: false,
       scrollBeyondLastLine: false,
       renderIndicators: true
     })
     editor.current = view
-    view.setModel({ original, modified })
     const theme = watchTheme(refreshEditorTheme)
     const preferences = onEditorDisplayOptionsChanged((options) =>
       view.updateOptions(toMonacoEditorOptions(options))
@@ -88,11 +88,35 @@ export function GitDiff({
     return () => {
       theme()
       preferences()
+      // Detach models before disposing them so DiffEditor never reads a disposed TextModel.
+      view.setModel(null)
+      models.current?.original.dispose()
+      models.current?.modified.dispose()
+      models.current = null
       view.dispose()
-      original.dispose()
-      modified.dispose()
       editor.current = null
     }
+  }, [])
+  useEffect(() => {
+    const view = editor.current
+    if (!view) return
+    const previous = models.current
+    if (!diff || diff.binary) {
+      view.setModel(null)
+      previous?.original.dispose()
+      previous?.modified.dispose()
+      models.current = null
+      return
+    }
+    const language = languageForPath(path)
+    const next = {
+      original: monaco.editor.createModel(diff.oldContent, language),
+      modified: monaco.editor.createModel(diff.newContent, language)
+    }
+    view.setModel(next)
+    previous?.original.dispose()
+    previous?.modified.dispose()
+    models.current = next
   }, [diff, path])
   useEffect(() => {
     editor.current?.updateOptions({ renderSideBySide: sideBySide })

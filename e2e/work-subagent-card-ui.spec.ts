@@ -219,7 +219,7 @@ test('协作收进过程且仅显示名称状态用时，展开后仍能打开�
   await expect(page.locator('[data-work-tool-id="card-followup"] .work-subagent-card')).toHaveCount(0)
   const moreWorkspace = page.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true })
   const workspaceMenu = page.getByRole('menu', { name: '更多工作区', exact: true })
-  const workspaceHome = page.getByRole('tabpanel', { name: '工作区首页', exact: true })
+  const workspaceHome = page.getByRole('tabpanel', { name: '首页', exact: true })
   // While one child is still running and three have finished (one pending placeholder excluded),
   // both entry surfaces show running + completed counts and keep empty AI Canvas hidden.
   await moreWorkspace.click()
@@ -382,7 +382,7 @@ test('只有等待、读取和未启动回执时，不显示子代理入口', as
   const workspaceMenu = page.getByRole('menu', { name: '更多工作区', exact: true })
   await moreWorkspace.click()
   await workspaceMenu.getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
-  const workspaceHome = page.getByRole('tabpanel', { name: '工作区首页', exact: true })
+  const workspaceHome = page.getByRole('tabpanel', { name: '首页', exact: true })
   await expect(workspaceHome).toBeVisible()
   await expect(workspaceHome.getByRole('button', { name: /^子代理/ })).toHaveCount(0)
   await moreWorkspace.click()
@@ -401,7 +401,7 @@ test('子代理记录只在历史目录中时，仍可从两处入口找到', as
   })
   await page.reload()
   await expect(page.locator('.work-conversation').getByText(answer, { exact: true })).toBeVisible()
-  const workspaceHome = page.getByRole('tabpanel', { name: '工作区首页', exact: true })
+  const workspaceHome = page.getByRole('tabpanel', { name: '首页', exact: true })
   await expect(workspaceHome.getByRole('button', { name: '子代理 0 运行中 · 1 已完成', exact: true })).toBeVisible()
   expect(directoryReads).toBeGreaterThanOrEqual(2)
   await page.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()

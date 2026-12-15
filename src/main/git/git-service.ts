@@ -11,6 +11,7 @@
  * - git 参数中所有用户输入（路径/分支名/提交信息）一律作为独立 argv 元素传递，
  *   不经 shell 拼接，无注入面
  */
+import { createHash } from 'node:crypto'
 import { readFile, appendFile, mkdir, rm, realpath } from 'node:fs/promises'
 import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
@@ -554,25 +555,30 @@ async function readNewContent(cwd: string, filePath: string, staged: boolean): P
   }
 }
 
-export async function diff(cwd: string, filePath: string, staged: boolean, base?: 'index' | 'head'): Promise<GitDiffResult>{
+export async function diff(cwd: string, filePath: string, staged: boolean, base?: 'index' | 'head', includeContent = true): Promise<GitDiffResult>{
   return withMainGitOperation(cwd, async () => {
   const root = resolveCwd(cwd)
   try {
     const raw = await runGit(root, await buildDiffArgs(root, filePath, staged, base))
     const binary = raw.includes('Binary files')
     const [oldContent, newContent] = await Promise.all([
-      readOldContent(root, filePath, staged, base),
+      includeContent ? readOldContent(root, filePath, staged, base) : Promise.resolve(''),
       readNewContent(root, filePath, staged)
     ])
+    const isBinary = binary || oldContent.includes('\0') || newContent.includes('\0')
+    const newContentHash = !isBinary
+      ? `sha256:${createHash('sha256').update(newContent, 'utf8').digest('hex')}`
+      : undefined
     return {
       success: true,
       diff: {
         path: filePath,
-        changeType: oldContent === '' ? 'added' : newContent === '' ? 'deleted' : 'modified',
-        binary,
-        oldContent,
-        newContent,
-        hunks: binary ? [] : parseHunks(raw)
+        changeType: includeContent && oldContent === '' ? 'added' : newContent === '' ? 'deleted' : 'modified',
+        binary: isBinary,
+        oldContent: includeContent ? oldContent : '',
+        newContent: includeContent ? newContent : '',
+        newContentHash,
+        hunks: isBinary ? [] : parseHunks(raw)
       }
     }
   } catch (error) {

@@ -83,7 +83,13 @@ export async function prepareDevEngine({ root = appRoot, env = process.env, run 
   writeFileSync(join(runtime, 'build-manifest.json'), JSON.stringify(after, null, 2) + '\n', { flag: 'wx' })
   writeFileSync(join(output, 'dev-runtime.json'), JSON.stringify({ sourceRoot: engineRoot, buildId: after.buildId, builtAt: new Date().toISOString() }, null, 2) + '\n', { flag: 'wx' })
   const environment = { AETHER_IDE_ENGINE_ENTRY: entryPath }
-  if (!env.AETHER_GLOBAL_DIR?.trim()) environment.AETHER_GLOBAL_DIR = join(homedir(), '.aether-dev')
+  // Always isolate dev global state from packaged ~/.aether unless explicitly pointed elsewhere.
+  const packagedGlobalDir = resolve(join(homedir(), '.aether'))
+  const requestedGlobalDir = env.AETHER_GLOBAL_DIR?.trim()
+  if (!requestedGlobalDir || resolve(requestedGlobalDir) === packagedGlobalDir) {
+    environment.AETHER_GLOBAL_DIR = join(homedir(), '.aether-dev')
+  }
+  if (!env.AETHER_DEV_PREFERRED_PORT?.trim()) environment.AETHER_DEV_PREFERRED_PORT = '12423'
   if (!env.SKILLS_ROOT && readdirSync(engineRoot, { withFileTypes: true }).some(entry => entry.name === 'SKILLs' && entry.isDirectory())) environment.SKILLS_ROOT = join(engineRoot, 'SKILLs')
   log(`[dev-engine] 独立引擎已就绪：${entryPath}\n[dev-engine] 本次运行固定使用这份快照。修改引擎后，请等任务结束，再重新运行 npm run dev。`)
   return { entryPath, manifest: after, source: 'built', environment }
@@ -93,7 +99,14 @@ export async function startDev({ root = appRoot, env = process.env, args = proce
   const runtime = await prepare({ root, env, run })
   if (args.includes('--prepare-only')) return runtime
   const cli = join(root, 'node_modules/electron-vite/bin/electron-vite.js'); ordinary(cli)
-  await run(process.execPath, [cli, 'dev', ...args], { cwd: root, env: { ...env, ...runtime.environment } })
+  // Strip live packaged-engine env vars if npm run dev is launched from inside Aether's terminal.
+  const childEnv = { ...env }
+  for (const key of ['PORT', 'AETHER_INSTANCE_TOKEN', 'AETHER_ASSOCIATED_DB', 'AETHER_HISTORY_DATA_DIR', 'AETHER_ROLLBACK_JOURNAL_FILE', 'WORKSPACE_ROOT', 'QA_LOG_DIR']) {
+    delete childEnv[key]
+  }
+  const hasInstanceArg = args.some(arg => arg === '--new-instance' || arg.startsWith('--aether-instance='))
+  const devArgs = hasInstanceArg ? args : [...args, '--', '--aether-instance=dev']
+  await run(process.execPath, [cli, 'dev', ...devArgs], { cwd: root, env: { ...childEnv, ...runtime.environment } })
   return runtime
 }
 const invoked = new URL(import.meta.url)

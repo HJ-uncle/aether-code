@@ -118,9 +118,15 @@ function loadMainWindowEntry(win: BrowserWindow): void {
   }
 }
 
+function isDevInstance(): boolean {
+  return !app.isPackaged || launchInstance.id === 'dev'
+}
+
 function createWindow(): void {
   const winState = loadWindowState()
+  const devInstance = isDevInstance()
   const mainWindow = new BrowserWindow({
+    title: devInstance ? 'Aether [DEV]' : 'Aether',
     width: winState.width,
     height: winState.height,
     ...(winState.x !== undefined && winState.y !== undefined ? { x: winState.x, y: winState.y } : {}),
@@ -142,6 +148,13 @@ function createWindow(): void {
     }
   })
   if (winState.maximized) mainWindow.maximize()
+  if (devInstance) {
+    // Keep [DEV] visible in Alt+Tab and taskbar previews even after HTML <title> loads.
+    mainWindow.on('page-title-updated', event => {
+      event.preventDefault()
+      mainWindow.setTitle('Aether [DEV]')
+    })
+  }
   registerNativeApplicationMenu(mainWindow)
   trackWindowState(mainWindow)
   attachPluginBackground(mainWindow, appIcon)
@@ -294,7 +307,8 @@ if (!gotTheLock) {
   })
 
   app.whenReady().then(() => {
-    electronApp.setAppUserModelId('com.aether.ide')
+    // Use a separate AppUserModelId so Windows taskbar keeps dev and packaged windows ungrouped.
+    electronApp.setAppUserModelId(isDevInstance() ? 'com.aether.ide.dev' : 'com.aether.ide')
     // Development and isolated profiles must not replace the installed app's OS handler.
     if (app.isPackaged && launchInstance.mode === 'default') app.setAsDefaultProtocolClient(CONVERSATION_LINK_SCHEME)
 

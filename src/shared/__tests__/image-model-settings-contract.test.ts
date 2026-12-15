@@ -80,7 +80,7 @@ test('Aether 图像模型逐行选择协议，允许重新导入显式清空，�
   expect(() => parseModelGatewayDraft({ ...base, gateways: [{ ...gateway, models: [{ modelId: 'chat-id', modelKind: 'chat', imageHostModel: 'host-one' }] }] })).toThrow(/仅图像模型/)
 })
 
-test('既有 Responses 网关保留原请求头规则，Images 网关不允许覆盖传输字段', () => {
+test('Responses 与 Images 网关均允许声明标准鉴权与传输头，只做键名格式校验', () => {
   const gateway = { key: 'legacy', name: 'Legacy gateway', apiFormat: 'openai-responses', baseUrl: 'https://fixture.invalid/v1',
     auth: { type: 'bearer', requiredHeaders: ['Content-Type'] }, models: [{ modelId: 'draw', modelKind: 'image' }] }
   const source = { kind: 'aether-model-gateways', schemaVersion: 1, gateways: [gateway] }
@@ -88,7 +88,9 @@ test('既有 Responses 网关保留原请求头规则，Images 网关不允许�
   const request = buildModelGatewayImportRequest(parseModelGatewayDraft(source), { legacy: { extraHeaders: { 'content-type': type } } }, { legacy: ['draw'] })
   expect(request.document.gateways[0].auth.requiredHeaders).toEqual(['content-type'])
   expect(request.credentials.legacy.extraHeaders).toEqual({ 'content-type': type })
-  expect(() => parseModelGatewayDraft({ ...source, gateways: [{ ...gateway, apiFormat: 'openai' }] })).toThrow('不能在导入配置中覆盖')
+  const images = parseModelGatewayDraft({ ...source, gateways: [{ ...gateway, apiFormat: 'openai', auth: { type: 'bearer', requiredHeaders: ['Authorization'] } }] })
+  expect(images.gateways[0].auth.requiredHeaders).toEqual(['authorization'])
+  expect(() => parseModelGatewayDraft({ ...source, gateways: [{ ...gateway, auth: { type: 'bearer', requiredHeaders: ['bad name'] } }] })).toThrow('请求头名称')
 })
 
 test('手填 Images 可仅用请求头，编辑时不回填值且显式移除旧凭据', () => {

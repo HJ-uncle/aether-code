@@ -117,6 +117,36 @@ export async function bindSessionWorkspace(sessionId: string, workspaceRoot: str
   }
 }
 
+export async function unbindSessionWorkspace(sessionId: string, { verifyReceipt = false } = {}): Promise<SessionWorkspaceContext> {
+  const target = { source: getEngineSource(), expectedEngine: getExpectedEngine() }
+  const id = sessionId.trim()
+  if (!id) throw new Error('工作区会话无效')
+  const key = JSON.stringify([target.source, target.expectedEngine, id, null, verifyReceipt, 'unbind'])
+  const existing = sessionBindingRequests.get(key)
+  if (existing) return existing
+
+  const operation = (async (): Promise<SessionWorkspaceContext> => {
+    sessionDirectoryRequests.delete(JSON.stringify([target.source, target.expectedEngine, id]))
+    const receipt = await sessionRequest<{ workspaceRoot?: string; bindingEpoch?: string; bound?: boolean }>(id, target, {
+      method: 'POST',
+      path: '/workspace/rebind',
+      body: { sessionId: id, workspaceRoot: null }
+    })
+    sessionTargetRequests.delete(JSON.stringify([target.source, target.expectedEngine, id]))
+    const context = await readSessionWorkspaceContext(id, target, null)
+    if (verifyReceipt && (receipt?.bound !== false || receipt?.workspaceRoot !== context.root ||
+      receipt.bindingEpoch !== undefined && receipt.bindingEpoch !== context.epoch))
+      throw new Error('引擎未确认解绑工作区，请重试。')
+    return context
+  })()
+  sessionBindingRequests.set(key, operation)
+  try {
+    return await operation
+  } finally {
+    if (sessionBindingRequests.get(key) === operation) sessionBindingRequests.delete(key)
+  }
+}
+
 interface SessionRequestTarget {
   readonly source: number
   readonly expectedEngine: EngineRequestInput['expectedEngine']

@@ -67,6 +67,10 @@ export interface MessageRevealTarget {
   assistantMessageId?: string
   runId?: string
   turnId?: string
+  /** 精确消息 id（会话搜索/消息跳转可直接定位用户或助手消息）。 */
+  messageId?: string
+  /** 与 messageId 联合使用的角色约束，缺省时任意角色均可匹配。 */
+  role?: 'user' | 'assistant'
 }
 
 const FORK_TITLE_SUFFIX = ' (分支)'
@@ -297,15 +301,28 @@ export function findForkOriginAnchorIndex(
   })
 }
 
-/** Resolve an assistant message index in a transcript by assistantMessageId -> runId -> turnId. */
+/** Resolve a message index in a transcript by exact messageId -> assistantMessageId -> runId -> turnId. */
 export function findMessageIndexForReveal(
   messages: readonly Pick<ChatMessage, 'id' | 'role' | 'conversationId' | 'runId' | 'run'>[],
   target: MessageRevealTarget
 ): number {
+  const messageId = nonEmpty(target.messageId)
+  const role = target.role
   const assistantId = nonEmpty(target.assistantMessageId)
   const runId = nonEmpty(target.runId)
   const turnId = nonEmpty(target.turnId)
-  if (!assistantId && !runId && !turnId) return -1
+  if (!messageId && !assistantId && !runId && !turnId) return -1
+
+  if (messageId) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i]
+      if (role && msg.role !== role) continue
+      if (msg.id === messageId) return i
+    }
+    // messageId 未命中时保留后续 assistant/runId/turnId 兼容链，便于引擎
+    // 侧返回的 assistantMessageId 与本地行 id 不一致时仍可定位。
+    if (!assistantId && !runId && !turnId) return -1
+  }
 
   if (assistantId) {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -322,10 +339,16 @@ export function findMessageIndexForReveal(
     }
   }
   if (turnId) {
+    // 继续优先命中该轮助手回复，保持 fork 定位语义不变。
     for (let i = messages.length - 1; i >= 0; i--) {
       const msg = messages[i]
       if (msg.role !== 'assistant') continue
       if (msg.conversationId === turnId || msg.run?.turnId === turnId) return i
+    }
+    // 仅提供 turnId 且无助手命中时，回退到该轮次内的任意消息（含用户消息）。
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i]
+      if (msg.id === turnId || msg.conversationId === turnId) return i
     }
   }
   return -1

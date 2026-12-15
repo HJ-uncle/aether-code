@@ -18,7 +18,7 @@
 | 调研／执行／通用角色 | `agent-research`／`agent-executor`／`agent-general` |
 | 插件／内置插件管理工具包 | `puzzle`／`extensions` |
 | 浏览器／搜索 | `globe`／`search` |
-| 自动化／引擎监控 | `clock-outline`／`activity` |
+| 自动化／引擎监控 | `clock-outline`／`engine`（引擎监控固定在侧栏底部设置上方） |
 | 成果／资料 | `file-check`／`library` |
 | 技能／知识库／MCP | `package-variant-closed`／`book-open`／`plug` |
 | 刷新数据／重新执行 | `refresh`／`restart` |

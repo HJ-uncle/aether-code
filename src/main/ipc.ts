@@ -325,7 +325,12 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     ensureNotActivatingRuntime()
     assertEngineConnectionAvailable()
     const settings = getSettings()
-    await engineHost.stop()
+    try {
+      await engineHost.stop()
+    } catch {
+      // Let start() verify whether owned processes actually closed and recover,
+      // or reject if an unclosed process still remains.
+    }
     return engineHost.start(settings.engineMode, settings.remoteBaseUrl, settings.remoteWorkspaceRoot)
   })
 
@@ -890,8 +895,8 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(IPC.invoke.gitStatus, (_e, cwd: string) => guard(() => gitService.status(cwd)))
   ipcMain.handle(IPC.invoke.gitLeaseStatus, (_e, cwd: string) => guard(async () => ({success:true,lease:await mainGitLeaseStatus(cwd)})))
   ipcMain.handle(IPC.invoke.gitRecoverLease, (_e, cwd: string, generation: string) => guard(async () => ({success:true,lease:await recoverMainGitLease(cwd,generation)})))
-  ipcMain.handle(IPC.invoke.gitDiff, (_e, cwd: string, path: string, staged: boolean, base?: 'index' | 'head') =>
-    guard(() => gitService.diff(cwd, path, staged, base))
+  ipcMain.handle(IPC.invoke.gitDiff, (_e, cwd: string, path: string, staged: boolean, base?: 'index' | 'head', includeContent?: boolean) =>
+    guard(() => gitService.diff(cwd, path, staged, base, includeContent))
   )
   ipcMain.handle(IPC.invoke.gitBranchInfo, (_e, cwd: string) => guard(() => gitService.branchInfo(cwd)))
   ipcMain.handle(IPC.invoke.gitStage, (_e, cwd: string, path: string) => guard(() => gitService.stage(cwd, path)))

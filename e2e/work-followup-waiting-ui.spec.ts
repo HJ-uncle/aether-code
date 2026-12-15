@@ -406,7 +406,7 @@ test('运行中文字可连续补充，粘贴、选择和拖入附件后明确�
   expect(chats).toHaveLength(chatCount)
   await expect(conversation().getByRole('button', { name: '停止任务', exact: true })).toBeEnabled()
 
-  const attach = conversation().getByRole('button', { name: '添加资料', exact: true })
+  const attach = conversation().getByRole('button', { name: '添加附件', exact: true })
   await expect(attach).toBeEnabled()
   await conversation().locator('input[type="file"]').setInputFiles({ name: '运行中选择.png', mimeType: 'image/png', buffer: Buffer.from([1, 2, 3]) })
   await expect(conversation().getByRole('button', { name: '发送方式', exact: true })).toContainText('排到下一轮')
@@ -433,7 +433,7 @@ test('运行中文字可连续补充，粘贴、选择和拖入附件后明确�
   await expect(attach).toBeEnabled()
   await expect(send()).toHaveAttribute('aria-label', '排到下一轮')
   await expect(send()).toBeEnabled()
-  await expect(conversation()).not.toContainText('正在准备任务，请稍后添加资料。')
+  await expect(conversation()).not.toContainText('正在准备任务，请稍后添加附件。')
   expect(supplements).toHaveLength(supplementBefore + 2)
   await page.screenshot({ path: info.outputPath('running-composer-attachments.png') })
   await composer().fill('携带三张图片的下一轮消息')

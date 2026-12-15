@@ -72,16 +72,16 @@
 
 .inline-preview__svg svg {
   display: block;
-  width: 100%;
+  width: auto;
   max-width: 100%;
   height: auto;
-  max-height: none;
+  max-height: var(--inline-svg-max-height, 480px);
 }
 
 .inline-preview__frame {
   display: block;
   width: 100%;
-  height: clamp(420px, 75vh, 900px);
+  height: 320px;
   border: 0;
   background: var(--bg-surface);
 }

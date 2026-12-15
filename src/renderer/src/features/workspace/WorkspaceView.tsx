@@ -33,6 +33,7 @@ import { formatSubagentCountSummary, type SessionSubagentCounts } from '../colla
 import { workspaceSurfaceTabs } from './workspace-tabs'
 import './resource-tabs.css'
 import { useSessionResources, sessionResourceBrowserTabs, resolvedSessionResourceId, selectSessionResource, closeSessionResource, openExternalSessionFileResource, openSessionFileResource, type WorkspaceFileSelection } from './resource-store'
+import { confirmUnsavedPreviewChanges } from './unsaved-preview-guard'
 import { type SessionFileChange, sessionChangePathKey } from '../artifacts/file-changes'
 import { type TerminalPanelProps, TerminalPanel } from '../terminal/TerminalPanel'
 import { type SessionSubagentReveal } from '../collaboration/subagent-navigation'
@@ -285,7 +286,9 @@ export function Workspace({
       }}>
       <div className="work-workspace__tab-strip" role="toolbar" aria-label="工作区标签">
         <div className="work-workspace__collapse">
-          <IconButton icon="layout-panel" label="收起工作区" onClick={onClose} />
+          <IconButton icon="layout-panel" label="收起工作区" onClick={() => {
+            void confirmUnsavedPreviewChanges('close-panel').then(proceed => { if (proceed) onClose() })
+          }} />
         </div>
         <div ref={tabsRef} className="work-workspace__tabs" data-scroll-axis="x" role="tablist" aria-label="已打开的工作区">
           {visibleEntries.filter(entry => !(entry.kind === 'surface' && entry.id === 'home')).map((entry) => {
@@ -435,12 +438,12 @@ function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activitie
       </button>)}</div>
     </section>
   }
-  return <div className="work-workspace-home" role="tabpanel" aria-label="工作区首页" hidden={!active}>
+  return <div className="work-workspace-home" role="tabpanel" aria-label="首页" hidden={!active}>
     <div className="work-workspace-home__inner">
       <header className="work-workspace-home__heading">
         <span className="work-workspace-home__eyebrow">当前工作区</span>
         <h2>{controller.activeTask?.title ?? '工作区'}</h2>
-        <p>{controller.activeTask?.workspacePath ?? '从这里继续查看成果、资料和运行中的工作。'}</p>
+        <p>{controller.activeTask?.workspacePath ?? '从这里继续查看成果、附件和运行中的工作。'}</p>
       </header>
       <form className="work-workspace-home__browser" onSubmit={submitAddress} role="search">
         <Icon name="globe" size={17} />
@@ -544,7 +547,8 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     })
   }, [])
   const [workspaceTreeOpen, setWorkspaceTreeOpen] = useState<boolean>(() => {
-    try { return window.localStorage.getItem('aether:work-files-tree-open') === 'true' } catch { return false }
+    // 工作区目录默认展开，只有用户主动收起过才保持折叠。
+    try { return window.localStorage.getItem('aether:work-files-tree-open') !== 'false' } catch { return true }
   })
   const toggleWorkspaceTree = useCallback((open: boolean) => {
     setWorkspaceTreeOpen(open)
@@ -679,7 +683,7 @@ function SessionResourcePane({ controller, onOpenArtifacts, active }: {
   return <>
     {/* Native browser bounds are released on hide; only file previews stay mounted. */}
     {active && web ? <div className="work-resource-browser"><Browser tabId={web.tabId} hideTabStrip /></div> : null}
-    {!file && !web ? <EmptyState icon="file" title="文件和网页，在同一个地方查看" description="从成果、资料或对话中打开文件，也可以拖入电脑文件，或在“更多工作区”菜单中打开文件与网页。" /> : null}
+    {!file && !web ? <EmptyState icon="file" title="文件和网页，在同一个地方查看" description="从成果、附件或对话中打开文件，也可以拖入电脑文件，或在“更多工作区”菜单中打开文件与网页。" /> : null}
     {resources.files.filter(item => retainedIds.has(item.id)).map(item => <SessionResourceFile
       key={JSON.stringify([getEngineSource(), sessionId, item.id])} controller={controller} file={item} onOpenArtifacts={onOpenArtifacts} active={active && item.id === file?.id} />)}
   </>
@@ -753,7 +757,7 @@ function SessionResourceFile({ controller, file, onOpenArtifacts, active }: {
     if (!input) throw new Error('外部文件已失效，请重新选择或拖拽文件')
     if (source !== getEngineSource() || getSessionState(getEngineStorageKey()).activeTaskId !== sessionId) return
     await controller.addFiles([input])
-    toast.success('已加入对话资料，发送时将上传副本')
+    toast.success('已加入对话附件，发送时将上传副本')
   }
   return <div className="work-artifacts-shell__detail work-resource-file" hidden={!active}>
     <ArtifactPanel
@@ -803,7 +807,7 @@ function TaskArtifactPanel({ controller, active, selectedId, selection, onOpenFi
   const artifact = path ? { id: selectedId!, path, name: filename(path), content: null, status: 'ready' as const, createdAt: 0 }
     : controller.artifacts.find(item => item.id === selectedId) ?? null
   return <ArtifactPanel artifact={artifact} sessionId={controller.activeTask?.id} workspaceRoot={selection?.target.root ?? controller.activeTask?.workspacePath}
-    active={active} fileTarget={selection?.target} reveal={selection?.reveal} onOpenFile={onOpenFile}
+    active={active} fileTarget={selection?.target} reveal={selection?.reveal} onOpenFile={onOpenFile} showGitChanges
     onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'workspace', ...args)} />
 }
 
@@ -825,10 +829,10 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
   return sources.length ? (
     <div className="work-sources work-sources--manager">
       <h3>
-        任务资料 <span>{sources.length}</span>
+        任务附件 <span>{sources.length}</span>
       </h3>
       <div className="work-sources__split">
-        <ul className="work-sources__list" role="listbox" aria-label="资料文件">
+        <ul className="work-sources__list" role="listbox" aria-label="附件文件">
           {sources.map((source) => (
             <SourceRow
               key={`${controller.draftSource}:${controller.activeTask?.id}:${source.path}`}
@@ -849,7 +853,7 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
           ) : (
             <div className="work-sources__preview-empty">
               <Icon name="file" size={20} />
-              <span>选择左侧资料查看内容</span>
+              <span>选择左侧附件查看内容</span>
             </div>
           )}
         </div>
@@ -858,8 +862,8 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
   ) : (
     <EmptyState
       icon="paperclip"
-      title="还没有添加资料"
-      description="在对话输入区选择“添加资料”，或将文件拖入输入区。资料会随消息一起发送。"
+      title="还没有添加附件"
+      description="在对话输入区选择“添加附件”，或将文件拖入输入区。附件会随消息一起发送。"
     />
   )
 }
@@ -907,7 +911,7 @@ function SourceRow({
       const target = sessionId ? await resolveSessionFilePath(sessionId, source.path, root)
         : root ? { path: paths.join(root, source.path) } : null
       if (!isCurrent()) return
-      if (!target) throw new Error('资料没有关联任务')
+      if (!target) throw new Error('附件没有关联任务')
       attempted = target.path
       await window.aether.fs.reveal(attempted)
     } catch (error) {
@@ -925,7 +929,7 @@ function SourceRow({
   const remove = (): void => {
     controller.removeSource(source.path)
     setConfirming(false)
-    toast.success('已从任务资料移除，历史附件仍保留')
+    toast.success('已从任务附件移除，历史附件仍保留')
   }
   return (
     <li ref={rowRef} className={`work-source-row${selected ? ' is-selected' : ''}`}>
@@ -953,7 +957,7 @@ function SourceRow({
         <button
           type="button"
           className="work-quiet-button"
-          title="把该资料引用进当前对话草稿"
+          title="把该附件引用进当前对话草稿"
           onClick={() => {
             controller.addSourceReference(source)
             toast.success('已添加到对话草稿')
@@ -964,7 +968,7 @@ function SourceRow({
         {!controller.remote && <IconButton icon="folder-outline" label="在文件夹中显示" size={14} onClick={() => void reveal()} />}
         <IconButton
           icon={confirming ? 'warning' : 'delete-outline'}
-          label={confirming ? `确认移除 ${source.name}` : `从任务资料移除 ${source.name}`}
+          label={confirming ? `确认移除 ${source.name}` : `从任务附件移除 ${source.name}`}
           size={14}
           onClick={() => (confirming ? remove() : setConfirming(true))}
         />

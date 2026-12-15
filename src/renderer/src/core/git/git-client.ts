@@ -177,14 +177,15 @@ export function createGitClient(target: GitTarget) {
       target.route === 'session'
         ? gitRead<GitStatusResult>(target, 'status')
         : gitLocal(target, (api) => api.status(target.cwd)),
-    gitDiff: (path: string, staged: boolean, base?: 'index' | 'head'): Promise<GitDiffResult> =>
+    gitDiff: (path: string, staged: boolean, base?: 'index' | 'head', includeContent?: boolean): Promise<GitDiffResult> =>
       target.route === 'session'
         ? gitRead<GitDiffResult>(target, 'diff', {
             path: gitFilePath(path),
             staged: String(staged),
-            ...(base ? { base } : {})
+            ...(base ? { base } : {}),
+            ...(includeContent === false ? { includeContent: 'false' } : {})
           })
-        : gitLocal(target, (api) => api.diff(target.cwd, path, staged, base)),
+        : gitLocal(target, (api) => api.diff(target.cwd, path, staged, base, includeContent)),
     gitBranchInfo: (): Promise<GitBranchInfoResult> =>
       target.route === 'session'
         ? gitRead<GitBranchInfoResult>(target, 'branch-info')
@@ -590,8 +591,9 @@ export const gitDiff = (
   cwd: string,
   path: string,
   staged: boolean,
-  base?: 'index' | 'head'
-): Promise<GitDiffResult> => withCode(cwd, (client) => client.gitDiff(path, staged, base))
+  base?: 'index' | 'head',
+  includeContent?: boolean
+): Promise<GitDiffResult> => withCode(cwd, (client) => client.gitDiff(path, staged, base, includeContent))
 export const gitBranchInfo = (cwd: string): Promise<GitBranchInfoResult> =>
   withCode(cwd, (client) => client.gitBranchInfo())
 export const gitStage = (cwd: string, path: string): Promise<GitResult> =>

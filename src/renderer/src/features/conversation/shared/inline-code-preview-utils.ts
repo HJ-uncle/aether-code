@@ -99,10 +99,36 @@ export function sanitizeSvgMarkup(raw: string): string {
   return new XMLSerializer().serializeToString(svg)
 }
 
-/** Inject minimal scrollbar and color-scheme defaults into sandboxed HTML srcDoc. */
-export function buildSandboxedHtmlSrcDoc(html: string, dark: boolean): string {
-  const styleTag = `<style data-aether-preview>:root{color-scheme:${dark ? 'dark' : 'light'};}::-webkit-scrollbar{width:8px;height:8px;}::-webkit-scrollbar-thumb{background:${dark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.18)'};border-radius:999px;}::-webkit-scrollbar-track{background:transparent;}</style>`
-  const heightScript = `<script data-aether-preview-height>(function(){var last=-1;function send(){try{var root=document.documentElement;var body=document.body;var height=Math.ceil(Math.max(root?root.scrollHeight:0,body?body.scrollHeight:0,body?body.getBoundingClientRect().height:0));if(height>0&&height!==last){last=height;parent.postMessage({type:'aether:inline-preview-height',height:height},'*');}}catch(e){}}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',send);}else{send();}window.addEventListener('load',send);window.addEventListener('resize',send);if(typeof ResizeObserver!=='undefined'){try{var observer=new ResizeObserver(send);observer.observe(document.documentElement);if(document.body){observer.observe(document.body);}}catch(e){}}})();<\/script>`
+const DECLARED_SVG_HEIGHT_RE = /<svg\b[^>]*\bdata-preview-height\s*=\s*["']\s*(\d{2,4})(?:px)?\s*["'][^>]*>|<!--\s*aether-preview-height\s*:\s*(\d{2,4})(?:px)?\s*-->/i
+
+/** Parse optional `<svg data-preview-height="260">` or `<!-- aether-preview-height: 260 -->` clamped to 120~800px. */
+export function extractDeclaredSvgHeight(svg: string): number | null {
+  const match = DECLARED_SVG_HEIGHT_RE.exec(svg)
+  const raw = match?.[1] ?? match?.[2]
+  if (!raw) return null
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value <= 0) return null
+  return Math.max(120, Math.min(800, Math.round(value)))
+}
+
+const DECLARED_HEIGHT_META_RE = /<meta\b[^>]*\bname\s*=\s*["']aether-preview-height["'][^>]*\bcontent\s*=\s*["']\s*(\d{2,4})(?:px)?\s*["'][^>]*>|<meta\b[^>]*\bcontent\s*=\s*["']\s*(\d{2,4})(?:px)?\s*["'][^>]*\bname\s*=\s*["']aether-preview-height["'][^>]*>/i
+
+/** Parse optional `<meta name="aether-preview-height" content="260">` clamped to 120~800px. */
+export function extractDeclaredPreviewHeight(html: string): number | null {
+  const match = DECLARED_HEIGHT_META_RE.exec(html)
+  const raw = match?.[1] ?? match?.[2]
+  if (!raw) return null
+  const value = Number(raw)
+  if (!Number.isFinite(value) || value <= 0) return null
+  return Math.max(120, Math.min(800, Math.round(value)))
+}
+
+/** Inject minimal scrollbar, compact height reset and color-scheme defaults into sandboxed HTML srcDoc. */
+export function buildSandboxedHtmlSrcDoc(html: string, dark: boolean, previewId?: string): string {
+  const compactStyle = 'html,body{height:auto !important;min-height:0 !important;}'
+  const styleTag = `<style data-aether-preview>:root{color-scheme:${dark ? 'dark' : 'light'};}${compactStyle}::-webkit-scrollbar{width:8px;height:8px;}::-webkit-scrollbar-thumb{background:${dark ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.18)'};border-radius:999px;}::-webkit-scrollbar-track{background:transparent;}</style>`
+  const idLiteral = JSON.stringify(previewId ?? '')
+  const heightScript = `<script data-aether-preview-height>(function(){var id=${idLiteral};var last=-1;function send(){try{var body=document.body;var height=Math.ceil(Math.max(body?body.scrollHeight:0,body?body.getBoundingClientRect().height:0));if(height>0&&height!==last){last=height;parent.postMessage({type:'aether:inline-preview-height',id:id,height:height},'*');}}catch(e){}}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',send);}else{send();}window.addEventListener('load',send);window.addEventListener('resize',send);if(typeof ResizeObserver!=='undefined'){try{var observer=new ResizeObserver(send);if(document.body){observer.observe(document.body);}}catch(e){}}})();<\/script>`
   let doc: string
   if (/<head[\s>]/i.test(html)) {
     doc = html.replace(/<head([\s>])/i, `<head$1${styleTag}`)

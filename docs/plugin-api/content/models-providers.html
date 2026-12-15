@@ -253,7 +253,7 @@
   <li><strong>数量上限</strong>：每个连接最多配置 <strong>16</strong> 条自定义请求头。</li>
   <li><strong>键名格式与去重</strong>：键名按小写去重，须匹配 <code>^[A-Za-z0-9][A-Za-z0-9-]{0,63}$</code>（字母、数字与连字符，最长 64 字符，不能以连字符开头）。</li>
   <li><strong>值限制</strong>：1–4096 个字符，禁止控制字符、换行或非 HTTP 字符（如中文）。</li>
-  <li><strong>保留安全头黑名单</strong>：禁止覆盖 <code>authorization</code>、<code>x-api-key</code>、<code>cookie</code>、<code>cookie2</code>、<code>host</code>、<code>content-type</code>、<code>content-length</code>、<code>content-encoding</code>、<code>transfer-encoding</code>、<code>connection</code>、<code>keep-alive</code>、<code>te</code>、<code>trailer</code>、<code>upgrade</code>、<code>expect</code>，以及 <code>forwarded</code>、<code>x-forwarded-*</code>、<code>x-aether-*</code>、<code>proxy-*</code>、<code>sec-*</code> 前缀。</li>
+  <li><strong>标准头可显式覆盖</strong>：不再限制 <code>authorization</code>、<code>x-api-key</code>、<code>cookie</code> 等标准鉴权或转发头。用户显式配置的请求头优先于 API Key 自动生成的鉴权头；例如填写 <code>Authorization</code> 后，请求将使用你提供的值而非 <code>Bearer &lt;API Key&gt;</code>。请自行确认网关接受该值，错误的鉴权头会导致请求被拒。</li>
 </ul>
 
 <h2 id="media-extra-params">媒体附加参数校验规则</h2>
@@ -263,7 +263,7 @@
   <li>必须是合法的 JSON 对象（以 <code>{ }</code> 包裹），不能是数组、字符串或数字。</li>
   <li>单个对象（含顶层与嵌套对象）最多 <strong>32</strong> 个键，总体积不超过 <strong>16 KiB</strong>，对象与数组嵌套深度不超过 <strong>4</strong> 层。</li>
   <li>单个数组最多 <strong>64</strong> 项，单个字符串长度不超过 <strong>4096</strong> 字符。</li>
-  <li>拦截 11 个疑似密钥、原型污染或帧图片 URL 保留字段（<code>api_key</code>、<code>apikey</code>、<code>authorization</code>、<code>xi-api-key</code>、<code>image_url</code>、<code>first_frame_url</code>、<code>last_frame_url</code>、<code>file</code>、<code>__proto__</code>、<code>constructor</code>、<code>prototype</code>）。</li>
+  <li>拦截 10 个疑似密钥、原型污染或帧图片 URL 保留字段（<code>api_key</code>、<code>apikey</code>、<code>xi-api-key</code>、<code>image_url</code>、<code>first_frame_url</code>、<code>last_frame_url</code>、<code>file</code>、<code>__proto__</code>、<code>constructor</code>、<code>prototype</code>）。</li>
 </ul>
 
 <p>以下为符合校验规则的「自定义额外参数（JSON）」示例：</p>

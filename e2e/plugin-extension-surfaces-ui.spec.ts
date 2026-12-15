@@ -79,6 +79,15 @@ const server = createServer((request, response) => { void (async () => {
     response.end(envelope({ schemaVersion: 1, grouping: 'root', turns: [{ userMessageId: `${sessionId}-user`, conversationId: `${sessionId}-turn`, preview: titles[sessionId], createdAt: now }],
       messages: history(sessionId), loadedTurnIds: [`${sessionId}-user`], revision: 'stable', mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' })); return
   }
+  if (path === '/api/v1/git/binding') {
+    response.end(envelope({ root: workspace(sessionId), epoch: sessionId, contractVersion: 2, mutationRequiresBinding: true })); return
+  }
+  if (path === '/api/v1/git/diff') {
+    const line = (n: number) => ({ type: 'add', oldLineNumber: null, newLineNumber: n, content: code.split('\n')[n - 1] })
+    response.end(envelope({ success: true, diff: url.searchParams.get('path') === 'demo.ts' ? {
+      binary: false, newContent: code, hunks: [2, 3].map(n => ({ id: `change-${n}`, oldStart: n - 1, oldLines: 0, newStart: n, newLines: 1, lines: [line(n)] }))
+    } : null })); return
+  }
   if (path === '/api/v1/workspace/file/info' || path === '/api/v1/workspace/file/content') {
     const filePath = url.searchParams.get('path') ?? '', name = filePath.split('/').at(-1)
     const content = name === 'demo.ts' ? code : 'second file\n'
@@ -212,13 +221,13 @@ test.describe.serial('插件实际挂载点与目标路由', () => {
   })
 
   test('工作区和编辑器挂载实际生效，选择与定位保持文件归属，只读预览不能被写入', async () => {
-    const tab = page.getByRole('tab', { name: '工作区', exact: true })
+    const tab = page.getByRole('tab', { name: '文件', exact: true })
     if (await tab.isVisible()) await tab.click()
     else {
       await page.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()
       // The activity card omits the selected destination even while its pane is collapsed.
       await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
-      await page.getByRole('tabpanel', { name: '工作区首页', exact: true }).getByRole('button', { name: '工作区 打开工作区', exact: true }).click()
+      await page.getByRole('tabpanel', { name: '首页', exact: true }).getByRole('button', { name: '文件 打开文件', exact: true }).click()
     }
     await openSlot('workspace.panel')
     await expect(slot('workspace.panel').locator('#context')).toContainText(workspace())
@@ -228,7 +237,8 @@ test.describe.serial('插件实际挂载点与目标路由', () => {
     await file('demo.ts').click(); await expect(preview().locator('.monaco-editor')).toBeVisible()
     await expect(preview().getByLabel('编辑器插件提示')).toContainText('检测到待办')
     await expect(preview().locator('.work-code-plugin-mark--warning')).toHaveCount(1)
-    await preview().getByRole('button', { name: '检查 editor.toolbar', exact: true }).click()
+    const headerToolbar = page.locator('.work-artifact-panel-v2__header').getByRole('toolbar', { name: '编辑器操作' })
+    await headerToolbar.getByRole('button', { name: '检查 editor.toolbar', exact: true }).click()
     await expectInvoke('editor.toolbar', { filePath: `${workspace()}/demo.ts` })
     await preview().locator('.view-line').first().click({ position: { x: 30, y: 8 } })
     await page.keyboard.press('Control+Home'); await page.keyboard.press('Control+A')
@@ -252,6 +262,23 @@ test.describe.serial('插件实际挂载点与目标路由', () => {
     await expect(slot('workspace.panel').locator('#result')).toContainText('只读文件预览')
     await slot('workspace.panel').locator('#reveal-editor').click()
     await expect(slot('workspace.panel').locator('#result')).toContainText('"lineNumber":2')
+    const nav = headerToolbar.getByRole('group', { name: 'Git 变更导航' })
+    const next = nav.getByRole('button', { name: '下一处变更' })
+    const previous = nav.getByRole('button', { name: '上一处变更' })
+    await expect(next).toHaveText('')
+    await expect(previous).toHaveText('')
+    const cursorAt = (lineNumber: number, since: number) => expect.poll(() => events.slice(since).some(event =>
+      event.event === 'editor.selectionChanged' && (event.payload as { range?: { startLineNumber: number } })?.range?.startLineNumber === lineNumber)).toBe(true)
+    let since = events.length
+    await next.click()
+    await cursorAt(3, since)
+    await page.keyboard.press('Tab')
+    await previous.focus()
+    await expect(previous).toBeFocused()
+    await expect(previous).toHaveCSS('outline-style', 'solid')
+    since = events.length
+    await page.keyboard.press('Enter')
+    await cursorAt(2, since)
     await file('notes.txt').click()
     await expect(page.getByRole('region', { name: 'notes.txt 代码预览', exact: true })).toBeVisible()
     await slot('workspace.panel').locator('#get-editor').click()

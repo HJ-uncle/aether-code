@@ -858,7 +858,7 @@ test.describe.serial('图片标注与真实导出', () => {
     await expect.poll(async () => (await savedDraft()).mentions.map(item => item.path)).toEqual([edited.path])
 
     await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()
-    await page.getByRole('menuitem', { name: '资料', exact: true }).click()
+    await page.getByRole('menuitem', { name: '附件', exact: true }).click()
     const source = work().locator('.work-source-row').filter({ has: page.locator(`.work-source-row__main[title="${original.path}"]`) })
     await expect(source).toHaveCount(1)
     await source.getByRole('button', { name: '添加到对话', exact: true }).click()

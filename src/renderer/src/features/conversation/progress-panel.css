@@ -63,6 +63,14 @@
 .work-progress-panel__todo-icon { display: flex; align-items: center; min-height: 19px; color: var(--fg-muted); }
 .work-progress-panel__todo-icon--in_progress,
 .work-progress-panel__todo-status--in_progress { color: var(--accent); }
+.work-progress-panel__todo-active-icon { color: var(--accent); animation: todo-active-pulse 2s ease-in-out infinite; }
+@keyframes todo-active-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-progress-panel__todo-active-icon { animation: none; }
+}
 .work-progress-panel__todo-text { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .work-progress-panel__todo-status { color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
 .work-progress-panel__todo-status--in_progress { padding: 1px 7px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--link-fg); font-weight: 500; }

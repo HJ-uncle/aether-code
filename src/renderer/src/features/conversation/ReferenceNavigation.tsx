@@ -107,14 +107,14 @@ export function SessionReferenceProvider({ controller, onSources, onWorkspaceFil
   const imagePreview = visiblePreview?.mention.content === undefined && visiblePreview?.mention.source !== 'dir' && visiblePreview?.source.type.startsWith('image/') ? visiblePreview : null
   return <NavigationContext.Provider value={value}>
     {children}
-    {library?.scope === scope ? <Dialog key={library.revision} title="任务资料" width={640} onClose={() => setLibrary(current => current === library ? null : current)}>
+    {library?.scope === scope ? <Dialog key={library.revision} title="任务附件" width={640} onClose={() => setLibrary(current => current === library ? null : current)}>
       <div className="work-reference-library">
         {controller.sources.map(file => <div key={file.path} className="work-reference-library__row">
           <button type="button" className="work-quiet-button" onClick={() => openMention({ source: 'file', origin: 'attachment', path: file.path, displayText: file.name }, undefined, file)}><FileGlyph name={file.name} size={16} />{file.name}</button>
           <button type="button" className="work-quiet-button" onClick={() => { controller.addSourceReference(file); setLibrary(null) }}>添加到对话</button>
-          <button type="button" className="work-quiet-button" aria-label={`移除资料 ${file.name}`} onClick={() => controller.removeSource(file.path)}>移除</button>
+          <button type="button" className="work-quiet-button" aria-label={`移除附件 ${file.name}`} onClick={() => controller.removeSource(file.path)}>移除</button>
         </div>)}
-        {!controller.sources.length ? <p>还没有添加资料</p> : null}
+        {!controller.sources.length ? <p>还没有添加附件</p> : null}
       </div>
     </Dialog> : null}
     {imagePreview ? <SessionSourceImageDialog key={imagePreview.revision} source={imagePreview.source} root={imagePreview.root}

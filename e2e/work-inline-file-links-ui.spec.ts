@@ -621,7 +621,7 @@ test('远程连接时顶部菜单只预览显式选中的本机文件，关标�
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await tab.press('Delete')
     await expect(tab).toHaveCount(0)
-    await expect(work().getByRole('tabpanel', { name: '工作区首页', exact: true })).toBeVisible()
+    await expect(work().getByRole('tabpanel', { name: '首页', exact: true })).toBeVisible()
     await expect(page.evaluate(token => window.aether.fs.readPickedFile(token), token)).rejects.toThrow('本机文件引用已失效')
     expect([contentReads.length, downloads.length, mutations.length]).toEqual(before)
   } finally {

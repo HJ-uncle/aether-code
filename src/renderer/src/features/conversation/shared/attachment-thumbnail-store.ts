@@ -243,23 +243,26 @@ export function isAttachmentThumbnailAbort(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
 }
 
-/** A retry belongs to the consumer and is cancelled with it; only a transient
- * first failure is retried, never an AbortError or a persistent failure loop. */
+export const MAX_ATTACHMENT_THUMBNAIL_RETRIES = 3
+export const ATTACHMENT_THUMBNAIL_RETRY_DELAY_MS = 1000
+
+/** Retries belong to the consumer and are cancelled with it; any load failure
+ * retries up to `maxRetries` times (default 3) with a 1s delay while mounted. */
 export async function readWithBoundedAttachmentThumbnailRetry<T>(read: () => Promise<T>, signal: AbortSignal,
-  retryDelay = 1200): Promise<T> {
-  try { return await read() } catch (error) {
-    signal.throwIfAborted()
-    // Caller is still mounted (signal not aborted), so an upstream/timeout AbortError
-    // is a transient interruption that deserves one bounded retry instead of stalling.
-    if (!isAttachmentThumbnailAbort(error) && !isRetryableAttachmentThumbnailError(attachmentThumbnailErrorMessage(error))) throw error
+  retryDelay = ATTACHMENT_THUMBNAIL_RETRY_DELAY_MS, maxRetries = MAX_ATTACHMENT_THUMBNAIL_RETRIES): Promise<T> {
+  const limit = Math.max(0, Math.floor(maxRetries))
+  for (let retries = 0; ; retries++) {
+    try { return await read() } catch (error) {
+      signal.throwIfAborted()
+      if (retries >= limit) throw error
+    }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, retryDelay)
+      const abort = (): void => { clearTimeout(timer); reject(signal.reason) }
+      signal.addEventListener('abort', abort, { once: true })
+      if (signal.aborted) abort()
+    })
   }
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve() }, retryDelay)
-    const abort = (): void => { clearTimeout(timer); reject(signal.reason) }
-    signal.addEventListener('abort', abort, { once: true })
-    if (signal.aborted) abort()
-  })
-  return await read()
 }
 
 /** The expanded near root intersects before the real viewport does. Two

@@ -385,9 +385,9 @@ test('工作区页签：三栏标题对齐，悬停与键盘聚焦不横移，�
         if (await workspaceTab.isVisible()) await workspaceTab.click()
         await expect(strip.getByRole('tab', { name: '成果', exact: true })).toBeVisible()
         await more.click()
-        await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '工作区', exact: true }).click()
+        await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '文件', exact: true }).click()
         await expect(strip.getByRole('tab')).toHaveCount(2)
-        await expect(strip.getByRole('tab', { name: '工作区', exact: true })).toHaveAttribute('aria-selected', 'true')
+        await expect(strip.getByRole('tab', { name: '文件', exact: true })).toHaveAttribute('aria-selected', 'true')
         await expect(workspace.getByRole('region', { name: '工作区文件', exact: true })).toBeVisible()
         await page.evaluate(() => document.fonts.ready.then(() => undefined))
         // The workspace enters outside the strip's animation subtree. Settle
@@ -498,8 +498,8 @@ test('工作区页签：三栏标题对齐，悬停与键盘聚焦不横移，�
         const path = info.outputPath(`workspace-tabs-${appearance}-${width}.png`)
         await page.screenshot({ path })
         await info.attach(`工作区页签 ${appearance} ${width}`, { path, contentType: 'image/png' })
-        await strip.getByRole('button', { name: '关闭工作区', exact: true }).click()
-        await expect(strip.getByRole('tab', { name: '工作区', exact: true })).toHaveCount(0)
+        await strip.getByRole('button', { name: '关闭文件', exact: true }).click()
+        await expect(strip.getByRole('tab', { name: '文件', exact: true })).toHaveCount(0)
         await expect(strip.getByRole('tab', { name: '成果', exact: true })).toHaveAttribute('aria-selected', 'true')
         expect({ writes, emptyWrites, stage }).toEqual(before)
         expect(readFileSync(join(disk, '交付', fileName), 'utf8')).toBe(content)
@@ -766,11 +766,11 @@ for (const acknowledgement of acknowledgementCases) test(`committed rollback wit
   expect(acknowledgement.writes).toHaveLength(1)
   expect(acknowledgement.writes[0].path).toBe('/api/v1/conversation/rollback')
 
-  const tab = workspace.getByRole('tab', { name: '工作区', exact: true })
+  const tab = workspace.getByRole('tab', { name: '文件', exact: true })
   if (await tab.isVisible()) await tab.click()
   else {
     await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()
-    await page.getByRole('menuitem', { name: '工作区', exact: true }).click()
+    await page.getByRole('menuitem', { name: '文件', exact: true }).click()
   }
   const tree = workspace.getByRole('region', { name: '工作区文件', exact: true })
   await expect(tree).toBeVisible()

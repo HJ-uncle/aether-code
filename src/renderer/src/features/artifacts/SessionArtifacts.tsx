@@ -325,7 +325,7 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
       ? { scope: displayedView, change: artifactViews(selectedFile, displayedView)[0] } : null
   const actionsDisabled = !enabled || Boolean(error) || !loaded || !workspacePath || workspacePending
   const missingRequested = Boolean(requested && (!selectedFile || requested.changeId && !selected?.view))
-  const requestNotice = requestWaiting || !loaded ? '正在同步请求的文件与修改记录…' : '未找到请求的文件或修改记录。可刷新重试，或从文件树选择其他记录。'
+  const requestNotice = requestWaiting || !loaded ? '正在同步请求的文件与修改记录…' : '未找到请求的文件或修改记录。可刷新重试，或从文件列表选择其他记录。'
   const batchLabel = `${turnScope.kind === 'session' ? '整个会话' : turnScope.kind === 'turn' ? '当前轮次' : '未关联轮次'}${query.trim() ? ' · 当前筛选' : ''}`
   const uncombinedCount = selectedFile?.operations.filter(change => uncombinedIds.has(change.id)).length ?? 0
   const selectedTurn = turnOptions.find(option => option.key === artifactTurnScopeKey(turnScope))

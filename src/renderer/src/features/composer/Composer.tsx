@@ -92,8 +92,10 @@ export function Composer(props: {
 export function useSessionRootFollowup(controller: SessionController, home = false) {
   const awaitingAnswer = controller.pending.length > 0
   const terminal = controller.currentRun && !['running', 'waiting'].includes(controller.currentRun.status)
+  const activeRun = Boolean(controller.currentRun && ['running', 'waiting'].includes(controller.currentRun.status))
+  const staleTaskStatus = controller.historyReady && !controller.streaming && !awaitingAnswer && !activeRun
   const taskActive = !home && (controller.launching || controller.pendingInitialStart || !terminal &&
-    (controller.streaming || awaitingAnswer || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')))
+    (controller.streaming || awaitingAnswer || (!staleTaskStatus && ['running', 'waiting'].includes(controller.activeTask?.status ?? ''))))
   const followupRun = useMemo(() => rootFollowupRun(controller.messages, controller.activeTask?.id ?? null, controller.workspaceRunId), [controller.messages, controller.activeTask?.id, controller.workspaceRunId])
   const catalog = { models: controller.models, loaded: controller.modelReady }
   const showsImages = (ref: string | undefined): boolean => {
@@ -224,8 +226,10 @@ function ComposerView({
   taskLiveRef.current = controller.activeTask?.id ?? 'home'
   const awaitingAnswer = controller.pending.length > 0
   const terminal = controller.currentRun && !['running', 'waiting'].includes(controller.currentRun.status)
+  const activeRun = Boolean(controller.currentRun && ['running', 'waiting'].includes(controller.currentRun.status))
+  const staleTaskStatus = controller.historyReady && !controller.streaming && !awaitingAnswer && !activeRun
   const taskActive = !home && (controller.launching || controller.pendingInitialStart || !terminal &&
-    (controller.streaming || awaitingAnswer || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')))
+    (controller.streaming || awaitingAnswer || (!staleTaskStatus && ['running', 'waiting'].includes(controller.activeTask?.status ?? ''))))
   const selectedToolkits = controller.resources.toolkits ?? []
   const toolkitChangePending = Boolean(taskActive && controller.resources.toolkits !== undefined &&
     !sameToolkits(selectedToolkits, controller.currentRun?.requestConfig?.toolkits))
@@ -254,8 +258,18 @@ function ComposerView({
     currentPrimaryModel?.isEnabled !== false && currentPrimaryModel?.id === controller.pickerModelId && directMediaSlotOf(currentPrimaryModel))
   const immediateIntent = taskActive && !currentDirectMedia && imageEditBase === undefined && !runningImage && rootFollowup.delivery === 'current'
   const busy = controller.streaming || controller.uploading || controller.loading || !controller.historyReady || awaitingAnswer || controller.messageActionBusy || controller.workspaceSelectionBusy
-  const queueIntent = !home && !immediateIntent && (taskActive || controller.nextTurnQueue.pendingCount > 0 ||
-    (controller.nextTurnQueue.state?.entries.some(entry => ['dispatching', 'admission-unknown', 'accepted'].includes(entry.phase)) ?? false)) && !controller.pendingInitialStart
+  const inflightQueueKey = controller.nextTurnQueue.state?.entries
+    .filter(entry => ['dispatching', 'admission-unknown', 'accepted'].includes(entry.phase))
+    .map(entry => `${entry.id}:${entry.phase}`)
+    .join(',') ?? ''
+  const autoReconciledQueueRef = useRef<string>('')
+  useEffect(() => {
+    if (taskActive || !controller.ready || !controller.nextTurnQueue.ready || controller.nextTurnQueue.saving || !inflightQueueKey) return
+    if (autoReconciledQueueRef.current === inflightQueueKey) return
+    autoReconciledQueueRef.current = inflightQueueKey
+    void controller.nextTurnQueue.reconcile(false).catch(() => undefined)
+  }, [taskActive, controller.ready, controller.nextTurnQueue.ready, controller.nextTurnQueue.saving, inflightQueueKey, controller.nextTurnQueue.reconcile])
+  const queueIntent = !home && !immediateIntent && (taskActive || controller.nextTurnQueue.pendingCount > 0) && !controller.pendingInitialStart
   const queueBusy = controller.uploading || controller.loading || !controller.historyReady || controller.restartPending || controller.nextTurnQueue.saving || !controller.nextTurnQueue.ready || queuingDraft
   const selectedPrimary = queueIntent ? controller.nextQueueModelId || controller.defaultModelId : currentSelection
   const imageMode = showsImages(selectedPrimary)
@@ -302,10 +316,34 @@ function ComposerView({
     (materialNeedsPrompt ? '请补充说明本轮希望如何使用所选素材。' : '')
   const canContinue = Boolean(!home && !taskActive && !hasPrompt && !referencedAttachments.length &&
     continuation?.messageId && onContinue)
-  const sendDisabled = Boolean(imageDraftIssue || mediaIssue || draftIssue) || resolvingReference || controller.stopping || (immediateIntent && (rootFollowup.busy || Boolean(rootFollowup.pending))) ||
+  const sendDisabled = Boolean(imageDraftIssue || mediaIssue || draftIssue) || resolvingReference || controller.stopping || (immediateIntent && (rootFollowup.busy || rootFollowup.blockingPending)) ||
     (queueIntent ? queuingDraft : sendingDraft && !taskActive) || (immediateIntent
       ? controller.uploading || controller.loading || !controller.historyReady || !rootFollowupCanSubmit(rootAccepting, rootFollowup.capability) || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))
       : queueIntent ? queueBusy : taskActive || busy) || !controller.ready || (!hasPrompt && !referencedAttachments.length)
+  const sendDisabledReasons = sendDisabled && (hasPrompt || referencedAttachments.length) ? [
+    imageDraftIssue && 'imageDraftIssue',
+    mediaIssue && 'mediaIssue',
+    draftIssue && 'draftIssue',
+    resolvingReference && 'resolvingReference',
+    controller.stopping && 'stopping',
+    immediateIntent && rootFollowup.busy && 'rootFollowup.busy',
+    immediateIntent && rootFollowup.blockingPending && 'rootFollowup.blockingPending',
+    queueIntent && queuingDraft && 'queuingDraft',
+    !queueIntent && sendingDraft && !taskActive && 'sendingDraft',
+    !immediateIntent && !queueIntent && taskActive && 'taskActive',
+    controller.streaming && 'streaming',
+    controller.uploading && 'uploading',
+    controller.loading && 'loading',
+    !controller.historyReady && '!historyReady',
+    awaitingAnswer && 'awaitingAnswer',
+    controller.messageActionBusy && 'messageActionBusy',
+    controller.workspaceSelectionBusy && 'workspaceSelectionBusy',
+    queueIntent && controller.restartPending && 'restartPending',
+    queueIntent && controller.nextTurnQueue.saving && 'queue.saving',
+    queueIntent && !controller.nextTurnQueue.ready && '!queue.ready',
+    !controller.ready && '!ready',
+  ].filter(Boolean) as string[] : []
+  const sendDisabledHint = sendDisabledReasons.length ? `发送已禁用（${sendDisabledReasons.join(', ')}）` : ''
   const imageChoices = imageMode && mentionQuery !== null ? [
     ...currentAttachmentReferences.filter(reference => reference.file.type.startsWith('image/')),
     ...historicalImages
@@ -314,10 +352,10 @@ function ComposerView({
     inputRef.current?.closeCompletion()
     setMentionQuery(null); setResourceQuery(null)
   }, [imageMode, directMediaMode])
-  const attachmentBlockReason = !controller.ready ? '连接恢复后可添加资料，草稿会保留。'
-    : !controller.historyReady ? '正在读取会话资料，读取完成后可添加。'
-    : controller.loading || controller.workspaceSelectionBusy ? '正在确认会话与工作区，请稍后添加资料。'
-    : controller.uploading || addingFilesRef.current ? '资料正在添加，请稍候。' : ''
+  const attachmentBlockReason = !controller.ready ? '连接恢复后可添加附件，草稿会保留。'
+    : !controller.historyReady ? '正在读取会话附件，读取完成后可添加。'
+    : controller.loading || controller.workspaceSelectionBusy ? '正在确认会话与工作区，请稍后添加附件。'
+    : controller.uploading || addingFilesRef.current ? '附件正在添加，请稍候。' : ''
   const canAddFiles = !attachmentBlockReason && !directMediaMode
   const selectAttachmentDelivery = (): void => {
     if (taskActive && !queueIntent) rootFollowup.setDelivery('next')
@@ -366,7 +404,7 @@ function ComposerView({
       if (problem) { toast.info(problem); return }
     }
     if (!canAddFiles || addingFilesRef.current) {
-      toast.info(attachmentBlockReason || '资料正在添加，请稍候。')
+      toast.info(attachmentBlockReason || '附件正在添加，请稍候。')
       return
     }
     selectAttachmentDelivery()
@@ -434,8 +472,8 @@ function ComposerView({
   const currentFollowupHint = !hasPrompt && !referencedAttachments.length ? '输入文字后，按 Enter 或发送按钮补充当前任务。'
     : controller.pendingInitialStart ? '首条消息正在发送，可继续编辑；发送后再补充。'
     : controller.stopping ? '正在停止当前任务，请稍候。'
-    : rootFollowup.busy || rootFollowup.pending ? '正在确认上一条补充，请稍候。'
-    : controller.uploading ? '资料正在添加，完成后可发送。'
+    : rootFollowup.busy || rootFollowup.blockingPending ? '正在确认上一条补充，请稍候。'
+    : controller.uploading ? '附件正在添加，完成后可发送。'
     : controller.loading || !controller.historyReady ? '正在读取会话，完成后可发送。'
     : !controller.ready ? '连接恢复后可发送，草稿会保留。' : ''
   const submit = (): void => {
@@ -708,7 +746,7 @@ function ComposerView({
             if (imageMode) return false
             if (parseConversationLink(text.trim())) {
               if (!controller.ready || addingFilesRef.current) {
-                toast.info('请等待连接或资料读取完成后再粘贴会话链接。')
+                toast.info('请等待连接或附件读取完成后再粘贴会话链接。')
                 insertion.cancel()
                 return true
               }
@@ -727,7 +765,7 @@ function ComposerView({
             }
             if (!shouldAttachPastedText(text)) return false
             if (!canAddFiles || addingFilesRef.current) {
-              toast.info(attachmentBlockReason || '资料正在添加，请稍候再粘贴。')
+              toast.info(attachmentBlockReason || '附件正在添加，请稍候再粘贴。')
               insertion.cancel()
               return true
             }
@@ -737,7 +775,7 @@ function ComposerView({
             void controller.addPastedText(text).then(file => {
               if (source !== getEngineSource() || taskLiveRef.current !== taskId) { insertion.cancel(); return }
               if (!insertion.insertMention({ source: 'file', origin: 'attachment', attachmentId: attachmentIdentity(file), path: file.path, displayText: file.name })) {
-                toast.info('原文已保存到任务资料，草稿已变化，可从资料中重新引用。')
+                toast.info('原文已保存到任务附件，草稿已变化，可从附件中重新引用。')
               }
             }).catch(error => {
               insertion.cancel()
@@ -789,8 +827,8 @@ function ComposerView({
                   <button
                     type="button"
                     className="chat__icon-btn work-attach-button"
-                    aria-label={imageMode ? '添加参考图' : '添加资料'}
-                    title={imageMode ? '添加参考图（最多 4 张）' : taskActive ? '添加资料（将排到下一轮）' : '添加资料'}
+                    aria-label={imageMode ? '添加参考图' : '添加附件'}
+                    title={imageMode ? '添加参考图（最多 4 张）' : taskActive ? '添加附件（将排到下一轮）' : '添加附件'}
                     onClick={() => filesRef.current?.click()}
                     disabled={!canAddFiles}
                     aria-busy={controller.uploading}
@@ -956,11 +994,11 @@ function ComposerView({
       <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage && !currentDirectMedia} limitation={mediaLimitation || (rootFollowup.waiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '当前任务暂时不能接收补充，请选择排到下一轮；草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))}
         currentHint={currentFollowupHint}
         onFocusInput={() => inputRef.current?.focus()}
-        fallbackHint={imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
+        fallbackHint={sendDisabledHint || imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
           !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像模型，并在指令中使用图号。' :
           queueIntent ? 'Enter 排到下一轮 · Shift + Enter 换行' : taskActive ? '首条消息正在发送，可继续编辑；发送后再补充。' : imageMode ? 'Enter 生成图片 · Shift + Enter 换行' : 'Enter 发送 · Shift + Enter 换行')}
         footerAction={<>
-          {home && controller.sources.length ? <button type="button" className="input-composer__history-button" onClick={references?.openSources}>资料 · {controller.sources.length}</button> : null}
+          {home && controller.sources.length ? <button type="button" className="input-composer__history-button" onClick={references?.openSources}>附件 · {controller.sources.length}</button> : null}
           <ComposerWorkspace key={JSON.stringify([getEngineSource(), controller.securitySessionId, home])}
             sessionId={controller.activeTask?.id ?? null} selectedPath={controller.workspacePath}
             runId={controller.workspaceRunId} draft={home || controller.activeTask?.status === 'draft'}

@@ -12,7 +12,8 @@ import { useDocumentContextMenu } from '@renderer/core/editor/useDocumentContext
 import { resolveChatPath } from './chat-file-path'
 import { pastedTextLabel } from '@shared/pasted-text-label'
 import { AttachmentThumbnailStore, useSharedAttachmentThumbnail, isRetryableAttachmentThumbnailError,
-  observeAttachmentThumbnailPriority } from './attachment-thumbnail-store'
+  observeAttachmentThumbnailPriority, MAX_ATTACHMENT_THUMBNAIL_RETRIES,
+  ATTACHMENT_THUMBNAIL_RETRY_DELAY_MS } from './attachment-thumbnail-store'
 import type { ThumbnailPriority } from '@renderer/features/artifacts/thumbnail-priority-queue'
 import { isManagedAttachmentPath } from '@shared/attachments'
 
@@ -185,7 +186,20 @@ export function AttachmentChip({
   const chipRef = useRef<HTMLSpanElement>(null)
   const [priority, setPriority] = useState<ThumbnailPriority | null>(null)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
-  const autoRetriedPathRef = useRef<string | null>(null)
+  const autoRetryRef = useRef<{ path: string; count: number }>({ path: file.path, count: 0 })
+  const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearAutoRetryTimer = (): void => {
+    if (autoRetryTimerRef.current !== null) {
+      clearTimeout(autoRetryTimerRef.current)
+      autoRetryTimerRef.current = null
+    }
+  }
+  useEffect(() => () => {
+    if (autoRetryTimerRef.current !== null) {
+      clearTimeout(autoRetryTimerRef.current)
+      autoRetryTimerRef.current = null
+    }
+  }, [file.path])
   useEffect(() => {
     if (!isImage || !chipRef.current) return
     return observeAttachmentThumbnailPriority(chipRef.current, '240px', setPriority)
@@ -213,12 +227,19 @@ export function AttachmentChip({
               draggable={false}
               decoding="async"
               onError={() => {
-                // A blob URL can be revoked during fast queue→message handoff;
-                // automatically request one fresh thumbnail before surfacing retry UI.
-                if (autoRetriedPathRef.current !== file.path) {
-                  autoRetriedPathRef.current = file.path
+                // A blob URL can be revoked or fail to decode during fast
+                // session/queue handoff; retry up to 3 times before surfacing retry UI.
+                const tracker = autoRetryRef.current.path === file.path
+                  ? autoRetryRef.current
+                  : { path: file.path, count: 0 }
+                if (tracker.count < MAX_ATTACHMENT_THUMBNAIL_RETRIES) {
+                  autoRetryRef.current = { path: file.path, count: tracker.count + 1 }
+                  clearAutoRetryTimer()
                   setFailedSrc(null)
-                  retry()
+                  autoRetryTimerRef.current = setTimeout(() => {
+                    autoRetryTimerRef.current = null
+                    retry()
+                  }, ATTACHMENT_THUMBNAIL_RETRY_DELAY_MS)
                   return
                 }
                 setFailedSrc(src)
@@ -235,6 +256,8 @@ export function AttachmentChip({
             title={error || '缩略图加载失败，点击重试'}
             aria-label={`重新加载缩略图 ${file.name}`}
             onClick={() => {
+              clearAutoRetryTimer()
+              autoRetryRef.current = { path: file.path, count: 0 }
               setFailedSrc(null)
               retry()
             }}

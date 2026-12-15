@@ -66,7 +66,7 @@ import { forgetSubagentPanelMemory } from '../collaboration/SubagentsPanel'
 import { forgetConversationViewCache } from '../conversation/ConversationView'
 import { patchSessionMeta, removeSessionMeta } from '../history/session-meta'
 import { removePendingSession } from '../history/pending-sessions'
-import { allowRoot, bindSessionWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat } from '@renderer/core/workspace/fs-client'
+import { allowRoot, bindSessionWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat, unbindSessionWorkspace } from '@renderer/core/workspace/fs-client'
 import { createPastedTextFile, isSupportedFile } from '@renderer/features/conversation/shared/useAttachments'
 import { editableHistoryDraft, mentionToken, type Mention } from '@renderer/features/conversation/shared/mention-context'
 import { buildConversationLink } from '@shared/conversation-link'
@@ -1345,15 +1345,17 @@ export function useSessionController() {
     // Only explicit project file/dir/code mentions lock workspace switching.
     draftHasWorkspaceMention
   )
-  const workspaceSelectionReason = uploadCount > 0 ? '资料正在上传，完成后可切换工作区。'
+  const workspaceSelectionReason = uploadCount > 0 ? '附件正在上传，完成后可切换工作区。'
     : activeTask && (workspaceLocked || hasSessionWork(activeTask.id)) ? '任务已开始，工作目录保持固定。'
-      : draftHasWorkspaceReferences ? '移除草稿中的资料或文件引用后可切换工作区。'
+      : draftHasWorkspaceReferences ? '移除草稿中的附件或文件引用后可切换工作区。'
       : activeTask && !restored ? '正在读取会话，完成后可切换工作区。' : null
   const streaming = Boolean((restored || previewReady) && chat.streaming)
   const recoveryEntries = nextTurnQueue.state?.scope.taskId === activeId
     ? nextTurnQueue.state.entries.filter(entry => entry.envelope.recovery) : []
-  const restartPending = nextTurnQueue.saving || recoveryEntries.some(entry => entry.phase !== 'terminal' &&
-    (entry.phase !== 'accepted' || !continuationObserved(entry, messages)))
+  // Only actively dispatching/streaming recovery entries should block new messages;
+  // stale paused/unknown/unobserved recovery entries after a restart must not permanently lock the session.
+  const restartPending = nextTurnQueue.saving || recoveryEntries.some(entry =>
+    entry.phase === 'dispatching' || (entry.phase === 'accepted' && streaming && !continuationObserved(entry, messages)))
   restartBlockingRef.current = restartPending
   const recoveryReceipt = recoveryEntries.findLast(entry => entry.phase === 'accepted')
   const recoveryRunId = recoveryReceipt && recoveryReceipt.phase === 'accepted'
@@ -1635,7 +1637,7 @@ export function useSessionController() {
         return
       }
       if (uploadCountRef.current) {
-        setError('资料仍在上传，请完成后再新建任务。')
+        setError('附件仍在上传，请完成后再新建任务。')
         return
       }
       assertEngineSource(epoch)
@@ -1786,13 +1788,17 @@ export function useSessionController() {
     [source, epoch, selectedView, settings.lastModelId, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, canonicalModelId, updateMediaSelections]
   )
 
-  const moveTaskWorkspace = useCallback(async (id: string, root: string): Promise<void> => {
+  const moveTaskWorkspace = useCallback(async (id: string, root: string | null): Promise<void> => {
     if (!isEngineReady() || epoch !== getEngineSource() || source !== getEngineStorageKey()) throw new Error('引擎连接已变化，请重新拖放会话。')
     if (workspaceSelectionRef.current?.epoch === epoch || workspaceRebindRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后重试。')
-    if (!validSessionWorkspacePath(root)) throw new Error('请输入有效的绝对目录路径。')
+    if (root !== null && !validSessionWorkspacePath(root)) throw new Error('请输入有效的绝对目录路径。')
     const task = getSessionState(source).tasks.find(item => item.id === id)
-    if (!task || task.archived || !task.workspacePath) throw new Error('此会话不在可切换的项目中，请刷新后重试。')
-    if (normalizeProjectPath(task.workspacePath) === normalizeProjectPath(root)) return
+    if (!task || task.archived) throw new Error('此会话当前不可切换工作区，请刷新后重试。')
+    if (root === null) {
+      if (!task.workspacePath) return
+    } else if (task.workspacePath && normalizeProjectPath(task.workspacePath) === normalizeProjectPath(root)) {
+      return
+    }
     if (task.attachments.some(file => file.material !== undefined))
       throw new Error('草稿包含当前项目的素材，请先移除后再切换工作区。')
     if (deletingTaskKeysRef.current.has(`${source}\0${id}`) || forkingRef.current || messageActionRef.current?.taskId === id) throw new Error('会话正在处理，请稍后切换工作区。')
@@ -1819,20 +1825,23 @@ export function useSessionController() {
         if (activeRun || recovered.messages.some(message => message.interactions?.some(interaction => interaction.status === 'pending')))
           throw new Error('会话仍有执行或待审批操作，完成后才能切换工作区。')
       }
-      if (!isRemoteEngine()) {
+      if (root !== null && !isRemoteEngine()) {
         await allowRoot(root)
         if (!(await stat(root)).isDirectory) throw new Error('工作区必须是可访问的目录。')
       }
       if (workspaceRebindRef.current !== operation) throw new Error('工作区切换已变化，请重新操作。')
-      const binding = await bindSessionWorkspace(id, root, { verifyReceipt: true, rebind: true })
+      const binding = root === null
+        ? await unbindSessionWorkspace(id, { verifyReceipt: true })
+        : await bindSessionWorkspace(id, root, { verifyReceipt: true, rebind: true })
       if (workspaceRebindRef.current !== operation || epoch !== getEngineSource() || source !== getEngineStorageKey()) throw new Error('会话或引擎连接已变化，请重新核对工作区。')
       if (isRemoteEngine() && !binding.epoch) throw new Error('引擎未提供工作区绑定版本，请升级引擎后重试。')
       invalidateSessionFileTarget(id)
       sessionViewCache.invalidate(epoch, source, id)
-      const mediaTurnDraft = mediaDraftForWorkspace(id, task.workspacePath, binding.root)
+      const nextWorkspacePath = root === null ? null : binding.root
+      const mediaTurnDraft = mediaDraftForWorkspace(id, task.workspacePath, nextWorkspacePath)
       updateSessionState(source, previous => ({ ...previous, tasks: previous.tasks.map(item => item.id === id && item.workspacePath === task.workspacePath
-        ? { ...item, workspacePath: binding.root, mediaTurnDraft } : item) }))
-      rememberSessionWorkspace(source, binding.root)
+        ? { ...item, workspacePath: nextWorkspacePath, mediaTurnDraft } : item) }))
+      if (nextWorkspacePath) rememberSessionWorkspace(source, nextWorkspacePath)
       setError(null)
       if (getSessionState(source).activeTaskId === id) {
         await resumeStream(id, { force: true })
@@ -1849,7 +1858,7 @@ export function useSessionController() {
         !isCurrentView() || selectedViewRef.current !== selectedView || getSessionState(source).activeTaskId !== activeId)
         throw new Error('当前会话或引擎连接已变化，请重新选择工作区。')
       if (workspaceSelectionRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后重试。')
-      if (uploadCountRef.current) throw new Error('资料仍在上传，请完成后再新建任务。')
+      if (uploadCountRef.current) throw new Error('附件仍在上传，请完成后再新建任务。')
     }
     assertCurrent()
     if (!validSessionWorkspacePath(path)) throw new Error('请输入有效的绝对目录路径。')
@@ -1980,6 +1989,7 @@ export function useSessionController() {
       if (alreadyActive && (!isHistoryReady(id) || Boolean(chat.historyError))) {
         triggerForceHistory()
       }
+      setDraftFocusRequest(previous => ({ source, taskId: id, token: (previous?.token ?? 0) + 1 }))
     },
     [source, isHistoryReady, chat.historyError, triggerForceHistory]
   )
@@ -2822,19 +2832,19 @@ export function useSessionController() {
       const task = activeId ? latest.tasks.find(item => item.id === activeId) : null
       if (latest.activeTaskId !== activeId || activeId && !task || (task ? task.workspacePath : latest.homeWorkspacePath) !== originalRoot
         || (!activeId && latest.homeSessionId !== originalSession)) throw new Error('当前工作区已变化，请重新选择。')
-      if (uploadCountRef.current) throw new Error('资料正在上传，工作目录保持不变。')
+      if (uploadCountRef.current) throw new Error('附件正在上传，工作目录保持不变。')
       const latestDraftHasWorkspaceReferences = Boolean(
         // Draft attachments/sources now live in the engine's global per-session scratch workspace.
         // Only explicit project file/dir/code mentions lock workspace switching.
         getSessionDraft(source, activeId).mentions.some(isWorkspaceMention)
       )
-      if (latestDraftHasWorkspaceReferences) throw new Error('移除草稿中的资料或文件引用后可切换工作区。')
+      if (latestDraftHasWorkspaceReferences) throw new Error('移除草稿中的附件或文件引用后可切换工作区。')
       if (task && (task.agentLocked || task.activity || messages.length || task.status !== 'draft' || hasSessionWork(task.id) || workspaceSendRef.current.has(JSON.stringify([source, epoch, task.id])) ||
         pendingStart.current?.source === source && pendingStart.current.id === task.id)) throw new Error('任务已开始，工作目录保持固定。请新建任务以使用另一个目录。')
       if (task && !isHistoryReady(task.id)) throw new Error('正在读取会话，请稍后切换工作区。')
       if (getSessionDraft(source, activeId) !== originalDraft ||
         JSON.stringify([task?.attachments ?? latest.homeAttachments, task?.sources ?? latest.homeSources]) !== originalResources)
-        throw new Error('草稿或资料已变化，本次切换已取消，请重试。')
+        throw new Error('草稿或附件已变化，本次切换已取消，请重试。')
     }
     try {
       assertCurrent()
@@ -2858,7 +2868,7 @@ export function useSessionController() {
       // the original draft's binding. Only one file's bytes are held at a time.
       const hasFiles = originalAttachments.length || originalSources.length ||
         originalDraft.mentions.some(mention => mention.path && ['file', 'dir', 'code', 'terminal'].includes(mention.source))
-      if (!originalSession && hasFiles) throw new Error('资料所属任务尚未准备好，请稍后重试。')
+      if (!originalSession && hasFiles) throw new Error('附件所属任务尚未准备好，请稍后重试。')
       // A home draft without attachments already has a stable session target.
       // Rebinding that target keeps late responses and binding receipts attached
       // to the same task; a transfer session is only needed when bytes must move.
@@ -2987,13 +2997,13 @@ export function useSessionController() {
         throw new Error(INVALID_IMAGE_EDIT_BASE)
       imageEdit?.assertCurrent()
       assertEngineSource(epoch)
-      if (workspaceSelectionRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后添加资料。')
+      if (workspaceSelectionRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后添加附件。')
       setError(null)
       const taskId = activeId
       const initial = getSessionState(source)
-      if (initial.activeTaskId !== taskId) throw new Error('任务已切换，请在当前任务中重新添加资料')
+      if (initial.activeTaskId !== taskId) throw new Error('任务已切换，请在当前任务中重新添加附件')
       const task = taskId ? initial.tasks.find(item => item.id === taskId) : null
-      if (taskId && !task) throw new Error('资料所属任务已不可用，请返回任务后重试')
+      if (taskId && !task) throw new Error('附件所属任务已不可用，请返回任务后重试')
       const remote = isRemoteEngine()
       const root = task ? task.workspacePath : initial.homeWorkspacePath
       if (imageEdit?.replacePath && !(task?.attachments ?? initial.homeAttachments).some(file => file.path === imageEdit.replacePath))
@@ -3031,7 +3041,7 @@ export function useSessionController() {
           const timeout = new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
               if (remote) void cancelAttachmentUpload(requestId).catch(() => undefined)
-              reject(new Error('资料上传超时，请重试'))
+              reject(new Error('附件上传超时，请重试'))
             }, 120_000)
           })
           const result = await Promise.race([
@@ -3081,7 +3091,7 @@ export function useSessionController() {
               ? (owner?.attachments ?? previous.homeAttachments).find(file => file.path === imageEdit.replacePath) : undefined
             if (originalImage) attachment.attachmentId = attachmentIdentity(originalImage)
             if (owner) {
-              if (!remote && owner.workspacePath !== root) throw new Error('资料所属工作目录已变化，请重新添加资料')
+              if (!remote && owner.workspacePath !== root) throw new Error('附件所属工作目录已变化，请重新添加附件')
               const draft = imageEdit?.replacePath ? replaceImageAttachmentReferences({ text: owner.draft, mentions: owner.mentions ?? [] },
                 { path: imageEdit.replacePath }, attachment) : null
               const replacedBase = originalImage && owner.imageEditBase && originalImage.attachmentId === owner.imageEditBase.attachmentId
@@ -3093,7 +3103,7 @@ export function useSessionController() {
                 : item) }
             }
             if (taskId || previous.homeSessionId !== sessionId || previous.homeWorkspacePath !== root)
-              throw new Error('资料所属任务已变化，请返回原任务后重试')
+              throw new Error('附件所属任务已变化，请返回原任务后重试')
             const draft = imageEdit?.replacePath ? replaceImageAttachmentReferences({ text: previous.homeDraft, mentions: previous.homeMentions },
               { path: imageEdit.replacePath }, attachment) : null
             return referenceOnly

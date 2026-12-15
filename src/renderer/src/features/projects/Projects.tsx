@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { getEngineSource, getEngineStorageKey, isEngineReady, sessionStorageKey } from '@renderer/core/engine/source'
+import { useConversationSearch } from '@renderer/core/engine/useConversationSearch'
 import { pickFolder, stat } from '@renderer/core/workspace/fs-client'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
@@ -13,6 +14,7 @@ import type { SessionTask } from '../sessions/state'
 import { buildSessionForkIndex, getForkChildren, resolveForkParent, type MessageRevealTarget, type SessionForkIndex } from '../sessions/conversation-fork'
 import { TaskStatus } from '../sessions/TaskStatus'
 import { ProjectNavigator } from './ProjectNavigator'
+import { ProjectContentSearchResults } from './ProjectContentSearchResults'
 import { useSessionTaskActions, type SessionTaskActionController } from '../sessions/useSessionTaskActions'
 import { SESSION_TASK_PAGE_SIZE } from '../sessions/view-performance'
 import { WorkspacePathDialog } from '../workspace/WorkspacePathDialog'
@@ -35,6 +37,7 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const forkIndex = useMemo(() => buildSessionForkIndex(tasks), [tasks])
   const [preferences, persist] = useProjectPreferences(storageKey)
   const [search, setSearch] = useState('')
+  const [searchMode, setSearchMode] = useState<'title' | 'content'>('title')
   const [searchCollection, setSearchCollection] = useState<'projects' | 'independent' | null>(null)
   const [filter, setFilter] = useState<'all' | 'pinned' | 'archived'>('all')
   const [independentScope, setIndependentScope] = useState<'current' | 'archived'>('current')
@@ -64,12 +67,13 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const currentGroups = useMemo(() => buildProjectGroups(tasks, preferences, 'current', { includeRegistered: true }), [tasks, preferences])
   const scopedGroups = useMemo(() => filter === 'archived' ? buildProjectGroups(tasks, preferences, 'archived', { includeRegistered: true }) : currentGroups, [tasks, preferences, filter, currentGroups])
   const query = search.trim().toLocaleLowerCase()
+  const titleQuery = searchMode === 'title' ? query : ''
   const filtered = useMemo(() => scopedGroups.flatMap((group): ProjectGroup[] => {
     if (filter === 'pinned' && !group.pinned) return []
-    if (!query || group.path.toLocaleLowerCase().includes(query) || group.name.toLocaleLowerCase().includes(query)) return [{ ...group, matches: group.tasks }]
-    const matches = group.tasks.filter(task => task.title.toLocaleLowerCase().includes(query))
+    if (!titleQuery || group.path.toLocaleLowerCase().includes(titleQuery) || group.name.toLocaleLowerCase().includes(titleQuery)) return [{ ...group, matches: group.tasks }]
+    const matches = group.tasks.filter(task => task.title.toLocaleLowerCase().includes(titleQuery))
     return matches.length ? [{ ...group, matches }] : []
-  }), [scopedGroups, query, filter])
+  }), [scopedGroups, titleQuery, filter])
   // A default sandbox is an execution directory, not a selected project. Keep
   // these sessions reachable without inventing a directory or changing ownership.
   const independentTasks = useMemo(() => tasks.filter(task => !task.workspacePath).sort((a, b) => {
@@ -80,7 +84,7 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const currentIndependent = independentTasks.filter(task => !task.archived)
   const archivedIndependent = independentTasks.length - currentIndependent.length
   const scopedIndependent = independentTasks.filter(task => Boolean(task.archived) === (independentScope === 'archived'))
-  const independentMatches = scopedIndependent.filter(task => !query || task.title.toLocaleLowerCase().includes(query))
+  const independentMatches = scopedIndependent.filter(task => !titleQuery || task.title.toLocaleLowerCase().includes(titleQuery))
   const independentRunning = currentIndependent.filter(task => task.status === 'running').length
   const independentWaiting = currentIndependent.filter(task => task.status === 'waiting').length
   const independentActivity = !ready && independentRunning + independentWaiting
@@ -89,11 +93,28 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   // Searching can temporarily select a match without overwriting the user's remembered project.
   const selected = filtered.find(group => group.path === preferences.selectedPath) ?? filtered[0]
   const onlyIndependent = filter !== 'archived' && !currentGroups.length && independentTasks.length > 0
-  const collection = query && searchCollection ? searchCollection : preferences.selectedCollection
-  const automaticSearch = Boolean(query) && searchCollection === null
+  const collection = titleQuery && searchCollection ? searchCollection : preferences.selectedCollection
+  const automaticSearch = Boolean(titleQuery) && searchCollection === null
   const showIndependent = independentTasks.length > 0 && (onlyIndependent ||
     collection === 'independent' && (!automaticSearch || independentMatches.length > 0 || !selected) ||
     automaticSearch && !selected && independentMatches.length > 0)
+  const tasksById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks])
+  const contentSearchScope = useMemo(() => {
+    if (showIndependent) {
+      return { label: '独立会话', sessionIds: scopedIndependent.map(task => task.id) }
+    }
+    if (selected) {
+      return { label: selected.name, sessionIds: selected.tasks.map(task => task.id) }
+    }
+    return { label: '全部项目', sessionIds: tasks.map(task => task.id) }
+  }, [showIndependent, scopedIndependent, selected, tasks])
+  const contentSearch = useConversationSearch(search, {
+    enabled: ready && searchMode === 'content' && Boolean(query),
+    sessionIds: contentSearchScope.sessionIds
+  })
+  const showContentSearchResults = searchMode === 'content' && Boolean(query)
+  const contentScanned = contentSearch.progress?.scannedSessions ?? contentSearch.progress?.scanned ?? 0
+  const contentTotal = contentSearch.progress?.totalSessions ?? contentSearch.progress?.total ?? 0
   useLayoutEffect(() => {
     if (!searchFocusRequest || !searchRef.current) return
     searchRef.current.focus({ preventScroll: true })
@@ -124,7 +145,7 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const navigation = useMemo(() => filtered.map(group => ({ path: group.path, name: group.name,
     taskCount: group.matches.length, updatedAt: group.updatedAt, pinned: group.pinned })), [filtered])
   const total = groups.reduce((count, group) => count + group.tasks.length, 0)
-  const clearSearch = (): void => { setSearch(''); setSearchCollection(null); searchRef.current?.focus() }
+  const clearSearch = (): void => { setSearch(''); setSearchCollection(null); contentSearch.reset(); searchRef.current?.focus() }
   const selectProject = (path: string): void => {
     setSearchCollection('projects')
     persist({ selectedPath: path, selectedCollection: 'projects' })
@@ -178,7 +199,7 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
     }).finally(() => { if (mounted.current) setAddingLocal(false) })
   }
   const newTaskBlocked = (group: SharedProjectGroup): string | undefined =>
-    group.archived ? '请先恢复项目' : uploading ? '资料上传中' : !ready ? '等待连接' : undefined
+    group.archived ? '请先恢复项目' : uploading ? '附件上传中' : !ready ? '等待连接' : undefined
   const menuProject = menu && groups.find(project => project.path === menu.path)
   const menuItems: ContextMenuItem[] = menuProject ? [
     { id: 'view', label: '查看项目', icon: <Icon name="folder-outline" size={16} />, onSelect: () => { selectProject(menuProject.path); setMobileDetail(true) } },
@@ -224,17 +245,27 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
           {independentTasks.length > 0 && <><span>·</span>{currentIndependent.length} 个独立会话</>}</p>
       </div>
       <div className="work-projects__header-actions">
-        {(groups.length > 0 || independentTasks.length > 0) && <label className="work-projects__search ui-input-shell">
-          <Icon name="search" size={16} />
-          <input ref={searchRef} className="ui-input-field" type="search" aria-label="搜索项目或任务"
-            placeholder="搜索项目或任务" value={search} onChange={event => { setSearch(event.target.value); setSearchCollection(null); setMobileDetail(previous => onlyIndependent && previous) }}
-            onKeyDown={event => {
-              if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); clearSearch() }
-            }} />
-          {search && <button type="button" className="work-projects__clear" aria-label="清除搜索" onClick={clearSearch}>
-            <Icon name="close" size={14} />
-          </button>}
-        </label>}
+        {(groups.length > 0 || independentTasks.length > 0) && <div className="work-projects__search-group">
+          <div className="work-projects__search-modes" role="group" aria-label="搜索范围">
+            <button type="button" aria-pressed={searchMode === 'title'} onClick={() => setSearchMode('title')}>标题</button>
+            <button type="button" aria-pressed={searchMode === 'content'} onClick={() => setSearchMode('content')}>对话内容</button>
+          </div>
+          <label className="work-projects__search ui-input-shell">
+            <Icon name="search" size={16} />
+            <input ref={searchRef} className="ui-input-field" type="search" aria-label={searchMode === 'content' ? '搜索对话内容' : '搜索项目或任务'}
+              placeholder={searchMode === 'content' ? `搜索「${contentSearchScope.label}」对话内容` : '搜索项目或任务'} value={search}
+              onChange={event => { setSearch(event.target.value); setSearchCollection(null); setMobileDetail(previous => onlyIndependent && previous) }}
+              onKeyDown={event => {
+                if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); clearSearch() }
+              }} />
+            {showContentSearchResults && contentSearch.status === 'scanning' && contentTotal > 0 && (
+              <span className="work-projects__search-progress" aria-live="polite">{contentScanned}/{contentTotal}</span>
+            )}
+            {search && <button type="button" className="work-projects__clear" aria-label="清除搜索" onClick={clearSearch}>
+              <Icon name="close" size={14} />
+            </button>}
+          </label>
+        </div>}
         <button type="button" className="btn btn--primary" disabled={!ready || addingLocal} title={!ready ? '等待引擎连接' : undefined}
           onClick={addWorkspace}>
           <Icon name="plus" size={16} aria-hidden="true" />{addingLocal ? '正在添加…' : '添加工作区'}
@@ -274,7 +305,9 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
           </button>
         </div>}
       </nav>
-      {showIndependent ? <IndependentDetail tasks={independentMatches}
+      {showContentSearchResults ? <ProjectContentSearchResults query={search.trim()} scopeLabel={contentSearchScope.label}
+        ready={ready} state={contentSearch} tasksById={tasksById} onOpenTask={onOpenTask} />
+        : showIndependent ? <IndependentDetail tasks={independentMatches}
         total={scopedIndependent.length} archivedCount={archivedIndependent} ready={ready} query={query} scope={independentScope}
         onScope={setIndependentScope} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} showDetail={mobileDetail}
         onBack={() => { setMobileDetail(false); requestAnimationFrame(() => independentRef.current?.focus()) }} />

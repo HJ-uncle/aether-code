@@ -140,13 +140,31 @@ export function useSessionNextTurnQueue(taskId: string | null, source: number, r
     generation.current++; revision.current = -1; readOwner.current = null; setRead(null); setError(null); busy.current = false; setSaving(false)
     if (!ready || !taskId) return
     const epoch = generation.current
-    void refresh()
-    return window.aether.workQueue.onChanged(event => {
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    let retries = 0
+    const loadWithRetry = async () => {
+      try {
+        await invoke({ kind: 'read' })
+      } catch (cause) {
+        if (epoch !== generation.current || currentScope.current.taskId !== taskId || currentScope.current.source !== source) return
+        setError(cause instanceof Error ? cause.message : '无法读取队列')
+        if (retries < 3) {
+          retries++
+          retryTimer = setTimeout(() => { void loadWithRetry() }, 1500)
+        }
+      }
+    }
+    void loadWithRetry()
+    const unsubscribe = window.aether.workQueue.onChanged(event => {
       if (epoch !== generation.current || event.scope.taskId !== taskId || source !== getEngineSource()) return
       const expected = getExpectedEngine(), endpoint = expected.mode === 'embedded' ? '' : expected.baseUrl.replace(/\/+$/, '')
       if (event.scope.source.mode !== expected.mode || event.scope.source.endpoint !== endpoint || event.scope.source.accountId !== (expected.accountId ?? null)) return
       void refresh()
     })
+    return () => {
+      if (retryTimer) clearTimeout(retryTimer)
+      unsubscribe()
+    }
   }, [source, taskId, ready, refresh])
   const commit = useCallback(async (action: SessionQueueAction | (() => Promise<SessionQueueRead>)) => {
     if (busy.current) throw new Error('正在保存队列，请稍候')

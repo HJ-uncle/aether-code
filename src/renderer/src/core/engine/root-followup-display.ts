@@ -1,6 +1,20 @@
-import type { ChatMessage } from './useChat'
-import type { ControllerPending, ControllerSavedRecord } from './collaboration-contract'
+import type { ChatAttachment, ChatMessage } from './useChat'
+import type { ControllerAttachment, ControllerPending, ControllerSavedRecord } from './collaboration-contract'
 import type { RootRun } from '@shared/root-run'
+
+function followupDisplayAttachments(attachments: readonly ControllerAttachment[] | undefined): ChatAttachment[] | undefined {
+  if (!attachments?.length) return undefined
+  return attachments.map(file => ({
+    path: file.name,
+    name: file.displayName || file.name.split(/[\\/]/).pop() || file.name,
+    type: file.type,
+    size: file.size ?? 0,
+    ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
+    ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}),
+    ...(file.sourceImage ? { sourceImage: { runId: file.sourceImage.runId, assetId: file.sourceImage.assetId } } : {}),
+    ...(file.sourceAttachment ? { sourceAttachment: { messageId: file.sourceAttachment.messageId, attachmentId: file.sourceAttachment.attachmentId } } : {})
+  }))
+}
 
 export interface RootFollowupDisplay {
   requestKey: string
@@ -44,6 +58,9 @@ export function projectRootFollowupDisplay(input: {
     if (receipt?.delivery?.state === 'suppressed' && receipt.delivery.integratedAt !== undefined) continue
     const active = run.status === 'running' || run.status === 'waiting'
     if (receipt?.delivery?.state === 'integrated' && !active) continue
+    // Once the run has settled, drop follow-up receipts the engine confirmed were
+    // never consumed (rejected/interrupted/suppressed) so stale bubbles do not linger.
+    if (!active && (receipt?.state === 'rejected' || receipt?.state === 'interrupted' || receipt?.delivery?.state === 'suppressed')) continue
     let state: RootFollowupDisplay['state'] = 'unknown', label = '发送状态待确认，原文已保留'
     if ('kind' in item && item.kind === 'refused' || receipt?.state === 'rejected') {
       state = 'refused'; label = '未被接纳，原文已保留'
@@ -55,8 +72,10 @@ export function projectRootFollowupDisplay(input: {
       state = active ? 'pending' : 'unknown'
       label = active ? '已送达，等待读取' : '运行已结束，投递状态待核对'
     }
+    const attachments = followupDisplayAttachments(item.attachments)
     result.push({ requestKey: item.requestKey, rootRunId: run.runId, state, label,
       message: { id: `controller-display:${item.requestKey}`, role: 'user', content: item.message,
+        ...(attachments ? { attachments } : {}),
         runId: run.runId, conversationId: run.turnId, thinking: '', tools: [], items: [], status: 'done',
         createdAt: receipt?.acceptedAt ?? item.createdAt } })
   }

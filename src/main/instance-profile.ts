@@ -4,9 +4,11 @@ import { app } from 'electron'
 import { parseLaunchInstance } from '../shared/instance-profile'
 
 /**
- * A normal launch keeps the historical profile and single-instance behavior.
- * `--new-instance` gets a fresh profile, while `--aether-instance=<id>` gives
- * a repeatable profile that can be used by a launcher or a test harness.
+ * A normal packaged launch keeps the historical profile and single-instance behavior.
+ * Unpackaged launches (dev/preview/scripts) default to the isolated `dev` profile
+ * unless `--user-data-dir`, `--new-instance`, or `--aether-instance=<id>` is passed,
+ * so development runs never share userData or engine workspace locks with the
+ * installed packaged app.
  */
 export interface LaunchInstanceProfile {
   readonly mode: 'default' | 'named' | 'new'
@@ -20,7 +22,8 @@ export function configureLaunchInstance(
 ): LaunchInstanceProfile {
   const requested = parseLaunchInstance(
     argv,
-    `instance-${Date.now()}-${process.pid}-${randomUUID().slice(0, 8)}`
+    `instance-${Date.now()}-${process.pid}-${randomUUID().slice(0, 8)}`,
+    { isPackaged: app.isPackaged }
   )
   const base = app.getPath('userData')
   const userDataPath = requested.id ? join(base, 'instances', requested.id) : base

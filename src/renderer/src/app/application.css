@@ -52,6 +52,32 @@
 .work-view p {
   margin: 0;
 }
+.work-view .md {
+  line-height: 1.65;
+}
+.work-view .md p {
+  margin: 0.65em 0;
+}
+.work-view .md h1,
+.work-view .md h2,
+.work-view .md h3 {
+  margin: 1.05em 0 0.45em;
+  line-height: 1.38;
+}
+.work-view .md ul,
+.work-view .md ol {
+  margin: 0.55em 0;
+  padding-left: 1.35em;
+}
+.work-view .md li + li {
+  margin-top: 0.3em;
+}
+.work-view .md > :first-child {
+  margin-top: 0;
+}
+.work-view .md > :last-child {
+  margin-bottom: 0;
+}
 .work-view .btn {
   display: inline-flex;
   align-items: center;
@@ -63,7 +89,7 @@
 .work-sidebar {
   position: relative;
   --work-sidebar-inset: var(--space-3);
-  flex: 0 0 var(--work-sidebar-width, 216px);
+  flex: 0 0 auto;
   width: var(--work-sidebar-width, 216px);
   min-width: var(--work-sidebar-width, 216px);
   display: flex;
@@ -81,20 +107,6 @@
   cursor: col-resize;
   z-index: 6;
   touch-action: none;
-}
-.work-sidebar__resizer::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 2px;
-  width: 2px;
-  background: transparent;
-  transition: background-color 0.12s ease;
-}
-.work-sidebar__resizer:hover::after,
-body[data-resizing="col"] .work-sidebar__resizer:active::after {
-  background: var(--accent);
 }
 .work-sidebar__top {
   display: flex;
@@ -145,6 +157,12 @@ body[data-resizing="col"] .work-sidebar__resizer:active::after {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 600;
+}
+.work-navigation__divider {
+  height: 1px;
+  margin: 6px 10px;
+  background: var(--border);
+  opacity: 0.7;
 }
 .work-count {
   margin-left: auto;
@@ -224,6 +242,29 @@ body[data-resizing="col"] .work-sidebar__resizer:active::after {
 /* Engine monitor: compact surfaces keep a long-lived diagnostic page cheap to
    paint while preserving the same hierarchy as the rest of Work. */
 .work-page--monitor .work-page__inner { max-width: 1180px; }
+
+/* Capability extension pages (Agent / Skill / MCP / Plugins / Automations)
+   share one aligned macOS-style canvas width, padding, and heading rhythm. */
+.work-page.work-page--capability {
+  padding: 28px 32px 40px;
+}
+.work-page--capability .work-page__inner {
+  max-width: 1120px;
+}
+.work-page--capability .ui-section-heading {
+  margin-bottom: 20px;
+}
+.work-page--capability .ui-section-heading__title {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+}
+.work-page--capability .ui-section-heading__description {
+  margin-top: 5px;
+  font-size: 13px;
+  line-height: 1.5;
+}
 .work-view .ui-section-heading {
   margin-bottom: 28px;
 }
@@ -1601,18 +1642,21 @@ body[data-resizing="col"] .work-sidebar__resizer:active::after {
   border: 1px dashed var(--border-strong);
   background: transparent;
 }
-.work-message .md pre {
+/* Inline preview source has its own height limit and needs vertical scrolling. */
+.work-message .md pre:not(.inline-preview__source) {
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
 }
-/* 正文段落保留较窄阅读列；表格和代码块按显示区域宽度铺开，避免被阅读列挤窄。 */
-.work-message .md-table-wrap,
-.work-message .md-code,
-.work-message .inline-preview {
-  width: 100cqw;
+/* Only top-level tables and previews in the centered reading column can bleed into its gutters. */
+.work-conversation__content .work-message--assistant
+  :is(.work-message__answer, .work-message__body) > .work-assistant-content-wrap > .work-assistant-content > .md
+  > :is(.md-table-wrap, .inline-preview) {
+  /* Use half of each gutter by default, but keep wide blocks readable on large displays. */
+  --work-wide-content-width: min(calc(50% + 50cqw), 140%);
+  width: var(--work-wide-content-width);
   max-width: none;
-  margin-inline: calc((100% - 100cqw) / 2);
+  margin-inline: calc((100% - var(--work-wide-content-width)) / 2);
 }
 .work-message:empty {
   display: none;
@@ -1684,6 +1728,7 @@ body[data-resizing="col"] .work-sidebar__resizer:active::after {
   gap: 8px;
   min-width: 0;
   min-height: 36px;
+  height: auto;
   padding: 4px 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1708,45 +1753,43 @@ body[data-resizing="col"] .work-sidebar__resizer:active::after {
   height: 16px;
   color: var(--accent);
 }
+/* 运行状态文字始终完整显示：窄窗口下换行，而不是省略号截断。 */
 .work-run-status__body {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  row-gap: 2px;
   flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  line-height: 1.5;
+  line-height: 1.45;
 }
 .work-run-status__name {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 140px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--fg);
   font-weight: 600;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 .work-run-status__stage {
   flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--fg);
   font-weight: 500;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 .work-run-status__sep {
   flex-shrink: 0;
   color: var(--fg-faint);
 }
 .work-run-status__detail {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--fg-muted);
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 .work-run-status__controls {
   display: inline-flex;
@@ -2087,25 +2130,23 @@ body[data-resizing="col"] .work-sidebar__resizer:active::after {
   border-radius: 0;
   background: transparent;
 }
-.work-divider::after,
-.work-panel-divider::after {
+:is(.work-divider, .work-panel-divider)::before,
+:is(.work-sidebar__resizer, .work-divider, .work-panel-divider)::after {
   content: '';
   position: absolute;
   inset: 0 2px 0 3px;
-  border-left: 1px solid var(--border);
+  pointer-events: none;
 }
-.work-divider:hover,
-.work-divider:focus-visible,
-.work-panel-divider:hover,
-.work-panel-divider:focus-visible {
-  background: var(--accent-soft);
-  outline: none;
+:is(.work-divider, .work-panel-divider)::before {
+  background-color: var(--border);
 }
-.work-divider:hover::after,
-.work-divider:focus-visible::after,
-.work-panel-divider:hover::after,
-.work-panel-divider:focus-visible::after {
-  border-left-color: var(--accent);
+.work-sidebar__resizer::after {
+  inset-inline-start: 2px;
+}
+/* Overlay the hover gradient without fading the underlying seam. */
+:is(.work-sidebar__resizer, .work-divider, .work-panel-divider):hover::after {
+  background-color: var(--accent);
+  mask-image: linear-gradient(to bottom, transparent, var(--fg) 35% 65%, transparent);
 }
 .work-workspace {
   flex: 1;
@@ -2115,6 +2156,8 @@ body[data-resizing="col"] .work-sidebar__resizer:active::after {
   min-width: 0;
   background: var(--bg-surface);
   container: work-workspace / inline-size;
+  /* 隔离内部粘性父级行等 z-index，避免盖住左侧紧贴式分隔条及其悬停高亮。 */
+  isolation: isolate;
 }
 .work-workspace__panes {
   position: relative;
@@ -2279,7 +2322,7 @@ body[data-resizing="col"] webview {
   width: var(--work-panel-split-ratio);
   min-width: 0;
 }
-.work-session-artifacts__split > .work-session-artifacts__preview,
+.work-session-artifacts__split > .work-session-artifacts__detail,
 .work-artifacts-workspace__split > :last-child {
   flex: 1 1 auto;
   min-width: 0;
@@ -3064,8 +3107,8 @@ body[data-resizing="col"] webview {
   --work-sidebar-inset: var(--space-3);
   position: absolute;
   inset: 0 auto 0 0;
-  width: 216px;
-  min-width: 216px;
+  width: var(--work-sidebar-width, 216px);
+  min-width: var(--work-sidebar-width, 216px);
   z-index: 4;
   box-shadow: var(--material-shadow);
 }

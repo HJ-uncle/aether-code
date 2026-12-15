@@ -277,6 +277,24 @@ if (!['auto', 'bundle', 'tsc'].includes(distMode)) {
   fail(`Invalid AETHER_ENGINE_DIST_MODE="${distMode}" (expected auto, bundle, or tsc)`)
 }
 
+// Auto-build the sibling engine before staging so every desktop package always ships fresh engine code.
+if (!artifactPath && process.env.AETHER_SKIP_ENGINE_BUILD !== '1') {
+  const buildScript = distMode === 'tsc'
+    ? 'build'
+    : (pkg.scripts?.['build:bundle'] ? 'build:bundle' : 'build')
+  console.log(`[prepare:engine] Building engine (${buildScript}) in ${engineRoot}...`)
+  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm'
+  const buildResult = spawnSync(npmCmd, ['run', buildScript], {
+    cwd: engineRoot,
+    stdio: 'inherit',
+    windowsHide: true,
+    shell: process.platform === 'win32',
+    timeout: 600_000
+  })
+  if (buildResult.error) fail(`Failed to run engine ${buildScript}: ${buildResult.error.message}`)
+  if (buildResult.status !== 0) fail(`Engine ${buildScript} failed with exit code ${buildResult.status}`)
+}
+
 let sourceDistRel = 'dist'
 let distFormat = 'tsc'
 if (artifactPath) {

@@ -174,3 +174,16 @@ test('first-run repair offers package import only when the installed Windows cli
   harness.packaged = false
   expect(() => subject.requireLocalRuntime()).toThrow(/开发版.*AETHER_IDE_ENGINE_ENTRY/)
 })
+
+test('starting local engine after a failed stop skips redundant stop() so host.start() can recover', async () => {
+  const { subject, harness } = load()
+  subject.updateSettings({ engineMode: 'embedded', preferredPort: 12323, autoStartEngine: true })
+  harness.current = snapshot('embedded', 'error', '引擎进程被强制终止，清理未验证（code=1 signal=-）')
+  harness.failStop = true
+  const local = subject.connectionInputForSettings(subject.getSettings(), {})
+  const next = await subject.applyEngineConnection(local)
+  expect(next.phase).toBe('ready')
+  expect(harness.calls).not.toContain('stop')
+  expect(harness.calls).toContain('start:embedded')
+})
+

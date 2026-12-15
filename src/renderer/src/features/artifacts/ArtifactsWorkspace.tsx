@@ -129,7 +129,7 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
   const switchView = (view: 'deliverables' | 'changes'): void => setManualView({ scopeKey: viewScopeKey, view })
   const viewTabs = <div className="work-artifacts-workspace__tabs" role="group" aria-label="成果视图切换">
     <button type="button" className="work-artifacts-workspace__tab" aria-pressed={activeView === 'deliverables'} onClick={() => switchView('deliverables')}>
-      交付成果
+      成果
     </button>
     <button type="button" className="work-artifacts-workspace__tab" aria-pressed={activeView === 'changes'} onClick={() => switchView('changes')}>
       文件改动

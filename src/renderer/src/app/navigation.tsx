@@ -1,7 +1,7 @@
 import { type IconName } from '@renderer/ui/icons'
 
 export type ExtensionDestination = `plugin:${string}`
-export type Page = 'home' | 'projects' | 'browser' | 'automations' | 'agents' | 'plugins' | 'monitor' | ExtensionDestination
+export type Page = 'home' | 'projects' | 'browser' | 'automations' | 'agents' | 'skills' | 'mcp' | 'plugins' | 'monitor' | ExtensionDestination
 
 export type WorkspaceTab = 'home' | 'files' | 'workspace' | 'canvas' | 'sources' | 'browser' | 'subagents' | 'git' | 'terminal' | ExtensionDestination
 
@@ -26,13 +26,18 @@ export type ViewState = {
 
 export const VIEW_KEY = 'aether.work.view.v1'
 
-export const NAVIGATION: Array<{ id: Page; label: string; icon: IconName }> = [
-  { id: 'home', label: '工作台', icon: 'dashboard' },
-  { id: 'projects', label: '项目', icon: 'folder-outline' },
-  { id: 'agents', label: 'Agent', icon: 'account-outline' },
-  { id: 'plugins', label: '插件', icon: 'puzzle' },
-  { id: 'automations', label: '自动化', icon: 'clock-outline' },
-  { id: 'monitor', label: '引擎监控', icon: 'activity' }
+export type NavigationGroup = 'work' | 'capabilities' | 'system'
+
+export const NAVIGATION: Array<{ id: Page; label: string; icon: IconName; group: NavigationGroup }> = [
+  { id: 'home', label: '工作台', icon: 'dashboard', group: 'work' },
+  { id: 'projects', label: '项目', icon: 'folder-outline', group: 'work' },
+  { id: 'agents', label: 'Agent', icon: 'account-outline', group: 'capabilities' },
+  { id: 'skills', label: 'Skill', icon: 'book-open', group: 'capabilities' },
+  { id: 'mcp', label: 'MCP', icon: 'plug', group: 'capabilities' },
+  { id: 'plugins', label: '插件', icon: 'puzzle', group: 'capabilities' },
+  { id: 'automations', label: '自动化', icon: 'clock-outline', group: 'capabilities' },
+  // system 组不进主导航列表，由侧栏底部（设置旁）固定渲染；引擎监控用芯片图形呼应“引擎”本体。
+  { id: 'monitor', label: '引擎监控', icon: 'engine', group: 'system' }
 ]
 
 export function initialView(): ViewState {

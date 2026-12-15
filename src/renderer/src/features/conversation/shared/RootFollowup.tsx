@@ -50,9 +50,13 @@ export function RootFollowupFeedback({ controller, active, limitation, currentHi
   const [detailsOpen, setDetailsOpen] = useState(false)
   const detailsButton = useRef<HTMLButtonElement>(null)
   const detailsCloseButton = useRef<HTMLButtonElement>(null)
-  const hint = controller.error || controller.notice || (active && controller.delivery === 'current'
+  // 会话已结束或当前没有可补充的运行轮次时，不再展示遗留的待核对记录，
+  // 避免已经无法处理的旧提示持续占位、制造焦虑。
+  const pending = active ? controller.pending : undefined
+  const notice = controller.pending && !active ? '' : controller.notice
+  const hint = controller.error || notice || (active && controller.delivery === 'current'
     ? limitation || currentHint || (controller.capability === false ? '当前引擎未启用立即补充，可选择排到下一轮。' : controller.capability === undefined ? '正在确认立即补充能力…' : 'Enter 补充当前任务 · Shift + Enter 换行') : '') || fallbackHint
-  const needsDetails = Boolean(controller.error || controller.pending || controller.restoredDraft || (active && controller.capability === false))
+  const needsDetails = Boolean(controller.error || pending || controller.restoredDraft || (active && controller.capability === false))
   const closeDetails = (): void => {
     setDetailsOpen(false)
     if (needsDetails) detailsButton.current?.focus({ preventScroll: true })
@@ -76,22 +80,22 @@ export function RootFollowupFeedback({ controller, active, limitation, currentHi
         panelClassName="root-followup-details" open={detailsOpen} onOpenChange={setDetailsOpen}
         trigger={({ open }) => <button ref={detailsButton} type="button" className="input-composer__history-button"
           aria-haspopup="dialog" aria-expanded={open}>
-          <Icon name={controller.pending || controller.error ? 'alert-circle' : 'info'} size={14} />
-          <span>{controller.pending ? '核对补充' : '查看详情'}</span>
+          <Icon name={pending || controller.error ? 'alert-circle' : 'info'} size={14} />
+          <span>{pending ? '核对补充' : '查看详情'}</span>
         </button>}>
         <div onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeDetails() } }}>
-          <div className="root-followup-history__header"><strong>{controller.pending ? '核对补充' : '补充详情'}</strong>
+          <div className="root-followup-history__header"><strong>{pending ? '核对补充' : '补充详情'}</strong>
             <button ref={detailsCloseButton} type="button" className="ui-icon-button" aria-label="关闭补充详情" onClick={closeDetails}><Icon name="close" size={14} /></button>
           </div>
           <div className="root-followup-details__body">
             <p>{hint}</p>
-            {controller.pending ? <>
+            {pending ? <>
               <div className="input-composer__followup-actions">
-                <button type="button" className="btn btn--sm" disabled={controller.busy} onClick={() => { closeDetails(); onResolve(controller.reconcile, controller.pending!.message) }}>核对原请求</button>
-                {controller.canRetry ? <button type="button" className="btn btn--sm" disabled={controller.busy} onClick={() => { closeDetails(); onResolve(controller.retry, controller.pending!.message) }}>重试原请求</button> : null}
+                <button type="button" className="btn btn--sm" disabled={controller.busy} onClick={() => { closeDetails(); onResolve(controller.reconcile, pending.message) }}>核对原请求</button>
+                {controller.canRetry ? <button type="button" className="btn btn--sm" disabled={controller.busy} onClick={() => { closeDetails(); onResolve(controller.retry, pending.message) }}>重试原请求</button> : null}
               </div>
-              <details><summary>查看待核对原文</summary><pre>{controller.pending.message}</pre></details>
-              <ControllerTrackingRecovery message={controller.pending.message} disabled={controller.busy} onForget={async () => {
+              <details><summary>查看待核对原文</summary><pre>{pending.message}</pre></details>
+              <ControllerTrackingRecovery message={pending.message} disabled={controller.busy} onForget={async () => {
                 const cleared = await controller.forgetTracking()
                 if (cleared) { setDetailsOpen(false); onFocusInput() }
                 return cleared

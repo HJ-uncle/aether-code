@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import type { SessionArtifact } from '../sessions/state'
-import { isWorkspaceRecoveryPath, paths, readFile, readLocalRecoveryFile, readSessionFile, saveSessionFile, workspaceRecoveryCandidates, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
+import { captureSessionFileTarget, isWorkspaceRecoveryPath, paths, readFile, readLocalRecoveryFile, readSessionFile, saveSessionFile, workspaceRecoveryCandidates, writeFile, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { openFileFromChat } from '@renderer/features/conversation/shared/open-file'
 import { Markdown } from '@renderer/features/conversation/shared/Markdown'
 import { Icon } from '@renderer/ui/icons'
@@ -39,6 +39,7 @@ export interface ArtifactPanelProps {
   artifacts?: SessionArtifact[]
   onSelect?: (id: string) => void
   inResourceTab?: boolean
+  showGitChanges?: boolean
   /** Retained Work previews stay mounted but stop background interaction work. */
   active?: boolean
   reveal?: TextPreviewReveal
@@ -145,6 +146,7 @@ function ArtifactContent({
   openFileLabel = '在新标签页打开',
   onShowHistory,
   inResourceTab = false,
+  showGitChanges = inResourceTab,
   active = true,
   reveal,
   externalFile,
@@ -394,7 +396,7 @@ function ArtifactContent({
           aria-label={referenceLabel} title={referenceLabel}
           onPointerDown={event => { if (selection || codeSelections.length) event.preventDefault() }}
           onClick={addReference} disabled={!active || !onAddToConversation || !artifact.path}>
-          <Icon name="plus" size={14} />
+          <Icon name="chat-plus" size={15} />
         </button>
         <ActionMenu label="文件操作" disabled={!active} items={fileActions} />
       </div></PreviewActions>
@@ -442,8 +444,21 @@ function ArtifactContent({
             />
           </div>
         ) : (
-          <CodePreview key={`${artifact.id}:${readVersion}`} content={content} name={artifact.name}
+          <CodePreview key={sessionId ?? 'local'} content={content} name={artifact.name}
             sessionId={sessionId} workspacePath={workspaceRoot} extensionAccess={!pickedFileToken}
+            showGitChanges={showGitChanges && !localResource && value?.coverage === 'current'}
+            editable={Boolean(active && !localResource && !pickedFileToken && value?.coverage === 'current' && !value.isBinary && content.length <= 512 * 1024 && sessionId && workspaceRoot && (read.path ?? artifact.path) && paths.contains(workspaceRoot, read.path ?? artifact.path))}
+            onSave={async (nextContent, explicitPath) => {
+              const targetPath = explicitPath ?? read.path ?? artifact.path
+              if (!sessionId || !workspaceRoot || !targetPath) return
+              const target = fileTarget ?? await captureSessionFileTarget(sessionId, workspaceRoot)
+              if (!paths.contains(target.root, targetPath)) throw new Error('文件不在当前工作区内，无法保存')
+              await writeFile(targetPath, nextContent, target)
+              if (targetPath === (read.path ?? artifact.path)) {
+                setRead(previous => previous.receipt === readKey && previous.value ? { ...previous, value: { ...previous.value, content: nextContent } } : previous)
+              }
+              toast.success('已保存')
+            }}
             path={pickedFileToken ? artifact.name : read.path ?? artifact.path} origin={inResourceTab ? 'workspace' : 'artifact'} reveal={reveal} active={active}
             onSelectionChange={setCodeSelections} onAddToConversation={onAddToConversation ? addCodeReference : undefined} />
         )}

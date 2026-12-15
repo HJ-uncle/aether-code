@@ -40,7 +40,7 @@
 .work-session-artifacts .work-change-review__actions button { min-height: var(--control-h); padding: 0 var(--space-2); border-radius: var(--radius); box-shadow: none; background: transparent; color: var(--fg-muted); }
 .work-session-artifacts .work-change-review__actions button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
 .work-session-artifacts .work-change-review__menu .action-menu__trigger { width: auto; gap: var(--space-1); }
-.work-session-artifacts__split { flex: 1; display: grid; grid-template-columns: clamp(208px, 29%, 264px) minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
+.work-session-artifacts__split { position: relative; flex: 1; display: flex; align-items: stretch; min-width: 0; min-height: 0; overflow: hidden; }
 .work-session-artifacts__navigation { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid var(--border); background: var(--bg-sidebar); }
 .work-session-artifacts__navigation-head { flex: 0 0 auto; display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-2) var(--space-1); }
 .work-session-artifacts__tree { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 0 var(--space-1) var(--space-2); }
@@ -121,8 +121,9 @@
   .work-session-artifacts__identity { gap: var(--space-1); }
 }
 @container (max-width: 560px) {
-  .work-session-artifacts__split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .work-session-artifacts__navigation { max-height: 196px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .work-session-artifacts__split { flex-direction: column; }
+  .work-session-artifacts__split > .work-session-artifacts__navigation { flex: 0 0 auto; width: 100%; max-height: 196px; border-right: 0; border-bottom: 1px solid var(--border); }
+  .work-session-artifacts__split > .work-files-workspace__divider-wrap { display: none; }
   .work-session-artifacts__tree { flex: 0 1 auto; max-height: 144px; }
   .work-session-artifacts__navigation-head { padding: var(--space-2); }
   .work-session-artifacts__toolbar { gap: var(--space-1); padding-inline: var(--space-2); }

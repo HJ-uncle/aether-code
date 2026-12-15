@@ -1,9 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@renderer/ui/icons'
 import { toast } from '@renderer/core/toast'
 import {
   buildSandboxedHtmlSrcDoc,
+  extractDeclaredPreviewHeight,
+  extractDeclaredSvgHeight,
   isHtmlPreviewComplete,
   sanitizeSvgMarkup,
   type InlinePreviewKind,
@@ -45,8 +47,17 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const [showSource, setShowSource] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [copied, setCopied] = useState(false)
+  const previewId = useId()
   const [dark, setDark] = useState(isDarkAppearance)
   const [iframeHeight, setIframeHeight] = useState<number | null>(null)
+  const declaredHeight = useMemo(
+    () => (kind === 'html' ? extractDeclaredPreviewHeight(code) : null),
+    [kind, code]
+  )
+  const declaredSvgHeight = useMemo(
+    () => (kind === 'svg' ? extractDeclaredSvgHeight(code) : null),
+    [kind, code]
+  )
 
   // Fullscreen pan/zoom state for SVG
   const [zoom, setZoom] = useState(1)
@@ -61,17 +72,18 @@ const InlineCodePreview = memo(function InlineCodePreview({
   }, [kind])
 
   useEffect(() => {
-    if (kind !== 'html') return
+    if (kind !== 'html' || declaredHeight !== null) return
     const onMessage = (event: MessageEvent): void => {
-      const data = event.data as { type?: string; height?: number } | null
+      const data = event.data as { type?: string; id?: string; height?: number } | null
       if (!data || data.type !== 'aether:inline-preview-height') return
+      if (data.id && data.id !== previewId) return
       const height = Number(data.height)
       if (!Number.isFinite(height) || height <= 0) return
-      setIframeHeight(Math.max(120, Math.min(1600, Math.ceil(height))))
+      setIframeHeight(Math.max(120, Math.min(480, Math.ceil(height))))
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [kind])
+  }, [kind, declaredHeight, previewId])
 
   useEffect(() => {
     if (!fullscreen) return
@@ -90,9 +102,10 @@ const InlineCodePreview = memo(function InlineCodePreview({
   )
 
   const htmlSrcDoc = useMemo(
-    () => (kind === 'html' && htmlReady ? buildSandboxedHtmlSrcDoc(code, dark) : ''),
-    [kind, htmlReady, code, dark]
+    () => (kind === 'html' && htmlReady ? buildSandboxedHtmlSrcDoc(code, dark, previewId) : ''),
+    [kind, htmlReady, code, dark, previewId]
   )
+  const effectiveIframeHeight = declaredHeight ?? iframeHeight
 
   const handleCopy = useCallback((): void => {
     void navigator.clipboard.writeText(code).then(() => {
@@ -194,6 +207,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
             <div
               className="inline-preview__svg"
               title="双击全屏查看"
+              style={declaredSvgHeight ? ({ '--inline-svg-max-height': `${declaredSvgHeight}px` } as CSSProperties) : undefined}
               onDoubleClick={openFullscreen}
               dangerouslySetInnerHTML={{ __html: sanitizedSvg }}
             />
@@ -208,7 +222,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
             title="HTML 内联预览"
             sandbox="allow-scripts"
             srcDoc={htmlSrcDoc}
-            style={iframeHeight ? { height: `${iframeHeight}px` } : undefined}
+            style={effectiveIframeHeight ? { height: `${effectiveIframeHeight}px` } : undefined}
           />
         ) : (
           <div className="inline-preview__skeleton">页面生成中…</div>

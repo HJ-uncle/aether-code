@@ -34,7 +34,7 @@ export function useSessionSourceFile(source: ChatAttachment, sessionId?: string,
         throw reason
       })
       : root ? readFile(resolveChatPath(source.path, root)?.filePath ?? source.path)
-        : Promise.reject(new Error('资料没有关联任务，请重新选择任务'))
+        : Promise.reject(new Error('附件没有关联任务，请重新选择任务'))
     void request.then(file => {
       if (active && epoch === getEngineSource()) setState({ key, file })
     }).catch((reason: unknown) => {

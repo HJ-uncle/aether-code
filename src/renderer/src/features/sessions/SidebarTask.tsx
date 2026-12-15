@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState, type CSSProperties, type JSX } from 
 import { ContextMenu } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { useExtensionMenuItems } from '../extensions'
 import { extensionIcon } from '@renderer/app/navigation'
 import type { SessionTask } from './state'
@@ -12,8 +13,18 @@ import './sidebar-task.css'
 
 export const SESSION_WORKSPACE_DRAG_MIME = 'application/x-aether-session-workspace'
 
-export const SidebarTask = memo(function SidebarTask({ task, controller, selected, onOpen, forkIndex, onDragStart, onDragEnd }: {
+function SessionRunTime({ startedAt }: { startedAt: Date }): JSX.Element {
+  const minutes = Math.max(0, Math.floor((Date.now() - startedAt.getTime()) / 60_000))
+  const label = minutes === 0 ? '刚刚'
+    : minutes < 60 ? `${minutes} 分钟前`
+    : minutes < 1440 ? `${Math.floor(minutes / 60)} 小时前`
+    : `${Math.floor(minutes / 1440)} 天前`
+  return <time dateTime={startedAt.toISOString()} title={startedAt.toLocaleString()}>{label}</time>
+}
+
+export const SidebarTask = memo(function SidebarTask({ task, controller, selected, onOpen, forkIndex, onDragStart, onDragEnd, projectName }: {
   task: SessionTask
+  projectName?: string
   controller: SessionTaskActionController
   selected: boolean
   onOpen: (id: string, reveal?: MessageRevealTarget) => void
@@ -24,12 +35,33 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
   const [menuPosition, setMenuPosition] = useState<{ id: number; x: number; y: number } | null>(null)
   const [overflowPx, setOverflowPx] = useState(0)
   const menuSequence = useRef(0)
-  const taskButtonRef = useRef<HTMLButtonElement>(null)
   const titleRef = useRef<HTMLSpanElement>(null)
   const hoverMeasureFrame = useRef<number | null>(null)
+  const hoveringRef = useRef(false)
+  const measureTitleOverflow = (): number => {
+    const element = titleRef.current
+    if (!element) return 0
+    const diff = element.scrollWidth - element.clientWidth
+    return diff > 2 ? Math.ceil(diff) : 0
+  }
   useEffect(() => () => {
     if (hoverMeasureFrame.current !== null) cancelAnimationFrame(hoverMeasureFrame.current)
   }, [])
+  // 常态下也测量标题溢出，使渐隐提示不依赖悬停；悬停时标题区会缩窄，
+  // 因此保留下面的悬停测量并在离开时恢复常态值。
+  useEffect(() => {
+    const element = titleRef.current
+    if (!element) return
+    const measure = (): void => {
+      if (hoveringRef.current) return
+      setOverflowPx(measureTitleOverflow())
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [task.title])
   const { items, dialogs, busy } = useSessionTaskActions(task, controller, { forkIndex, onOpenTask: onOpen })
   const pluginItems = useExtensionMenuItems('session.context', { sessionId: task.id, workspacePath: task.workspacePath, engineReady: controller.ready })
   const status = sessionSidebarStatus(task, controller.ready, busy === 'stop')
@@ -45,34 +77,57 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
   const label = SESSION_TASK_COLORS.find(item => item.color === task.labelColor)?.label
   const forkParent = forkIndex ? resolveForkParent(task, forkIndex) : null
   const forkChildren = forkIndex ? getForkChildren(task.id, forkIndex) : []
-  const description = [task.title, showStatus && statusLabel, task.pinned && '已置顶', label && `${label}标记`].filter(Boolean).join(' · ')
-  const forkTooltip = [
-    forkParent ? `分支自：${forkParent.parentTitle}${forkParent.parentTask ? '' : '（已删除）'}` : null,
-    forkChildren.length ? `包含 ${forkChildren.length} 个分支` : null
-  ].filter(Boolean).join(' · ')
-  const fullTitle = forkTooltip ? `${description}\n${forkTooltip}` : description
+  const metadata = [task.pinned && '已置顶', label && `${label}标记`].filter(Boolean).join(' · ')
+  const description = [task.title, showStatus && statusLabel, metadata].filter(Boolean).join(' · ')
+  // The live timer may use a local fallback; the detail only shows engine-confirmed time.
+  const startedAt = task.activity?.startedAt ? new Date(task.activity.startedAt) : undefined
+  const sessionOrigin = forkParent
+    ? `分支自：${forkParent.parentTitle}${forkParent.parentTask ? '' : '（已删除）'}`
+    : task.origin?.kind === 'automation' ? '由自动化任务创建' : undefined
+  const detailMeta = [metadata, forkChildren.length ? `包含 ${forkChildren.length} 个分支` : null]
+    .filter(Boolean).join('\n')
+  const { triggerProps, tooltip } = useHoverDetail({
+    enabled: !menuPosition,
+    label: '会话详情',
+    placement: 'side',
+    sideAnchor: '.work-sidebar',
+    panelClassName: 'work-sidebar__task-detail',
+    content: <>
+      <div className="work-sidebar__task-detail-title">{task.title}</div>
+      <dl className="work-sidebar__task-detail-fields">
+        <dt>所属项目</dt><dd>{projectName ?? '独立会话'}</dd>
+        <dt>最近运行</dt><dd>{startedAt ? <SessionRunTime startedAt={startedAt} />
+          : task.status === 'draft' && !task.activity ? '尚未运行' : '暂无运行时间'}</dd>
+        {sessionOrigin && <><dt>会话来源</dt><dd>{sessionOrigin}</dd></>}
+      </dl>
+      {detailMeta ? <div className="work-sidebar__task-detail-meta">{detailMeta}</div> : null}
+    </>
+  })
   return <div className={`work-sidebar__task-row${task.archived ? ' work-sidebar__archived-row' : ''}`} data-task-id={task.id}
     data-selected={selected || undefined} data-unread={unread || undefined} data-pinned={task.pinned || undefined}
     data-fork-origin={task.forkedFrom?.sourceSessionId || undefined}
     data-fork-count={forkChildren.length || undefined}
     data-menu-open={Boolean(menuPosition) || undefined}
     onMouseEnter={() => {
+      hoveringRef.current = true
       if (hoverMeasureFrame.current !== null) cancelAnimationFrame(hoverMeasureFrame.current)
       // 等 hover 缩窄标题区后再测真实溢出宽度，避免短标题误触发滚动。
       hoverMeasureFrame.current = requestAnimationFrame(() => {
         hoverMeasureFrame.current = null
-        const element = titleRef.current
-        if (!element) return
-        const diff = element.scrollWidth - element.clientWidth
-        setOverflowPx(diff > 2 ? Math.ceil(diff) : 0)
+        setOverflowPx(measureTitleOverflow())
       })
     }}
     onMouseLeave={() => {
+      hoveringRef.current = false
       if (hoverMeasureFrame.current !== null) {
         cancelAnimationFrame(hoverMeasureFrame.current)
         hoverMeasureFrame.current = null
       }
-      setOverflowPx(0)
+      // 离开后标题区恢复原宽，重新测量常态溢出而不是直接清零。
+      hoverMeasureFrame.current = requestAnimationFrame(() => {
+        hoverMeasureFrame.current = null
+        setOverflowPx(measureTitleOverflow())
+      })
     }}
     onContextMenu={event => {
       // Portaled menu events still bubble through React; only the actual task
@@ -91,7 +146,7 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
         setMenuPosition({ id: ++menuSequence.current, x: rect.left, y: rect.bottom + 4 })
       }
     }}>
-    <button ref={taskButtonRef} type="button" className="work-sidebar__task" title={fullTitle} aria-label={description}
+    <button {...triggerProps} type="button" className="work-sidebar__task" aria-label={description}
       aria-haspopup="menu" aria-expanded={Boolean(menuPosition)} aria-keyshortcuts="Shift+F10"
       draggable={Boolean(onDragStart)}
       onDragStart={event => {
@@ -102,8 +157,10 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
       }}
       onDragEnd={() => onDragEnd?.()}
       aria-current={selected ? 'true' : undefined} onClick={() => onOpen(task.id)}>
-      {label ? <i className="work-task-label-dot" data-label-color={task.labelColor} aria-hidden="true" /> : null}
-      {forkParent ? <Icon name="source-branch" size={12} className="work-sidebar__task-fork-icon" aria-hidden="true" /> : null}
+      {label || forkParent ? <span className="work-sidebar__task-markers" aria-hidden="true">
+        {label ? <i className="work-task-label-dot" data-label-color={task.labelColor} /> : null}
+        {forkParent ? <Icon name="source-branch" size={12} className="work-sidebar__task-fork-icon" /> : null}
+      </span> : null}
       <span
         ref={titleRef}
         className="work-sidebar__task-title"
@@ -132,8 +189,9 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
         <Icon name={task.pinned ? 'pin' : 'pin-outline'} size={15} className="work-sidebar__pin-icon" />
       </button>
     </div>
-    {menuPosition ? <ContextMenu key={menuPosition.id} x={menuPosition.x} y={menuPosition.y} anchor={taskButtonRef.current}
+    {menuPosition ? <ContextMenu key={menuPosition.id} x={menuPosition.x} y={menuPosition.y} anchor={triggerProps.ref.current}
       items={[...items, ...pluginItems.map((item, index) => ({ ...item, separatorBefore: index === 0, icon: item.icon ? <Icon name={extensionIcon(item.icon)} size={14} /> : undefined }))]} onClose={() => setMenuPosition(current => current?.id === menuPosition.id ? null : current)} /> : null}
+    {tooltip}
     {dialogs}
   </div>
 })

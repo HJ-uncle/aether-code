@@ -14,6 +14,7 @@ export const PRODUCT_SURFACE_GROUPS = [
     files: [
       'frontend/src/renderer/src/app/navigation.tsx',
       'frontend/src/renderer/src/features/projects/project-preferences.ts',
+      'frontend/src/renderer/src/core/engine/conversation-search-contract.ts',
       'frontend/src/renderer/src/app/register-builtins.ts',
       'frontend/src/renderer/src/features/workspace/workspace-tabs.ts',
       'frontend/src/renderer/src/features/workspace/workspace-menu-contract.ts',

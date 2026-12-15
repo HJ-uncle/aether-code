@@ -26,6 +26,7 @@ export interface SessionTaskActivity {
   version: number
   status: RootRunStatus
   updatedAt: number
+  startedAt?: number
   pendingAsk: number
   pendingPermission: number
   /** Auto-resuming source-guard waits; absent on legacy persisted rows means 0. */

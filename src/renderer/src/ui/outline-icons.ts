@@ -48,6 +48,7 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   'account-outline': user,
   chat: 'M21 11c0 4.4-4 8-9 8-1.2 0-2.3-.2-3.3-.6-1.5 1.2-3.4 1.9-5.2 2 .8-1.2 1.3-2.6 1.4-4.1A7.4 7.4 0 0 1 3 11c0-4.4 4-8 9-8s9 3.6 9 8ZM7.5 9h9m-9 4h6',
   'chat-outline': 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z',
+  'chat-plus': 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5ZM12 8.5v6M9 11.5h6',
   'open-in-new': 'M14 3h7v7m0-7L10 14M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5',
   palette: `M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.5-3.3 2 2 0 0 1 1.5-3.3h2a4 4 0 0 0 4-4C22 6 17 3 12 3ZM7 9h.01M11 6h.01M16 7h.01M7 14h.01`,
   graph: `${circle(6, 5, 2)}${circle(18, 5, 2)}${circle(6, 19, 2)}${circle(18, 19, 2)}M8 5h8M6 7v10m12-10v10M8 19h8M8 7l8 10`,
@@ -146,4 +147,6 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   'grip-vertical': `${circle(9, 6, 1)}${circle(15, 6, 1)}${circle(9, 12, 1)}${circle(15, 12, 1)}${circle(9, 18, 1)}${circle(15, 18, 1)}`,
   engine: 'M6 6h12v12H6V6Zm3 3h6v6H9V9ZM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3',
   'alert-circle': `${circle(12, 12, 9)}M12 7v6m0 4h.01`,
+  sun: `${circle(12, 12, 4)}M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41`,
+  moon: 'M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11Z',
 }

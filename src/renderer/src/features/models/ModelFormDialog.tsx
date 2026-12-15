@@ -106,6 +106,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
   const audioModel = kind === 'audio'
   const responses = imageModel && form.imageHostModel !== null
   const images = imageModel && !responses
+  const allowsHeaders = chatModel || images
   const usesHeaders = form.headersOnly || form.requestHeaders.length > 0 || Boolean(credentialModel?.extraHeaderNames?.length)
   const hostProblem = responses ? imageHostProblem(form.modelId.trim(), form.imageHostModel,
     models.filter(row => row.provider === form.provider && row.baseUrl.replace(/\/+$/, '') === form.baseUrl.trim().replace(/\/+$/, ''))) : null
@@ -170,7 +171,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
     setForm(prev => {
       const draft = { ...prev, ...next }
       const nextKind = modelKindOf(draft)
-      if (nextKind !== 'image' || draft.imageHostModel !== null) draft.headersOnly = false
+      if (nextKind !== 'chat' && (nextKind !== 'image' || draft.imageHostModel !== null)) draft.headersOnly = false
       if (next.videoOperation && next.videoOperation !== prev.videoOperation && nextKind === 'video') {
         if (!isEdit) {
           const prevIsDefault = !prev.modelId.trim() || DEFAULT_MODEL_IDS_BY_KIND.has(prev.modelId.trim())
@@ -194,8 +195,9 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
         const allowedForKind = currentMeta && (!currentMeta.kinds || currentMeta.kinds.includes(nextKind))
         const suggestedUrl = currentMeta?.baseUrl ?? ''
         const modelIdIsDefault = !draft.modelId.trim() || DEFAULT_MODEL_IDS_BY_KIND.has(draft.modelId.trim())
-        if (!allowedForKind) {
-          const defaultProvider = nextKind === 'video' ? 'fal' : nextKind === 'audio' ? 'elevenlabs' : ''
+        const untouchedDefault = (!draft.baseUrl || draft.baseUrl === suggestedUrl) && modelIdIsDefault
+        if (!allowedForKind || (nextKind === 'audio' && untouchedDefault && draft.provider === 'openai')) {
+          const defaultProvider = nextKind === 'video' ? 'fal' : nextKind === 'audio' ? 'elevenlabs' : 'openai'
           const nextMeta = PROVIDERS.find(item => item.value === defaultProvider)
           return {
             ...draft,
@@ -204,6 +206,27 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
             ...(nextKind === 'video' && modelIdIsDefault ? { modelId: 'fal-ai/veo3.1/image-to-video' } : {}),
             ...(nextKind === 'audio' && modelIdIsDefault ? { modelId: 'eleven_multilingual_v2', audioProtocol: 'elevenlabs-tts' as AudioProtocol } : {}),
             ...((nextKind === 'chat' || nextKind === 'image') && DEFAULT_MODEL_IDS_BY_KIND.has(draft.modelId.trim()) ? { modelId: '' } : {})
+          }
+        }
+        if (nextKind === 'audio') {
+          const nextAudioProtocol: AudioProtocol =
+            draft.provider === 'fal'
+              ? 'fal-queue'
+              : draft.provider === 'openai'
+                ? 'openai-audio-transcription'
+                : 'elevenlabs-tts'
+          return {
+            ...draft,
+            audioProtocol: nextAudioProtocol,
+            ...(modelIdIsDefault
+              ? {
+                modelId: nextAudioProtocol === 'fal-queue'
+                  ? 'minimax/music-3'
+                  : nextAudioProtocol === 'openai-audio-transcription'
+                    ? 'whisper-1'
+                    : 'eleven_multilingual_v2'
+              }
+              : {})
           }
         }
         if ((nextKind === 'chat' || nextKind === 'image') && DEFAULT_MODEL_IDS_BY_KIND.has(draft.modelId.trim())) {
@@ -729,26 +752,50 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
               else if (value === 'openai' || value === 'anthropic') patch({ apiFormat: value, headersOnly: false })
             }}
           />
-        </SettingsRow> : chatModel ? <SettingsRow
-          label="API 格式"
-          description="默认按供应商和地址识别；第三方网关可手动指定，以所选格式为准"
-        >
-          <Select
-            className="sg__select-field"
-            panelClassName="model-form__popover"
-            ariaLabel="API 格式"
-            value={form.apiFormat}
-            disabled={saving}
-            options={[
-              { value: 'auto', label: '自动识别' },
-              { value: 'openai', label: 'OpenAI', description: 'Chat Completions 格式' },
-              { value: 'anthropic', label: 'Anthropic', description: 'Messages 格式' }
-            ]}
-            onChange={(value) => {
-              if (value === 'auto' || value === 'openai' || value === 'anthropic') patch({ apiFormat: value })
-            }}
-          />
-        </SettingsRow> : null}
+        </SettingsRow> : chatModel ? <>
+          <SettingsRow
+            label="API 格式"
+            description="默认按供应商和地址识别；第三方网关可手动指定，以所选格式为准"
+          >
+            <Select
+              className="sg__select-field"
+              panelClassName="model-form__popover"
+              ariaLabel="API 格式"
+              value={form.apiFormat}
+              disabled={saving}
+              options={[
+                { value: 'auto', label: '自动识别' },
+                { value: 'openai', label: 'OpenAI', description: 'Chat Completions 格式' },
+                { value: 'anthropic', label: 'Anthropic', description: 'Messages 格式' }
+              ]}
+              onChange={(value) => {
+                if (value === 'auto' || value === 'openai' || value === 'anthropic') patch({ apiFormat: value })
+              }}
+            />
+          </SettingsRow>
+          <SettingsRow
+            label="鉴权方式"
+            description={form.headersOnly
+              ? isEdit && editingModel?.apiKey ? '保存后将清除原有 API Key，不发送默认鉴权头，仅发送下方配置的自定义请求头。' : '不发送默认鉴权头，仅发送下方配置的自定义请求头。'
+              : '默认使用 API Key 鉴权；也可在下方按需添加自定义 HTTP 请求头。'}
+          >
+            <Select
+              className="sg__select-field"
+              panelClassName="model-form__popover"
+              ariaLabel="鉴权方式"
+              value={form.headersOnly ? 'headers' : 'api-key'}
+              disabled={saving}
+              options={[
+                { value: 'api-key', label: 'API Key' },
+                { value: 'headers', label: '仅自定义请求头' }
+              ]}
+              onChange={(value) => {
+                if (value === 'headers') patch({ headersOnly: true, apiKey: '' })
+                else if (value === 'api-key') patch({ headersOnly: false })
+              }}
+            />
+          </SettingsRow>
+        </> : null}
         {!form.headersOnly && <SettingsRow
           label="API Key"
           description={repairingCredential ? '原密钥无法使用。填写新的 API Key 后保存，即可继续使用这个模型。' : isEdit ? '仅在更换密钥时填写，留空表示不修改' : isCopy ? '留空则沿用原模型已保存的密钥；填写后以新密钥保存。' : undefined}
@@ -768,12 +815,12 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
             onKeyDown={submitOnEnter}
           />
         </SettingsRow>}
-        {(images || form.requestHeaders.length > 0) && <SettingsContent>
+        {(allowsHeaders || form.requestHeaders.length > 0) && <SettingsContent>
           <div className="model-form__headers" role="group" aria-label="自定义请求头">
-            <div className="field__hint">自定义请求头仅用于 Images API。已保存的值不会显示，留空将保留原值。</div>
+            <div className="field__hint">作为自定义 HTTP 请求头随请求一并发送给上游接口。已保存的值不会显示，留空将保留原值。</div>
             {form.requestHeaders.map((row, index) => (
               <div key={row.id} className="model-form__header">
-                <input className="field__input" aria-label={`请求头名称 ${index + 1}`} placeholder="例如 X-Project"
+                <input className="field__input" aria-label={`请求头名称 ${index + 1}`} placeholder="请求头名称"
                   value={row.name} readOnly={row.saved} disabled={saving} autoComplete="off" spellCheck={false}
                   onChange={event => patch({ requestHeaders: form.requestHeaders.map(item => item.id === row.id ? { ...item, name: event.target.value } : item) })}
                   onKeyDown={submitOnEnter} />
@@ -785,7 +832,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
                   onClick={() => patch({ requestHeaders: form.requestHeaders.filter(item => item.id !== row.id) })}>移除</button>
               </div>
             ))}
-            {images && <button type="button" className="btn btn--sm" disabled={saving || form.requestHeaders.length >= imageHeaderLimit}
+            {allowsHeaders && <button type="button" className="btn btn--sm" disabled={saving || form.requestHeaders.length >= imageHeaderLimit}
               onClick={() => patch({ requestHeaders: [...form.requestHeaders, { id: nextHeaderId.current++, name: '', value: '' }] })}>添加请求头</button>}
           </div>
         </SettingsContent>}

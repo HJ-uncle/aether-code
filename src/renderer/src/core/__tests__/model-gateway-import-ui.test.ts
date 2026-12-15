@@ -58,7 +58,7 @@ describe('网关导入本地校验', () => {
       expect(body.credentials[key]).toEqual({ ...(apiKey ? { apiKey } : {}), extraHeaders: { 'x-team': 'declared-fixture-value', 'x-workspace': 'preview-fixture-value' } })
       expect(JSON.stringify(body.document)).not.toMatch(/fixture-value|fixture-gateway-key/)
       expect(() => build(document, 'x-TEAM', apiKey)).toThrow('重复')
-      expect(() => build(document, 'Authorization', apiKey)).toThrow('不能')
+      expect(build(document, 'Authorization', apiKey).credentials[key].extraHeaders).toMatchObject({ authorization: 'preview-fixture-value' })
       expect(() => build({ ...document, gateways: [{ ...gateway, models: [image, { modelId: 'plain-chat' }] }] }, 'X-Workspace', apiKey)).toThrow('只能为 Images API')
     }
   })
@@ -158,11 +158,13 @@ describe('网关导入本地校验', () => {
     expect(() => buildModelGatewayImportRequest(insecure, {}, { 'work-gateway': ['Model-A'] })).toThrow('确认')
   })
 
-  test('禁止认证、转发和引擎请求头覆盖', () => {
+  test('允许声明标准鉴权与转发头，统一小写且仍拦截非法键名', () => {
     for (const name of ['Authorization', 'x-api-key', 'x-forwarded-for', 'x-aether-instance-token']) {
       const document = fixture(); document.gateways[0].auth.requiredHeaders = [name]
-      expect(() => parseModelGatewayDocument(document)).toThrow('不能在导入配置中覆盖')
+      expect(parseModelGatewayDocument(document).gateways[0].auth.requiredHeaders).toEqual([name.toLowerCase()])
     }
+    const invalid = fixture(); invalid.gateways[0].auth.requiredHeaders = ['bad name']
+    expect(() => parseModelGatewayDocument(invalid)).toThrow('请求头名称')
   })
 
   test('Codex config.toml 直接带出当前模型和已有凭据，不产生中转密钥文档', () => {

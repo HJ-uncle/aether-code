@@ -160,7 +160,7 @@ async function openList(): Promise<void> {
   else {
     await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()
     await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
-    await work().getByRole('tabpanel', { name: '工作区首页', exact: true }).getByRole('button', { name: /^子代理 / }).click()
+    await work().getByRole('tabpanel', { name: '首页', exact: true }).getByRole('button', { name: /^子代理 / }).click()
   }
   await expect(panel()).toBeVisible()
   if (await back().isVisible()) await back().click()

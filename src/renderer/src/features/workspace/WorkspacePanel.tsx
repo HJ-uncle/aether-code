@@ -491,8 +491,14 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
     const element = treeRef.current
     if (!element || index < 0) return
     const top = index * FILE_TREE_ROW_HEIGHT, bottom = top + FILE_TREE_ROW_HEIGHT
-    if (top < element.scrollTop) element.scrollTop = top
-    else if (bottom > element.scrollTop + element.clientHeight) element.scrollTop = bottom - element.clientHeight
+    const stickyHeight = element.parentElement?.querySelector('.explorer__sticky')?.getBoundingClientRect().height ?? 0
+    if (top < element.scrollTop + stickyHeight) {
+      element.scrollTop = Math.max(0, top - stickyHeight)
+      onScroll(element.scrollTop)
+    } else if (bottom > element.scrollTop + element.clientHeight) {
+      element.scrollTop = bottom - element.clientHeight
+      onScroll(element.scrollTop)
+    }
   }
 
   const activateRow = (path: string): void => {
@@ -541,7 +547,25 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
     } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
       event.preventDefault()
       const row = rows[index]
-      if (row.entry.isDirectory && ((event.key === 'ArrowRight') !== row.isExpanded)) toggleDirectory(row.entry.path)
+      if (row.entry.isDirectory && ((event.key === 'ArrowRight') !== row.isExpanded)) {
+        toggleDirectory(row.entry.path)
+      } else if (event.key === 'ArrowRight' && row.entry.isDirectory && row.isExpanded) {
+        const nextRow = rows[index + 1]
+        if (nextRow && nextRow.depth > row.depth) {
+          selectionAnchor.current = nextRow.entry.path
+          updateMemory({ cursorPath: nextRow.entry.path, selection: [nextRow.entry.path] })
+          revealRow(nextRow.entry.path)
+        }
+      } else if (event.key === 'ArrowLeft') {
+        for (let i = index - 1; i >= 0; i--) {
+          if (rows[i].depth < row.depth) {
+            selectionAnchor.current = rows[i].entry.path
+            updateMemory({ cursorPath: rows[i].entry.path, selection: [rows[i].entry.path] })
+            revealRow(rows[i].entry.path)
+            break
+          }
+        }
+      }
     } else if (event.key === 'Home' || event.key === 'End') {
       event.preventDefault()
       const row = rows[event.key === 'Home' ? 0 : rows.length - 1]

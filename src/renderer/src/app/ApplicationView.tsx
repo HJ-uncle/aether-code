@@ -1,4 +1,4 @@
-import { type JSX, useLayoutEffect, useEffect, useState, useRef, useCallback, useMemo, type CSSProperties } from 'react'
+import { Fragment, type JSX, useLayoutEffect, useEffect, useState, useRef, useCallback, useMemo, type CSSProperties } from 'react'
 import type { EngineFileChange } from '@shared/ipc'
 import type { CronAutomationRun } from '@shared/automation'
 import type { ChatRecoverySnapshot } from '@renderer/core/engine/chat-recovery'
@@ -38,6 +38,8 @@ import { registerBrowserMenuNavigation } from '../features/browser/browser-menu'
 import './application.css'
 import '../features/conversation/shared/apple-chat-panels.css'
 import { useSessionResources, sessionResourceBrowserTabs, selectSessionResource, openPickedSessionFileResource, type WorkspaceFileSelection } from '../features/workspace/resource-store'
+import { confirmUnsavedPreviewChanges } from '../features/workspace/unsaved-preview-guard'
+import { UnsavedPreviewDialog } from '../features/workspace/UnsavedPreviewDialog'
 import { Home } from '../features/sessions/Home'
 import { TaskStatus as TaskStatus } from '../features/sessions/TaskStatus'
 import { currentAppearance } from '@renderer/core/theme/palette'
@@ -61,7 +63,7 @@ import { CanvasSessionProvider } from '../features/canvas/CanvasSessionProvider'
 import { workspaceSurfaceTabs } from '../features/workspace/workspace-tabs'
 import { useWorkspaceTabs } from '../features/workspace/useWorkspaceTabs'
 import { useSyncExternalStore, Suspense } from 'react'
-import { AgentManager, PluginManager, AutomationsView, EngineMonitorView, Projects } from './pages'
+import { AgentManager, PluginManager, AutomationsView, EngineMonitorView, Projects, SkillsPage, McpPage } from './pages'
 import { ExtensionPage, useExtensionContributions, getExtensionNavigationRequest, subscribeExtensionNavigation, getExtensionHostSnapshot, subscribeExtensionHost, publishExtensionEvent } from '@renderer/features/extensions'
 import { isExtensionDestination, extensionIcon } from './navigation'
 import { usePublishServiceTrayContext } from '@renderer/features/services/tray-context'
@@ -441,15 +443,22 @@ export function ApplicationView({ renderSettings }: {
   const openTask = useCallback((id: string, reveal?: MessageRevealTarget): void => {
     const requested = getExtensionNavigationRequest()
     if (requested) consumedExtensionRequest.current = `${requested.source}:${requested.revision}`
-    switchingExtensionRequest.current = ''
-    setExtensionTarget(null)
-    setBranchMenu(null)
-    const hasReveal = Boolean(reveal && (reveal.assistantMessageId || reveal.runId || reveal.turnId))
-    setMessageReveal(hasReveal ? { taskId: id, ...reveal, revision: ++messageRevealRevision.current } : null)
-    controller.selectTask(id)
-    setNavigationOpen(false)
-    set({ page: 'home', pane: 'conversation' })
-  }, [set, controller.selectTask])
+    const applySwitch = (): void => {
+      switchingExtensionRequest.current = ''
+      setExtensionTarget(null)
+      setBranchMenu(null)
+      const hasReveal = Boolean(reveal && (reveal.assistantMessageId || reveal.runId || reveal.turnId))
+      setMessageReveal(hasReveal ? { taskId: id, ...reveal, revision: ++messageRevealRevision.current } : null)
+      controller.selectTask(id)
+      setNavigationOpen(false)
+      set({ page: 'home', pane: 'conversation' })
+    }
+    if (id !== controller.activeTask?.id) {
+      void confirmUnsavedPreviewChanges('switch-session').then(proceed => { if (proceed) applySwitch() })
+      return
+    }
+    applySwitch()
+  }, [set, controller.selectTask, controller.activeTask?.id])
   useLayoutEffect(() => {
     const request = controller.draftFocusRequest
     if (request && request.source === getEngineStorageKey() && request.taskId === (controller.activeTask?.id ?? null))
@@ -668,14 +677,14 @@ export function ApplicationView({ renderSettings }: {
     const titles: Record<string, string> = {
       'aether.workspace.openLocal': '打开本机文件（只读预览）…',
       'aether.workspace.reveal': '显示工作区',
-      'aether.workspace.home': '工作区首页',
+      'aether.workspace.home': '首页',
       'aether.workspace.toggle': '显示 / 收起当前任务工作区',
       'aether.workspace.conversation': '协作对话',
-      'aether.workspace.files': '文件树',
+      'aether.workspace.files': '文件',
       'aether.workspace.canvas': 'AI 画布',
-      'aether.workspace.deliverables': '交付成果',
+      'aether.workspace.deliverables': '成果',
       'aether.workspace.changes': '文件改动',
-      'aether.workspace.sources': '资料',
+      'aether.workspace.sources': '附件',
       'aether.workspace.subagents': '子代理',
       'aether.git.open': '打开源代码管理',
       'aether.agents.new': '新建 Agent…',
@@ -1085,22 +1094,24 @@ export function ApplicationView({ renderSettings }: {
           <span>新任务</span>
         </button>
         <nav className="work-navigation">
-          {[...NAVIGATION.map(item => ({ ...item, key: item.id })), ...extensions.navigation.flatMap(item => isExtensionDestination(item.page) ? [{ id: item.page, label: item.title, icon: extensionIcon(item.icon), key: item.id }] : [])].map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className="work-navigation__item"
-              aria-current={view.page === item.id ? 'page' : undefined}
-              title={item.label}
-              onClick={() => navigate(item.id)}
-            >
-              <Icon name={item.icon} size={18} />
-              <span>{item.label}</span>
-              {item.id === 'home' && (waiting > 0 || runningCount > 0) && <b className="work-count"
-                title={waiting ? `${waiting} 个任务等待处理` : `${runningCount} 个任务运行中`}
-                aria-label={waiting ? `${waiting} 个任务等待处理` : `${runningCount} 个任务运行中`}
-                data-waiting={waiting > 0 || undefined}>{waiting || runningCount}</b>}
-            </button>
+          {[...NAVIGATION.filter(item => item.group !== 'system').map(item => ({ ...item, key: item.id })), ...extensions.navigation.flatMap(item => isExtensionDestination(item.page) ? [{ id: item.page, label: item.title, icon: extensionIcon(item.icon), key: item.id, group: 'capabilities' as const }] : [])].map((item, index, list) => (
+            <Fragment key={item.key}>
+              {index > 0 && item.group !== list[index - 1]?.group ? <div className="work-navigation__divider" role="separator" /> : null}
+              <button
+                type="button"
+                className="work-navigation__item"
+                aria-current={view.page === item.id ? 'page' : undefined}
+                title={item.label}
+                onClick={() => navigate(item.id)}
+              >
+                <Icon name={item.icon} size={18} />
+                <span>{item.label}</span>
+                {item.id === 'home' && (waiting > 0 || runningCount > 0) && <b className="work-count"
+                  title={waiting ? `${waiting} 个任务等待处理` : `${runningCount} 个任务运行中`}
+                  aria-label={waiting ? `${waiting} 个任务等待处理` : `${runningCount} 个任务运行中`}
+                  data-waiting={waiting > 0 || undefined}>{waiting || runningCount}</b>}
+              </button>
+            </Fragment>
           ))}
         </nav>
         <SidebarHistory key={browserSource} tasks={controller.tasks} controller={controller}
@@ -1110,6 +1121,20 @@ export function ApplicationView({ renderSettings }: {
           onMoveTask={controller.moveTaskWorkspace}
           projectPreferencesKey={sessionStorageKey('aether.work.projects.v1', getEngineStorageKey())} />
         <div className="work-sidebar__bottom">
+          {/* 引擎监控属于低频诊断入口，固定在底部与设置同区，不占主导航列表。 */}
+          {NAVIGATION.filter(item => item.group === 'system').map(item => (
+            <button
+              key={item.id}
+              type="button"
+              className="work-navigation__item"
+              aria-current={view.page === item.id ? 'page' : undefined}
+              title={item.label}
+              onClick={() => navigate(item.id)}
+            >
+              <Icon name={item.icon} size={18} />
+              <span>{item.label}</span>
+            </button>
+          ))}
           <button
             type="button"
             className="work-navigation__item"
@@ -1394,7 +1419,7 @@ export function ApplicationView({ renderSettings }: {
         ) : view.page === 'monitor' ? (
           <EngineMonitorView tasks={controller.tasks} />
         ) : view.page === 'plugins' ? (
-          <div className="work-page"><PluginManager menuRequest={pluginMenuRequest?.kind} requestRevision={pluginMenuRequest?.revision} key={getEngineSource()} ready={controller.ready} onCreateWithAI={() => {
+          <div className="work-page work-page--capability"><PluginManager menuRequest={pluginMenuRequest?.kind} requestRevision={pluginMenuRequest?.revision} key={getEngineSource()} ready={controller.ready} onCreateWithAI={() => {
             controller.preparePluginTask()
             set({ page: 'home', pane: 'conversation', workspace: false })
           }} /></div>
@@ -1413,8 +1438,12 @@ export function ApplicationView({ renderSettings }: {
               if (controller.setAgent(agent?.id ?? '')) navigate('home')
             }}
           /></div></div>
+        ) : view.page === 'skills' ? (
+          <div className="work-page work-page--capability"><SkillsPage returnToTask={Boolean(task)} onClose={() => set({ page: 'home' })} /></div>
+        ) : view.page === 'mcp' ? (
+          <div className="work-page work-page--capability"><McpPage returnToTask={Boolean(task)} onClose={() => set({ page: 'home' })} /></div>
         ) : (
-          <div className="work-page">
+          <div className="work-page work-page--capability">
             <div className="work-page__inner">
               <SectionHeading title="自动化" description="让重复工作按计划执行。" />
               <AutomationsView newRequest={automationNewRequest} ready={controller.ready} sessions={controller.tasks} currentSessionId={controller.activeTask?.id}
@@ -1431,6 +1460,7 @@ export function ApplicationView({ renderSettings }: {
     </ToolImageGalleryProvider></ImageConversationProvider>
     {renderSettings(controller)}
     {menuDialogsHost}
+    <UnsavedPreviewDialog />
     {workspaceDialog?.scope === workspaceOpenScope && controller.ready && <WorkspacePathDialog
       key={workspaceDialog.id} action="打开新工作区" history={controller.workspaceHistory}
       onConfirm={path => confirmWorkspaceOpen(workspaceDialog, path)} onClose={() => {

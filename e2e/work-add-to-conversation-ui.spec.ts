@@ -252,13 +252,13 @@ const tree = (): Locator => work().getByRole('region', { name: '工作区文件'
 const exactRow = (relative: string, owner = taskA): Locator => tree().locator(`[role="treeitem"][data-path="${roots.get(owner)}${relative ? '/' + relative : ''}"]`)
 const codePreview = (): Locator => work().getByRole('region', { name: 'demo.ts 代码预览', exact: true })
 async function openWorkspace(): Promise<void> {
-  const tab = work().getByRole('tab', { name: '工作区', exact: true })
+  const tab = work().getByRole('tab', { name: '文件', exact: true })
   if (await tab.isVisible()) await tab.click()
   else {
     await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click()
     // The activity card omits the selected destination even while its pane is collapsed.
     await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
-    await work().getByRole('tabpanel', { name: '工作区首页', exact: true }).getByRole('button', { name: '工作区 打开工作区', exact: true }).click()
+    await work().getByRole('tabpanel', { name: '首页', exact: true }).getByRole('button', { name: '文件 打开文件', exact: true }).click()
   }
   await expect(tree()).toBeVisible()
   await expect(exactRow('demo.ts')).toBeVisible()
@@ -591,7 +591,7 @@ test.describe.serial('Work 资源添加到对话', () => {
         await page.getByRole('menu', { name: '更多工作区', exact: true }).getByRole('menuitem', { name: '新建首页标签', exact: true }).click()
       }
       await openHome()
-      const home = work().getByRole('tabpanel', { name: '工作区首页', exact: true })
+      const home = work().getByRole('tabpanel', { name: '首页', exact: true })
       const input = home.getByRole('textbox', { name: '搜索文件或输入网址', exact: true })
       await input.fill(localHTML.replace(/\\/g, '/'))
       await input.press('Enter')

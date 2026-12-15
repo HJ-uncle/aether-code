@@ -96,7 +96,10 @@ async function startLocal(saved: AppSettings, snapshot: EngineSnapshot, signal: 
     sameRemoteService(saved.remoteBaseUrl, snapshot.baseUrl) ? { url: snapshot.baseUrl, root: engineHost.remoteWorkspaceRoot } : null
   let disconnected = false
   try {
-    if (snapshot.phase !== 'idle') await engineHost.stop()
+    // When the previous stop failed (e.g. forced-unverified), snapshot.phase is 'error'
+    // and host.stopping holds the rejected promise. Skip calling stop() again so start()
+    // can verify the old process actually closed and recover instead of deadlocking.
+    if (snapshot.phase !== 'idle' && snapshot.phase !== 'error') await engineHost.stop()
     disconnected = true
     signal.throwIfAborted()
     const next = await engineHost.start('embedded', '', '', false, undefined, signal)

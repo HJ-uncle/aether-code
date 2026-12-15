@@ -331,9 +331,9 @@ async function sendRound(round: LifecycleRound): Promise<void> {
   evidence(`round-${round.ordinal}.json`, { disk: diskState(), run, result, changes, modelRequests: provider.requests })
 }
 async function openWorkspaceTree(): Promise<Locator> {
-  const tab = pane().getByRole('tab', { name: '工作区', exact: true })
+  const tab = pane().getByRole('tab', { name: '文件', exact: true })
   if (await tab.isVisible()) await tab.click()
-  else { await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click(); await page.getByRole('menuitem', { name: '工作区', exact: true }).click() }
+  else { await work().locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true }).click(); await page.getByRole('menuitem', { name: '文件', exact: true }).click() }
   const tree = pane().getByRole('region', { name: '工作区文件', exact: true })
   await expect(tree).toBeVisible()
   return tree
