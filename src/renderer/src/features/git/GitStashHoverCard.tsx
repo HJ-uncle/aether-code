@@ -140,7 +140,7 @@ export function GitStashHoverCard({
           ) : null}
           {stash.date ? (
             <span className="git-stashcard__meta-item" title={fullDate(stash.date)}>
-              <Icon name="restart" size={16} />
+              <Icon name="clock-outline" size={16} />
               {relativeTime(stash.date)}
             </span>
           ) : null}

@@ -7,6 +7,7 @@ import { Select } from '@renderer/ui/Select'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { SessionArtifacts, type SessionArtifactsProps } from './SessionArtifacts'
 import { FinalResult } from './FinalResult'
+import { RevertNotice } from './RevertNotice'
 import { FinalDeliverables } from './FinalDeliverables'
 import { MediaAssetPlayer } from './MediaAssetPlayer'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
@@ -120,6 +121,7 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
   if (!hasAnyFinalOutput) {
     return <section className="work-artifacts-workspace work-artifacts-workspace--changes-fallback"
       aria-label="本会话成果" data-final-result-session={sessionId} data-final-result-fallback="changes">
+      <RevertNotice sessionId={sessionId} />
       <SessionArtifacts {...props} />
     </section>
   }
@@ -142,6 +144,7 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
       <header className="work-artifacts-workspace__toolbar">
         {viewTabs}
       </header>
+      <RevertNotice sessionId={sessionId} />
       <SessionArtifacts {...props} />
     </section>
   }
@@ -152,6 +155,7 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
         {viewTabs}
         <span>{mediaAssets.length} 项音视频成果</span>
       </header>
+      <RevertNotice sessionId={sessionId} />
       <div className="work-artifacts-workspace__media-list">
         {mediaAssets.map(asset => {
           const mediaResult = archivedMediaResult(asset)
@@ -187,6 +191,7 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
         </button>
       )}
     </header>
+    <RevertNotice sessionId={sessionId} />
     {viewMediaDeliverables && mediaAssets.length > 0 ? (
       <div className="work-artifacts-workspace__media-list">
         {mediaAssets.map(asset => {

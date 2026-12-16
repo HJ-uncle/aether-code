@@ -38,6 +38,7 @@ import type {
 import { classifyGitError } from '@shared/git-error-state'
 import { documentKey, openFile } from '@renderer/core/editor/editor-store'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
+import { FILE_TREE_ROW_HEIGHT } from '@renderer/features/explorer/FileTreeRow'
 import { openGitDiff } from './git-diff-navigation'
 import { startCloneFlow, useGitCloneFlow } from '@renderer/core/git/git-clone-flow'
 import {
@@ -68,11 +69,18 @@ import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { MotionPresence, useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { Select } from '@renderer/ui/Select'
 import { Icon, type IconName } from '@renderer/ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { GitBranchBar } from './GitBranchBar'
 import { GitChangeRow } from './GitChangeRow'
 import { GitVirtualList } from './GitVirtualList'
-import { GitChangeTreeNode, type GitChangeTreeNodeData } from './GitChangeTreeNode'
+import { GitChangeTreeRow } from './GitChangeTreeNode'
+import {
+  buildGitChangeTree,
+  collectGitChangeTreeDirKeys,
+  flattenGitChangeTree,
+  type GitChangeTreeFlatRow
+} from '@renderer/core/git/git-change-tree'
 import { GitCommitBar } from './GitCommitBar'
 import { type GitCommitMenuAvailability, type GitCommitMenuActions } from './GitCommitBar'
 
@@ -124,42 +132,6 @@ function sortFiles(files: GitFileChange[], sortBy: SortBy): GitFileChange[] {
     })
   }
   return arr
-}
-
-/** 把平铺文件列表组装成目录树（供 GitChangeTreeNode 渲染），对齐源 buildTree */
-function buildTree(files: GitFileChange[]): GitChangeTreeNodeData[] {
-  const roots: GitChangeTreeNodeData[] = []
-  const dirMap = new Map<string, GitChangeTreeNodeData>()
-  for (const file of files) {
-    const parts = file.path.split('/')
-    let curPath = ''
-    let parentChildren = roots
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i]
-      const isLeaf = i === parts.length - 1
-      curPath = curPath ? `${curPath}/${part}` : part
-      if (isLeaf) {
-        parentChildren.push({ key: curPath, name: part, isDir: false, file })
-      } else {
-        let dir = dirMap.get(curPath)
-        if (!dir) {
-          dir = { key: curPath, name: part, isDir: true, children: [] }
-          dirMap.set(curPath, dir)
-          parentChildren.push(dir)
-        }
-        parentChildren = dir.children ?? []
-      }
-    }
-  }
-  const sortLevel = (nodes: GitChangeTreeNodeData[]): void => {
-    nodes.sort((a, b) => {
-      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1
-      return a.name.localeCompare(b.name, 'zh-CN')
-    })
-    for (const n of nodes) if (n.children) sortLevel(n.children)
-  }
-  sortLevel(roots)
-  return roots
 }
 
 /** ref 展示排序：head > remote > tag > 其他（对齐源 compareRefs） */
@@ -389,6 +361,9 @@ export function GitChangesPanel(): JSX.Element {
   const [fullHistoryGraph, setFullHistoryGraph] = useState(false)
   const [viewMode, setViewMode] = useState<ViewMode>('tree')
   const [sortBy, setSortBy] = useState<SortBy>('path')
+  const [collapsedConflictDirs, setCollapsedConflictDirs] = useState<ReadonlySet<string>>(() => new Set())
+  const [collapsedStagedDirs, setCollapsedStagedDirs] = useState<ReadonlySet<string>>(() => new Set())
+  const [collapsedUnstagedDirs, setCollapsedUnstagedDirs] = useState<ReadonlySet<string>>(() => new Set())
   const [initializing, setInitializing] = useState(false)
   const [notice, setNotice] = useState('')
 
@@ -443,6 +418,10 @@ export function GitChangesPanel(): JSX.Element {
 
   // ---------- 历史 ----------
   const [expandedCommitHash, setExpandedCommitHash] = useState('')
+  const retainedCommitKeys = useMemo<ReadonlySet<string>>(
+    () => (expandedCommitHash ? new Set([expandedCommitHash]) : new Set()),
+    [expandedCommitHash]
+  )
   const [commitDetails, setCommitDetails] = useState<ReadonlyMap<string, CommitDetailState>>(
     () => new Map()
   )
@@ -454,6 +433,9 @@ export function GitChangesPanel(): JSX.Element {
     commitDetailsRef.current = new Map()
     setCommitDetails(commitDetailsRef.current)
     setExpandedCommitHash('')
+    setCollapsedConflictDirs(new Set())
+    setCollapsedStagedDirs(new Set())
+    setCollapsedUnstagedDirs(new Set())
     return () => {
       commitDetailGeneration.current += 1
     }
@@ -492,8 +474,35 @@ export function GitChangesPanel(): JSX.Element {
   const staged = useMemo(() => sortFiles(stagedFilesOf(git), sortBy), [git.files, sortBy])
   const unstaged = useMemo(() => sortFiles(unstagedFilesOf(git), sortBy), [git.files, sortBy])
   const conflicts = useMemo(() => sortFiles(conflictFilesOf(git), sortBy), [git.files, sortBy])
-  const stagedTree = useMemo(() => buildTree(staged), [staged])
-  const unstagedTree = useMemo(() => buildTree(unstaged), [unstaged])
+  const conflictTree = useMemo(() => buildGitChangeTree(conflicts), [conflicts])
+  const stagedTree = useMemo(() => buildGitChangeTree(staged), [staged])
+  const unstagedTree = useMemo(() => buildGitChangeTree(unstaged), [unstaged])
+  const conflictTreeRows = useMemo(
+    () => flattenGitChangeTree(conflictTree, collapsedConflictDirs),
+    [conflictTree, collapsedConflictDirs]
+  )
+  const stagedTreeRows = useMemo(
+    () => flattenGitChangeTree(stagedTree, collapsedStagedDirs),
+    [stagedTree, collapsedStagedDirs]
+  )
+  const unstagedTreeRows = useMemo(
+    () => flattenGitChangeTree(unstagedTree, collapsedUnstagedDirs),
+    [unstagedTree, collapsedUnstagedDirs]
+  )
+  const toggleTreeDir = useCallback((group: ChangeGroup, dirKey: string): void => {
+    const setCollapsed =
+      group === 'staged'
+        ? setCollapsedStagedDirs
+        : group === 'unstaged'
+          ? setCollapsedUnstagedDirs
+          : setCollapsedConflictDirs
+    setCollapsed((previous) => {
+      const next = new Set(previous)
+      if (next.has(dirKey)) next.delete(dirKey)
+      else next.add(dirKey)
+      return next
+    })
+  }, [])
   const changeCount = useMemo(() => changeCountOf(git), [git.files])
   const totalAdditions = useMemo(() => totalAdditionsOf(git), [git.files])
   const totalDeletions = useMemo(() => totalDeletionsOf(git), [git.files])
@@ -625,7 +634,16 @@ export function GitChangesPanel(): JSX.Element {
         return
       }
       if (event.shiftKey) {
-        const list = groupList(group)
+        const treeRows =
+          group === 'staged'
+            ? stagedTreeRows
+            : group === 'unstaged'
+              ? unstagedTreeRows
+              : conflictTreeRows
+        const list =
+          viewMode === 'tree'
+            ? treeRows.flatMap((row) => (row.node.file ? [row.node.file] : []))
+            : groupList(group)
         const targetIdx = list.findIndex((f) => f.path === file.path)
         if (targetIdx < 0) return
         const anchorIdx = selectionAnchorRef.current
@@ -644,7 +662,7 @@ export function GitChangesPanel(): JSX.Element {
       setSelection(new Map([[rowKey(group, file.path), file]]))
       void handleSelectFile(file)
     },
-    [groupList, handleSelectFile]
+    [viewMode, conflictTreeRows, stagedTreeRows, unstagedTreeRows, groupList, handleSelectFile]
   )
 
   const clearSelection = useCallback((): void => setSelection(new Map()), [])
@@ -704,6 +722,21 @@ export function GitChangesPanel(): JSX.Element {
       }
       if (changed) setSelection(next)
     }
+    if (collapsedConflictDirs.size > 0) {
+      const aliveDirs = collectGitChangeTreeDirKeys(conflictTree)
+      const next = new Set([...collapsedConflictDirs].filter((key) => aliveDirs.has(key)))
+      if (next.size !== collapsedConflictDirs.size) setCollapsedConflictDirs(next)
+    }
+    if (collapsedStagedDirs.size > 0) {
+      const aliveDirs = collectGitChangeTreeDirKeys(stagedTree)
+      const next = new Set([...collapsedStagedDirs].filter((key) => aliveDirs.has(key)))
+      if (next.size !== collapsedStagedDirs.size) setCollapsedStagedDirs(next)
+    }
+    if (collapsedUnstagedDirs.size > 0) {
+      const aliveDirs = collectGitChangeTreeDirKeys(unstagedTree)
+      const next = new Set([...collapsedUnstagedDirs].filter((key) => aliveDirs.has(key)))
+      if (next.size !== collapsedUnstagedDirs.size) setCollapsedUnstagedDirs(next)
+    }
   }
 
   // 多选锚点（Shift 范围选的起点）也是易失状态：其指向的行被刷掉后清空。
@@ -746,7 +779,12 @@ export function GitChangesPanel(): JSX.Element {
 
   // ---------- 行操作 ----------
   const handleToggleStage = useCallback(async (file: GitFileChange): Promise<void> => {
-    const res = file.staged ? await unstage(file.path) : await stage(file.path)
+    // 合并冲突文件处于 unmerged 状态，点“标记为已解决”始终执行 stage（git add），不能按 staged 反向 unstage。
+    const res = file.conflict
+      ? await stage(file.path)
+      : file.staged
+        ? await unstage(file.path)
+        : await stage(file.path)
     if (!res.success) setNotice(res.error ?? '操作失败')
   }, [])
 
@@ -868,7 +906,7 @@ export function GitChangesPanel(): JSX.Element {
       try {
         const res =
           action === 'pull' ? await pull() : action === 'push' ? await push() : await fetchRemote()
-        if (!res.success) setNotice(res.error ?? '操作失败')
+        if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? '操作失败')
       } finally {
         setRemoteBusy('')
       }
@@ -1423,7 +1461,7 @@ export function GitChangesPanel(): JSX.Element {
       switch (action) {
         case 'sync': {
           const result = await sync()
-          if (!result.success) setNotice(result.error ?? '同步失败')
+          if (!result.success && result.errorCode !== 'merge-conflict') setNotice(result.error ?? '同步失败')
           return
         }
         case 'pull':
@@ -1434,7 +1472,7 @@ export function GitChangesPanel(): JSX.Element {
           return
         case 'pullRebase': {
           const res = await pullRebase()
-          if (!res.success) setNotice(res.error ?? '拉取（变基）失败')
+          if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? '拉取（变基）失败')
           return
         }
         case 'pullFrom': {
@@ -1448,7 +1486,7 @@ export function GitChangesPanel(): JSX.Element {
           const sep = picked.indexOf('/')
           if (sep < 0) return
           const res = await pullFrom(picked.slice(0, sep), picked.slice(sep + 1))
-          if (!res.success) setNotice(res.error ?? '拉取失败')
+          if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? '拉取失败')
           return
         }
         case 'pushTo': {
@@ -1573,7 +1611,7 @@ export function GitChangesPanel(): JSX.Element {
           )
           if (!picked) return
           const res = await merge(picked)
-          if (!res.success) setNotice(res.error ?? '合并失败')
+          if (!res.success && res.errorCode !== 'merge-conflict') setNotice(res.error ?? '合并失败')
           return
         }
         case 'rebase': {
@@ -1930,6 +1968,47 @@ export function GitChangesPanel(): JSX.Element {
     />
   )
 
+  const renderChangeTree = (
+    group: ChangeGroup,
+    rows: readonly GitChangeTreeFlatRow[]
+  ): JSX.Element => (
+    <div
+      role="tree"
+      aria-label={
+        group === 'staged'
+          ? '暂存的更改目录树'
+          : group === 'unstaged'
+            ? '更改目录树'
+            : '合并更改目录树'
+      }
+    >
+      <GitVirtualList
+        items={rows}
+        itemKey={(row) => `${group}-tree-${row.key}`}
+        itemHeight={FILE_TREE_ROW_HEIGHT}
+        renderItem={(row) => (
+          <GitChangeTreeRow
+            node={row.node}
+            depth={row.depth}
+            collapsed={row.collapsed}
+            active={row.node.file ? git.selectedPath === row.node.file.path : false}
+            selected={row.node.file ? selection.has(rowKey(group, row.node.file.path)) : false}
+            writeBusy={gitBusy || batchBusy}
+            onToggleDir={(dirKey) => toggleTreeDir(group, dirKey)}
+            onSelect={(f, e) => handleRowSelect(group, f, e)}
+            onOpen={(f) => openSourceFile(f.path)}
+            onDiscard={(f) => void handleDiscard(f)}
+            onToggleStage={(f) => void handleToggleStage(f)}
+            onContextMenuFile={(f, e) => {
+              e.preventDefault()
+              setContextMenu({ x: e.clientX, y: e.clientY, file: f })
+            }}
+          />
+        )}
+      />
+    </div>
+  )
+
   const renderGroupHeader = (
     title: string,
     count: number | string | JSX.Element,
@@ -2166,7 +2245,9 @@ export function GitChangesPanel(): JSX.Element {
                   className="btn btn--primary"
                   onClick={() => {
                     const first = conflicts[0]
-                    if (first) void handleSelectFile(first)
+                    if (!first) return
+                    selectGitFile(first.path)
+                    openSourceFile(first.path)
                   }}
                 >
                   去解决冲突
@@ -2195,7 +2276,11 @@ export function GitChangesPanel(): JSX.Element {
                 'conflict'
               )}
               <MotionPresence show={conflictExpanded}>{conflictExpanded ? (
-                <div className="git-panel__list">{renderChangeList('conflict', conflicts)}</div>
+                <div className="git-panel__list">
+                  {viewMode === 'list'
+                    ? renderChangeList('conflict', conflicts)
+                    : renderChangeTree('conflict', conflictTreeRows)}
+                </div>
               ) : null}</MotionPresence>
             </section>
           ) : null}
@@ -2224,25 +2309,7 @@ export function GitChangesPanel(): JSX.Element {
                 <div className="git-panel__list">
                   {viewMode === 'list'
                     ? renderChangeList('staged', staged)
-                    : stagedTree.map((node) => (
-                        <GitChangeTreeNode
-                          key={`staged-tree-${node.key}`}
-                          node={node}
-                          depth={0}
-                          group="staged"
-                          selectedPath={git.selectedPath}
-                          selectedKeys={new Set(selection.keys())}
-                          writeBusy={gitBusy || batchBusy}
-                          onSelect={(f, e) => handleRowSelect('staged', f, e)}
-                          onOpen={(f) => openSourceFile(f.path)}
-                          onDiscard={(f) => void handleDiscard(f)}
-                          onToggleStage={(f) => void handleToggleStage(f)}
-                          onContextMenuFile={(f, e) => {
-                            e.preventDefault()
-                            setContextMenu({ x: e.clientX, y: e.clientY, file: f })
-                          }}
-                        />
-                      ))}
+                    : renderChangeTree('staged', stagedTreeRows)}
                 </div>
               ) : null}</MotionPresence>
             </section>
@@ -2277,7 +2344,7 @@ export function GitChangesPanel(): JSX.Element {
                       void handleDiscardAll()
                     }}
                   >
-                    <Icon name="restart" size={16} />
+                    <Icon name="undo" size={16} />
                   </button>
                 </>
               )}
@@ -2285,25 +2352,7 @@ export function GitChangesPanel(): JSX.Element {
                 <div className="git-panel__list">
                   {viewMode === 'list'
                     ? renderChangeList('unstaged', unstaged)
-                    : unstagedTree.map((node) => (
-                        <GitChangeTreeNode
-                          key={`unstaged-tree-${node.key}`}
-                          node={node}
-                          depth={0}
-                          group="unstaged"
-                          selectedPath={git.selectedPath}
-                          selectedKeys={new Set(selection.keys())}
-                          writeBusy={gitBusy || batchBusy}
-                          onSelect={(f, e) => handleRowSelect('unstaged', f, e)}
-                          onOpen={(f) => openSourceFile(f.path)}
-                          onDiscard={(f) => void handleDiscard(f)}
-                          onToggleStage={(f) => void handleToggleStage(f)}
-                          onContextMenuFile={(f, e) => {
-                            e.preventDefault()
-                            setContextMenu({ x: e.clientX, y: e.clientY, file: f })
-                          }}
-                        />
-                      ))}
+                    : renderChangeTree('unstaged', unstagedTreeRows)}
                 </div>
               ) : null}</MotionPresence>
             </section>
@@ -2430,7 +2479,7 @@ export function GitChangesPanel(): JSX.Element {
                     items={historyVMs}
                     itemKey={(vm) => vm.hash}
                     itemHeight={GIT_HISTORY_ROW_HEIGHT}
-                    retainedKeys={new Set(expandedCommitHash ? [expandedCommitHash] : [])}
+                    retainedKeys={retainedCommitKeys}
                     renderItem={(vm) => (
                       <div key={vm.hash} className="git-panel__commit-entry"
                         style={fullHistoryGraph ? { width: `max(100cqw, ${gitHistoryGraphWidth(vm.graph, true) + 320}px)` } : undefined}>
@@ -2874,17 +2923,43 @@ export function GitChangesPanel(): JSX.Element {
         </div>
       ) : null}
 
-      {/* 错误/通知条 */}
-      {notice || (git.loaded && git.errorMessage) ? (
-        <div className="notice notice--error" role="alert" onClick={() => setNotice('')}>
-          {notice || git.errorMessage}
-        </div>
-      ) : null}
+      {/* 错误/通知条：与 GitRepositoryNotice 互斥去重，避免同一条失败消息上下显示两次 */}
+      {(() => {
+        const repoOpSnapshot = git.repositoryOperation?.getSnapshot() ?? null
+        const repoNoticeVisible =
+          repoOpSnapshot !== null &&
+          repoOpSnapshot.phase !== 'running' &&
+          !(repoOpSnapshot.phase === 'succeeded' && !repoOpSnapshot.actionError)
+        const inlineErrorText = notice || (git.loaded && !repoNoticeVisible ? git.errorMessage : '')
+        const showInlineNotice =
+          Boolean(inlineErrorText) &&
+          !(
+            repoNoticeVisible &&
+            repoOpSnapshot?.failure?.error &&
+            inlineErrorText === repoOpSnapshot.failure.error
+          )
+        return showInlineNotice ? (
+          <InlineNotice
+            className="notice notice--error"
+            role="alert"
+            onDismiss={() => {
+              setNotice('')
+              store.clearError()
+            }}
+          >
+            {inlineErrorText}
+          </InlineNotice>
+        ) : null
+      })()}
 
       {/* 内容区 */}
       <GitRepositoryNotice
         operation={git.repositoryOperation}
         onRefresh={() => refreshGit(git.cwd)}
+        onDismiss={() => {
+          setNotice('')
+          store.dismissRepositoryOperation()
+        }}
       />
       <div className="git-panel__content">{content}</div>
 

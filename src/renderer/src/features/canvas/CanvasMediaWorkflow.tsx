@@ -52,6 +52,7 @@ import { getEngineSource, getEngineStorageKey, isRemoteEngine, subscribeEngineSo
 import { toast } from '@renderer/core/toast'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { MediaAssetPlayer } from '../artifacts/MediaAssetPlayer'
 import type { CanvasImage } from './canvas-board'
@@ -1270,7 +1271,8 @@ export function CanvasMediaWorkflow({
 
                 {(ffmpegActionError || ffmpegProbeError) && (
                   <div className="canvas-workflow__ffmpeg-error" role="alert" data-testid="ffmpeg-install-error">
-                    {ffmpegActionError || `无法检测 FFmpeg：${ffmpegProbeError}`}
+                    <span>{ffmpegActionError || `无法检测 FFmpeg：${ffmpegProbeError}`}</span>
+                    <DismissButton onDismiss={() => { setFfmpegActionError(''); setFfmpegProbeError('') }} />
                   </div>
                 )}
               </div>
@@ -1318,7 +1320,10 @@ export function CanvasMediaWorkflow({
               <div className="canvas-workflow__banner" data-testid="active-media-jobs-panel">
                 <div className="canvas-workflow__row">
                   {jobsError ? (
-                    <span className="canvas-workflow__error" role="alert">未能读取作业状态：{jobsError}</span>
+                    <span className="canvas-workflow__error canvas-workflow__error--dismissible" role="alert">
+                      <span>未能读取作业状态：{jobsError}</span>
+                      <DismissButton onDismiss={() => setJobsError('')} />
+                    </span>
                   ) : (
                     <span role="status">进行中作业（{activeJobs.length}）：</span>
                   )}

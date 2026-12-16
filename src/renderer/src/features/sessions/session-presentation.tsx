@@ -1,5 +1,6 @@
 import { useRef, useMemo, type JSX } from 'react'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
+import type { ConversationSearchHighlightTarget } from '@renderer/core/engine/conversation-search-contract'
 import { toast } from '@renderer/core/toast'
 import { type IconName, Icon } from '@renderer/ui/icons'
 import { useSessionController } from './runtime'
@@ -21,6 +22,9 @@ export type ConversationRevealRequest = {
   assistantMessageId?: string
   runId?: string
   turnId?: string
+  messageId?: string
+  role?: 'user' | 'assistant'
+  highlight?: ConversationSearchHighlightTarget
   revision: number
 }
 

@@ -1,7 +1,10 @@
 import {
+  memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type JSX,
   type KeyboardEvent as ReactKeyboardEvent
 } from 'react'
@@ -27,10 +30,22 @@ import {
   toggleCollapse,
   type SearchState
 } from './search-store'
+import {
+  compileHighlightRegExp,
+  computeSearchResultWindow,
+  computeSearchRowRevealDelta,
+  flattenSearchResults,
+  SEARCH_RESULT_DEFAULT_VIEWPORT,
+  SEARCH_RESULT_ROW_HEIGHT,
+  splitHighlightSegments,
+  type SearchFileGroup
+} from './search-result-virtual'
 
-interface FileGroup {
-  path: string
-  hits: SearchHit[]
+function findScrollParent(element: HTMLElement): HTMLElement | null {
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    if (/(auto|scroll)/.test(getComputedStyle(parent).overflowY)) return parent
+  }
+  return element.parentElement
 }
 
 export type SearchPanelSnapshot = SearchState & { optionsKey: string }
@@ -97,7 +112,7 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
     if (active) scheduleSearch(root)
   }, [active, root, search.optionsKey, scheduleSearch])
 
-  const groups = useMemo<FileGroup[]>(() => {
+  const groups = useMemo<SearchFileGroup[]>(() => {
     // Results from a previous query must not be selectable while their new
     // scope/options are being searched.
     if (search.searching) return []
@@ -113,11 +128,102 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
   const allPaths = useMemo(() => groups.map((group) => group.path), [groups])
   const allCollapsed = allPaths.length > 0 && allPaths.every((path) => search.collapsed[path])
 
-  // 键盘选中项跟随滚动（ref 操作，无状态更新）
+  const flatRows = useMemo(
+    () => flattenSearchResults(groups, search.collapsed),
+    [groups, search.collapsed]
+  )
+
+  const trimmedQuery = search.query.trim()
+  const highlightRegex = useMemo(
+    () =>
+      compileHighlightRegExp(trimmedQuery, {
+        caseSensitive: search.caseSensitive,
+        wholeWord: search.wholeWord,
+        useRegex: search.useRegex
+      }),
+    [trimmedQuery, search.caseSensitive, search.wholeWord, search.useRegex]
+  )
+
   const resultsRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const [viewport, setViewport] = useState({ top: 0, height: SEARCH_RESULT_DEFAULT_VIEWPORT })
+
+  const rowWindow = useMemo(
+    () => computeSearchResultWindow(flatRows.length, viewport.top, viewport.height, SEARCH_RESULT_ROW_HEIGHT),
+    [flatRows.length, viewport.top, viewport.height]
+  )
+  const visibleRows = useMemo(
+    () => (rowWindow.virtual ? flatRows.slice(rowWindow.start, rowWindow.end) : flatRows),
+    [flatRows, rowWindow.virtual, rowWindow.start, rowWindow.end]
+  )
+
+  // 超过阈值启用虚拟窗口：按最近可滚动祖先同步视口（兼容独立面板与嵌入工作区滚动）
+  useLayoutEffect(() => {
+    const listEl = listRef.current
+    if (!active || !listEl || !rowWindow.virtual) return
+    const scrollParent = findScrollParent(listEl)
+    if (!scrollParent) return
+    let frame = 0
+    const measure = (): void => {
+      frame = 0
+      const listBounds = listEl.getBoundingClientRect()
+      const parentBounds = scrollParent.getBoundingClientRect()
+      const top = parentBounds.top + scrollParent.clientTop - listBounds.top
+      const height = scrollParent.clientHeight
+      setViewport((previous) =>
+        previous.top === top && previous.height === height ? previous : { top, height }
+      )
+    }
+    const schedule = (): void => {
+      if (!frame) frame = requestAnimationFrame(measure)
+    }
+    measure()
+    scrollParent.addEventListener('scroll', schedule, { passive: true })
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null
+    observer?.observe(scrollParent)
+    observer?.observe(listEl)
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      scrollParent.removeEventListener('scroll', schedule)
+      observer?.disconnect()
+    }
+  }, [active, rowWindow.virtual, flatRows.length])
+
+  const latestListStateRef = useRef({ flatRows, virtual: rowWindow.virtual })
+  useLayoutEffect(() => {
+    latestListStateRef.current = { flatRows, virtual: rowWindow.virtual }
+  }, [flatRows, rowWindow.virtual])
+
+  // 键盘选中项跟随滚动：仅在选中项变化或视图激活时触发，避免折叠其他文件把视口拉回旧选中项
   useEffect(() => {
-    if (!active) return
-    resultsRef.current?.querySelector('.is-selected')?.scrollIntoView({ block: 'nearest' })
+    if (!active || !search.selectedKey) return
+    const { flatRows: currentRows, virtual } = latestListStateRef.current
+    if (!virtual) {
+      resultsRef.current?.querySelector('.is-selected')?.scrollIntoView({ block: 'nearest' })
+      return
+    }
+    const listEl = listRef.current
+    if (!listEl) return
+    const rowIndex = currentRows.findIndex(
+      (row) => row.kind === 'hit' && row.hitKey === search.selectedKey
+    )
+    if (rowIndex < 0) return
+    const scrollParent = findScrollParent(listEl)
+    if (!scrollParent) return
+    const listBounds = listEl.getBoundingClientRect()
+    const parentBounds = scrollParent.getBoundingClientRect()
+    const currentTop = parentBounds.top + scrollParent.clientTop - listBounds.top
+    const currentHeight = scrollParent.clientHeight
+    const delta = computeSearchRowRevealDelta(rowIndex, currentTop, currentHeight, SEARCH_RESULT_ROW_HEIGHT)
+    if (delta !== null && delta !== 0) {
+      scrollParent.scrollTop = Math.max(0, scrollParent.scrollTop + delta)
+      const nextTop = currentTop + delta
+      setViewport((previous) =>
+        previous.top === nextTop && previous.height === currentHeight
+          ? previous
+          : { top: nextTop, height: currentHeight }
+      )
+    }
   }, [active, search.selectedKey])
 
   /** 结果区键盘导航：↑↓ 移动选中，Enter 打开（焦点保持在结果区） */
@@ -366,53 +472,47 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
             <div className="search-view__hint">没有匹配的内容。试试其他关键词，或调整包含、排除条件。</div>
           ) : null}
 
-          {groups.map((group) => {
-            const collapsed = Boolean(search.collapsed[group.path])
-            return (
-              <div key={group.path} className="search-view__group">
+          <div
+            ref={listRef}
+            className="search-view__list"
+            data-virtualized={rowWindow.virtual ? 'true' : 'false'}
+          >
+            {rowWindow.topSpacer > 0 ? (
+              <div aria-hidden="true" style={{ height: rowWindow.topSpacer }} />
+            ) : null}
+            {visibleRows.map((row) =>
+              row.kind === 'file' ? (
                 <button
+                  key={row.key}
                   type="button"
-                  className={`search-view__file${collapsed ? ' is-collapsed' : ''}`}
-                  title={group.path}
-                  aria-expanded={!collapsed}
-                  onClick={() => toggleCollapse(group.path)}
+                  className={`search-view__file${row.collapsed ? ' is-collapsed' : ''}`}
+                  title={row.path}
+                  aria-expanded={!row.collapsed}
+                  onClick={() => toggleCollapse(row.path)}
                 >
-                  <Icon name={collapsed ? 'chevron-right' : 'chevron'} size={16} />
-                  <FileGlyph name={group.path} />
-                  <span className="search-view__file-name">{group.path.split('/').pop()}</span>
-                  <span className="search-view__file-dir">
-                    {group.path.split('/').slice(0, -1).join('/')}
-                  </span>
-                  <span className="search-view__file-count">{group.hits.length}</span>
+                  <Icon name={row.collapsed ? 'chevron-right' : 'chevron'} size={16} />
+                  <FileGlyph name={row.path} />
+                  <span className="search-view__file-name">{row.fileName}</span>
+                  <span className="search-view__file-dir">{row.dirName}</span>
+                  <span className="search-view__file-count">{row.hitCount}</span>
                 </button>
-                <MotionPresence show={!collapsed}>
-                {!collapsed
-                  ? group.hits.map((hit) => {
-                      const key = `${hit.path}:${hit.line}`
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          className={`search-view__hit${search.selectedKey === key ? ' is-selected' : ''}`}
-                          title={`第 ${hit.line} 行`}
-                          onClick={() => root && selectHit(root, hit)}
-                        >
-                          <span className="search-view__hit-line">{hit.line}</span>
-                          <Highlighted
-                            text={hit.text}
-                            query={search.query.trim()}
-                            caseSensitive={search.caseSensitive}
-                            wholeWord={search.wholeWord}
-                            useRegex={search.useRegex}
-                          />
-                        </button>
-                      )
-                    })
-                  : null}
-                </MotionPresence>
-              </div>
-            )
-          })}
+              ) : (
+                <button
+                  key={row.key}
+                  type="button"
+                  className={`search-view__hit${search.selectedKey === row.hitKey ? ' is-selected' : ''}`}
+                  title={`第 ${row.hit.line} 行`}
+                  onClick={() => root && selectHit(root, row.hit)}
+                >
+                  <span className="search-view__hit-line">{row.hit.line}</span>
+                  <Highlighted text={row.hit.text} regex={highlightRegex} />
+                </button>
+              )
+            )}
+            {rowWindow.bottomSpacer > 0 ? (
+              <div aria-hidden="true" style={{ height: rowWindow.bottomSpacer }} />
+            ) : null}
+          </div>
         </div>
       )}
 
@@ -465,13 +565,7 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
                   {file.lines.map((row) => (
                     <div key={`${file.path}:${row.line}`} className="replace-preview__row">
                       <span className="replace-preview__line">{row.line}</span>
-                      <Highlighted
-                        text={row.before}
-                        query={search.query.trim()}
-                        caseSensitive={search.caseSensitive}
-                        wholeWord={search.wholeWord}
-                        useRegex={search.useRegex}
-                      />
+                      <Highlighted text={row.before} regex={highlightRegex} />
                       <span className="replace-preview__arrow">→</span>
                       <span className="replace-preview__after">{row.after}</span>
                     </div>
@@ -491,43 +585,15 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
   )
 }
 
-/** 命中行内逐段着色：与搜索同一套匹配语义（正则/全字/大小写） */
-function Highlighted({
+/** 命中行内逐段着色：复用面板编译缓存的高亮正则，避免逐行重复构造 RegExp */
+const Highlighted = memo(function Highlighted({
   text,
-  query,
-  caseSensitive,
-  wholeWord,
-  useRegex
+  regex
 }: {
   text: string
-  query: string
-  caseSensitive: boolean
-  wholeWord: boolean
-  useRegex: boolean
+  regex: RegExp | null
 }): JSX.Element {
-  const parts = useMemo(() => {
-    const source = useRegex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const wrapped = wholeWord ? `\\b(?:${source})\\b` : source
-    let regex: RegExp | null = null
-    try {
-      regex = new RegExp(wrapped, caseSensitive ? 'g' : 'gi')
-    } catch {
-      regex = null
-    }
-    if (!regex) return [{ text, hit: false }]
-
-    const segments: { text: string; hit: boolean }[] = []
-    let cursor = 0
-    for (let found = regex.exec(text); found; found = regex.exec(text)) {
-      if (found.index > cursor) segments.push({ text: text.slice(cursor, found.index), hit: false })
-      segments.push({ text: found[0], hit: true })
-      cursor = found.index + found[0].length
-      if (found[0].length === 0) regex.lastIndex += 1
-      if (cursor >= text.length) break
-    }
-    if (cursor < text.length) segments.push({ text: text.slice(cursor), hit: false })
-    return segments
-  }, [text, query, caseSensitive, wholeWord, useRegex])
+  const parts = useMemo(() => splitHighlightSegments(text, regex), [text, regex])
 
   return (
     <span className="search-view__hit-text">
@@ -536,4 +602,4 @@ function Highlighted({
       )}
     </span>
   )
-}
+})

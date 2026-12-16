@@ -7,6 +7,7 @@ import { activateCommandSession, cancelCommandJob, commandJobMissing, deactivate
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Popover } from '@renderer/ui/Popover'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { TerminalView } from './TerminalView'
@@ -306,8 +307,8 @@ function JobOutput({ initial, sessionId, source, enabled, ready, position, onRes
         <button type="button" aria-label="删除服务历史" title="删除历史及日志" disabled={!enabled || !ready || working !== null} onClick={() => void action('delete')}>{working === 'delete' ? <Spinner size={14} /> : <Icon name="trash" size={14} />}</button>
       </>}
     </header>
-    {error ? <p className="work-terminal-panel__error" role="alert">{error}</p> : null}
-    {outputError ? <div className="work-terminal-panel__error" role="alert"><span>{outputError}</span><button type="button" aria-label="重试读取日志" title="重试" disabled={!enabled || !ready || loading} onClick={() => setRetry(value => value + 1)}><Icon name="refresh" size={14} /></button></div> : null}
+    {error ? <div className="work-terminal-panel__error" role="alert"><span>{error}</span><DismissButton onDismiss={() => setError('')} /></div> : null}
+    {outputError ? <div className="work-terminal-panel__error" role="alert"><span>{outputError}</span><button type="button" aria-label="重试读取日志" title="重试" disabled={!enabled || !ready || loading} onClick={() => setRetry(value => value + 1)}><Icon name="refresh" size={14} /></button><DismissButton onDismiss={() => setOutputError('')} disabled={loading} /></div> : null}
     {job.error && !stopMessage ? <p className="work-terminal-panel__error" role="alert">{job.error.message}</p> : stopMessage ? <p className="work-terminal-panel__notice">{stopMessage}</p> : null}
     {output?.truncated ? <p className="work-terminal-panel__notice">仅显示最近保留的日志，较早内容已截断。</p> : null}
     {output?.tail && !output.truncated ? <p className="work-terminal-panel__notice">仅显示最近输出，较早日志仍保留在磁盘。</p> : null}

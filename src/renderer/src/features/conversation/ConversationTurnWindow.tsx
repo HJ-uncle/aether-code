@@ -2,12 +2,15 @@ import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, use
 import './conversation-turn-window.css'
 
 export const CONVERSATION_WINDOW_THRESHOLD = 50
+export const CONVERSATION_WINDOW_PINNED_TAIL = 6
 const MAX_MOUNTED_TURNS = 24
 const ESTIMATED_TURN_HEIGHT = 160
 const OVERSCAN = 480
 
-export interface ConversationWindowItem {
+export interface ConversationWindowEntry {
   id: string
+}
+export interface ConversationWindowItem extends ConversationWindowEntry {
   node: ReactNode
 }
 export interface ConversationTurnWindowHandle {
@@ -51,8 +54,59 @@ export function conversationWindowRange(rows: readonly ConversationWindowRow[], 
   return { start, end }
 }
 
-export function ConversationTurnWindow({ items, scrollRef, handleRef, onNearEdge, onReveal, onLayout }: {
-  items: readonly ConversationWindowItem[]
+/** Combine the viewport window with the pinned live tail and any focused/target row
+ * so streaming turns at the bottom never unmount/remount while scrolling history,
+ * while still honoring the bounded mount budget. */
+export function conversationWindowVisibleRows(
+  rows: readonly ConversationWindowRow[],
+  start: number,
+  end: number,
+  extraIds?: readonly (string | null | undefined)[],
+  pinnedTail = 0,
+  maximum = MAX_MOUNTED_TURNS
+): ConversationWindowRow[] {
+  if (!rows.length) return []
+  const included = new Set<number>()
+  let clampedStart = Math.max(0, start)
+  let clampedEnd = Math.min(rows.length, end)
+  const tailCount = Math.min(rows.length, Math.max(0, pinnedTail))
+  const tailStart = rows.length - tailCount
+  if (tailCount > 0) {
+    const overlap = Math.max(0, Math.min(clampedEnd, rows.length) - Math.max(clampedStart, tailStart))
+    const tailAdded = tailCount - overlap
+    const maxWindow = Math.max(1, maximum - tailAdded)
+    if (clampedEnd - clampedStart > maxWindow) {
+      const center = Math.floor((clampedStart + clampedEnd) / 2)
+      clampedStart = Math.max(0, Math.min(center - Math.floor(maxWindow / 2), rows.length - maxWindow))
+      clampedEnd = Math.min(rows.length, clampedStart + maxWindow)
+    }
+  }
+  for (let index = clampedStart; index < clampedEnd; index++) included.add(index)
+  for (let index = tailStart; index < rows.length; index++) included.add(index)
+  if (extraIds?.length) {
+    for (const id of extraIds) {
+      if (!id) continue
+      const found = rows.find(row => row.id === id)
+      if (found) included.add(found.index)
+    }
+  }
+  return [...included].sort((a, b) => a - b).map(index => rows[index])
+}
+
+export function ConversationTurnWindow<T extends ConversationWindowEntry = ConversationWindowItem>({
+  items,
+  renderItem,
+  pinTail = 0,
+  scrollRef,
+  handleRef,
+  onNearEdge,
+  onReveal,
+  onLayout
+}: {
+  items: readonly T[]
+  renderItem?: (item: T, index: number) => ReactNode
+  /** Number of trailing turns to keep mounted during active streaming in virtual mode. */
+  pinTail?: number
   scrollRef: RefObject<HTMLDivElement | null>
   handleRef?: RefObject<ConversationTurnWindowHandle | null>
   onNearEdge?: (start: number, end: number) => void
@@ -70,7 +124,20 @@ export function ConversationTurnWindow({ items, scrollRef, handleRef, onNearEdge
   // A child navigation effect can run before this host's layout effects. The
   // freshly committed catalog must already be visible to its reveal request.
   itemsRef.current = items
-  const { rows, total } = useMemo(() => conversationWindowRows(items.map(item => item.id), heights), [items, heights])
+  const idsCache = useRef<readonly string[]>([])
+  const itemIds = useMemo(() => {
+    const previous = idsCache.current
+    if (previous.length === items.length && items.every((item, index) => item.id === previous[index])) {
+      return previous
+    }
+    const next = items.map(item => item.id)
+    idsCache.current = next
+    return next
+  }, [items])
+  const { rows, total } = useMemo(
+    () => (virtual ? conversationWindowRows(itemIds, heights) : { rows: [] as ConversationWindowRow[], total: 0 }),
+    [virtual, itemIds, heights]
+  )
   const previousRows = useRef<readonly ConversationWindowRow[]>([])
   const layoutCallback = useRef(onLayout)
   useLayoutEffect(() => { layoutCallback.current = onLayout }, [onLayout])
@@ -79,21 +146,57 @@ export function ConversationTurnWindow({ items, scrollRef, handleRef, onNearEdge
     previousRows.current = rows
     // Revealing a distant row changes the measured window before it scrolls.
     // Compensating for the old reading anchor here would undo that explicit jump.
-    if (previous.length && !target) layoutCallback.current?.(previous, rows)
-  }, [rows])
-  const { start, end } = virtual ? conversationWindowRange(rows, viewport.top, viewport.height) : { start: 0, end: rows.length }
-  const visible = rows.slice(start, end)
-  const focusedRow = focused && !visible.some(row => row.id === focused) ? rows.find(row => row.id === focused) : undefined
-  if (focusedRow) visible.push(focusedRow)
-  if (target && !visible.some(row => row.id === target.id)) {
-    const row = rows.find(row => row.id === target.id)
-    if (row) visible.push(row)
-  }
-  visible.sort((a, b) => a.index - b.index)
+    if (virtual && previous.length && rows.length && !target) layoutCallback.current?.(previous, rows)
+  }, [virtual, rows, target])
+  const { start, end } = virtual ? conversationWindowRange(rows, viewport.top, viewport.height) : { start: 0, end: items.length }
+  const visible = useMemo(
+    () => (virtual ? conversationWindowVisibleRows(rows, start, end, [focused, target?.id], pinTail) : []),
+    [virtual, rows, start, end, focused, target?.id, pinTail]
+  )
+  // Coalesce concurrent ResizeObserver callbacks into one state update per frame.
+  const pendingHeightsRef = useRef<Map<string, number>>(new Map())
+  const measureFrameRef = useRef(0)
+  const flushPendingHeights = useCallback((): void => {
+    if (measureFrameRef.current) {
+      cancelAnimationFrame(measureFrameRef.current)
+      measureFrameRef.current = 0
+    }
+    const pending = pendingHeightsRef.current
+    if (pending.size === 0) return
+    pendingHeightsRef.current = new Map()
+    setHeights(previous => {
+      let next: Map<string, number> | null = null
+      for (const [id, height] of pending) {
+        if (Math.abs((previous.get(id) ?? 0) - height) < 0.5) continue
+        next ??= new Map(previous)
+        next.set(id, height)
+      }
+      return next ?? previous
+    })
+  }, [])
   const measure = useCallback((id: string, height: number): void => {
     if (height <= 0) return
-    setHeights(previous => Math.abs((previous.get(id) ?? 0) - height) < 0.5 ? previous : new Map(previous).set(id, height))
-  }, [])
+    pendingHeightsRef.current.set(id, height)
+    if (!measureFrameRef.current) {
+      measureFrameRef.current = requestAnimationFrame(flushPendingHeights)
+    }
+  }, [flushPendingHeights])
+  useLayoutEffect(() => {
+    if (!virtual) {
+      if (measureFrameRef.current) {
+        cancelAnimationFrame(measureFrameRef.current)
+        measureFrameRef.current = 0
+      }
+      pendingHeightsRef.current.clear()
+    }
+    return () => {
+      if (measureFrameRef.current) {
+        cancelAnimationFrame(measureFrameRef.current)
+        measureFrameRef.current = 0
+      }
+      pendingHeightsRef.current.clear()
+    }
+  }, [virtual])
   const revealCallback = useRef(onReveal)
   useLayoutEffect(() => { revealCallback.current = onReveal }, [onReveal])
   useImperativeHandle(handleRef, () => ({
@@ -138,6 +241,7 @@ export function ConversationTurnWindow({ items, scrollRef, handleRef, onNearEdge
   }, [virtual, scrollRef])
   useLayoutEffect(() => {
     if (!target) return
+    if (virtual && pendingHeightsRef.current.size > 0) flushPendingHeights()
     const root = rootRef.current, parent = scrollRef.current
     const row = root?.querySelector<HTMLElement>(`:scope > [data-window-turn="${CSS.escape(target.id)}"] [data-turn-id]`)
     if (!root || !parent || !row) return
@@ -149,18 +253,31 @@ export function ConversationTurnWindow({ items, scrollRef, handleRef, onNearEdge
     // ResizeObserver fires after layout; one frame includes the first real height.
     const frame = requestAnimationFrame(align)
     return () => cancelAnimationFrame(frame)
-  }, [target, scrollRef])
-  const byId = useMemo(() => new Map(items.map(item => [item.id, item])), [items])
+  }, [target, scrollRef, virtual, flushPendingHeights])
+  const renderEntry = (item: T, index: number): ReactNode =>
+    renderItem ? renderItem(item, index) : (item as unknown as ConversationWindowItem).node
   return <div ref={rootRef} className={`conversation-turn-window${virtual ? ' is-virtual' : ''}`}
     data-virtualized={virtual || undefined} data-window-start={start} data-window-end={end}
     style={virtual ? { height: total } : undefined}>
-    {(virtual ? visible : rows).map(row => <div key={row.id} data-window-turn={row.id}
-      className="conversation-turn-window__row" style={virtual ? { top: row.top } : undefined}
-      onFocusCapture={() => setFocused(row.id)} onBlurCapture={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setFocused(current => current === row.id ? null : current)
-      }}>
-      <MeasuredTurn id={row.id} onMeasure={measure}>{byId.get(row.id)!.node}</MeasuredTurn>
-    </div>)}
+    {virtual
+      ? visible.map(row => {
+          const item = items[row.index]
+          if (!item) return null
+          return (
+            <div key={row.id} data-window-turn={row.id}
+              className="conversation-turn-window__row" style={{ top: row.top }}
+              onFocusCapture={() => setFocused(row.id)} onBlurCapture={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setFocused(current => current === row.id ? null : current)
+              }}>
+              <MeasuredTurn id={row.id} onMeasure={measure}>{renderEntry(item, row.index)}</MeasuredTurn>
+            </div>
+          )
+        })
+      : items.map((item, index) => (
+          <div key={item.id} data-window-turn={item.id} className="conversation-turn-window__row">
+            {renderEntry(item, index)}
+          </div>
+        ))}
   </div>
 }
 function MeasuredTurn({ id, onMeasure, children }: { id: string; onMeasure: (id: string, height: number) => void; children: ReactNode }): JSX.Element {

@@ -4,14 +4,14 @@ import { useApp } from '@renderer/core/app-context'
 import { toast } from '@renderer/core/toast'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { changeIdsOf, keepChanges } from '@renderer/core/engine/change-actions'
-import { dismissRevertReport, getRevertReport, revertChanges, revertComplete, revertSummary, subscribeReverts, type RevertReport } from '@renderer/core/engine/change-revert'
+import { revertChanges } from '@renderer/core/engine/change-revert'
 import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { requestSessionPreviews } from '@renderer/core/workbench/preview-request'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { ActionMenu } from '@renderer/ui/ActionMenu'
-import { ChangeRevertReport } from '../conversation/shared/ChangeRevertReport'
 import { sessionChangeReviewIdentity, sessionChangeReviewTargets, type SessionChangeReviewAction, type SessionChangeReviewMode } from './change-review'
 import './change-review.css'
 
@@ -47,26 +47,8 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
   const { ready } = useApp()
   const scope = `${source}:${sessionId}`
   const locked = useSyncExternalStore(subscribeLocks, () => locks.has(scope))
-  const report = useSyncExternalStore(subscribeReverts, () => getRevertReport(sessionId))
-  const submission = useRef<{ ids: string[]; report?: RevertReport } | null>(null)
-  const scopedReport = (() => {
-    if (mode !== 'turn' || !report) return report
-    // Successful creations may disappear from the visible card after refresh.
-    // Keep the submitted identities so a partial report still includes them.
-    const ids = new Set([...changes.map(change => change.id), ...submission.current?.ids ?? []])
-    const results = report.results.filter(item => ids.has(item.id))
-    const ownReport = submission.current?.report === report
-    const total = ownReport ? Math.max(report.total, submission.current!.ids.length)
-      : results.length === report.results.length ? report.total : results.length
-    return results.length || ownReport ? { results, total,
-      reverted: results.filter(item => item.status === 'reverted').length,
-      conflicts: results.filter(item => item.status === 'conflict').length,
-      unavailable: results.filter(item => item.status === 'unavailable').length,
-      failed: results.filter(item => item.status === 'failed').length } : null
-  })()
   const [working, setWorking] = useState<SessionChangeReviewAction | null>(null)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const current = useRef({ sessionId, workspacePath, streaming, disabled, refreshing, ready, changes, onChanged })
   current.current = { sessionId, workspacePath, streaming, disabled, refreshing, ready, changes, onChanged }
   const mounted = useRef(false)
@@ -93,7 +75,7 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
     const identity = sessionChangeReviewIdentity(targets)
     const token = Symbol(scope)
     locks.set(scope, token); notifyLocks()
-    setWorking(action); setError(''); setNotice('')
+    setWorking(action); setError('')
     let attempted = false
     const assertCurrent = (): void => {
       assertEngineSource(source)
@@ -133,14 +115,9 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
       }
       if (action === 'keep') {
         await keepChanges(request, sessionId, targets)
-        if (isCurrent()) setNotice(`已保留 ${ids.length} 处改动`)
+        if (isCurrent()) toast.success(`已保留 ${ids.length} 处改动`)
       } else {
-        if (mode === 'turn') submission.current = { ids }
-        const outcome = await revertChanges(request, { sessionId, ids, scope: mode === 'batch' ? 'pending' : 'all' })
-        if (mode === 'turn' && submission.current) submission.current.report = outcome
-        if (isCurrent() && mode === 'single') setNotice(revertSummary(outcome))
-        if (isCurrent() && mode === 'turn' && revertComplete(outcome) &&
-            ids.every(id => outcome.results.some(item => item.id === id))) toast.success('本轮文件改动已撤回')
+        await revertChanges(request, { sessionId, ids, scope: mode === 'batch' ? 'pending' : 'all' })
       }
     } catch (reason) {
       if (isCurrent()) setError(reason instanceof Error ? reason.message : String(reason))
@@ -156,7 +133,7 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
       }
     }
   }
-  if (!keepTargets.length && !revertTargets.length && !error && !notice && !(mode !== 'single' && scopedReport)) return null
+  if (!keepTargets.length && !revertTargets.length && !error) return null
   const keepLabel = mode === 'single' ? '保留此改动' : '保留待确认改动'
   const revertLabel = mode === 'turn' ? '撤回本轮成果' : mode === 'single' ? '撤回此改动' : '撤回待确认改动'
   return <div className={`work-change-review work-change-review--${mode}`}>
@@ -178,8 +155,6 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
       </>}
       {showBlockedHint && mode !== 'turn' && streaming && (keepTargets.length || revertTargets.length) ? <span className="work-change-review__hint">任务结束后可确认</span> : null}
     </div>
-    {error ? <p className="work-change-review__error" role="alert">{error}</p> : null}
-    {notice ? <p className="work-change-review__notice" role="status">{notice}</p> : null}
-    {mode !== 'single' && scopedReport ? <ChangeRevertReport report={scopedReport} onDismiss={() => dismissRevertReport(sessionId)} /> : null}
+    {error ? <div className="work-change-review__error" role="alert"><span>{error}</span><DismissButton onDismiss={() => setError('')} /></div> : null}
   </div>
 }

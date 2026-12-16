@@ -6,6 +6,7 @@ import { useWorkspace } from '@renderer/core/workspace/workspace-store'
 import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Dialog } from '@renderer/ui/Dialog'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Select } from '@renderer/ui/Select'
@@ -158,7 +159,7 @@ function SkillsAccessView({ source, projectRoot }: { source: number; projectRoot
         {loading ? <Spinner size={16} /> : <Icon name="refresh" size={16} />}
       </button>
     </ResourceSettingsHeader>
-    {error ? <p className="resource-feedback is-error" role="alert">{error}</p> : null}
+    {error ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
     <div className="resource-list skills-list" role="list" aria-label="可用技能" aria-busy={loading}>
       {!catalogue?.list.length ? <ResourceSettingsEmpty icon="package-variant-closed" loading={loading}
         title={loading ? '正在读取技能…' : error ? '技能暂未加载' : '暂无可用技能'}
@@ -478,7 +479,7 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
         <button type="button" className="btn btn--primary" disabled={busy || createBusy} onClick={() => { setError(''); setCreateOpen(true) }}><Icon name="plus" size={15} />创建技能</button>
       </ResourceSettingsHeader>
 
-      {loadError ? <p className="resource-feedback is-error" role="alert">{loadError}</p> : null}
+      {loadError ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setLoadError('')}>{loadError}</InlineNotice> : null}
       <div className="resource-list skills-list" role="list" aria-label="已安装技能" aria-busy={loading}>
         {!skills.length ? <ResourceSettingsEmpty icon="package-variant-closed" loading={loading}
           title={loading ? '正在读取技能…' : loadError ? '技能暂未加载' : '暂无已安装技能'}
@@ -523,7 +524,7 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
         </div>}
       </details>
 
-      {error && !createOpen && !importOpen ? <p className="resource-feedback is-error" role="alert">{error}</p> : null}
+      {error && !createOpen && !importOpen ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
 
       {createOpen ? <Dialog title="创建技能" width={640} className="resource-editor skills-create-dialog" closeDisabled={createBusy}
         onClose={() => setCreateOpen(false)} footer={<>

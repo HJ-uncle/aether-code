@@ -25,6 +25,8 @@ import type {
   GitCommitFileChange,
   GitCommitInfoResult,
   GitCommitRef,
+  GitConflictAuthorsResult,
+  GitConflictSideAuthor,
   GitDiffResult,
   GitDivergenceResult,
   GitFileChange,
@@ -67,10 +69,20 @@ const BLAME_MAX_FILE_BYTES = 2 * 1024 * 1024
 
 // ==================== 基础设施 ====================
 
-/** 从 execFile 错误中提取最有信息量的文本：stderr 优先，其次 message */
+const MERGE_CONFLICT_PATTERN = /CONFLICT\s*\(|Automatic merge failed|fix conflicts and then commit|Merge conflict in/i
+
+function isMergeConflictText(text: string): boolean {
+  return MERGE_CONFLICT_PATTERN.test(text)
+}
+
+/** 从 execFile 错误中提取最有信息量的文本：遇到冲突时合并 stdout，其余 stderr 优先 */
 function toMessage(error: unknown): string {
-  const err = error as { stderr?: string; message?: string; killed?: boolean; cmd?: string } | null
+  const err = error as { stderr?: string; stdout?: string; message?: string; killed?: boolean; cmd?: string } | null
   const stderr = typeof err?.stderr === 'string' ? err.stderr.trim() : ''
+  const stdout = typeof err?.stdout === 'string' ? err.stdout.trim() : ''
+  if (stdout && (isMergeConflictText(stdout) || /error: could not apply/i.test(stdout))) {
+    return stderr ? `${stderr}\n${stdout}` : stdout
+  }
   if (stderr) return stderr
   if (typeof err?.message === 'string' && err.message) return err.message
   return String(error)
@@ -90,12 +102,18 @@ function isSshPassphraseFailure(error: unknown): boolean {
   )
 }
 
+/** 合并冲突判定（pull / merge 产生未合并条目） */
+function isMergeConflictFailure(error: unknown): boolean {
+  return isMergeConflictText(toMessage(error))
+}
+
 /** 本地与远端分叉的判定（pull 不加策略时的典型报错） */
 function isDivergentFailure(error: unknown): boolean {
   const raw = toMessage(error)
   return (
+    !isMergeConflictText(raw) &&
     /divergent branches|need to specify how to reconcile|Not possible to fast-forward/i.test(raw) &&
-    !/CONFLICT|Automatic merge failed|fix conflicts|error: could not apply/i.test(raw)
+    !/error: could not apply/i.test(raw)
   )
 }
 
@@ -107,6 +125,11 @@ const SSH_PASSPHRASE_HINT: Pick<GitResult, 'error' | 'errorCode'> = {
 const DIVERGENT_HINT: Pick<GitResult, 'error' | 'errorCode'> = {
   error: '本地与远端各自都有新提交，Git 需要你选择如何合并。请在弹窗中选择合并方式。',
   errorCode: 'divergent'
+}
+
+const MERGE_CONFLICT_HINT: Pick<GitResult, 'error' | 'errorCode'> = {
+  error: '合并存在冲突，请在变更列表中逐个解决后提交。',
+  errorCode: 'merge-conflict'
 }
 
 /**
@@ -384,20 +407,20 @@ export async function status(cwd: string): Promise<GitStatusResult>{
           deletions: 0
         })
       } else if (kind === 'u') {
-        // 未合并（冲突）行：XY 之后还有 submodule/mode 字段，路径从第 11 字段起
+        // 未合并（冲突）行：XY 之后还有 submodule/mode 字段，路径从第 11 字段起。
+        // 冲突条目处于 stage 1/2/3 而非 stage 0，绝不能标记为 staged，否则会被归入暂存组且点“标记为已解决”会反向取消暂存。
         const parts = line.split(' ')
         const xy = parts[1] ?? '..'
         const filePath = parts.slice(10).join(' ')
         if (!filePath) continue
         if (!isWorkspacePath(root, filePath)) continue
-        const stagedChange = mapChangeType(xy[0])
-        const unstagedChange = mapChangeType(xy[1])
+        const changeType = mapChangeType(xy[1]) ?? mapChangeType(xy[0]) ?? 'modified'
         files.push({
           path: filePath,
-          changeType: stagedChange ?? unstagedChange ?? 'modified',
-          staged: stagedChange !== null,
-          stagedChange,
-          unstagedChange,
+          changeType,
+          staged: false,
+          stagedChange: null,
+          unstagedChange: changeType,
           conflict: true,
           binary: false,
           additions: 0,
@@ -524,7 +547,7 @@ async function buildDiffArgs(cwd: string, filePath: string, staged: boolean, bas
   return args
 }
 
-/** 旧内容：未暂存视角优先取 index（:0:），取不到回退 HEAD；staged/head 基准优先 HEAD */
+/** 旧内容：未暂存视角优先取 index（:0:），冲突或无 stage 0 时回退 HEAD / :2:；staged/head 基准优先 HEAD */
 async function readOldContent(cwd: string, filePath: string, staged: boolean, base?: 'index' | 'head'): Promise<string> {
   const tryShow = async (ref: string): Promise<string | null> => {
     try {
@@ -534,18 +557,20 @@ async function readOldContent(cwd: string, filePath: string, staged: boolean, ba
     }
   }
   if (!staged && base !== 'head') {
-    return (await tryShow(':0')) ?? (await tryShow('HEAD')) ?? ''
+    return (await tryShow(':0')) ?? (await tryShow('HEAD')) ?? (await tryShow(':2')) ?? ''
   }
-  return (await tryShow('HEAD')) ?? (await tryShow(':0')) ?? ''
+  return (await tryShow('HEAD')) ?? (await tryShow(':0')) ?? (await tryShow(':2')) ?? ''
 }
 
-/** 新内容：staged 取 index，否则读磁盘工作区文件 */
+/** 新内容：staged 取 index（冲突条目无 stage 0 时回退工作区），否则读磁盘工作区文件 */
 async function readNewContent(cwd: string, filePath: string, staged: boolean): Promise<string> {
   if (staged) {
     try {
       return await runGit(cwd, ['show', `:0:${filePath}`])
-    } catch {
-      return ''
+    } catch (error) {
+      if (!/is in the index, but not at stage 0/i.test(toMessage(error))) {
+        return ''
+      }
     }
   }
   try {
@@ -1169,6 +1194,7 @@ export async function pull(cwd: string): Promise<GitResult>{
     await runGit(root, ['pull'])
     return { success: true }
   } catch (error) {
+    if (isMergeConflictFailure(error)) return { success: false, ...MERGE_CONFLICT_HINT }
     if (isDivergentFailure(error)) return { success: false, ...DIVERGENT_HINT }
     return remoteFail(error)
   }
@@ -1200,6 +1226,7 @@ async function runPullWithStrategy(cwd: string, args: string[], remember: boolea
     }
     return { success: true }
   } catch (error) {
+    if (isMergeConflictFailure(error)) return { success: false, ...MERGE_CONFLICT_HINT }
     if (isDivergentFailure(error)) return { success: false, ...DIVERGENT_HINT }
     return remoteFail(error)
   }
@@ -1226,6 +1253,7 @@ export async function pullRebase(cwd: string): Promise<GitResult>{
     await runGit(root, ['pull', '--rebase'])
     return { success: true }
   } catch (error) {
+    if (isMergeConflictFailure(error)) return { success: false, ...MERGE_CONFLICT_HINT }
     if (isDivergentFailure(error)) return { success: false, ...DIVERGENT_HINT }
     return remoteFail(error)
   }
@@ -1313,6 +1341,7 @@ export async function pullFrom(cwd: string, remote: string, branch: string): Pro
     await runGit(root, ['pull', remote, branch])
     return { success: true }
   } catch (error) {
+    if (isMergeConflictFailure(error)) return { success: false, ...MERGE_CONFLICT_HINT }
     if (isDivergentFailure(error)) return { success: false, ...DIVERGENT_HINT }
     return remoteFail(error)
   }
@@ -1564,6 +1593,7 @@ export async function merge(cwd: string, ref: string): Promise<GitResult>{
     await runGit(root, ['merge', ref])
     return { success: true }
   } catch (error) {
+    if (isMergeConflictFailure(error)) return { success: false, ...MERGE_CONFLICT_HINT }
     return fail(error)
   }
 
@@ -2293,6 +2323,67 @@ export async function listAuthors(cwd: string): Promise<GitUserListResult>{
     return fail(error)
   }
 
+  }, true, false)
+}
+
+function sanitizeConflictRef(raw?: string): string | undefined {
+  const token = raw?.trim().split(/\s+/)[0] ?? ''
+  if (!token || token.length > 256 || token.startsWith('-') || /[\u0000-\u001f\u007f:~^?*[\\]/.test(token) || token.includes('..') || token.includes('@{')) {
+    return undefined
+  }
+  return token
+}
+
+/** 查冲突文件当前侧（HEAD）与传入侧（MERGE_HEAD/REBASE_HEAD/CHERRY_PICK_HEAD/标记 ref）最后修改提交人 */
+export async function conflictAuthors(
+  cwd: string,
+  filePath: string,
+  incomingRef?: string
+): Promise<GitConflictAuthorsResult> {
+  return withMainGitOperation(cwd, async () => {
+    const root = resolveCwd(cwd)
+    const rel = filePath.replace(/\\/g, '/')
+    const readSide = async (ref: string): Promise<GitConflictSideAuthor | undefined> => {
+      const parse = (raw: string): GitConflictSideAuthor | undefined => {
+        const line = raw.split(/\r?\n/).find(Boolean)
+        if (!line) return undefined
+        const [author, shortHash, subject] = line.split('\x1f')
+        const trimmed = author?.trim()
+        if (!trimmed) return undefined
+        return {
+          author: trimmed,
+          shortHash: shortHash?.trim() || undefined,
+          subject: subject?.trim() || undefined,
+          ref
+        }
+      }
+      try {
+        const byFile = parse(await runGit(root, ['log', '-1', '--format=%an%x1f%h%x1f%s', ref, '--', rel]))
+        if (byFile) return byFile
+      } catch { /* ref may not exist or lack file path */ }
+      try {
+        return parse(await runGit(root, ['log', '-1', '--format=%an%x1f%h%x1f%s', ref]))
+      } catch {
+        return undefined
+      }
+    }
+
+    const current = await readSide('HEAD')
+    const candidates = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REBASE_HEAD']
+    const sanitized = sanitizeConflictRef(incomingRef)
+    if (sanitized && !candidates.includes(sanitized) && sanitized !== 'HEAD') {
+      candidates.push(sanitized)
+    }
+    let incoming: GitConflictSideAuthor | undefined
+    for (const ref of candidates) {
+      incoming = await readSide(ref)
+      if (incoming) break
+    }
+    return {
+      success: true,
+      ...(current ? { current } : {}),
+      ...(incoming ? { incoming } : {})
+    }
   }, true, false)
 }
 

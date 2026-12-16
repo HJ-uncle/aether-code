@@ -179,7 +179,7 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
       {showStatus ? <span className="work-sidebar__task-status" data-task-status={status.kind}
         data-text-status={Boolean(statusText[status.kind]) || undefined} role="img" aria-label={statusLabel} title={statusLabel}>
         {unread ? <i className="work-sidebar__completion-dot" aria-hidden="true" />
-          : status.active ? <Spinner size={14} /> : statusText[status.kind]}
+          : status.active ? <Spinner size={14} variant="pulse" /> : statusText[status.kind]}
       </span> : null}
     </button>
     <div className="work-sidebar__task-actions" aria-label={`${task.title}的操作`}>

@@ -1,3 +1,9 @@
+.conversation-turn-window__row {
+  /* Isolate layout/style invalidation per turn without changing box height
+   * (no size/paint containment, so cold-history scrollHeight stays exact and
+   * wide blocks or fork-highlight rings are never clipped). */
+  contain: layout style;
+}
 .conversation-turn-window.is-virtual {
   position: relative;
   width: 100%;

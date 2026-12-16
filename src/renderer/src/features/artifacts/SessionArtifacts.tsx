@@ -8,11 +8,17 @@ import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibilit
 import { requestSessionPreview } from '@renderer/core/workbench/preview-request'
 import { sessionWorkspaceContext } from '@renderer/core/workspace/fs-client'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { SessionPanelDivider } from '@renderer/ui/PaneDivider'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Select } from '@renderer/ui/Select'
 import { Popover } from '@renderer/ui/Popover'
-import { FileTreeRow } from '../explorer/FileTreeRow'
+import { FILE_TREE_ROW_HEIGHT, FileTreeRow } from '../explorer/FileTreeRow'
+import {
+  computeArtifactRevealScrollTop,
+  computeArtifactTreeWindow,
+  resolveArtifactTreeKeyAction
+} from './artifact-tree-virtual'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { FileChangeCard } from '../conversation/shared/FileChangeCard'
 import { DIFF_APPROXIMATION_HINT } from '../conversation/shared/diff'
@@ -86,6 +92,13 @@ function turnOptionLabel(option: SessionArtifactTurnOption): string {
   return `${option.summary}${time ? ` · ${option.timeSource === 'change' ? '首次修改 ' : ''}${time}` : ''}`
 }
 
+function findRenderedTreeItem(container: HTMLElement, rowKey: string): HTMLElement | null {
+  for (const element of container.querySelectorAll<HTMLElement>('[role="treeitem"]')) {
+    if (element.dataset.rowKey === rowKey) return element
+  }
+  return null
+}
+
 // Assistant tokens and refresh indicators do not change the tree. Keep its rows
 // outside that render path so an open, large result list stays responsive.
 const ArtifactTree = memo(function ArtifactTree({ rows, collapsed, selectedFile, selectedView, active, selectionRevision, onSelect, onToggle }: {
@@ -100,46 +113,137 @@ const ArtifactTree = memo(function ArtifactTree({ rows, collapsed, selectedFile,
 }): JSX.Element {
   const treeRef = useRef<HTMLDivElement>(null)
   const lastRevealed = useRef('')
+  const pendingFocusKey = useRef<string | null>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewportHeight, setViewportHeight] = useState(0)
+
+  const rowIndexByKey = useMemo(() => {
+    const map = new Map<string, number>()
+    rows.forEach((node, index) => map.set(node.key, index))
+    return map
+  }, [rows])
+
+  useLayoutEffect(() => {
+    const container = treeRef.current
+    if (!container) return
+    const syncViewport = (): void => {
+      const nextHeight = container.clientHeight
+      if (nextHeight > 0) setViewportHeight(prev => prev === nextHeight ? prev : nextHeight)
+    }
+    syncViewport()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(syncViewport)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [active])
+
+  useLayoutEffect(() => {
+    const container = treeRef.current
+    if (!container) return
+    const nextScrollTop = container.scrollTop
+    setScrollTop(prev => prev === nextScrollTop ? prev : nextScrollTop)
+  }, [rows.length])
+
+  const treeWindow = useMemo(
+    () => computeArtifactTreeWindow(rows.length, scrollTop, viewportHeight, FILE_TREE_ROW_HEIGHT),
+    [rows.length, scrollTop, viewportHeight]
+  )
+  const visibleRows = useMemo(
+    () => treeWindow.virtual ? rows.slice(treeWindow.start, treeWindow.end) : rows,
+    [rows, treeWindow.virtual, treeWindow.start, treeWindow.end]
+  )
+
+  const handleScroll = useCallback((): void => {
+    const container = treeRef.current
+    if (!container) return
+    const nextScrollTop = container.scrollTop
+    setScrollTop(prev => prev === nextScrollTop ? prev : nextScrollTop)
+  }, [])
+
   // Toggling visibility only changes the reveal effect. Reuse the row elements
   // too, so returning to a retained tab does not render every file again.
   const content = useMemo(() => {
     const activate = (node: SessionArtifactTreeNode): void => { if (node.file) onSelect(node.file); else onToggle(node) }
-    return rows.map(node => <FileTreeRow key={node.key} name={node.name} path={node.file?.path ?? node.name} depth={node.depth}
+    return visibleRows.map(node => <FileTreeRow key={node.key} dataRowKey={node.key} name={node.name} path={node.file?.path ?? node.name} depth={node.depth}
       isDirectory={!node.file} isExpanded={!collapsed.has(node.key)} isSelected={Boolean(node.file && selectedFile?.key === node.file.key)}
+      indentGuides
       title={node.file ? `${node.file.displayPath} · ${node.file.operations.length} 次操作` : node.name}
       onClick={() => activate(node)} onActivate={() => activate(node)}
       trailing={node.file ? <ChangeCount view={selectedFile?.key === node.file.key ? selectedView : defaultArtifactView(node.file)} /> : null} />)
-  }, [rows, collapsed, selectedFile, selectedView, onSelect, onToggle])
+  }, [visibleRows, collapsed, selectedFile, selectedView, onSelect, onToggle])
+
   const treeKeys = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-    const elements = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="treeitem"]'))
-    const index = elements.indexOf(document.activeElement as HTMLElement)
-    if (index < 0) return
+    const activeItem = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[role="treeitem"]')
+    const activeKey = activeItem?.dataset.rowKey
+    if (!activeKey) return
+    const index = rowIndexByKey.get(activeKey)
+    if (index === undefined) return
     event.preventDefault()
-    const node = rows[index]
-    if (event.key === 'ArrowRight' && !node.file && collapsed.has(node.key)) { onToggle(node, true); return }
-    if (event.key === 'ArrowLeft' && !node.file && !collapsed.has(node.key)) { onToggle(node, false); return }
-    const parent = event.key === 'ArrowLeft' ? rows.slice(0, index).findLastIndex(item => item.depth < node.depth) : -1
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : event.key === 'ArrowLeft' ? parent
-      : index + (event.key === 'ArrowUp' ? -1 : 1)
-    elements[Math.max(0, Math.min(elements.length - 1, next))]?.focus()
+
+    const action = resolveArtifactTreeKeyAction(rows, collapsed, index, event.key)
+    if (!action) return
+    if (action.kind === 'toggle') {
+      onToggle(action.node, action.expand)
+      return
+    }
+
+    const container = treeRef.current
+    if (!container) return
+    const nextScrollTop = computeArtifactRevealScrollTop(action.index, container.scrollTop, container.clientHeight, FILE_TREE_ROW_HEIGHT)
+    if (nextScrollTop !== null) {
+      container.scrollTop = nextScrollTop
+      setScrollTop(nextScrollTop)
+    }
+    const renderedTarget = findRenderedTreeItem(container, action.node.key)
+    if (renderedTarget) {
+      pendingFocusKey.current = null
+      renderedTarget.focus({ preventScroll: true })
+    } else {
+      pendingFocusKey.current = action.node.key
+    }
   }
+
+  useLayoutEffect(() => {
+    const targetKey = pendingFocusKey.current
+    const container = treeRef.current
+    if (!targetKey || !container) return
+    if (!rowIndexByKey.has(targetKey)) {
+      pendingFocusKey.current = null
+      return
+    }
+    const renderedTarget = findRenderedTreeItem(container, targetKey)
+    if (!renderedTarget) return
+    pendingFocusKey.current = null
+    renderedTarget.focus({ preventScroll: true })
+  }, [visibleRows, rowIndexByKey])
+
   useEffect(() => {
     if (!selectedFile) { lastRevealed.current = ''; return }
     if (!active) return
     const revealKey = JSON.stringify([selectedFile.key, selectionRevision])
     if (lastRevealed.current === revealKey) return
     const container = treeRef.current
-    const selectedRow = container?.querySelector<HTMLElement>('[aria-selected="true"]')
-    if (!container || !selectedRow) return
-    lastRevealed.current = revealKey
+    if (!container) return
+    const selectedIndex = rows.findIndex(node => node.file?.key === selectedFile.key)
+    if (selectedIndex < 0) return
+
     // Reveal inside the list only; scrollIntoView can also move pane ancestors.
-    const bounds = container.getBoundingClientRect(), row = selectedRow.getBoundingClientRect()
-    if (row.top < bounds.top) container.scrollTop -= bounds.top - row.top
-    else if (row.bottom > bounds.bottom) container.scrollTop += row.bottom - bounds.bottom
-  }, [active, rows, selectedFile?.key, selectionRevision])
-  return <div ref={treeRef} className="work-session-artifacts__tree" role="tree" aria-label="本会话文件树" onKeyDown={treeKeys}>
+    const clientHeight = container.clientHeight
+    if (clientHeight <= 0) return
+    lastRevealed.current = revealKey
+    const nextScrollTop = computeArtifactRevealScrollTop(selectedIndex, container.scrollTop, clientHeight, FILE_TREE_ROW_HEIGHT)
+    if (nextScrollTop !== null) {
+      container.scrollTop = nextScrollTop
+      setScrollTop(nextScrollTop)
+    }
+  }, [active, rows, selectedFile?.key, selectionRevision, viewportHeight])
+
+  return <div ref={treeRef} className="work-session-artifacts__tree" role="tree" aria-label="本会话文件树"
+    data-virtualized={treeWindow.virtual ? 'true' : 'false'} onScroll={handleScroll} onKeyDown={treeKeys}>
+    {treeWindow.topSpacer > 0 ? <div aria-hidden="true" style={{ height: treeWindow.topSpacer }} /> : null}
     {content}
+    {treeWindow.bottomSpacer > 0 ? <div aria-hidden="true" style={{ height: treeWindow.bottomSpacer }} /> : null}
   </div>
 })
 
@@ -155,6 +259,7 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
   const [workspacePending, setWorkspacePending] = useState(true)
   const [workspaceError, setWorkspaceError] = useState('')
   const error = workspaceError || changeError
+  const errorNotice = useDismissedValue(error || null, sessionId)
   const [refreshRevision, setRefreshRevision] = useState(0)
   const [choice, setChoice] = useState<SessionArtifactChoice | null>(() => selection?.sessionId === sessionId ? { kind: 'request', request: selection } : null)
   const [detailView, setDetailView] = useState<SessionArtifactDetailView | null>(selection?.sessionId === sessionId ? selection.view ?? (selection.changeId ? 'operation' : null) : null)
@@ -292,6 +397,8 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
   }, [sessionId, scopedChanges, workspacePath, requested, turnScope])
   const files = useMemo(() => searchArtifactFiles(scopedFiles, query), [scopedFiles, query])
   const batchRecords = useMemo(() => files.flatMap(file => file.operations), [files])
+  // A whole-turn rollback must not inherit the search filter or net projections.
+  const turnRecords = scopedChanges.records
   const uncombinedIds = useMemo(() => new Set(scopedChanges.uncombinedChangeIds), [scopedChanges])
   const tree = useMemo(() => buildSessionArtifactTree(files), [files])
   const selected = useMemo(() => resolveArtifactChoice(files, sessionId, choice, workspacePath), [files, sessionId, choice, workspacePath])
@@ -418,9 +525,13 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
       <button type="button" className="work-session-artifacts__refresh" aria-label="刷新" title="刷新文件记录与当前内容" disabled={!enabled || syncing} onClick={refreshSelectedFile}>
         {syncing ? <Spinner size={13} /> : <Icon name="refresh" size={14} />}
       </button>
+      {turnScope.kind === 'turn' ? <ChangeReviewActions key={turnScope.turnId} mode="turn" sessionId={sessionId} workspacePath={workspacePath}
+        changes={turnRecords} streaming={streaming} disabled={actionsDisabled} refreshing={syncing} onChanged={refreshReview} /> : null}
     </div>
-    {error ? <div className="work-session-artifacts__error" role="alert"><span>改动同步失败，已保留上次记录。</span>
-      <button type="button" disabled={!enabled || syncing} onClick={refreshSelectedFile}>重试</button><details><summary>查看原因</summary>{error}</details>
+    {errorNotice.visible ? <div className="work-session-artifacts__error" role="alert"><span>改动同步失败，已保留上次记录。</span>
+      <button type="button" disabled={!enabled || syncing} onClick={refreshSelectedFile}>重试</button>
+      <DismissButton disabled={syncing} onDismiss={errorNotice.dismiss} />
+      <details><summary>查看原因</summary>{errorNotice.value}</details>
     </div> : null}
     {scopedFiles.length ? <div className={`work-session-artifacts__split${navOpen ? '' : ' work-session-artifacts__split--collapsed'}`} data-split-container="true" style={{ '--work-panel-split-ratio': `${navRatio}%` } as CSSProperties}>
       {navOpen ? (

@@ -1,22 +1,20 @@
 :root .next-step-recommendations[data-motion-state] {
   --motion-offset-x: 0px;
-  --motion-offset-y: 0px;
-  display: grid;
-  grid-template-rows: 1fr;
+  --motion-offset-y: var(--motion-distance);
+  display: block;
   width: fit-content;
   min-width: min(280px, 100%);
   max-width: min(520px, 100%);
   opacity: 1;
   translate: none;
   transition:
-    grid-template-rows var(--duration-slow) var(--motion-ease),
-    opacity var(--duration-normal) var(--motion-ease);
+    opacity var(--motion-enter) var(--motion-ease),
+    translate var(--motion-enter) var(--motion-ease);
 }
 
 :root .next-step-recommendations:is([data-motion-state='entering'], [data-motion-state='closing']) {
-  grid-template-rows: 0fr;
   opacity: 0;
-  translate: none;
+  translate: 0 var(--motion-distance);
 }
 
 :root .next-step-recommendations[data-motion-state='closing'] {
@@ -25,19 +23,12 @@
 
 .next-step-recommendations__shell {
   min-height: 0;
-  overflow: clip;
   margin-inline: -4px;
   padding-inline: 4px;
 }
 
 .next-step-recommendations__body {
   padding-top: 14px;
-  translate: none;
-  transition: translate var(--duration-normal) var(--motion-ease);
-}
-
-:root .next-step-recommendations:is([data-motion-state='entering'], [data-motion-state='closing']) .next-step-recommendations__body {
-  translate: 0 4px;
 }
 
 .next-step-recommendations__header {
@@ -58,22 +49,15 @@
   user-select: none;
 }
 
-.next-step-recommendations__label-text {
-  animation: next-step-text-fade var(--duration-normal) var(--motion-ease) both;
-}
-
 .next-step-recommendations__collapse {
   display: grid;
   grid-template-rows: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-rows var(--duration-slow) var(--motion-ease),
-    opacity var(--duration-normal) var(--motion-ease);
+  transition: grid-template-rows var(--motion-exit) var(--motion-ease);
 }
 
 .next-step-recommendations__collapse[data-open='true'] {
   grid-template-rows: 1fr;
-  opacity: 1;
+  transition-duration: var(--motion-enter);
 }
 
 .next-step-recommendations__collapse-inner {
@@ -105,31 +89,6 @@
   transition:
     background var(--motion-hover) var(--motion-ease),
     border-color var(--motion-hover) var(--motion-ease);
-}
-
-.next-step-recommendations[data-motion-state='open'] .next-step-row {
-  animation: next-step-row-enter var(--duration-slow) var(--motion-ease) both;
-  animation-delay: calc(var(--next-step-index, 0) * 42ms);
-}
-
-@keyframes next-step-row-enter {
-  from {
-    opacity: 0;
-    translate: 0 5px;
-  }
-  to {
-    opacity: 1;
-    translate: none;
-  }
-}
-
-@keyframes next-step-text-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 .next-step-row:hover,
@@ -238,7 +197,6 @@
   font-size: 12px;
   line-height: 1.5;
   user-select: none;
-  animation: next-step-text-fade var(--duration-normal) var(--motion-ease) both;
 }
 
 .next-step-status__shimmer {
@@ -251,8 +209,7 @@
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @supports (background-clip: text) {
     .next-step-status__shimmer {
-      --next-step-sweep-width: 4.5em;
-      --next-step-sweep-edge: calc(100% + var(--next-step-sweep-width));
+      --ui-text-sweep-width: 4.5em;
       background-color: var(--fg-faint);
       background-image: linear-gradient(
         110deg,
@@ -260,23 +217,14 @@
         var(--fg) 50%,
         transparent 88%
       );
-      background-size: var(--next-step-sweep-width) 100%;
+      background-size: var(--ui-text-sweep-width) 100%;
       background-repeat: no-repeat;
-      background-position: calc(0px - var(--next-step-sweep-width)) center;
+      background-position: calc(0px - var(--ui-text-sweep-width)) center;
       background-clip: text;
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
-      animation: next-step-shimmer 2.2s linear infinite;
+      animation: ui-text-sweep 2s linear infinite;
     }
-  }
-}
-
-@keyframes next-step-shimmer {
-  0%, 10% {
-    background-position: calc(0px - var(--next-step-sweep-width)) center;
-  }
-  86%, 100% {
-    background-position: var(--next-step-sweep-edge) center;
   }
 }
 
@@ -377,7 +325,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root .next-step-recommendations[data-motion-state],
-  .next-step-recommendations__body,
   .next-step-recommendations__collapse,
   .next-step-row,
   .next-step-row__title,
@@ -388,9 +335,6 @@
     transition: none;
   }
 
-  .next-step-recommendations__label-text,
-  .next-step-recommendations[data-motion-state='open'] .next-step-row,
-  .next-step-status,
   .hover-detail.next-step-preview-panel {
     animation: none;
   }

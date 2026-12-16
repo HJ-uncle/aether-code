@@ -397,9 +397,18 @@
 }
 
 .canvas-workflow__ffmpeg-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   font-size: 11px;
   color: var(--danger-fg);
   line-height: 1.4;
+}
+
+.canvas-workflow__ffmpeg-error > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .canvas-workflow__toolbar {
@@ -903,6 +912,23 @@
   color: var(--danger-fg);
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.canvas-workflow__error--dismissible {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.canvas-workflow__error--dismissible > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.canvas-workflow__error--dismissible > .ui-notice-close {
+  margin-left: 0;
 }
 
 .canvas-workflow__error-bar > .canvas-workflow__error {

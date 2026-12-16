@@ -7,6 +7,7 @@ import { ACTION_LABELS, MODE_DESCRIPTORS, deletePolicy, getSourceChangeProtectio
 import { changeSecurityMode, useSecurityMode } from '@renderer/core/engine/security-store'
 import { Icon } from '@renderer/ui/icons'
 import { Dialog } from '@renderer/ui/Dialog'
+import { InlineNotice, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
@@ -34,6 +35,7 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
   const sessionTask = sessionState.tasks.find(task => task.id === sessionState.activeTaskId)
   const sessionId = sessionTask?.id ?? sessionState.homeSessionId ?? ''
   const { mode: storedMode, loading: modeLoading, error: modeError, refresh: refreshMode } = useSecurityMode(sessionId)
+  const modeErrorNotice = useDismissedValue(modeError, sessionId)
   const mode = ready ? storedMode : null
   const [rules, setRules] = useState<PolicyRule[]>([])
   const [rulesLoading, setRulesLoading] = useState(false)
@@ -184,7 +186,7 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
         {modeLoading ? <><Spinner size={14} /><span>正在同步安全模式…</span></> : mode ? <><Icon name={mode === 'safe' ? 'shield' : 'info'} size={14} /><span>{mode === 'safe' ? '文件访问限于工作区。' : '允许 Agent 读写工作区以外的文件。'} 模式按会话保存。</span></> : <span>{sessionId ? '尚未读取到当前模式。' : '尚未建立会话。'}</span>}
         {ready && sessionId && !modeLoading && mode === null ? <button type="button" className="btn" onClick={() => void refreshMode(sessionId)}>重新读取安全模式</button> : null}
       </div>
-      {modeError ? <p className="resource-feedback is-error" role="alert">{modeError}</p> : null}
+      {modeErrorNotice.visible ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={modeErrorNotice.dismiss}>{modeErrorNotice.value}</InlineNotice> : null}
     </section>
 
     <section className="security-section" aria-label="源码变更保护">
@@ -207,7 +209,7 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
           </div>
         </article>
       </div>
-      {sourceProtectionError ? <p className="resource-feedback is-error" role="alert">{sourceProtectionError}</p> : null}
+      {sourceProtectionError ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setSourceProtectionError('')}>{sourceProtectionError}</InlineNotice> : null}
     </section>
 
     <section ref={rulesSection} tabIndex={-1} className="security-section" aria-label="策略规则">
@@ -220,7 +222,7 @@ function SecuritySettingsContent({ source }: { source: number }): JSX.Element {
         <div className="security-search"><Icon name="search" size={15} /><input ref={searchInput} className="field__input" type="search" aria-label="搜索策略规则" placeholder="搜索名称、命令或说明" value={query} onChange={event => setQuery(event.target.value)} /></div>
         <Select className="settings-menu-field" ariaLabel="筛选规则动作" value={actionFilter} onChange={setActionFilter} options={[{ value: 'all', label: '全部动作' }, ...ACTION_OPTIONS]} />
       </div> : null}
-      {rulesError ? <p className="resource-feedback is-error" role="alert">{rulesError}</p> : null}
+      {rulesError ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setRulesError('')}>{rulesError}</InlineNotice> : null}
       <div className="resource-list" role="list" aria-label="安全策略规则">
         {visibleRules.length ? visibleRules.map(rule => <article key={rule.id ?? rule.name + '-' + rule.command} role="listitem" aria-label={rule.name}
           className={'resource-row security-rule' + (rule.enabled ? '' : ' is-disabled')}>

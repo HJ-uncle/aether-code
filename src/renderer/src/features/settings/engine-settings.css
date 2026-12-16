@@ -159,7 +159,7 @@
 .engine-connection__progress { display: inline-flex; align-items: center; gap: 7px; }
 .engine-connection__error { min-width: 0; margin: 0; color: var(--danger-fg); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .engine-connection__actions .engine-connection__error { flex: 1 1 100%; }
-.engine-status__content > p, .engine-connection__advanced-body > p { margin: 0; padding: 0 var(--engine-inset) 12px; }
+.engine-status__content > :is(p, .engine-connection__error), .engine-connection__advanced-body > :is(p, .engine-connection__error) { margin: 0; padding: 0 var(--engine-inset) 12px; }
 .engine-runtime__actions, .engine-runtime__progress { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px var(--engine-inset) 12px; }
 .engine-runtime__progress { color: var(--fg-muted); font-size: 12px; }
 .engine-runtime__select { max-width: 100%; }

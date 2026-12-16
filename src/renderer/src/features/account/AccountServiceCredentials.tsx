@@ -3,6 +3,8 @@ import type { AccountState, ServiceCredentialContext } from '@shared/account'
 import type { EngineSnapshot, RemoteAuthCredential } from '@shared/ipc'
 import { remoteServiceUrl, sameRemoteService } from '@shared/remote-service-url'
 import { useApp } from '@renderer/core/app-context'
+import { toast } from '@renderer/core/toast'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Select } from '@renderer/ui/Select'
 import { CredentialInput } from '../settings/CredentialInput'
 import { SettingsDisclosure, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
@@ -84,7 +86,7 @@ function CredentialEditor({ service, personal, blocked, saving, untrusted, onSav
       } else if (result.phase === 'error') {
         setFeedback({ error: true, message: result.error || '服务连接未就绪，请检查连接状态。' })
       } else {
-        setFeedback({ message: clearing ? '已移除本机保存的凭据。' : '已应用服务访问凭据。' })
+        toast.success(clearing ? '已移除本机保存的凭据。' : '已应用服务访问凭据。')
       }
     } catch (error) { if (active.current) setFeedback({ error: true, message: accountErrorMessage(error, '无法应用服务访问凭据，请重试。') }) }
     finally { submitting.current = false }
@@ -102,6 +104,6 @@ function CredentialEditor({ service, personal, blocked, saving, untrusted, onSav
       </div>
     </SettingsRow>
     {!accountInUse ? <div className="account-service-credential-actions"><button type="button" className="btn" disabled={!canApply} onClick={() => void submit()}>{saving ? '正在应用…' : '应用凭据'}</button></div> : null}
-    {feedback ? <p className={`account-message account-message--${feedback.error ? 'error' : 'success'}`} role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p> : null}
+    {feedback ? <InlineNotice className={`account-message account-message--${feedback.error ? 'error' : 'success'}`} tone={feedback.error ? 'error' : 'success'} onDismiss={() => setFeedback(null)}>{feedback.message}</InlineNotice> : null}
   </>
 }

@@ -417,7 +417,8 @@
   -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
   box-shadow: var(--material-highlight), var(--shadow-control); border-radius: var(--radius); font-size: 12px;
 }
-.session-canvas__save-error svg { flex-shrink: 0; color: var(--task-label-orange); }
+.session-canvas__save-error > svg { flex-shrink: 0; color: var(--task-label-orange); }
+.session-canvas__save-error > .ui-notice-close { margin-left: 0; }
 
 @container (max-width: 360px) {
   .session-canvas__tools { top: 8px; left: 8px; }

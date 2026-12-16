@@ -270,7 +270,8 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.engine-resource__message > button {
+.engine-resource__message > button,
+.engine-resource__message > .ui-inline-notice__actions {
   flex: 0 0 auto;
   margin-left: auto;
 }

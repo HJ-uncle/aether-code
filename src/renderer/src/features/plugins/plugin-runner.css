@@ -18,6 +18,7 @@
 .work-plugin-app__field--boolean { display: grid; grid-template-columns: 1fr auto; align-content: start; }
 .work-plugin-app__field--boolean > p { grid-column: 1 / -1; }
 .work-plugin-app .work-plugin-app__field-error, .work-plugin-app__error { color: var(--danger-fg); font-size: 12px; line-height: 1.6; }
+.work-plugin-app__error.ui-inline-notice { margin-top: 12px; }
 .work-plugin-app__field [aria-invalid='true'] { border-color: var(--danger); }
 .work-plugin-app__advanced { padding-top: 14px; border-top: 1px solid var(--border); }
 .work-plugin-app__advanced > summary { margin-bottom: 14px; color: var(--fg-muted); }

@@ -113,5 +113,7 @@ export const {
   useGitStore,
   useGit,
   gitRemoteStore,
-  mergeStrategyStore
+  mergeStrategyStore,
+  clearError,
+  dismissRepositoryOperation
 } = codeGitStore

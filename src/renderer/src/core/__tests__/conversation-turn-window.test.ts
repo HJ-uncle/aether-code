@@ -4,7 +4,12 @@ import { expect, test } from 'vitest'
 import type { ChatMessage } from '../engine/useChat'
 import type { DisplayHistoryTurn } from '../engine/display-history'
 import { selectedConversationIds, sessionConversationCatalog, type SessionNavigationGroup } from '../../features/conversation/message-nav'
-import { conversationWindowRange, conversationWindowRows } from '../../features/conversation/ConversationTurnWindow'
+import {
+  CONVERSATION_WINDOW_PINNED_TAIL,
+  conversationWindowRange,
+  conversationWindowRows,
+  conversationWindowVisibleRows
+} from '../../features/conversation/ConversationTurnWindow'
 
 const message = (id: string): ChatMessage => ({ id, role: 'user', content: `full body ${id}`, thinking: '', tools: [], items: [], status: 'done', createdAt: 1 })
 const groups: SessionNavigationGroup[] = ['new', 'live'].map((id, startIndex) => ({ id: `message:${id}`, startIndex, messages: [message(id)] }))
@@ -63,4 +68,24 @@ test('tiny and empty catalogs never invent a window row', () => {
   expect(conversationWindowRows([], new Map())).toEqual({ rows: [], total: 0 })
   expect(conversationWindowRange([], 0, 600)).toEqual({ start: 0, end: 0 })
   expect(conversationWindowRange(conversationWindowRows(['only'], new Map()).rows, 1000, 600)).toEqual({ start: 0, end: 1 })
+  expect(conversationWindowVisibleRows([], 0, 0, undefined, CONVERSATION_WINDOW_PINNED_TAIL)).toEqual([])
+})
+
+test('pinned tail keeps live streaming turns mounted while honoring bounded mount budget', () => {
+  const ids = Array.from({ length: 120 }, (_, i) => `turn-${i}`)
+  const { rows } = conversationWindowRows(ids, new Map(), 160)
+  // User scrolled near the top while a live turn streams at the bottom.
+  const { start, end } = conversationWindowRange(rows, 320, 600, 480, 24)
+  const visible = conversationWindowVisibleRows(rows, start, end, ['turn-40'], CONVERSATION_WINDOW_PINNED_TAIL, 24)
+  const visibleIds = new Set(visible.map(row => row.id))
+  for (let i = 120 - CONVERSATION_WINDOW_PINNED_TAIL; i < 120; i++) {
+    expect(visibleIds.has(`turn-${i}`)).toBe(true)
+  }
+  expect(visibleIds.has('turn-40')).toBe(true)
+  // Window rows + pinned tail stay within 24 (+ 1 explicit extra target).
+  expect(visible.length).toBeLessThanOrEqual(25)
+  // Returned rows remain strictly ordered by index.
+  for (let i = 1; i < visible.length; i++) {
+    expect(visible[i].index).toBeGreaterThan(visible[i - 1].index)
+  }
 })

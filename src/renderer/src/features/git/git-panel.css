@@ -75,7 +75,7 @@
   font-size: 12px;
 }
 .work-git-panel--comparing > .work-git-panel__layout {
-  grid-template-rows: minmax(0, 44fr) minmax(0, 56fr);
+  grid-template-rows: minmax(240px, 50fr) minmax(0, 50fr);
 }
 .work-git-diff {
   display: flex;

@@ -23,6 +23,7 @@ const publish = (patch: Partial<EditorState>): void => {
 export const connectionEditor = {
   edit(patch: ConnectionDraft): void { publish({ draft: { ...state.draft, ...patch }, error: '' }) },
   clearDraft(): void { publish({ draft: {}, error: '' }) },
+  clearError(): void { if (state.error) publish({ error: '' }) },
   begin(operation: Operation): number | null {
     // An explicit stop can cancel a preflight or a restart before it publishes.
     if (state.operation && !(operation === 'stop' && state.operation !== 'stop')) return null

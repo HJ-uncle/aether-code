@@ -981,7 +981,11 @@
 
 .search-view__file,
 .search-view__hit {
+  height: var(--control-h-lg);
   min-height: var(--control-h-lg);
+  box-sizing: border-box;
+  align-items: center;
+  padding-block: 0;
 }
 
 .search-view__file {
@@ -989,7 +993,6 @@
 }
 
 .search-view__hit {
-  padding-block: var(--space-2);
   padding-left: 36px;
 }
 

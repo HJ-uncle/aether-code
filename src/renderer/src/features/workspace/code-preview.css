@@ -14,6 +14,8 @@
 .work-code-preview__conflict { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--bg-elevated); color: var(--fg-strong); font-size: 12px; }
 .work-code-preview__conflict-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .work-code-preview__dirty-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 4px; vertical-align: middle; }
+.work-code-preview__unsaved-list { margin: 8px 0; padding-left: 18px; font-size: 12px; color: var(--fg-strong); }
+.work-code-preview__unsaved-error { margin: 8px 0 0; font-size: 12px; color: var(--danger-fg); }
 .work-code-preview__change-nav {
   display: inline-flex;
   flex-wrap: wrap;
@@ -73,6 +75,45 @@
 .work-code-preview__definitions-item:hover { background: var(--bg-hover); }
 .work-code-preview__definitions-loc { color: var(--fg-muted); flex-shrink: 0; }
 .work-code-preview__definitions-preview { color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.work-code-preview__merge-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--fg-strong);
+  font-size: 12px;
+}
+.work-code-preview__merge-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-strong);
+  font-weight: 500;
+}
+.work-code-preview__merge-summary--done { color: var(--git-added); }
+.work-code-preview__merge-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.work-code-preview__merge-bar .btn {
+  height: var(--control-h-compact);
+  padding: 0 var(--space-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.work-code-conflict--current-header { background: var(--conflict-current-header-bg); }
+.work-code-conflict--current-content { background: var(--conflict-current-content-bg); }
+.work-code-conflict--incoming-header { background: var(--conflict-incoming-header-bg); }
+.work-code-conflict--incoming-content { background: var(--conflict-incoming-content-bg); }
+.work-code-conflict--splitter { background: var(--conflict-splitter-bg); }
+.work-code-conflict--ancestor { background: var(--conflict-ancestor-bg); }
 
 .work-artifact-panel-v2__content:has(> .work-code-preview),
 .work-artifact-panel-v2[data-resource-tab='true'] .work-artifact-panel-v2__content:has(> .work-code-preview) {

@@ -17,6 +17,7 @@ import {
   busyOperationOf,
   canCommitOf,
   canCommitStagedOf,
+  conflictFilesOf,
   hasChangesToCommitOf,
   stagedFilesOf,
   changeCountOf
@@ -98,6 +99,7 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
   menuCallbackRef.current = onMenuActionsChange
 
   const opBusy = busyOperationOf(s) !== ''
+  const hasConflicts = conflictFilesOf(s).length > 0
   const hasChanges = hasChangesToCommitOf(s)
   const canCommit = canCommitOf(s)
   const canCommitStaged = canCommitStagedOf(s)
@@ -133,9 +135,11 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
       : primaryIdle
         ? '工作区干净，且本地与远程已一致'
         : primaryMode === 'commit'
-          ? hasChanges && stagedFilesOf(s).length === 0
-            ? '提交全部改动（暂存区为空，将自动全部暂存后提交）'
-            : '提交暂存区（Enter）'
+          ? hasConflicts
+            ? '存在未解决的合并冲突，请先解决冲突后再提交'
+            : hasChanges && stagedFilesOf(s).length === 0
+              ? '提交全部改动（暂存区为空，将自动全部暂存后提交）'
+              : '提交暂存区（Enter）'
           : primaryMode === 'publish'
             ? '发布当前分支到 origin 并设置上游'
             : `同步更改：${s.behind ?? 0} 个待拉取，${s.ahead ?? 0} 个待推送`

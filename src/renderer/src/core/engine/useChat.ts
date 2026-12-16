@@ -61,6 +61,7 @@ import { applyProjectedUserMessage, applyProjectedAssistantSegment, bindProjecte
 import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-request'
 import { requireImageProtocol, requireImageFeature, requireMediaTurnOverrides } from './model-settings-request'
 import { imageEditBaseForChat, type ImageEditBase } from '@shared/model-kind'
+import { createStreamBatchScheduler, STREAM_BATCH_MAX_WAIT_MS, type StreamBatchScheduler } from './stream-batch-scheduler'
 // ==================== 模型 ====================
 
 export interface ToolActivity {
@@ -574,30 +575,30 @@ export function useChat(options: {
   }, [])
 
   /**
-   * 流式帧节流（对齐 wuzu-client 的 80ms 快照方案）：
-   * SSE 的 content/thinking delta 帧频率远高于人眼可分辨的刷新率，
-   * 每帧 setMessages 会让整棵消息树跟着每帧重渲染。
-   * 这里把流式 patch 攒进队列，距上次 flush 满 80ms 才合并成一次 setMessages；
-   * done/error 等关键帧到达时立即 flush，保证终态不延迟。
+   * 流式帧合批（rAF 与 48ms 定时器竞速）：
+   * SSE 的 content/thinking delta 频率高于屏幕刷新率，这里把同一帧内的多个 patch 攒进队列：
+   * - 前台窗口由 requestAnimationFrame 按显示器刷新节拍提交一次 setMessages，更跟手流畅；
+   * - 后台/遮挡页签 rAF 暂停时，由 48ms 定时器兜底落盘，避免 patch 堆积；
+   * - done/error 等关键帧到达时立即 flush，保证终态不延迟。
    *
    * patch 以 (prev) => next 函数形式攒着，flush 时依次折叠 ——
    * 与直接 setMessages 的 updater 语义一致，不会丢帧。
    */
-  const STREAM_THROTTLE_MS = 80
+  const SUBAGENT_ATTACH_THROTTLE_MS = 80
   const pendingPatchesRef = useRef<Array<(prev: ChatMessage[]) => ChatMessage[]>>([])
-  const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const lastFlushAtRef = useRef(0)
+  const flushStreamPatchesRef = useRef<() => void>(() => {})
+  const streamBatchSchedulerRef = useRef<StreamBatchScheduler | null>(null)
+  streamBatchSchedulerRef.current ??= createStreamBatchScheduler(
+    () => flushStreamPatchesRef.current(),
+    STREAM_BATCH_MAX_WAIT_MS
+  )
   // Subagent store notifications can arrive for every child tool delta. Keep
-  // them on the same 80 ms cadence as the root stream so a hidden Work pane
-  // cannot turn a high-frequency child transcript into a full-tree render.
+  // them on a bounded cadence so a hidden Work pane cannot turn a
+  // high-frequency child transcript into a full-tree render.
   const subagentAttachTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const flushStreamPatches = useCallback((): void => {
-    if (throttleTimerRef.current) {
-      clearTimeout(throttleTimerRef.current)
-      throttleTimerRef.current = null
-    }
-    lastFlushAtRef.current = Date.now()
+    streamBatchSchedulerRef.current?.cancel()
     const patches = pendingPatchesRef.current
     pendingPatchesRef.current = []
     if (patches.length === 0) return
@@ -616,6 +617,7 @@ export function useChat(options: {
     for (const patch of patches) next = patch(next)
     commitMessages(runs.length > 0 ? attachSubagentRuns(next, runs) : next)
   }, [commitMessages])
+  flushStreamPatchesRef.current = flushStreamPatches
 
   const scheduleStreamPatch = useCallback(
     (patch: (prev: ChatMessage[]) => ChatMessage[], input?: unknown): void => {
@@ -625,20 +627,15 @@ export function useChat(options: {
         hydration.buffer.record(patch)
       }
       pendingPatchesRef.current.push(patch)
-      const elapsed = Date.now() - lastFlushAtRef.current
-      if (elapsed >= STREAM_THROTTLE_MS) {
-        flushStreamPatches()
-        return
-      }
-      throttleTimerRef.current ??= setTimeout(flushStreamPatches, STREAM_THROTTLE_MS - elapsed)
+      streamBatchSchedulerRef.current?.schedule()
     },
-    [flushStreamPatches]
+    []
   )
 
-  // 卸载时清掉 pending 定时器，避免组件销毁后 setState
+  // 卸载时清掉 pending 帧/定时器，避免组件销毁后 setState
   useEffect(() => {
     return () => {
-      if (throttleTimerRef.current) clearTimeout(throttleTimerRef.current)
+      streamBatchSchedulerRef.current?.cancel()
       if (subagentAttachTimerRef.current) clearTimeout(subagentAttachTimerRef.current)
     }
   }, [])
@@ -862,8 +859,7 @@ export function useChat(options: {
     answeringRef.current.clear()
     approvalRefreshRef.current = null
     pendingPatchesRef.current = []
-    if (throttleTimerRef.current) clearTimeout(throttleTimerRef.current)
-    throttleTimerRef.current = null
+    streamBatchSchedulerRef.current?.cancel()
     if (subagentAttachTimerRef.current) clearTimeout(subagentAttachTimerRef.current)
     subagentAttachTimerRef.current = null
     setStreaming(false)
@@ -915,8 +911,7 @@ export function useChat(options: {
     activateCommandSession(sessionId, commandOwner)
     const oldStream = activeStreamRef.current
     invalidateRecovery()
-    if (throttleTimerRef.current) clearTimeout(throttleTimerRef.current)
-    throttleTimerRef.current = null
+    streamBatchSchedulerRef.current?.cancel()
     if (subagentAttachTimerRef.current) clearTimeout(subagentAttachTimerRef.current)
     subagentAttachTimerRef.current = null
     pendingPatchesRef.current = []
@@ -1057,7 +1052,7 @@ export function useChat(options: {
       // than captured per notification; intermediate revisions are folded into
       // one parent projection. Cancelling and terminal transitions bypass the
       // timer so stop/error feedback never waits behind streaming updates.
-      subagentAttachTimerRef.current = setTimeout(attachChildren, STREAM_THROTTLE_MS)
+      subagentAttachTimerRef.current = setTimeout(attachChildren, SUBAGENT_ATTACH_THROTTLE_MS)
     })
     const offDeletions = subscribeSubagentDeletions((observation) => {
       const sessionId = viewSessionRef.current
@@ -2206,8 +2201,7 @@ export function useChat(options: {
         restoredEmptySessionRef.current = sessionId ?? viewSessionRef.current
         viewStaleRef.current = false
         pendingPatchesRef.current = []
-        if (throttleTimerRef.current) clearTimeout(throttleTimerRef.current)
-        throttleTimerRef.current = null
+        streamBatchSchedulerRef.current?.cancel()
         if (subagentAttachTimerRef.current) clearTimeout(subagentAttachTimerRef.current)
         subagentAttachTimerRef.current = null
         setStreaming(false)

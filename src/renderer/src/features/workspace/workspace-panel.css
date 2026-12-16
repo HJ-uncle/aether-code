@@ -101,7 +101,8 @@
 .work-workspace-panel__error-summary { display: flex; align-items: center; gap: var(--space-2); }
 .work-workspace-panel__error-summary > svg { flex: 0 0 auto; color: var(--warn); }
 .work-workspace-panel__error span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.work-workspace-panel__error button { flex: 0 0 auto; padding: 2px 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--accent); cursor: pointer; }
+.work-workspace-panel__error button:not(.ui-notice-close) { flex: 0 0 auto; padding: 2px 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--accent); cursor: pointer; }
+.work-workspace-panel__error .ui-notice-close { margin: 0; color: var(--fg-muted); }
 .work-workspace-panel__error summary { width: fit-content; color: var(--fg-muted); cursor: pointer; }
 .work-workspace-panel__error pre { max-height: 160px; margin: var(--space-2) 0 0; overflow: auto; color: var(--fg-muted); font: 11px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .work-workspace-panel__error :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

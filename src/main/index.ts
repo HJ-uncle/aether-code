@@ -23,6 +23,7 @@ import { bindConversationLinkWindow, queueConversationLink, queueConversationLin
 import { CONVERSATION_LINK_SCHEME } from '../shared/conversation-link'
 import { registerOpenWithIpc } from './open-with-ipc'
 import { registerPluginUi } from './plugin-ui'
+import { registerInlinePreview } from './inline-preview'
 import { registerPluginHost } from './plugin-host'
 import { attachPluginBackground } from './plugin-background'
 import { registerMediaStreamProtocol } from './engine/media-stream'
@@ -338,6 +339,7 @@ if (!gotTheLock) {
     registerConversationLinkIpc()
     registerOpenWithIpc()
     registerPluginUi()
+    registerInlinePreview()
     registerPluginHost()
     registerMediaStreamProtocol()
 

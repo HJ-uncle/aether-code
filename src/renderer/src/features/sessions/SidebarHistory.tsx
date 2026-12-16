@@ -367,13 +367,13 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
               const rect = event.currentTarget.getBoundingClientRect()
               setProjectMenu({ key: groupKey(group), id: ++menuSequence.current, x: rect.left, y: rect.bottom + 4, anchor: event.currentTarget })
               }}>
-              <Icon name="folder-outline" size={16} className="work-sidebar__project-icon" aria-hidden="true" />
+              <Icon name={collapsed ? 'folder-outline' : 'folder-open-outline'} size={16} className="work-sidebar__project-icon" aria-hidden="true" />
               <span className="work-sidebar__project-name">{group.name}</span>
               {group.pinned ? <Icon name="pin" size={12} className="work-sidebar__project-pin" aria-label="已置顶" /> : null}
               <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} size={13} className="work-sidebar__project-chevron" aria-hidden="true" />
               {headingStatus ? <span className="work-sidebar__project-status" data-project-status={headingStatus.kind}
                 role="img" aria-label={headingStatus.detail} title={headingStatus.detail}>
-                {headingStatus.active ? <Spinner size={14} />
+                {headingStatus.active ? <Spinner size={14} variant="pulse" />
                   : headingStatus.kind === 'unread' ? <i className="work-sidebar__completion-dot" aria-hidden="true" />
                   : headingStatus.icon ? <Icon name={headingStatus.icon} size={14} aria-hidden="true" /> : null}
                 {headingStatus.count > 1 ? <span aria-hidden="true">{headingStatus.count}</span> : null}

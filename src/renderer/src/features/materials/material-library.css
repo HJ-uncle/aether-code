@@ -1285,6 +1285,11 @@ textarea.material-input {
   background: var(--danger-soft);
 }
 
+.material-error-bar .material-error {
+  flex: 1;
+  min-width: 0;
+}
+
 .material-error {
   margin: 0;
   color: var(--danger-fg);

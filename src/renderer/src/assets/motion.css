@@ -22,15 +22,20 @@
   pointer-events: none;
   transition-duration: var(--motion-exit);
 }
+/* Collapse disclosures act as pure drawers: height only, no opacity fade or
+ * upward shift that would grey out text or paint over the summary toggle. */
 :root .ui-motion-collapse {
   display: grid;
   grid-template-rows: 1fr;
   min-width: 0;
-  transition: grid-template-rows var(--motion-enter) var(--motion-ease),
-    opacity var(--motion-enter) var(--motion-ease), translate var(--motion-enter) var(--motion-ease);
+  opacity: 1;
+  translate: none;
+  transition: grid-template-rows var(--motion-enter) var(--motion-ease);
 }
 :root .ui-motion-collapse:is([data-motion-state='entering'], [data-motion-state='closing']) {
   grid-template-rows: 0fr;
+  opacity: 1;
+  translate: none;
 }
 :root .ui-motion-collapse[data-motion-state='closing'] { transition-duration: var(--motion-exit); }
 .ui-motion-collapse__content { min-width: 0; min-height: 0; overflow: clip; }
@@ -64,14 +69,11 @@
   details { interpolate-size: allow-keywords; }
   details::details-content {
     block-size: 0;
-    opacity: 0;
-    translate: 0 -4px;
     overflow: clip;
     transition: block-size var(--motion-exit) var(--motion-ease),
-      opacity var(--motion-exit) var(--motion-ease), translate var(--motion-exit) var(--motion-ease),
       content-visibility var(--motion-exit) allow-discrete;
   }
-  details[open]::details-content { block-size: auto; opacity: 1; translate: none; transition-duration: var(--motion-enter); }
+  details[open]::details-content { block-size: auto; transition-duration: var(--motion-enter); }
 }
 
 /* Hover tools keep their existing visibility rules. The always-visible Work

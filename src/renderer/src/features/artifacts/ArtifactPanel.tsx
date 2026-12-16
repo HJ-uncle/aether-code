@@ -4,6 +4,7 @@ import { captureSessionFileTarget, isWorkspaceRecoveryPath, paths, readFile, rea
 import { openFileFromChat } from '@renderer/features/conversation/shared/open-file'
 import { Markdown } from '@renderer/features/conversation/shared/Markdown'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { ActionMenu, type ActionMenuItem } from '@renderer/ui/ActionMenu'
 import { toast } from '@renderer/core/toast'
@@ -166,6 +167,8 @@ function ArtifactContent({
   const content = value?.content ?? null
   const loading = Boolean(artifact && !value)
   const error = value?.coverage === 'unavailable' && !value.isBinary ? value.notice : ''
+  const degradeNoticeText = value && value.coverage !== 'current' && value.coverage !== 'unavailable' ? value.notice ?? null : null
+  const degradeNotice = useDismissedValue(degradeNoticeText, artifact ? `${artifact.id}:${artifact.path}` : null)
   const [saving, setSaving] = useState(false)
   const [running, setRunning] = useState(false)
   const runningRef = useRef(false)
@@ -359,6 +362,8 @@ function ArtifactContent({
   const referenceLabel = '添加到对话'
   const copyLabel = value?.coverage === 'partial' ? '复制片段' : value?.coverage === 'receipt' ? '复制回执' : '复制'
   const saveLabel = saving ? '正在保存…' : value?.isBinary ? '保存原文件' : value?.coverage === 'partial' ? '保存预览片段' : value?.coverage === 'receipt' ? '保存历史回执' : '保存副本'
+  const markdownFile = isMarkdown(artifact.name)
+  const markdownModeLabel = mode === 'preview' ? '查看 Markdown 源码' : '预览 Markdown'
   const fileActions: ActionMenuItem[] = [
     ...(!inResourceTab || onOpenFile ? [{ id: 'open', label: openFileLabel, icon: 'file' as const, disabled: !artifact.path,
       onSelect: () => {
@@ -368,8 +373,6 @@ function ArtifactContent({
           .catch((reason: unknown) => toast.error(reason instanceof Error ? reason.message : String(reason)))
       } }] : []),
     ...(onShowHistory ? [{ id: 'history', label: '在成果中查看改动', icon: 'clock-outline' as const, onSelect: onShowHistory }] : []),
-    ...(isMarkdown(artifact.name) ? [{ id: 'mode', label: mode === 'preview' ? '查看 Markdown 源码' : '预览 Markdown', icon: 'eye-outline' as const,
-      onSelect: () => setMode(mode === 'preview' ? 'source' : 'preview') }] : []),
     { id: 'refresh', label: '刷新成果预览', icon: 'refresh', disabled: loading || !artifact.path,
       onSelect: () => { if (epoch === getEngineSource()) setReadVersion(version => version + 1) } },
     ...(content !== null ? [{ id: 'copy', label: copyLabel, icon: 'copy' as const, onSelect: copy }] : []),
@@ -392,6 +395,11 @@ function ArtifactContent({
           })}>
           {running ? <Spinner size={14} /> : <Icon name="play" size={14} />}
         </button> : null}
+        {markdownFile ? <button type="button" className="work-artifact-panel-v2__action"
+          aria-label={markdownModeLabel} aria-pressed={mode === 'source'} title={markdownModeLabel}
+          disabled={!active} onClick={() => setMode(current => current === 'preview' ? 'source' : 'preview')}>
+          <Icon name={mode === 'preview' ? 'code' : 'eye-outline'} size={15} />
+        </button> : null}
         <button type="button" className="work-artifact-panel-v2__action work-artifact-panel-v2__action--primary work-artifact-panel-v2__action--reference"
           aria-label={referenceLabel} title={referenceLabel}
           onPointerDown={event => { if (selection || codeSelections.length) event.preventDefault() }}
@@ -400,11 +408,12 @@ function ArtifactContent({
         </button>
         <ActionMenu label="文件操作" disabled={!active} items={fileActions} />
       </div></PreviewActions>
-      {value && value.coverage !== 'current' && value.coverage !== 'unavailable' ? (
+      {degradeNotice.visible ? (
         <div className="work-artifact-panel-v2__notice" role="status">
           <Icon name="warning" size={14} />
-          <span>{value.notice}</span>
+          <span>{degradeNotice.value}</span>
           <button type="button" className="work-quiet-button" onClick={() => setReadVersion(version => version + 1)}>重试读取</button>
+          <DismissButton onDismiss={degradeNotice.dismiss} />
         </div>
       ) : null}
       <DocumentMenuProvider value={documentMenu}><div className={`work-artifact-panel-v2__content work-artifact-preview${value?.base64 || value?.bytes ? ' work-artifact-panel-v2__content--document' : ''}`} ref={previewRef} tabIndex={0}>

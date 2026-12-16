@@ -1,12 +1,13 @@
 import { type MouseEvent, type KeyboardEvent, type MutableRefObject, type JSX, useRef, useState, useCallback, useMemo, useEffect, useLayoutEffect, memo } from 'react'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
-import type { EngineFileChange } from '@shared/ipc'
+import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import { pendingKindLabel, type PendingInteraction } from '@renderer/core/engine/pending'
 import { useApp } from '@renderer/core/app-context'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, isEngineReady, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { changeSecurityMode } from '@renderer/core/engine/security-store'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { conversationFileLink } from './file-link-target'
@@ -21,20 +22,17 @@ import { markSessionTaskCompletionRead } from '../sessions/state'
 import { PublishedRecoveryNotice } from './shared/PublishedRecoveryNotice'
 import { SessionConnectionNotice } from './shared/SessionConnectionNotice'
 import { MessageNav } from './MessageNav'
-import { sessionConversationGroups, sessionConversationComplete, sessionConversationEntries, sessionMissingDisplayTurns, type SessionConversationGroup } from './conversation-turns'
-import { sessionGroupedDisplayTurns, sessionConversationCatalog, selectedConversationIds } from './message-nav'
+import { sessionConversationGroups, sessionConversationComplete, sessionConversationEntries, sessionMissingDisplayTurns, type SessionConversationEntry, type SessionConversationGroup } from './conversation-turns'
+import { sessionGroupedDisplayTurns, sessionConversationCatalog, selectedConversationIds, type ConversationCatalogEntry } from './message-nav'
 import { useSessionConversationDate, formatSessionConversationTime, sessionConversationStartedAt } from './conversation-time'
 import { FinalDeliverables } from '../artifacts/FinalDeliverables'
-import { RevertNotice } from '../artifacts/RevertNotice'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { getMessageFinalResult, getPublishedImageFrames } from '@renderer/core/engine/final-result'
 import { ImageBatchProgress } from '../artifacts/ImageBatchProgress'
 import { TurnUsage, type TurnUsageInfo } from './shared/ConversationUsage'
 import { summarizeTurnUsage } from './shared/turn-usage'
-import { TodoProgress, ProgressPanel, SessionProgressSync } from './ProgressPanel'
-import { useSessionProgressChanges } from './useSessionProgressChanges'
-import type { SessionProgressChange } from './progress-state'
-import { sessionTurnProgressChanges, sessionProgressTurnScope } from './turn-progress'
+import { TodoProgress } from './TodoProgress'
+import { useExtensionFileChangeEvents } from './useExtensionFileChangeEvents'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { PermissionCard } from '../interactions/PermissionCard'
 import { QuestionCard } from '../interactions/QuestionCard'
@@ -63,14 +61,16 @@ import {
 } from '../sessions/conversation-fork'
 import { getSessionState, type SessionTask } from '../sessions/state'
 import { findSessionArtifact } from '../artifacts/artifact-utils'
-import { sessionFilePrefersPreview } from '../artifacts/file-change-presentation'
 import { type SessionController, type ActivitySelection, type ArtifactNavigation, type ConversationRevealRequest, EmptyState } from '../sessions/session-presentation'
 import { SessionRunStatus } from './SessionFeedback'
 import { RootFollowupReceipt, useRootFollowupReceipts } from './RootFollowupReceipts'
+import type { RootFollowupDisplay } from '@renderer/core/engine/root-followup-display'
 import { NextStepRecommendations } from './NextStepRecommendations'
 import { type NextStepRecommendation } from './next-step-recommendations'
-import { nextStepScopeKey, retryNextStepRecommendations, useNextStepRecommendations } from './next-step-store'
-import { ConversationTurnWindow, type ConversationTurnWindowHandle, type ConversationWindowItem } from './ConversationTurnWindow'
+import { nextStepScopeKey, retryNextStepRecommendations, useNextStepRecommendations, type NextStepRecommendationSnapshot } from './next-step-store'
+import { CONVERSATION_WINDOW_PINNED_TAIL, ConversationTurnWindow, type ConversationTurnWindowHandle, type ConversationWindowEntry, type ConversationWindowRow } from './ConversationTurnWindow'
+import { ConversationFindBar } from './ConversationFindBar'
+import { useConversationFind } from './useConversationFind'
 
 interface ConversationPosition {
   top: number
@@ -159,71 +159,6 @@ function sessionConversationSummary(messages: ChatMessage[]): string {
 
 const conversationUsage = new WeakMap<SessionConversationGroup, TurnUsageInfo | undefined>()
 
-function sameFileChangeRecord(a: EngineFileChange, b: EngineFileChange): boolean {
-  if (a === b) return true
-  if (
-    a.id !== b.id ||
-    a.status !== b.status ||
-    a.seq !== b.seq ||
-    a.createdAt !== b.createdAt ||
-    a.kind !== b.kind ||
-    a.path !== b.path ||
-    a.displayPath !== b.displayPath ||
-    a.oldHash !== b.oldHash ||
-    a.newHash !== b.newHash ||
-    a.oldContent !== b.oldContent ||
-    a.newContent !== b.newContent ||
-    a.truncated !== b.truncated ||
-    a.projectionIssue !== b.projectionIssue ||
-    a.requiresExplicitRevert !== b.requiresExplicitRevert
-  ) return false
-  const aIds = a.changeIds, bIds = b.changeIds
-  if (aIds === bIds) return true
-  if (!aIds || !bIds || aIds.length !== bIds.length) return false
-  for (let index = 0; index < aIds.length; index++) {
-    if (aIds[index] !== bIds[index]) return false
-  }
-  return true
-}
-
-function sameProgressChangeList(a: readonly SessionProgressChange[], b: readonly SessionProgressChange[]): boolean {
-  if (a === b) return true
-  if (a.length !== b.length) return false
-  for (let index = 0; index < a.length; index++) {
-    const left = a[index], right = b[index]
-    if (left === right) continue
-    if (left.key !== right.key || !sameFileChangeRecord(left.latest, right.latest)) return false
-    if (left.records.length !== right.records.length) return false
-    for (let i = 0; i < left.records.length; i++) {
-      if (!sameFileChangeRecord(left.records[i], right.records[i])) return false
-    }
-    const leftSummaries = left.summaries, rightSummaries = right.summaries
-    if (leftSummaries !== rightSummaries) {
-      if (!leftSummaries || !rightSummaries || leftSummaries.length !== rightSummaries.length) return false
-      for (let i = 0; i < leftSummaries.length; i++) {
-        if (!sameFileChangeRecord(leftSummaries[i], rightSummaries[i])) return false
-      }
-    }
-  }
-  return true
-}
-
-function turnChangesSignature(groups: readonly SessionConversationGroup[]): {
-  identity: string
-  toolLists: readonly (readonly ToolActivity[])[]
-} {
-  let identity = ''
-  const toolLists: (readonly ToolActivity[])[] = []
-  for (const group of groups) {
-    identity += `${group.id}\u001d`
-    for (const message of group.messages) {
-      identity += `${message.id}\u001f${message.conversationId ?? ''}\u001f${message.runId ?? ''}\u001f${message.run?.sessionId ?? ''}\u001f${message.run?.turnId ?? ''}\u001f${message.run?.runId ?? ''}\u001e`
-      toolLists.push(message.tools)
-    }
-  }
-  return { identity, toolLists }
-}
-
 function sameToolListRefs(a: readonly (readonly ToolActivity[])[], b: readonly (readonly ToolActivity[])[]): boolean {
   if (a.length !== b.length) return false
   for (let index = 0; index < a.length; index++) {
@@ -253,6 +188,7 @@ export function Conversation({
   onOpenArtifacts,
   onOpenFinalItem,
   selectionToggleRef,
+  findOpenRef,
   onSelectionModeChange
 }: {
   controller: SessionController
@@ -268,6 +204,7 @@ export function Conversation({
   onOpenArtifacts: (request: ArtifactNavigation) => void
   onOpenFinalItem: (result: FinalResult, item: FinalResultItem) => void
   selectionToggleRef: MutableRefObject<(() => void) | null>
+  findOpenRef?: MutableRefObject<(() => void) | null>
   onSelectionModeChange: (active: boolean) => void
 }): JSX.Element {
   const { engine, settings } = useApp()
@@ -399,25 +336,14 @@ export function Conversation({
     return resolver
   }, [active, controller.messages, task.id, task.workspacePath])
   const fileContext = useMemo<ChatFileContext>(() => ({ sessionId: task.id, workspaceRoot: task.workspacePath, resolveInlineFile }), [task.id, task.workspacePath, resolveInlineFile])
-  const actionsRef = useRef({ openArtifact, openChange, onOpenTask, onOpenArtifacts })
-  actionsRef.current = { openArtifact, openChange, onOpenTask, onOpenArtifacts }
+  const actionsRef = useRef({ openArtifact, openChange, onOpenTask, onOpenArtifacts, onOpenFinalItem })
+  actionsRef.current = { openArtifact, openChange, onOpenTask, onOpenArtifacts, onOpenFinalItem }
   const onFileLink = useCallback((event: MouseEvent<HTMLElement>): void =>
     openSessionFileLink(event, controllerRef.current, engine.snapshot.baseUrl, actionsRef.current.openArtifact), [engine.snapshot.baseUrl])
   const openActivityFile = useCallback((path: string): void => actionsRef.current.openArtifact(`path:${path}`), [])
   const openMessageChange = useCallback((change: EngineFileChange): void => actionsRef.current.openChange(change), [])
   const openBranch = useCallback((id: string, reveal?: MessageRevealTarget): void => actionsRef.current.onOpenTask(id, reveal), [])
-  const openTurnProgressChange = useCallback((change: EngineFileChange, turnKey?: string): void => {
-    const group = turnKey ? conversationGroupsRef.current.find(candidate => candidate.id === turnKey) : undefined
-    const turnScope = group ? sessionProgressTurnScope(task.id, group) : { kind: 'unassociated' as const }
-    if (sessionFilePrefersPreview(change.path)) actionsRef.current.onOpenArtifacts({ sessionId: task.id, path: change.path, view: 'current', turnScope })
-    else if (turnScope.kind === 'turn') actionsRef.current.onOpenArtifacts({ sessionId: task.id, path: change.path, view: 'turn', turnScope })
-    else actionsRef.current.openChange(change)
-  }, [task.id])
-  const showTurnProgressChanges = useCallback((turnKey?: string): void => {
-    const group = turnKey ? conversationGroupsRef.current.find(candidate => candidate.id === turnKey) : undefined
-    const turnScope = group ? sessionProgressTurnScope(task.id, group) : { kind: 'unassociated' as const }
-    actionsRef.current.onOpenArtifacts({ sessionId: task.id, turnScope })
-  }, [task.id])
+  const openFinalItem = useCallback((result: FinalResult, item: FinalResultItem): void => actionsRef.current.onOpenFinalItem(result, item), [])
   const fileLinkMenu = useFileLinkMenu(fileContext, active && !task.archived, path => {
     const current = controllerRef.current
     const artifact = findSessionArtifact(current.artifacts, path, current.activeTask?.workspacePath)
@@ -594,6 +520,11 @@ export function Conversation({
   const [selectMode, setSelectMode] = useState(false)
   const [selection, setSelection] = useState<{ all: boolean; ids: ReadonlySet<string> }>({ all: false, ids: new Set() })
   const [selectionNotice, setSelectionNotice] = useState<string | null>(null)
+  const displayHistoryErrorNotice = useDismissedValue(controller.displayHistoryError || null, task.id)
+  const historyCompactedNotice = useDismissedValue(
+    !controller.displayTurns && !controller.displayHistoryLoading && !controller.displayHistoryError && controller.historyCompacted ? true : null,
+    task.id
+  )
   const showLatest = latestPending || awayFromBottom
   useEffect(() => {
     // Reading old turns (or retaining this component in Code mode) is not
@@ -623,6 +554,15 @@ export function Conversation({
   const conversationEntries = useMemo(() => new Map(conversationGroups.map(group =>
     [group.id, sessionConversationEntries(group, fileContext)])), [conversationGroups, fileContext])
   const followupReceipts = useRootFollowupReceipts(task.id, controller.messages)
+  const followupReceiptsByGroup = useMemo(() => {
+    if (!followupReceipts.length) return null
+    const grouped = new Map<string, RootFollowupDisplay[]>()
+    for (const group of conversationGroups) {
+      const matched = followupReceipts.filter(item => group.messages.some(message => message.runId === item.rootRunId))
+      if (matched.length) grouped.set(group.id, matched)
+    }
+    return grouped.size ? grouped : null
+  }, [followupReceipts, conversationGroups])
   const turnTodos = useMemo(() => controller.assignTodos(conversationGroups.map(group => ({
     id: group.id, identity: group.identity,
     owners: group.messages.flatMap(message => [message.conversationId ? `conversation:${message.conversationId}` : '', message.runId ? `run:${message.runId}` : '']).filter(Boolean)
@@ -648,45 +588,7 @@ export function Conversation({
     receiptToolsCache.current = { toolLists, flat }
     return flat
   }, [receiptGroups])
-  const progress = useSessionProgressChanges(task.id, receiptTools, task.workspacePath, active && receiptGroups.length > 0, receiptGroups)
-  const turnChangesCache = useRef<{
-    sessionId: string
-    workspacePath: string | null | undefined
-    changes: readonly SessionProgressChange[]
-    identity: string
-    toolLists: readonly (readonly ToolActivity[])[]
-    map: Map<string, SessionProgressChange[]>
-  } | null>(null)
-  const turnChanges = useMemo(() => {
-    const { identity, toolLists } = turnChangesSignature(conversationGroups)
-    const previous = turnChangesCache.current
-    if (
-      previous &&
-      previous.sessionId === task.id &&
-      previous.workspacePath === task.workspacePath &&
-      previous.changes === progress.changes &&
-      previous.identity === identity &&
-      sameToolListRefs(previous.toolLists, toolLists)
-    ) {
-      return previous.map
-    }
-    const computed = sessionTurnProgressChanges(task.id, conversationGroups, progress.changes, task.workspacePath)
-    if (previous && previous.sessionId === task.id && previous.workspacePath === task.workspacePath) {
-      for (const [turnId, list] of computed) {
-        const prior = previous.map.get(turnId)
-        if (prior && sameProgressChangeList(prior, list)) computed.set(turnId, prior)
-      }
-    }
-    turnChangesCache.current = {
-      sessionId: task.id,
-      workspacePath: task.workspacePath,
-      changes: progress.changes,
-      identity,
-      toolLists,
-      map: computed
-    }
-    return computed
-  }, [task.id, conversationGroups, progress.changes, task.workspacePath])
+  useExtensionFileChangeEvents(task.id, receiptTools, task.workspacePath, active && receiptGroups.length > 0)
   const displayTurns = useMemo(() => sessionGroupedDisplayTurns(conversationGroups, controller.displayTurns, controller.displayLoadedTurnIds), [conversationGroups, controller.displayTurns, controller.displayLoadedTurnIds])
   const conversationCatalog = useMemo(() => sessionConversationCatalog(conversationGroups, displayTurns), [conversationGroups, displayTurns])
   const conversationCatalogRef = useRef(conversationCatalog)
@@ -711,6 +613,32 @@ export function Conversation({
   })
   const highlightCleanupRef = useRef<(() => void) | null>(null)
   const [revealWindowVersion, setRevealWindowVersion] = useState(0)
+  const conversationFind = useConversationFind({
+    taskId: task.id,
+    active,
+    ready: controller.ready,
+    taskRunning,
+    messages: controller.messages,
+    conversationGroups,
+    historyCompacted: controller.historyCompacted,
+    displayTurns: controller.displayTurns,
+    displayLoadedTurnIds: controller.displayLoadedTurnIds,
+    displayHistoryLoading: controller.displayHistoryLoading,
+    displayHistoryError: controller.displayHistoryError,
+    loadDisplayTurn: controller.loadDisplayTurn,
+    scrollRef,
+    turnWindowRef,
+    onPauseReading: pauseReading,
+    onRememberAnchor: rememberNavigationAnchor,
+    onMeasureScroll: measureScrollPosition
+  })
+  useEffect(() => {
+    if (!findOpenRef) return
+    findOpenRef.current = conversationFind.openFindBar
+    return () => {
+      if (findOpenRef.current === conversationFind.openFindBar) findOpenRef.current = null
+    }
+  }, [findOpenRef, conversationFind.openFindBar])
   useEffect(() => () => { highlightCleanupRef.current?.() }, [])
   useLayoutEffect(() => {
     if (activitySelection || messageReveal) pauseReading()
@@ -800,7 +728,7 @@ export function Conversation({
     }
     if (targetIndex >= 0 && targetMessage) {
       const node = container.querySelector<HTMLElement>(
-        `.work-conversation__content .work-conversation-turn .work-message[data-message-id="${CSS.escape(targetMessage.id)}"]`
+        `.work-conversation__content .work-conversation-turn [data-message-id="${CSS.escape(targetMessage.id)}"]`
       )
       if (!node) {
         const group = conversationGroups.find(candidate => candidate.messages.some(message => message.id === targetMessage.id))
@@ -817,14 +745,19 @@ export function Conversation({
       const turnNode = node.closest<HTMLElement>('.work-conversation-turn')
       const highlightTarget = turnNode ?? node
       pauseReading()
-      const nodeRect = node.getBoundingClientRect()
-      const turnRect = turnNode?.getBoundingClientRect()
-      const containerRect = container.getBoundingClientRect()
-      const offset = Math.max(24, Math.min(container.clientHeight * 0.25, 120))
-      const scrollTargetTop = turnRect && nodeRect.top - turnRect.top <= container.clientHeight * 0.45
-        ? turnRect.top
-        : nodeRect.top
-      container.scrollTop = Math.max(0, container.scrollTop + scrollTargetTop - containerRect.top - offset)
+      const rangeScrolled = messageReveal.highlight
+        ? conversationFind.activateJumpHighlight(targetMessage.id, messageReveal.highlight, messageReveal.revision, node)
+        : false
+      if (!rangeScrolled) {
+        const nodeRect = node.getBoundingClientRect()
+        const turnRect = turnNode?.getBoundingClientRect()
+        const containerRect = container.getBoundingClientRect()
+        const offset = Math.max(24, Math.min(container.clientHeight * 0.25, 120))
+        const scrollTargetTop = turnRect && nodeRect.top - turnRect.top <= container.clientHeight * 0.45
+          ? turnRect.top
+          : nodeRect.top
+        container.scrollTop = Math.max(0, container.scrollTop + scrollTargetTop - containerRect.top - offset)
+      }
       rememberNavigationAnchor(targetMessage.id, targetIndex === 0)
       measureScrollPosition()
       highlightCleanupRef.current?.()
@@ -872,7 +805,8 @@ export function Conversation({
     controller.displayHistoryLoading, controller.displayHistoryError,
     controller.historyCompacted, controller.displayTurns, controller.displayLoadedTurnIds,
     controller.messages, controller.loadDisplayTurn, conversationGroups, revealWindowVersion,
-    pauseReading, rememberNavigationAnchor, measureScrollPosition, onMessageRevealed
+    pauseReading, rememberNavigationAnchor, measureScrollPosition, onMessageRevealed,
+    conversationFind.activateJumpHighlight
   ])
   const restoredPosition = useRef<string | null>(null)
   useLayoutEffect(() => {
@@ -1107,6 +1041,121 @@ export function Conversation({
     const paging = control.matches('.work-inline-activity__pages button, button.subagent-card__header:not([aria-expanded]), .subagent-history__more, .subagent-history__toolbar button, .subagent-history__error button')
     if (opening || paging) pauseReading()
   }
+  const handleWindowReveal = useCallback((turnId: string): void => {
+    const entry = conversationCatalogRef.current.find(item => item.id === turnId)
+    if (entry && !entry.group && entry.userMessageId) ensureConversationTurn(entry.userMessageId)
+  }, [ensureConversationTurn])
+  const handleWindowNearEdge = useCallback((start: number, end: number): void => {
+    const loaded = controllerRef.current.displayLoadedTurnIds
+    const entry = conversationCatalogRef.current.slice(start, end).find(item =>
+      !item.group && item.userMessageId && !loaded.includes(item.userMessageId) &&
+      !nearTurnRequests.current.has(item.userMessageId))
+    if (entry) ensureConversationTurn(entry.userMessageId)
+  }, [controller.displayLoadedTurnIds, conversationCatalog.length, ensureConversationTurn])
+  const handleWindowLayout = useCallback((previousRows: readonly ConversationWindowRow[], rows: readonly ConversationWindowRow[]): void => {
+    conversationFind.scheduleHighlightRefresh()
+    if (followRef.current) return
+    const anchor = readingAnchor.current
+    const element = scrollRef.current
+    if (!anchor || !element) return
+    const group = conversationGroupsRef.current.find(candidate => candidate.messages.some(message => message.id === anchor.messageId))
+    if (!group) return
+    const before = previousRows.find(row => row.id === group.id), after = rows.find(row => row.id === group.id)
+    if (!before || !after || before.top === after.top) return
+    element.scrollTop += after.top - before.top
+    anchor.scrollTop = element.scrollTop
+  }, [conversationFind.scheduleHighlightRefresh])
+  const windowItems = useMemo<Array<ConversationWindowEntry & { entry: ConversationCatalogEntry<SessionConversationGroup> }>>(() =>
+    conversationCatalog.map(entry => ({ id: entry.group ? entry.group.id : entry.id, entry })),
+  [conversationCatalog])
+  const canFork = controller.ready && controller.historyReady && !controller.forking
+  const canMutateMessage = controller.ready && controller.historyReady && !controller.uploading && !controller.streaming && !controller.launching && !controller.pending.length && !['running', 'waiting'].includes(task.status)
+  const canRetry = !task.archived && controller.ready && controller.historyReady && !controller.uploading && (!controller.messageActionBusy || controller.restartPending)
+  const recommendationDisabled = !controller.ready || !controller.historyReady || controller.uploading || controller.messageActionBusy
+  const visibleBranchCandidates = !selectMode && forkChildren.length ? forkChildren : undefined
+  const renderWindowTurn = (item: ConversationWindowEntry & { entry: ConversationCatalogEntry<SessionConversationGroup> }, index: number): JSX.Element => {
+    const { entry } = item
+    if (!entry.group) {
+      return (
+        <ConversationTurnPlaceholder
+          entryId={entry.id}
+          userMessageId={entry.userMessageId}
+          preview={entry.preview}
+          index={index}
+          selectMode={selectMode}
+          selected={selectedIds.has(entry.id)}
+          loading={controller.displayHistoryLoading}
+          onToggleConversation={toggleConversation}
+          onLoadDisplayTurn={loadDisplayTurn}
+        />
+      )
+    }
+    const group = entry.group
+    const entries = conversationEntries.get(group.id)!
+    const finalMessage = group.messages.findLast(message => message.role === 'assistant')
+    const turnRunning = Boolean(finalMessage && sessionMessageRunning(finalMessage))
+    const hasRecommendation = Boolean(!selectMode && latestRecommendationMessageId && finalMessage?.id === latestRecommendationMessageId)
+    const turnRestartableMessageId = restartableMessageId && group.messages.some(message => message.id === restartableMessageId)
+      ? restartableMessageId
+      : undefined
+    const turnRecoverableMessageId = recoverableMessageId && group.messages.some(message => message.id === recoverableMessageId)
+      ? recoverableMessageId
+      : undefined
+    const turnRestartPresentations = restartPresentations && group.messages.some(message => restartPresentations.has(message.id))
+      ? restartPresentations
+      : undefined
+    const turnActivitySelection = activitySelection && entries.some(({ message, segments }) => segments
+      ? segments.some(segment => segment.kind === 'tools' && segment.tools.some(tool => tool.id === activitySelection.toolId))
+      : message.tools.some(tool => tool.id === activitySelection.toolId))
+      ? activitySelection
+      : null
+    return (
+      <ConversationTurnRow
+        group={group}
+        entries={entries}
+        index={index}
+        selectMode={selectMode}
+        selected={selectedIds.has(group.id)}
+        complete={selectableGroupIds.has(group.id)}
+        conversationDate={conversationDate}
+        active={active}
+        taskId={task.id}
+        readOnly={Boolean(task.archived)}
+        fileContext={fileContext}
+        onFileLink={onFileLink}
+        onFileContextMenu={fileLinkMenu.onContextMenu}
+        onFileKeyDown={fileLinkMenu.onKeyDown}
+        openFile={openActivityFile}
+        openChange={openMessageChange}
+        openBranch={openBranch}
+        onOpenFinalItem={openFinalItem}
+        restartFailedTask={restartFailedTask}
+        editSettledTurn={editSettledTurn}
+        userMessageAction={userMessageAction}
+        onForkReply={forkFromReply}
+        onToggleConversation={toggleConversation}
+        restartPresentations={turnRestartPresentations}
+        restartableMessageId={turnRestartableMessageId}
+        recoverableMessageId={turnRecoverableMessageId}
+        canFork={canFork}
+        messageActionBusy={controller.messageActionBusy}
+        canMutateMessage={canMutateMessage}
+        canRetry={canRetry}
+        showProcessing={processingFeedback && turnRunning}
+        branchCandidates={visibleBranchCandidates}
+        recommendationMessageId={hasRecommendation ? latestRecommendationMessageId : null}
+        nextStepSnapshot={hasRecommendation ? nextStepSnapshot : undefined}
+        recommendationDisabled={hasRecommendation ? recommendationDisabled : false}
+        onSendRecommendation={sendRecommendation}
+        onEditRecommendation={editRecommendation}
+        onRetryRecommendation={hasRecommendation ? retryRecommendation : undefined}
+        activitySelection={turnActivitySelection}
+        followupReceipts={followupReceiptsByGroup?.get(group.id)}
+        todos={turnRunning ? turnTodos.get(group.id) : undefined}
+        forkParent={forkParent && forkDividerGroupId === group.id ? forkParent : null}
+      />
+    )
+  }
   return (
     <section className="work-conversation" aria-label="协作对话" data-direct-media-active={directMediaActive || undefined} onKeyDown={event => {
       if (selectMode && event.key === 'Escape' && !event.nativeEvent.isComposing && !event.defaultPrevented && !getTopOverlayId()) {
@@ -1117,7 +1166,6 @@ export function Conversation({
     }}>
       {fileLinkMenu.menu}
       {directMediaActive ? <style>{'[data-direct-media-active="true"] .input-composer__delivery { display: none; }'}</style> : null}
-      <RevertNotice sessionId={task.id} />
       <PublishedRecoveryNotice state={controller.publishedRecovery} onCancel={controller.cancelPublishedRecovery} onLoadBody={controller.loadPublishedBody} onRetry={controller.retryPublishedRecovery} />
       <MotionPresence show={selectMode}>
         <div className="work-conversation__select-bar" role="toolbar" aria-label="对话选择工具栏">
@@ -1146,6 +1194,26 @@ export function Conversation({
         </div>
       ) : null}
       <div className="work-conversation__body">
+        <MotionPresence show={conversationFind.open} asChild>
+          <ConversationFindBar
+            query={conversationFind.query}
+            matchMode={conversationFind.matchMode}
+            caseMode={conversationFind.caseMode}
+            currentIndex={conversationFind.currentIndex}
+            totalCount={conversationFind.totalMatches}
+            truncated={conversationFind.truncated}
+            scanningRemote={conversationFind.remoteScanning}
+            error={conversationFind.error}
+            focusRevision={conversationFind.focusRevision}
+            onQueryChange={conversationFind.setQuery}
+            onCompositionChange={conversationFind.setComposing}
+            onToggleCaseSensitive={conversationFind.toggleCaseSensitive}
+            onToggleRegex={conversationFind.toggleRegex}
+            onPrev={conversationFind.prevMatch}
+            onNext={conversationFind.nextMatch}
+            onClose={conversationFind.closeFindBar}
+          />
+        </MotionPresence>
         <MessageNav sessionKey={positionKey} messages={controller.messages} groups={conversationGroups}
           historyIndex={displayTurns} loadedTurnIds={controller.displayLoadedTurnIds} onLoadTurn={controller.loadDisplayTurn}
           scrollRef={scrollRef} windowRef={turnWindowRef} onLatest={latest} onInspectHistory={pauseReading} onPositioned={rememberNavigationAnchor} />
@@ -1155,8 +1223,12 @@ export function Conversation({
         {...scrollIntent.handlers}
         onScroll={event => {
           scrollIntent.handlers.onScroll?.(event)
-          if (event.target === event.currentTarget) scheduleReadingAnchor()
+          if (event.target === event.currentTarget) {
+            scheduleReadingAnchor()
+            conversationFind.scheduleHighlightRefresh()
+          }
         }}
+        onPointerDown={() => conversationFind.dismissJumpHighlightOnPointer()}
         onClickCapture={(event) => inspectActivity(event.target)}
         onKeyDownCapture={(event) => {
           if (event.key === 'Enter' || event.key === ' ') inspectActivity(event.target)
@@ -1164,10 +1236,10 @@ export function Conversation({
         }}
       >
         <div className="work-conversation__content" data-history-start={0} data-history-end={controller.messages.length}>
-          {controller.displayHistoryError ? <div className="work-history-notice" role="alert"><span>{controller.displayHistoryError}</span><button type="button" className="btn btn--sm" disabled={controller.displayHistoryLoading} onClick={loadDisplayHistory}>重新加载完整记录</button></div> : null}
+          {displayHistoryErrorNotice.visible ? <div className="work-history-notice" role="alert"><span>{displayHistoryErrorNotice.value}</span><button type="button" className="btn btn--sm" disabled={controller.displayHistoryLoading} onClick={loadDisplayHistory}>重新加载完整记录</button><DismissButton disabled={controller.displayHistoryLoading} onDismiss={displayHistoryErrorNotice.dismiss} /></div> : null}
           {controller.displayHistoryLoading && !controller.messages.length ? <p className="work-history-status" role="status">正在加载完整对话…</p> : null}
           {controller.displayHistoryCompleteness === 'sqlite_compacted' ? <p className="work-history-notice" role="status">此会话的部分早期记录已被旧版存储清理，以下仅显示仍保留的原始对话。</p> : null}
-          {!controller.displayTurns && !controller.displayHistoryLoading && !controller.displayHistoryError && controller.historyCompacted ? <div className="work-history-notice" role="status"><span>当前记录经过压缩，正在显示的内容可能不完整。</span><button type="button" className="btn btn--sm" onClick={() => loadDisplayHistory()}>加载完整对话</button></div> : null}
+          {historyCompactedNotice.visible ? <div className="work-history-notice" role="status"><span>当前记录经过压缩，正在显示的内容可能不完整。</span><button type="button" className="btn btn--sm" onClick={() => loadDisplayHistory()}>加载完整对话</button><DismissButton disabled={controller.displayHistoryLoading} onDismiss={historyCompactedNotice.dismiss} /></div> : null}
           {controller.loading && !controller.launching && (
             <div className="work-loading">
               <Spinner />
@@ -1181,157 +1253,17 @@ export function Conversation({
               description={task.archived ? '暂无对话记录。恢复会话后可继续输入。' : '在下方描述目标。执行过程、需要补充的问题和最终结果都会出现在这里。'}
             />
           )}
-          <ConversationTurnWindow scrollRef={scrollRef} handleRef={turnWindowRef}
-            onReveal={turnId => {
-              const entry = conversationCatalogRef.current.find(item => item.id === turnId)
-              if (entry && !entry.group && entry.userMessageId) ensureConversationTurn(entry.userMessageId)
-            }}
-            onNearEdge={(start, end) => {
-              const entry = conversationCatalog.slice(start, end).find(item =>
-                !item.group && item.userMessageId && !controller.displayLoadedTurnIds.includes(item.userMessageId) &&
-                !nearTurnRequests.current.has(item.userMessageId))
-              if (entry) ensureConversationTurn(entry.userMessageId)
-            }}
-            onLayout={(previousRows, rows) => {
-              if (followRef.current) return
-              const anchor = readingAnchor.current
-              const element = scrollRef.current
-              if (!anchor || !element) return
-              const group = conversationGroupsRef.current.find(candidate => candidate.messages.some(message => message.id === anchor.messageId))
-              if (!group) return
-              const before = previousRows.find(row => row.id === group.id), after = rows.find(row => row.id === group.id)
-              if (!before || !after || before.top === after.top) return
-              element.scrollTop += after.top - before.top
-              anchor.scrollTop = element.scrollTop
-            }}
-            items={conversationCatalog.map((entry, index): ConversationWindowItem => {
-            if (!entry.group) return { id: entry.id, node: <section data-turn-id={entry.id} className={`work-conversation-turn conversation-turn-placeholder${selectMode ? ' is-selectable' : ''}${selectedIds.has(entry.id) ? ' is-selected' : ''}`}>
-              <MotionPresence show={selectMode}><header className="work-conversation-turn__header"><label className="work-conversation-turn__pick">
-                <SelectionCheckbox checked={selectedIds.has(entry.id)} onChange={() => toggleConversation(entry.id)} label={`选择第 ${index + 1} 轮对话`} /><span>第 {index + 1} 轮</span>
-              </label></header></MotionPresence>
-              <span>此轮正文尚未加载</span><span className="conversation-turn-placeholder__preview">{entry.preview}</span>
-              <button type="button" className="btn btn--sm" disabled={controller.displayHistoryLoading} onClick={() => void loadDisplayTurn(entry.userMessageId)}>加载此轮对话</button>
-            </section> }
-            const group = entry.group
-            const selected = selectedIds.has(group.id)
-            const finalMessage = group.messages.findLast(message => message.role === 'assistant')
-            // Results belong to the settled turn, including when a later turn is running.
-            const turnRunning = Boolean(finalMessage && sessionMessageRunning(finalMessage))
-            // Supplements share the reply, but regeneration belongs to the
-            // original admission. Partial history must not retry a supplement.
-            const originalMessage = group.messages.find(message => message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin &&
-              (!finalMessage?.run?.userMessageId || message.id === finalMessage.run.userMessageId))
-            const finalResult = finalMessage ? getMessageFinalResult(finalMessage, task.id) : undefined
-            const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, task.id))
-            const imageBatch = finalMessage?.run?.sessionId === task.id && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
-            const complete = selectableGroupIds.has(group.id)
-            const time = formatSessionConversationTime(sessionConversationStartedAt(group), conversationDate)
-            const showForkDivider = Boolean(forkParent && forkDividerGroupId === group.id)
-            return { id: group.id, node: <>
-              <section data-turn-id={group.id} className={`work-conversation-turn${selectMode ? ' is-selectable' : ''}${selected ? ' is-selected' : ''}`}>
-                {time ? <div className="work-conversation-turn__timestamp"><time dateTime={time.dateTime} title={time.title}>{time.label}</time></div> : null}
-                <MotionPresence show={selectMode}>
-                  <header className="work-conversation-turn__header">
-                    <label className="work-conversation-turn__pick" title={complete ? `选择完整一轮对话（${group.messages.length} 条消息）` : '请先加载完整对话'}>
-                      <SelectionCheckbox
-                        checked={selected}
-                        disabled={!complete}
-                        onChange={() => toggleConversation(group.id)}
-                        label={`选择第 ${group.order ?? index + 1} 轮对话`}
-                      />
-                      <span>第 {group.order ?? index + 1} 轮</span>
-                    </label>
-                    <span className="work-conversation-turn__summary" title={sessionConversationSummary(group.messages)}>{sessionConversationSummary(group.messages)}</span>
-                  </header>
-                </MotionPresence>
-                {conversationEntries.get(group.id)!.map(({ key, message, segments, processKey }) => {
-                  const final = message === finalMessage
-                  const recommendation = !selectMode && final && message.id === latestRecommendationMessageId ? (
-                    <NextStepRecommendations
-                      snapshot={nextStepSnapshot}
-                      disabled={!controller.ready || !controller.historyReady || controller.uploading || controller.messageActionBusy}
-                      onSend={sendRecommendation}
-                      onEdit={editRecommendation}
-                      onRetry={retryRecommendation}
-                    />
-                  ) : undefined
-                  return (
-                  <SessionMessage
-                    key={key}
-                    message={message}
-                    turnSegments={segments}
-                    processKey={processKey}
-                    deliveryResult={message.id === finalResult?.assistantMessageId ? finalResult : undefined}
-                    usage={final ? usageForTurn(group, finalMessage) : undefined}
-                    active={active}
-                    fileContext={fileContext}
-                    onFileLink={onFileLink}
-                    onFileContextMenu={fileLinkMenu.onContextMenu}
-                    onFileKeyDown={fileLinkMenu.onKeyDown}
-                    openFile={openActivityFile}
-                    restartFailedTask={restartFailedTask}
-                    restart={restartPresentations?.get(message.id)}
-                    canRestart={message.id === restartableMessageId && Boolean(message.run && continuationTarget(message.run))}
-                    editSettledTurn={editSettledTurn}
-                    userMessageAction={userMessageAction}
-                    regenerateMessageId={final && !turnRunning ? originalMessage?.id : undefined}
-                    offerFork={!selectMode && final && !turnRunning}
-                    canFork={controller.ready && controller.historyReady && !controller.forking}
-                    onForkReply={forkFromReply}
-                    showUserActions={!selectMode}
-                    readOnly={Boolean(task.archived)}
-                    showProcessing={processingFeedback && final && turnRunning}
-                    messageActionBusy={controller.messageActionBusy}
-                    canMutateMessage={controller.ready && controller.historyReady && !controller.uploading && !controller.streaming && !controller.launching && !controller.pending.length && !['running', 'waiting'].includes(task.status)}
-                    taskId={task.id}
-                    canRecover={!task.archived && message.id === recoverableMessageId}
-                    canRetry={!task.archived && controller.ready && controller.historyReady && !controller.uploading && (!controller.messageActionBusy || controller.restartPending)}
-                    openChange={openMessageChange}
-                    branchCandidates={!selectMode && final && forkChildren.length ? forkChildren : undefined}
-                    onOpenBranch={openBranch}
-                    recommendation={recommendation}
-                    revealTool={activitySelection && (segments
-                      ? segments.some(segment => segment.kind === 'tools' && segment.tools.some(tool => tool.id === activitySelection.toolId))
-                      : message.tools.some(tool => tool.id === activitySelection.toolId)) ? activitySelection : null}
-                  />
-                  )
-                })}
-                {followupReceipts.filter(item => group.messages.some(message => message.runId === item.rootRunId)).map(item =>
-                  <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
-                {imageBatch && <ImageBatchProgress batch={imageBatch}/>}
-                {visibleResult?.items.length ? <FinalDeliverables result={visibleResult} active={active} live={turnRunning} onOpenItem={onOpenFinalItem} /> : null}
-                {turnRunning && turnTodos.has(group.id) ? <TodoProgress todos={turnTodos.get(group.id)!} running={turnRunning} /> : null}
-                {!turnRunning && turnChanges.get(group.id)?.length ? <ProgressPanel sessionId={task.id} turnKey={group.id}
-                  changes={turnChanges.get(group.id)!} workspacePath={task.workspacePath}
-                  streaming={taskRunning} sync={progress.sync}
-                  onDisclosureLayout={followBottom}
-                  scopedToTurn={sessionProgressTurnScope(task.id, group).kind === 'turn'} onOpenFile={openActivityFile}
-                  onOpenChange={openTurnProgressChange}
-                  onShowChanges={showTurnProgressChanges} /> : null}
-              </section>
-              {showForkDivider && forkParent ? (
-                <div className="work-fork-divider" role="separator" aria-label={`以上继承自「${forkParent.parentTitle}」，以下为本分支对话`}>
-                  <span className="work-fork-divider__line" aria-hidden="true" />
-                  <span className="work-fork-divider__content">
-                    <Icon name="source-branch" size={13} />
-                    <span>以上继承自「{forkParent.parentTitle}」{forkParent.parentTask ? '' : '（已删除）'}，以下为本分支对话</span>
-                    {forkParent.parentTask ? (
-                      <button
-                        type="button"
-                        className="work-fork-divider__link"
-                        onClick={() => onOpenTask(forkParent.parentTask!.id, revealTargetForParent(forkParent.origin))}
-                      >
-                        查看原会话
-                      </button>
-                    ) : null}
-                  </span>
-                  <span className="work-fork-divider__line" aria-hidden="true" />
-                </div>
-              ) : null}
-              </> }
-          })} />
+          <ConversationTurnWindow
+            scrollRef={scrollRef}
+            handleRef={turnWindowRef}
+            pinTail={taskRunning ? CONVERSATION_WINDOW_PINNED_TAIL : 0}
+            onReveal={handleWindowReveal}
+            onNearEdge={handleWindowNearEdge}
+            onLayout={handleWindowLayout}
+            items={windowItems}
+            renderItem={renderWindowTurn}
+          />
 
-          {receiptGroups.length ? <SessionProgressSync state={progress.sync} /> : null}
           {taskRunning && turnTodos.has('') ? <TodoProgress todos={turnTodos.get('')!} running={taskRunning} /> : null}
         </div>
       </div>
@@ -1349,6 +1281,7 @@ export function Conversation({
         {!task.archived && <NextTurnQueuePanel key={`queue:${controller.draftSource}:${task.id}`} scopeKey={`${controller.draftSource}:${task.id}`} queue={controller.nextTurnQueue} rootFollowup={rootFollowup} />}
         <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
           source={getEngineSource()} connection={controller.historyRecovery}
+          hasContent={controller.messages.length > 0 || (controller.displayTurns?.length ?? 0) > 0}
           active={controller.streaming || ['running', 'waiting'].includes(task.status)}
           error={controller.historyError} onRetry={controller.retryHistory} />
         {task.archived ? (
@@ -1467,6 +1400,244 @@ export function Conversation({
     </section>
   )
 }
+
+const ConversationTurnPlaceholder = memo(function ConversationTurnPlaceholder({
+  entryId,
+  userMessageId,
+  preview,
+  index,
+  selectMode,
+  selected,
+  loading,
+  onToggleConversation,
+  onLoadDisplayTurn
+}: {
+  entryId: string
+  userMessageId: string
+  preview: string
+  index: number
+  selectMode: boolean
+  selected: boolean
+  loading: boolean
+  onToggleConversation: (id: string) => void
+  onLoadDisplayTurn: (userMessageId: string) => Promise<boolean>
+}): JSX.Element {
+  return (
+    <section
+      data-turn-id={entryId}
+      className={`work-conversation-turn conversation-turn-placeholder${selectMode ? ' is-selectable' : ''}${selected ? ' is-selected' : ''}`}
+    >
+      <MotionPresence show={selectMode}>
+        <header className="work-conversation-turn__header">
+          <label className="work-conversation-turn__pick">
+            <SelectionCheckbox checked={selected} onChange={() => onToggleConversation(entryId)} label={`选择第 ${index + 1} 轮对话`} />
+            <span>第 {index + 1} 轮</span>
+          </label>
+        </header>
+      </MotionPresence>
+      <span>此轮正文尚未加载</span>
+      <span className="conversation-turn-placeholder__preview">{preview}</span>
+      <button type="button" className="btn btn--sm" disabled={loading} onClick={() => void onLoadDisplayTurn(userMessageId)}>加载此轮对话</button>
+    </section>
+  )
+})
+
+const ConversationTurnRow = memo(function ConversationTurnRow({
+  group,
+  entries,
+  index,
+  selectMode,
+  selected,
+  complete,
+  conversationDate,
+  active,
+  taskId,
+  readOnly,
+  fileContext,
+  onFileLink,
+  onFileContextMenu,
+  onFileKeyDown,
+  openFile,
+  openChange,
+  openBranch,
+  onOpenFinalItem,
+  restartFailedTask,
+  editSettledTurn,
+  userMessageAction,
+  onForkReply,
+  onToggleConversation,
+  restartPresentations,
+  restartableMessageId,
+  recoverableMessageId,
+  canFork,
+  messageActionBusy,
+  canMutateMessage,
+  canRetry,
+  showProcessing,
+  branchCandidates,
+  recommendationMessageId,
+  nextStepSnapshot,
+  recommendationDisabled,
+  onSendRecommendation,
+  onEditRecommendation,
+  onRetryRecommendation,
+  activitySelection,
+  followupReceipts,
+  todos,
+  forkParent
+}: {
+  group: SessionConversationGroup
+  entries: readonly SessionConversationEntry[]
+  index: number
+  selectMode: boolean
+  selected: boolean
+  complete: boolean
+  conversationDate: Date
+  active: boolean
+  taskId: string
+  readOnly: boolean
+  fileContext: ChatFileContext
+  onFileLink: (event: MouseEvent<HTMLElement>) => void
+  onFileContextMenu: (event: MouseEvent<HTMLElement>) => void
+  onFileKeyDown: (event: KeyboardEvent<HTMLElement>) => void
+  openFile: (path: string) => void
+  openChange: (change: EngineFileChange) => void
+  openBranch: (id: string, reveal?: MessageRevealTarget) => void
+  onOpenFinalItem: (result: FinalResult, item: FinalResultItem) => void
+  restartFailedTask: SessionController['restartFailedTask']
+  editSettledTurn: SessionController['editSettledTurn']
+  userMessageAction: SessionController['userMessageAction']
+  onForkReply: (taskId: string, anchor: ConversationForkAnchor) => Promise<void>
+  onToggleConversation: (id: string) => void
+  restartPresentations?: ReadonlyMap<string, SessionTaskRestartPresentation>
+  restartableMessageId?: string
+  recoverableMessageId?: string
+  canFork: boolean
+  messageActionBusy: boolean
+  canMutateMessage: boolean
+  canRetry: boolean
+  showProcessing: boolean
+  branchCandidates?: readonly SessionTask[]
+  recommendationMessageId: string | null
+  nextStepSnapshot?: NextStepRecommendationSnapshot
+  recommendationDisabled: boolean
+  onSendRecommendation: (item: NextStepRecommendation) => void
+  onEditRecommendation: (item: NextStepRecommendation) => void
+  onRetryRecommendation?: () => void
+  activitySelection: ActivitySelection | null
+  followupReceipts?: readonly RootFollowupDisplay[]
+  todos?: EngineTodo[]
+  forkParent: NonNullable<ReturnType<typeof resolveForkParent>> | null
+}): JSX.Element {
+  const finalMessage = group.messages.findLast(message => message.role === 'assistant')
+  // Results belong to the settled turn, including when a later turn is running.
+  const turnRunning = Boolean(finalMessage && sessionMessageRunning(finalMessage))
+  // Supplements share the reply, but regeneration belongs to the
+  // original admission. Partial history must not retry a supplement.
+  const originalMessage = group.messages.find(message => message.role === 'user' && !message.rootFollowup && !message.collaborationOrigin &&
+    (!finalMessage?.run?.userMessageId || message.id === finalMessage.run.userMessageId))
+  const finalResult = finalMessage ? getMessageFinalResult(finalMessage, taskId) : undefined
+  const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, taskId))
+  const imageBatch = finalMessage?.run?.sessionId === taskId && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
+  const time = formatSessionConversationTime(sessionConversationStartedAt(group), conversationDate)
+  return (
+    <>
+      <section data-turn-id={group.id} className={`work-conversation-turn${selectMode ? ' is-selectable' : ''}${selected ? ' is-selected' : ''}`}>
+        {time ? <div className="work-conversation-turn__timestamp"><time dateTime={time.dateTime} title={time.title}>{time.label}</time></div> : null}
+        <MotionPresence show={selectMode}>
+          <header className="work-conversation-turn__header">
+            <label className="work-conversation-turn__pick" title={complete ? `选择完整一轮对话（${group.messages.length} 条消息）` : '请先加载完整对话'}>
+              <SelectionCheckbox
+                checked={selected}
+                disabled={!complete}
+                onChange={() => onToggleConversation(group.id)}
+                label={`选择第 ${group.order ?? index + 1} 轮对话`}
+              />
+              <span>第 {group.order ?? index + 1} 轮</span>
+            </label>
+            <span className="work-conversation-turn__summary" title={sessionConversationSummary(group.messages)}>{sessionConversationSummary(group.messages)}</span>
+          </header>
+        </MotionPresence>
+        {entries.map(({ key, message, segments, processKey }) => {
+          const final = message === finalMessage
+          const recommendation = !selectMode && final && message.id === recommendationMessageId && nextStepSnapshot && onRetryRecommendation ? (
+            <NextStepRecommendations
+              snapshot={nextStepSnapshot}
+              disabled={recommendationDisabled}
+              onSend={onSendRecommendation}
+              onEdit={onEditRecommendation}
+              onRetry={onRetryRecommendation}
+            />
+          ) : undefined
+          return (
+            <SessionMessage
+              key={key}
+              message={message}
+              turnSegments={segments}
+              processKey={processKey}
+              deliveryResult={message.id === finalResult?.assistantMessageId ? finalResult : undefined}
+              usage={final ? usageForTurn(group, finalMessage) : undefined}
+              active={active}
+              fileContext={fileContext}
+              onFileLink={onFileLink}
+              onFileContextMenu={onFileContextMenu}
+              onFileKeyDown={onFileKeyDown}
+              openFile={openFile}
+              restartFailedTask={restartFailedTask}
+              restart={restartPresentations?.get(message.id)}
+              canRestart={message.id === restartableMessageId && Boolean(message.run && continuationTarget(message.run))}
+              editSettledTurn={editSettledTurn}
+              userMessageAction={userMessageAction}
+              regenerateMessageId={final && !turnRunning ? originalMessage?.id : undefined}
+              offerFork={!selectMode && final && !turnRunning}
+              canFork={canFork}
+              onForkReply={onForkReply}
+              showUserActions={!selectMode}
+              readOnly={readOnly}
+              showProcessing={showProcessing && final && turnRunning}
+              messageActionBusy={messageActionBusy}
+              canMutateMessage={canMutateMessage}
+              taskId={taskId}
+              canRecover={!readOnly && message.id === recoverableMessageId}
+              canRetry={canRetry}
+              openChange={openChange}
+              branchCandidates={final ? branchCandidates : undefined}
+              onOpenBranch={openBranch}
+              recommendation={recommendation}
+              revealTool={activitySelection && (segments
+                ? segments.some(segment => segment.kind === 'tools' && segment.tools.some(tool => tool.id === activitySelection.toolId))
+                : message.tools.some(tool => tool.id === activitySelection.toolId)) ? activitySelection : null}
+            />
+          )
+        })}
+        {followupReceipts?.map(item =>
+          <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
+        {imageBatch && <ImageBatchProgress batch={imageBatch} />}
+        {visibleResult?.items.length ? <FinalDeliverables result={visibleResult} active={active} live={turnRunning} onOpenItem={onOpenFinalItem} /> : null}
+        {turnRunning && todos ? <TodoProgress todos={todos} running={turnRunning} /> : null}
+      </section>
+      {forkParent ? (
+        <div className="work-fork-divider" role="separator" aria-label={`以上继承自「${forkParent.parentTitle}」，以下为本分支对话`}>
+          <span className="work-fork-divider__line" aria-hidden="true" />
+          <span className="work-fork-divider__content">
+            <Icon name="source-branch" size={13} />
+            <span>以上继承自「{forkParent.parentTitle}」{forkParent.parentTask ? '' : '（已删除）'}，以下为本分支对话</span>
+            {forkParent.parentTask ? (
+              <button
+                type="button"
+                className="work-fork-divider__link"
+                onClick={() => openBranch(forkParent.parentTask!.id, revealTargetForParent(forkParent.origin))}
+              >
+                查看原会话
+              </button>
+            ) : null}
+          </span>
+          <span className="work-fork-divider__line" aria-hidden="true" />
+        </div>
+      ) : null}
+    </>
+  )
+})
 
 const SessionMessage = memo(function SessionMessage({
   message,

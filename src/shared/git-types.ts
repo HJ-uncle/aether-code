@@ -115,6 +115,7 @@ export interface GitBranchInfo {
 export type GitErrorCode =
   | 'ssh-passphrase'
   | 'divergent'
+  | 'merge-conflict'
   | 'clone-cancelled'
   | 'git-busy'
   | 'git-orphan'
@@ -430,4 +431,17 @@ export interface GitCommitInfo {
 
 export interface GitCommitInfoResult extends GitResult {
   commit?: GitCommitInfo
+}
+
+/** 冲突文件单侧（当前 / 传入）最近一次修改提交人信息 */
+export interface GitConflictSideAuthor {
+  author: string
+  shortHash?: string
+  subject?: string
+  ref?: string
+}
+
+export interface GitConflictAuthorsResult extends GitResult {
+  current?: GitConflictSideAuthor
+  incoming?: GitConflictSideAuthor
 }

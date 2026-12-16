@@ -10,8 +10,12 @@
  * 因此文件点击与工作区打开改为回调 prop（onOpenFileDiff / onOpenWorktree），
  * 由上层面板在 diff 宿主落地后接线；未传回调时文件行不响应点击。
  */
-import { useEffect, useState, type JSX } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import type { GitCommitFileChange, GitCommitInfo, GitCommitRef } from '@shared/git-types'
+import {
+  computeCommitDialogFileWindow,
+  GIT_COMMIT_DIALOG_ROW_HEIGHT
+} from '@renderer/core/git/git-commit-file-tree'
 import { useGitActions, useGitStore } from '@renderer/core/git/git-context'
 import { Dialog } from '@renderer/ui/Dialog'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
@@ -89,6 +93,9 @@ export function GitCommitDetailDialog({
   const [loading, setLoading] = useState(false)
   const [info, setInfo] = useState<GitCommitInfo | null>(null)
   const [error, setError] = useState('')
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewportHeight, setViewportHeight] = useState(0)
+  const filesListRef = useRef<HTMLDivElement>(null)
   /** 弹窗从关闭到打开（或换了一个提交）时自增，作为拉取详情的触发信号 */
   const [request, setRequest] = useState({ open: false, hash: '', cwd: '', seq: 0 })
   const nextOpen = open && Boolean(hash)
@@ -100,6 +107,7 @@ export function GitCommitDetailDialog({
   ) {
     // 渲染期派生：等价于 Vue watch(open/hash) 的 reset 语义，避免在 effect 里 setState
     setRequest({ open: nextOpen, hash, cwd: nextCwd, seq: request.seq + 1 })
+    setScrollTop(0)
     if (nextOpen) {
       setInfo(null)
       setError('')
@@ -123,6 +131,38 @@ export function GitCommitDetailDialog({
       cancelled = true
     }
   }, [request])
+
+  const fileChanges = info?.fileChanges ?? []
+  const fileWindow = useMemo(
+    () => computeCommitDialogFileWindow(fileChanges.length, scrollTop, viewportHeight, GIT_COMMIT_DIALOG_ROW_HEIGHT),
+    [fileChanges.length, scrollTop, viewportHeight]
+  )
+  const visibleFiles = useMemo(
+    () => (fileWindow.virtual ? fileChanges.slice(fileWindow.start, fileWindow.end) : fileChanges),
+    [fileChanges, fileWindow.virtual, fileWindow.start, fileWindow.end]
+  )
+
+  useLayoutEffect(() => {
+    const container = filesListRef.current
+    if (!container) return
+    container.scrollTop = 0
+    const syncViewport = (): void => {
+      const nextHeight = container.clientHeight
+      if (nextHeight > 0) setViewportHeight((prev) => (prev === nextHeight ? prev : nextHeight))
+    }
+    syncViewport()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(syncViewport)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [info?.hash, request.seq])
+
+  const handleFilesScroll = useCallback((): void => {
+    const container = filesListRef.current
+    if (!container) return
+    const nextScrollTop = container.scrollTop
+    setScrollTop((prev) => (prev === nextScrollTop ? prev : nextScrollTop))
+  }, [])
 
   if (!motion.present) return null
   const detailCwd = request.cwd
@@ -224,8 +264,16 @@ export function GitCommitDetailDialog({
 
           <div className="git-commitdlg__files">
             <div className="git-commitdlg__files-head">变更文件</div>
-            <div className="git-commitdlg__files-list">
-              {info.fileChanges.map((f) => (
+            <div
+              ref={filesListRef}
+              className="git-commitdlg__files-list"
+              data-virtualized={fileWindow.virtual ? 'true' : 'false'}
+              onScroll={handleFilesScroll}
+            >
+              {fileWindow.topSpacer > 0 ? (
+                <div aria-hidden="true" style={{ height: fileWindow.topSpacer }} />
+              ) : null}
+              {visibleFiles.map((f) => (
                 <button
                   key={f.path}
                   type="button"
@@ -244,6 +292,9 @@ export function GitCommitDetailDialog({
                   <Icon name="chevron-right" size={16} className="git-commitdlg__file-arrow" />
                 </button>
               ))}
+              {fileWindow.bottomSpacer > 0 ? (
+                <div aria-hidden="true" style={{ height: fileWindow.bottomSpacer }} />
+              ) : null}
             </div>
           </div>
         </div>

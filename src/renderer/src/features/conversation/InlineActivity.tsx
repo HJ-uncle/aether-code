@@ -3,7 +3,6 @@ import type { EngineFileChange } from '@shared/ipc'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { Icon } from '@renderer/ui/icons'
-import { Spinner } from '@renderer/ui/ui-primitives'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import { useCollapseMemory } from './shared/useCollapseMemory'
 import type { ChatFileContext } from './shared/chat-link'
@@ -117,7 +116,7 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenFile, onOpe
           setManual(!open)
         }}
       >
-        {state === 'running' ? <Spinner size={14} /> : <Icon name={state === 'done' ? 'check' : state === 'error' || state === 'interrupted' ? 'alert-circle' : 'circle-dot'} size={14} />}
+        <Icon name={state === 'running' ? quietToolIcon(tool.name) : state === 'done' ? 'check' : state === 'error' || state === 'interrupted' ? 'alert-circle' : 'circle-dot'} size={14} />
         <span className="work-process__label">{label}</span>
         {target ? <span className="work-process__target">{target}</span> : null}
         <Icon name="chevron-right" size={12} className="work-inline-activity__chevron" />

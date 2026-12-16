@@ -12,6 +12,7 @@ import { subscribeResourceCatalogueChanges } from '@renderer/core/engine/resourc
 import { Dialog } from '@renderer/ui/Dialog'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
+import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import type { SessionAgent } from './AgentPicker'
@@ -1404,16 +1405,19 @@ export function AgentManager({
       {error ? (
         <div className="work-agent-manager__error" role="alert">
           <span>{error}</span>
-          {!draft ? (
-            <button
-              type="button"
-              className="btn btn--sm"
-              disabled={busy || loading}
-              onClick={() => setReload((value) => value + 1)}
-            >
-              重试
-            </button>
-          ) : null}
+          <div className="ui-inline-notice__actions">
+            {!draft ? (
+              <button
+                type="button"
+                className="btn btn--sm"
+                disabled={busy || loading}
+                onClick={() => setReload((value) => value + 1)}
+              >
+                重试
+              </button>
+            ) : null}
+            <DismissButton onDismiss={() => setError('')} />
+          </div>
         </div>
       ) : null}
       {editor}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type JSX, type PointerEvent } from 'react'
 import type { BrowserTabState } from '@shared/browser'
 import type { BrowserNetworkList, BrowserNetworkQuery } from '@shared/browser-network'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { Select } from '@renderer/ui/Select'
 import { NetworkRequestDetails } from './NetworkRequestDetails'
 import { networkDuration, networkSize, networkStatus, requestName } from './network-format'
@@ -40,6 +41,8 @@ export function NetworkInspector({
   const [revision, setRevision] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const queryKey = JSON.stringify(query)
+  const warningsKey = result?.key === queryKey && result.data.warnings?.length ? result.data.warnings.join('\n') : ''
+  const dismissedWarnings = useDismissedValue(warningsKey, `${tab.tabId}:${tab.navigationId}`)
   useEffect(() => {
     // Network records belong to one document load. Drop the rendered result
     // as soon as navigation changes; the next query then fills this drawer
@@ -309,17 +312,25 @@ export function NetworkInspector({
             </button>
           ) : null}
         </div>
-        {data?.warnings?.length ? (
-          <div className="network-message" role="status">
+        {data?.warnings?.length && dismissedWarnings.visible ? (
+          <InlineNotice
+            className="network-message"
+            role="status"
+            onDismiss={dismissedWarnings.dismiss}
+          >
             {data.warnings.map((warning) => (
               <p key={warning}>{warning}</p>
             ))}
-          </div>
+          </InlineNotice>
         ) : null}
         {error ? (
-          <div className="network-message is-error" role="alert">
+          <InlineNotice
+            className="network-message is-error"
+            role="alert"
+            onDismiss={() => setError('')}
+          >
             {error}
-          </div>
+          </InlineNotice>
         ) : null}
         <div className={`network-inspector__content${selectedId ? ' has-detail' : ''}`}>
           <div className="network-list">

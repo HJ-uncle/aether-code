@@ -27,6 +27,7 @@
 .appearance-recovery strong { color: var(--fg); font-size: 12px; font-weight: 500; line-height: 1.5; }
 .appearance-recovery p { margin: 3px 0 0; color: var(--fg-muted); font-size: 11px; line-height: 1.55; }
 .appearance-recovery .btn { flex: none; }
+.appearance-recovery-notice { width: 100%; max-width: none; align-items: center; }
 .appearance-explanation dl { display: grid; gap: 12px; margin: 6px 0 2px; }
 .appearance-explanation dl > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; font-size: 12px; line-height: 1.6; }
 .appearance-explanation dt { color: var(--fg); }

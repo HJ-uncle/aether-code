@@ -34,6 +34,7 @@ describe('inline-code-preview-utils', () => {
 
     const lightDoc = buildSandboxedHtmlSrcDoc('<html><body>Hi</body></html>', false)
     expect(lightDoc).toContain('color-scheme:light')
-    expect(lightDoc).toContain('<body>Hi</body>')
+    expect(lightDoc).toContain('<body>Hi')
+    expect(lightDoc).toContain('aether:inline-preview-height')
   })
 })

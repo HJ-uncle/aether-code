@@ -1,6 +1,6 @@
 /** Shared timing contract; CSS tokens use the same defaults. */
-export const MOTION_ENTER_MS = 180
-export const MOTION_EXIT_MS = 120
+export const MOTION_ENTER_MS = 150
+export const MOTION_EXIT_MS = 100
 export const MOTION_REDUCED_QUERY = '(prefers-reduced-motion: reduce)'
 export type MotionState = 'entering' | 'open' | 'closing'
 

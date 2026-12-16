@@ -5,6 +5,7 @@ import { sameRemoteService } from '@shared/remote-service-url'
 import { Dialog } from '@renderer/ui/Dialog'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { SettingsDisclosure, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import { openAppSettings } from '../settings/app-settings-navigation'
@@ -97,7 +98,13 @@ export function AccountSettingsView(): JSX.Element {
     : local ? '无需登录即可使用，工作保存在本机。' : '登录当前服务，访问其中保存的账号数据。'
   const hasRecovery = account.recovery?.available === true
   const onboarding = isOnboardingAccount(onboardingRequest, account)
-  const displayedError = error || loadError ? accountErrorMessage(error || loadError) : ''
+  const storeLoadError = useDismissedValue(loadError, accountIdentity)
+  const activeError = error || (storeLoadError.visible ? storeLoadError.value ?? '' : '')
+  const displayedError = activeError ? accountErrorMessage(activeError) : ''
+  const dismissDisplayedError = (): void => {
+    if (error) setError('')
+    else storeLoadError.dismiss()
+  }
   const accountMessage = account.message ? accountErrorMessage(account.message) : ''
   const isCurrent = (identity: string): boolean => mounted.current && latest.current.identity === identity
 
@@ -208,12 +215,12 @@ export function AccountSettingsView(): JSX.Element {
         <p>{accountDescription}</p>
         <span className={`account-status is-${account.status}`}>{loading ? '正在读取账号…' : httpUntrusted ? '等待确认内网连接' : ACCOUNT_STATUS_LABELS[account.status]}</span>
       </div>
-      <button type="button" className="btn account-icon-button" aria-label="刷新账号状态" title="刷新账号状态" disabled={blocked} onClick={() => void refreshAccount()}><Icon name="restart" size={15} /></button>
+      <button type="button" className="btn account-icon-button" aria-label="刷新账号状态" title="刷新账号状态" disabled={blocked} onClick={() => { storeLoadError.reset(); void refreshAccount() }}><Icon name="restart" size={15} /></button>
     </section>
     <div className="account-service"><span>{local ? '本机服务' : '远程服务'}</span><span className="account-service__address">{account.serviceUrl || '尚未连接'}</span><button type="button" className="btn account-icon-button" aria-label="查看个人账号登录说明" {...loginHelpTriggerProps}><Icon name="alert-circle" size={14} /></button>{loginHelpTooltip}</div>
     {!user && local ? <p className="account-context">登录后进入独立账号空间；退出后可回到本机空间。此处不迁移或同步本机文件。</p> : null}
-    {displayedError && !signupOpen && !reauthOpen && !onboarding ? <p className="account-message account-message--error" role="alert">{displayedError}</p> : null}
-    {notice ? <p className="account-message account-message--success" role="status">{notice}</p> : null}
+    {displayedError && !signupOpen && !reauthOpen && !onboarding ? <InlineNotice className="account-message account-message--error" tone="error" onDismiss={dismissDisplayedError}>{displayedError}</InlineNotice> : null}
+    {notice ? <InlineNotice className="account-message account-message--success" tone="success" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
     {accountMessage && accountMessage !== displayedError && !httpUntrusted && !(account.persistence === 'session' && authenticated) ? <p className="account-message" role="status">{accountMessage}</p> : null}
     {account.persistence === 'session' && user ? <p className="account-message account-message--warning" role="status">系统加密存储暂不可用，本次登录只在应用运行期间保留。请保存登录凭证。</p> : null}
     {httpUntrusted || httpTrusted ? <section className="account-transport" aria-label="内网 HTTP 连接"><div className="account-transport__copy"><strong>{httpTrusted ? '已信任此内网服务' : '确认内网连接'}</strong><p>HTTP 会明文传输登录凭证，仅用于可信内网。信任仅对当前地址生效。</p></div><button className="btn" disabled={blocked} onClick={() => void perform(action('http-trust', () => window.aether.account.setHttpTrust(account.serviceUrl, !httpTrusted)))}>{httpTrusted ? '撤销信任' : '信任此内网服务'}</button></section> : null}
@@ -279,7 +286,7 @@ export function AccountSettingsView(): JSX.Element {
               <Icon name="restart" size={15} />
             </button>
           </div>
-          {authenticated && sessionsError ? <p className="account-session-error" role="alert">{sessionsError}</p> : null}
+          {authenticated && sessionsError ? <InlineNotice className="account-session-error" tone="error" onDismiss={() => setSessionsError('')}>{sessionsError}</InlineNotice> : null}
           {authenticated && sessions?.length ? <ul className="account-session-list">
             {sessions.map(session => <li className="account-session" key={session.id}>
               <div className="account-session__copy">
@@ -322,15 +329,15 @@ export function AccountSettingsView(): JSX.Element {
       }}><label className="account-field"><span>主账号开通码</span><input className="field__input" type="password" autoComplete="off" spellCheck={false} maxLength={80} value={activationCode} disabled={loginBlocked} onChange={event => setActivationCode(event.target.value)} /></label><button type="submit" className="btn btn--primary" disabled={loginBlocked || !activationCode.trim()}>{canActivateExisting ? '启用主账号' : busy === 'register' ? '正在创建…' : '创建账号'}</button></form>
       {!canActivateExisting && account.providers.length > 0 ? <SettingsGroup title="使用第三方账号开通">{account.providers.map(provider => <ProviderAction key={provider.id} provider={provider} disabled={loginBlocked || !activationCode.trim()} actionLabel="授权并继续" onLogin={credential => signInWith(provider, credential, activationCode.trim())} />)}</SettingsGroup> : null}
       {busy.startsWith('provider:') ? <button className="btn" onClick={() => void window.aether.account.cancelExternalLogin()}>取消浏览器授权</button> : null}
-      {displayedError ? <p className="account-message account-message--error" role="alert">{displayedError}</p> : null}
+      {displayedError ? <InlineNotice className="account-message account-message--error" tone="error" onDismiss={dismissDisplayedError}>{displayedError}</InlineNotice> : null}
     </Dialog> : null}
-    {onboarding && user && authenticated && !isChild ? <Dialog title="保存登录凭证" width={460} className="account-onboarding" closeDisabled={blocked} onClose={dismissAccountOnboarding} footer={<><button className="btn" disabled={blocked} onClick={dismissAccountOnboarding}>稍后</button><button className="btn btn--primary" disabled={blocked || !hasRecovery} onClick={() => void backup()}>{busy === 'backup' ? '正在保存…' : '保存恢复文件'}</button></>}><p className="account-dialog-copy">账号已准备好。保存恢复文件后，可以重新登录这个账号。</p><p className="account-dialog-copy account-context">这是登录凭证，不包含会话或文件。请妥善保管，不要分享。个人资料可以稍后在设置中填写。</p>{displayedError ? <p className="account-message account-message--error" role="alert">{displayedError}</p> : null}</Dialog> : null}
+    {onboarding && user && authenticated && !isChild ? <Dialog title="保存登录凭证" width={460} className="account-onboarding" closeDisabled={blocked} onClose={dismissAccountOnboarding} footer={<><button className="btn" disabled={blocked} onClick={dismissAccountOnboarding}>稍后</button><button className="btn btn--primary" disabled={blocked || !hasRecovery} onClick={() => void backup()}>{busy === 'backup' ? '正在保存…' : '保存恢复文件'}</button></>}><p className="account-dialog-copy">账号已准备好。保存恢复文件后，可以重新登录这个账号。</p><p className="account-dialog-copy account-context">这是登录凭证，不包含会话或文件。请妥善保管，不要分享。个人资料可以稍后在设置中填写。</p>{displayedError ? <InlineNotice className="account-message account-message--error" tone="error" onDismiss={dismissDisplayedError}>{displayedError}</InlineNotice> : null}</Dialog> : null}
     {reauthOpen && authenticated && user ? <Dialog title="重新验证身份" width={460} className="account-reauth" closeDisabled={!!busy} onClose={() => { pendingAction.current = null; setReauthOpen(false); setReauthKey(''); setError('') }} footer={<button className="btn" disabled={!!busy} onClick={() => { pendingAction.current = null; setReauthOpen(false); setReauthKey(''); setError('') }}>取消</button>}>
       <p className="account-dialog-copy">为继续此操作，请验证当前账号。验证成功后会继续，不会退出账号。</p>
       <form className="account-login-key" onSubmit={event => { event.preventDefault(); if (reauthKey.trim() && !busy) void verify(() => window.aether.account.reauthenticate(reauthKey.trim())) }}><label className="account-field"><span>恢复码</span><input className="field__input" type="password" autoComplete="current-password" maxLength={4096} value={reauthKey} disabled={!!busy} onChange={event => setReauthKey(event.target.value)} /></label><button className="btn btn--primary" type="submit" disabled={!!busy || !reauthKey.trim()}>{busy === 'reauth' ? '正在验证…' : '验证并继续'}</button></form>
       {account.providers.filter(provider => user.identities.some(identity => identity.providerId === provider.id)).map(provider => <ProviderAction key={provider.id} provider={provider} disabled={!!busy} actionLabel="验证" onLogin={credential => verify(() => window.aether.account.externalLogin(provider.id, 'reauth', credential), provider.type !== 'credential')} />)}
       {busy === 'reauth-external' ? <button className="btn" onClick={() => void window.aether.account.cancelExternalLogin()}>取消浏览器授权</button> : null}
-      {displayedError ? <p className="account-message account-message--error" role="alert">{displayedError}</p> : null}
+      {displayedError ? <InlineNotice className="account-message account-message--error" tone="error" onDismiss={dismissDisplayedError}>{displayedError}</InlineNotice> : null}
     </Dialog> : null}
   </div>
 }

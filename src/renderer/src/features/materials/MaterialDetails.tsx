@@ -1,6 +1,7 @@
 import { useId, useState, type JSX } from 'react'
 import { MATERIAL_KINDS, MATERIAL_MAX_NAME, type MaterialCard, type MaterialMedia } from '@shared/project-material-contract'
 import { Dialog } from '@renderer/ui/Dialog'
+import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Icon } from '@renderer/ui/icons'
 import { MaterialImagePreview, MaterialSubjectGallery, MaterialVoice, OriginPrompt } from './MaterialPreview'
 import type { MaterialScope } from './material-store'
@@ -127,7 +128,7 @@ export function MaterialDetails({ scope, target, card, tags, firstImageNumber, a
         </div>
       </div>}
       {issue && <div className="material-banner material-banner--warn">{issue}</div>}
-      {error && !copyDraft && <div className="material-error-bar" role="alert"><span className="material-error">{error}</span></div>}
+      {error && !copyDraft && <div className="material-error-bar" role="alert"><span className="material-error">{error}</span><DismissButton onDismiss={() => setError('')} /></div>}
 
       <div className="material-footer-actions">
         {onArchive ? <button type="button" className="btn btn--sm btn--danger-ghost" disabled={busy} onClick={() => setConfirmArchive(true)}><Icon name="archive" size={13} />归档素材</button> : <span />}

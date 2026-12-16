@@ -26,7 +26,7 @@
 .automation-empty p { margin: 0; font-size: 13px; line-height: 1.7; }
 .automation-loading { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 28px; color: var(--fg-muted); }
 .automation-error { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0; padding: 12px; color: var(--danger-fg); background: var(--danger-soft); border-radius: var(--radius); line-height: 1.6; overflow-wrap: anywhere; font-size: 13px; }
-.automation-error > span { flex: 1; }
+.automation-error > span { flex: 1; min-width: 0; }
 .automation-note { margin: 0; color: var(--fg-muted); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .automation-field-error { margin: 0; color: var(--danger-fg); line-height: 1.6; font-size: 12px; }
 .automation-editor { max-width: calc(100vw - 40px); max-height: calc(100vh - 40px); }

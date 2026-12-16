@@ -4,6 +4,7 @@ import { listPluginAgentTools, setPluginAgentTools, type PluginAgentTool } from 
 import { listDevelopmentAgentTools, setDevelopmentAgentTools } from '@renderer/core/engine/plugin-development-permissions'
 import type { PluginDevelopmentSession, PluginRecord } from '@renderer/core/engine/plugins'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Toggle } from '../settings/SettingsGroup'
 
 type Props = { disabled: boolean; onBusyChange?: (busy: boolean) => void } & (
@@ -52,8 +53,8 @@ export function PluginAgentTools(props: Props): JSX.Element {
     {open ? <div role="region" aria-label="Agent 工具" aria-busy={loading || busy}>
       <p className="plugin-permissions__empty">选择此插件的 Agent 可以使用的工具。修改立即保存，并在下一次工具执行前生效。</p>
       <div className="plugin-agent-tools__toolbar"><label className="plugin-agent-tools__search"><Icon name="search" size={14} /><input type="search" aria-label="搜索 Agent 工具" placeholder="搜索工具" value={query} onChange={event => setQuery(event.target.value)} /></label><button type="button" className="btn btn--icon btn--ghost" aria-label="刷新 Agent 工具" title="刷新" disabled={loading || busy || disabled} onClick={() => { void load() }}><Icon name="refresh" size={16} /></button></div>
-      {error ? <p className="plugin-permissions__feedback is-error" role="alert">{error}</p> : null}
-      {notice ? <p className="plugin-permissions__feedback" role="status">{notice}</p> : null}
+      {error ? <InlineNotice className="plugin-permissions__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
+      {notice ? <InlineNotice className="plugin-permissions__feedback" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
       {loading ? <p className="plugin-permissions__empty" role="status">正在读取工具…</p> : <ul className="plugin-permissions__list">
         {filtered.map(tool => <li key={tool.name}><div className="plugin-permissions__copy"><strong>{tool.name}</strong><span>{tool.description}</span>{tool.reason ? <small>{tool.reason}</small> : null}</div><Toggle label={`允许 Agent 工具 ${tool.name}`} checked={tool.enabled} disabled={disabled || busy || !tool.available && !tool.enabled} onChange={enabled => { void change(tool, enabled) }} /></li>)}
       </ul>}

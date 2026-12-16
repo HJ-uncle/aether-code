@@ -705,10 +705,15 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
         return seen
       }
     })
-    transientRunVersion = current.version + 2
-    await expect.poll(() => snapshotRequests, { timeout: 10_000 }).toBeGreaterThan(snapshotsBefore)
-    // 确认回放确实把分段文本替换成了带段落分隔的持久化内容，且 loading 未闪退
-    await expect(work().locator('article[aria-label="AI 回复"]').last().locator('p')).toHaveCount(2, { timeout: 10_000 })
+    snapshotDelayMs = 1000 // 超过提示阈值，避免快速响应掩盖后台刷新闪烁。
+    try {
+      transientRunVersion = current.version + 2
+      await expect.poll(() => snapshotRequests, { timeout: 10_000 }).toBeGreaterThan(snapshotsBefore)
+      // 等待慢回放真正应用，再判断整个刷新过程有没有闪出提示。
+      await expect(work().locator('article[aria-label="AI 回复"]').last().locator('p')).toHaveCount(2, { timeout: 10_000 })
+    } finally {
+      snapshotDelayMs = 0
+    }
     await expect(page.locator('[data-next-step-loading="true"]')).toBeVisible()
 
     holdUtilityResponse = undefined

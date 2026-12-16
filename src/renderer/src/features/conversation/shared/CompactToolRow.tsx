@@ -5,9 +5,7 @@ import { isNotExecutedTool, toolStatusLabel } from '@renderer/core/engine/subage
 import { toolFailureMessage } from '@renderer/core/engine/tool-feedback'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
-import { Spinner } from '@renderer/ui/ui-primitives'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
-import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import type { ChatFileContext } from './chat-link'
 import { openFileFromChat } from './open-file'
 import { toolDisplayName, toolParamSummary, toolPathArg } from './tool-names'
@@ -77,9 +75,6 @@ export const CompactToolRow = memo(function CompactToolRow({
   const duplicateSessionFailure = Boolean(quiet && failure && feedback?.detail === failure.trim()
     && !/[\r\n]/.test(failure) && result.text.trim() === failure.trim() && !result.images.length && !result.browserSnapshots?.length)
   const hasDetail = Boolean(result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter)
-  // Keep the latest active=false props during exit. MotionPresence freezes its
-  // last children, which would leave an in-flight command reader alive on close.
-  const detailPresence = useMotionPresence(open && hasDetail)
   const pathArg = toolPathArg(tool.args)
   // Routine Work targets describe an operation; only explicit change receipts
   // navigate to its artifacts. Code retains its editor and remote policy.
@@ -123,7 +118,7 @@ export const CompactToolRow = memo(function CompactToolRow({
         onClick={() => setMemory(!open)}
       >
         {quiet ? <span className={`logline__icon logline__icon--${state}`} aria-hidden="true">
-          {state === 'running' ? <Spinner size={13} /> : <Icon size={13} name={state === 'waiting' ? 'clock-outline' : state === 'cancelled' ? 'stop' : state === 'unknown' ? 'info' : quietToolIcon(tool.name)} />}
+          <Icon size={13} name={state === 'waiting' ? 'clock-outline' : state === 'cancelled' ? 'stop' : state === 'unknown' ? 'info' : quietToolIcon(tool.name)} />
         </span> : <span className={`logline__dot logline__dot--${dot}`} title={statusLabel} aria-hidden="true" />}
         <span className={`logline__name${!quiet && state === 'error' && !partialSuccess ? ' logline__name--error' : ''}`}>{label}</span>
         {!quiet ? <span className="pending-card__hint">{statusLabel}{tool.durationMs !== undefined ? ` · ${tool.durationMs} ms` : ''}</span> : null}
@@ -154,14 +149,14 @@ export const CompactToolRow = memo(function CompactToolRow({
         {hasDetail ? <Icon name={quiet ? 'chevron-right' : 'chevron'} size={quiet ? 12 : 16} className="logline__chevron" /> : null}
       </button>
       {tooltip}
-      {detailPresence.present ? <div className="ui-motion-collapse" {...detailPresence.motionProps}><div className="ui-motion-collapse__content">
+      {open && hasDetail ? (
         <div id={detailId} className="logline__detail">
           {quiet || feedback ? <ToolOutcome tool={tool} feedback={feedback} includeOutput={missingDirectory} /> : failure ? fileContext
             ? <ErrorNotice error={failure} /> : <div className="message__error" role="alert">{failure}</div> : null}
           {!explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} structured={structuredResult} surfaceMode={quiet ? 'work' : 'code'} /> : null}
           {detailFooter}
         </div>
-      </div></div> : null}
+      ) : null}
     </div>
   )
 })

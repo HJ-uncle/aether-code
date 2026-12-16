@@ -419,14 +419,14 @@ export function createGitStore(options: GitStoreOptions = {}) {
 
   // ---------- 投影（wuzu 的 computed；files 规模小，现算即可） ----------
 
-  /** 暂存组：分别以「暂存视角」出现的文件（对齐 VSCode 分组，一个 MM 文件两边各出现一次） */
+  /** 暂存组：分别以「暂存视角」出现的文件（对齐 VSCode 分组，一个 MM 文件两边各出现一次；合并冲突专属「合并更改」组） */
   function stagedFilesOf(s: GitStoreState): GitFileChange[] {
     return s.files.flatMap((f) => {
-      if (f.stagedChange == null && !f.conflict) return []
+      if (f.conflict || f.stagedChange == null) return []
       return [
         {
           ...f,
-          changeType: f.stagedChange ?? f.changeType,
+          changeType: f.stagedChange,
           staged: true,
           additions: f.stagedAdditions ?? 0,
           deletions: f.stagedDeletions ?? 0
@@ -435,10 +435,10 @@ export function createGitStore(options: GitStoreOptions = {}) {
     })
   }
 
-  /** 更改组：工作区视角的文件（暂存之后新改的部分） */
+  /** 更改组：工作区视角的文件（暂存之后新改的部分；合并冲突专属「合并更改」组，不重复显示） */
   function unstagedFilesOf(s: GitStoreState): GitFileChange[] {
     return s.files.flatMap((f) => {
-      if (f.unstagedChange == null) return []
+      if (f.conflict || f.unstagedChange == null) return []
       return [
         {
           ...f,
@@ -469,13 +469,23 @@ export function createGitStore(options: GitStoreOptions = {}) {
   function hasChangesToCommitOf(s: GitStoreState): boolean {
     return stagedFilesOf(s).length > 0 || s.files.length > 0
   }
-  /** 仅暂存区有内容可提交（下拉「提交（暂存区）」等只认暂存区的入口用） */
+  /** 仅暂存区有内容可提交（下拉「提交（暂存区）」等只认暂存区的入口用；未解决冲突时禁止提交） */
   function canCommitStagedOf(s: GitStoreState): boolean {
-    return stagedFilesOf(s).length > 0 && s.commitMessage.trim().length > 0 && !s.committing
+    return (
+      conflictFilesOf(s).length === 0 &&
+      stagedFilesOf(s).length > 0 &&
+      s.commitMessage.trim().length > 0 &&
+      !s.committing
+    )
   }
-  /** 主提交按钮可用性：有可提交内容且填了信息 */
+  /** 主提交按钮可用性：无未解决冲突、有可提交内容且填了信息 */
   function canCommitOf(s: GitStoreState): boolean {
-    return hasChangesToCommitOf(s) && s.commitMessage.trim().length > 0 && !s.committing
+    return (
+      conflictFilesOf(s).length === 0 &&
+      hasChangesToCommitOf(s) &&
+      s.commitMessage.trim().length > 0 &&
+      !s.committing
+    )
   }
   /** 正在进行的长耗时写操作名（空串表示没有，工具栏 / 菜单 / 提交区据此统一禁用入口） */
   function busyOperationOf(s: GitStoreState): string {
@@ -1045,8 +1055,17 @@ export function createGitStore(options: GitStoreOptions = {}) {
           return
         }
         const executing = snapshot.pending !== null
+        const mergeConflictFailure =
+          snapshot.phase === 'failed' && snapshot.failure?.errorCode === 'merge-conflict'
         setState({
-          errorMessage: snapshot.phase === 'failed' ? (snapshot.failure?.error ?? '操作失败') : '',
+          errorMessage:
+            snapshot.phase === 'failed' && !mergeConflictFailure
+              ? (snapshot.failure?.error ?? '操作失败')
+              : '',
+          errorCode:
+            snapshot.phase === 'failed' && !mergeConflictFailure
+              ? snapshot.failure?.errorCode
+              : undefined,
           ...(executing
             ? { operation: opName, committing: opName === 'commit' }
             : operationCount === 0
@@ -1055,7 +1074,18 @@ export function createGitStore(options: GitStoreOptions = {}) {
         })
       })
       setState({ repositoryOperation: operation })
-      return await operation.start()
+      const outcome = await operation.start()
+      if (!outcome.success && outcome.errorCode === 'merge-conflict' && sameGitTarget(target)) {
+        // 合并/拉取冲突是预期的冲突解决态，由合并横幅与冲突文件列表承接，
+        // 不停留在「操作未完成」租约恢复卡里，并立即刷新以展示最新冲突文件与 MERGE_MSG。
+        if (state.repositoryOperation === operation) {
+          repositoryOperationDispose?.()
+          repositoryOperationDispose = null
+          setState({ repositoryOperation: null, errorMessage: '', errorCode: undefined })
+        }
+        await refreshGit(target.cwd)
+      }
+      return outcome
     } catch (error) {
       const failure = gitFailure(error)
       if (sameGitTarget(target)) setState({ errorMessage: failure.error ?? '操作失败' })
@@ -1069,6 +1099,20 @@ export function createGitStore(options: GitStoreOptions = {}) {
       }
     }
   }
+  function clearError(): void {
+    if (!state.errorMessage && state.errorCode === undefined) return
+    setState({ errorMessage: '', errorCode: undefined })
+  }
+  function dismissRepositoryOperation(): void {
+    const operation = state.repositoryOperation
+    if (!operation) return
+    const snapshot = operation.getSnapshot()
+    if (snapshot.pending || snapshot.phase === 'running') return
+    repositoryOperationDispose?.()
+    repositoryOperationDispose = null
+    setState({ repositoryOperation: null, errorMessage: '', errorCode: undefined })
+  }
+
   function operationLabel(name: string): string {
     const labels: Record<string, string> = {
       commit: '提交',
@@ -2043,7 +2087,9 @@ export function createGitStore(options: GitStoreOptions = {}) {
     beginSuggestion,
     setCommitProposal,
     appendGitignore,
-    cloneRepository
+    cloneRepository,
+    clearError,
+    dismissRepositoryOperation
   }
 }
 

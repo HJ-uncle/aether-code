@@ -1,5 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { getEngineSource, getEngineStorageKey, isEngineReady, sessionStorageKey } from '@renderer/core/engine/source'
+import {
+  resolveConversationSearchRoles,
+  resolveConversationSearchTimeBounds,
+  type ConversationSearchRoleFilter,
+  type ConversationSearchSort,
+  type ConversationSearchTimePreset
+} from '@renderer/core/engine/conversation-search-contract'
 import { useConversationSearch } from '@renderer/core/engine/useConversationSearch'
 import { pickFolder, stat } from '@renderer/core/workspace/fs-client'
 import { toast } from '@renderer/core/toast'
@@ -38,6 +45,14 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const [preferences, persist] = useProjectPreferences(storageKey)
   const [search, setSearch] = useState('')
   const [searchMode, setSearchMode] = useState<'title' | 'content'>('title')
+  const [contentCaseSensitive, setContentCaseSensitive] = useState(false)
+  const [contentRegex, setContentRegex] = useState(false)
+  const [contentSessionId, setContentSessionId] = useState('')
+  const [contentTimePreset, setContentTimePreset] = useState<ConversationSearchTimePreset>('all')
+  const [contentTimeAnchorMs, setContentTimeAnchorMs] = useState(() => Date.now())
+  const [contentRoleFilter, setContentRoleFilter] = useState<ConversationSearchRoleFilter>('all')
+  const [contentSort, setContentSort] = useState<ConversationSearchSort>('recent')
+  const [searchComposing, setSearchComposing] = useState(false)
   const [searchCollection, setSearchCollection] = useState<'projects' | 'independent' | null>(null)
   const [filter, setFilter] = useState<'all' | 'pinned' | 'archived'>('all')
   const [independentScope, setIndependentScope] = useState<'current' | 'archived'>('current')
@@ -101,18 +116,53 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const tasksById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks])
   const contentSearchScope = useMemo(() => {
     if (showIndependent) {
-      return { label: '独立会话', sessionIds: scopedIndependent.map(task => task.id) }
+      return { label: '独立会话', tasks: scopedIndependent }
     }
     if (selected) {
-      return { label: selected.name, sessionIds: selected.tasks.map(task => task.id) }
+      return { label: selected.name, tasks: selected.tasks }
     }
-    return { label: '全部项目', sessionIds: tasks.map(task => task.id) }
+    return { label: '全部项目', tasks }
   }, [showIndependent, scopedIndependent, selected, tasks])
+  const effectiveContentSessionId = useMemo(
+    () => (contentSessionId && contentSearchScope.tasks.some(task => task.id === contentSessionId) ? contentSessionId : ''),
+    [contentSessionId, contentSearchScope.tasks]
+  )
+  const contentSearchSessionIds = useMemo(
+    () => (effectiveContentSessionId ? [effectiveContentSessionId] : contentSearchScope.tasks.map(task => task.id)),
+    [effectiveContentSessionId, contentSearchScope.tasks]
+  )
+  const contentTimeBounds = useMemo(
+    () => resolveConversationSearchTimeBounds(contentTimePreset, contentTimeAnchorMs),
+    [contentTimePreset, contentTimeAnchorMs]
+  )
+  const contentRoles = useMemo(
+    () => resolveConversationSearchRoles(contentRoleFilter),
+    [contentRoleFilter]
+  )
+  const changeContentTimePreset = (preset: ConversationSearchTimePreset): void => {
+    setContentTimeAnchorMs(Date.now())
+    setContentTimePreset(preset)
+  }
+  const resetContentFilters = (): void => {
+    setContentSessionId('')
+    setContentTimePreset('all')
+    setContentRoleFilter('all')
+  }
+  const contentMatchMode = contentRegex ? 'regex' : 'literal'
+  const contentCaseMode = contentCaseSensitive ? 'sensitive' : 'smart'
   const contentSearch = useConversationSearch(search, {
     enabled: ready && searchMode === 'content' && Boolean(query),
-    sessionIds: contentSearchScope.sessionIds
+    sessionIds: contentSearchSessionIds,
+    matchMode: contentMatchMode,
+    caseMode: contentCaseMode,
+    roles: contentRoles,
+    sinceMs: contentTimeBounds.sinceMs,
+    untilMs: contentTimeBounds.untilMs,
+    sort: contentSort,
+    isComposing: searchComposing
   })
   const showContentSearchResults = searchMode === 'content' && Boolean(query)
+  const contentValidationInvalid = showContentSearchResults && Boolean(contentSearch.validationError)
   const contentScanned = contentSearch.progress?.scannedSessions ?? contentSearch.progress?.scanned ?? 0
   const contentTotal = contentSearch.progress?.totalSessions ?? contentSearch.progress?.total ?? 0
   useLayoutEffect(() => {
@@ -250,10 +300,13 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
             <button type="button" aria-pressed={searchMode === 'title'} onClick={() => setSearchMode('title')}>标题</button>
             <button type="button" aria-pressed={searchMode === 'content'} onClick={() => setSearchMode('content')}>对话内容</button>
           </div>
-          <label className="work-projects__search ui-input-shell">
+          <label className="work-projects__search ui-input-shell" data-invalid={contentValidationInvalid || undefined}>
             <Icon name="search" size={16} />
             <input ref={searchRef} className="ui-input-field" type="search" aria-label={searchMode === 'content' ? '搜索对话内容' : '搜索项目或任务'}
+              aria-invalid={contentValidationInvalid || undefined}
               placeholder={searchMode === 'content' ? `搜索「${contentSearchScope.label}」对话内容` : '搜索项目或任务'} value={search}
+              onCompositionStart={() => setSearchComposing(true)}
+              onCompositionEnd={() => setSearchComposing(false)}
               onChange={event => { setSearch(event.target.value); setSearchCollection(null); setMobileDetail(previous => onlyIndependent && previous) }}
               onKeyDown={event => {
                 if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); clearSearch() }
@@ -261,6 +314,22 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
             {showContentSearchResults && contentSearch.status === 'scanning' && contentTotal > 0 && (
               <span className="work-projects__search-progress" aria-live="polite">{contentScanned}/{contentTotal}</span>
             )}
+            {searchMode === 'content' && <div className="work-projects__search-options" role="group" aria-label="匹配选项">
+              <button type="button" className="work-projects__search-option" aria-label="区分大小写"
+                aria-pressed={contentCaseSensitive}
+                title={contentCaseSensitive ? '区分大小写（已开启）' : '智能大小写（含大写时自动区分，点击强制区分）'}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => { setContentCaseSensitive(value => !value); searchRef.current?.focus() }}>
+                Aa
+              </button>
+              <button type="button" className="work-projects__search-option" aria-label="使用正则表达式"
+                aria-pressed={contentRegex}
+                title={contentRegex ? '正则表达式（已开启）' : '使用正则表达式'}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => { setContentRegex(value => !value); searchRef.current?.focus() }}>
+                .*
+              </button>
+            </div>}
             {search && <button type="button" className="work-projects__clear" aria-label="清除搜索" onClick={clearSearch}>
               <Icon name="close" size={14} />
             </button>}
@@ -288,24 +357,31 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
         {filtered.length ? <ProjectNavigator items={navigation} selectedPath={showIndependent ? null : selected?.path ?? null}
           onSelect={selectProject} onOpen={path => { selectProject(path); setMobileDetail(true) }} onMenu={openMenu} focusRequest={focusRequest} />
           : <div className="work-projects__navigation-empty" role="status">
-            <Icon name={query ? 'search' : 'pin'} size={24} />
-            <strong>{query ? '没有匹配的项目或任务' : filter === 'archived' ? '没有已归档项目' : filter === 'pinned' ? '还没有置顶项目' : '暂无活动项目'}</strong>
-            <p>{query ? '试试其他名称、路径或关键词。' : filter === 'archived' ? '归档的项目会保留在这里，随时可以恢复。'
+            <Icon name={titleQuery ? 'search' : 'pin'} size={24} />
+            <strong>{titleQuery ? '没有匹配的项目或任务' : filter === 'archived' ? '没有已归档项目' : filter === 'pinned' ? '还没有置顶项目' : '暂无活动项目'}</strong>
+            <p>{titleQuery ? '试试其他名称、路径或关键词。' : filter === 'archived' ? '归档的项目会保留在这里，随时可以恢复。'
               : filter === 'pinned' ? '返回“全部”，右键项目并选择“置顶项目”。' : '可在“已归档”中查看和恢复项目。'}</p>
           </div>}
-        <div className="work-projects__navigation-footer" role="status">{query ? `找到 ${filtered.length} 个项目` : `${filtered.length} 个项目`}</div>
+        <div className="work-projects__navigation-footer" role="status">{titleQuery ? `找到 ${filtered.length} 个项目` : `${filtered.length} 个项目`}</div>
         {independentTasks.length > 0 && <div className="work-projects__standalone-section">
           <button ref={independentRef} type="button" className="work-projects__standalone" aria-label="独立会话"
             aria-pressed={showIndependent} onClick={() => { setSearchCollection('independent'); persist({ selectedCollection: 'independent' }); setMobileDetail(true) }}>
             <Icon name="chat" size={20} />
             <span className="work-projects__standalone-copy"><strong>独立会话</strong>
-              <span>{query ? `${independentMatches.length} 个匹配会话` : independentActivity || '未归属项目的会话'}</span>
+              <span>{titleQuery ? `${independentMatches.length} 个匹配会话` : independentActivity || '未归属项目的会话'}</span>
             </span>
             <span className="work-projects__standalone-count">{currentIndependent.length}</span>
           </button>
         </div>}
       </nav>
       {showContentSearchResults ? <ProjectContentSearchResults query={search.trim()} scopeLabel={contentSearchScope.label}
+        scopeTasks={contentSearchScope.tasks}
+        selectedSessionId={effectiveContentSessionId} onSelectSession={setContentSessionId}
+        timePreset={contentTimePreset} onTimePresetChange={changeContentTimePreset}
+        roleFilter={contentRoleFilter} onRoleFilterChange={setContentRoleFilter}
+        sort={contentSort} onSortChange={setContentSort}
+        onResetFilters={resetContentFilters}
+        matchMode={contentMatchMode} caseMode={contentCaseMode}
         ready={ready} state={contentSearch} tasksById={tasksById} onOpenTask={onOpenTask} />
         : showIndependent ? <IndependentDetail tasks={independentMatches}
         total={scopedIndependent.length} archivedCount={archivedIndependent} ready={ready} query={query} scope={independentScope}

@@ -217,6 +217,7 @@ const REMOTE_CHAT_ROUTES = [
   // next continuation attempt before its POST can be sent.
   /^\/api\/v1\/chat\/continuation\/receipt$/,
   /^\/api\/v1\/chat(?:\/cancel)?$/,
+  /^\/api\/v1\/conversation\/search\/stream$/,
   /^\/api\/v1\/utility\/chat$/,
   /^\/api\/v1\/models(?:\/detect-capabilities|\/[a-zA-Z0-9_-]+\/test)?$/,
   /^\/api\/v1\/model-gateways\/import$/,

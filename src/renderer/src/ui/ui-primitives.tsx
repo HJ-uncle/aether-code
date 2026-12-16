@@ -66,11 +66,31 @@ export function IconButton({
   )
 }
 
+export type SpinnerVariant = 'grid' | 'pulse' | 'bars'
+
 /**
- * Shared indeterminate progress indicator. Keeping the ring as a primitive
- * prevents action glyphs (refresh, sync, sparkles) from rotating together
- * with their hit area while an operation is in flight.
+ * Shared indeterminate progress indicator.
+ * - `grid`: crisp 2x2 pixel matrix for compact actions and general loading
+ * - `pulse`: quiet breathing dot for concurrent background lists (sidebar)
+ * - `bars`: subtle three-bar live meter for primary streaming/run status
  */
-export function Spinner({ size = 14, className = '' }: { size?: number; className?: string }): JSX.Element {
-  return <span className={['ui-spinner', className].filter(Boolean).join(' ')} style={{ width: size, height: size }} aria-hidden="true" />
+export function Spinner({
+  size = 14,
+  variant = 'grid',
+  className = ''
+}: {
+  size?: number
+  variant?: SpinnerVariant
+  className?: string
+}): JSX.Element {
+  const classes = ['ui-spinner', `ui-spinner--${variant}`, className].filter(Boolean).join(' ')
+  return (
+    <span className={classes} data-spinner-variant={variant} style={{ width: size, height: size }} aria-hidden="true">
+      {variant === 'pulse' ? <i /> : variant === 'bars' ? (
+        <><i /><i /><i /></>
+      ) : (
+        <><i /><i /><i /><i /></>
+      )}
+    </span>
+  )
 }

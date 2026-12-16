@@ -1,4 +1,4 @@
-import { lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, type JSX, type ReactNode } from 'react'
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, type JSX, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Icon } from '@renderer/ui/icons'
 import { IconButton, Spinner } from '@renderer/ui/ui-primitives'
@@ -145,7 +145,31 @@ function ComposerView({
 }): JSX.Element {
   const filesRef = useRef<HTMLInputElement>(null)
   const addingFilesRef = useRef(false)
+  const addingFilesTokenRef = useRef(0)
+  const addingFilesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [addingFiles, setAddingFiles] = useState(false)
   const [resolvingReference, setResolvingReference] = useState(false)
+  const releaseAddingFiles = useCallback((token?: number): void => {
+    if (token !== undefined && token !== addingFilesTokenRef.current) return
+    if (addingFilesTimerRef.current !== null) {
+      clearTimeout(addingFilesTimerRef.current)
+      addingFilesTimerRef.current = null
+    }
+    addingFilesRef.current = false
+    setAddingFiles(false)
+  }, [])
+  const beginAddingFiles = useCallback((): number => {
+    const token = ++addingFilesTokenRef.current
+    if (addingFilesTimerRef.current !== null) clearTimeout(addingFilesTimerRef.current)
+    addingFilesRef.current = true
+    setAddingFiles(true)
+    // Fallback timeout slightly above the 120s per-file upload timeout so a hung
+    // promise or unhandled exception can never permanently lock the composer.
+    addingFilesTimerRef.current = setTimeout(() => {
+      releaseAddingFiles(token)
+    }, 125_000)
+    return token
+  }, [releaseAddingFiles])
   const inputRef = useRef<MentionInputHandle>(null)
   const composerRef = useRef<HTMLDivElement>(null)
   const references = useSessionReferenceNavigation()
@@ -355,7 +379,7 @@ function ComposerView({
   const attachmentBlockReason = !controller.ready ? '连接恢复后可添加附件，草稿会保留。'
     : !controller.historyReady ? '正在读取会话附件，读取完成后可添加。'
     : controller.loading || controller.workspaceSelectionBusy ? '正在确认会话与工作区，请稍后添加附件。'
-    : controller.uploading || addingFilesRef.current ? '附件正在添加，请稍候。' : ''
+    : controller.uploading || addingFiles || addingFilesRef.current ? '附件正在添加，请稍候。' : ''
   const canAddFiles = !attachmentBlockReason && !directMediaMode
   const selectAttachmentDelivery = (): void => {
     if (taskActive && !queueIntent) rootFollowup.setDelivery('next')
@@ -368,7 +392,7 @@ function ComposerView({
     if (!target || target !== materialTargetRef.current || scope !== materialCatalogue.libraries?.[scope.library].scope) throw new Error('素材库或当前会话已变化，请重新选择。')
     const problem = materialProblem(ids.flatMap(id => card.images.find(image => image.id === id) ?? []))
     if (problem) throw new Error(problem)
-    addingFilesRef.current = true; setAddingMaterial(true)
+    const lockToken = beginAddingFiles(); setAddingMaterial(true)
     try {
       await verifyMaterialTarget(target, scope)
       if (target !== materialTargetRef.current) throw new Error('会话已变化，请重新选择素材。')
@@ -384,7 +408,7 @@ function ComposerView({
           toast.info('参考图已加入；输入位置已变化，保留了当前草稿。')
       } else setMaterialPage(null)
       toast.success(`已加入「${card.name}」v${card.version} 的 ${files.length} 张参考图`)
-    } finally { addingFilesRef.current = false; setAddingMaterial(false) }
+    } finally { releaseAddingFiles(lockToken); setAddingMaterial(false) }
   }
   const selectMaterial = ({ scope, card }: MaterialChoice): void => {
     if (mentionQuery === null || !materialTarget || card.archived || addingFilesRef.current) return
@@ -408,8 +432,8 @@ function ComposerView({
       return
     }
     selectAttachmentDelivery()
-    addingFilesRef.current = true
-    void controller.addFiles(files).catch(reportError).finally(() => { addingFilesRef.current = false })
+    const lockToken = beginAddingFiles()
+    void Promise.resolve().then(() => controller.addFiles(files)).catch(reportError).finally(() => { releaseAddingFiles(lockToken) })
   }
   const contextDisplay = useMemo(
     () => contextPresentation(controller.messages),
@@ -538,12 +562,18 @@ function ComposerView({
     setPolishing(false)
     setMentionQuery(null)
     setResourceQuery(null)
+    addingFilesTokenRef.current += 1
+    releaseAddingFiles()
+    setResolvingReference(false)
+    setAddingMaterial(false)
     inputRef.current?.closeCompletion()
     return () => {
       polishEpoch.current += 1
+      addingFilesTokenRef.current += 1
+      releaseAddingFiles()
       flushSessionDrafts(controller.draftSource)
     }
-  }, [controller.activeTask?.id, controller.draftSource, home])
+  }, [controller.activeTask?.id, controller.draftSource, home, releaseAddingFiles])
   useEffect(() => {
     if (!inputRef.current || controller.workspaceSelectionBusy || directMediaMode) return
     controller.inlinePendingFiles(file => {
@@ -584,8 +614,12 @@ function ComposerView({
         setPolishing(false)
         setMentionQuery(null)
         setResourceQuery(null)
+        addingFilesTokenRef.current += 1
+        releaseAddingFiles()
+        setResolvingReference(false)
+        setAddingMaterial(false)
       }),
-    []
+    [releaseAddingFiles]
   )
   const polish = async (): Promise<void> => {
     if (!hasPrompt || polishing || !controller.ready) return
@@ -751,16 +785,16 @@ function ComposerView({
                 return true
               }
               const source = getEngineSource(), taskId = taskLiveRef.current
-              addingFilesRef.current = true
+              const lockToken = beginAddingFiles()
               setResolvingReference(true)
-              void resolveConversationReference(text.trim()).then(({ mention, notice }) => {
+              void Promise.resolve().then(() => resolveConversationReference(text.trim())).then(({ mention, notice }) => {
                 if (source !== getEngineSource() || taskLiveRef.current !== taskId) { insertion.cancel(); return }
                 if (insertion.insertMention(mention)) toast.info(notice)
                 else toast.info('草稿位置已变化，请重新粘贴会话链接。')
               }).catch(error => {
                 insertion.cancel()
                 if (source === getEngineSource() && taskLiveRef.current === taskId) toast.error(ipcErrorMessage(error))
-              }).finally(() => { addingFilesRef.current = false; setResolvingReference(false) })
+              }).finally(() => { releaseAddingFiles(lockToken); setResolvingReference(false) })
               return true
             }
             if (!shouldAttachPastedText(text)) return false
@@ -771,8 +805,8 @@ function ComposerView({
             }
             selectAttachmentDelivery()
             const source = getEngineSource(), taskId = taskLiveRef.current
-            addingFilesRef.current = true
-            void controller.addPastedText(text).then(file => {
+            const lockToken = beginAddingFiles()
+            void Promise.resolve().then(() => controller.addPastedText(text)).then(file => {
               if (source !== getEngineSource() || taskLiveRef.current !== taskId) { insertion.cancel(); return }
               if (!insertion.insertMention({ source: 'file', origin: 'attachment', attachmentId: attachmentIdentity(file), path: file.path, displayText: file.name })) {
                 toast.info('原文已保存到任务附件，草稿已变化，可从附件中重新引用。')
@@ -781,7 +815,7 @@ function ComposerView({
               insertion.cancel()
               if (source === getEngineSource() && taskLiveRef.current === taskId)
                 toast.error(`粘贴的文本未能保存：${ipcErrorMessage(error)}。已有草稿已保留，可重新粘贴。`)
-            }).finally(() => { addingFilesRef.current = false })
+            }).finally(() => { releaseAddingFiles(lockToken) })
             return true
           }}
           onMentionQuery={directMediaMode ? undefined : (query) => {

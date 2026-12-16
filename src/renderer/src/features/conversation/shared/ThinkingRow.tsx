@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
-import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { useCollapseMemory } from './useCollapseMemory'
 
 /** 思考行：紫色圆点 + 单行预览，展开看全文（左侧竖线表示从属于该行） */
@@ -65,7 +64,7 @@ export function ThinkingRow({
         </span>
         <Icon name="chevron" size={16} className="logline__chevron" />
       </button>
-      <MotionPresence show={open}>
+      {open ? (
         <div className="logline__detail logline__detail--thinking">
           <pre
             ref={detailRef}
@@ -73,7 +72,7 @@ export function ThinkingRow({
             onWheel={(event) => event.stopPropagation()}
           >{text}</pre>
         </div>
-      </MotionPresence>
+      ) : null}
     </div>
   )
 }

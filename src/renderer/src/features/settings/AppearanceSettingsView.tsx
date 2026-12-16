@@ -5,6 +5,7 @@ import { beginAccentPreview, type AccentPreviewSession } from '@renderer/core/us
 import { useGraphicsSnapshot } from '@renderer/core/useVisualEffects'
 import type { GraphicsMode, VisualEffects } from '@shared/graphics'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Popover } from '@renderer/ui/Popover'
 import { AccentColorPicker } from './AccentColorPicker'
 import {
@@ -235,9 +236,13 @@ export function AppearanceSettingsView(): JSX.Element {
           </div>
         </SettingsRow>
         {appearanceError ? (
-          <p className="settings-view__error" role="alert">
+          <InlineNotice
+            className="settings-view__error"
+            tone="error"
+            onDismiss={() => setAppearanceError('')}
+          >
             {appearanceError}
-          </p>
+          </InlineNotice>
         ) : null}
       </SettingsGroup>
 
@@ -310,15 +315,23 @@ export function AppearanceSettingsView(): JSX.Element {
         )}
         {recoveryNotice ? (
           <SettingsContent>
-            <span className="sg__row-desc" role="status">
+            <InlineNotice
+              className="sg__row-desc appearance-recovery-notice"
+              tone="success"
+              onDismiss={() => setRecoveryNotice('')}
+            >
               {recoveryNotice}
-            </span>
+            </InlineNotice>
           </SettingsContent>
         ) : null}
         {graphicsError ? (
-          <p className="settings-view__error" role="alert">
+          <InlineNotice
+            className="settings-view__error"
+            tone="error"
+            onDismiss={() => setGraphicsError('')}
+          >
             {graphicsError}
-          </p>
+          </InlineNotice>
         ) : null}
         <SettingsDisclosure title="图形选项说明" className="appearance-explanation">
           <dl>

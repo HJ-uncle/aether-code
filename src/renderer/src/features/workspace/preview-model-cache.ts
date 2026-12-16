@@ -124,9 +124,7 @@ export class PreviewModelCache<TModel, TViewState> {
   }
 
   put(
-    entry: Omit<PreviewModelEntry<TModel, TViewState>, 'ephemeral' | 'path' | 'name' | 'savedContent' | 'dirty' | 'diskContent' | 'conflict'> & {
-      path?: string
-      name?: string
+    entry: Omit<PreviewModelEntry<TModel, TViewState>, 'ephemeral' | 'savedContent' | 'dirty' | 'diskContent' | 'conflict'> & {
       savedContent?: string
       dirty?: boolean
       diskContent?: string | null
@@ -136,8 +134,6 @@ export class PreviewModelCache<TModel, TViewState> {
   ): PreviewModelEntry<TModel, TViewState> {
     const normalized = {
       ...entry,
-      path: entry.path ?? entry.key,
-      name: entry.name ?? entry.key,
       savedContent: entry.savedContent ?? entry.content,
       dirty: entry.dirty ?? false,
       diskContent: entry.diskContent ?? null,

@@ -3,6 +3,7 @@ import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
 import type { PluginImport, PluginRecord } from '@renderer/core/engine/plugins'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import './plugin-archive-import.css'
 
 type ImportRow = { key: number; fileName: string; job?: PluginImport; selected: boolean; error?: string }
@@ -208,8 +209,8 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
       <button type="button" className="btn" disabled={busy || !files.length || installed > 0} onClick={() => { void operate(preview) }}>预览插件</button>
     </div>
     <p className="work-plugins__note">{format === 'native' ? '支持单插件 ZIP 或包含 plugins/*.zip 的总包，每批最多 20 个插件。' : '每个 ZIP 对应一个 remark 插件，每批最多 20 个。'}</p>
-    {error ? <p className="work-plugins__feedback is-error" role="alert">{error}</p> : null}
-    {progress ? <p className="plugin-archive-import__progress" role="status" aria-live="polite">{progress}</p> : null}
+    {error ? <InlineNotice className="work-plugins__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
+    {progress ? <InlineNotice className="plugin-archive-import__progress" aria-live="polite" onDismiss={!busy ? () => setProgress('') : undefined}>{progress}</InlineNotice> : null}
     {rows.length > 0 ? <>
       <div className="plugin-archive-import__list-heading"><label><input type="checkbox" aria-label="全选可导入插件" disabled={busy || !candidates.length} checked={allSelected} ref={node => { if (node) node.indeterminate = selected.length > 0 && !allSelected }} onChange={event => { const checked = event.target.checked; setRows(previous => previous.map(row => ({ ...row, selected: !blocked.has(row.key) && installable(row.job) && checked }))) }} />全选</label><span>{selected.length} 个已选{installed ? ` · ${installed} 个已导入` : ''}{failed ? ` · ${failed} 个需处理` : ''}</span></div>
       <ul className="plugin-archive-import__list" aria-label="待导入插件">

@@ -96,32 +96,24 @@
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   @supports (background-clip: text) {
     .work-process-section__running {
-      --process-section-sweep-width: 4.5em;
-      --process-section-sweep-edge: calc(100% + var(--process-section-sweep-width));
+      --ui-text-sweep-width: 4.5em;
       background-color: var(--fg-muted);
       background-image: linear-gradient(110deg, transparent 12%, var(--fg-strong) 50%, transparent 88%);
-      background-size: var(--process-section-sweep-width) 100%;
+      background-size: var(--ui-text-sweep-width) 100%;
       background-repeat: no-repeat;
-      background-position: calc(0px - var(--process-section-sweep-width)) center;
+      background-position: calc(0px - var(--ui-text-sweep-width)) center;
       background-clip: text;
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
-      /* 扫光比全局 processing 扫光慢一档：这里扫的是随工具输入不断变长的一整行命令，
-       * 2.2s 的节奏在长句上读起来像闪烁，拉长到 4.6s 才跟得上阅读。 */
-      animation: work-process-section-sweep 4.6s linear infinite;
+      /* 扫光比短标签慢一档：这里扫的是随工具输入变长的一整行命令，4s 更从容不闪烁。 */
+      animation: ui-text-sweep 4s linear infinite;
     }
   }
 }
-@keyframes work-process-section-sweep {
-  0%, 10% { background-position: calc(0px - var(--process-section-sweep-width)) center; }
-  86%, 100% { background-position: var(--process-section-sweep-edge) center; }
-}
 .work-process-section__count { font-variant-numeric: tabular-nums; }
 .work-process-section__count::before { content: '·'; margin-right: 7px; }
-.work-process-section__chevron { flex: 0 0 auto; margin-left: auto; transition: transform var(--duration-fast) var(--ease-out); }
-.work-process-section__toggle[aria-expanded='true'] .work-process-section__chevron { transform: rotate(90deg); }
-/* The disclosure touches its summary: translating upward would paint over it. */
-:root .work-process-section__disclosure[data-motion-state] { --motion-offset-y: 0px; }
+.work-process-section__chevron { flex: 0 0 auto; margin-left: auto; transition: transform var(--motion-exit) var(--motion-ease); }
+.work-process-section__toggle[aria-expanded='true'] .work-process-section__chevron { transform: rotate(90deg); transition-duration: var(--motion-enter); }
 .work-process-section__viewport {
   min-width: 0;
   max-height: min(280px, 36vh);
@@ -182,8 +174,8 @@
 .work-activity-group__target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); }
 .work-activity-group__count { flex: 0 0 auto; font-size: 11px; font-variant-numeric: tabular-nums; }
 .work-activity-group__toggle > svg { flex: 0 0 auto; }
-.work-activity-group__chevron { transition: transform var(--duration-fast) var(--ease-out); }
-.work-activity-group__toggle[aria-expanded='true'] .work-activity-group__chevron { transform: rotate(90deg); }
+.work-activity-group__chevron { transition: transform var(--motion-exit) var(--motion-ease); }
+.work-activity-group__toggle[aria-expanded='true'] .work-activity-group__chevron { transform: rotate(90deg); transition-duration: var(--motion-enter); }
 .work-activity-group__body { margin: 2px 0 6px 14px; padding-left: 8px; border-left: 1px solid var(--border); }
 @media (max-width: 720px) {
   .work-activity-group__label { flex-basis: auto; max-width: 9em; }

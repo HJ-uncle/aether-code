@@ -12,6 +12,7 @@ export function TaskActions({
   controller,
   compact = false,
   showStop = true,
+  onFindInConversation,
   onSelectConversation,
   conversationSelected = false,
   conversationDisabled = false,
@@ -22,6 +23,8 @@ export function TaskActions({
   controller: SessionTaskActionController
   compact?: boolean
   showStop?: boolean
+  /** Opens the lightweight in-conversation find bar from the overflow menu. */
+  onFindInConversation?: () => void
   /** Opens the task's message selection mode from the overflow menu. */
   onSelectConversation?: () => void
   conversationSelected?: boolean
@@ -36,14 +39,33 @@ export function TaskActions({
     setTitle(task.title)
     setEditing(true)
   }
+  const extraItems = [
+    ...(onFindInConversation
+      ? [{
+          id: 'find-in-conversation',
+          label: '在会话中查找',
+          hint: navigator.platform.toLowerCase().includes('mac') ? '⌘F' : 'Ctrl+F',
+          separatorBefore: true,
+          onSelect: onFindInConversation,
+          disabled: conversationDisabled
+        }]
+      : []),
+    ...(onSelectConversation
+      ? [{
+          id: 'select-conversation',
+          label: conversationSelected ? '退出选择对话' : '选择对话',
+          separatorBefore: !onFindInConversation,
+          onSelect: onSelectConversation,
+          disabled: conversationDisabled
+        }]
+      : [])
+  ]
   const actions = useSessionTaskActions(task, controller, {
     showStop,
     onRename: startRename,
     forkIndex,
     onOpenTask,
-    extraItems: onSelectConversation ? [{ id: 'select-conversation',
-      label: conversationSelected ? '退出选择对话' : '选择对话', separatorBefore: true,
-      onSelect: onSelectConversation, disabled: conversationDisabled }] : []
+    extraItems
   })
   useEffect(() => {
     setEditing(false)

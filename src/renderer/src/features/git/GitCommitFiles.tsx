@@ -1,12 +1,17 @@
-import { useMemo, useState, type JSX } from 'react'
+import { useCallback, useMemo, useState, type JSX } from 'react'
 import type { GitCommitFileChange } from '@shared/git-types'
 import {
   buildCommitFileTree,
-  type GitCommitFileTreeNode
+  collectCommitFileTreeDirKeys,
+  flattenCommitFileTree,
+  type GitCommitFileTreeFlatRow
 } from '@renderer/core/git/git-commit-file-tree'
 import { FileTreeRow } from '@renderer/features/explorer/FileTreeRow'
+import { GitVirtualList } from './GitVirtualList'
 
 const COMMIT_FILE_ROW_HEIGHT = 24
+const treeRowKey = (row: GitCommitFileTreeFlatRow): string => row.key
+const listFileKey = (file: GitCommitFileChange): string => file.path
 
 function codeClass(code: string): string {
   if (code === 'A' || code === 'U') return 'is-added'
@@ -51,54 +56,115 @@ function CommitFileRow({ file, depth, list, historicalDiff, onOpen }: {
   )
 }
 
-function CommitTreeNode({ node, depth, historicalDiff, onOpen }: {
-  node: GitCommitFileTreeNode
-  depth: number
+function CommitTreeFlatRow({ row, historicalDiff, onToggleDir, onOpen }: {
+  row: GitCommitFileTreeFlatRow
   historicalDiff: boolean
+  onToggleDir: (dirPath: string) => void
   onOpen: (file: GitCommitFileChange) => void
 }): JSX.Element | null {
-  const [collapsed, setCollapsed] = useState(false)
-  if (node.children) {
-    const toggle = (): void => setCollapsed((value) => !value)
+  if (row.node.children) {
+    const toggle = (): void => onToggleDir(row.node.path)
     return (
-      <div>
-        <FileTreeRow
-          name={node.name}
-          path={node.path}
-          depth={depth}
-          rowHeight={COMMIT_FILE_ROW_HEIGHT}
-          isDirectory
-          isExpanded={!collapsed}
-          className="git-panel__commit-dir git-panel__commit-tree-row"
-          indentGuides
-          onClick={(event) => { event.stopPropagation(); toggle() }}
-          onActivate={toggle}
-        />
-        {!collapsed ? (
-          <div role="group">
-            {node.children.map((child) => (
-              <CommitTreeNode key={child.path} node={child} depth={depth + 1}
-                historicalDiff={historicalDiff} onOpen={onOpen} />
-            ))}
-          </div>
-        ) : null}
-      </div>
+      <FileTreeRow
+        name={row.node.name}
+        path={row.node.path}
+        title={row.node.path}
+        depth={row.depth}
+        rowHeight={COMMIT_FILE_ROW_HEIGHT}
+        isDirectory
+        isExpanded={!row.collapsed}
+        className="git-panel__commit-dir git-panel__commit-tree-row"
+        indentGuides
+        onClick={(event) => { event.stopPropagation(); toggle() }}
+        onActivate={toggle}
+      />
     )
   }
-  return node.file ? <CommitFileRow file={node.file} depth={depth}
-    historicalDiff={historicalDiff} onOpen={onOpen} /> : null
+  return row.node.file ? (
+    <CommitFileRow
+      file={row.node.file}
+      depth={row.depth}
+      historicalDiff={historicalDiff}
+      onOpen={onOpen}
+    />
+  ) : null
 }
 
-/** Directory state belongs to the expanded commit, so retained virtual rows keep it intact. */
+/**
+ * 折叠状态由提交文件树根组件维护，配合外层提交历史的 retainedKeys
+ * 与内层 GitVirtualList，在大提交下避免 DOM 膨胀且滚动出视口时不丢失目录折叠态。
+ */
 export function GitCommitFiles({ files, viewMode, historicalDiff, onOpen }: GitCommitFilesProps): JSX.Element {
+  const [collapsedDirs, setCollapsedDirs] = useState<ReadonlySet<string>>(() => new Set())
   const tree = useMemo(() => buildCommitFileTree(files), [files])
+  const aliveDirKeys = useMemo(() => collectCommitFileTreeDirKeys(tree), [tree])
+
+  const activeCollapsedDirs = useMemo(() => {
+    if (collapsedDirs.size === 0) return collapsedDirs
+    let hasStale = false
+    for (const key of collapsedDirs) {
+      if (!aliveDirKeys.has(key)) {
+        hasStale = true
+        break
+      }
+    }
+    if (!hasStale) return collapsedDirs
+    const next = new Set<string>()
+    for (const key of collapsedDirs) {
+      if (aliveDirKeys.has(key)) next.add(key)
+    }
+    return next
+  }, [collapsedDirs, aliveDirKeys])
+
+  const treeRows = useMemo(
+    () => flattenCommitFileTree(tree, activeCollapsedDirs),
+    [tree, activeCollapsedDirs]
+  )
+
+  const toggleDir = useCallback((dirPath: string): void => {
+    setCollapsedDirs((previous) => {
+      const next = new Set<string>()
+      for (const key of previous) {
+        if (aliveDirKeys.has(key)) next.add(key)
+      }
+      if (next.has(dirPath)) next.delete(dirPath)
+      else next.add(dirPath)
+      return next
+    })
+  }, [aliveDirKeys])
+
   return (
     <div role="tree" aria-label="提交文件" className="git-panel__commit-file-tree">
-      {viewMode === 'tree' ? tree.map((node) => (
-        <CommitTreeNode key={node.path} node={node} depth={0} historicalDiff={historicalDiff} onOpen={onOpen} />
-      )) : files.map((file) => (
-        <CommitFileRow key={file.path} file={file} depth={0} list historicalDiff={historicalDiff} onOpen={onOpen} />
-      ))}
+      {viewMode === 'tree' ? (
+        <GitVirtualList
+          items={treeRows}
+          itemKey={treeRowKey}
+          itemHeight={COMMIT_FILE_ROW_HEIGHT}
+          renderItem={(row) => (
+            <CommitTreeFlatRow
+              row={row}
+              historicalDiff={historicalDiff}
+              onToggleDir={toggleDir}
+              onOpen={onOpen}
+            />
+          )}
+        />
+      ) : (
+        <GitVirtualList
+          items={files}
+          itemKey={listFileKey}
+          itemHeight={COMMIT_FILE_ROW_HEIGHT}
+          renderItem={(file) => (
+            <CommitFileRow
+              file={file}
+              depth={0}
+              list
+              historicalDiff={historicalDiff}
+              onOpen={onOpen}
+            />
+          )}
+        />
+      )}
     </div>
   )
 }

@@ -1,12 +1,15 @@
 /**
- * Git 改动目录树：共用文件树行展示，递归、多选、打开和暂存操作仍由这里管理。
+ * Git 改动目录树行组件：共用文件树行展示与缩进参考线，
+ * 目录折叠态和扁平化行数组由面板统一管理，便于接入 GitVirtualList。
  */
-import { useState, type JSX, type MouseEvent } from 'react'
+import type { JSX, MouseEvent } from 'react'
 import type { GitFileChange } from '@shared/git-types'
+import type { GitChangeTreeNodeData } from '@renderer/core/git/git-change-tree'
 import { STATUS_COLOR, STATUS_LETTER, visualKeyOf } from '@renderer/core/git/git-status-visuals'
 import { FileTreeRow } from '@renderer/features/explorer/FileTreeRow'
 import { Icon, type IconName } from '@renderer/ui/icons'
-import { MotionPresence } from '@renderer/ui/MotionPresence'
+
+export type { GitChangeTreeNodeData } from '@renderer/core/git/git-change-tree'
 
 function treeStatusIconName(file: GitFileChange): IconName {
   if (file.binary) return 'file-question-outline'
@@ -16,23 +19,14 @@ function treeStatusIconName(file: GitFileChange): IconName {
   return 'file-edit-outline'
 }
 
-export interface GitChangeTreeNodeData {
-  key: string
-  name: string
-  isDir: boolean
-  file?: GitFileChange
-  children?: GitChangeTreeNodeData[]
-}
-
-export interface GitChangeTreeNodeProps {
+export interface GitChangeTreeRowProps {
   node: GitChangeTreeNodeData
   depth: number
-  selectedPath: string
-  /** 所属分组，多选 key 用；由面板按 section 传入 */
-  group: 'staged' | 'unstaged' | 'conflict'
-  /** 多选集合（元素为 `分组:路径`），由面板维护 */
-  selectedKeys?: Set<string>
+  collapsed?: boolean
+  active?: boolean
+  selected?: boolean
   writeBusy?: boolean
+  onToggleDir?: (dirKey: string) => void
   onSelect?: (file: GitFileChange, event: MouseEvent) => void
   onOpen?: (file: GitFileChange) => void
   onDiscard?: (file: GitFileChange) => void
@@ -40,64 +34,41 @@ export interface GitChangeTreeNodeProps {
   onContextMenuFile?: (file: GitFileChange, event: MouseEvent) => void
 }
 
-export function GitChangeTreeNode({
+export function GitChangeTreeRow({
   node,
   depth,
-  selectedPath,
-  group,
-  selectedKeys,
+  collapsed = false,
+  active = false,
+  selected = false,
   writeBusy = false,
+  onToggleDir,
   onSelect,
   onOpen,
   onDiscard,
   onToggleStage,
   onContextMenuFile
-}: GitChangeTreeNodeProps): JSX.Element | null {
-  const [collapsed, setCollapsed] = useState(false)
-
+}: GitChangeTreeRowProps): JSX.Element | null {
   if (node.isDir) {
-    const toggle = (): void => setCollapsed((value) => !value)
+    const toggle = (): void => onToggleDir?.(node.key)
     return (
-      <div>
-        <FileTreeRow
-          name={node.name}
-          path={node.key}
-          depth={depth}
-          isDirectory
-          isExpanded={!collapsed}
-          className="git-tree__dir"
-          onClick={toggle}
-          onActivate={toggle}
-        />
-        <MotionPresence show={!collapsed}>
-        {!collapsed && node.children
-          ? node.children.map((child) => (
-              <GitChangeTreeNode
-                key={child.key}
-                node={child}
-                depth={depth + 1}
-                selectedPath={selectedPath}
-                group={group}
-                selectedKeys={selectedKeys}
-                writeBusy={writeBusy}
-                onSelect={onSelect}
-                onOpen={onOpen}
-                onDiscard={onDiscard}
-                onToggleStage={onToggleStage}
-                onContextMenuFile={onContextMenuFile}
-              />
-            ))
-          : null}
-        </MotionPresence>
-      </div>
+      <FileTreeRow
+        name={node.name}
+        path={node.key}
+        title={node.key}
+        depth={depth}
+        isDirectory
+        isExpanded={!collapsed}
+        indentGuides
+        className="git-tree__dir"
+        onClick={toggle}
+        onActivate={toggle}
+      />
     )
   }
 
   const file = node.file
   if (!file) return null
 
-  const isActive = selectedPath === file.path
-  const isSelected = selectedKeys ? selectedKeys.has(`${group}:${file.path}`) : false
   const visualKey = visualKeyOf(file)
   const statusLetter = STATUS_LETTER[visualKey]
   const statusColor = STATUS_COLOR[visualKey]
@@ -107,10 +78,12 @@ export function GitChangeTreeNode({
     <FileTreeRow
       name={node.name}
       path={file.path}
+      title={file.conflict ? `${file.path}（合并冲突，需手动解决）` : file.path}
       depth={depth}
       isDirectory={false}
-      isSelected={isSelected}
-      isActive={!isSelected && isActive}
+      isSelected={selected}
+      isActive={!selected && active}
+      indentGuides
       className="git-tree__file group"
       nameClassName={file.changeType === 'deleted' ? 'is-deleted' : ''}
       nameStyle={{ color: statusColor }}
@@ -128,31 +101,48 @@ export function GitChangeTreeNode({
             {file.deletions > 0 ? <span className="git-row__del">-{file.deletions}</span> : null}
           </span>
         ) : null}
-        <span className="git-row__actions">
-          <button
-            type="button"
-            className="git-row__btn"
-            title={file.staged ? '取消暂存' : '暂存'}
-            disabled={writeBusy}
-            onClick={(event) => {
-              event.stopPropagation()
-              onToggleStage?.(file)
-            }}
-          >
-            <Icon name={file.staged ? 'close' : 'plus'} size={16} />
-          </button>
-          <button
-            type="button"
-            className="git-row__btn"
-            title="放弃更改"
-            disabled={writeBusy}
-            onClick={(event) => {
-              event.stopPropagation()
-              onDiscard?.(file)
-            }}
-          >
-            <Icon name="restart" size={16} />
-          </button>
+        <span className={`git-row__actions${file.conflict ? ' git-row__actions--conflict' : ''}`}>
+          {file.conflict ? (
+            <button
+              type="button"
+              className="git-row__btn"
+              title="标记为已解决（暂存该文件）"
+              disabled={writeBusy}
+              onClick={(event) => {
+                event.stopPropagation()
+                onToggleStage?.(file)
+              }}
+            >
+              <Icon name="check" size={16} className="git-row__add" />
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="git-row__btn"
+                title={file.staged ? '取消暂存' : '暂存'}
+                disabled={writeBusy}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onToggleStage?.(file)
+                }}
+              >
+                <Icon name={file.staged ? 'close' : 'plus'} size={16} />
+              </button>
+              <button
+                type="button"
+                className="git-row__btn"
+                title="放弃更改"
+                disabled={writeBusy}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onDiscard?.(file)
+                }}
+              >
+                <Icon name="undo" size={16} />
+              </button>
+            </>
+          )}
         </span>
         <span className="git-row__code" style={{ color: statusColor }}>{statusLetter}</span>
       </>}

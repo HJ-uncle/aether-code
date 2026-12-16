@@ -1,6 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
 import { SettingsGroup, SettingsRow, Toggle } from '../settings/SettingsGroup'
 import { Select } from '@renderer/ui/Select'
+import { InlineNotice, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { toast } from '@renderer/core/toast'
 import {
@@ -25,6 +26,8 @@ export function BrowserSettingsView(): JSX.Element {
   const [homeUrl, setHomeUrl] = useState(settings.homeUrl)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const storeError = useDismissedValue(error, 'browser-settings')
+  const visibleError = saveError || (storeError.visible ? storeError.value : '')
   useEffect(() => {
     void initializeBrowser().then(refreshBrowserSettings)
   }, [])
@@ -160,10 +163,17 @@ export function BrowserSettingsView(): JSX.Element {
           </button>
         </SettingsRow>
       </SettingsGroup>
-      {saveError || error ? (
-        <div role="alert" className="settings-view__error">
-          {saveError || error}
-        </div>
+      {visibleError ? (
+        <InlineNotice
+          role="alert"
+          className="settings-view__error"
+          onDismiss={() => {
+            if (saveError) setSaveError('')
+            else storeError.dismiss()
+          }}
+        >
+          {visibleError}
+        </InlineNotice>
       ) : null}
       <div className="settings-view__actions">
         <button

@@ -25,6 +25,7 @@ interface FileTreeRowProps {
   indentGuides?: boolean
   dataDir?: string
   dataParentDir?: string
+  dataRowKey?: string
   focusable?: boolean
   onClick?: (event: MouseEvent<HTMLElement>) => void
   onDoubleClick?: (event: MouseEvent<HTMLElement>) => void
@@ -54,6 +55,7 @@ export function FileTreeRow({
   indentGuides = false,
   dataDir,
   dataParentDir,
+  dataRowKey,
   focusable = true,
   onClick,
   onDoubleClick,
@@ -79,6 +81,7 @@ export function FileTreeRow({
       data-path={path}
       data-dir={dataDir}
       data-parent-dir={dataParentDir}
+      data-row-key={dataRowKey}
       style={style}
       title={title}
       tabIndex={focusable && onClick ? 0 : -1}

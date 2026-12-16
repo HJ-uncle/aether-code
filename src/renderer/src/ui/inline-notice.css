@@ -1,0 +1,65 @@
+/* 共享内联提示条关闭按钮与弹性布局（所有颜色取自 tokens.css） */
+
+.ui-inline-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.ui-inline-notice > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.ui-inline-notice__body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ui-inline-notice__actions {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-1);
+}
+
+.ui-notice-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin: -2px 0 -2px auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: currentColor;
+  opacity: 0.72;
+  cursor: pointer;
+}
+
+.ui-notice-close:hover:not(:disabled) {
+  opacity: 1;
+  background: var(--bg-hover);
+}
+
+.ui-notice-close:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+
+.ui-notice-close:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ui-notice-close {
+    transition: background var(--duration-fast) var(--ease-out), opacity var(--duration-fast) var(--ease-out);
+  }
+}

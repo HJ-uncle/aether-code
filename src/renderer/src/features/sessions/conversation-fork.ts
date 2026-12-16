@@ -1,4 +1,5 @@
 import type { ChatMessage } from '@renderer/core/engine/useChat'
+import type { ConversationSearchHighlightTarget } from '@renderer/core/engine/conversation-search-contract'
 import type { SessionResources, SessionTask, SessionTaskForkOrigin } from './state'
 
 export interface ConversationForkAnchor {
@@ -71,6 +72,8 @@ export interface MessageRevealTarget {
   messageId?: string
   /** 与 messageId 联合使用的角色约束，缺省时任意角色均可匹配。 */
   role?: 'user' | 'assistant'
+  /** 跳入会话后的词级高亮与精确定位上下文。 */
+  highlight?: ConversationSearchHighlightTarget
 }
 
 const FORK_TITLE_SUFFIX = ' (分支)'

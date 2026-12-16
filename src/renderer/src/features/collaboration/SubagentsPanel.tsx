@@ -11,12 +11,12 @@ import { assertSubagentConnection, captureSubagentConnection, getSubagentRun } f
 import { getSubagentDirectory, getSubagentDiscovery, getSubagentRuns, loadMoreSubagentRuns, refreshSubagentRuns, restartSubagentDirectory, requestSubagentCancellation, captureSubagentRunScope, subscribeSubagents, subscribeSubagentMetadata } from '@renderer/core/engine/subagent-store'
 import { isSubagentActive, isSubagentNeedsUser, isSubagentWaitingForRoot, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Popover } from '@renderer/ui/Popover'
 import { SubagentCard } from '../conversation/shared/SubagentCard'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { ControllerReceiptHistory, ControllerTrackingRecovery, SubagentFollowupInput } from '../conversation/shared/SubagentFollowup'
-import { CollaborationReceiptInspector } from '../conversation/shared/CollaborationReceiptInspector'
 import { subagentToolPresentation } from '../conversation/shared/subagent-tool-presentation'
 import { toolDisplayName } from '../conversation/shared/tool-names'
 import { formatSessionSubagentDuration, resolveSessionSubagentGroup, sessionSubagentGroups, sessionSubagentStats, type SessionSubagentGroup } from './subagents'
@@ -263,6 +263,17 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
     onUnacceptedDraft: message => { if (selected && !memory.drafts.has(selected.key)) { memory.drafts.set(selected.key, message); redraw() } } })
   const directory = getSubagentDirectory(sessionId)
   const discovery = getSubagentDiscovery(sessionId)
+  const [followupNoticeEpoch, setFollowupNoticeEpoch] = useState(0)
+  useEffect(() => {
+    if (liveFollowup.busy) setFollowupNoticeEpoch(value => value + 1)
+  }, [liveFollowup.busy])
+  const discoveryError = !publishedFixedChildren ? discovery.error : ''
+  const discoveryErrorNotice = useDismissedValue(discoveryError || null, scope)
+  const topError = error || discoveryErrorNotice.value
+  const followupNoticeScope = `${scope}:${selected?.key ?? ''}:${selectedRunIdRef.current ?? ''}:${followupNoticeEpoch}`
+  const followupNotice = useDismissedValue(liveFollowup.notice || null, followupNoticeScope)
+  const followupErrorNotice = useDismissedValue(liveFollowup.error || null, followupNoticeScope)
+  const selectedMemoryError = selected ? memory.errors.get(selected.key) : undefined
   const selectedStats = selected ? sessionSubagentStats(selected, now) : null
   const selectedTiming = selected ? sessionSubagentTiming(selected.latest, now) : null
   useEffect(() => { setRoundCount(64) }, [selected?.key])
@@ -505,9 +516,6 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
             <div><dt>工具调用</dt><dd>{selectedStats?.toolCount ?? 0} 次{selectedStats?.activeToolCount ? ` · ${selectedStats.activeToolCount} 执行中` : ''}</dd></div>
             {formatSessionSubagentDuration(selectedStats?.durationMs) ? <div><dt>本轮耗时</dt><dd>{formatSessionSubagentDuration(selectedStats?.durationMs)}</dd></div> : null}
           </dl>
-          {rootRunId && selected.childSessionId && selectedRunIdRef.current && !selected.latest.subagentRef && !publishedFixedChildren ? <CollaborationReceiptInspector
-            key={selectionKey} target={{ rootRunId, rootSessionId: sessionId!, childSessionId: selected.childSessionId, invocationRunId: selectedRunIdRef.current }}
-            source={source} ready={ready} visible={panelActive} /> : null}
         </Popover>
       </> : <div className="work-subagents__heading"><h3>协作代理 {groups.length ? <span className="work-subagents__count" title={`已载入 ${groups.length} 个代理`} aria-label={`已载入 ${groups.length} 个代理`}>{groups.length}</span> : null}</h3>{listStatus ? <p>{listStatus}</p> : null}</div>}
       {!publishedFixedChildren || selected && transcriptIdentity?.childSessionId ? <button type="button" className="work-subagents__refresh" disabled={!sessionId || !ready} onClick={() => { manualRefresh.current = true; setRefreshKey(value => value + 1) }} aria-label={selected ? "刷新子代理对话" : "刷新子代理状态"} title={selected ? "刷新对话" : "刷新状态"}><Icon name="refresh" size={16} /></button> : null}
@@ -517,7 +525,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         onChange={event => searchGroups(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Escape' && memory.query) { event.preventDefault(); event.stopPropagation(); searchGroups('') } }} /></label>
       {memory.query.trim() ? <span className="work-subagents__search-count" role="status">{filteredGroups.length} 个匹配 · 已载入 {groups.length} 个</span> : null}
     </div> : null}
-    {error || !publishedFixedChildren && discovery.error ? <div className="work-subagents__error" role="alert">状态更新失败：{error || discovery.error} · 保留上次确认状态</div> : null}
+    {topError ? <div className="work-subagents__error" role="alert"><span>状态更新失败：{topError} · 保留上次确认状态</span><DismissButton onDismiss={() => { if (error) setError(''); if (discoveryError) discoveryErrorNotice.dismiss() }} /></div> : null}
     {selected ? <>
       {transcriptRun?.compaction ? <p className="work-subagents__compaction" role="status" title={transcriptRun.compaction.phase === 'failed' ? transcriptRun.compaction.error : undefined}>
         {transcriptRun.compaction.phase === 'running' ? <Spinner size={12} /> : <Icon name={transcriptRun.compaction.phase === 'succeeded' ? 'check' : 'info'} size={12} />}
@@ -549,7 +557,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         </div>
         {referencedFiles(selected.key).length && !liveFollowup.pending ? <div className="work-subagents__attachment-chips">{referencedFiles(selected.key).map(file => <span key={file.path} title={file.path}><FileGlyph name={file.name} size={12} />{file.name}<button type="button" aria-label={`移除引用 ${file.name}`} disabled={liveFollowup.busy || sendingKey !== null} onClick={() => { const next = new Set(memory.attachments.get(selected.key)); next.delete(file.path); memory.attachments.set(selected.key, next); redraw() }}><Icon name="close" size={12} /></button></span>)}</div> : null}
         <p id={`${followupId}-hint`} className={`work-subagents__composer-hint${!liveFollowup.pending && (selected.active ? Boolean(rootRunId && liveFollowup.capability) : !busy && !fixedBusy) ? " work-subagents__composer-hint--quiet" : ""}`}>{liveFollowup.pending ? '原要求已冻结；核对不会重复发送' : selected.active ? !rootRunId ? '正在确认主任务的协作上下文' : liveFollowup.capability === undefined ? '正在确认引擎协作能力…' : liveFollowup.capability ? '保留代理上下文 · Ctrl / ⌘ Enter 发送' : '当前引擎尚未启用运行中补充要求；草稿会保留' : fixedBusy ? '此代理仍在执行，完成后可继续' : busy ? '请等待主任务结束后发送' : '保留代理上下文 · Ctrl / ⌘ Enter 继续'}</p>
-        {liveFollowup.notice ? <p className="work-subagents__followup-notice" role="status">{liveFollowup.notice}</p> : null}
+        {followupNotice.visible ? <div className="work-subagents__followup-notice" role="status"><span>{followupNotice.value}</span><DismissButton onDismiss={followupNotice.dismiss} /></div> : null}
         {liveFollowup.canRetry ? <button type="button" className="work-subagents__retry-original" disabled={liveFollowup.busy || !ready} onClick={() => void retryFollowup(selected)}>重试原请求</button> : null}
         {liveFollowup.pending ? <ControllerTrackingRecovery message={liveFollowup.pending.message} disabled={liveFollowup.busy || !ready} onForget={liveFollowup.forgetTracking} /> : null}
         {liveFollowup.restoredDraft && !liveFollowup.pending ? <button type="button" className="work-subagents__retry-original" disabled={liveFollowup.busy || !ready} onClick={() => {
@@ -558,9 +566,9 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         }}>清除已结束的草稿</button> : null}
         </form>
         <ControllerReceiptHistory records={liveFollowup.history} rootRunId={rootRunId} invocationRunId={selectedRunIdRef.current} disabled={liveFollowup.busy || !ready} onQuery={liveFollowup.queryHistory} onRemove={liveFollowup.removeHistory} />
-        {liveFollowup.error ? <p className="work-subagents__error" role="alert">{liveFollowup.error}</p> : null}
-        {memory.errors.get(selected.key) ? <p id={`${followupId}-error`} className="work-subagents__error" role="alert">{memory.errors.get(selected.key)}</p> : null}
-      </div> : memory.errors.get(selected.key) ? <p className="work-subagents__error" role="alert">{memory.errors.get(selected.key)}</p> : null}
+        {followupErrorNotice.visible ? <div className="work-subagents__error" role="alert"><span>{followupErrorNotice.value}</span><DismissButton onDismiss={followupErrorNotice.dismiss} /></div> : null}
+        {selectedMemoryError ? <div id={`${followupId}-error`} className="work-subagents__error" role="alert"><span>{selectedMemoryError}</span><DismissButton onDismiss={() => { memory.errors.delete(selected.key); redraw() }} /></div> : null}
+      </div> : selectedMemoryError ? <div className="work-subagents__error" role="alert"><span>{selectedMemoryError}</span><DismissButton onDismiss={() => { memory.errors.delete(selected.key); redraw() }} /></div> : null}
     </> : <div className="work-subagents__list" ref={listRef} onScroll={event => { memory.listTop = event.currentTarget.scrollTop }}>
       {groups.length ? <>
         {visibleAwaitingRoot.length ? <section className="work-subagents__group" aria-label="等待主代理处理的子代理"><h4>待主代理处理 <span>{awaitingRoot.length}</span></h4>{visibleAwaitingRoot.map(renderRow)}</section> : null}

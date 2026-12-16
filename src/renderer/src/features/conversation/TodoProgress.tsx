@@ -1,6 +1,8 @@
 import { memo, useId, useState, type JSX } from 'react'
 import type { EngineTodo } from '../../../../shared/ipc'
 import { Icon } from '../../ui/icons'
+import { Spinner } from '../../ui/ui-primitives'
+import './progress-panel.css'
 
 const TODO_LABELS: Record<EngineTodo['status'], string> = {
   pending: '待开始', in_progress: '进行中', done: '已完成', cancelled: '已取消'
@@ -28,12 +30,12 @@ export const TodoProgress = memo(function TodoProgress({ todos, running }: {
         <Icon name="chevron-right" size={13} className="work-progress-panel__changes-chevron" />
       </button>
       {!expanded && current ? <div className="work-progress-panel__current-todo" aria-label={running ? '当前步骤' : '未确认完成的步骤'}>
-        {running ? <Icon name="circle-dot" size={14} className="work-progress-panel__todo-active-icon" /> : <Icon name="circle" size={14} />}<span title={current.title}>{current.title}{running ? '' : ' · 未确认完成'}</span>
+        {running ? <Spinner size={14} variant="pulse" /> : <Icon name="circle" size={14} />}<span title={current.title}>{current.title}{running ? '' : ' · 未确认完成'}</span>
       </div> : null}
       <ol id={listId} className="work-progress-panel__todos" hidden={!expanded}>
         {todos.map(todo => <li key={todo.id} data-todo-id={todo.id} data-status={todo.status} aria-label={`${todo.title} · ${label(todo)}`}>
           <span className={`work-progress-panel__todo-icon work-progress-panel__todo-icon--${!running && todo.status === 'in_progress' ? 'pending' : todo.status}`} aria-hidden="true">
-            {todo.status === 'in_progress' && running ? <Icon name="circle-dot" size={15} className="work-progress-panel__todo-active-icon" /> : <Icon name={todo.status === 'done' ? 'check' : todo.status === 'cancelled' ? 'close' : 'circle'} size={15} />}
+            {todo.status === 'in_progress' && running ? <Spinner size={15} variant="pulse" /> : <Icon name={todo.status === 'done' ? 'check' : todo.status === 'cancelled' ? 'close' : 'circle'} size={15} />}
           </span>
           <span className="work-progress-panel__todo-text">{todo.title}</span>
           {todo.status !== 'done' ? <span className={`work-progress-panel__todo-status work-progress-panel__todo-status--${!running && todo.status === 'in_progress' ? 'pending' : todo.status}`}>{label(todo)}</span> : null}

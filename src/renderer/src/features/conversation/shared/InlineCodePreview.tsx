@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX, type MouseEvent as ReactMouseEvent, type WheelEvent as ReactWheelEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@renderer/ui/icons'
 import { toast } from '@renderer/core/toast'
@@ -10,18 +10,21 @@ import {
   sanitizeSvgMarkup,
   type InlinePreviewKind,
 } from './inline-code-preview-utils'
+import {
+  getDarkAppearanceSnapshot,
+  observeViewportProximity,
+  subscribeDarkAppearance,
+  subscribeInlinePreviewHeight,
+} from './viewport-gate'
 import './inline-code-preview.css'
+
+const INLINE_PREVIEW_VIEWPORT_MARGIN = '400px'
 
 export interface InlineCodePreviewProps {
   kind: InlinePreviewKind
   code: string
   streaming?: boolean
   readOnly?: boolean
-}
-
-function isDarkAppearance(): boolean {
-  if (typeof document === 'undefined') return true
-  return document.documentElement.getAttribute('data-appearance') !== 'light'
 }
 
 function downloadTextFile(content: string, kind: InlinePreviewKind): void {
@@ -48,8 +51,16 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const [fullscreen, setFullscreen] = useState(false)
   const [copied, setCopied] = useState(false)
   const previewId = useId()
-  const [dark, setDark] = useState(isDarkAppearance)
+  const cardRef = useRef<HTMLDivElement>(null)
+  const dark = useSyncExternalStore(subscribeDarkAppearance, getDarkAppearanceSnapshot, () => true)
+  const [nearViewport, setNearViewport] = useState(() => typeof IntersectionObserver === 'undefined')
   const [iframeHeight, setIframeHeight] = useState<number | null>(null)
+  const [previewUrl, setPreviewUrl] = useState('')
+  const [previewError, setPreviewError] = useState('')
+  const inlineFrameRef = useRef<HTMLIFrameElement>(null)
+  const modalFrameRef = useRef<HTMLIFrameElement>(null)
+  const canUsePreviewProtocol =
+    typeof window !== 'undefined' && typeof window.aether?.inlinePreview?.create === 'function'
   const declaredHeight = useMemo(
     () => (kind === 'html' ? extractDeclaredPreviewHeight(code) : null),
     [kind, code]
@@ -64,37 +75,45 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const [offset, setOffset] = useState({ x: 0, y: 0 })
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
 
+  const htmlReady = kind === 'html' && (!streaming || isHtmlPreviewComplete(code))
+  const mountInlineIframe = htmlReady && !showSource && nearViewport
+  const needHtmlDocument = htmlReady && (mountInlineIframe || fullscreen)
+
   useEffect(() => {
-    if (kind !== 'html' || typeof MutationObserver === 'undefined') return
-    const observer = new MutationObserver(() => setDark(isDarkAppearance()))
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-appearance'] })
-    return () => observer.disconnect()
+    if (kind !== 'html') return
+    const element = cardRef.current
+    if (!element) return
+    return observeViewportProximity(element, INLINE_PREVIEW_VIEWPORT_MARGIN, setNearViewport)
   }, [kind])
 
   useEffect(() => {
-    if (kind !== 'html' || declaredHeight !== null) return
-    const onMessage = (event: MessageEvent): void => {
-      const data = event.data as { type?: string; id?: string; height?: number } | null
-      if (!data || data.type !== 'aether:inline-preview-height') return
-      if (data.id && data.id !== previewId) return
-      const height = Number(data.height)
-      if (!Number.isFinite(height) || height <= 0) return
-      setIframeHeight(Math.max(120, Math.min(480, Math.ceil(height))))
-    }
-    window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
-  }, [kind, declaredHeight, previewId])
+    if (kind !== 'html' || declaredHeight !== null || !mountInlineIframe) return
+    return subscribeInlinePreviewHeight(
+      previewId,
+      setIframeHeight,
+      () => inlineFrameRef.current?.contentWindow ?? null,
+    )
+  }, [kind, declaredHeight, previewId, mountInlineIframe])
 
   useEffect(() => {
     if (!fullscreen) return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') setFullscreen(false)
     }
+    const onMessage = (event: MessageEvent): void => {
+      if (kind !== 'html') return
+      if (modalFrameRef.current && event.source !== modalFrameRef.current.contentWindow) return
+      const data = event.data as { type?: string; id?: string } | null
+      if (!data || data.type !== 'aether:inline-preview-escape' || data.id !== previewId) return
+      setFullscreen(false)
+    }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [fullscreen])
-
-  const htmlReady = kind === 'html' && (!streaming || isHtmlPreviewComplete(code))
+    window.addEventListener('message', onMessage)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('message', onMessage)
+    }
+  }, [fullscreen, kind, previewId])
 
   const sanitizedSvg = useMemo(
     () => (kind === 'svg' ? sanitizeSvgMarkup(code) : ''),
@@ -102,9 +121,41 @@ const InlineCodePreview = memo(function InlineCodePreview({
   )
 
   const htmlSrcDoc = useMemo(
-    () => (kind === 'html' && htmlReady ? buildSandboxedHtmlSrcDoc(code, dark, previewId) : ''),
-    [kind, htmlReady, code, dark, previewId]
+    () => (needHtmlDocument ? buildSandboxedHtmlSrcDoc(code, dark, previewId) : ''),
+    [needHtmlDocument, code, dark, previewId]
   )
+
+  useEffect(() => {
+    if (kind !== 'html' || !htmlSrcDoc || !canUsePreviewProtocol) {
+      setPreviewUrl('')
+      setPreviewError('')
+      return
+    }
+    let cancelled = false
+    let createdUrl = ''
+    setPreviewUrl('')
+    setPreviewError('')
+    void window.aether.inlinePreview.create(htmlSrcDoc).then(result => {
+      if (cancelled) {
+        void window.aether.inlinePreview.release(result.url).catch(() => {})
+        return
+      }
+      createdUrl = result.url
+      setPreviewUrl(result.url)
+    }).catch(cause => {
+      if (!cancelled) {
+        setPreviewUrl('')
+        setPreviewError(cause instanceof Error ? cause.message : String(cause))
+      }
+    })
+    return () => {
+      cancelled = true
+      if (createdUrl) {
+        void window.aether.inlinePreview.release(createdUrl).catch(() => {})
+      }
+    }
+  }, [kind, htmlSrcDoc, canUsePreviewProtocol])
+
   const effectiveIframeHeight = declaredHeight ?? iframeHeight
 
   const handleCopy = useCallback((): void => {
@@ -151,7 +202,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const title = kind === 'svg' ? 'SVG 预览' : 'HTML 预览'
 
   return (
-    <div className="inline-preview" data-inline-preview={kind}>
+    <div ref={cardRef} className="inline-preview" data-inline-preview={kind}>
       <div className="inline-preview__header">
         <span className="inline-preview__title">{title}</span>
         <div className="inline-preview__actions">
@@ -217,13 +268,47 @@ const InlineCodePreview = memo(function InlineCodePreview({
             </div>
           )
         ) : htmlReady ? (
-          <iframe
-            className="inline-preview__frame"
-            title="HTML 内联预览"
-            sandbox="allow-scripts"
-            srcDoc={htmlSrcDoc}
-            style={effectiveIframeHeight ? { height: `${effectiveIframeHeight}px` } : undefined}
-          />
+          !mountInlineIframe ? (
+            <div
+              className="inline-preview__frame-placeholder"
+              data-inline-preview-hibernated="true"
+              style={effectiveIframeHeight ? { height: `${effectiveIframeHeight}px` } : undefined}
+            >
+              滚动到此处后加载预览
+            </div>
+          ) : previewError ? (
+            <div className="inline-preview__error" role="alert">
+              HTML 预览加载失败：{previewError}
+            </div>
+          ) : canUsePreviewProtocol ? (
+            previewUrl ? (
+              <iframe
+                ref={inlineFrameRef}
+                className="inline-preview__frame"
+                title="HTML 内联预览"
+                sandbox="allow-scripts allow-forms"
+                referrerPolicy="no-referrer"
+                src={previewUrl}
+                style={effectiveIframeHeight ? { height: `${effectiveIframeHeight}px` } : undefined}
+              />
+            ) : (
+              <div
+                className="inline-preview__frame"
+                aria-busy="true"
+                style={effectiveIframeHeight ? { height: `${effectiveIframeHeight}px` } : undefined}
+              />
+            )
+          ) : (
+            <iframe
+              ref={inlineFrameRef}
+              className="inline-preview__frame"
+              title="HTML 内联预览"
+              sandbox="allow-scripts allow-forms"
+              referrerPolicy="no-referrer"
+              srcDoc={htmlSrcDoc}
+              style={effectiveIframeHeight ? { height: `${effectiveIframeHeight}px` } : undefined}
+            />
+          )
         ) : (
           <div className="inline-preview__skeleton">页面生成中…</div>
         )}
@@ -296,11 +381,28 @@ const InlineCodePreview = memo(function InlineCodePreview({
                       dangerouslySetInnerHTML={{ __html: sanitizedSvg }}
                     />
                   </div>
+                ) : canUsePreviewProtocol ? (
+                  previewUrl ? (
+                    <iframe
+                      ref={modalFrameRef}
+                      className="inline-preview-modal__frame"
+                      title="HTML 全屏预览"
+                      sandbox="allow-scripts allow-forms"
+                      referrerPolicy="no-referrer"
+                      src={previewUrl}
+                    />
+                  ) : (
+                    <div className="inline-preview__skeleton" role="status">
+                      {previewError ? `HTML 预览加载失败：${previewError}` : '预览加载中…'}
+                    </div>
+                  )
                 ) : (
                   <iframe
+                    ref={modalFrameRef}
                     className="inline-preview-modal__frame"
                     title="HTML 全屏预览"
-                    sandbox="allow-scripts"
+                    sandbox="allow-scripts allow-forms"
+                    referrerPolicy="no-referrer"
                     srcDoc={htmlSrcDoc}
                   />
                 )}

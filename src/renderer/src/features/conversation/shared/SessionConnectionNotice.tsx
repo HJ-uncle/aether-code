@@ -8,18 +8,19 @@ import './session-connection-notice.css'
 const CONNECTING_REVEAL_MS = 350
 
 /** One shared transport status; a lost connection cannot prove a task is still running. */
-export function SessionConnectionNotice({ ready, sessionId, source, connection, active, error, onRetry }: {
+export function SessionConnectionNotice({ ready, sessionId, source, connection, hasContent, active, error, onRetry }: {
   ready: boolean
   sessionId: string
   source: number
   connection: RecoveryState | null
+  hasContent: boolean
   active: boolean
   error?: string | null
   onRetry: () => void | Promise<unknown>
 }): JSX.Element | null {
   const [retrying, setRetrying] = useState(false)
   const [retryError, setRetryError] = useState('')
-  const presentation = sessionConnectionPresentation({ ready, sessionId, source, connection, active })
+  const presentation = sessionConnectionPresentation({ ready, sessionId, source, connection, hasContent, active })
   const deferReveal = Boolean(presentation?.defer)
   const [deferredVisible, setDeferredVisible] = useState(false)
   useEffect(() => {

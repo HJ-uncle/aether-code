@@ -9,6 +9,7 @@ import { useSessionState } from '@renderer/features/sessions/state'
 import { SettingsContent, SettingsGroup, SettingsDisclosure, Toggle } from './SettingsGroup'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Dialog } from '@renderer/ui/Dialog'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Icon } from '@renderer/ui/icons'
 import { JsonCodeEditor } from '@renderer/ui/JsonCodeEditor'
 import { Popover } from '@renderer/ui/Popover'
@@ -188,9 +189,9 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
         <span>{projectRoot ? '当前项目目录' : '全局配置'}</span>
         <span className="mcp-context__path" title={projectRoot ?? undefined}>{projectRoot ?? '未指定项目'}</span>
       </div>
-      {loadError ? <div className="mcp-message is-error" role="alert">MCP 配置读取失败：{loadError}</div> : null}
-      {!formOpen && error ? <div className="mcp-message is-error" role="alert">{error}</div> : null}
-      {notice ? <div className="mcp-message" role="status"><Icon name="check" size={14} />{notice}</div> : null}
+      {loadError ? <InlineNotice className="mcp-message is-error" tone="error" onDismiss={() => setLoadError('')}>MCP 配置读取失败：{loadError}</InlineNotice> : null}
+      {!formOpen && error ? <InlineNotice className="mcp-message is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
+      {notice ? <InlineNotice className="mcp-message" tone="success" icon="check" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
       <div className="mcp-server-list" aria-busy={loading}>
         {servers.length === 0 ? <div className="mcp-empty" role="status">
           {loading ? <Spinner size={20} /> : <Icon name={loadError ? 'alert-circle' : 'package-variant-closed'} size={24} />}

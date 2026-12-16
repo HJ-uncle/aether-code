@@ -13,6 +13,7 @@ import { CanvasImageViewer } from './CanvasImageViewer'
 import { canvasInspectorPosition, CanvasPromptInspector, type ImageDetailRow } from './CanvasPromptInspector'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { AudioPlayer } from '@renderer/ui/AudioPlayer'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { VideoPlayer } from '@renderer/ui/VideoPlayer'
@@ -1301,6 +1302,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
   }, [multiSelected, state.nodes, selectedSet])
   const skippedSelectedCount = multiSelected ? selectedIds.length - removableSelectedCount : 0
   const omitted = [state.omittedImages ? `${state.omittedImages} 张图` : '', state.omittedMedia ? `${state.omittedMedia} 份媒体` : ''].filter(Boolean).join('、')
+  const omittedNotice = useDismissedValue(omitted || null, sessionId)
   const drawerInset = workflowOpen ? (size.width <= 680 ? size.width : Math.min(560, Math.max(0, size.width - 28)) + 24) : 0
   const visibleLinks = useMemo(() => {
     if (links.length <= 24 || size.width <= 0 || size.height <= 0) return links
@@ -1553,8 +1555,9 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
           { id: 'remove', label: '从画布移除', icon: <Icon name="close" size={15} />, onSelect: () => remove(target.id) }
         ]} />
     })()}
-    {omitted && !state.saveError && <div className="session-canvas__save-error"><span role="status">还有 {omitted} 暂未放入画布，可在会话中查看。</span>
-      <button type="button" className="btn btn--sm" disabled={state.nodes.length >= MAX_CANVAS_NODES} onClick={() => board.retryProjection()}>重新放入</button></div>}
+    {omittedNotice.visible && !state.saveError && <div className="session-canvas__save-error"><span role="status">还有 {omittedNotice.value} 暂未放入画布，可在会话中查看。</span>
+      <button type="button" className="btn btn--sm" disabled={state.nodes.length >= MAX_CANVAS_NODES} onClick={() => board.retryProjection()}>重新放入</button>
+      <DismissButton onDismiss={omittedNotice.dismiss} /></div>}
     {state.saveError && <div className="session-canvas__save-error"><Icon name="warning" size={14} /><span role="status">{state.saveError}</span>
       <button type="button" className="btn btn--sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} onClick={() => board.flush()}>{board.unsaved ? '重试保存' : '重新读取'}</button></div>}
     <div className="session-canvas__zoom" role="group" aria-label="画布视图">

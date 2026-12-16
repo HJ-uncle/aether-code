@@ -3,6 +3,8 @@ import type { EngineSnapshot } from '@shared/ipc'
 import type { EngineImportProgress, EngineRuntimeCatalog } from '@shared/engine-import'
 import { Select } from '@renderer/ui/Select'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
+import { toast } from '@renderer/core/toast'
 import { accountErrorMessage } from '../account/account-errors'
 import { SettingsDisclosure, SettingsRow } from './SettingsGroup'
 
@@ -19,7 +21,15 @@ export function EngineLocalRuntimeSettings({ snapshot, embeddedApplied, locked, 
     void window.aether.engine.getLocalRuntimes().then(result => {
       if (live) { setCatalog(result); setSelected(result.activeId ?? '') }
     }).catch(() => { if (live) setError('无法读取已安装版本，请重新打开高级设置。') })
-    const off = window.aether.engine.onImportProgress(value => { if (live) setProgress(value) })
+    const off = window.aether.engine.onImportProgress(value => {
+      if (!live) return
+      if (value.phase === 'ready') {
+        setProgress(null)
+        toast.success('引擎包已导入。')
+        return
+      }
+      setProgress(value)
+    })
     return () => { live = false; off() }
   }, [])
   const runtime = catalog?.runtimes.find(item => item.id === selected)
@@ -63,8 +73,8 @@ export function EngineLocalRuntimeSettings({ snapshot, embeddedApplied, locked, 
     {catalog && (canImport ? <SettingsRow label="本地引擎包" description="可导入配套的 .tgz 文件。导入不会改变当前连接。">
       <button className="btn" type="button" disabled={locked || busy} onClick={() => void change('import')}>导入引擎…</button>
     </SettingsRow> : <SettingsRow label="本机引擎安装" description="请使用适用于此电脑的完整 Aether 客户端，或在上方选择「连接其他引擎」。" />)}
-    {progress && progress.phase !== 'idle' && progress.phase !== 'error' && <div className={`engine-runtime__progress is-${progress.phase}`} role="status">
-      <span>{progress.phase === 'ready' ? '引擎包已导入。' : progress.message}</span>{progress.phase !== 'ready' && <small>{progress.files} 个文件</small>}
+    {progress && progress.phase !== 'idle' && progress.phase !== 'error' && progress.phase !== 'ready' && <div className={`engine-runtime__progress is-${progress.phase}`} role="status">
+      <span>{progress.message}</span><small>{progress.files} 个文件</small>
     </div>}
     {catalog && catalog.runtimes.length > 0 && <>
       <SettingsRow label="本机版本" description={versionHint}>
@@ -79,6 +89,6 @@ export function EngineLocalRuntimeSettings({ snapshot, embeddedApplied, locked, 
         {runtime && <button className="btn btn--danger-ghost" type="button" disabled={locked || busy} onClick={() => void change('delete')}>删除此版本</button>}
       </div>}
     </>}
-    {error && <p className="engine-connection__error" role="alert">{error}</p>}
+    {error && <InlineNotice className="engine-connection__error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice>}
   </>
 }

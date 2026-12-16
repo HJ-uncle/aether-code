@@ -274,7 +274,7 @@ export const MessageContent = memo(function MessageContent({
           </div>
           {awaitingVisibleOutput ? (
             <div className="work-message__processing" role="status" aria-label="AI 正在处理，等待首个可见输出">
-              <Spinner size={13} />
+              <Spinner size={13} variant="bars" />
               <span className="work-message__processing-text">处理中…</span>
             </div>
           ) : null}

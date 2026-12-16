@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'rea
 import { useApp } from '@renderer/core/app-context'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
+import { toast } from '@renderer/core/toast'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Select } from '@renderer/ui/Select'
 import { SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 
@@ -23,7 +25,6 @@ function ConcurrencySetting({ source }: { source: number }): JSX.Element {
   const [settings, setSettings] = useState<ConcurrencySettings | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [draft, setDraft] = useState('')
   const [revision, setRevision] = useState(0)
   const mounted = useRef(true)
@@ -46,7 +47,7 @@ function ConcurrencySetting({ source }: { source: number }): JSX.Element {
     if (!ready) return
     let cancelled = false
     const expectedEngine = getExpectedEngine()
-    setLoading(true); setError(''); setNotice('')
+    setLoading(true); setError('')
     void requestOrThrow<ConcurrencySettings>({ method: 'GET', path: '/settings', expectedEngine }).then(value => {
       if (!cancelled && current()) {
         setSettings(value)
@@ -63,7 +64,7 @@ function ConcurrencySetting({ source }: { source: number }): JSX.Element {
     if (!current() || !ready || busy.current || loading || !supported || !capability || managed || !canManage
       || !Number.isInteger(limit) || limit < capability.min || limit > capability.max) return
     const expectedEngine = getExpectedEngine()
-    busy.current = true; setLoading(true); setError(''); setNotice('')
+    busy.current = true; setLoading(true); setError('')
     try {
       await requestOrThrow({ method: 'PUT', path: '/settings', expectedEngine, body: { [SETTING]: limit } })
       if (!current()) return
@@ -74,7 +75,7 @@ function ConcurrencySetting({ source }: { source: number }): JSX.Element {
       setSettings(value)
       if (value.subagentConcurrency) setDraft(String(value.subagentConcurrency.effectiveLimit))
       if (value.subagentConcurrency?.effectiveLimit !== limit) throw new Error('引擎尚未应用此数量，请刷新后重试。')
-      setNotice(`已生效 · 每个主会话最多同时运行 ${limit} 个子代理`)
+      toast.success(`已生效 · 每个主会话最多同时运行 ${limit} 个子代理`)
     } catch (reason) {
       if (current()) setError(reason instanceof Error ? reason.message : String(reason))
     } finally {
@@ -118,7 +119,20 @@ function ConcurrencySetting({ source }: { source: number }): JSX.Element {
         onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); submitDraft() } }}
       />
     </SettingsRow>
-    {error ? <SettingsContent><p className="notice notice--error" role="alert">{error}</p><button type="button" className="btn btn--sm" disabled={!ready || loading} onClick={() => setRevision(value => value + 1)}>重新读取并发设置</button></SettingsContent> : null}
-    {notice ? <SettingsContent><p className="sg__note" role="status">{notice}</p></SettingsContent> : null}
+    {error ? (
+      <SettingsContent>
+        <InlineNotice
+          tone="error"
+          onDismiss={() => setError('')}
+          actions={
+            <button type="button" className="btn btn--sm" disabled={!ready || loading} onClick={() => setRevision(value => value + 1)}>
+              重新读取并发设置
+            </button>
+          }
+        >
+          {error}
+        </InlineNotice>
+      </SettingsContent>
+    ) : null}
   </SettingsGroup>
 }

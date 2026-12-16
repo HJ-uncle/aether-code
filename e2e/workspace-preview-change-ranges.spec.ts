@@ -16,9 +16,19 @@ import {
   PreviewDiffCache,
   PreviewModelCache
 } from '../src/renderer/src/features/workspace/preview-model-cache'
+import { confirmDocumentClose } from '../src/renderer/src/core/editor/close-confirmation'
 import { formatUnsavedFileSummary } from '../src/renderer/src/features/workspace/unsaved-preview-guard'
 import { findLocalDefinitions, rankDefinitionCandidates } from '../src/renderer/src/features/workspace/preview-definition'
 import { PreviewHoverCache, findLocalHoverInfo, formatHoverMarkdown } from '../src/renderer/src/features/workspace/preview-hover'
+import {
+  buildAllConflictsEdits,
+  buildConflictDecorationSpecs,
+  buildSingleConflictEdits,
+  extractIncomingConflictRef,
+  formatConflictActionLabel,
+  formatConflictSideTooltip,
+  scanMergeConflictsFast
+} from '../src/renderer/src/features/workspace/preview-merge-conflict'
 
 function row(type: GitDiffLine['type'], newLineNumber: number | null): GitDiffLine {
   return { type, oldLineNumber: type === 'add' ? null : 1, newLineNumber, content: '' }
@@ -82,17 +92,17 @@ test('evicts least recently used inactive preview models and disposes oversized 
     maxTotalChars: 100,
     maxSingleChars: 20
   })
-  cache.put({ key: 'a', model: 'm-a', content: '12345', language: 'ts', viewState: null }, 'a')
+  cache.put({ key: 'a', path: '/repo/a.ts', name: 'a.ts', model: 'm-a', content: '12345', language: 'ts', viewState: null }, 'a')
   cache.saveViewState('a', { top: 42 })
-  cache.put({ key: 'b', model: 'm-b', content: '12345', language: 'ts', viewState: null }, 'b')
+  cache.put({ key: 'b', path: '/repo/b.ts', name: 'b.ts', model: 'm-b', content: '12345', language: 'ts', viewState: null }, 'b')
   // Touch 'a' so 'b' becomes the oldest entry.
   expect(cache.get('a')?.viewState).toEqual({ top: 42 })
-  cache.put({ key: 'c', model: 'm-c', content: '12345', language: 'ts', viewState: null }, 'c')
+  cache.put({ key: 'c', path: '/repo/c.ts', name: 'c.ts', model: 'm-c', content: '12345', language: 'ts', viewState: null }, 'c')
   expect(disposed).toEqual(['m-b'])
   expect(cache.size).toBe(2)
 
   // Oversized file stays ephemeral and does not evict existing LRU entries.
-  const big = cache.put({ key: 'big', model: 'm-big', content: 'x'.repeat(25), language: 'ts', viewState: null }, 'big')
+  const big = cache.put({ key: 'big', path: '/repo/big.ts', name: 'big.ts', model: 'm-big', content: 'x'.repeat(25), language: 'ts', viewState: null }, 'big')
   expect(big.ephemeral).toBe(true)
   expect(cache.size).toBe(2)
   cache.releaseEphemeral('a')
@@ -143,23 +153,25 @@ test('protects dirty preview models from LRU eviction and tracks external confli
     maxTotalChars: 100,
     maxSingleChars: 50
   })
-  cache.put({ key: 'a', model: 'm-a', content: 'old-a', language: 'ts', viewState: null }, 'a')
-  cache.setDirty('a', true)
-  cache.put({ key: 'b', model: 'm-b', content: 'old-b', language: 'ts', viewState: null }, 'b')
-  cache.put({ key: 'c', model: 'm-c', content: 'old-c', language: 'ts', viewState: null }, 'c')
-  // 'a' is oldest but dirty, so 'b' is evicted instead.
+  cache.put({ key: 'session\0/repo\0/repo/a.ts', path: '/repo/a.ts', name: 'a.ts', model: 'm-a', content: 'old-a', language: 'ts', viewState: null }, 'session\0/repo\0/repo/a.ts')
+  cache.setDirty('session\0/repo\0/repo/a.ts', true)
+  cache.put({ key: 'session\0/repo\0/repo/b.ts', path: '/repo/b.ts', name: 'b.ts', model: 'm-b', content: 'old-b', language: 'ts', viewState: null }, 'session\0/repo\0/repo/b.ts')
+  cache.put({ key: 'session\0/repo\0/repo/c.ts', path: '/repo/c.ts', name: 'c.ts', model: 'm-c', content: 'old-c', language: 'ts', viewState: null }, 'session\0/repo\0/repo/c.ts')
+  // 'a' is oldest but dirty, so 'b' is evicted instead, and real path/name never leak cache key separators.
   expect(disposed).toEqual(['m-b'])
   expect(cache.hasDirty()).toBe(true)
-  expect(cache.dirtyEntries().map(item => item.key)).toEqual(['a'])
+  expect(cache.dirtyEntries().map(item => ({ path: item.path, name: item.name }))).toEqual([
+    { path: '/repo/a.ts', name: 'a.ts' }
+  ])
 
-  cache.markConflict('a', 'modified', 'disk-a')
-  expect(cache.get('a')?.conflict).toBe('modified')
-  expect(cache.get('a')?.diskContent).toBe('disk-a')
+  cache.markConflict('session\0/repo\0/repo/a.ts', 'modified', 'disk-a')
+  expect(cache.get('session\0/repo\0/repo/a.ts')?.conflict).toBe('modified')
+  expect(cache.get('session\0/repo\0/repo/a.ts')?.diskContent).toBe('disk-a')
 
-  cache.markSaved('a', 'saved-a')
+  cache.markSaved('session\0/repo\0/repo/a.ts', 'saved-a')
   expect(cache.hasDirty()).toBe(false)
-  expect(cache.get('a')?.conflict).toBeNull()
-  expect(cache.get('a')?.savedContent).toBe('saved-a')
+  expect(cache.get('session\0/repo\0/repo/a.ts')?.conflict).toBeNull()
+  expect(cache.get('session\0/repo\0/repo/a.ts')?.savedContent).toBe('saved-a')
 })
 
 test('formats unsaved file summaries and collapses lists longer than five items', () => {
@@ -173,6 +185,27 @@ test('formats unsaved file summaries and collapses lists longer than five items'
     extraCount: 2,
     summary: '1.ts、2.ts、3.ts、4.ts、5.ts 等 7 个文件'
   })
+})
+
+test('confirmDocumentClose collapses more than five unsaved document names consistently', async () => {
+  const docs = new Map(
+    ['1.ts', '2.ts', '3.ts', '4.ts', '5.ts', '6.ts'].map(name => [
+      `/repo/${name}`,
+      { path: `/repo/${name}`, name, content: 'changed', savedContent: 'saved', isBinary: false }
+    ])
+  )
+  let capturedBody = ''
+  const closed = await confirmDocumentClose([...docs.keys()], {
+    read: path => docs.get(path),
+    save: async () => {},
+    confirm: async options => {
+      capturedBody = options.body
+      return false
+    },
+    error: () => {}
+  })
+  expect(closed).toBe(false)
+  expect(capturedBody).toBe('「1.ts」、「2.ts」、「3.ts」、「4.ts」、「5.ts」 等 6 个文件有未保存的修改。')
 })
 
 test('finds local symbol definitions and ranks same-file and same-directory candidates first', () => {
@@ -213,4 +246,60 @@ test('extracts local hover signatures with leading comments and expires short ho
   expect(cache.get('k1', 200)).toBeUndefined()
   expect(cache.get('k2', 200)).toBe('v2')
   expect(cache.get('k2', 1200)).toBeUndefined()
+})
+
+test('builds merge conflict decorations and undoable single/batch line range edits', () => {
+  const sample = [
+    'const top = 1',
+    '<<<<<<< HEAD',
+    'const value = "current"',
+    '=======',
+    'const value = "incoming"',
+    '>>>>>>> feature',
+    'const mid = 2',
+    '<<<<<<< HEAD',
+    '=======',
+    'const tail = 3',
+    '>>>>>>> feature'
+  ].join('\n')
+  const lines = sample.split('\n')
+  const getMaxCol = (lineNumber: number): number => lines[lineNumber - 1].length + 1
+
+  const conflicts = scanMergeConflictsFast(sample)
+  expect(conflicts).toHaveLength(2)
+
+  const decorations = buildConflictDecorationSpecs(conflicts)
+  expect(decorations.some(item => item.className === 'work-code-conflict--current-header' && item.startLine === 2)).toBe(true)
+  expect(decorations.some(item => item.className === 'work-code-conflict--incoming-content' && item.startLine === 5)).toBe(true)
+  expect(decorations.some(item => item.className === 'work-code-conflict--incoming-header' && item.startLine === 6)).toBe(true)
+
+  const bothEdit = buildSingleConflictEdits(sample, conflicts[0], 'both', lines.length, getMaxCol)
+  expect(bothEdit).toEqual([{
+    startLineNumber: 2,
+    startColumn: 1,
+    endLineNumber: 6,
+    endColumn: getMaxCol(6),
+    text: 'const value = "current"\nconst value = "incoming"'
+  }])
+
+  // Empty current side at EOF removes the preceding newline cleanly without leaving a blank trailing line.
+  const emptyCurrentAtEof = buildSingleConflictEdits(sample, conflicts[1], 'current', lines.length, getMaxCol)
+  expect(emptyCurrentAtEof).toEqual([{
+    startLineNumber: 7,
+    startColumn: getMaxCol(7),
+    endLineNumber: 11,
+    endColumn: getMaxCol(11),
+    text: ''
+  }])
+
+  // Batch edits are ordered from bottom to top so earlier line numbers remain valid.
+  const batchEdits = buildAllConflictsEdits(sample, conflicts, 'incoming', lines.length, getMaxCol)
+  expect(batchEdits.map(edit => edit.startLineNumber)).toEqual([8, 2])
+  expect(batchEdits.map(edit => edit.text)).toEqual(['const tail = 3', 'const value = "incoming"'])
+
+  expect(extractIncomingConflictRef(conflicts)).toBe('feature')
+  expect(formatConflictActionLabel('采用当前更改', { author: '张三' })).toBe('采用当前更改 (张三)')
+  expect(formatConflictActionLabel('采用当前更改')).toBe('采用当前更改')
+  expect(formatConflictSideTooltip('采用传入更改', { author: '李四', shortHash: 'a1b2c3d', subject: 'fix: chat scroll' }))
+    .toBe('采用传入更改：李四 · fix: chat scroll · a1b2c3d')
 })

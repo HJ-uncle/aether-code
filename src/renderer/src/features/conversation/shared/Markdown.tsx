@@ -1,6 +1,5 @@
-import { createContext, lazy, memo, Suspense, useContext, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { Marked, type Token, type Tokens } from 'marked'
-import hljs from 'highlight.js'
 import { ContextMenu } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import { openArtifactFromChat, openFileFromChat } from './open-file'
@@ -11,6 +10,10 @@ import { IDLE_STREAM_REVEAL, revealText, tokenSources, useStreamReveal, type Sou
 import { ChatImage } from './ChatImage'
 import { openBrowser } from '@renderer/features/browser/browser-store'
 import { detectInlinePreviewKind, type InlinePreviewKind } from './inline-code-preview-utils'
+import { highlightCodeHtml, normalizeHighlightLang, shouldSkipCodeHighlight } from './markdown-highlight'
+import { observeViewportOnce, scheduleProgressiveWork } from './viewport-gate'
+
+const CODE_HIGHLIGHT_ROOT_MARGIN = '600px'
 
 // Lazy-loaded so ordinary chats without SVG/HTML blocks pay zero bundle/parse cost.
 const LazyInlineCodePreview = lazy(() => import('./InlineCodePreview'))
@@ -32,52 +35,6 @@ const ReadOnly = createContext(false)
  * 避免多个消息并发渲染时互相污染内部状态。
  */
 
-/** 语言别名归一：模型常写 js/ts/shell 这类短名，highlight.js 需要规范名 */
-const LANG_ALIAS: Record<string, string> = {
-  js: 'javascript',
-  mjs: 'javascript',
-  cjs: 'javascript',
-  ts: 'typescript',
-  mts: 'typescript',
-  cts: 'typescript',
-  jsx: 'javascript',
-  tsx: 'typescript',
-  sh: 'bash',
-  shell: 'bash',
-  zsh: 'bash',
-  yml: 'yaml',
-  py: 'python',
-  md: 'markdown',
-  'c++': 'cpp',
-  'c#': 'csharp',
-  vue: 'xml',
-  html: 'xml'
-}
-
-function normalizeLang(lang: string | undefined): string {
-  if (!lang) return ''
-  const lower = lang.trim().toLowerCase().split(/\s/)[0]
-  return LANG_ALIAS[lower] ?? lower
-}
-
-const HIGHLIGHT_AUTO_MAX_CHARS = 16000
-
-/** 代码高亮：语言未知或高亮失败时退回 HTML 转义的纯文本，绝不让高亮异常弄丢内容 */
-function highlight(code: string, lang: string): string {
-  const normalized = normalizeLang(lang)
-  try {
-    if (normalized && hljs.getLanguage(normalized)) {
-      return hljs.highlight(code, { language: normalized, ignoreIllegals: true }).value
-    }
-    if (code.length > HIGHLIGHT_AUTO_MAX_CHARS) {
-      return escapeHtml(code)
-    }
-    return hljs.highlightAuto(code).value
-  } catch {
-    return escapeHtml(code)
-  }
-}
-
 function isUnclosedFencedCode(raw: string): boolean {
   const open = /^ {0,3}(`{3,}|~{3,})[^\n]*(?:\n|$)/.exec(raw)
   if (!open) return false
@@ -87,14 +44,6 @@ function isUnclosedFencedCode(raw: string): boolean {
   if (!rest) return true
   const closePattern = new RegExp(`^ {0,3}${fenceChar}{${marker.length},}[ \\t]*$`, 'm')
   return !closePattern.test(rest)
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
 }
 
 /** 复制代码到剪贴板；成功时临时把按钮切成对勾（由调用方通过 DOM 操作完成，不引入状态） */
@@ -366,19 +315,45 @@ function InlinePreviewCodeBlock({ kind, token, deferHighlight = false }: { kind:
 
 function CodeBlock({ token, source, reveal, deferHighlight = false }: { token: Tokens.Code; source?: SourceRange; reveal: StreamReveal; deferHighlight?: boolean }): JSX.Element {
   const readOnly = useContext(ReadOnly)
-  const lang = normalizeLang(token.lang)
-  const plainStreaming = deferHighlight && isUnclosedFencedCode(token.raw)
-  const parts = useMemo<HighlightPart[]>(
-    () => plainStreaming ? [{ text: token.text, offset: 0 }] : highlightedParts(highlight(token.text, token.lang ?? '')),
-    [plainStreaming, token.text, token.lang]
+  const lang = normalizeHighlightLang(token.lang)
+  const plainText = (deferHighlight && isUnclosedFencedCode(token.raw)) || shouldSkipCodeHighlight(token.text, lang)
+  const immediateHighlight = reveal !== IDLE_STREAM_REVEAL
+  const [viewportReady, setViewportReady] = useState(() => immediateHighlight || typeof IntersectionObserver === 'undefined')
+  const blockRef = useRef<HTMLDivElement>(null)
+  if (immediateHighlight && !viewportReady) {
+    setViewportReady(true)
+  }
+  const shouldHighlight = !plainText && (immediateHighlight || viewportReady)
+
+  useEffect(() => {
+    if (plainText || shouldHighlight) return
+    const element = blockRef.current
+    if (!element) return
+    let cancelWork: (() => void) | null = null
+    const stopObserve = observeViewportOnce(element, CODE_HIGHLIGHT_ROOT_MARGIN, () => {
+      cancelWork = scheduleProgressiveWork(() => {
+        cancelWork = null
+        setViewportReady(true)
+      })
+    })
+    return () => {
+      stopObserve()
+      cancelWork?.()
+    }
+  }, [plainText, shouldHighlight])
+
+  const parts = useMemo<HighlightPart[] | null>(
+    () => shouldHighlight ? highlightedParts(highlightCodeHtml(token.text, token.lang ?? '')) : null,
+    [shouldHighlight, token.text, token.lang]
   )
   // A fenced code body's first word can also occur in its language label.
   const header = /^ {0,3}(?:`{3,}|~{3,})[^\n]*\n/.exec(token.raw)?.[0].length ?? 0
   const start = source ? reveal.source.indexOf(token.text, source.start + header) : -1
   const body = source && start >= source.start && start + token.text.length <= source.end
     ? { start, end: start + token.text.length } : undefined
+  const highlightState = plainText ? 'plain' : shouldHighlight ? 'highlighted' : 'deferred'
   return (
-    <div className="md-code">
+    <div ref={blockRef} className="md-code" data-highlight-state={highlightState}>
       <div className="md-code__header">
         <span className="md-code__lang">{lang || 'text'}</span>
         {!readOnly ? <button
@@ -391,9 +366,11 @@ function CodeBlock({ token, source, reveal, deferHighlight = false }: { token: T
           <Icon name="copy" size={16} />
         </button> : null}
       </div>
-      {/* Keep highlight spans while revealing only new text, including code appends. */}
+      {/* Keep highlight spans while revealing only new text, including code appends.
+          Off-screen blocks mount plain text first with identical monospace metrics
+          so scrollHeight stays exact, then progressively upgrade before entering view. */}
       <pre data-scroll-axis="x">
-        <code>{renderHighlight(parts, 'code', body, reveal)}</code>
+        <code>{parts ? renderHighlight(parts, 'code', body, reveal) : reveal === IDLE_STREAM_REVEAL ? token.text : renderHighlight([{ text: token.text, offset: 0 }], 'code', body, reveal)}</code>
       </pre>
     </div>
   )
@@ -533,28 +510,37 @@ function cachedLexPrefix(prefix: string): Token[] {
  * 增量 tokenize：稳定前缀走缓存，尾部实时解析，拼成完整 token 流。
  * 非流式（一次性文本）时前缀就是全文减去最后一段，同样受益。
  */
-function tokenizeIncremental(text: string): { tokens: Token[]; stableCount: number } {
-  if (!text) return { tokens: [], stableCount: 0 }
+function tokenizeIncremental(text: string): { tokens: Token[]; stableCount: number; stableCut: number } {
+  if (!text) return { tokens: [], stableCount: 0, stableCut: 0 }
   const cut = stablePrefixLength(text)
-  if (cut === 0) return { tokens: lex(text), stableCount: 0 }
+  if (cut === 0) return { tokens: lex(text), stableCount: 0, stableCut: 0 }
   const prefix = text.slice(0, cut)
   const tail = text.slice(cut)
   const head = cachedLexPrefix(prefix)
   const tailTokens = tail ? lex(tail) : []
-  return { tokens: [...head, ...tailTokens], stableCount: head.length }
+  return { tokens: [...head, ...tailTokens], stableCount: head.length, stableCut: cut }
 }
 
 export const Markdown = memo(function Markdown({ text, fileContext, streaming = false, renderImages = true, readOnly = false }: { text: string; fileContext?: ChatFileContext; streaming?: boolean; renderImages?: boolean; readOnly?: boolean }): JSX.Element {
-  const { tokens, stableCount } = useMemo(() => tokenizeIncremental(text), [text])
+  const { tokens, stableCount, stableCut } = useMemo(() => tokenizeIncremental(text), [text])
   const reveal = useStreamReveal(text, streaming)
   const hasReveal = reveal.births.length > 0
   const minBirthStart = hasReveal ? reveal.births.reduce((min, birth) => Math.min(min, birth.start), Infinity) : Infinity
-  const sources = hasReveal ? tokenSources(tokens.map(token => token.raw), { start: 0, end: text.length }, reveal) : null
+  // Stable prefix blocks are already settled when every active reveal birth sits
+  // in the trailing tail; only scan tail tokens instead of the full transcript.
+  const tailOnlySources = hasReveal && stableCount > 0 && minBirthStart >= stableCut
+  const sources = hasReveal
+    ? tailOnlySources
+      ? tokenSources(tokens.slice(stableCount).map(token => token.raw), { start: stableCut, end: text.length }, reveal)
+      : tokenSources(tokens.map(token => token.raw), { start: 0, end: text.length }, reveal)
+    : null
   return <ReadOnly.Provider value={readOnly}><FileContext.Provider value={fileContext}><RenderImages.Provider value={renderImages}><div className="md">{tokens.map((token, index) => {
     if (token.type === 'space') return null
     const blockKey = `md-${index}`
-    const source = sources?.[index]
-    const needsReveal = hasReveal && (!source || source.end > minBirthStart)
+    const source = tailOnlySources
+      ? (index >= stableCount ? sources?.[index - stableCount] : undefined)
+      : sources?.[index]
+    const needsReveal = hasReveal && (tailOnlySources ? index >= stableCount : true) && (!source || source.end > minBirthStart)
     const deferCodeHighlight = streaming && index >= stableCount && token.type === 'code'
     return <MarkdownTopBlock
       key={blockKey}

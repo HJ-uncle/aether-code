@@ -3,8 +3,7 @@ import { dismissRevertReport, getRevertReport, subscribeReverts } from '@rendere
 import { ChangeRevertReport } from '../conversation/shared/ChangeRevertReport'
 import './change-review.css'
 
-/** A delivery manifest hides the process review panel. Keep rollback failures
- * visible in the conversation itself until the user dismisses them. */
+/** Keep the latest receipt available across the right-hand results views. */
 export function RevertNotice({ sessionId }: { sessionId: string }): JSX.Element | null {
   const report = useSyncExternalStore(subscribeReverts, () => getRevertReport(sessionId))
   if (!report) return null

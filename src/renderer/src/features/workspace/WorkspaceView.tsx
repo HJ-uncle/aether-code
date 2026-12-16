@@ -179,43 +179,62 @@ export function Workspace({
     const remainingVisible = visibleEntries.filter(entry => !(entry.kind === 'resource' && entry.id === id))
     const fallback = remainingVisible[Math.max(0, Math.min(index - 1, remainingVisible.length - 1))]
     const removingLastResource = orderedResources.length === 1
-    setOpenEntries(previous => previous.filter(entry =>
-      !(entry.kind === 'resource' && entry.id === id) &&
-      !(removingLastResource && entry.kind === 'surface' && entry.id === 'browser')
-    ))
+    const applyClose = (): void => {
+      setOpenEntries(previous => previous.filter(entry =>
+        !(entry.kind === 'resource' && entry.id === id) &&
+        !(removingLastResource && entry.kind === 'surface' && entry.id === 'browser')
+      ))
+      if (!fallback) {
+        // Browser is only a host for resource tabs. Closing the last visible tab
+        // collapses the pane instead of leaving an empty host behind.
+        setTab('home')
+        onClose()
+      }
+      else if (tab === 'browser' && selectedResource === id) {
+        if (fallback.kind === 'resource') activateResource(fallback.id)
+        else setTab(fallback.id)
+      }
+      if (resource.file) {
+        closeSessionResource(sessionId, id)
+        return
+      }
+      browserAction(async () => {
+        const source = getEngineSource()
+        await closeBrowserTab(id.slice(4))
+        if (source !== getEngineSource() || getSessionState(getEngineStorageKey()).activeTaskId !== sessionId) return
+        if (resources.selected === id) closeSessionResource(sessionId, id)
+      })
+    }
     if (!fallback) {
-      // Browser is only a host for resource tabs. Closing the last visible tab
-      // collapses the pane instead of leaving an empty host behind.
-      setTab('home')
-      onClose()
-    }
-    else if (tab === 'browser' && selectedResource === id) {
-      if (fallback.kind === 'resource') activateResource(fallback.id)
-      else setTab(fallback.id)
-    }
-    if (resource.file) {
-      closeSessionResource(sessionId, id)
+      void confirmUnsavedPreviewChanges('close-panel').then(proceed => { if (proceed) applyClose() })
       return
     }
-    browserAction(async () => {
-      const source = getEngineSource()
-      await closeBrowserTab(id.slice(4))
-      if (source !== getEngineSource() || getSessionState(getEngineStorageKey()).activeTaskId !== sessionId) return
-      if (resources.selected === id) closeSessionResource(sessionId, id)
-    })
+    if (resource.file && resource.title) {
+      void confirmUnsavedPreviewChanges('close-tab', { paths: [resource.title] }).then(proceed => { if (proceed) applyClose() })
+      return
+    }
+    applyClose()
   }, [activateResource, browserAction, getEngineStorageKey, onClose, orderedResources, resourceById, resources.selected, selectedResource, sessionId, setTab, tab, visibleEntries])
   const closeTab = useCallback((closed: WorkspaceTab): void => {
     if (closed === 'home') return
     const index = visibleEntries.findIndex(entry => entry.kind === 'surface' && entry.id === closed)
     const remaining = openEntries.filter(entry => !(entry.kind === 'surface' && entry.id === closed))
     const remainingVisible = visibleEntries.filter(entry => !(entry.kind === 'surface' && entry.id === closed))
-    setOpenEntries(remaining)
-    if (!remainingVisible.length) { setTab('home'); onClose(); return }
-    if (tab !== closed) return
-    const fallback = remainingVisible[Math.max(0, Math.min(index - 1, remainingVisible.length - 1))]
-    if (!fallback) return
-    if (fallback.kind === 'resource') activateResource(fallback.id)
-    else setTab(fallback.id)
+    const applyClose = (): void => {
+      setOpenEntries(remaining)
+      if (!remainingVisible.length) { setTab('home'); onClose(); return }
+      if (tab !== closed) return
+      const fallback = remainingVisible[Math.max(0, Math.min(index - 1, remainingVisible.length - 1))]
+      if (!fallback) return
+      if (fallback.kind === 'resource') activateResource(fallback.id)
+      else setTab(fallback.id)
+    }
+    if (!remainingVisible.length || closed === 'workspace' || closed === 'files') {
+      void confirmUnsavedPreviewChanges(remainingVisible.length ? 'close-tab' : 'close-panel')
+        .then(proceed => { if (proceed) applyClose() })
+      return
+    }
+    applyClose()
   }, [activateResource, onClose, openEntries, setTab, tab, visibleEntries])
   const closeActiveTab = useRef(closeTab)
   const closeActiveResource = useRef(closeResource)

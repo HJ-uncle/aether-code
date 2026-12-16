@@ -18,6 +18,7 @@ import {
 import { sameRemoteService } from '@shared/remote-service-url'
 import { accountConnectionIssue, connectionDescription, connectionLabel, installProgressSummary, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
 import { JsonCodeEditor } from '@renderer/ui/JsonCodeEditor'
+import { InlineNotice, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { accountErrorMessage } from '../account/account-errors'
 import { publishAccountState, refreshAccount, requestAccountOnboarding, useAccount } from '../account/account-store'
@@ -91,6 +92,7 @@ export function EngineSettingsView(): JSX.Element {
   const configLoading = configReady && configState?.key !== configRequestKey
   const configSummary = configReady && configState?.key === configRequestKey ? configState.summary : undefined
   const configError = configReady && configState?.key === configRequestKey ? configState.error || '' : ''
+  const configErrorNotice = useDismissedValue(configError, configRequestKey)
   const configContractWarning = configSummary ? engineConfigContractWarning(configSummary) : undefined
   useEffect(() => {
     if (!configReady) return
@@ -241,8 +243,8 @@ export function EngineSettingsView(): JSX.Element {
         {firstRunNeedsToken && <SettingsRow label="首次入住" description="服务还没有可用的部署令牌，请先填写实例令牌后再入住。">
           <button className="btn" type="button" disabled={busy || dirty || switching} onClick={() => { setAdvanced(true); setOnboardingError('') }}>去配置实例令牌</button>
         </SettingsRow>}
-        {onboardingError && <p className="engine-connection__error" role="alert">{onboardingError}</p>}
-        {adminError && <p className="engine-connection__error" role="alert">{adminError}</p>}
+        {onboardingError && <InlineNotice className="engine-connection__error" tone="error" onDismiss={() => setOnboardingError('')}>{onboardingError}</InlineNotice>}
+        {adminError && <InlineNotice className="engine-connection__error" tone="error" onDismiss={() => setAdminErrorState({ target: engineTargetKey, message: '' })}>{adminError}</InlineNotice>}
         {snapshot.phase === 'ready' && <SettingsDisclosure title="连接详情"><dl className="kv engine-connection__kv">
           <dt>服务地址</dt><dd>{snapshot.baseUrl}</dd><dt>版本</dt><dd>{snapshot.version || '—'}</dd>
           <dt>构建</dt><dd>{snapshot.buildId || '—'}</dd>
@@ -268,7 +270,7 @@ export function EngineSettingsView(): JSX.Element {
             {configLoading ? '正在读取…' : '刷新'}
           </button>
         </div>
-        {configError && <p className="engine-connection__error" role="alert">{configError}</p>}
+        {configErrorNotice.visible && <InlineNotice className="engine-connection__error" tone="error" onDismiss={configErrorNotice.dismiss}>{configErrorNotice.value}</InlineNotice>}
         {configLoading && !configSummary ? <p className="sg__note">正在读取当前 workspace 的配置摘要…</p> : null}
         {configSummary ? <SettingsDisclosure title="查看配置与来源" description="workspace、字段值与 rules / agents / instructions 来源">
           <div className="engine-config__body">
@@ -324,10 +326,12 @@ export function EngineSettingsView(): JSX.Element {
         </details>
       </SettingsGroup>
       <div className="engine-connection__actions engine-status__actions">
-        {error && <p className="engine-connection__error" role="alert">{error}</p>}
+        {error && <InlineNotice className="engine-connection__error" tone="error" onDismiss={() => connectionEditor.clearError()}>{error}</InlineNotice>}
         {checking && <span role="status" className="engine-connection__progress"><Spinner size={12} />正在检查连接…</span>}
         {chooseVersionFirst && advanced && <span className="engine-connection__hint" id="engine-version-choice">请先选用上方的本机版本。</span>}
         {disconnect && isExternal && !connecting && !closing && <span className="engine-connection__hint">断开只影响当前应用，服务仍会运行。</span>}
+        {disconnect && !connecting && !closing && <button data-testid="engine-connection-restart" type="button" className="btn"
+          disabled={busy} onClick={() => void lifecycle('restart')}>{isExternal ? '重新连接' : '重启引擎'}</button>}
         <button data-testid="engine-connection-primary" type={action === 'apply' ? 'submit' : 'button'}
           className={`btn${action === 'account' || action === 'apply' ? ' btn--primary' : ''}`}
           aria-describedby={chooseVersionFirst && advanced ? 'engine-version-choice' : undefined}
@@ -442,6 +446,7 @@ function AetherConfigFileEditor({
   const loading = ready && loadState?.key !== requestKey
   const fileInfo = ready && loadState?.key === requestKey ? loadState.file : undefined
   const loadError = ready && loadState?.key === requestKey ? loadState.error ?? '' : ''
+  const loadErrorNotice = useDismissedValue(loadError, requestKey)
 
   useEffect(() => {
     if (!ready) return
@@ -587,7 +592,15 @@ function AetherConfigFileEditor({
         {!ready ? (
           <p className="sg__note">引擎尚未就绪，暂无法编辑 aether.json。</p>
         ) : loadError ? (
-          <p className="engine-connection__error" role="alert">{loadError}</p>
+          loadErrorNotice.visible ? (
+            <InlineNotice
+              className="engine-connection__error"
+              tone="error"
+              onDismiss={loadErrorNotice.dismiss}
+            >
+              {loadErrorNotice.value}
+            </InlineNotice>
+          ) : null
         ) : fileInfo ? (
           <div className="engine-config-editor__body">
             <div className="engine-config-editor__meta">
@@ -668,7 +681,14 @@ function AetherConfigFileEditor({
             </div>
 
             {saveError ? (
-              <div className="notice notice--error" role="alert">
+              <InlineNotice
+                className="notice notice--error"
+                tone="error"
+                onDismiss={() => {
+                  setSaveError(null)
+                  setSaveIssues([])
+                }}
+              >
                 <div>{saveError}</div>
                 {saveIssues.length > 0 ? (
                   <ul className="engine-config-editor__issues">
@@ -681,11 +701,27 @@ function AetherConfigFileEditor({
                     ))}
                   </ul>
                 ) : null}
-              </div>
+              </InlineNotice>
             ) : null}
 
             {saveSuccess ? (
-              <div className="notice notice--ok engine-config-editor__saved" role="status">
+              <InlineNotice
+                className="notice notice--ok engine-config-editor__saved"
+                tone="success"
+                onDismiss={() => setSaveSuccess(null)}
+                actions={
+                  saveSuccess.requiresRestart ? (
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      disabled={restartDisabled}
+                      onClick={onRestart}
+                    >
+                      {isExternal ? '重新连接' : '重启引擎'}
+                    </button>
+                  ) : undefined
+                }
+              >
                 <span>
                   {saveSuccess.message}
                   {saveSuccess.requiresRestart
@@ -694,17 +730,7 @@ function AetherConfigFileEditor({
                       : ' 重启引擎后可确保全部配置生效。'
                     : ''}
                 </span>
-                {saveSuccess.requiresRestart ? (
-                  <button
-                    type="button"
-                    className="btn btn--sm"
-                    disabled={restartDisabled}
-                    onClick={onRestart}
-                  >
-                    {isExternal ? '重新连接' : '重启引擎'}
-                  </button>
-                ) : null}
-              </div>
+              </InlineNotice>
             ) : null}
 
             <SettingsDisclosure

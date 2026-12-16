@@ -9,53 +9,26 @@
   color: var(--fg);
   font: 12px/1.5 var(--font-ui);
 }
-.work-progress-panel[data-result-turn-id] { container: work-result / inline-size; }
 .work-progress-panel__section { min-width: 0; padding: var(--space-3); border-radius: var(--radius-lg); background: var(--bg-inset); }
-/* An inline disclosure group needs separation without a floating-card shadow. */
-.work-progress-panel__section--changes { padding: var(--space-2); background: var(--bg-elevated); box-shadow: inset 0 0 0 0.5px var(--border); }
 .work-progress-panel__section--todos {
   padding: 6px 10px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
 }
-.work-progress-panel__todo-toggle { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--control-h); padding: 2px 4px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background var(--duration-fast) var(--ease-out); }
+.work-progress-panel__todo-toggle { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--control-h); padding: 2px 4px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background var(--motion-hover) var(--motion-ease); }
 .work-progress-panel__todo-toggle .work-progress-panel__count { margin-left: auto; }
-.work-progress-panel__todo-toggle[aria-expanded='true'] .work-progress-panel__changes-chevron { transform: rotate(90deg); }
+.work-progress-panel__todo-toggle[aria-expanded='true'] .work-progress-panel__changes-chevron { transform: rotate(90deg); transition-duration: var(--motion-enter); }
 .work-progress-panel__current-todo { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin-top: 4px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border)); border-radius: calc(var(--radius) - 3px); background: var(--bg-elevated); color: var(--fg); font-size: 12px; }
-.work-progress-panel__current-todo > svg { flex: 0 0 auto; }
+.work-progress-panel__current-todo > svg,
+.work-progress-panel__current-todo > .ui-spinner { flex: 0 0 auto; }
 .work-progress-panel__current-todo > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.work-progress-panel__heading,
 .work-progress-panel__title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.work-progress-panel__heading { flex-wrap: wrap; justify-content: space-between; }
 .work-progress-panel__title > svg { color: var(--fg-muted); flex: 0 0 auto; }
-.work-progress-panel__heading h3 { margin: 0; font: inherit; font-weight: 600; }
 .work-progress-panel__title > span:first-child { font-weight: 600; }
-.work-progress-panel__changes { min-width: 0; }
-.work-progress-panel__changes > .work-progress-panel__heading { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1) var(--space-2); }
-.work-progress-panel__heading > .work-progress-panel__changes-toggle { grid-area: 1 / 1; }
-.work-progress-panel__heading > .work-progress-panel__review-summary { grid-area: 1 / 3; }
-.work-progress-panel__heading > .work-change-review--turn { display: contents; }
-.work-progress-panel__heading .work-change-review--turn > .work-change-review__actions { grid-area: 1 / 2; }
-.work-progress-panel__heading .work-change-review--turn > :not(.work-change-review__actions) { grid-column: 1 / -1; }
-.work-progress-panel__heading .work-change-review--turn .work-change-review__actions button { min-height: var(--control-h); background: transparent; box-shadow: none; color: var(--fg-muted); line-height: 16px; white-space: nowrap; }
-.work-progress-panel__heading .work-change-review--turn .work-change-review__actions button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
-.work-progress-panel__changes-toggle { display: flex; align-items: center; flex: 1; gap: var(--space-2); min-width: 0; min-height: calc(var(--control-h) + var(--space-1)); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius); background: transparent; color: inherit; font: inherit; line-height: 18px; text-align: left; cursor: pointer; user-select: none; }
-.work-progress-panel .work-progress-panel__changes-toggle:is(:hover, :active) { background: transparent; }
-.work-progress-panel__changes-toggle .work-progress-panel__title { gap: var(--space-2); overflow: hidden; font-size: 13px; white-space: nowrap; }
-.work-progress-panel__changes-toggle .work-progress-panel__title > span:first-child { flex: 0 0 auto; }
-.work-progress-panel__changes-toggle .work-progress-panel__count { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.work-progress-panel__review-summary { display: inline-flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; min-height: var(--control-h); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius); background: var(--bg-control-subtle); color: var(--fg); font: inherit; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out); }
-.work-progress-panel__review-summary > svg { flex: 0 0 auto; color: var(--fg-muted); }
-.work-progress-panel__changes-chevron { flex: 0 0 auto; color: var(--fg-muted); transition: transform var(--duration-fast) var(--ease-out); }
-.work-progress-panel__changes-toggle > .work-progress-panel__changes-chevron { width: 20px; }
-.work-progress-panel__changes-toggle[aria-expanded='true'] .work-progress-panel__changes-chevron { transform: rotate(90deg); }
-.work-progress-panel__changes-body { min-width: 0; }
+.work-progress-panel__changes-chevron { flex: 0 0 auto; color: var(--fg-muted); transition: transform var(--motion-exit) var(--motion-ease); }
 .work-progress-panel__count { color: var(--fg-muted); font-size: 12px; font-weight: 400; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.work-progress-panel__todos,
-.work-progress-panel__files { list-style: none; padding: 0; margin: var(--space-2) 0 0; }
-.work-progress-panel__files { margin-top: var(--space-1); }
-.work-progress-panel__todos { display: grid; gap: 5px; padding: 4px 0 0; margin-top: var(--space-1); }
+.work-progress-panel__todos { list-style: none; display: grid; gap: 5px; padding: 4px 0 0; margin: var(--space-1) 0 0; }
 /* Author display values override the browser's native hidden rule. */
 .work-progress-panel__todos[hidden] { display: none; }
 .work-progress-panel__todos li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--space-2); min-height: var(--control-h); padding: 6px 10px; border: 1px solid transparent; border-radius: calc(var(--radius) - 3px); }
@@ -63,180 +36,13 @@
 .work-progress-panel__todo-icon { display: flex; align-items: center; min-height: 19px; color: var(--fg-muted); }
 .work-progress-panel__todo-icon--in_progress,
 .work-progress-panel__todo-status--in_progress { color: var(--accent); }
-.work-progress-panel__todo-active-icon { color: var(--accent); animation: todo-active-pulse 2s ease-in-out infinite; }
-@keyframes todo-active-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
 @media (prefers-reduced-motion: reduce) {
-  .work-progress-panel__todo-active-icon { animation: none; }
+  .work-progress-panel button,
+  .work-progress-panel__changes-chevron { transition: none; }
 }
 .work-progress-panel__todo-text { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .work-progress-panel__todo-status { color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
 .work-progress-panel__todo-status--in_progress { padding: 1px 7px; border-radius: var(--radius-pill); background: var(--accent-soft); color: var(--link-fg); font-weight: 500; }
-.work-progress-panel__file { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: calc(var(--control-h) + var(--space-3)); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background var(--duration-fast) var(--ease-out); }
-.work-progress-panel__file > svg { flex: 0 0 auto; }
-.work-progress-panel__file-icon { display: grid; place-items: center; flex: 0 0 20px; height: 20px; color: var(--fg-muted); }
-/* Names and locations share a stable column; receipt metadata must not push a
- * long location sideways into the filename or change the row's height. */
-.work-progress-panel__file-label { display: flex; flex-direction: column; justify-content: center; flex: 1; min-width: 0; overflow: hidden; }
-.work-progress-panel__file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; font-weight: 400; }
-.work-progress-panel__file-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font-size: 11px; line-height: 14px; }
-.work-progress-panel__file-meta { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; flex: 0 0 auto; color: var(--fg-muted); font-size: 11px; line-height: 16px; white-space: nowrap; }
-.work-progress-panel__file-code { font: inherit; }
-.work-progress-panel__file-state,
-.work-progress-panel__file > svg:last-child { flex: 0 0 auto; color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
-.work-progress-panel__file-stats { display: inline-flex; align-items: center; flex: 0 0 auto; gap: var(--space-1); font: 11px/16px var(--font-mono); font-variant-numeric: tabular-nums; }
-.work-progress-panel__file-added { color: var(--git-added); }
-.work-progress-panel__file-removed { color: var(--git-deleted); }
-.work-progress-panel__file-estimate { color: var(--fg-muted); font-family: var(--font-ui); }
-.work-progress-panel__footer,
-.work-progress-panel__sync { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); color: var(--fg-muted); font-size: 12px; }
-.work-progress-panel__sync { margin-top: var(--space-2); padding: 7px var(--space-3); border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border)); border-radius: var(--radius); background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app)); color: var(--fg); }
-.work-progress-panel__sync > span { margin-right: auto; }
-.work-progress-panel__footer { margin: var(--space-1) var(--space-2) 0; padding-top: var(--space-1); border-top: 0.5px solid var(--border); }
-.work-progress-panel__footer button,
-.work-progress-panel__sync button { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--control-h); padding: 2px 6px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg-muted); font: inherit; cursor: pointer; transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out); }
-.work-progress-panel__sync button { height: 27px; min-height: 27px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--bg-elevated); color: var(--fg); font-weight: 500; }
-.work-progress-panel__sync button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-hover); color: var(--fg-strong); }
-.work-progress-panel__footer button { justify-content: space-between; width: 100%; padding: var(--space-1) 0 var(--space-1) calc(20px + var(--space-2)); color: var(--link-fg); text-align: left; }
-.work-progress-panel .work-progress-panel__footer button:is(:hover, :active) { color: var(--link-fg); }
-.work-progress-panel__footer button > svg { flex: 0 0 auto; color: var(--fg-muted); }
 .work-progress-panel button:hover { background: var(--bg-hover); color: var(--fg); }
-.work-progress-panel button:active,
-.work-progress-panel__changes-toggle:active { background: var(--bg-active); }
-.work-progress-panel button:focus-visible,
-.work-progress-panel__changes-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@container work-result (max-width: 360px) {
-  .work-progress-panel__section--changes { padding-inline: var(--space-1); }
-  .work-progress-panel__changes > .work-progress-panel__heading { column-gap: var(--space-1); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .work-progress-panel button,
-  .work-progress-panel__changes-toggle,
-  .work-progress-panel__changes-chevron { transition: none; }
-}
-
-/* A result is one compact disclosure surface. The title opens its complete
-   review; the remaining heading area and leading chevron reveal the files.
-   Scope these rules to result cards so the task-list surface stays independent. */
-.work-progress-panel[data-result-turn-id] > .work-progress-panel__section--changes {
-  padding: 5px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
-  box-shadow: none;
-}
-.work-progress-panel[data-result-turn-id] .work-progress-panel__heading {
-  position: relative;
-  grid-template-columns: 28px minmax(0, 1fr) auto auto;
-  gap: 0 6px;
-  min-height: 34px;
-}
-.work-progress-panel[data-result-turn-id] .work-progress-panel__changes-toggle {
-  grid-area: 1 / 1 / 2 / -1;
-  z-index: 0;
-  justify-content: flex-start;
-  width: 100%;
-  min-height: 34px;
-  padding: 0 7px;
-  border-radius: var(--radius);
-  background: transparent;
-}
-.work-progress-panel[data-result-turn-id] .work-progress-panel__changes-toggle:is(:hover, :active) {
-  background: transparent;
-}
-.work-progress-panel[data-result-turn-id] .work-progress-panel__changes-toggle,
-.work-progress-panel[data-result-turn-id] .work-progress-panel__review-summary { cursor: default; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__changes-toggle > .work-progress-panel__changes-chevron { width: 14px; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__review-summary {
-  grid-area: 1 / 2;
-  z-index: 1;
-  justify-self: start;
-  max-width: 100%;
-  min-width: 0;
-  min-height: 32px;
-  padding: 4px 8px;
-  background: transparent;
-  color: var(--fg);
-}
-.work-progress-panel[data-result-turn-id] .work-progress-panel__review-summary:is(:hover, :active) { background: transparent; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__title { gap: 8px; overflow: hidden; font-size: 12px; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__title > span:first-child { flex: none; font-weight: 600; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__count { overflow: hidden; font-size: 11px; text-overflow: ellipsis; }
-.work-progress-panel[data-result-turn-id] .work-change-review--turn > .work-change-review__actions {
-  grid-area: 1 / 3;
-  z-index: 1;
-  gap: 2px;
-}
-.work-progress-panel[data-result-turn-id] .work-change-review--turn .work-change-review__actions button {
-  min-height: 28px;
-  padding: 4px 6px;
-  font-size: 11px;
-}
-.work-progress-panel[data-result-turn-id] .work-change-review--turn > :not(.work-change-review__actions) {
-  position: relative;
-  z-index: 1;
-  margin-inline: 8px;
-}
-.work-progress-panel[data-result-turn-id] .work-progress-panel__pending {
-  grid-area: 1 / 4;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-elevated);
-  color: var(--fg);
-  font: 12px/1.5 var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.work-progress-panel[data-result-turn-id] .work-progress-panel__pending > svg { flex: none; color: var(--fg-muted); }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__pending:hover { border-color: var(--border-strong); background: var(--bg-hover); color: var(--fg-strong); }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__files { margin: 3px 0 0; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__files > li + li { position: relative; }
-/* Inset separators follow the text column rather than spanning the icon and trailing action. */
-.work-progress-panel[data-result-turn-id] .work-progress-panel__files > li + li::before {
-  content: '';
-  position: absolute;
-  inset-inline: 38px 30px;
-  top: 0;
-  /* Borders snap to device pixels; a filled 1px box blurs on alternating rows at 150% scale. */
-  height: 0;
-  border-top: 1px solid var(--border);
-  pointer-events: none;
-}
-.work-progress-panel[data-result-turn-id] .work-progress-panel__file {
-  gap: 10px;
-  min-height: 48px;
-  padding: 7px 8px;
-  box-sizing: border-box;
-}
-.work-progress-panel[data-result-turn-id] .work-progress-panel__file-icon { flex-basis: 20px; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__file-name { font-size: 12px; line-height: 18px; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__file-path { margin-top: 1px; font-size: 11px; line-height: 16px; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__file-meta { gap: 1px; padding-left: 4px; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__file-code { min-width: 14px; color: var(--fg-muted); font: 11px/16px var(--font-mono); text-align: center; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__file-state { color: var(--fg-muted); font-size: 10px; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__overflow { margin: 2px 0 0; padding: 0; border: 0; }
-.work-progress-panel[data-result-turn-id] .work-progress-panel__overflow button {
-  min-height: 28px;
-  padding: 4px 8px 4px 38px;
-  color: var(--fg-muted);
-  font-size: 11px;
-}
-.work-progress-panel[data-result-turn-id] .work-progress-panel__overflow button:is(:hover, :active) { color: var(--fg); background: var(--bg-hover); }
-.work-progress-panel[data-result-turn-id] button:focus-visible { outline: 2px solid var(--focus-ring-color); outline-offset: -2px; }
-@container work-result (max-width: 360px) {
-  .work-progress-panel[data-result-turn-id] .work-progress-panel__heading { column-gap: 2px; }
-  .work-progress-panel[data-result-turn-id] .work-progress-panel__review-summary { padding-inline: 5px; }
-  .work-progress-panel[data-result-turn-id] .work-progress-panel__title { gap: 5px; }
-  .work-progress-panel[data-result-turn-id] .work-progress-panel__file { gap: 8px; padding-inline: 5px; }
-  .work-progress-panel[data-result-turn-id] .work-progress-panel__files > li + li::before { inset-inline: 33px 25px; }
-  .work-progress-panel[data-result-turn-id] .work-progress-panel__overflow button { padding-left: 33px; }
-}
+.work-progress-panel button:active { background: var(--bg-active); }
+.work-progress-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

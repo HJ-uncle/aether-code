@@ -1,6 +1,7 @@
 import { useMemo, useState, type JSX } from 'react'
 import { MATERIAL_KINDS, type MaterialCard, type MaterialKind } from '@shared/project-material-contract'
 import { Dialog } from '@renderer/ui/Dialog'
+import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { Icon } from '@renderer/ui/icons'
 import { MaterialDetails, type MaterialAddProps } from './MaterialDetails'
 import { MaterialEditor } from './MaterialEditor'
@@ -29,6 +30,7 @@ export function MaterialLibrary({ target, catalogue, page, adding, onClose, ...a
   const contents = catalogue.libraries?.[editor?.library ?? library]
   const sharedScope = catalogue.libraries?.shared.scope
   const scope = contents?.scope, choosing = page.mode === 'pick'
+  const tagErrorNotice = useDismissedValue(catalogue.tagError, scope?.library ?? library)
   const activeCards = contents?.cards ?? EMPTY_CARDS
   const kindCounts = useMemo(() => {
     const counts: Record<MaterialKind, number> = { character: 0, scene: 0, object: 0, product: 0, style: 0, other: 0 }
@@ -144,9 +146,12 @@ export function MaterialLibrary({ target, catalogue, page, adding, onClose, ...a
                   </button>
                 ))}
               </div>
-              {scope.library === 'shared' && catalogue.tagError && <div className="material-error-bar" role="alert">
-                <span className="material-error">{catalogue.tagError}</span>
-                <button type="button" className="btn btn--sm" onClick={catalogue.retry}>重试读取标签</button>
+              {scope.library === 'shared' && tagErrorNotice.visible && <div className="material-error-bar" role="alert">
+                <span className="material-error">{tagErrorNotice.value}</span>
+                <div className="ui-inline-notice__actions">
+                  <button type="button" className="btn btn--sm" onClick={catalogue.retry}>重试读取标签</button>
+                  <DismissButton onDismiss={tagErrorNotice.dismiss} />
+                </div>
               </div>}
               {scope.library === 'shared' && !catalogue.tagError && <div className="material-kind-tabs" role="group" aria-label="素材标签筛选">
                 <button type="button" className={`material-kind-tab${untagged ? ' is-active' : ''}`} aria-pressed={untagged}

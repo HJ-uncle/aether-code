@@ -7,6 +7,7 @@ import type {
   GitCloneProgressPayload,
   GitCloneResult,
   GitCommitInfoResult,
+  GitConflictAuthorsResult,
   GitDiffResult,
   GitDivergenceResult,
   GitFileChange,
@@ -572,6 +573,13 @@ export function createGitClient(target: GitTarget) {
       target.route === 'session'
         ? gitRead<GitUserListResult>(target, 'list-authors')
         : gitLocal(target, (api) => api.listAuthors(target.cwd)),
+    gitConflictAuthors: (path: string, incomingRef?: string): Promise<GitConflictAuthorsResult> =>
+      target.route === 'session'
+        ? gitRead<GitConflictAuthorsResult>(target, 'conflict-authors', {
+            path: gitFilePath(path),
+            ...(incomingRef ? { ref: incomingRef } : {})
+          })
+        : gitLocal(target, (api) => api.conflictAuthors(target.cwd, path, incomingRef)),
     gitSuggestCommitMessage
   }
   return Object.freeze(client)

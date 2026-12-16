@@ -1,24 +1,79 @@
-import type { JSX } from 'react'
-import { sliceHighlightedText, type ConversationSearchHit, type ConversationSearchSnippet } from '@renderer/core/engine/conversation-search-contract'
+import { useMemo, type JSX } from 'react'
+import {
+  resolveConversationSearchCaseSensitive,
+  sliceHighlightedText,
+  type ConversationSearchCaseMode,
+  type ConversationSearchHighlightTarget,
+  type ConversationSearchHit,
+  type ConversationSearchMatchMode,
+  type ConversationSearchRoleFilter,
+  type ConversationSearchSnippet,
+  type ConversationSearchSort,
+  type ConversationSearchTimePreset
+} from '@renderer/core/engine/conversation-search-contract'
 import type { ConversationSearchState } from '@renderer/core/engine/useConversationSearch'
 import { Icon } from '@renderer/ui/icons'
+import { Select, type SelectOption } from '@renderer/ui/Select'
 import type { MessageRevealTarget } from '../sessions/conversation-fork'
 import type { SessionTask } from '../sessions/state'
 
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const MAX_SESSION_FILTER_OPTIONS = 100
 
-function buildRevealTarget(hit: ConversationSearchHit, snippet?: ConversationSearchSnippet): MessageRevealTarget | undefined {
+const TIME_PRESET_OPTIONS: SelectOption[] = [
+  { value: 'all', label: '全部时间' },
+  { value: '24h', label: '近 24 小时' },
+  { value: '7d', label: '近 7 天' },
+  { value: '30d', label: '近 30 天' }
+]
+
+const SORT_OPTIONS: SelectOption[] = [
+  { value: 'recent', label: '最近命中', description: '按会话内最近一次命中的消息时间排序' },
+  { value: 'matches', label: '命中最多', description: '优先显示命中次数最多的会话' },
+  { value: 'relevance', label: '相关性', description: '结合全文索引相关性与命中密度排序' }
+]
+
+const ROLE_OPTIONS: ReadonlyArray<{ value: ConversationSearchRoleFilter; label: string }> = [
+  { value: 'all', label: '全部' },
+  { value: 'user', label: '用户' },
+  { value: 'assistant', label: '助手' }
+]
+
+function isTimePreset(value: string): value is ConversationSearchTimePreset {
+  return value === 'all' || value === '24h' || value === '7d' || value === '30d'
+}
+
+function isSortMode(value: string): value is ConversationSearchSort {
+  return value === 'recent' || value === 'matches' || value === 'relevance'
+}
+
+function buildRevealTarget(
+  hit: ConversationSearchHit,
+  snippet?: ConversationSearchSnippet,
+  highlight?: Omit<ConversationSearchHighlightTarget, 'snippetText'>
+): MessageRevealTarget | undefined {
   const messageId = snippet?.messageId ?? hit.messageId
   const turnId = snippet?.turnId ?? hit.turnId
   const runId = snippet?.runId ?? hit.runId
   const role = snippet?.role ?? hit.role
   if (!messageId && !turnId && !runId) return undefined
+  const trimmedQuery = highlight?.query.trim()
   return {
     ...(messageId ? { messageId } : {}),
     ...(role ? { role } : {}),
     ...(role === 'assistant' && messageId ? { assistantMessageId: messageId } : {}),
     ...(turnId ? { turnId } : {}),
-    ...(runId ? { runId } : {})
+    ...(runId ? { runId } : {}),
+    ...(trimmedQuery
+      ? {
+          highlight: {
+            query: trimmedQuery,
+            matchMode: highlight!.matchMode,
+            caseMode: highlight!.caseMode,
+            ...(snippet?.text ? { snippetText: snippet.text } : {})
+          }
+        }
+      : {})
   }
 }
 
@@ -40,6 +95,18 @@ function HighlightedSnippet({ snippet }: { snippet: ConversationSearchSnippet })
 export function ProjectContentSearchResults({
   query,
   scopeLabel,
+  scopeTasks = [],
+  selectedSessionId = '',
+  onSelectSession,
+  timePreset = 'all',
+  onTimePresetChange,
+  roleFilter = 'all',
+  onRoleFilterChange,
+  sort = 'recent',
+  onSortChange,
+  onResetFilters,
+  matchMode = 'literal',
+  caseMode = 'smart',
   ready,
   state,
   tasksById,
@@ -47,6 +114,18 @@ export function ProjectContentSearchResults({
 }: {
   query: string
   scopeLabel: string
+  scopeTasks?: readonly SessionTask[]
+  selectedSessionId?: string
+  onSelectSession?: (sessionId: string) => void
+  timePreset?: ConversationSearchTimePreset
+  onTimePresetChange?: (preset: ConversationSearchTimePreset) => void
+  roleFilter?: ConversationSearchRoleFilter
+  onRoleFilterChange?: (role: ConversationSearchRoleFilter) => void
+  sort?: ConversationSearchSort
+  onSortChange?: (sort: ConversationSearchSort) => void
+  onResetFilters?: () => void
+  matchMode?: ConversationSearchMatchMode
+  caseMode?: ConversationSearchCaseMode
   ready: boolean
   state: ConversationSearchState
   tasksById: ReadonlyMap<string, SessionTask>
@@ -56,6 +135,45 @@ export function ProjectContentSearchResults({
   const total = state.progress?.totalSessions ?? state.progress?.total ?? 0
   const progressPercent = total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0
   const showScanningEmpty = state.status === 'scanning' && state.hits.length === 0
+  const effectiveCaseSensitive = resolveConversationSearchCaseSensitive(query, matchMode, caseMode)
+  const hasActiveFilter = Boolean(selectedSessionId) || timePreset !== 'all' || roleFilter !== 'all'
+  const showControls = Boolean(onSelectSession || onTimePresetChange || onRoleFilterChange || onSortChange)
+
+  const sessionOptions = useMemo<SelectOption[]>(() => {
+    const items: SelectOption[] = [{ value: '', label: `全部会话 (${scopeTasks.length})` }]
+    const capped = scopeTasks.slice(0, MAX_SESSION_FILTER_OPTIONS)
+    let includesSelected = !selectedSessionId
+    for (const task of capped) {
+      if (task.id === selectedSessionId) includesSelected = true
+      items.push({
+        value: task.id,
+        label: task.title || task.id,
+        ...(task.updatedAt ? { description: dateFormatter.format(task.updatedAt) } : {})
+      })
+    }
+    if (!includesSelected && selectedSessionId) {
+      const selectedTask = scopeTasks.find(task => task.id === selectedSessionId) ?? tasksById.get(selectedSessionId)
+      items.push({
+        value: selectedSessionId,
+        label: selectedTask?.title || selectedSessionId,
+        ...(selectedTask?.updatedAt ? { description: dateFormatter.format(selectedTask.updatedAt) } : {})
+      })
+    }
+    return items
+  }, [scopeTasks, selectedSessionId, tasksById])
+
+  const selectedSessionLabel = selectedSessionId
+    ? (tasksById.get(selectedSessionId)?.title || selectedSessionId)
+    : '全部会话'
+
+  const modeTags = [
+    matchMode === 'regex' ? '正则' : null,
+    caseMode === 'sensitive'
+      ? '区分大小写'
+      : caseMode === 'smart'
+        ? (effectiveCaseSensitive ? '智能大小写（区分）' : '智能大小写')
+        : null
+  ].filter(Boolean)
 
   if (!ready) {
     return <section className="work-content-search" aria-label="对话内容搜索结果">
@@ -75,6 +193,7 @@ export function ProjectContentSearchResults({
           <span>范围：{scopeLabel}</span>
           <span>·</span>
           <span>关键词：“{query}”</span>
+          {modeTags.length > 0 && <><span>·</span><span>{modeTags.join(' / ')}</span></>}
           {state.hits.length > 0 && <><span>·</span><span>命中 {state.hits.length} 个会话</span></>}
           {total > 0 && <><span>·</span><span>已扫描 {scanned}/{total}</span></>}
         </p>
@@ -83,6 +202,65 @@ export function ProjectContentSearchResults({
         停止扫描
       </button>}
     </header>
+
+    {showControls && <div className="work-content-search__toolbar" role="toolbar" aria-label="搜索筛选与排序">
+      <div className="work-content-search__filters">
+        {onSelectSession && scopeTasks.length > 0 && (
+          <Select
+            ariaLabel="按会话筛选"
+            title="按会话筛选"
+            value={selectedSessionId}
+            triggerLabel={selectedSessionLabel}
+            options={sessionOptions}
+            onChange={onSelectSession}
+            width={240}
+            className="work-content-search__select work-content-search__select--session"
+          />
+        )}
+        {onTimePresetChange && (
+          <Select
+            ariaLabel="按时间范围筛选"
+            title="按时间范围筛选"
+            value={timePreset}
+            options={TIME_PRESET_OPTIONS}
+            onChange={value => { if (isTimePreset(value)) onTimePresetChange(value) }}
+            width={140}
+            className="work-content-search__select"
+          />
+        )}
+        {onRoleFilterChange && (
+          <div className="work-content-search__role-group" role="group" aria-label="按角色筛选">
+            {ROLE_OPTIONS.map(option => (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={roleFilter === option.value}
+                onClick={() => onRoleFilterChange(option.value)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        )}
+        {hasActiveFilter && onResetFilters && (
+          <button type="button" className="work-content-search__reset" onClick={onResetFilters}>
+            重置筛选
+          </button>
+        )}
+      </div>
+      {onSortChange && (
+        <Select
+          ariaLabel="结果排序"
+          title="结果排序"
+          value={sort}
+          options={SORT_OPTIONS}
+          onChange={value => { if (isSortMode(value)) onSortChange(value) }}
+          width={210}
+          align="end"
+          className="work-content-search__select work-content-search__sort"
+        />
+      )}
+    </div>}
 
     {(state.truncated || state.timedOut || state.incompleteSessions > 0) && <div className="work-content-search__notice" role="status">
       <Icon name="info" size={14} />
@@ -97,7 +275,7 @@ export function ProjectContentSearchResults({
 
     {state.status === 'error' && state.error && <div className="work-content-search__empty" role="alert">
       <Icon name="warning" size={28} />
-      <strong>搜索失败</strong>
+      <strong>{state.validationError ? '正则表达式无效' : '搜索失败'}</strong>
       <p>{state.error}</p>
     </div>}
 
@@ -116,7 +294,14 @@ export function ProjectContentSearchResults({
     {state.status === 'done' && state.hits.length === 0 && <div className="work-content-search__empty" role="status">
       <Icon name="search" size={28} />
       <strong>未找到匹配的对话内容</strong>
-      <p>在「{scopeLabel}」中没有找到包含“{query}”的历史消息，试试其他关键词或切换项目范围。</p>
+      <p>
+        {hasActiveFilter
+          ? `当前筛选条件下在「${scopeLabel}」中没有找到包含“${query}”的历史消息，可放宽筛选条件或更换关键词。`
+          : `在「${scopeLabel}」中没有找到包含“${query}”的历史消息，试试其他关键词或切换项目范围。`}
+      </p>
+      {hasActiveFilter && onResetFilters && (
+        <button type="button" className="btn btn--ghost" onClick={onResetFilters}>重置筛选</button>
+      )}
     </div>}
 
     {state.hits.length > 0 && <div className="work-content-search__scroll">
@@ -127,22 +312,22 @@ export function ProjectContentSearchResults({
           const matchCount = hit.totalMatches ?? hit.snippets.length
           const badge = completenessLabel(hit.completeness)
           const firstSnippet = hit.snippets[0]
-          const updatedAt = task?.updatedAt ?? hit.timestamp ?? firstSnippet?.createdAt
+          const matchedAt = hit.latestMatchedAt ?? firstSnippet?.createdAt ?? task?.updatedAt ?? hit.timestamp
           return <li key={`${hit.sessionId}:${hitIndex}`} className="work-content-search__group">
             <button type="button" className="work-content-search__group-header"
-              onClick={() => onOpenTask(hit.sessionId, buildRevealTarget(hit, firstSnippet))}>
+              onClick={() => onOpenTask(hit.sessionId, buildRevealTarget(hit, firstSnippet, { query, matchMode, caseMode }))}>
               <Icon name="chat" size={15} />
               <span className="work-content-search__group-title">{title}</span>
               {badge && <span className="work-content-search__badge">{badge}</span>}
               <span className="work-content-search__count">{matchCount} 处{hit.moreHitsInSession ? '+' : ''}</span>
-              {updatedAt ? <time dateTime={new Date(updatedAt).toISOString()}>{dateFormatter.format(updatedAt)}</time> : null}
+              {matchedAt ? <time dateTime={new Date(matchedAt).toISOString()}>{dateFormatter.format(matchedAt)}</time> : null}
             </button>
             <ul className="work-content-search__snippets">
               {hit.snippets.map((snippet, snippetIndex) => {
                 const role = snippet.role ?? hit.role ?? 'assistant'
                 return <li key={`${snippet.messageId ?? snippetIndex}`}>
                   <button type="button" className="work-content-search__snippet"
-                    onClick={() => onOpenTask(hit.sessionId, buildRevealTarget(hit, snippet))}>
+                    onClick={() => onOpenTask(hit.sessionId, buildRevealTarget(hit, snippet, { query, matchMode, caseMode }))}>
                     <span className="work-content-search__role" data-role={role}>
                       {role === 'user' ? '用户' : '助手'}
                     </span>

@@ -11,6 +11,7 @@ import type { BrowserBoundsInput, BrowserTabState, BrowserViewport } from '@shar
 import type { BrowserConnectionState } from '@shared/browser-api'
 import { localBrowserInput } from '@shared/browser-local-file'
 import { Icon, type IconName } from '@renderer/ui/icons'
+import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { ActionMenu } from '@renderer/ui/ActionMenu'
@@ -330,6 +331,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
   const tab = tabId !== undefined ? state.tabs.find(item => item.tabId === tabId) : state.tabs.find((item) => item.tabId === state.activeTabId) ?? state.tabs[0]
   const localPreview = !!tab?.localFile && tab.localFile.kind !== 'html'
   const pluginPreview = Boolean(tab?.pluginPage)
+  const bannerError = useDismissedValue(tab?.error || state.error, tab?.tabId ?? null)
   const [address, setAddress] = useState('')
   const addressRef = useRef<HTMLInputElement>(null)
   const [inspector, setInspector] = useState<Inspector>(null)
@@ -700,16 +702,17 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           ]}
         />
       </form>
-      {tab?.error || state.error ? (
+      {bannerError.visible ? (
         <div className="browser-error" role="alert">
           <Icon name="alert-circle" size={16} />
-          <div>
+          <div className="browser-error__body">
             <span>页面未能打开</span>
-            <details><summary>查看详情</summary><span>{tab?.error || state.error}</span></details>
+            <details><summary>查看详情</summary><span>{bannerError.value}</span></details>
           </div>
           <button type="button" className="btn" onClick={() => run('reload')}>
             重试
           </button>
+          <DismissButton onDismiss={bannerError.dismiss} />
         </div>
       ) : null}
       {/* 同级网页和调试面板必须使用不同 key，避免更新时残留旧网页容器。 */}

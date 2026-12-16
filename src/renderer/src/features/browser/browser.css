@@ -373,16 +373,30 @@
 }
 .browser-error {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   background: var(--danger-soft);
   color: var(--danger-fg);
   font-size: 12px;
 }
+.browser-error > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.browser-error__body {
+  flex: 1;
+  min-width: 0;
+}
 .browser-error span {
   flex: 1;
   overflow-wrap: anywhere;
+}
+.browser-error .btn {
+  flex: none;
+}
+.browser-error .ui-notice-close {
+  margin: 0;
 }
 .browser-inspector {
   flex: 0 0 190px;

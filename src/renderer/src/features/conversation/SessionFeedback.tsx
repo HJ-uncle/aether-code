@@ -195,7 +195,7 @@ export function SessionRunStatus({
       title={!runningTool ? detail : undefined}
     >
       <span className="work-run-status__indicator" aria-hidden="true">
-        {waiting || dockedPending ? <Icon name={waitingIcon} size={14} /> : <Spinner size={13} />}
+        {waiting || dockedPending ? <Icon name={waitingIcon} size={14} /> : <Spinner size={13} variant="bars" />}
       </span>
       <div className="work-run-status__body" data-feedback-sweep={sweep}>
         {namePrefix ? <strong className="work-run-status__name" title={namePrefix}>{namePrefix}</strong> : null}

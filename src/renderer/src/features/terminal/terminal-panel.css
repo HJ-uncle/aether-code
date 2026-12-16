@@ -35,7 +35,8 @@
 .work-terminal-panel__error, .work-terminal-panel__notice { flex: 0 0 auto; margin: 0; padding: var(--space-2) var(--space-3); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
 .work-terminal-panel__error { display: flex; align-items: center; gap: var(--space-2); max-height: 100px; overflow: auto; color: var(--danger); }
 .work-terminal-panel__error > span { flex: 1; min-width: 0; }
-.work-terminal-panel__error > button { flex: 0 0 auto; min-height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius); background: var(--bg-hover); color: var(--fg); cursor: pointer; }
+.work-terminal-panel__error > button:not(.ui-notice-close) { flex: 0 0 auto; min-height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius); background: var(--bg-hover); color: var(--fg); cursor: pointer; }
+.work-terminal-panel__error > .ui-notice-close { margin: 0; }
 .work-terminal-panel__notice { color: var(--fg-muted); }
 .work-terminal-panel__latest { position: absolute; right: var(--space-3); bottom: var(--space-3); display: inline-flex; align-items: center; gap: var(--space-1); min-height: 28px; padding: 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--fg); box-shadow: var(--shadow-control); cursor: pointer; }
 .work-terminal-panel__latest:hover { background: var(--bg-hover); }
@@ -51,7 +52,7 @@
 .work-terminal-panel__info dd { margin: 0; overflow-wrap: anywhere; }
 .work-terminal-panel__info code { font: 11px/1.6 var(--font-mono); white-space: pre-wrap; }
 /* Portal metadata follows the same movement-only behavior as the Work reader. */
-:root .work-terminal-panel [data-motion-state], :root .work-terminal-panel__info[data-motion-state] { opacity: 1; transition-property: translate, grid-template-rows; }
+:root .work-terminal-panel [data-motion-state], :root .work-terminal-panel__info[data-motion-state] { opacity: 1; transition-property: translate; }
 @container (max-width: 560px) {
   .work-terminal-panel__jobs { grid-template-columns: minmax(0, 1fr); grid-template-rows: clamp(84px, 24%, 124px) minmax(0, 1fr); }
   .work-terminal-panel__list { border-right: 0; border-bottom: 1px solid var(--border); }

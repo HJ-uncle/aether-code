@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
 import type { AccountState, FamilyChild, FamilyIdentity, FamilyOverview } from '@shared/account'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { SettingsDisclosure, SettingsGroup } from '../settings/SettingsGroup'
 import { ManagedChildLoginDialog } from './ChildPasswordForms'
@@ -72,8 +73,8 @@ export function AccountFamilySettings({ scope, blocked, canReturn, passwordAvail
       <div className="account-family-toolbar"><span role="status">{loading ? '正在读取子账号…' : family ? `已使用 ${family.used} / ${family.limit} 个名额` : '子账号名额'}</span>
         <button type="button" className="btn account-icon-button" aria-label="刷新子账号" title="刷新子账号" disabled={blocked || loading} onClick={() => void refresh()}><Icon name="restart" size={15}/></button>
       </div>
-      {error ? <p className="account-message account-message--error" role="alert">{error}</p> : null}
-      {notice ? <p className="account-message account-message--success" role="status">{notice}</p> : null}
+      {error ? <InlineNotice className="account-message account-message--error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
+      {notice ? <InlineNotice className="account-message account-message--success" tone="success" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
       {family?.children.map(child => <SettingsDisclosure key={child.id} className="account-family-member" layout="row" title={child.name} description={child.status === 'active' ? '可用' : '已停用'}>
         <div className="account-row-actions">
           {passwordAvailable && child.status === 'active' ? <button type="button" className="btn" disabled={blocked || loading} onClick={() => run('manage-login', async () => { setLoginFor(child); return null })}>设置登录</button> : null}

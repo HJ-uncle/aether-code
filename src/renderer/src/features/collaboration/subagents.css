@@ -55,7 +55,6 @@
 .work-subagents__back > svg { transform: rotate(180deg); }
 .work-subagents__info { flex: 0 0 auto; }
 .work-subagents__info-panel { font: 12px/18px var(--font-ui); color: var(--fg); }
-.work-subagents__info-panel .collaboration-inspector { margin-top: 12px; padding: 8px 0 0; border-top: 1px solid var(--border); border-bottom: 0; }
 .work-subagents__facts { display: grid; gap: 10px; margin: 0; }
 .work-subagents__facts > div { display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 12px; }
 .work-subagents__facts dt { color: var(--fg-muted); }
@@ -121,7 +120,8 @@
 .work-subagents__empty > svg { color: var(--fg-muted); }
 .work-subagents__empty h4 { margin: 0; font-size: 14px; font-weight: 500; line-height: 20px; }
 .work-subagents__empty p { max-width: 34em; line-height: 20px; }
-.work-subagents__error { padding: 8px 16px; color: var(--danger-fg) !important; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.work-subagents__error { display: flex; align-items: flex-start; gap: 8px; padding: 8px 16px; color: var(--danger-fg) !important; font-size: 12px; line-height: 18px; }
+.work-subagents__error > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .work-subagents__live { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--fg-muted); font-size: 12px; line-height: 18px; }
 .work-subagents > .work-subagents__live { flex: 0 0 auto; margin: 8px 16px; }
 /* Spinner is also a span; only the status text may fill the remaining row. */
@@ -173,7 +173,8 @@
 .work-subagents__attachment-chips > span { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 6px; background: var(--bg-hover); border-radius: var(--radius-sm); color: var(--fg-muted); font-size: 11px; overflow-wrap: anywhere; }
 .work-subagents__attachment-chips button { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; height: 22px; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; }
 .work-subagents__attachment-chips button:hover:not(:disabled) { color: var(--fg); background: var(--bg-editor); }
-.work-subagents__followup-notice { color: var(--fg-muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.work-subagents__followup-notice { display: flex; align-items: flex-start; gap: 8px; margin: 0; color: var(--fg-muted); font-size: 12px; line-height: 18px; }
+.work-subagents__followup-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .work-subagents__retry-original { align-self: flex-start; min-height: 30px; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--fg); background: var(--bg-editor); font: inherit; font-size: 12px; }
 .work-subagents__retry-original:hover:not(:disabled) { background: var(--bg-hover); }
 .work-subagents__composer textarea:read-only { color: var(--fg-muted); }
@@ -216,15 +217,10 @@
   .work-subagents__composer-actions { flex: 0 0 auto; }
 }
 /* Detail surfaces slide without fading, including shared motion primitives. */
-:root .work-subagents--detail [data-motion-state],
+:root .work-subagents--detail [data-motion-state]:not(.ui-motion-collapse),
 :root .work-subagents__info-panel[data-motion-state] { opacity: 1; transition-property: translate; }
-:root .work-subagents--detail .ui-motion-collapse { transition-property: grid-template-rows, translate; }
 :root .work-subagents--detail .work-subagents__composer { opacity: 1; transition-property: translate, display; }
 @starting-style { :root .work-subagents--detail .work-subagents__composer { opacity: 1; } }
-@supports (interpolate-size: allow-keywords) {
-  :root .work-subagents--detail details::details-content,
-  :root .work-subagents__info-panel details::details-content { opacity: 1; transition-property: block-size, translate, content-visibility; }
-}
 @media (prefers-reduced-motion: reduce) {
   .work-subagents__row, .work-subagents__followup-toggle > svg { transition: none; }
 }

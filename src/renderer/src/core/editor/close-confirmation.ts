@@ -15,6 +15,18 @@ export interface CloseConfirmationHost {
   error: (message: string) => void
 }
 
+export const UNSAVED_FILE_SUMMARY_LIMIT = 5
+
+export function formatUnsavedFileSummary(
+  names: readonly string[],
+  maxVisible = UNSAVED_FILE_SUMMARY_LIMIT
+): { visible: string[]; extraCount: number; summary: string } {
+  const visible = names.slice(0, maxVisible)
+  const extraCount = Math.max(0, names.length - maxVisible)
+  const summary = extraCount > 0 ? `${visible.join('、')} 等 ${names.length} 个文件` : visible.join('、')
+  return { visible, extraCount, summary }
+}
+
 function dirty(document: ClosableDocument): boolean {
   return !document.isBinary && document.content !== document.savedContent
 }
@@ -34,10 +46,10 @@ export async function confirmDocumentClose(
 
   let saved = false
   let saveRequest: Promise<boolean> | undefined
-  const names = unsaved.map((document) => `「${document.name}」`).join('、')
+  const { summary } = formatUnsavedFileSummary(unsaved.map((document) => `「${document.name}」`))
   const approved = await host.confirm({
     title: unsaved.length === 1 ? '关闭未保存的文件' : `关闭 ${unsaved.length} 个未保存的文件`,
-    body: `${names}有未保存的修改。`,
+    body: `${summary}有未保存的修改。`,
     confirmText: '不保存并关闭',
     danger: true,
     tertiary: {

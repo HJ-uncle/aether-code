@@ -9,6 +9,7 @@ import type { ConversationLink } from '../shared/conversation-link'
 import { SESSION_QUEUE_IPC, type SessionNextTurnApi, type SessionQueueInvokeResult } from '../shared/session-next-turn-api'
 import type { GraphicsSnapshot } from '../shared/graphics'
 import { PLUGIN_UI_IPC, type PluginUiApi } from '../shared/plugin-ui'
+import { INLINE_PREVIEW_IPC, type InlinePreviewApi } from '../shared/inline-preview'
 import { PLUGIN_HOST_IPC, type PluginHostApi } from '../shared/plugin-host'
 import { BROWSER_IPC, type BrowserApi, type BrowserConnectionState } from '../shared/browser-api'
 import type { BrowserEvent } from '../shared/browser'
@@ -83,6 +84,7 @@ import type {
   GitCloneProgressPayload,
   GitCloneResult,
   GitCommitInfoResult,
+  GitConflictAuthorsResult,
   GitDiffResult,
   GitDivergenceResult,
   GitFileHistoryResult,
@@ -203,6 +205,10 @@ const api = {
     release: url => ipcRenderer.invoke(PLUGIN_UI_IPC.release, url),
     download: (url, input) => ipcRenderer.invoke(PLUGIN_UI_IPC.download, url, input)
   } satisfies PluginUiApi,
+  inlinePreview: {
+    create: html => ipcRenderer.invoke(INLINE_PREVIEW_IPC.create, html),
+    release: url => ipcRenderer.invoke(INLINE_PREVIEW_IPC.release, url)
+  } satisfies InlinePreviewApi,
   office: { renderPage: (input: OfficePageRenderInput): Promise<OfficePageRenderResult> => ipcRenderer.invoke(OFFICE_RENDER_IPC, input) },
   system: {
     getOpenWithApps: (): Promise<OpenWithApp[]> => ipcRenderer.invoke(IPC.invoke.systemGetOpenWithApps),
@@ -589,7 +595,9 @@ const api = {
       ipcRenderer.invoke(IPC.invoke.gitBlame, cwd, path),
     getUserName: (cwd: string): Promise<GitUserResult> => ipcRenderer.invoke(IPC.invoke.gitUserName, cwd),
     listAuthors: (cwd: string): Promise<GitUserListResult> =>
-      ipcRenderer.invoke(IPC.invoke.gitListAuthors, cwd)
+      ipcRenderer.invoke(IPC.invoke.gitListAuthors, cwd),
+    conflictAuthors: (cwd: string, path: string, incomingRef?: string): Promise<GitConflictAuthorsResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitConflictAuthors, cwd, path, incomingRef)
   },
 
   /** 全局搜索：git 仓库用 git grep，其余退回文件遍历 */

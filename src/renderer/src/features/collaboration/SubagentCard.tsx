@@ -67,7 +67,7 @@ export function SubagentCard({ tool, fileContext, active = true }: {
     </div> })
   const duration = compact && timing.durationMs !== undefined ? formatSubagentElapsed(timing.durationMs) : timing.durationText
   const heading = <>{compact ? <>
-    <span className="work-subagent-card__icon" aria-hidden="true">{running ? <Spinner size={13} /> : <Icon name={sessionSubagentIcon(current)} size={13} />}</span>
+    <span className="work-subagent-card__icon" aria-hidden="true"><Icon name={sessionSubagentIcon(current)} size={13} /></span>
     <span className="work-subagent-card__action">{role ? `${role}任务` : '协作任务'}</span>
   </> : null}<span className="work-subagent-card__identity">
     <span className="work-subagent-card__name">{name}</span>
@@ -77,7 +77,7 @@ export function SubagentCard({ tool, fileContext, active = true }: {
     <span className={`work-subagent-card__status${failed ? ' work-subagent-card__status--failed' : ''}`}>
       {running && !compact ? <Spinner size={12} /> : null}{status}{canNavigate ? <Icon name="chevron-right" size={12} /> : null}
     </span></>
-  return <section className={`work-subagent-card${compact ? ' work-subagent-card--compact' : ''}`} data-run-id={run?.runId ?? reference?.identity.runId} data-status={run?.status ?? tool.state}>
+  return <section className={`work-subagent-card${compact ? ' work-subagent-card--compact' : ''}`} data-run-id={run?.runId ?? reference?.identity.runId} data-status={run?.status ?? tool.state} data-running={running ? 'true' : undefined}>
     {canNavigate ? <button {...(compact ? triggerProps : {})} type="button" className="work-subagent-card__open" aria-label={`${name}，${role ? `${role}，` : ''}${status}，查看子代理详情`}
       aria-description={timing.summary}
       onClick={() => requestSessionSubagent({ source: getEngineSource(), sessionId: fileContext.sessionId,

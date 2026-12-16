@@ -3,6 +3,7 @@ import { getEngineSource } from '@renderer/core/engine/source'
 import { canSetAllPluginPermissions, grantedPluginPermissions, hasPreviousPluginPermissions, listPluginCapabilities, requestedPluginPermissions, revokePluginPermissions, setAllPluginPermissions, setPluginPermission, type PluginCapability, type PluginPermissionRecord } from '@renderer/core/engine/plugin-permissions'
 import type { PluginRecord } from '@renderer/core/engine/plugins'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Toggle } from '../settings/SettingsGroup'
 import { PluginAgentTools } from './PluginAgentTools'
 import './plugin-permissions.css'
@@ -60,8 +61,8 @@ export function PluginPermissions({ plugins, disabled = false, onUpdated, onBusy
     plugin => setPluginPermission(plugin, capability.id, enabled), `已${enabled ? '允许' : '关闭'}「${capability.title}」。`)
   return <section className="plugin-permissions" aria-label={plugins.length > 1 ? '批量插件权限' : '插件权限'} aria-busy={loading || busy}>
     <header className="plugin-permissions__heading"><div><h2>{plugins.length > 1 ? '所选插件的权限' : '平台权限'}</h2><p>仅调整插件已声明的权限。修改立即保存。</p></div><div className="plugin-permissions__toolbar" role="group" aria-label="权限操作"><button type="button" className="btn btn--ghost" aria-label="开启全部权限" disabled={unavailable || !enableTargets.length} onClick={() => update(enableTargets, plugin => setAllPluginPermissions(plugin, true, capabilities), '已开启全部可用的已声明权限。')}>全部开启</button><button type="button" className="btn btn--ghost" aria-label="关闭全部权限" disabled={unavailable || !disableTargets.length} onClick={() => update(disableTargets, plugin => setAllPluginPermissions(plugin, false, capabilities), '已关闭全部权限并撤销旧版授权。')}>全部关闭</button><button type="button" className="btn btn--icon btn--ghost" aria-label="刷新权限目录" title="刷新权限目录" disabled={loading || busy || disabled} onClick={() => { void load() }}><Icon name="refresh" size={16} /></button></div></header>
-    {error ? <p className="plugin-permissions__feedback is-error" role="alert">{error}</p> : null}
-    {notice ? <p className="plugin-permissions__feedback" role="status">{notice}</p> : null}
+    {error ? <InlineNotice className="plugin-permissions__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
+    {notice ? <InlineNotice className="plugin-permissions__feedback" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
     {plugins.length === 1 ? <p className="plugin-permissions__version">管理草稿 r{plugins[0].revision}{plugins[0].publishedRevision ? ` · 已发布 r${plugins[0].publishedRevision}${plugins[0].enabled ? ' · 已启用' : ' · 已停用'}` : ' · 尚未发布'}</p> : null}
     {previous.length ? <div className="plugin-permissions__previous"><p>{plugins.length === 1 ? `现有授权属于 r${(previous[0] as PluginPermissionRecord).permissionRevision}。为当前草稿授权将替换旧版授权。` : `${previous.length} 个插件保留旧版授权。为草稿授权将替换对应的旧版授权。`}</p><button type="button" className="btn btn--ghost" disabled={unavailable} onClick={() => update(previous, revokePluginPermissions, '已撤销旧版本授权。')}>撤销旧版本授权</button></div> : null}
     {loading ? <p className="plugin-permissions__empty" role="status">正在读取权限…</p> : !loaded ? null : !plugins.length ? <p className="plugin-permissions__empty">选择插件后可批量调整权限。</p> : !requested.size ? <p className="plugin-permissions__empty">{plugins.length > 1 ? '所选插件均未申请平台权限。' : '此插件未申请平台权限。'}</p> : <ul className="plugin-permissions__list">

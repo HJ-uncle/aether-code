@@ -3,7 +3,9 @@ import { Icon } from '@renderer/ui/icons'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
 import { Dialog } from '@renderer/ui/Dialog'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { toast } from '@renderer/core/toast'
 import { useApp } from '@renderer/core/app-context'
 import { useMemoryPreferences } from '@renderer/core/engine/memory-store'
 import { Toggle } from './SettingsGroup'
@@ -54,7 +56,6 @@ function MemorySettingsContent({ source }: { source: number }): JSX.Element {
   const [loading, setLoading] = useState(false)
   const [reading, setReading] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const requestSeq = useRef(0)
   const contextSeq = useRef(0)
   const detailSeq = useRef(0)
@@ -92,7 +93,7 @@ function MemorySettingsContent({ source }: { source: number }): JSX.Element {
   useEffect(() => { mounted.current = true; void listMemorySessions().then(value => { if (isCurrent()) setSessions(value) }).catch(() => undefined); return () => { mounted.current = false; requestSeq.current++ } }, [isCurrent])
   useEffect(() => { if (scope === 'global' || activeSession) void refresh(1) }, [activeSession, refresh, scope])
 
-  const resetContext = (): void => { contextSeq.current++; detailSeq.current++; requestSeq.current++; setRecords([]); setPagination(value => ({ ...value, current: 1, total: 0, totalPages: 1 })); setEditing(null); setDetail(null); setBusy(false); setLoading(false); setReading(false); setError(''); setNotice('') }
+  const resetContext = (): void => { contextSeq.current++; detailSeq.current++; requestSeq.current++; setRecords([]); setPagination(value => ({ ...value, current: 1, total: 0, totalPages: 1 })); setEditing(null); setDetail(null); setBusy(false); setLoading(false); setReading(false); setError('') }
   const closeEditor = (): void => { detailSeq.current++; setReading(false); setEditing(null); setDetail(null); setError('') }
   const changeScope = (next: MemoryRecordScope): void => { if (next === scope) return; resetContext(); setKeyword(''); setType(''); setScope(next); if (next === 'global') { setSessionId(''); setSessionInput('') } }
   const beginCreate = (): void => { detailSeq.current++; setReading(false); setEditing({ id: '', scope, sessionId: activeSession, type: 'fact', summary: '' }); setDetail(null); setForm({ summary: '', type: 'fact', detail: '', importance: 0.5, tags: [] }); setTagsText(''); setError('') }
@@ -113,9 +114,9 @@ function MemorySettingsContent({ source }: { source: number }): JSX.Element {
   const save = async (): Promise<void> => {
     if (!form.summary.trim() || busy || !isCurrent()) return
     const contextAtStart = contextSeq.current; const scopeAtStart = scope; const sessionAtStart = activeSession
-    setBusy(true); setError(''); setNotice('')
+    setBusy(true); setError('')
     const payload = { ...form, summary: form.summary.trim(), detail: form.detail?.trim() || null, tags: tagsText.split(',').map(tag => tag.trim()).filter(Boolean) }
-    try { if (editing?.id) await updateMemoryRecord(editing.id, scopeAtStart, sessionAtStart, payload); else await createMemoryRecord(scopeAtStart, sessionAtStart, payload); if (!isCurrent() || contextSeq.current !== contextAtStart) return; setEditing(null); setDetail(null); setNotice(editing?.id ? '记忆已更新' : '记忆已创建'); await refresh(1) }
+    try { if (editing?.id) await updateMemoryRecord(editing.id, scopeAtStart, sessionAtStart, payload); else await createMemoryRecord(scopeAtStart, sessionAtStart, payload); if (!isCurrent() || contextSeq.current !== contextAtStart) return; setEditing(null); setDetail(null); toast.success(editing?.id ? '记忆已更新' : '记忆已创建'); await refresh(1) }
     catch (reason: unknown) { if (isCurrent() && contextSeq.current === contextAtStart) setError(reason instanceof Error ? reason.message : String(reason)) } finally { if (isCurrent() && contextSeq.current === contextAtStart) setBusy(false) }
   }
   const remove = async (record: MemoryRecord): Promise<void> => {
@@ -123,7 +124,7 @@ function MemorySettingsContent({ source }: { source: number }): JSX.Element {
     if (busy || !(await confirmDialog({ title: '删除记忆？', body: `将删除“${record.summary}”，此操作不可撤销。`, confirmText: '删除记忆', danger: true }))) return
     if (!isCurrent() || contextSeq.current !== contextAtStart) return
     setBusy(true); setError('')
-    try { await deleteMemoryRecord(record.id, scopeAtStart, sessionAtStart); if (!isCurrent() || contextSeq.current !== contextAtStart) return; if (detail?.id === record.id) setDetail(null); setNotice('记忆已删除'); await refresh(pagination.current) }
+    try { await deleteMemoryRecord(record.id, scopeAtStart, sessionAtStart); if (!isCurrent() || contextSeq.current !== contextAtStart) return; if (detail?.id === record.id) setDetail(null); toast.success('记忆已删除'); await refresh(pagination.current) }
     catch (reason: unknown) { if (isCurrent() && contextSeq.current === contextAtStart) setError(reason instanceof Error ? reason.message : String(reason)) } finally { if (isCurrent() && contextSeq.current === contextAtStart) setBusy(false) }
   }
 
@@ -180,8 +181,7 @@ function MemorySettingsContent({ source }: { source: number }): JSX.Element {
           onKeyDown={event => { if (event.key === 'Enter') void refresh(1) }} placeholder="搜索记忆" aria-label="搜索记忆" /></div>
         <Select value={type} onChange={value => { const match = TYPES.find(item => item.value === value); setType(match?.value ?? '') }} ariaLabel="按类型筛选" options={[{ value: '', label: '全部类型' }, ...TYPES]} />
       </div>
-      {!editing && !detail && error ? <p className="resource-feedback is-error" role="alert">{error}</p> : null}
-      {notice ? <p className="resource-feedback is-success" role="status">{notice}</p> : null}
+      {!editing && !detail && error ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
       {reading ? <p className="resource-feedback" role="status">正在读取记忆详情…</p> : null}
       <div className="resource-list" role="list" aria-label="记忆列表" aria-busy={loading}>
         {scope === 'session' && !activeSession ? <ResourceSettingsEmpty icon="chat-outline" title="选择一个会话" description="从已有会话中选择，或输入会话 ID。" />

@@ -4,6 +4,7 @@ import { useApp } from '@renderer/core/app-context'
 import { engineConnectionKey, getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
 import { useWorkspace } from '@renderer/core/workspace/workspace-store'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { SettingsContent, SettingsGroup } from './SettingsGroup'
 import './settings-pages.css'
 
@@ -238,11 +239,27 @@ function CodeGraphProjectSettings({ projectRoot, sessionId }: { projectRoot: str
               ) : null}
             </dl>
           )}
-          {loadError ? <div className="settings-view__error">{loadError}</div> : null}
+          {loadError ? (
+            <InlineNotice
+              className="settings-view__error"
+              tone="error"
+              onDismiss={() => setLoadError(null)}
+            >
+              {loadError}
+            </InlineNotice>
+          ) : null}
           {run?.phase === 'failed' && run.error ? (
             <div className="settings-view__error">{run.error.slice(0, 120)}</div>
           ) : null}
-          {actionError ? <div className="settings-view__error">{actionError}</div> : null}
+          {actionError ? (
+            <InlineNotice
+              className="settings-view__error"
+              tone="error"
+              onDismiss={() => setActionError(null)}
+            >
+              {actionError}
+            </InlineNotice>
+          ) : null}
         </SettingsContent>
       </SettingsGroup>
 

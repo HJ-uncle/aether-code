@@ -16,6 +16,23 @@
 .work-file-change-row__removed { color: var(--git-deleted); }
 .work-file-change-row__estimate { color: var(--fg-muted); font: 10px var(--font-ui); }
 .work-file-change-row__hover-stats { margin-top: 6px; color: var(--fg-muted); font-size: 11px; white-space: pre-wrap; }
+.work-file-change-row[data-tool-state='running'] .work-file-change-row__icon { color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @supports (background-clip: text) {
+    .work-file-change-row[data-tool-state='running'] .work-file-change-row__action {
+      --ui-text-sweep-width: 4.5em;
+      background-color: var(--fg-muted);
+      background-image: linear-gradient(110deg, transparent 12%, var(--fg-strong) 50%, transparent 88%);
+      background-size: var(--ui-text-sweep-width) 100%;
+      background-repeat: no-repeat;
+      background-position: calc(0px - var(--ui-text-sweep-width)) center;
+      background-clip: text;
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      animation: ui-text-sweep 2s linear infinite;
+    }
+  }
+}
 .work-file-change-row[data-tool-state='error'] .work-file-change-row__state,
 .work-file-change-row[data-tool-state='error'] .work-file-change-row__icon,
 .work-file-change-row[data-tool-state='interrupted'] .work-file-change-row__state,

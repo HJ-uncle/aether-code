@@ -2,7 +2,6 @@ import { memo, useMemo, type JSX } from 'react'
 import type { EngineFileChange } from '@shared/ipc'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { Icon } from '@renderer/ui/icons'
-import { Spinner } from '@renderer/ui/ui-primitives'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { DIFF_APPROXIMATION_HINT } from '../conversation/shared/diff'
 import { FileGlyph } from '../explorer/FileGlyph'
@@ -32,8 +31,7 @@ export const FileChangeRow = memo(function FileChangeRow({ change, state, onOpen
   return <><button {...triggerProps} type="button" className="work-file-change-row" data-change-id={change.id} data-tool-state={state}
     aria-label={`查看${action} ${path} · ${stateLabels[state]}`}
     disabled={!onOpenChange} onClick={() => onOpenChange?.(change)}>
-    <span className="work-file-change-row__icon" aria-hidden="true">{state === 'running' ? <Spinner size={14} />
-      : failure ? <Icon name="alert-circle" size={14} /> : state === 'waiting' ? <Icon name="clock-outline" size={14} />
+    <span className="work-file-change-row__icon" aria-hidden="true">{failure ? <Icon name="alert-circle" size={14} /> : state === 'waiting' ? <Icon name="clock-outline" size={14} />
         : state === 'cancelled' ? <Icon name="stop" size={14} /> : state === 'unknown' ? <Icon name="info" size={14} /> : <FileGlyph name={path} size={15} />}</span>
     <span className="work-file-change-row__action">{action}</span>
     <span className="work-file-change-row__name">{name}</span>

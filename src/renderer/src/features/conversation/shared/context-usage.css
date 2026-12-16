@@ -64,6 +64,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
+  left: 0;
   width: 35%;
   border-radius: inherit;
   background: var(--accent);
@@ -72,12 +73,12 @@
 
 .ctx-card__bar--compacting[data-reduced-motion='true']::after {
   animation: none;
-  left: 32.5%;
+  transform: translateX(93%);
 }
 
 @keyframes context-compaction-progress {
-  from { left: -35%; }
-  to { left: 100%; }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(290%); }
 }
 
 .ctx-card__bar-fill {

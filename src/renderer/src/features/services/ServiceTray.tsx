@@ -5,6 +5,7 @@ import { commandJobInvocation } from '../../core/engine/command-job-state'
 import { getEngineSource, subscribeEngineSource } from '../../core/engine/source'
 import { ContextMenu, type ContextMenuItem } from '../../ui/ContextMenu'
 import { Icon } from '../../ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Popover } from '../../ui/Popover'
 import { Spinner } from '../../ui/ui-primitives'
 import { getExtensionContext, useExtensionMenuItems, useExtensionServices } from '../extensions'
@@ -334,7 +335,7 @@ function ScopedServiceTray({ sessionId, jobs, active = true, variant = 'activity
             {canStop(selected) ? <button type="button" className="service-tray__stop" disabled={Boolean(pending)} onClick={() => { void runAction(selected.id, 'stop') }}><Icon name="stop" size={12} />{pending?.id === selected.id && pending.action === 'stop' ? '正在停止…' : '停止'}</button> : null}
           </div>
         </div>}
-        {error ? <p className="service-tray__error" role="alert">{error}</p> : null}
+        {error ? <InlineNotice className="service-tray__error" role="alert" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
       </section>
       {menu && menuItem ? <ContextMenu key={menu.revision} x={menu.x} y={menu.y} anchor={menu.anchor} items={menuItems} onClose={() => setMenu(current => current?.revision === menu.revision ? null : current)} /> : null}
     </Popover>

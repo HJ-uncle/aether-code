@@ -4,6 +4,7 @@
 .work-session-artifacts button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .work-session-artifacts__control-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .work-session-artifacts__toolbar { flex: 0 1 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto var(--control-h); align-items: center; gap: var(--space-1) var(--space-2); min-height: 44px; max-height: 35%; overflow: auto; padding: var(--space-2) var(--space-3); box-sizing: border-box; border-bottom: 1px solid var(--border); background: var(--bg-surface); }
+.work-session-artifacts__toolbar > .work-change-review--turn { grid-column: 1 / -1; }
 .work-session-artifacts__controls { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .work-session-artifacts__turn, .work-session-artifacts .select, .work-session-artifacts .popover__trigger { min-width: 0; }
 .work-session-artifacts__turn { flex: 0 1 auto; max-width: 360px; }
@@ -21,7 +22,7 @@
 .work-session-artifacts__search input { width: 100%; box-sizing: border-box; min-width: 0; height: var(--control-h); padding: 0 var(--space-2) 0 28px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-input); color: var(--fg); }
 .work-session-artifacts__search > svg { position: absolute; left: var(--space-2); color: var(--fg-muted); pointer-events: none; }
 .work-session-artifacts__search input::placeholder { color: var(--fg-muted); }
-.work-session-artifacts__refresh, .work-session-artifacts__back, .work-session-artifacts__file-header button, .work-session-artifacts__error > button { display: inline-flex; align-items: center; justify-content: center; width: var(--control-h); height: var(--control-h); flex: 0 0 auto; border: 0; border-radius: var(--radius); padding: 0; background: transparent; color: var(--fg-muted); cursor: pointer; transition: background var(--duration-fast) var(--ease-out); }
+.work-session-artifacts__refresh, .work-session-artifacts__back, .work-session-artifacts__file-header button, .work-session-artifacts__error > button:not(.ui-notice-close) { display: inline-flex; align-items: center; justify-content: center; width: var(--control-h); height: var(--control-h); flex: 0 0 auto; border: 0; border-radius: var(--radius); padding: 0; background: transparent; color: var(--fg-muted); cursor: pointer; transition: background var(--duration-fast) var(--ease-out); }
 .work-session-artifacts__refresh { grid-column: 3; grid-row: 1; }
 .work-session-artifacts__refresh:hover:not(:disabled), .work-session-artifacts__back:hover, .work-session-artifacts__file-header button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
 .work-session-artifacts__header { display: flex; align-items: center; justify-content: flex-start; gap: var(--space-2); flex: 0 0 auto; min-height: 22px; padding-inline: var(--space-1); color: var(--fg-muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -33,8 +34,7 @@
 .work-session-artifacts__batch > .work-change-review { display: contents; }
 .work-session-artifacts__batch .work-change-review__actions { grid-column: 2; grid-row: 1; flex-wrap: nowrap; }
 .work-session-artifacts__batch .change-revert-report,
-.work-session-artifacts__batch .work-change-review__error,
-.work-session-artifacts__batch .work-change-review__notice { grid-column: 1 / -1; margin: 0 0 var(--space-1); }
+.work-session-artifacts__batch .work-change-review__error { grid-column: 1 / -1; margin: 0 0 var(--space-1); }
 .work-session-artifacts .work-change-review__actions { min-height: var(--control-h); gap: var(--space-2); }
 .work-session-artifacts .work-change-review__count { margin-left: auto; margin-right: 0; font-size: 11px; white-space: nowrap; }
 .work-session-artifacts .work-change-review__actions button { min-height: var(--control-h); padding: 0 var(--space-2); border-radius: var(--radius); box-shadow: none; background: transparent; color: var(--fg-muted); }
@@ -81,8 +81,7 @@
 .work-session-artifacts__version-status { color: var(--fg-muted); font-size: 11px; white-space: nowrap; }
 .work-session-artifacts__scope > .work-change-review { display: contents; }
 .work-session-artifacts__scope .work-change-review__actions { grid-column: 3; grid-row: 1; flex-wrap: nowrap; gap: 0; }
-.work-session-artifacts__scope .work-change-review__error,
-.work-session-artifacts__scope .work-change-review__notice { grid-column: 1 / -1; }
+.work-session-artifacts__scope .work-change-review__error { grid-column: 1 / -1; }
 .work-session-artifacts__scope .work-change-review__icon { justify-content: center; width: var(--control-h); height: var(--control-h); padding: 0; }
 .work-session-artifacts__scope .work-change-review__icon--keep > svg { color: var(--git-added); }
 .work-session-artifacts__scope .work-change-review__icon--revert > svg { color: var(--danger-fg); }
@@ -94,6 +93,8 @@
 .work-session-artifacts__diff .diff-card__body { border: 0; }
 .work-session-artifacts__preview { flex: 1; min-height: 0; min-width: 0; overflow: hidden; border-top: 1px solid var(--border); }
 .work-session-artifacts__error { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); color: var(--danger); border-bottom: 1px solid var(--border); }
+.work-session-artifacts__error > span { flex: 1; min-width: 0; }
+.work-session-artifacts__error > .ui-notice-close { margin-left: 0; }
 .work-session-artifacts__error details { width: 100%; overflow-wrap: anywhere; }
 .work-session-artifacts__error summary { cursor: pointer; }
 .work-session-artifacts__empty { margin: 0; padding: var(--space-4); color: var(--fg-muted); }
@@ -109,8 +110,7 @@
 /* Local readers and their portal menus use movement without fading. */
 :root .work-session-artifacts [data-motion-state],
 :root .work-session-artifacts__popover[data-motion-state],
-:root .work-change-review__menu-panel[data-motion-state] { opacity: 1; transition-property: translate, grid-template-rows; }
-.work-session-artifacts details::details-content { opacity: 1; transition-property: block-size, translate, content-visibility; }
+:root .work-change-review__menu-panel[data-motion-state] { opacity: 1; transition-property: translate; }
 /* Compact secondary controls before the file identity loses its reading space. */
 @container artifact-detail (max-width: 540px) {
   .work-session-artifacts__view-select .select__trigger-icon { display: block; }

@@ -18,7 +18,7 @@ export function TaskStatus({ task, ready }: { task: Pick<SessionTask, 'status' |
     <span className={`work-status work-status--${disconnected ? 'interrupted' : status}`}
       title={disconnected ? '连接中断，等待恢复确认' : undefined}>
       {disconnected ? <Icon name="alert-circle" size={12} /> : status === 'running' ? (
-        <Spinner size={12} />
+        <Spinner size={12} variant="pulse" />
       ) : (
         <Icon name={status === 'done' ? 'check' : status === 'error' || status === 'interrupted'
           ? 'alert-circle' : waiting?.icon ?? 'circle'} size={12} />

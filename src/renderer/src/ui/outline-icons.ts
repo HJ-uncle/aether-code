@@ -122,6 +122,7 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   'delete-outline': trash,
   'checkbox-multiple-marked-outline': 'M7 3h14v14M3 7h14v14H3V7Zm3 7 3 3 5-6',
   'folder-outline': folder,
+  'folder-open-outline': 'M5 19a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.6.8l1.2 1.6a2 2 0 0 0 1.6.8H19a2 2 0 0 1 2 2v1M5 19h12.6a2 2 0 0 0 1.9-1.5l1.8-6.4A1.5 1.5 0 0 0 19.9 9H7.4a2 2 0 0 0-1.9 1.5L3.6 17A1.5 1.5 0 0 0 5 19Z',
   'tag-outline': `M3 3h8l10 10-8 8L3 11V3Z${circle(7, 7, 1)}`,
   minus: 'M5 12h14',
   'chevron-double-down': 'm6 6 6 6 6-6M6 12l6 6 6-6',
@@ -149,4 +150,5 @@ export const OUTLINE_ICON_PATHS: Readonly<Record<Exclude<IconName, 'vscode'>, st
   'alert-circle': `${circle(12, 12, 9)}M12 7v6m0 4h.01`,
   sun: `${circle(12, 12, 4)}M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41`,
   moon: 'M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11Z',
+  code: 'm8 8-4 4 4 4m8-8 4 4-4 4m-2-10-4 12',
 }

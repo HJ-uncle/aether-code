@@ -202,6 +202,7 @@ export const IPC = {
     gitBlame: 'git:blame',
     gitUserName: 'git:user-name',
     gitListAuthors: 'git:list-authors',
+    gitConflictAuthors: 'git:conflict-authors',
     /** 全局搜索（git grep 优先，非仓库退回文件遍历） */
     searchQuery: 'search:query',
     /** 全局替换（按搜索条件对命中文件批量替换） */

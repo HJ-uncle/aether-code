@@ -2,6 +2,7 @@ import { getWorkspaceState } from '@renderer/core/workspace/workspace-store'
 import { commandInvocation } from '@renderer/core/engine/tool-feedback'
 import { batchFileSummary } from './tool-file-args'
 import { subagentWaitSummary } from './subagent-wait-summary'
+import { historySearchArgsSummary } from './history-search-summary'
 export { toolDisplayName } from '@renderer/core/engine/tool-labels'
 
 /**
@@ -51,6 +52,7 @@ export function toolPathArg(argsJson: string): string | null {
  */
 export function toolParamSummary(argsJson: string, toolName?: string): string {
   if (toolName === 'subagent_wait' || toolName === 'subagent_cancel') return subagentWaitSummary(argsJson)
+  if (toolName === 'search_history') return historySearchArgsSummary(argsJson)
   if (!argsJson) return ''
   const command = commandInvocation(argsJson)
   if (command) return condense(command)

@@ -158,7 +158,7 @@ export function GitCommitHoverCard({
             {commit.author}
           </span>
           <span className="git-hovercard__meta-item" title={fullDate(commit.date)}>
-            <Icon name="restart" size={16} />
+            <Icon name="clock-outline" size={16} />
             {relativeTime(commit.date)}
           </span>
           <button

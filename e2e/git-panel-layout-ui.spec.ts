@@ -17,8 +17,10 @@ const workspace = '/remote/git-layout', epoch = 'git-layout-binding', title = 'G
 const now = Date.now(), errors: string[] = [], actions: Record<string, unknown>[] = [], reads: string[] = []
 let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', hasChanges = true, noRepository = false
 let statusOverride: GitStatusResult | undefined
+let commitShowOverride: Record<string, GitLogEntry> | undefined
 const initAction = { sessionId, cwd: '.', expectedRoot: workspace, bindingEpoch: epoch, op: 'init' }
-let expectInit = false, statusGate: Promise<void> | undefined, releaseStatus: (() => void) | undefined
+let expectInit = false, allowStage = false, statusGate: Promise<void> | undefined, releaseStatus: (() => void) | undefined
+let failPullError = '', leaseGate: Promise<void> | undefined, releaseLease: (() => void) | undefined
 let manyChanges = false, complexHistory = false, paginationGate: Promise<void> | undefined, releasePagination: (() => void) | undefined
 const files: GitFileChange[] = [
   { path: 'src/已暂存的工作区布局.tsx', changeType: 'modified', staged: true, stagedChange: 'modified', unstagedChange: null,
@@ -66,6 +68,12 @@ const server = createServer((request, response) => { void (async () => {
       noRepository = false
       response.end(envelope({ success: true })); return
     }
+    if (failPullError && request.method === 'POST' && input.op === 'pull') {
+      response.end(envelope({ success: false, error: failPullError, executionDisposition: 'started' })); return
+    }
+    if (allowStage && request.method === 'POST' && input.op === 'stage') {
+      response.end(envelope({ success: true })); return
+    }
     throw new Error(`Layout navigation or cancelled confirmation submitted a Git write: ${JSON.stringify(input)}`)
   }
   if (path.startsWith('/api/v1/git/')) {
@@ -81,6 +89,7 @@ const server = createServer((request, response) => { void (async () => {
       response.end(envelope(empty)); return
     }
     if (op === 'status' && statusGate) await statusGate
+    if (op === 'lease' && leaseGate) await leaseGate
     if (op === 'log' && Number(url.searchParams.get('skip') ?? 0) > 0 && paginationGate) await paginationGate
     const history = complexHistory ? complexCommits : commits
     const data = op === 'binding' ? { root: workspace, epoch, contractVersion: 2, mutationRequiresBinding: true }
@@ -99,7 +108,7 @@ const server = createServer((request, response) => { void (async () => {
       : op === 'list-tags' ? { success: true, tags: [] }
       : op === 'stash-show-files' ? { success: true, content: `${files[0].path}\n${files[1].path}` }
       : op === 'stash-show' ? { success: true, content: 'diff --git a/layout.ts b/layout.ts\n+fixture layout' }
-      : op === 'commit-show' ? { success: true, commit: history.find(commit => commit.hash === url.searchParams.get('hash')) }
+      : op === 'commit-show' ? { success: true, commit: commitShowOverride?.[url.searchParams.get('hash') ?? ''] ?? history.find(commit => commit.hash === url.searchParams.get('hash')) }
       : op === 'diff' ? { success: true, diff: { path: url.searchParams.get('path'), changeType: 'modified', binary: false,
         oldContent: 'export const layout = "before"\n', newContent: 'export const layout = "after"\n', hunks: [] } }
       : undefined
@@ -939,5 +948,279 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await confirmation.getByRole('button', { name: '取消', exact: true }).click()
     await expect(confirmation).toHaveCount(0)
     await expect(panel().locator('.git-panel__stash-row')).toHaveCount(4)
+  })
+
+  test('仓库操作失败提示卡支持右上角关闭、操作中禁用并随新失败再次出现', async () => {
+    const pullBtn = panel().getByRole('button', { name: '拉取 (git pull)', exact: true })
+    const noticeCard = panel().getByRole('region', { name: 'Git 操作状态', exact: true })
+    const closeBtn = noticeCard.getByRole('button', { name: '关闭提示', exact: true })
+    const errorBar = panel().locator('.notice.notice--error')
+    try {
+      failPullError = 'Your local changes would be overwritten by merge'
+      await pullBtn.click()
+      await expect(noticeCard).toBeVisible()
+      await expect(noticeCard).toContainText('拉取未完成')
+      await expect(noticeCard).toContainText(failPullError)
+      // 仓库操作失败卡片已承接错误时，上方红色错误条不再重复显示同一条失败文案
+      await expect(errorBar).toHaveCount(0)
+      await expect(closeBtn).toBeEnabled()
+
+      // 核对进行中时禁用关闭按钮，避免中途关闭丢失状态反馈
+      leaseGate = new Promise<void>(resolve => { releaseLease = resolve })
+      await noticeCard.getByRole('button', { name: '重新核对', exact: true }).click()
+      await expect(closeBtn).toBeDisabled()
+      releaseLease?.(); leaseGate = undefined; releaseLease = undefined
+      await expect(closeBtn).toBeEnabled()
+
+      // 点击关闭后，提示卡与上方重复红色错误通知一并收起
+      await closeBtn.click()
+      await expect(noticeCard).toHaveCount(0)
+      await expect(errorBar).toHaveCount(0)
+
+      // 再次触发新的仓库操作失败时，提示卡自动重新出现
+      failPullError = 'Merge with strategy ort failed'
+      await pullBtn.click()
+      await expect(noticeCard).toBeVisible()
+      await expect(noticeCard).toContainText(failPullError)
+      await closeBtn.click()
+      await expect(noticeCard).toHaveCount(0)
+      await expect(errorBar).toHaveCount(0)
+    } finally {
+      releaseLease?.(); leaseGate = undefined; releaseLease = undefined
+      failPullError = ''
+      actions.length = 0
+    }
+  })
+
+  test('变更树压缩单子目录、显示缩进参考线、支持折叠，并在大变更集下虚拟化渲染', async () => {
+    const deepChanges: GitFileChange[] = [
+      {
+        path: 'apps/desktop/src/main/hub/__tests__/window.test.ts',
+        changeType: 'modified', staged: false, stagedChange: null, unstagedChange: 'modified',
+        binary: false, additions: 2, deletions: 1, unstagedAdditions: 2, unstagedDeletions: 1
+      },
+      {
+        path: 'apps/desktop/src/main/hub/channels/window.ts',
+        changeType: 'modified', staged: false, stagedChange: null, unstagedChange: 'modified',
+        binary: false, additions: 4, deletions: 0, unstagedAdditions: 4, unstagedDeletions: 0
+      },
+      ...Array.from({ length: 120 }, (_, index) => ({
+        path: `packages/pkg-${String(index + 1).padStart(3, '0')}/src/index.ts`,
+        changeType: 'modified' as const, staged: false, stagedChange: null, unstagedChange: 'modified' as const,
+        binary: false, additions: 1, deletions: 0, unstagedAdditions: 1, unstagedDeletions: 0
+      }))
+    ]
+    const content = panel().locator('.git-panel__content')
+    try {
+      statusOverride = { success: true, isRepo: true, files: deepChanges }
+      await setExpanded('提交历史', false)
+      await setExpanded('存储', false)
+      await panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true }).click()
+      await expect(group('更改').locator('.git-panel__count')).toHaveText('122')
+      await setExpanded('更改', true)
+      await settle()
+      await content.evaluate(element => { element.scrollTop = 0 })
+
+      const tree = panel().getByRole('tree', { name: '更改目录树', exact: true })
+      const virtualList = tree.locator('.git-virtual-list')
+      await expect(virtualList).toHaveAttribute('data-virtualized', 'true')
+
+      // 单子目录链合并为一行，且嵌套节点展示缩进参考线
+      const compactDir = tree.locator('[role="treeitem"][data-path="apps/desktop/src/main/hub"]')
+      await expect(compactDir).toBeVisible()
+      await expect(compactDir.locator('.tree-row__name')).toHaveText('apps/desktop/src/main/hub')
+      await expect(tree.locator('[role="treeitem"][data-path="apps"]')).toHaveCount(0)
+
+      const nestedFile = tree.locator('[role="treeitem"][data-path="apps/desktop/src/main/hub/__tests__/window.test.ts"]')
+      await expect(nestedFile).toBeVisible()
+      await expect(nestedFile.locator('.explorer__indent')).toHaveCount(2)
+
+      // 大变更集下仅渲染视口附近的行，而不是 240+ 个节点全部挂载
+      const renderedCount = await tree.locator('[role="treeitem"]').count()
+      expect(renderedCount).toBeGreaterThan(0)
+      expect(renderedCount).toBeLessThan(80)
+
+      // 折叠压缩目录会隐藏其后代，再次点击恢复展开
+      await compactDir.click()
+      await expect(compactDir).toHaveAttribute('aria-expanded', 'false')
+      await expect(nestedFile).toHaveCount(0)
+      await compactDir.click()
+      await expect(compactDir).toHaveAttribute('aria-expanded', 'true')
+      await expect(nestedFile).toBeVisible()
+
+      // 滚动到底部可按需渲染末尾虚拟项
+      await content.evaluate(element => { element.scrollTop = element.scrollHeight })
+      await expect(tree.locator('[role="treeitem"][data-path="packages/pkg-120/src/index.ts"]')).toBeVisible()
+    } finally {
+      statusOverride = undefined
+      await panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true }).click()
+      await content.evaluate(element => { element.scrollTop = 0 })
+    }
+  })
+
+  test('大提交的展开文件树与提交详情弹窗均启用虚拟化，且保留折叠态与缩进参考线', async () => {
+    const targetCommit = commits[2]
+    const largeCommitFiles = [
+      { code: 'A', path: 'apps/desktop/src/main/hub/__tests__/window.test.ts' },
+      { code: 'M', path: 'apps/desktop/src/main/hub/channels/window.ts' },
+      ...Array.from({ length: 148 }, (_, index) => ({
+        code: 'M',
+        path: `packages/pkg-${String(index + 1).padStart(3, '0')}/src/index.ts`
+      }))
+    ]
+    const content = panel().locator('.git-panel__content')
+    try {
+      commitShowOverride = { [targetCommit.hash]: { ...targetCommit, fileChanges: largeCommitFiles } }
+      await setExpanded('暂存的更改', false)
+      await setExpanded('更改', false)
+      await setExpanded('存储', false)
+      await setExpanded('提交历史', true)
+      await settle()
+
+      const commitRow = panel().locator('.git-panel__commit-row').filter({
+        has: page.getByText(targetCommit.subject, { exact: true })
+      })
+      await expect(commitRow).toBeVisible()
+      await commitRow.click()
+
+      const commitTree = panel().getByRole('tree', { name: '提交文件', exact: true })
+      await expect(commitTree.locator('.git-virtual-list')).toHaveAttribute('data-virtualized', 'true')
+
+      // 验证压缩目录、缩进参考线与视口窗口裁剪
+      const compactDir = commitTree.locator('[role="treeitem"][data-path="apps/desktop/src/main/hub"]')
+      await expect(compactDir).toBeVisible()
+      await expect(compactDir.locator('.tree-row__name')).toHaveText('apps/desktop/src/main/hub')
+      const nestedFile = commitTree.locator('[role="treeitem"][data-path="apps/desktop/src/main/hub/__tests__/window.test.ts"]')
+      await expect(nestedFile).toBeVisible()
+      await expect(nestedFile.locator('.explorer__indent')).toHaveCount(2)
+
+      const renderedTreeRows = await commitTree.locator('[role="treeitem"]').count()
+      expect(renderedTreeRows).toBeGreaterThan(0)
+      expect(renderedTreeRows).toBeLessThan(80)
+
+      // 折叠目录后滚到末尾再滚回顶部，目录折叠态仍保留
+      await compactDir.click()
+      await expect(compactDir).toHaveAttribute('aria-expanded', 'false')
+      await expect(nestedFile).toHaveCount(0)
+
+      await commitTree.evaluate(element => {
+        const scroll = element.closest('.git-panel__content')!
+        scroll.scrollTop += element.getBoundingClientRect().bottom - scroll.getBoundingClientRect().bottom
+      })
+      await expect(commitTree.locator('[role="treeitem"][data-path="packages/pkg-148/src/index.ts"]')).toBeVisible()
+
+      await content.evaluate(element => { element.scrollTop = 0 })
+      await expect(compactDir).toHaveAttribute('aria-expanded', 'false')
+      await expect(nestedFile).toHaveCount(0)
+
+      // 打开提交详情弹窗：验证独立滚动虚拟窗口（阈值 80）
+      await commitRow.click({ button: 'right' })
+      await page.getByRole('menuitem', { name: '查看提交详情', exact: true }).click()
+
+      const dialog = page.locator('.git-commitdlg')
+      await expect(dialog).toBeVisible()
+      const dialogList = dialog.locator('.git-commitdlg__files-list')
+      await expect(dialogList).toHaveAttribute('data-virtualized', 'true')
+
+      const renderedDialogFiles = await dialogList.locator('.git-commitdlg__file').count()
+      expect(renderedDialogFiles).toBeGreaterThan(0)
+      expect(renderedDialogFiles).toBeLessThan(60)
+
+      await dialogList.evaluate(element => { element.scrollTop = element.scrollHeight })
+      await expect(dialogList.getByRole('button', { name: '查看 packages/pkg-148/src/index.ts 的变更', exact: true })).toBeVisible()
+
+      await dialog.locator('.modal__close').click()
+      await expect(dialog).toHaveCount(0)
+    } finally {
+      commitShowOverride = undefined
+      await content.evaluate(element => { element.scrollTop = 0 })
+    }
+  })
+
+  test('合并更改（冲突）组在树视图下压缩单子目录、显示缩进参考线、保留专属标记已解决操作与折叠态并虚拟化', async () => {
+    const conflictFiles: GitFileChange[] = [
+      {
+        path: 'apps/desktop/src/main/merge/__tests__/conflict.test.ts',
+        changeType: 'modified', staged: false, stagedChange: null, unstagedChange: 'modified', conflict: true,
+        binary: false, additions: 0, deletions: 0
+      },
+      {
+        path: 'apps/desktop/src/main/merge/core/resolver.ts',
+        changeType: 'modified', staged: false, stagedChange: null, unstagedChange: 'modified', conflict: true,
+        binary: false, additions: 0, deletions: 0
+      },
+      ...Array.from({ length: 120 }, (_, index) => ({
+        path: `packages/conflict-${String(index + 1).padStart(3, '0')}/src/index.ts`,
+        changeType: 'modified' as const, staged: false, stagedChange: null, unstagedChange: 'modified' as const, conflict: true,
+        binary: false, additions: 0, deletions: 0
+      }))
+    ]
+    const content = panel().locator('.git-panel__content')
+    actions.length = 0
+    try {
+      allowStage = true
+      statusOverride = { success: true, isRepo: true, files: conflictFiles, mergeMessage: 'Merge branch feature/tree-conflicts' }
+      await setExpanded('提交历史', false)
+      await setExpanded('存储', false)
+      await panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true }).click()
+      await expect(group('合并更改').locator('.git-panel__count')).toHaveText('122')
+      await setExpanded('合并更改', true)
+      await settle()
+      await content.evaluate(element => { element.scrollTop = 0 })
+
+      const conflictTree = panel().getByRole('tree', { name: '合并更改目录树', exact: true })
+      await expect(conflictTree.locator('.git-virtual-list')).toHaveAttribute('data-virtualized', 'true')
+
+      // 验证单子目录压缩与缩进参考线
+      const compactDir = conflictTree.locator('[role="treeitem"][data-path="apps/desktop/src/main/merge"]')
+      await expect(compactDir).toBeVisible()
+      await expect(compactDir.locator('.tree-row__name')).toHaveText('apps/desktop/src/main/merge')
+      await expect(conflictTree.locator('[role="treeitem"][data-path="apps"]')).toHaveCount(0)
+
+      const nestedFile = conflictTree.locator('[role="treeitem"][data-path="apps/desktop/src/main/merge/__tests__/conflict.test.ts"]')
+      await expect(nestedFile).toBeVisible()
+      await expect(nestedFile.locator('.explorer__indent')).toHaveCount(2)
+
+      // 验证冲突行专属「标记为已解决」常驻按钮，且无「放弃更改」按钮
+      const resolveBtn = nestedFile.getByRole('button', { name: '标记为已解决（暂存该文件）', exact: true })
+      await expect(resolveBtn).toBeVisible()
+      await expect(nestedFile.getByRole('button', { name: '放弃更改', exact: true })).toHaveCount(0)
+      const resolveBox = await resolveBtn.boundingBox()
+      expect(resolveBox?.width ?? 0).toBeGreaterThanOrEqual(20)
+
+      // 验证超过阈值后仅挂载视口窗口，不渲染全部 240+ 节点
+      const renderedCount = await conflictTree.locator('[role="treeitem"]').count()
+      expect(renderedCount).toBeGreaterThan(0)
+      expect(renderedCount).toBeLessThan(80)
+
+      // 折叠目录后滚到底部再滚回顶部，目录折叠状态保持
+      await compactDir.click()
+      await expect(compactDir).toHaveAttribute('aria-expanded', 'false')
+      await expect(nestedFile).toHaveCount(0)
+
+      await conflictTree.evaluate(element => {
+        const scroll = element.closest('.git-panel__content')!
+        scroll.scrollTop += element.getBoundingClientRect().bottom - scroll.getBoundingClientRect().bottom
+      })
+      await expect(conflictTree.locator('[role="treeitem"][data-path="packages/conflict-120/src/index.ts"]')).toBeVisible()
+
+      await content.evaluate(element => { element.scrollTop = 0 })
+      await expect(compactDir).toHaveAttribute('aria-expanded', 'false')
+      await expect(nestedFile).toHaveCount(0)
+
+      // 重新展开后点击「标记为已解决」，验证发出 stage 动作
+      await compactDir.click()
+      await expect(nestedFile).toBeVisible()
+      await nestedFile.getByRole('button', { name: '标记为已解决（暂存该文件）', exact: true }).click()
+      await expect.poll(() =>
+        actions.some(item => item.op === 'stage' && item.path === 'apps/desktop/src/main/merge/__tests__/conflict.test.ts')
+      ).toBe(true)
+    } finally {
+      allowStage = false
+      statusOverride = undefined
+      actions.length = 0
+      await panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true }).click()
+      await content.evaluate(element => { element.scrollTop = 0 })
+    }
   })
 })

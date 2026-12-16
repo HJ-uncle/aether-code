@@ -9,7 +9,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
 import type { RootRun } from '../src/shared/root-run'
 import type { FinalResult, FinalResultItem } from '../src/shared/final-result'
-import type { ChatSsePayload } from '../src/shared/ipc'
+import type { ChatSsePayload, EngineFileChange } from '../src/shared/ipc'
 import type { EngineHistoryRow } from '../src/renderer/src/core/engine/chat-history'
 import { engineStorageKey } from '../src/renderer/src/core/engine/source'
 
@@ -26,6 +26,9 @@ const assetReads: Array<{ sessionId: string; runId: string; assetId: string }> =
 let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', generation = 0
 let pending: { response: ServerResponse; run: RootRun; sequence: number } | undefined
 let original: FinalResult
+let changeReads = 0
+const ledger: EngineFileChange[] = []
+const revertRequests: Record<string, unknown>[] = []
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 const latest = (id: string): RootRun | undefined => runs.get(id)?.at(-1)
@@ -66,6 +69,7 @@ function closePending(): void {
 }
 async function reset(): Promise<void> {
   closePending(); generation++; histories.clear(); runs.clear(); assets.clear(); admissions.clear()
+  ledger.length = 0; revertRequests.length = 0
   const first = runFor(task, 1)
   original = await delivery(first, [['工作汇报.pdf', 'FIRST_REPORT_CONTENT'], ['项目梳理.pdf', 'SECOND_REPORT_CONTENT']])
   append(first, '生成工作汇报与项目梳理', original)
@@ -95,6 +99,7 @@ async function finish(files: Array<[string, string]> | null): Promise<FinalResul
 
 const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, sessionId = url.searchParams.get('sessionId') ?? ''
+  if (path === '/api/v1/changes' && request.method === 'GET') changeReads++
   response.setHeader('content-type', 'application/json')
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
   let raw = ''; for await (const chunk of request) raw += chunk.toString()
@@ -145,6 +150,21 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/utility/chat' && request.method === 'POST') { response.end(envelope({ text: '[]' })); return }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
+  }
+  if (path === '/api/v1/changes' && request.method === 'GET') {
+    response.end(envelope(ledger.filter(change => change.sessionId === sessionId &&
+      (!url.searchParams.has('status') || change.status === url.searchParams.get('status'))))); return
+  }
+  if (path === '/api/v1/changes/revert-batch' && request.method === 'POST') {
+    revertRequests.push(input)
+    const ids: unknown[] = Array.isArray(input.ids) ? input.ids : []
+    const results = ledger.filter(change => change.sessionId === input.sessionId && ids.includes(change.id)).map(change => {
+      if (change.status === 'kept') return { id: change.id, path: change.path, status: 'conflict' }
+      change.status = 'reverted'
+      return { id: change.id, path: change.path, status: 'reverted' }
+    })
+    const conflicts = results.filter(item => item.status === 'conflict').length
+    response.end(envelope({ results, total: ids.length, reverted: results.length - conflicts, conflicts, unavailable: 0, failed: 0 })); return
   }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
@@ -244,6 +264,74 @@ test.describe.serial('Work 成果保留', () => {
         rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       }
     }
+  })
+
+  test('会话顶栏可以收起和重新打开成果，保留更多工作区入口', async () => {
+    const heading = work().locator('.work-task-heading__actions')
+    const entry = heading.getByRole('button', { name: /^成果/ })
+    const badge = entry.locator('.work-task-heading__artifact-count')
+    await expect(heading.getByRole('button', { name: '更多工作区' })).toBeVisible()
+    await expect(entry).toHaveAttribute('aria-expanded', 'true')
+    await expect(badge).toHaveCount(0)
+    await entry.click()
+    await expect(entry).toHaveAttribute('aria-expanded', 'false')
+    await expect(workspace()).toBeHidden()
+
+    const readsBefore = changeReads
+    const runId = await begin('生成一处待确认改动')
+    const stream = pending!
+    const toolId = `${runId}-write`
+    const change = { id: `${toolId}-change`, sessionId: task, path: `${workspaceRoot}/note.txt`,
+      kind: 'write' as const, status: 'pending' as const, createdAt: Date.now(), oldContent: null, newContent: 'draft' }
+    frame(stream, { toolStart: { id: toolId, name: 'write_file', args: { path: change.path } } })
+    frame(stream, { toolEnd: { id: toolId, name: 'write_file', output: '已写入', success: true, metadata: { change, changes: [change] } } })
+    // A streamed receipt updates the collapsed header without opening the ledger.
+    await expect(badge).toHaveText('1')
+    await expect(workspace()).toBeHidden()
+    expect(changeReads).toBe(readsBefore)
+    await finish(null)
+    await entry.click()
+    await expect(entry).toHaveAttribute('aria-expanded', 'true')
+    await expect(workspace()).toBeVisible()
+  })
+
+  test('整轮撤回只提交所选轮次并在右侧统一显示结果', async () => {
+    const [older, selected] = runs.get(task)!
+    const makeChange = (run: RootRun, name: string, status: EngineFileChange['status']): EngineFileChange => ({
+      id: `${run.runId}-${name}`, sessionId: task, turnId: run.turnId, runId: run.runId,
+      path: `${workspaceRoot}/${name}.txt`, kind: 'write', status, createdAt: run.createdAt,
+      oldContent: null, newContent: name, isNew: true, truncated: false
+    })
+    const other = makeChange(older, 'other', 'pending')
+    const visible = makeChange(selected, 'visible', 'pending')
+    const kept = makeChange(selected, 'kept', 'kept')
+    ledger.push(other, visible, kept)
+    await workspace().getByRole('button', { name: '文件改动', exact: true }).click()
+    const panel = workspace().getByRole('region', { name: '本会话成果与改动' })
+    const action = panel.getByRole('button', { name: '撤回本轮成果', exact: true })
+    await expect(action).toHaveCount(0)
+    await expect(panel.getByRole('button', { name: '批量改动操作' })).toBeEnabled()
+    await panel.getByRole('button', { name: '文件改动轮次' }).click()
+    await page.getByRole('menuitem', { name: /你看过全部代码了吗/ }).click()
+    await panel.getByRole('searchbox', { name: '搜索当前范围文件' }).fill('visible')
+    await expect(action).toBeEnabled()
+    await action.click()
+    const dialog = page.getByRole('dialog', { name: '撤回本轮成果', exact: true })
+    await dialog.getByRole('button', { name: '取消', exact: true }).click()
+    expect(revertRequests).toHaveLength(0)
+    await action.click()
+    await dialog.getByRole('button', { name: '确认撤回', exact: true }).click()
+    const notice = workspace().getByRole('region', { name: '本次回退结果' })
+    await expect(notice).toContainText('部分改动未能回退')
+    await expect(notice).toContainText('版本冲突')
+    expect(revertRequests).toEqual([{ sessionId: task, scope: 'all', ids: expect.arrayContaining([visible.id, kept.id]) }])
+    expect(revertRequests[0].ids).toHaveLength(2)
+    expect(other.status).toBe('pending')
+    await expect(work().locator('.work-conversation .change-revert-report')).toHaveCount(0)
+    await workspace().getByRole('button', { name: '成果', exact: true }).click()
+    await expect(notice).toBeVisible()
+    await notice.getByRole('button', { name: '关闭回退结果' }).click()
+    await expect(notice).toHaveCount(0)
   })
 
   test('本轮空交付保留上轮两个文件，重载仍显示最近成果且对话卡不移入本轮', async ({}, info) => {

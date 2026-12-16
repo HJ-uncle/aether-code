@@ -9,6 +9,7 @@ import { createFileTreeScope, fileTreePathKey as pathKey, readFileTreeMemory, re
 import { resolveFileTreeReveal } from '@renderer/core/workspace/file-tree-reveal'
 import { subscribeSessionPreview, sessionPreviewRevision } from '@renderer/core/workbench/preview-request'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { buildFileTreeRows, FileTreeView } from '@renderer/features/explorer/FileTreeView'
 import { FILE_TREE_ROW_HEIGHT } from '@renderer/features/explorer/FileTreeRow'
@@ -896,6 +897,7 @@ export function WorkspacePanel({ sessionId, workspaceRoot, active = true, reveal
       <div className="work-workspace-panel__error-summary"><Icon name="alert-circle" size={15} />
         <span>{/ENOENT|no such file|Bound workspace is no longer available/i.test(error) ? '工作区目录暂时不可用' : '工作区操作未完成'}</span>
         <button type="button" onClick={() => void refresh()}>重试</button>
+        <DismissButton onDismiss={() => setError('')} disabled={busy || loadingDirs.size > 0} />
       </div>
       <details key={error}><summary>详细信息</summary><pre>{error}</pre></details>
     </div> : null}

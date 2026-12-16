@@ -340,8 +340,11 @@ test('新用户从本机启动实际配套引擎，能访问模型并停止', as
   await expect(settings().getByRole('region', { name: '账号概览' })).toBeVisible()
   await expect(settings().getByText('服务访问凭据', { exact: true })).toHaveCount(0)
   await settings().getByRole('tab', { name: '引擎管理', exact: true }).click()
+  const restart = draft().getByTestId('engine-connection-restart')
+  await expect(restart).toHaveText('重启引擎')
   await expect(action()).toHaveText('停止引擎'); await action().click()
   await expect.poll(live).toMatchObject({ phase: 'idle', pid: null })
+  await expect(restart).toHaveCount(0)
   await expect(action()).toHaveText('启动引擎')
 })
 

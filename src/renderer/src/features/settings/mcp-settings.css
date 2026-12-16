@@ -178,7 +178,7 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-.mcp-message svg { flex: none; margin-top: 2px; }
+.mcp-message > svg { flex: none; margin-top: 2px; }
 .mcp-message.is-error { color: var(--danger-fg); }
 .mcp-json__disclosure {
   display: flex;

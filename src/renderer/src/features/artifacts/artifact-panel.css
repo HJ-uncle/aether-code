@@ -19,6 +19,7 @@
 .work-artifact-panel-v2__notice > svg { flex:none; }
 .work-artifact-panel-v2__notice > span { flex:1; min-width:0; overflow-wrap:anywhere; }
 .work-artifact-panel-v2__notice > button { flex:none; }
+.work-artifact-panel-v2__notice > .ui-notice-close { margin-left:0; }
 .work-artifact-panel-v2__content { min-height:0; flex:1; overflow:auto; padding:var(--space-4); overscroll-behavior:contain; }
 .work-artifact-panel-v2__content--document { display:flex; flex-direction:column; padding:0; overflow:hidden; }
 /* Resource tabs already identify the file above the preview. Keep the

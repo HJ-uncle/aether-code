@@ -6,6 +6,7 @@ import { Dialog } from '@renderer/ui/Dialog'
 import { useMotionPresence, useMotionValue } from '@renderer/ui/MotionPresence'
 import { ActionMenu } from '@renderer/ui/ActionMenu'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { automationCapabilities, deleteAutomation, getAutomation, getAutomationNotifications, listAutomations, setAutomationEnabled,
   type AutomationJob, type AutomationSession } from './automation-client'
@@ -102,7 +103,7 @@ export function AutomationsView(props: {
       <button className="btn" type="button" disabled={!ready || loading} onClick={() => void refresh()} aria-label="刷新自动化"><Icon name="refresh" size={14} /></button>
       <button className="btn btn--primary" type="button" disabled={!ready || loading || !currentScope || (!capabilities && !currentSessionId)} title={!capabilities && !currentSessionId ? '旧版引擎需要已有聊天，新版引擎支持独立新建' : undefined} onClick={() => open()}><Icon name="plus" size={15} />新建自动化</button>
     </div></header>
-    {error ? <div className="automation-error" role="alert"><span>{error}</span><button className="btn btn--sm" type="button" disabled={loading} onClick={() => void refresh()}>重试</button></div> : null}
+    {error ? <div className="automation-error" role="alert"><span>{error}</span><button className="btn btn--sm" type="button" disabled={loading} onClick={() => void refresh()}>重试</button><DismissButton onDismiss={() => setError('')} /></div> : null}
     {!ready ? <div className="automation-empty"><Icon name="engine" size={26} /><h3>引擎尚未就绪</h3><p>连接引擎后即可创建、查看与管理计划。</p></div> : inbox && capabilities?.persistentNotifications ? <AutomationInbox key={source} onUnreadCount={setUnreadCount} onOpenRun={onOpenRun} /> : loading && !jobs.length ? <p className="automation-loading" role="status"><Spinner size={18} />正在读取自动化…</p> : <>
       {jobs.length ? <label className="automations-search ui-input-shell ui-input-shell--compact"><Icon name="search" size={15} /><input className="ui-input-field" aria-label="搜索自动化" value={query} placeholder="搜索名称或任务内容" onChange={event => setQuery(event.target.value)} /></label> : null}
       {visibleJobs.length ? <div className="automation-list">{visibleJobs.map(job => <article className="automation-list-row" data-job-id={job.id} key={job.id}>

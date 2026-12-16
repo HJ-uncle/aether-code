@@ -19,13 +19,22 @@ export function parseSseBlock(block: string): ParsedSseBlock | null {
   const body = data.join('\n')
   // A parser failure must not silently lose a frame and advance the next cursor.
   if (eventId !== undefined && !parseEngineStreamCursor(eventId)) return { type: 'snapshot-required', reason: 'invalid-cursor' }
-  if (event === 'done' || body === '[DONE]') return { type: 'done', eventId }
+  if (event === 'done' || body === '[DONE]') {
+    if (!body || body === '[DONE]') return { type: 'done', eventId }
+    try {
+      const payload: unknown = JSON.parse(body)
+      if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+        return { type: 'done', payload: payload as Record<string, unknown>, eventId }
+      }
+    } catch { /* Non-JSON done sentinel remains a terminal frame. */ }
+    return { type: 'done', eventId }
+  }
   if (!body) return null
   try {
     const payload: unknown = JSON.parse(body)
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { type: 'snapshot-required', reason: 'invalid-event' }
     if ('code' in payload && payload.code === 'snapshot_required') return { type: 'snapshot-required', reason: 'retention-gap' }
-    return { type: 'payload', payload: payload as ChatSsePayload, eventId }
+    return { type: 'payload', payload: payload as ChatSsePayload, ...(event ? { eventName: event } : {}), eventId }
   }
   catch { return { type: 'snapshot-required', reason: 'invalid-event' } }
 }

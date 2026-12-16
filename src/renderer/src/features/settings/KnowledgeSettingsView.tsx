@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { Select } from '@renderer/ui/Select'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
+import { toast } from '@renderer/core/toast'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import {
@@ -74,7 +76,6 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
   const [editContent, setEditContent] = useState('')
   const [busy, setBusy] = useState<'base' | 'document' | 'search' | null>(null)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [supportedFormats, setSupportedFormats] = useState(KNOWLEDGE_SUPPORTED_FORMATS)
   const [supportedExtensions, setSupportedExtensions] = useState<string[]>([])
   const [fileDragging, setFileDragging] = useState(false)
@@ -144,7 +145,6 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
   const run = async (operation: () => Promise<void>): Promise<void> => {
     if (!isCurrent()) return
     setError('')
-    setNotice('')
     try { await operation() } catch (reason: unknown) { if (isCurrent()) setError(reason instanceof Error ? reason.message : String(reason)) }
   }
 
@@ -160,7 +160,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
       setCreatingBase(false)
       setSelectedBase(created.id)
       await refresh(created.id)
-      if (isCurrent()) setNotice('知识库已创建')
+      if (isCurrent()) toast.success('知识库已创建')
     })
     if (isCurrent()) setBusy(null)
   }
@@ -181,7 +181,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
       if (!isCurrent()) return
       setEditingBase(false)
       await refresh(selected.id)
-      if (isCurrent()) setNotice('知识库已更新')
+      if (isCurrent()) toast.success('知识库已更新')
     })
     if (isCurrent()) setBusy(null)
   }
@@ -203,7 +203,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
       setDetailDocument(null)
       setEditingDocumentId('')
       await refresh('')
-      if (isCurrent()) setNotice('知识库已删除')
+      if (isCurrent()) toast.success('知识库已删除')
     })
     if (isCurrent()) setBusy(null)
   }
@@ -224,13 +224,13 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
       if (binary) {
         setFilename(file.name)
         setContent('')
-        setNotice('已选择文件，上传时由引擎提取文本并建立索引')
+        toast.info('已选择文件，上传时由引擎提取文本并建立索引')
         return
       }
       validateKnowledgeDocumentText(text)
       setFilename(file.name)
       setContent(text)
-      setNotice('已读取文件，点击上传并索引')
+      toast.info('已读取文件，点击上传并索引')
     } catch (reason: unknown) {
       if (isCurrent() && requestId === fileRequest.current) {
         // Do not leave an invalid text file armed for upload after validation
@@ -257,7 +257,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
       setSelectedFile(null)
       setImportOpen(false)
       await refresh(selectedBase)
-      if (isCurrent()) setNotice('文档已加入索引')
+      if (isCurrent()) toast.success('文档已加入索引')
     })
     if (isCurrent()) setBusy(null)
   }
@@ -280,7 +280,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
         setEditingDocumentId('')
       }
       await refresh(selectedBase)
-      if (isCurrent()) setNotice('文档已删除')
+      if (isCurrent()) toast.success('文档已删除')
     })
     if (isCurrent()) setBusy(null)
   }
@@ -317,7 +317,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
       setDetailDocument(updated)
       setEditingDocumentId('')
       await refresh(selectedBase)
-      if (isCurrent()) setNotice('文档已更新并重新建立索引')
+      if (isCurrent()) toast.success('文档已更新并重新建立索引')
     })
     if (isCurrent()) setBusy(null)
   }
@@ -335,7 +335,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
   const closeDocument = (): void => { detailRequest.current++; setDetailDocument(null); setEditingDocumentId(''); setError('') }
   const modalOpen = creatingBase || editingBase || importOpen || searchOpen || Boolean(detailDocument)
   const importDisabled = busy !== null || Boolean(fileError) || (importMode === 'file' ? !selectedFile : !filename.trim() || !content.trim() || contentTooLarge)
-  const beginImport = (): void => { setError(''); setNotice(''); setImportOpen(true) }
+  const beginImport = (): void => { setError(''); setImportOpen(true) }
   return (
     <div className="settings-view settings-view--knowledge resource-settings">
       <div className="knowledge-library-bar">
@@ -362,8 +362,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
           <button type="button" className="btn" disabled={busy !== null} onClick={() => { setError(''); setSearchOpen(true) }}><Icon name="search" size={14} />检索测试</button>
           <button type="button" className="btn btn--primary" disabled={busy !== null} onClick={beginImport}><Icon name="plus" size={14} />导入文档</button>
         </ResourceSettingsHeader>
-        {!modalOpen && error ? <div className="resource-feedback is-error" role="alert">{error}</div> : null}
-        {!modalOpen && notice ? <div className="resource-feedback is-success" role="status"><Icon name="check" size={14} />{notice}</div> : null}
+        {!modalOpen && error ? <InlineNotice className="resource-feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
         <div className="resource-list knowledge-documents" aria-label="知识库文档列表" aria-busy={refreshing}>
           {documents.length === 0 ? <ResourceSettingsEmpty icon="book-open" loading={refreshing} title={refreshing ? '正在读取文档…' : '暂无文档'} description={refreshing ? undefined : '导入文件或文本，建立可检索的资料。'} /> : documents.map(document => (
             <article className="resource-row knowledge-document" key={document.id} aria-label={document.filename}>

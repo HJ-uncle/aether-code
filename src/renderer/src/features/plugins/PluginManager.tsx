@@ -5,6 +5,7 @@ import { getPluginTemplate, listPluginTemplates, listPlugins, parsePluginDraft, 
 import { notifyResourceCatalogueChanged, subscribeResourceCatalogueChanges } from '@renderer/core/engine/resource-catalogue'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Select } from '@renderer/ui/Select'
 import { SelectionCheckbox } from '@renderer/ui/SelectionCheckbox'
 import { Toggle } from '../settings/SettingsGroup'
@@ -234,8 +235,8 @@ export function PluginManager({ ready, onCreateWithAI, menuRequest, requestRevis
         <div><h1>{importing ? '导入插件' : editor ? editor.id ? '编辑插件' : '新建插件' : '插件'}</h1><p>{importing ? '从仓库或本地文件添加能力。' : '创建自己的工具，按需用于对话。'}</p></div></div>
       {!editor && !importing ? <div className="work-plugins__actions"><button type="button" className="btn btn--ghost" disabled={!ready || busy} onClick={onCreateWithAI}><Icon name="model" size={16} />AI 创建</button><button type="button" className="btn btn--ghost" disabled={!ready || busy} onClick={() => setDevelopment(true)}><Icon name="file" size={16} />开发模式</button><button type="button" className="btn" disabled={!ready || busy} onClick={() => { setImporting(true); setImportPreview(null); setImportUrl(''); setImportRef(''); setImportSubdir(''); setError(''); setNotice('') }}>导入</button><button type="button" className="btn btn--primary" disabled={!ready || busy} onClick={() => { void open() }}><Icon name="plus" size={16} />新建插件</button></div> : null}
     </header>
-    {error ? <div className="work-plugins__feedback is-error" role="alert">{error}</div> : null}
-    {notice ? <div className="work-plugins__feedback" role="status">{notice}</div> : null}
+    {error ? <InlineNotice className="work-plugins__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
+    {notice ? <InlineNotice className="work-plugins__feedback" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
     {!ready ? <p className="work-plugins__empty" role="status">连接引擎后管理插件。</p> : importing ? <div className="work-plugins__import work-plugins__surface">
       <div className="work-plugins__segments" role="tablist" aria-label="插件来源">{(['github', 'directory', 'archive'] as const).map(value => <button key={value} type="button" role="tab" aria-selected={importSource === value} disabled={busy} onClick={() => { setImportSource(value); setImportPreview(null); setImportUrl(''); setImportRef(''); setImportSubdir('') }}>{({ github: 'GitHub', directory: '本地目录', archive: 'ZIP 文件' })[value]}</button>)}</div>
       <label className="work-plugins__field"><span>插件格式</span><Select ariaLabel="插件格式" value={importFormat} disabled={busy} options={[{ value: 'native', label: 'Aether 原生插件' }, { value: 'remark', label: 'remark · Markdown 处理插件' }]} onChange={value => { setImportFormat(value as 'native' | 'remark'); setImportPreview(null) }} /></label><p className="work-plugins__note">{importFormat === 'native' ? '目录中需要 aether-plugin.json 与自包含源码。' : '支持 ESM remark 插件；安装时下载依赖，禁用 npm 安装脚本。'}</p>

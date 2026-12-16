@@ -8,7 +8,6 @@ import type { ToolActivity } from '@renderer/core/engine/useChat'
 import { cancelCommandJob, commandJobMissing, deleteCommandJob, ingestCommandJob, refreshCommandOutput, restartCommandJob, useCommandJob } from '@renderer/core/engine/command-job-store'
 import { MotionPresence, useMotionVisibility } from '@renderer/ui/MotionPresence'
 import { Icon } from '@renderer/ui/icons'
-import { Spinner } from '@renderer/ui/ui-primitives'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { exportToolDiagnostics } from '@renderer/core/engine/tool-feedback'
@@ -207,7 +206,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
     <div className="command-job-card__head">
       <button {...triggerProps} type="button" className="logline command-job-card__toggle" aria-label={`${open ? '收起' : '展开'} ${label}${commandSummary ? ` · ${commandSummary}` : ''} · ${statusLabel}`} aria-expanded={open} aria-controls={detailsId} onClick={() => setOpen(value => !value)}>
         <span className={`logline__icon logline__icon--${state}`} aria-hidden="true">
-          {state === 'running' ? <Spinner size={13} /> : <Icon size={13} name={state === 'waiting' ? 'clock-outline' : state === 'cancelled' ? 'stop' : state === 'unknown' ? 'info' : 'terminal'} />}
+          <Icon size={13} name={state === 'waiting' ? 'clock-outline' : state === 'cancelled' ? 'stop' : state === 'unknown' ? 'info' : 'terminal'} />
         </span>
         <span className="logline__name">{label}</span>
         <span className="logline__summary">{commandSummary}</span>

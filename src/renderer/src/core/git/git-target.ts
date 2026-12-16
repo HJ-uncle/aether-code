@@ -46,6 +46,7 @@ export function gitFailure(value: unknown, message = 'Git 操作失败'): GitRes
   const codes: ReadonlyArray<GitResult['errorCode']> = [
     'ssh-passphrase',
     'divergent',
+    'merge-conflict',
     'clone-cancelled',
     'git-busy',
     'git-orphan',

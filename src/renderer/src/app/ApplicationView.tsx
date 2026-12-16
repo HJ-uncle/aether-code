@@ -12,6 +12,9 @@ import { useWorkbenchClient, waitForSessionPreview } from '@renderer/core/workbe
 import { requestSessionPreview } from '@renderer/core/workbench/preview-request'
 import { registerCommand, registerCommands } from '@renderer/core/platform/commands'
 import { requestOrThrow } from '@renderer/core/engine/client'
+import { isAcknowledgedKeep, subscribeKeptChanges } from '@renderer/core/engine/change-actions'
+import { getRevertOutcome, subscribeReverts } from '@renderer/core/engine/change-revert'
+import { sessionProgressChanges } from '../features/conversation/progress-state'
 import { subscribeAgentCatalogueChanges } from '@renderer/core/engine/agent-catalogue'
 import { Icon } from '@renderer/ui/icons'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
@@ -98,6 +101,22 @@ export function ApplicationView({ renderSettings }: {
   const initialWorkspaceTab = useRef(storedView.tab)
   const task = controller.activeTask
   const activityTools = useSessionTools(controller.messages)
+  const changeReceipts = useMemo(() => task ? sessionProgressChanges(task.id, activityTools, [], task.workspacePath)
+    .flatMap(file => file.records) : [], [task?.id, task?.workspacePath, activityTools, browserSource])
+  const readPendingCount = useCallback(() => {
+    if (!task) return 0
+    return changeReceipts.filter(change => {
+      const outcome = getRevertOutcome(change.id)?.status
+      return change.status === 'pending' && !isAcknowledgedKeep(task.id, change.id) &&
+        outcome !== 'reverted' && outcome !== 'already_reverted'
+    }).length
+  }, [task?.id, changeReceipts])
+  const subscribeChangeDecisions = useCallback((listener: () => void) => {
+    const unsubscribeKeep = subscribeKeptChanges(listener)
+    const unsubscribeRevert = subscribeReverts(listener)
+    return () => { unsubscribeKeep(); unsubscribeRevert() }
+  }, [])
+  const pendingChangeCount = useSyncExternalStore(subscribeChangeDecisions, readPendingCount)
   const workspaceTabs = useWorkspaceTabs(browserSource, task?.id, initialWorkspaceTab.current)
   const view = useMemo(() => ({ ...storedView, tab: workspaceTabs.tab }), [storedView, workspaceTabs.tab])
   const subagentSessionId = task?.id
@@ -141,6 +160,7 @@ export function ApplicationView({ renderSettings }: {
     setFileRevealRequest(previous => previous === request ? null : previous)
   }, [])
   const conversationSelectionToggle = useRef<(() => void) | null>(null)
+  const conversationFindOpen = useRef<(() => void) | null>(null)
   const [conversationSelectMode, setConversationSelectMode] = useState(false)
   const [activitySelection, setActivitySelection] = useState<ActivitySelection | null>(null)
   const acknowledgeActivityReveal = useCallback((request: ActivitySelection): void => {
@@ -162,6 +182,7 @@ export function ApplicationView({ renderSettings }: {
   const [singlePane, setSinglePane] = useState(window.innerWidth <= 990)
   const [navigationOpen, setNavigationOpen] = useState(false)
   const conversationActive = !singlePane || !view.workspace || view.pane === 'conversation'
+  const artifactsOpen = view.workspace && view.tab === 'files' && (!singlePane || view.pane === 'workspace')
   const workspaceOpenScope = useMemo(() => ({ page: view.page, taskId: task?.id, epoch: browserSource,
     source: controller.draftSource, conversationActive }), [view.page, task?.id, browserSource, controller.draftSource, conversationActive])
   type WorkspaceOpenRequest = { id: number; scope: typeof workspaceOpenScope }
@@ -447,7 +468,7 @@ export function ApplicationView({ renderSettings }: {
       switchingExtensionRequest.current = ''
       setExtensionTarget(null)
       setBranchMenu(null)
-      const hasReveal = Boolean(reveal && (reveal.assistantMessageId || reveal.runId || reveal.turnId))
+      const hasReveal = Boolean(reveal && (reveal.messageId || reveal.assistantMessageId || reveal.runId || reveal.turnId))
       setMessageReveal(hasReveal ? { taskId: id, ...reveal, revision: ++messageRevealRevision.current } : null)
       controller.selectTask(id)
       setNavigationOpen(false)
@@ -1295,6 +1316,7 @@ export function ApplicationView({ renderSettings }: {
                       controller={controller}
                       compact
                       showStop={false}
+                      onFindInConversation={() => conversationFindOpen.current?.()}
                       onSelectConversation={() => conversationSelectionToggle.current?.()}
                       conversationSelected={conversationSelectMode}
                       conversationDisabled={controller.messages.length === 0}
@@ -1302,6 +1324,21 @@ export function ApplicationView({ renderSettings }: {
                       onOpenTask={openTask}
                     />
                     {!conversationActive ? <SessionRootStop key={task.id} controller={controller} /> : null}
+                    <button
+                      type="button"
+                      className="work-task-heading__select work-task-heading__artifacts"
+                      aria-expanded={artifactsOpen}
+                      onClick={() => {
+                        if (artifactsOpen) closeWorkspace()
+                        else openWorkspace('files')
+                      }}
+                    >
+                      <Icon name="file-check" size={14} />
+                      成果
+                      {pendingChangeCount > 0 ? <span className="work-task-heading__artifact-count" aria-label={`${pendingChangeCount} 条待确认`}>
+                        {pendingChangeCount > 99 ? '99+' : pendingChangeCount}
+                      </span> : null}
+                    </button>
                     <ResourceTabs
                       key={`${browserSource}:${task.id}`}
                       sessionId={task.id}
@@ -1356,6 +1393,7 @@ export function ApplicationView({ renderSettings }: {
                   onOpenArtifacts={openSessionArtifacts}
                   onOpenFinalItem={openFinalItem}
                   selectionToggleRef={conversationSelectionToggle}
+                  findOpenRef={conversationFindOpen}
                   onSelectionModeChange={setConversationSelectMode}
                 />
                 {branchMenu && activeBranchMenuItems.length > 1 ? (

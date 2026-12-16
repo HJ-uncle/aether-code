@@ -33,6 +33,7 @@ const changes: EngineFileChange[] = [
 let app: ElectronApplication | undefined, page: Page, profile = '', bytes: Buffer = Buffer.alloc(0)
 const formatFiles = new Map<string, Buffer>()
 const truncatedFiles = new Set<string>()
+const textFiles = new Map<string, string>()
 const errors: string[] = [], mutations: string[] = [], reads: string[] = []
 const saves: { name: string; bindingEpoch: string | null }[] = []
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
@@ -70,7 +71,8 @@ const server = createServer((request, response) => { void (async () => {
     const target = url.searchParams.get('path') ?? ''
     const name = target.startsWith(`${workspace}/`) ? target.slice(workspace.length + 1) : target
     const binary = name === filename ? bytes : formatFiles.get(name)
-    if (!owned || !binary && name !== textName) throw new Error(`Unexpected file read ${target}`)
+    const textBody = textFiles.get(name)
+    if (!owned || (!binary && textBody === undefined && name !== textName)) throw new Error(`Unexpected file read ${target}`)
     if (path.endsWith('/download')) {
       const bindingEpoch = url.searchParams.get('bindingEpoch')
       if (!binary || bindingEpoch !== 'preview' || url.searchParams.get('expectedRoot') !== workspace)
@@ -82,7 +84,7 @@ const server = createServer((request, response) => { void (async () => {
     reads.push(target)
     const truncated = truncatedFiles.has(name)
     const preview = truncated ? binary?.subarray(0, Math.floor(binary.length / 2)) : binary
-    response.end(envelope({ content: preview ? preview.toString('base64') : 'CURRENT_WORKSPACE_TEXT', isBinary: Boolean(binary),
+    response.end(envelope({ content: preview ? preview.toString('base64') : (textBody ?? 'CURRENT_WORKSPACE_TEXT'), isBinary: Boolean(binary),
       totalSize: binary ? binary.length : 22, root: workspace, bindingEpoch: 'preview', truncated })); return
   }
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
@@ -799,5 +801,38 @@ test('WAV 在成果中实际播放，损坏和截断可区分，另存保持完�
     changes.splice(start)
     for (const name of [sound, damaged, incomplete]) formatFiles.delete(name)
     truncatedFiles.delete(incomplete)
+  }
+})
+
+test('Markdown 源码与预览切换直接放在标题栏外层，菜单中不再重复', async () => {
+  const mdName = '切换验收.md'
+  const mdBody = '# 标题验收\n\n正文 **加粗** 内容'
+  textFiles.set(mdName, mdBody)
+  const start = changes.length
+  changes.push({ id: 'preview-markdown-toggle', sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${mdName}`, kind: 'write',
+    oldContent: null, newContent: mdBody, isNew: true, oldHash: 'missing', newHash: '7'.repeat(64), truncated: false, status: 'pending', createdAt: now + 900 })
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await selectFile(mdName)
+    await chooseScope('当前内容')
+    await expect(detail().locator('.work-artifact-panel-v2')).toHaveAttribute('data-file-read-status', 'current')
+    await expect(detail().locator('.work-artifact-panel-v2__markdown h1')).toHaveText('标题验收')
+    const toSource = header().getByRole('button', { name: '查看 Markdown 源码', exact: true })
+    await expect(toSource).toBeVisible()
+    await expect(toSource).toHaveAttribute('aria-pressed', 'false')
+    await fileMenu().click()
+    await expect(page.getByRole('menuitem', { name: '查看 Markdown 源码', exact: true })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await toSource.click()
+    const toPreview = header().getByRole('button', { name: '预览 Markdown', exact: true })
+    await expect(toPreview).toBeVisible()
+    await expect(toPreview).toHaveAttribute('aria-pressed', 'true')
+    await expect(detail().locator('.work-artifact-panel-v2__source-markdown')).toContainText('# 标题验收')
+    await toPreview.click()
+    await expect(toSource).toBeVisible()
+    await expect(detail().locator('.work-artifact-panel-v2__markdown h1')).toHaveText('标题验收')
+  } finally {
+    changes.splice(start)
+    textFiles.delete(mdName)
   }
 })

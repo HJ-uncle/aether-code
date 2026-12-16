@@ -4,6 +4,7 @@ import type { EngineDiagnostics } from '@shared/engine-diagnostics'
 import { request } from '@renderer/core/engine/client'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton } from '@renderer/ui/InlineNotice'
 import { getWorkbenchVisible, onWorkbenchVisibility } from '@renderer/core/platform/workbench-visibility'
 import { EngineRuntimeHealth } from './EngineRuntimeHealth'
 import { EngineProcessTable } from './EngineProcessTable'
@@ -232,7 +233,7 @@ export function EngineResourceHealth({ snapshot, refreshRef, onBusy, onHeartbeat
     <p className="engine-resource__scope">{pending ? '正在读取首份样本…' : `趋势窗口固定 ${MONITOR_HISTORY_LIMIT} 次采样（约 ${Math.round(MONITOR_HISTORY_LIMIT * 5 / 60)} 分钟），已有 ${history.length} 次，线条始终从 0 起步、向左生长`} · 页面可见时每 5 秒更新，离开后停止 · 柱高 = 延迟，红色 = 探测失败 · CPU 与事件循环利用率以单逻辑核 100% 为满刻度，其余指标按窗口峰值缩放。</p>
 
     {resources?.reason ? <p className="engine-resource__message"><Icon name="info" size={14} />{resources.reason}</p> : null}
-    {currentError ? <p className="engine-resource__message engine-resource__message--error" role="alert"><Icon name="alert-circle" size={14} /><span>{currentError}</span><button type="button" className="btn btn--sm" disabled={busy} onClick={() => void collect.current()}>重试</button></p> : null}
+    {currentError ? <div className="engine-resource__message engine-resource__message--error" role="alert"><Icon name="alert-circle" size={14} /><span>{currentError}</span><div className="ui-inline-notice__actions"><button type="button" className="btn btn--sm" disabled={busy} onClick={() => void collect.current()}>重试</button><DismissButton onDismiss={() => setError(null)} /></div></div> : null}
 
     <div className="engine-resource__grid">
       <EngineProcessTable processTree={resources?.processTree} collecting={collecting} />

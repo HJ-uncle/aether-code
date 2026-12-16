@@ -1,0 +1,193 @@
+::highlight(conversation-search-match) {
+  background-color: var(--search-highlight-bg);
+  color: var(--search-highlight-fg);
+}
+
+::highlight(conversation-search-current) {
+  background-color: var(--search-highlight-current-bg);
+  color: var(--search-highlight-current-fg);
+}
+
+::highlight(conversation-search-fading) {
+  background-color: color-mix(in srgb, var(--search-highlight-bg) 42%, transparent);
+  color: var(--fg);
+}
+
+.work-conversation-find {
+  position: absolute;
+  top: 10px;
+  right: max(16px, calc(var(--work-navigation-width) + 8px));
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(440px, calc(100% - 32px));
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+}
+
+.work-conversation-find[data-motion-state='entering'],
+.work-conversation-find[data-motion-state='closing'] {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.work-conversation-find__bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg-elevated) 92%, var(--bg-surface));
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(12px);
+}
+
+.work-conversation-find__bar.is-invalid {
+  border-color: var(--danger);
+}
+
+.work-conversation-find__icon {
+  flex: none;
+  color: var(--fg-muted);
+}
+
+.work-conversation-find__input {
+  width: 172px;
+  min-width: 96px;
+  max-width: 240px;
+  height: 26px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-strong);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  outline: none;
+}
+
+.work-conversation-find__input::placeholder {
+  color: var(--fg-faint);
+}
+
+.work-conversation-find__toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.work-conversation-find__toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out);
+}
+
+.work-conversation-find__toggle:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.work-conversation-find__toggle[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.work-conversation-find__count {
+  flex: none;
+  min-width: 44px;
+  padding: 0 4px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.work-conversation-find__count.is-empty {
+  color: var(--danger);
+}
+
+.work-conversation-find__sep {
+  width: 1px;
+  height: 16px;
+  flex: none;
+  background: var(--border);
+}
+
+.work-conversation-find__nav,
+.work-conversation-find__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.work-conversation-find__nav:hover:not(:disabled),
+.work-conversation-find__close:hover {
+  background: var(--bg-hover);
+  color: var(--fg-strong);
+}
+
+.work-conversation-find__nav:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.work-conversation-find__toggle:focus-visible,
+.work-conversation-find__nav:focus-visible,
+.work-conversation-find__close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.work-conversation-find__error {
+  pointer-events: auto;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 38%, var(--border));
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.4;
+  box-shadow: var(--shadow-card);
+}
+
+@media (max-width: 720px) {
+  .work-conversation-find {
+    top: 8px;
+    right: 12px;
+    max-width: calc(100% - 24px);
+  }
+  .work-conversation-find__input {
+    width: 124px;
+  }
+}

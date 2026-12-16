@@ -56,6 +56,17 @@ const failNextDeletion = new Set<string>()
 const deletionFailureMessage = '删除服务暂时不可用，请重试'
 const workspaceBindings = new Map<string, string>()
 const workspaceBindRequests: Array<{ sessionId: string; workspaceRoot: string }> = []
+const contentSearchRequests: Array<{
+  query: string
+  matchMode?: string
+  caseMode?: string
+  roles?: string[]
+  sinceMs?: number
+  untilMs?: number
+  sort?: string
+  sessionIds?: string[]
+  cursor?: string
+}> = []
 let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey = '', preferencesKey = ''
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const findTask = (id: string): SessionTask | undefined => seededTasks.find(item => item.id === id)
@@ -112,6 +123,100 @@ const server = createServer((request, response) => { void (async () => {
     seededTasks = seededTasks.filter(task => task.id !== target)
     deletedSessions.push(target)
     response.end(envelope({ success: true, sessionId: target })); return
+  }
+  if (request.method === 'POST' && path === '/api/v1/conversation/search/stream') {
+    const req = (body && typeof body === 'object' ? body : {}) as {
+      query?: unknown; matchMode?: unknown; caseMode?: unknown; roles?: unknown; sinceMs?: unknown; untilMs?: unknown; sort?: unknown; sessionIds?: unknown; cursor?: unknown
+    }
+    const queryText = typeof req.query === 'string' ? req.query : ''
+    const matchMode = req.matchMode === 'regex' ? 'regex' : 'literal'
+    const caseMode = req.caseMode === 'sensitive' || req.caseMode === 'smart' || req.caseMode === 'insensitive' ? req.caseMode : 'insensitive'
+    const roles = Array.isArray(req.roles) ? req.roles.filter((item): item is string => typeof item === 'string') : undefined
+    const sinceMs = typeof req.sinceMs === 'number' && Number.isFinite(req.sinceMs) ? req.sinceMs : undefined
+    const untilMs = typeof req.untilMs === 'number' && Number.isFinite(req.untilMs) ? req.untilMs : undefined
+    const sort = typeof req.sort === 'string' ? req.sort : undefined
+    const sessionIds = Array.isArray(req.sessionIds) ? req.sessionIds.filter((item): item is string => typeof item === 'string') : undefined
+    const cursor = typeof req.cursor === 'string' ? req.cursor : undefined
+    contentSearchRequests.push({
+      query: queryText,
+      matchMode,
+      caseMode,
+      ...(roles ? { roles } : {}),
+      ...(sinceMs !== undefined ? { sinceMs } : {}),
+      ...(untilMs !== undefined ? { untilMs } : {}),
+      ...(sort ? { sort } : {}),
+      ...(sessionIds ? { sessionIds } : {}),
+      ...(cursor ? { cursor } : {})
+    })
+    const caseSensitive = caseMode === 'sensitive' || (caseMode === 'smart' && /\p{Lu}/u.test(queryText.replace(/\\./g, '')))
+    let regex: RegExp | null = null
+    if (matchMode === 'regex') {
+      try {
+        regex = new RegExp(queryText, caseSensitive ? 'gu' : 'giu')
+      } catch {
+        response.writeHead(400).end(JSON.stringify({ code: 40001, message: '参数验证失败：正则表达式无效', data: null }))
+        return
+      }
+    }
+    const scope = (sessionIds ?? seededTasks.map(item => item.id)).map(findTask).filter((item): item is SessionTask => Boolean(item))
+    const needle = caseSensitive ? queryText : queryText.toLowerCase()
+    const allowUser = !roles || roles.includes('user')
+    response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' })
+    response.write(`event: start\ndata: ${JSON.stringify({ searchId: 'fixture-search', totalSessions: scope.length })}\n\n`)
+    let matchedSessions = 0
+    for (let index = 0; index < scope.length; index++) {
+      const item = scope[index]
+      const inTimeRange =
+        (sinceMs === undefined || item.createdAt >= sinceMs) &&
+        (untilMs === undefined || item.createdAt <= untilMs)
+      const text = `${item.title} · 正文命中：${item.id}`
+      let range: [number, number] | null = null
+      if (allowUser && inTimeRange) {
+        if (regex) {
+          regex.lastIndex = 0
+          const m = regex.exec(text)
+          if (m && m[0].length > 0) range = [m.index, m.index + m[0].length]
+        } else {
+          const hay = caseSensitive ? text : text.toLowerCase()
+          const pos = hay.indexOf(needle)
+          if (pos !== -1) range = [pos, pos + queryText.length]
+        }
+      }
+      if (range) matchedSessions++
+      response.write(`event: progress\ndata: ${JSON.stringify({ scannedSessions: index + 1, totalSessions: scope.length, matchedSessions })}\n\n`)
+      if (range) {
+        response.write(`event: hit\ndata: ${JSON.stringify({
+          sessionId: item.id,
+          totalMatches: 1,
+          moreHitsInSession: false,
+          backend: 'jsonl',
+          completeness: 'complete',
+          latestMatchedAt: item.createdAt,
+          snippets: [{
+            messageId: `user-${item.id}`,
+            turnId: `turn-${item.id}`,
+            runId: `root-${item.id}`,
+            role: 'user',
+            createdAt: item.createdAt,
+            text,
+            matchRanges: [range]
+          }]
+        })}\n\n`)
+      }
+    }
+    response.write(`event: done\ndata: ${JSON.stringify({
+      scannedSessions: scope.length,
+      totalSessions: scope.length,
+      matchedSessions,
+      hasMore: false,
+      nextCursor: null,
+      truncated: false,
+      timedOut: false,
+      incompleteSessions: matchedSessions > 0 ? ['partial-session-1'] : [],
+      elapsedMs: 4
+    })}\n\n`)
+    response.end()
+    return
   }
   if (request.method !== 'GET') { forbidden.push(`${request.method} ${path}`); throw new Error(`Project browsing must not mutate the engine: ${path}`) }
   const rows = history(id), current = run(id)
@@ -934,6 +1039,154 @@ test.describe.serial('Work 项目页', () => {
     expect(mixedTasks.some(item => item.id === created?.id)).toBe(false)
     await expect(page.locator('.work-conversation')).toBeVisible()
     await expect(page.locator('.work-composer-workspace__trigger')).toHaveAttribute('aria-label', `当前工作区：${storedPath}`)
+    expect(forbidden).toEqual([])
+  })
+
+  test('对话内容搜索通过主进程鉴权流式返回命中、随项目切换重搜并可直达会话', async () => {
+    contentSearchRequests.length = 0
+    await projects().getByRole('button', { name: '对话内容', exact: true }).click()
+    await expect(projects().getByRole('button', { name: '对话内容', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await projects().getByRole('searchbox', { name: '搜索对话内容', exact: true }).fill('特殊验收关键词')
+
+    const results = projects().getByRole('region', { name: '对话内容搜索结果', exact: true })
+    await expect(results).toBeVisible()
+    await expect(results).toContainText('命中 1 个会话')
+    await expect(results.locator('.work-content-search__mark')).toHaveText('特殊验收关键词')
+    await expect(results.locator('.work-content-search__notice')).toContainText('有 1 个会话为压缩投影或部分读取')
+    expect(contentSearchRequests).toHaveLength(1)
+    expect(contentSearchRequests[0]).toMatchObject({ query: '特殊验收关键词', matchMode: 'literal', caseMode: 'smart' })
+    expect(contentSearchRequests[0].sessionIds).toContain('work-project-alpha-51')
+
+    // 切换 Aa（区分大小写）与 .*（正则），应立即触发重搜且携带对应模式参数。
+    const caseToggle = projects().getByRole('button', { name: '区分大小写', exact: true })
+    const regexToggle = projects().getByRole('button', { name: '使用正则表达式', exact: true })
+    await expect(caseToggle).toHaveAttribute('aria-pressed', 'false')
+    await expect(regexToggle).toHaveAttribute('aria-pressed', 'false')
+    await caseToggle.click()
+    await expect(caseToggle).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(() => contentSearchRequests.length).toBe(2)
+    expect(contentSearchRequests[1]).toMatchObject({ query: '特殊验收关键词', matchMode: 'literal', caseMode: 'sensitive' })
+
+    await caseToggle.click()
+    await expect(caseToggle).toHaveAttribute('aria-pressed', 'false')
+    await expect.poll(() => contentSearchRequests.length).toBe(3)
+    expect(contentSearchRequests[2]).toMatchObject({ query: '特殊验收关键词', matchMode: 'literal', caseMode: 'smart' })
+
+    // 正则模式：先验证非法正则本地预校验拦截（不向引擎发送请求），再输入合法正则命中结果。
+    const searchInput = projects().getByRole('searchbox', { name: '搜索对话内容', exact: true })
+    await regexToggle.click()
+    await expect(regexToggle).toHaveAttribute('aria-pressed', 'true')
+    await expect.poll(() => contentSearchRequests.length).toBe(4)
+    expect(contentSearchRequests[3]).toMatchObject({ query: '特殊验收关键词', matchMode: 'regex', caseMode: 'smart' })
+
+    const countBeforeInvalidRegex = contentSearchRequests.length
+    await searchInput.fill('(unclosed')
+    await expect(searchInput).toHaveAttribute('aria-invalid', 'true')
+    await expect(results).toContainText('正则表达式无效')
+    await page.waitForTimeout(450)
+    expect(contentSearchRequests).toHaveLength(countBeforeInvalidRegex)
+
+    await searchInput.fill('alpha-51$')
+    await expect(searchInput).not.toHaveAttribute('aria-invalid', 'true')
+    await expect.poll(() => contentSearchRequests.length).toBe(countBeforeInvalidRegex + 1)
+    expect(contentSearchRequests.at(-1)).toMatchObject({ query: 'alpha-51$', matchMode: 'regex', caseMode: 'smart' })
+    await expect(results.locator('.work-content-search__mark')).toHaveText('alpha-51')
+
+    await regexToggle.click()
+    await expect(regexToggle).toHaveAttribute('aria-pressed', 'false')
+    await searchInput.fill('特殊验收关键词')
+    await expect.poll(() => contentSearchRequests.at(-1)?.query).toBe('特殊验收关键词')
+    await expect(results.locator('.work-content-search__mark')).toHaveText('特殊验收关键词')
+
+    // 筛选与排序：角色、时间范围、排序模式、单会话筛选与一键重置。
+    const toolbar = results.getByRole('toolbar', { name: '搜索筛选与排序', exact: true })
+    await expect(toolbar).toBeVisible()
+
+    const countBeforeRole = contentSearchRequests.length
+    await toolbar.getByRole('button', { name: '助手', exact: true }).click()
+    await expect.poll(() => contentSearchRequests.length).toBe(countBeforeRole + 1)
+    expect(contentSearchRequests.at(-1)).toMatchObject({ query: '特殊验收关键词', roles: ['assistant'], sort: 'recent' })
+    await expect(results).toContainText('当前筛选条件下')
+
+    const countBeforeTime = contentSearchRequests.length
+    await toolbar.getByRole('button', { name: '按时间范围筛选', exact: true }).click()
+    await page.getByRole('menuitem', { name: '近 7 天' }).click()
+    await expect.poll(() => contentSearchRequests.length).toBe(countBeforeTime + 1)
+    expect(typeof contentSearchRequests.at(-1)?.sinceMs).toBe('number')
+
+    const countBeforeSort = contentSearchRequests.length
+    await toolbar.getByRole('button', { name: '结果排序', exact: true }).click()
+    await page.getByRole('menuitem', { name: /命中最多/ }).click()
+    await expect.poll(() => contentSearchRequests.length).toBe(countBeforeSort + 1)
+    expect(contentSearchRequests.at(-1)?.sort).toBe('matches')
+
+    const countBeforeSession = contentSearchRequests.length
+    await toolbar.getByRole('button', { name: '按会话筛选', exact: true }).click()
+    await page.getByRole('menuitem', { name: /核对特殊验收关键词的历史任务/ }).click()
+    await expect.poll(() => contentSearchRequests.length).toBe(countBeforeSession + 1)
+    expect(contentSearchRequests.at(-1)?.sessionIds).toEqual(['work-project-alpha-51'])
+
+    const countBeforeReset = contentSearchRequests.length
+    await toolbar.getByRole('button', { name: '重置筛选', exact: true }).click()
+    await expect.poll(() => contentSearchRequests.length).toBe(countBeforeReset + 1)
+    expect(contentSearchRequests.at(-1)?.roles).toBeUndefined()
+    expect(contentSearchRequests.at(-1)?.sinceMs).toBeUndefined()
+    expect(contentSearchRequests.at(-1)?.sessionIds?.length).toBeGreaterThan(1)
+    await expect(results.locator('.work-content-search__mark')).toHaveText('特殊验收关键词')
+
+    const countBeforeScopeSwitch = contentSearchRequests.length
+    await option(betaPath).click()
+    await expect.poll(() => contentSearchRequests.length).toBe(countBeforeScopeSwitch + 1)
+    expect(contentSearchRequests.at(-1)?.sessionIds).toEqual(expect.arrayContaining(['work-project-beta-1', 'work-project-beta-2', 'work-project-beta-3']))
+    await expect(results).toContainText('未找到匹配的对话内容')
+
+    await option(alphaPath).click()
+    await expect.poll(() => contentSearchRequests.length).toBe(countBeforeScopeSwitch + 2)
+    await expect(results.locator('.work-content-search__snippet').first()).toBeVisible()
+    await results.locator('.work-content-search__snippet').first().click()
+    await expect(page.locator('.work-conversation')).toBeVisible()
+    await expect.poll(() => opened.includes('work-project-alpha-51')).toBe(true)
+
+    // P1: 跳入会话后只显示关键词高亮且不自动弹出查找条
+    await expect(page.locator('.work-conversation-find')).toHaveCount(0)
+    await expect.poll(async () => page.evaluate(() => {
+      const api = (globalThis as { CSS?: { highlights?: Map<string, Set<AbstractRange>> } }).CSS?.highlights
+      return {
+        supported: Boolean(api),
+        current: api?.get('conversation-search-current')?.size ?? 0,
+        match: api?.get('conversation-search-match')?.size ?? 0
+      }
+    })).toEqual(expect.objectContaining({ supported: true, current: 1 }))
+
+    // P1: 按 Ctrl/Cmd+F 呼出悬浮查找条并自动带入刚跳入的关键词；已全量加载的会话走本地 0ms 路径不发远端流式请求
+    const countBeforeLocalFind = contentSearchRequests.length
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+f' : 'Control+f')
+    const findBar = page.locator('.work-conversation-find')
+    await expect(findBar).toBeVisible()
+    const findInput = findBar.getByRole('searchbox', { name: '在当前会话查找' })
+    await expect(findInput).toHaveValue('特殊验收关键词')
+    await expect(findBar.locator('.work-conversation-find__count')).toHaveText('1/1')
+
+    await findInput.fill('任务')
+    await expect(findBar.locator('.work-conversation-find__count')).toHaveText('1/2')
+    await findInput.press('Enter')
+    await expect(findBar.locator('.work-conversation-find__count')).toHaveText('2/2')
+    await findInput.press('Shift+Enter')
+    await expect(findBar.locator('.work-conversation-find__count')).toHaveText('1/2')
+
+    await findBar.getByRole('button', { name: '使用正则表达式' }).click()
+    await findInput.fill('[unclosed')
+    await expect(findBar.locator('.work-conversation-find__error')).toBeVisible()
+    await findBar.getByRole('button', { name: '使用正则表达式' }).click()
+    await expect(findBar.locator('.work-conversation-find__error')).toHaveCount(0)
+
+    await findInput.press('Escape')
+    await expect(findBar).toHaveCount(0)
+    await expect.poll(async () => page.evaluate(() => {
+      const api = (globalThis as { CSS?: { highlights?: Map<string, Set<AbstractRange>> } }).CSS?.highlights
+      return (api?.get('conversation-search-current')?.size ?? 0) + (api?.get('conversation-search-match')?.size ?? 0)
+    })).toBe(0)
+    expect(contentSearchRequests.length).toBe(countBeforeLocalFind)
     expect(forbidden).toEqual([])
   })
 })

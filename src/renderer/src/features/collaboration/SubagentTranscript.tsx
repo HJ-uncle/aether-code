@@ -7,6 +7,7 @@ import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { SubagentRun } from '@shared/subagent'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
+import { DismissButton } from '@renderer/ui/InlineNotice'
 import type { ChatFileContext } from '../conversation/shared/chat-link'
 import { getSessionMeta } from '../history/session-meta'
 import { loadFullSessionSubagentTranscript, SessionTranscriptSupersededError, type SessionTranscriptWindow } from './subagent-transcript'
@@ -183,7 +184,7 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
   const liveMessage = useMemo(() => memory.window ? sessionSubagentLiveMessage(liveRun, childSessionId, messages) : undefined, [memory.window, liveRun, childSessionId, messages])
   const window = memory.window
   return <section className="work-subagent-transcript" aria-label={`${name} 的对话`}>
-    {error ? <div className="work-subagent-transcript__error" role="alert"><span>{error}</span><button type="button" disabled={!ready || loading} onClick={() => schedule(true)} aria-label="重新读取子代理对话" title="重新读取"><Icon name="refresh" size={14} /></button></div> : null}
+    {error ? <div className="work-subagent-transcript__error" role="alert"><span>{error}</span><button type="button" disabled={!ready || loading} onClick={() => schedule(true)} aria-label="重新读取子代理对话" title="重新读取"><Icon name="refresh" size={14} /></button><DismissButton onDismiss={() => setError('')} /></div> : null}
     <div className="work-subagent-transcript__scroll work-conversation__scroll" ref={scroller} onScroll={event => {
       const node = event.currentTarget
       if (memory.window) memory.scrollTop = node.scrollTop

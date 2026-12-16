@@ -33,6 +33,7 @@ import {
 import { registerUnsavedPreviewHandler } from './unsaved-preview-guard'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { createGitClient } from '@renderer/core/git/git-client'
+import { nextConflict, type DocumentMergeConflict } from '@renderer/core/git/git-conflict-parser'
 import { captureSessionGitTarget } from '@renderer/core/git/git-target'
 import { captureSessionFileTarget, paths } from '@renderer/core/workspace/fs-client'
 import { openSessionFileResource } from './resource-store'
@@ -47,6 +48,17 @@ import {
   findLocalHoverInfo,
   formatHoverMarkdown
 } from './preview-hover'
+import {
+  buildAllConflictsEdits,
+  buildConflictDecorationSpecs,
+  buildSingleConflictEdits,
+  extractIncomingConflictRef,
+  formatConflictActionLabel,
+  formatConflictSideTooltip,
+  scanMergeConflictsFast,
+  type MergeConflictAuthors,
+  type MergeConflictResolution
+} from './preview-merge-conflict'
 import './code-preview.css'
 
 async function sha256Text(text: string): Promise<string | undefined> {
@@ -68,6 +80,7 @@ function previewEditorOptions(
     wordBasedSuggestions: 'currentDocument',
     occurrencesHighlight: 'singleFile',
     hover: { enabled: 'on', delay: 350 },
+    codeLens: true,
     minimap: {
       ...base.minimap,
       renderCharacters: !shouldUseBlockMinimap(contentLength, lineCount)
@@ -100,6 +113,22 @@ function buildGitChangeDecorations(ranges: readonly PreviewChangeRange[]): edito
   })
 }
 
+function buildMergeConflictDecorations(conflicts: readonly DocumentMergeConflict[]): editor.IModelDeltaDecoration[] {
+  return buildConflictDecorationSpecs(conflicts).map(spec => ({
+    range: new monaco.Range(spec.startLine, 1, spec.endLine, 1),
+    options: {
+      isWholeLine: true,
+      className: spec.className,
+      ...(spec.overviewToken ? {
+        overviewRuler: {
+          color: cssColor(spec.overviewToken),
+          position: monaco.editor.OverviewRulerLane.Full
+        }
+      } : {})
+    }
+  }))
+}
+
 /** A preview owns a temporary read-only model; remote paths never acquire a
  * writable local workspace model. Plugin actions use that same scoped preview. */
 export function CodePreview({ content, name, path, sessionId, workspacePath, origin = 'workspace', reveal, active = true, extensionAccess = true, showGitChanges = false, editable = false, onDirtyChange, onSave, onAddToConversation, onSelectionChange }: {
@@ -127,7 +156,17 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
   const activeModelKeyRef = useRef<string>('')
   const gitRangesRef = useRef<PreviewChangeRange[]>([])
   const gitDecorationsRef = useRef<editor.IEditorDecorationsCollection | null>(null)
+  const mergeConflictsRef = useRef<DocumentMergeConflict[]>([])
+  const mergeDecorationsRef = useRef<editor.IEditorDecorationsCollection | null>(null)
+  const conflictLensRefreshRef = useRef<(() => void) | null>(null)
+  const mergeConflictAuthorsRef = useRef<MergeConflictAuthors>({})
+  const mergeAuthorsCacheRef = useRef<Map<string, MergeConflictAuthors>>(new Map())
   const [gitChangeCount, setGitChangeCount] = useState(0)
+  const [mergeConflictCount, setMergeConflictCount] = useState(0)
+  const [mergeConflictAuthors, setMergeConflictAuthors] = useState<MergeConflictAuthors>({})
+  const [hadMergeConflicts, setHadMergeConflicts] = useState(false)
+  const [stagingConflict, setStagingConflict] = useState(false)
+  const [stagedConflictDone, setStagedConflictDone] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -249,6 +288,90 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
     setDefinitions({ symbol: word, items: ranked.slice(0, 12) })
   }
 
+  const syncMergeConflicts = useRef<(model: editor.ITextModel | null, resetHistory?: boolean) => DocumentMergeConflict[]>(() => [])
+  syncMergeConflicts.current = (model, resetHistory = false) => {
+    const conflicts = model ? scanMergeConflictsFast(model.getValue()) : []
+    mergeConflictsRef.current = conflicts
+    setMergeConflictCount(conflicts.length)
+    if (resetHistory) {
+      setHadMergeConflicts(conflicts.length > 0)
+      setStagedConflictDone(false)
+    } else if (conflicts.length > 0) {
+      setHadMergeConflicts(true)
+      setStagedConflictDone(false)
+    }
+    mergeDecorationsRef.current?.set(conflicts.length > 0 ? buildMergeConflictDecorations(conflicts) : [])
+    conflictLensRefreshRef.current?.()
+    return conflicts
+  }
+
+  const resolveMergeConflict = useRef<(targetStartLine: number | 'all', side: MergeConflictResolution) => void>(() => {})
+  resolveMergeConflict.current = (targetStartLine, side) => {
+    const instance = instanceRef.current, activeModel = instance?.getModel()
+    if (!instance || !activeModel || !latest.current.editable) return
+    const text = activeModel.getValue()
+    const conflicts = scanMergeConflictsFast(text)
+    if (conflicts.length === 0) return
+    const lineCount = activeModel.getLineCount()
+    const getLineMaxColumn = (lineNumber: number): number => activeModel.getLineMaxColumn(lineNumber)
+    const edits = targetStartLine === 'all'
+      ? buildAllConflictsEdits(text, conflicts, side, lineCount, getLineMaxColumn)
+      : (() => {
+          const matched = conflicts.find(item => item.rangeStart === targetStartLine)
+          return matched ? buildSingleConflictEdits(text, matched, side, lineCount, getLineMaxColumn) : []
+        })()
+    if (edits.length === 0) return
+    activeModel.pushStackElement()
+    activeModel.pushEditOperations(
+      [],
+      edits.map(edit => ({
+        range: new monaco.Range(edit.startLineNumber, edit.startColumn, edit.endLineNumber, edit.endColumn),
+        text: edit.text,
+        forceMoveMarkers: true
+      })),
+      () => null
+    )
+    activeModel.pushStackElement()
+    instance.focus()
+  }
+
+  const jumpToMergeConflict = (forward: boolean): void => {
+    const instance = instanceRef.current
+    if (!instance) return
+    const target = nextConflict(mergeConflictsRef.current, instance.getPosition()?.lineNumber ?? 1, forward)
+    if (!target) return
+    instance.setPosition({ lineNumber: target.rangeStart, column: 1 })
+    instance.revealLineInCenter(target.rangeStart)
+    instance.focus()
+  }
+
+  const stageResolvedConflict = async (): Promise<void> => {
+    const currentSession = latest.current.sessionId
+    const currentWorkspace = latest.current.workspacePath
+    const currentPath = latest.current.path
+    if (!currentSession || !currentWorkspace || !currentPath || mergeConflictsRef.current.length > 0) return
+    setStagingConflict(true)
+    setSaveError('')
+    try {
+      if (dirty) {
+        await saveCurrentModel.current(false)
+        const activeKey = activeModelKeyRef.current
+        if (activeKey && modelCacheRef.current?.get(activeKey)?.dirty) return
+      }
+      const target = await captureSessionGitTarget(currentSession, currentWorkspace)
+      if (!paths.contains(target.root, currentPath)) throw new Error('文件不在当前仓库内，无法暂存')
+      const result = await createGitClient(target).gitStage(paths.relative(target.root, currentPath))
+      if (!result.success) throw new Error(result.error || '标记为已解决（暂存）失败')
+      setStagedConflictDone(true)
+      diffCacheRef.current?.clear()
+      setDiffRefreshVersion(version => version + 1)
+    } catch (reason) {
+      setSaveError(reason instanceof Error ? reason.message : '标记为已解决（暂存）失败')
+    } finally {
+      setStagingConflict(false)
+    }
+  }
+
   const saveCurrentModel = useRef<(force?: boolean) => Promise<void>>(async () => {})
   saveCurrentModel.current = async (force = false): Promise<void> => {
     const instance = instanceRef.current, modelCache = modelCacheRef.current
@@ -291,7 +414,16 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
     const initialModel = monaco.editor.createModel(current.content, initialLanguage,
       monaco.Uri.from({ scheme: 'aether-work-preview', authority: crypto.randomUUID(), path: `/${current.name}` }))
     initialModel.updateOptions({ tabSize: getEditorDisplayOptions().tabSize })
-    modelCache.put({ key: initialKey, model: initialModel, content: current.content, language: initialLanguage, viewState: null }, initialKey)
+    modelCache.put({
+      key: initialKey,
+      path: current.path,
+      name: current.name,
+      model: initialModel,
+      content: current.content,
+      savedContent: current.content,
+      language: initialLanguage,
+      viewState: null
+    }, initialKey)
     activeModelKeyRef.current = initialKey
     const instance = monaco.editor.create(container, {
       ...previewEditorOptions(current.content.length, initialModel.getLineCount()), model: initialModel, theme: currentEditorThemeName(),
@@ -301,10 +433,54 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
       renderWhitespace: 'selection', padding: { top: 8, bottom: 8 }
     })
     instanceRef.current = instance
+    mergeDecorationsRef.current = instance.createDecorationsCollection()
+    const initialConflicts = syncMergeConflicts.current(initialModel, true)
+    if (initialConflicts.length > 0 && !current.reveal) {
+      instance.setPosition({ lineNumber: initialConflicts[0].rangeStart, column: 1 })
+      instance.revealLineInCenter(initialConflicts[0].rangeStart)
+    }
+    const resolveConflictCommandId = `aether.work.resolveMergeConflict.${targetId.replace(/[^A-Za-z0-9_-]/g, '')}`
+    const resolveConflictCommand = monaco.editor.registerCommand(
+      resolveConflictCommandId,
+      (_accessor: unknown, startLine: number, side: MergeConflictResolution) => {
+        if (typeof startLine === 'number' && (side === 'current' || side === 'incoming' || side === 'both')) {
+          resolveMergeConflict.current(startLine, side)
+        }
+      }
+    )
+    const conflictLensEmitter = new monaco.Emitter<monaco.languages.CodeLensProvider>()
+    const conflictCodeLensProvider: monaco.languages.CodeLensProvider = {
+      onDidChange: conflictLensEmitter.event,
+      provideCodeLenses: model => {
+        if (instance.getModel() !== model || !latest.current.editable) {
+          return { lenses: [], dispose: () => {} }
+        }
+        const conflicts = mergeConflictsRef.current
+        if (conflicts.length === 0) return { lenses: [], dispose: () => {} }
+        const lenses: monaco.languages.CodeLens[] = []
+        const authors = mergeConflictAuthorsRef.current
+        const currentTitle = formatConflictActionLabel('采用当前更改', authors.current)
+        const incomingTitle = formatConflictActionLabel('采用传入更改', authors.incoming)
+        const currentTooltip = formatConflictSideTooltip('采用当前更改', authors.current)
+        const incomingTooltip = formatConflictSideTooltip('采用传入更改', authors.incoming)
+        for (const item of conflicts) {
+          const range = new monaco.Range(item.rangeStart, 1, item.rangeStart, 1)
+          lenses.push(
+            { range, command: { id: resolveConflictCommandId, title: currentTitle, tooltip: currentTooltip, arguments: [item.rangeStart, 'current'] } },
+            { range, command: { id: resolveConflictCommandId, title: incomingTitle, tooltip: incomingTooltip, arguments: [item.rangeStart, 'incoming'] } },
+            { range, command: { id: resolveConflictCommandId, title: '保留双方更改', arguments: [item.rangeStart, 'both'] } }
+          )
+        }
+        return { lenses, dispose: () => {} }
+      }
+    }
+    conflictLensRefreshRef.current = () => conflictLensEmitter.fire(conflictCodeLensProvider)
+    const conflictCodeLens = monaco.languages.registerCodeLensProvider('*', conflictCodeLensProvider)
     const contentChanged = instance.onDidChangeModelContent(() => {
       const activeModel = instance.getModel(), key = activeModelKeyRef.current
       const entry = key ? modelCache.get(key) : undefined
       if (!activeModel || !entry) return
+      syncMergeConflicts.current(activeModel, false)
       const nextDirty = activeModel.getValue() !== entry.savedContent
       if (nextDirty !== entry.dirty) {
         modelCache.setDirty(key, nextDirty)
@@ -477,20 +653,29 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
       if (ranges.length > 0 && gitDecorationsRef.current) {
         gitDecorationsRef.current.set(buildGitChangeDecorations(ranges))
       }
+      if (mergeConflictsRef.current.length > 0 && mergeDecorationsRef.current) {
+        mergeDecorationsRef.current.set(buildMergeConflictDecorations(mergeConflictsRef.current))
+      }
     })
     const unwatchOptions = onEditorDisplayOptionsChanged(options => {
       const activeModel = instance.getModel()
       instance.updateOptions(previewEditorOptions(latest.current.content.length, activeModel?.getLineCount() ?? 1, options))
       activeModel?.updateOptions({ tabSize: options.tabSize })
     })
+    const matchesPaths = (filePath: string, targetPaths?: readonly string[]): boolean => {
+      if (!targetPaths) return true
+      const normalized = filePath.replace(/\\/g, '/').toLowerCase()
+      return targetPaths.some(item => item.replace(/\\/g, '/').toLowerCase() === normalized)
+    }
     const unregisterUnsaved = registerUnsavedPreviewHandler({
       getDirtyFiles: () => modelCache.dirtyEntries().map(entry => ({
         key: entry.key, path: entry.path, name: entry.name, conflict: entry.conflict
       })),
-      saveAll: async () => {
+      saveAll: async targetPaths => {
         const save = latest.current.onSave
         if (!save) return { ok: false, error: '当前视图不支持保存' }
-        for (const entry of modelCache.dirtyEntries()) {
+        const entries = modelCache.dirtyEntries().filter(entry => matchesPaths(entry.path, targetPaths))
+        for (const entry of entries) {
           if (entry.conflict === 'modified') {
             return { ok: false, conflictPath: entry.path, conflictName: entry.name }
           }
@@ -502,22 +687,29 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
             return { ok: false, error: reason instanceof Error ? reason.message : '保存失败' }
           }
         }
-        diffCache.clear()
-        setDirty(false)
-        setConflict(null)
-        setDiffRefreshVersion(version => version + 1)
-        latest.current.onDirtyChange?.(false, 0)
+        if (entries.length > 0) {
+          diffCache.clear()
+          setDiffRefreshVersion(version => version + 1)
+        }
+        const activeEntry = activeModelKeyRef.current ? modelCache.get(activeModelKeyRef.current) : undefined
+        const nextDirty = Boolean(activeEntry?.dirty)
+        setDirty(nextDirty)
+        setConflict(activeEntry?.conflict ?? null)
+        latest.current.onDirtyChange?.(nextDirty, modelCache.dirtyEntries().length)
         return { ok: true }
       },
-      discardAll: () => {
+      discardAll: targetPaths => {
         for (const entry of modelCache.dirtyEntries()) {
+          if (!matchesPaths(entry.path, targetPaths)) continue
           entry.model.setValue(entry.savedContent)
           modelCache.markSaved(entry.key, entry.savedContent)
         }
-        setDirty(false)
-        setConflict(null)
+        const activeEntry = activeModelKeyRef.current ? modelCache.get(activeModelKeyRef.current) : undefined
+        const nextDirty = Boolean(activeEntry?.dirty)
+        setDirty(nextDirty)
+        setConflict(activeEntry?.conflict ?? null)
         setSaveError('')
-        latest.current.onDirtyChange?.(false, 0)
+        latest.current.onDirtyChange?.(nextDirty, modelCache.dirtyEntries().length)
       }
     })
     return () => {
@@ -526,7 +718,11 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
       container.removeEventListener('keydown', menuKey, true); container.removeEventListener('pointerdown', menuPointer, true)
       menuOpening.dispose(); pluginMenuContext.current = null
       clearTimeout(selectionTimer)
-      selection.dispose(); contentChanged.dispose(); mouseDown.dispose(); hoverProvider.dispose(); hoverCache.clear(); hoverCacheRef.current = null; enabled.reset(); unwatchTheme(); unwatchOptions()
+      selection.dispose(); contentChanged.dispose(); mouseDown.dispose(); hoverProvider.dispose(); conflictCodeLens.dispose(); conflictLensEmitter.dispose(); resolveConflictCommand.dispose(); hoverCache.clear(); hoverCacheRef.current = null; enabled.reset(); unwatchTheme(); unwatchOptions()
+      conflictLensRefreshRef.current = null
+      mergeDecorationsRef.current?.clear()
+      mergeDecorationsRef.current = null
+      mergeConflictsRef.current = []
       referenceEnabled.current = null; instanceRef.current = null
       activeModelKeyRef.current = ''
       // Detach active model before disposing cached models to avoid Monaco accessing disposed text models.
@@ -595,6 +791,7 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
   }, [active, menuSignature])
   useEffect(() => {
     instanceRef.current?.updateOptions({ readOnly: !editable, domReadOnly: !editable })
+    conflictLensRefreshRef.current?.()
   }, [editable])
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
@@ -654,9 +851,15 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
     setSaveError('')
     setDefinitions(null)
     latest.current.onDirtyChange?.(entry.dirty, modelCache.dirtyEntries().length)
+    const activeConflicts = syncMergeConflicts.current(entry.model, modelChanged)
     instance.updateOptions(previewEditorOptions(content.length, entry.model.getLineCount()))
-    if (modelChanged && !latest.current.reveal && entry.viewState) {
-      instance.restoreViewState(entry.viewState)
+    if (modelChanged && !latest.current.reveal) {
+      if (activeConflicts.length > 0) {
+        instance.setPosition({ lineNumber: activeConflicts[0].rangeStart, column: 1 })
+        instance.revealLineInCenter(activeConflicts[0].rangeStart)
+      } else if (entry.viewState) {
+        instance.restoreViewState(entry.viewState)
+      }
     }
   }, [sessionId, workspacePath, path, content, name])
   useEffect(() => {
@@ -700,6 +903,46 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
       collection.clear()
     }
   }, [active, showGitChanges, sessionId, workspacePath, path, content, diffRefreshVersion])
+  useEffect(() => {
+    if (!active || mergeConflictCount === 0 || !sessionId || !workspacePath || !paths.contains(workspacePath, path)) {
+      mergeConflictAuthorsRef.current = {}
+      setMergeConflictAuthors({})
+      conflictLensRefreshRef.current?.()
+      return
+    }
+    const incomingRef = extractIncomingConflictRef(mergeConflictsRef.current)
+    const cacheKey = `${sessionId}\0${workspacePath}\0${path}\0${incomingRef ?? ''}`
+    const cached = mergeAuthorsCacheRef.current.get(cacheKey)
+    if (cached) {
+      mergeConflictAuthorsRef.current = cached
+      setMergeConflictAuthors(cached)
+      conflictLensRefreshRef.current?.()
+      return
+    }
+    let current = true
+    mergeConflictAuthorsRef.current = {}
+    setMergeConflictAuthors({})
+    conflictLensRefreshRef.current?.()
+    void (async () => {
+      const target = await captureSessionGitTarget(sessionId, workspacePath)
+      if (!current || !paths.contains(target.root, path)) return
+      const result = await createGitClient(target).gitConflictAuthors(paths.relative(target.root, path), incomingRef)
+      if (!current || !result.success) return
+      const next: MergeConflictAuthors = {
+        ...(result.current ? { current: result.current } : {}),
+        ...(result.incoming ? { incoming: result.incoming } : {})
+      }
+      if (mergeAuthorsCacheRef.current.size >= 32) {
+        const oldest = mergeAuthorsCacheRef.current.keys().next().value
+        if (oldest !== undefined) mergeAuthorsCacheRef.current.delete(oldest)
+      }
+      mergeAuthorsCacheRef.current.set(cacheKey, next)
+      mergeConflictAuthorsRef.current = next
+      setMergeConflictAuthors(next)
+      conflictLensRefreshRef.current?.()
+    })().catch(() => { /* Keep default conflict labels when Git metadata is unavailable. */ })
+    return () => { current = false }
+  }, [active, mergeConflictCount > 0, sessionId, workspacePath, path])
   useEffect(() => {
     const instance = instanceRef.current, model = instance?.getModel()
     if (!instance || !model || !active) return
@@ -771,6 +1014,33 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
         {conflict === 'modified' ? <button type="button" className="btn btn--ghost" onClick={acceptDiskVersion}>采用磁盘版本</button> : null}
         <button type="button" className="btn btn--ghost" disabled={saving} onClick={() => void saveCurrentModel.current(true)}>保留我的并保存</button>
       </div>
+    </div> : null}
+    {active && (mergeConflictCount > 0 || hadMergeConflicts) ? <div className="work-code-preview__merge-bar" role="region" aria-label="合并冲突操作">
+      {mergeConflictCount > 0 ? <>
+        <span className="work-code-preview__merge-summary">剩余 {mergeConflictCount} 处冲突</span>
+        <div className="work-code-preview__merge-actions">
+          <button type="button" className="btn btn--ghost" title="上一处冲突" onClick={() => jumpToMergeConflict(false)}>上一处</button>
+          <button type="button" className="btn btn--ghost" title="下一处冲突" onClick={() => jumpToMergeConflict(true)}>下一处</button>
+          {editable ? <>
+            <button type="button" className="btn btn--ghost" title={formatConflictSideTooltip('全部采用当前更改', mergeConflictAuthors.current)} onClick={() => resolveMergeConflict.current('all', 'current')}>
+              {formatConflictActionLabel('全部采用当前', mergeConflictAuthors.current)}
+            </button>
+            <button type="button" className="btn btn--ghost" title={formatConflictSideTooltip('全部采用传入更改', mergeConflictAuthors.incoming)} onClick={() => resolveMergeConflict.current('all', 'incoming')}>
+              {formatConflictActionLabel('全部采用传入', mergeConflictAuthors.incoming)}
+            </button>
+          </> : null}
+          {onAddToConversation ? <button type="button" className="btn btn--ghost" title="把当前冲突文件添加到对话，让 AI 协助合并" onClick={() => onAddToConversation()}>交给 AI 解决</button> : null}
+        </div>
+      </> : <>
+        <span className="work-code-preview__merge-summary work-code-preview__merge-summary--done">
+          {stagedConflictDone ? '冲突已解决并已暂存' : '本文件冲突标记已全部清除'}
+        </span>
+        {editable && !stagedConflictDone && sessionId && workspacePath ? <div className="work-code-preview__merge-actions">
+          <button type="button" className="btn btn--primary" disabled={stagingConflict || saving} onClick={() => void stageResolvedConflict()}>
+            {stagingConflict ? '处理中…' : dirty ? '保存并标记为已解决' : '标记为已解决（暂存）'}
+          </button>
+        </div> : null}
+      </>}
     </div> : null}
     {active && saveError ? <div className="work-code-preview__conflict" role="alert">
       <span>保存失败：{saveError}</span>

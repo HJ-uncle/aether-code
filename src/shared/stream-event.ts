@@ -5,8 +5,8 @@ export interface EngineStreamCursor { streamId: string; sequence: number }
 export type StreamRecoveryReason = 'retention-gap' | 'invalid-event' | 'invalid-cursor' | 'stream-changed' | 'child-gap'
 
 export type StreamEventBody =
-  | { type: 'payload'; payload: ChatSsePayload }
-  | { type: 'done' }
+  | { type: 'payload'; payload: ChatSsePayload; eventName?: string }
+  | { type: 'done'; payload?: Record<string, unknown> }
   | { type: 'snapshot-required'; reason?: StreamRecoveryReason }
   | { type: 'error'; message: string; status?: number; code?: number; requestRejected?: boolean }
 

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
+import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Select } from '@renderer/ui/Select'
+import { toast } from '@renderer/core/toast'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { listMemorySessions, type MemorySessionOption } from '@renderer/core/engine/memory-records'
 import { closePluginDevelopment, invokePluginDevelopment, openPluginDevelopment, refreshPluginDevelopment, type PluginDevelopmentOpenResult, type PluginDevelopmentSession, type PluginInvocation } from '@renderer/core/engine/plugins'
@@ -23,7 +25,7 @@ export function PluginDevelopmentMode({ ready, onBack }: { ready: boolean; onBac
   const [path, setPath] = useState(''), [opened, setOpened] = useState<PluginDevelopmentOpenResult | null>(null)
   const [tool, setTool] = useState(''), [args, setArgs] = useState('{}')
   const [output, setOutput] = useState<PluginInvocation | null>(null)
-  const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [permissionsBusy, setPermissionsBusy] = useState(false)
   const [sessions, setSessions] = useState<MemorySessionOption[]>([])
   const [sessionId, setSessionId] = useState(() => getExtensionContext().sessionId ?? '')
@@ -65,7 +67,7 @@ export function PluginDevelopmentMode({ ready, onBack }: { ready: boolean; onBac
   }
   const operate = async (action: () => Promise<void>): Promise<void> => {
     if (operation.current || !current()) return
-    operation.current = true; setBusy(true); setError(''); setNotice('')
+    operation.current = true; setBusy(true); setError('')
     try { await action() } catch (cause) { if (current()) setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { operation.current = false; if (current()) setBusy(false) }
   }
@@ -77,7 +79,7 @@ export function PluginDevelopmentMode({ ready, onBack }: { ready: boolean; onBac
   const refresh = (): void => { if (!session) return; void operate(async () => {
     setOutput(null)
     const value = await refreshPluginDevelopment(session)
-    if (current()) { accept(value); setNotice('已读取本地最新内容。') }
+    if (current()) { accept(value); toast.success('已读取本地最新内容。') }
   }) }
   const close = (): void => { if (!session) return; void operate(async () => {
     await closePluginDevelopment(session)
@@ -98,8 +100,7 @@ export function PluginDevelopmentMode({ ready, onBack }: { ready: boolean; onBac
       <div className="work-plugins__title"><button type="button" className="btn btn--icon btn--ghost" aria-label="返回插件列表" title="返回插件列表" onClick={onBack}><Icon name="chevron-left" size={18} /></button><div><h1>开发模式</h1><p>打开源码工程，修改后刷新即可运行。</p></div></div>
       {session ? <div className="work-plugins__actions">{preview?.declaration?.kind === 'webview' ? <button type="button" className="btn btn--icon btn--ghost" aria-label="在浏览器中打开插件" title="在浏览器中打开" disabled={busy || permissionsBusy} onClick={() => { void operate(() => openPluginBrowserPage(preview, context, session)) }}><Icon name="globe" size={16} /></button> : null}<button type="button" className="btn btn--ghost" disabled={busy || permissionsBusy} onClick={close}>切换工程</button><button type="button" className="btn btn--icon btn--ghost" aria-label="重新读取本地插件" title="重新读取本地插件" disabled={busy || permissionsBusy} onClick={refresh}><Icon name="refresh" size={16} /></button></div> : null}
     </header>
-    {error ? <div className="work-plugins__feedback is-error" role="alert">{error}</div> : null}
-    {notice ? <div className="work-plugins__feedback" role="status">{notice}</div> : null}
+    {error ? <InlineNotice className="work-plugins__feedback is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
     {busy ? <span className="sr-only" role="status">正在处理本地工程…</span> : null}
     {!ready ? <p className="work-plugins__empty" role="status">连接引擎后才能运行本地工程。</p> : !session ? <form className="work-plugins__surface work-plugins__development-source" onSubmit={event => { event.preventDefault(); open() }}>
       <label className="work-plugins__field"><span>引擎所在电脑的工程目录</span><input className="ui-input" aria-label="本地插件工程目录" value={path} disabled={busy} placeholder="D:\plugins\my-plugin" onChange={event => setPath(event.target.value)} /></label>

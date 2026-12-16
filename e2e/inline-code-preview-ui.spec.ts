@@ -56,8 +56,31 @@ const assistantMarkdown = [
   '```html',
   '<!DOCTYPE html>',
   '<html lang="zh-CN">',
-  '<head><meta charset="utf-8"><title>Demo</title></head>',
-  '<body><main id="demo-root"><h1>HTML_SANDBOX_OK</h1></main></body>',
+  '<head><meta charset="utf-8"><title>Demo</title><style>body{margin:0;padding:16px;font-family:sans-serif}#demo-root{min-height:168px}</style></head>',
+  '<body><main id="demo-root"><h1>HTML_SANDBOX_OK</h1><button id="plan-btn" type="button">方案 A</button><select id="slot-select"></select><p id="status">INIT</p><p id="isolation">CHECKING</p></main>',
+  '<script>',
+  '  const select = document.getElementById("slot-select");',
+  '  ["点阵家族", "流式速度", "极简双态"].forEach((label, idx) => {',
+  '    const opt = document.createElement("option");',
+  '    opt.value = "opt-" + idx;',
+  '    opt.textContent = label;',
+  '    select.appendChild(opt);',
+  '  });',
+  '  const status = document.getElementById("status");',
+  '  document.getElementById("plan-btn").addEventListener("click", () => {',
+  '    status.textContent = "CLICKED:" + select.value;',
+  '  });',
+  '  select.addEventListener("change", () => {',
+  '    status.textContent = "SELECTED:" + select.value;',
+  '  });',
+  '  try {',
+  '    const leaked = Boolean(window.parent && window.parent.aether);',
+  '    document.getElementById("isolation").textContent = leaked ? "LEAKED" : "ISOLATED";',
+  '  } catch {',
+  '    document.getElementById("isolation").textContent = "ISOLATED";',
+  '  }',
+  '</script>',
+  '</body>',
   '</html>',
   '```',
   '',
@@ -276,17 +299,47 @@ test('SVG/HTML 内联预览全功能、普通片段高亮与流畅度指标验�
   await page.keyboard.press('Escape')
   await expect(modal).toHaveCount(0)
 
-  // 4. 验证完整 HTML 页面沙箱预览
+  // 4. 验证完整 HTML 页面沙箱预览：独立协议承载、内联脚本交互、下拉选项填充、自动测高与安全隔离
   const htmlCard = page.locator('[data-inline-preview="html"]')
   await expect(htmlCard).toBeVisible()
   const iframe = htmlCard.locator('iframe.inline-preview__frame')
   await expect(iframe).toBeVisible()
-  await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts')
-  await expect(htmlCard.frameLocator('iframe.inline-preview__frame').locator('#demo-root h1')).toHaveText('HTML_SANDBOX_OK')
+  await expect(iframe).toHaveAttribute('sandbox', 'allow-scripts allow-forms')
+  await expect(iframe).toHaveAttribute('src', /^aether-inline-preview:\/\/document\/[a-f0-9-]{36}$/)
 
-  // HTML 全屏与源码切换
+  // 确认主窗口 CSP 保持严格，未放松 script-src
+  const hostCsp = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content')
+  expect(hostCsp).toContain("script-src 'self'")
+  expect(hostCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/)
+
+  const frame = htmlCard.frameLocator('iframe.inline-preview__frame')
+  await expect(frame.locator('#demo-root h1')).toHaveText('HTML_SANDBOX_OK')
+  // 内联脚本已动态填充下拉选项并隔离父窗口特权 API
+  await expect(frame.locator('#slot-select option')).toHaveCount(3)
+  await expect(frame.locator('#isolation')).toHaveText('ISOLATED')
+  // 真实点击按钮与切换下拉框均生效
+  await frame.locator('#plan-btn').click()
+  await expect(frame.locator('#status')).toHaveText('CLICKED:opt-0')
+  await frame.locator('#slot-select').selectOption('opt-2')
+  await expect(frame.locator('#status')).toHaveText('SELECTED:opt-2')
+  // 自动测高脚本应将默认 320px 调整到贴合内容高度（约 200px）
+  await expect.poll(async () => {
+    const styleHeight = await iframe.evaluate(el => Number.parseInt((el as HTMLIFrameElement).style.height || '0', 10))
+    return styleHeight
+  }, { timeout: 10_000 }).toBeGreaterThanOrEqual(160)
+  await expect.poll(async () => {
+    const styleHeight = await iframe.evaluate(el => Number.parseInt((el as HTMLIFrameElement).style.height || '0', 10))
+    return styleHeight
+  }, { timeout: 10_000 }).toBeLessThan(260)
+
+  // HTML 全屏与源码切换（全屏内脚本同样可交互）
   await htmlCard.getByRole('button', { name: '全屏查看' }).click()
-  await expect(page.locator('.inline-preview-modal iframe.inline-preview-modal__frame')).toBeVisible()
+  const modalIframe = page.locator('.inline-preview-modal iframe.inline-preview-modal__frame')
+  await expect(modalIframe).toBeVisible()
+  await expect(modalIframe).toHaveAttribute('src', /^aether-inline-preview:\/\/document\/[a-f0-9-]{36}$/)
+  const modalFrame = page.frameLocator('.inline-preview-modal iframe.inline-preview-modal__frame')
+  await modalFrame.locator('#plan-btn').click()
+  await expect(modalFrame.locator('#status')).toHaveText('CLICKED:opt-0')
   await page.keyboard.press('Escape')
   await expect(page.locator('.inline-preview-modal')).toHaveCount(0)
 

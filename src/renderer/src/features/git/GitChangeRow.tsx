@@ -190,7 +190,7 @@ export function GitChangeRow({
                   onDiscard?.(file)
                 }}
               >
-                <Icon name="restart" size={16} />
+                <Icon name="undo" size={16} />
               </button>
               <button
                 type="button"
@@ -248,7 +248,7 @@ export function GitChangeRow({
                         })
                     }}
                   >
-                    <Icon name="restart" size={16} />
+                    <Icon name="undo" size={16} />
                   </button>
                 ) : null}
               </div>

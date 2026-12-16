@@ -39,6 +39,9 @@
   flex: 1;
   min-width: 160px;
 }
+.work-history-notice > .ui-notice-close {
+  margin-left: 0;
+}
 .work-history-notice[role='alert'] {
   border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
   color: var(--danger-fg);

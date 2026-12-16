@@ -21,6 +21,7 @@ import { audioModelRole, groupModelsByKind, isChatModel, isImageModel, modelKind
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
+import { InlineNotice, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { Select } from '@renderer/ui/Select'
 import { SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import type { SessionController } from '../sessions/session-presentation'
@@ -362,6 +363,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
     (defaultAudioMusic && canDelegateMediaSlot(defaultAudioMusic, 'audio-music'))
   )
   const delegationNotice = canVerify && !loading ? validation?.error : undefined
+  const delegationNoticeState = useDismissedValue(delegationNotice, `${engineSource}:${verificationKey}`)
   const [actionError, setActionError] = useState<string | null>(null)
   const [gatewayTests, setGatewayTests] = useState<Record<string, { kind: 'idle' | 'testing' } | ModelConnectionFeedback>>({})
   const gatewayTestInFlight = useRef(new Set<string>())
@@ -487,6 +489,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
     : importNotice ? '模型列表暂时无法刷新。请点击「刷新」重新读取，无需再次导入。'
     : models.length ? '模型列表刷新失败，当前仍显示上次读取的配置。'
     : '暂时无法读取模型配置。请检查引擎连接后重试。'
+  const loadNoticeState = useDismissedValue(loadNotice, engineSource)
 
   const guard = async (id: string, action: () => Promise<void> | void): Promise<void> => {
     setBusyId(id)
@@ -548,17 +551,17 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
           title={`最多同时测试 ${GATEWAY_BATCH_TEST_CONCURRENCY} 个对话模型，完成一个立即补测下一个；会向供应商发送测试消息，可能产生费用`} onClick={() => void testAllGateways()}>
           {batchTesting ? '正在测试…' : '一键测试连接'}
         </button>
-        <button type="button" className="btn" disabled={!ready || loading || batchTesting} onClick={() => { setVerificationAttempt(attempt => attempt + 1); void refresh() }}>
+        <button type="button" className="btn" disabled={!ready || loading || batchTesting} onClick={() => { setVerificationAttempt(attempt => attempt + 1); loadNoticeState.reset(); delegationNoticeState.reset(); void refresh() }}>
           刷新
         </button>
       </div>
 
-      {importNotice ? <div className="notice notice--ok" role="status">{importNotice}</div> : null}
-      {batchSummary ? <div className="notice" role="status">{batchSummary}</div> : null}
-      {delegateError ? <div className="notice notice--error" role="alert">{delegateError}</div> : null}
-      {delegationNotice ? <div className="notice" role="status">{delegationNotice}</div> : null}
-      {loadNotice ? <div className="notice">{loadNotice}</div> : null}
-      {actionError ? <div className="notice notice--error" role="alert">{actionError}</div> : null}
+      {importNotice ? <InlineNotice tone="success" onDismiss={() => setImportNotice(null)}>{importNotice}</InlineNotice> : null}
+      {batchSummary ? <InlineNotice onDismiss={() => setBatchSummary(null)}>{batchSummary}</InlineNotice> : null}
+      {delegateError ? <InlineNotice tone="error" onDismiss={() => setDelegateError(null)}>{delegateError}</InlineNotice> : null}
+      {delegationNoticeState.visible ? <InlineNotice onDismiss={delegationNoticeState.dismiss}>{delegationNoticeState.value}</InlineNotice> : null}
+      {loadNoticeState.visible ? <InlineNotice role="note" onDismiss={loadNoticeState.dismiss}>{loadNoticeState.value}</InlineNotice> : null}
+      {actionError ? <InlineNotice tone="error" onDismiss={() => setActionError(null)}>{actionError}</InlineNotice> : null}
 
       {controller ? <SessionMediaDelegateSettings key={controller.mediaScopeKey} controller={controller} /> : null}
       <StreamUsageSetting />

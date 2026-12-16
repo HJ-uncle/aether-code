@@ -623,3 +623,122 @@ test('Work cold history keeps all messages mounted without pagination or scrollb
   await expect(conversation().locator('.work-message')).toHaveCount(65)
   await dragNativeScrollbar('cold-history-complete-transcript')
 })
+
+test('Offscreen code blocks defer highlight and HTML previews hibernate without scrollHeight jumps', async () => {
+  if (!current) {
+    await work().getByRole('button', { name: '新任务', exact: true }).click()
+    await work().getByRole('textbox', { name: '任务目标', exact: true }).fill('核对屏幕外代码块与内联预览减负')
+    await work().getByRole('button', { name: '开始任务', exact: true }).click()
+    await expect.poll(() => chats.length).toBeGreaterThanOrEqual(1)
+    await expectBottom('offscreen-owner-created')
+  }
+  const sessionId = current!.sessionId
+  if (activeStream && !activeStream.writableEnded) {
+    publish({ run: updateRun({ status: 'succeeded', finishedAt: Date.now(), pending: [] }) })
+    activeStream.end('data: [DONE]\n\n'); activeStream = undefined
+  }
+  history.length = 0; roots.length = 0; projection.length = 0; admissions.clear()
+  const createdAt = Date.now() - 3600000
+  const topHtmlDoc = [
+    '```html',
+    '<!DOCTYPE html>',
+    '<html lang="zh-CN">',
+    '<head><meta charset="utf-8"><meta name="aether-preview-height" content="220"><title>Offscreen Preview</title></head>',
+    '<body><main id="offscreen-html-root"><h1>OFFSCREEN_HTML_READY</h1></main></body>',
+    '</html>',
+    '```',
+  ].join('\n')
+  const makeCodeReply = (index: number): string => [
+    `OFFSCREEN_CODE_TURN_${index}：以下为历史代码示例。`,
+    '',
+    '```ts',
+    `// Comment line ${index}: italic comment must not alter block height`,
+    `export function summarizeTurn${index}(values: readonly number[]): number {`,
+    `  const total = values.reduce((acc, item) => acc + item, ${index})`,
+    '  return total > 0 ? total : 0',
+    '}',
+    '```',
+    ...(index === 1 ? ['', topHtmlDoc] : []),
+  ].join('\n')
+  for (let index = 1; index <= 24; index++) {
+    const timestamp = createdAt + index * 1000
+    const run: RootRun = { schemaVersion: 1, runId: `offscreen-run-${index}`, sessionId, turnId: `offscreen-turn-${index}`,
+      userMessageId: `offscreen-user-${index}`, assistantMessageId: `offscreen-assistant-${index}`, seq: index, version: 1,
+      status: 'succeeded', modelId, pending: [], workspacePaths: [workspaceRoot],
+      createdAt: timestamp, updatedAt: timestamp + 20, startedAt: timestamp, finishedAt: timestamp + 20 }
+    const text = index === 24 ? paragraphs('OFFSCREEN_TAIL', 60) : makeCodeReply(index)
+    const metadata = { rootRunId: run.runId, turnId: run.turnId }
+    history.push(
+      { id: run.userMessageId, role: 'user', content: `OFFSCREEN_REQ_${index}`, conversationId: run.turnId, createdAt: timestamp, metadata },
+      { id: run.assistantMessageId, role: 'assistant', content: text, conversationId: run.turnId, createdAt: timestamp + 20,
+        metadata: { ...metadata, finalResult: { schemaVersion: 1, sessionId, turnId: run.turnId, runId: run.runId,
+          assistantMessageId: run.assistantMessageId, text, publishedAt: timestamp + 20, items: [] } } },
+    )
+    roots.push(run)
+  }
+  current = roots.at(-1)
+
+  await setWindow(1440, 900)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+  await expect(conversation()).toContainText('OFFSCREEN_TAIL_60')
+  await expectBottom('offscreen-initial-tail')
+
+  // Topmost code block and HTML preview start far above viewport: code block must stay plain text
+  // (deferred) and HTML preview must stay hibernated (no iframe mounted yet).
+  const firstCodeBlock = conversation().locator('.md-code').first()
+  await expect(firstCodeBlock).toHaveAttribute('data-highlight-state', 'deferred')
+  await expect(firstCodeBlock.locator('.hljs-keyword')).toHaveCount(0)
+  const firstHtmlPreview = conversation().locator('[data-inline-preview="html"]').first()
+  await expect(firstHtmlPreview.locator('[data-inline-preview-hibernated="true"]')).toHaveCount(1)
+  await expect(firstHtmlPreview.locator('iframe')).toHaveCount(0)
+
+  const initialHeight = (await metrics()).height
+  const firstCodeHeightBefore = await firstCodeBlock.evaluate(el => Math.round(el.getBoundingClientRect().height))
+  const firstHtmlHeightBefore = await firstHtmlPreview.evaluate(el => Math.round(el.getBoundingClientRect().height))
+
+  // Sample scrollHeight across the entire upward scroll to the top.
+  const heightSamples: number[] = [initialHeight]
+  const box = await scroll().boundingBox()
+  if (!box) throw new Error('Missing scroll viewport for offscreen code test')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  for (let step = 0; step < 30; step++) {
+    await page.mouse.wheel(0, -900)
+    await settleLayout()
+    const currentMetrics = await metrics()
+    heightSamples.push(currentMetrics.height)
+    if (currentMetrics.top <= 1) break
+  }
+
+  // Once near/in viewport, code block upgrades to syntax highlight and HTML preview mounts iframe.
+  await expect(firstCodeBlock).toHaveAttribute('data-highlight-state', 'highlighted', { timeout: 10_000 })
+  await expect(firstCodeBlock.locator('.hljs-keyword').first()).toBeVisible()
+  await expect(firstHtmlPreview.locator('iframe.inline-preview__frame')).toBeVisible({ timeout: 10_000 })
+  await expect(firstHtmlPreview.frameLocator('iframe.inline-preview__frame').locator('#offscreen-html-root h1')).toHaveText('OFFSCREEN_HTML_READY')
+
+  await settleLayout()
+  const finalHeight = (await metrics()).height
+  heightSamples.push(finalHeight)
+  const firstCodeHeightAfter = await firstCodeBlock.evaluate(el => Math.round(el.getBoundingClientRect().height))
+  const firstHtmlHeightAfter = await firstHtmlPreview.evaluate(el => Math.round(el.getBoundingClientRect().height))
+
+  console.log('OFFSCREEN_OPT_DIAGNOSTIC', JSON.stringify({
+    minHeight: Math.min(...heightSamples),
+    maxHeight: Math.max(...heightSamples),
+    firstCodeHeightBefore,
+    firstCodeHeightAfter,
+    firstHtmlHeightBefore,
+    firstHtmlHeightAfter,
+  }))
+
+  expect(Math.max(...heightSamples) - Math.min(...heightSamples), 'scrollHeight must stay stable while upgrading offscreen code blocks and previews').toBeLessThanOrEqual(2)
+  expect(Math.abs(firstCodeHeightAfter - firstCodeHeightBefore), 'code block height must stay identical after syntax highlight upgrade').toBeLessThanOrEqual(1)
+  expect(Math.abs(firstHtmlHeightAfter - firstHtmlHeightBefore), 'HTML preview card height must stay identical when waking from hibernation').toBeLessThanOrEqual(1)
+
+  // Returning to the tail must hibernate the far-offscreen HTML preview again without height jumps.
+  await latest().click()
+  await expectBottom('offscreen-return-tail')
+  await expect(firstHtmlPreview.locator('[data-inline-preview-hibernated="true"]')).toHaveCount(1, { timeout: 10_000 })
+  await expect(firstHtmlPreview.locator('iframe')).toHaveCount(0)
+  expect(Math.abs((await metrics()).height - initialHeight), 'hibernating HTML preview back offscreen must preserve exact height').toBeLessThanOrEqual(2)
+})

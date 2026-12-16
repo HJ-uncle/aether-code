@@ -1078,6 +1078,9 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(IPC.invoke.gitBlame, (_e, cwd: string, path: string) => guard(() => gitService.blame(cwd, path)))
   ipcMain.handle(IPC.invoke.gitUserName, (_e, cwd: string) => guard(() => gitService.getUserName(cwd)))
   ipcMain.handle(IPC.invoke.gitListAuthors, (_e, cwd: string) => guard(() => gitService.listAuthors(cwd)))
+  ipcMain.handle(IPC.invoke.gitConflictAuthors, (_e, cwd: string, path: string, incomingRef?: string) =>
+    guard(() => gitService.conflictAuthors(cwd, path, incomingRef))
+  )
 
   // ── 全局搜索 ──
   // 排除表由渲染层随选项一起传来（主进程不读设置，保持无状态）：

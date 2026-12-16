@@ -6,7 +6,6 @@ import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/so
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
-import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import { ToolResult } from './ToolResult'
 import { looksLikeStructuredResult } from './ToolResultData'
 import { ToolOutcome } from '../ToolOutcome'
@@ -96,7 +95,6 @@ export function SubagentToolRow({ call, run, latestSeq, open: controlledOpen, on
   const [manualOpen, setOpen] = useState<boolean | null>(null)
   const hasDetail = Boolean(run || call.output || call.error)
   const open = hasDetail && (controlledOpen ?? manualOpen ?? parsed.images.length > 0)
-  const presence = useMotionPresence(open && visible)
   const args = typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {})
   const path = toolPathArg(args)
   const summary = path ? path.replace(/\\/g, '/').split('/').filter(Boolean).slice(-2).join('/') : toolParamSummary(args, call.name)
@@ -121,9 +119,9 @@ export function SubagentToolRow({ call, run, latestSeq, open: controlledOpen, on
       {readRange ? <span className="subagent-card__call-range" title={readRange.title}>{readRange.label}</span> : null}
       {hasDetail ? <Icon name="chevron-right" size={12} className="subagent-card__call-chevron" /> : null}
     </button>
-    {presence.present ? <div className="ui-motion-collapse subagent-card__call-presence" {...presence.motionProps}><div className="ui-motion-collapse__content"><div className="subagent-card__call-detail"><ToolOutcome tool={outcomeTool} />
+    {open && visible ? <div className="subagent-card__call-detail"><ToolOutcome tool={outcomeTool} />
       {run ? <ToolDetail call={call} run={run} latestSeq={latestSeq} visible={open && visible} /> : call.output ? <><div className="subagent-card__call-section">输出</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={call.args} active={open && visible} textClassName="subagent-card__call-pre" surfaceMode="work" /></> : null}
-    </div></div></div> : null}
+    </div> : null}
   </div>
 }
 

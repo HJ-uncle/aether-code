@@ -12,29 +12,118 @@
   }
 }
 
-/* Shared indeterminate progress ring. Action icons remain static while the
-   dedicated ring communicates that work is still in progress. */
+/* Shared indeterminate progress indicator with three attention tiers:
+   grid (default 2x2 matrix), pulse (quiet sidebar dot), and bars (live status).
+   All motion stays on transform/opacity for cheap GPU compositing. */
 .ui-spinner {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 auto;
   box-sizing: border-box;
-  border: 1.5px solid var(--border-strong);
-  border-top-color: currentColor;
-  border-radius: var(--radius-round);
   color: var(--accent);
-  animation: ui-spinner-rotate 0.8s linear infinite;
   vertical-align: middle;
 }
 
-@keyframes ui-spinner-rotate {
-  to { transform: rotate(360deg); }
+.ui-spinner--grid {
+  display: inline-grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 2px;
+  padding: 1.5px;
+}
+
+.ui-spinner--grid > i {
+  display: block;
+  border-radius: 1.5px;
+  background: currentColor;
+  animation: ui-spinner-grid 1.1s ease-in-out infinite;
+}
+
+/* Clockwise activation: top-left -> top-right -> bottom-right -> bottom-left. */
+.ui-spinner--grid > i:nth-child(1) { animation-delay: 0s; }
+.ui-spinner--grid > i:nth-child(2) { animation-delay: 0.16s; }
+.ui-spinner--grid > i:nth-child(4) { animation-delay: 0.32s; }
+.ui-spinner--grid > i:nth-child(3) { animation-delay: 0.48s; }
+
+@keyframes ui-spinner-grid {
+  0%, 100% { opacity: 0.24; transform: scale(0.8); }
+  35% { opacity: 1; transform: scale(1); }
+}
+
+.ui-spinner--pulse {
+  position: relative;
+}
+
+.ui-spinner--pulse > i {
+  display: block;
+  width: 46%;
+  height: 46%;
+  min-width: 6px;
+  min-height: 6px;
+  max-width: 7px;
+  max-height: 7px;
+  border-radius: var(--radius-round);
+  background: currentColor;
+}
+
+.ui-spinner--pulse::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-round);
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  animation: ui-spinner-pulse 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+@keyframes ui-spinner-pulse {
+  0% { transform: scale(0.45); opacity: 0.45; }
+  100% { transform: scale(1); opacity: 0; }
+}
+
+.ui-spinner--bars {
+  gap: 2px;
+}
+
+.ui-spinner--bars > i {
+  display: block;
+  width: 2px;
+  height: 85%;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  transform-origin: center;
+  animation: ui-spinner-bars 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.ui-spinner--bars > i:nth-child(2) { animation-delay: 0.16s; }
+.ui-spinner--bars > i:nth-child(3) { animation-delay: 0.32s; }
+
+@keyframes ui-spinner-bars {
+  0%, 100% { transform: scaleY(0.32); opacity: 0.42; }
+  50% { transform: scaleY(0.95); opacity: 1; }
+}
+
+@keyframes ui-text-sweep {
+  0%, 10% { background-position: calc(0px - var(--ui-text-sweep-width, 4.5em)) center; }
+  86%, 100% { background-position: var(--ui-text-sweep-end, calc(100% + var(--ui-text-sweep-width, 4.5em))) center; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .ui-spinner,
+  .ui-spinner::after,
+  .ui-spinner > i,
   .context-ring.context-ring--busy .context-ring__bar {
     animation: none !important;
   }
+  .ui-spinner--grid > i { opacity: 0.85; transform: none; }
+  .ui-spinner--grid > i:nth-child(2),
+  .ui-spinner--grid > i:nth-child(3) { opacity: 0.42; }
+  .ui-spinner--pulse::after { opacity: 0.2; transform: scale(0.85); }
+  .ui-spinner--bars > i { opacity: 0.85; transform: scaleY(0.75); }
+  .ui-spinner--bars > i:nth-child(1),
+  .ui-spinner--bars > i:nth-child(3) { transform: scaleY(0.48); opacity: 0.55; }
 }
 
 /* ==================== 全局 toast ==================== */
@@ -2446,7 +2535,7 @@
 
 .logline__dot--running {
   background: var(--accent);
-  animation: logline-pulse 1.2s ease-in-out infinite;
+  animation: logline-pulse 1.8s ease-in-out infinite;
 }
 
 .logline__dot--done {
@@ -2515,8 +2604,8 @@
   flex: none;
   opacity: 0;
   transition:
-    opacity 0.15s ease,
-    transform 0.15s ease;
+    opacity var(--motion-hover) var(--motion-ease),
+    transform var(--motion-hover) var(--motion-ease);
 }
 
 .logline:hover .logline__chevron,
@@ -3989,12 +4078,11 @@
   stroke: var(--danger-fg);
 }
 .context-ring--busy .context-ring__bar {
-  animation: context-ring-spin 1s linear infinite;
-  transform-origin: center;
+  animation: context-ring-pulse 1.8s ease-in-out infinite;
 }
-@keyframes context-ring-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+@keyframes context-ring-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.38; }
 }
 .context-ring__label {
   position: absolute;
@@ -8399,20 +8487,27 @@ select.field__input {
   background: var(--warn-soft);
 }
 .git-panel__merge-banner-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--warn);
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 .git-panel__merge-banner-msg {
   font-family: var(--font-mono);
   font-size: 11px;
+  line-height: 1.45;
   color: var(--fg-muted);
   white-space: pre-wrap;
-  word-break: break-all;
-  margin-bottom: 6px;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  margin-bottom: 8px;
 }
 .git-panel__merge-banner-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -8943,6 +9038,11 @@ select.field__input {
 .git-tree__file:focus-within .git-row__actions {
   width: 70px;
 }
+.git-tree__file .git-row__actions--conflict,
+.git-tree__file:hover .git-row__actions--conflict,
+.git-tree__file:focus-within .git-row__actions--conflict {
+  width: 22px;
+}
 .git-tree__file .tree-row__name.is-deleted {
   text-decoration: line-through;
   opacity: 0.7;
@@ -9124,7 +9224,9 @@ select.field__input {
 .git-commitdlg__file {
   display: flex;
   gap: 6px;
-  padding: 3px 8px;
+  height: 26px;
+  box-sizing: border-box;
+  padding: 0 8px;
   cursor: pointer;
   align-items: center;
 }
@@ -9158,6 +9260,11 @@ select.field__input {
 }
 .git-commitdlg__file-name {
   color: var(--fg-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 65%;
+  flex-shrink: 0;
 }
 .git-commitdlg__file-dir {
   color: var(--fg-faint);
@@ -11343,8 +11450,12 @@ select.field__input {
   width: 100px;
 }
 
+.git-row__actions--conflict,
 .git-row:hover .git-row__actions--conflict,
-.git-row:focus-within .git-row__actions--conflict {
+.git-row:focus-within .git-row__actions--conflict,
+.git-tree__file .git-row__actions--conflict,
+.git-tree__file:hover .git-row__actions--conflict,
+.git-tree__file:focus-within .git-row__actions--conflict {
   width: 30px;
 }
 

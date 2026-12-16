@@ -7,6 +7,7 @@ import { connectionLabel } from '@renderer/core/engine/connection-status'
 import { extensionRegistry, extensionVisible, useExtensionContext } from '@renderer/features/extensions'
 import { executeExtensionCommand, runExtensionAction } from '@renderer/features/extensions/interactions'
 import { ServiceTray } from '@renderer/features/services/ServiceTray'
+import { GitStatusBarWidget } from '@renderer/features/git/GitStatusBarWidget'
 import { extensionIcon } from './navigation'
 import { Icon } from '@renderer/ui/icons'
 import '../ui/status-bar.css'
@@ -87,6 +88,7 @@ export function StatusBar(): JSX.Element {
       {import.meta.env.DEV || Boolean(window.aether?.window?.isDevInstance) ? (
         <span className="status-bar__dev-badge" title="开发实例（已与正式版隔离）">DEV</span>
       ) : null}
+      <GitStatusBarWidget />
 
     </footer>
   )
