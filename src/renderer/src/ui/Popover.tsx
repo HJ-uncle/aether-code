@@ -162,7 +162,8 @@ export function Popover({
     let left = align === 'start' ? rect.left : rect.right - panelRect.width
     left = Math.max(MARGIN, Math.min(left, vw - panelRect.width - MARGIN))
 
-    setPos({ left, top, placement: side })
+    setPos(previous => previous?.left === left && previous.top === top && previous.placement === side
+      ? previous : { left, top, placement: side })
   }, [placement, align, disabled, fitHeight, setOpen])
 
   // 打开后先量一次；面板尺寸可能因内容异步变化（列表加载完成），用 ResizeObserver 跟随
@@ -206,13 +207,18 @@ export function Popover({
     const onReflow = (): void => reposition()
 
     window.addEventListener('resize', onReflow)
-    // capture: 捕获阶段，任意可滚动容器（消息流、侧边栏）滚动都能收到
-    document.addEventListener('scroll', onReflow, true)
+    // 后台消息流或菜单内部滚动不改变锚点坐标，不应触发重定位。
+    const onScroll = (event: Event): void => {
+      const anchor = triggerRef.current
+      const target = event.target
+      if (anchor && (target === document || target instanceof Element && target !== anchor && target.contains(anchor))) reposition()
+    }
+    document.addEventListener('scroll', onScroll, true)
     return () => {
       window.removeEventListener('resize', onReflow)
-      document.removeEventListener('scroll', onReflow, true)
+      document.removeEventListener('scroll', onScroll, true)
     }
-  }, [open, reposition, setOpen])
+  }, [open, reposition])
 
   return (
     <OverlayScope id={overlay.id}><div className={`popover${className ? ` ${className}` : ''}`} ref={triggerRef}>

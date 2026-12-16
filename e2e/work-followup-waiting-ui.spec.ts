@@ -317,6 +317,24 @@ test('审批等待禁用立即补充，恢复后草稿只发一次且使用新 a
   await expect(conversation()).toContainText('REFERENCE_STREAM_UPDATE')
   await expect(references).toBeVisible()
   await expect(composer()).toBeFocused()
+  // The message scroller and the footer are siblings: scrolling messages
+  // must not measure the footer, but scrolling a true ancestor still can.
+  const measured = await composer().evaluate(editor => {
+    const anchor = editor.closest<HTMLElement>('.input-composer')!
+    const scroller = editor.closest('.work-conversation')!.querySelector('.work-conversation__scroll')!
+    let reads = 0
+    const original = anchor.getBoundingClientRect.bind(anchor)
+    Object.defineProperty(anchor, 'getBoundingClientRect', { configurable: true, value: () => { reads++; return original() } })
+    try {
+      scroller.dispatchEvent(new Event('scroll'))
+      const unrelated = reads
+      anchor.parentElement!.dispatchEvent(new Event('scroll'))
+      return { unrelated, related: reads - unrelated }
+    } finally {
+      Reflect.deleteProperty(anchor, 'getBoundingClientRect')
+    }
+  })
+  expect(measured).toEqual({ unrelated: 0, related: 1 })
   requestPermission()
   const card = conversation().locator('.work-pending')
   await expect(card).toBeVisible()

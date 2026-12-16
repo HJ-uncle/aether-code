@@ -70,7 +70,10 @@ export function CompletionPopover({ anchorRef, children, onClose, className = ''
     observer.observe(anchor)
     observer.observe(panel)
     const scroll = (event: Event): void => {
-      if (event.target instanceof Node && panel.contains(event.target)) return
+      // Streaming messages scroll their own container, not the composer.
+      // Only a scroll that can move or clip the anchor should revalidate it.
+      const target = event.target
+      if (target !== document && (!(target instanceof Element) || target === anchor || !target.contains(anchor))) return
       place()
     }
     document.addEventListener('scroll', scroll, true)

@@ -20,6 +20,14 @@ test('模型服务容量不足显示中文建议，保留诊断并尊重任务�
   expect(presentSessionError('disk_capacity_exceeded').summary).not.toBe(notice.summary)
 })
 
+test('MAX_STEPS / max_steps 展示明确中文提示而非兜底文案', () => {
+  const run = { status: 'failed', runId: 'steps-1', error: { code: 'MAX_STEPS', message: 'Maximum iterations exceeded' }, stopReason: 'max_steps' } as const
+  const notice = presentSessionError('Maximum iterations exceeded', run)
+  expect(notice.summary).toBe('任务达到单轮最大执行步数，已停止继续运行。请基于当前进度继续或拆分任务。')
+  expect(notice.summary).not.toContain('引擎未提供具体原因')
+  expect(presentSessionError('Maximum iterations exceeded').summary).toBe(notice.summary)
+})
+
 const read = { operation: 'subagent-sync', intent: 'background-read', hasContent: true } as const
 
 test('后台整轮失败计数，过期响应不改变状态，恢复即复位', () => {

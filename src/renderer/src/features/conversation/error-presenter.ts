@@ -68,7 +68,7 @@ function knownReason(raw: string, state: Record<string, unknown> | undefined, or
   if (haystack.includes('output_limit') || haystack.includes('output limit')) return '模型本轮输出达到上限，已保留现有内容。可调整思考或输出设置后重试。'
   if (haystack.includes('incomplete_response') || haystack.includes('incomplete response')) return '模型响应提前结束，未返回完整结果。'
   if (haystack.includes('timeout') || haystack.includes('timed out')) return '任务执行超时，已停止继续等待。请缩小范围或重新发起任务。'
-  if (haystack.includes('step_limit') || haystack.includes('steps limit')) return '任务达到最大执行步骤，已停止继续运行。请拆分任务后重试。'
+  if (haystack.includes('step_limit') || haystack.includes('steps limit') || haystack.includes('max_steps') || haystack.includes('maximum iterations')) return '任务达到单轮最大执行步数，已停止继续运行。请基于当前进度继续或拆分任务。'
   if (haystack.includes('usage_limit') || haystack.includes('rate limit')) return '模型服务达到用量或速率限制，请稍后重试。'
   if (haystack.includes('authorization') || haystack.includes('needs approval')) return '任务正在等待授权，完成授权后可继续执行。'
   // Generic provider failures may carry the specific cause only in the original diagnostic.
