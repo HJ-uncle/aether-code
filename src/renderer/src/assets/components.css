@@ -27,6 +27,8 @@
 
 .ui-spinner--grid {
   display: inline-grid;
+  /* Empty cells collapse to zero height with the base spinner's center alignment. */
+  align-items: stretch;
   grid-template-columns: repeat(2, 1fr);
   grid-template-rows: repeat(2, 1fr);
   gap: 2px;

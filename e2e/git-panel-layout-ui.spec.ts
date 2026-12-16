@@ -19,6 +19,7 @@ let app: ElectronApplication | undefined, page: Page, fixture = '', storageKey =
 let statusOverride: GitStatusResult | undefined
 let commitShowOverride: Record<string, GitLogEntry> | undefined
 const initAction = { sessionId, cwd: '.', expectedRoot: workspace, bindingEpoch: epoch, op: 'init' }
+let suggestion: Promise<{ success: boolean; aiContext?: string; error?: string }> | undefined
 let expectInit = false, allowStage = false, statusGate: Promise<void> | undefined, releaseStatus: (() => void) | undefined
 let failPullError = '', leaseGate: Promise<void> | undefined, releaseLease: (() => void) | undefined
 let manyChanges = false, complexHistory = false, paginationGate: Promise<void> | undefined, releasePagination: (() => void) | undefined
@@ -61,7 +62,13 @@ const server = createServer((request, response) => { void (async () => {
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
   const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
   const bytes = Buffer.concat(chunks), parsed: unknown = bytes.length ? JSON.parse(bytes.toString('utf8')) : {}, input = isRecord(parsed) ? parsed : {}
+  if (suggestion && path === '/api/v1/utility/chat' && request.method === 'POST') {
+    response.end(envelope({ text: '测试提交摘要' })); return
+  }
   if (path === '/api/v1/git/action') {
+    if (suggestion && request.method === 'POST' && input.op === 'suggest-message') {
+      response.end(envelope(await suggestion)); return
+    }
     actions.push(input)
     if (expectInit && actions.length === 1 && noRepository && request.method === 'POST' &&
       Object.entries(initAction).every(([key, value]) => input[key] === value)) {
@@ -240,6 +247,7 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await expect(group('存储').locator('.git-panel__count')).toHaveText('4')
   })
   test.afterEach(async ({}, info) => {
+    suggestion = undefined
     releaseStatus?.(); statusGate = undefined; releaseStatus = undefined
     if (info.status !== info.expectedStatus && page && !page.isClosed()) await screenshot(info, 'git-layout-failure')
     await info.attach('git-layout-http', { body: JSON.stringify({ errors, actions, reads }, null, 2), contentType: 'application/json' })
@@ -416,6 +424,35 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await group('存储').focus(); await page.keyboard.press('Space')
     await expect(group('存储')).toHaveAttribute('aria-expanded', 'false')
     await expect(panel().locator('.git-panel__stash-row')).toHaveCount(0)
+  })
+
+  test('AI 提交信息生成中四格可见，成功和失败后恢复星光图标', async () => {
+    const button = panel().locator('.git-commitbar__ai')
+    const icon = button.locator('svg')
+    await expect(icon).toBeVisible()
+    for (const success of [true, false]) {
+      let release!: () => void
+      suggestion = new Promise(resolve => {
+        release = () => resolve(success ? { success, aiContext: '测试改动' } : { success, error: '测试生成失败' })
+      })
+      try {
+        await button.click()
+        const cells = button.locator('.ui-spinner--grid > i')
+        await expect(cells).toHaveCount(4)
+        await expect(icon).toHaveCount(0)
+        for (const cell of await cells.all()) await expect(cell).toBeVisible()
+        if (!await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+          await expect(cells.first()).toHaveCSS('animation-name', 'ui-spinner-grid')
+        }
+      } finally {
+        release()
+      }
+      await expect(icon).toBeVisible()
+      await expect(button).toBeEnabled()
+      suggestion = undefined
+      if (success) await expect(panel().getByRole('textbox', { name: '提交信息', exact: true })).toHaveValue('测试提交摘要')
+      else await expect(page.getByText('测试生成失败', { exact: true })).toBeVisible()
+    }
   })
 
   test('提交输入框单行居中、多行保持内嵌 AI 按钮的右下间距', async ({}, info) => {
