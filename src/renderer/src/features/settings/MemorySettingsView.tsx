@@ -4,6 +4,7 @@ import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Select } from '@renderer/ui/Select'
 import { Dialog } from '@renderer/ui/Dialog'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { toast } from '@renderer/core/toast'
 import { useApp } from '@renderer/core/app-context'
@@ -217,14 +218,14 @@ function MemorySettingsContent({ source }: { source: number }): JSX.Element {
         <ResourceSettingsField label="重要度 · 0–1"><input className="field__input" type="number" min="0" max="1" step="any" value={form.importance ?? 0.5} disabled={busy} onChange={event => setForm(value => ({ ...value, importance: Number(event.target.value) }))} aria-label="重要度" /></ResourceSettingsField>
         <ResourceSettingsField label="详细内容 · 可选" wide><textarea className="field__input" rows={6} value={form.detail ?? ''} disabled={busy} onChange={event => setForm(value => ({ ...value, detail: event.target.value }))} aria-label="记忆详情" /></ResourceSettingsField>
         <ResourceSettingsField label="标签 · 可选" wide><input className="field__input" value={tagsText} disabled={busy} onChange={event => setTagsText(event.target.value)} placeholder="用逗号分隔多个标签" aria-label="记忆标签" /></ResourceSettingsField>
-        {error ? <p className="resource-feedback is-error is-wide" role="alert">{error}</p> : null}
+        {error ? <p className="resource-feedback is-error is-wide" role="alert"><ErrorText message={error} fallback="无法保存记忆，请重试。" /></p> : null}
       </form> : detail ? <div className="memory-detail">
         <h3>{detail.summary}</h3>
         <div className="memory-detail__metadata"><span>{TYPES.find(item => item.value === detail.type)?.label ?? detail.type}</span><span>重要度 {Math.round((detail.importance ?? 0) * 100)}%</span></div>
         <p className="memory-detail__content">{detail.detail || '暂无详细内容'}</p>
         {detail.tags?.length ? <div className="memory-detail__tags">{detail.tags.map(tag => <span key={tag}>{tag}</span>)}</div> : null}
         <dl><div><dt>创建时间</dt><dd>{dateLabel(detail.createdAt)}</dd></div><div><dt>更新时间</dt><dd>{dateLabel(detail.updatedAt)}</dd></div><div><dt>来源会话</dt><dd>{detail.sourceSessionId || detail.sessionId || '—'}</dd></div></dl>
-        {error ? <p className="resource-feedback is-error" role="alert">{error}</p> : null}
+        {error ? <p className="resource-feedback is-error" role="alert"><ErrorText message={error} fallback="记忆操作失败，请重试。" /></p> : null}
       </div> : null}
     </Dialog> : null}
   </div>

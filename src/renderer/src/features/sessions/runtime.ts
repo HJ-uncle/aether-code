@@ -2438,14 +2438,32 @@ export function useSessionController() {
     const previousRecovery = nextTurnQueue.state?.entries.find(entry => entry.envelope.recovery?.runId === run.runId && entry.envelope.recovery.attemptId === run.attemptId)
     if (!previousRecovery && messages.findLast(message => message.role === 'assistant')?.id !== assistantId)
       throw new Error('任务已有新的轮次，请在最新错误处重启')
-    await nextTurnQueue.restart(target)
+    // Only a picker choice anchored to this run can override its saved model. Receipt retries keep their frozen route.
+    if (previousRecovery) {
+      const frozenModel = previousRecovery.envelope.recovery?.model
+      if (frozenModel) target.model = frozenModel
+    } else {
+      const selected = modelSelection?.anchorRunId === target.runId ? modelSelection.modelId
+        : defaultModelSelection?.anchorRunId === target.runId && defaultModelSelection.clientDefault ? settings.lastModelId : ''
+      if (selected && selected !== latestRun?.modelId) {
+        const reference = resolveSubmissionModel(getModelState(), selected)
+        const route = requestModelFields(reference)
+        if (!reference.model || reference.model.isEnabled === false) throw new Error('所选模型不可用，请重新选择模型后继续。')
+        if (reference.model.modelKind === 'image' || (reference.model.resolvedCapabilities?.toolCalling ?? reference.model.capabilities?.toolCalling) === false)
+          throw new Error('所选模型不支持当前任务，请选择支持工具调用的对话模型后继续。')
+        target.model = route.modelRef ?? route.model
+      }
+    }
+    const result = await nextTurnQueue.restart(target)
+    if (result.dispatchError && !result.state.entries.some(entry => entry.envelope.recovery?.attemptId === target.attemptId))
+      throw new Error(result.dispatchError)
     const restartScope = nextStepScopeKey(source, taskId, epoch)
     invalidateNextStepRecommendations(restartScope)
     observedRunningRecommendationsRef.current.add(restartScope)
     assertEngineSource(epoch)
     sessionViewCache.invalidate(epoch, source, taskId)
     if (getSessionState(source).activeTaskId === taskId) await resumeStream(taskId, { force: true })
-  }, [activeTask, activeId, epoch, engineReady, streaming, pending.length, uploadCount, hasSessionWork, restored, isHistoryReady, source, messages, nextTurnQueue.state, nextTurnQueue.restart, resumeStream, triggerForceHistory])
+  }, [activeTask, activeId, epoch, engineReady, streaming, pending.length, uploadCount, hasSessionWork, restored, isHistoryReady, source, messages, nextTurnQueue.state, nextTurnQueue.restart, resumeStream, triggerForceHistory, modelSelection, defaultModelSelection, settings.lastModelId])
 
   const restoredTurnPatch = useCallback((task: SessionTask, incoming: Parameters<typeof restoreMessageDraft>[1],
     files: readonly ChatAttachment[], base?: ImageEditBase | null, originalDirect?: DirectMediaRequest | null, originalOverrides?: MediaTurnOverrides | null) => {

@@ -19,7 +19,7 @@ import { assertAllowed } from './fs/file-service'
 import { ATTACHMENTS_DIRECTORY, isManagedAttachmentPath } from '../shared/attachments'
 import { buildAgentMentionMessage } from '../renderer/src/features/conversation/shared/agent-references'
 import { collaboratorIdentity } from '../shared/builtin-agents'
-import { canonicalAdmissionJson, parseAdmissionContext, parseExactAdmission, parseExactContinuation, isFrozenContinuation, QueueDispatchNotSentError, type AdmissionContext } from './next-turn-admission-protocol'
+import { canonicalAdmissionJson, parseAdmissionContext, parseExactAdmission, parseExactContinuation, isFrozenContinuation, ContinuationRejectedError, QueueDispatchNotSentError, type AdmissionContext } from './next-turn-admission-protocol'
 import { labelQueueAttachments, remapQueueAttachmentReferences } from '../shared/queue-attachment-references'
 import { withMaterialBindings, MATERIAL_MAX_FILE_BYTES } from '../shared/project-material-contract'
 import { withOriginalDeliveryGuidance } from '../shared/delivery-fallback-contract'
@@ -145,11 +145,11 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     const root = context.root.workspacePaths[0]
     const { attemptId, version, turnId, childRunId } = target
     const envelope: NextTurnQueueEnvelope = {
-      recovery: { runId, attemptId, version, turnId, ...(childRunId ? { childRunId } : {}),
+      recovery: { runId, attemptId, version, turnId, ...(target.model ? { model: target.model } : {}), ...(childRunId ? { childRunId } : {}),
         ...(originalMedia ? { mediaTurnOverridesVersion: originalMedia.version } : {}),
         ...(originalDirectMedia ? { directMediaVersion: originalDirectMedia.version } : {}) },
       draft: { revision: 1, mentions: [], text: '' },
-      model: context.root.modelId ? { kind: 'explicit', modelId: context.root.modelId } : { kind: 'engine-default' },
+      model: target.model ? { kind: 'explicit', modelId: target.model } : context.root.modelId ? { kind: 'explicit', modelId: context.root.modelId } : { kind: 'engine-default' },
       workspace: { kind: scope.source.mode === 'remote' ? 'remote-session' : root ? 'local-workspace' : 'local-scratch', identity: root || 'session:' + scope.taskId },
       agent: { primaryAgentId: context.root.agentId ?? null, collaborators: [] },
       resources: { skills: resource('skills'), mcpServers: resource('mcpServers'), knowledgeBases: resource('knowledgeBases'), toolkits: resource('toolkits') },
@@ -492,10 +492,10 @@ export class EngineQueueGateway implements QueueDispatchGateway {
         fail('待继续的执行已变化，请同步当前任务后重试')
       if (target.mediaTurnOverridesVersion) await this.requireMediaTurnCapability(facts)
       if (target.directMediaVersion) await this.requireDirectMediaCapability(facts)
-      // The engine restores its immutable request. No synthetic message, attachment
-      // replay or renderer-controlled settings are part of continuation authority.
+      // Only an explicit model choice may override the stored request. Never replay user content.
       return { sessionId: scope.taskId, continuation: { protocolVersion: 1, namespace: scope.namespace,
         owner: scope.owner, predecessor: current.predecessor, turnId: target.turnId,
+        ...(target.model ? { model: target.model } : {}),
         ...(target.childRunId ? { childRunId: target.childRunId } : {}) } }
     }
     if (scope.owner === 'work' && ((!envelope.directMedia && (current.root.agentId ?? null) !== envelope.agent.primaryAgentId) || (current.root.workspacePaths[0] || 'session:' + scope.taskId) !== envelope.workspace.identity)) fail('任务的 Agent 或工作区绑定已变化，未投递队列消息')
@@ -655,6 +655,12 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     // Body is already authenticated, adapted, and frozen. Never pass this through the generic remote sanitizer again.
     const response = await this.port.fetch(`${facts.target.baseUrl}/api/v1/chat`, { method: 'POST', redirect: 'error', body: wireBody,
       headers: { ...headers, ...subagentProtocolHeaders(2), 'Content-Type': 'application/json', Accept: 'text/event-stream' }, signal: requestSignal })
+    if (body.continuation && [400, 422].includes(response.status)) {
+      const detail = await response.json().catch(() => null)
+      this.assertFacts(facts)
+      const message = detail?.message ?? detail?.error?.message
+      throw new ContinuationRejectedError(typeof message === 'string' && message.trim() ? message.slice(0, 512) : '无法继续：请检查模型是否可用、能力是否兼容，并确认引擎已更新。')
+    }
     await response.body?.cancel().catch(() => {})
     this.assertFacts(facts)
     if (!response.ok) fail(`接纳请求返回 HTTP ${response.status}；必须核对准确回执`)

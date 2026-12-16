@@ -21,6 +21,7 @@ export interface AdmissionContext {
   namespace: NextTurnQueueScope['namespace']; predecessor: FrozenQueueSubmission['anchor']
   root: AdmissionRoot | null; transport: typeof SESSION_QUEUE_TRANSPORT
 }
+export class ContinuationRejectedError extends Error {}
 export class QueueDispatchNotSentError extends Error {}
 
 function fail(message: string): never { throw new NextTurnQueueError('AUTHORITY', message) }
@@ -121,6 +122,7 @@ export function assertFrozenQueueRequest(scope: NextTurnQueueScope, frozen: Froz
 function continuationSelector(scope: NextTurnQueueScope, value: unknown, anchor: FrozenQueueSubmission['anchor']) {
   const item = record(value)
   const selector = { protocolVersion: 1, namespace: scope.namespace, owner: scope.owner, predecessor: anchor, turnId: identity(item.turnId),
+    ...(item.model === undefined ? {} : { model: identity(item.model) }),
     ...(item.childRunId === undefined ? {} : { childRunId: identity(item.childRunId) }) }
   if (!anchor || canonicalAdmissionJson(selector) !== canonicalAdmissionJson(item)) fail('Continuation does not match its exact source attempt')
   return selector

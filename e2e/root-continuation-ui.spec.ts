@@ -70,13 +70,16 @@ const server = createServer((request, response) => { void (async () => {
       if (Object.keys(input).some(key => !['sessionId', 'continuation'].includes(key))) throw new Error('Continuation replayed user content/settings')
       const digest = createHash('sha256').update(canonicalAdmissionJson({ selector, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, body: { sessionId: current.sessionId } })).digest('hex')
       if (digest !== bodyDigest || canonicalAdmissionJson(selector.predecessor) !== canonicalAdmissionJson({ runId: current.runId, attemptId: current.attemptId, version: current.version })) throw new Error('Incorrect continuation digest/predecessor')
+      if (selector.model === 'unavailable-model') {
+        response.writeHead(422).end(JSON.stringify({ message: '所选模型暂不可用，请重新选择' })); return
+      }
       const previousAttemptId = current.attemptId!, previous = current
       activeStream?.end('data: [DONE]\n\n'); activeStream = undefined; attempt++; sequence = 0
       const now = Date.now(), nextId = `continue-assistant-${attempt}`
       const receipt = { ...input.continuation, sessionId: current.sessionId, rootRunId: current.runId, turnId: current.turnId, userMessageId: current.userMessageId,
         assistantMessageId: nextId, assistantIdentityKind: 'continuation-segment' as const, assistantAnchorId: 'continue-assistant-1',
         attemptId: `attempt-${attempt}`, previousAttemptId, rootVersion: current.version + 1, rootSequence: current.seq, acceptedAt: now }
-      current = { ...previous, assistantMessageId: nextId, attemptId: `attempt-${attempt}`, version: current.version + 1, status: 'running', error: undefined,
+      current = { ...previous, modelId: typeof selector.model === 'string' ? selector.model : previous.modelId, assistantMessageId: nextId, attemptId: `attempt-${attempt}`, version: current.version + 1, status: 'running', error: undefined,
         stopReason: undefined, startedAt: now, finishedAt: undefined, updatedAt: now, continuationReceipt: receipt as RootRun['continuationReceipt'] }
       receipts.set(String(requestKey), { receipt, run: current }); startSegment(); publish({ run: current })
       response.writeHead(200, { 'content-type': 'text/event-stream' }).end(`data: ${JSON.stringify({ run: current })}\n\ndata: [DONE]\n\n`); return
@@ -107,7 +110,7 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) { response.writeHead(404).end(envelope(null)); return }
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'continuation-fixture' }
-    : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '继续测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
+    : path === '/api/v1/models' ? [modelId, 'handoff-model', 'unavailable-model', 'no-tools'].map(id => ({ id, modelId: id, provider: 'openai', displayName: id === modelId ? '继续测试模型' : id, isEnabled: true, capabilities: { toolCalling: id !== 'no-tools', contextWindow: 200000 } }))
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId, source: matching ? 'live' : 'persisted', eventId: matching ? `${streamId()}:${sequence}` : null,
       finished: matching?.status !== 'running', projection: matching ? projection : [], history: matching ? history : [], run: matching, runs: matching ? [matching] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
     : path === '/api/v1/chat/status' ? { running: matching?.status === 'running', finished: matching?.status !== 'running', run: matching, lastEventId: matching ? `${streamId()}:${sequence}` : null }
@@ -219,8 +222,24 @@ test('停止后继续保留同一轮，连续继续、未知回执和刷新不�
   await stop.click()
   await expectTaskStatus('stopped')
   await expect(primary).toHaveAccessibleName('继续')
+  expect(posts[1].continuation).not.toHaveProperty('model')
+  const choose = async (id: string) => {
+    await work.locator('.model-picker .select__trigger').click()
+    await page.locator('.model-select-menu .select__item').filter({ hasText: id }).click()
+  }
+  await choose('no-tools')
+  await primary.click()
+  await expect(page.getByText('请选择支持工具调用的对话模型').first()).toBeVisible()
+  expect(posts).toHaveLength(2)
+  await choose('unavailable-model')
+  await primary.click()
+  await expect(page.getByText('所选模型暂不可用，请重新选择').first()).toBeVisible()
+  expect(receipts.size).toBe(1)
+  await choose('handoff-model')
   await primary.click()
   await expect.poll(() => receipts.size).toBe(2)
+  expect(posts[3].continuation).toMatchObject({ model: 'handoff-model' })
+  expect(current?.modelId).toBe('handoff-model')
   await expect(stop).toBeVisible()
   await expectTaskStatus('running')
   await expect.poll(() => Boolean(activeStream && !activeStream.writableEnded)).toBe(true)
@@ -233,7 +252,7 @@ test('停止后继续保留同一轮，连续继续、未知回执和刷新不�
   await expect(conversation().locator('.work-conversation-turn')).toHaveCount(1)
   await expect(conversation().locator('.message__bubble').filter({ hasText: '验证原任务持续执行' })).toHaveCount(1)
   await expect(conversation()).not.toContainText('继续本会话中尚未完成')
-  expect(posts).toHaveLength(3)
+  expect(posts).toHaveLength(4)
   expect(posts.slice(1).every(post => !('message' in post) && !('admission' in post))).toBe(true)
   expect(new Set([...receipts.values()].map(item => item.run.runId))).toEqual(new Set(['continue-root']))
   await page.evaluate(() => { document.documentElement.dataset.appearance = 'dark' })

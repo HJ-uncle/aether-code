@@ -976,7 +976,7 @@ function ComposerView({
                 disabled={!controller.ready || !controller.historyReady || controller.messageActionBusy || controller.workspaceSelectionBusy}
                 loading={continuation?.restart?.busy}
                 unconfirmed={continuation?.restart?.status === 'unconfirmed'}
-                onClick={() => { if (onContinue) void onContinue().catch(reportError) }} /> : <ComposerSend
+                onClick={() => { if (onContinue) void onContinue().catch(error => toast.error(error instanceof Error ? error.message : '任务未能继续，请重试。')) }} /> : <ComposerSend
                 className="work-send"
                 label={immediateIntent ? '立即补充' : queueIntent ? '排到下一轮' : directSlot === 'video' ? '生成视频' : directSlot === 'audioTts' ? '生成配音' : directSlot === 'audioMusic' ? '生成音乐' : imageMode ? referencedAttachments.length ? '按参考图生成' : '生成图片' : home ? '开始任务' : '发送'}
                 loading={addingMaterial || resolvingReference || rootFollowup.busy || (!taskActive && controller.loading)}

@@ -7,6 +7,8 @@ import { assertEngineSource, getEngineSource, getExpectedEngine, subscribeEngine
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Dialog } from '@renderer/ui/Dialog'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
+import { ErrorText } from '@renderer/ui/ErrorText'
+import { errorSummary } from '@renderer/core/errors/localized-error'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Select } from '@renderer/ui/Select'
@@ -100,7 +102,7 @@ function isSupportedFile(file: File): boolean {
 
 function importStatusLabel(record: ImportRecord): string {
   if (record.status === 'imported') return `已导入${record.skillNames?.length ? `：${record.skillNames.join('、')}` : ''}`
-  if (record.status === 'failed') return record.errorMessage || '导入失败'
+  if (record.status === 'failed') return errorSummary(record.errorMessage || '', '导入失败')
   if (record.status === 'cancelled') return '已取消'
   return `${record.stage || '处理中'}（${record.progress ?? 0}%）`
 }
@@ -115,7 +117,9 @@ function ImportProgress({ record }: { record: ImportRecord }): JSX.Element {
     <div className="skills-import-progress__heading"><strong title={record.filename}>{record.filename}</strong>
       {!importFinished(record) ? <span>{progress}%</span> : null}</div>
     {!importFinished(record) ? <progress max={100} value={progress} aria-label={`${record.filename} 导入进度`} /> : null}
-    <p role="status">{importFinished(record) ? importStatusLabel(record) : record.stage || '处理中'}</p>
+    <p role="status">{record.status === 'failed' && record.errorMessage
+      ? <ErrorText message={record.errorMessage} fallback="导入失败" />
+      : importFinished(record) ? importStatusLabel(record) : record.stage || '处理中'}</p>
   </div>
 }
 
@@ -506,7 +510,7 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
 
       {record ? <button type="button" className="skills-import-summary" aria-label="查看导入进度" onClick={() => setImportOpen(true)}>
         {busy ? <Spinner size={15} /> : <Icon name={record.status === 'imported' ? 'check' : 'package-up'} size={16} />}
-        <span><strong>{record.filename}</strong><span>{importStatusLabel(record)}</span></span><Icon name="chevron-right" size={14} />
+        <span><strong>{record.filename}</strong><span title={record.status === 'failed' ? importStatusLabel(record) : undefined}>{importStatusLabel(record)}</span></span><Icon name="chevron-right" size={14} />
       </button> : null}
 
       <details className="resource-disclosure skills-history">
@@ -517,7 +521,9 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
         {!history.length ? <p className="resource-description skills-history__empty">暂无导入记录</p> : <div role="list" aria-label="技能导入历史">
           {history.map(item => <div className="skills-history-row" key={item.importId} role="listitem">
             <Icon name={item.status === 'imported' ? 'check' : 'package-up'} size={16} />
-            <div><strong title={item.filename}>{item.filename}</strong><span>{importStatusLabel(item)}</span></div>
+            <div><strong title={item.filename}>{item.filename}</strong><span>{item.status === 'failed' && item.errorMessage
+              ? <ErrorText message={item.errorMessage} fallback="导入失败" />
+              : importStatusLabel(item)}</span></div>
             {!importFinished(item) ? <button type="button" className="btn btn--sm" disabled={cancelling !== null}
               aria-label={`取消导入 ${item.filename}`} onClick={() => void cancelImport(item)}>{cancelling === item.importId ? '取消中…' : '取消'}</button> : null}
           </div>)}
@@ -540,7 +546,7 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
           <ResourceSettingsField label="技能正文" wide><textarea className="field__input skills-create-body" value={createContent} disabled={createBusy || busy} onChange={event => setCreateContent(event.target.value)} placeholder="输入 Markdown 正文" aria-label="新技能正文" rows={9} /></ResourceSettingsField>
           <p className="resource-description is-wide">名称会自动规范化为目录名；正文无需额外配置。</p>
           <div className="skills-create-overwrite is-wide"><span>已存在时覆盖并备份旧版本</span><Toggle checked={createOverwrite} disabled={createBusy || busy} onChange={setCreateOverwrite} label="已存在时覆盖并备份" /></div>
-          {error ? <p className="resource-feedback is-error is-wide" role="alert">{error}</p> : null}
+          {error ? <p className="resource-feedback is-error is-wide" role="alert"><ErrorText message={error} fallback="技能创建失败，请重试。" /></p> : null}
         </form>
       </Dialog> : null}
 
@@ -565,13 +571,13 @@ function SkillsSettingsContent({ source, projectRoot }: { source: number; projec
             }} />
           </div>
           {record ? <div className="is-wide"><ImportProgress record={record} /></div> : null}
-          {error ? <p className="resource-feedback is-error is-wide" role="alert">{error}</p> : null}
+          {error ? <p className="resource-feedback is-error is-wide" role="alert"><ErrorText message={error} fallback="技能导入失败，请重试。" /></p> : null}
         </div>
       </Dialog> : null}
 
       {detailTarget ? <Dialog title={`技能详情 · ${detailTarget.name}`} width={720} className="resource-editor skills-detail-dialog" onClose={closeDetail}
         footer={<button type="button" className="btn" onClick={closeDetail}>关闭详情</button>}>
-        {detailError ? <div className="skills-detail-error"><p className="resource-feedback is-error" role="alert">{detailError}</p><button type="button" className="btn" onClick={() => void showDetail(detailTarget)}>重试</button></div>
+        {detailError ? <div className="skills-detail-error"><p className="resource-feedback is-error" role="alert"><ErrorText message={detailError} fallback="无法读取技能详情，请重试。" /></p><button type="button" className="btn" onClick={() => void showDetail(detailTarget)}>重试</button></div>
           : !detail ? <ResourceSettingsEmpty loading title="正在读取技能…" /> : <div className="skills-detail">
             <div className="skills-detail__heading"><span className="resource-row__icon"><Icon name="package-variant-closed" size={20} /></span><div>
               <strong>{detail.name}</strong><span className="resource-row__meta">{detail.scope === 'global' ? '全局' : '项目'} · {detail.enabled ? '已启用' : '已停用'} · {detail.files.length} 个文件</span>

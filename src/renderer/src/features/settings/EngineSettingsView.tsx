@@ -230,10 +230,10 @@ export function EngineSettingsView(): JSX.Element {
           <p className="engine-status__install-hint">首次启动正在本地解压内置引擎，仅需执行一次，完成后将自动启动。</p>
         </div>}
         {snapshot.phase === 'error' && (snapshot.mode === 'embedded'
-          ? snapshot.error && <p className="engine-connection__error" role="alert">{snapshot.error}</p>
+          ? snapshot.error && <p className="engine-connection__error" role="alert"><ErrorText message={snapshot.error} fallback="本地引擎连接失败，请重试。" /></p>
           : accountConnectionIssue(snapshot)
             ? <p className="engine-connection__note">{snapshot.connectionIssue === 'http-trust-required' ? '此服务使用 HTTP。请在「个人账号」确认是否信任这个地址。' : '已找到这个服务，需要登录后才能开始工作。'}</p>
-            : snapshot.error && <p className="engine-connection__error" role="alert">{snapshot.error}</p>)}
+            : snapshot.error && <p className="engine-connection__error" role="alert"><ErrorText message={snapshot.error} fallback="无法连接远程服务，请检查服务地址。" /></p>)}
         {connectionDescription(snapshot) && <p className="sg__note" role="status">{connectionDescription(snapshot)}</p>}
         {snapshot.phase === 'ready' && <SettingsRow label="管理后台" description={isExternal ? '使用当前服务的身份打开，权限由服务管理员分配。' : '直接打开这台电脑的管理后台。'}>
           <button className="btn" type="button" data-testid="engine-open-admin" disabled={openingAdmin || busy || dirty || switching} onClick={() => void openAdmin()}>{openingAdmin ? '正在打开…' : '打开管理后台'}</button>

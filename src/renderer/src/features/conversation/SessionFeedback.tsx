@@ -40,6 +40,8 @@ function useSessionRunFeedback(controller: SessionController) {
       ? 'waiting'
       : compacting
         ? 'compacting'
+        : current?.capacityRetry
+          ? 'retrying'
         : dependency
           ? 'waiting_children'
         : running
@@ -160,6 +162,8 @@ export function SessionRunStatus({
             : '请回复上方的问题或确认请求，任务会继续执行。'
         : phase === 'compacting'
           ? '正在整理上下文，完成后继续当前任务。'
+          : phase === 'retrying'
+            ? '上游模型服务繁忙，系统正在自动重试，可以随时停止。'
           : dependency
             ? dependency.detail
             : phase === 'thinking'

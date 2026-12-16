@@ -50,11 +50,11 @@ export interface QueueAttachmentReceipt {
   receiptId: string
   sha256: string
 }
-export interface QueueContinuationTarget { runId: string; attemptId: string; version: number; turnId: string; childRunId?: string }
+export interface QueueContinuationTarget { runId: string; attemptId: string; version: number; turnId: string; childRunId?: string; model?: string }
 export interface QueueAdmissionReceipt { runId: string; turnId: string; userMessageId: string; assistantMessageId: string; attemptId?: string }
 export interface NextTurnQueueEnvelope {
   /** Main-owned continuation identity; retained even after the linked run finishes. */
-  recovery?: { runId: string; attemptId?: string; version?: number; turnId?: string; childRunId?: string; mediaTurnOverridesVersion?: 1; directMediaVersion?: 1 }
+  recovery?: { runId: string; attemptId?: string; version?: number; turnId?: string; childRunId?: string; model?: string; mediaTurnOverridesVersion?: 1; directMediaVersion?: 1 }
   /** Main-owned enqueue identity; no provider or credential fields are stored. */
   submissionDigest?: string
   draft: { text: string; revision: number; mentions: QueueMention[] }
@@ -150,6 +150,7 @@ export type NextTurnQueueMutation =
   NextTurnQueueUserMutation | NextTurnQueueOwnerMutation
 export type NextTurnQueueOwnerMutation =
   | { kind: 'enqueue-recovery'; id: string; envelope: NextTurnQueueEnvelope; at: number }
+  | { kind: 'reject-recovery'; id: string; requestKey: string }
   | { kind: 'abandon-recovery'; id: string; entryRevision: number; at: number }
   | { kind: 'confirm-resume'; anchor: FrozenQueueSubmission['anchor'] }
   | { kind: 'recover-interrupted-submissions'; at: number }

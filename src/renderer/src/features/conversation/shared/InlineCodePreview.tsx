@@ -16,7 +16,15 @@ import {
   subscribeDarkAppearance,
   subscribeInlinePreviewHeight,
 } from './viewport-gate'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import './inline-code-preview.css'
+
+function HtmlPreviewError({ message }: { message: string }): JSX.Element {
+  return <div className="inline-preview__error" role="alert"
+    style={{ maxHeight: '100%', minHeight: 0, minWidth: 0, overflow: 'auto', alignItems: 'safe center', overflowWrap: 'anywhere' }}>
+    <ErrorText message={message} fallback="HTML 预览加载失败。" />
+  </div>
+}
 
 const INLINE_PREVIEW_VIEWPORT_MARGIN = '400px'
 
@@ -281,9 +289,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
               滚动到此处后加载预览
             </div>
           ) : previewError ? (
-            <div className="inline-preview__error" role="alert">
-              HTML 预览加载失败：{previewError}
-            </div>
+            <HtmlPreviewError message={previewError} />
           ) : canUsePreviewProtocol ? (
             previewUrl ? (
               <iframe
@@ -405,9 +411,9 @@ const InlineCodePreview = memo(function InlineCodePreview({
                       src={previewUrl}
                     />
                   ) : (
-                    <div className="inline-preview__skeleton" role="status">
-                      {previewError ? `HTML 预览加载失败：${previewError}` : '预览加载中…'}
-                    </div>
+                    previewError ? <HtmlPreviewError message={previewError} /> : (
+                      <div className="inline-preview__skeleton" role="status">预览加载中…</div>
+                    )
                   )
                 ) : (
                   <iframe

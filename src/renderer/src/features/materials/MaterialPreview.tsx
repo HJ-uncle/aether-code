@@ -1,3 +1,4 @@
+import { errorSummary } from '@renderer/core/errors/localized-error'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import type { MaterialMedia } from '@shared/project-material-contract'
@@ -58,7 +59,7 @@ export function MaterialThumbnail({ alt = '', className = 'material-thumb', ...p
     return () => observer.disconnect()
   }, [])
   const preview = usePreviewUrl(props, visible, true)
-  return <span ref={ref} className={className} title={preview?.error}>
+  return <span ref={ref} className={className} title={preview?.error ? errorSummary(preview.error, '缩略图加载失败') : undefined}>
     {preview?.url ? <img src={preview.url} alt={alt} draggable={false} /> : <Icon name="image" size={18} aria-hidden="true" />}
   </span>
 }

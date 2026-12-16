@@ -420,7 +420,7 @@ export function NetworkRequestDetails({
       >
         {error ? (
           <p className="network-message is-error" role="alert">
-            {error}
+            <ErrorText message={error} />
           </p>
         ) : null}
         {!detail ? (

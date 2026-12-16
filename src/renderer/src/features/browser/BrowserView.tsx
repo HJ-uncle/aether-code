@@ -708,7 +708,7 @@ export function BrowserView({ surfaceMode = 'work', hideTabStrip = false, tabId 
           <Icon name="alert-circle" size={16} />
           <div className="browser-error__body">
             <span>页面未能打开</span>
-            <details><summary>查看详情</summary><span>{bannerError.value}</span></details>
+            <ErrorText message={bannerError.value ?? ''} fallback="请查看诊断详情。" />
           </div>
           <button type="button" className="btn" onClick={() => run('reload')}>
             重试

@@ -1284,7 +1284,7 @@ export function CanvasMediaWorkflow({
                 <strong>存在 {reconcileJobs.length} 个待人工核对的媒体作业（禁止自动重发以防重复计费）</strong>
                 {reconcileJobs.map(job => (
                   <div key={job.jobId} className="canvas-workflow__row">
-                    <span>作业 {job.jobId}（{job.operation}）：{job.errorMessage || '提交回执丢失'}</span>
+                    <span>作业 {job.jobId}（{job.operation}）：<ErrorText message={job.errorMessage || ''} fallback="提交回执丢失" /></span>
                     <input
                       className="field__input"
                       aria-label={`作业 ${job.jobId} 上游 request_id`}

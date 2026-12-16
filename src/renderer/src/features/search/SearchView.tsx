@@ -11,6 +11,7 @@ import {
 import { createPortal } from 'react-dom'
 import type { SearchHit } from '@shared/ipc'
 import { Icon } from '@renderer/ui/icons'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { MotionPresence, useMotionPresence } from '@renderer/ui/MotionPresence'
 import { OverlayScope, useOverlay } from '@renderer/ui/overlay'
@@ -40,6 +41,16 @@ import {
   splitHighlightSegments,
   type SearchFileGroup
 } from './search-result-virtual'
+
+// 两种搜索宿主都可能将成功计数与后续错误合并。计数不是诊断，不能被当成 HTTP 状态码。
+function ReplaceResult({ message }: { message: string }): JSX.Element {
+  const summary = /^已替换 \d+ 处（\d+ 个文件）(?=；|$)/.exec(message)?.[0]
+  const error = summary ? message.slice(summary.length).replace(/^；/, '') : message
+  return <>
+    {summary && <span className="search-view__replace-note">{summary}</span>}
+    {error && <div className="search-view__error"><ErrorText message={error} fallback="替换未完成，请核对文件内容。" /></div>}
+  </>
+}
 
 function findScrollParent(element: HTMLElement): HTMLElement | null {
   for (let parent = element.parentElement; parent; parent = parent.parentElement) {
@@ -182,6 +193,9 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null
     observer?.observe(scrollParent)
     observer?.observe(listEl)
+    // 展开诊断会改变虚拟列表的起点，但不会改变列表本身的高度。
+    const summary = resultsRef.current?.querySelector('.search-view__summary')
+    if (summary) observer?.observe(summary)
     return () => {
       if (frame) cancelAnimationFrame(frame)
       scrollParent.removeEventListener('scroll', schedule)
@@ -228,7 +242,7 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
 
   /** 结果区键盘导航：↑↓ 移动选中，Enter 打开（焦点保持在结果区） */
   const onResultsKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (!active || search.searching) return
+    if (!active || search.searching || (event.target instanceof Element && event.target.closest('.search-view__summary'))) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       moveSelection(groups, event.key === 'ArrowDown' ? 1 : -1)
@@ -449,11 +463,14 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
           aria-label="搜索结果"
           onKeyDown={onResultsKeyDown}
         >
-          <div className="search-view__summary">
+          <div className="search-view__summary" style={{ overflowWrap: 'anywhere' }}>
             {search.errorMessage ? (
-              <span className={groups.length ? 'search-view__replace-note' : 'search-view__error'}>
-                {groups.length ? `${groups.length} 个文件 ${search.hits.length} 处命中；` : ''}{search.errorMessage}
-              </span>
+              <>
+                {groups.length ? `${groups.length} 个文件 ${search.hits.length} 处命中；` : ''}
+                <span className="search-view__error">
+                  <ErrorText message={search.errorMessage} fallback={groups.length ? '搜索结果可能不完整。' : '搜索失败，请重试。'} />
+                </span>
+              </>
             ) : search.searching ? (
               '搜索中…'
             ) : (
@@ -461,11 +478,9 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
                 {groups.length} 个文件 {search.hits.length} 处命中
                 {!embedded && search.strategy === 'scan' ? '（非 git 仓库，遍历搜索）' : ''}
                 {search.truncated ? '，结果已达上限' : ''}
-                {search.replaceMessage ? (
-                  <span className="search-view__replace-note">{search.replaceMessage}</span>
-                ) : null}
               </>
             )}
+            {!search.searching && search.replaceMessage ? <ReplaceResult message={search.replaceMessage} /> : null}
           </div>
 
           {!search.searching && !search.errorMessage && groups.length === 0 ? (
@@ -532,7 +547,7 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
                 {search.previewBusy
                   ? '正在生成替换预览…'
                   : search.previewOutcome?.error
-                    ? search.previewOutcome.error
+                    ? '替换预览未完成'
                     : `将替换 ${search.previewOutcome?.total ?? 0} 处（${search.previewOutcome?.files.length ?? 0} 个文件）${
                         search.previewOutcome?.truncated ? '，预览已截断' : ''
                       }`}
@@ -559,6 +574,11 @@ export function SearchPanel({ root, search, actions, active = true, embedded = f
               </button>
             </div>
             <div className="replace-preview__body">
+              {!search.previewBusy && search.previewOutcome?.error ? (
+                <div className="search-view__error" role="alert" style={{ overflowWrap: 'anywhere' }}>
+                  <ErrorText message={search.previewOutcome.error} fallback="无法生成完整的替换预览。" />
+                </div>
+              ) : null}
               {search.previewOutcome?.files.map((file) => (
                 <div key={file.path} className="replace-preview__file">
                   <div className="replace-preview__file-name">{file.path}</div>

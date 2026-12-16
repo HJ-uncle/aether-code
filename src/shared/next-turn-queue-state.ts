@@ -423,7 +423,7 @@ export function assertQueueEnvelope(
     'envelope'
   )
   if (envelope.recovery !== undefined) {
-    const recovery = object(envelope.recovery, ['runId', 'attemptId', 'version', 'turnId', 'childRunId', 'mediaTurnOverridesVersion', 'directMediaVersion'], 'task recovery')
+    const recovery = object(envelope.recovery, ['runId', 'attemptId', 'version', 'turnId', 'childRunId', 'model', 'mediaTurnOverridesVersion', 'directMediaVersion'], 'task recovery')
     if (recovery.directMediaVersion !== undefined && recovery.directMediaVersion !== 1) fail('任务恢复的直接媒体版本无效。')
     if (recovery.mediaTurnOverridesVersion !== undefined && recovery.mediaTurnOverridesVersion !== 1) fail('任务恢复的媒体参数版本无效。')
     string(recovery.runId, 'recovery run')
@@ -431,6 +431,11 @@ export function assertQueueEnvelope(
       string(recovery.attemptId, 'recovery attempt')
       string(recovery.turnId, 'recovery turn')
       integer(recovery.version, 'recovery version', 1)
+    }
+    if (recovery.model !== undefined) {
+      string(recovery.model, 'continuation model', 256)
+      const route = object(envelope.model, ['kind', 'modelId'], 'continuation model')
+      if (recovery.childRunId !== undefined || route.kind !== 'explicit' || route.modelId !== recovery.model) fail('继续模型与任务不匹配')
     }
     if (recovery.childRunId !== undefined) string(recovery.childRunId, 'recovery child')
     if (scope.owner !== 'work') fail('Only Work owns task recovery')
@@ -771,7 +776,7 @@ export function applyNextTurnQueueMutation(
   const next = structuredClone(state)
   const op = object(
     operation,
-    ['kind', 'id', 'envelope', 'entryRevision', 'at', 'beforeId', 'reason', 'frozen', 'receipt', 'submittedAt', 'startedAt', 'outcome', 'anchor', 'entries', 'replacements', 'mode'],
+    ['kind', 'id', 'envelope', 'entryRevision', 'requestKey', 'at', 'beforeId', 'reason', 'frozen', 'receipt', 'submittedAt', 'startedAt', 'outcome', 'anchor', 'entries', 'replacements', 'mode'],
     'mutation'
   )
   oneOf(
@@ -779,7 +784,7 @@ export function applyNextTurnQueueMutation(
     [
       'enqueue',
       'enqueue-recovery',
-      'abandon-recovery',
+      'abandon-recovery', 'reject-recovery',
       'replace-pending',
       'edit',
       'move',
@@ -801,6 +806,15 @@ export function applyNextTurnQueueMutation(
     return entry
   }
   switch (operation.kind) {
+    case 'reject-recovery': {
+      // A definitive rejection plus an exact absent receipt permits a fresh choice, even the same model after repair.
+      const entry = next.entries.find(item => item.id === operation.id)
+      if (!entry?.envelope.recovery || (entry.phase !== 'dispatching' && entry.phase !== 'admission-unknown') || entry.frozen.requestKey !== operation.requestKey)
+        throw new NextTurnQueueError('CONFLICT', '继续请求已变化，请重新核对')
+      next.entries = next.entries.filter(item => item.id !== entry.id)
+      if (next.recoveryBarrier === entry.id) delete next.recoveryBarrier
+      break
+    }
     case 'abandon-recovery': {
       const entry = pending(operation.id, true)
       integer(operation.entryRevision, 'entry revision', 1)

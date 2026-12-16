@@ -8,6 +8,7 @@ import {
   type JSX
 } from 'react'
 import type { AccountState, ChildPasswordScope } from '@shared/account'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { Dialog } from '@renderer/ui/Dialog'
 import { SettingsDisclosure } from '../settings/SettingsGroup'
 import { accountErrorMessage } from './account-errors'
@@ -232,7 +233,7 @@ function PasswordForm({
         ) : null}
         {err ? (
           <p className="account-message account-message--error" role="alert">
-            {err}
+            <ErrorText message={err} fallback="未能完成子账号操作，请检查输入后重试。" />
           </p>
         ) : null}
         <div className="account-actions">
@@ -347,7 +348,7 @@ function LoginDetails({
     return (
       <>
         <p className="account-message account-message--error" role="alert">
-          {err}
+          <ErrorText message={err} fallback="暂时无法读取子账号登录信息。" />
         </p>
         <button className="btn" onClick={() => refresh((v) => v + 1)}>
           重试

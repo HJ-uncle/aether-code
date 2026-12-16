@@ -261,7 +261,7 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
           <McpFormField label="请求超时（毫秒）"><input className="ui-input" type="text" inputMode="numeric" value={form.timeoutMs} disabled={busy}
             onChange={event => update('timeoutMs', event.target.value)} placeholder="留空使用默认值，0 表示不限时" aria-label="MCP 请求超时" /></McpFormField>
         </SettingsDisclosure>
-        {error ? <div className="mcp-message is-error mcp-form__error" role="alert">{error}</div> : null}
+        {error ? <div className="mcp-message is-error mcp-form__error" role="alert"><ErrorText message={error} fallback="无法保存 MCP 服务器配置，请检查填写内容。" /></div> : null}
       </form>
     </Dialog> : null}
   </div>

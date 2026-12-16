@@ -5,7 +5,7 @@ import { queueScopeIdentity, sameQueueScope } from '../shared/next-turn-queue-st
 import type { SessionQueueDraft, SessionQueueRead, SessionQueueReconcileState } from '../shared/session-next-turn-api'
 import { NextTurnQueueMutationService, type QueueOwnerCapability, type TrustedQueueAuthority } from './next-turn-queue-service'
 import type { AdmissionContext, ExactAdmission } from './next-turn-admission-protocol'
-import { freezeQueueRequest, assertFrozenQueueRequest, canonicalAdmissionJson, QueueDispatchNotSentError } from './next-turn-admission-protocol'
+import { freezeQueueRequest, assertFrozenQueueRequest, canonicalAdmissionJson, ContinuationRejectedError, QueueDispatchNotSentError } from './next-turn-admission-protocol'
 
 export interface QueueDispatchGateway extends TrustedQueueAuthority {
   setConnected?(taskId: string, sender: { isDestroyed(): boolean }, connected: boolean): Promise<void>
@@ -174,8 +174,9 @@ export class NextTurnDispatcher {
   read(taskId: string): Promise<SessionQueueRead> { return this.owned(() => this.readOnce(taskId), taskId) }
   restart(taskId: string, target: QueueContinuationTarget): Promise<SessionQueueRead> {
     return this.owned(async () => {
-      if (!target || Object.keys(target).some(key => !['runId', 'attemptId', 'version', 'turnId', 'childRunId'].includes(key)) ||
+      if (!target || Object.keys(target).some(key => !['runId', 'attemptId', 'version', 'turnId', 'childRunId', 'model'].includes(key)) ||
         [target.runId, target.attemptId, target.turnId].some(id => typeof id !== 'string' || !id.trim() || id.length > 256 || /[\x00-\x1f\x7f]/.test(id)) ||
+        target.model !== undefined && (target.childRunId !== undefined || typeof target.model !== 'string' || !target.model.trim() || target.model.length > 256 || /[\x00-\x1f\x7f]/.test(target.model)) ||
         target.childRunId !== undefined && (typeof target.childRunId !== 'string' || !target.childRunId.trim() || target.childRunId.length > 256 || /[\x00-\x1f\x7f]/.test(target.childRunId)) ||
         !Number.isSafeInteger(target.version) || target.version < 1)
         throw new NextTurnQueueError('INVALID', '需要明确的待恢复任务身份')
@@ -199,6 +200,8 @@ export class NextTurnDispatcher {
       let state = (await this.service.read(job.capability)).state
       let entry = state.entries.find(item => item.id === id)
       if (!entry) {
+        if (state.entries.some(item => item.envelope.recovery?.runId === target.runId && item.envelope.recovery.attemptId === target.attemptId))
+          throw new NextTurnQueueError('CONFLICT', '上次继续请求尚未确认，请先核对原请求，不能重复切换模型。')
         const envelope = await this.gateway.recoveryEnvelope!(job.scope, target)
         if (this.closing) throw new NextTurnQueueError('AUTHORITY', '恢复请求准备期间队列已关闭，尚未提交')
         if (!sameRecoveryTarget(envelope.recovery, target)) throw new NextTurnQueueError('AUTHORITY', '继续请求未关联原执行')
@@ -348,6 +351,13 @@ export class NextTurnDispatcher {
         const result = await this.service.transition(job.capability, state.revision, randomUUID(), operation)
         state = result.state; this.observe(job, state); this.publish(state.scope, state.revision)
       }
+      const releaseRejected = async (error: unknown, claim: Parameters<QueueDispatchGateway['receipt']>[1]) => {
+        if (!(error instanceof ContinuationRejectedError) || !claim.envelope.recovery) return
+        const exact = await this.gateway.receipt(job.scope, claim).catch(() => null)
+        if (exact?.status !== 'absent') return
+        await update({ kind: 'reject-recovery', id: claim.id, requestKey: claim.frozen.requestKey })
+        throw error
+      }
       let entry = state.entries.find(item => ['dispatching', 'admission-unknown', 'accepted'].includes(item.phase))
       if (entry && entry.phase !== 'pending' && entry.phase !== 'terminal') {
         let exact = await this.gateway.receipt(job.scope, entry)
@@ -377,6 +387,7 @@ export class NextTurnDispatcher {
           } catch (error) {
             await update({ kind: 'admission-unknown', id: entry.id, submittedAt,
               reason: error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知', at: Date.now() })
+            await releaseRejected(error, entry)
             throw error
           }
           if (exact.status === 'absent') {
@@ -440,6 +451,7 @@ export class NextTurnDispatcher {
         if (exact.root.status !== 'running' && exact.root.status !== 'waiting') await update({ kind: 'terminal', id: entry.id, outcome: exact.root.status, at: Date.now() })
         delete job.error
       } catch (error) {
+        await releaseRejected(error, claimed)
         const reason = error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知'
         // Only a new claim that did not reach POST can be edited again. An older
         // uncertain attempt still owns its exact wire body even when retry preparation fails.

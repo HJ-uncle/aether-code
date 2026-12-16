@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { getPluginApplication, invokePluginApplication, type PluginApplication, type PluginInvocation } from '@renderer/core/engine/plugins'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { subscribeResourceCatalogueChanges } from '@renderer/core/engine/resource-catalogue'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
 import { Select } from '@renderer/ui/Select'
@@ -114,9 +115,9 @@ export function PluginRunner({ id, name, revision, onBack, onEdit, initialTool, 
         <p className="work-plugin-app__description">{tool?.description}</p>
         {rawMode ? <div className="work-plugin-app__field"><label htmlFor={`${prefix}-args`}>参数 JSON</label><textarea id={`${prefix}-args`} aria-label="运行参数 JSON" className="ui-input work-plugin-app__json" spellCheck={false} rows={10} disabled={running} value={rawArgs} onChange={event => { setRawArgs(event.target.value); setError(''); setOutput(null) }} /></div> : <><div className="work-plugin-app__fields">{primitives.map(field => <Field key={field.key} field={field} value={values[field.key] ?? ''} prefix={prefix} disabled={running} error={fieldErrors[field.key]} onChange={value => changeValue(field.key, value)} />)}</div>{advanced.length ? <details className="work-plugin-app__advanced" open={advanced.some(field => field.required || fieldErrors[field.key]) || undefined}><summary>高级参数</summary>{advanced.map(field => <Field key={field.key} field={field} value={values[field.key] ?? ''} prefix={prefix} disabled={running} error={fieldErrors[field.key]} onChange={value => changeValue(field.key, value)} />)}</details> : null}</>}
         {error ? <InlineNotice className="work-plugin-app__error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
-        {blocked || !application.execution.allowed ? <p className="work-plugin-app__error" role="alert">{blocked || application.execution.reason || '当前不允许执行插件。'}</p> : null}
+        {blocked || !application.execution.allowed ? <p className="work-plugin-app__error" role="alert"><ErrorText message={blocked || application.execution.reason || ''} fallback="当前不允许执行插件。" /></p> : null}
         <footer className="work-plugin-app__submit"><button className="btn btn--primary" type="submit" disabled={running || Boolean(blocked) || !application.execution.allowed}><Icon name={running ? 'rotate-clockwise' : 'play'} size={15} />{running ? '正在运行…' : '运行'}</button>{!running ? <span>Return ↵</span> : <span role="status">正在调用插件…</span>}{fields.length ? <button type="button" className="btn btn--ghost work-plugin-app__json-toggle" disabled={running} onClick={() => { if (!rawMode) setRawArgs(JSON.stringify(parsePluginForm(fields, values).args, null, 2)); else { try { const parsed: unknown = JSON.parse(rawArgs); if (!pluginObject(parsed)) throw new Error(); setValues(pluginFormDefaults(fields, parsed)) } catch { setError('请先修正 JSON 参数，再切换表单。'); return } } setRawMode(value => !value); setFieldErrors({}); setError(''); setOutput(null) }}>{rawMode ? '表单输入' : 'JSON 参数'}</button> : null}</footer>
       </form>{output ? <InvocationResult output={output} /> : <div className="work-plugin-app__placeholder"><Icon name="play" size={22} /><p>填写参数，运行后在这里查看结果。</p></div>}</div>
-    </> : <p className="work-plugin-app__error" role="alert">{blocked || error || '插件暂时无法打开。'}</p>}
+    </> : <p className="work-plugin-app__error" role="alert"><ErrorText message={blocked || error} fallback="插件暂时无法打开。" /></p>}
   </section>
 }

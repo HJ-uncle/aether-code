@@ -1,3 +1,4 @@
+import { errorSummary } from '@renderer/core/errors/localized-error'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { memo, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
 import { isGeneratedImageOutput, type FinalResult } from '@shared/final-result'
@@ -255,7 +256,7 @@ function imageDetails(
   if (node.kind === 'image-frame') return [
     { label: '帧号', value: `第 ${node.index} 帧` },
     { label: '状态', value: frameLabel[node.state] },
-    ...(node.error ? [{ label: '原因', value: node.error }] : [])
+    ...(node.error ? [{ label: '原因', value: <ErrorText message={node.error} fallback="图片生成失败" /> }] : [])
   ]
   const { result } = node
   const item = result.items[0], frame = item.imageFrame
@@ -382,12 +383,12 @@ function mediaFrameDetails(node: CanvasMediaFrame): ImageDetailRow[] {
   return [
     { label: '类型', value: mediaKindLabel(node.mediaKind) },
     { label: '状态', value: mediaFrameLabel[node.state] },
-    ...(node.error ? [{ label: '原因', value: node.error }] : [])
+    ...(node.error ? [{ label: '原因', value: <ErrorText message={node.error} fallback="媒体生成失败" /> }] : [])
   ]
 }
 
 function FrameContents({ node, visible, selected, onRemove }: { node: CanvasImageFrame; visible: boolean; selected: boolean; onRemove?: () => void }): JSX.Element {
-  return <><div className="session-canvas__frame-body" title={node.error}>
+  return <><div className="session-canvas__frame-body" title={node.error ? errorSummary(node.error, '图片生成失败') : undefined}>
     {node.state === 'running' || node.state === 'succeeded' ? <Spinner size={21}/> : <Icon name="image" size={22}/>}
     <span>{frameLabel[node.state]}</span>
   </div><div className="session-canvas__caption"><Icon name="image" size={14}/><span>第 {node.index} 帧</span>
@@ -396,7 +397,7 @@ function FrameContents({ node, visible, selected, onRemove }: { node: CanvasImag
 
 function MediaFrameContents({ node, visible, selected, onRemove }: { node: CanvasMediaFrame; visible: boolean; selected: boolean; onRemove?: () => void }): JSX.Element {
   const kind = mediaKindLabel(node.mediaKind), icon = node.mediaKind === 'video' ? 'video' : 'music'
-  return <><div className="session-canvas__frame-body" title={node.error}>
+  return <><div className="session-canvas__frame-body" title={node.error ? errorSummary(node.error, '媒体生成失败') : undefined}>
     {node.state === 'running' || node.state === 'succeeded' ? <Spinner size={21}/> : <Icon name={icon} size={22}/>}
     <span>{mediaFrameLabel[node.state]}</span>
   </div><div className="session-canvas__caption"><Icon name={icon} size={14}/><span>{kind} · {mediaFrameLabel[node.state]}</span>

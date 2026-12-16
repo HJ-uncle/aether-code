@@ -3,6 +3,7 @@ import { Select } from '@renderer/ui/Select'
 import { Dialog } from '@renderer/ui/Dialog'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { toast } from '@renderer/core/toast'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
@@ -394,7 +395,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
             onChange={event => editingBase ? setEditBaseName(event.target.value) : setName(event.target.value)} placeholder="例如：项目资料" aria-label={editingBase ? '编辑知识库名称' : '知识库名称'} /></ResourceSettingsField>
           <ResourceSettingsField label="描述 · 可选" wide><textarea className="field__input" value={editingBase ? editBaseDescription : description} disabled={busy !== null}
             onChange={event => editingBase ? setEditBaseDescription(event.target.value) : setDescription(event.target.value)} rows={3} placeholder="简要说明资料的用途" aria-label={editingBase ? '编辑知识库描述' : '知识库描述'} /></ResourceSettingsField>
-          {error ? <div className="resource-feedback is-error knowledge-form-feedback" role="alert">{error}</div> : null}
+          {error ? <div className="resource-feedback is-error knowledge-form-feedback" role="alert"><ErrorText message={error} fallback="无法保存知识库，请重试。" /></div> : null}
         </form>
       </Dialog> : null}
 
@@ -425,7 +426,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
             <div className="knowledge-size-hint">{(documentBytes(content) / 1024).toFixed(1)} / {MAX_DOCUMENT_BYTES / 1024} KB</div>
             {contentTooLarge ? <div className="resource-feedback is-error knowledge-form-feedback" role="alert">文档正文不能超过 1 MiB</div> : null}
           </div>}
-          {error ? <div className="resource-feedback is-error" role="alert">{error}</div> : null}
+          {error ? <div className="resource-feedback is-error" role="alert"><ErrorText message={error} fallback="文档导入失败，请重试。" /></div> : null}
         </div>
       </Dialog> : null}
 
@@ -439,13 +440,13 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
           <ResourceSettingsField label="正文" wide><textarea className="field__input knowledge-content-editor" value={editContent} disabled={!documentContentEditable || busy !== null} onChange={event => setEditContent(event.target.value)} aria-label="编辑文档内容" placeholder={documentContentEditable ? '文档正文' : '此文件未保存原文，仅支持修改文件名'} rows={12} /></ResourceSettingsField>
           <div className="knowledge-size-hint">{documentContentEditable ? `${(documentBytes(editContent) / 1024).toFixed(1)} / ${MAX_DOCUMENT_BYTES / 1024} KB` : '此文档未保存原文，可修改文件名。'}</div>
           {documentContentEditable && editContentTooLarge ? <div className="resource-feedback is-error knowledge-form-feedback" role="alert">文档正文不能超过 1 MiB</div> : null}
-          {error ? <div className="resource-feedback is-error knowledge-form-feedback" role="alert">{error}</div> : null}
+          {error ? <div className="resource-feedback is-error knowledge-form-feedback" role="alert"><ErrorText message={error} fallback="无法保存文档，请重试。" /></div> : null}
         </form> : <div className="knowledge-document-detail">
           <div className="knowledge-document-detail__heading"><FileGlyph name={detailDocument.filename} mimeType={detailDocument.contentType} size={28} /><div><strong>{detailDocument.filename}</strong><span>{detailDocument.contentType} · {detailDocument.chunkCount} 个片段 · {statusLabel(detailDocument.status)}</span></div></div>
-          {detailDocument.error ? <div className="resource-feedback is-error" role="alert">{detailDocument.error}</div> : null}
+          {detailDocument.error ? <div className="resource-feedback is-error" role="alert"><ErrorText message={detailDocument.error} fallback="文档处理失败，请检查文档内容。" /></div> : null}
           <pre className="knowledge-document-detail__content">{detailDocument.content ?? '暂无原文'}</pre>
           <div className="knowledge-document-detail__meta"><span>创建于 {formatDate(detailDocument.createdAt)}</span><span>{detailDocument.contentExact === false ? '原文不可用' : '原文已保存'}</span></div>
-          {error ? <div className="resource-feedback is-error" role="alert">{error}</div> : null}
+          {error ? <div className="resource-feedback is-error" role="alert"><ErrorText message={error} fallback="文档操作失败，请重试。" /></div> : null}
         </div>}
       </Dialog> : null}
 
@@ -456,7 +457,7 @@ function KnowledgeSettingsContent({ source }: { source: number }): JSX.Element {
           <button type="submit" className="btn btn--primary" disabled={!query.trim() || busy !== null}>{busy === 'search' ? '检索中…' : '检索'}</button>
         </form>
         <p className="knowledge-search__context">检索范围：{selected?.name ?? '全部知识库'}</p>
-        {error ? <div className="resource-feedback is-error" role="alert">{error}</div> : null}
+        {error ? <div className="resource-feedback is-error" role="alert"><ErrorText message={error} fallback="知识库检索失败，请重试。" /></div> : null}
         {results.length === 0 ? <ResourceSettingsEmpty icon="search" loading={busy === 'search'} title={busy === 'search' ? '正在检索…' : searched ? '未找到相关内容' : '输入关键词开始检索'} description={searched ? '可以尝试其他词语或切换知识库。' : '查看资料中的相关片段。'} /> : <div className="knowledge-results" aria-label="知识库检索结果">{results.map(result => <article className="knowledge-result" key={result.chunkId}><div><FileGlyph name={result.filename} size={16} /><strong>{result.filename}</strong><span>片段 {result.chunkIndex + 1}</span></div><p>{result.content}</p></article>)}</div>}
       </Dialog> : null}
     </div>
