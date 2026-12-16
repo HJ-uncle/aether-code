@@ -196,6 +196,9 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(dialog.locator('a[href="ext-agents-automation.html#agent-sources"]')).toBeVisible()
     await input.fill('自动会话标题')
     await expect(dialog.locator('a[href="workflow.html#automatic-session-title"]')).toBeVisible()
+    await input.fill('合并发送')
+    await expect(dialog.locator('a[href="workflow.html#next-turn-queue"]')).toBeVisible()
+    await expect(dialog.locator('a[href="review-and-studio.html#followup-and-queue"]')).toBeVisible()
     await input.fill('源码变更保护')
     await expect(dialog.locator('a[href^="config-workspace.html"]').first()).toBeVisible()
     await input.fill('打开新工作区')
@@ -236,6 +239,24 @@ test('搜索支持跨分栏、分栏筛选、中文需求、键盘选择、空�
     await expect(page.locator('body')).not.toHaveAttribute('data-search-open', 'true')
     expect(errors).toEqual([])
   } finally { await context.close() }
+})
+
+test('搜索子代理进度可查看主会话展示规则和历史保留说明', async () => {
+  const page = await browser.newPage()
+  try {
+    await open(page)
+    await page.locator('#search-open').click()
+    const dialog = page.getByRole('dialog', { name: /搜索/ })
+    await dialog.getByRole('combobox').or(dialog.getByRole('searchbox')).fill('子代理进度')
+    await dialog.locator('a[href="collaboration.html#subagent-progress"]').click()
+    await expect(page.locator('h2:target')).toHaveText('在主会话查看子代理进度')
+    await expect(page.locator('#subagent-progress + p')).toContainText(/名称、状态和耗时.*展开查看执行过程/)
+    const visibility = page.locator('#subagent-progress + p + p')
+    await expect(visibility).toContainText(/不展示内部回执、协议 JSON.*直接汇报.*异常.*简短提示/)
+    await expect(visibility).toContainText(/正常运行、恢复会话、查看历史和继续任务.*不会删除历史记录/)
+    await page.locator('#subagent-progress + p a').click()
+    await expect(page.locator('h3:target')).toHaveAttribute('id', 'subagent-observatory')
+  } finally { await page.close() }
 })
 
 test('共享素材库：搜索直达跨工作区选图与旧素材复制说明，排队仍选用入队原图', async () => {

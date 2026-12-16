@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { Dialog } from './Dialog'
 import { useMotionDismiss } from './MotionPresence'
@@ -119,7 +120,7 @@ export function PromptDialog({
         />
       </label>
 
-      {error ? <div className="notice notice--error">{error}</div> : null}
+      {error ? <div className="notice notice--error"><ErrorText message={error} /></div> : null}
     </Dialog>
   )
 }

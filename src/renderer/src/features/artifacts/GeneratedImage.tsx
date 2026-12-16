@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type JSX, type RefObject } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { formatSize } from '@renderer/core/editor/preview'
 import { CanvasImageViewer } from '../canvas/CanvasImageViewer'
@@ -106,13 +107,13 @@ function GeneratedImage({ result, item, active, deliveryItems, selectedIndex = 0
   return <figure ref={frame} className="work-delivery-gallery__figure work-generated-image" data-final-result-item={item.id} data-final-result-kind="image" data-frame-index={item.imageFrame?.index}>
     <DeliveryStage>
       {active ? (failure ? <div className="work-generated-image__open work-generated-image__open--failed" role="status">
-        <span className="work-generated-image__state">
-          <span>{failure}</span>
+        <div className="work-generated-image__state">
+          <ErrorText message={failure} fallback="缩略图暂时无法显示。" />
           {current ? <span className="work-generated-image__actions">
             <button type="button" className="work-generated-image__retry" onClick={retryThumbnail}>重新加载图片</button>
             <button type="button" className="work-generated-image__retry" onClick={openOriginal}>查看原图</button>
           </span> : null}
-        </span>
+        </div>
       </div> : <button type="button" className="work-generated-image__open" disabled={!current} title="查看原图"
         aria-label={`查看原图：${item.name}`}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={openOriginal}>

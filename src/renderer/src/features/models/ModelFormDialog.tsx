@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import {
   PROVIDERS,
@@ -530,7 +531,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
           onSubmit={submitOnEnter}
         />
       ) : null}
-      {gatewayChat && error ? <div role="alert" className="notice notice--error">{error}</div> : null}
+      {gatewayChat && error ? <div role="alert" className="notice notice--error"><ErrorText message={error} /></div> : null}
       {!gatewayChat ? <>
       <SettingsGroup title="基本信息">
         {isCopy ? (
@@ -1132,7 +1133,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
       {testResult || caps || error ? (
         <div ref={feedbackRef} className="model-form__feedback">
           {testResult ? (
-            <div role={testResult.kind === 'error' ? 'alert' : 'status'} className={testResult.kind === 'info' ? 'notice' : `notice notice--${testResult.kind}`}>{testResult.message}</div>
+            <div role={testResult.kind === 'error' ? 'alert' : 'status'} className={testResult.kind === 'info' ? 'notice' : `notice notice--${testResult.kind}`}>{testResult.kind === 'error' ? <ErrorText message={testResult.message} /> : testResult.message}</div>
           ) : null}
 
           {caps ? (
@@ -1178,7 +1179,7 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
             </SettingsGroup>
           ) : null}
 
-          {error ? <div role="alert" className="notice notice--error">{error}</div> : null}
+          {error ? <div role="alert" className="notice notice--error"><ErrorText message={error} /></div> : null}
         </div>
       ) : null}
       </> : null}

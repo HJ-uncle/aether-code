@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useId, useState, type JSX } from 'react'
 import { MATERIAL_KINDS, MATERIAL_MAX_NAME, type MaterialCard, type MaterialMedia } from '@shared/project-material-contract'
 import { Dialog } from '@renderer/ui/Dialog'
@@ -128,7 +129,7 @@ export function MaterialDetails({ scope, target, card, tags, firstImageNumber, a
         </div>
       </div>}
       {issue && <div className="material-banner material-banner--warn">{issue}</div>}
-      {error && !copyDraft && <div className="material-error-bar" role="alert"><span className="material-error">{error}</span><DismissButton onDismiss={() => setError('')} /></div>}
+      {error && !copyDraft && <div className="material-error-bar" role="alert"><span className="material-error"><ErrorText message={error} /></span><DismissButton onDismiss={() => setError('')} /></div>}
 
       <div className="material-footer-actions">
         {onArchive ? <button type="button" className="btn btn--sm btn--danger-ghost" disabled={busy} onClick={() => setConfirmArchive(true)}><Icon name="archive" size={13} />归档素材</button> : <span />}
@@ -151,7 +152,7 @@ export function MaterialDetails({ scope, target, card, tags, firstImageNumber, a
             onChange={event => { setCopyDraft({ ...copyDraft, keepAliases: event.target.checked }); setError('') }} />
           保留旧别名
         </label>}
-        {error && <p className="material-error" role="alert">{error}</p>}
+        {error && <p className="material-error" role="alert"><ErrorText message={error} /></p>}
         <div className="material-footer-actions material-footer-actions--end">
           <button type="button" className="btn btn--sm" disabled={busy} onClick={closeCopy}>取消</button>
           <button type="submit" className="btn btn--sm btn--primary" disabled={busy || !copyDraft.name.trim()}>{busy ? '正在复制…' : '确认复制'}</button>

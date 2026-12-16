@@ -6,6 +6,7 @@ import { commandJobActive, commandJobDisplayLabel, commandJobInvocation, command
 import { activateCommandSession, cancelCommandJob, commandJobMissing, deactivateCommandSession, deleteCommandJob, getCommandJobs, ingestCommandJob, isCommandJobDeleted, refreshCommandOutput, restartCommandJob, subscribeCommandJobs, useCommandJob } from '@renderer/core/engine/command-job-store'
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { Icon } from '@renderer/ui/icons'
 import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Popover } from '@renderer/ui/Popover'
@@ -307,9 +308,9 @@ function JobOutput({ initial, sessionId, source, enabled, ready, position, onRes
         <button type="button" aria-label="删除服务历史" title="删除历史及日志" disabled={!enabled || !ready || working !== null} onClick={() => void action('delete')}>{working === 'delete' ? <Spinner size={14} /> : <Icon name="trash" size={14} />}</button>
       </>}
     </header>
-    {error ? <div className="work-terminal-panel__error" role="alert"><span>{error}</span><DismissButton onDismiss={() => setError('')} /></div> : null}
-    {outputError ? <div className="work-terminal-panel__error" role="alert"><span>{outputError}</span><button type="button" aria-label="重试读取日志" title="重试" disabled={!enabled || !ready || loading} onClick={() => setRetry(value => value + 1)}><Icon name="refresh" size={14} /></button><DismissButton onDismiss={() => setOutputError('')} disabled={loading} /></div> : null}
-    {job.error && !stopMessage ? <p className="work-terminal-panel__error" role="alert">{job.error.message}</p> : stopMessage ? <p className="work-terminal-panel__notice">{stopMessage}</p> : null}
+    {error ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={error} fallback="未能完成终端操作，请检查当前状态。" /><DismissButton onDismiss={() => setError('')} /></div> : null}
+    {outputError ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={outputError} fallback="暂时无法读取命令日志。" /><button type="button" aria-label="重试读取日志" title="重试" disabled={!enabled || !ready || loading} onClick={() => setRetry(value => value + 1)}><Icon name="refresh" size={14} /></button><DismissButton onDismiss={() => setOutputError('')} disabled={loading} /></div> : null}
+    {job.error && !stopMessage ? <div className="work-terminal-panel__error" role="alert"><ErrorText message={job.error.message || job.error.code} fallback="命令执行失败。" /></div> : stopMessage ? <p className="work-terminal-panel__notice">{stopMessage}</p> : null}
     {output?.truncated ? <p className="work-terminal-panel__notice">仅显示最近保留的日志，较早内容已截断。</p> : null}
     {output?.tail && !output.truncated ? <p className="work-terminal-panel__notice">仅显示最近输出，较早日志仍保留在磁盘。</p> : null}
     <pre ref={scroller} className="work-terminal-panel__output" aria-label="命令输出" tabIndex={0} onScroll={() => {

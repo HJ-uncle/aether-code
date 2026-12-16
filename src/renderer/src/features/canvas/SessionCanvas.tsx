@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { memo, useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
 import { isGeneratedImageOutput, type FinalResult } from '@shared/final-result'
 import { isImageReferenceMime } from '@shared/model-kind'
@@ -1558,7 +1559,7 @@ export const SessionCanvas = memo(function SessionCanvas({ board, sessionId, get
     {omittedNotice.visible && !state.saveError && <div className="session-canvas__save-error"><span role="status">还有 {omittedNotice.value} 暂未放入画布，可在会话中查看。</span>
       <button type="button" className="btn btn--sm" disabled={state.nodes.length >= MAX_CANVAS_NODES} onClick={() => board.retryProjection()}>重新放入</button>
       <DismissButton onDismiss={omittedNotice.dismiss} /></div>}
-    {state.saveError && <div className="session-canvas__save-error"><Icon name="warning" size={14} /><span role="status">{state.saveError}</span>
+    {state.saveError && <div className="session-canvas__save-error"><Icon name="warning" size={14} /><span role="status"><ErrorText message={state.saveError} /></span>
       <button type="button" className="btn btn--sm" style={{ flexShrink: 0, whiteSpace: 'nowrap' }} onClick={() => board.flush()}>{board.unsaved ? '重试保存' : '重新读取'}</button></div>}
     <div className="session-canvas__zoom" role="group" aria-label="画布视图">
       <button ref={zoomOut} type="button" aria-label="缩小" title={shortcutTitles.zoomOut} onClick={() => zoom(0.8)}><Icon name="minus" size={15} /></button>

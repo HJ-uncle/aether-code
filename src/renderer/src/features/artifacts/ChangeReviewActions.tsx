@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import type { EngineFileChange, EngineRequestInput } from '@shared/ipc'
 import { useApp } from '@renderer/core/app-context'
 import { toast } from '@renderer/core/toast'
@@ -155,6 +156,6 @@ function ScopedSessionChangeReviewActions({ sessionId, workspacePath, changes, s
       </>}
       {showBlockedHint && mode !== 'turn' && streaming && (keepTargets.length || revertTargets.length) ? <span className="work-change-review__hint">任务结束后可确认</span> : null}
     </div>
-    {error ? <div className="work-change-review__error" role="alert"><span>{error}</span><DismissButton onDismiss={() => setError('')} /></div> : null}
+    {error ? <div className="work-change-review__error" role="alert"><ErrorText message={error} fallback="未能处理文件改动，请核对后重试。" /><DismissButton onDismiss={() => setError('')} /></div> : null}
   </div>
 }

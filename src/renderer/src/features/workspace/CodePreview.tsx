@@ -1,4 +1,5 @@
 import { useContext, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { createPortal } from 'react-dom'
 import type { editor } from 'monaco-editor'
 import { languageForPath, monaco, setupMonacoEnvironment } from '@renderer/core/editor/monaco-setup'
@@ -1043,7 +1044,7 @@ export function CodePreview({ content, name, path, sessionId, workspacePath, ori
       </>}
     </div> : null}
     {active && saveError ? <div className="work-code-preview__conflict" role="alert">
-      <span>保存失败：{saveError}</span>
+      <ErrorText message={saveError} fallback="保存失败，请核对文件状态后重试。" />
       <button type="button" className="btn btn--ghost" onClick={() => setSaveError('')}>关闭</button>
     </div> : null}
     {active && definitions ? <div className="work-code-preview__definitions" role="region" aria-label={`${definitions.symbol} 定义候选`}>

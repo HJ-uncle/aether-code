@@ -22,6 +22,8 @@ import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { useMotionPresence } from '@renderer/ui/MotionPresence'
 import { Markdown } from './Markdown'
+import { IssueNotice } from '@renderer/ui/IssueNotice'
+import { presentClientIssue } from '@renderer/core/errors/client-issue'
 import { ErrorNotice } from '../ErrorNotice'
 import { getSessionMeta } from '../../history/session-meta'
 import { toolDisplayName } from './tool-names'
@@ -81,7 +83,7 @@ function PublishedReferenceCard(props: SubagentCardProps): JSX.Element {
       <span className={loaded?.error ? 'subagent-card__fail' : 'subagent-card__stopped'}>{loaded?.loading ? '读取中' : loaded?.error ? '读取失败' : '已发布'}</span>
       <Icon name="chevron-down" size={16} className="subagent-card__chevron" />
     </button>
-    {loaded?.error ? <ErrorNotice error={loaded.error} onRetry={read} retryLabel="重新读取记录" /> : null}
+    {loaded?.error ? <IssueNotice compact issue={presentClientIssue(loaded.error, { operation: 'subagent-history', intent: 'user-read', hasContent: false })} action={{ label: '重新读取记录', onClick: read }} /> : null}
   </section>
 }
 
@@ -309,12 +311,9 @@ function SubagentRunCard({
       </summary>
 
       {reason ? needsUser || waitingForRoot ? <p className="subagent-card__question" role="status">{reason}</p> : <ErrorNotice error={reason} /> : null}
-      {detailError ? <ErrorNotice error={detailError} /> : null}
-      {historyError ? <div className="subagent-history__error" role="alert">
-        {historyError}<button type="button" disabled={!ready || historyLoading} onClick={retryHistory}>
-          {historyLoading ? '正在重试…' : '重试读取'}
-        </button>
-      </div> : null}
+      {detailError ? <IssueNotice compact issue={presentClientIssue(detailError, { operation: 'subagent-history', intent: 'user-read', hasContent: false })} /> : null}
+      {historyError ? <IssueNotice compact issue={presentClientIssue(historyError, { operation: 'subagent-history', intent: 'user-read', hasContent: Boolean(run) })}
+        busy={historyLoading} action={{ label: '重试读取', disabled: !ready, onClick: retryHistory }} /> : null}
       {run?.stopReason ? (
         <div className="subagent-card__running">
           结束原因：{subagentStopReasonLabel(run.stopReason)}

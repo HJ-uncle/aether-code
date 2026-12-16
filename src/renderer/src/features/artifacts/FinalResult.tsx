@@ -1,4 +1,5 @@
 import { useRef, useState, type JSX } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { extensionOf, formatSize, previewKindFor, videoAspectRatio } from '@renderer/core/editor/preview'
 import { ImageViewerDialog } from '../conversation/shared/ImageViewerDialog'
@@ -90,7 +91,7 @@ function FinalAssetAudioPreview({ result, item, active, onClose }: {
     durationSec={item.durationMs === undefined ? undefined : item.durationMs / 1000}
     actions={<button type="button" className="audio-player__button audio-player__button--label" aria-label={`另存 ${item.name}`}
       disabled={!active || !current || !asset} onClick={download}><Icon name="download" size={13} /><span>另存原件</span></button>}
-    fallback={failure ? <div className="media-asset-player__status" role="alert"><span>{failure}</span>
+    fallback={failure ? <div className="media-asset-player__status" role="alert"><ErrorText message={failure} fallback="音频暂时无法播放。" />
       {active && current && <button type="button" className="btn btn--sm" onClick={() => { setFailedSource(undefined); retry() }}>重试</button>}
     </div> : !src ? <div className="media-asset-player__status" role="status"><Spinner size={14} />正在加载交付物…</div> : null}
     onError={() => setFailedSource(src)} />
@@ -113,7 +114,7 @@ function FinalAssetVideoViewer({ result, item, active, onClose }: { result: Fina
     viewer={{ aspectRatio: ratio, onClose }}
     actions={<button type="button" className="video-player__button video-player__button--label" aria-label={`另存 ${item.name}`}
       disabled={!active || !asset || !current} onClick={download}><Icon name="download" size={13} /><span>另存原件</span></button>}
-    fallback={failure ? <div className="media-asset-player__status" role="alert"><span>{failure}</span>
+    fallback={failure ? <div className="media-asset-player__status" role="alert"><ErrorText message={failure} fallback="视频暂时无法播放。" />
       {active && current && <button type="button" className="btn btn--sm" onClick={() => { setPlaybackError(''); retry() }}>重试</button>}
     </div> : <div className="media-asset-player__status" role="status"><Spinner size={14} />{src ? '正在读取视频尺寸…' : '正在加载交付物…'}</div>}
     onMetadata={video => {
@@ -158,7 +159,7 @@ function FinalAssetPreview({ result, item, active }: { result: FinalResult; item
     </header>
     <div className="work-final-result__body">
       {failure ? <div className="work-final-result__status work-final-result__status--error" role="alert">
-        <span>{failure}</span>{current ? <button type="button" disabled={!active} onClick={reload}>重新加载</button> : null}
+        <ErrorText message={failure} fallback={actionError ? '图片下载失败。' : '图片暂时无法加载。'} />{current ? <button type="button" disabled={!active} onClick={reload}>重新加载</button> : null}
       </div> : !asset && !reserveVideo ? <div className="work-final-result__status" role="status"><Spinner size={16} />正在加载交付物…</div>
         : item.kind === 'image' ? src ? <FinalImage src={src} name={item.name} className="work-final-result__image"
           disabled={!active} onExpand={() => setExpanded(true)} onError={() => setFailedSource(src)} />

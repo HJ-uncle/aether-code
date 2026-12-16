@@ -217,6 +217,12 @@ test('协作收进过程且仅显示名称状态用时，展开后仍能打开�
   await expect(page.locator('[data-work-tool-id="card-directory"]')).toContainText('查看可复用子代理')
   await expect(page.locator('[data-work-tool-id="card-directory"] .work-subagent-card')).toHaveCount(0)
   await expect(page.locator('[data-work-tool-id="card-followup"] .work-subagent-card')).toHaveCount(0)
+  const followup = page.locator('[data-work-tool-id="card-followup"]')
+  await followup.locator('button.logline').click()
+  await expect(followup.locator('.logline__detail')).toContainText('已接纳')
+  expect(await followup.innerHTML()).not.toMatch(/queued-input|补充接口要求|existing-child|childSessionId/)
+  await followup.locator('button.logline').click()
+  await expect(page.locator('.work-message__process')).not.toContainText(/DETAIL_ONLY_|COMPLETE_RESULT_TAIL|失败前已核对接口/)
   const moreWorkspace = page.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true })
   const workspaceMenu = page.getByRole('menu', { name: '更多工作区', exact: true })
   const workspaceHome = page.getByRole('tabpanel', { name: '首页', exact: true })
@@ -337,6 +343,12 @@ test('协作收进过程且仅显示名称状态用时，展开后仍能打开�
     const card = group.locator(`.work-subagent-card[data-run-id="${run.runId}"]`)
     const button = card.getByRole('button', { name: `${run.agentName}，调研，已完成，查看子代理详情`, exact: true })
     await expect(button).toBeVisible()
+    if (index === 0) {
+      await button.hover()
+      const hover = page.locator('.work-subagent-card__hover')
+      await expect(hover).toContainText('组件执行')
+      await expect(hover).not.toContainText(/DETAIL_ONLY_|组件已经完成/)
+    }
     const height = await button.evaluate(element => element.getBoundingClientRect().height)
     expect(height).toBeGreaterThan(0); expect(height).toBeLessThanOrEqual(36)
     if (index % 2) { await button.focus(); await page.keyboard.press('Enter') }
@@ -365,19 +377,30 @@ test('只有等待、读取和未启动回执时，不显示子代理入口', as
   runs.length = 0
   history.splice(0, history.length,
     { id: parent.userMessageId, role: 'user', content: title, conversationId: parent.turnId, createdAt: now, metadata },
-    ...['subagent_wait', 'subagent_read_result', 'subagent_start'].flatMap((name, index): EngineHistoryRow[] => {
+    ...['subagent_wait', 'subagent_read_result', 'subagent_start', 'subagent_send'].flatMap((name, index): EngineHistoryRow[] => {
       const id = `receipt-only-${index}`
       return [
         { id: `${id}-call`, role: 'assistant', content: '', conversationId: parent.turnId, createdAt: now + index * 2 + 1, metadata,
-          toolCall: { id, name, args: index === 0 ? { runIds: ['unavailable-run'] } : index === 1 ? { runId: 'unavailable-run' } : {} } },
-        { id: `${id}-result`, role: 'tool', toolCallId: id, content: JSON.stringify(index === 2 ? { started: false } : { runId: 'unavailable-run' }),
-          success: index !== 2, conversationId: parent.turnId, createdAt: now + index * 2 + 2, metadata }
+          toolCall: { id, name, args: index === 0 ? { runIds: ['unavailable-run'] } : index === 1 ? { runId: 'unavailable-run' } : index === 2 ? { description: '{"receipt":"PRIVATE_TITLE"}' } : { message: 'PRIVATE_MESSAGE' } } },
+        { id: `${id}-result`, role: 'tool', toolCallId: id, content: [JSON.stringify({ runId: 'unavailable-run', resultSummary: 'PRIVATE_WAIT' }),
+            '直接汇报：PRIVATE_REPORT', '{"started":false}', 'Error: PRIVATE_EXCEPTION'][index],
+          success: index < 2, conversationId: parent.turnId, createdAt: now + index * 2 + 2, metadata }
       ]
     }),
     { id: parent.assistantMessageId, role: 'assistant', content: answer, conversationId: parent.turnId, createdAt: now + 10, metadata }
   )
   await page.reload()
   await expect(page.locator('.work-conversation').getByText(answer, { exact: true })).toBeVisible()
+  const process = page.locator('.work-message__process-toggle')
+  if (await process.getAttribute('aria-expanded') !== 'true') await process.click()
+  for (const [index, status] of [[0, '已读取'], [1, '成功'], [3, '失败']] as const) {
+    const row = page.locator(`[data-work-tool-id="receipt-only-${index}"]`)
+    if (index === 0) await expect(row.locator('.logline__summary')).toHaveText('1 个任务')
+    await row.locator('button.logline').click()
+    await expect(row.locator('.logline__detail')).toContainText(status)
+    await expect(row.locator('pre, .work-tool-outcome')).toHaveCount(0)
+  }
+  expect(await page.locator('.work-message__process').innerHTML()).not.toMatch(/PRIVATE_|unavailable-run|resultSummary|直接汇报/)
   const moreWorkspace = page.locator('.work-task-heading').getByRole('button', { name: '更多工作区', exact: true })
   const workspaceMenu = page.getByRole('menu', { name: '更多工作区', exact: true })
   await moreWorkspace.click()

@@ -114,10 +114,13 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
   useEffect(() => {
     if (!motion.show) return
     const openedAt = performance.now()
+    // 调用方未显式传 anchor 时，记录右键坐标下的原始元素；
+    // 这样后台会话流自动滚底等无关容器滚动不会把右键菜单误关。
+    const originEl = anchor ?? (typeof document.elementFromPoint === 'function' ? document.elementFromPoint(x, y) : null)
     // 右键标签时，激活非焦点编辑组会同步 Monaco 视图并让标签栏自动滚动。
     // 这次滚动发生在菜单挂载之后，但并不表示用户已经滚动了锚点；忽略这
     // 一小段同步窗口，否则菜单会在首帧被自己的激活动作卸载。
-    const anchorTabBar = anchor?.closest('.editor-tabs') ?? null
+    const anchorTabBar = originEl?.closest('.editor-tabs') ?? null
     const ignoreAnchorScrollUntil = anchorTabBar ? performance.now() + 250 : 0
     // 滚动后菜单位置就不再对应目标行，直接关闭比留在原地更不容易误点
     const onScroll = (event: Event): void => {
@@ -138,9 +141,8 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
         event.target instanceof Node &&
         anchorTabBar.contains(event.target)
       ) return
-      // 切换标签会让 Monaco 内容区恢复滚动位置；它与标签锚点无关，
-      // 不应把刚打开的标签菜单吞掉。真正滚动锚点所在容器（或页面）时仍关闭。
-      if (anchor && event.target instanceof Node && event.target !== document && !event.target.contains(anchor)) return
+      // 切换标签或后台会话自动滚底会触发无关容器滚动；仅滚动菜单锚点所在容器（或文档）时关闭。
+      if (originEl && event.target instanceof Node && event.target !== document && !event.target.contains(originEl)) return
       onClose()
     }
 

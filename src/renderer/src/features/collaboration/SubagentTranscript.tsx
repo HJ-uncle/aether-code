@@ -7,7 +7,8 @@ import type { ChatMessage } from '@renderer/core/engine/useChat'
 import type { SubagentRun } from '@shared/subagent'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
-import { DismissButton } from '@renderer/ui/InlineNotice'
+import { IssueNotice } from '@renderer/ui/IssueNotice'
+import { presentClientIssue, type ClientIssue } from '@renderer/core/errors/client-issue'
 import type { ChatFileContext } from '../conversation/shared/chat-link'
 import { getSessionMeta } from '../history/session-meta'
 import { loadFullSessionSubagentTranscript, SessionTranscriptSupersededError, type SessionTranscriptWindow } from './subagent-transcript'
@@ -63,7 +64,8 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
   const { ready } = useApp()
   const [, setRevision] = useState(0)
   const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [issue, setIssue] = useState<ClientIssue | null>(null)
+  const retryUsed = useRef(false)
   const [hasNew, setHasNew] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
   const epoch = useRef(0)
@@ -90,6 +92,7 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
   const schedule = (explicit = false): void => {
     dirty.current = true
     force.current ||= explicit
+    if (explicit) retryUsed.current = false
     if (!active || !ready || pending.current || timer.current !== undefined) return
     timer.current = setTimeout(() => { timer.current = undefined; drainRef.current() }, Math.max(0, 1200 - (Date.now() - lastStarted.current)))
   }
@@ -100,7 +103,6 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
     pending.current = true
     lastStarted.current = Date.now()
     setLoading(true)
-    setError('')
     const generation = epoch.current
     const expectedEngine = getExpectedEngine()
     const current = (): boolean => generation === epoch.current && source === getEngineSource()
@@ -115,6 +117,8 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
       memory.messages = messages
       memory.window = next
       memory.loaded = true
+      retryUsed.current = false
+      setIssue(null)
       onHistoryLoaded?.()
       // Disclosure keys follow replayed message IDs, which may be synthetic;
       // retain them for this bounded child conversation, not raw archive IDs.
@@ -126,10 +130,18 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
       setHasNew(Boolean(previous && !followTail && next.rows.length > previous.rows.length))
       redraw()
     } catch (cause) {
-      if (current() && !(cause instanceof SessionTranscriptSupersededError)) setError(cause instanceof Error ? cause.message : String(cause))
+      if (!current() || cause instanceof SessionTranscriptSupersededError) return
+      const problem = presentClientIssue(cause, { operation: 'subagent-transcript', intent: 'user-read',
+        hasContent: Boolean(memory.window?.rows.length), consecutiveFailures: retryUsed.current ? 2 : 1 })
+      // Share the throttled trailing read with incoming revisions, never replay a turn.
+      if (!retryUsed.current && problem.recovery === 'read') {
+        retryUsed.current = true
+        dirty.current = true
+      } else setIssue(problem)
     } finally {
       if (current()) {
-        pending.current = false; setLoading(false)
+        pending.current = false
+        if (!dirty.current) setLoading(false)
         // A revision received during the request must get a trailing read.
         if (dirty.current) schedule()
       }
@@ -145,7 +157,8 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
   useEffect(() => {
     epoch.current++
     pending.current = false
-    setLoading(false); setError(''); setHasNew(false)
+    retryUsed.current = false
+    setLoading(false); setIssue(null); setHasNew(false)
     lastStarted.current = 0
     return () => { epoch.current++; if (timer.current !== undefined) clearTimeout(timer.current); timer.current = undefined }
   }, [source, parentSessionId, childSessionId, runId, active, ready, memory])
@@ -184,7 +197,8 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
   const liveMessage = useMemo(() => memory.window ? sessionSubagentLiveMessage(liveRun, childSessionId, messages) : undefined, [memory.window, liveRun, childSessionId, messages])
   const window = memory.window
   return <section className="work-subagent-transcript" aria-label={`${name} 的对话`}>
-    {error ? <div className="work-subagent-transcript__error" role="alert"><span>{error}</span><button type="button" disabled={!ready || loading} onClick={() => schedule(true)} aria-label="重新读取子代理对话" title="重新读取"><Icon name="refresh" size={14} /></button><DismissButton onDismiss={() => setError('')} /></div> : null}
+    <IssueNotice compact issue={issue} busy={loading} onDismiss={() => setIssue(null)}
+      action={issue?.recovery === 'read' ? { label: '重新读取子代理对话', disabled: !ready || loading, onClick: () => schedule(true) } : undefined} />
     <div className="work-subagent-transcript__scroll work-conversation__scroll" ref={scroller} onScroll={event => {
       const node = event.currentTarget
       if (memory.window) memory.scrollTop = node.scrollTop
@@ -204,7 +218,7 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
         (message.error?.trim() === statusNote.trim() || message.content.includes(statusNote))) ?
         <ErrorNotice compact className="work-subagent-transcript__failure" error={statusNote}
           context={{ status: status === 'interrupted' ? 'interrupted' : status === 'cancelled' ? 'cancelled' : 'failed', runId, error: statusNote }} /> : null}
-      {!messages.length ? <div className="work-subagent-transcript__empty" role="status">{loading ? <><Spinner size={18} /><p>正在读取对话…</p></> : window ? <><Icon name="chat" size={24} /><p>{running ? '正在等待代理写入消息…' : '此代理没有可用的对话记录。'}</p></> : <p>连接就绪后可读取此代理的对话。</p>}</div> : null}
+      {!messages.length && (!issue || loading) ? <div className="work-subagent-transcript__empty" role="status">{loading ? <><Spinner size={18} /><p>正在读取对话…</p></> : window ? <><Icon name="chat" size={24} /><p>{running ? '正在等待代理写入消息…' : '此代理没有可用的对话记录。'}</p></> : <p>连接就绪后可读取此代理的对话。</p>}</div> : null}
     </div>
     {hasNew ? <button type="button" className="work-subagent-transcript__new" onClick={() => {
       followingTail.current = true

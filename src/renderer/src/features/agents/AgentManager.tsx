@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { getEngineSource } from '@renderer/core/engine/source'
@@ -296,7 +297,7 @@ function BindingGroup({
               ? `当前账号无法浏览${title}`
               : `${title}加载失败`}
           </strong>
-          <p>{state.error}</p>
+          <p><ErrorText message={state.error} /></p>
           <div>
             <span>已保存的绑定会保留；可以继续配置其他项目。</span>
             <button
@@ -1404,7 +1405,7 @@ export function AgentManager({
     >
       {error ? (
         <div className="work-agent-manager__error" role="alert">
-          <span>{error}</span>
+          <span><ErrorText message={error} /></span>
           <div className="ui-inline-notice__actions">
             {!draft ? (
               <button

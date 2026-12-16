@@ -276,15 +276,21 @@ export function resolveSessionSubagentGroup(groups: SessionSubagentGroup[], sele
   return groups.find(group => group.tools.some(tool => tool.id === parentToolCallId || tool.subagent?.parentToolCallId === parentToolCallId))
 }
 
+// Older histories sometimes put a serialized receipt or an exception in the title slot.
+function cardLabel(value: unknown): string {
+  const label = typeof value === 'string' ? value.trim() : ''
+  return /[\r\n{}]|^\[|```|__SUBAGENT_META__|^(?:\w*(?:error|exception)|直接汇报|子代理汇报|异常|错误)[:：\s]/i.test(label) ? '' : label
+}
+
 export function sessionSubagentName(tool: ToolActivity): string {
   const run = tool.subagent
-  const agentName = run?.agentName?.trim() || tool.subagentRef?.identity.agentName?.trim() || ''
+  const agentName = cardLabel(run?.agentName) || cardLabel(tool.subagentRef?.identity.agentName)
   if (agentName) return agentName
-  const builtinRole = builtinAgentName(run?.continuation?.builtinRole ?? sessionSubagentArgs(tool.args).builtinRole)
-  if (builtinRole) return run?.description?.trim() || builtinRole
+  const args = sessionSubagentArgs(tool.args)
+  const builtinRole = builtinAgentName(run?.continuation?.builtinRole ?? args.builtinRole)
+  if (builtinRole) return cardLabel(run?.description) || builtinRole
   const role = run?.continuation?.role ? sessionSubagentRole(JSON.stringify({ role: run.continuation.role })) : sessionSubagentRole(tool.args)
-  const description = sessionSubagentArgs(tool.args).description
-  return role === '子代理' ? run?.description || (typeof description === 'string' ? description.trim() : '') || '协作代理' : role
+  return (role !== '子代理' && cardLabel(role)) || cardLabel(run?.description) || cardLabel(args.description) || '协作代理'
 }
 
 export function buildSessionSubagentContinuation(run: SubagentRun, prompt: string): string {

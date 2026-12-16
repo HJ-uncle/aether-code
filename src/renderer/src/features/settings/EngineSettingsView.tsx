@@ -19,6 +19,7 @@ import { sameRemoteService } from '@shared/remote-service-url'
 import { accountConnectionIssue, connectionDescription, connectionLabel, installProgressSummary, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
 import { JsonCodeEditor } from '@renderer/ui/JsonCodeEditor'
 import { InlineNotice, useDismissedValue } from '@renderer/ui/InlineNotice'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { accountErrorMessage } from '../account/account-errors'
 import { publishAccountState, refreshAccount, requestAccountOnboarding, useAccount } from '../account/account-store'
@@ -624,7 +625,7 @@ function AetherConfigFileEditor({
 
             {fileInfo.parseError ? (
               <div className="notice notice--error" role="alert">
-                原文件解析失败：{fileInfo.parseError}
+                <ErrorText message={fileInfo.parseError} fallback="原文件解析失败，请检查配置格式。" />
               </div>
             ) : null}
 
@@ -689,14 +690,14 @@ function AetherConfigFileEditor({
                   setSaveIssues([])
                 }}
               >
-                <div>{saveError}</div>
+                <div><ErrorText message={saveError} fallback="无法保存引擎配置。" /></div>
                 {saveIssues.length > 0 ? (
                   <ul className="engine-config-editor__issues">
                     {saveIssues.map((issue, index) => (
                       <li key={`${issue.path}:${issue.code}:${index}`}>
                         {issue.path ? <code>{issue.path}</code> : null}
                         {issue.path ? '：' : ''}
-                        {issue.message}
+                        <ErrorText message={issue.message} fallback="此配置项未通过校验。" />
                       </li>
                     ))}
                   </ul>

@@ -90,7 +90,7 @@ async function beginSelection(): Promise<void> {
   if (await toolbar().isVisible()) await action('完成').click()
   await expect(toolbar()).toHaveCount(0)
   await work().getByRole('button', { name: '任务更多操作', exact: true }).click()
-  await page.getByRole('menuitem', { name: '选择对话', exact: true }).click()
+  await page.getByRole('menuitem', { name: '复制/导出对话', exact: true }).click()
   await expect(toolbar()).toBeVisible()
   await expect(toolbar()).toContainText('已选 3 轮')
   await expect(all()).toBeChecked()
@@ -184,7 +184,7 @@ test.describe.serial('Work 对话多选', () => {
     }
   })
 
-  test('原生复选框支持键盘和部分全选，正文与摘要点击不改变选择', async () => {
+  test('原生复选框支持键盘和部分全选，整张轮次卡片可点且内部交互与拖选文字不误触发', async () => {
     await beginSelection()
     await expect(action('复制')).toBeEnabled(); await expect(action('导出')).toBeEnabled()
     await clearSelection()
@@ -202,11 +202,29 @@ test.describe.serial('Work 对话多选', () => {
     for (let index = 0; index < 3; index++) await expect(checkbox(index)).toBeChecked()
     await page.keyboard.press('Space'); await expect(toolbar()).toContainText('已选 0 轮')
     for (let index = 0; index < 3; index++) await expect(checkbox(index)).not.toBeChecked()
-    await turn(0).locator('.work-conversation-turn__summary').click()
+    // Clicking the turn card body toggles selection without requiring the header checkbox.
     await turn(0).getByText(answers[0], { exact: true }).click()
+    await expect(checkbox(0)).toBeChecked(); await expect(toolbar()).toContainText('已选 1 轮')
+    // Drag-selecting text inside the turn card must not toggle selection on mouseup/click.
+    const answerBox = await turn(0).getByText(answers[0], { exact: true }).boundingBox()
+    expect(answerBox).not.toBeNull()
+    await page.mouse.move(answerBox!.x + 8, answerBox!.y + answerBox!.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(answerBox!.x + Math.min(answerBox!.width - 8, 96), answerBox!.y + answerBox!.height / 2, { steps: 6 })
+    await page.mouse.up()
+    await expect(checkbox(0)).toBeChecked(); await expect(toolbar()).toContainText('已选 1 轮')
+    await page.evaluate(() => window.getSelection()?.removeAllRanges())
+    // Clicking anywhere across the turn header—summary text or trailing blank area—toggles selection cleanly.
+    await turn(0).locator('.work-conversation-turn__summary').click()
     await expect(checkbox(0)).not.toBeChecked(); await expect(toolbar()).toContainText('已选 0 轮')
+    const headerBox = await turn(0).locator('.work-conversation-turn__header').boundingBox()
+    expect(headerBox).not.toBeNull()
+    await page.mouse.click(headerBox!.x + headerBox!.width - 12, headerBox!.y + headerBox!.height / 2)
+    await expect(checkbox(0)).toBeChecked(); await expect(toolbar()).toContainText('已选 1 轮')
     await turn(0).locator('.work-conversation-turn__pick').getByText('第 1 轮', { exact: true }).click()
-    await expect(checkbox(0)).toBeChecked()
+    await expect(checkbox(0)).not.toBeChecked(); await expect(toolbar()).toContainText('已选 0 轮')
+    await turn(0).locator(`[data-message-id="${runs[0].userMessageId}"]`).getByText(prompts[0], { exact: true }).click()
+    await expect(checkbox(0)).toBeChecked(); await expect(toolbar()).toContainText('已选 1 轮')
     const process = turn(1).locator('.work-message__process-toggle')
     if (await process.getAttribute('aria-expanded') !== 'true') await process.click()
     const receipt = turn(1).locator('[data-work-tool-id="selection-read"] button.logline')
@@ -272,10 +290,12 @@ test.describe.serial('Work 对话多选', () => {
         const toolbar = element.querySelector('.work-conversation__select-bar')!, header = element.querySelector('.work-conversation-turn.is-selected .work-conversation-turn__header')!
         const rect = (node: Element) => { const box = node.getBoundingClientRect(); return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, width: box.width, height: box.height } }
         return { width: innerWidth, conversation: rect(element), toolbar: rect(toolbar), header: rect(header), overflow: toolbar.scrollWidth - toolbar.clientWidth,
+          buttons: [...toolbar.querySelectorAll('.work-conversation__selection-button')].map(rect),
           controls: [...toolbar.querySelectorAll('button, input')].map(rect) }
       })
       expect(Math.abs(geometry.toolbar.width - geometry.conversation.width)).toBeLessThanOrEqual(1)
       expect(geometry.toolbar.height).toBeLessThanOrEqual(48); expect(geometry.header.height).toBeLessThanOrEqual(36)
+      for (const button of geometry.buttons) expect(Math.abs(button.height - 34)).toBeLessThanOrEqual(1)
       expect(geometry.overflow).toBeLessThanOrEqual(1)
       for (const control of geometry.controls) {
         expect(control.left).toBeGreaterThanOrEqual(geometry.toolbar.left); expect(control.right).toBeLessThanOrEqual(geometry.toolbar.right + 1)

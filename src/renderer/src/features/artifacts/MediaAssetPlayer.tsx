@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { extensionOf, formatSize, videoAspectRatio } from '@renderer/core/editor/preview'
 import {
   authorizeMediaStreamUrl,
@@ -205,7 +206,7 @@ function MediaAssetPlayerView({ sessionId, asset, compact = false, className, ac
     <span>另存原件</span>
   </button>
   const status = error ? (
-    <div className="media-asset-player__status" role="alert"><span>{error}</span><button type="button" className="btn btn--sm" onClick={retry}>重试</button></div>
+    <div className="media-asset-player__status" role="alert"><ErrorText message={error} fallback="媒体暂时无法加载。" /><button type="button" className="btn btn--sm" onClick={retry}>重试</button></div>
   ) : !shouldMount ? (
     <div className="media-asset-player__status" role="status">
       <span>{phase === 'retained' ? '媒体已暂停，返回视口可继续。' : '进入视口后加载预览。'}</span>

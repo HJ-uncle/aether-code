@@ -9,6 +9,7 @@ import { classifyChatLink, type ChatFileContext } from './chat-link'
 import { IDLE_STREAM_REVEAL, revealText, tokenSources, useStreamReveal, type SourceRange, type StreamReveal } from './stream-reveal'
 import { ChatImage } from './ChatImage'
 import { openBrowser } from '@renderer/features/browser/browser-store'
+import { ResizableBlock } from '../../../ui/ResizableBlock'
 import { detectInlinePreviewKind, type InlinePreviewKind } from './inline-code-preview-utils'
 import { highlightCodeHtml, normalizeHighlightLang, shouldSkipCodeHighlight } from './markdown-highlight'
 import { observeViewportOnce, scheduleProgressiveWork } from './viewport-gate'
@@ -183,7 +184,12 @@ function renderInline(tokens: Token[] | undefined, keyPrefix: string, parent: So
   })
 }
 
-function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: number, source: SourceRange | undefined, reveal: StreamReveal, inlineFirstText = false, deferCodeHighlight = false): React.ReactNode {
+function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: number, source: SourceRange | undefined, reveal: StreamReveal, inlineFirstText = false, deferCodeHighlight = false, resizeScope?: string): React.ReactNode {
+  const wrap = (kind: InlinePreviewKind | 'code' | 'table', child: React.ReactNode) => {
+    if (!resizeScope) return child
+    const id = `${resizeScope}:${key}:${kind}`
+    return <ResizableBlock key={id} cacheKey={id} kind={kind}>{child}</ResizableBlock>
+  }
   switch (token.type) {
     case 'space':
       return null
@@ -204,9 +210,9 @@ function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: 
       const codeToken = token as Tokens.Code
       const previewKind = detectInlinePreviewKind(codeToken.lang, codeToken.text)
       if (previewKind) {
-        return <InlinePreviewCodeBlock key={key} kind={previewKind} token={codeToken} deferHighlight={deferCodeHighlight} />
+        return wrap(previewKind, <InlinePreviewCodeBlock key={key} kind={previewKind} token={codeToken} deferHighlight={deferCodeHighlight} />)
       }
-      return <CodeBlock key={key} token={codeToken} source={source} reveal={reveal} deferHighlight={deferCodeHighlight} />
+      return wrap('code', <CodeBlock key={key} token={codeToken} source={source} reveal={reveal} deferHighlight={deferCodeHighlight} />)
     case 'blockquote':
       return (
         <blockquote key={key}>
@@ -218,7 +224,7 @@ function renderSingleBlock(token: Token, key: string, keyPrefix: string, index: 
     case 'hr':
       return <hr key={key} />
     case 'table':
-      return <TableBlock key={key} token={token as Tokens.Table} prefix={key} source={source} reveal={reveal} />
+      return wrap('table', <TableBlock key={key} token={token as Tokens.Table} prefix={key} source={source} reveal={reveal} />)
     case 'html':
       // 原始 HTML 不注入（XSS 风险），原样当文本展示
       return (
@@ -237,6 +243,7 @@ function renderBlock(tokens: Token[], keyPrefix: string, parent: SourceRange | u
 }
 
 const MarkdownTopBlock = memo(function MarkdownTopBlock({
+  resizeScope,
   token,
   blockKey,
   index,
@@ -245,13 +252,14 @@ const MarkdownTopBlock = memo(function MarkdownTopBlock({
   deferCodeHighlight
 }: {
   token: Token
+  resizeScope?: string
   blockKey: string
   index: number
   source?: SourceRange
   reveal: StreamReveal
   deferCodeHighlight: boolean
 }): JSX.Element {
-  return <>{renderSingleBlock(token, blockKey, 'md', index, source, reveal, false, deferCodeHighlight)}</>
+  return <>{renderSingleBlock(token, blockKey, 'md', index, source, reveal, false, deferCodeHighlight, resizeScope)}</>
 })
 
 function HeadingBlock({
@@ -521,7 +529,7 @@ function tokenizeIncremental(text: string): { tokens: Token[]; stableCount: numb
   return { tokens: [...head, ...tailTokens], stableCount: head.length, stableCut: cut }
 }
 
-export const Markdown = memo(function Markdown({ text, fileContext, streaming = false, renderImages = true, readOnly = false }: { text: string; fileContext?: ChatFileContext; streaming?: boolean; renderImages?: boolean; readOnly?: boolean }): JSX.Element {
+export const Markdown = memo(function Markdown({ text, fileContext, streaming = false, renderImages = true, readOnly = false, resizeScope }: { resizeScope?: string; text: string; fileContext?: ChatFileContext; streaming?: boolean; renderImages?: boolean; readOnly?: boolean }): JSX.Element {
   const { tokens, stableCount, stableCut } = useMemo(() => tokenizeIncremental(text), [text])
   const reveal = useStreamReveal(text, streaming)
   const hasReveal = reveal.births.length > 0
@@ -543,6 +551,7 @@ export const Markdown = memo(function Markdown({ text, fileContext, streaming = 
     const needsReveal = hasReveal && (tailOnlySources ? index >= stableCount : true) && (!source || source.end > minBirthStart)
     const deferCodeHighlight = streaming && index >= stableCount && token.type === 'code'
     return <MarkdownTopBlock
+      resizeScope={resizeScope}
       key={blockKey}
       token={token}
       blockKey={blockKey}

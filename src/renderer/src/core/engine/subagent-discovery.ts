@@ -174,13 +174,15 @@ export function reduceSubagentDiscovery(state: SubagentDiscoveryState, input: Su
   const refs = new Map(state.refs)
   for (const ref of page.items) {
     const old = refs.get(ref.runId)
+    // A delayed baseline can predate a change already applied for this run.
+    // Discard it before comparing status or identity; never ingest its deletion.
+    if (old && (old.ref.revision > ref.revision || old.ref.runSeq > ref.runSeq)) continue
     if (old && (!sameSubagentDiscoveryIdentity(old.ref, ref) || old.ref.createdRevision !== ref.createdRevision ||
       ref.runSeq === old.ref.runSeq && (ref.status !== old.ref.status || ref.revision === old.ref.revision && ref.deleted !== old.ref.deleted)))
       return reject('identity-or-version-conflict')
     if (old && ref.revision > old.ref.revision && ref.runSeq >= old.ref.runSeq && !active(old.ref.status) && active(ref.status))
       return reject('terminal-revival')
-    if (old && (old.ref.revision > ref.revision || old.ref.runSeq > ref.runSeq ||
-      old.ref.deleted || !active(old.ref.status) && active(ref.status))) continue
+    if (old && (old.ref.deleted || !active(old.ref.status) && active(ref.status))) continue
     refs.set(ref.runId, { ref, hydrated: old?.hydrated === true && old.ref.revision === ref.revision })
   }
   const nextLane: DiscoveryLane = { upper: page.asOfRevision, activeCount: page.activeCount, key: input.mode === 'active'

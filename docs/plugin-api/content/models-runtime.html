@@ -132,6 +132,7 @@
 
 <h3 id="pre-first-token-retry">首包前自动重试</h3>
 <p>首包前重试为引擎内置固定策略，<strong>无需配置</strong>：遇到 <code>408</code>、<code>429</code>、<code>5xx</code> 或瞬时网络异常时，自动重试最多 <strong>3 次</strong>，指数退避间隔依次为 <code>1s → 2s → 4s</code>，单次退避封顶 <code>30s</code>。</p>
+<p>服务明确报告<strong>模型容量不足</strong>时，等待间隔改为 <code>2s → 5s → 10s</code>，与普通重试共用次数，不额外叠加。会话状态行显示重试进度，点击「停止任务」可立即取消等待。若三次重试后仍容量不足，系统会提示稍后重试或手动切换模型，不自动切换备用模型。</p>
 
 <div class="callout callout--pitfall">
   <p class="callout__title">注意：重试与备用降级仅在首包前触发</p>

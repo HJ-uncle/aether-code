@@ -10,18 +10,24 @@ export interface ConversationCatalogEntry<T extends SessionNavigationGroup = Ses
   preview: string
   group?: T
 }
+function primaryUserMessage(messages: readonly ChatMessage[]): ChatMessage | undefined {
+  return messages.find(message => message.role === 'user' && !message.collaborationOrigin) ??
+    messages.find(message => message.role === 'user')
+}
+
 /** The catalog is authoritative even before all bodies are merged into messages. */
 export function sessionConversationCatalog<T extends SessionNavigationGroup>(groups: readonly T[], index?: readonly DisplayHistoryTurn[] | null): ConversationCatalogEntry<T>[] {
   const byUser = new Map(groups.flatMap(group => {
-    const user = group.messages.find(message => message.role === 'user')
+    const user = primaryUserMessage(group.messages)
     return user ? [[user.id, group] as const] : []
   }))
-  const known = new Set(index?.map(turn => turn.userMessageId))
+  const visibleIndex = index?.filter(turn => turn.origin !== 'peer')
+  const known = new Set(visibleIndex?.map(turn => turn.userMessageId))
   return [
-    ...(index ?? []).map(turn => ({ id: `message:${turn.userMessageId}`, userMessageId: turn.userMessageId,
+    ...(visibleIndex ?? []).map(turn => ({ id: `message:${turn.userMessageId}`, userMessageId: turn.userMessageId,
       preview: turn.preview, group: byUser.get(turn.userMessageId) })),
     ...groups.flatMap(group => {
-      const user = group.messages.find(message => message.role === 'user')
+      const user = primaryUserMessage(group.messages)
       if (user && known.has(user.id)) return []
       const preview = group.messages.map(message => userMessageText(message.content).trim()).find(Boolean) ??
         group.messages.flatMap(message => message.attachments ?? [])[0]?.name ?? '附件消息'
@@ -40,21 +46,28 @@ export interface SessionNavigationGroup {
   messages: readonly ChatMessage[]
 }
 
-/** Older engines may still index supplements separately. Hide only entries
- * whose original admission is actually loaded, never an orphan history row. */
+/** Older engines may still index supplements or peer handoffs separately. Hide
+ * only entries whose original human admission is actually loaded, never an orphan row. */
 export function sessionGroupedDisplayTurns(groups: readonly SessionNavigationGroup[], index?: readonly DisplayHistoryTurn[] | null, loaded?: readonly string[]): readonly DisplayHistoryTurn[] | null | undefined {
   if (!index) return index
   const attached = new Set(groups.flatMap(group => {
-    const admission = group.messages.find(message => message.role === 'user')
-    return group.messages.filter(message => isRootFollowupFor(message, admission) && (!loaded || loaded.includes(message.id))).map(message => message.id)
+    const admission = group.messages.find(message => message.role === 'user' && !message.collaborationOrigin)
+    if (!admission) return []
+    return group.messages
+      .filter(message =>
+        (isRootFollowupFor(message, admission) || (message.role === 'user' && Boolean(message.collaborationOrigin))) &&
+        (!loaded || loaded.includes(message.id))
+      )
+      .map(message => message.id)
   }))
-  return attached.size ? index.filter(turn => !attached.has(turn.userMessageId)) : index
+  const filtered = index.filter(turn => turn.origin !== 'peer' && !attached.has(turn.userMessageId))
+  return filtered.length === index.length ? index : filtered
 }
 
 /** Use the same complete-turn identity as selection and export. */
 export function sessionNavigationTurns(groups: readonly SessionNavigationGroup[], index?: readonly DisplayHistoryTurn[] | null, loadedTurnIds?: readonly string[]): NavTurn[] {
   const loaded = groups.flatMap(group => {
-    const message = group.messages.find(item => item.role === 'user')
+    const message = group.messages.find(item => item.role === 'user' && !item.collaborationOrigin)
     if (!message) return []
     const text = userMessageText(message.content).replace(/\s+/g, ' ').trim()
     return [{ id: group.id, message, preview: text.slice(0, 60) || message.attachments?.[0]?.name || '附件消息' }]

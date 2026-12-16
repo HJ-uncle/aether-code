@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '@shared/final-result'
 import { extensionOf, formatSize } from '@renderer/core/editor/preview'
 import { Dialog } from '@renderer/ui/Dialog'
@@ -184,13 +185,13 @@ function FinalDeliverable({ result, item, active, onOpenItem }: { result: FinalR
             onError={() => setFailedSource(src)} />
             : image && loading ? <Spinner size={18} /> : image ? <Icon name="image" size={24} /> : <FileGlyph name={finalResultPreviewFormat(item)} size={26} />}
         </span>
-        <span className="work-final-deliverable__name"><strong title={item.name}>{item.name}</strong>
-          {failure ? <span id={metadataId} className="work-final-deliverable__error" role="alert" title={failure}>
-            <span>{actionError ? '下载失败，请重试' : image ? '缩略图暂不可用' : '文件暂不可用'}</span>
+        <div className="work-final-deliverable__name"><strong title={item.name}>{item.name}</strong>
+          {failure ? <div id={metadataId} className="work-final-deliverable__error" role="alert">
+            <ErrorText message={failure} fallback={actionError ? '下载失败，请重试' : image ? '缩略图暂不可用' : '文件暂不可用'} />
             {image && !actionError && current ? <button type="button" className="work-final-deliverable__retry" disabled={!active}
               aria-label={`重新加载 ${item.name}`} onClick={() => { setFailedSource(''); retry() }}>重试</button> : null}
-          </span> : <span id={metadataId} title={metadata}>{metadata}</span>}
-        </span>
+          </div> : <span id={metadataId} title={metadata}>{metadata}</span>}
+        </div>
     </div>
     <div className="work-final-deliverable__actions">
       <button type="button" className="work-final-deliverable__action" aria-label={`预览 ${item.name}`} aria-describedby={metadataId}

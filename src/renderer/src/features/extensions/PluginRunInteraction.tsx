@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { normalizeRunPending, buildToolResponse } from '@renderer/core/engine/pending'
 import type { PluginCapabilityStreamEvent } from '@renderer/core/engine/plugins'
@@ -32,7 +33,7 @@ export function PluginRunInteraction({ decision, pluginName }: { decision: Plugi
       {pending.kind === 'permission' ? <PermissionCard pending={pending} blocked={blocked} submitting={submitting ? 'reply' : null} allowFullAccess={false} allowAutomaticWait={false} onReply={selected => { void reply(selected) }} /> : <QuestionCard pending={pending} values={values} freeText={freeText} blocked={blocked} submitting={submitting}
         onSelect={(index, value, checked) => setValues(previous => previous.map((list, groupIndex) => groupIndex !== index ? list : pending.groups[index].multiSelect ? checked ? [...list, value] : list.filter(item => item !== value) : [value]))}
         onText={(index, text) => setFreeText(previous => previous.map((value, groupIndex) => groupIndex === index ? text : value))} />}
-      {error ? <p className="work-pending__error" role="alert">{error}</p> : null}
+      {error ? <p className="work-pending__error" role="alert"><ErrorText message={error} /></p> : null}
     </form>
   </section>
 }

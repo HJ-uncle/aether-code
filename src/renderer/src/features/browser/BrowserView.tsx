@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import {
   useEffect,
   useLayoutEffect,
@@ -285,7 +286,7 @@ function InspectorDrawer({
       </header>
       <div className="browser-inspector__body">
         {error ? (
-          <p role="alert">{error}</p>
+          <p role="alert"><ErrorText message={error} /></p>
         ) : rows?.length === 0 ? (
           <p className="browser-empty-copy">暂无{kind === 'console' ? '控制台消息' : '网络请求'}</p>
         ) : rows ? (
@@ -318,7 +319,7 @@ function LogRow({ entry, kind }: { entry: unknown; kind: Exclude<Inspector, null
             : (record.url ?? JSON.stringify(entry))
         )}
       </span>
-      {record.error ? <span>{String(record.error)}</span> : null}
+      {record.error ? <span><ErrorText message={String(record.error)} /></span> : null}
       {typeof record.durationMs === 'number' ? (
         <small>{Math.round(record.durationMs)} ms</small>
       ) : null}

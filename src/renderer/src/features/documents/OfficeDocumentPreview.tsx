@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { DOCUMENT_LIMITS, previewErrorMessage } from './document-kind'
 import { prepareOfficeArchiveOffThread } from './office-archive-client'
@@ -207,7 +208,7 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
       onToggle={event => setNotesOpen(event.currentTarget.open)}>
       <summary>备注 · 第 {visiblePage} 页</summary>
       <div key={visiblePage} className="document-preview__notes-content" data-presentation-notes={visiblePage} aria-label={`第 ${visiblePage} 页备注`}>
-        {state.notesError ? <p className="document-preview__notes-limit" role="status">{state.notesError}</p>
+        {state.notesError ? <p className="document-preview__notes-limit" role="status"><ErrorText message={state.notesError} /></p>
           : note?.text || <span className="document-preview__notes-empty">本页暂无备注</span>}
         {note?.truncated ? <p className="document-preview__notes-limit">备注较长，当前显示前 {note.text.length.toLocaleString()} 个字符。</p> : null}
       </div>

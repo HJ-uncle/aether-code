@@ -1,3 +1,4 @@
+import { mergePendingEntries } from '../shared/next-turn-merge'
 import { createHash, randomUUID } from 'node:crypto'
 import { NextTurnQueueError, type NextTurnQueueEnvelope, type NextTurnQueueScope, type NextTurnQueueState, type QueueCommitResult, type QueueContinuationTarget } from '../shared/next-turn-queue'
 import { queueScopeIdentity, sameQueueScope } from '../shared/next-turn-queue-state'
@@ -420,10 +421,12 @@ export class NextTurnDispatcher {
         this.observe(job, result.state)
         this.publish(result.state.scope, result.state.revision); return
       }
-      const body = await this.gateway.prepare(job.scope, entry.envelope, context)
+      const merged = state.sendMode === 'serial' || entry.envelope.recovery ? null
+        : mergePendingEntries(state.entries.filter(item => item.phase === 'pending'))
+      const body = await this.gateway.prepare(job.scope, merged ?? entry.envelope, context)
       if (this.closing) return
-      const frozen = freezeQueueRequest(job.scope, body, entry.revision, context.predecessor)
-      await update({ kind: 'claim', id: entry.id, entryRevision: entry.revision, frozen, at: Date.now() })
+      const frozen = freezeQueueRequest(job.scope, body, merged ? entry.revision + 1 : entry.revision, context.predecessor)
+      await update({ kind: 'claim', ...(merged ? { envelope: merged } : {}), id: entry.id, entryRevision: entry.revision, frozen, at: Date.now() })
       const claimed = state.entries.find(item => item.id === entry?.id)
       if (!claimed || claimed.phase !== 'dispatching') throw new NextTurnQueueError('CONFLICT', 'Dispatch claim was not committed')
       let submittedAt: number | undefined

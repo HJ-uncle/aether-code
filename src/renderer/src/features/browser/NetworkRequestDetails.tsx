@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import type { BrowserNetworkEntry } from '@shared/browser'
 import type {
@@ -427,7 +428,7 @@ export function NetworkRequestDetails({
         ) : (
           <>
             {detail.entry.error ? (
-              <p className="network-message is-error">{detail.entry.error}</p>
+              <p className="network-message is-error"><ErrorText message={detail.entry.error} /></p>
             ) : null}
             {detail.warnings.length ? (
               <div className="network-message">

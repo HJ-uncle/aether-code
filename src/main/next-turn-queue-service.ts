@@ -210,7 +210,7 @@ export class NextTurnQueueMutationService {
       if (
         !captured ||
         typeof captured !== 'object' ||
-        !['enqueue', 'edit', 'replace-pending', 'move', 'remove', 'discard-unknown', 'clear-pending', 'pause', 'resume'].includes(
+        !['enqueue', 'edit', 'replace-pending', 'move', 'remove', 'discard-unknown', 'clear-pending', 'set-send-mode', 'pause', 'resume'].includes(
           captured.kind
         )
       )

@@ -73,7 +73,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
   // Fullscreen pan/zoom state for SVG
   const [zoom, setZoom] = useState(1)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
-  const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null)
+  const dragRef = useRef<{ x: number; y: number; ox: number; oy: number; blank: boolean } | null>(null)
+  const blankReleased = useRef(false)
 
   const htmlReady = kind === 'html' && (!streaming || isHtmlPreviewComplete(code))
   const mountInlineIframe = htmlReady && !showSource && nearViewport
@@ -173,6 +174,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const openFullscreen = useCallback((): void => {
     setZoom(1)
     setOffset({ x: 0, y: 0 })
+    dragRef.current = null
+    blankReleased.current = false
     setFullscreen(true)
   }, [])
 
@@ -183,20 +186,27 @@ const InlineCodePreview = memo(function InlineCodePreview({
   }, [])
 
   const handleSvgMouseDown = useCallback((event: ReactMouseEvent<HTMLDivElement>): void => {
+    blankReleased.current = false
     if (event.button !== 0) return
-    dragRef.current = { x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y }
+    dragRef.current = { x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y, blank: event.target === event.currentTarget }
   }, [offset.x, offset.y])
 
   const handleSvgMouseMove = useCallback((event: ReactMouseEvent<HTMLDivElement>): void => {
-    if (!dragRef.current) return
-    setOffset({
-      x: dragRef.current.ox + (event.clientX - dragRef.current.x),
-      y: dragRef.current.oy + (event.clientY - dragRef.current.y),
-    })
+    const drag = dragRef.current
+    if (!drag) return
+    const dx = event.clientX - drag.x
+    const dy = event.clientY - drag.y
+    // A pan remains a pan even if the pointer returns to its starting position.
+    if (drag.blank && Math.hypot(dx, dy) <= 4) return
+    drag.blank = false
+    setOffset({ x: drag.ox + dx, y: drag.oy + dy })
   }, [])
 
-  const handleSvgMouseUp = useCallback((): void => {
+  const handleSvgMouseUp = useCallback((event: ReactMouseEvent<HTMLDivElement>): void => {
+    const drag = dragRef.current
     dragRef.current = null
+    blankReleased.current = !!drag?.blank && event.button === 0 && event.target === event.currentTarget &&
+      Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 4
   }, [])
 
   const title = kind === 'svg' ? 'SVG 预览' : 'HTML 预览'
@@ -204,18 +214,12 @@ const InlineCodePreview = memo(function InlineCodePreview({
   return (
     <div ref={cardRef} className="inline-preview" data-inline-preview={kind}>
       <div className="inline-preview__header">
-        <span className="inline-preview__title">{title}</span>
+        <span className="inline-preview__format">{kind.toUpperCase()}</span>
+        <div className="inline-preview__modes" role="group" aria-label={`${kind.toUpperCase()} 视图`}>
+          <button type="button" aria-label="切换到预览" aria-pressed={!showSource} onClick={() => setShowSource(false)}>预览</button>
+          <button type="button" aria-label="查看源码" aria-pressed={showSource} onClick={() => setShowSource(true)}>源码</button>
+        </div>
         <div className="inline-preview__actions">
-          <button
-            type="button"
-            className={`inline-preview__btn${showSource ? ' inline-preview__btn--active' : ''}`}
-            onClick={() => setShowSource(prev => !prev)}
-            title={showSource ? '切换到预览' : '查看源码'}
-            aria-label={showSource ? '切换到预览' : '查看源码'}
-          >
-            <Icon name={showSource ? 'eye-outline' : 'file'} size={14} />
-            <span>{showSource ? '预览' : '源码'}</span>
-          </button>
           {!readOnly ? (
             <button
               type="button"
@@ -243,7 +247,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
             title="全屏查看"
             aria-label="全屏查看"
           >
-            <Icon name="maximize" size={14} />
+            <Icon name="fit-screen" size={14} />
           </button>
         </div>
       </div>
@@ -373,7 +377,16 @@ const InlineCodePreview = memo(function InlineCodePreview({
                     onMouseDown={handleSvgMouseDown}
                     onMouseMove={handleSvgMouseMove}
                     onMouseUp={handleSvgMouseUp}
-                    onMouseLeave={handleSvgMouseUp}
+                    onMouseLeave={() => { dragRef.current = null; blankReleased.current = false }}
+                    onClick={event => {
+                      // Consume the click before unmounting so it cannot activate the conversation below.
+                      const dismiss = blankReleased.current
+                      blankReleased.current = false
+                      if (dismiss && event.button === 0 && event.target === event.currentTarget) {
+                        event.stopPropagation()
+                        setFullscreen(false)
+                      }
+                    }}
                   >
                     <div
                       className="inline-preview-modal__svg-inner"

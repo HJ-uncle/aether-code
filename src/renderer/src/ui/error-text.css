@@ -1,0 +1,4 @@
+.ui-error-text { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.ui-error-text > button { margin-inline-start: 6px; padding: 2px 4px; background: transparent; border: 0; color: var(--accent); font: inherit; cursor: pointer; }
+.ui-error-text > button:hover { text-decoration: underline; }
+.ui-error-text__detail { display: block; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; color: var(--fg-muted); }

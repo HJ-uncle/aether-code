@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useMemo, useState, useSyncExternalStore, type JSX } from 'react'
 import type { FinalResult, FinalResultItem } from '@shared/final-result'
 import { isImageReferenceMime } from '@shared/model-kind'
@@ -187,7 +188,7 @@ export function MaterialAssetPickerDialog({ open, scope, target, cards, existing
           onChange={e => setQuery(e.target.value)}
         />
 
-        {error && <div className="material-error-bar" role="alert"><span className="material-error">{error}</span></div>}
+        {error && <div className="material-error-bar" role="alert"><span className="material-error"><ErrorText message={error} /></span></div>}
 
         <div className="material-asset-body">
           {tab === 'canvas' && (

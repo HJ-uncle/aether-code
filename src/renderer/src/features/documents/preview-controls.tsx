@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { Spinner } from '@renderer/ui/ui-primitives'
@@ -32,7 +33,7 @@ export function PreviewPageCount({ pages }: { pages: number }): JSX.Element | nu
 export function PreviewMessage({ error, onRetry }: { error?: string; onRetry?: () => void }): JSX.Element {
   return <div className="document-preview__message" role={error ? 'alert' : 'status'}>
     {error ? <Icon name="alert-circle" size={22} /> : <Spinner size={18} />}
-    <span>{error || '正在准备文档预览…'}</span>
+    <span>{error ? <ErrorText message={error} /> : '正在准备文档预览…'}</span>
     {error && onRetry ? <button type="button" onClick={onRetry}>重试预览</button> : null}
   </div>
 }

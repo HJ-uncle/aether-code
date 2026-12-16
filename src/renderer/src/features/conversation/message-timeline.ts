@@ -1,3 +1,4 @@
+import { isSubagentProtocol } from '@renderer/core/engine/subagent-protocol'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { commandInvocation } from '@renderer/core/engine/tool-feedback'
@@ -67,6 +68,7 @@ export function sessionMessagePresentation(segments: SessionMessageSegment[], me
   // Filter after stream chunks have joined; trimming individual chunks would
   // remove the real separator in responses such as "hello" + " " + "world".
   segments = segments.filter(segment => segment.kind !== 'content' && segment.kind !== 'thinking' || segment.text.trim())
+  if (finalAnswer && isSubagentProtocol(finalAnswer.text)) finalAnswer = undefined
   const published = finalAnswer ? splitAssistantReasoning(finalAnswer.text) : undefined
   if (published) finalAnswer = { text: published.content }
   const lastContent = segments.findLast(segment => segment.kind === 'content')
@@ -174,6 +176,7 @@ export function sessionMessageTimeline(message: ChatMessage, fileContext?: ChatF
     segments.push({ kind: 'content', key: 'content', text: message.content })
   }
   return segments.flatMap(segment => {
+    if ((segment.kind === 'content' || segment.kind === 'thinking') && isSubagentProtocol(segment.text, message.status === 'streaming')) return []
     if (segment.kind !== 'content') return segment.kind === 'thinking' && !segment.text.trim() ? [] : [segment]
     const parsed = splitAssistantReasoning(segment.text, message.status === 'streaming')
     const normalized: SessionMessageSegment[] = []
@@ -217,6 +220,7 @@ function projectPathTarget(value: string, workspacePath?: string | null): string
 /** Show recognizable work targets without flashing partial JSON during argument streaming. */
 export function sessionToolTarget(tool: ToolActivity, workspacePath?: string | null, full = false): string {
   if (tool.name === 'subagent_wait' || tool.name === 'subagent_cancel') return subagentWaitSummary(tool.args)
+  if (tool.name === 'subagent' || tool.name.startsWith('subagent_') || tool.subagent || tool.subagentRef) return ''
   if (tool.name === 'search_history') return historySearchSummary(tool, full)
   // The executable alone is often only cmd.exe or PowerShell. The invocation
   // keeps its separate argv so readers can identify what actually ran.

@@ -19,9 +19,13 @@ function identity(value: unknown): value is string {
 /** A user-role transport row is not a human admission. Its authenticated
  * envelope supplies legacy provenance; newer rows also bind both participants. */
 export function peerDeliveryOrigin(row: EngineHistoryRow): PeerDeliveryOrigin | undefined {
-  if (row.role !== 'user' || typeof row.id !== 'string' || !row.id.startsWith('peer:') || typeof row.content !== 'string') return undefined
+  if (row.role !== 'user' || typeof row.id !== 'string' || typeof row.content !== 'string') return undefined
   const prefix = '[对等 Agent 消息]\n'
   if (!row.content.startsWith(prefix)) return undefined
+  const tagged = row.id.startsWith('peer:')
+  // Old forks replaced every message ID with a UUID v4. Text alone is never
+  // evidence: the copied delivery must independently identify this envelope.
+  if (!tagged && !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(row.id)) return undefined
   const end = row.content.indexOf('\n\n', prefix.length)
   if (end < 0) return undefined
   try {
@@ -35,17 +39,20 @@ export function peerDeliveryOrigin(row: EngineHistoryRow): PeerDeliveryOrigin | 
       body: row.content.slice(end + 2)
     }
     const delivery = record(row.metadata?.collaborationDelivery)
-    if (!delivery) return origin
-    // A partial or contradictory structured receipt is not evidence; retain
-    // the original transport body instead of assigning a false peer identity.
+    if (!delivery) return tagged && row.metadata?.collaborationDelivery === undefined ? origin : undefined
+    if (delivery.version !== 1 || delivery.messageId !== envelope.messageId || !identity(delivery.rootRunId) ||
+      !identity(delivery.recipientInvocationRunId) || !identity(invocation)) return undefined
+    // The first receipt format had only these four fields, no participant IDs.
+    // Never downgrade a partial modern receipt to that format.
+    if (Object.keys(delivery).length === 4) return origin
+    // Old copies remapped the outer run only. Validate both participants against
+    // the original receipt before projecting the recipient into the copied run.
     const rootRunId = row.metadata?.rootRunId
-    if (delivery.version !== 1 || delivery.source !== 'peer-agent' || delivery.kind !== 'peer_message' ||
-      delivery.messageId !== envelope.messageId || delivery.rootRunId !== rootRunId ||
-      !identity(rootRunId) || !identity(invocation) || !identity(delivery.recipientInvocationRunId) ||
+    if (!sender.startsWith('child:') || !identity(rootRunId) || (tagged && delivery.rootRunId !== rootRunId) ||
+      delivery.source !== 'peer-agent' || delivery.kind !== 'peer_message' ||
       delivery.senderParticipantId !== sender || delivery.senderInvocationRunId !== invocation ||
-      !identity(delivery.recipientParticipantId) || delivery.recipientParticipantId !== `root:${rootRunId}` ||
-      !sender.startsWith('child:')) return undefined
-    return { ...origin, recipientParticipantId: delivery.recipientParticipantId }
+      delivery.recipientParticipantId !== `root:${delivery.rootRunId}`) return undefined
+    return { ...origin, recipientParticipantId: `root:${rootRunId}` }
   } catch {
     return undefined
   }

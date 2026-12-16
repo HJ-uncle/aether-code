@@ -3,6 +3,7 @@ import type { EngineSnapshot } from '@shared/ipc'
 import { useApp } from '@renderer/core/app-context'
 import { accountConnectionIssue, connectionDescription, connectionLabel, installProgressSummary, portDescription, runtimeSourceLabel } from '@renderer/core/engine/connection-status'
 import { clearEngineLogs, useEngineLogs } from '@renderer/core/engine/log-store'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { Icon } from '@renderer/ui/icons'
 import type { SessionTask } from '../sessions/state'
 import { EngineResourceHealth } from './EngineResourceHealth'
@@ -128,7 +129,7 @@ export function EngineMonitorView({ tasks }: { tasks: readonly SessionTask[] }):
         </div>
       </div> : null}
       {connectionDescription(snapshot) ? <p className="sg__note" role="status">{connectionDescription(snapshot)}</p> : null}
-      {snapshot.error ? <p className="engine-monitor__error" role="alert"><Icon name="alert-circle" size={14} />{snapshot.error}</p> : null}
+      {snapshot.error ? <div className="engine-monitor__error" role="alert"><Icon name="alert-circle" size={14} /><ErrorText message={snapshot.error} fallback="引擎连接异常，请检查连接状态。" /></div> : null}
 
       <EngineResourceHealth snapshot={snapshot} refreshRef={refresh} onBusy={setBusy} onHeartbeat={setHeartbeat} />
 

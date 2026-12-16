@@ -1,4 +1,5 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import type { SessionArtifact } from '../sessions/state'
 import { captureSessionFileTarget, isWorkspaceRecoveryPath, paths, readFile, readLocalRecoveryFile, readSessionFile, saveSessionFile, workspaceRecoveryCandidates, writeFile, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { openFileFromChat } from '@renderer/features/conversation/shared/open-file'
@@ -424,7 +425,7 @@ function ArtifactContent({
           </div>
         ) : error ? (
           <div className="work-artifact-panel-v2__error" role="alert">
-            {error}
+            <ErrorText message={error} fallback="无法读取工作区文件。" />
             <button
               type="button"
               onClick={() => {

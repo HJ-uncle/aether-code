@@ -1,0 +1,52 @@
+.resizable-block {
+  position: relative;
+}
+.resizable-block[data-width] {
+  justify-self: unsafe center;
+  max-width: max(100%, calc(100cqw - 32px));
+}
+.resize-handle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--fg-muted);
+  background: transparent;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+/* Keep both clicks on the capture target, including over the grip strokes. */
+.resize-handle > svg { pointer-events: none; }
+.resize-handle:hover,
+.resize-handle:focus-visible,
+.resizable-block[data-dragging] > .resize-handle { opacity: 1; }
+.resize-handle:is(:hover, :focus-visible) { color: var(--fg-strong); }
+.resizable-block[data-dragging] { user-select: none; }
+/* Highlight the existing curved border rather than outlining the rectangular wrapper. */
+.resizable-block[data-dragging] > :is(.md-table-wrap, .md-code, .inline-preview) {
+  border-color: var(--border-strong);
+}
+.resize-size {
+  position: absolute;
+  bottom: 6px;
+  right: 30px;
+  pointer-events: none;
+  background: var(--bg-elevated);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 2px 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .resize-handle { transition: none; }
+}

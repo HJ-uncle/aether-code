@@ -644,7 +644,7 @@ export function assertQueueState(
   assertQueueJsonValue(value, limits.maxStateBytes)
   const state = object(
     value,
-    ['schemaVersion', 'scope', 'revision', 'paused', 'pauseReason', 'resumeAnchor', 'recoveryBarrier', 'entries', 'removed'],
+    ['schemaVersion', 'scope', 'revision', 'sendMode', 'paused', 'pauseReason', 'resumeAnchor', 'recoveryBarrier', 'entries', 'removed'],
     'queue state'
   )
   if (state.schemaVersion !== 1) fail('Unsupported queue schema version')
@@ -653,6 +653,7 @@ export function assertQueueState(
   if (!sameQueueScope(state.scope, scope))
     throw new NextTurnQueueError('SCOPE', 'Queue snapshot belongs to another scope')
   integer(state.revision, 'queue revision')
+  if (state.sendMode !== undefined) oneOf(state.sendMode, ['merge', 'serial'], 'send mode')
   if (typeof state.paused !== 'boolean') fail('Queue paused flag is invalid')
   if (state.pauseReason !== undefined) string(state.pauseReason, 'pause reason', 1024)
   if (state.resumeAnchor !== undefined && state.resumeAnchor !== null) {
@@ -770,7 +771,7 @@ export function applyNextTurnQueueMutation(
   const next = structuredClone(state)
   const op = object(
     operation,
-    ['kind', 'id', 'envelope', 'entryRevision', 'at', 'beforeId', 'reason', 'frozen', 'receipt', 'submittedAt', 'startedAt', 'outcome', 'anchor', 'entries', 'replacements'],
+    ['kind', 'id', 'envelope', 'entryRevision', 'at', 'beforeId', 'reason', 'frozen', 'receipt', 'submittedAt', 'startedAt', 'outcome', 'anchor', 'entries', 'replacements', 'mode'],
     'mutation'
   )
   oneOf(
@@ -784,7 +785,7 @@ export function applyNextTurnQueueMutation(
       'move',
       'remove',
       'discard-unknown',
-      'clear-pending',
+      'clear-pending', 'set-send-mode',
       'pause',
       'resume',
       'recover-interrupted-submissions', 'claim', 'not-submitted', 'admission-unknown', 'accepted', 'confirmed-start', 'terminal', 'confirm-resume'
@@ -863,6 +864,10 @@ export function applyNextTurnQueueMutation(
       }
       break
     }
+    case 'set-send-mode':
+      oneOf(operation.mode, ['merge', 'serial'], 'send mode')
+      next.sendMode = operation.mode
+      break
     case 'confirm-resume':
       if (next.entries.some(item => item.phase === 'dispatching' || item.phase === 'admission-unknown')) throw new NextTurnQueueError('CONFLICT', 'Unconfirmed admission must be reconciled first')
       next.paused = false; delete next.pauseReason; next.resumeAnchor = structuredClone(operation.anchor)
@@ -876,6 +881,20 @@ export function applyNextTurnQueueMutation(
       if (head?.id !== entry.id || entry.revision !== operation.entryRevision)
         throw new NextTurnQueueError('CAS', 'Queue head or entry revision changed')
       integer(operation.at, 'claim time')
+      // Commit the replacement and frozen request under one queue revision. A stale
+      // prepare must never consume a newly edited, reordered or appended message.
+      if (operation.envelope) {
+        const batch = next.entries.filter(item => item.phase === 'pending')
+        if (next.sendMode === 'serial' || batch.length < 2 || batch.some(item => item.envelope.recovery))
+          fail('Queue cannot merge this batch')
+        const replaced = applyNextTurnQueueMutation(state, expectedRevision, {
+          kind: 'replace-pending', at: operation.at,
+          entries: batch.map(item => ({ id: item.id, entryRevision: item.revision })),
+          replacements: [{ id: entry.id, envelope: operation.envelope }]
+        }, limits)
+        next.entries = replaced.entries
+        next.removed = replaced.removed
+      }
       if (!entry.envelope.recovery) delete next.resumeAnchor
       next.entries = next.entries.map(item => item.id === entry.id
         ? { ...item, phase: 'dispatching', frozen: structuredClone(operation.frozen), updatedAt: Math.max(item.updatedAt, operation.at) }

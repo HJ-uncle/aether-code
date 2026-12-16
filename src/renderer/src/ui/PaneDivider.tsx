@@ -80,12 +80,14 @@ export function SessionPanelDivider({
   setRatio,
   label,
   min = 20,
+  defaultRatio,
   max = 60
 }: {
   ratio: number
   setRatio: (ratio: number) => void
   label: string
   min?: number
+  defaultRatio?: number
   max?: number
 }): JSX.Element {
   const drag = useRef<{ element: HTMLDivElement; parent: HTMLElement; startX: number; startRatio: number; width: number; next: number } | null>(null)
@@ -120,6 +122,8 @@ export function SessionPanelDivider({
       className="work-panel-divider"
       role="separator"
       aria-label={label}
+      title={defaultRatio === undefined ? undefined : `${label}（双击恢复默认宽度）`}
+      onDoubleClick={defaultRatio === undefined ? undefined : () => setRatio(defaultRatio)}
       aria-orientation="vertical"
       aria-valuemin={min}
       aria-valuemax={max}

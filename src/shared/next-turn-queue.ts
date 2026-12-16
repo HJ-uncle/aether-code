@@ -126,6 +126,7 @@ export interface NextTurnQueueState {
   schemaVersion: 1
   scope: NextTurnQueueScope
   revision: number
+  sendMode?: 'merge' | 'serial'
   paused: boolean
   pauseReason?: string
   resumeAnchor?: FrozenQueueSubmission['anchor']
@@ -135,6 +136,7 @@ export interface NextTurnQueueState {
   removed: { id: string; entryRevision: number; removedAt: number }[]
 }
 export type NextTurnQueueUserMutation =
+  | { kind: 'set-send-mode'; mode: 'merge' | 'serial' }
   | { kind: 'replace-pending'; entries: { id: string; entryRevision: number }[]; replacements: { id: string; envelope: NextTurnQueueEnvelope }[]; at: number }
   | { kind: 'enqueue'; id: string; envelope: NextTurnQueueEnvelope; at: number }
   | { kind: 'edit'; id: string; entryRevision: number; envelope: NextTurnQueueEnvelope; at: number }
@@ -151,7 +153,7 @@ export type NextTurnQueueOwnerMutation =
   | { kind: 'abandon-recovery'; id: string; entryRevision: number; at: number }
   | { kind: 'confirm-resume'; anchor: FrozenQueueSubmission['anchor'] }
   | { kind: 'recover-interrupted-submissions'; at: number }
-  | { kind: 'claim'; id: string; entryRevision: number; frozen: FrozenQueueSubmission; at: number }
+  | { kind: 'claim'; envelope?: NextTurnQueueEnvelope; id: string; entryRevision: number; frozen: FrozenQueueSubmission; at: number }
   | { kind: 'not-submitted'; id: string; reason: string; at: number }
   | { kind: 'admission-unknown'; id: string; reason: string; submittedAt?: number; at: number }
   | { kind: 'accepted'; id: string; receipt: QueueAdmissionReceipt; submittedAt?: number; startedAt?: number; at: number }

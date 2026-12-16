@@ -423,7 +423,13 @@ test('失败测试不改变启用状态，服务器开关和删除仍使用精�
   await openSettings('dark', 760)
   fixture.failTestFor = 'remote-docs'
   await server('远端资料').getByRole('button', { name: '测试', exact: true }).click()
-  await expect(view().getByRole('alert')).toContainText('夹具连接失败')
+  const alert = view().getByRole('alert')
+  await expect(alert).toContainText('夹具连接失败：暂时无法连接')
+  await expect(alert).not.toContainText('Failed to fetch')
+  await alert.getByRole('button', { name: '诊断详情' }).click()
+  await expect(alert).toContainText('夹具连接失败：Failed to fetch')
+  await alert.getByRole('button', { name: '收起诊断' }).click()
+  await expect(alert).not.toContainText('Failed to fetch')
   await expect(server('远端资料').getByRole('switch', { name: '远端资料 启用', exact: true })).not.toBeChecked()
   expect(stored('remote-docs', 'global')?.enabled).toBe(false)
   fixture.failTestFor = null

@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useId, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
 import { normalizeAccentHex } from '@shared/accent-color'
 import { Icon } from '@renderer/ui/icons'
@@ -275,7 +276,7 @@ export function ColorPicker({ value, onPreview, onConfirm, onCancel, title = '�
             </button>)}
           </div>
         </div>
-        {error && <p className="accent-color-picker__error" id={errorId} role="alert">{error}</p>}
+        {error && <p className="accent-color-picker__error" id={errorId} role="alert"><ErrorText message={error} /></p>}
       </div>
       <footer className="accent-color-picker__footer">
         <span>{error ? <Icon name="alert-circle" size={12} /> : saving ? <Spinner size={12} /> : <Icon name="info" size={12} />}{error ? '尚未应用' : saving ? '正在应用…' : waitingToApply ? '停顿后预览' : color === initialColor.current ? '未修改' : '预览中，完成后应用'}</span>

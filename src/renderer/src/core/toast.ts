@@ -68,6 +68,14 @@ function push(kind: ToastKind, message: string, durationMs: number, options?: To
   return item.id
 }
 
+// Keep diagnostics readable until the user collapses or dismisses them.
+export function setToastExpanded(id: number, expanded: boolean): void {
+  if (!state.items.some(item => item.id === id)) return
+  clearTimeout(timers.get(id))
+  timers.delete(id)
+  if (!expanded) timers.set(id, setTimeout(() => dismissToast(id), 5000))
+}
+
 export function dismissToast(id: number): void {
   const timer = timers.get(id)
   if (timer) {

@@ -16,6 +16,7 @@ const root = resolve(__dirname, '..'), fixtureRoot = join(root, '.e2e-tmp')
 const token = 'subagent-list-fixture', sessionId = 'work-subagent-list-parent', modelId = 'subagent-list-model'
 const title = '协作代理列表阅读核对', now = Date.now() - 10_000
 const errors: string[] = [], mutations: string[] = [], detailReads: string[] = [], archiveReads: string[] = []
+let listReads = 0, failSync = false
 const requestTimeline: Array<{ time: number; path: string; id: string }> = []
 let app: ElectronApplication | undefined, page: Page, fixture = ''
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
@@ -93,9 +94,22 @@ const server = createServer((request, response) => { void (async () => {
       preview: title, createdAt: now }], messages: history, loadedTurnIds: [parent.userMessageId], revision: 'list-history',
       mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' })); return
   }
+  if (path === '/api/v1/subagent/runs') {
+    listReads++
+    requestTimeline.push({ time: Date.now(), path, id })
+    if (failSync) {
+      response.writeHead(503).end(JSON.stringify({ code: 503, message: 'subagent sync failed', data: null }))
+      return
+    }
+    response.end(envelope({ schemaVersion: 2, runs, listComplete: true, hasMore: false, revision: 'list-runs' })); return
+  }
   if (/^\/api\/v1\/subagent\/runs\/[^/]+$/.test(path)) {
     const runId = decodeURIComponent(path.split('/').at(-1)!); detailReads.push(runId)
     requestTimeline.push({ time: Date.now(), path, id: runId })
+    if (failSync) {
+      response.writeHead(503).end(JSON.stringify({ code: 503, message: 'subagent sync failed', data: null }))
+      return
+    }
     const run = runs.find(item => item.runId === runId)
     if (!run) throw new Error(`Unknown child ${runId}`)
     response.end(envelope(run)); return
@@ -136,7 +150,6 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: history.length }]
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'list-tenant', sessionId: id,
       namespace: { id: 'list-db', generation: 'one' }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
-    : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs, listComplete: true, hasMore: false, revision: 'list-runs' }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
     : /\/sessions\/[^/]+\/binding$/.test(path) ? { started: true, agentId: null, metadata: null, agent: null }
@@ -247,7 +260,7 @@ test.describe.serial('协作代理列表', () => {
     const log = info.outputPath('app-errors.json')
     const inputEvents = page && !page.isClosed()
       ? await page.evaluate(() => (window as typeof window & { __subagentListInputs?: Array<Record<string, unknown>> }).__subagentListInputs ?? []) : []
-    writeFileSync(log, JSON.stringify({ errors, mutations, detailReads, archiveReads, requestTimeline, inputEvents }, null, 2))
+    writeFileSync(log, JSON.stringify({ errors, mutations, listReads, detailReads, archiveReads, requestTimeline, inputEvents }, null, 2))
     await info.attach('app-errors', { path: log, contentType: 'application/json' })
     expect(errors).toEqual([]); expect(mutations).toEqual([])
   })
@@ -533,5 +546,72 @@ test.describe.serial('协作代理列表', () => {
     await expect(panel().getByRole('heading', { name: names[3], exact: true })).toBeVisible()
     await page.screenshot({ path: info.outputPath('user-message-clean.png'), animations: 'disabled' })
     await back().click()
+  })
+
+  test('首次同步失败静默，连续两轮失败显示延迟状态与重试按钮并保留列表，恢复后消失', async () => {
+    await setWindow(1440, 900); await openList()
+    const refresh = panel().getByRole('button', { name: '刷新子代理状态', exact: true })
+    const syncStatus = panel().getByRole('status')
+    const expectPreservedList = async (): Promise<void> => {
+      await expect(rows()).toHaveCount(4)
+      for (const [index, name] of names.entries()) await expect(row(index).locator('strong')).toHaveText(name)
+    }
+    try {
+      // Establish a clean successful cycle first so the 5 s background poll
+      // stays throttled while the two controlled failure cycles run.
+      await expect(panel().locator('.work-subagents__pagination')).toHaveAttribute('aria-busy', 'false')
+      const baselineList = listReads, baselineDetail = detailReads.length
+      await refresh.click()
+      await expect.poll(() => listReads, { timeout: 8000 }).toBeGreaterThan(baselineList)
+      await expect.poll(() => detailReads.length, { timeout: 8000 }).toBeGreaterThan(baselineDetail)
+      await expect(panel().locator('.work-subagents__pagination')).toHaveAttribute('aria-busy', 'false')
+      await expect(syncStatus).toHaveCount(0)
+      await expect(panel().getByRole('alert')).toHaveCount(0)
+      await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+
+      // First failed cycle remains silent without clearing or alerting on the list.
+      failSync = true
+      const firstList = listReads, firstDetail = detailReads.length
+      await refresh.click()
+      await expect.poll(() => listReads).toBeGreaterThan(firstList)
+      await expect.poll(() => detailReads.length).toBeGreaterThan(firstDetail)
+      await expect(panel().locator('.work-subagents__pagination')).toHaveAttribute('aria-busy', 'false')
+      const noticeAppeared = await panel().evaluate(element => new Promise<boolean>(done => {
+        const hasNotice = () => Boolean(element.querySelector('[role="status"], [role="alert"]'))
+        let appeared = hasNotice()
+        const observer = new MutationObserver(() => { appeared ||= hasNotice() })
+        observer.observe(element, { childList: true, subtree: true, attributes: true })
+        setTimeout(() => { observer.disconnect(); done(appeared) }, 300)
+      }))
+      expect(noticeAppeared).toBe(false)
+      await expect(syncStatus).toHaveCount(0)
+      await expect(panel().getByRole('alert')).toHaveCount(0)
+      await expectPreservedList()
+
+      // Second consecutive failed cycle shows role="status" delay notice with retry while keeping rows.
+      const secondList = listReads, secondDetail = detailReads.length
+      await refresh.click()
+      await expect.poll(() => listReads).toBeGreaterThan(secondList)
+      await expect.poll(() => detailReads.length).toBeGreaterThan(secondDetail)
+      await expect(syncStatus).toBeVisible()
+      await expect(syncStatus).toContainText('状态同步延迟')
+      const retry = syncStatus.getByRole('button', { name: '重试', exact: true })
+      await expect(retry).toBeVisible()
+      await expect(retry).toBeEnabled()
+      await expect(panel().getByRole('alert')).toHaveCount(0)
+      await expectPreservedList()
+
+      // Clicking retry after recovery clears the status notice and retains the list.
+      failSync = false
+      const retryList = listReads, retryDetail = detailReads.length
+      await retry.click()
+      await expect.poll(() => listReads).toBeGreaterThan(retryList)
+      await expect.poll(() => detailReads.length).toBeGreaterThan(retryDetail)
+      await expect(syncStatus).toHaveCount(0)
+      await expect(panel().getByRole('alert')).toHaveCount(0)
+      await expectPreservedList()
+    } finally {
+      failSync = false
+    }
   })
 })

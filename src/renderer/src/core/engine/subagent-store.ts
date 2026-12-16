@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { advanceReadRecovery, nextReadDelay } from '../errors/read-recovery'
 import { getEngineSource, getExpectedEngine, subscribeEngineSource } from './source'
 import type { SubagentRun, SubagentRunsPage, SubagentDiscoveryRef } from '@shared/subagent'
 import { cancelSubagentRun, getSubagentRun, listSubagentRuns, captureSubagentConnection,
@@ -49,6 +50,7 @@ const runRequests = new Map<string, Promise<void>>()
 const activeRequests = new Map<string, Promise<void>>()
 const activeRefresh = new Map<string, { afterRunId?: string; nextAt: number }>()
 export interface SubagentDiscoverySnapshot {
+  failedCycles?: number
   state?: SubagentDiscoveryState
   supported?: boolean
   loading: boolean
@@ -238,7 +240,10 @@ export function getSubagentDiscoveryStats(): { parentCount: number; residentByte
     pendingRefs: [...discovery.values()].reduce((sum, entry) => sum + (entry.state?.refs.size ?? 0), 0) }
 }
 function publishDiscovery(parentSessionId: string, snapshot: SubagentDiscoverySnapshot): void {
-  const before = discovery.get(parentSessionId)?.state
+  const previous = discovery.get(parentSessionId)
+  // Partial successes within a cycle must not flicker the delay notice.
+  snapshot.failedCycles ??= previous?.failedCycles ?? 0
+  const before = previous?.state
   discovery.delete(parentSessionId)
   discovery.set(parentSessionId, snapshot)
   const after = snapshot.state
@@ -461,7 +466,8 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
   const current = (): boolean => source === getEngineSource() && generation === cacheGeneration
   const operation: { promise: Promise<void>; selectedRunId?: string } = { promise: Promise.resolve(), selectedRunId: options.selectedRunId }
   cycleNextAt.delete(parentSessionId)
-  cycleNextAt.set(parentSessionId, Date.now() + 5000)
+  const startedAt = Date.now()
+  cycleNextAt.set(parentSessionId, startedAt + 5000)
   while (cycleNextAt.size > 32) cycleNextAt.delete(cycleNextAt.keys().next().value!)
   const work = (async (): Promise<void> => {
     // Always reserve one slot for negotiation, even when the source cache is
@@ -527,6 +533,12 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
           const result = reduceSubagentDiscovery(latest, input, page, Date.now())
           if (result.status === 'rejected') {
             if (result.reason === 'stale-operation') return
+            if (result.reason === 'identity-or-version-conflict') {
+              // Fence concurrent pages but keep the last valid cursor: a full
+              // restart could skip completions or deletions in the rejected page.
+              publishDiscovery(parentSessionId, { ...getSubagentDiscovery(parentSessionId), stale: true,
+                state: { ...latest, epoch: latest.epoch + 1, nextMode: input.mode, stale: true, recoveryRequired: true } })
+            }
             throw new Error(result.reason ?? '子代理发现状态冲突')
           }
           publishDiscovery(parentSessionId, { state: result.state, supported: true, loading: true,
@@ -572,19 +584,27 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
   })()
   operation.promise = work
   cycles.set(parentSessionId, operation)
+  let error: string | undefined
   try { await work }
   catch (cause) {
-    if (current() && cycles.get(parentSessionId) === operation) {
-      const entry = getSubagentDiscovery(parentSessionId)
-      const error = utf8BytePreview(cause instanceof Error ? cause.message : String(cause), 2048)
-      publishDiscovery(parentSessionId, { ...entry, loading: false, stale: true, error,
-        ...(entry.state ? { state: { ...entry.state, stale: true, error } } : {}) })
-    }
+    error = utf8BytePreview(cause instanceof Error ? cause.message : String(cause), 2048)
     throw cause
   } finally {
     if (cycles.get(parentSessionId) === operation) {
       cycles.delete(parentSessionId)
-      if (current()) publishDiscovery(parentSessionId, { ...getSubagentDiscovery(parentSessionId), loading: false })
+      if (current()) {
+        const entry = getSubagentDiscovery(parentSessionId)
+        const failures = entry.failedCycles ?? 0
+        const failed = error !== undefined || entry.state?.recoveryRequired
+        const next = advanceReadRecovery({ failures, delayed: failures >= 2 }, failed ? 'transient-failure' : 'success')
+        // Shared observers use the same start-to-start budget. A manual read bypasses it.
+        if (cycleNextAt.has(parentSessionId)) {
+          cycleNextAt.set(parentSessionId, startedAt + nextReadDelay(5000, next.failures, 30_000))
+        }
+        publishDiscovery(parentSessionId, { ...entry, loading: false, failedCycles: next.failures,
+          ...(error !== undefined ? { stale: true, error,
+            ...(entry.state ? { state: { ...entry.state, stale: true, error } } : {}) } : {}) })
+      }
     }
   }
 }
@@ -633,13 +653,14 @@ export async function refreshSubagentRun(runId: string, expectedScope?: Subagent
       assertRunScope(scope, true)
       const latest = discovery.get(scope.identity.parentSessionId)?.state
       const ref = latest?.refs.get(runId)?.ref
-      if (Object.entries(scope.identity).some(([key, value]) => run[key as keyof SubagentRun] !== value) ||
-        ref && !matchesRef(run, ref)) throw new Error('子代理准确摘要与发现身份或状态不一致')
       // A fence can leave resident memory only after its W epoch expires. An
       // earlier in-flight read without a retained fence must be retried, not
       // allowed to recreate an evicted/deleted old view.
       if (discoveryAtStart && latest && (discoveryAtStart.epoch !== latest.epoch ||
         !ref && versionAtStart !== discoveryVersions.get(scope.identity.parentSessionId))) return
+      if (ref && run.lastSeq < ref.runSeq) return
+      if (Object.entries(scope.identity).some(([key, value]) => run[key as keyof SubagentRun] !== value) ||
+        ref && !matchesRef(run, ref)) throw new Error('子代理准确摘要与发现身份或状态不一致')
       if (runGenerations.has(runId) && latest?.generation !== runGenerations.get(runId)) removeCachedRun(runId)
       const previous = runs.get(runId)
       let result = ingestSubagentRunResult(run)

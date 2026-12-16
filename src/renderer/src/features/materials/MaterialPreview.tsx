@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import type { MaterialMedia } from '@shared/project-material-contract'
 import { Icon } from '@renderer/ui/icons'
@@ -66,7 +67,7 @@ export function MaterialStageImage({ alt, className = 'material-stage__img', min
   if (preview?.url) return <img className={className} src={preview.url} alt={alt ?? (props.media.label || props.media.name)} draggable={false} />
   return <span className="material-stage__placeholder" role={preview?.error ? 'alert' : 'status'}>
     <Icon name="image" size={24} aria-hidden="true" />
-    <span>{preview?.error || '正在加载图片…'}</span>
+    <span>{preview?.error ? <ErrorText message={preview.error} /> : '正在加载图片…'}</span>
   </span>
 }
 export function MaterialVoice(props: PreviewProps): JSX.Element {
@@ -74,13 +75,13 @@ export function MaterialVoice(props: PreviewProps): JSX.Element {
   const preview = usePreviewUrl(props, play, false)
   return <div className="material-voice"><span>{props.media.name}</span>
     {preview?.url ? <audio controls preload="metadata" src={preview.url} aria-label="参考音频试听" /> : <button type="button" className="btn btn--sm" disabled={play && !preview?.error} onClick={() => setPlay(value => !value)}>{!play ? '试听音频' : preview?.error ? '关闭试听' : '正在读取音频…'}</button>}
-    {preview?.error && <p className="material-error" role="alert">{preview.error}</p>}
+    {preview?.error && <p className="material-error" role="alert"><ErrorText message={preview.error} /></p>}
   </div>
 }
 export function MaterialImagePreview(props: PreviewProps): JSX.Element {
   const preview = usePreviewUrl(props, true, false)
   return preview?.url ? <img className="material-full-image" src={preview.url} alt={props.media.label || props.media.name} /> :
-    <p role={preview?.error ? 'alert' : 'status'}>{preview?.error || '正在读取所选参考图…'}</p>
+    <p role={preview?.error ? 'alert' : 'status'}>{preview?.error ? <ErrorText message={preview.error} /> : '正在读取所选参考图…'}</p>
 }
 export function OriginPrompt({ media }: { media: MaterialMedia }): JSX.Element | null {
   return media.origin ? <details className="material-origin"><summary>查看生成提示词</summary>

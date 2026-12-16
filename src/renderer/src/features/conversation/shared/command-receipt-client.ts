@@ -21,7 +21,7 @@ export async function readCommandReceiptPage(job: CommandJobSnapshot, cursor: nu
   const response = await request<unknown>({ method: 'GET', path: `/command-jobs/${encodeURIComponent(job.jobId)}/output`,
     query: { sessionId: job.sessionId, cursor, cursorOffset, maxBytes: 32768 }, expectedEngine: getExpectedEngine() })
   assertEngineSource(source)
-  if (!response.ok) throw new Error(response.message || '命令输出读取失败，请重试')
+  if (!response.ok) throw Object.assign(new Error(response.message || '命令输出读取失败'), { code: response.code })
   if (!response.data || typeof response.data !== 'object') throw new Error('命令输出响应无效')
   const page = response.data as Record<string, unknown>, nextJob = normalizeCommandJob(page.job)
   if (!nextJob || !sameCommandOwner(job, nextJob)) throw new Error('命令输出归属不一致')

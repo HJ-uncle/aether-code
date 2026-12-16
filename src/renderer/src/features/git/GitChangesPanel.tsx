@@ -36,6 +36,7 @@ import type {
   GitStashEntry
 } from '@shared/git-types'
 import { classifyGitError } from '@shared/git-error-state'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { documentKey, openFile } from '@renderer/core/editor/editor-store'
 import { FileGlyph } from '@renderer/features/explorer/FileGlyph'
 import { FILE_TREE_ROW_HEIGHT } from '@renderer/features/explorer/FileTreeRow'
@@ -388,7 +389,7 @@ export function GitChangesPanel(): JSX.Element {
   const promptSequence = useRef(0)
   const [pickState, setPickState] = useState<PickState | null>(null)
   const [multiPickState, setMultiPickState] = useState<MultiPickState | null>(null)
-  const [pushResult, setPushResult] = useState<{ title: string; detail: string } | null>(null)
+  const [pushResult, setPushResult] = useState<{ title: string; detail: string; success: boolean } | null>(null)
   const [commitDetailHash, setCommitDetailHash] = useState('')
   const [stashDetail, setStashDetail] = useState<StashDetailState | null>(null)
   // Resolve Git decisions immediately; retain only their presentation through
@@ -1548,7 +1549,8 @@ export function GitChangesPanel(): JSX.Element {
           const result = await pushToMany(selected)
           setPushResult({
             title: result.success ? '多远程推送完成' : '多远程推送结果',
-            detail: result.error || `已成功推送到：${selected.join('、')}`
+            success: result.success,
+            detail: result.error || (result.success ? `已成功推送到：${selected.join('、')}` : '推送未全部完成，请核对各远程仓库。')
           })
           return
         }
@@ -2202,7 +2204,7 @@ export function GitChangesPanel(): JSX.Element {
             <div className="git-panel__empty-desc">任务工作区仍被上次操作占用，暂时无法读取 Git。</div>
             <details className="git-panel__empty-desc"><summary>技术详情</summary>{git.errorMessage}</details>
           </>
-        ) : <div className="git-panel__empty-desc">{git.errorMessage}</div>}
+        ) : <div className="git-panel__empty-desc"><ErrorText message={git.errorMessage} fallback="无法读取 Git 仓库状态。" /></div>}
         <button type="button" className="btn" onClick={() => void refreshGit(git.cwd)}>
           重试
         </button>
@@ -2457,7 +2459,7 @@ export function GitChangesPanel(): JSX.Element {
             </div>
             {git.logError ? (
               <div className="git-panel__history-empty" role="alert">
-                <span>{git.logError}</span>
+                <ErrorText message={git.logError} fallback="无法读取提交历史。" />
                 <button type="button" className="btn" disabled={git.logLoading} onClick={() => void reloadLog(LOG_PAGE_SIZE)}>
                   重试加载提交历史
                 </button>
@@ -2533,7 +2535,7 @@ export function GitChangesPanel(): JSX.Element {
                               </div>
                             ) : commitDetails.get(vm.hash)?.error ? (
                               <div className="git-panel__history-empty" role="alert">
-                                <span>{commitDetails.get(vm.hash)?.error}</span>
+                                <ErrorText message={commitDetails.get(vm.hash)?.error ?? ''} fallback="无法读取提交文件。" />
                                 <button
                                   type="button"
                                   className="btn"
@@ -3176,7 +3178,8 @@ export function GitChangesPanel(): JSX.Element {
             </button>
           }
         >
-          <pre className="git-push-result">{shownPushResult.detail}</pre>
+          {shownPushResult.success ? <pre className="git-push-result">{shownPushResult.detail}</pre>
+            : <ErrorText message={shownPushResult.detail} fallback="推送未全部完成，请核对各远程仓库。" />}
         </Dialog>
       ) : null}
 

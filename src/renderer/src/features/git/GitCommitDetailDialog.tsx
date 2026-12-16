@@ -11,6 +11,7 @@
  * 由上层面板在 diff 宿主落地后接线；未传回调时文件行不响应点击。
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import type { GitCommitFileChange, GitCommitInfo, GitCommitRef } from '@shared/git-types'
 import {
   computeCommitDialogFileWindow,
@@ -205,7 +206,7 @@ export function GitCommitDetailDialog({
       {loading ? (
         <div className="git-commitdlg__loading">加载中…</div>
       ) : error ? (
-        <div className="git-commitdlg__loading">{error}</div>
+        <div className="git-commitdlg__loading"><ErrorText message={error} fallback="无法读取提交详情。" /></div>
       ) : info ? (
         <div className="git-commitdlg__content">
           <div className="git-commitdlg__head">

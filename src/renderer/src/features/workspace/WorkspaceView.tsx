@@ -550,29 +550,6 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
     [controller.activeTask?.sources, controller.attachments]
   )
   const canvas = useSessionCanvas()
-  const [workspaceSplitRatio, setWorkspaceSplitRatioState] = useState<number>(() => {
-    try {
-      const saved = Number(window.localStorage.getItem('aether:work-files-tree-ratio'))
-      if (Number.isFinite(saved) && saved >= 20 && saved <= 56) return saved
-    } catch { /* ignore storage errors */ }
-    return 32
-  })
-  const setWorkspaceSplitRatio = useCallback((next: number | ((previous: number) => number)) => {
-    setWorkspaceSplitRatioState(previous => {
-      const raw = typeof next === 'function' ? next(previous) : next
-      const clamped = Math.min(56, Math.max(20, Math.round(raw * 10) / 10))
-      try { window.localStorage.setItem('aether:work-files-tree-ratio', String(clamped)) } catch { /* ignore storage errors */ }
-      return clamped
-    })
-  }, [])
-  const [workspaceTreeOpen, setWorkspaceTreeOpen] = useState<boolean>(() => {
-    // 工作区目录默认展开，只有用户主动收起过才保持折叠。
-    try { return window.localStorage.getItem('aether:work-files-tree-open') !== 'false' } catch { return true }
-  })
-  const toggleWorkspaceTree = useCallback((open: boolean) => {
-    setWorkspaceTreeOpen(open)
-    try { window.localStorage.setItem('aether:work-files-tree-open', open ? 'true' : 'false') } catch { /* ignore storage errors */ }
-  }, [])
   return <div
     className={`work-workspace__body work-workspace__body--${id}`}
     hidden={hidden}
@@ -588,44 +565,19 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
               active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={openWorkspacePath}
               onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'artifact', ...args)} />
           ) : id === 'workspace' ? (
-            <div className={`work-files-workspace${workspaceTreeOpen ? '' : ' work-files-workspace--tree-collapsed'}`} data-split-container="true" style={{ '--work-panel-split-ratio': `${workspaceSplitRatio}%` } as CSSProperties}>
-              {workspaceTreeOpen ? (
-                <>
-                  <div className="work-files-workspace__tree">
-                    <WorkspacePanel
-                      sessionId={controller.activeTask?.id}
-                      workspaceRoot={controller.activeTask?.workspacePath}
-                      active={active}
-                      revealRequest={fileRevealRequest}
-                      onDidReveal={onDidReveal}
-                      onOpenFile={selectWorkspaceFile}
-                      onAddToConversation={controller.addWorkspaceReferences}
-                    />
-                  </div>
-                  <div className="work-files-workspace__divider-wrap">
-                    <SessionPanelDivider ratio={workspaceSplitRatio} setRatio={setWorkspaceSplitRatio} label="调整工作区文件与预览宽度" min={20} max={56} />
-                    <button
-                      type="button"
-                      className="work-files-workspace__tree-toggle"
-                      title="收起工作区目录"
-                      aria-label="收起工作区目录"
-                      onClick={() => toggleWorkspaceTree(false)}
-                    >
-                      <Icon name="chevron-left" size={13} />
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="work-files-workspace__tree-toggle work-files-workspace__tree-toggle--collapsed"
-                  title="展开工作区目录"
-                  aria-label="展开工作区目录"
-                  onClick={() => toggleWorkspaceTree(true)}
-                >
-                  <Icon name="chevron-right" size={13} />
-                </button>
-              )}
+            <PreviewSplit list={
+              <div className="work-files-workspace__tree">
+                <WorkspacePanel
+                  sessionId={controller.activeTask?.id}
+                  workspaceRoot={controller.activeTask?.workspacePath}
+                  active={active}
+                  revealRequest={fileRevealRequest}
+                  onDidReveal={onDidReveal}
+                  onOpenFile={selectWorkspaceFile}
+                  onAddToConversation={controller.addWorkspaceReferences}
+                />
+              </div>
+            }>
               <div className="work-files-workspace__preview">
                 <TaskArtifactPanel
                   controller={controller}
@@ -647,7 +599,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
                   }}
                 />
               </div>
-            </div>
+            </PreviewSplit>
           ) : id === 'sources' ? (
             <SourcePanel controller={controller} />
           ) : id === 'subagents' ? (
@@ -850,7 +802,7 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
       <h3>
         任务附件 <span>{sources.length}</span>
       </h3>
-      <div className="work-sources__split">
+      <PreviewSplit attachments list={
         <ul className="work-sources__list" role="listbox" aria-label="附件文件">
           {sources.map((source) => (
             <SourceRow
@@ -863,6 +815,7 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
             />
           ))}
         </ul>
+      }>
         <div className="work-sources__preview">
           {selected ? (
             <SourcePreview source={selected} root={root} sessionId={controller.activeTask?.id}
@@ -876,7 +829,7 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
             </div>
           )}
         </div>
-      </div>
+      </PreviewSplit>
     </div>
   ) : (
     <EmptyState
@@ -993,5 +946,55 @@ function SourceRow({
         />
       </span>
     </li>
+  )
+}
+
+const DEFAULT_LIST_RATIO = 32
+
+function PreviewSplit({ attachments = false, list, children }: {
+  attachments?: boolean
+  list: JSX.Element
+  children: JSX.Element
+}): JSX.Element {
+  const key = attachments ? 'aether:work-sources-list' : 'aether:work-files-tree'
+  const [ratio, setRatio] = useState(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(key + '-ratio'))
+      if (Number.isFinite(saved) && saved >= 20 && saved <= 56) return saved
+    } catch { /* Storage is optional. */ }
+    return DEFAULT_LIST_RATIO
+  })
+  const [open, setOpen] = useState(() => {
+    try { return window.localStorage.getItem(key + '-open') !== 'false' } catch { return true }
+  })
+  const resize = (next: number): void => {
+    const value = Math.min(56, Math.max(20, Math.round(next * 10) / 10))
+    setRatio(value)
+    try { window.localStorage.setItem(key + '-ratio', String(value)) } catch { /* Keep in memory. */ }
+  }
+  const toggleLabel = (open ? '收起' : '展开') + (attachments ? '附件列表' : '工作区目录')
+  const toggle = (
+    <button type="button" title={toggleLabel} aria-label={toggleLabel} aria-expanded={open}
+      className={`work-files-workspace__tree-toggle${open ? '' : ' work-files-workspace__tree-toggle--collapsed'}`}
+      onClick={() => {
+        setOpen(!open)
+        try { window.localStorage.setItem(key + '-open', String(!open)) } catch { /* Keep in memory. */ }
+      }}>
+      <Icon name={open ? 'chevron-left' : 'chevron-right'} size={13} />
+    </button>
+  )
+  return (
+    <div className={attachments ? 'work-sources__split' : `work-files-workspace${open ? '' : ' work-files-workspace--tree-collapsed'}`}
+      data-split-container="true" style={{ '--work-panel-split-ratio': `${ratio}%` } as CSSProperties}>
+      {open && list}
+      {open ? (
+        <div className="work-files-workspace__divider-wrap">
+          <SessionPanelDivider ratio={ratio} setRatio={resize} min={20} max={56} defaultRatio={DEFAULT_LIST_RATIO}
+            label={attachments ? '调整附件列表与预览宽度' : '调整工作区文件与预览宽度'} />
+          {toggle}
+        </div>
+      ) : toggle}
+      {children}
+    </div>
   )
 }

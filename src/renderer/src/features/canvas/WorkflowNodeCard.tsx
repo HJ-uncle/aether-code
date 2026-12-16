@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { memo, useEffect, useId, useRef, useState, type JSX } from 'react'
 import { Select } from '@renderer/ui/Select'
 import {
@@ -386,7 +387,7 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard({
                       onChange={e => handleExtraInput(e.currentTarget.value)}
                       onBlur={e => handleExtraBlur(e.currentTarget.value)}
                     />
-                    {extraError && <span className="canvas-workflow__error">{extraError}</span>}
+                    {extraError && <span className="canvas-workflow__error"><ErrorText message={extraError} /></span>}
                   </label>
                 </div>
               </details>
@@ -511,7 +512,7 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard({
                   onChange={e => handleExtraInput(e.currentTarget.value)}
                   onBlur={e => handleExtraBlur(e.currentTarget.value)}
                 />
-                {extraError && <span className="canvas-workflow__error">{extraError}</span>}
+                {extraError && <span className="canvas-workflow__error"><ErrorText message={extraError} /></span>}
               </label>
             </div>
           </details>
@@ -601,7 +602,7 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard({
                   onChange={e => handleExtraInput(e.currentTarget.value)}
                   onBlur={e => handleExtraBlur(e.currentTarget.value)}
                 />
-                {extraError && <span className="canvas-workflow__error">{extraError}</span>}
+                {extraError && <span className="canvas-workflow__error"><ErrorText message={extraError} /></span>}
               </label>
             </div>
           </details>
@@ -685,7 +686,7 @@ export const WorkflowNodeCard = memo(function WorkflowNodeCard({
                   onChange={e => handleExtraInput(e.currentTarget.value)}
                   onBlur={e => handleExtraBlur(e.currentTarget.value)}
                 />
-                {extraError && <span className="canvas-workflow__error">{extraError}</span>}
+                {extraError && <span className="canvas-workflow__error"><ErrorText message={extraError} /></span>}
               </label>
             </div>
           </details>

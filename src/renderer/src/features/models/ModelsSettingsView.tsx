@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX, type ReactNode } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import { getModelState, refreshModels, removeGatewayModel, removeModel, useModels } from '@renderer/core/engine/model-store'
@@ -214,7 +215,7 @@ function GatewayModelRow({ model, children, onEdit, onDelete, batchTesting, stat
           <span className="sg__row-desc">{kind !== 'chat' ? mediaRouteLabel(model) : '网关'} · {model.baseUrl}{unavailable ? ' · ' + unavailable : ''}</span>
           {result ? <span id={resultId} role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>
             <Icon name={result.kind === 'info' ? 'info' : result.kind === 'ok' ? 'check' : 'alert-circle'} size={13} />
-            <span>{result.message}</span>
+            <span>{result.kind === 'error' ? <ErrorText message={result.message} /> : result.message}</span>
           </span> : null}
         </span>
       </>}
@@ -595,7 +596,7 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
               <ModelRowLabel model={model} />
               {(() => {
                 const result = gatewayTests[model.id]
-                return result && 'message' in result ? <span role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>{result.message}</span> : null
+                return result && 'message' in result ? <span role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>{result.kind === 'error' ? <ErrorText message={result.message} /> : result.message}</span> : null
               })()}
             </>} description={(() => {
               if (model.credentialStatus === 'unavailable') return `${model.baseUrl} · 密钥需更新`

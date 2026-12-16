@@ -5,6 +5,7 @@ import { Icon } from '@renderer/ui/icons'
 import { MotionPresence, useMotionPresence } from '@renderer/ui/MotionPresence'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { presentSessionError, sessionErrorStatusLabel, type SessionErrorContext, type SessionErrorPresentation } from './error-presenter'
+import { sanitizeDiagnostic } from '../../core/errors/issue-diagnostics'
 import './error-notice.css'
 
 export type { SessionErrorPresentation }
@@ -44,8 +45,8 @@ export function ErrorNotice({
   if (!error.trim()) return null
   const recovering = busy || retrying
   const actionBusy = recovering || editing
-  const feedback = actionError || recoveryError
-  const diagnosticDetail = compact && feedback ? `${presentation.detail}\n\n恢复操作：\n${feedback}` : presentation.detail
+  const feedback = actionError || (recoveryError ? '恢复结果暂未确认，请先核对任务状态。' : '')
+  const diagnosticDetail = recoveryError ? sanitizeDiagnostic(`${presentation.detail}\n\n恢复操作：\n${recoveryError}`) : presentation.detail
   const retry = async (): Promise<void> => {
     if (!onRetry || actionPending.current || actionBusy || resolved || !presentation.retryable) return
     actionPending.current = true
@@ -53,8 +54,8 @@ export function ErrorNotice({
     setActionError('')
     try {
       await onRetry()
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : String(cause))
+    } catch {
+      setActionError('恢复结果暂未确认，请先核对任务状态。')
     } finally {
       actionPending.current = false
       setRetrying(false)
@@ -67,8 +68,8 @@ export function ErrorNotice({
     setActionError('')
     try {
       await onEdit()
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : String(cause))
+    } catch {
+      setActionError('暂时无法打开原消息，请稍后再试。')
     } finally {
       actionPending.current = false
       setEditing(false)
@@ -83,8 +84,8 @@ export function ErrorNotice({
       await navigator.clipboard.writeText(diagnosticDetail)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1800)
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : '复制诊断失败，请展开详情后手动复制。')
+    } catch {
+      setActionError('复制诊断失败，请展开详情后手动复制。')
     }
   }
   if (compact) {
@@ -141,16 +142,14 @@ export function ErrorNotice({
           <p>{presentation.summary}</p>
         </div>
       </div>
-      {presentation.status || presentation.code || presentation.runId ? (
+      {presentation.status ? (
         <div className="work-error-notice__meta" aria-label="错误上下文">
           {presentation.status ? <span>{sessionErrorStatusLabel(presentation.status)}</span> : null}
-          {presentation.code ? <span>{presentation.code}</span> : null}
-          {presentation.runId ? <span title={presentation.runId}>run {presentation.runId.slice(0, 8)}</span> : null}
         </div>
       ) : null}
       <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
         <summary>{open ? '收起诊断详情' : '查看诊断详情'}</summary>
-        {presence.present ? <pre {...presence.motionProps}>{presentation.detail}</pre> : null}
+        {presence.present ? <pre {...presence.motionProps}>{diagnosticDetail}</pre> : null}
       </details>
       <div className="work-error-notice__actions" role="group" aria-label="错误操作">
         {onRetry && presentation.retryable ? (

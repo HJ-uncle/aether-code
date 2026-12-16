@@ -1,6 +1,6 @@
 /** Real Electron Work receipts: aligned operation/target columns across file and
  * read/list/Office/command rows, themed hover details, keyboard disclosure, and
- * unchanged per-file sources/stats. */
+ * unchanged per-file sources/stats, and localized edit conflict diagnostics. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test'
 import { createServer } from 'node:http'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -63,6 +63,7 @@ function receipt(startLine: number, endLine: number, numberedContent: string) {
 // Include both current structured receipts and the plain Node error in older histories.
 const legacyMissing = "ENOENT: no such file or directory, opendir 'C:\\fixture\\default\\work-home-example'"
 const legacyHome = `ENOENT: no such file or directory, opendir 'C:\\fixture\\test01\\web-2048\\default\\${sessionId}'`
+const editConflict = 'EDIT_VERSION_CONFLICT: File has changed since it was read'
 const listingReceipts = [
   { id: 'list-empty', output: 'Directory is empty', success: true, meta: { count: 0, truncated: false } },
   { id: 'list-missing-legacy', output: legacyMissing, success: false, meta: {} },
@@ -134,6 +135,11 @@ function history(id: string): EngineHistoryRow[] {
       toolCall: { id: 'command-business', name: 'execute_cmd', args: { command: 'node', args: ['report.js'] } } },
     { id: 'result-command-business', role: 'tool', toolCallId: 'command-business', content: JSON.stringify({ text: 'BUSINESS_JSON_BEGIN' + 'x'.repeat(64010) + 'BUSINESS_JSON_END', count: 19 }), success: true,
       createdAt: now + 20, conversationId: run.turnId, metadata: { ...metadata, success: true } })
+  rows.splice(rows.length - 1, 0,
+    { id: 'call-edit-conflict', role: 'assistant', content: '', createdAt: now + 20, conversationId: run.turnId, metadata,
+      toolCall: { id: 'edit-conflict', name: 'edit_file', args: { path: 'conflict.ts', edits: [{ oldText: 'before', newText: 'after' }] } } },
+    { id: 'result-edit-conflict', role: 'tool', toolCallId: 'edit-conflict', content: editConflict, error: editConflict,
+      success: false, createdAt: now + 20, conversationId: run.turnId, metadata: { ...metadata, success: false, error: editConflict } })
   for (const { id, output, success, meta } of listingReceipts) rows.splice(rows.length - 1, 0,
     { id: `call-${id}`, role: 'assistant', content: '', createdAt: now + 20, conversationId: run.turnId, metadata,
       toolCall: { id, name: 'list_files', args: { path: '.' } } },
@@ -560,6 +566,21 @@ test('列出文件区分空目录、找不到目录和其他错误，旧回执�
     await toggle.click()
     await expect(target.locator('.logline__detail')).toContainText(listingReceipts.find(r => r.id === id)!.output)
   }
+})
+
+test('编辑版本冲突显示文件已更改，英文原文仅在诊断详情展开后可见', async () => {
+  await collapseToolRows()
+  const row = page.locator('[data-work-tool-id="edit-conflict"]')
+  await expect(row.locator('[data-tool-state]')).toHaveAttribute('data-tool-state', 'error')
+  await row.locator('button.logline').click()
+  await expect(row.locator('.logline__detail').getByText('文件已更改')).toBeVisible()
+  const raw = row.getByText(editConflict)
+  await expect(raw).toBeHidden()
+  const toggle = row.getByText('诊断详情', { exact: true })
+  await toggle.click()
+  await expect(raw).toBeVisible()
+  await toggle.click()
+  await expect(raw).toBeHidden()
 })
 
 test('未执行的命令显示中性回执，不计入失败或提供诊断', async () => {

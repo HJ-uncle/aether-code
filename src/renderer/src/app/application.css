@@ -539,21 +539,6 @@
   outline: 1px solid var(--list-focus-outline);
   outline-offset: -1px;
 }
-.work-task-heading__artifacts {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.work-task-heading__artifact-count {
-  min-width: 16px;
-  padding-inline: 4px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-.work-task-heading__artifacts[aria-expanded='true'],
 .work-task-heading__select.is-active {
   border-color: var(--accent);
   color: var(--accent);
@@ -936,7 +921,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 27px;
+  min-height: 34px;
   color: var(--fg);
   font-size: 12px;
   font-weight: 500;
@@ -963,8 +948,8 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 27px;
-  min-height: 27px;
+  height: 34px;
+  min-height: 34px;
   padding: 0 11px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
@@ -1106,6 +1091,14 @@
 }
 .work-conversation-turn.is-selectable {
   padding: 10px 12px 4px;
+  cursor: pointer;
+}
+.work-conversation-turn.is-selectable.is-selection-disabled {
+  cursor: default;
+}
+.work-conversation-turn.is-selectable:not(.is-selection-disabled):not(.is-selected):hover {
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--bg-surface) 38%, transparent);
 }
 .work-conversation-turn.is-collapsing {
   overflow: hidden;
@@ -1150,12 +1143,10 @@
 }
 .work-conversation-turn__header {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: stretch;
   min-width: 0;
   height: 32px;
   margin-bottom: 12px;
-  padding: 0 11px;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) - 2px);
   background: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-app));
@@ -1176,11 +1167,13 @@
   background: color-mix(in srgb, var(--accent-soft) 84%, var(--bg-elevated));
 }
 .work-conversation-turn__pick {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   gap: 7px;
-  align-self: stretch;
+  min-width: 0;
+  width: 100%;
+  padding: 0 11px;
   color: var(--fg);
   font-size: 12px;
   font-weight: 500;
@@ -1188,14 +1181,20 @@
   white-space: nowrap;
   transition: color var(--motion-hover) var(--motion-ease);
 }
+.work-conversation-turn__label {
+  flex: 0 0 auto;
+}
 .work-conversation-turn.is-selected .work-conversation-turn__pick {
   color: var(--link-fg);
 }
 .work-conversation-turn__summary {
+  flex: 1 1 auto;
   min-width: 0;
+  margin-left: 3px;
   overflow: hidden;
   color: var(--fg-muted);
   font-size: 12px;
+  font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1661,16 +1660,27 @@
   overflow-x: auto;
   overflow-y: hidden;
 }
-/* Only top-level tables and previews in the centered reading column can bleed into its gutters. */
-.work-conversation__content .work-message--assistant
-  :is(.work-message__answer, .work-message__body) > .work-assistant-content-wrap > .work-assistant-content > .md
-  > :is(.md-table-wrap, .inline-preview) {
-  /* Use half of each gutter by default, but keep wide blocks readable on large displays. */
-  --work-wide-content-width: min(calc(50% + 50cqw), 140%);
-  width: var(--work-wide-content-width);
-  max-width: none;
-  margin-inline: calc((100% - var(--work-wide-content-width)) / 2);
+/* Only an explicit width adjustment may extend into the reading column's gutters. */
+.md > .resizable-block:not([data-width]) { width: 100%; }
+.md > .resizable-block:where(:not(:first-child)) { margin-top: 0.7em; }
+.md > .resizable-block:where(:not(:last-child)) { margin-bottom: 0.7em; }
+.md > .resizable-block > :is(.md-table-wrap, .md-code, .inline-preview) { margin: 0; }
+.md .resizable-block[data-height] > .md-table-wrap {
+  height: 100%;
+  overflow: auto;
+
+  /* Native table sizing treats height as a minimum; only body rows share spare space. */
+  & > table { height: 100%; }
+  & > table > thead > tr { height: 1px; }
+  & > table > tbody > tr > td { vertical-align: middle; }
 }
+.md .resizable-block[data-height] > .md-code {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+.work-message .md .resizable-block[data-height] > .md-code > pre { overflow: auto; }
 .work-message:empty {
   display: none;
 }
@@ -2001,11 +2011,32 @@
   max-width: var(--work-content-width);
   margin-inline: auto;
 }
-/* 共享提示条在 Chat 中自带居中宽度；Work 需跟随输入框的内容边界。 */
-.work-conversation__footer > .session-connection-notice {
-  max-width: none;
-  margin: 0 var(--work-content-inset) var(--space-2);
-  width: auto;
+/* 顶部悬浮层：会话读取/连接状态吸附在对话区顶部，脱离文档流，不挤动消息区与输入框。 */
+.work-conversation__top-overlay {
+  position: absolute;
+  top: 10px;
+  inset-inline: var(--work-navigation-width);
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  padding-inline: var(--work-content-inset);
+  pointer-events: none;
+}
+.work-conversation__top-overlay > .session-connection-notice {
+  pointer-events: auto;
+  width: fit-content;
+  max-width: min(var(--work-content-width), 100%);
+  margin: 0;
+  padding: 5px var(--space-3);
+  border: 1px solid var(--material-border);
+  border-radius: var(--radius-panel);
+  background: var(--material-bg);
+  backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  box-shadow: var(--shadow-control), var(--material-highlight);
+}
+.work-conversation__top-overlay > .session-connection-notice .session-connection-notice__row {
+  min-height: 24px;
 }
 .work-conversation__footer > .work-history-notice {
   margin: 0 var(--work-content-inset) 12px;
@@ -2553,8 +2584,9 @@ body[data-resizing="col"] webview {
   padding: 0 20px;
 }
 .work-sources__split {
-  display: grid;
-  grid-template-columns: minmax(280px, 340px) 1fr;
+  position: relative;
+  display: flex;
+  min-width: 0;
   gap: 0;
   flex: 1;
   min-height: 0;
@@ -2562,11 +2594,12 @@ body[data-resizing="col"] webview {
   border-top: 1px solid var(--border);
 }
 .work-sources__list {
+  flex: 0 0 var(--work-panel-split-ratio);
+  min-width: 0;
   list-style: none;
   margin: 0;
   padding: 8px 12px;
   overflow: auto;
-  border-right: 1px solid var(--border);
 }
 .work-sources__list .work-source-row {
   display: flex;
@@ -2641,6 +2674,7 @@ body[data-resizing="col"] webview {
   .work-source-row__actions { opacity: 1; }
 }
 .work-sources__preview {
+  flex: 1 1 0;
   min-width: 0;
   min-height: 0;
   overflow: auto;

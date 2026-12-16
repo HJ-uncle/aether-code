@@ -154,6 +154,9 @@ export function useHoverDetail<T extends HTMLElement = HTMLButtonElement>({ enab
     if (!enabled || phase === 'closed') return
     const onScroll = (event: Event): void => {
       if (event.target instanceof Node && panelRef.current?.contains(event.target)) return
+      // 仅当滚动容器包含触发元素（或整页滚动）时关闭，避免旁边会话流自动滚底误关悬停详情。
+      const trigger = triggerRef.current
+      if (trigger && event.target instanceof Node && event.target !== document && !event.target.contains(trigger)) return
       close()
     }
     const onKey = (event: KeyboardEvent): void => {

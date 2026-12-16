@@ -22,7 +22,7 @@ export function ToolOutcome({ tool, feedback = sessionToolFeedback(tool), includ
   const partial = feedback.kind === 'partial-success' ? partialBatchSummary(tool) : null
   const diagnostic = [reason && reason !== feedback.detail && !tool.result.includes(reason) ? reason : '',
     ...(partial?.failures.map(failure => [failure.path, failure.reason].filter(Boolean).join('：')) ?? []),
-    includeOutput ? tool.result : ''].filter(Boolean).join('\n')
+    includeOutput || feedback.diagnosticOnly ? tool.result : ''].filter(Boolean).join('\n')
   const copy = async (): Promise<void> => {
     try { await navigator.clipboard.writeText(exportToolDiagnostics(tool) || feedback.detail); setCopied(true) }
     catch { toast.error('复制诊断失败，请重试') }

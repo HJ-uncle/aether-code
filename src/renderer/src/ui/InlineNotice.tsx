@@ -1,4 +1,5 @@
 import { useState, type HTMLAttributes, type JSX, type ReactNode } from 'react'
+import { ErrorText } from './ErrorText'
 import { Icon, type IconName } from './icons'
 import {
   isNoticeDismissed,
@@ -77,7 +78,8 @@ export function InlineNotice({
   return (
     <div className={classes} role={resolvedRole} {...props}>
       {icon ? <Icon name={icon} size={14} /> : null}
-      <div className="ui-inline-notice__body">{children}</div>
+      <div className="ui-inline-notice__body">{(tone === 'error' || resolvedRole === 'alert') && typeof children === 'string'
+        ? <ErrorText message={children} /> : children}</div>
       {actions ? <div className="ui-inline-notice__actions">{actions}</div> : null}
       {onDismiss ? (
         <DismissButton

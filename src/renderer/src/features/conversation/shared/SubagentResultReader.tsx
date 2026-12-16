@@ -6,6 +6,8 @@ import { getEngineSource } from '@renderer/core/engine/source'
 import { subagentResultPresentation } from '@renderer/core/engine/subagent-result'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { IssueNotice } from '@renderer/ui/IssueNotice'
+import { presentClientIssue } from '@renderer/core/errors/client-issue'
 import './subagent-result-reader.css'
 
 /** Keep a single page resident. Closing releases it; history stores only byte offsets. */
@@ -19,6 +21,7 @@ export function SubagentResultReader({ run, visible, children }: {
   const [error, setError] = useState('')
   const generation = useRef(0)
   const pending = useRef(false)
+  const retryOffset = useRef(0)
   const previous = useRef<number[]>([])
   const result = subagentResultPresentation(run)
   const reset = (): void => {
@@ -35,6 +38,7 @@ export function SubagentResultReader({ run, visible, children }: {
     if (!ready || !visible || pending.current) return
     const epoch = generation.current, connection = captureSubagentConnection()
     const current = (): boolean => epoch === generation.current && connection.source === getEngineSource()
+    retryOffset.current = offset
     pending.current = true
     setLoading(true)
     setError('')
@@ -66,7 +70,8 @@ export function SubagentResultReader({ run, visible, children }: {
           disabled={loading || !page.hasMore} onClick={() => { if (page.nextOffset !== undefined) void read(page.nextOffset) }}><Icon name="chevron-right" size={16} /></button>
       </> : null}
     </div> : null}
-    {error ? <p className="subagent-result-reader__error" role="alert">{error}</p> : null}
+    {error ? <IssueNotice compact issue={presentClientIssue(error, { operation: 'subagent-result', intent: 'user-read', hasContent: Boolean(page || result.truncated) })}
+      busy={loading} action={{ label: '重新读取', disabled: !ready || !visible, onClick: () => read(retryOffset.current) }} /> : null}
     {/* A page can start inside Markdown syntax, so preserve its exact text instead of inventing formatting. */}
     {page ? <pre className="subagent-result-reader__text">{page.text}</pre> : children}
   </div>

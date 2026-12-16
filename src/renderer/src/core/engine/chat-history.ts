@@ -1,4 +1,5 @@
 import { normalizeCommandJob, mergeCommandJob, commandToolState } from './command-job-state'
+import { isSubagentProtocol } from './subagent-protocol'
 import { retainConfirmedContext } from './context-input'
 import { mergeFileChanges } from './tool-file-changes'
 import { normalizeFinalResult } from '@shared/final-result'
@@ -98,16 +99,13 @@ function ownedSubagentNotification(row: EngineHistoryRow): SubagentRun | undefin
   return run
 }
 
-const SUBAGENT_RESULT_PREFIX = '[子代理最终结果；来源为子代理'
-
 /** Recovered child-result and dependency-hook notifications are model-facing
  * protocol notes; skip them so internal payloads never render as prose. */
-function isInternalSubagentResultRow(row: EngineHistoryRow): boolean {
+export function isInternalSubagentResultRow(row: EngineHistoryRow): boolean {
   if (row.role !== 'assistant' || row.toolCall) return false
   if (typeof row.id === 'string' && (row.id.startsWith('subagent-result:') || row.id.startsWith('dependency-hooks:'))) return true
-  if (row.metadata?.dependencyHooks !== undefined) return true
-  const text = extractText(row.content).trimStart()
-  return text.startsWith(SUBAGENT_RESULT_PREFIX) && text.includes('[子任务状态]')
+  if (row.metadata?.dependencyHooks != null || row.metadata?.subagentNotification != null) return true
+  return isSubagentProtocol(extractText(row.content))
 }
 
 function finishSubagentNotification(previous: ToolActivity, run: SubagentRun): ToolActivity {
@@ -130,7 +128,7 @@ export function extractText(content: unknown): string {
     if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
       try {
         const parsed: unknown = JSON.parse(trimmed)
-        if (Array.isArray(parsed) || (parsed && typeof parsed === 'object')) {
+        if (Array.isArray(parsed) || (parsed && typeof parsed === 'object' && 'content' in parsed)) {
           const text = extractText(parsed)
           if (text) return text
         }

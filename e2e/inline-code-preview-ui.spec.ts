@@ -5,6 +5,7 @@
  * 2. 完整 HTML 页面沙箱 iframe 渲染、源码切换、全屏查看
  * 3. 普通 HTML 片段保持代码高亮（不误触发预览）
  * 4. 交互耗时、长任务（LongTask）与 CLS（布局偏移）采集
+ * 5. 主对话表格、代码、HTML 和 SVG 调整尺寸、取消与复位，内部滚动及预览状态保留
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
@@ -281,6 +282,7 @@ test('SVG/HTML 内联预览全功能、普通片段高亮与流畅度指标验�
   const tSource0 = Date.now()
   await svgCard.getByRole('button', { name: '查看源码' }).click()
   await expect(svgCard.locator('.inline-preview__source')).toContainText('SVG_PREVIEW_OK')
+  await expect(svgCard.getByRole('button', { name: '查看源码' })).toHaveAttribute('aria-pressed', 'true')
   const sourceToggleMs = Date.now() - tSource0
   await svgCard.getByRole('button', { name: '切换到预览' }).click()
   await expect(svgCard.locator('.inline-preview__svg svg')).toBeVisible()
@@ -297,6 +299,28 @@ test('SVG/HTML 内联预览全功能、普通片段高亮与流畅度指标验�
   await modal.getByRole('button', { name: '重置缩放' }).click()
   await expect(modal.locator('.inline-preview-modal__bar')).toContainText('100%')
   await page.keyboard.press('Escape')
+  await expect(modal).toHaveCount(0)
+
+  await svgCard.getByRole('button', { name: '全屏查看' }).click()
+  const stage = modal.locator('.inline-preview-modal__svg-stage')
+  const graphic = stage.locator('svg')
+  await graphic.click()
+  await expect(modal).toBeVisible()
+  const bounds = await stage.boundingBox()
+  if (!bounds) throw new Error('未找到全屏画布')
+  const x = bounds.x + 8
+  const y = bounds.y + bounds.height / 2
+  const initialLeft = await graphic.evaluate(el => el.getBoundingClientRect().left)
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 16, y)
+  await expect.poll(() => graphic.evaluate(el => el.getBoundingClientRect().left)).toBeGreaterThan(initialLeft + 10)
+  await page.mouse.move(x, y)
+  await page.mouse.up()
+  await expect(modal).toBeVisible()
+  await page.mouse.down()
+  await expect(modal).toBeVisible()
+  await page.mouse.up()
   await expect(modal).toHaveCount(0)
 
   // 4. 验证完整 HTML 页面沙箱预览：独立协议承载、内联脚本交互、下拉选项填充、自动测高与安全隔离
@@ -317,6 +341,8 @@ test('SVG/HTML 内联预览全功能、普通片段高亮与流畅度指标验�
   // 内联脚本已动态填充下拉选项并隔离父窗口特权 API
   await expect(frame.locator('#slot-select option')).toHaveCount(3)
   await expect(frame.locator('#isolation')).toHaveText('ISOLATED')
+  // 退出全屏后先等内联框完成测高，避免在布局移动时点击。
+  await expect.poll(() => iframe.evaluate(el => el.clientHeight)).toBeLessThan(260)
   // 真实点击按钮与切换下拉框均生效
   await frame.locator('#plan-btn').click()
   await expect(frame.locator('#status')).toHaveText('CLICKED:opt-0')
@@ -369,4 +395,132 @@ test('SVG/HTML 内联预览全功能、普通片段高亮与流畅度指标验�
 
   expect(errors).toEqual([])
   expect(perf.cls).toBeLessThan(0.1)
+})
+
+test('主对话四类内容块调整尺寸：拖动、键盘、取消、复位与预览状态保留', async () => {
+  // 仅本用例追加大表格，避免改变性能用例的初始布局；重新加载也清除先前的 iframe 交互状态。
+  // 表格单元格可在任意字符处换行，用大量短列稳定触发横向溢出。
+  const row = (cell: string) => `|${Array(52).fill(cell).join('|')}|`
+  const original = historyRows[1]
+  historyRows[1] = { ...original, content: [
+    assistantMarkdown, '', row('列'), row('---'),
+    ...Array.from({ length: 9 }, (_, i) => row(String(i))),
+  ].join('\n') }
+  try {
+    await page.reload()
+    await expect(page.locator('.resizable-block[data-kind="table"] table')).toBeVisible({ timeout: 30_000 })
+    const card = page.locator('[data-inline-preview="html"]')
+    await card.scrollIntoViewIfNeeded()
+    const iframe = card.locator('iframe.inline-preview__frame')
+    const frame = iframe.contentFrame()
+    await frame.locator('#slot-select').selectOption('opt-1')
+    const status = frame.locator('#status')
+    await expect(status).toHaveText('SELECTED:opt-1')
+
+    // 自动测高消息异步到达，不能把默认占位高度当成复位目标。
+    await expect.poll(() => iframe.evaluate(el => el.clientHeight)).toBeLessThan(260)
+
+    for (const kind of ['html', 'svg', 'code', 'table']) {
+      await test.step(kind, async () => {
+        const block = page.locator(`.resizable-block[data-kind="${kind}"]`)
+        const handle = block.locator('button.resize-handle')
+        const size = () => block.evaluate(el => {
+          const { width, height } = el.getBoundingClientRect()
+          return { width, height }
+        })
+        const drag = async (dx: number, dy: number, cancel = false) => {
+          // 以手柄而非整个内容块为锚，避免长表格底部或 iframe 截获按下事件。
+          await handle.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+          // 取消用例紧接方向键微调，键盘焦点仍应显示手柄。
+          if (!cancel) {
+            await block.hover()
+            await expect(handle).toHaveCSS('opacity', '0')
+          }
+          await handle.hover()
+          await expect(handle).toHaveCSS('opacity', '1')
+          const box = await handle.boundingBox()
+          if (!box) throw new Error(`${kind} 缺少可见的调整手柄`)
+          await page.mouse.down()
+          try {
+            await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 8 })
+            await expect(block).toHaveAttribute('data-dragging', 'true')
+            await expect(block).toHaveCSS('outline-style', 'none')
+            await expect(handle).toHaveCSS('opacity', '1')
+            if (cancel) await page.keyboard.press('Escape')
+          } finally {
+            await page.mouse.up()
+          }
+        }
+        await expect(handle).toBeVisible()
+        const initial = await size()
+        const edgeError = () => block.evaluate(el => {
+          const column = el.closest('.md')!.getBoundingClientRect()
+          const box = el.getBoundingClientRect()
+          return Math.max(Math.abs(box.left - column.left), Math.abs(box.right - column.right))
+        })
+        expect(await edgeError()).toBeLessThanOrEqual(1)
+        if (kind === 'table') {
+          const layout = () => block.locator('table').evaluate(table => ({
+            header: table.querySelector('thead')!.getBoundingClientRect().height,
+            rows: Array.from(table.querySelectorAll('tbody tr'), row => row.getBoundingClientRect().height),
+            gap: table.parentElement!.clientHeight - table.getBoundingClientRect().height
+          }))
+          const before = await layout()
+          await drag(0, 90)
+          const after = await layout()
+          expect(Math.abs(after.gap)).toBeLessThanOrEqual(1)
+          expect(Math.abs(after.header - before.header)).toBeLessThanOrEqual(1)
+          expect(after.rows.every((h, i) => h > before.rows[i] + 2)).toBe(true)
+          expect(await edgeError()).toBeLessThanOrEqual(1)
+          await handle.dblclick()
+          await expect.poll(layout).toEqual(before)
+        }
+        const dy = kind === 'table' ? -96 : 84
+        await drag(-120, dy)
+        await expect(block).toHaveAttribute('data-width')
+        await expect(block).toHaveAttribute('data-height')
+        const resized = await size()
+        expect(resized.width).toBeLessThan(initial.width - 60)
+        if (kind === 'html' || kind === 'svg') {
+          const bar = block.locator('.inline-preview__header')
+          await expect(bar.locator('.inline-preview__format')).toHaveText(kind.toUpperCase())
+          await expect(bar.getByRole('button', { name: '切换到预览' })).toHaveAttribute('aria-pressed', 'true')
+          expect(await bar.evaluate(el => {
+            const buttons = Array.from(el.querySelectorAll('button'), b => b.getBoundingClientRect())
+            return el.scrollWidth <= el.clientWidth && buttons.length === 5 && buttons.every((b, i) =>
+              Math.abs(b.top + b.height / 2 - buttons[0].top - buttons[0].height / 2) < 1 && (!i || b.left >= buttons[i - 1].right))
+          })).toBe(true)
+        }
+        expect((resized.height - initial.height) * Math.sign(dy)).toBeGreaterThan(40)
+
+        if (kind === 'table') {
+          const scroller = block.locator('.md-table-wrap')
+          await scroller.hover()
+          await page.mouse.wheel(180, 160)
+          await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+          await expect.poll(() => scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
+        }
+        if (kind === 'html') {
+          await expect(status).toHaveText('SELECTED:opt-1')
+          await handle.press('ArrowLeft')
+          await expect.poll(async () => (await size()).width).toBeLessThan(resized.width)
+          await handle.press('ArrowDown')
+          await expect.poll(async () => (await size()).height).toBeGreaterThan(resized.height)
+          const keyboardSize = await size()
+          await drag(-48, -40, true)
+          await expect.poll(size).toEqual(keyboardSize)
+        }
+
+        await handle.dblclick()
+        await expect(block).not.toHaveAttribute('data-width')
+        await expect(block).not.toHaveAttribute('data-height')
+        await expect.poll(size).toEqual(initial)
+        expect(await edgeError()).toBeLessThanOrEqual(1)
+        if (kind === 'html') await expect(status).toHaveText('SELECTED:opt-1')
+      })
+    }
+    expect(errors).toEqual([])
+  } finally {
+    historyRows[1] = original
+  }
 })

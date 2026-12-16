@@ -1046,6 +1046,58 @@ test.describe.serial('Work 首页', () => {
     } finally { firstReply.release(); queuedReply.release(); holdChatReply = undefined }
   })
 
+  for (const scenario of ['默认合并发出', '参数不兼容时逐条发出', '键盘切换逐条发出']) test(`队列发送模式：${scenario}`, async () => {
+    const incompatible = scenario === '参数不兼容时逐条发出'
+    const firstReply = gate()
+    holdChatReply = firstReply.promise
+    try {
+      await composer().fill('先整理验收范围')
+      await composer().press('Enter')
+      await expect.poll(() => latest(homeId)?.status).toBe('running')
+      const input = conversationComposer()
+      await expect(input).toBeEmpty()
+      const delivery = conversation().getByRole('button', { name: '发送方式', exact: true })
+      await delivery.click()
+      await page.getByRole('menuitem', { name: /^排到下一轮(?:\s|$)/ }).click()
+      await expect(delivery).toHaveText('排到下一轮')
+      const queue = conversation().getByRole('region', { name: '下一轮消息队列' })
+      const summary = queue.locator('.work-next-turn__summary')
+      const messages = ['列出验收重点', '补上验收步骤']
+      for (const [index, text] of messages.entries()) {
+        if (incompatible && index === 1) {
+          await conversation().getByRole('button', { name: '使用的模型', exact: true }).click()
+          await page.getByRole('menuitem', { name: /work-home-utility/ }).click()
+        }
+        if ((await delivery.textContent())?.trim() !== '排到下一轮') {
+          await delivery.click()
+          await page.getByRole('menuitem', { name: /^排到下一轮(?:\s|$)/ }).click()
+        }
+        await input.fill(text)
+        await input.press('Enter')
+        await expect(input).toBeEmpty()
+      }
+      const merge = queue.getByRole('radio', { name: '合并' })
+      await expect(merge).toBeChecked()
+      await expect(summary).toContainText(incompatible ? '2 条不兼容，将逐条发出' : '2 条将合并发出')
+      if (scenario === '键盘切换逐条发出') {
+        await expect(merge).toBeEnabled()
+        await merge.press('ArrowRight')
+        const separate = queue.getByRole('radio', { name: '逐条' })
+        await expect(separate).toBeChecked()
+        await expect(separate).toBeFocused()
+        await expect(summary).toContainText('2 条将逐条发出')
+      }
+      expect(chats).toHaveLength(1)
+      holdChatReply = undefined
+      firstReply.release()
+      await expect(queue).toHaveCount(0)
+      const sent = chats.slice(1).map(chat => stripOriginalDeliveryGuidance(String(chat.message)))
+      if (scenario === '默认合并发出') expect(sent).toEqual(['1. 列出验收重点\n\n2. 补上验收步骤'])
+      else expect(sent).toEqual(messages)
+      if (incompatible) expect(chats.slice(1).map(chat => chat.model)).toEqual([modelId, utilityModelId])
+    } finally { firstReply.release(); holdChatReply = undefined }
+  })
+
   test('待发摘要和展开正文保留引用名称，编辑后投递仍保留原始引用', async () => {
     const path = 'notes/queue-preview-note.txt', label = path
     const firstReply = gate()

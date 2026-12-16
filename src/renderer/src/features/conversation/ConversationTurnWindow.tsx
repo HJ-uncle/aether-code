@@ -1,4 +1,5 @@
 import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
+import { computePrefetchRange, type PrefetchDirection, type PrefetchViewportRange } from './conversation-history-prefetch'
 import './conversation-turn-window.css'
 
 export const CONVERSATION_WINDOW_THRESHOLD = 50
@@ -100,6 +101,7 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   scrollRef,
   handleRef,
   onNearEdge,
+  onViewportRange,
   onReveal,
   onLayout
 }: {
@@ -110,12 +112,13 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   scrollRef: RefObject<HTMLDivElement | null>
   handleRef?: RefObject<ConversationTurnWindowHandle | null>
   onNearEdge?: (start: number, end: number) => void
+  onViewportRange?: (range: PrefetchViewportRange) => void
   onReveal?: (turnId: string) => void
   onLayout?: (previousRows: readonly ConversationWindowRow[], rows: readonly ConversationWindowRow[]) => void
 }): JSX.Element {
   const virtual = items.length > CONVERSATION_WINDOW_THRESHOLD
   const rootRef = useRef<HTMLDivElement>(null)
-  const [viewport, setViewport] = useState({ top: 0, height: 600, ready: false })
+  const [viewport, setViewport] = useState<{ top: number; height: number; ready: boolean; direction: PrefetchDirection }>({ top: 0, height: 600, ready: false, direction: 'idle' })
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map())
   const [target, setTarget] = useState<{ id: string; top: boolean; token: number; offset: number; onAligned?: () => void } | null>(null)
   const [focused, setFocused] = useState<string | null>(null)
@@ -214,6 +217,21 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
     if (end > start) onNearEdge(start, end)
   }, [virtual, onNearEdge, start, end, viewport.ready])
   useLayoutEffect(() => {
+    if (!onViewportRange || !items.length) return
+    if (!virtual) {
+      onViewportRange({
+        visibleStart: 0,
+        visibleEnd: items.length,
+        prefetchStart: 0,
+        prefetchEnd: items.length,
+        direction: 'idle'
+      })
+      return
+    }
+    if (!viewport.ready) return
+    onViewportRange(computePrefetchRange(rows, viewport.top, viewport.height, viewport.direction))
+  }, [virtual, onViewportRange, items.length, rows, viewport.top, viewport.height, viewport.ready, viewport.direction])
+  useLayoutEffect(() => {
     const root = rootRef.current, parent = scrollRef.current
     if (!root || !parent || !virtual) return
     let frame = 0
@@ -223,7 +241,12 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
       // The root is already displaced by the current scroll offset. Recover its
       // document-space viewport coordinate once, not once for each coordinate.
       const top = pane.top + parent.clientTop - bounds.top
-      setViewport(previous => previous.ready && Math.abs(previous.top - top) < 0.5 && previous.height === parent.clientHeight ? previous : { top, height: parent.clientHeight, ready: true })
+      setViewport(previous => {
+        if (previous.ready && Math.abs(previous.top - top) < 0.5 && previous.height === parent.clientHeight) return previous
+        const delta = previous.ready ? top - previous.top : 0
+        const direction: PrefetchDirection = delta < -1 ? 'up' : delta > 1 ? 'down' : previous.direction
+        return { top, height: parent.clientHeight, ready: true, direction }
+      })
     }
     const schedule = (): void => { if (!frame) frame = requestAnimationFrame(update) }
     const observer = new ResizeObserver(schedule)

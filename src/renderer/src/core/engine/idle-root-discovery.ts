@@ -3,6 +3,28 @@ import { createRecoverySingleFlight, type RecoveryScope } from './chat-recovery-
 
 const terminal = (run: RootRun): boolean => ['succeeded', 'failed', 'cancelled', 'interrupted'].includes(run.status)
 
+/** Resolve the latest known root run for a session, including settled runs when activeRunId is null. */
+export function latestKnownRootRun(
+  sessionId: string,
+  runs: Iterable<RootRun>,
+  activeRunId?: string | null
+): RootRun | undefined {
+  let latest: RootRun | undefined
+  for (const run of runs) {
+    if (run.sessionId !== sessionId) continue
+    if (activeRunId && run.runId === activeRunId) return run
+    if (
+      !latest ||
+      run.createdAt > latest.createdAt ||
+      (run.createdAt === latest.createdAt &&
+        (run.updatedAt > latest.updatedAt || (run.updatedAt === latest.updatedAt && run.version > latest.version)))
+    ) {
+      latest = run
+    }
+  }
+  return latest
+}
+
 /** A task can finish while its session later receives a different server-owned task. */
 export function idleRootChanged(sessionId: string, known: RootRun | undefined, next: RootRun | undefined): boolean {
   if (!next || next.sessionId !== sessionId) return false

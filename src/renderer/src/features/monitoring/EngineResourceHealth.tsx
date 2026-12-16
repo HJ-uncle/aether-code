@@ -3,6 +3,7 @@ import type { EngineSnapshot } from '@shared/ipc'
 import type { EngineDiagnostics } from '@shared/engine-diagnostics'
 import { request } from '@renderer/core/engine/client'
 import { getEngineSource } from '@renderer/core/engine/source'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { Icon } from '@renderer/ui/icons'
 import { DismissButton } from '@renderer/ui/InlineNotice'
 import { getWorkbenchVisible, onWorkbenchVisibility } from '@renderer/core/platform/workbench-visibility'
@@ -227,13 +228,14 @@ export function EngineResourceHealth({ snapshot, refreshRef, onBusy, onHeartbeat
       <Metric label="内存 · 工作集 RSS" value={available ? formatResourceBytes(resources.memory.rssBytes) : unavailable} peak={peak(values('rssBytes'), formatResourceBytes)} detail={available ? `私有 ${formatResourceBytes(resources.memory.privateBytes)}` : '工作集驻留内存'} values={values('rssBytes')} className="engine-sparkline--memory" pending={pending} />
       <Metric label="进程读取 I/O" value={read} peak={peak(values('readBytesPerSecond'), formatResourceRate)} detail={available ? `累计 ${formatResourceBytes(resources.io.readBytes)}` : '进程读取速率'} values={values('readBytesPerSecond')} className="engine-sparkline--read" pending={pending} />
       <Metric label="进程写入 I/O" value={write} peak={peak(values('writeBytesPerSecond'), formatResourceRate)} detail={available ? `累计 ${formatResourceBytes(resources.io.writeBytes)}` : '进程写入速率'} values={values('writeBytesPerSecond')} className="engine-sparkline--write" pending={pending} />
-      <Metric label="事件循环利用率" value={loop} peak={loopIssue && loopValue === undefined ? '未取得样本' : peak(loopValues, formatResourcePercent)} detail={loopIssue?.message || '引擎自身的事件循环，读取引擎缓存样本'} values={loopValues} fixedMax={100} className="engine-sparkline--loop" pending={pending && loopValue === undefined} />
+      <Metric label="事件循环利用率" value={loop} peak={loopIssue && loopValue === undefined ? '未取得样本' : peak(loopValues, formatResourcePercent)} detail={loopIssue ? loopIssue.unsupported ? loopIssue.message : '暂时无法读取事件循环指标。' : '引擎自身的事件循环，读取引擎缓存样本'} values={loopValues} fixedMax={100} className="engine-sparkline--loop" pending={pending && loopValue === undefined} />
       <Metric label="心跳延迟" value={latencyValue} peak={peak(probes.map(probe => probe.latencyMs), value => `${Math.round(value)} ms`)} detail={health ? `${heartbeat.label} · 桌面活动流 ${health.activeStreams}` : '引擎心跳探测延迟'} values={probes.map(probe => probe.latencyMs)} className="engine-sparkline--heartbeat" pending={pending} />
     </div>
     <p className="engine-resource__scope">{pending ? '正在读取首份样本…' : `趋势窗口固定 ${MONITOR_HISTORY_LIMIT} 次采样（约 ${Math.round(MONITOR_HISTORY_LIMIT * 5 / 60)} 分钟），已有 ${history.length} 次，线条始终从 0 起步、向左生长`} · 页面可见时每 5 秒更新，离开后停止 · 柱高 = 延迟，红色 = 探测失败 · CPU 与事件循环利用率以单逻辑核 100% 为满刻度，其余指标按窗口峰值缩放。</p>
 
-    {resources?.reason ? <p className="engine-resource__message"><Icon name="info" size={14} />{resources.reason}</p> : null}
-    {currentError ? <div className="engine-resource__message engine-resource__message--error" role="alert"><Icon name="alert-circle" size={14} /><span>{currentError}</span><div className="ui-inline-notice__actions"><button type="button" className="btn btn--sm" disabled={busy} onClick={() => void collect.current()}>重试</button><DismissButton onDismiss={() => setError(null)} /></div></div> : null}
+    {loopIssue && !loopIssue.unsupported ? <div className="engine-resource__message"><ErrorText message={loopIssue.message} fallback="暂时无法读取事件循环指标。" /></div> : null}
+    {resources?.reason ? <div className="engine-resource__message"><Icon name="info" size={14} /><ErrorText message={resources.reason} fallback="暂时无法读取引擎资源。" /></div> : null}
+    {currentError ? <div className="engine-resource__message engine-resource__message--error" role="alert"><Icon name="alert-circle" size={14} /><ErrorText message={currentError} fallback="无法读取引擎资源，请重试。" /><div className="ui-inline-notice__actions"><button type="button" className="btn btn--sm" disabled={busy} onClick={() => void collect.current()}>重试</button><DismissButton onDismiss={() => setError(null)} /></div></div> : null}
 
     <div className="engine-resource__grid">
       <EngineProcessTable processTree={resources?.processTree} collecting={collecting} />
@@ -255,9 +257,9 @@ export function EngineResourceHealth({ snapshot, refreshRef, onBusy, onHeartbeat
                 <p className="engine-resource__storage-note">空闲页已包含在数据库文件内，不与文件总量重复相加；可复用不表示已归还磁盘空间。</p>
                 {storage.sqlite.maintenance ? <p className="engine-resource__storage-note">历史维护收据：待提交 {storage.sqlite.maintenance.pending.toLocaleString('zh-CN')} · 已提交 {storage.sqlite.maintenance.committed.toLocaleString('zh-CN')} · 已失效 {storage.sqlite.maintenance.invalidated.toLocaleString('zh-CN')}{storage.sqlite.maintenance.other ? ` · 其他 ${storage.sqlite.maintenance.other.toLocaleString('zh-CN')}` : ''}</p> : null}
                 {storage.sqlite.objects.length > 0 ? <div className="engine-resource__sqlite-table-wrap" data-scroll-axis="x"><table className="engine-resource__sqlite-table"><caption>表与索引占用最多的 {storage.sqlite.objects.length} 项</caption><thead><tr><th scope="col">对象</th><th scope="col">类型</th><th scope="col">分配页占用</th></tr></thead><tbody>{storage.sqlite.objects.map(object => <tr key={`${object.kind}:${object.name}`}><th scope="row" title={`${object.name} · 所属表 ${object.tableName}`}>{object.name}</th><td>{object.kind === 'index' ? '索引' : '表'}</td><td>{formatResourceBytes(object.bytes)}</td></tr>)}</tbody></table></div> : null}
-              </> : <p className="engine-resource__storage-note">{storage.sqlite?.reason || '当前版本尚未提供 SQLite 内部统计，文件用量仍可使用。'}</p>}
+              </> : <div className="engine-resource__storage-note">{storage.sqlite?.reason ? <ErrorText message={storage.sqlite.reason} fallback="暂时无法读取 SQLite 内部统计，文件用量仍可使用。" /> : '当前版本尚未提供 SQLite 内部统计，文件用量仍可使用。'}</div>}
             </details>
-          </> : <p className="engine-resource__storage-note">{storage?.reason || (collecting ? '正在统计数据用量…' : '尚无存储样本。')}</p>}
+          </> : <div className="engine-resource__storage-note">{storage?.reason ? <ErrorText message={storage.reason} fallback="暂时无法统计数据用量。" /> : collecting ? '正在统计数据用量…' : '尚无存储样本。'}</div>}
         </div>
       </section>
     </div>

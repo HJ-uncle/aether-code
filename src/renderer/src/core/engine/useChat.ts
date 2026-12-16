@@ -50,7 +50,7 @@ import {
 import { patchSessionMeta } from '@renderer/features/history/session-meta'
 import type { MemoryScope } from './memory'
 import { ARCHIVE_PAGE_SIZE, loadArchiveWindow, archiveDisplayHistory, type ArchiveWindow, type ArchivePageAction, type ArchivePageInfo } from './archive-pages'
-import { createIdleRootDiscovery } from './idle-root-discovery'
+import { createIdleRootDiscovery, latestKnownRootRun } from './idle-root-discovery'
 import { createHistoryMutationGuard } from './history-mutation'
 import { mergeDisplayHistory, type DisplayHistoryCache, type DisplayHistoryCompleteness, type DisplayHistoryTurn } from './display-history'
 import { DisplayHistoryUnsupportedError, loadCompleteDisplayHistory } from './complete-display-history'
@@ -117,6 +117,7 @@ export interface ChatMessage {
   interactions?: PendingInteraction[]
   id: string
   role: 'user' | 'assistant'
+  capacityRetry?: 1 | 2 | 3
   rootFollowup?: RootFollowupMessage
   content: string
   thinking: string
@@ -555,6 +556,8 @@ export function useChat(options: {
   const displayHistoryRef = useRef<DisplayHistoryCache | null>(null)
   const displayLiveTurnIdsRef = useRef(new Set<string>())
   const displayReadQueueRef = useRef(new DisplayHistoryReadScheduler())
+  const displayForegroundCountRef = useRef(0)
+  const displayForegroundEpochRef = useRef(0)
   const [displayHistoryLoading, setDisplayHistoryLoading] = useState(false)
   const [displayHistoryError, setDisplayHistoryError] = useState<string | null>(null)
   const [displayRefreshVersion, setDisplayRefreshVersionState] = useState(0)
@@ -568,6 +571,8 @@ export function useChat(options: {
     displayHistoryRef.current = null
     displayLiveTurnIdsRef.current.clear()
     displayReadQueueRef.current.reset()
+    displayForegroundEpochRef.current += 1
+    displayForegroundCountRef.current = 0
     displayUnsupportedRef.current = false
     setDisplayHistory(null)
     setDisplayHistoryLoading(false)
@@ -805,7 +810,7 @@ export function useChat(options: {
     ) return
     const storageKey = getEngineStorageKey()
     const existing = sessionViewCache.peek(source, storageKey, sessionId)
-    const activeRun = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
+    const latestRun = latestKnownRootRun(sessionId, rootRunsRef.current.values(), activeRunIdRef.current)
     const displaySnapshot = displayHistoryRef.current?.sessionId === sessionId ? displayHistoryRef.current : null
     sessionViewCache.put({
       engineSource: source,
@@ -834,7 +839,7 @@ export function useChat(options: {
       consumedEventId: consumedEventIdRef.current,
       recoveryNotice: recoveryNoticeRef.current,
       streaming: streamingRef.current,
-      versionFingerprint: buildVersionFingerprint(activeRun, consumedEventIdRef.current),
+      versionFingerprint: buildVersionFingerprint(latestRun, consumedEventIdRef.current),
       stale: viewStaleRef.current,
       archived: existing?.archived ?? false,
       capturedAt: Date.now()
@@ -919,6 +924,8 @@ export function useChat(options: {
     answeringRef.current.clear()
     approvalRefreshRef.current = null
     displayReadQueueRef.current.reset()
+    displayForegroundEpochRef.current += 1
+    displayForegroundCountRef.current = 0
     archiveLoadingRef.current = null
     if (opts?.archived !== undefined) cached.archived = opts.archived
     if (opts?.activity && !fingerprintMatchesActivity(cached.versionFingerprint, opts.activity)) cached.stale = true
@@ -1096,7 +1103,7 @@ export function useChat(options: {
           const result = await engine.request<{ run?: unknown }>({ method: 'GET', path: '/chat/status', query: { sessionId } })
           return result.ok ? normalizeRootRun(result.data?.run) : undefined
         },
-        known: () => activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined,
+        known: () => latestKnownRootRun(sessionId, rootRunsRef.current.values(), activeRunIdRef.current),
         refresh: () => recoverRef.current(sessionId)
       }).catch(() => {})
     }
@@ -1605,7 +1612,7 @@ export function useChat(options: {
     const current = (): boolean => scopeIsCurrent(scope) && !historyMutationGuard.blocked(scope)
     const read = async (scheduledCurrent: () => boolean): Promise<boolean> => {
       const valid = (): boolean => current() && scheduledCurrent()
-      setDisplayHistoryError(null)
+      if (valid() && !background) setDisplayHistoryError(null)
       try {
         const previous = displayHistoryRef.current
         const loaded = await loadCompleteDisplayHistory({ sessionId, previous, userMessageId, complete,
@@ -1630,20 +1637,31 @@ export function useChat(options: {
         }
         displayHistoryRef.current = cache
         setDisplayHistory(cache)
-        if (missingAnchor) setDisplayHistoryError('这轮对话已被删除或回退，已刷新对话列表')
+        if (missingAnchor && !background) setDisplayHistoryError('这轮对话已被删除或回退，已刷新对话列表')
         return !missingAnchor && (!userMessageId || cache.bodies.has(userMessageId))
       } catch (cause) {
         if (valid()) {
-          displayUnsupportedRef.current = cause instanceof DisplayHistoryUnsupportedError
-          setDisplayHistoryError(cause instanceof Error ? cause.message : '加载完整对话失败，请重试')
+          const unsupported = cause instanceof DisplayHistoryUnsupportedError
+          displayUnsupportedRef.current = unsupported
+          // Background viewport prefetches report retryable failures locally on
+          // the affected row instead of interrupting reading with a top banner.
+          if (!background || unsupported) {
+            setDisplayHistoryError(cause instanceof Error ? cause.message : '加载完整对话失败，请重试')
+          }
         }
         return false
       }
     }
     if (background) return displayReadQueueRef.current.request(read, true)
+    const epoch = displayForegroundEpochRef.current
+    displayForegroundCountRef.current += 1
     setDisplayHistoryLoading(true)
     const result = displayReadQueueRef.current.request(read)
-    return result.finally(() => setDisplayHistoryLoading(false))
+    return result.finally(() => {
+      if (epoch !== displayForegroundEpochRef.current) return
+      displayForegroundCountRef.current = Math.max(0, displayForegroundCountRef.current - 1)
+      if (displayForegroundCountRef.current === 0) setDisplayHistoryLoading(false)
+    })
   }, [commandOwner, renderSource, recoveryScope, scopeIsCurrent, historyMutationGuard])
   let latestUserId: string | undefined
   for (let index = messages.length - 1; index >= 0; index--) {
@@ -1914,7 +1932,7 @@ export function useChat(options: {
     const stillCurrent = (): boolean =>
       scopeIsCurrent(scope) && !activeStreamRef.current && !historyMutationGuard.blocked(scope) && !stoppingRef.current
     if (!stillCurrent()) return false
-    const currentRun = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
+    const currentRun = latestKnownRootRun(sessionId, rootRunsRef.current.values(), activeRunIdRef.current)
     const fingerprint = buildVersionFingerprint(currentRun, consumedEventIdRef.current)
     if (activity && !fingerprintMatchesActivity(fingerprint, activity)) {
       viewStaleRef.current = true

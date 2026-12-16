@@ -1,6 +1,7 @@
 import type { CommandJobSnapshot } from '@shared/command-job'
 import type { EngineTodo } from '@shared/ipc'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { AttachmentUploadQueue, type PendingUpload } from './attachment-upload-queue'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import { parseGeneratedSessionTitle, sessionTaskTitle, SESSION_TITLE_SYSTEM_PROMPT, sessionTitlePrompt } from './task-title'
 import { utilityChat } from '@renderer/core/engine/utility-chat'
@@ -66,7 +67,7 @@ import { forgetSubagentPanelMemory } from '../collaboration/SubagentsPanel'
 import { forgetConversationViewCache } from '../conversation/ConversationView'
 import { patchSessionMeta, removeSessionMeta } from '../history/session-meta'
 import { removePendingSession } from '../history/pending-sessions'
-import { allowRoot, bindSessionWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat, unbindSessionWorkspace } from '@renderer/core/workspace/fs-client'
+import { allowRoot, bindSessionWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat, unbindSessionWorkspace, waitForSessionBinding } from '@renderer/core/workspace/fs-client'
 import { createPastedTextFile, isSupportedFile } from '@renderer/features/conversation/shared/useAttachments'
 import { editableHistoryDraft, mentionToken, type Mention } from '@renderer/features/conversation/shared/mention-context'
 import { buildConversationLink } from '@shared/conversation-link'
@@ -374,9 +375,10 @@ async function persistScratchAttachment(
   fileName: string,
   type: string,
   data: Uint8Array,
-  binding?: { expectedRoot: string; bindingEpoch?: string }
+  binding?: { expectedRoot: string; bindingEpoch?: string },
+  relativePath = scratchAttachmentPath(fileName)
 ): Promise<{ path: string; relativePath: string; size: number }> {
-  const relativePath = scratchAttachmentPath(fileName)
+
   const bindingFields = binding
     ? { expectedRoot: binding.expectedRoot, ...(binding.bindingEpoch ? { bindingEpoch: binding.bindingEpoch } : {}) }
     : {}
@@ -566,7 +568,19 @@ export function useSessionController() {
   }
   const [loaded, setLoaded] = useState<{ source: string; epoch: number; id: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [uploadCount, setUploadCount] = useState(0)
+  const uploads = useMemo(() => new AttachmentUploadQueue(), [source, epoch])
+  const allUploads = useSyncExternalStore(uploads.subscribe, uploads.read)
+  const pendingUploads = useMemo(() => allUploads.filter(item => item.sessionId === securitySessionId), [allUploads, securitySessionId])
+  useEffect(() => () => uploads.retain(() => false), [uploads])
+  useEffect(() => {
+    uploads.retain(id => id === state.homeSessionId || state.tasks.some(task => task.id === id && !task.archived))
+  }, [uploads, state.tasks, state.homeSessionId])
+  const hasPendingUpload = useCallback((id: string | null) => {
+    const session = id ?? getSessionState(source).homeSessionId
+    return uploads.read().some(item => item.sessionId === session)
+  }, [source, uploads])
+  const [otherUploads, setUploadCount] = useState(0)
+  const uploadCount = otherUploads + pendingUploads.filter(item => item.status !== 'failed').length
   const uploadCountRef = useRef(0)
   const imageBaseRevision = useRef(0)
   const imageBaseSelectionRef = useRef<{ view: typeof selectedView; revision: number } | null>(null)
@@ -1636,7 +1650,7 @@ export function useSessionController() {
         setError('正在切换工作区，请稍后开始任务。')
         return
       }
-      if (uploadCountRef.current) {
+      if (uploadCountRef.current || (text !== undefined && hasPendingUpload(null))) {
         setError('附件仍在上传，请完成后再新建任务。')
         return
       }
@@ -1727,7 +1741,7 @@ export function useSessionController() {
         latest.homeImageModelChoice !== current.homeImageModelChoice || latest.homeDirectMediaChoice !== current.homeDirectMediaChoice || latest.homeAgentId !== current.homeAgentId ||
         current.homeSessionId && latest.homeSessionId !== current.homeSessionId ||
         latest.homeAttachments !== current.homeAttachments || latest.homeSources !== current.homeSources ||
-        latest.homeResources !== current.homeResources || uploadCountRef.current || getSessionDraft(source, null) !== originalDraft ||
+        latest.homeResources !== current.homeResources || uploadCountRef.current || hasPendingUpload(null) || getSessionDraft(source, null) !== originalDraft ||
         mediaModelRevision.current !== modelRevision || mediaSelectionsRef.current.get(homeMediaScope) !== selectedHomeMedia)) {
         throw new Error('首页草稿、模型或工作区已变化，消息尚未发送。')
       }
@@ -1803,7 +1817,7 @@ export function useSessionController() {
       throw new Error('草稿包含当前项目的素材，请先移除后再切换工作区。')
     if (deletingTaskKeysRef.current.has(`${source}\0${id}`) || forkingRef.current || messageActionRef.current?.taskId === id) throw new Error('会话正在处理，请稍后切换工作区。')
     if (activeId === id) {
-      if (!restored || !isHistoryReady(id) || hasSessionWork(id) || restartPending || pending.length || uploadCountRef.current || stoppingTaskIdsRef.current.has(id))
+      if (!restored || !isHistoryReady(id) || hasSessionWork(id) || restartPending || pending.length || uploadCountRef.current || hasPendingUpload(id) || stoppingTaskIdsRef.current.has(id))
         throw new Error('请等待当前会话的执行、审批、上传或历史处理完成后再切换工作区。')
       if (workspaceSendRef.current.has(JSON.stringify([source, epoch, id])) || pendingStart.current?.source === source && pendingStart.current.id === id)
         throw new Error('消息正在准备发送，请完成后再切换工作区。')
@@ -2314,6 +2328,7 @@ export function useSessionController() {
   const send = useCallback(
     async (text?: string, mentions: Mention[] = []): Promise<void> => {
       flushSessionDrafts(source)
+      if (hasPendingUpload(activeId)) { setError('请先完成上传或移除未就绪的附件。'); return }
       if (workspaceSelectionRef.current?.epoch === epoch) { setError('正在切换工作区，请稍后发送。'); return }
       const currentTaskSending = activeTask ? hasSessionWork(activeTask.id) : false
       if (!engineReady || streaming || restartPending || currentTaskSending || pending.length || uploadCountRef.current || messageActionRef.current?.taskId === activeId) return
@@ -2832,7 +2847,7 @@ export function useSessionController() {
       const task = activeId ? latest.tasks.find(item => item.id === activeId) : null
       if (latest.activeTaskId !== activeId || activeId && !task || (task ? task.workspacePath : latest.homeWorkspacePath) !== originalRoot
         || (!activeId && latest.homeSessionId !== originalSession)) throw new Error('当前工作区已变化，请重新选择。')
-      if (uploadCountRef.current) throw new Error('附件正在上传，工作目录保持不变。')
+      if (uploadCountRef.current || (!workspaceSelectionRef.current && hasPendingUpload(activeId))) throw new Error('请先完成上传或移除未就绪的附件。')
       const latestDraftHasWorkspaceReferences = Boolean(
         // Draft attachments/sources now live in the engine's global per-session scratch workspace.
         // Only explicit project file/dir/code mentions lock workspace switching.
@@ -2990,18 +3005,27 @@ export function useSessionController() {
   }, [epoch, source, activeId, selectedView, workspaceSelectionReason, selectWorkspace])
 
   const storeFiles = useCallback(
-    async (files: File[], referenceOnly = false, imageEdit?: { replacePath?: string; sourceImage?: ChatAttachment['sourceImage']; sourceAttachment?: ChatAttachment['sourceAttachment']; role?: 'base'; assertCurrent: () => void }): Promise<ChatAttachment[]> => {
+    async (files: File[], referenceOnly = false, imageEdit?: { replacePath?: string; sourceImage?: ChatAttachment['sourceImage']; sourceAttachment?: ChatAttachment['sourceAttachment']; role?: 'base'; assertCurrent: () => void }, queued?: PendingUpload, uploading?: () => void): Promise<ChatAttachment[]> => {
       if (!files.length) return []
       const selectingBase = imageEdit?.role === 'base'
       if (selectingBase && (!activeId || files.length !== 1 || referenceOnly || !isImageReferenceMime(files[0].type) || !files[0].size))
         throw new Error(INVALID_IMAGE_EDIT_BASE)
       imageEdit?.assertCurrent()
       assertEngineSource(epoch)
-      if (workspaceSelectionRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后添加附件。')
-      setError(null)
+      if (queued) {
+        const deadline = Date.now() + 3000
+        while ((workspaceSelectionRef.current?.epoch === epoch && workspaceSelectionRef.current.activeId === activeId) ||
+          (workspaceRebindRef.current?.epoch === epoch && workspaceRebindRef.current.id === activeId)) {
+          queued.signal.throwIfAborted()
+          if (Date.now() >= deadline) throw new Error('WORKSPACE_LEASE_BUSY')
+          await new Promise(resolve => setTimeout(resolve, 30))
+        }
+        assertEngineSource(epoch)
+      } else if (workspaceSelectionRef.current?.epoch === epoch) throw new Error('正在切换工作区，请稍后添加附件。')
+      if (!queued) setError(null)
       const taskId = activeId
       const initial = getSessionState(source)
-      if (initial.activeTaskId !== taskId) throw new Error('任务已切换，请在当前任务中重新添加附件')
+      if (!queued && initial.activeTaskId !== taskId) throw new Error('任务已切换，请在当前任务中重新添加附件')
       const task = taskId ? initial.tasks.find(item => item.id === taskId) : null
       if (taskId && !task) throw new Error('附件所属任务已不可用，请返回任务后重试')
       const remote = isRemoteEngine()
@@ -3014,8 +3038,19 @@ export function useSessionController() {
         const homeSessionId = sessionId
         updateSessionState(source, (previous) => ({ ...previous, homeSessionId }))
       }
+      const checkOwner = (): void => {
+        if (!queued) return
+        queued.signal.throwIfAborted()
+        assertEngineSource(epoch)
+        const latest = getSessionState(source)
+        const owner = latest.tasks.find(item => item.id === queued.sessionId)
+        if (sessionId !== queued.sessionId || root !== queued.root || (taskId
+          ? !owner || owner.archived || owner.workspacePath !== root
+          : latest.homeSessionId !== sessionId || latest.homeWorkspacePath !== root)) throw new Error('WORKSPACE_BINDING_CHANGED')
+      }
+      checkOwner()
       const uploaded: ChatAttachment[] = []
-      if (!selectingBase) {
+      if (!selectingBase && !queued) {
         uploadCountRef.current += 1
         setUploadCount((count) => count + 1)
       }
@@ -3023,8 +3058,24 @@ export function useSessionController() {
         if (!remote && root) await allowRoot(root)
         // Remote upload resolves a session binding, not the renderer's hint.
         // Establish an explicitly chosen project before any bytes are written.
-        if (remote && root) await bindSessionWorkspace(sessionId, root)
+        checkOwner()
+        if (queued) await waitForSessionBinding(sessionId)
+        checkOwner()
+        if (remote && root && !queued?.binding) await bindSessionWorkspace(sessionId, root)
+        checkOwner()
         const uploadBinding = remote ? await sessionWorkspaceContext(sessionId, root) : undefined
+        if (queued) {
+          let target = uploadBinding
+          if (!remote) {
+            const current = await request<{ workspaceRoot: string; bindingEpoch: string }>({ method: 'GET', path: '/workspace/current', query: { sessionId } })
+            if (current.ok && current.data?.workspaceRoot && current.data.bindingEpoch) {
+              target = { sessionId, root: current.data.workspaceRoot, epoch: current.data.bindingEpoch }
+            } else if (current.code !== 404) throw new Error(current.message || 'WORKSPACE_BINDING_CHANGED')
+          }
+          if (queued.binding && (queued.binding.expectedRoot !== target?.root || queued.binding.bindingEpoch !== target?.epoch)) throw new Error('WORKSPACE_BINDING_CHANGED')
+          if (target) queued.binding = { expectedRoot: target.root, bindingEpoch: target.epoch }
+          checkOwner()
+        }
         if (remote && !uploadBinding?.epoch) throw new Error('远端引擎未提供工作区绑定版本，请升级远端引擎后重试')
         for (const file of files) {
           if (!isSupportedFile(file)) throw new Error(`「${file.name}」的格式暂不支持`)
@@ -3036,7 +3087,11 @@ export function useSessionController() {
           const sha256 = selectingBase ? await attachmentSha256(bytes) : undefined
           assertEngineSource(epoch)
           imageEdit?.assertCurrent()
+          checkOwner()
+          uploading?.()
           const requestId = crypto.randomUUID()
+          const cancel = (): void => { if (remote) void cancelAttachmentUpload(requestId).catch(() => undefined) }
+          queued?.signal.addEventListener('abort', cancel, { once: true })
           let timer: ReturnType<typeof setTimeout> | undefined
           const timeout = new Promise<never>((_, reject) => {
             timer = setTimeout(() => {
@@ -3054,13 +3109,17 @@ export function useSessionController() {
                   type: file.type || 'application/octet-stream',
                   data
                 })
-              : persistScratchAttachment(sessionId, file.name, file.type, data),
+              : persistScratchAttachment(sessionId, file.name, file.type, data, queued?.binding, queued?.path),
             timeout
-          ]).finally(() => clearTimeout(timer))
+          ]).finally(() => {
+            clearTimeout(timer)
+            queued?.signal.removeEventListener('abort', cancel)
+          })
+          checkOwner()
           assertEngineSource(epoch)
           imageEdit?.assertCurrent()
           if (selectingBase && result.size !== data.byteLength) throw new Error(INVALID_IMAGE_EDIT_BASE)
-          const attachmentId = crypto.randomUUID()
+          const attachmentId = queued?.id ?? crypto.randomUUID()
           const base = sha256 === undefined ? undefined : { attachmentId, sha256 }
           const attachment: ChatAttachment = {
             attachmentId,
@@ -3114,10 +3173,10 @@ export function useSessionController() {
         }
         return uploaded
       } catch (cause) {
-        if (!selectingBase && !referenceOnly && epoch === getEngineSource() && [taskId, sessionId].includes(getSessionState(source).activeTaskId)) setError(messageOf(cause))
+        if (!queued && !selectingBase && !referenceOnly && epoch === getEngineSource() && [taskId, sessionId].includes(getSessionState(source).activeTaskId)) setError(messageOf(cause))
         throw cause
       } finally {
-        if (!selectingBase) {
+        if (!selectingBase && !queued) {
           uploadCountRef.current -= 1
           setUploadCount((count) => count - 1)
         }
@@ -3126,11 +3185,19 @@ export function useSessionController() {
     [activeId, epoch, source]
   )
 
+  const runUpload = useCallback((item: PendingUpload, uploading: () => void) =>
+    storeFiles([item.file], false, undefined, item, uploading), [storeFiles])
   const addFiles = useCallback(async (files: File[]): Promise<void> => {
-    try { await storeFiles(files) } catch (cause) {
-      if (epoch === getEngineSource() && getSessionState(source).activeTaskId === activeId) setError(messageOf(cause))
-    }
-  }, [storeFiles, epoch, source, activeId])
+    const initial = getSessionState(source)
+    if (!files.length || epoch !== getEngineSource() || initial.activeTaskId !== activeId) return
+    const task = initial.tasks.find(item => item.id === activeId)
+    if (activeId && (!task || task.archived)) return
+    const sessionId = activeId ?? initial.homeSessionId ?? 'work-home-' + crypto.randomUUID()
+    if (!activeId && !initial.homeSessionId) updateSessionState(source, previous => ({ ...previous, homeSessionId: sessionId }))
+    setError(null)
+    const root = task ? task.workspacePath : initial.homeWorkspacePath
+    await Promise.all(files.map(file => uploads.add(sessionId, root, file, scratchAttachmentPath(file.name), runUpload)))
+  }, [uploads, runUpload, epoch, source, activeId])
 
   const addImage = useCallback(async (file: File, replacePath?: string, sourceImage?: ChatAttachment['sourceImage'], sourceAttachment?: ChatAttachment['sourceAttachment']): Promise<void> => {
     const assertCurrent = (): void => {
@@ -3596,6 +3663,9 @@ export function useSessionController() {
     displayHistoryError: restored ? chat.displayHistoryError : null,
     displayHistoryCompleteness: restored ? chat.displayHistoryCompleteness : null,
     loadDisplayTurn,
+    pendingUploads,
+    retryUpload: (id: string) => { if (pendingUploads.some(item => item.id === id)) void uploads.retry(id, runUpload) },
+    removeUpload: uploads.remove,
     uploading: uploadCount > 0,
     imageEditBasePending: imageBaseSelection === selectedView,
     error: error ?? (activeId ? chat.historyError : null),

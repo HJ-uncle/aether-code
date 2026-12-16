@@ -1,3 +1,4 @@
+import { sanitizeDiagnostic } from '../../core/errors/issue-diagnostics'
 import type { RootRun } from '@shared/root-run'
 
 export type SessionErrorContext = Pick<RootRun, 'status' | 'runId' | 'error' | 'stopReason'>
@@ -49,7 +50,7 @@ function modelResponseIssue(raw: string, state: Record<string, unknown> | undefi
   return undefined
 }
 
-function knownReason(raw: string, state: Record<string, unknown> | undefined): string | undefined {
+function knownReason(raw: string, state: Record<string, unknown> | undefined, original?: string): string | undefined {
   // Structured terminal state is authoritative.  Do not let a successful
   // result that quotes an old error code become a new error card.
   const structured = `${textField(state?.errorCode) ?? ''} ${textField(state?.stopReason) ?? ''}`.trim()
@@ -70,6 +71,16 @@ function knownReason(raw: string, state: Record<string, unknown> | undefined): s
   if (haystack.includes('step_limit') || haystack.includes('steps limit')) return '任务达到最大执行步骤，已停止继续运行。请拆分任务后重试。'
   if (haystack.includes('usage_limit') || haystack.includes('rate limit')) return '模型服务达到用量或速率限制，请稍后重试。'
   if (haystack.includes('authorization') || haystack.includes('needs approval')) return '任务正在等待授权，完成授权后可继续执行。'
+  // Generic provider failures may carry the specific cause only in the original diagnostic.
+  if (!state || status === 'failed' || status === 'interrupted') {
+    if (state?.errorCode === 'CAPACITY_RETRIES_EXHAUSTED') {
+      return '当前模型服务容量不足，已自动重试 3 次，请稍后重试或切换模型。'
+    }
+    const capacity = /\b(?:capacity_exceeded|model capacity is unavailable)\b/i
+    if (capacity.test(haystack) || (state && (capacity.test(original ?? '') || capacity.test(raw)))) {
+      return '当前模型服务容量不足，请稍后重试或切换其他模型。'
+    }
+  }
   // HTTP/SSE envelopes are provider diagnostics, not a user-facing answer.
   // A successful or pending structured state must not be reclassified from a
   // quoted transport error in its text; known structured reasons take priority.
@@ -135,8 +146,10 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
     ? inspectionNotice(original ?? raw, code) ?? inspectionNotice(raw, code) : undefined
   const reason = refusal?.summary ?? (issue === 'output-limit' ? '模型本轮输出达到上限，已保留现有内容。可调整思考或输出设置后重试。'
     : issue === 'incomplete-response' ? '模型响应提前结束，未返回完整结果。'
-      : knownReason(raw, state))
-  const explicit = humanSummary(raw)
+      : knownReason(raw, state, original))
+  const candidate = humanSummary(raw)
+  // Unknown provider text belongs in diagnostics, not in the recovery row.
+  const explicit = candidate && /^[\p{Script=Han}\d\s，。、；：！？（）「」“”]+$/u.test(candidate) && /\p{Script=Han}/u.test(candidate) ? candidate : undefined
   const title = status === 'cancelled' ? '任务已取消' : status === 'blocked' || status === 'waiting' ? '任务需要处理'
     : issue === 'output-limit' ? '模型输出达到上限' : issue === 'incomplete-response' ? '模型响应未完成'
       : status === 'interrupted' ? '任务已中断' : status === 'failed' ? '任务执行失败'
@@ -154,5 +167,5 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
   // create a second run and can duplicate side effects, so those surfaces only
   // expose diagnostics (the pending card owns its real response action).
   const retryable = !refusal && status !== 'waiting' && status !== 'blocked'
-  return { title, summary, detail, retryable, status, runId, code }
+  return { title, summary, detail: sanitizeDiagnostic(detail), retryable, status, runId, code }
 }

@@ -53,7 +53,7 @@ export function TaskActions({
     ...(onSelectConversation
       ? [{
           id: 'select-conversation',
-          label: conversationSelected ? '退出选择对话' : '选择对话',
+          label: conversationSelected ? '退出选择对话' : '复制/导出对话',
           separatorBefore: !onFindInConversation,
           onSelect: onSelectConversation,
           disabled: conversationDisabled

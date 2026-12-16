@@ -48,6 +48,13 @@ export interface SessionWorkspaceContext {
  */
 const sessionBindingRequests = new Map<string, Promise<SessionWorkspaceContext>>()
 
+/** Join existing bind/rebind/unbind operations without creating a binding for a draft. */
+export async function waitForSessionBinding(sessionId: string): Promise<void> {
+  const prefix = JSON.stringify([getEngineSource(), getExpectedEngine(), sessionId]).slice(0, -1) + ','
+  const pending = Array.from(sessionBindingRequests).filter(([key]) => key.startsWith(prefix))
+  if (pending.length) await Promise.all(pending.map(([, operation]) => operation))
+}
+
 /**
  * Resolve the workspace owned by a Work session. A newly admitted local Work
  * run starts with a private scratch directory in the engine. The task root is

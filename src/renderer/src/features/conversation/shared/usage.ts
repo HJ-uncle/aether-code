@@ -151,8 +151,8 @@ const DETAIL_ROWS: ReadonlyArray<{
   { key: 'mcpToolsTokens', label: 'MCP 工具说明', group: 'input', child: true },
   { key: 'skillTokens', label: '技能 Prompt', group: 'input', child: true },
   { key: 'ragTokens', label: '知识库 RAG', group: 'input', child: true },
-  { key: 'cacheMissTokens', label: '缓存未命中', group: 'input', child: true },
   { key: 'cacheHitTokens', label: '缓存命中', group: 'cache', child: true },
+  { key: 'cacheMissTokens', label: '缓存未命中', group: 'input', child: true },
   { key: 'completionTokens', label: '输出 Completion', group: 'output' },
   { key: 'reasoningTokens', label: '其中推理', group: 'output', child: true }
 ]

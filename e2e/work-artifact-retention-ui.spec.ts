@@ -266,15 +266,13 @@ test.describe.serial('Work 成果保留', () => {
     }
   })
 
-  test('会话顶栏可以收起和重新打开成果，保留更多工作区入口', async () => {
+  test('会话顶栏不单列成果，有待确认改动时仍可从更多工作区打开成果', async () => {
     const heading = work().locator('.work-task-heading__actions')
     const entry = heading.getByRole('button', { name: /^成果/ })
-    const badge = entry.locator('.work-task-heading__artifact-count')
-    await expect(heading.getByRole('button', { name: '更多工作区' })).toBeVisible()
-    await expect(entry).toHaveAttribute('aria-expanded', 'true')
-    await expect(badge).toHaveCount(0)
-    await entry.click()
-    await expect(entry).toHaveAttribute('aria-expanded', 'false')
+    const more = heading.getByRole('button', { name: '更多工作区' })
+    await expect(more).toBeVisible()
+    await expect(entry).toHaveCount(0)
+    await work().getByRole('button', { name: '收起工作区', exact: true }).click()
     await expect(workspace()).toBeHidden()
 
     const readsBefore = changeReads
@@ -285,13 +283,12 @@ test.describe.serial('Work 成果保留', () => {
       kind: 'write' as const, status: 'pending' as const, createdAt: Date.now(), oldContent: null, newContent: 'draft' }
     frame(stream, { toolStart: { id: toolId, name: 'write_file', args: { path: change.path } } })
     frame(stream, { toolEnd: { id: toolId, name: 'write_file', output: '已写入', success: true, metadata: { change, changes: [change] } } })
-    // A streamed receipt updates the collapsed header without opening the ledger.
-    await expect(badge).toHaveText('1')
+    await finish(null)
+    await expect(entry).toHaveCount(0)
     await expect(workspace()).toBeHidden()
     expect(changeReads).toBe(readsBefore)
-    await finish(null)
-    await entry.click()
-    await expect(entry).toHaveAttribute('aria-expanded', 'true')
+    await more.click()
+    await page.getByRole('menuitem', { name: '成果', exact: true }).click()
     await expect(workspace()).toBeVisible()
   })
 
@@ -385,7 +382,8 @@ test.describe.serial('Work 成果保留', () => {
     const before = assetReads.length
     await selectTask(emptyTask)
     await expect(workspace()).toHaveAttribute('data-final-result-session', emptyTask)
-    await expect(workspace()).toContainText('0 个交付物')
+    await expect(workspace()).toHaveAttribute('data-final-result-fallback', 'changes')
+    await expect(workspace()).toContainText('本会话还没有文件改动。')
     await expect(preview()).toHaveCount(0)
     await expect(workspace()).not.toContainText(original.items[0].name)
     expect(assetReads.slice(before)).toEqual([])

@@ -110,7 +110,7 @@ function buildConversationEntries(group: SessionConversationGroup, fileContext?:
   // a supplement. Their progress and tools need one timeline to distinguish the
   // final reply. Partial archives already require matching turn identities to
   // form a group, so they can share that timeline without inventing a user row.
-  if (!lastAssistant || !hasFollowups && !hasAssistantSegments) return group.messages.map(message => ({
+  if (!lastAssistant || !hasFollowups && !hasAssistantSegments) return group.messages.filter(message => !message.collaborationOrigin).map(message => ({
     key: message === lastAssistant ? `${group.id}:assistant` : message.id,
     message, segments: timelines.get(message), ...(message === lastAssistant ? { processKey: group.id } : {})
   }))
@@ -118,7 +118,7 @@ function buildConversationEntries(group: SessionConversationGroup, fileContext?:
   for (const message of group.messages) {
     if (message.role === 'assistant') {
       segments.push(...timelines.get(message)!)
-    } else if (message.collaborationOrigin || isRootFollowupFor(message, admission)) {
+    } else if (!message.collaborationOrigin && isRootFollowupFor(message, admission)) {
       segments.push({ kind: 'followup', key: message.id, message })
     }
   }

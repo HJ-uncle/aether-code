@@ -3,6 +3,7 @@ import type { AccountProfileInput, AccountProvider, AccountSession, AccountState
 import type { EngineSnapshot, RemoteAuthCredential } from '@shared/ipc'
 import { sameRemoteService } from '@shared/remote-service-url'
 import { Dialog } from '@renderer/ui/Dialog'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice, useDismissedValue } from '@renderer/ui/InlineNotice'
@@ -221,7 +222,7 @@ export function AccountSettingsView(): JSX.Element {
     {!user && local ? <p className="account-context">登录后进入独立账号空间；退出后可回到本机空间。此处不迁移或同步本机文件。</p> : null}
     {displayedError && !signupOpen && !reauthOpen && !onboarding ? <InlineNotice className="account-message account-message--error" tone="error" onDismiss={dismissDisplayedError}>{displayedError}</InlineNotice> : null}
     {notice ? <InlineNotice className="account-message account-message--success" tone="success" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
-    {accountMessage && accountMessage !== displayedError && !httpUntrusted && !(account.persistence === 'session' && authenticated) ? <p className="account-message" role="status">{accountMessage}</p> : null}
+    {accountMessage && accountMessage !== displayedError && !httpUntrusted && !(account.persistence === 'session' && authenticated) ? <div className="account-message" role="status"><ErrorText message={accountMessage} fallback="暂时无法确认账号状态，请刷新重试。" /></div> : null}
     {account.persistence === 'session' && user ? <p className="account-message account-message--warning" role="status">系统加密存储暂不可用，本次登录只在应用运行期间保留。请保存登录凭证。</p> : null}
     {httpUntrusted || httpTrusted ? <section className="account-transport" aria-label="内网 HTTP 连接"><div className="account-transport__copy"><strong>{httpTrusted ? '已信任此内网服务' : '确认内网连接'}</strong><p>HTTP 会明文传输登录凭证，仅用于可信内网。信任仅对当前地址生效。</p></div><button className="btn" disabled={blocked} onClick={() => void perform(action('http-trust', () => window.aether.account.setHttpTrust(account.serviceUrl, !httpTrusted)))}>{httpTrusted ? '撤销信任' : '信任此内网服务'}</button></section> : null}
 

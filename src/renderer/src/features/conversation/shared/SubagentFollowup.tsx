@@ -1,5 +1,6 @@
 import { useState, type JSX } from 'react'
 import { controllerSavedStatus, type ControllerSavedRecord } from '@renderer/core/engine/collaboration-contract'
+import { issueDiagnostic } from '@renderer/core/errors/issue-diagnostics'
 import './subagent-followup.css'
 
 
@@ -19,8 +20,8 @@ export function ControllerReceiptHistory({ records, rootRunId, invocationRunId, 
         <details><summary><span>{controllerSavedStatus(item)}</span><time dateTime={new Date(item.createdAt).toISOString()}>{new Date(item.createdAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</time></summary>
           <p className="subagent-receipt-history__scope">{item.rootRunId === rootRunId && item.recipientInvocationRunId === invocationRunId ? '当前工作轮次' : '较早工作轮次'} · {item.recipientInvocationRunId}</p>
           <pre>{item.message}</pre><p className="subagent-receipt-history__scope">请求标识：{item.requestKey}</p>
-          {item.kind === 'refused' ? <p>{item.rejection.message}（{item.rejection.code}）</p> : null}
-          {item.kind === 'refused' && item.rejection.code === 409 ? <p>引擎以 409 拒绝接纳。请核对当前工作轮次、原请求标识与原文；上方保留引擎返回的具体原因。</p> : null}
+          {item.kind === 'refused' ? <><p>补充要求未被接纳，请核对当前工作轮次与原文。</p>
+            <details><summary>查看诊断详情</summary><pre>{issueDiagnostic(item.rejection.message, item.rejection.code)}</pre></details></> : null}
           {item.kind === 'accepted' ? <dl className="collaboration-inspector__evidence">
             <div><dt>接纳序号</dt><dd>{item.receipt.acceptedSeq}</dd></div>
             <div><dt>消息标识</dt><dd>{item.receipt.messageId}</dd></div>

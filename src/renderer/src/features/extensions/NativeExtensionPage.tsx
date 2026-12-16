@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useMemo, useRef, useState, type JSX } from 'react'
 import { Select } from '@renderer/ui/Select'
 import { Markdown } from '../conversation/shared/Markdown'
@@ -42,5 +43,5 @@ export function NativeExtensionPage({ page, context, development, onNavigate }: 
     if (['stack', 'row', 'card'].includes(node.type)) return <div key={key} className={`extension-native__${node.type}`}>{node.label ? <strong>{node.label}</strong> : null}{children}</div>
     return <p key={key} className="extension-native__text">{node.text}</p>
   }
-  return <div className="extension-native" aria-busy={busy}>{render(document.root, 'root')}{error ? <p role="alert">{error}</p> : null}{result !== undefined ? <pre className="extension-native__result" aria-label="插件操作结果">{JSON.stringify(result, null, 2)}</pre> : null}</div>
+  return <div className="extension-native" aria-busy={busy}>{render(document.root, 'root')}{error ? <p role="alert"><ErrorText message={error} /></p> : null}{result !== undefined ? <pre className="extension-native__result" aria-label="插件操作结果">{JSON.stringify(result, null, 2)}</pre> : null}</div>
 }

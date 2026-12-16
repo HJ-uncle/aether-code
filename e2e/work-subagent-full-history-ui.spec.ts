@@ -72,7 +72,7 @@ const parentRows: EngineHistoryRow[] = [
   { id: parent.assistantMessageId, role: 'assistant', content: '子代理的独立对话已准备好。', conversationId: parent.turnId, createdAt: now + 1, metadata: { rootRunId: parent.runId } }
 ]
 let held: { sessionId: string; response?: ServerResponse; body?: string } | undefined
-let failNextArchive = '', revision = 1, failureCount = 0
+let failuresRemainingA = 0, revision = 1, failureCount = 0
 function releaseArchive(): void { held?.response?.end(held.body); held = undefined }
 const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, id = url.searchParams.get('sessionId') ?? ''
@@ -105,8 +105,8 @@ const server = createServer((request, response) => { void (async () => {
     if (!archive || !child) throw new Error(`Foreign archive requested: ${id}`)
     if (!ownershipReads.some(read => read.runId === child.runId && read.parentSessionId === sessionId && read.view === 'summary')) throw new Error('Archive read before ownership validation')
     archiveReads.push({ sessionId: id, current: url.searchParams.get('current'), pageSize: url.searchParams.get('pageSize') })
-    if (failNextArchive === id) {
-      failNextArchive = ''; failureCount++
+    if (id === childA && failuresRemainingA > 0) {
+      failuresRemainingA--; failureCount++
       response.writeHead(500).end(JSON.stringify({ code: 500, message: 'FULL_HISTORY_REFRESH_FAILED', data: null })); return
     }
     const paged = url.searchParams.has('current') || url.searchParams.has('pageSize')
@@ -363,9 +363,21 @@ test.describe.serial('Work 子代理自动完整历史', () => {
 
   test('完整历史刷新失败保留已读内容，明确重试后补齐新正文', async () => {
     await expect(scroller()).toHaveAttribute('aria-busy', 'false')
-    failNextArchive = childA
+    const reads = (): number => archiveReads.filter(read => read.sessionId === childA).length
+    const initial = reads()
+    const delayed = transcript().getByRole('status').filter({ hasText: '对话更新延迟' })
+    failuresRemainingA = 1
     await refreshChild(childA)
-    await expect(transcript().getByRole('alert')).toContainText('FULL_HISTORY_REFRESH_FAILED')
+    expect(reads()).toBe(initial + 2)
+    await expect(delayed).toHaveCount(0)
+    await expect(transcript().getByRole('alert')).toHaveCount(0)
+
+    failuresRemainingA = 2
+    await refreshChild(childA)
+    await expect(delayed).toBeVisible()
+    expect(reads()).toBe(initial + 4)
+    await expect(transcript().getByRole('alert')).toHaveCount(0)
+    await expect(transcript().getByText('FULL_HISTORY_REFRESH_FAILED', { exact: false })).not.toBeVisible()
     await expect(message('history-0')).toContainText('HISTORY_000')
     await expect(message('long-answer')).toContainText('LONG_ANSWER_END')
     await expect(message('tail-answer')).toContainText('TAIL_ANSWER_A')
@@ -381,7 +393,9 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(message('history-0')).toContainText('HISTORY_000')
     await expect(message('long-answer')).toContainText('LONG_ANSWER_END')
     await expect(transcript().locator('.work-message__process, .work-message__thinking, .work-tool-activity')).toHaveCount(0)
-    expect(failureCount).toBe(1)
+    await expect(delayed).toHaveCount(0)
+    expect(reads()).toBe(initial + 5)
+    expect(failureCount).toBe(3)
   })
 
   test('运行中序号增长只更新实时进度，结束后自动同步全部正文并保留阅读位置', async () => {

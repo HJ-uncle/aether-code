@@ -890,6 +890,8 @@ export interface ChatSsePayload {
   /** 会话待办清单快照（\x00__todo__ 控制帧） */
   todo?: { todos?: EngineTodo[]; runId?: string; turnId?: string }
   /** 文件改动记录（\x00__file_change__ 控制帧，write_file/delete_file 后下发） */
+  /** Independent model backoff frame; 0 clears the live indicator. */
+  capacityRetry?: 0 | 1 | 2 | 3
   fileChange?: EngineFileChange
   usage?: unknown
 }

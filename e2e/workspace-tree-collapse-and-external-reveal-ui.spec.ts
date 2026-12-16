@@ -1,7 +1,8 @@
 /** Real Electron + isolated mock engine:
- * 1. Workspace left directory tree defaults to collapsed, expands/collapses on click,
+ * 1. Workspace left directory tree defaults to expanded, expands/collapses on click,
  *    and globally persists the user's preference across reloads.
- * 2. Clicking a file link outside the bound workspace opens preview without flashing
+ * 2. Attachment split supports dragging, collapse, reload and reset independently.
+ * 3. Clicking a file link outside the bound workspace opens preview without flashing
  *    "工作区操作未完成 / 文件不属于当前任务工作区" in the directory tree.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
@@ -204,7 +205,7 @@ test.afterAll(async () => {
   rmSync(fixtureRoot, { recursive: true, force: true })
 })
 
-test('工作区左侧目录默认收起、点击展开收起并全局记住状态，且点击工作区外文件不弹红条误报', async () => {
+test('工作区左侧目录默认展开、点击展开收起并全局记住状态，且点击工作区外文件不弹红条误报', async () => {
   await page.evaluate(({ storageKey, task, workspaceRoot }) => {
     localStorage.removeItem('aether:work-files-tree-open')
     localStorage.setItem(storageKey, JSON.stringify({
@@ -229,10 +230,11 @@ test('工作区左侧目录默认收起、点击展开收起并全局记住状�
   await page.reload()
   await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
 
-  // 1. 默认收起：目录树不显示，展开按钮可见
+  // 无历史偏好时默认展开。
   const expandBtn = page.getByRole('button', { name: '展开工作区目录', exact: true })
   const collapseBtn = page.getByRole('button', { name: '收起工作区目录', exact: true })
-  await expect(expandBtn).toBeVisible()
+  await expect(collapseBtn).toBeVisible()
+  await collapseBtn.click()
   await expect(page.locator('.work-files-workspace__tree')).toHaveCount(0)
 
   // 2. 点击展开：目录树显示且全局记忆为 true
@@ -266,4 +268,42 @@ test('工作区左侧目录默认收起、点击展开收起并全局记住状�
 
   expect(errors).toEqual([])
   expect(fixtureErrors).toEqual([])
+})
+
+test('附件列表拖动、收起展开、重载记忆与双击复位', async () => {
+  await page.evaluate(({ storageKey, task, externalFile }) => {
+    localStorage.setItem('aether:work-files-tree-ratio', '44')
+    localStorage.setItem(storageKey, JSON.stringify({
+      tasks: [{ ...task, sources: [{ path: externalFile, name: 'notes.md', type: 'text/markdown', size: 64 }] }],
+      activeTaskId: task.id, homeDraft: '', homeWorkspacePath: task.workspacePath, homeAttachments: [], homeSources: []
+    }))
+    localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'session', collapsed: false,
+      workspace: true, tab: 'sources', pane: 'conversation', ratio: 50 }))
+  }, { storageKey, task: seededTask, externalFile })
+  await page.reload()
+  const divider = page.getByRole('separator', { name: '调整附件列表与预览宽度' })
+  const list = page.getByRole('listbox', { name: '附件文件' })
+  const preview = page.locator('.work-sources__preview')
+  const width = () => list.evaluate(el => el.clientWidth)
+  await expect(divider).toHaveAttribute('aria-valuenow', '32')
+  const initial = await width()
+  const box = await divider.boundingBox()
+  if (!box) throw new Error('未找到附件分隔线')
+  const x = box.x + box.width / 2, y = box.y + box.height / 4
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 48, y, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(width).toBeGreaterThan(initial + 40)
+  const resized = await width()
+  const before = await preview.evaluate(el => el.clientWidth)
+  await page.getByRole('button', { name: '收起附件列表' }).click()
+  await expect(list).toHaveCount(0)
+  await expect.poll(() => preview.evaluate(el => el.clientWidth)).toBeGreaterThan(before + resized - 2)
+  await page.reload()
+  await page.getByRole('button', { name: '展开附件列表' }).click()
+  await expect.poll(width).toBe(resized)
+  await divider.dblclick({ position: { x: 3, y: 20 } })
+  await expect.poll(width).toBe(initial)
+  expect(await page.evaluate(() => localStorage.getItem('aether:work-files-tree-ratio'))).toBe('44')
 })

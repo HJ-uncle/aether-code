@@ -13,6 +13,7 @@ import { ContextMenu } from '@renderer/ui/ContextMenu'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { toast } from '@renderer/core/toast'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { getEngineSource, getEngineStorageKey } from '@renderer/core/engine/source'
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
@@ -208,7 +209,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
         {sessions.length === 0 && waitingForRemote ? (
           <div className="terminal-view__error" role="status">
             <p className="terminal-view__error-title">等待远端引擎连接</p>
-            <p className="terminal-view__error-detail">{engine.snapshot.error || scopeState.createFailed || '连接成功后即可使用远程终端。'}</p>
+            <div className="terminal-view__error-detail">{engine.snapshot.error || scopeState.createFailed ? <ErrorText message={engine.snapshot.error || scopeState.createFailed || ''} fallback="暂时无法连接远端引擎。" /> : '连接成功后即可使用远程终端。'}</div>
           </div>
         ) : null}
         {sessions.length === 0 && scopeState.closedAll && !scopeState.createFailed && !waitingForRemote ? (
@@ -219,7 +220,7 @@ export function TerminalView({ active: activeProp, sessionId: sessionIdProp, cwd
         {sessions.length === 0 && scopeState.createFailed && !waitingForRemote ? (
           <div className="terminal-view__error" role="alert">
             <p className="terminal-view__error-title">终端启动失败</p>
-            <p className="terminal-view__error-detail">{scopeState.createFailed}</p>
+            <div className="terminal-view__error-detail"><ErrorText message={scopeState.createFailed} fallback="请检查终端配置后重试。" /></div>
             <button
               type="button"
               className="terminal-view__error-retry"

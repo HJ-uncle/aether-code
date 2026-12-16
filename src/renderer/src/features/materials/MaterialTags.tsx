@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useId, useState, type KeyboardEvent, type JSX } from 'react'
 import { Icon } from '@renderer/ui/icons'
 import { MATERIAL_MAX_TAGS_PER_CARD, MATERIAL_TAG_MAX_LENGTH, materialTagKey, normalizeMaterialTags } from './material-tags-contract'
@@ -39,6 +40,6 @@ export function MaterialTagEditor({ labels, suggestions, disabled, onChange }: {
         disabled={disabled} onClick={() => add(label)}>{label}</button>)}
     </div>}
     <span className="material-hint">按 Enter 添加，或点选已有标签；同一张卡可同时用多个标签查找。</span>
-    {error && <span className="material-error" role="alert">{error}</span>}
+    {error && <span className="material-error" role="alert"><ErrorText message={error} /></span>}
   </div>
 }

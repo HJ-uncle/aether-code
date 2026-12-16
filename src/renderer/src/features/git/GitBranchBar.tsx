@@ -15,6 +15,7 @@
  * - 右侧附 fetch/pull/push/sync 菜单（ContextMenu），与源面板工具链一致。
  */
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { busyOperationOf, sortedBranchesOf, type GitStoreState } from '@renderer/core/git/git-store'
 import { useGitActions, useGitStore } from '@renderer/core/git/git-context'
 import { Popover } from '../../ui/Popover'
@@ -95,7 +96,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
   const [keyword, setKeyword] = useState('')
   const [creating, setCreating] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const [feedback, setFeedback] = useState('')
+  const [feedback, setFeedback] = useState<string | { error: string }>('')
   /** 上一次 Popover 的 open 值：render-prop 没有 onOpen 回调，靠渲染期比对模拟 visible-change */
   const prevOpenRef = useRef(false)
 
@@ -113,7 +114,7 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
     ok: string
   ): Promise<void> => {
     const res = await action()
-    setFeedback(res.success ? ok : (res.error ?? '操作失败'))
+    setFeedback(res.success ? ok : { error: res.error || '分支操作失败。' })
   }
 
   // 操作结果提示只是瞬时反馈，常驻会让人误以为还有事情没完成：几秒后自动消失
@@ -258,7 +259,9 @@ export function GitBranchBar({ position = 'bottom' }: GitBranchBarProps): JSX.El
         <Icon name="dots-horizontal" size={16} />
       </button>
 
-      {feedback ? <span className="git-branchbar__feedback">{feedback}</span> : null}
+      {feedback ? <div className="git-branchbar__feedback">
+        {typeof feedback === 'string' ? feedback : <ErrorText message={feedback.error} fallback="分支操作失败。" />}
+      </div> : null}
 
       {menu ? (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />

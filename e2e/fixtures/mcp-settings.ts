@@ -120,7 +120,7 @@ export class McpSettingsFixture {
         const server = this.servers[index]
         if (action === 'test' && method === 'POST') {
           if (body !== null) throw new Error('Connection test must use the stored server identity')
-          if (this.failTestFor === id) { response.end(JSON.stringify({ code: 50000, message: '夹具连接失败，请检查服务器设置' })); return }
+          if (this.failTestFor === id) { response.end(JSON.stringify({ code: 50000, message: '夹具连接失败：Failed to fetch' })); return }
           response.end(envelope({ toolCount: 2, tools: [
             { name: `mcp_${id}_read_file`, description: '按路径读取文档并返回完整来源。' },
             { name: `mcp_${id}_export_report`, description: '生成可编辑的报告文件。' }

@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { submitModelGatewayImport, type ModelGatewayImportResult } from '@renderer/core/engine/model-settings-request'
 import { applyGatewayImportSelection } from '@renderer/core/engine/model-store'
@@ -447,7 +448,7 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
           </fieldset>
         </section> : null}
         {engineChanged ? <div role="status" className="notice">引擎连接已变更，请重新选择配置文件后导入。</div> : null}
-        {error ? <div role="alert" className="notice notice--error">{error}</div> : null}
+        {error ? <div role="alert" className="notice notice--error"><ErrorText message={error} /></div> : null}
         {contextWindowProblem ? <div role="alert" className="notice notice--error">{contextWindowProblem}</div> : null}
       </div>
     </Dialog>

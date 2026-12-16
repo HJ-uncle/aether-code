@@ -11,6 +11,8 @@ import { assertSubagentConnection, captureSubagentConnection, getSubagentRun } f
 import { getSubagentDirectory, getSubagentDiscovery, getSubagentRuns, loadMoreSubagentRuns, refreshSubagentRuns, restartSubagentDirectory, requestSubagentCancellation, captureSubagentRunScope, subscribeSubagents, subscribeSubagentMetadata } from '@renderer/core/engine/subagent-store'
 import { isSubagentActive, isSubagentNeedsUser, isSubagentWaitingForRoot, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { Icon } from '@renderer/ui/icons'
+import { IssueNotice } from '@renderer/ui/IssueNotice'
+import { presentClientIssue, type ClientIssue } from '@renderer/core/errors/client-issue'
 import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Popover } from '@renderer/ui/Popover'
@@ -95,7 +97,8 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
   const { ready } = useApp()
   const followupId = useId()
   const [revision, setRevision] = useState(0)
-  const [error, setError] = useState('')
+  const [directoryFailure, setDirectoryFailure] = useState<{ issue: ClientIssue; restart: boolean } | null>(null)
+  const [actionFailure, setActionFailure] = useState<{ selection: string; issue: ClientIssue } | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const manualRefresh = useRef(false)
   const [visibleCount, setVisibleCount] = useState(64)
@@ -144,7 +147,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
     return () => { off(); offMeta(); offSource() }
   }, [panelActive])
   useEffect(() => {
-    setError('')
+    setDirectoryFailure(null)
     setVisibleCount(64)
     setRoundCount(64)
     setFixedDetails(new Map())
@@ -159,7 +162,6 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
   }, [scope])
   useEffect(() => {
     if (!sessionId || !ready || !panelActive || publishedFixedChildren) return
-    let alive = true
     let pending = false
     const refresh = async (): Promise<void> => {
       if (pending || document.hidden) return
@@ -168,15 +170,14 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         const force = manualRefresh.current
         manualRefresh.current = false
         await refreshSubagentRuns(sessionId, { selectedRunId: selectedRunIdRef.current, force })
-        if (alive && source === getEngineSource()) setError('')
-      } catch (cause) {
-        if (alive && source === getEngineSource()) setError(cause instanceof Error ? cause.message : String(cause))
+      } catch {
+        // The store counts completed cycles, including shared background reads.
       } finally { pending = false }
     }
     void refresh()
     const timer = setInterval(() => void refresh(), 5000)
     document.addEventListener('visibilitychange', refresh)
-    return () => { alive = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', refresh) }
   }, [sessionId, ready, source, refreshKey, panelActive, publishedFixedChildren])
 
   const groups = useMemo(() => sessionId ? sessionSubagentGroups(sessionId, tools.map(tool => tool.subagentRef && fixedDetails.has(publishedDetailKey(tool.subagentRef))
@@ -234,7 +235,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
       try {
         // This is a separate current read. The immutable publication and its
         // atSeq remain untouched; admission still checks concurrent child work.
-        await refreshSubagentRuns(sessionId, { selectedRunId: reference.identity.runId })
+        await refreshSubagentRuns(sessionId, { selectedRunId: reference.identity.runId }).catch(() => {})
         verify()
         const known = getSubagentRuns(sessionId).filter(run => run.tenantId === reference.identity.tenantId &&
           run.rootSessionId === reference.identity.rootSessionId && run.childSessionId === reference.identity.childSessionId)
@@ -245,9 +246,11 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         if (run.tenantId !== reference.identity.tenantId || run.parentSessionId !== sessionId ||
           run.rootSessionId !== reference.identity.rootSessionId || run.childSessionId !== reference.identity.childSessionId) throw new Error('子代理归属不一致，无法继续')
         setConversationControl({ scope, key: selection, run })
+        setActionFailure(null)
         memory.errors.delete(selection); redraw()
       } catch (cause) {
-        if (alive && source === getEngineSource()) { memory.errors.set(selection, cause instanceof Error ? cause.message : String(cause)); redraw() }
+        if (alive && source === getEngineSource()) setActionFailure({ selection: selectionKey,
+          issue: presentClientIssue(cause, { operation: 'subagent-history', intent: 'user-read', hasContent: false }) })
       }
     }
     void loadControl()
@@ -267,9 +270,15 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
   useEffect(() => {
     if (liveFollowup.busy) setFollowupNoticeEpoch(value => value + 1)
   }, [liveFollowup.busy])
-  const discoveryError = !publishedFixedChildren ? discovery.error : ''
-  const discoveryErrorNotice = useDismissedValue(discoveryError || null, scope)
-  const topError = error || discoveryErrorNotice.value
+  const syncIssue = !publishedFixedChildren && discovery.failedCycles ? presentClientIssue(discovery.error, {
+    operation: 'subagent-sync', intent: 'background-read', hasContent: groups.length > 0, consecutiveFailures: discovery.failedCycles
+  }) : null
+  const actionIssue = actionFailure?.selection === selectionKey ? actionFailure.issue : null
+  useEffect(() => { setActionFailure(null) }, [selectionKey])
+  const refreshStatus = (): void => {
+    manualRefresh.current = true
+    setRefreshKey(value => value + 1)
+  }
   const followupNoticeScope = `${scope}:${selected?.key ?? ''}:${selectedRunIdRef.current ?? ''}:${followupNoticeEpoch}`
   const followupNotice = useDismissedValue(liveFollowup.notice || null, followupNoticeScope)
   const followupErrorNotice = useDismissedValue(liveFollowup.error || null, followupNoticeScope)
@@ -373,10 +382,12 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
     const currentGeneration = generation.current
     try {
       await (restart ? restartSubagentDirectory(sessionId) : loadMoreSubagentRuns(sessionId))
-      if (mounted.current && currentGeneration === generation.current && source === getEngineSource()) setError('')
+      if (mounted.current && currentGeneration === generation.current && source === getEngineSource()) setDirectoryFailure(null)
     } catch (cause) {
       if (mounted.current && currentGeneration === generation.current && source === getEngineSource())
-        setError(cause instanceof Error ? cause.message : String(cause))
+        setDirectoryFailure({ restart, issue: presentClientIssue(cause, {
+          operation: 'subagent-history', intent: 'user-read', hasContent: groups.length > 0
+        }) })
     }
   }
   const rememberFixedDetail = (run: SubagentRun, reference: PublishedChildReference): void => {
@@ -389,6 +400,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
     if (resume && !['cancelled', 'failed', 'interrupted'].includes(run.status)) return
     sendingRef.current = true
     setSendingKey(group.key)
+    setActionFailure(null)
     memory.errors.delete(group.key)
     const currentGeneration = generation.current
     const currentSelection = selectionRef.current.generation
@@ -404,7 +416,8 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         if (memory.attachments.get(group.key) === originalFiles) memory.attachments.delete(group.key)
       }
     } catch (cause) {
-      if (current()) memory.errors.set(group.key, cause instanceof Error ? cause.message : String(cause))
+      if (current()) setActionFailure({ selection: selectionKey,
+        issue: presentClientIssue(cause, { operation: 'subagent-followup', intent: 'mutation', hasContent: true }) })
     } finally {
       if (mounted.current && currentGeneration === generation.current && continuingRef.current === sent) {
         continuingRef.current = null
@@ -443,13 +456,15 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
     if (!run || !ready || cancellingRef.current || run.status === 'cancelling') return
     cancellingRef.current = true
     setCancellingKey(group.key)
+    setActionFailure(null)
     memory.errors.delete(group.key)
     const currentGeneration = generation.current
     const current = (): boolean => mounted.current && currentGeneration === generation.current && source === getEngineSource()
     try {
       await requestSubagentCancellation(run.runId, captureSubagentRunScope(run, source))
     } catch (cause) {
-      if (current()) memory.errors.set(group.key, `停止失败：${cause instanceof Error ? cause.message : String(cause)}`)
+      if (current() && selectionKey === selectionRef.current.key) setActionFailure({ selection: selectionKey,
+        issue: presentClientIssue(cause, { operation: 'subagent-stop', intent: 'mutation', hasContent: true }) })
     } finally {
       if (current()) { cancellingRef.current = false; setCancellingKey(null); redraw() }
     }
@@ -485,7 +500,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
   // 每行自带状态且标题已有计数徽标；再汇总一行“N 个进行中”既重复，
   // 又会在发现计数滞后时与行内“已完成”矛盾（如子代理刚结束的瞬间）。
   const listStatus = publishedFixedChildren ? '已发布记录'
-    : groups.length ? '' : discovery.loading ? '正在发现协作代理…' : '暂无协作代理'
+    : groups.length || syncIssue ? '' : discovery.loading ? '正在发现协作代理…' : '暂无协作代理'
 
   return <section className={`work-subagents${selected ? ' work-subagents--detail' : ''}`} aria-label="协作代理" onKeyDown={event => {
     if (!selected && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && searchRef.current) { event.preventDefault(); event.stopPropagation(); searchRef.current.focus() }
@@ -518,14 +533,22 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
           </dl>
         </Popover>
       </> : <div className="work-subagents__heading"><h3>协作代理 {groups.length ? <span className="work-subagents__count" title={`已载入 ${groups.length} 个代理`} aria-label={`已载入 ${groups.length} 个代理`}>{groups.length}</span> : null}</h3>{listStatus ? <p>{listStatus}</p> : null}</div>}
-      {!publishedFixedChildren || selected && transcriptIdentity?.childSessionId ? <button type="button" className="work-subagents__refresh" disabled={!sessionId || !ready} onClick={() => { manualRefresh.current = true; setRefreshKey(value => value + 1) }} aria-label={selected ? "刷新子代理对话" : "刷新子代理状态"} title={selected ? "刷新对话" : "刷新状态"}><Icon name="refresh" size={16} /></button> : null}
+      {!publishedFixedChildren || selected && transcriptIdentity?.childSessionId ? <button type="button" className="work-subagents__refresh" disabled={!sessionId || !ready} onClick={refreshStatus} aria-label={selected ? "刷新子代理对话" : "刷新子代理状态"} title={selected ? "刷新对话" : "刷新状态"}><Icon name="refresh" size={16} /></button> : null}
     </header>
     {!selected && (groups.length >= 12 || memory.query) ? <div className="work-subagents__searchbar">
       <label className="work-subagents__search"><Icon name="search" size={14} /><input className="ui-input ui-input--compact" ref={searchRef} type="search" aria-label="搜索已载入代理" placeholder="搜索已载入代理" value={memory.query}
         onChange={event => searchGroups(event.currentTarget.value)} onKeyDown={event => { if (event.key === 'Escape' && memory.query) { event.preventDefault(); event.stopPropagation(); searchGroups('') } }} /></label>
       {memory.query.trim() ? <span className="work-subagents__search-count" role="status">{filteredGroups.length} 个匹配 · 已载入 {groups.length} 个</span> : null}
     </div> : null}
-    {topError ? <div className="work-subagents__error" role="alert"><span>状态更新失败：{topError} · 保留上次确认状态</span><DismissButton onDismiss={() => { if (error) setError(''); if (discoveryError) discoveryErrorNotice.dismiss() }} /></div> : null}
+    <IssueNotice compact issue={syncIssue} busy={discovery.loading} action={syncIssue?.recovery === 'read' ? {
+      label: '重试', disabled: !sessionId || !ready || discovery.loading, onClick: async () => {
+        if (sessionId) await refreshSubagentRuns(sessionId, { selectedRunId: selectedRunIdRef.current, force: true }).catch(() => {})
+      }
+    } : undefined} />
+    {!selected && directoryFailure ? <IssueNotice compact issue={directoryFailure.issue} busy={directory.loading}
+      onDismiss={() => setDirectoryFailure(null)} action={directoryFailure.issue.recovery === 'read' ? {
+        label: '重新读取', disabled: !ready || directory.loading, onClick: () => readDirectory(directoryFailure.restart)
+      } : undefined} /> : null}
     {selected ? <>
       {transcriptRun?.compaction ? <p className="work-subagents__compaction" role="status" title={transcriptRun.compaction.phase === 'failed' ? transcriptRun.compaction.error : undefined}>
         {transcriptRun.compaction.phase === 'running' ? <Spinner size={12} /> : <Icon name={transcriptRun.compaction.phase === 'succeeded' ? 'check' : 'info'} size={12} />}
@@ -566,9 +589,13 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         }}>清除已结束的草稿</button> : null}
         </form>
         <ControllerReceiptHistory records={liveFollowup.history} rootRunId={rootRunId} invocationRunId={selectedRunIdRef.current} disabled={liveFollowup.busy || !ready} onQuery={liveFollowup.queryHistory} onRemove={liveFollowup.removeHistory} />
-        {followupErrorNotice.visible ? <div className="work-subagents__error" role="alert"><span>{followupErrorNotice.value}</span><DismissButton onDismiss={followupErrorNotice.dismiss} /></div> : null}
+        {followupErrorNotice.visible ? <IssueNotice compact onDismiss={followupErrorNotice.dismiss}
+          issue={presentClientIssue(followupErrorNotice.value, { operation: 'subagent-followup', intent: 'mutation', hasContent: true })} /> : null}
         {selectedMemoryError ? <div id={`${followupId}-error`} className="work-subagents__error" role="alert"><span>{selectedMemoryError}</span><DismissButton onDismiss={() => { memory.errors.delete(selected.key); redraw() }} /></div> : null}
       </div> : selectedMemoryError ? <div className="work-subagents__error" role="alert"><span>{selectedMemoryError}</span><DismissButton onDismiss={() => { memory.errors.delete(selected.key); redraw() }} /></div> : null}
+      <IssueNotice compact issue={actionIssue} onDismiss={() => setActionFailure(null)}
+        action={actionIssue?.recovery === 'read' || actionIssue?.recovery === 'reconcile'
+          ? { label: '刷新状态', disabled: !ready || discovery.loading, onClick: refreshStatus } : undefined} />
     </> : <div className="work-subagents__list" ref={listRef} onScroll={event => { memory.listTop = event.currentTarget.scrollTop }}>
       {groups.length ? <>
         {visibleAwaitingRoot.length ? <section className="work-subagents__group" aria-label="等待主代理处理的子代理"><h4>待主代理处理 <span>{awaitingRoot.length}</span></h4>{visibleAwaitingRoot.map(renderRow)}</section> : null}
@@ -576,7 +603,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         {visibleRunning.length ? <section className="work-subagents__group" aria-label="正在运行的子代理"><h4>进行中 <span>{filteredRunning.length}</span></h4>{visibleRunning.map(renderRow)}</section> : null}
         {visibleCompleted.length ? <section className="work-subagents__group" aria-label="已结束的子代理"><h4>{publishedFixedChildren ? '已发布记录' : '已结束'} <span>{completed.length}</span></h4>{visibleCompleted.map(renderRow)}</section> : null}
         {!filteredGroups.length ? <p className="work-subagents__search-empty">已载入的代理中没有匹配结果。</p> : null}
-      </> : <div className="work-subagents__empty"><Icon name="users" size={28} /><h4>让 Agent 协作完成任务</h4><p>使用 @ 选择调研、执行或通用角色。同一角色可以添加多个，完成后也能继续安排下一步。</p></div>}
+      </> : syncIssue ? null : <div className="work-subagents__empty"><Icon name="users" size={28} /><h4>让 Agent 协作完成任务</h4><p>使用 @ 选择调研、执行或通用角色。同一角色可以添加多个，完成后也能继续安排下一步。</p></div>}
       {filteredGroups.length > 64 ? <div className="work-subagents__pagination"><span>代理 {groupWindow.start + 1}–{groupWindow.end} / {filteredGroups.length}{memory.query.trim() ? ' 个匹配' : ''}</span>
         {groupWindow.start > 0 ? <button type="button" className="btn btn--sm" onClick={() => setVisibleCount(count => Math.max(64, count - 64))}>上一页</button> : null}
         {groupWindow.end < filteredGroups.length ? <button type="button" className="btn btn--sm" onClick={() => setVisibleCount(count => count + 64)}>下一页</button> : null}</div> : null}

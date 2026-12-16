@@ -51,19 +51,11 @@ export function SubagentCard({ tool, fileContext, active = true }: {
   const timing = sessionSubagentTiming(current, now)
   const identity = run ?? reference?.identity
   const canNavigate = !fileContext.receiptParentSessionId || fileContext.receiptParentSessionId === fileContext.sessionId
-  const task = useMemo(() => {
-    if (run?.task) return run.task
-    try {
-      const args: unknown = JSON.parse(tool.args)
-      return args && typeof args === 'object' && 'task' in args && typeof args.task === 'string' ? args.task : ''
-    } catch { return '' }
-  }, [run?.task, tool.args])
   const { triggerProps, tooltip } = useHoverDetail({ enabled: compact && canNavigate, label: name, preferredSide: 'above',
     content: <div className="work-subagent-card__hover">
       <strong>{name}</strong>
       <span>{[role, status, timing.durationText].filter(Boolean).join(' · ')}</span>
       {timing.timestamp ? <span>{timing.timestamp.full}</span> : null}
-      {task && task.trim() !== name.trim() ? <p>{task}</p> : null}
     </div> })
   const duration = compact && timing.durationMs !== undefined ? formatSubagentElapsed(timing.durationMs) : timing.durationText
   const heading = <>{compact ? <>
@@ -85,7 +77,7 @@ export function SubagentCard({ tool, fileContext, active = true }: {
         publishedRunId: reference?.identity.runId })}>
       {heading}
     </button> : <div className="work-subagent-card__open work-subagent-card__open--static"
-      title={compact ? [name, role, status, timing.summary, task].filter(Boolean).join('\n') : undefined}>{heading}</div>}
+      title={compact ? [name, role, status, timing.summary].filter(Boolean).join('\n') : undefined}>{heading}</div>}
     {tooltip}
   </section>
 }

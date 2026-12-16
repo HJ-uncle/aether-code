@@ -90,7 +90,7 @@ test('each root keeps its own admission and final owner across adjacent conversa
   expect(sessionConversationEntries(partial[1]).map(entry => entry.message.id)).toEqual(['next-answer'])
 })
 
-test('peer handoffs stay inside their owner process without creating a user admission', () => {
+test('peer handoffs retain ownership without entering the visible process', () => {
   const handoff = message('peer:mail', 'user', '{"type":"subagent_question","question":"请主代理补读目录"}', {
     collaborationOrigin: { kind: 'peer', participantId: 'child:research', recipientParticipantId: 'root:root', body: '{"type":"subagent_question","question":"请主代理补读目录"}' }
   })
@@ -99,8 +99,8 @@ test('peer handoffs stay inside their owner process without creating a user admi
   expect(groups).toHaveLength(1)
   const entries = sessionConversationEntries(groups[0])
   expect(entries.map(entry => entry.message.id)).toEqual(['user', 'operation'])
-  expect(entries[1].segments?.map(segment => segment.kind)).toEqual(['content', 'followup', 'tools'])
-  expect(entries[1].segments?.[1]).toEqual({ kind: 'followup', key: handoff.id, message: handoff })
+  expect(entries[1].segments?.map(segment => segment.kind)).toEqual(['content', 'tools'])
+  expect(JSON.stringify(entries)).not.toContain('subagent_question')
   expect(messages).toEqual(original)
   const foreign = message('peer:foreign', 'user', '另一个任务的转交', { runId: 'foreign-root', conversationId: 'foreign-turn', collaborationOrigin: handoff.collaborationOrigin })
   const separate = sessionConversationGroups([...messages, foreign])

@@ -11,6 +11,8 @@ export interface SessionToolFeedback {
   /** 命令已跑完、仅退出码非零：属于正常迭代，过程行不必另外提示。
    * 未启动/超时/被终止等真实异常不带这个标记，仍要显示。 */
   routine?: boolean
+  /** A failure receipt, not independent output. Keep its original in diagnostics. */
+  diagnosticOnly?: boolean
 }
 
 const COMMAND_TOOLS = new Set(['execute_cmd', 'exec_command', 'run_command', 'run_skill_script'])
@@ -106,6 +108,32 @@ function testInvocation(command: unknown, args: unknown, wrapped = false): boole
   return !wrapped && name === 'npx' && argv.length > 0 && !argv[0].startsWith('-') && testInvocation(argv[0], argv.slice(1), true)
 }
 
+const failureRules: [RegExp, string][] = [
+  [/\b(?:(?:EDIT|WRITE|FILE|COPY)_VERSION_CONFLICT|HASH_MISMATCH|EXPECTED_HASH_MISMATCH)\b|file (?:has )?changed since|expectedHash (?:does not match|mismatch)/i, '文件已更改，请重新读取最新内容后再修改。'],
+  [/\b(?:EDIT_MATCH_AMBIGUOUS|MULTIPLE_MATCHES)\b|oldText.*(?:multiple|not unique|more than once)/i, '找到多处相同内容，请补充上下文后再修改。'],
+  [/\b(?:EDIT_MATCH_NOT_FOUND|EDIT_NO_MATCH|OLD_TEXT_NOT_FOUND)\b|oldText.*(?:not found|no match|does not match)/i, '没有找到要替换的原文，请核对最新内容。'],
+  [/\bEDIT_MATCH_CONFLICT\b/i, '原文未能唯一匹配，请核对最新内容和上下文。'],
+  [/\b(?:ENOENT|FILE_NOT_FOUND|DIRECTORY_NOT_FOUND)\b|no such file or directory|file not found/i, '找不到文件或目录，请检查路径。'],
+  [/\b(?:EACCES|EPERM|PERMISSION_DENIED|ACCESS_DENIED)\b|permission denied|access (?:is )?denied|operation not permitted/i, '没有权限执行此操作，请检查访问权限。'],
+  [/\bEEXIST\b|file already exists/i, '目标文件已存在，请核对保存位置。'],
+  [/\bEBUSY\b|resource busy/i, '文件正在使用中，请稍后再试。'],
+  [/\bENOSPC\b|no space left on device/i, '磁盘空间不足，请清理空间。'],
+  [/\b(?:FULL_READ_RANGE_CONFLICT|INVALID_ARGUMENTS?|INVALID_PARAMS)\b|invalid (?:parameters?|arguments?)/i, '请求参数不符合要求，请检查后再试。'],
+  [/\b(?:ETIMEDOUT|TIMEOUT|DEADLINE_EXCEEDED)\b|timed out/i, '等待响应超时，请先核对执行结果。'],
+  [/\b(?:ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b|failed to fetch|network error|socket hang up/i, '暂时无法连接服务，请检查网络或服务状态。'],
+  [/\b(?:RATE_LIMIT_EXCEEDED|TOO_MANY_REQUESTS)\b|too many requests|rate limit exceeded/i, '请求过于频繁，请稍后再试。']
+]
+
+function failureText(value: string): string | undefined {
+  const raw = value.trim()
+  if (!raw.startsWith('{')) return raw
+  if (raw.length > 16384) return undefined
+  const receipt = inputOf(raw)
+  if (!receipt || receipt.batch || receipt.success === true || receipt.ok === true || receipt.data || receipt.output || receipt.content) return undefined
+  const error = record(receipt.error)
+  return [receipt.code, error?.code, receipt.message, error?.message, receipt.error].map(text).filter(Boolean).join(' ') || undefined
+}
+
 function humanSummary(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const raw = value.trim()
@@ -119,7 +147,8 @@ function humanSummary(value: unknown): string | undefined {
   const line = value.split(/\r?\n/).map(part => part.trim()).find(part => part &&
     !/^[\[\]{}"<`]/.test(part) && !/^at\s/.test(part) &&
     !/^[A-Z][A-Z0-9_.:-]*(?:\s+[A-Z][A-Z0-9_.:-]*)*$/.test(part.replace(/^(?:error|code|reason)[：:]\s*/i, '')))
-  return line ? line.length > 140 ? `${line.slice(0, 137)}…` : line : undefined
+  if (!line || !/^\p{Script=Han}/u.test(line) || /\b[A-Z]+_[A-Z_]+\b/.test(line)) return undefined
+  return line.length > 140 ? `${line.slice(0, 137)}…` : line
 }
 
 const missingOpendir = /^ENOENT: no such file or directory, opendir '([^\r\n]+)'$/
@@ -205,5 +234,12 @@ export function sessionToolFeedback(tool: ToolActivity, state = tool.state): Ses
         detail: `${check ? '测试' : '命令'}已结束，${exitCode === undefined ? '返回非零退出码' : `退出码 ${exitCode}`}` }
     }
   }
-  return { label: '未完成', kind, detail: humanSummary(error?.message) ?? humanSummary(tool.error) ?? '这一步未完成' }
+  const output = command ? undefined : failureText(tool.result)
+  const reasons = [code, text(error?.message), text(tool.error), output].filter((entry): entry is string => Boolean(entry))
+  const translate = (reason: string): string | undefined => failureRules.find(([pattern]) => pattern.test(reason.slice(0, 2048)))?.[1]
+  const mapped = reasons.map(translate).find(Boolean)
+  const detail = mapped ?? humanSummary(error?.message) ?? humanSummary(tool.error) ?? '这一步未完成，请查看诊断详情。'
+  const diagnosticOnly = output && (tool.result.trimStart().startsWith('{') || output === text(tool.error) || output === text(error?.message)
+    || /^(?:[Ee]rror[:：]|[A-Z]+_[A-Z_]+\b|[A-Z]+: )/.test(output) || Boolean(!/[\r\n]/.test(output) && translate(output)))
+  return { label: '未完成', kind, detail, ...(diagnosticOnly ? { diagnosticOnly: true } : {}) }
 }

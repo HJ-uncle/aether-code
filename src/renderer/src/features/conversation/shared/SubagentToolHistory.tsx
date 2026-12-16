@@ -18,6 +18,8 @@ import { toolDisplayName, toolParamSummary, toolPathArg } from './tool-names'
 import { quietToolIcon } from './quiet-tool-icon'
 import { loadSubagentToolWindow, subagentHistoryScope, subagentDetailOffsetTrail, SubagentHistorySupersededError,
   SUBAGENT_DETAIL_CHUNK_BYTES, SUBAGENT_TOOL_PAGE_SIZE, type SubagentToolWindow } from './subagent-tool-history'
+import { IssueNotice } from '@renderer/ui/IssueNotice'
+import { presentClientIssue } from '@renderer/core/errors/client-issue'
 import './subagent-history.css'
 
 function ToolDetail({ call, run, latestSeq = run.lastSeq, visible }: {
@@ -34,6 +36,7 @@ function ToolDetail({ call, run, latestSeq = run.lastSeq, visible }: {
   const identity = JSON.stringify([source, run.tenantId, run.runId, run.rootSessionId, run.parentSessionId, run.parentConversationId, run.parentMessageId, run.parentToolCallId, run.childSessionId, call.id])
   const currentIdentity = useRef(identity)
   currentIdentity.current = identity
+  const retryTarget = useRef({ offset: 0, atSeq: run.lastSeq })
   const load = async (offset = 0, atSeq = page?.asOfSeq ?? run.lastSeq): Promise<void> => {
     if (!visible || !ready || pending.current) return
     const epoch = generation.current
@@ -42,6 +45,7 @@ function ToolDetail({ call, run, latestSeq = run.lastSeq, visible }: {
     setLoading(true)
     setError('')
     try {
+      retryTarget.current = { offset, atSeq }
       const next = await getSubagentToolDetail(run.runId, call.id, { atSeq, offset,
         parentSessionId: run.parentSessionId, rootSessionId: run.rootSessionId, limitBytes: SUBAGENT_DETAIL_CHUNK_BYTES })
       if (current()) {
@@ -75,7 +79,8 @@ function ToolDetail({ call, run, latestSeq = run.lastSeq, visible }: {
   return <div className="subagent-history__detail subagent-history__detail--work" aria-busy={loading}>
     <div className="subagent-history__toolbar"><span>工具执行详情</span>
       <button type="button" disabled={!ready || loading} onClick={() => void load(0, latestSeq)}>{loading ? <Spinner size={12} /> : <Icon name="restart" size={14} />}更新详情</button></div>
-    {error ? <p role="alert" className="subagent-history__error">{error}</p> : null}
+    {error ? <IssueNotice compact issue={presentClientIssue(error, { operation: 'subagent-history', intent: 'user-read', hasContent: Boolean(page) })}
+      busy={loading} action={{ label: '重试', disabled: !ready, onClick: () => load(retryTarget.current.offset, retryTarget.current.atSeq) }} /> : null}
     {page ? body ? <>
       {output ? <><div className="subagent-card__call-section">输出</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={body?.args ?? call.args} metadata={metadata} fileContext={{ sessionId: run.childSessionId, receiptParentSessionId: run.rootSessionId }} active={visible} textClassName="subagent-card__call-pre" surfaceMode="work" /></> : <p className="subagent-history__notice">本次详情未附输出</p>}
     </> : <p className="subagent-history__notice" role="status">{complete ? '这条详情暂时无法整理，可在子代理对话中查看' : '内容较长，可在子代理对话中查看'}</p> : loading ? <p role="status">正在读取工具详情…</p> : null}
@@ -101,7 +106,7 @@ export function SubagentToolRow({ call, run, latestSeq, open: controlledOpen, on
   const outcomeTool: ToolActivity = {
     id: call.id, name: call.name, args: typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {}),
     result: call.output ?? '', error: call.error?.message,
-    metadata: call.error ? { commandJob: { error: call.error } } : undefined,
+    metadata: call.error ? { error: call.error } : undefined,
     state: call.status === 'failed' ? 'error' : call.status === 'succeeded' ? 'done' : call.status === 'cancelled' ? 'cancelled' : 'running'
   }
   const readRange = useMemo(() => readActivityPreview({
@@ -119,8 +124,8 @@ export function SubagentToolRow({ call, run, latestSeq, open: controlledOpen, on
       {readRange ? <span className="subagent-card__call-range" title={readRange.title}>{readRange.label}</span> : null}
       {hasDetail ? <Icon name="chevron-right" size={12} className="subagent-card__call-chevron" /> : null}
     </button>
-    {open && visible ? <div className="subagent-card__call-detail"><ToolOutcome tool={outcomeTool} />
-      {run ? <ToolDetail call={call} run={run} latestSeq={latestSeq} visible={open && visible} /> : call.output ? <><div className="subagent-card__call-section">输出</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={call.args} active={open && visible} textClassName="subagent-card__call-pre" surfaceMode="work" /></> : null}
+    {open && visible ? <div className="subagent-card__call-detail"><ToolOutcome tool={outcomeTool} feedback={feedback} />
+      {run ? <ToolDetail call={call} run={run} latestSeq={latestSeq} visible={open && visible} /> : call.output && !feedback?.diagnosticOnly ? <><div className="subagent-card__call-section">输出</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={call.args} active={open && visible} textClassName="subagent-card__call-pre" surfaceMode="work" /></> : null}
     </div> : null}
   </div>
 }
@@ -139,10 +144,12 @@ export function SubagentToolHistory({ run, visible = true }: { run: SubagentRunV
   const identity = JSON.stringify([source, run.tenantId, run.runId, run.rootSessionId, run.parentSessionId, run.parentConversationId, run.parentMessageId, run.parentToolCallId, run.childSessionId])
   const currentIdentity = useRef(identity)
   currentIdentity.current = identity
+  const retryRefresh = useRef(false)
   const load = async (refresh = false): Promise<void> => {
     if (!visible || !ready || pending.current) return
     const epoch = generation.current
     const current = (): boolean => epoch === generation.current && identity === currentIdentity.current && source === getEngineSource()
+    retryRefresh.current = refresh
     const target = refresh ? run : anchor
     const scope = subagentHistoryScope(target, source)
     pending.current = true
@@ -177,7 +184,8 @@ export function SubagentToolHistory({ run, visible = true }: { run: SubagentRunV
       <button type="button" disabled={!ready || loading} onClick={() => void load(true)}><Icon name="restart" size={14} />更新记录</button></div>
     {window && window.scope.atSeq !== run.lastSeq ? <p className="subagent-history__notice" role="status">记录已更新，点击“更新记录”查看新活动。</p> : null}
     {window?.droppedCount ? <p className="subagent-history__notice">已读取 {window.loadedCount.toLocaleString()} 项，当前显示最近读取的记录；更早内容保留在服务端，可更新记录从头读取。</p> : null}
-    {error ? <p className="subagent-history__error" role="alert">{error}<button type="button" disabled={!ready || loading} onClick={() => void load(true)}>重试</button></p> : null}
+    {error ? <IssueNotice compact issue={presentClientIssue(error, { operation: 'subagent-history', intent: 'user-read', hasContent: Boolean(window) })}
+      busy={loading} action={{ label: '重试', disabled: !ready, onClick: () => load(retryRefresh.current) }} /> : null}
     <div className="subagent-card__tools-list">{calls.map(call => <SubagentToolRow key={call.id} call={call} run={anchor} latestSeq={run.lastSeq} open={selected === call.id} onToggle={() => setSelected(selected === call.id ? null : call.id)} visible={visible} />)}</div>
     {window?.hasMore ? <button type="button" className="subagent-history__more" disabled={!ready || loading} onClick={() => void load()}>{loading ? <Spinner size={14} /> : null}加载更多记录</button> : loading ? <p className="subagent-history__notice" role="status">正在读取工具记录…</p> : !calls.length && !error ? <p className="subagent-history__notice">此页没有可显示的工具记录。</p> : null}
   </div>

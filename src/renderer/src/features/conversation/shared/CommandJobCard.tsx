@@ -1,11 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
+import { presentClientIssue, type ClientIssue } from '@renderer/core/errors/client-issue'
+import { nextReadDelay } from '@renderer/core/errors/read-recovery'
+import { sanitizeDiagnostic } from '@renderer/core/errors/issue-diagnostics'
+import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
 import type { CommandJobSnapshot } from '@shared/command-job'
 import { commandJobActive, commandJobDisplayLabel, commandJobInvocation, commandJobStopMessage, commandToolState, mergeCommandJob } from '@renderer/core/engine/command-job-state'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
-import { cancelCommandJob, commandJobMissing, deleteCommandJob, ingestCommandJob, refreshCommandOutput, restartCommandJob, useCommandJob } from '@renderer/core/engine/command-job-store'
+import { cancelCommandJob, commandJobMissing, deleteCommandJob, ingestCommandJob, refreshCommandJobs, refreshCommandOutput, restartCommandJob, useCommandJob } from '@renderer/core/engine/command-job-store'
 import { MotionPresence, useMotionVisibility } from '@renderer/ui/MotionPresence'
 import { Icon } from '@renderer/ui/icons'
 import { useHoverDetail } from '@renderer/ui/useHoverDetail'
@@ -27,11 +31,16 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
   const readOutput = surfaceActive && visible && ancestorVisible && ready && open
   const cached = useCommandJob(sessionId, initial.jobId, readOutput)
   const job = cached ? mergeCommandJob(initial, cached.job) : initial
-  const [outputError, setOutputError] = useState('')
-  const [cancelError, setCancelError] = useState('')
+  const [outputError, setOutputError] = useState<ClientIssue | null>(null)
+  const [cancelError, setCancelError] = useState<ClientIssue | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const retryOutput = useRef<(() => void) | null>(null)
+  const hasOutput = useRef(false)
+  hasOutput.current = Boolean(cached?.output.entries.length)
   const [missing, setMissing] = useState(false)
   const [deleted, setDeleted] = useState(false)
-  const [actionError, setActionError] = useState('')
+  const [actionError, setActionError] = useState<ClientIssue | null>(null)
   const [historyAction, setHistoryAction] = useState<'restart' | 'delete' | null>(null)
   const [stopping, setStopping] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -44,8 +53,13 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
   useLayoutEffect(() => {
     const scope = { current: true }
     historyScope.current = scope
+    setHistoryAction(null); setStopping(false); setChecking(false)
     return () => { scope.current = false }
   }, [sourceEpoch, sessionId, job.jobId, surfaceActive, visible])
+  useLayoutEffect(() => {
+    setMissing(false); setDeleted(false); setCancelError(null); setActionError(null)
+  }, [sourceEpoch, sessionId, job.jobId])
+  useEffect(() => { if (!active || job.status === 'cancelling') setCancelError(null) }, [active, job.status])
   const commandText = commandJobInvocation(job)
   const commandPreview = commandText.replace(/\s+/g, ' ').trim()
   const commandSummary = commandPreview.length > 180 ? `${commandPreview.slice(0, 177)}…` : commandPreview
@@ -102,47 +116,67 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
   }, [copied])
   useEffect(() => { if (initial.sessionId === sessionId) ingestCommandJob(initial) }, [initial, sessionId])
   useEffect(() => {
+    setOutputError(null); setRetrying(false)
     if (dismissed || !belongs || !readOutput) return
-    let alive = true
+    let alive = true, pending = false, failures = 0
     let timer: ReturnType<typeof setTimeout> | undefined
-    const refresh = async (): Promise<void> => {
-      let nextActive = true
+    const current = (): boolean => alive && sourceEpoch === getEngineSource()
+    // Only the open reader owns a timer. A manual read replaces the pending
+    // delay, never the in-flight read or its last successful output cursor.
+    const refresh = async (manual = false): Promise<void> => {
+      if (pending || !current()) return
+      clearTimeout(timer)
+      pending = true
+      if (manual || failures > 0) setRetrying(true)
+      let again = false
       try {
         const view = await refreshCommandOutput(sessionId, initial.jobId)
-        nextActive = commandJobActive(view.job) || view.output.hasMore
-        if (alive) setOutputError('')
-      } catch (error) {
-        if (commandJobMissing(error)) {
-          nextActive = false
-          if (alive) { setMissing(true); setOutputError('') }
-        } else if (alive) setOutputError(`输出更新失败：${error instanceof Error ? error.message : String(error)}`)
+        if (!current()) return
+        failures = 0
+        setOutputError(null)
+        again = commandJobActive(view.job) || view.output.hasMore
+      } catch (cause) {
+        if (!current()) return
+        if (commandJobMissing(cause)) setMissing(true)
+        const issue = presentClientIssue(cause, { operation: 'command-output',
+          intent: manual ? 'user-read' : 'background-read', hasContent: hasOutput.current, consecutiveFailures: ++failures })
+        setOutputError(issue)
+        again = issue.recovery === 'read'
+      } finally {
+        pending = false
+        if (current()) setRetrying(false)
       }
-      if (alive && nextActive) timer = setTimeout(() => { void refresh() }, 1000)
+      if (again && current()) timer = setTimeout(() => { void refresh() }, nextReadDelay(1000, failures, 15000))
     }
+    retryOutput.current = () => { void refresh(true) }
     void refresh()
-    return () => { alive = false; if (timer) clearTimeout(timer) }
-  }, [dismissed, belongs, initial.jobId, sessionId, readOutput])
+    return () => { alive = false; retryOutput.current = null; clearTimeout(timer) }
+  }, [dismissed, belongs, initial.jobId, sessionId, readOutput, sourceEpoch])
   const stop = async (): Promise<void> => {
     if (readOnly || !ready || sourceEpoch !== getEngineSource() || !belongs || stopping || !active) return
     restoreFocusOnExit.current = Boolean(cardRef.current?.contains(document.activeElement))
     const serviceFocusTarget = servicePresentation ? cardRef.current?.closest('.work-service-tray__panel')?.querySelector<HTMLElement>('.work-service-tray__close') : null
-    setStopping(true); setCancelError('')
-    try {
-      await cancelCommandJob(sessionId, job.jobId)
-      if (sourceEpoch === getEngineSource() && readOutput) await refreshCommandOutput(sessionId, job.jobId)
-    }
-    catch (error) { if (sourceEpoch === getEngineSource()) setCancelError(`停止失败：${error instanceof Error ? error.message : String(error)}`) }
-    finally {
-      if (sourceEpoch === getEngineSource()) setStopping(false)
+    const scope = historyScope.current
+    const current = (): boolean => Boolean(scope?.current && sourceEpoch === getEngineSource())
+    setStopping(true); setCancelError(null)
+    // A later output read cannot invalidate the acknowledgement of a stop.
+    try { await cancelCommandJob(sessionId, job.jobId) }
+    catch (cause) {
+      if (current() && historyState.current.active) setCancelError(presentClientIssue(cause, {
+        operation: 'command-stop', intent: 'mutation', hasContent: true
+      }))
+    } finally {
+      if (current()) setStopping(false)
       if (restoreFocusOnExit.current && document.activeElement === document.body && serviceFocusTarget?.isConnected) serviceFocusTarget.focus({ preventScroll: true })
     }
   }
   const restart = async (): Promise<void> => {
     if (readOnly || !ready || sourceEpoch !== getEngineSource() || !belongs || active || historyAction) return
-    setHistoryAction('restart'); setActionError('')
+    const scope = historyScope.current
+    setHistoryAction('restart'); setActionError(null)
     try { await restartCommandJob(sessionId, job.jobId) }
-    catch (error) { if (sourceEpoch === getEngineSource()) setActionError(`重启失败：${error instanceof Error ? error.message : String(error)}`) }
-    finally { if (sourceEpoch === getEngineSource()) setHistoryAction(null) }
+    catch (cause) { if (scope?.current && sourceEpoch === getEngineSource()) setActionError(historyIssue(cause, '重启')) }
+    finally { if (scope?.current && sourceEpoch === getEngineSource()) setHistoryAction(null) }
   }
   const remove = async (): Promise<void> => {
     if (readOnly || !ready || sourceEpoch !== getEngineSource() || !belongs || active || historyAction) return
@@ -153,11 +187,37 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
     // Unlike a native blocking dialog, this confirmation allows the target
     // session or job to change while the user reviews it.
     if (!current() || latest.readOnly || !latest.ready || !latest.belongs || latest.active || latest.historyAction) return
-    setHistoryAction('delete'); setActionError('')
+    setHistoryAction('delete'); setActionError(null)
     try { await deleteCommandJob(sessionId, job.jobId); if (current()) setDeleted(true) }
-    catch (error) { if (current()) setActionError(`删除失败：${error instanceof Error ? error.message : String(error)}`) }
+    catch (error) { if (current()) setActionError(historyIssue(error, '删除')) }
     finally { if (current()) setHistoryAction(null) }
   }
+  const historyIssue = (cause: unknown, action: string): ClientIssue => {
+    const issue = presentClientIssue(cause, { operation: 'command-run', intent: 'mutation', hasContent: true })
+    return issue.recovery === 'reconcile' ? { ...issue, message: `${action}结果暂未确认，请先核对服务状态` } : issue
+  }
+  const reconcile = async (): Promise<void> => {
+    const scope = historyScope.current
+    if (!scope?.current || checking || !ready || !belongs || sourceEpoch !== getEngineSource()) return
+    const current = (): boolean => scope.current && sourceEpoch === getEngineSource()
+    setChecking(true)
+    try {
+      await refreshCommandJobs(sessionId, { force: true })
+      if (current()) { setCancelError(null); setActionError(null) }
+    } catch (cause) {
+      if (!current()) return
+      const issue = presentClientIssue(cause, { operation: 'command-output', intent: 'user-read', hasContent: false })
+      const failed = { ...issue, message: '暂时无法核对命令状态，请稍后再试', recovery: 'reconcile' as const }
+      if (cancelError) setCancelError(failed)
+      else setActionError(failed)
+    } finally { if (current()) setChecking(false) }
+  }
+  const actionIssue = cancelError ?? actionError
+  const awaitingCheck = checking || actionIssue?.recovery === 'reconcile'
+  const actionNotice = <IssueNotice compact issue={actionIssue} busy={checking} action={actionIssue?.recovery === 'reconcile'
+    ? { label: '核对状态', onClick: reconcile, disabled: !ready || !belongs } : undefined} />
+  const outputNotice = <IssueNotice compact issue={outputError} busy={retrying} action={outputError?.recovery === 'read'
+    ? { label: '重新读取输出', onClick: () => retryOutput.current?.(), disabled: !readOutput } : undefined} />
   if (servicePresentation) {
     // The row identifies a process; its exact invocation belongs in the disclosure.
     const executable = job.command.trim().match(/^(?:"([^"]+)"|'([^']+)'|(\S+))/)
@@ -165,7 +225,7 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
     const shortArgs = job.args.slice(0, 2).filter((arg, index) => !arg.startsWith('-') && arg.length < 48 && (index === 0 || job.args[0] === 'run'))
     const name = [executableName, ...shortArgs.map(arg => arg.split(/[\\/]/).pop())].join(' ')
     const copy = async (): Promise<void> => {
-      try { await navigator.clipboard.writeText(exportToolDiagnostics(outcomeTool)); setCopied(true) }
+      try { await navigator.clipboard.writeText(sanitizeDiagnostic(exportToolDiagnostics(outcomeTool))); setCopied(true) }
       catch { toast.error('复制诊断失败，请重试') }
     }
     return <MotionPresence show={!dismissed} className="command-job-card-presence" data-command-presence={job.jobId}>
@@ -176,13 +236,13 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
             <strong>{name}</strong>
             <span className="work-service-card__status" role="status" aria-label="命令状态">{commandJobDisplayLabel(job)}</span>
           </button>
-          {active && belongs && !readOnly ? <button type="button" className="work-service-card__action" aria-label="停止命令" title="停止命令" disabled={!ready || stopping || job.status === 'cancelling'} onClick={() => void stop()}><Icon name="stop" size={12} /></button> : null}
+          {active && belongs && !readOnly ? <button type="button" className="work-service-card__action" aria-label="停止命令" title="停止命令" disabled={awaitingCheck || !ready || stopping || job.status === 'cancelling'} onClick={() => void stop()}><Icon name="stop" size={12} /></button> : null}
           {!active && belongs && !readOnly ? <>
-            <button type="button" className="work-service-card__action" aria-label={historyAction === 'restart' ? '正在重启服务' : '重启服务'} title="按原命令重新启动" aria-busy={historyAction === 'restart'} disabled={!ready || historyAction !== null} onClick={() => void restart()}><Icon name="restart" size={13} /></button>
-            <button type="button" className="work-service-card__action work-service-card__action--danger" aria-label={historyAction === 'delete' ? '正在删除服务历史' : '删除服务历史'} title="删除历史及日志" aria-busy={historyAction === 'delete'} disabled={!ready || historyAction !== null} onClick={() => void remove()}><Icon name="trash" size={13} /></button>
+            <button type="button" className="work-service-card__action" aria-label={historyAction === 'restart' ? '正在重启服务' : '重启服务'} title="按原命令重新启动" aria-busy={historyAction === 'restart'} disabled={awaitingCheck || !ready || historyAction !== null} onClick={() => void restart()}><Icon name="restart" size={13} /></button>
+            <button type="button" className="work-service-card__action work-service-card__action--danger" aria-label={historyAction === 'delete' ? '正在删除服务历史' : '删除服务历史'} title="删除历史及日志" aria-busy={historyAction === 'delete'} disabled={awaitingCheck || !ready || historyAction !== null} onClick={() => void remove()}><Icon name="trash" size={13} /></button>
           </> : null}
         </div>
-        {!belongs || cancelError || actionError || outputError ? <div className="work-service-card__error" role="alert">{!belongs ? '命令任务不属于当前会话' : cancelError || actionError || outputError}</div> : null}
+        {!belongs ? <div className="work-service-card__error" role="alert">命令任务不属于当前会话</div> : actionNotice}
         <MotionPresence show={open} id={detailsId}>
           <div className="work-service-card__details">
             <div className="work-service-card__detail-head"><span>命令</span><button type="button" className="work-service-card__action" aria-label={copied ? '已复制诊断' : '复制诊断'} title={copied ? '已复制' : '复制命令、错误与输出'} onClick={() => void copy()}><Icon name={copied ? 'check' : 'copy'} size={13} /></button></div>
@@ -194,7 +254,10 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
               {job.exitCode !== null ? <div><dt>退出码</dt><dd>{job.exitCode}</dd></div> : null}
               {job.signal ? <div><dt>信号</dt><dd>{job.signal}</dd></div> : null}
             </dl>
-            {stopMessage || job.error ? <p className="work-service-card__note" role="note">{stopMessage ?? job.error?.message}{job.error && !stopMessage ? `（${job.error.code}）` : ''}</p> : null}
+            {stopMessage ? <p className="work-service-card__note" role="note">{stopMessage}</p> : job.error ? <IssueNotice compact issue={presentClientIssue(job.error.message || job.error.code, {
+              operation: 'command-run', intent: 'execution', hasContent: hasOutput.current, code: job.error.code
+            })} /> : null}
+            {outputNotice}
             <div className="work-service-card__detail-head"><span>日志</span>{cached?.output.truncated || cached?.output.tail ? <span>仅显示最近输出</span> : null}</div>
             <pre className="work-service-card__output" aria-label="命令输出">{cached?.output.entries.length ? cached.output.entries.map(entry => <span key={entry.seq} data-stream={entry.stream}>{entry.text}</span>) : '暂无输出'}</pre>
           </div>
@@ -213,9 +276,10 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
         {includeStatus && !feedback?.routine ? <span className={`logline__status command-job-card__status${cancelledByStop ? ' command-job-card__status--stopped' : ''}`} role="status" aria-label="命令状态">{statusLabel}</span> : null}
         <Icon name="chevron-right" size={12} className="logline__chevron" />
       </button>
-      {active && belongs && !readOnly ? <button className="command-job-card__stop" disabled={!ready || stopping || job.status === 'cancelling'} aria-label={stopping || job.status === 'cancelling' ? '正在停止命令' : '停止命令'} title={stopping || job.status === 'cancelling' ? '正在停止…' : '停止命令'} onClick={() => { void stop() }}><Icon name="stop" size={12} /></button> : null}
+      {active && belongs && !readOnly ? <button className="command-job-card__stop" disabled={awaitingCheck || !ready || stopping || job.status === 'cancelling'} aria-label={stopping || job.status === 'cancelling' ? '正在停止命令' : '停止命令'} title={stopping || job.status === 'cancelling' ? '正在停止…' : '停止命令'} onClick={() => { void stop() }}><Icon name="stop" size={12} /></button> : null}
     </div>
     {tooltip}
+    {actionNotice}
     <MotionPresence show={open} id={detailsId}><div className="logline__detail command-job-card__body">
       <div className="command-job-card__command"><code>{commandText}</code></div>
       {remoteReadOnly ? <div className="command-job-card__meta">远端命令任务</div> : null}
@@ -230,12 +294,11 @@ export function CommandJobCard({ job: initial, sessionId, active: surfaceActive 
       {cancelledByStop ? <details className="command-job-card__diagnostics">
         <summary>停止详情</summary>
         <div>退出码：{job.exitCode ?? '未提供'}{job.signal ? ` · 信号：${job.signal}` : ''}</div>
-        {job.error ? <div>{job.error.message}（{job.error.code}）</div> : null}
+        {job.error ? <div>{sanitizeDiagnostic(`${job.error.message ?? ''}（${job.error.code}）`)}</div> : null}
       </details> : null}
       {job.status === 'interrupted' ? <div className="command-job-card__meta">任务已中断，未自动重新执行。</div> : null}
       {!belongs ? <div className="message__error" role="alert">命令任务不属于当前会话</div> : null}
-      {cancelError ? <div className="message__error" role="alert">{cancelError}</div> : null}
-      {outputError ? <div className="message__error" role="alert">{outputError}</div> : null}
+      {outputNotice}
       <ToolOutcome tool={outcomeTool} />
       {cached?.output.truncated ? <div className="command-job-card__meta">较早输出已截断，仅显示最近保留的内容。</div> : null}
       {cached?.output.tail && !cached.output.truncated ? <div className="command-job-card__meta">仅显示最近输出，较早日志仍保留在磁盘。</div> : null}

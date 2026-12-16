@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useMemo, useState, type JSX } from 'react'
 import { MATERIAL_KINDS, type MaterialCard, type MaterialKind } from '@shared/project-material-contract'
 import { Dialog } from '@renderer/ui/Dialog'
@@ -84,7 +85,7 @@ export function MaterialLibrary({ target, catalogue, page, adding, onClose, ...a
       </div>}
     </header>
     <div className="material-body">
-      {!scope ? <div className="material-empty-card material-empty-card--fill" role={catalogue.error ? 'alert' : 'status'}><span>{catalogue.error || '正在确认工作区并读取素材…'}</span>
+      {!scope ? <div className="material-empty-card material-empty-card--fill" role={catalogue.error ? 'alert' : 'status'}><span>{catalogue.error ? <ErrorText message={catalogue.error} /> : '正在确认工作区并读取素材…'}</span>
         {catalogue.error && <button type="button" className="btn btn--sm" onClick={catalogue.retry}>重试读取素材库</button>}</div> : editor ?
         <MaterialEditor key={`${scope.library}:${editor.card?.id ?? 'new'}`} target={target} scope={scope} cards={activeCards} original={editor.card} seed={editor.seed}
           initialTags={scope.library === 'shared' && editor.card ? contents?.tags?.[editor.card.id] : undefined}

@@ -37,6 +37,7 @@ import { useSessionReferenceNavigation } from './ReferenceNavigation'
 import { sessionChangePathKey } from '../artifacts/file-changes'
 
 export interface MessageContentProps {
+  resizeBlocks?: boolean
   message: ChatMessage
   sessionId: string
   fileContext: ChatFileContext
@@ -67,8 +68,9 @@ export interface MessageContentProps {
 export const MessageContent = memo(function MessageContent({
   message, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange,
   revealTool = null, turnSegments, processKey, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
-  userActions, replyActions, replyMenuItems, usage, footer, children
+  userActions, replyActions, replyMenuItems, usage, footer, children, resizeBlocks
 }: MessageContentProps): JSX.Element {
+  const resizeScope = (key: string) => resizeBlocks ? JSON.stringify([getEngineSource(), sessionId, message.id, key]) : undefined
   const extensionContext = { sessionId, workspacePath: fileContext.workspaceRoot, engineReady: active && isEngineReady(), messageId: message.id, messageRole: message.role }
   const pluginActions = useExtensionMenuItems('message.actions', extensionContext)
   const [pluginMenu, setPluginMenu] = useState<{ x: number; y: number; anchor: HTMLElement } | null>(null)
@@ -263,9 +265,9 @@ export const MessageContent = memo(function MessageContent({
             ) : segment.kind === 'collaboration' ? (
               <CollaborationSummary key={segment.key} tools={segment.tools} fileContext={fileContext} revealTool={revealTool} active={active} readOnly={readOnly} />
             ) : segment.kind === 'answer' ? (
-              <div key={segment.key} className="work-message__answer"><SessionAssistantContent text={segment.text} streaming={message.status === 'streaming'} fileContext={fileContext} renderImages={!finalResult} deliveryResult={deliveryResult} /></div>
+              <div key={segment.key} className="work-message__answer"><SessionAssistantContent resizeScope={resizeScope(segment.key)} text={segment.text} streaming={message.status === 'streaming'} fileContext={fileContext} renderImages={!finalResult} deliveryResult={deliveryResult} /></div>
             ) : segment.kind === 'content' ? (
-              <div key={segment.key} className="work-message__body"><SessionAssistantContent text={segment.text} streaming={message.status === 'streaming'} fileContext={fileContext} /></div>
+              <div key={segment.key} className="work-message__body"><SessionAssistantContent resizeScope={resizeScope(segment.key)} text={segment.text} streaming={message.status === 'streaming'} fileContext={fileContext} /></div>
             ) : (
               <MotionPresence key={segment.key} className="work-message__process" show={processOpen}>
                 {renderProcess(segment)}
@@ -451,7 +453,8 @@ export function SessionUserMessageBody({
   )
 }
 
-export function SessionAssistantContent({ text, streaming, fileContext, renderImages = true, deliveryResult }: {
+export function SessionAssistantContent({ text, streaming, fileContext, renderImages = true, deliveryResult, resizeScope }: {
+  resizeScope?: string
   text: string
   streaming: boolean
   fileContext: ChatFileContext
@@ -462,7 +465,7 @@ export function SessionAssistantContent({ text, streaming, fileContext, renderIm
   const displayText = useMemo(() => sessionDeliveryProse(text, deliveryResult, fileContext, engineBaseUrl), [text, deliveryResult, fileContext, engineBaseUrl])
   return <div className="work-assistant-content-wrap">
     <div className="work-assistant-content">
-      <Markdown text={displayText} streaming={streaming} fileContext={fileContext} renderImages={renderImages} />
+      <Markdown resizeScope={resizeScope} text={displayText} streaming={streaming} fileContext={fileContext} renderImages={renderImages} />
     </div>
   </div>
 }

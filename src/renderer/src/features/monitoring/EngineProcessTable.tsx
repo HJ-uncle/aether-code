@@ -1,5 +1,6 @@
 import { useMemo, useState, type JSX } from 'react'
 import type { EngineProcessDetail, EngineProcessTreeSnapshot } from '@shared/engine-diagnostics'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { Icon } from '@renderer/ui/icons'
 import { formatResourceBytes, formatResourcePercent } from './engine-resource-presentation'
 import { compareProcessValues, nextProcessSort, type ProcessSort, type ProcessSortKey } from './monitor-series'
@@ -59,7 +60,7 @@ export function EngineProcessTable({ processTree, collecting }: {
       <h2>进程</h2>
       <p>{processTree?.state === 'available' ? `引擎主进程及其真实后代 · ${processTree.totals.count} 个进程${activeLabel ? ` · ${activeLabel}` : ''}` : '引擎主进程及其真实后代'}</p>
     </header>
-    {processTree?.state !== 'available' ? <p className="engine-resource__storage-note">{processTree?.reason || (collecting ? '正在读取进程…' : '尚无进程样本。')}</p> : <>
+    {processTree?.state !== 'available' ? <div className="engine-resource__storage-note">{processTree?.reason ? <ErrorText message={processTree.reason} fallback="暂时无法读取进程信息。" /> : collecting ? '正在读取进程…' : '尚无进程样本。'}</div> : <>
       <div className="engine-processes__table-wrap" data-scroll-axis="x">
         <table className="engine-processes__table">
           <caption className="sr-only">引擎进程资源明细，默认显示前三项</caption>

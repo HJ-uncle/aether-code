@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import type { EngineSnapshot } from '@shared/ipc'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { request } from '@renderer/core/engine/client'
 import { engineConnectionKey, getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
@@ -52,7 +53,7 @@ export function EngineRuntimeHealth({ snapshot, refreshRef, onCollecting, refres
       <EngineMonitorRefreshButton label="刷新运行时指标" busy={refreshing}
         disabled={!active} onRefresh={() => samplerRef.current?.retry()} /> : <small>展开查看</small>}</summary>
     <div className="engine-runtime__body engine-disclosure__body" aria-label="引擎运行时指标" data-runtime-state={!active ? 'paused' : value?.phase ?? 'idle'}>
-      <p className="engine-runtime__status" role="status">{message}</p>
+      <div className="engine-runtime__status" role="status">{active && value?.phase === 'error' ? <ErrorText message={message} fallback="暂时无法读取引擎运行时指标。" /> : message}</div>
       {displaySample ? <>
         <dl className="engine-runtime__stats">
           <div><dt>引擎 V8 Heap</dt><dd>{formatResourceBytes(sample.memory.heapUsedBytes)}</dd><small>已分配 {formatResourceBytes(sample.memory.heapTotalBytes)} · 上限 {formatResourceBytes(sample.memory.heapLimitBytes)}</small></div>

@@ -8,11 +8,14 @@ import { isRootFollowupFor, normalizeRootFollowupMessage } from './root-followup
 import { peerDeliveryOrigin } from './peer-delivery-origin'
 import type { ChatMessage, ToolActivity } from './useChat'
 
+export type DisplayHistoryTurnOrigin = 'human' | 'peer' | 'system'
+
 export interface DisplayHistoryTurn {
   userMessageId: string
   conversationId?: string
   preview: string
   createdAt?: number
+  origin?: DisplayHistoryTurnOrigin
 }
 export type DisplayHistoryCompleteness = 'complete' | 'sqlite_compacted'
 export interface DisplayHistoryPage {
@@ -63,10 +66,15 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
     if (!record(value) || !identity(value.userMessageId) || ids.has(value.userMessageId) || typeof value.preview !== 'string' ||
       value.conversationId !== undefined && !identity(value.conversationId) ||
       value.createdAt !== undefined && (typeof value.createdAt !== 'number' || !Number.isFinite(value.createdAt) || !Number.isFinite(new Date(value.createdAt).getTime()))) return invalid()
+    const origin: DisplayHistoryTurnOrigin | undefined =
+      value.origin === 'human' || value.origin === 'peer' || value.origin === 'system'
+        ? value.origin
+        : undefined
     ids.add(value.userMessageId)
     turns.push({ userMessageId: value.userMessageId, preview: value.preview,
       ...(typeof value.conversationId === 'string' ? { conversationId: value.conversationId } : {}),
-      ...(typeof value.createdAt === 'number' ? { createdAt: value.createdAt } : {}) })
+      ...(typeof value.createdAt === 'number' ? { createdAt: value.createdAt } : {}),
+      ...(origin ? { origin } : {}) })
   }
   const start = anchorMessageId ? turns.findIndex(turn => turn.userMessageId === anchorMessageId) : Math.max(0, turns.length - limit)
   if (start < 0) return invalid()

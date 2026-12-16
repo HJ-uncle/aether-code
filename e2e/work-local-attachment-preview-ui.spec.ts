@@ -17,6 +17,8 @@ const manifest = { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protoc
 interface StoredFile { path: string; name: string; type: string; size: number; attachmentId?: string }
 interface HomeState { homeSessionId: string; homeWorkspacePath: string | null; homeDraft: string; homeAttachments: StoredFile[]; homeMentions: Array<{ attachmentId?: string; displayText: string; source?: string; path?: string }> }
 interface ClipboardSnapshot { text: string; html: string; rtf: string; image: string | null }
+let rejectUpload = false
+const attempted: string[] = []
 const errors: string[] = [], directories: Array<{ sessionId: string; root: string }> = []
 type FileRead = { sessionId: string; path: string; root: string }
 const contentReads: FileRead[] = [], infoReads: FileRead[] = [], downloads: FileRead[] = [], thumbnails: FileRead[] = []
@@ -43,6 +45,9 @@ const server = createServer((request, response) => { void (async () => {
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
   const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk))
   const bytes = Buffer.concat(chunks)
+  if (path === '/api/v1/workspace/current') {
+    response.end(envelope({ workspaceRoot: sessionRoot(owner), bindingEpoch: 'preview-epoch' })); return
+  }
   if (path === '/api/v1/workspace/upload' && request.method === 'POST') {
     const form = await new Request('http://fixture/upload', {
       method: 'POST',
@@ -53,6 +58,10 @@ const server = createServer((request, response) => { void (async () => {
     if (!blob || typeof blob === 'string' || typeof id !== 'string' || typeof candidate !== 'string') throw new Error('Invalid scratch image upload')
     const directory = sessionRoot(id), target = inside(directory, candidate)
     if (!/^work-home-[a-z0-9-]+$/i.test(id) || directory === project) throw new Error('Invalid scratch image write')
+    attempted.push(candidate)
+    if (rejectUpload) {
+      response.end(JSON.stringify({ code: 50000, message: 'Failed to upload file: Resource is busy: workspace session; owner pid=123' })); return
+    }
     const uploaded = Buffer.from(await blob.arrayBuffer())
     mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, uploaded)
     fileWrites.push({ sessionId: id, path: candidate, root: directory })
@@ -149,6 +158,17 @@ async function nativePasteImage(width: number, height: number, color: string): P
   const dataUrl = await fixtureImage(width, height, color)
   await app!.evaluate(({ clipboard, nativeImage }, src) => { clipboard.writeImage(nativeImage.createFromDataURL(src)) }, dataUrl)
   await composer().focus(); await page.keyboard.press('Control+V')
+  if (rejectUpload) {
+    const pending = page.getByTestId('pending-upload')
+    await expect(pending).toContainText('工作区暂时繁忙')
+    await expect(pending).not.toContainText('pid=')
+    expect(fileWrites).toHaveLength(0)
+    rejectUpload = false
+    await pending.getByText('重试', { exact: true }).click()
+    await expect(pending).toHaveCount(0)
+    expect(attempted).toEqual([attempted[0], attempted[0]])
+    expect(fileWrites).toHaveLength(1)
+  }
   await expect(thumbnail()).toHaveCount(1); await expect(thumbnail()).toHaveJSProperty('naturalWidth', width)
   await expect(thumbnail()).toHaveJSProperty('naturalHeight', height)
   await expect.poll(async () => (await home()).homeAttachments.length).toBe(1)
@@ -280,6 +300,7 @@ http.createServer((req, res) => {
     expect(afterSelection).toMatchObject({ homeSessionId: beforeSelection.homeSessionId, homeWorkspacePath: beforeSelection.homeWorkspacePath,
       homeDraft: beforeSelection.homeDraft, homeAttachments: beforeSelection.homeAttachments, homeMentions: beforeSelection.homeMentions })
     expect(bindings.has(homeId)).toBe(false)
+    rejectUpload = true
     await nativePasteImage(96, 64, '#cf4242')
     const draft = await home(), file = draft.homeAttachments[0], originalRoot = scratch(homeId)
     const original = { sessionId: homeId, path: file.path, root: originalRoot }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import type { FsFileContent } from '@shared/ipc'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { getEngineSource, isEngineReady, isRemoteEngine, subscribeEngineReadiness, subscribeEngineSource } from '@renderer/core/engine/source'
@@ -112,7 +113,7 @@ function SourcePreviewContent({ source, sessionId, root }: SourcePreviewProps): 
   const unavailable = error || (file?.tooLarge ? '文件超过当前预览读取上限。' : '') || (file?.isBinary && !file.base64 && !file.bytes ? '未能读取完整文件，请重试。' : '')
   if (unavailable) return <div className="work-sources__preview-empty" role="alert">
     <Icon name="alert-circle" size={18} />
-    <span>{unavailable}</span>
+    <ErrorText message={unavailable} fallback="无法读取预览文件。" />
     <button type="button" className="work-quiet-button" onClick={retry}>重试读取</button>
   </div>
   if (!file) return <div className="work-sources__preview-empty" role="status">

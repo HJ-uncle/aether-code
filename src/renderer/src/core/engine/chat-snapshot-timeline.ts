@@ -2,7 +2,7 @@ import type { ChatSsePayload } from '@shared/ipc'
 import type { RootRun } from '@shared/root-run'
 import type { ChatMessage, TimelineItem } from './useChat'
 import type { ChatRecoverySnapshot } from './chat-recovery'
-import { extractText, normalizeTool, type EngineHistoryRow } from './chat-history'
+import { extractText, isInternalSubagentResultRow, normalizeTool, type EngineHistoryRow } from './chat-history'
 import { reducePayload } from './chat-payload'
 import { applyProjectedUserMessage, applyProjectedUsage, applyProjectedAssistantSegment, emptyRunAssistant, ownsRootMessage } from './chat-timeline'
 
@@ -54,7 +54,7 @@ function splitLegacyProjection(history: EngineHistoryRow[], replayed: ChatMessag
   const rows = history.filter(row => !row.isSidechain && ownsRow(row, run))
   let lastUser = -1
   for (let index = rows.length - 1; index >= 0; index--) if (rows[index].role === 'user') { lastUser = index; break }
-  const prefixRows = rows.slice(0, lastUser).filter(row => row.role === 'assistant')
+  const prefixRows = rows.slice(0, lastUser).filter(row => row.role === 'assistant' && !isInternalSubagentResultRow(row))
   const prefixes = {
     content: prefixRows.map(row => extractText(row.content)).join(''),
     thinking: prefixRows.map(row => typeof row.reasoningContent === 'string' ? row.reasoningContent : '').join('')

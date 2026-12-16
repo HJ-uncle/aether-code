@@ -4,6 +4,8 @@ import { useApp } from '@renderer/core/app-context'
 import { commandStatusLabels } from '@renderer/core/engine/command-job-state'
 import { commandInvocation } from '@renderer/core/engine/tool-feedback'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
+import { presentClientIssue, type ClientIssue } from '@renderer/core/errors/client-issue'
+import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
 import { useMotionVisibility } from '@renderer/ui/MotionPresence'
@@ -25,7 +27,7 @@ function ReceiptPage({ initial, job, context, active, args }: {
   const { ready } = useApp()
   const ancestorVisible = useMotionVisibility(), readingActive = active && ancestorVisible
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
-  const [page, setPage] = useState(initial), [loading, setLoading] = useState(false), [error, setError] = useState('')
+  const [page, setPage] = useState(initial), [loading, setLoading] = useState(false), [error, setError] = useState<ClientIssue | null>(null)
   const [retryPrevious, setRetryPrevious] = useState(false)
   const [trail, setTrail] = useState<Array<{ cursor: number; offset: number }>>([])
   const [position, setPosition] = useState<{ cursor: number; offset: number } | null>(null)
@@ -37,24 +39,28 @@ function ReceiptPage({ initial, job, context, active, args }: {
   useLayoutEffect(() => {
     epoch.current++
     pending.current = false
-    setPage(initial); setTrail([]); setPosition(null); setError(''); setLoading(false)
+    setPage(initial); setTrail([]); setPosition(null); setError(null); setLoading(false)
     return () => { epoch.current++ }
   }, [identity, initial])
   const canRead = Boolean(readingActive && ready && job && commandReceiptBelongs(job, context))
   const read = async (previous = false): Promise<void> => {
     if (pending.current) return
-    if (previous && trail.length === 0) { setPage(initial); setPosition(null); setError(''); return }
+    if (previous && trail.length === 0) { setPage(initial); setPosition(null); setError(null); return }
     if (!canRead || !job) return
     const target = previous ? trail[trail.length - 1] : { cursor: page.nextCursor, offset: page.nextOffset ?? 0 }
     const generation = epoch.current
     const current = (): boolean => generation === epoch.current && currentIdentity.current === identity && source === getEngineSource()
-    pending.current = true; setLoading(true); setError('')
+    pending.current = true; setLoading(true)
     try {
       const next = await readCommandReceiptPage(job, target.cursor, target.offset, source)
       if (!current()) return
       setTrail(previous ? trail.slice(0, -1) : position ? [...trail, position] : trail)
-      setPosition(target); setPage(next)
-    } catch (cause) { if (current()) { setError(cause instanceof Error ? cause.message : String(cause)); setRetryPrevious(previous) } }
+      setPosition(target); setPage(next); setError(null)
+    } catch (cause) {
+      if (!current()) return
+      setError(presentClientIssue(cause, { operation: 'command-receipt', intent: 'user-read', hasContent: true }))
+      setRetryPrevious(previous)
+    }
     finally { if (current()) { pending.current = false; setLoading(false) } }
   }
   const running = page.status === 'running' || page.status === 'cancelling'
@@ -64,16 +70,20 @@ function ReceiptPage({ initial, job, context, active, args }: {
       {position ? <span>后续输出 · 第 {trail.length + 2} 页</span> : null}</div>
     <Invocation job={job} args={args} />
     {page.notice ? <p className="command-receipt__notice" role="status">{page.notice}</p> : null}
-    {page.error ? <p className="command-receipt__error">{page.error.message || page.error.code}</p> : null}
+    {page.error && page.status !== 'cancelled' && page.status !== 'interrupted' ? <IssueNotice compact issue={presentClientIssue(page.error.message || page.error.code, {
+      operation: 'command-run', intent: 'execution', hasContent: Boolean(page.entries.length), code: page.error.code
+    })} /> : null}
     {page.truncated ? <p className="command-receipt__notice">较早的日志已超出保留范围，以下为仍可读取的输出。</p> : null}
     {page.entries.length ? <pre className="command-receipt__log" tabIndex={0} aria-label="命令输出">{page.entries.map((entry, index) =>
       <span key={`${entry.seq}:${index}`} data-stream={entry.stream}>{entry.text}</span>)}</pre> : <p className="command-receipt__notice">{running ? '暂时没有新输出' : '此页没有输出'}</p>}
-    {error ? <p className="command-receipt__error" role="alert">{error}</p> : null}
-    {position || page.hasMore || running || error ? <div className="command-receipt__actions">
-      {position ? <button type="button" disabled={loading || trail.length > 0 && !canRead} onClick={() => void read(true)}>上一页</button> : null}
-      {page.hasMore || running || error ? <button type="button" disabled={!canRead || loading} onClick={() => void read(error ? retryPrevious : false)}
+    <IssueNotice compact issue={error} busy={loading} action={error?.recovery === 'read' ? {
+      label: retryPrevious ? '重读上一页' : '重新读取输出', onClick: () => read(retryPrevious), disabled: !canRead
+    } : undefined} />
+    {position || page.hasMore || running ? <div className="command-receipt__actions">
+      {position && (!error || !retryPrevious) ? <button type="button" disabled={loading || trail.length > 0 && !canRead} onClick={() => void read(true)}>上一页</button> : null}
+      {(page.hasMore || running) && (!error || retryPrevious) ? <button type="button" disabled={!canRead || loading} onClick={() => void read()}
         aria-label={page.hasMore ? '读取更多命令输出' : '更新命令输出'} title={page.hasMore ? undefined : '更新输出'}>
-        {loading ? <Spinner size={13} /> : <Icon name={page.hasMore ? 'chevron-right' : 'restart'} size={14} />}{page.hasMore ? '读取更多' : error ? '重试' : null}</button> : null}
+        {loading ? <Spinner size={13} /> : <Icon name={page.hasMore ? 'chevron-right' : 'restart'} size={14} />}{page.hasMore ? '读取更多' : null}</button> : null}
       {page.hasMore && !canRead ? <span className="command-receipt__notice">{ready && active ? '此记录缺少可验证的命令归属，无法继续读取。' : '连接就绪后可继续读取。'}</span> : null}
     </div> : null}
   </section>
@@ -84,7 +94,9 @@ export function CommandReceipts({ receipts, metadata, context, active = true, ar
 }): JSX.Element {
   return <div className="command-receipts">{receipts.length ? receipts.map((item, index) => 'type' in item
     ? <ReceiptPage key={`${context?.sessionId ?? ''}:${item.jobId}:${index}`} initial={item} job={commandReceiptJob(item.jobId, metadata)} context={context} active={active} args={args} />
-    : <p key={`${item.jobId}:${index}`} className="command-receipt__error" role="alert">命令读取失败：{item.error}</p>) : <p className="command-receipt__notice">本次未返回命令结果。</p>}</div>
+    : <IssueNotice compact key={`${item.jobId}:${index}`} issue={presentClientIssue(item.error, {
+      operation: 'command-receipt', intent: 'user-read', hasContent: false
+    })} />) : <p className="command-receipt__notice">本次未返回命令结果。</p>}</div>
 }
 
 export function LegacyCommandResult({ text, metadata, args }: { text: string; metadata?: Record<string, unknown>; args?: unknown }): JSX.Element {

@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX } from 'react'
 import {
   isAudioTranscriptionModel,
@@ -1271,7 +1272,7 @@ export function CanvasMediaWorkflow({
 
                 {(ffmpegActionError || ffmpegProbeError) && (
                   <div className="canvas-workflow__ffmpeg-error" role="alert" data-testid="ffmpeg-install-error">
-                    <span>{ffmpegActionError || `无法检测 FFmpeg：${ffmpegProbeError}`}</span>
+                    <span><ErrorText message={ffmpegActionError || ffmpegProbeError} fallback="无法检测 FFmpeg。" /></span>
                     <DismissButton onDismiss={() => { setFfmpegActionError(''); setFfmpegProbeError('') }} />
                   </div>
                 )}
@@ -1321,7 +1322,7 @@ export function CanvasMediaWorkflow({
                 <div className="canvas-workflow__row">
                   {jobsError ? (
                     <span className="canvas-workflow__error canvas-workflow__error--dismissible" role="alert">
-                      <span>未能读取作业状态：{jobsError}</span>
+                      <span>未能读取作业状态：<ErrorText message={jobsError} /></span>
                       <DismissButton onDismiss={() => setJobsError('')} />
                     </span>
                   ) : (
@@ -1353,7 +1354,7 @@ export function CanvasMediaWorkflow({
 
             {error && (
               <div className="canvas-workflow__error-bar" role="alert">
-                <span className="canvas-workflow__error">{error}</span>
+                <span className="canvas-workflow__error"><ErrorText message={error} /></span>
                 <button type="button" className="canvas-workflow__icon-btn" aria-label="清除错误提示" onClick={() => setError('')}>
                   <Icon name="close" size={12} />
                 </button>

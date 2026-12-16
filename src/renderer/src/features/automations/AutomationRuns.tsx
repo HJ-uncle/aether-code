@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import type { CronAutomationRun, CronCapabilities } from '@shared/automation'
 import { Icon } from '@renderer/ui/icons'
@@ -68,7 +69,7 @@ export function AutomationRuns({ jobId, capabilities, onOpenRun }: {
     <header className="automation-section-heading"><div><h3>运行记录</h3><p>暂停计划影响未来触发；停止只作用于选中的这一次运行。</p></div>
       <button type="button" className="btn btn--sm" disabled={loading} onClick={() => void load()}><Icon name="refresh" size={14} />刷新记录</button>
     </header>
-    {error ? <div className="automation-error" role="alert"><span>{error}</span><button className="btn btn--sm" type="button" onClick={() => void load()}>重试</button><DismissButton onDismiss={() => setError('')} /></div> : null}
+    {error ? <div className="automation-error" role="alert"><span><ErrorText message={error} /></span><button className="btn btn--sm" type="button" onClick={() => void load()}>重试</button><DismissButton onDismiss={() => setError('')} /></div> : null}
     {!runs.length && loading ? <p className="automation-loading" role="status"><Spinner size={16} />正在读取运行记录…</p> : !runs.length ? <div className="automation-empty"><Icon name="clock-outline" size={24} /><h3>还没有运行记录</h3><p>按计划触发后，这里会显示实际结果。</p></div> : <div className="automation-runs__list">
       {runs.map(run => <article className="automation-run" key={run.id} data-run-id={run.id} data-status={run.status}>
         <div className="automation-run__heading"><strong className={`automation-run__status automation-run__status--${run.status}`}>
@@ -77,7 +78,7 @@ export function AutomationRuns({ jobId, capabilities, onOpenRun }: {
         <div className="automation-run__facts"><span>Agent <b>{run.snapshot.effectiveAgentName || run.snapshot.effectiveAgentId || run.snapshot.agentId || '引擎默认'}</b></span>
           <span>有效模型 <b>{run.snapshot.effectiveModelId || '运行时由引擎确认'}</b></span>
           {run.deadlineAt && active(run) ? <span>截止 <b>{date(run.deadlineAt)}</b></span> : null}</div>
-        {run.reason ? <p className="automation-run__reason">{run.reason}</p> : null}
+        {run.reason ? <p className="automation-run__reason"><ErrorText message={run.reason} /></p> : null}
         {run.jobDeleted ? <p className="automation-note">计划已删除，本次运行记录仍然保留。</p> : null}
         <footer><button className="btn btn--sm" type="button" disabled={Boolean(busy) || !run.rootRunId} onClick={() => void perform(run, false)}>{busy === run.id ? <Spinner size={13} /> : <Icon name="chat" size={13} />}打开运行聊天</button>
           {capabilities.ownedCancellation && run.rootRunId && ['running', 'waiting'].includes(run.status) ? <button className="btn btn--sm" type="button" disabled={Boolean(busy)} onClick={() => void perform(run, true)}><Icon name="stop" size={13} />停止本次运行</button> : null}</footer>

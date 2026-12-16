@@ -1,3 +1,4 @@
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { useMemo, type JSX } from 'react'
 import {
   resolveConversationSearchCaseSensitive,
@@ -276,7 +277,7 @@ export function ProjectContentSearchResults({
     {state.status === 'error' && state.error && <div className="work-content-search__empty" role="alert">
       <Icon name="warning" size={28} />
       <strong>{state.validationError ? '正则表达式无效' : '搜索失败'}</strong>
-      <p>{state.error}</p>
+      <p><ErrorText message={state.error} /></p>
     </div>}
 
     {showScanningEmpty && <div className="work-content-search__scanning" role="status">

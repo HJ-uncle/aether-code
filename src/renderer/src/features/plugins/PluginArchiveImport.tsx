@@ -4,6 +4,7 @@ import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source
 import type { PluginImport, PluginRecord } from '@renderer/core/engine/plugins'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import './plugin-archive-import.css'
 
 type ImportRow = { key: number; fileName: string; job?: PluginImport; selected: boolean; error?: string }
@@ -227,7 +228,9 @@ export function PluginArchiveImport({ format, plugins, onBusyChange, onInstalled
               {job?.manifest ? <button type="button" className="btn btn--ghost btn--icon" aria-label={`查看 ${name} 详情`} aria-expanded={expanded.has(row.key)} aria-controls={`plugin-import-detail-${row.key}`} onClick={() => setExpanded(previous => { const next = new Set(previous); if (next.has(row.key)) next.delete(row.key); else next.add(row.key); return next })}><Icon name={expanded.has(row.key) ? 'chevron-down' : 'chevron-right'} size={14} /></button> : null}
               {job && job.status !== 'installed' ? <button type="button" className="btn btn--ghost btn--icon" aria-label={`刷新 ${name} 导入状态`} title="刷新导入状态" disabled={busy} onClick={() => { void operate(async () => { await refreshRow(row) }) }}><Icon name="refresh" size={14} /></button> : null}
             </div>
-            {detail ? <p className={`plugin-archive-import__detail${conflict ? '' : ' is-error'}`}>{detail}</p> : null}
+            {detail ? <div className={`plugin-archive-import__detail${conflict ? '' : ' is-error'}`}>
+              {conflict || <ErrorText message={detail} fallback="插件导入失败，请检查插件包后重试。" />}
+            </div> : null}
             {job?.manifest && expanded.has(row.key) ? <div id={`plugin-import-detail-${row.key}`} className="plugin-archive-import__expanded"><p>{job.manifest.description}</p><p>标识：{job.manifest.id} · 工具：{job.manifest.tools.map(tool => tool.name).join('、')}</p><p>{row.fileName}</p>{job.requirements ? <pre>{JSON.stringify(job.requirements, null, 2)}</pre> : null}</div> : null}
           </li>
         })}

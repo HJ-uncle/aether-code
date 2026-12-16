@@ -44,7 +44,10 @@ import { serializeMessages, buildMessageExportDocument } from './shared/message-
 import { sessionConversationAwayFromBottom } from './conversation-scroll'
 import { useSessionConversationScrollIntent } from './useSessionConversationScrollIntent'
 import { ErrorNotice } from './ErrorNotice'
+import { presentClientIssue } from '@renderer/core/errors/client-issue'
+import { IssueNotice } from '@renderer/ui/IssueNotice'
 import { recoverSessionTurn } from './turn-recovery'
+import { useConversationHistoryPrefetch } from './useConversationHistoryPrefetch'
 import { sessionTaskRestart, continuationTarget, type SessionTaskRestartPresentation } from '../sessions/task-restart'
 import { SessionRegenerateReplyButton, UserMessageActions } from '../sessions/UserMessageActions'
 import {
@@ -157,6 +160,43 @@ function sessionConversationSummary(messages: ChatMessage[]): string {
   return value.length > 72 ? `${value.slice(0, 72)}…` : value
 }
 
+const TURN_CARD_INTERACTIVE_SELECTOR = [
+  '.work-conversation-turn__header',
+  'a[href]',
+  'button',
+  'input',
+  'textarea',
+  'select',
+  'label',
+  'summary',
+  'audio',
+  'video',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="tab"]',
+  '[contenteditable="true"]',
+  '.work-message__process-toggle',
+  '.logline',
+  '.attach-chip',
+  '.work-final-deliverable',
+  '.work-final-deliverables__media',
+  '.work-generated-image',
+  '.md-image',
+  '.subagent-card__header'
+].join(', ')
+
+function shouldToggleTurnOnCardClick(event: MouseEvent<HTMLElement>): boolean {
+  if (event.defaultPrevented || event.button !== 0) return false
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false
+  const selection = window.getSelection()
+  if (selection && !selection.isCollapsed && selection.toString().length > 0) return false
+  const target = event.target instanceof Element ? event.target : null
+  if (!target) return false
+  return !target.closest(TURN_CARD_INTERACTIVE_SELECTOR)
+}
+
 const conversationUsage = new WeakMap<SessionConversationGroup, TurnUsageInfo | undefined>()
 
 function sameToolListRefs(a: readonly (readonly ToolActivity[])[], b: readonly (readonly ToolActivity[])[]): boolean {
@@ -229,9 +269,7 @@ export function Conversation({
   }, [controller.messages])
   const scrollRef = useRef<HTMLDivElement>(null)
   const turnWindowRef = useRef<ConversationTurnWindowHandle>(null)
-  const nearTurnRequests = useRef(new Set<string>())
-  useEffect(() => { nearTurnRequests.current.clear() }, [task.id, controller.displayHistoryError])
-  const readingAnchor = useRef<{ messageId: string; offset: number; scrollTop: number; navigation?: boolean; top?: boolean } | null>(null)
+  const readingAnchor = useRef<{ messageId?: string; turnId?: string; offset: number; scrollTop: number; navigation?: boolean; top?: boolean } | null>(null)
   const previousFirstMessageId = useRef<string | undefined>(controller.messages[0]?.id)
   const rememberReadingAnchor = useCallback((): void => {
     const element = scrollRef.current
@@ -249,8 +287,29 @@ export function Conversation({
       else high = middle
     }
     const message = messages[Math.min(low, messages.length - 1)]
-    readingAnchor.current = message ? { messageId: message.dataset.messageId!,
-      offset: message.getBoundingClientRect().top - viewportTop, scrollTop: element.scrollTop } : null
+    if (message) {
+      const turn = message.closest<HTMLElement>('.work-conversation-turn[data-turn-id]')
+      readingAnchor.current = {
+        messageId: message.dataset.messageId!,
+        turnId: turn?.dataset.turnId,
+        offset: message.getBoundingClientRect().top - viewportTop,
+        scrollTop: element.scrollTop
+      }
+      return
+    }
+    const turns = element.querySelectorAll<HTMLElement>('.work-conversation__content .work-conversation-turn[data-turn-id]')
+    let tLow = 0, tHigh = turns.length
+    while (tLow < tHigh) {
+      const middle = Math.floor((tLow + tHigh) / 2)
+      if (turns[middle].getBoundingClientRect().bottom <= viewportTop) tLow = middle + 1
+      else tHigh = middle
+    }
+    const turn = turns[Math.min(tLow, turns.length - 1)]
+    readingAnchor.current = turn ? {
+      turnId: turn.dataset.turnId,
+      offset: turn.getBoundingClientRect().top - viewportTop,
+      scrollTop: element.scrollTop
+    } : null
   }, [])
   const rememberNavigationAnchor = useCallback((messageId: string, top: boolean): void => {
     const element = scrollRef.current
@@ -867,7 +926,7 @@ export function Conversation({
     const prefixChanged = Boolean(previous && previous !== controller.messages[0]?.id)
     // Only a newly prepended prefix needs compensation. Appended stream text,
     // disclosure changes and ordinary scrolling retain their existing intent.
-    if (element && anchor && prefixChanged && !followRef.current &&
+    if (element && anchor && anchor.messageId && prefixChanged && !followRef.current &&
       controller.messages.findIndex(message => message.id === previous) > 0) {
       const message = element.querySelector<HTMLElement>(`.work-conversation__content .work-conversation-turn .work-message[data-message-id="${CSS.escape(anchor.messageId)}"]`)
       if (message) {
@@ -924,19 +983,22 @@ export function Conversation({
   }
   const loadDisplayTurn = useCallback((userMessageId: string, background = false): Promise<boolean> =>
     controllerRef.current.loadDisplayTurn(userMessageId, false, background), [])
-  const ensureConversationTurn = useCallback((userMessageId: string): void => {
-    if (controllerRef.current.displayLoadedTurnIds.includes(userMessageId) || nearTurnRequests.current.has(userMessageId)) return
-    nearTurnRequests.current.add(userMessageId)
-    void loadDisplayTurn(userMessageId, true).then(ok => {
-      if (!ok) nearTurnRequests.current.delete(userMessageId)
-    })
-  }, [loadDisplayTurn])
+  const prefetchCatalog = useMemo(() =>
+    conversationCatalog.map(entry => ({ userMessageId: entry.userMessageId, loaded: Boolean(entry.group) })),
+  [conversationCatalog])
+  const historyPrefetch = useConversationHistoryPrefetch({
+    taskId: task.id,
+    active,
+    catalog: prefetchCatalog,
+    loadedTurnIds: controller.displayLoadedTurnIds,
+    loadDisplayTurn
+  })
   const forkFromReply = useCallback(async (sourceTaskId: string, anchor: ConversationForkAnchor): Promise<void> => {
     try {
       await controllerRef.current.forkSessionFromReply(sourceTaskId, anchor)
       toast.success('已分支到新会话')
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : String(cause))
+      toast.error(`创建分支失败：${presentClientIssue(cause, { operation: 'session-history', intent: 'mutation', hasContent: true }).message}`)
     }
   }, [])
   const toggleSelectMode = useCallback(() => {
@@ -991,7 +1053,8 @@ export function Conversation({
       const text = buildMessageExportDocument(body, { title: task.title, workspace: task.workspacePath, turnCount: selected.length })
       return { text, count: selected.length }
     } catch (cause) {
-      setSelectionNotice(`${cause instanceof Error ? cause.message : String(cause)}，未复制或导出残缺内容`)
+      const issue = presentClientIssue(cause, { operation: 'session-history', intent: 'user-read', hasContent: true })
+      setSelectionNotice(`${issue.message} 未复制或导出残缺内容。`)
       return null
     } finally {
       exportPreparingRef.current = false
@@ -1043,24 +1106,20 @@ export function Conversation({
   }
   const handleWindowReveal = useCallback((turnId: string): void => {
     const entry = conversationCatalogRef.current.find(item => item.id === turnId)
-    if (entry && !entry.group && entry.userMessageId) ensureConversationTurn(entry.userMessageId)
-  }, [ensureConversationTurn])
-  const handleWindowNearEdge = useCallback((start: number, end: number): void => {
-    const loaded = controllerRef.current.displayLoadedTurnIds
-    const entry = conversationCatalogRef.current.slice(start, end).find(item =>
-      !item.group && item.userMessageId && !loaded.includes(item.userMessageId) &&
-      !nearTurnRequests.current.has(item.userMessageId))
-    if (entry) ensureConversationTurn(entry.userMessageId)
-  }, [controller.displayLoadedTurnIds, conversationCatalog.length, ensureConversationTurn])
+    if (entry && !entry.group && entry.userMessageId) historyPrefetch.ensureTurn(entry.userMessageId)
+  }, [historyPrefetch.ensureTurn])
   const handleWindowLayout = useCallback((previousRows: readonly ConversationWindowRow[], rows: readonly ConversationWindowRow[]): void => {
     conversationFind.scheduleHighlightRefresh()
     if (followRef.current) return
     const anchor = readingAnchor.current
     const element = scrollRef.current
     if (!anchor || !element) return
-    const group = conversationGroupsRef.current.find(candidate => candidate.messages.some(message => message.id === anchor.messageId))
-    if (!group) return
-    const before = previousRows.find(row => row.id === group.id), after = rows.find(row => row.id === group.id)
+    const group = anchor.messageId
+      ? conversationGroupsRef.current.find(candidate => candidate.messages.some(message => message.id === anchor.messageId))
+      : undefined
+    const anchorRowId = group?.id ?? anchor.turnId
+    if (!anchorRowId) return
+    const before = previousRows.find(row => row.id === anchorRowId), after = rows.find(row => row.id === anchorRowId)
     if (!before || !after || before.top === after.top) return
     element.scrollTop += after.top - before.top
     anchor.scrollTop = element.scrollTop
@@ -1080,13 +1139,13 @@ export function Conversation({
         <ConversationTurnPlaceholder
           entryId={entry.id}
           userMessageId={entry.userMessageId}
-          preview={entry.preview}
           index={index}
           selectMode={selectMode}
           selected={selectedIds.has(entry.id)}
-          loading={controller.displayHistoryLoading}
+          failed={historyPrefetch.failedTurnIds.has(entry.userMessageId)}
+          retrying={historyPrefetch.retryingTurnId === entry.userMessageId}
           onToggleConversation={toggleConversation}
-          onLoadDisplayTurn={loadDisplayTurn}
+          onRetryTurn={historyPrefetch.retryTurn}
         />
       )
     }
@@ -1194,6 +1253,13 @@ export function Conversation({
         </div>
       ) : null}
       <div className="work-conversation__body">
+        <div className="work-conversation__top-overlay">
+          <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
+            source={getEngineSource()} connection={controller.historyRecovery}
+            hasContent={controller.messages.length > 0 || (controller.displayTurns?.length ?? 0) > 0}
+            active={controller.streaming || ['running', 'waiting'].includes(task.status)}
+            error={controller.historyError} onRetry={controller.retryHistory} />
+        </div>
         <MotionPresence show={conversationFind.open} asChild>
           <ConversationFindBar
             query={conversationFind.query}
@@ -1236,7 +1302,14 @@ export function Conversation({
         }}
       >
         <div className="work-conversation__content" data-history-start={0} data-history-end={controller.messages.length}>
-          {displayHistoryErrorNotice.visible ? <div className="work-history-notice" role="alert"><span>{displayHistoryErrorNotice.value}</span><button type="button" className="btn btn--sm" disabled={controller.displayHistoryLoading} onClick={loadDisplayHistory}>重新加载完整记录</button><DismissButton disabled={controller.displayHistoryLoading} onDismiss={displayHistoryErrorNotice.dismiss} /></div> : null}
+          {displayHistoryErrorNotice.visible ? <IssueNotice compact
+            issue={presentClientIssue(displayHistoryErrorNotice.value, {
+              operation: 'session-history', intent: 'user-read',
+              hasContent: controller.messages.length > 0 || Boolean(controller.displayTurns?.length)
+            })}
+            busy={controller.displayHistoryLoading}
+            action={{ label: '重新加载完整记录', onClick: loadDisplayHistory }}
+            onDismiss={displayHistoryErrorNotice.dismiss} /> : null}
           {controller.displayHistoryLoading && !controller.messages.length ? <p className="work-history-status" role="status">正在加载完整对话…</p> : null}
           {controller.displayHistoryCompleteness === 'sqlite_compacted' ? <p className="work-history-notice" role="status">此会话的部分早期记录已被旧版存储清理，以下仅显示仍保留的原始对话。</p> : null}
           {historyCompactedNotice.visible ? <div className="work-history-notice" role="status"><span>当前记录经过压缩，正在显示的内容可能不完整。</span><button type="button" className="btn btn--sm" onClick={() => loadDisplayHistory()}>加载完整对话</button><DismissButton disabled={controller.displayHistoryLoading} onDismiss={historyCompactedNotice.dismiss} /></div> : null}
@@ -1246,7 +1319,8 @@ export function Conversation({
               正在读取任务…
             </div>
           )}
-          {!controller.loading && !controller.streaming && !controller.launching && !controller.messages.length && (
+          {!controller.loading && !controller.streaming && !controller.launching && !controller.messages.length &&
+            !controller.historyError && !displayHistoryErrorNotice.visible && !controller.displayHistoryLoading && (
             <EmptyState
               icon="chat"
               title={task.archived ? '此会话已归档' : '一起完成这项工作'}
@@ -1258,7 +1332,7 @@ export function Conversation({
             handleRef={turnWindowRef}
             pinTail={taskRunning ? CONVERSATION_WINDOW_PINNED_TAIL : 0}
             onReveal={handleWindowReveal}
-            onNearEdge={handleWindowNearEdge}
+            onViewportRange={historyPrefetch.handleViewportRange}
             onLayout={handleWindowLayout}
             items={windowItems}
             renderItem={renderWindowTurn}
@@ -1279,11 +1353,6 @@ export function Conversation({
           </MotionPresence>
         </div>
         {!task.archived && <NextTurnQueuePanel key={`queue:${controller.draftSource}:${task.id}`} scopeKey={`${controller.draftSource}:${task.id}`} queue={controller.nextTurnQueue} rootFollowup={rootFollowup} />}
-        <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
-          source={getEngineSource()} connection={controller.historyRecovery}
-          hasContent={controller.messages.length > 0 || (controller.displayTurns?.length ?? 0) > 0}
-          active={controller.streaming || ['running', 'waiting'].includes(task.status)}
-          error={controller.historyError} onRetry={controller.retryHistory} />
         {task.archived ? (
           <>
             <SessionRunStatus controller={controller} />
@@ -1404,40 +1473,55 @@ export function Conversation({
 const ConversationTurnPlaceholder = memo(function ConversationTurnPlaceholder({
   entryId,
   userMessageId,
-  preview,
   index,
   selectMode,
   selected,
-  loading,
+  failed,
+  retrying,
   onToggleConversation,
-  onLoadDisplayTurn
+  onRetryTurn
 }: {
   entryId: string
   userMessageId: string
-  preview: string
   index: number
   selectMode: boolean
   selected: boolean
-  loading: boolean
+  failed: boolean
+  retrying: boolean
   onToggleConversation: (id: string) => void
-  onLoadDisplayTurn: (userMessageId: string) => Promise<boolean>
+  onRetryTurn: (userMessageId: string) => Promise<boolean>
 }): JSX.Element {
   return (
     <section
       data-turn-id={entryId}
-      className={`work-conversation-turn conversation-turn-placeholder${selectMode ? ' is-selectable' : ''}${selected ? ' is-selected' : ''}`}
+      className={`work-conversation-turn conversation-turn-placeholder${failed ? ' conversation-turn-placeholder--failed' : ''}${selectMode ? ' is-selectable' : ''}${selected ? ' is-selected' : ''}`}
+      onClick={selectMode ? (event) => {
+        if (shouldToggleTurnOnCardClick(event)) onToggleConversation(entryId)
+      } : undefined}
     >
       <MotionPresence show={selectMode}>
         <header className="work-conversation-turn__header">
           <label className="work-conversation-turn__pick">
             <SelectionCheckbox checked={selected} onChange={() => onToggleConversation(entryId)} label={`选择第 ${index + 1} 轮对话`} />
-            <span>第 {index + 1} 轮</span>
+            <span className="work-conversation-turn__label">第 {index + 1} 轮</span>
           </label>
         </header>
       </MotionPresence>
-      <span>此轮正文尚未加载</span>
-      <span className="conversation-turn-placeholder__preview">{preview}</span>
-      <button type="button" className="btn btn--sm" disabled={loading} onClick={() => void onLoadDisplayTurn(userMessageId)}>加载此轮对话</button>
+      {failed ? (
+        <div className="conversation-turn-placeholder__error" role="status">
+          <span>部分历史消息加载失败</span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            className="conversation-turn-placeholder__retry"
+            disabled={retrying}
+            aria-label="重试加载此轮历史消息"
+            onClick={() => void onRetryTurn(userMessageId)}
+          >
+            {retrying ? '正在重试…' : '重试'}
+          </button>
+        </div>
+      ) : null}
     </section>
   )
 })
@@ -1540,9 +1624,16 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   const visibleResult = finalResult ?? (finalMessage && getPublishedImageFrames(finalMessage, taskId))
   const imageBatch = finalMessage?.run?.sessionId === taskId && finalMessage?.run?.assistantMessageId === finalMessage.id ? finalMessage.run.imageBatch : undefined
   const time = formatSessionConversationTime(sessionConversationStartedAt(group), conversationDate)
+  const canSelectTurn = selectMode && complete
   return (
     <>
-      <section data-turn-id={group.id} className={`work-conversation-turn${selectMode ? ' is-selectable' : ''}${selected ? ' is-selected' : ''}`}>
+      <section
+        data-turn-id={group.id}
+        className={`work-conversation-turn${selectMode ? ' is-selectable' : ''}${selectMode && !complete ? ' is-selection-disabled' : ''}${selected ? ' is-selected' : ''}`}
+        onClick={canSelectTurn ? (event) => {
+          if (shouldToggleTurnOnCardClick(event)) onToggleConversation(group.id)
+        } : undefined}
+      >
         {time ? <div className="work-conversation-turn__timestamp"><time dateTime={time.dateTime} title={time.title}>{time.label}</time></div> : null}
         <MotionPresence show={selectMode}>
           <header className="work-conversation-turn__header">
@@ -1553,9 +1644,9 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
                 onChange={() => onToggleConversation(group.id)}
                 label={`选择第 ${group.order ?? index + 1} 轮对话`}
               />
-              <span>第 {group.order ?? index + 1} 轮</span>
+              <span className="work-conversation-turn__label">第 {group.order ?? index + 1} 轮</span>
+              <span className="work-conversation-turn__summary" title={sessionConversationSummary(group.messages)}>{sessionConversationSummary(group.messages)}</span>
             </label>
-            <span className="work-conversation-turn__summary" title={sessionConversationSummary(group.messages)}>{sessionConversationSummary(group.messages)}</span>
           </header>
         </MotionPresence>
         {entries.map(({ key, message, segments, processKey }) => {
@@ -1727,6 +1818,7 @@ const SessionMessage = memo(function SessionMessage({
   }, [forkAnchor, canFork, onForkReply, taskId])
   return (
     <MessageContent
+      resizeBlocks={message.role === 'assistant'}
       message={message}
       sessionId={taskId}
       fileContext={fileContext}
@@ -1916,7 +2008,7 @@ function SessionPending({
     scope.current = operation
     return () => { operation.current = false }
   }, [key, disabled, stopping])
-  const [error, setError] = useState('')
+  const [error, setError] = useState<ReturnType<typeof presentClientIssue> | null>(null)
   useEffect(() => {
     rememberPendingDraft(key, { values, freeText })
   }, [key, values, freeText])
@@ -1938,7 +2030,7 @@ function SessionPending({
     }
     busy.current = true
     setSubmitting(fullAccess ? 'full-access' : 'reply')
-    setError('')
+    setError(null)
     let modeChanged = false
     try {
       assertCurrent()
@@ -1953,10 +2045,11 @@ function SessionPending({
       await respond(requestId, replyValues)
     } catch (reason) {
       if (isCurrent() && !pending.sourceChange?.wait) {
-        const detail = reason instanceof Error ? reason.message : String(reason)
-        setError(fullAccess
-          ? `${modeChanged ? '完全访问已开启，但本次操作未能放行' : '切换完全访问失败，尚未提交放行'}：${detail}`
-          : `回复未提交：${detail}`)
+        const issue = presentClientIssue(reason, { operation: 'session-run', intent: 'mutation', hasContent: true })
+        const status = fullAccess
+          ? modeChanged ? '完全访问已开启，但本次操作未能放行' : '切换完全访问失败，尚未提交放行'
+          : '回复未提交'
+        setError({ ...issue, message: `${status}：${issue.message}` })
       }
     } finally {
       busy.current = false
@@ -1994,7 +2087,7 @@ function SessionPending({
           onText={(index, text) => setFreeText(previous => previous.map((value, groupIndex) =>
             groupIndex === index ? text : value))} />
       )}
-      {error ? <p className="work-pending__error" role="alert">{error}</p> : null}
+      <IssueNotice issue={error} compact busy={submitting !== null} />
       {submitting ? <span className="work-pending__status" role="status">{submitting === 'full-access' ? '正在切换权限并放行当前操作…' : '正在提交回复…'}</span> : null}
     </form>
   )

@@ -10,6 +10,7 @@ import { SettingsContent, SettingsGroup, SettingsDisclosure, Toggle } from './Se
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
 import { Dialog } from '@renderer/ui/Dialog'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { Icon } from '@renderer/ui/icons'
 import { JsonCodeEditor } from '@renderer/ui/JsonCodeEditor'
 import { Popover } from '@renderer/ui/Popover'
@@ -59,7 +60,7 @@ function McpSessionSettings({ source, remote, ready, sessionId, workspaceHint }:
   if (ready && resolved && 'root' in resolved) return <McpSettingsContent source={source} remote={remote} projectRoot={resolved.root} sessionId={sessionId} bindingEpoch={resolved.epoch} />
   return <div className="settings-view settings-view--mcp"><SettingsGroup title="MCP 服务器">
     <SettingsContent>{!ready ? <span role="status">连接引擎后可读取当前会话的 MCP 配置。</span>
-      : resolved && 'error' in resolved ? <div><p role="alert">无法确认当前会话的项目目录：{resolved.error}</p>
+      : resolved && 'error' in resolved ? <div><div role="alert"><ErrorText message={resolved.error} fallback="无法确认当前会话的项目目录。" /></div>
         <button type="button" className="btn" onClick={() => { setResolved(null); setRetry(value => value + 1) }}>重试读取项目目录</button></div>
         : <span role="status">正在确认当前会话的项目目录…</span>}</SettingsContent>
   </SettingsGroup></div>
@@ -189,7 +190,7 @@ function McpSettingsContent({ source, remote, projectRoot, sessionId, bindingEpo
         <span>{projectRoot ? '当前项目目录' : '全局配置'}</span>
         <span className="mcp-context__path" title={projectRoot ?? undefined}>{projectRoot ?? '未指定项目'}</span>
       </div>
-      {loadError ? <InlineNotice className="mcp-message is-error" tone="error" onDismiss={() => setLoadError('')}>MCP 配置读取失败：{loadError}</InlineNotice> : null}
+      {loadError ? <InlineNotice className="mcp-message is-error" tone="error" onDismiss={() => setLoadError('')}><ErrorText message={loadError} fallback="MCP 配置读取失败，请刷新重试。" /></InlineNotice> : null}
       {!formOpen && error ? <InlineNotice className="mcp-message is-error" tone="error" onDismiss={() => setError('')}>{error}</InlineNotice> : null}
       {notice ? <InlineNotice className="mcp-message" tone="success" icon="check" onDismiss={() => setNotice('')}>{notice}</InlineNotice> : null}
       <div className="mcp-server-list" aria-busy={loading}>

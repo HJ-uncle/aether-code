@@ -25,18 +25,36 @@
 }
 .conversation-turn-placeholder {
   min-height: 96px;
-  padding: 20px 0;
+  padding: 12px 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: center;
   gap: var(--space-2);
   color: var(--fg-muted);
 }
-.conversation-turn-placeholder__preview {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.conversation-turn-placeholder--failed {
+  min-height: 44px;
+  padding: 8px 0;
+}
+.conversation-turn-placeholder__error {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   color: var(--fg-muted);
   font-size: var(--input-font-size);
+}
+.conversation-turn-placeholder__retry {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.conversation-turn-placeholder__retry:disabled {
+  opacity: 0.6;
+  cursor: default;
 }

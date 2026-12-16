@@ -62,6 +62,8 @@ function useSessionRunFeedback(controller: SessionController) {
       ? waitingStatus.label
       : compacting
         ? '正在自动压缩上下文…'
+        : current?.capacityRetry
+          ? `模型服务繁忙，正在重试（${current.capacityRetry}/3）`
         : dependency
           ? dependency.label
         : running

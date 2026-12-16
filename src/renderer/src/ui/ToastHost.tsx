@@ -3,7 +3,9 @@
  * 点击单条可立即关闭（错误类常含可读详情，不强迫用户等 5 秒）。
  */
 import { useLayoutEffect, useState, type JSX } from 'react'
-import { useToasts, dismissToast, type ToastItem } from '../core/toast'
+import { ErrorText } from './ErrorText'
+import { localizedError } from '../core/errors/localized-error'
+import { useToasts, dismissToast, setToastExpanded, type ToastItem } from '../core/toast'
 import { Icon } from './icons'
 import { useMotionPresence } from './MotionPresence'
 
@@ -32,7 +34,8 @@ export function ToastHost(): JSX.Element | null {
 function ToastRow({ item, show, onExited }: { item: ToastItem; show: boolean; onExited: () => void }): JSX.Element | null {
   const motion = useMotionPresence(show, { onExited })
   if (!motion.present) return null
-  if (item.action) {
+  const translated = (item.kind === 'error' || item.kind === 'warning') && localizedError(item.message).diagnostic
+  if (item.action || translated) {
     const action = item.action
     return (
       <div
@@ -42,8 +45,8 @@ function ToastRow({ item, show, onExited }: { item: ToastItem; show: boolean; on
         onClick={() => dismissToast(item.id)}
       >
         <Icon name={ICON_OF[item.kind]} size={16} />
-        <span className="toast-host__text">{item.message}</span>
-        <button
+        <span className="toast-host__text">{translated ? <ErrorText message={item.message} onExpand={open => setToastExpanded(item.id, open)} /> : item.message}</span>
+        {action && <button
           type="button"
           className="toast-host__action"
           onClick={(event) => {
@@ -53,7 +56,8 @@ function ToastRow({ item, show, onExited }: { item: ToastItem; show: boolean; on
           }}
         >
           {action.label}
-        </button>
+        </button>}
+        {translated && <button className="toast-host__action" type="button" aria-label="关闭提示">×</button>}
       </div>
     )
   }

@@ -19,6 +19,10 @@ function appendTimeline(items: TimelineItem[], kind: 'thinking' | 'content', tex
 
 export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
   receipt?: { now: number; fallbackId: string }): ChatMessage {
+  const attempt = payload.capacityRetry
+  if (attempt === 0 || attempt === 1 || attempt === 2 || attempt === 3) {
+    return { ...message, capacityRetry: attempt || undefined }
+  }
   if (payload.finalResult) return applyFinalResult(message, payload.finalResult)
   const payloadError = (payload as { error?: unknown }).error
   if (typeof payloadError === 'string' && payloadError) {

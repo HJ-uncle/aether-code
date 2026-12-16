@@ -89,10 +89,10 @@ let toolkitDirectorySupported = true
 let extraToolkits: SessionToolkit[] = []
 let mcpReadCount = 0
 let mcpReceiptProbe: { emit: (payload: ChatSsePayload) => void; finish: () => void } | undefined
-type AdmittedFailureKind = 'code' | 'stopReason' | 'inspection'
+type AdmittedFailureKind = 'capacity' | 'code' | 'stopReason' | 'inspection'
 const inspectionFixture = '400 event:error\ndata:{"code":"DataInspectionFailed","request_id":"abc00123-0000-4000-8000-000000000001","message":"Input data may contain inappropriate content. FIXTURE_PRIVATE"}'
 let nextAdmittedFailure: AdmittedFailureKind | undefined
-let admittedFailureProbe: { fail: () => void } | undefined
+let admittedFailureProbe: { emit: (payload: ChatSsePayload) => void; fail: () => void } | undefined
 const repeatedFailureSummary = '工具连续失败或重复调用，任务已停止。请补充新的处理方式后继续，避免重复执行。'
 const repeatedFailureDiagnostic = 'FIXTURE_REPEATED_TOOL_DIAGNOSTIC: read_file repeatedly returned the same page.'
 const unavailableToolkits = new Set<string>()
@@ -273,10 +273,10 @@ const server = createServer((request, response) => { void (async () => {
       publishRun(run)
       histories.set(owner, [...(histories.get(owner) ?? []).slice(0, -1), { ...assistant, content: '' }])
       emit({ run }); emit({ userMessage: user })
-      admittedFailureProbe = { fail: () => {
+      admittedFailureProbe = { emit, fail: () => {
         const finishedAt = Date.now()
         const failed: RootRun = { ...run, version: 2, status: 'failed', updatedAt: finishedAt, finishedAt,
-          error: failureKind === 'inspection' ? { code: 'PROVIDER_ERROR', message: inspectionFixture } : { message: repeatedFailureDiagnostic, ...(failureKind === 'code' ? { code: 'REPEATED_FAILURE' } : {}) },
+          error: failureKind === 'capacity' ? { code: 'CAPACITY_RETRIES_EXHAUSTED', message: 'capacity_exceeded' } : failureKind === 'inspection' ? { code: 'PROVIDER_ERROR', message: inspectionFixture } : { message: repeatedFailureDiagnostic, ...(failureKind === 'code' ? { code: 'REPEATED_FAILURE' } : {}) },
           ...(failureKind === 'stopReason' ? { stopReason: 'repeated_failure' } : {}) }
         publishRun(failed); emit({ run: failed }); response.end('data: [DONE]\n\n'); admittedFailureProbe = undefined
       } }
@@ -1494,6 +1494,28 @@ test.describe.serial('附件引用真实拖拽与往返', () => {
     await expect(cards(mode)).toHaveCount(0)
     await expect.poll(async () => (await savedDraft(mode)).attachments ?? []).toEqual([])
     await expect.poll(() => resourceBindings(mode)).toEqual({ skills: [], mcpServers: [], knowledgeBases: expected.knowledgeBases })
+  })
+
+  test('Work：容量重试进度随流更新，耗尽后才报错且不重复发送', async () => {
+    await seed('work')
+    const before = chats.length, view = surface('work')
+    await composer('work').fill('CAPACITY_PROGRESS')
+    nextAdmittedFailure = 'capacity'
+    try {
+      await view.getByRole('button', { name: '发送', exact: true }).click()
+      await expect.poll(() => Boolean(admittedFailureProbe)).toBe(true)
+      const notice = view.locator('.work-error-notice--compact')
+      for (const capacityRetry of [1, 2, 3] as const) {
+        admittedFailureProbe!.emit({ capacityRetry })
+        await expect(view.getByText(`模型服务繁忙，正在重试（${capacityRetry}/3）`)).toBeVisible()
+        await expect(view.getByRole('button', { name: '停止任务', exact: true })).toBeVisible()
+        await expect(notice).toHaveCount(0)
+      }
+      admittedFailureProbe!.fail()
+      await expect(notice).toContainText('已自动重试 3 次')
+      await expect(view.getByText(/模型服务繁忙，正在重试/)).toHaveCount(0)
+      expect(chats).toHaveLength(before + 1)
+    } finally { admittedFailureProbe?.fail(); nextAdmittedFailure = undefined }
   })
 
   test('Work：历史网关内容审核失败在 DONE 和重载后仍解释原因，不展示原样继续', async () => {

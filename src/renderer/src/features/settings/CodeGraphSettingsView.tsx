@@ -5,6 +5,7 @@ import { engineConnectionKey, getEngineSource, getExpectedEngine } from '@render
 import { useWorkspace } from '@renderer/core/workspace/workspace-store'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice } from '@renderer/ui/InlineNotice'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import { SettingsContent, SettingsGroup } from './SettingsGroup'
 import './settings-pages.css'
 
@@ -183,7 +184,7 @@ function CodeGraphProjectSettings({ projectRoot, sessionId }: { projectRoot: str
   const runActive = status?.indexing === true
   const runLabel =
     run?.phase === 'failed'
-      ? `上次任务失败${run.error ? `：${run.error.slice(0, 60)}` : ''}`
+      ? '上次任务失败'
       : run?.phase === 'complete'
         ? `上次任务完成（${run.mode === 'rebuild' ? '重建' : '创建'}，${run.filesIndexed ?? 0} 个文件）`
         : null
@@ -249,7 +250,7 @@ function CodeGraphProjectSettings({ projectRoot, sessionId }: { projectRoot: str
             </InlineNotice>
           ) : null}
           {run?.phase === 'failed' && run.error ? (
-            <div className="settings-view__error">{run.error.slice(0, 120)}</div>
+            <div className="settings-view__error"><ErrorText message={run.error} fallback="未能完成代码图索引，请重试。" /></div>
           ) : null}
           {actionError ? (
             <InlineNotice

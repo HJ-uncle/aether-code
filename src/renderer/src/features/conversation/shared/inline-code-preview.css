@@ -9,11 +9,60 @@
 .inline-preview__header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-elevated);
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 4px 6px 4px 12px;
+  background: var(--bg-surface);
+}
+
+.inline-preview__format {
+  min-width: 4ch;
+  font: 600 12px/1 var(--font-mono);
+  color: var(--fg-muted);
+}
+
+.inline-preview__modes {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+}
+
+.inline-preview__modes button {
+  position: relative;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.inline-preview__modes button:hover { color: var(--fg-strong); }
+.inline-preview__modes button[aria-pressed='true'] {
+  color: var(--fg-strong);
+}
+.inline-preview__modes button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline: 8px;
+  bottom: -4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--fg-muted);
+}
+
+.inline-preview__header button:focus-visible { box-shadow: var(--focus-ring); }
+.inline-preview__header .inline-preview__actions {
+  gap: 2px;
+}
+.inline-preview__header .inline-preview__btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  justify-content: center;
 }
 
 .inline-preview__title {
@@ -47,12 +96,6 @@
 .inline-preview__btn:hover {
   background: var(--bg-hover);
   color: var(--fg-strong);
-}
-
-.inline-preview__btn--active {
-  background: var(--bg-hover);
-  color: var(--fg-strong);
-  border-color: var(--border);
 }
 
 .inline-preview__body {
@@ -118,6 +161,34 @@
   line-height: 1.55;
   color: var(--fg);
   background: var(--bg-surface);
+}
+
+/* 仅手动尺寸占满外框，取消后仍使用原有自动测高与休眠占位。 */
+.resizable-block[data-height]:is([data-kind='html'], [data-kind='svg']) > .inline-preview {
+  box-sizing: border-box;
+  margin: 0;
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+
+  & > .inline-preview__body {
+    display: flex;
+    flex-direction: column;
+
+    /* 唯一的内容节点以剩余空间为准，不以 iframe 或占位的行内 height 为基准。 */
+    & > * {
+      flex: 1 1 0;
+      min-height: 0;
+      max-height: none;
+    }
+
+    & > .inline-preview__svg > svg {
+      width: 100%;
+      height: 100%;
+      max-height: 100%;
+    }
+  }
 }
 
 .inline-preview-modal {

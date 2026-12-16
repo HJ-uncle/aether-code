@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { ErrorText } from '@renderer/ui/ErrorText'
 import type { GitRepositoryOperation } from '@renderer/core/git/git-repository-operation'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { Icon } from '@renderer/ui/icons'
@@ -59,7 +60,7 @@ function RepositoryNotice({ operation, onRefresh, onDismiss }: {
         <Icon name={state.phase === 'succeeded' ? 'check' : 'info'} size={16} />
         <div className="git-repository-notice__body">
           <strong>{headline}</strong>
-          {state.failure?.error && state.phase === 'failed' && <p className="git-repository-notice__error">{state.failure.error}</p>}
+          {state.failure?.error && state.phase === 'failed' && <div className="git-repository-notice__error"><ErrorText message={state.failure.error} fallback="暂时无法确认仓库状态。" /></div>}
           <p>{description}</p>
           {leaseStatus && <p>{leaseStatus}</p>}
         </div>
