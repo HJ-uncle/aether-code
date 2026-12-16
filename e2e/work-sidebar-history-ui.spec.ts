@@ -384,8 +384,13 @@ test('侧栏状态默认靠右，悬停与键盘焦点原位切换置顶且标�
     await expect(actions).toHaveCSS('opacity', '0'); await expect(actions).toHaveCSS('pointer-events', 'none')
     await expect(pin).toHaveAccessibleName(pinned ? '取消置顶' : '置顶'); await expect(pin).toHaveAttribute('aria-pressed', String(pinned))
     await expect(target.locator('.work-sidebar__task')).toHaveAccessibleName(new RegExp(state.label))
-    if (state.kind === 'running') await expect(status.locator('.ui-spinner')).toHaveCount(1)
-    else if (state.kind === 'unread') await expect(status.locator('.work-sidebar__completion-dot')).toHaveCount(1)
+    if (state.kind === 'running') {
+      const dots = status.locator('.work-sidebar__running-dots > i')
+      await expect(dots).toHaveCount(3)
+      await expect(dots.nth(0)).toHaveCSS('animation-name', 'work-sidebar-running-wave')
+      await expect(dots.nth(1)).toHaveCSS('animation-delay', '0.16s')
+      await expect(dots.nth(2)).toHaveCSS('animation-delay', '0.32s')
+    } else if (state.kind === 'unread') await expect(status.locator('.work-sidebar__completion-dot')).toHaveCount(1)
     else await expect(status).toHaveText(state.label)
     const geometry = await target.evaluate(element => {
       const bounds = element.getBoundingClientRect(), status = element.querySelector('.work-sidebar__task-status')!.getBoundingClientRect()

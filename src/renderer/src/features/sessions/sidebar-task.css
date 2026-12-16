@@ -113,6 +113,25 @@
 .work-sidebar__task-status[data-task-status='stopped'] { color: var(--task-label-blue); }
 .work-sidebar__task-status[data-task-status='error'],
 .work-sidebar__task-status[data-task-status='interrupted'] { color: var(--danger-fg); }
+.work-sidebar__running-dots { display: inline-flex; align-items: center; gap: 2.5px; height: 12px; }
+.work-sidebar__running-dots > i {
+  width: 3.2px;
+  height: 3.2px;
+  border-radius: var(--radius-round);
+  background: currentColor;
+  opacity: 0.25;
+  transform: scale(0.8);
+  animation: work-sidebar-running-wave 1.1s ease-in-out infinite;
+}
+.work-sidebar__running-dots > i:nth-child(2) { animation-delay: 0.16s; }
+.work-sidebar__running-dots > i:nth-child(3) { animation-delay: 0.32s; }
+@keyframes work-sidebar-running-wave {
+  0%, 80%, 100% { opacity: 0.25; transform: scale(0.8); }
+  40% { opacity: 1; transform: scale(1.1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-sidebar__running-dots > i { animation: none; opacity: 0.8; transform: none; }
+}
 .work-sidebar__completion-dot { width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--accent); }
 .work-sidebar__task-actions {
   position: absolute;

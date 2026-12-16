@@ -306,7 +306,7 @@
     "frontend/src/renderer/src/features/services/ServiceTray.tsx": "156b6cb0bff4726f39a8a3ffa6581232647f28bde22eb78b91e16bcaeb551f56",
     "frontend/src/renderer/src/features/services/tray-context.ts": "01f47f48ee700ba14d1ce00b90614319dcf32e790fd6a83fd4937dc016c482cd",
     "frontend/src/renderer/src/features/services/workspace-activity.ts": "e9d8b9125125a8c7374304b24b025bb63fec1c6cfe5ddaac3d9cc681678473f2",
-    "frontend/src/renderer/src/features/sessions/SidebarTask.tsx": "1ac85455bc8afddbb21bed2371fbfe3fa314c2149fbb4a2a640eb5f198458fbf",
+    "frontend/src/renderer/src/features/sessions/SidebarTask.tsx": "afb1fd768ff1103ab47bd8d9c1f07be9bd2665be0c846ed3baeaadbf1617d9be",
     "frontend/src/renderer/src/features/settings/AppSettingsView.tsx": "bd907852f2d614ef0310b4edc176e5e12cc4c68b54186f741972345b75c789da",
     "frontend/src/renderer/src/features/workspace/CodePreview.tsx": "2006515e5f7e5a8386a6123e1190896cf24f511fb8591a1115037da8678094a2",
     "frontend/src/renderer/src/features/workspace/workspace-tabs.ts": "55f0a516cbe8dc02518f9f3f1351c95edc677b1bff7fd70f73968919fb789d57",
@@ -498,7 +498,7 @@
     "content/permissions.html": "620bf03bc472df2738baad840ae78bf6f2fe95412754102fe145b1bcf3f2b14c",
     "content/platform.html": "4a99c04b3e61c445044ea6bb6bf9277caa86b81bd03c281bc24877102530f720",
     "content/review-and-studio.html": "61fe6ef0233df609d5052ca15d2667fcf3217072c8bf25cdd7db6bbcc3a5330c",
-    "content/workflow.html": "a4469d879a069dcd0af192c61ef084a1256f94f2fb8cf493515a25e4fb09733f",
+    "content/workflow.html": "1011b3b111058edb35d68ed7c18e57f09bf9ea99aae00885eb9e44b7e07a73c3",
     "content/workspace-tools.html": "963d1b07220edcb8b3cde1cd661cec44edd1f8bf9049952ec8b879110bd1efe2",
     "maintenance.html": "0df9d1f9a32014bd3d737616e1ced174d953ee5772d4d721d63555cb550ec4df",
     "package.json": "ee4ee137a3dc39f9277294cf5926489d37918c37a0244a31c415f38ff4a916b1",
@@ -511,5 +511,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-16T07:27:10.395Z"
+  "reviewedAt": "2026-12-16T07:48:11.529Z"
 }

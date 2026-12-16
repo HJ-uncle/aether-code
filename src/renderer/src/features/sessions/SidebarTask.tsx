@@ -179,6 +179,7 @@ export const SidebarTask = memo(function SidebarTask({ task, controller, selecte
       {showStatus ? <span className="work-sidebar__task-status" data-task-status={status.kind}
         data-text-status={Boolean(statusText[status.kind]) || undefined} role="img" aria-label={statusLabel} title={statusLabel}>
         {unread ? <i className="work-sidebar__completion-dot" aria-hidden="true" />
+          : status.kind === 'running' ? <span className="work-sidebar__running-dots" aria-hidden="true"><i /><i /><i /></span>
           : status.active ? <Spinner size={14} variant="pulse" /> : statusText[status.kind]}
       </span> : null}
     </button>

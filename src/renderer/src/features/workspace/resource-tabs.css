@@ -214,10 +214,8 @@
   min-width: 15px;
   height: 15px;
   padding: 0 4px;
-  border: 2px solid var(--bg-surface);
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--accent-contrast, #fff);
+  border: 2px solid transparent;
+  color: var(--accent);
   font-size: 9px;
   font-weight: 700;
   line-height: 11px;
