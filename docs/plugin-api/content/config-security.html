@@ -66,7 +66,7 @@
 <p>每当 AI 准备执行终端或工具命令时，策略引擎按以下 8 步自上而下依次判定，命中即返回结果并写入审计：</p>
 <ol>
   <li><strong>不可绕过硬删除拦截</strong>：检测到永久删除类命令、<code>git clean</code> 或脚本内联删除调用时，全模式直接拒绝；</li>
-  <li><strong>已人工审批放行</strong>：本条工具调用或相同命令已在本会话获用户显式确认时直接放行；</li>
+  <li><strong>已人工审批放行</strong>：本条工具调用、相同命令，或同会话已审批的安全只读/测试/构建类命令前缀（不含 Shell 包装器及管道/重定向等元字符）已获用户显式确认时直接放行；</li>
   <li><strong><code>full-access</code> 自动放行</strong>：当前会话处于完全访问模式时跳过后续策略检查，直接执行并记入审计；</li>
   <li><strong>命令注入特征扫描</strong>：发现管道注入或异常元字符拼接时，<code>safe</code> 模式直接 <code>deny</code>（后台解释器启动除外），<code>standard</code> 模式降级为 <code>ask</code>；</li>
   <li><strong>数据库与项目规则聚合</strong>：汇总全局数据库规则（内置 <strong>21 条</strong>默认规则）与受信任项目的 <code>.ae/rules/*.json</code>，按最严优先归并，并在 <code>standard</code> 模式下执行 <code>deny → ask</code>、<code>ask → allow</code> 降级；</li>

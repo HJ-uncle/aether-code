@@ -87,7 +87,7 @@
 <p>达到压缩阈值后，引擎按由轻到重依次执行两个阶段：</p>
 <ol>
   <li><strong>第一阶段：微压缩（Micro-Compact）</strong>：优先完整保留最近 <strong>10 条消息</strong>（非 10 轮），仅对更早消息中的长工具输出做轻量折叠与裁剪，不产生额外模型调用。</li>
-  <li><strong>第二阶段：LLM 摘要压缩</strong>：若微压缩后空间仍不足，启动最多 <strong>4 轮</strong>渐进式摘要。摘要模型优先使用 <code>LLM_SUMMARIZE_MODEL</code>（可写 <code>~/.aether/aether.json</code> 的 <code>env</code> 块或 <code>.env</code>，重启引擎生效），未配置时使用当前主对话模型，<strong>绝不走轻任务模型</strong>（见<a href="models-overview.html#auxiliary-env-models">辅助模型配置</a>）。</li>
+  <li><strong>第二阶段：LLM 摘要压缩</strong>：若微压缩后空间仍不足，启动最多 <strong>4 轮</strong>渐进式摘要（若后台已提前生成可用交接摘要则直接复用，减少现场等待）。摘要模型优先使用 <code>LLM_SUMMARIZE_MODEL</code>（可写 <code>~/.aether/aether.json</code> 的 <code>env</code> 块或 <code>.env</code>，重启引擎生效），未配置时使用当前主对话模型，<strong>绝不走轻任务模型</strong>（见<a href="models-overview.html#auxiliary-env-models">辅助模型配置</a>）。</li>
 </ol>
 
 <p>会话内压缩与回合结束后后台整理的阈值可通过以下变量微调（均支持写入 <code>~/.aether/aether.json</code> 的 <code>env</code> 块、项目 <code>.env</code> 或系统环境变量，重启引擎生效）：</p>
@@ -131,8 +131,13 @@
 <p>面对上游限流、瞬时网络波动或异常工具循环，Aether 采取严格可预测的容错边界，防止静默拼串或失控消耗。</p>
 
 <h3 id="pre-first-token-retry">首包前自动重试</h3>
-<p>首包前重试为引擎内置固定策略，<strong>无需配置</strong>：遇到 <code>408</code>、<code>429</code>、<code>5xx</code> 或瞬时网络异常时，自动重试最多 <strong>3 次</strong>，指数退避间隔依次为 <code>1s → 2s → 4s</code>，单次退避封顶 <code>30s</code>。</p>
-<p>服务明确报告<strong>模型容量不足</strong>时，等待间隔改为 <code>2s → 5s → 10s</code>，与普通重试共用次数，不额外叠加。会话状态行显示重试进度，点击「停止任务」可立即取消等待。若三次重试后仍容量不足，系统会提示稍后重试或手动切换模型，不自动切换备用模型。</p>
+<p>首包前重试为引擎内置固定策略，<strong>无需配置</strong>，普通 HTTP 错误与连接断连分开计数，互不挤占额度：</p>
+<ul>
+  <li><strong>普通可重试错误</strong>：遇到 <code>408</code>、<code>429</code> 或 <code>5xx</code> 时，自动重试最多 <strong>3 次</strong>，指数退避间隔依次为 <code>1s → 2s → 4s</code>，单次退避封顶 <code>30s</code>。</li>
+  <li><strong>连接与流断连</strong>：遇到连接中断或底层流提前关闭等网络异常时，使用独立重试轨道，最多重试 <strong>5 次</strong>，指数退避自 <code>5s</code> 起、单次封顶 <code>60s</code>。</li>
+  <li><strong>服务端 <code>Retry-After</code></strong>：若响应头给出等待时长，退避时间会至少等待该时长（上限 <code>120s</code>）。</li>
+  <li><strong>模型容量不足</strong>：服务明确报告模型容量不足时，等待间隔改为 <code>2s → 5s → 10s</code>，与普通重试共用次数，不额外叠加。会话状态行显示重试进度，点击「停止任务」可立即取消等待。若三次重试后仍容量不足，系统会提示稍后重试或手动切换模型，不自动切换备用模型。</li>
+</ul>
 
 <div class="callout callout--pitfall">
   <p class="callout__title">注意：自动重试与备用模型切换仅在首包前触发</p>
