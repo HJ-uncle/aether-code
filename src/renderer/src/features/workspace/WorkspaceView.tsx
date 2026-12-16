@@ -1,4 +1,4 @@
-import { memo, type JSX, useRef, useState, useCallback, useEffect, type KeyboardEvent, useLayoutEffect, type DragEvent, type CSSProperties, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction, type FormEvent } from 'react'
+import { memo, type JSX, useRef, useState, useCallback, useEffect, type KeyboardEvent, useLayoutEffect, type DragEvent, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction, type FormEvent } from 'react'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, getEngineStorageKey, isRemoteEngine } from '@renderer/core/engine/source'
@@ -39,7 +39,7 @@ import { type TerminalPanelProps, TerminalPanel } from '../terminal/TerminalPane
 import { type SessionSubagentReveal } from '../collaboration/subagent-navigation'
 import { type SessionController, type FinalSelection, type ArtifactNavigation, reportError, useSessionTools, EmptyState, filename, fileSize } from '../sessions/session-presentation'
 import { type WorkspaceTab, type WorkspaceEntry } from '../../app/navigation'
-import { SessionPanelDivider } from '../../ui/PaneDivider'
+import { PreviewSplit } from '../../ui/PreviewSplit'
 import { ExtensionPage, ExtensionSlot, getExtensionHostSnapshot, subscribeExtensionHost, useExtensionContributions } from '@renderer/features/extensions'
 import { isExtensionDestination } from '../../app/navigation'
 import { useWorkspaceActivity, type WorkspaceActivityItem } from '../services/workspace-activity'
@@ -565,7 +565,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
               active={active} tools={tools} messages={controller.messages} selection={changeSelection} finalSelection={finalSelection} onOpenCurrentFile={openWorkspacePath}
               onAddToConversation={(...args) => addSessionArtifactToConversation(controller, 'artifact', ...args)} />
           ) : id === 'workspace' ? (
-            <PreviewSplit list={
+            <PreviewSplit className="work-files-workspace" storageKey="aether:work-files-tree" label="工作区目录" dividerLabel="调整工作区文件与预览宽度" defaultRatio={32} list={
               <div className="work-files-workspace__tree">
                 <WorkspacePanel
                   sessionId={controller.activeTask?.id}
@@ -802,7 +802,7 @@ function SourcePanel({ controller }: { controller: SessionController }): JSX.Ele
       <h3>
         任务附件 <span>{sources.length}</span>
       </h3>
-      <PreviewSplit attachments list={
+      <PreviewSplit className="work-sources__split" storageKey="aether:work-sources-list" label="附件列表" defaultRatio={32} list={
         <ul className="work-sources__list" role="listbox" aria-label="附件文件">
           {sources.map((source) => (
             <SourceRow
@@ -946,55 +946,5 @@ function SourceRow({
         />
       </span>
     </li>
-  )
-}
-
-const DEFAULT_LIST_RATIO = 32
-
-function PreviewSplit({ attachments = false, list, children }: {
-  attachments?: boolean
-  list: JSX.Element
-  children: JSX.Element
-}): JSX.Element {
-  const key = attachments ? 'aether:work-sources-list' : 'aether:work-files-tree'
-  const [ratio, setRatio] = useState(() => {
-    try {
-      const saved = Number(window.localStorage.getItem(key + '-ratio'))
-      if (Number.isFinite(saved) && saved >= 20 && saved <= 56) return saved
-    } catch { /* Storage is optional. */ }
-    return DEFAULT_LIST_RATIO
-  })
-  const [open, setOpen] = useState(() => {
-    try { return window.localStorage.getItem(key + '-open') !== 'false' } catch { return true }
-  })
-  const resize = (next: number): void => {
-    const value = Math.min(56, Math.max(20, Math.round(next * 10) / 10))
-    setRatio(value)
-    try { window.localStorage.setItem(key + '-ratio', String(value)) } catch { /* Keep in memory. */ }
-  }
-  const toggleLabel = (open ? '收起' : '展开') + (attachments ? '附件列表' : '工作区目录')
-  const toggle = (
-    <button type="button" title={toggleLabel} aria-label={toggleLabel} aria-expanded={open}
-      className={`work-files-workspace__tree-toggle${open ? '' : ' work-files-workspace__tree-toggle--collapsed'}`}
-      onClick={() => {
-        setOpen(!open)
-        try { window.localStorage.setItem(key + '-open', String(!open)) } catch { /* Keep in memory. */ }
-      }}>
-      <Icon name={open ? 'chevron-left' : 'chevron-right'} size={13} />
-    </button>
-  )
-  return (
-    <div className={attachments ? 'work-sources__split' : `work-files-workspace${open ? '' : ' work-files-workspace--tree-collapsed'}`}
-      data-split-container="true" style={{ '--work-panel-split-ratio': `${ratio}%` } as CSSProperties}>
-      {open && list}
-      {open ? (
-        <div className="work-files-workspace__divider-wrap">
-          <SessionPanelDivider ratio={ratio} setRatio={resize} min={20} max={56} defaultRatio={DEFAULT_LIST_RATIO}
-            label={attachments ? '调整附件列表与预览宽度' : '调整工作区文件与预览宽度'} />
-          {toggle}
-        </div>
-      ) : toggle}
-      {children}
-    </div>
   )
 }

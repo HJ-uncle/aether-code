@@ -235,7 +235,7 @@ test('工作区左侧目录默认展开、点击展开收起并全局记住状�
   const collapseBtn = page.getByRole('button', { name: '收起工作区目录', exact: true })
   await expect(collapseBtn).toBeVisible()
   await collapseBtn.click()
-  await expect(page.locator('.work-files-workspace__tree')).toHaveCount(0)
+  await expect(page.locator('.work-files-workspace__tree')).toBeHidden()
 
   // 2. 点击展开：目录树显示且全局记忆为 true
   await expandBtn.click()
@@ -257,13 +257,13 @@ test('工作区左侧目录默认展开、点击展开收起并全局记住状�
 
   // 5. 点击收起：目录树隐藏且全局记忆为 false，重载后保持收起
   await collapseBtn.click()
-  await expect(page.locator('.work-files-workspace__tree')).toHaveCount(0)
+  await expect(page.locator('.work-files-workspace__tree')).toBeHidden()
   await expect(expandBtn).toBeVisible()
   await expect.poll(() => page.evaluate(() => localStorage.getItem('aether:work-files-tree-open'))).toBe('false')
 
   await page.reload()
   await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
-  await expect(page.locator('.work-files-workspace__tree')).toHaveCount(0)
+  await expect(page.locator('.work-files-workspace__tree')).toBeHidden()
   await expect(expandBtn).toBeVisible()
 
   expect(errors).toEqual([])
@@ -298,7 +298,7 @@ test('附件列表拖动、收起展开、重载记忆与双击复位', async ()
   const resized = await width()
   const before = await preview.evaluate(el => el.clientWidth)
   await page.getByRole('button', { name: '收起附件列表' }).click()
-  await expect(list).toHaveCount(0)
+  await expect(list).toBeHidden()
   await expect.poll(() => preview.evaluate(el => el.clientWidth)).toBeGreaterThan(before + resized - 2)
   await page.reload()
   await page.getByRole('button', { name: '展开附件列表' }).click()

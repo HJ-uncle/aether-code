@@ -1,0 +1,76 @@
+.preview-split {
+  --preview-split-bar-display: block;
+  position: relative;
+  display: flex;
+  flex-direction: var(--preview-split-direction, row);
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0;
+}
+.preview-split__list,
+.preview-split__detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.preview-split__list {
+  flex: 0 0 var(--work-panel-split-ratio);
+}
+.preview-split__detail,
+.preview-split[data-split-enabled='false'] > .preview-split__list {
+  flex: 1 1 0;
+}
+.preview-split[data-list-open='false'][data-split-enabled='true'] > .preview-split__list,
+.preview-split[data-split-enabled='false'] > .preview-split__detail {
+  display: none;
+}
+.preview-split__controls {
+  position: relative;
+  display: var(--preview-split-controls-display, flex);
+  flex: 0 0 auto;
+}
+.preview-split__controls > .work-panel-divider {
+  display: var(--preview-split-bar-display);
+}
+.preview-split__toggle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  width: 18px;
+  height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.preview-split__toggle:hover {
+  color: var(--fg-primary);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.preview-split[data-list-open='false'] > .preview-split__controls > .preview-split__toggle {
+  left: 0;
+  transform: translateY(-50%);
+  border-left: 0;
+  border-radius: 0 999px 999px 0;
+}
+/* Compact layouts opt in without coupling this component to a page breakpoint. */
+.preview-split__controls {
+  min-block-size: var(--preview-split-controls-size, 0px);
+}
+.preview-split > .preview-split__controls > .preview-split__toggle {
+  width: var(--preview-split-toggle-width, 18px);
+  height: var(--preview-split-toggle-height, 44px);
+}
+.preview-split__toggle > svg {
+  transform: rotate(var(--preview-split-toggle-angle, 0deg));
+}
