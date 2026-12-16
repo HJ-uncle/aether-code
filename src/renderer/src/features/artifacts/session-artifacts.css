@@ -40,8 +40,8 @@
 .work-session-artifacts .work-change-review__actions button { min-height: var(--control-h); padding: 0 var(--space-2); border-radius: var(--radius); box-shadow: none; background: transparent; color: var(--fg-muted); }
 .work-session-artifacts .work-change-review__actions button:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
 .work-session-artifacts .work-change-review__menu .action-menu__trigger { width: auto; gap: var(--space-1); }
-.work-session-artifacts__split { position: relative; flex: 1; display: flex; align-items: stretch; min-width: 0; min-height: 0; overflow: hidden; }
-.work-session-artifacts__navigation { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid var(--border); background: var(--bg-sidebar); }
+.work-session-artifacts__split { flex: 1; }
+.work-session-artifacts__navigation { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid var(--border); background: var(--bg-sidebar); }
 .work-session-artifacts__navigation-head { flex: 0 0 auto; display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-2) var(--space-1); }
 .work-session-artifacts__tree { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 0 var(--space-1) var(--space-2); }
 /* 改动清单按 macOS 源列表规格排版：6px 选中圆角、左右等距内缩、图文 6px 间距。 */
@@ -57,7 +57,7 @@
 .work-session-artifacts__file-status { margin-left: auto; flex: 0 0 auto; min-width: 12px; text-align: center; color: var(--git-modified); font: 500 11px/1.5 var(--font-mono); }
 .work-session-artifacts__file-status[data-file-status="U"] { color: var(--git-added); }
 .work-session-artifacts__file-status[data-file-status="D"] { color: var(--git-deleted); }
-.work-session-artifacts__detail { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; container: artifact-detail / inline-size; }
+.work-session-artifacts__detail { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; container: artifact-detail / inline-size; }
 .work-session-artifacts__file-chrome { flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-1); min-width: 0; min-height: 40px; padding: var(--space-1) var(--space-2); box-sizing: border-box; }
 .work-session-artifacts__file-header { display: flex; align-items: center; gap: var(--space-1); min-width: 0; min-height: var(--control-h); }
 .work-session-artifacts__identity { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; }
@@ -121,10 +121,12 @@
   .work-session-artifacts__identity { gap: var(--space-1); }
 }
 @container (max-width: 560px) {
-  .work-session-artifacts__split { flex-direction: column; }
-  .work-session-artifacts__split > .work-session-artifacts__navigation { flex: 0 0 auto; width: 100%; max-height: 196px; border-right: 0; border-bottom: 1px solid var(--border); }
-  .work-session-artifacts__split > .work-files-workspace__divider-wrap { display: none; }
-  .work-session-artifacts__tree { flex: 0 1 auto; max-height: 144px; }
+  .preview-split.work-session-artifacts__split {
+    --preview-split-direction: column;
+    --preview-split-bar-display: none;
+  }
+  .work-session-artifacts__split > .preview-split__list { flex: 0 1 auto; max-height: 196px; }
+  .work-session-artifacts__navigation { border-right: 0; border-bottom: 1px solid var(--border); }
   .work-session-artifacts__navigation-head { padding: var(--space-2); }
   .work-session-artifacts__toolbar { gap: var(--space-1); padding-inline: var(--space-2); }
 }

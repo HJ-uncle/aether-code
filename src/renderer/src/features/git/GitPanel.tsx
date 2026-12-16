@@ -9,6 +9,7 @@ import {
 import { retainSessionGitStore, sessionGitStoreFor } from '@renderer/core/git/session-git-store'
 import { wireGitStoreLiveSync } from '@renderer/core/git/store-live-sync'
 import { GitProvider } from '@renderer/core/git/git-context'
+import { PreviewSplit } from '@renderer/ui/PreviewSplit'
 import { GitChangesPanel } from '@renderer/features/git/GitChangesPanel'
 import { Icon } from '@renderer/ui/icons'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
@@ -158,10 +159,9 @@ function TaskGitPanel({
               </button>
             </div>
           ) : null}
-          <div className="work-git-panel__layout">
-            <div className="work-git-panel__manager">
-              <GitChangesPanel key={repositoryPath} />
-            </div>
+          <PreviewSplit className="work-git-panel__layout" storageKey="aether:work-git-list"
+            label="Git 列表" defaultRatio={32} enabled={Boolean(comparison)}
+            list={<div className="work-git-panel__manager"><GitChangesPanel key={repositoryPath} /></div>}>
             {comparison ? (
               <GitDiff
                 store={store}
@@ -170,7 +170,7 @@ function TaskGitPanel({
                 onOpenFile={openFile}
               />
             ) : null}
-          </div>
+          </PreviewSplit>
           {cloneOpen ? (
             <PromptDialog
               title="克隆仓库到任务工作区"

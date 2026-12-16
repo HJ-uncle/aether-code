@@ -7,9 +7,10 @@
 .work-terminal-panel__tabs > button:hover { background: var(--bg-hover); color: var(--fg); }
 .work-terminal-panel__tabs > button[aria-selected="true"] { background: var(--bg-elevated); color: var(--fg-strong); box-shadow: inset 0 0 0 1px var(--border), var(--shadow-control); }
 .work-terminal-panel__tabs > button > span { min-width: 16px; padding: 0 4px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent); font-size: 10px; font-variant-numeric: tabular-nums; }
-.work-terminal-panel__jobs { display: grid; grid-template-columns: clamp(144px, 28%, 208px) minmax(0, 1fr); flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.work-terminal-panel__jobs { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .work-terminal-panel__jobs[hidden], .work-terminal-panel__terminal[hidden] { display: none; }
-.work-terminal-panel__list { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--space-1); border-right: 1px solid var(--border); background: var(--bg-sidebar); }
+.work-terminal-panel__split, .work-terminal-panel__detail, .work-terminal-panel__empty { flex: 1; }
+.work-terminal-panel__list { flex: 1; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: var(--space-1); border-right: 1px solid var(--border); background: var(--bg-sidebar); }
 .work-terminal-panel__list h4 { margin: 0; padding: var(--space-2); color: var(--fg-muted); font-size: 10px; font-weight: 500; }
 .work-terminal-panel__list h4:not(:first-child) { margin-top: var(--space-1); }
 .work-terminal-panel__job { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-width: 0; min-height: 42px; padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius); background: transparent; color: var(--fg-muted); text-align: left; cursor: pointer; transition: background var(--duration-fast) var(--ease-out); }
@@ -41,7 +42,6 @@
 .work-terminal-panel__latest { position: absolute; right: var(--space-3); bottom: var(--space-3); display: inline-flex; align-items: center; gap: var(--space-1); min-height: 28px; padding: 0 var(--space-2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); color: var(--fg); box-shadow: var(--shadow-control); cursor: pointer; }
 .work-terminal-panel__latest:hover { background: var(--bg-hover); }
 .work-terminal-panel__empty { display: flex; align-items: center; justify-content: center; flex-direction: column; min-width: 0; min-height: 0; gap: var(--space-2); padding: var(--space-4); color: var(--fg-muted); text-align: center; }
-.work-terminal-panel__empty:only-child { grid-column: 1 / -1; grid-row: 1 / -1; }
 .work-terminal-panel__empty p { margin: 0; }
 .work-terminal-panel__terminal { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .work-terminal-panel__terminal > .terminal-view { flex: 1; }
@@ -54,7 +54,8 @@
 /* Portal metadata follows the same movement-only behavior as the Work reader. */
 :root .work-terminal-panel [data-motion-state], :root .work-terminal-panel__info[data-motion-state] { opacity: 1; transition-property: translate; }
 @container (max-width: 560px) {
-  .work-terminal-panel__jobs { grid-template-columns: minmax(0, 1fr); grid-template-rows: clamp(84px, 24%, 124px) minmax(0, 1fr); }
+  .work-terminal-panel__split { --preview-split-direction: column; --preview-split-bar-display: none; }
+  .work-terminal-panel__split > .preview-split__list { flex-basis: min(24%, 124px); }
   .work-terminal-panel__list { border-right: 0; border-bottom: 1px solid var(--border); }
   .work-terminal-panel__job { min-height: 30px; }
   .work-terminal-panel__job > span { display: flex; align-items: baseline; gap: var(--space-2); }

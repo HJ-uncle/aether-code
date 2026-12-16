@@ -3,6 +3,7 @@ import type { BrowserTabState } from '@shared/browser'
 import type { BrowserNetworkList, BrowserNetworkQuery } from '@shared/browser-network'
 import { Icon } from '@renderer/ui/icons'
 import { InlineNotice, useDismissedValue } from '@renderer/ui/InlineNotice'
+import { PreviewSplit } from '@renderer/ui/PreviewSplit'
 import { Select } from '@renderer/ui/Select'
 import { NetworkRequestDetails } from './NetworkRequestDetails'
 import { networkDuration, networkSize, networkStatus, requestName } from './network-format'
@@ -332,8 +333,15 @@ export function NetworkInspector({
             {error}
           </InlineNotice>
         ) : null}
-        <div className={`network-inspector__content${selectedId ? ' has-detail' : ''}`}>
-          <div className="network-list">
+        <PreviewSplit
+          className="network-inspector__content"
+          storageKey="aether:browser-network-list"
+          label="网络请求列表"
+          defaultRatio={50}
+          min={20}
+          max={75}
+          enabled={Boolean(selectedId)}
+          list={<div className="network-list">
             <div className="network-list__scroll" aria-busy={!data}>
               <table className="network-list__table" aria-label="网络请求列表">
                 <thead>
@@ -416,7 +424,8 @@ export function NetworkInspector({
                 下一页
               </button>
             </div>
-          </div>
+          </div>}
+        >
           {selectedId ? (
             <NetworkRequestDetails
               key={`${tab.tabId}:${selectedId}`}
@@ -428,7 +437,7 @@ export function NetworkInspector({
               onClose={() => setSelectedId(null)}
             />
           ) : null}
-        </div>
+        </PreviewSplit>
       </div>
     </section>
   )

@@ -478,7 +478,7 @@
     "content/config-workbench.html": "c428da45ace36e27571bcb12f1d7fadb523aec6e516fc680f4a8a045bf7560f4",
     "content/config-workspace.html": "32c7b95a2f495173dea5f89eec021d5cdc039a40356be01dc18eebffd7eb0808",
     "content/contributions.html": "a70efd7ab9432087190d2815b97240ef5726cb6cee79ebd005047f091b032c00",
-    "content/dev-workspace.html": "694c06f4e2eaf378779d7f74976e22395feac589ab17c8a2a46460f8c0636f19",
+    "content/dev-workspace.html": "8cc54c521d25105c9e9d8b247966f0222dbb3ed8f59c5b231c30c92f7a8fde7c",
     "content/events.html": "b506a2ab5344daef423097a4fca0c345620f85739c8544edb0df65f515192e5d",
     "content/ext-agents-automation.html": "fe941c88dd7d1c78652bda3dad3a2c8e0da8925243fcca665895526cf5ff0648",
     "content/ext-knowledge-memory.html": "eababc534c522b593561b2760445c1c12c988348c43e1064691d8a8526385246",
@@ -497,8 +497,8 @@
     "content/page.html": "f494f370ad32a5e3567acba431136927ea40d3674121cc2f8fdec5148d7c4f91",
     "content/permissions.html": "620bf03bc472df2738baad840ae78bf6f2fe95412754102fe145b1bcf3f2b14c",
     "content/platform.html": "ef01dab68fc90ff53c2c3be7c9714fe1f7d5e80bcf0847451340a7f394de314b",
-    "content/review-and-studio.html": "71b3711c37d243d5c6529ef2c8db74f595c7988c1eaf0980267060ce7a64808c",
-    "content/workflow.html": "4ed900c88d4428b07cc2591468f781128080206307b8ea2b753e50994f54c051",
+    "content/review-and-studio.html": "8840d5f388b8bcd23226e3229b70c957371191f24eb6428c0f0a9f13ab032af6",
+    "content/workflow.html": "d72999c519e926e6ba034cf59670a9566fa6666a825cba336e4e28ee14300bdf",
     "content/workspace-tools.html": "963d1b07220edcb8b3cde1cd661cec44edd1f8bf9049952ec8b879110bd1efe2",
     "maintenance.html": "0df9d1f9a32014bd3d737616e1ced174d953ee5772d4d721d63555cb550ec4df",
     "package.json": "ee4ee137a3dc39f9277294cf5926489d37918c37a0244a31c415f38ff4a916b1",
@@ -511,5 +511,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-16T16:54:54.644Z"
+  "reviewedAt": "2026-12-16T17:06:04.100Z"
 }

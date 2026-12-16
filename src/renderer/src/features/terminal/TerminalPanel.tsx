@@ -10,6 +10,7 @@ import { ErrorText } from '@renderer/ui/ErrorText'
 import { Icon } from '@renderer/ui/icons'
 import { DismissButton } from '@renderer/ui/InlineNotice'
 import { Popover } from '@renderer/ui/Popover'
+import { PreviewSplit } from '@renderer/ui/PreviewSplit'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { TerminalView } from './TerminalView'
 import { partitionCommandJobs } from '@renderer/core/engine/command-job-state'
@@ -152,13 +153,16 @@ function ScopedSessionTerminalPanel({ sessionId, cwd, jobs, active, reveal, onCl
       <button type="button" role="tab" data-view="terminal" id={`${panelId}-terminal-tab`} tabIndex={view === 'terminal' ? 0 : -1} aria-selected={view === 'terminal'} aria-controls={`${panelId}-terminal`} onClick={() => setView('terminal')}>终端</button>
     </div>
     <div className="work-terminal-panel__jobs" id={`${panelId}-jobs`} role="tabpanel" aria-labelledby={`${panelId}-jobs-tab`} hidden={view !== 'jobs'}>
-      {available.length ? <nav className="work-terminal-panel__list" aria-label="后台运行列表">
+      {available.length ? <PreviewSplit className="work-terminal-panel__split" storageKey="aether:work-terminal-jobs-list"
+        label="后台运行列表" dividerLabel="调整后台运行列表与日志宽度" defaultRatio={28}
+        list={<nav className="work-terminal-panel__list" aria-label="后台运行列表">
         {services.running.length ? <><h4>运行中</h4>{services.running.map(row)}</> : null}
         {services.history.length ? <><h4>历史记录</h4>{services.history.map(row)}</> : null}
-      </nav> : null}
+      </nav>}>
       {selected ? <JobOutput key={selected.jobId} initial={selected} sessionId={sessionId} source={source}
         enabled={enabled && view === 'jobs'} ready={ready} position={positionFor(selected.jobId)} onRestart={restarted} onDelete={removed} />
         : <div className="work-terminal-panel__empty" role="status"><Icon name="terminal" size={24} /><p>{selectedId ? '此后台运行记录暂不可用，请选择其他记录。' : '此任务还没有后台运行记录。'}</p></div>}
+      </PreviewSplit> : <div className="work-terminal-panel__empty" role="status"><Icon name="terminal" size={24} /><p>{selectedId ? '此后台运行记录暂不可用，请选择其他记录。' : '此任务还没有后台运行记录。'}</p></div>}
     </div>
     <div className="work-terminal-panel__terminal" id={`${panelId}-terminal`} role="tabpanel" aria-labelledby={`${panelId}-terminal-tab`} hidden={view !== 'terminal'}>
       <TerminalView sessionId={sessionId} cwd={cwd} active={enabled && view === 'terminal'} onClosePane={onClosePane} />

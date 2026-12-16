@@ -357,7 +357,8 @@ async function setWindow(width: number, height: number): Promise<void> {
   await app!.evaluate(({ BrowserWindow }, size) => {
     const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(size.width, size.height); window.show(); window.focus()
   }, { width, height })
-  await expect.poll(() => page.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual({ width, height })
+  await expect.poll(() => page.evaluate(({ width, height }) =>
+    Math.max(Math.abs(innerWidth - width), Math.abs(innerHeight - height)), { width, height })).toBeLessThanOrEqual(1)
 }
 const psQuote = (text: string): string => `'${text.replace(/'/g, "''")}'`
 
@@ -407,7 +408,7 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
     for (const name of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY', 'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL', 'WORKSPACE_ROOT'].includes(name.toUpperCase())) delete env[name]
     env.AETHER_IDE_ENGINE_ENTRY = entry; env.AETHER_GLOBAL_DIR = join(fixture, 'global')
     app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${fixture}`], cwd: root, env })
-    page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
+    page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.stack ?? error.message)); page.on('crash', () => errors.push('Renderer crashed'))
     // A transparent test spy records the real IPC input/result. It delegates
     // unchanged to the production handler and never substitutes PTY behavior.
     await app.evaluate(({ ipcMain }) => {
@@ -477,6 +478,24 @@ server.listen(Number(process.env.AETHER_ENGINE_PORT), '127.0.0.1');
     expect(outputReads.slice(readStart).some(read => read.jobId === jobA && !read.tail && read.cursor === 3)).toBe(true)
     expect(outputReads.slice(readStart).some(read => read.jobId === idleJobA || read.jobId === jobB)).toBe(false)
     expect((await terminalReceipts()).filter(receipt => receipt.input.sessionId === taskA)).toEqual([])
+    const list = panel().getByRole('navigation', { name: '后台运行列表' })
+    const divider = panel().getByRole('separator', { name: '调整后台运行列表与日志宽度' })
+    const listWidth = () => list.evaluate(el => el.getBoundingClientRect().width)
+    const outputWidth = () => output().evaluate(el => el.getBoundingClientRect().width)
+    await expect(divider).toBeVisible()
+    const initialWidth = await listWidth()
+    const initialOutput = await outputWidth()
+    await divider.press('ArrowRight')
+    await expect.poll(listWidth).toBeGreaterThan(initialWidth + 5)
+    const adjustedWidth = await listWidth()
+    await panel().getByRole('button', { name: '收起后台运行列表' }).click()
+    await expect(list).toBeHidden()
+    await expect.poll(outputWidth).toBeGreaterThan(initialOutput)
+    await assertOutput(jobA)
+    await panel().getByRole('button', { name: '展开后台运行列表' }).click()
+    await expect.poll(listWidth).toBe(adjustedWidth)
+    await divider.dblclick({ position: { x: 3, y: 20 } })
+    await expect.poll(listWidth).toBe(initialWidth)
     const path = info.outputPath('work-running-output.png'); await page.screenshot({ path }); await info.attach('后台实时输出', { path, contentType: 'image/png' })
   })
 

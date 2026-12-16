@@ -1,5 +1,10 @@
-.preview-split {
+:where(.preview-split) {
+  --preview-split-direction: row;
   --preview-split-bar-display: block;
+  --preview-split-controls-display: flex;
+}
+.preview-split {
+  container-name: preview-split;
   position: relative;
   display: flex;
   flex-direction: var(--preview-split-direction, row);
@@ -33,6 +38,7 @@
 }
 .preview-split__controls > .work-panel-divider {
   display: var(--preview-split-bar-display);
+  margin-inline: 0;
 }
 .preview-split__toggle {
   position: absolute;
@@ -63,14 +69,25 @@
   border-left: 0;
   border-radius: 0 999px 999px 0;
 }
+.preview-split__toggle:focus-visible,
+.preview-split__controls > .work-panel-divider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 /* Compact layouts opt in without coupling this component to a page breakpoint. */
-.preview-split__controls {
-  min-block-size: var(--preview-split-controls-size, 0px);
-}
-.preview-split > .preview-split__controls > .preview-split__toggle {
-  width: var(--preview-split-toggle-width, 18px);
-  height: var(--preview-split-toggle-height, 44px);
-}
-.preview-split__toggle > svg {
-  transform: rotate(var(--preview-split-toggle-angle, 0deg));
+@container preview-split style(--preview-split-direction: column) {
+  .preview-split__controls {
+    min-block-size: 24px;
+    border-block-end: 1px solid var(--border);
+  }
+  .preview-split > .preview-split__controls > .preview-split__toggle,
+  .preview-split[data-list-open='false'] > .preview-split__controls > .preview-split__toggle {
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 44px;
+    height: 24px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+  }
+  .preview-split__toggle > svg { transform: rotate(90deg); }
 }

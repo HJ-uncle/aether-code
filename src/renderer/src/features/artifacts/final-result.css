@@ -175,9 +175,9 @@
 .work-artifacts-workspace__tab { padding: 3px var(--space-2); border: 0; border-radius: calc(var(--radius) - 1px); background: transparent; color: var(--fg-muted); font: inherit; line-height: 1.4; cursor: pointer; white-space: nowrap; }
 .work-artifacts-workspace__tab:hover:not([aria-pressed='true']) { background: var(--bg-hover); color: var(--fg); }
 .work-artifacts-workspace__tab[aria-pressed='true'] { background: var(--bg-surface); color: var(--fg-strong); font-weight: 600; }
-.work-artifacts-workspace__split { display: grid; flex: 1; grid-template-columns: clamp(208px, 29%, 264px) minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
+.work-artifacts-workspace__split { flex: 1; }
 /* 宽窗仍是纵向文件列表；单轴增强按实际overflow生效，不能把纵向原生条一起隐藏。 */
-.work-artifacts-workspace__files { overflow-x: hidden; overflow-y: auto; scrollbar-width: auto; min-width: 0; min-height: 0; padding: var(--space-2); border-right: 1px solid var(--border); background: var(--bg-sidebar); }
+.work-artifacts-workspace__files { flex: 1; overflow-x: hidden; overflow-y: auto; scrollbar-width: auto; min-width: 0; min-height: 0; padding: var(--space-2); border-right: 1px solid var(--border); background: var(--bg-sidebar); }
 .work-artifacts-workspace__files > button { display: flex; align-items: center; width: 100%; min-height: var(--control-h-lg); gap: var(--space-2); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); text-align: left; font: inherit; cursor: pointer; }
 .work-artifacts-workspace__files > button > svg { flex: 0 0 auto; color: var(--fg-muted); }
 .work-artifacts-workspace__files > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -188,7 +188,11 @@
 .work-artifacts-workspace--review > .work-session-artifacts { flex: 1; }
 .work-artifacts-workspace--changes-fallback > .work-session-artifacts { flex: 1; min-height: 0; }
 @container (max-width: 520px) {
-  .work-artifacts-workspace__split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .preview-split.work-artifacts-workspace__split {
+    --preview-split-direction: column;
+    --preview-split-bar-display: none;
+  }
+  .work-artifacts-workspace__split > .preview-split__list { flex: 0 1 auto; }
   .work-artifacts-workspace__files { display: flex; align-items: center; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; max-height: 120px; border-right: 0; border-bottom: 1px solid var(--border); }
   .work-artifacts-workspace__files > button { width: auto; flex: 0 0 auto; min-width: var(--horizontal-tab-min-width); max-width: 220px; }
   .work-final-result__size { display: none; }

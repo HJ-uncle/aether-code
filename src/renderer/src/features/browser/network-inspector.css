@@ -109,13 +109,12 @@
 .network-inspector__failed input {
   accent-color: var(--accent);
 }
-.network-inspector__content {
-  display: flex;
+.preview-split.network-inspector__content {
   flex: 1;
   min-height: 120px;
   overflow: hidden;
 }
-.network-inspector__content.has-detail {
+.network-inspector__content[data-split-enabled='true'] {
   min-height: 180px;
 }
 .network-list {
@@ -225,14 +224,10 @@
 .network-detail {
   display: flex;
   flex-direction: column;
-  flex: 1 1 50%;
+  flex: 1;
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--border-strong);
   background: var(--bg-editor);
-}
-.network-inspector__content.has-detail > .network-list {
-  flex: 1 1 50%;
 }
 .network-detail__tabs {
   display: flex;
@@ -466,20 +461,18 @@
   text-align: center;
 }
 @container (max-width: 1000px) {
-  .network-inspector__content.has-detail {
-    flex-direction: column;
-    min-height: 240px;
-    overflow-y: auto;
+  .preview-split.network-inspector__content[data-split-enabled='true'] {
+    --preview-split-direction: column;
+    --preview-split-bar-display: none;
+    min-height: 180px;
   }
-  .network-inspector__content.has-detail > .network-list {
+  .preview-split.network-inspector__content[data-split-enabled='true'][data-list-open='true'] {
+    min-height: 280px;
+  }
+  .network-inspector__content[data-split-enabled='true'] > .preview-split__list {
+    /* Keep room for detail controls on short drawers regardless of the wide ratio. */
     flex: 0 0 38%;
     min-height: 90px;
-  }
-  .network-detail {
-    border-left: 0;
-    border-top: 1px solid var(--border-strong);
-    flex: 1;
-    min-height: 150px;
   }
 }
 @container (max-width: 520px) {

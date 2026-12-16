@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
 import { listMediaAssets, type MediaAssetRecord } from '@renderer/core/engine/media'
 import { Icon } from '@renderer/ui/icons'
-import { SessionPanelDivider } from '@renderer/ui/PaneDivider'
+import { PreviewSplit } from '@renderer/ui/PreviewSplit'
 import { Select } from '@renderer/ui/Select'
 import { FileGlyph } from '../explorer/FileGlyph'
 import { SessionArtifacts, type SessionArtifactsProps } from './SessionArtifacts'
@@ -55,28 +55,6 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
     window.addEventListener('aether:media-assets-updated', onUpdated)
     return () => window.removeEventListener('aether:media-assets-updated', onUpdated)
   }, [sessionId])
-  const [navOpen, setNavOpen] = useState<boolean>(() => {
-    try { return window.localStorage.getItem('aether:work-artifacts-nav-open') !== 'false' } catch { return true }
-  })
-  const [navRatio, setNavRatioState] = useState<number>(() => {
-    try {
-      const saved = Number(window.localStorage.getItem('aether:work-artifacts-nav-ratio'))
-      if (Number.isFinite(saved) && saved >= 20 && saved <= 52) return saved
-    } catch { /* ignore storage errors */ }
-    return 30
-  })
-  const toggleNav = useCallback((open: boolean) => {
-    setNavOpen(open)
-    try { window.localStorage.setItem('aether:work-artifacts-nav-open', open ? 'true' : 'false') } catch { /* ignore storage errors */ }
-  }, [])
-  const setNavRatio = useCallback((next: number | ((previous: number) => number)) => {
-    setNavRatioState(previous => {
-      const raw = typeof next === 'function' ? next(previous) : next
-      const clamped = Math.min(52, Math.max(20, Math.round(raw * 10) / 10))
-      try { window.localStorage.setItem('aether:work-artifacts-nav-ratio', String(clamped)) } catch { /* ignore storage errors */ }
-      return clamped
-    })
-  }, [])
   useEffect(() => {
     if (!active || !props.ready) return
     let mounted = true
@@ -200,43 +178,20 @@ function ScopedArtifactsWorkspace({ finalSelection, ...props }: ArtifactsWorkspa
             : <MediaAssetPlayer key={asset.assetId} sessionId={sessionId} asset={asset} positions={positions} />
         })}
       </div>
-    ) : result?.items.length ? <div className={`work-artifacts-workspace__split${navOpen ? '' : ' work-artifacts-workspace__split--collapsed'}`} data-split-container="true" style={{ '--work-panel-split-ratio': `${navRatio}%` } as CSSProperties}>
-      {navOpen ? (
-        <>
-          <nav className="work-artifacts-workspace__files" data-scroll-axis="x" aria-label="本轮交付物">
-            {result.items.map(entry => <button key={entry.id} type="button" data-final-result-item={entry.id} aria-current={entry.id === item?.id ? 'true' : undefined}
-              title={entry.path} disabled={!active} onClick={() => setChoice({ requestKey, deliveryKey: catalog.deliveryKey, runId: result.runId, itemId: entry.id })}>
-              <FileGlyph name={finalResultPreviewFormat(entry)} size={16} /><span>{entry.name}</span>
-            </button>)}
-          </nav>
-          <div className="work-files-workspace__divider-wrap">
-            <SessionPanelDivider ratio={navRatio} setRatio={setNavRatio} label="调整交付物列表与预览宽度" min={20} max={52} />
-            <button
-              type="button"
-              className="work-files-workspace__tree-toggle"
-              title="收起成果列表"
-              aria-label="收起成果列表"
-              onClick={() => toggleNav(false)}
-            >
-              <Icon name="chevron-left" size={13} />
-            </button>
-          </div>
-        </>
-      ) : (
-        <button
-          type="button"
-          className="work-files-workspace__tree-toggle work-files-workspace__tree-toggle--collapsed"
-          title="展开成果列表"
-          aria-label="展开成果列表"
-          onClick={() => toggleNav(true)}
-        >
-          <Icon name="chevron-right" size={13} />
-        </button>
-      )}
+    ) : result?.items.length ? <PreviewSplit storageKey="aether:work-artifacts-nav" label="成果列表"
+      dividerLabel="调整交付物列表与预览宽度" defaultRatio={30} min={20} max={52} className="work-artifacts-workspace__split"
+      list={
+        <nav className="work-artifacts-workspace__files" data-scroll-axis="x" aria-label="本轮交付物">
+          {result.items.map(entry => <button key={entry.id} type="button" data-final-result-item={entry.id} aria-current={entry.id === item?.id ? 'true' : undefined}
+            title={entry.path} disabled={!active} onClick={() => setChoice({ requestKey, deliveryKey: catalog.deliveryKey, runId: result.runId, itemId: entry.id })}>
+            <FileGlyph name={finalResultPreviewFormat(entry)} size={16} /><span>{entry.name}</span>
+          </button>)}
+        </nav>
+      }>
       {item ? <FinalResult result={result} itemId={item.id} active={active && props.ready} /> : <div className="work-final-result__status" role="status">
         {invalidRequest ? '所选交付物不在本轮发布清单中。' : '选择交付物以预览。'}
       </div>}
-    </div> : <div className="work-artifacts-workspace__empty" role="status"><Icon name="file-check" size={28} />
+    </PreviewSplit> : <div className="work-artifacts-workspace__empty" role="status"><Icon name="file-check" size={28} />
       <strong>{result ? '本轮没有文件交付物' : '本轮尚无成果'}</strong>
       <span>{result ? '本轮结果已在对话中回复。' : props.streaming ? '完成后，最终交付的文件和图片会显示在这里。' : '明确交付的文件和图片会显示在这里。'}</span>
     </div>}

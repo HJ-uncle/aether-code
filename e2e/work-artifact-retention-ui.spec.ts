@@ -1,5 +1,6 @@
 /** Real Electron + authenticated HTTP: a text-only follow-up preserves the
  * latest published files and selected preview; a new delivery replaces them.
+ * Also verifies the published-file list's drag, collapse, reload, and width reset.
  * The fixture owns one profile and server and never contacts the user's engine. */
 import { _electron as electron, expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { createServer, type ServerResponse } from 'node:http'
@@ -341,6 +342,82 @@ test.describe.serial('Work 成果保留', () => {
     await page.reload()
     await assertSelected(original.items[0])
     await expect(workspace().getByRole('button', { name: '选择交付轮次', exact: true })).toContainText('最近成果')
+  })
+
+  test('交付物列表可拖动宽度、记住收起状态并恢复默认宽度', async () => {
+    const preference = 'aether:work-artifacts-nav'
+    await page.evaluate(key => {
+      localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: true, workspace: true, tab: 'files', pane: 'workspace', ratio: 35 }))
+      localStorage.setItem(`${key}-ratio`, '36')
+      localStorage.setItem(`${key}-open`, 'true')
+    }, preference)
+    try {
+      await page.reload()
+      const split = workspace().locator('.work-artifacts-workspace__split')
+      const list = split.locator(':scope > .preview-split__list')
+      const detail = split.locator(':scope > .preview-split__detail')
+      const separator = split.getByRole('separator', { name: '调整交付物列表与预览宽度' })
+      const toggle = split.locator('.preview-split__toggle')
+      const listPercent = () => list.evaluate(element => Math.round(100 * element.getBoundingClientRect().width / element.parentElement!.getBoundingClientRect().width))
+      const detailWidth = () => detail.evaluate(element => element.getBoundingClientRect().width)
+      await expect(separator).toBeVisible()
+      await expect.poll(listPercent).toBe(36)
+      const before = await detailWidth()
+      const bounds = (await split.boundingBox())!
+      const bar = (await separator.boundingBox())!
+      // Use a point on the seam that is not covered by the centered toggle.
+      const offset = { x: bar.width / 2, y: bar.height / 4 }
+      await separator.hover({ position: offset })
+      const x = bar.x + offset.x, y = bar.y + offset.y
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + bounds.width * 0.10, y, { steps: 6 })
+      await page.mouse.up()
+      await expect.poll(listPercent).toBe(46)
+      await expect.poll(detailWidth).toBeLessThan(before)
+
+      const second = original.items[1]
+      await list.getByRole('button', { name: second.name, exact: true }).click()
+      await assertSelected(second)
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(list).toBeHidden()
+      await expect(list.locator('[aria-current="true"]')).toHaveAttribute('data-final-result-item', second.id)
+      await assertSelected(second)
+      await expect.poll(detailWidth).toBeGreaterThan(before)
+
+      await page.reload()
+      await expect(toggle).toHaveAccessibleName('展开成果列表')
+      await expect(list).toBeHidden()
+      await toggle.click()
+      await expect.poll(listPercent).toBe(46)
+      await separator.dblclick({ position: offset })
+      await expect.poll(listPercent).toBe(30)
+      // A reload restores the split preference, not the selected delivery item.
+      await list.getByRole('button', { name: second.name, exact: true }).click()
+      await assertSelected(second)
+
+      // Narrow the actual workspace pane without triggering the app's single-pane window mode.
+      await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1250, 900))
+      const outer = page.getByRole('separator', { name: '调整对话与工作区宽度' })
+      for (let index = 0; index < 14; index++) await outer.press('ArrowRight')
+      await expect.poll(async () => (await split.boundingBox())!.width).toBeLessThanOrEqual(520)
+      await expect(split).toHaveCSS('flex-direction', 'column')
+      await expect(separator).toBeHidden()
+      await toggle.click()
+      await expect(list).toBeHidden()
+      await assertSelected(second)
+      await toggle.click()
+      await expect(list).toBeVisible()
+    } finally {
+      await app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 900))
+      await page.evaluate(key => {
+        const viewKey = 'aether.work.view.v1'
+        localStorage.setItem(viewKey, JSON.stringify({ ...JSON.parse(localStorage.getItem(viewKey) || '{}'), ratio: 35 }))
+        localStorage.removeItem(`${key}-ratio`)
+        localStorage.removeItem(`${key}-open`)
+      }, preference)
+    }
   })
 
   test('手动查看第二个文件后，新提问和无文件答复保持预览，新的非空交付才更新', async () => {

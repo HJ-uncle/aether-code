@@ -12,6 +12,7 @@ import { pickFolder, stat } from '@renderer/core/workspace/fs-client'
 import { toast } from '@renderer/core/toast'
 import { Icon } from '@renderer/ui/icons'
 import { Select } from '@renderer/ui/Select'
+import { PreviewSplit } from '@renderer/ui/PreviewSplit'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { PromptDialog } from '@renderer/ui/PromptDialog'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
@@ -341,8 +342,9 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
         </button>
       </div>
     </header>
-    {groups.length > 0 || independentTasks.length > 0 ? <div className="work-projects__body">
-      <nav className="work-projects__navigation" aria-label="浏览项目">
+    {groups.length > 0 || independentTasks.length > 0 ? <PreviewSplit
+      className="work-projects__body" storageKey="aether:projects-list" label="项目列表" defaultRatio={32}
+      list={<nav className="work-projects__navigation" aria-label="浏览项目">
         <div className="work-projects__navigation-toolbar">
           <div className="work-projects__filters" role="group" aria-label="项目筛选">
             <button ref={allProjectsRef} type="button" aria-label="全部项目" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>全部</button>
@@ -373,7 +375,7 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
             <span className="work-projects__standalone-count">{currentIndependent.length}</span>
           </button>
         </div>}
-      </nav>
+      </nav>}>
       {showContentSearchResults ? <ProjectContentSearchResults query={search.trim()} scopeLabel={contentSearchScope.label}
         scopeTasks={contentSearchScope.tasks}
         selectedSessionId={effectiveContentSessionId} onSelectSession={setContentSessionId}
@@ -395,7 +397,7 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
         : <div className="work-projects__detail-empty">
           <Icon name="folder-outline" size={32} /><p>{query ? '没有找到匹配的内容' : '选择一个项目，查看相关任务'}</p>
         </div>}
-    </div> : <div className="work-projects__empty">
+    </PreviewSplit> : <div className="work-projects__empty">
       <Icon name="folder-outline" size={32} /><h2>将相关工作放在一起</h2>
       <p>先添加一个工作区，或在新建任务时选择目录。同一目录的任务会归集到这里。</p>
     </div>}

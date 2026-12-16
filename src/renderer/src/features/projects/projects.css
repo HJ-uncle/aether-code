@@ -38,8 +38,8 @@
 .work-projects__search input { flex: 1; width: 100%; min-width: 0; padding: 6px 0; }
 .work-projects__search input::-webkit-search-cancel-button { display: none; }
 .work-projects__clear { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); color: var(--fg-muted); background: transparent; }
-.work-projects__body { display: flex; flex: 1; min-height: 0; min-width: 0; }
-.work-projects__navigation { display: flex; flex-direction: column; flex: 0 0 288px; min-width: 0; min-height: 0; border-right: 1px solid var(--border); }
+.work-projects__body { flex: 1; }
+.work-projects__navigation { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .work-projects__navigation-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; flex: none; padding: 16px 12px 12px; }
 .work-projects__filters { display: flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--radius-lg); background: var(--bg-hover); }
 .work-projects__filters button { min-height: 28px; padding: 4px 8px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg-muted); font-size: 12px; white-space: nowrap; }
@@ -208,10 +208,11 @@
   .work-projects__header { padding: 20px; gap: 16px; flex-wrap: wrap; }
   .work-projects__header-actions { flex: 1 1 100%; }
   .work-projects__search { flex: 1; min-width: 0; }
-  .work-projects__navigation { flex: 1; border-right: 0; }
-  .work-projects:not([data-detail]) .work-project-detail,
-  .work-projects:not([data-detail]) .work-projects__detail-empty,
-  .work-projects[data-detail] .work-projects__navigation { display: none; }
+  .work-projects__body.preview-split { --preview-split-controls-display: none; }
+  /* Narrow navigation is driven by page selection, not the saved wide-panel state. */
+  .work-projects:not([data-detail]) .work-projects__body.preview-split > .preview-split__list { display: flex; flex: 1; }
+  .work-projects[data-detail] .work-projects__body > .preview-split__list,
+  .work-projects:not([data-detail]) .work-projects__body > .preview-split__detail:not(:has(> .work-content-search)) { display: none; }
   .work-project-detail__header { padding: 16px 20px; }
   .work-project-detail__back { display: inline-flex; align-items: center; align-self: flex-start; gap: 4px; min-height: 28px; margin: 0 0 16px -4px; padding: 4px; color: var(--accent); border: 0; border-radius: var(--radius); background: transparent; }
 }

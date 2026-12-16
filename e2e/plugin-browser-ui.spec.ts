@@ -176,7 +176,6 @@ test.describe.serial('受信插件浏览器真实 SDK iframe', () => {
 
   test('插件浏览器复用真实 SDK、刷新重挂载、撤权立即拒绝，普通网页不继承能力', async () => {
     await page.getByRole('button', { name: '在浏览器中打开插件', exact: true }).click()
-    await page.locator('.work-navigation').getByRole('button', { name: '浏览器', exact: true }).click()
     const browser = page.getByRole('region', { name: '内置浏览器', exact: true })
     const surface = browser.locator('[data-plugin-browser-tab]')
     await expect(surface).toHaveCount(1)
@@ -247,9 +246,75 @@ test.describe.serial('受信插件浏览器真实 SDK iframe', () => {
     await expect(browser.locator('[data-plugin-browser-tab]')).toHaveCount(0)
   })
 
+  test('浏览器网络请求列表可调整、折叠，关闭详情后恢复全宽', async () => {
+    const resizeWindow = (width: number) => app!.evaluate(({ BrowserWindow }, nextWidth) => {
+      BrowserWindow.getAllWindows()[0].setContentSize(nextWidth, 1000)
+    }, width)
+    await resizeWindow(1600)
+    try {
+      await page.evaluate(() => {
+        const key = 'aether.work.view.v1'
+        localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) || '{}'), page: 'browser' }))
+      })
+      await page.reload()
+      const browser = page.getByRole('region', { name: '内置浏览器', exact: true })
+      const url = origin + '/ordinary'
+      await browser.getByRole('textbox', { name: '网页地址', exact: true }).fill(url)
+      await browser.getByRole('button', { name: '打开地址', exact: true }).click()
+      await browser.getByRole('button', { name: '网页显示与检查', exact: true }).click()
+      await page.getByRole('button', { name: '网络', exact: true }).click()
+      const drawer = browser.getByRole('region', { name: '浏览器网络请求', exact: true })
+      const split = drawer.locator('.network-inspector__content')
+      const list = split.locator('.preview-split__list')
+      const request = drawer.getByRole('button', { name: '查看请求 GET ' + url, exact: true })
+      const divider = split.getByRole('separator')
+      const collapse = split.getByRole('button', { name: '收起网络请求列表', exact: true })
+      const expand = split.getByRole('button', { name: '展开网络请求列表', exact: true })
+      const close = drawer.getByRole('button', { name: '关闭请求详情', exact: true })
+      const width = (target: typeof list) => target.evaluate(element => element.getBoundingClientRect().width)
+
+      await expect(request).toBeVisible()
+      await expect(split).toHaveAttribute('data-split-enabled', 'false')
+      await expect(collapse).not.toBeVisible()
+      await expect.poll(async () => Math.abs(await width(split) - await width(list))).toBeLessThan(2)
+      await request.click()
+      await expect(divider).toBeVisible()
+      const initialWidth = await width(list)
+      await divider.press('ArrowRight')
+      await expect.poll(() => width(list)).toBeGreaterThan(initialWidth + 5)
+      const adjustedWidth = await width(list)
+      await collapse.click()
+      await expect(request).not.toBeVisible()
+      await expect(close).toBeVisible()
+      await close.click()
+      await expect(request).toBeVisible()
+      await expect(expand).not.toBeVisible()
+      await expect.poll(async () => Math.abs(await width(split) - await width(list))).toBeLessThan(2)
+      await request.click()
+      await expect(expand).toBeVisible()
+      await expand.click()
+      await expect.poll(async () => Math.abs(await width(list) - adjustedWidth)).toBeLessThan(2)
+
+      await resizeWindow(1000)
+      await expect(split).toHaveCSS('flex-direction', 'column')
+      await expect(divider).not.toBeVisible()
+      await collapse.click()
+      await expect(request).not.toBeVisible()
+      await expand.click()
+      await expect(request).toBeVisible()
+
+      await resizeWindow(1600)
+      await expect(divider).toBeVisible()
+      await expect.poll(async () => Math.abs(await width(list) - adjustedWidth)).toBeLessThan(2)
+      await divider.dblclick({ position: { x: 3, y: 20 } })
+      await expect.poll(async () => Math.abs(await width(list) - initialWidth)).toBeLessThan(2)
+    } finally {
+      await resizeWindow(1500)
+    }
+  })
+
   test('浏览器关闭插件标签会取消正在生成的流，不留下后台连接', async () => {
     await page.getByRole('button', { name: '在浏览器中打开插件', exact: true }).click()
-    await page.locator('.work-navigation').getByRole('button', { name: '浏览器', exact: true }).click()
     const browser = page.getByRole('region', { name: '内置浏览器', exact: true })
     const pluginFrame = browser.frameLocator('iframe[title="会话质量校验"]')
     await expect(pluginFrame.locator('#messages input')).toHaveCount(3)

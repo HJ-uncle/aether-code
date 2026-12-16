@@ -10,15 +10,13 @@
   container-type: inline-size;
 }
 .work-git-panel__layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 .work-git-panel__manager {
+  flex: 1;
   min-height: 0;
   min-width: 0;
   display: flex;
@@ -74,8 +72,12 @@
   max-width: 36ch;
   font-size: 12px;
 }
-.work-git-panel--comparing > .work-git-panel__layout {
-  grid-template-rows: minmax(240px, 50fr) minmax(0, 50fr);
+@container (width < 760px) {
+  .work-git-panel__layout {
+    --preview-split-direction: column;
+    --preview-split-bar-display: none;
+  }
+  .work-git-panel__layout[data-split-enabled='true'] > .preview-split__list { flex-basis: 50%; }
 }
 .work-git-diff {
   display: flex;
@@ -169,10 +171,6 @@
 /* The outer panel owns the breakpoint. A child layout lets a wide task pane
  * become a master/detail browser without basing the split on window width. */
 @container (min-width: 760px) {
-  .work-git-panel--comparing > .work-git-panel__layout {
-    grid-template-columns: clamp(280px, 32%, 320px) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-  }
   .work-git-panel--comparing .work-git-diff {
     border-top: 0;
     border-left: 1px solid var(--border);

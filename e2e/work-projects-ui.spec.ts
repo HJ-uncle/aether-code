@@ -290,7 +290,8 @@ async function setWindow(width: number, height: number): Promise<void> {
     const win = BrowserWindow.getAllWindows()[0]
     win.setMinimumSize(520, 600); win.setContentSize(size.width, size.height)
   }, { width, height })
-  await expect.poll(() => page.evaluate(() => ({ width: innerWidth, height: innerHeight }))).toEqual({ width, height })
+  await expect.poll(() => page.evaluate(({ width, height }) =>
+    Math.max(Math.abs(innerWidth - width), Math.abs(innerHeight - height)), { width, height })).toBeLessThanOrEqual(1)
 }
 async function setAppearance(appearance: 'light' | 'dark'): Promise<void> {
   await page.locator('.work-sidebar').getByRole('button', { name: '设置', exact: true }).click()
@@ -352,6 +353,50 @@ test.describe.serial('Work 项目页', () => {
         if (dirname(target) !== fixtureRoot || !basename(target).startsWith('work-projects-profile-')) throw new Error('Unsafe projects fixture cleanup')
         rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       }
+    }
+  })
+
+  test('项目列表调整实际宽度并保存折叠状态，窄窗仍能返回项目列表', async () => {
+    const split = projects().locator('.work-projects__body')
+    const list = split.locator('.preview-split__list')
+    const divider = split.getByRole('separator')
+    const collapse = split.getByRole('button', { name: '收起项目列表', exact: true })
+    const expand = split.getByRole('button', { name: '展开项目列表', exact: true })
+    const listWidth = () => list.evaluate(element => element.getBoundingClientRect().width)
+    try {
+      await expect(divider).toBeVisible()
+      const initialWidth = await listWidth()
+      await divider.press('ArrowRight')
+      await expect.poll(listWidth).toBeGreaterThan(initialWidth + 5)
+      const adjustedWidth = await listWidth()
+      await collapse.click()
+      await expect(navigation()).not.toBeVisible()
+      await expect(detail()).toBeVisible()
+
+      await page.reload()
+      await expect(expand).toBeVisible()
+      await expect(navigation()).not.toBeVisible()
+      await setWindow(760, 900)
+      await expect(expand).not.toBeVisible()
+      await expect(navigation()).toBeVisible()
+      await expect(detail()).not.toBeVisible()
+      await option(alphaPath).click()
+      await expect(detail()).toBeVisible()
+      await expect(navigation()).not.toBeVisible()
+      await detail().getByRole('button', { name: '返回项目', exact: true }).click()
+      await expect(option(alphaPath)).toBeFocused()
+
+      await setWindow(1440, 1000)
+      await expect(expand).toBeVisible()
+      await expand.click()
+      await expect.poll(async () => Math.abs(await listWidth() - adjustedWidth)).toBeLessThan(2)
+      await divider.dblclick({ position: { x: 3, y: 20 } })
+      await expect.poll(async () => Math.abs(await listWidth() - initialWidth)).toBeLessThan(2)
+    } finally {
+      await page.evaluate(() => {
+        localStorage.removeItem('aether:projects-list-open')
+        localStorage.removeItem('aether:projects-list-ratio')
+      })
     }
   })
 

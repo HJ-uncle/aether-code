@@ -164,7 +164,7 @@ async function settle(target: Locator = panel()): Promise<void> {
 }
 async function setWindow(width: number): Promise<void> {
   await app!.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 900), width)
-  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width)
+  await expect.poll(async () => Math.abs(await page.evaluate(() => innerWidth) - width)).toBeLessThanOrEqual(1)
   const workspaceTab = page.locator('.work-mobile-tabs').getByRole('button', { name: '工作区', exact: true })
   if (await workspaceTab.isVisible()) await workspaceTab.click()
   await expect(panel()).toBeVisible(); await settle()
@@ -366,6 +366,22 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await changedFile.click()
     await expect(diff.locator('.monaco-diff-editor')).toBeVisible()
     expect(reads).toContain(`${sessionId}:diff`)
+    await setWindow(1440)
+    const divider = panel().getByRole('separator', { name: '调整Git 列表与预览宽度' })
+    const manager = panel().locator('.work-git-panel__manager')
+    const width = () => manager.evaluate(el => el.getBoundingClientRect().width)
+    await expect(divider).toBeVisible()
+    const initial = await width()
+    await divider.press('ArrowRight')
+    await expect.poll(width).toBeGreaterThan(initial + 5)
+    const resized = await width()
+    await panel().getByRole('button', { name: '收起Git 列表', exact: true }).click()
+    await expect(manager).toBeHidden()
+    await expect(diff).toBeVisible()
+    await panel().getByRole('button', { name: '展开Git 列表', exact: true }).click()
+    await expect.poll(width).toBe(resized)
+    await divider.dblclick({ position: { x: 3, y: 20 } })
+    await expect.poll(width).toBe(initial)
     for (const appearance of ['light', 'dark'] as const) {
       await setAppearance(appearance)
       for (const width of [1440, 560]) {
