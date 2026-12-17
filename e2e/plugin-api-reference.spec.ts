@@ -267,6 +267,23 @@ test('搜索子代理进度可查看主会话展示规则和历史保留说明',
   } finally { await page.close() }
 })
 
+test('异步协作工具：成员分页、待处理消息与临时排队的说明', async () => {
+  const page = await browser.newPage()
+  try {
+    await open(page, 'ext-agents-automation.html')
+    const tools = page.locator('#subagent-async-controls + ul')
+    await expect(tools.getByRole('listitem').filter({ hasText: '排队不等于已读' })).toContainText(/queued.*内存队列.*重启后不会恢复/)
+    await tools.getByRole('link', { name: '协作工具的查询示例' }).click()
+    await expect(page).toHaveURL(/platform\.html#agents-file-reading$/)
+    const queries = page.locator('#agents-file-reading + ul')
+    await expect(queries.getByRole('listitem').filter({ hasText: '协作成员分页' })).toContainText(/subagent_participants.*16 个子会话.*64 个.*nextCursor/)
+    await expect(queries.getByRole('listitem').filter({ hasText: '待处理消息' })).toContainText(/subagent_inbox.*不含正文.*hasMore.*不提供.*nextCursor/)
+    await open(page, 'workflow.html')
+    const followups = page.getByRole('listitem').filter({ hasText: '排队中，将在本步后加入' })
+    await expect(followups).toContainText(/引擎重启后不会恢复.*请求超时，结果尚未确认/)
+  } finally { await page.close() }
+})
+
 test('共享素材库：搜索直达跨工作区选图与旧素材复制说明，排队仍选用入队原图', async () => {
   const page = await browser.newPage()
   try {
