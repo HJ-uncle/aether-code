@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Aether 文档中心 · 维护说明</title>
 <style>body{max-width:900px;margin:48px auto;padding:0 24px;font:16px/1.75 system-ui,sans-serif;color:CanvasText;background:Canvas;color-scheme:light dark}pre{padding:16px;background:color-mix(in srgb,CanvasText 6%,Canvas);overflow:auto}code{font-family:ui-monospace,monospace}a{color:LinkText}</style></head>
 <body><main><h1>维护 Aether 文档中心</h1>
-<p>这是前端仓库内的独立静态 HTML 项目，包含五大顶部分栏：<strong>快速上手</strong>（<code>index.html</code> 首页）、<strong>模型</strong>、<strong>配置</strong>、<strong>能力扩展</strong>与 <strong>Aether 插件</strong>（入口 <code>plugin-overview.html</code>，保留既有 7 个 API 子页文件名与锚点）。公共内容唯一来源是 <code>content/*.html</code>，不再从 Markdown 构建。部署只需要 <code>dist/</code>；本说明、实现快照和检查脚本不会进入公开站点。</p>
+<p>这是前端仓库内的独立静态 HTML 项目，包含五大顶部分栏：<strong>快速上手</strong>（<code>index.html</code> 首页）、<strong>模型</strong>、<strong>配置</strong>、<strong>能力扩展</strong>与 <strong>Aether 插件</strong>（入口 <code>plugin-overview.html</code>，保留既有 API 子页文件名与锚点）。公共内容唯一来源是 <code>content/*.html</code>，不再从 Markdown 构建。部署只需要 <code>dist/</code>；本说明、实现快照和检查脚本不会进入公开站点。</p>
 <h2 id="development">开发与构建</h2><p>在前端仓库根目录安装已有依赖后运行：</p>
 <pre><code>npm run docs:dev       # http://127.0.0.1:4177；修改内容后刷新
 npm run docs:build     # 生成 docs/plugin-api/dist/
@@ -16,11 +16,11 @@ npm run docs:package   # 打包可离线使用的纯 HTML 站点</code></pre>
 <li><code>content/*.html</code>：公开参考正文；标题使用稳定 id，保留既有深链接。</li>
 <li><code>template.html</code>、<code>assets/</code>：共用布局、主题、搜索与代码复制。</li>
 <li><code>scripts/build.mjs</code>：生成静态页面、页内目录、搜索索引和语法高亮。</li>
-<li><code>scripts/product-surfaces.mjs</code>：五大分栏中 4 个非插件分栏的 15 组产品能力契约面映射表（仅收纳小体量、低误报的注册/契约/常量模块，并与候选文档页绑定）。</li>
+<li><code>scripts/product-surfaces.mjs</code>：非插件分栏的产品能力契约面映射表（仅收纳小体量、低误报的注册/契约/常量模块，并与候选文档页绑定）。</li>
 <li><code>scripts/check.mjs</code>、<code>contract.snapshot.json</code>：实现与文档的交叉检查、产品契约面分组提示及经审阅指纹。</li>
 <li><code>dist/</code>：可部署成品；不要直接编辑。</li></ul>
 <h2 id="change-review">功能变更与文档同步核对机制</h2>
-<p>为避免新增桌面功能、模型参数、配置项或引擎工具后长期漏写文档，文档站对「插件 API（自动发现 + 全量枚举校验）」与「其余四大分栏（15 组产品能力契约面映射）」执行统一的同步核对门禁。</p>
+<p>为避免新增桌面功能、模型参数、配置项或引擎工具后长期漏写文档，文档站对「插件 API（自动发现 + 全量枚举校验）」与「其余分栏（按产品能力契约面映射）」执行统一的同步核对门禁。</p>
 
 <h3 id="sync-triggers">四个触发时点</h3>
 <table>
@@ -40,12 +40,12 @@ npm run docs:package   # 打包可离线使用的纯 HTML 站点</code></pre>
     <tr>
       <td>T2 构建期</td>
       <td>本地运行 <code>npm run build</code> 或 <code>npm run docs:check</code></td>
-      <td>检测插件宿主源码与 <code>scripts/product-surfaces.mjs</code> 中 15 组契约文件的哈希变化；变动时按能力组输出「变动的契约文件 → 建议核对的文档页」并阻断构建</td>
+      <td>检测插件宿主源码与 <code>scripts/product-surfaces.mjs</code> 登记的契约文件的哈希变化；变动时按能力组输出「变动的契约文件 → 建议核对的文档页」并阻断构建</td>
     </tr>
     <tr>
       <td>T3 审阅提交期</td>
       <td>提交代码 / PR 评审 / 交付收口</td>
-      <td>先修改受影响的 <code>content/*.html</code>（必要时更新 <code>pages.mjs</code> 与搜索用例），对照下方核对清单完成人工交叉审阅后，显式运行 <code>npm run docs:review</code>、<code>npm run docs:check</code>、<code>npm run docs:test</code></td>
+      <td>先修改受影响的 <code>content/*.html</code>（必要时更新 <code>pages.mjs</code> 与搜索用例），对照下方清单审阅正文和示例。仅在检查提示文档或实现指纹变动且已完成审阅时运行 <code>npm run docs:review</code>，再用 <code>npm run docs:check</code> 与 <code>npm run docs:test</code> 验证</td>
     </tr>
     <tr>
       <td>T4 发版收口期</td>
@@ -57,7 +57,7 @@ npm run docs:package   # 打包可离线使用的纯 HTML 站点</code></pre>
 
 <h3 id="sync-responsibilities">责任项与例外处理</h3>
 <ul>
-  <li><strong>功能实现者（前端开发者 / AI 协作者）</strong>：在同一变更中更新对应 <code>content/*.html</code>、内链、<code>pages.mjs</code> 与站内搜索验证；严禁未经审阅直接运行 <code>npm run docs:review</code> 消红，严禁手改 <code>dist/</code> 或把未实现规划写成可用功能。</li>
+  <li><strong>功能实现者（前端开发者 / AI 协作者）</strong>：在同一变更中更新对应 <code>content/*.html</code>、示例和验证，按需调整内链、<code>pages.mjs</code> 与站内搜索用例；公开正文不另建平行的 Markdown 版本；严禁未经审阅直接运行 <code>npm run docs:review</code> 消红，严禁手改 <code>dist/</code> 或把未实现规划写成可用功能。</li>
   <li><strong>引擎变更方（同级 <code>ai-agent-engine</code>）</strong>：修改配置白名单、内置工具、CLI 参数、安全策略或配额常量时，在变更说明中标注影响的文档分栏，并与前端仓库配对跑通 <code>docs:check</code>。</li>
   <li><strong>代码审阅者 / 发布负责人</strong>：凡提交只改动 <code>contract.snapshot.json</code> 而未改任何 <code>content/*.html</code>，须确认说明中已写明「无对外行为变更」；新增一级功能模块时确认其注册/契约文件已补充到 <code>scripts/product-surfaces.mjs</code>。</li>
   <li><strong>纯内部重构例外</strong>：契约文件变动但不影响用户可见行为时，先核对目标文档页确认无需修改，再显式运行 <code>npm run docs:review</code>，并在提交说明写明 <code>docs-sync: reviewed &lt;页名&gt;, no user-visible behavior change</code>。</li>
@@ -69,9 +69,9 @@ npm run docs:package   # 打包可离线使用的纯 HTML 站点</code></pre>
   <li><strong>触发判定（命中任一条即须更新文档）</strong>：新增/改名/移除界面入口（主导航、工作区页签、设置分组与设置项、快捷键、菜单、CLI 参数或斜杠命令）；新增/调整配置项、环境变量、模型/媒体能力、内置工具、代码图操作或插件接口；变更默认值、硬上限、安全权限边界或降级策略；下线或暂未开放某项界面入口。</li>
   <li><strong>内容准确性核对</strong>：界面名称、快捷键、参数名、默认值与上限与源码一致；前置条件与限制写清；未将规划能力写成可用功能；未泄露内部源码路径、脚本或内部 HTTP 接口。</li>
   <li><strong>导航、内链与排版核对</strong>：新增专题页已在 <code>pages.mjs</code> 登记并补齐互链；既有页面文件名与 <code>h2/h3</code> 锚点未被误删；通过 <code>#typography-standards</code> 排版门禁；新增核心能力模块的契约文件已登记到 <code>scripts/product-surfaces.mjs</code>。</li>
-  <li><strong>验证收口</strong>：先改正文，再运行 <code>npm run docs:review</code> 显式更新基线，随后确认 <code>npm run docs:check</code>（含配对引擎源码）与 <code>npm run docs:test</code> 全部通过；核心新功能词在 E2E 中补充站内搜索断言。</li>
+  <li><strong>验证收口</strong>：先运行 <code>npm run docs:check</code>。文档文件（包括本维护说明）也受快照跟踪。若提示文档或实现指纹变化，核对列出的文件、示例及受影响页面，确认不存在未审阅的变化后才运行 <code>npm run docs:review</code>。最终确认 <code>npm run docs:check</code>（含配对引擎源码）与 <code>npm run docs:test</code> 全部通过；核心新功能词在 E2E 中补充站内搜索断言。</li>
 </ol>
-<p>检查默认使用同级 <code>ai-agent-engine</code> 仓库及其依赖，可用 <code>AETHER_ENGINE_SOURCE_DIR</code> 指定。缺少配对源码时检查失败，独立 HTML 构建仍可使用。检查不启动真实引擎，不读取用户数据库或密钥。</p>
+<p>检查默认使用同级 <code>ai-agent-engine</code> 仓库及其依赖，可用 <code>AETHER_ENGINE_SOURCE_DIR</code> 指定。缺少配对源码时不能宣称交叉验证通过。独立 HTML 构建和预览不需要启动引擎或读取账户数据。<code>npm run build</code> 包含文档检查与站点构建，但不包含 <code>npm run docs:test</code>；后者会自行构建站点。检查不启动真实引擎，不读取用户数据库或密钥。</p>
 <h2 id="review-map">人工交叉审阅地图</h2>
 <p>下表中的引擎路径相对同级 <code>ai-agent-engine</code>，前端路径相对本仓库。源码地图只放本维护页和引擎内部维护文档，不复制到公开正文。审阅以当前实现为准，不能凭旧容量数字、工具名称存在或类型声明推断实际可用性。</p>
 <table><thead><tr><th>领域</th><th>实现入口</th><th>正文</th></tr></thead><tbody>
@@ -129,7 +129,7 @@ npm run docs:package   # 打包可离线使用的纯 HTML 站点</code></pre>
     </tr>
   </tbody>
 </table>
-<p>新增页面标准五步：1）在 <code>pages.mjs</code> 对应分栏登记路由与导航；2）按下方骨架新建 <code>content/&lt;slug&gt;.html</code>；3）仅使用已有语义类名（<code>.learn-card</code>、<code>.callout</code>、<code>.nowrap</code>、<code>.cell-sub</code>、<code>.code-wrap</code>），不写内联 <code>style</code>；4）执行 <code>npm run docs:build</code>、<code>npm run docs:check</code>（审阅后 <code>npm run docs:review</code>）与 <code>npm run docs:test</code>；5）在浅色 / 深色和 1280 / 375px 下抽查渲染效果。</p>
+<p>新增页面标准五步：1）在 <code>pages.mjs</code> 对应分栏登记路由与导航；2）按下方骨架新建 <code>content/&lt;slug&gt;.html</code>；3）仅使用已有语义类名（<code>.learn-card</code>、<code>.callout</code>、<code>.nowrap</code>、<code>.cell-sub</code>、<code>.code-wrap</code>），不写内联 <code>style</code>；4）按<a href="#change-review">同步核对机制</a>执行 <code>npm run docs:check</code> 与 <code>npm run docs:test</code>；5）在浅色 / 深色和 1280 / 375px 下抽查渲染效果。</p>
 <pre><code>&lt;div class="learn-card"&gt;
   &lt;p class="learn-card__title"&gt;本页你将了解&lt;/p&gt;
   &lt;ul&gt;

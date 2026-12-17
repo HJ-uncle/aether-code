@@ -614,4 +614,22 @@ test.describe.serial('协作代理列表', () => {
       failSync = false
     }
   })
+
+  test('冷启动直接恢复子代理页签且未选中子代理时不触发整窗白屏', async () => {
+    await page.evaluate(() => {
+      localStorage.setItem('aether.work.view.v1', JSON.stringify({
+        page: 'home',
+        collapsed: false,
+        workspace: true,
+        tab: 'subagents',
+        pane: 'workspace',
+        ratio: 56
+      }))
+    })
+    await page.reload()
+    await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
+    await expect(panel()).toBeVisible()
+    await expect(rows()).toHaveCount(4)
+    expect(errors).toEqual([])
+  })
 })

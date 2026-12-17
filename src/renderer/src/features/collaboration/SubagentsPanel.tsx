@@ -6,7 +6,7 @@ import { useApp } from '@renderer/core/app-context'
 import type { ChatAttachment, ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
-import { clearSessionSteers, getPendingSteers, sendSteer, subscribeSteerQueue, type PendingSteer } from '@renderer/core/engine/steer-queue'
+import { clearSessionSteers, getPendingSteers, sendSteer, subscribeSteerQueue } from '@renderer/core/engine/steer-queue'
 import { assertSubagentConnection, captureSubagentConnection, getSubagentRun } from '@renderer/core/engine/client'
 import { getSubagentDirectory, getSubagentDiscovery, getSubagentRuns, loadMoreSubagentRuns, refreshSubagentRuns, restartSubagentDirectory, requestSubagentCancellation, captureSubagentRunScope, subscribeSubagents, subscribeSubagentMetadata } from '@renderer/core/engine/subagent-store'
 import { isSubagentActive, isSubagentNeedsUser, isSubagentWaitingForRoot, toolStatusLabel } from '@renderer/core/engine/subagent-state'
@@ -263,7 +263,7 @@ export function SubagentsPanel({ sessionId, tools, busy = false, active: panelAc
   const selectedChildSessionId = selected?.childSessionId ?? ''
   const pendingSteers = useSyncExternalStore(
     subscribeSteerQueue,
-    (): readonly PendingSteer[] => selectedChildSessionId ? getPendingSteers(selectedChildSessionId) : []
+    () => getPendingSteers(selectedChildSessionId)
   )
   const [steerBusy, setSteerBusy] = useState(false)
   const [steerErrorState, setSteerErrorState] = useState<{ selection: string; message: string } | null>(null)

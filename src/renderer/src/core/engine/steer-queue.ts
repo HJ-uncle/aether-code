@@ -36,7 +36,8 @@ export function subscribeSteerQueue(listener: () => void): () => void {
   }
 }
 
-export function getPendingSteers(sessionId: string): readonly PendingSteer[] {
+export function getPendingSteers(sessionId?: string | null): readonly PendingSteer[] {
+  if (!sessionId) return EMPTY_STEERS
   return queueBySession.get(sessionId) ?? EMPTY_STEERS
 }
 

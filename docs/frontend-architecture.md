@@ -2,7 +2,9 @@
 
 源码核对日期：2026-11-17。
 
-应用只有一个默认界面。产品代码不再按 Code / Work 模式分目录；浏览器协议和已保存的数据键中保留的 `work` 是既有身份，不代表第二套界面。
+应用只有一个默认界面。新功能按职责放入 `features`，由 `app` 装配；不要新建 Work / Code 模式目录或恢复 `contrib/work`。
+
+重命名文件、目录或组件时，保留持久化键和 IPC 中的历史标识。例如，画布仍用 `aether.work.canvas.v1:` 加来源与会话标识定位本机布局，浏览器协议仍保留 `code` / `work` 字段值。它们是兼容约定，不是界面切换入口。
 
 旧 Code 历史卡的交互分支、独立队列投递配置及未挂载的全局编辑命令已清理。当前子代理的补充、继续、停止和附件由协作面板负责；Work 队列沿用原接纳摘要与恢复协议。旧 Code 队列身份仅用于识别并拒绝退役记录，不会转换成 Work 消息或自动重发。自动化仍可选择“通用工具 / 开发工具”，其服务端 `general/code` 配置值保持独立于界面。
 
@@ -48,6 +50,17 @@ flowchart TD
 渲染层不直连引擎服务，不持有通用 Node 权限。`src/shared` 定义 IPC 和领域数据形状，`src/preload/index.ts` 暴露具名桥，`src/main/ipc.ts` 与领域 IPC 注册实际操作。引擎 HTTP／SSE 在主进程统一代理；内置与远端都需要核对协议、实例与认证身份。
 
 本机文件服务、原生浏览器、PTY、系统打开方式和 Office 解析仍属于桌面主进程。会话文件由 `core/workspace/fs-client.ts` 根据绑定目标路由；远端目录绝不当作同名本地路径访问。普通资源读取不能用过期 UI 路径提示隐式重新绑定会话。
+
+## 主题令牌与 Monaco / xterm 取色
+
+界面配色以 `src/renderer/src/assets/tokens.css` 为准。`components.css`、`app.css` 用 `var(--令牌名)` 引用颜色，不写死色值。新增颜色先在令牌表中定义深色和浅色取值，再引用。改完检查两种外观下的引用是否有定义；没有回退值的未定义变量会使声明失效，选中高亮可能消失，类型检查和构建也未必报错。
+
+`core/useTheme.ts` 将明暗外观（`data-appearance`）与强调色（`data-accent`）分别写入 `<html>`。需要用 JS 更新配色时，统一通过 `core/theme/palette.ts` 的 `watchTheme()` 订阅，卸载时调用返回的退订函数。订阅即执行一次，也能跟随系统明暗变化和 `data-custom-accent` 更新；只监听 `data-accent` 会漏掉自定义颜色之间的切换。
+
+Monaco 和 xterm 的主题 API 需要具体色值，不能直接传 CSS 变量表达式。通过 `palette.ts` 读取根元素上实际生效的值，按目标格式处理：
+
+- **Monaco**（`core/editor/editor-theme.ts`）：用 `cssColor()`，不要直接传 `cssVar()` 读出的原文。`cssColor()` 将可识别的 `rgb()` / `rgba()` 转成 `#RRGGBBAA`，已有 hex 原样返回；其他格式需自行兜底。Monaco 的 `Color.fromHex` 解析失败会静默回退为纯红色。
+- **xterm**（`features/terminal/terminal-theme.ts`）：当前用 `cssVar()` 读取终端支持的背景、前景和强调色，用 `withAlpha()` 给六位 hex 强调色追加选区透明度；ANSI 色板按明暗切换。新增取色应确认格式可解析，需要转换 `rgb()` / `rgba()` 时用 `cssColor()`，不要直接传 `color-mix()`。
 
 ## 身份与状态边界
 
@@ -112,7 +125,6 @@ flowchart TD
 
 ## 后续扩展规则
 
-- 新功能落入所属 `features` 域；不要恢复 `contrib/work` 或复制第二套默认界面。
 - 跨进程类型放 `src/shared`；插件宿主契约集中在 `plugin-contributions` 与 `features/extensions`，不要散落字符串注册。
 - UI 组件复用 `ui`，颜色使用 `assets/tokens.css` 的既有令牌，图标操作保留可访问名称和键盘入口。
 - 保留会话、来源、版本边界；不得把界面显示状态当作引擎运行事实。
