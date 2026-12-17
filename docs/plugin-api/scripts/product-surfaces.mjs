@@ -239,7 +239,6 @@ export const PRODUCT_SURFACE_GROUPS = [
     files: [
       'frontend/src/shared/subagent.ts',
       'frontend/src/shared/builtin-agents.ts',
-      'frontend/src/renderer/src/core/engine/collaboration-contract.ts',
       'frontend/src/shared/automation.ts',
       'engine/src/core/builtin-agents.ts',
       'engine/src/core/subagent/builtin-roles.ts',

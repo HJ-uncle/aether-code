@@ -1,6 +1,5 @@
 import type { RootRun } from '../../../../../shared/root-run'
 import type { ChatMessage, ChatAttachment } from '../../../core/engine/useChat'
-import type { ControllerAttachment } from '../../../core/engine/collaboration-contract'
 import { buildMentionMessage, type Mention } from './mention-context'
 
 /** An unresolved capability probe is not a refusal. Submit performs its own
@@ -29,19 +28,6 @@ function attachmentLimitation(attachments: readonly ChatAttachment[], attachment
   // The controller contract addresses attachments by workspace-relative path.
   // A remote upload token has no such path, so it cannot ride the immediate channel.
   return attachments.some(file => file.remoteUploadId) ? '远端附件请排到下一轮发送。' : ''
-}
-
-/** Only the fields the engine can re-resolve from its own workspace travel here. */
-export function controllerFollowupAttachments(attachments: readonly ChatAttachment[]): ControllerAttachment[] {
-  return attachments.map(file => ({
-    name: file.path, type: file.type,
-    ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
-    ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}),
-    displayName: file.name,
-    ...(file.size !== undefined ? { size: file.size } : {}),
-    ...(file.sourceImage ? { sourceImage: { runId: file.sourceImage.runId, assetId: file.sourceImage.assetId } } : {}),
-    ...(file.sourceAttachment ? { sourceAttachment: { messageId: file.sourceAttachment.messageId, attachmentId: file.sourceAttachment.attachmentId } } : {})
-  }))
 }
 
 export function rootFollowupLimitation(mentions: readonly Mention[], attachments: readonly ChatAttachment[], resourceChanges = false, attachmentsSupported: boolean | undefined = true): string {

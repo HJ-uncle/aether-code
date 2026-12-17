@@ -62,6 +62,7 @@ import { ChatRequestRejectedError, dispatchChatRequest } from './chat-send-reque
 import { requireImageProtocol, requireImageFeature, requireMediaTurnOverrides } from './model-settings-request'
 import { imageEditBaseForChat, type ImageEditBase } from '@shared/model-kind'
 import { createStreamBatchScheduler, STREAM_BATCH_MAX_WAIT_MS, type StreamBatchScheduler } from './stream-batch-scheduler'
+import { acknowledgeSteer, clearSessionSteers } from './steer-queue'
 // ==================== 模型 ====================
 
 export interface ToolActivity {
@@ -116,6 +117,7 @@ export interface ChatMessage {
   run?: RootRun
   interactions?: PendingInteraction[]
   id: string
+  clientMessageId?: string
   role: 'user' | 'assistant'
   capacityRetry?: 1 | 2 | 3
   rootFollowup?: RootFollowupMessage
@@ -1239,6 +1241,9 @@ export function useChat(options: {
         reconcileChildren(true)
         reconcile()
         if (run && run.status !== 'running') recoveryLoop.cancel()
+        if ((!run || (run.status !== 'running' && run.status !== 'waiting')) && activeSessionRef.current) {
+          clearSessionSteers(activeSessionRef.current)
+        }
         if (!run && event.type === 'done' && activeSessionRef.current === viewSessionRef.current) {
           // A remote proxy may close the SSE stream just after the payloads and
           // before the terminal run frame is observed locally. Recover the
@@ -1272,6 +1277,7 @@ export function useChat(options: {
         setSessionModel({ source: sourceRef.current, sessionId: merged.sessionId, runId: merged.runId, modelId: merged.modelId, requestConfig: merged.requestConfig, compaction: merged.compaction })
         const optimistic = { ...optimisticIdsRef.current }
         setMessages((prev) => scopeIsCurrent(eventScope) ? applyRootRun(prev, merged, optimistic) : prev, { merged, optimistic, eventScope })
+        if (merged.status !== 'running' && merged.status !== 'waiting') clearSessionSteers(merged.sessionId)
         acknowledgeOutgoingSend(event.streamId, merged)
         return
       }
@@ -1288,7 +1294,13 @@ export function useChat(options: {
         const currentRun = activeRunIdRef.current ? rootRunsRef.current.get(activeRunIdRef.current) : undefined
         if (currentRun) {
           flushStreamPatches()
-          const row = event.payload.userMessage as EngineHistoryRow
+          const row = event.payload.userMessage as EngineHistoryRow & { clientMessageId?: unknown }
+          const clientMessageId = typeof row.clientMessageId === 'string' && row.clientMessageId
+            ? row.clientMessageId
+            : typeof row.metadata?.clientMessageId === 'string' && row.metadata.clientMessageId
+              ? row.metadata.clientMessageId
+              : undefined
+          if (clientMessageId) acknowledgeSteer(currentRun.sessionId, clientMessageId)
           const followup = normalizeRootFollowupMessage(row)
           if (row.id) displayLiveTurnIdsRef.current.add(followup?.rootRunId === currentRun.runId && followup.turnId === currentRun.turnId
             ? currentRun.userMessageId : row.id)
@@ -2158,6 +2170,7 @@ export function useChat(options: {
             ? '引擎已确认停止，但运行状态尚未同步，请稍后重试'
             : '停止未确认，任务仍可能在运行，请重试')
         }
+        clearSessionSteers(sessionId)
       } catch (error) {
         if (!scopeIsCurrent(scope)) return
         setStopError(error instanceof Error ? error.message : String(error))
@@ -2207,6 +2220,7 @@ export function useChat(options: {
           assertEngineSource(source)
           if (!result.ok) throw new Error(result.message || '引擎侧历史删除失败')
           invalidateHistoryRuntimeCache(sessionId)
+          clearSessionSteers(sessionId)
         }
         if (!scopeIsCurrent(scope)) return
         rootRunsRef.current.clear()

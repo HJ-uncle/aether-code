@@ -125,6 +125,13 @@ export function applyProjectedUserMessage(messages: ChatMessage[], row: EngineHi
   if (!user) return messages
   // Identity enrichment for legacy frames cannot manufacture delivery evidence.
   user.rootFollowup = normalizeRootFollowupMessage(row)
+  const rawRow = row as EngineHistoryRow & { clientMessageId?: unknown }
+  const clientMessageId = typeof rawRow.clientMessageId === 'string' && rawRow.clientMessageId
+    ? rawRow.clientMessageId
+    : typeof row.metadata?.clientMessageId === 'string' && row.metadata.clientMessageId
+      ? row.metadata.clientMessageId
+      : undefined
+  if (clientMessageId) user.clientMessageId = clientMessageId
   user.run = run
   const existing = messages.findIndex(message => message.role === 'user' && message.id === row.id)
   if (existing >= 0) return messages.map((message, index) => index === existing ? user : message)

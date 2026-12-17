@@ -28,9 +28,9 @@ import { MEDIA_TURN_UNAVAILABLE } from '@shared/media-turn-overrides-contract'
 import { resolveCatalogModel, UnavailableSessionModelError } from '@renderer/core/engine/model-selection'
 import { ModelPicker } from '@renderer/features/models/ModelPicker'
 import { MediaTurnParameters } from './MediaTurnParameters'
-import { editableHistoryDraft, preserveMentions } from '@renderer/features/conversation/shared/mention-context'
+import { preserveMentions } from '@renderer/features/conversation/shared/mention-context'
 import { RootFollowupDelivery, RootFollowupFeedback, useRootFollowup } from '@renderer/features/conversation/shared/RootFollowup'
-import { controllerFollowupAttachments, rootFollowupCanSubmit, rootFollowupLimitation, rootFollowupMessage, rootFollowupRun } from '@renderer/features/conversation/shared/root-followup'
+import { rootFollowupLimitation, rootFollowupMessage, rootFollowupRun } from '@renderer/features/conversation/shared/root-followup'
 import { MentionRefPicker } from '@renderer/features/conversation/shared/MentionRefPicker'
 import { ResourcePicker, type ResourceItem } from '@renderer/features/conversation/shared/ResourcePicker'
 import { ComposerPreferences } from './ComposerPreferences'
@@ -356,9 +356,9 @@ function ComposerView({
     (materialNeedsPrompt ? '请补充说明本轮希望如何使用所选素材。' : '')
   const canContinue = Boolean(!home && !taskActive && !hasPrompt && !referencedAttachments.length && !hasPendingUploads &&
     continuation?.messageId && onContinue)
-  const sendDisabled = Boolean(imageDraftIssue || mediaIssue || draftIssue) || uploadBlocksSend || resolvingReference || controller.stopping || (immediateIntent && (rootFollowup.busy || rootFollowup.blockingPending)) ||
+  const sendDisabled = Boolean(imageDraftIssue || mediaIssue || draftIssue) || uploadBlocksSend || resolvingReference || controller.stopping || (immediateIntent && rootFollowup.busy) ||
     (queueIntent ? queuingDraft : sendingDraft && !taskActive) || (immediateIntent
-      ? controller.loading || !controller.historyReady || !rootFollowupCanSubmit(rootAccepting, rootFollowup.capability) || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))
+      ? controller.loading || !controller.historyReady || !rootAccepting || Boolean(toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))
       : queueIntent ? queueBusy : taskActive || busy) || !controller.ready || (!hasPrompt && !referencedAttachments.length)
   const sendDisabledReasons = sendDisabled && (hasPrompt || referencedAttachments.length) ? [
     imageDraftIssue && 'imageDraftIssue',
@@ -367,7 +367,6 @@ function ComposerView({
     resolvingReference && 'resolvingReference',
     controller.stopping && 'stopping',
     immediateIntent && rootFollowup.busy && 'rootFollowup.busy',
-    immediateIntent && rootFollowup.blockingPending && 'rootFollowup.blockingPending',
     queueIntent && queuingDraft && 'queuingDraft',
     !queueIntent && sendingDraft && !taskActive && 'sendingDraft',
     !immediateIntent && !queueIntent && taskActive && 'taskActive',
@@ -468,7 +467,7 @@ function ComposerView({
   const attachmentSignature = (files: readonly ChatAttachment[]): string => files.map(file => `${file.path}\u0000${file.attachmentId ?? ''}`).join('\n')
   const taskActiveRef = useRef(taskActive)
   taskActiveRef.current = taskActive
-  const resolveRootFollowup = (operation: () => Promise<boolean | 'accepted' | 'rejected' | 'unknown'>, sentMessage: string, sentAttachments: readonly ChatAttachment[] = [], fallbackToQueue = false): void => {
+  const resolveRootFollowup = (operation: () => ReturnType<typeof rootFollowup.submit>, sentMessage: string, sentAttachments: readonly ChatAttachment[] = [], fallbackToQueue = false): void => {
     const sessionId = controller.activeTask?.id
     if (!sessionId) return
     const source = getEngineSource(), original = getSessionDraft(controller.draftSource, sessionId), revision = draftRevisionRef.current
@@ -480,15 +479,12 @@ function ComposerView({
         rootFollowupMessage(original.text, original.mentions, originalAttachments, resourceChangePending, rootFollowup.attachmentsSupported) === sentMessage
     } catch { /* Keep later attachment edits. */ }
     flushSessionDrafts(controller.draftSource)
-    void operation().then(outcome => {
+    void operation().then(result => {
       if (!sameDraft || source !== getEngineSource() || taskLiveRef.current !== sessionId || draftRevisionRef.current !== revision
         || getSessionDraft(controller.draftSource, sessionId) !== original) return
-      const status = outcome === true ? 'accepted' : outcome === false ? 'unknown' : outcome
-      if (status !== 'accepted') {
-        if (!fallbackToQueue || status !== 'rejected') return
-        // Only fall back after an explicit refusal or automatic reconciliation confirming not_found.
-        // Unknown status preserves the durable outbox & requestKey to prevent duplicate execution.
-        // Pending tracking was already cleared on explicit refusal or confirmed not_found.
+      if (result.outcome !== 'queued') {
+        if (!fallbackToQueue || result.outcome !== 'not_active') return
+        rootFollowup.clearError()
         const shouldQueue = taskActiveRef.current || controller.nextTurnQueue.pendingCount > 0
         if (shouldQueue) setQueuingDraft(true)
         else setSendingDraft(true)
@@ -515,7 +511,7 @@ function ComposerView({
   const currentFollowupHint = !hasPrompt && !referencedAttachments.length ? (uploadSendBlockHint || '输入文字后，按 Enter 或发送按钮补充当前任务。')
     : controller.pendingInitialStart ? '首条消息正在发送，可继续编辑；发送后再补充。'
     : controller.stopping ? '正在停止当前任务，请稍候。'
-    : rootFollowup.busy || rootFollowup.blockingPending ? '正在确认上一条补充，请稍候。'
+    : rootFollowup.busy ? '正在发送补充，请稍候。'
     : uploadSendBlockHint ? uploadSendBlockHint
     : controller.loading || !controller.historyReady ? '正在读取会话，完成后可发送。'
     : !controller.ready ? '连接恢复后可发送，草稿会保留。' : ''
@@ -538,7 +534,7 @@ function ComposerView({
       const sendingAttachments = controller.attachmentsForMentions(mentionsRef.current)
       try { message = rootFollowupMessage(draft, mentionsRef.current, sendingAttachments, resourceChangePending, rootFollowup.attachmentsSupported) }
       catch (cause) { reportError(cause); return }
-      resolveRootFollowup(() => rootFollowup.sendWithStatus(message, controllerFollowupAttachments(sendingAttachments)), message, sendingAttachments, true)
+      resolveRootFollowup(() => rootFollowup.submit(message, sendingAttachments), message, sendingAttachments, true)
       return
     }
     if (mentionQuery !== null || resourceQuery !== null || (!hasPrompt && !referencedAttachments.length) || !controller.ready) return
@@ -1059,7 +1055,6 @@ function ComposerView({
       </InputComposer>
       <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage && !currentDirectMedia} limitation={mediaLimitation || (rootFollowup.waiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '当前任务暂时不能接收补充，请选择排到下一轮；草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))}
         currentHint={currentFollowupHint}
-        onFocusInput={() => inputRef.current?.focus()}
         fallbackHint={uploadSendBlockHint || sendDisabledHint || imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
           !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像模型，并在指令中使用图号。' :
           queueIntent ? 'Enter 排到下一轮 · Shift + Enter 换行' : taskActive ? '首条消息正在发送，可继续编辑；发送后再补充。' : imageMode ? 'Enter 生成图片 · Shift + Enter 换行' : 'Enter 发送 · Shift + Enter 换行')}
@@ -1078,16 +1073,7 @@ function ComposerView({
               onBrowse: controller.chooseWorkspace
             } : undefined} />
           {!controller.ready ? <button type="button" className="input-composer__history-button" onClick={() => openAppSettings('general')}>引擎设置</button> : null}
-        </>}
-        onResolve={resolveRootFollowup}
-        canRestore={!hasPrompt && !referencedAttachments.length} onRestore={message => {
-          if (draftLiveRef.current.trim()) return
-          const recovered = editableHistoryDraft(message)
-          controller.restoreDraftResources(recovered)
-          draftRevisionRef.current += 1; draftLiveRef.current = recovered.text; mentionsRef.current = recovered.mentions
-          controller.setDraft(recovered.text, recovered.mentions); inputRef.current?.setDraft(recovered.text, recovered.mentions)
-          inputRef.current?.focus()
-        }} />
+        </>} />
       {activeMaterialPage && materialTarget && <Suspense fallback={null}><MaterialLibrary
         key={JSON.stringify([materialTarget.source, materialTarget.sessionId, materialTarget.root])} target={materialTarget} page={activeMaterialPage.page} catalogue={materialCatalogue} adding={addingMaterial}
         firstImageNumber={referencedAttachments.filter(file => file.type.startsWith('image/')).length + 1} addProblem={materialProblem}

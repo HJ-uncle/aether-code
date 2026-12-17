@@ -6,8 +6,9 @@ import { assertEngineSource, getEngineSource, getExpectedEngine } from '@rendere
 import type { Mention } from './shared/mention-context'
 import { mentionToken } from './shared/mention-context'
 import { rootFollowupMessage } from './shared/root-followup'
-import { CONTROLLER_MESSAGE_BYTES, type ControllerAttachment } from '@renderer/core/engine/collaboration-contract'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
+
+const MAX_FOLLOWUP_MESSAGE_BYTES = 32 * 1024
 import type { RootRun } from '@shared/root-run'
 import { resolveCatalogModel, type ModelCatalog } from '@renderer/core/engine/model-selection'
 
@@ -18,19 +19,6 @@ export interface QueuedRootFollowupContext {
   memoryScope?: 'off' | 'session' | 'global'
   /** Undefined means the capability is still being probed; only false blocks attachments. */
   attachmentsSupported?: boolean
-}
-
-/** Queue receipts speak the wire vocabulary; the controller wants the queue card's view. */
-export function queuedControllerAttachments(entry: NextTurnQueueEntry): ControllerAttachment[] {
-  return queuedChatAttachments(entry).map(file => ({
-    name: file.path, type: file.type,
-    ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
-    ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {}),
-    displayName: file.name,
-    size: file.size,
-    ...(file.sourceImage ? { sourceImage: { runId: file.sourceImage.runId, assetId: file.sourceImage.assetId } } : {}),
-    ...(file.sourceAttachment ? { sourceAttachment: { messageId: file.sourceAttachment.messageId, attachmentId: file.sourceAttachment.attachmentId } } : {})
-  }))
 }
 
 export function queuedChatAttachments(entry: NextTurnQueueEntry): ChatAttachment[] {
@@ -83,7 +71,7 @@ export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context:
   let message: string
   try { message = rootFollowupMessage(envelope.draft.text, envelope.draft.mentions, queuedChatAttachments(entry), false, context.attachmentsSupported) }
   catch (cause) { return cause instanceof Error ? cause.message : '这条消息不能立即补充。' }
-  return new TextEncoder().encode(message).byteLength <= CONTROLLER_MESSAGE_BYTES ? '' : '正文转换后超过立即补充的长度限制，请缩短后再发送。'
+  return new TextEncoder().encode(message).byteLength <= MAX_FOLLOWUP_MESSAGE_BYTES ? '' : '正文转换后超过立即补充的长度限制，请缩短后再发送。'
 }
 
 /** Authored chips retain exact offsets; a pasted @ label never creates a collaborator. */

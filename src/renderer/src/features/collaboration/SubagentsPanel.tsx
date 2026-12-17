@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import type { SubagentRun } from '@shared/subagent'
 import { builtinAgentName } from '@shared/builtin-agents'
 import type { PublishedChildReference } from '@shared/published-child'
@@ -6,7 +6,7 @@ import { useApp } from '@renderer/core/app-context'
 import type { ChatAttachment, ToolActivity } from '@renderer/core/engine/useChat'
 import { isVisibleToolActivity } from '@renderer/core/engine/task-plan'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
-import { useCollaborationController } from '@renderer/core/engine/useCollaborationController'
+import { clearSessionSteers, getPendingSteers, sendSteer, subscribeSteerQueue, type PendingSteer } from '@renderer/core/engine/steer-queue'
 import { assertSubagentConnection, captureSubagentConnection, getSubagentRun } from '@renderer/core/engine/client'
 import { getSubagentDirectory, getSubagentDiscovery, getSubagentRuns, loadMoreSubagentRuns, refreshSubagentRuns, restartSubagentDirectory, requestSubagentCancellation, captureSubagentRunScope, subscribeSubagents, subscribeSubagentMetadata } from '@renderer/core/engine/subagent-store'
 import { isSubagentActive, isSubagentNeedsUser, isSubagentWaitingForRoot, toolStatusLabel } from '@renderer/core/engine/subagent-state'
@@ -18,7 +18,7 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { Popover } from '@renderer/ui/Popover'
 import { SubagentCard } from '../conversation/shared/SubagentCard'
 import { FileGlyph } from '../explorer/FileGlyph'
-import { ControllerReceiptHistory, ControllerTrackingRecovery, SubagentFollowupInput } from '../conversation/shared/SubagentFollowup'
+import { SubagentFollowupInput } from '../conversation/shared/SubagentFollowup'
 import { subagentToolPresentation } from '../conversation/shared/subagent-tool-presentation'
 import { toolDisplayName } from '../conversation/shared/tool-names'
 import { formatSessionSubagentDuration, resolveSessionSubagentGroup, sessionSubagentGroups, sessionSubagentStats, type SessionSubagentGroup } from './subagents'
@@ -93,7 +93,7 @@ function currentAction(group: SessionSubagentGroup): string {
 }
 
 /** The list represents durable child contexts; run cards belong only in their own detail view. */
-export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, active: panelActive = true, publishedFixedChildren = false, onContinue, attachments = [], reveal }: SubagentsPanelProps): JSX.Element {
+export function SubagentsPanel({ sessionId, tools, busy = false, active: panelActive = true, publishedFixedChildren = false, onContinue, attachments = [], reveal }: SubagentsPanelProps): JSX.Element {
   const { ready } = useApp()
   const followupId = useId()
   const [revision, setRevision] = useState(0)
@@ -260,28 +260,29 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
   selectedKeyRef.current = selected?.key
   const selectionKey = JSON.stringify([scope, selected?.key, selectedRunIdRef.current])
   if (selectionRef.current.key !== selectionKey) selectionRef.current = { key: selectionKey, generation: selectionRef.current.generation + 1 }
-  const liveFollowup = useCollaborationController({ sessionId, rootRunId, source,
-    childSessionId: selected?.childSessionId, invocationRunId: selectedRunIdRef.current,
-    active: Boolean(activeRun && !publishedFixedChildren && !selected?.latest.subagentRef), ready, toolProfile: 'general', refreshKey,
-    onUnacceptedDraft: message => { if (selected && !memory.drafts.has(selected.key)) { memory.drafts.set(selected.key, message); redraw() } } })
+  const selectedChildSessionId = selected?.childSessionId ?? ''
+  const pendingSteers = useSyncExternalStore(
+    subscribeSteerQueue,
+    (): readonly PendingSteer[] => selectedChildSessionId ? getPendingSteers(selectedChildSessionId) : []
+  )
+  const [steerBusy, setSteerBusy] = useState(false)
+  const [steerErrorState, setSteerErrorState] = useState<{ selection: string; message: string } | null>(null)
+  const steerError = steerErrorState?.selection === selectionKey ? steerErrorState.message : ''
+  useEffect(() => {
+    if (selectedChildSessionId && !activeRun) clearSessionSteers(selectedChildSessionId)
+  }, [selectedChildSessionId, activeRun])
   const directory = getSubagentDirectory(sessionId)
   const discovery = getSubagentDiscovery(sessionId)
-  const [followupNoticeEpoch, setFollowupNoticeEpoch] = useState(0)
-  useEffect(() => {
-    if (liveFollowup.busy) setFollowupNoticeEpoch(value => value + 1)
-  }, [liveFollowup.busy])
   const syncIssue = !publishedFixedChildren && discovery.failedCycles ? presentClientIssue(discovery.error, {
     operation: 'subagent-sync', intent: 'background-read', hasContent: groups.length > 0, consecutiveFailures: discovery.failedCycles
   }) : null
   const actionIssue = actionFailure?.selection === selectionKey ? actionFailure.issue : null
-  useEffect(() => { setActionFailure(null) }, [selectionKey])
+  useEffect(() => { setActionFailure(null); setSteerErrorState(null) }, [selectionKey])
   const refreshStatus = (): void => {
     manualRefresh.current = true
     setRefreshKey(value => value + 1)
   }
-  const followupNoticeScope = `${scope}:${selected?.key ?? ''}:${selectedRunIdRef.current ?? ''}:${followupNoticeEpoch}`
-  const followupNotice = useDismissedValue(liveFollowup.notice || null, followupNoticeScope)
-  const followupErrorNotice = useDismissedValue(liveFollowup.error || null, followupNoticeScope)
+  const followupErrorNotice = useDismissedValue(steerError || null, selectionKey)
   const selectedMemoryError = selected ? memory.errors.get(selected.key) : undefined
   const selectedStats = selected ? sessionSubagentStats(selected, now) : null
   const selectedTiming = selected ? sessionSubagentTiming(selected.latest, now) : null
@@ -289,7 +290,7 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
   // The resolver proves a legacy key belongs to this durable child. Read its
   // draft and disclosure choice before layout migration to avoid a hidden frame.
   const previousSelectedKey = selected && memory.selected !== selected.key ? memory.selected : null
-  const selectedDraft = selected ? memory.drafts.get(selected.key) ?? (previousSelectedKey ? memory.drafts.get(previousSelectedKey) : undefined) ?? liveFollowup.restoredDraft?.message ?? '' : ''
+  const selectedDraft = selected ? memory.drafts.get(selected.key) ?? (previousSelectedKey ? memory.drafts.get(previousSelectedKey) : undefined) ?? '' : ''
   if (selected && !memory.transcripts.has(selected.key)) memory.transcripts.set(selected.key, newSessionSubagentTranscriptMemory())
   if (selected) {
     const transcript = memory.transcripts.get(selected.key)!
@@ -428,28 +429,50 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
     }
   }
   const submitFollowup = async (group: SessionSubagentGroup): Promise<void> => {
-    if (liveFollowup.busy) return
+    if (steerBusy) return
     const selectedGeneration = selectionRef.current.generation
     const sourceGeneration = generation.current
     const originalDraft = memory.drafts.get(group.key)
     const originalFiles = memory.attachments.get(group.key)
-    const original = originalDraft ?? liveFollowup.restoredDraft?.message ?? ''
-    const issue = !liveFollowup.pending && subagentInstructionIssue(original)
+    const original = originalDraft ?? ''
+    const issue = subagentInstructionIssue(original)
     if (issue) { memory.errors.set(group.key, issue); redraw(); return }
     let composed: string
     try { composed = subagentFollowupMessage(original, referencedFiles(group.key)) }
     catch (cause) { memory.errors.set(group.key, cause instanceof Error ? cause.message : String(cause)); redraw(); return }
-    const clearsSentDraft = !liveFollowup.pending || originalDraft === undefined || composed === liveFollowup.pending.message
-    const message = liveFollowup.pending?.message ?? composed
-    const accepted = liveFollowup.pending ? await liveFollowup.reconcile()
-      : group.active ? await liveFollowup.send(message) : false
-    if (accepted && clearsSentDraft && mounted.current && source === getEngineSource() && sourceGeneration === generation.current
-      && selectedGeneration === selectionRef.current.generation && selectedKeyRef.current === group.key && memory.drafts.get(group.key) === originalDraft) {
-      memory.drafts.delete(group.key)
-      if (memory.attachments.get(group.key) === originalFiles) memory.attachments.delete(group.key)
-      redraw()
+    if (!group.active) {
+      await continueRun(group, original)
+      return
     }
-    if (!liveFollowup.pending && !group.active) await continueRun(group, original)
+    if (!group.childSessionId) {
+      setSteerErrorState({ selection: selectionKey, message: '子代理会话尚未就绪，请稍后重试' })
+      return
+    }
+    setSteerBusy(true)
+    setSteerErrorState(null)
+    try {
+      const result = await sendSteer({
+        sessionId: group.childSessionId,
+        runId: selectedRunIdRef.current,
+        message: composed,
+        toolProfile: 'general'
+      })
+      if (!mounted.current || source !== getEngineSource() || sourceGeneration !== generation.current
+        || selectedGeneration !== selectionRef.current.generation || selectedKeyRef.current !== group.key) return
+      if (result.outcome === 'queued') {
+        if (memory.drafts.get(group.key) === originalDraft) {
+          memory.drafts.delete(group.key)
+          if (memory.attachments.get(group.key) === originalFiles) memory.attachments.delete(group.key)
+          redraw()
+        }
+      } else if (result.outcome === 'not_active') {
+        setSteerErrorState({ selection: selectionKey, message: '子代理本轮已结束' })
+      } else {
+        setSteerErrorState({ selection: selectionKey, message: result.error })
+      }
+    } finally {
+      if (mounted.current) setSteerBusy(false)
+    }
   }
   const cancelRun = async (group: SessionSubagentGroup): Promise<void> => {
     const run = group.tools.find(tool => tool.subagent && isSubagentActive(tool.subagent.status))?.subagent
@@ -467,24 +490,6 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
         issue: presentClientIssue(cause, { operation: 'subagent-stop', intent: 'mutation', hasContent: true }) })
     } finally {
       if (current()) { cancellingRef.current = false; setCancellingKey(null); redraw() }
-    }
-  }
-  const retryFollowup = async (group: SessionSubagentGroup): Promise<void> => {
-    const originalDraft = memory.drafts.get(group.key)
-    const originalFiles = memory.attachments.get(group.key)
-    const originalMessage = liveFollowup.pending?.message
-    const sourceGeneration = generation.current
-    const selectedGeneration = selectionRef.current.generation
-    let matches = originalDraft === undefined
-    try { matches ||= subagentFollowupMessage(originalDraft ?? '', referencedFiles(group.key)) === originalMessage }
-    catch { /* A changed oversized draft must remain intact while retrying the frozen request. */ }
-    const accepted = await liveFollowup.retry()
-    if (accepted && matches && mounted.current && source === getEngineSource() && sourceGeneration === generation.current
-      && selectedGeneration === selectionRef.current.generation && selectedKeyRef.current === group.key
-      && memory.drafts.get(group.key) === originalDraft && memory.attachments.get(group.key) === originalFiles) {
-      memory.drafts.delete(group.key)
-      memory.attachments.delete(group.key)
-      redraw()
     }
   }
   const renderRow = (group: SessionSubagentGroup): JSX.Element => {
@@ -563,32 +568,24 @@ export function SubagentsPanel({ sessionId, rootRunId, tools, busy = false, acti
           {roundWindow.start > 0 ? <button type="button" className="btn btn--sm" onClick={() => setRoundCount(count => Math.max(64, count - 64))}>较新轮次</button> : null}
           {roundWindow.end < selected.tools.length ? <button type="button" className="btn btn--sm" onClick={() => setRoundCount(count => count + 64)}>较早轮次</button> : null}</div> : null}
       </div>}
-      {liveFollowup.pending || liveFollowup.restoredDraft || liveFollowup.history.length || activeRun && !selected.latest.subagentRef || continuationRun?.continuation && onContinue ? <div className="work-subagents__followup">
+      {activeRun && !selected.latest.subagentRef || continuationRun?.continuation && onContinue ? <div className="work-subagents__followup">
         <form id={`${followupId}-form`} className="work-subagents__composer" onSubmit={event => { event.preventDefault(); void submitFollowup(selected) }}>
         <span id={`${followupId}-label`} className="work-subagents__input-label">{selected.active ? '补充要求给' : '继续交给'} {selected.label}</span>
         <div className="work-subagents__composer-editor ui-input-shell ui-input-shell--multiline">
-        <SubagentFollowupInput className="ui-input-field" id={`${followupId}-input`} value={liveFollowup.pending?.message ?? selectedDraft} readOnly={Boolean(liveFollowup.pending)} onChange={value => { memory.drafts.set(selected.key, value); memory.errors.delete(selected.key); redraw() }} placeholder={selected.active ? '补充要求…' : isSubagentNeedsUser(selected.latest.subagent) ? '回答问题…' : isSubagentWaitingForRoot(selected.latest.subagent) ? '待主代理处理，可补充信息…' : '继续安排任务…'} labelledBy={`${followupId}-label`} describedBy={`${followupId}-hint${memory.errors.has(selected.key) ? ` ${followupId}-error` : ''}`}
+        <SubagentFollowupInput className="ui-input-field" id={`${followupId}-input`} value={selectedDraft} readOnly={false} onChange={value => { memory.drafts.set(selected.key, value); memory.errors.delete(selected.key); redraw() }} placeholder={selected.active ? '补充要求…' : isSubagentNeedsUser(selected.latest.subagent) ? '回答问题…' : isSubagentWaitingForRoot(selected.latest.subagent) ? '待主代理处理，可补充信息…' : '继续安排任务…'} labelledBy={`${followupId}-label`} describedBy={`${followupId}-hint${memory.errors.has(selected.key) ? ` ${followupId}-error` : ''}`}
           onDismiss={() => backRef.current?.focus()} onSubmit={() => void submitFollowup(selected)} />
         <div className="work-subagents__composer-actions">
           {availableAttachments.length ? <Popover align="start" width={280} label="引用任务附件" panelClassName="work-subagents__attachment-menu"
-            trigger={({ open }) => <button type="button" className="work-subagents__attachment-trigger" aria-label="引用任务附件" title="引用任务附件" aria-expanded={open} disabled={Boolean(liveFollowup.pending) || liveFollowup.busy || sendingKey !== null}><Icon name="paperclip" size={15} />{referencedFiles(selected.key).length ? <span>{referencedFiles(selected.key).length}</span> : null}</button>}>
-            <div role="group" aria-label="可引用的任务附件">{availableAttachments.map(file => <label key={file.path}><input type="checkbox" checked={memory.attachments.get(selected.key)?.has(file.path) ?? false} disabled={Boolean(liveFollowup.pending) || liveFollowup.busy || sendingKey !== null}
+            trigger={({ open }) => <button type="button" className="work-subagents__attachment-trigger" aria-label="引用任务附件" title="引用任务附件" aria-expanded={open} disabled={steerBusy || sendingKey !== null}><Icon name="paperclip" size={15} />{referencedFiles(selected.key).length ? <span>{referencedFiles(selected.key).length}</span> : null}</button>}>
+            <div role="group" aria-label="可引用的任务附件">{availableAttachments.map(file => <label key={file.path}><input type="checkbox" checked={memory.attachments.get(selected.key)?.has(file.path) ?? false} disabled={steerBusy || sendingKey !== null}
               onChange={event => { const next = new Set(memory.attachments.get(selected.key)); if (event.target.checked) next.add(file.path); else next.delete(file.path); memory.attachments.set(selected.key, next); redraw() }} /><FileGlyph name={file.name} size={16} /><span title={file.path}>{file.name}</span></label>)}</div>
           </Popover> : null}
-          <button type="submit" aria-label={liveFollowup.pending ? '核对排队结果' : selected.active ? '发送补充要求' : '继续执行'} title={liveFollowup.pending ? '核对排队结果' : 'Ctrl / ⌘ Enter'} disabled={liveFollowup.busy || sendingKey !== null || !ready || (!liveFollowup.pending && (!selectedDraft.trim() || (selected.active ? !liveFollowup.capability : busy || fixedBusy)))}>{sendingKey === selected.key || liveFollowup.busy ? <Spinner size={14} /> : <Icon name={liveFollowup.pending ? 'refresh' : 'send'} size={15} />}</button>
+          <button type="submit" aria-label={selected.active ? '发送补充要求' : '继续执行'} title="Ctrl / ⌘ Enter" disabled={steerBusy || sendingKey !== null || !ready || !selectedDraft.trim() || (!selected.active && (busy || fixedBusy))}>{sendingKey === selected.key || steerBusy ? <Spinner size={14} /> : <Icon name="send" size={15} />}</button>
         </div>
         </div>
-        {referencedFiles(selected.key).length && !liveFollowup.pending ? <div className="work-subagents__attachment-chips">{referencedFiles(selected.key).map(file => <span key={file.path} title={file.path}><FileGlyph name={file.name} size={12} />{file.name}<button type="button" aria-label={`移除引用 ${file.name}`} disabled={liveFollowup.busy || sendingKey !== null} onClick={() => { const next = new Set(memory.attachments.get(selected.key)); next.delete(file.path); memory.attachments.set(selected.key, next); redraw() }}><Icon name="close" size={12} /></button></span>)}</div> : null}
-        <p id={`${followupId}-hint`} className={`work-subagents__composer-hint${!liveFollowup.pending && (selected.active ? Boolean(rootRunId && liveFollowup.capability) : !busy && !fixedBusy) ? " work-subagents__composer-hint--quiet" : ""}`}>{liveFollowup.pending ? '原要求已冻结；核对不会重复发送' : selected.active ? !rootRunId ? '正在确认主任务的协作上下文' : liveFollowup.capability === undefined ? '正在确认引擎协作能力…' : liveFollowup.capability ? '保留代理上下文 · Ctrl / ⌘ Enter 发送' : '当前引擎尚未启用运行中补充要求；草稿会保留' : fixedBusy ? '此代理仍在执行，完成后可继续' : busy ? '请等待主任务结束后发送' : '保留代理上下文 · Ctrl / ⌘ Enter 继续'}</p>
-        {followupNotice.visible ? <div className="work-subagents__followup-notice" role="status"><span>{followupNotice.value}</span><DismissButton onDismiss={followupNotice.dismiss} /></div> : null}
-        {liveFollowup.canRetry ? <button type="button" className="work-subagents__retry-original" disabled={liveFollowup.busy || !ready} onClick={() => void retryFollowup(selected)}>重试原请求</button> : null}
-        {liveFollowup.pending ? <ControllerTrackingRecovery message={liveFollowup.pending.message} disabled={liveFollowup.busy || !ready} onForget={liveFollowup.forgetTracking} /> : null}
-        {liveFollowup.restoredDraft && !liveFollowup.pending ? <button type="button" className="work-subagents__retry-original" disabled={liveFollowup.busy || !ready} onClick={() => {
-          const original = liveFollowup.restoredDraft?.message
-          void liveFollowup.discardDraft().then(cleared => { if (cleared && selectedKeyRef.current === selected.key && memory.drafts.get(selected.key) === original) { memory.drafts.delete(selected.key); redraw() } })
-        }}>清除已结束的草稿</button> : null}
+        {referencedFiles(selected.key).length ? <div className="work-subagents__attachment-chips">{referencedFiles(selected.key).map(file => <span key={file.path} title={file.path}><FileGlyph name={file.name} size={12} />{file.name}<button type="button" aria-label={`移除引用 ${file.name}`} disabled={steerBusy || sendingKey !== null} onClick={() => { const next = new Set(memory.attachments.get(selected.key)); next.delete(file.path); memory.attachments.set(selected.key, next); redraw() }}><Icon name="close" size={12} /></button></span>)}</div> : null}
+        <p id={`${followupId}-hint`} className={`work-subagents__composer-hint${(selected.active ? !pendingSteers.length : !busy && !fixedBusy) ? " work-subagents__composer-hint--quiet" : ""}`}>{pendingSteers.length ? '排队中，将在本步后加入' : selected.active ? '保留代理上下文 · Ctrl / ⌘ Enter 发送' : fixedBusy ? '此代理仍在执行，完成后可继续' : busy ? '请等待主任务结束后发送' : '保留代理上下文 · Ctrl / ⌘ Enter 继续'}</p>
         </form>
-        <ControllerReceiptHistory records={liveFollowup.history} rootRunId={rootRunId} invocationRunId={selectedRunIdRef.current} disabled={liveFollowup.busy || !ready} onQuery={liveFollowup.queryHistory} onRemove={liveFollowup.removeHistory} />
         {followupErrorNotice.visible ? <IssueNotice compact onDismiss={followupErrorNotice.dismiss}
           issue={presentClientIssue(followupErrorNotice.value, { operation: 'subagent-followup', intent: 'mutation', hasContent: true })} /> : null}
         {selectedMemoryError ? <div id={`${followupId}-error`} className="work-subagents__error" role="alert"><span>{selectedMemoryError}</span><DismissButton onDismiss={() => { memory.errors.delete(selected.key); redraw() }} /></div> : null}

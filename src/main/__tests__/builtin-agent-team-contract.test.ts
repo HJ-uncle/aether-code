@@ -12,7 +12,6 @@ import { formatSubagentCountSummary, sessionSubagentCounts, sessionSubagentGroup
 import type { SubagentRunV1 } from '../../shared/subagent'
 import type { ToolActivity } from '../../renderer/src/core/engine/useChat'
 import { subagentFollowupMessage } from '../../renderer/src/features/collaboration/subagent-followup-message'
-import { controllerSavedStatus, parseControllerContext, type ControllerSavedRecord } from '../../renderer/src/core/engine/collaboration-contract'
 import { normalizeSubagentRun, isSubagentNeedsUser, isSubagentWaitingForRoot, toolStatusLabel } from '../../renderer/src/core/engine/subagent-state'
 import { sessionTaskTitle } from '../../renderer/src/features/sessions/task-title'
 
@@ -133,12 +132,6 @@ test('file references are bounded and never treated as message instructions', ()
   expect(JSON.parse(result.slice(result.indexOf('[{')))).toEqual([file])
   expect(() => subagentFollowupMessage('字'.repeat(12000), [])).toThrow('32 KiB')
 })
-test('queued remains pending and a sealed invocation clearly preserves the draft', () => {
-  const pending = { kind: 'accepted', receipt: { state: 'queued', delivery: { state: 'pending' } } } as ControllerSavedRecord
-  expect(controllerSavedStatus(pending)).toBe('待加入上下文')
-  expect(parseControllerContext.bind(null, { outcome: 'closed' }, { rootRunId: 'root', rootSessionId: 'parent', childSessionId: 'child', invocationRunId: 'invocation' })).toThrow('补充尚未接纳，原文已保留')
-})
-
 test('subagent entry counts separate running and completed viewable agents by child session', () => {
   const base: SubagentRunV1 = { schemaVersion: 1, runId: 'run-1', tenantId: 'tenant', rootSessionId: 'parent', parentSessionId: 'parent', parentConversationId: 'turn',
     parentMessageId: 'assistant', parentToolCallId: 'tool-1', childSessionId: 'child-1', task: '执行', description: '执行', modelId: 'model',

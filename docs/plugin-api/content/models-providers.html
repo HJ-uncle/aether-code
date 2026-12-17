@@ -2,7 +2,7 @@
   <p class="learn-card__title">本页你将了解</p>
   <ul>
     <li>7 个内置供应商预设的界面添加路径，以及本地 Ollama 的双接入方式。</li>
-    <li>对话协议格式的手工表单选项，以及 Responses 协议的正确导入入口。</li>
+    <li>对话模型的 5 个 API 格式选项，以及单条配置和批量导入入口。</li>
     <li>图像、视频、音频模型的专用协议、界面字段与零计费测试连接。</li>
     <li>连接唯一键、密钥长度要求与仅 3 种地址变更重填凭证的保护规则。</li>
     <li>自定义请求头、媒体附加参数校验规则，以及凭证加密与密钥恢复方法。</li>
@@ -81,7 +81,7 @@
 </div>
 
 <h2 id="api-formats">对话接口协议格式</h2>
-<p>在「添加模型 / 编辑模型 → 连接 → API 格式」中，手工表单仅提供以下 3 项选择，保存后立即生效：</p>
+<p>添加或编辑对话模型时，在「连接 → API 格式」中选择以下 5 项之一，保存后立即生效：</p>
 
 <table>
   <thead>
@@ -95,12 +95,22 @@
     <tr>
       <td>自动识别</td>
       <td><code>auto</code></td>
-      <td>按内置供应商预设自动推断协议，常规官方接入保持此项即可。</td>
+      <td>根据供应商和接口地址等信息识别协议；手动指定时，以所选格式为准。</td>
     </tr>
     <tr>
       <td>OpenAI</td>
       <td><code>openai</code></td>
       <td>OpenAI Chat Completions 及绝大多数兼容推理框架与中转代理。</td>
+    </tr>
+    <tr>
+      <td>OpenAI Responses</td>
+      <td><code>openai-responses</code></td>
+      <td>适合提供 OpenAI Responses 协议的服务及推理模型。</td>
+    </tr>
+    <tr>
+      <td>Google / Gemini</td>
+      <td><code>google</code></td>
+      <td>Gemini 原生协议（<code>generateContent</code>），适合提供该接口的服务。</td>
     </tr>
     <tr>
       <td>Anthropic</td>
@@ -111,8 +121,9 @@
 </table>
 
 <div class="callout">
-  <p class="callout__title">需要接入 openai-responses 协议？</p>
-  <p><code>openai-responses</code> 不在手工「添加模型」表单中提供。若上游服务或 Codex 使用 Responses 协议，请点击「设置 → 工作区 → 模型 → 导入网关」，通过原生网关 JSON 或 Codex <code>config.toml</code> 导入（详见<a href="models-gateway.html">网关与 Codex 批量导入</a>）。</p>
+  <p class="callout__title">单条接入与批量导入</p>
+  <p>接入 Gemini 原生服务时，「供应商」选「自定义」，「API 格式」选「Google / Gemini」；接入提供 Responses 接口的服务时，格式选「OpenAI Responses」。按服务方说明填写接口地址、模型 ID 和凭据，再点「测试连接」。</p>
+  <p>已有网关 JSON 或 Codex <code>config.toml</code> 时，仍可用<a href="models-gateway.html">「导入网关」批量配置</a>。</p>
 </div>
 
 <h2 id="chat-capabilities-and-params">对话模型能力开关与运行参数</h2>

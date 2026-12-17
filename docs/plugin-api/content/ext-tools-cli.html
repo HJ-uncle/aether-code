@@ -18,6 +18,13 @@
   <li><strong>6 组 <code>@</code> 手动内置工具包</strong>：在 <code>general</code> 工具档位下，用户可在对话输入框键入 <code>@</code>，从<strong>「内置工具包」</strong>分组手动开启 <strong>6 组</strong>管理工具包（如<strong>「Skill 管理」「MCP 管理」</strong>等），让模型协助管理平台配置。</li>
 </ul>
 
+<h3 id="command-jobs">后台命令与交互输入</h3>
+<p>构建、测试等有限命令通常在前台等待退出。在有相应工具权限的 <code>code</code> 或 <code>general</code> 会话中，AI 也可以用 <code>execute_cmd</code> 的 <code>background: true</code> 和 <code>interactive: true</code> 选项启动需要持续输入的命令。</p>
+<ul>
+  <li><strong>提交输入</strong>：使用启动时返回的 <code>jobId</code>，调用 <code>write_command_stdin</code> 向同一命令写入 UTF-8 文本，单次最多 64 KiB。输入结束后可传 <code>closeStdin: true</code> 关闭输入并发送 EOF。</li>
+  <li><strong>跟进任务</strong>：<code>command_output</code> 读取状态与新输出，<code>cancel_command</code> 停止任务。<code>wait_command</code> 和 <code>wait_commands</code> 默认等待 30 秒，最长 5 分钟；等待超时不会取消命令或重新执行。</li>
+</ul>
+
 <h3 id="file-and-office-tools">安全文件操作与原生 Office 套件</h3>
 <table>
   <thead>

@@ -13,8 +13,8 @@ import { ComposerInput } from './shared/InputComposer'
 import type { MentionInputHandle } from './shared/MentionInput'
 import type { Mention } from './shared/mention-context'
 import type { NextTurnQueueEntry } from '@shared/next-turn-queue'
-import { queuedChatAttachments, queuedControllerAttachments, queuedDraft, queuedDraftPreview, queuedRootFollowupLimitation, visibleQueueEntries, type NextTurnQueue } from './next-turn-queue'
-import { rootFollowupCanSubmit, rootFollowupMessage } from './shared/root-followup'
+import { queuedChatAttachments, queuedDraft, queuedDraftPreview, queuedRootFollowupLimitation, visibleQueueEntries, type NextTurnQueue } from './next-turn-queue'
+import { rootFollowupMessage } from './shared/root-followup'
 import type { useRootFollowup } from './shared/RootFollowup'
 import './next-turn-queue.css'
 
@@ -84,18 +84,17 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
     void run(async () => { await queue.editDraft(current.id, current.revision, queuedDraft(text, mentions, current.envelope.draft.revision + 1)); closeEditor() }) }
   const followup = (entry: NextTurnQueueEntry & { phase: 'pending' }) => {
     const limitation = queuedRootFollowupLimitation(entry, rootFollowup)
-    if (limitation || queue.saving || rootFollowup.busy || rootFollowup.pending ||
-      !rootFollowupCanSubmit(rootFollowup.active, rootFollowup.capability)) return
+    if (limitation || queue.saving || rootFollowup.busy || !rootFollowup.active) return
     void run(async () => {
       // The queue row's cards are rebuilt from the receipt, so the controller body
       // must be derived from the same envelope rather than a parallel cache.
       const chatAttachments = queuedChatAttachments(entry)
       const message = rootFollowupMessage(entry.envelope.draft.text, entry.envelope.draft.mentions, chatAttachments, false, rootFollowup.attachmentsSupported)
       const scope = confirmationScope.current, queueScope = queue.state?.scope
-      if (!await rootFollowup.send(message, queuedControllerAttachments(entry))) {
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-        const issue = mutationIssue(latestRootFollowup.current.error || latestRootFollowup.current.notice)
-        setError({ ...issue, message: `未确认当前任务已接纳补充，待发消息已保留。${issue.message}` })
+      const result = await rootFollowup.submit(message, chatAttachments)
+      if (result.outcome !== 'queued') {
+        const issue = mutationIssue(result.error)
+        setError({ ...issue, message: `未能立即补充到当前任务，待发消息已保留。${issue.message}` })
         requestAnimationFrame(() => errorRef.current?.focus())
         return
       }
@@ -192,9 +191,7 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
           const preview = entry === firstEntry ? firstPreview : queuedDraftPreview(entry.envelope.draft)
           const directMediaLabel = entry.envelope.directMedia ? entry.envelope.directMedia.slot === 'video' ? '直接生成视频' : entry.envelope.directMedia.slot === 'audioTts' ? '直接生成配音' : '直接生成音乐' : ''
           const followupLimitation = queuedRootFollowupLimitation(entry, rootFollowup)
-          const followupDisabledReason = followupLimitation || (rootFollowup.pending ? '请先核对上一条补充的结果。'
-            : !rootFollowup.active ? '当前任务未在运行或正在等待处理，暂时不能立即补充。'
-              : rootFollowup.capability === false ? '当前引擎不支持立即补充，请保留到下一轮发送。' : '')
+          const followupDisabledReason = followupLimitation || (!rootFollowup.active ? '当前任务未在运行或正在等待处理，暂时不能立即补充。' : '')
           const base = entry.envelope.imageEditBase && entry.envelope.attachments.find(file => file.attachmentId === entry.envelope.imageEditBase?.attachmentId)
           return <li key={entry.id} className="work-next-turn__item">
             <div className="work-next-turn__row"><span className="work-next-turn__number">{canEdit ? index + 1 : '•'}</span><div className="work-next-turn__body">
@@ -205,7 +202,7 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
               <IconButton icon="chevron-up" label="上移待发消息" disabled={queue.saving || rootFollowup.busy || index === 0} onClick={() => void run(() => queue.mutate({ kind: 'move', id: entry.id, beforeId: pending[index - 1].id }))} />
               <IconButton icon="chevron-down" label="下移待发消息" disabled={queue.saving || rootFollowup.busy || index === pending.length - 1} onClick={() => void run(() => queue.mutate({ kind: 'move', id: entry.id, beforeId: pending[index + 2]?.id ?? null }))} />
               <IconButton icon="send" label="立即补充这条消息" title={rootFollowup.busy ? '正在补充当前任务…' : followupDisabledReason || '立即补充到当前任务，确认接纳后移出待发队列'}
-                disabled={queue.saving || rootFollowup.busy || Boolean(rootFollowup.pending) || Boolean(followupDisabledReason)}
+                disabled={queue.saving || rootFollowup.busy || Boolean(followupDisabledReason)}
                 onClick={() => { if (entry.phase === 'pending') followup(entry) }} />
               <IconButton icon="pencil" label="编辑待发正文" disabled={queue.saving || rootFollowup.busy} onClick={event => { editTrigger.current = event.currentTarget; if (active) closeEditor(); else { setText(entry.envelope.draft.text); setMentions(entry.envelope.draft.mentions); setEditing(entry.id) } }} />
               <IconButton icon="trash" label="取消这条待发消息" disabled={queue.saving || rootFollowup.busy} onClick={() => void run(() => queue.mutate({ kind: 'remove', id: entry.id, entryRevision: entry.revision, at: Date.now() }))} />

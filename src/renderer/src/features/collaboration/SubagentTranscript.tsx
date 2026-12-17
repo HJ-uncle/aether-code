@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import { getSubagentProtocol, request } from '@renderer/core/engine/client'
+import { acknowledgeSteer } from '@renderer/core/engine/steer-queue'
 import { getSubagentRuns } from '@renderer/core/engine/subagent-store'
 import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
@@ -113,6 +114,15 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
       const next = await loadFullSessionSubagentTranscript({ source, parentSessionId, childSessionId, runId, subagentProtocol }, input => request({ ...input, expectedEngine }), current)
       if (!current()) return
       const messages = reuseSessionSubagentMessages(next.rows, memory.rows, memory.messages)
+      for (const row of next.rows) {
+        if (row.role !== 'user') continue
+        const clientMessageId = typeof row.clientMessageId === 'string' && row.clientMessageId
+          ? row.clientMessageId
+          : typeof row.metadata?.clientMessageId === 'string' && row.metadata.clientMessageId
+            ? row.metadata.clientMessageId
+            : undefined
+        if (clientMessageId) acknowledgeSteer(childSessionId, clientMessageId)
+      }
       memory.rows = next.rows
       memory.messages = messages
       memory.window = next
