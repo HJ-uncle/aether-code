@@ -1,10 +1,14 @@
 export interface RootFollowupMessage {
   messageId: string
+  rootUserMessageId?: string
   rootRunId: string
   turnId: string
 }
 
 interface MessageIdentity {
+  id?: string
+  childSenderId?: string
+  collaborationOrigin?: unknown
   role?: string
   runId?: string
   conversationId?: string
@@ -23,6 +27,17 @@ function identity(value: unknown): value is string {
 export function normalizeRootFollowupMessage(row: { id?: string; role?: string; conversationId?: string; metadata?: unknown }): RootFollowupMessage | undefined {
   if (row.role !== 'user' || !identity(row.id) || !record(row.metadata)) return undefined
   const metadata = row.metadata, delivery = metadata.collaborationDelivery
+  if (metadata.steer === true) {
+    const { rootRunId, turnId, rootUserMessageId, clientMessageId, steerSource, senderParticipantId, recipientParticipantId } = metadata
+    if (delivery !== undefined || !identity(rootRunId) || !identity(turnId) || row.conversationId !== turnId ||
+      !identity(clientMessageId) || !clientMessageId.trim() || metadata.runId !== undefined && metadata.runId !== rootRunId ||
+      rootUserMessageId !== undefined && (!identity(rootUserMessageId) || rootUserMessageId === row.id) ||
+      recipientParticipantId !== undefined && recipientParticipantId !== `root:${rootRunId}`) return undefined
+    const human = (steerSource === undefined || steerSource === 'user') && senderParticipantId === undefined
+    const child = steerSource === 'subagent_send' && identity(senderParticipantId) && /^child:[^\s:]+$/.test(senderParticipantId)
+    if (!human && !child) return undefined
+    return { messageId: clientMessageId, rootRunId, turnId, ...(identity(rootUserMessageId) ? { rootUserMessageId } : {}) }
+  }
   if (!record(delivery) || delivery.version !== 1 || delivery.source !== 'user-controller' ||
     !identity(delivery.messageId) || !identity(delivery.rootRunId) || !identity(delivery.recipientInvocationRunId) ||
     metadata.rootRunId !== delivery.rootRunId || metadata.runId !== undefined && metadata.runId !== delivery.rootRunId ||
@@ -34,6 +49,7 @@ export function normalizeRootFollowupMessage(row: { id?: string; role?: string; 
 export function isRootFollowupFor(message: MessageIdentity, owner: MessageIdentity | undefined): boolean {
   const followup = message.rootFollowup
   return Boolean(message.role === 'user' && followup && owner?.role === 'user' && !owner.rootFollowup &&
+    !owner.childSenderId && !owner.collaborationOrigin && (!followup.rootUserMessageId || owner.id === followup.rootUserMessageId) &&
     message.runId === followup.rootRunId && message.conversationId === followup.turnId &&
     owner.runId === followup.rootRunId && owner.conversationId === followup.turnId)
 }

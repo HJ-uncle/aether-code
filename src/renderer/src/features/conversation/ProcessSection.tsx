@@ -89,12 +89,12 @@ export function ProcessSection({ section, memoryKey, running, showThinking, isLa
         ? `${open ? '收起' : '展开'}阶段过程，正在运行：${runningText}`
         : `${open ? '收起' : '展开'}阶段过程，${section.toolCount} 次工具调用${section.fileChangeCount ? `，${section.fileChangeCount} 条文件变更` : ''}`}
       onClick={() => setOpen(!open)}>
-      <span className="work-process-section__dot" aria-hidden="true" />
+      {sectionRunning ? <span className="work-process-section__dot" aria-hidden="true" /> : null}
       {sectionRunning ? (
         <span className="work-process-section__running" title={runningText}>{runningText}</span>
       ) : (
         <>
-          <span>过程</span>
+          {/* The parent bar already says “过程”; the stage row starts with its counts. */}
           <span className="work-process-section__count">工具调用 {section.toolCount}</span>
           {section.fileChangeCount ? <span className="work-process-section__count">文件变更 {section.fileChangeCount}</span> : null}
           {showThinking && section.thinkingCount ? <span className="work-process-section__count">思考 {section.thinkingCount} 段</span> : null}

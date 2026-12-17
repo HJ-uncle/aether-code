@@ -141,8 +141,9 @@ function UsageBreakdownRow({ item, total, summary }: { item: DisplayUsageRow; to
       {row.subtotal ? null : <span aria-hidden="true" className={`usage-detail__bar usage-detail__bar--${row.group}`} />}
       <span className="usage-detail__label">{displayLabel}</span>
       <span className="usage-detail__metrics">
-        <span className="usage-detail__tokens">{formattedTokens}</span>
+        {/* 百分比胶囊在前、数值靠行尾：两列各自对齐，扫读时先看占比再看绝对量。 */}
         <span className="usage-detail__value usage-detail__percent">{percentage.value}</span>
+        <span className="usage-detail__tokens">{formattedTokens}</span>
       </span>
     </div>
     {tooltip}

@@ -9,11 +9,13 @@ export function summarizeTurnUsage(messages: ChatMessage[], finalAssistant?: Cha
   const assistants = messages.filter(message => message.role === 'assistant')
   if (!assistants.length) return undefined
   const total = sumUsage(messages)
+  const askedAt = messages.find(message => message.role === 'user' && !message.collaborationOrigin && !message.rootFollowup)?.createdAt
+    ?? messages.find(message => message.rootFollowup)?.createdAt ?? assistants[0].createdAt
   if (total.total <= 0 && total.unknownSubagents === 0) {
     return finalAssistant ? {
       tokens: 0,
       summary: total.summary,
-      askedAt: messages.find(message => message.role === 'user')?.createdAt ?? finalAssistant.createdAt,
+      askedAt,
       startedAt: finalAssistant.startedAt ?? finalAssistant.run?.startedAt,
       endedAt: finalAssistant.endedAt ?? finalAssistant.run?.finishedAt,
       model: finalAssistant.modelId ?? finalAssistant.run?.modelId,
@@ -31,7 +33,7 @@ export function summarizeTurnUsage(messages: ChatMessage[], finalAssistant?: Cha
   return {
     tokens: total.total,
     summary: total.summary,
-    askedAt: messages.find(message => message.role === 'user' && !message.collaborationOrigin)?.createdAt ?? assistants[0].createdAt,
+    askedAt,
     // Old archives can retain a single timestamp; that is not a measured duration.
     ...(startedAt !== undefined && (streaming || endedAt !== undefined && endedAt > startedAt) ? { startedAt } : {}),
     ...(endedAt !== undefined && startedAt !== undefined && endedAt > startedAt ? { endedAt } : {}),

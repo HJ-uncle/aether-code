@@ -19,6 +19,20 @@ async function open(page: Page, file = 'index.html'): Promise<void> {
   await expect(page.locator('main h1')).toBeVisible()
 }
 
+test('多模态对话：同轮图片复用与请求预算', async () => {
+  const page = await browser.newPage({ javaScriptEnabled: false })
+  try {
+    await open(page, 'multimedia.html')
+    await expect(page.locator('body')).toContainText('8 张、合计 6 MiB 为目标')
+    await expect(page.locator('body')).toContainText('单次请求图片合计最多 9 MiB')
+    await expect(page.locator('body')).toContainText('同版本、同精度的图片不会重复插入像素')
+    await expect(page.locator('body')).toContainText('历史图最多 4 张、合计 2 MiB')
+    await expect(page.locator('body')).toContainText('默认启用跨轮图片复用')
+    await expect(page.locator('body')).toContainText('压缩上下文时默认保留最多 8 条图片索引')
+    await expect(page.locator('body')).toContainText(/AETHER_IMAGE_CONTEXT_POLICY。未设置或留空时使用 adaptive.*stable.*legacy/)
+  } finally { await page.close() }
+})
+
 test('出图模型委托与参考图编辑：离线参考区分输入框提交、图像来源和用户画布', async () => {
   const page = await browser.newPage({ javaScriptEnabled: false })
   try {

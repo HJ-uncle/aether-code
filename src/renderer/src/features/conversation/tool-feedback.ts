@@ -1,4 +1,5 @@
 import type { ToolActivity } from '@renderer/core/engine/useChat'
+import { toolDenial } from '@renderer/core/engine/tool-feedback'
 import type { RootRun } from '@shared/root-run'
 import type { ChatFileContext } from './shared/chat-link'
 import { isDeferredTool, isNotExecutedTool } from '@renderer/core/engine/subagent-state'
@@ -7,7 +8,7 @@ import { isSessionScratchPath, sessionWorkspacePathKey, validSessionWorkspacePat
 export interface SessionToolFeedback {
   label: string
   detail: string
-  kind: 'check' | 'command' | 'operation' | 'partial-success' | 'empty-directory' | 'missing-directory' | 'deferred' | 'not-executed'
+  kind: 'denied' | 'check' | 'command' | 'operation' | 'partial-success' | 'empty-directory' | 'missing-directory' | 'deferred' | 'not-executed'
   /** 命令已跑完、仅退出码非零：属于正常迭代，过程行不必另外提示。
    * 未启动/超时/被终止等真实异常不带这个标记，仍要显示。 */
   routine?: boolean
@@ -206,6 +207,8 @@ export function sessionToolFeedback(tool: ToolActivity, state = tool.state): Ses
     return { kind: 'not-executed', label: '未执行', detail: reason === 'sibling_rejected' ? '前序确认未通过，这一步未执行'
       : reason === 'user_input_pending' ? '已有新消息，这一步未执行' : '这一步尚未执行' }
   }
+  const denied = state === 'error' && toolDenial(tool)
+  if (denied) return { kind: 'denied', label: '已拒绝', detail: denied.summary, diagnosticOnly: true }
   const listing = directoryListingFeedback(tool, state)
   if (listing) return listing
   const partial = partialBatchFeedback(tool, state)

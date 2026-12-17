@@ -11,8 +11,8 @@ export interface ConversationCatalogEntry<T extends SessionNavigationGroup = Ses
   group?: T
 }
 function primaryUserMessage(messages: readonly ChatMessage[]): ChatMessage | undefined {
-  return messages.find(message => message.role === 'user' && !message.collaborationOrigin) ??
-    messages.find(message => message.role === 'user')
+  return messages.find(message => message.role === 'user' && !message.collaborationOrigin && !message.rootFollowup) ??
+    messages.find(message => message.role === 'user' && !message.collaborationOrigin)
 }
 
 /** The catalog is authoritative even before all bodies are merged into messages. */
@@ -21,7 +21,7 @@ export function sessionConversationCatalog<T extends SessionNavigationGroup>(gro
     const user = primaryUserMessage(group.messages)
     return user ? [[user.id, group] as const] : []
   }))
-  const visibleIndex = index?.filter(turn => turn.origin !== 'peer')
+  const visibleIndex = sessionGroupedDisplayTurns(groups, index)
   const known = new Set(visibleIndex?.map(turn => turn.userMessageId))
   return [
     ...(visibleIndex ?? []).map(turn => ({ id: `message:${turn.userMessageId}`, userMessageId: turn.userMessageId,
@@ -50,13 +50,14 @@ export interface SessionNavigationGroup {
  * only entries whose original human admission is actually loaded, never an orphan row. */
 export function sessionGroupedDisplayTurns(groups: readonly SessionNavigationGroup[], index?: readonly DisplayHistoryTurn[] | null, loaded?: readonly string[]): readonly DisplayHistoryTurn[] | null | undefined {
   if (!index) return index
+  const loadedIds = loaded && new Set(loaded)
   const attached = new Set(groups.flatMap(group => {
-    const admission = group.messages.find(message => message.role === 'user' && !message.collaborationOrigin)
+    const admission = primaryUserMessage(group.messages)
     if (!admission) return []
     return group.messages
       .filter(message =>
         (isRootFollowupFor(message, admission) || (message.role === 'user' && Boolean(message.collaborationOrigin))) &&
-        (!loaded || loaded.includes(message.id))
+        (!loadedIds || loadedIds.has(message.id) || loadedIds.has(admission.id))
       )
       .map(message => message.id)
   }))
@@ -67,7 +68,7 @@ export function sessionGroupedDisplayTurns(groups: readonly SessionNavigationGro
 /** Use the same complete-turn identity as selection and export. */
 export function sessionNavigationTurns(groups: readonly SessionNavigationGroup[], index?: readonly DisplayHistoryTurn[] | null, loadedTurnIds?: readonly string[]): NavTurn[] {
   const loaded = groups.flatMap(group => {
-    const message = group.messages.find(item => item.role === 'user' && !item.collaborationOrigin)
+    const message = primaryUserMessage(group.messages)
     if (!message) return []
     const text = userMessageText(message.content).replace(/\s+/g, ' ').trim()
     return [{ id: group.id, message, preview: text.slice(0, 60) || message.attachments?.[0]?.name || '附件消息' }]

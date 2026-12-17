@@ -1589,6 +1589,13 @@
   background: var(--bg-hover);
 }
 .work-message__peer-meta { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--fg-muted); font-size: 12px; }
+.work-message__peer-meta button {
+  min-width: 0; max-width: 65%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  background: none; border: 0; padding: 4px 0; font: inherit; color: var(--accent); cursor: pointer;
+}
+.work-message__peer-meta button:last-child { flex-shrink: 0; }
+.work-message__peer-meta button:hover { text-decoration: underline; }
+.work-message__peer-meta button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .work-message__peer-body { color: var(--fg); font-size: 13px; overflow-wrap: anywhere; }
 .work-message__user {
   display: flex;
@@ -1692,7 +1699,26 @@
   color: var(--fg-muted);
   font-size: 12px;
 }
-.work-view .work-run-stop { min-width: 60px; min-height: 26px; padding: 2px 8px; flex-shrink: 0; font-size: 12px; white-space: nowrap; }
+.work-run-status .work-run-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.work-run-stop:enabled:hover {
+  color: var(--danger-fg);
+  background: color-mix(in srgb, var(--danger) 11%, transparent);
+}
+.work-run-stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.work-run-stop:disabled { cursor: default; opacity: .6; }
 
 /* Unified docked run status tray inside the composer shell (and standalone above archived notices). */
 :root .work-run-status-tray[data-motion-state] {
@@ -1811,7 +1837,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  min-width: 0;
 }
 .work-run-status__pager {
   display: inline-flex;
@@ -1942,11 +1968,7 @@
   background: var(--bg-hover);
   color: var(--fg-strong);
 }
-.work-run-status-tray--pending .work-run-stop {
-  flex: 0 0 82px;
-  width: 82px;
-  min-width: 82px;
-}
+.work-run-status__elapsed + .work-run-stop { margin-left: 2px; }
 .work-run-status__elapsed {
   color: var(--fg-faint);
   white-space: nowrap;
@@ -2458,12 +2480,28 @@ body[data-resizing="col"] webview {
   padding: 20px;
 }
 .work-sources h3 {
+  /* 窄栏下标题保持单行，不逐字竖排；超出部分裁剪。 */
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
   font-size: 12px;
   font-weight: 500;
   margin-bottom: 12px;
 }
 .work-sources h3 > span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
   color: var(--fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
   margin-left: 8px;
 }
 .work-source-row {
@@ -2526,14 +2564,19 @@ body[data-resizing="col"] webview {
   overflow: auto;
 }
 .work-sources__list .work-source-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 4px 8px;
   border-bottom: none;
   border-radius: var(--radius-lg);
 }
-.work-sources__list .work-source-row:hover {
+.work-sources__list .work-source-row + .work-source-row {
+  margin-top: 2px;
+}
+.work-sources__list .work-source-row:hover,
+.work-sources__list .work-source-row:focus-within {
   background: var(--bg-hover);
 }
 .work-sources__list .work-source-row.is-selected {
@@ -2546,7 +2589,7 @@ body[data-resizing="col"] webview {
   gap: 10px;
   min-width: 0;
   flex: 1;
-  padding: 4px 0;
+  padding: 2px 0;
   border: none;
   background: transparent;
   color: inherit;
@@ -2556,8 +2599,8 @@ body[data-resizing="col"] webview {
 }
 .work-source-row__thumb {
   flex-shrink: 0;
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   object-fit: cover;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
@@ -2574,7 +2617,7 @@ body[data-resizing="col"] webview {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 .work-source-row__info strong {
   overflow: hidden;
@@ -2582,10 +2625,16 @@ body[data-resizing="col"] webview {
   white-space: nowrap;
 }
 .work-source-row__actions {
+  /* 悬浮在行尾而不是常驻占宽：窄列表里长文件名平时能用满整行。
+   * 悬停时由 __main 让出右侧空间，按钮不压字，也不依赖底色假设。
+   * 鼠标场景下点击必先悬停显形，故保持可命中；仅触屏态禁用隐形点击。 */
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  flex-shrink: 0;
   opacity: 0;
   transition: opacity 0.12s ease;
 }
@@ -2593,9 +2642,23 @@ body[data-resizing="col"] webview {
 .work-source-row__actions:focus-within {
   opacity: 1;
 }
-/* 窄栏时操作按钮常显（触摸板/键盘可达） */
+.work-source-row:hover .work-source-row__main,
+.work-source-row:focus-within .work-source-row__main {
+  padding-right: 92px;
+}
+/* 触摸/窄栏没有 hover：选中行常显操作，键盘 Tab 仍靠 focus-within 显形 */
 @container (max-width: 560px) {
-  .work-source-row__actions { opacity: 1; }
+  .work-source-row.is-selected .work-source-row__actions { opacity: 1; pointer-events: auto; }
+  .work-source-row.is-selected .work-source-row__main { padding-right: 92px; }
+}
+@media (hover: none) {
+  .work-source-row__actions { pointer-events: none; }
+  .work-source-row.is-selected .work-source-row__actions { opacity: 1; pointer-events: auto; }
+  .work-source-row.is-selected .work-source-row__main { padding-right: 92px; }
+}
+.work-source-row__remove.is-confirming {
+  color: var(--danger-fg);
+  background: var(--danger-soft);
 }
 .work-sources__preview {
   flex: 1 1 0;

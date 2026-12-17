@@ -82,7 +82,7 @@ const commandScript = 'const reports = [];\n' + Array.from({ length: 60 }, (_, i
   '\nconsole.log(JSON.stringify({ reports, note: "原样保留分号 ; 和空格" }));\n// COMMAND_ARGV_END_完整脚本末尾'
 const commandArgvArgs = { command: 'node', args: ['-e', commandScript], cwd: 'mcp-test-server', timeoutMs: 120000,
   options: { keepOriginal: true, limits: { retries: 0, label: null }, destinations: ['第一处', '第二处'] } }
-type Scenario = 'create' | 'update' | 'delete' | 'command' | 'command-argv' | 'source-change' | 'source-change-wait' | 'questions' | 'single-question' | 'long-multi-question' | 'multi-pending' | 'plugin-create' | 'plugin-update' | 'plugin-compact-update' | 'plugin-delete' | 'knowledge-create' | 'knowledge-import' | 'skill-create' | 'cron-create' | 'mcp-create'
+type Scenario = 'approval-replay' | 'create' | 'update' | 'delete' | 'command' | 'command-argv' | 'source-change' | 'source-change-wait' | 'questions' | 'single-question' | 'long-multi-question' | 'multi-pending' | 'plugin-create' | 'plugin-update' | 'plugin-compact-update' | 'plugin-delete' | 'knowledge-create' | 'knowledge-import' | 'skill-create' | 'cron-create' | 'mcp-create'
 type Decision = 'approved' | 'rejected'
 const errors: string[] = [], forbidden: string[] = [], history: EngineHistoryRow[] = [], projection: ChatSsePayload[] = []
 const chats: Record<string, unknown>[] = [], decisions: Array<{ sessionId: string; runId: string; toolResponse: Record<string, unknown> }> = []
@@ -206,6 +206,10 @@ function publish(payload: ChatSsePayload): void {
   activeStream.write(`id: ${current.runId}:${projection.length}\ndata: ${JSON.stringify(payload)}\n\n`)
 }
 function pendingListFor(kind: Scenario, sequence: number): RootPending[] {
+  if (kind === 'approval-replay') {
+    const first = pendingFor('command', sequence)
+    return [first, { ...first }, { ...first, requestId: `${first.requestId}-next` }]
+  }
   if (kind === 'multi-pending') {
     const first: RootPending = {
       requestId: `permission-request-${sequence}-1`,
@@ -248,6 +252,7 @@ function requestPermission(): void {
     }
   }
   publish({ run: updateRun({ status: 'waiting', pending: items }) })
+  if (scenario === 'approval-replay') publish({ run: current })
   activeStream!.end('data: [DONE]\n\n'); activeStream = undefined
 }
 function finishDecision(requestId: string, output: string): void {
@@ -257,6 +262,9 @@ function finishDecision(requestId: string, output: string): void {
   const stillWaiting = nextPending.some(item => item.status === 'pending')
   if (stillWaiting) {
     publish({ run: updateRun({ status: 'waiting', pending: nextPending }) })
+    if (scenario === 'approval-replay') {
+      publish({ run: { ...updateRun({ status: 'waiting' }), pending: [answeredItem, ...nextPending.filter(item => item.status === 'pending')] } })
+    }
     activeStream.end('data: [DONE]\n\n'); activeStream = undefined
     return
   }
@@ -302,6 +310,9 @@ const server = createServer((request, response) => { void (async () => {
       if (!current || current.status !== 'waiting' || !expectedDecision || input.sessionId !== current.sessionId || input.runId !== current.runId ||
         !pending || result.runId !== current.runId || result.toolCallId !== pending.toolCallId ||
         result.name !== pending.toolName || result.output !== expectedDecision) throw new Error(`Unexpected permission response: ${JSON.stringify(input)}`)
+      if (scenario === 'approval-replay' && chats.filter(item => record(item.toolResponse)).length === 1) {
+        response.writeHead(503).end(JSON.stringify({ code: 503, message: '暂时不可用', data: null })); return
+      }
       decisions.push({ sessionId: current.sessionId, runId: current.runId, toolResponse: result }); audit.push('decision')
       response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }); activeStream = response
       finishDecision(pending.requestId, expectedDecision); expectedDecision = null; return
@@ -751,7 +762,8 @@ test('完全访问写入失败保留原审批，不放行；明确重试成功�
   allowFullAccess = true; expectedDecision = 'approved'; failNextSecurityWrite = true
   const fullAccess = await fullAccessButton()
   await fullAccess.click()
-  await expect(card().getByRole('alert')).toContainText('切换完全访问失败，尚未提交放行')
+  // A recoverable mutation uses IssueNotice's polite status, not a critical alert.
+  await expect(card().getByRole('status')).toContainText('切换完全访问失败，尚未提交放行')
   await expect(fullAccess).toBeEnabled()
   expect(securityWrites).toEqual([{ sessionId, mode: 'full-access' }])
   expect(securityModes.get(sessionId) ?? 'safe').toBe('safe')
@@ -1364,6 +1376,31 @@ test('Work：命令程序与每个启动参数分开呈现，完整脚本和嵌�
     expect(decisions[0].toolResponse.name).toBe('execute_cmd'); expect(audit).toEqual(['decision'])
 })
 
+test('审批重放不重复展示，连点只提交一次，失败后可重试，同一工具的另一请求独立处理', async () => {
+  const first = await start('approval-replay')
+  const pager = footerDock().getByRole('group', { name: '切换待处理请求', exact: true })
+  await expect(pager.getByRole('button')).toHaveCount(2)
+  const button = card().getByRole('button', { name: '允许执行', exact: true })
+  const attempts = (): number => chats.filter(item => record(item.toolResponse)).length
+  expectedDecision = 'approved'
+  await button.evaluate(element => { (element as HTMLButtonElement).click(); (element as HTMLButtonElement).click() })
+  await expect.poll(attempts).toBe(1)
+  await expect(button).toBeEnabled()
+  expect(decisions).toEqual([])
+  await button.click()
+  await expect(pager).toHaveCount(0)
+  await expect(card()).toHaveCount(1)
+  await expect(button).toBeEnabled()
+  expect(attempts()).toBe(2)
+  expect(decisions[0].toolResponse).toMatchObject({ requestId: first.requestId, output: 'approved' })
+  expectedDecision = 'rejected'
+  await card().getByRole('button', { name: '拒绝', exact: true }).click()
+  await expect(conversation()).toContainText('PERMISSION_FINISHED_')
+  await expect(card()).toHaveCount(0)
+  expect(attempts()).toBe(3)
+  expect(decisions[1].toolResponse).toMatchObject({ requestId: `${first.requestId}-next`, output: 'rejected' })
+})
+
 test('多项待处理请求使用分段胶囊分页器切换，且多题提问与授权各自独立提交', async () => {
   await start('multi-pending', 'light', 1440)
   const pager = footerDock().getByRole('group', { name: '切换待处理请求', exact: true })
@@ -1375,8 +1412,12 @@ test('多项待处理请求使用分段胶囊分页器切换，且多题提问�
   const stop = footerDock().getByRole('button', { name: '停止任务', exact: true })
   const expectAlignedAction = async (action: import('@playwright/test').Locator): Promise<void> => {
     const [actionBounds, stopBounds] = await Promise.all([action.boundingBox(), stop.boundingBox()])
-    expect(Math.abs(actionBounds!.width - stopBounds!.width)).toBeLessThanOrEqual(1)
-    expect(Math.abs(actionBounds!.x + actionBounds!.width - stopBounds!.x - stopBounds!.width)).toBeLessThanOrEqual(1)
+    expect(actionBounds!.width).toBeCloseTo(82, 0)
+    expect(stopBounds).toMatchObject({ width: 26, height: 26 })
+    await expect(stop.locator('svg circle')).toHaveCount(1)
+    const elapsed = await footerDock().locator('.work-run-status__elapsed').boundingBox()
+    expect(stopBounds!.x - elapsed!.x - elapsed!.width).toBeCloseTo(8, 0)
+    expect(Math.abs(stopBounds!.y + 13 - elapsed!.y - elapsed!.height / 2)).toBeLessThanOrEqual(1)
   }
   await expectAlignedAction(card().getByRole('button', { name: '允许执行', exact: true }))
   const stopAlignment = await stop.evaluate(element => {

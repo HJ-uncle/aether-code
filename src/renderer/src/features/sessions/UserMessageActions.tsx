@@ -19,7 +19,7 @@ const confirmations = {
   retry: { title: '重新发起', body: '将删除这条消息及之后的对话，并重新发送原指令和附件。已生成的文件保持原样。', confirmText: '重新发起' },
   edit: { title: '从此处重新编辑', body: '将删除这条消息及之后的对话，并将原指令和附件放回输入框。已有草稿保留，文件保持原样，不会自动发送。', confirmText: '重新编辑' },
   revert: { title: '回退文件', body: '将回退这条消息及之后的 AI 文件改动（含已保留的修改）。仅全部文件安全回退后删除对应对话，并恢复原指令。遇到版本冲突或缺少快照时保留历史并报告。', confirmText: '回退文件' },
-  delete: { title: '删除本轮', body: '删除这条用户消息和本轮 AI 回复？后续轮次和已生成的文件会保留。', confirmText: '删除' }
+  delete: { title: '删除本轮', body: '删除本轮问题、补充要求、执行过程、协作记录和 AI 回复？后续轮次和已生成的文件会保留。', confirmText: '删除' }
 }
 
 type MessageActionProps = {
@@ -51,7 +51,6 @@ function useMessageAction({ taskId, messageId, canMutate, busy, onAction }: Mess
       if (source !== getEngineSource() || revision !== viewRevision.current) return
       if (await onAction(taskId, messageId, action)) {
         if (action === 'add') toast.success('已添加到对话')
-        else if (action === 'delete') toast.success('已删除本轮对话')
         else if (action === 'edit') toast.success('已恢复原指令，可以继续编辑')
         else if (action === 'revert') toast.success('文件已回退，原指令已恢复')
       }

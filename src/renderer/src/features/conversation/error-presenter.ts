@@ -1,4 +1,5 @@
 import { sanitizeDiagnostic } from '../../core/errors/issue-diagnostics'
+import { denialSummary } from '../../core/engine/tool-feedback'
 import type { RootRun } from '@shared/root-run'
 
 export type SessionErrorContext = Pick<RootRun, 'status' | 'runId' | 'error' | 'stopReason'>
@@ -142,15 +143,17 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
   const stopReason = textField(state?.stopReason)
   const issue = modelResponseIssue(raw, state)
   const original = typeof context?.error === 'string' ? context.error : context?.error?.message
+  const denied = (!state || status === 'blocked' || status === 'failed') && (!stopReason || stopReason === 'permission')
+    ? denialSummary(code, original ?? (state ? humanSummary(raw) ?? '' : raw)) : undefined
   const refusal = (!state || status === 'failed') && (!stopReason || stopReason === 'provider_error')
     ? inspectionNotice(original ?? raw, code) ?? inspectionNotice(raw, code) : undefined
-  const reason = refusal?.summary ?? (issue === 'output-limit' ? '模型本轮输出达到上限，已保留现有内容。可调整思考或输出设置后重试。'
+  const reason = denied ?? refusal?.summary ?? (issue === 'output-limit' ? '模型本轮输出达到上限，已保留现有内容。可调整思考或输出设置后重试。'
     : issue === 'incomplete-response' ? '模型响应提前结束，未返回完整结果。'
       : knownReason(raw, state, original))
   const candidate = humanSummary(raw)
   // Unknown provider text belongs in diagnostics, not in the recovery row.
   const explicit = candidate && /^[\p{Script=Han}\d\s，。、；：！？（）「」“”]+$/u.test(candidate) && /\p{Script=Han}/u.test(candidate) ? candidate : undefined
-  const title = status === 'cancelled' ? '任务已取消' : status === 'blocked' || status === 'waiting' ? '任务需要处理'
+  const title = denied ? '工具调用被拒绝' : status === 'cancelled' ? '任务已取消' : status === 'blocked' || status === 'waiting' ? '任务需要处理'
     : issue === 'output-limit' ? '模型输出达到上限' : issue === 'incomplete-response' ? '模型响应未完成'
       : status === 'interrupted' ? '任务已中断' : status === 'failed' ? '任务执行失败'
         : raw.includes('连接已结束') ? '任务连接已结束' : '任务执行出现问题'
@@ -166,6 +169,6 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
   // user decision. Replaying the original request from an error card would
   // create a second run and can duplicate side effects, so those surfaces only
   // expose diagnostics (the pending card owns its real response action).
-  const retryable = !refusal && status !== 'waiting' && status !== 'blocked'
+  const retryable = !denied && !refusal && status !== 'waiting' && status !== 'blocked'
   return { title, summary, detail: sanitizeDiagnostic(detail), retryable, status, runId, code }
 }

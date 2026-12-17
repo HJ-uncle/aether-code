@@ -41,10 +41,10 @@ export function getPendingSteers(sessionId?: string | null): readonly PendingSte
   return queueBySession.get(sessionId) ?? EMPTY_STEERS
 }
 
-export function acknowledgeSteer(sessionId: string, clientMessageId: string): void {
+export function acknowledgeSteer(sessionId: string, clientMessageId: string, runId?: string): void {
   const existing = queueBySession.get(sessionId)
   if (!existing?.length) return
-  const next = existing.filter(item => item.clientMessageId !== clientMessageId)
+  const next = existing.filter(item => item.clientMessageId !== clientMessageId || (runId && item.runId && item.runId !== runId))
   if (next.length === existing.length) return
   if (next.length === 0) queueBySession.delete(sessionId)
   else queueBySession.set(sessionId, next)

@@ -75,6 +75,8 @@ export function serializeMessages(selected: readonly ChatMessage[]): string {
       const peer = message.collaborationOrigin
       const parts: string[] = [peer
         ? `## ${peer.participantId.startsWith('child:') ? '子代理' : '其他 Agent'} → ${peer.recipientParticipantId?.startsWith('root:') ? '主代理' : 'Agent'}`
+        : message.childSenderId ? '## 子代理 → 主代理'
+        : message.rootFollowup ? '## 用户补充'
         : message.role === 'user' ? '## 用户' : '## Agent']
 
       if (message.thinking) {
@@ -101,7 +103,7 @@ export function serializeMessages(selected: readonly ChatMessage[]): string {
       if (message.content) {
         // User messages may contain protocol/reference blocks that are only
         // useful to the engine; export the readable body instead.
-        parts.push(`\n${message.role === 'user' && !peer ? exportedUserText(message.content) : message.content}`)
+        parts.push(`\n${message.role === 'user' && !peer && !message.childSenderId ? exportedUserText(message.content) : message.content}`)
       }
       if (message.role === 'user' && !peer && message.attachments?.length) {
         parts.push(`\n**附件**\n\n${message.attachments.map(file =>

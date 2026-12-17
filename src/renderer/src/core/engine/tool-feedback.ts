@@ -1,4 +1,5 @@
 import type { ToolActivity } from './useChat'
+import { sanitizeDiagnostic } from '../errors/issue-diagnostics'
 import { commandLogText, isCommandTool, parseCommandReceipts } from '@shared/command-receipt'
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -68,8 +69,36 @@ function outputBlock(text: string): string {
   return `${fence}text\n${text}\n${fence}`
 }
 
+// Match only the complete legacy message, never a quote inside a transcript or command log.
+export function denialSummary(code: string | undefined, message: string): string | undefined {
+  const raw = message.trim()
+  const legacy = raw === 'Tool execution was blocked' || raw === 'TOOL_NOT_ALLOWED'
+  if (code !== 'TOOL_NOT_ALLOWED' && (code || !legacy)) return undefined
+  const reason = sanitizeDiagnostic(raw).split(/\r?\n/, 1)[0]
+  if (!legacy && /\p{Script=Han}/u.test(reason.replaceAll('[已隐藏]', ''))) {
+    return `工具调用被拒绝：${reason.length > 140 ? reason.slice(0, 137) + '…' : reason}`
+  }
+  return '工具调用被拒绝，未执行。请检查工具权限或调整操作。'
+}
+
+export function toolDenial(tool: ToolActivity): { summary: string; diagnostic: string } | undefined {
+  if (tool.state !== 'error' || tool.subagent || tool.subagentRef) return undefined
+  const error = record(tool.metadata?.error)
+  const code = error?.code ?? tool.metadata?.code ?? (tool.error === 'TOOL_NOT_ALLOWED' ? tool.error : undefined)
+  const message = typeof error?.message === 'string' ? error.message : tool.error === 'TOOL_NOT_ALLOWED' ? '' : tool.error
+  const collaboration = tool.name === 'subagent' || tool.name.startsWith('subagent_')
+  const summary = denialSummary(typeof code === 'string' ? code : undefined, message || (collaboration ? '' : tool.result))
+  if (!summary) return undefined
+  // A collaboration receipt may contain a child reply. Only the dispatch error is safe to show.
+  const output = collaboration || message?.endsWith(tool.result) ? '' : tool.result
+  const diagnostic = sanitizeDiagnostic(['错误码：TOOL_NOT_ALLOWED', message, output].filter(Boolean).join('\n'))
+  return { summary, diagnostic }
+}
+
 /** Copy/export must carry diagnostics, not just the machine-readable failure code. */
 export function exportToolDiagnostics(tool: ToolActivity): string {
+  const denied = toolDenial(tool)
+  if (denied) return denied.diagnostic
   const sections: string[] = []
   if (tool.name === 'execute_cmd') {
     const invocation = commandInvocation(tool.args)

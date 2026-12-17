@@ -57,6 +57,7 @@
   <p class="callout__title">即使切到 full-access 也绝对不可绕过的底线</p>
   <ol>
     <li><strong>高危硬删除拦截（最高优先级）</strong>：即便处于 <code>full-access</code> 或已点击同意，系统仍无条件阻断 <code>rm</code>、<code>unlink</code>、<code>rmdir</code>、<code>shred</code>、<code>del</code>、<code>erase</code>、<code>rd</code>、<code>Remove-Item</code>、<code>Remove-ItemProperty</code>、<code>ri</code>、<code>git clean</code> 以及内联脚本中的 <code>fs.rm</code> / <code>os.remove</code> / <code>shutil.rmtree</code> 等永久删除命令；</li>
+    <li><strong>拒绝与待审批不同</strong>：例如删除命令被拒绝时，命令不会执行，模型收到原因后可继续其他已授权工作或说明阻碍。需要审批的操作仍须等待确认；连续失败保护仍生效。</li>
     <li><strong>主动提问仍会暂停</strong>：Agent 调用 <code>ask_user</code> 征询方案决策或补充信息时，会话依然挂起等待回复；</li>
     <li><strong>审计记录与源码保护始终生效</strong>：所有调用判定都会写入审计记录，且外部源码变更保护协议独立运行（见 <a href="config-workspace.html#source-change-protocol">源码变更保护协议</a>）。</li>
   </ol>

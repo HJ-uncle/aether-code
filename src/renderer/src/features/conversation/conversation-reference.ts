@@ -8,6 +8,8 @@ import { applyRootRuns } from '@renderer/core/engine/root-run-state'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { toast } from '@renderer/core/toast'
 import type { ContextMenuItem } from '@renderer/ui/ContextMenu'
+import { sessionConversationGroups } from './conversation-turns'
+import { sessionGroupedDisplayTurns } from './message-nav'
 import { serializeMessages } from './shared/message-export'
 import { userMessageText, type Mention } from './shared/mention-context'
 import { getSessionState, type SessionTask } from '../sessions/state'
@@ -39,11 +41,16 @@ async function displayPage(link: ConversationLink, epoch: number, anchor?: strin
 
 /** References quote visible requests and answers, never tool instructions or reasoning dumps. */
 function referenceTurn(messages: ChatMessage[], sessionId: string): string {
-  const requests = messages.filter(message => message.role === 'user' && !message.collaborationOrigin).map(message => userMessageText(message.content)).filter(Boolean)
+  const requests = messages.flatMap(message => {
+    if (message.role !== 'user' || message.collaborationOrigin || message.childSenderId) return []
+    const text = userMessageText(message.content)
+    return text ? [`${message.rootFollowup ? '用户补充' : '用户'}：${text}`] : []
+  })
   const answer = messages.findLast(message => message.role === 'assistant' && message.status === 'done' && finalAnswerForMessage(message, sessionId) !== false)
   const final = answer ? sessionMessagePresentation(sessionMessageTimeline(answer), undefined, finalAnswerForMessage(answer, sessionId), false)
     .flatMap(segment => segment.kind === 'answer' ? [segment.text] : []).join('\n\n') : ''
-  return [...requests.map(text => `用户：${text}`), ...(final ? [`助手：${final}`] : ['[此轮暂无可引用的最终回复]'])].join('\n\n')
+  if (!requests.length && !final) return ''
+  return [...requests, ...(final ? [`助手：${final}`] : ['[此轮暂无可引用的最终回复]'])].join('\n\n')
 }
 
 async function referenceSnapshot(link: ConversationLink, epoch: number): Promise<ChatRecoverySnapshot> {
@@ -73,17 +80,14 @@ export async function resolveConversationReference(url: string): Promise<{ menti
     const cache = cacheDisplayHistory(link.sessionId, page)
     const current = snapshot.executionRun ?? snapshot.run
     const runs = [...snapshot.runs.filter(run => run.runId !== current?.runId), ...(current ? [current] : [])]
-    turns = page.loadedTurnIds.map(id => referenceTurn(applyRootRuns(cache.bodies.get(id) ?? [], runs), link.sessionId)).filter(Boolean)
-    scope = `最近 ${page.loadedTurnIds.length} 轮，共 ${page.turns.length} 轮${page.completeness === 'sqlite_compacted' ? '；更早记录已压缩' : ''}`
+    const groups = sessionConversationGroups(page.loadedTurnIds.flatMap(id => applyRootRuns(cache.bodies.get(id) ?? [], runs)))
+    turns = groups.map(group => referenceTurn(group.messages, link.sessionId)).filter(Boolean)
+    const total = sessionGroupedDisplayTurns(groups, page.turns)?.length ?? page.turns.length
+    scope = `最近 ${turns.length} 轮，共 ${total} 轮${page.completeness === 'sqlite_compacted' ? '；更早记录已压缩' : ''}`
   } else {
     // Older engines only expose a recovery view. Name its limits explicitly.
     const messages = restoreChatSnapshot(snapshot).messages
-    const groups: ChatMessage[][] = []
-    for (const message of messages) {
-      if (message.role === 'user' && !message.collaborationOrigin) groups.push([])
-      groups.at(-1)?.push(message)
-    }
-    turns = groups.slice(-10).map(group => referenceTurn(group, link.sessionId)).filter(Boolean)
+    turns = sessionConversationGroups(messages).slice(-10).map(group => referenceTurn(group.messages, link.sessionId)).filter(Boolean)
     scope = '旧版引擎的可恢复记录，最多最近 10 轮；可能不包含完整历史'
   }
   if (!turns.length) throw new Error('此会话还没有可引用的对话内容。')

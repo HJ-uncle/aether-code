@@ -66,11 +66,12 @@ export const CompactToolRow = memo(function CompactToolRow({
   const label = toolDisplayName(tool.name)
   const visibleFiles = quiet && readFiles?.length ? readFiles : undefined
   const fileStateLabel = (file: ReadActivityFileSummary): string => file.state === 'error' ? '失败' : file.state === 'cancelled' ? '已取消' : file.state === 'pending' ? '未读取' : ''
-  const summary = collaboration ? (tool.name === 'subagent_wait' || tool.name === 'subagent_cancel' ? subagentWaitSummary(tool.args) : '')
+  const outcome = state === 'error' || (!collaboration && quiet) ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
+  const feedback = collaboration && outcome?.kind !== 'denied' ? null : outcome
+  const summary = feedback?.kind === 'denied' ? '' : collaboration ? (tool.name === 'subagent_wait' || tool.name === 'subagent_cancel' ? subagentWaitSummary(tool.args) : '')
     : visibleFiles ? visibleFiles.map(file => [file.label, file.range, fileStateLabel(file)].filter(Boolean).join(' ')).join(' · ')
     : summaryOverride ?? toolParamSummary(tool.args, tool.name)
   const failure = collaboration ? undefined : toolFailureMessage(tool)
-  const feedback = collaboration ? null : quiet || state === 'error' ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
   const partialSuccess = feedback?.kind === 'partial-success'
   const missingDirectory = feedback?.kind === 'missing-directory'
   // Multi-root lists carry useful per-root sections even when all roots are empty.
@@ -80,7 +81,7 @@ export const CompactToolRow = memo(function CompactToolRow({
   // and long logs must remain readable here without copying them elsewhere.
   const duplicateSessionFailure = Boolean(quiet && failure && feedback?.detail === failure.trim()
     && !/[\r\n]/.test(failure) && result.text.trim() === failure.trim() && !result.images.length && !result.browserSnapshots?.length)
-  const hasDetail = collaboration ? Boolean(tool.result || tool.error || tool.durationMs !== undefined) : Boolean(result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter)
+  const hasDetail = collaboration ? Boolean(feedback || tool.result || tool.error || tool.durationMs !== undefined) : Boolean(result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter)
   const pathArg = collaboration ? undefined : toolPathArg(tool.args)
   // Routine Work targets describe an operation; only explicit change receipts
   // navigate to its artifacts. Code retains its editor and remote policy.
@@ -88,7 +89,7 @@ export const CompactToolRow = memo(function CompactToolRow({
   const statusLabel = feedback?.label ?? toolStatusLabel(quiet && state !== tool.state ? { ...tool, state } : tool)
   const visibleReadRange = quiet && state === 'done' && !visibleFiles ? readRange : undefined
   const { triggerProps, tooltip } = useHoverDetail({
-    enabled: !collaboration && quiet && Boolean(visibleFiles || summaryDetail || summary), label, preferredSide: 'above',
+    enabled: feedback?.kind !== 'denied' && !collaboration && quiet && Boolean(visibleFiles || summaryDetail || summary), label, preferredSide: 'above',
     content: <>
       <div className="logline-hover__heading"><strong>{label}</strong>{visibleFiles ? <span>{visibleFiles.length} 个文件</span> : null}</div>
       {visibleFiles ? <ul className="logline-hover__files">{visibleFiles.map((file, index) => <li key={`${index}:${file.path}`}>
@@ -155,7 +156,7 @@ export const CompactToolRow = memo(function CompactToolRow({
         {hasDetail ? <Icon name={quiet ? 'chevron-right' : 'chevron'} size={quiet ? 12 : 16} className="logline__chevron" /> : null}
       </button>
       {tooltip}
-      {open && hasDetail && collaboration ? (
+      {open && hasDetail && collaboration && !feedback ? (
         <div id={detailId} className="logline__detail">
           {label} · {statusLabel}{typeof tool.durationMs === 'number' ? ` · 用时 ${tool.durationMs} ms` : ''}
           <p>具体过程请在子代理对话中查看。</p>

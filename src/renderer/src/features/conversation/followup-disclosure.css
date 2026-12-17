@@ -1,0 +1,22 @@
+.work-message__peer-toggle,
+.work-message__followups-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding: var(--space-1) 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.work-message__followups-toggle { margin-left: auto; }
+:is(.work-message__peer-toggle, .work-message__followups-toggle):hover { color: var(--fg); }
+:is(.work-message__peer-toggle, .work-message__followups-toggle):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.work-message__peers:not(:empty) { margin-top: var(--space-2); }

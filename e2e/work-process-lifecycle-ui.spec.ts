@@ -17,6 +17,9 @@ const token = 'process-lifecycle-token', modelId = 'process-lifecycle-model', wo
 const prompts = ['核对过程完成后的折叠', '核对失败工具和旧轮次', '核对离开任务期间完成', '核对离页取消活动定位']
 const errors: string[] = [], chats: Record<string, unknown>[] = [], history: EngineHistoryRow[] = []
 const truncateCalls: Array<{ sessionId: string; messageId: string; removedIds: string[] }> = [], fileReverts: string[] = []
+const deleteCalls: Array<{ sessionId: string; turnId: string; at: number }> = []
+let rejectDelete = false
+let emptySession: { sessionId: string; title: string; lastAt: number; messageCount: number } | undefined
 const originalAttachment = { name: 'lifecycle-original.txt', type: 'text/plain', size: 24 }
 const roots: RootRun[] = [], projection: ChatSsePayload[] = [], events: Array<{ runId: string; payload: ChatSsePayload }> = []
 const admissions = new Map<string, { admission: Record<string, unknown>; run: RootRun }>()
@@ -112,6 +115,19 @@ const server = createServer((request, response) => { void (async () => {
   if (path.includes('/revert')) {
     fileReverts.push(`${request.method} ${path}`)
     throw new Error('Regeneration must not request any file rollback')
+  }
+  if (path.startsWith('/api/v1/conversation/turns/') && request.method === 'DELETE') {
+    const turnId = decodeURIComponent(path.slice('/api/v1/conversation/turns/'.length))
+    deleteCalls.push({ sessionId, turnId, at: Date.now() })
+    if (!current || current.sessionId !== sessionId || current.turnId !== turnId || current.status !== 'succeeded' || roots.length !== 1)
+      throw new Error('Expected deletion of the only completed turn in the active session')
+    if (rejectDelete) {
+      response.writeHead(409).end(JSON.stringify({ code: 409, message: 'LIFECYCLE_DELETE_REJECTED' })); return
+    }
+    emptySession = { sessionId, title: history[0].content, lastAt: current.updatedAt, messageCount: 0 }
+    history.length = roots.length = projection.length = 0
+    current = undefined; mutationRevision++
+    response.end(envelope({ success: true })); return
   }
   if (path === '/api/v1/conversation/truncate' && request.method === 'POST') {
     if (!current || current.sessionId !== input.sessionId || ['running', 'waiting'].includes(current.status)) throw new Error('Invalid truncate ownership or active root')
@@ -232,7 +248,7 @@ const server = createServer((request, response) => { void (async () => {
       lastEventId: matching && projection.length ? `${matching.runId}:${projection.length}` : null }
     : path === '/api/v1/chat/runs' ? { runs: matching ? roots : [] }
     : path === '/api/v1/conversation/history' ? rows
-    : path === '/api/v1/conversation/sessions' ? current ? [{ sessionId: current.sessionId, title: prompts[0], lastAt: current.updatedAt, messageCount: history.length }] : []
+    : path === '/api/v1/conversation/sessions' ? current ? [{ sessionId: current.sessionId, title: history[0].content, lastAt: current.updatedAt, messageCount: history.length }] : emptySession ? [emptySession] : []
     : path === '/api/v1/subagent/runs' ? { schemaVersion: 2, runs: [], listComplete: true, hasMore: false, revision: 'empty' }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
     : path === '/api/v1/collaboration/capabilities' ? { protocolVersion: 1, userControllerMutation: false, rootUserControllerMutation: false }
@@ -453,7 +469,7 @@ test.afterEach(async ({}, info) => {
     await page.screenshot({ path }); await info.attach('过程状态失败窗口', { path, contentType: 'image/png' })
   }
   const path = info.outputPath('work-process-receipts.json')
-  writeFileSync(path, JSON.stringify({ chats, roots, events, truncateCalls, fileReverts, footerGeometry, thinkingPreferences, errors }, null, 2))
+  writeFileSync(path, JSON.stringify({ chats, roots, events, truncateCalls, deleteCalls, fileReverts, footerGeometry, thinkingPreferences, errors }, null, 2))
   await info.attach('轮次状态与真实传输记录', { path, contentType: 'application/json' })
   expect(errors).toEqual([])
 })
@@ -751,5 +767,76 @@ test('Work process folds on completion while conversation thinking visibility su
     expect(truncateCalls).toHaveLength(1); expect(chats).toHaveLength(7)
     expect(fileReverts).toEqual([])
     expect(roots.map(run => run.status)).toEqual(['succeeded', 'succeeded', 'succeeded'])
+  })
+})
+
+test('Work last turn deletion stays empty until undo or failed commit', async () => {
+  await work().getByRole('button', { name: '新任务', exact: true }).click()
+  // The mock serves a single session. Start fresh even when the lifecycle test ran first.
+  history.length = roots.length = projection.length = 0
+  current = undefined
+  const prompt = '核对删除唯一一轮对话'
+  await work().getByRole('textbox', { name: '任务目标', exact: true }).fill(prompt)
+  await work().getByRole('button', { name: '开始任务', exact: true }).click()
+  const turns = conversation().locator('.work-conversation-turn')
+  await expect(turns.locator('.work-message__process-toggle')).toBeVisible()
+  finishTool(true); complete()
+  const { sessionId, turnId, seq } = roots[0]
+  const user = turns.locator('.work-message--user').filter({ hasText: prompt })
+  const reply = turns.getByText(finalText(seq), { exact: true })
+  const welcome = conversation().getByRole('heading', { name: '一起完成这项工作', exact: true })
+  const undo = page.getByRole('button', { name: '撤销', exact: true })
+  const expectRestored = async (): Promise<void> => {
+    await expect(user).toBeVisible()
+    await expect(reply).toBeVisible()
+    await expect(turns).toHaveCount(1)
+    await expect(welcome).toHaveCount(0)
+  }
+  const remove = async (): Promise<number> => {
+    await user.hover()
+    await user.getByRole('button', { name: '删除本轮', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '删除本轮', exact: true })
+    const start = Date.now()
+    await dialog.getByRole('button', { name: '删除', exact: true }).click()
+    await expect(welcome).toBeVisible({ timeout: 1000 })
+    await expect(turns).toHaveCount(0, { timeout: 1000 })
+    await expect(undo).toBeVisible({ timeout: 1000 })
+    return start
+  }
+  await expectRestored()
+  await test.step('undo near the deadline while the engine still serves the original history', async () => {
+    await remove()
+    // Detect even a transient reappearance, not just the state at the end of the wait.
+    await expect(turns.first().waitFor({ state: 'attached', timeout: 3800 })).rejects.toMatchObject({ name: 'TimeoutError' })
+    expect(history.some(row => row.conversationId === turnId)).toBe(true)
+    await expect(welcome).toBeVisible()
+    await undo.click()
+    await expectRestored()
+    await expect(undo).toHaveCount(0)
+    expect(deleteCalls).toHaveLength(0)
+  })
+  await test.step('failed five-second commit restores the prompt and answer with a notice', async () => {
+    rejectDelete = true
+    const start = await remove()
+    await expect.poll(() => deleteCalls.length, { timeout: 8000 }).toBe(1)
+    expect(deleteCalls[0]).toMatchObject({ sessionId, turnId })
+    expect(deleteCalls[0].at - start).toBeGreaterThanOrEqual(4900)
+    await expect(page.getByText(/删除失败.*已恢复本轮对话/)).toBeVisible()
+    await expectRestored()
+  })
+  await test.step('successful commit leaves an empty conversation after reopening', async () => {
+    rejectDelete = false
+    await remove()
+    await expect.poll(() => deleteCalls.length, { timeout: 8000 }).toBe(2)
+    expect(deleteCalls[1]).toMatchObject({ sessionId, turnId })
+    expect(history).toHaveLength(0)
+    await expect(undo).toHaveCount(0)
+    await expect(welcome).toBeVisible()
+    await page.locator('.work-navigation__item').filter({ hasText: '项目' }).click()
+    await expect(conversation()).toHaveCount(0)
+    await work().locator('.work-sidebar__task').filter({ hasText: prompt }).click()
+    await expect(welcome).toBeVisible()
+    await expect(turns).toHaveCount(0)
+    expect(deleteCalls).toHaveLength(2)
   })
 })

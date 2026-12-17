@@ -926,21 +926,21 @@ function SourceRow({
         </span>
       </button>
       <span className="work-source-row__actions">
-        <button
-          type="button"
-          className="work-quiet-button"
+        <IconButton
+          icon="plus"
+          label="添加到对话"
           title="把该附件引用进当前对话草稿"
+          size={14}
           onClick={() => {
             controller.addSourceReference(source)
             toast.success('已添加到对话草稿')
           }}
-        >
-          添加到对话
-        </button>
+        />
         {!controller.remote && <IconButton icon="folder-outline" label="在文件夹中显示" size={14} onClick={() => void reveal()} />}
         <IconButton
           icon={confirming ? 'warning' : 'delete-outline'}
           label={confirming ? `确认移除 ${source.name}` : `从任务附件移除 ${source.name}`}
+          className={confirming ? 'work-source-row__remove is-confirming' : undefined}
           size={14}
           onClick={() => (confirming ? remove() : setConfirming(true))}
         />

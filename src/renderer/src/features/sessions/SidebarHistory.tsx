@@ -206,6 +206,14 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
     [key]: Math.min(total, (previous[key] ?? PAGE_SIZE) + PAGE_SIZE)
   }))
 
+  // 收起多显示的会话：恢复默认条数。选中会话在后面的页时，上方 effect 会自动扩到能看见它。
+  const hideMoreProjectTasks = (key: string): void => setProjectLimits(previous => {
+    if (!(key in previous)) return previous
+    const next = { ...previous }
+    delete next[key]
+    return next
+  })
+
   const createTask = (workspacePath: string | null): void => {
     void Promise.resolve(onCreateTask(workspacePath)).catch(error => toast.error(error instanceof Error ? error.message : '无法新建会话，请重试。'))
   }
@@ -272,7 +280,8 @@ export function SidebarHistory({ tasks, controller, selectedTaskId, visible, onO
           onSelect: () => { void toggleProjectArchive(group) } }
       ]),
       { id: 'collapse', label: collapsed ? '展开项目' : '收起项目', icon: <Icon name={collapsed ? 'chevron-down' : 'chevron-up'} size={14} />, separatorBefore: true, onSelect: () => toggleProject(viewKey) },
-      ...(hasMore ? [{ id: 'more', label: '显示更多会话', hint: '每次 ' + PAGE_SIZE + ' 条', onSelect: () => { showMoreProjectTasks(viewKey, group.tasks.length); setCollapsedProjects(previous => { const next = new Set(previous); next.delete(viewKey); return next }) } }] : [])
+      ...(hasMore ? [{ id: 'more', label: '显示更多会话', hint: '每次 ' + PAGE_SIZE + ' 条', onSelect: () => { showMoreProjectTasks(viewKey, group.tasks.length); setCollapsedProjects(previous => { const next = new Set(previous); next.delete(viewKey); return next }) } }] : []),
+      ...((projectLimits[viewKey] ?? PAGE_SIZE) > PAGE_SIZE ? [{ id: 'less', label: '隐藏更多会话', hint: '保留前 ' + PAGE_SIZE + ' 条', onSelect: () => hideMoreProjectTasks(viewKey) }] : [])
     ]
   }
 

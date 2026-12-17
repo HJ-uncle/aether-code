@@ -22,8 +22,8 @@ export function projectRootFollowupDisplay(input: {
   let latestRunId = ''
   let latestTurnId: string | undefined
   for (const message of input.messages) {
-    if (message.role === 'user' && message.clientMessageId) {
-      deliveredClientIds.add(message.clientMessageId)
+    if (message.role === 'user' && !message.childSenderId && !message.collaborationOrigin && message.clientMessageId) {
+      deliveredClientIds.add(JSON.stringify([message.runId ?? message.run?.runId, message.clientMessageId]))
     }
     if (message.run?.sessionId === input.sessionId) {
       latestRunId = message.run.runId
@@ -37,8 +37,9 @@ export function projectRootFollowupDisplay(input: {
   const result: RootFollowupDisplay[] = []
   for (const item of input.pending) {
     if (item.sessionId !== input.sessionId) continue
-    if (deliveredClientIds.has(item.clientMessageId)) continue
     const rootRunId = item.runId || latestRunId
+    if (deliveredClientIds.has(JSON.stringify([rootRunId, item.clientMessageId])) ||
+      deliveredClientIds.has(JSON.stringify([undefined, item.clientMessageId]))) continue
     result.push({
       requestKey: item.clientMessageId,
       rootRunId,

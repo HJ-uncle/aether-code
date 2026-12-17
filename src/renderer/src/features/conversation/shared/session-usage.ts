@@ -68,7 +68,7 @@ export function createSessionUsageAnchor(
 
 /** The authority already contains the anchor's visible calls; only later observed growth can be added. */
 export function sessionUsageTotal(messages: ChatMessage[], anchor?: SessionUsageAnchor | null): UsageTotal {
-  if (!anchor) return { ...sumUsage(messages), rounds: loadedRounds(messages) }
+  if (!anchor) return sumUsage(messages)
   const visible = sumUsage(messages)
   const currentParent = visibleParentUsage(messages)
   const parentUsage = anchor.parent ? { ...anchor.parent } : currentParent
@@ -152,7 +152,7 @@ export function sessionUsageTotal(messages: ChatMessage[], anchor?: SessionUsage
     unknownSubagents: children.unknown,
     input: parent.input,
     output: parent.output,
-    rounds: loadedRounds(messages),
+    rounds: visible.rounds,
     summary,
     ...(startedAt !== undefined ? { startedAt } : {}),
     ...(endedAt !== undefined ? { endedAt } : {})
@@ -241,11 +241,6 @@ function childGrowth(messages: ChatMessage[], baseline: ReadonlyMap<string, Chil
     unknown += Number(observed.unknown) - Number(previous?.unknown ?? false)
   }
   return { totalTokens, count, unknown }
-}
-
-/** Loaded turns follow user boundaries, rather than counting each ReAct assistant segment. */
-function loadedRounds(messages: ChatMessage[]): number {
-  return messages.reduce((rounds, message) => rounds + Number(message.role === 'user' && !message.collaborationOrigin), 0)
 }
 
 function nonnegative(value: number): number {

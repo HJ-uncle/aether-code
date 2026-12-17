@@ -2749,14 +2749,13 @@
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
   text-decoration: none;
-  text-underline-offset: 0.16em;
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 
+/* 悬停/聚焦只用底色高亮提示可点，不加下划线 */
 .md a:hover,
 .md a:focus-visible {
   background: var(--link-hover-bg);
-  text-decoration: underline;
 }
 
 .md a:active {
@@ -4613,6 +4612,9 @@
 /* inline SVG 会按基线对齐并多出底部空隙，改为块级才能与圆形按钮同心 */
 .attach-chip__remove svg {
   display: block;
+  /* .attach-chip svg 把图标定死为灰色，会压过按钮 hover 的白色；
+     恢复继承，保证红底上的 × 用 --danger-contrast（白色） */
+  color: inherit;
 }
 
 .attach-chip--busy {

@@ -88,7 +88,8 @@
 .work-process-section__toggle[data-running='true'] .work-process-section__dot { background: var(--accent); }
 .work-process-section__running {
   min-width: 0;
-  flex: 1 1 auto;
+  /* Shrink only when the command overflows; the chevron stays beside the text. */
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -111,8 +112,10 @@
   }
 }
 .work-process-section__count { font-variant-numeric: tabular-nums; }
-.work-process-section__count::before { content: '·'; margin-right: 7px; }
-.work-process-section__chevron { flex: 0 0 auto; margin-left: auto; transition: transform var(--motion-exit) var(--motion-ease); }
+.work-process-section__count + .work-process-section__count::before { content: '·'; margin-right: 7px; }
+/* The chevron follows the counts like the top-level process toggle, instead of
+ * floating alone at the far edge of a full-width row. */
+.work-process-section__chevron { flex: 0 0 auto; transition: transform var(--motion-exit) var(--motion-ease); }
 .work-process-section__toggle[aria-expanded='true'] .work-process-section__chevron { transform: rotate(90deg); transition-duration: var(--motion-enter); }
 .work-process-section__viewport {
   min-width: 0;

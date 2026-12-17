@@ -20,7 +20,7 @@ function useSessionRunFeedback(controller: SessionController) {
       ['connecting', 'retrying'].includes(controller.historyRecovery.phase)))
   const message = controller.messages.findLast((item) => item.role === 'assistant')
   const terminal = !controller.launching && message?.run && !['running', 'waiting'].includes(message.run.status)
-  const active = !recovering && !terminal && (controller.pendingInitialStart || controller.launching || controller.streaming || controller.stopping || waiting)
+  const active = !recovering && ((!terminal && (controller.streaming || controller.stopping || waiting)) || canShowRootStop(controller))
   const current = message && (controller.stopping || ['streaming', 'waiting'].includes(message.status)) ? message : null
   const startedAt = current?.run?.startedAt ?? current?.startedAt ?? current?.createdAt
     ?? (controller.launching ? controller.activeTask?.createdAt : undefined)
@@ -96,21 +96,29 @@ function useSessionRunFeedback(controller: SessionController) {
   return { active, waiting, waitingIcon, isSourceWaitOnly, phase, label, namePrefix, elapsed, seconds, running, dependency, sweep }
 }
 
+function canShowRootStop(controller: SessionController): boolean {
+  const terminal = controller.currentRun && !['running', 'waiting'].includes(controller.currentRun.status)
+  return Boolean(controller.pendingInitialStart || controller.launching || !terminal &&
+    (controller.streaming || controller.stopping || controller.pending.length > 0 || ['running', 'waiting'].includes(controller.activeTask?.status ?? '')))
+}
+
 /** Root cancellation stays discoverable when the conversation pane is hidden. */
 export function SessionRootStop({ controller, compact = false }: { controller: SessionController; compact?: boolean }): JSX.Element | null {
   const stopping = controller.stopping
-  const terminal = controller.currentRun && !['running', 'waiting'].includes(controller.currentRun.status)
-  const active = controller.pendingInitialStart || controller.launching || !terminal &&
-    (controller.streaming || stopping || controller.pending.length > 0 || ['running', 'waiting'].includes(controller.activeTask?.status ?? ''))
-  if (!active) return null
-  return <button className={compact ? 'work-quiet-button work-run-stop' : 'btn btn--sm'} type="button"
-    aria-label={stopping ? '正在停止任务' : '停止任务'} aria-busy={stopping} title={stopping ? '正在停止任务' : '停止当前任务'}
+  if (!canShowRootStop(controller)) return null
+  return <button className={compact ? 'work-run-stop' : 'btn btn--sm'} type="button"
+    aria-label={stopping ? '正在停止任务' : '停止任务'} aria-busy={stopping} title={stopping ? '正在停止任务' : '停止任务'}
     disabled={!controller.ready || stopping} onClick={() => {
     if (stopping) return
     void controller.stop().catch(reportError)
   }}>
-    {stopping ? <Spinner size={13} /> : <Icon name="stop" size={13} />}
-    {compact ? stopping ? '停止中' : '停止' : stopping ? '正在停止…' : '停止任务'}
+    {stopping ? <Spinner size={13} /> : compact ? (
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+        <circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <rect x="8" y="8" width="8" height="8" rx="1.6" />
+      </svg>
+    ) : <Icon name="stop" size={13} />}
+    {!compact && (stopping ? '正在停止…' : '停止任务')}
   </button>
 }
 
@@ -121,7 +129,6 @@ export function SessionRunStatus({
   docked = false,
   pendingPanel,
   pendingControls,
-  cancellation = true,
   hasPending = false,
   pendingCollapsed = false,
   pendingCount = 0
@@ -131,12 +138,10 @@ export function SessionRunStatus({
   pendingPanel?: JSX.Element | null
   pendingControls?: JSX.Element | null
   hasPending?: boolean
-  cancellation?: boolean
   pendingCollapsed?: boolean
   pendingCount?: number
 }): JSX.Element | null {
   const live = useSessionRunFeedback(controller)
-  // Cancellation remains in the composer, while run feedback stays above the input.
   const dockedPending = docked && hasPending
   const showTray = live.active || dockedPending
   const presence = useMotionPresence(showTray)
@@ -184,7 +189,7 @@ export function SessionRunStatus({
           {elapsed}
         </span>
       ) : null}
-      {cancellation ? <SessionRootStop controller={controller} compact /> : null}
+      <SessionRootStop controller={controller} compact />
     </>
   )
   const stageTitle = dependency?.detail ?? (!runningTool ? detail : undefined)

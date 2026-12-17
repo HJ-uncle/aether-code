@@ -1,6 +1,7 @@
 import { memo, useMemo, type JSX } from 'react'
 import type { EngineFileChange } from '@shared/ipc'
 import type { ToolActivity as ToolActivityRecord } from '@renderer/core/engine/useChat'
+import { toolDenial } from '@renderer/core/engine/tool-feedback'
 import { getEngineSource } from '@renderer/core/engine/source'
 import type { ChatFileContext } from './shared/chat-link'
 import { CompactToolRow } from './shared/CompactToolRow'
@@ -58,7 +59,7 @@ export const ToolActivity = memo(function ToolActivity({ tool, fileContext, onOp
     </> : isCommandTool(displayListing.name) && !displayListing.commandJob ? <>
       {details}
       {changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}
-    </> : kind === 'subagent' ? <SubagentCard tool={displayListing} fileContext={fileContext} active={active} />
+    </> : kind === 'subagent' && !toolDenial(displayListing) ? <SubagentCard tool={displayListing} fileContext={fileContext} active={active} />
       : kind === 'command' && displayListing.commandJob && !displayListing.commandJob.background ? <><CommandJobCard job={displayListing.commandJob} sessionId={fileContext.sessionId} active={active} readOnly={readOnly} />{changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}</>
         : kind === 'command' && displayListing.commandJob ? <div className="work-tool-activity__service-row" data-service-job-id={displayListing.commandJob.jobId}>{details}</div>
         : kind === 'file-change' && changes.length ? <div data-tool-id={tool.id}>

@@ -67,16 +67,28 @@ const archives = new Map<string, EngineHistoryRow[]>([[childA, archiveA], [child
 const archiveC: EngineHistoryRow[] = Array.from({ length: 220 }, (_, index) => row(childC, `history-${index}`,
   index % 2 ? 'assistant' : 'user', `LIVE_ARCHIVE_${index.toString().padStart(3, '0')}：已完成的正文仍可独立阅读。`, index))
 archives.set(childC, archiveC)
-const parentRows: EngineHistoryRow[] = [
-  { id: parent.userMessageId, role: 'user', content: title, conversationId: parent.turnId, createdAt: now, metadata: { rootRunId: parent.runId } },
-  { id: parent.assistantMessageId, role: 'assistant', content: '子代理的独立对话已准备好。', conversationId: parent.turnId, createdAt: now + 1, metadata: { rootRunId: parent.runId } }
+const turnMetadata = { rootRunId: parent.runId, turnId: parent.turnId }
+const steerMetadata = { ...turnMetadata, rootUserMessageId: parent.userMessageId, steer: true }
+const peerMetadata = { steer: true, steerSource: 'subagent_send', senderParticipantId: `child:${childB}` }
+const requestRow: EngineHistoryRow = { id: parent.userMessageId, role: 'user', content: title, conversationId: parent.turnId, createdAt: now, metadata: turnMetadata }
+const peerRow: EngineHistoryRow = { id: 'full-history-peer', role: 'user', content: '代理 B 已核对独立任务。', conversationId: parent.turnId, createdAt: now + 2, metadata: peerMetadata }
+const replyRow: EngineHistoryRow = { id: parent.assistantMessageId, role: 'assistant', content: '子代理的独立对话已准备好。', conversationId: parent.turnId, createdAt: now + 3, metadata: turnMetadata }
+const parentRows: EngineHistoryRow[] = [requestRow, peerRow, replyRow]
+const supplement = '请同时保留完整的核对记录。'
+const groupedRows: EngineHistoryRow[] = [
+  requestRow,
+  { id: 'full-history-supplement', role: 'user', content: supplement, conversationId: parent.turnId, createdAt: now + 1,
+    metadata: { ...steerMetadata, clientMessageId: 'client-supplement', steerSource: 'user' } },
+  { ...peerRow, metadata: { ...steerMetadata, ...peerMetadata, clientMessageId: 'client-peer' } },
+  replyRow
 ]
+let activeRows = parentRows
 let held: { sessionId: string; response?: ServerResponse; body?: string } | undefined
 let failuresRemainingA = 0, revision = 1, failureCount = 0
 function releaseArchive(): void { held?.response?.end(held.body); held = undefined }
 const server = createServer((request, response) => { void (async () => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1'), path = url.pathname, id = url.searchParams.get('sessionId') ?? ''
-  const current = id === sessionId ? parent : undefined, history = current ? parentRows : []
+  const current = id === sessionId ? parent : undefined, history = current ? activeRows : []
   response.setHeader('content-type', 'application/json')
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
   if (['/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/cron/capabilities'].includes(path)) {
@@ -134,7 +146,7 @@ const server = createServer((request, response) => { void (async () => {
     : path === '/api/v1/chat/status' ? { running: false, finished: true, run: current, lastEventId: null }
     : path === '/api/v1/chat/runs' ? { runs: current ? [current] : [] }
     : path === '/api/v1/conversation/history' ? history
-    : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: 2 }]
+    : path === '/api/v1/conversation/sessions' ? [{ sessionId, title, lastAt: now, messageCount: activeRows.length }]
     : path === '/api/v1/chat/admission/context' ? { protocolVersion: 1, tenantId: 'full-history-tenant', sessionId: id,
       namespace: { id: 'full-history-db', generation: 'one' }, transport: { toolProfile: request.headers['x-aether-tool-profile'] === 'code' ? 'code' : 'general', runLifetime: 'durable', subagentProtocol: 2 }, root: null, predecessor: null }
     : path === '/api/v1/subagent/capabilities' ? { schemaVersion: 2, eventVersions: [1, 2], views: ['legacy', 'summary'], toolPagination: true, eventPagination: true, detailChunks: true, exactWatermarks: true }
@@ -453,4 +465,49 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(panel().getByRole('alert')).toHaveCount(0)
     await preserved.dispose()
   })
+
+  test('主会话历史中的子代理消息可打开发送者对话并定位下一条主代理回复', async () => {
+    const user = work().locator('.work-message--user').filter({ hasText: title })
+    await expect(user).toBeVisible()
+    await expect(user).not.toHaveClass(/work-message--peer/)
+    await expect(user.getByRole('button', { name: /完整阅读代理 B|主代理/ })).toHaveCount(0)
+
+    await checkPeerNavigation()
+  })
+
+  test('主会话历史中的真人补充和子代理消息归入一轮，协作消息默认折叠且展开后可跳转', async () => {
+    activeRows = groupedRows
+    try {
+      await page.reload()
+      await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+      await openChildren()
+      await selectChild('A')
+      const turn = work().locator('.work-conversation__content .work-conversation-turn')
+      await expect(turn).toHaveCount(1)
+      await expect(turn.locator('.work-message--user').filter({ hasText: title })).toBeVisible()
+      const human = turn.getByText(supplement, { exact: true })
+      await expect(human).toBeVisible()
+      const toggle = turn.getByRole('button', { name: /协作消息/ })
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(turn.locator('.work-message--peer')).toBeHidden()
+      await toggle.click()
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+      await expect(human).toBeVisible()
+      await expect(turn.locator('.work-message--peer')).toBeVisible()
+      await checkPeerNavigation()
+    } finally {
+      activeRows = parentRows
+    }
+  })
+
+  async function checkPeerNavigation(): Promise<void> {
+    const peer = work().locator('.work-message--peer').filter({ hasText: '代理 B 已核对独立任务。' })
+    await peer.getByRole('button', { name: /完整阅读代理 B/ }).click()
+    await expect(transcript()).toHaveAttribute('aria-label', '完整阅读代理 B 的对话')
+    await expect(transcript()).toContainText('CHILD_B_ANSWER')
+
+    await peer.getByRole('button', { name: /主代理/ }).click()
+    const reply = work().locator('.work-message--assistant').filter({ hasText: '子代理的独立对话已准备好。' })
+    await expect(reply).toBeFocused()
+  }
 })

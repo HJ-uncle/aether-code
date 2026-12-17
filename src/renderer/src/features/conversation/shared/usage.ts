@@ -75,7 +75,7 @@ export interface UsageTotal {
   parentTotal: number
   subagentTotal: number
   unknownSubagents: number
-  /** 已完成的轮次数（用于均摊与展示） */
+  /** 已加载的用户轮次数，不按 assistant 帧数计数 */
   rounds: number
   /** 按累计值排序、只保留非零项的分组明细 */
   summary: UsageDetailRow[]
@@ -249,10 +249,15 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
   let completeDetails = true
   let total = 0
   let rounds = 0
+  let admission: ChatMessage | undefined
   let startedAt: number | undefined
   let endedAt: number | undefined
 
   for (const message of messages) {
+    if (startsUserTurn(message, admission)) {
+      admission = message
+      rounds++
+    }
     if (message.role !== 'assistant') continue
 
     if (message.startedAt && (startedAt === undefined || message.startedAt < startedAt)) {
@@ -265,7 +270,6 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
     const frame = asUsageFrame(message.usage)
     if (!frame) continue
 
-    rounds += 1
     display.frames += 1
     const reportedHit = Math.max(0, frame.cacheHitTokens ?? 0)
     display.reportedHit += reportedHit
@@ -320,12 +324,13 @@ export function sumUsage(messages: ChatMessage[]): UsageTotal {
     unknownSubagents: children.unknown,
     input: acc.promptTokens ?? 0,
     output: acc.completionTokens ?? 0,
-    rounds,
+    // Legacy billing-only inputs contain no user rows, only completed calls.
+    rounds: rounds || display.frames,
     summary: detail,
     ...(startedAt !== undefined ? { startedAt } : {}),
     ...(endedAt !== undefined ? { endedAt } : {})
   }
-  detailCompleteness.set(result, rounds > 0 && completeDetails)
+  detailCompleteness.set(result, display.frames > 0 && completeDetails)
   denominatorGaps.set(result, {
     input: display.inputMissing || display.inputInvalid,
     output: display.outputMissing || display.outputInvalid
@@ -500,28 +505,24 @@ export interface ChatTurn {
   modelId?: string
 }
 
+// Keep this standalone billing reducer aligned with isRootFollowupFor: an
+// unmatched supplement remains a turn, but cannot own later supplements.
+function startsUserTurn(message: ChatMessage, admission?: ChatMessage): boolean {
+  if (message.role !== 'user' || message.collaborationOrigin) return false
+  const followup = message.rootFollowup
+  return !followup || !admission || admission.role !== 'user' || Boolean(admission.rootFollowup || admission.collaborationOrigin) ||
+    message.runId !== followup.rootRunId || message.conversationId !== followup.turnId ||
+    admission.runId !== followup.rootRunId || admission.conversationId !== followup.turnId
+}
+
 export function groupIntoTurns(messages: ChatMessage[]): ChatTurn[] {
   const turns: ChatTurn[] = []
 
-  const push = (message: ChatMessage, tokens: number): void => {
-    turns.push({
-      id: message.id,
-      messages: [message],
-      tokens,
-      summary: [],
-      askedAt: message.createdAt
-    })
-  }
-
   for (const message of messages) {
-    const current = turns[turns.length - 1]
-    // 用户提问开新的一组；assistant / 系统消息归入当前组
-    if (message.role === 'user' && !message.collaborationOrigin || !current) {
-      push(message, message.role === 'user' ? 0 : usageOf(message))
-      continue
-    }
-    current.messages.push(message)
-    current.tokens += usageOf(message)
+    const current = turns.at(-1)
+    if (!current || startsUserTurn(message, current.messages[0])) {
+      turns.push({ id: message.id, messages: [message], tokens: 0, summary: [], askedAt: message.createdAt })
+    } else current.messages.push(message)
   }
 
   // 组内逐条累计明细：明细行依赖全组求和，分组完成后才能算
@@ -572,13 +573,6 @@ export function groupIntoTurns(messages: ChatMessage[]): ChatTurn[] {
   }
 
   return turns
-}
-
-/** 单条消息的 token 量；缺 usage 记 0 */
-function usageOf(message: ChatMessage): number {
-  const frame = asUsageFrame(message.usage)
-  if (!frame) return 0
-  return frame.totalTokens ?? (frame.promptTokens ?? 0) + (frame.completionTokens ?? 0)
 }
 
 /**

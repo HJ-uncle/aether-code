@@ -11,7 +11,6 @@ import {
   ComposerPolish,
   ComposerToolbar,
   ComposerSend,
-  ComposerStop,
   ComposerContinue
 } from '@renderer/features/conversation/shared/InputComposer'
 import { ContextUsageIndicator } from '@renderer/features/conversation/shared/ContextUsageIndicator'
@@ -959,16 +958,14 @@ function ComposerView({
               />
               {taskActive && !runningImage && imageEditBase === undefined ?
                 <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} queueOnly={currentDirectMedia} /> : null}
-              {taskActive ? hasPrompt || referencedAttachments.length ? <ComposerSend
+              {taskActive ? <ComposerSend
                 className="work-send"
                 label={immediateIntent ? '立即补充' : '排到下一轮'}
                 loading={rootFollowup.busy}
                 loadingLabel="正在补充当前任务…"
                 onClick={submit}
                 disabled={sendDisabled}
-              /> : <ComposerStop loading={controller.stopping} disabled={!controller.ready}
-                onClick={() => { void controller.stop().catch(reportError) }} />
-              : canContinue ? <ComposerContinue
+              /> : canContinue ? <ComposerContinue
                 disabled={!controller.ready || !controller.historyReady || controller.messageActionBusy || controller.workspaceSelectionBusy}
                 loading={continuation?.restart?.busy}
                 unconfirmed={continuation?.restart?.status === 'unconfirmed'}
@@ -1058,9 +1055,7 @@ function ComposerView({
         fallbackHint={uploadSendBlockHint || sendDisabledHint || imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
           !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像模型，并在指令中使用图号。' :
           queueIntent ? 'Enter 排到下一轮 · Shift + Enter 换行' : taskActive ? '首条消息正在发送，可继续编辑；发送后再补充。' : imageMode ? 'Enter 生成图片 · Shift + Enter 换行' : 'Enter 发送 · Shift + Enter 换行')}
-        footerAction={<>
-          {home && controller.sources.length ? <button type="button" className="input-composer__history-button" onClick={references?.openSources}>附件 · {controller.sources.length}</button> : null}
-          <ComposerWorkspace key={JSON.stringify([getEngineSource(), controller.securitySessionId, home])}
+        footerLeading={<ComposerWorkspace key={JSON.stringify([getEngineSource(), controller.securitySessionId, home])}
             sessionId={controller.activeTask?.id ?? null} selectedPath={controller.workspacePath}
             runId={controller.workspaceRunId} draft={home || controller.activeTask?.status === 'draft'}
             ready={controller.ready} active={true} remote={controller.remote}
@@ -1071,7 +1066,9 @@ function ComposerView({
               reason: controller.workspaceSelectionReason,
               onSelect: controller.selectWorkspace,
               onBrowse: controller.chooseWorkspace
-            } : undefined} />
+            } : undefined} />}
+        footerAction={<>
+          {home && controller.sources.length ? <button type="button" className="input-composer__history-button" onClick={references?.openSources}>附件 · {controller.sources.length}</button> : null}
           {!controller.ready ? <button type="button" className="input-composer__history-button" onClick={() => openAppSettings('general')}>引擎设置</button> : null}
         </>} />
       {activeMaterialPage && materialTarget && <Suspense fallback={null}><MaterialLibrary

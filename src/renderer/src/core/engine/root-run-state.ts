@@ -4,6 +4,17 @@ import { normalizeRunPending } from './pending'
 import { mergeContinuationAssistantSegments } from './chat-timeline'
 
 const statuses: RootRunStatus[] = ['running', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted']
+// One snapshot belongs to one session/run. A tool may ask more than once;
+// only a durable request ID identifies a decision, and answers are final.
+function uniqueRequests(items: RootRun['pending']): RootRun['pending'] {
+  if (items.length < 2) return items
+  const byId = new Map<string, RootRun['pending'][number]>()
+  for (const item of items) {
+    if (byId.get(item.requestId)?.status !== 'answered') byId.set(item.requestId, item)
+  }
+  return byId.size === items.length ? items : [...byId.values()]
+}
+
 export function normalizeRootRun(raw: unknown): RootRun | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const run = raw as RootRun & { outputMetrics?: unknown }
@@ -11,7 +22,7 @@ export function normalizeRootRun(raw: unknown): RootRun | undefined {
     !statuses.includes(run.status) || !Number.isInteger(run.version) || !Array.isArray(run.pending)) return undefined
   // Older engines may still return the retired output-measurement field; never let it back into live state.
   const { outputMetrics: _retiredOutputMetrics, ...current } = run
-  return { ...current, imageBatch: normalizeImageBatch(run.imageBatch, run.status), requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
+  return { ...current, pending: uniqueRequests(run.pending), imageBatch: normalizeImageBatch(run.imageBatch, run.status), requestConfig: normalizeRootRunRequestConfig(run.requestConfig), compaction: normalizeRootRunCompaction(run.compaction),
     deferredToolCallIds: Array.isArray(run.deferredToolCallIds) && run.deferredToolCallIds.every(id => typeof id === 'string') ? [...run.deferredToolCallIds] : undefined,
     activity: run.status === 'running' ? normalizeRootRunActivity(run.activity) : undefined }
 }
@@ -25,7 +36,10 @@ export function rootStatusLabel(status: RootRunStatus): string {
 export function mergeRootRun(previous: RootRun | undefined, next: RootRun): RootRun {
   if (!previous) return next
   if (previous.runId !== next.runId || previous.sessionId !== next.sessionId || next.version <= previous.version) return previous
-  return next
+  if (!next.pending.some(item => item.status === 'pending')) return next
+  const answered = new Map(previous.pending.filter(item => item.status === 'answered').map(item => [item.requestId, item]))
+  if (!answered.size) return next
+  return { ...next, pending: next.pending.map(item => item.status === 'pending' ? answered.get(item.requestId) ?? item : item) }
 }
 
 function rootRunErrorMessage(run: RootRun): string | undefined {

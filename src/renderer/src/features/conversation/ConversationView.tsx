@@ -83,6 +83,11 @@ interface ConversationPosition {
 }
 const conversationPositions = new Map<string, ConversationPosition>()
 
+// A pager switch can remount a card while its security-mode write is still pending.
+const pendingReplies = new Set<string>()
+function pendingKey(source: number, sessionId: string, item: PendingInteraction): string {
+  return JSON.stringify([source, sessionId, item.runId, item.requestId ?? item.toolCallId])
+}
 const pendingDrafts = new Map<string, { values: string[][]; freeText: string[] }>()
 
 subscribeEngineSource(() => {
@@ -455,34 +460,19 @@ export function Conversation({
     return controllerRef.current.userMessageAction(taskId, messageId, action, options)
   }, [animateTurnCollapse])
   const canRespond = !task.archived && controller.ready && controller.historyReady && !controller.streaming
-  const dockedPending = useMemo(() => {
-    if (task.archived || !controller.pending.length) return []
-    const seen = new Set<string>()
-    const items: PendingInteraction[] = []
-    for (const message of controller.messages) {
-      const list = message.interactions ?? (message.pending ? [message.pending] : [])
-      for (const item of list) {
-        if (!controller.pending.some(current =>
-          current.toolCallId === item.toolCallId
-        )) continue
-        const id = JSON.stringify([item.runId, item.requestId, item.toolCallId])
-        if (seen.has(id)) continue
-        seen.add(id)
-        items.push(item)
-      }
-    }
-    return items
-  }, [task.archived, controller.messages, controller.pending])
   const [dismissedPendingIds, setDismissedPendingIds] = useState<Set<string>>(() => new Set())
   const pendingEntries = useMemo(() => {
     const source = getEngineSource()
-    return dockedPending
-      .map(item => ({
-        id: JSON.stringify([source, task.id, item.runId, item.requestId, item.toolCallId]),
-        item
-      }))
-      .filter(entry => !dismissedPendingIds.has(entry.id))
-  }, [dockedPending, task.id, dismissedPendingIds])
+    // Live aliases and historical messages can share a toolCallId with a different request.
+    // Only the current durable run can supply actionable cards.
+    if (task.archived) return []
+    const entries = new Map<string, PendingInteraction>()
+    for (const item of controller.pending) {
+      const id = pendingKey(source, task.id, item)
+      if (!dismissedPendingIds.has(id)) entries.set(id, item)
+    }
+    return Array.from(entries, ([id, item]) => ({ id, item }))
+  }, [controller.pending, task.id, task.archived, dismissedPendingIds])
   const canCancelPending = task.status === 'stopped'
   const [selectedPendingId, setSelectedPendingId] = useState<string | null>(null)
   const [pendingCollapsed, setPendingCollapsed] = useState(false)
@@ -1045,8 +1035,16 @@ export function Conversation({
       const latest = controllerRef.current
       const complete = sessionMissingDisplayTurns(latest.displayTurns, latest.displayLoadedTurnIds)
       const groups = sessionConversationGroups(latest.messages)
-      const selected = groups.filter(group => selectedSnapshot.has(group.id))
-      if (selected.length !== selectedSnapshot.size || selected.some(group => !sessionConversationComplete(group, complete))) {
+      // An older catalog may still list a now-merged supplement as its own turn.
+      const unresolved = new Set(selectedSnapshot)
+      const selected = groups.filter(group => {
+        let match = unresolved.delete(group.id)
+        for (const row of group.messages) {
+          if (row.rootFollowup && unresolved.delete(`message:${row.id}`)) match = true
+        }
+        return match
+      })
+      if (unresolved.size || selected.some(group => !sessionConversationComplete(group, complete))) {
         throw new Error('部分所选轮次尚未取得完整正文')
       }
       const body = serializeMessages(selected.flatMap(group => group.messages))
@@ -1170,6 +1168,7 @@ export function Conversation({
       : null
     return (
       <ConversationTurnRow
+        revealMessageId={messageReveal?.messageId ?? conversationFind.currentMessageId}
         group={group}
         entries={entries}
         index={index}
@@ -1386,7 +1385,6 @@ export function Conversation({
                 <SessionRunStatus
                   controller={controller}
                   docked
-                  cancellation={false}
                   hasPending={pendingEntries.length > 0}
                   pendingCount={pendingEntries.length}
                   pendingCollapsed={pendingCollapsed}
@@ -1527,6 +1525,7 @@ const ConversationTurnPlaceholder = memo(function ConversationTurnPlaceholder({
 })
 
 const ConversationTurnRow = memo(function ConversationTurnRow({
+  revealMessageId,
   group,
   entries,
   index,
@@ -1571,6 +1570,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   forkParent
 }: {
   group: SessionConversationGroup
+  revealMessageId?: string
   entries: readonly SessionConversationEntry[]
   index: number
   selectMode: boolean
@@ -1683,7 +1683,8 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               offerFork={!selectMode && final && !turnRunning}
               canFork={canFork}
               onForkReply={onForkReply}
-              showUserActions={!selectMode}
+              revealMessageId={revealMessageId}
+              showUserActions={!selectMode && (message.role !== 'user' || (complete && !message.rootFollowup && !message.childSenderId && !message.collaborationOrigin))}
               readOnly={readOnly}
               showProcessing={showProcessing && final && turnRunning}
               messageActionBusy={messageActionBusy}
@@ -1751,6 +1752,7 @@ const SessionMessage = memo(function SessionMessage({
   offerFork,
   canFork,
   onForkReply,
+  revealMessageId,
   showUserActions,
   readOnly,
   messageActionBusy,
@@ -1785,6 +1787,7 @@ const SessionMessage = memo(function SessionMessage({
   offerFork: boolean
   canFork: boolean
   onForkReply: (taskId: string, anchor: ConversationForkAnchor) => Promise<void>
+  revealMessageId?: string
   showUserActions: boolean
   readOnly: boolean
   messageActionBusy: boolean
@@ -1828,6 +1831,7 @@ const SessionMessage = memo(function SessionMessage({
       onFileKeyDown={onFileKeyDown}
       onOpenFile={openFile}
       onOpenChange={openChange}
+      revealMessageId={revealMessageId}
       revealTool={revealTool}
       turnSegments={turnSegments}
       processKey={processKey}
@@ -1939,7 +1943,7 @@ function SessionSourceChangeWaitPoller({
   assertPendingResponse: SessionController['assertPendingResponse']
 }): null {
   const source = getEngineSource()
-  const key = JSON.stringify([source, sessionId, pending.runId, pending.requestId, pending.toolCallId])
+  const key = pendingKey(source, sessionId, pending)
   const wait = pending.sourceChange?.wait
   const requestId = pending.requestId
   const runId = pending.runId
@@ -1992,7 +1996,7 @@ function SessionPending({
   docked?: boolean
 }): JSX.Element {
   const source = getEngineSource()
-  const key = JSON.stringify([source, sessionId, pending.runId, pending.requestId, pending.toolCallId])
+  const key = pendingKey(source, sessionId, pending)
   const isPermission = pending.kind === 'permission'
   const [values, setValues] = useState<string[][]>(
     () => pendingDrafts.get(key)?.values ?? pending.groups.map(() => [])
@@ -2001,7 +2005,6 @@ function SessionPending({
     () => pendingDrafts.get(key)?.freeText ?? pending.groups.map(() => '')
   )
   const [submitting, setSubmitting] = useState<'reply' | 'full-access' | null>(null)
-  const busy = useRef(false)
   const scope = useRef<{ current: boolean } | null>(null)
   useLayoutEffect(() => {
     const operation = { current: true }
@@ -2023,12 +2026,12 @@ function SessionPending({
     const requestId = pending.requestId, runId = pending.runId
     // Source-version conflicts are never authorizable through the session
     // full-access switch; only the engine-provided conflict choices may resume.
-    if (busy.current || !isCurrent() || !requestId || !runId || (fullAccess && (!isPermission || pending.sourceChange))) return
+    if (pendingReplies.has(key) || !isCurrent() || !requestId || !runId || (fullAccess && (!isPermission || pending.sourceChange))) return
     const assertCurrent = (): void => {
       if (!isCurrent()) throw new Error('当前确认请求已结束或变化')
       assertPendingResponse(requestId, runId)
     }
-    busy.current = true
+    pendingReplies.add(key)
     setSubmitting(fullAccess ? 'full-access' : 'reply')
     setError(null)
     let modeChanged = false
@@ -2052,7 +2055,7 @@ function SessionPending({
         setError({ ...issue, message: `${status}：${issue.message}` })
       }
     } finally {
-      busy.current = false
+      pendingReplies.delete(key)
       if (scope.current?.current) setSubmitting(null)
     }
   }

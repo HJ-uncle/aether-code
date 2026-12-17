@@ -102,7 +102,7 @@ export function SubagentToolRow({ call, run, latestSeq, open: controlledOpen, on
   const open = hasDetail && (controlledOpen ?? manualOpen ?? parsed.images.length > 0)
   const args = typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {})
   const path = toolPathArg(args)
-  const summary = path ? path.replace(/\\/g, '/').split('/').filter(Boolean).slice(-2).join('/') : toolParamSummary(args, call.name)
+  const summary = call.error?.code === 'TOOL_NOT_ALLOWED' ? '' : path ? path.replace(/\\/g, '/').split('/').filter(Boolean).slice(-2).join('/') : toolParamSummary(args, call.name)
   const outcomeTool: ToolActivity = {
     id: call.id, name: call.name, args: typeof call.args === 'string' ? call.args : JSON.stringify(call.args ?? {}),
     result: call.output ?? '', error: call.error?.message,
@@ -125,7 +125,7 @@ export function SubagentToolRow({ call, run, latestSeq, open: controlledOpen, on
       {hasDetail ? <Icon name="chevron-right" size={12} className="subagent-card__call-chevron" /> : null}
     </button>
     {open && visible ? <div className="subagent-card__call-detail"><ToolOutcome tool={outcomeTool} feedback={feedback} />
-      {run ? <ToolDetail call={call} run={run} latestSeq={latestSeq} visible={open && visible} /> : call.output && !feedback?.diagnosticOnly ? <><div className="subagent-card__call-section">输出</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={call.args} active={open && visible} textClassName="subagent-card__call-pre" surfaceMode="work" /></> : null}
+      {feedback?.kind === 'denied' ? null : run ? <ToolDetail call={call} run={run} latestSeq={latestSeq} visible={open && visible} /> : call.output && !feedback?.diagnosticOnly ? <><div className="subagent-card__call-section">输出</div><ToolResult parsed={parsed} toolId={call.id} toolName={call.name} toolArgs={call.args} active={open && visible} textClassName="subagent-card__call-pre" surfaceMode="work" /></> : null}
     </div> : null}
   </div>
 }

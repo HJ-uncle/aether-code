@@ -91,12 +91,13 @@ export function RootFollowupDelivery({ controller, disabled = false, queueOnly =
     ]} />
 }
 
-export function RootFollowupFeedback({ controller, active, limitation, currentHint = '', fallbackHint, footerAction }: {
+export function RootFollowupFeedback({ controller, active, limitation, currentHint = '', fallbackHint, footerLeading, footerAction }: {
   controller: ReturnType<typeof useRootFollowup>
   active: boolean
   limitation: string
   currentHint?: string
   fallbackHint: string
+  footerLeading?: ReactNode
   footerAction?: ReactNode
 }): JSX.Element {
   const hint = controller.error || (active && controller.delivery === 'current'
@@ -104,6 +105,7 @@ export function RootFollowupFeedback({ controller, active, limitation, currentHi
     : '') || fallbackHint
   return <div className="input-composer__followup" aria-label="当前任务补充状态">
     <div className="input-composer__followup-row">
+      {footerLeading}
       <p className={`input-composer__followup-hint${controller.error ? ' input-composer__followup-hint--error' : ''}`} role={controller.error ? 'alert' : 'status'}>
         {hint}
       </p>

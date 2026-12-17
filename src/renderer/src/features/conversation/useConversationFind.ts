@@ -71,6 +71,7 @@ export interface ConversationFindController {
   matchMode: ConversationSearchMatchMode
   caseMode: ConversationSearchCaseMode
   composing: boolean
+  currentMessageId?: string
   totalMatches: number
   currentIndex: number
   truncated: boolean
@@ -636,6 +637,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
     caseMode,
     composing,
     totalMatches,
+    currentMessageId: currentMatch?.messageId,
     currentIndex,
     truncated,
     remoteScanning: hasUnloadedHistory && remoteSearch.status === 'scanning',

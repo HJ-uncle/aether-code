@@ -36,7 +36,7 @@
   <tbody>
     <tr>
       <td class="nowrap">文件读写与删除</td>
-      <td><code>read_file</code> 支持 <code class="code-wrap">auto/full/summary/vision/ocr/exact</code> 模式及 UTF-16 列偏移；支持最多 <strong>16 个文件</strong>批量读写、基于 SHA-256 <code>expectedHash</code> 的防覆盖校验；<code>delete_file</code> 跨平台严格移入系统回收站，绝不静默永久删除</td>
+      <td><code>read_file</code> 支持 <code class="code-wrap">auto/full/summary/vision/ocr/exact</code> 模式及 UTF-16 列偏移。视觉模型单读示例：<code class="code-wrap">read_file({path:"ui.png", mode:"vision", imageDetail:"high"})</code>。<code>imageDetail</code> 支持 auto、overview、standard、high、original；新策略下 auto 使用标准分析图，vision 省略精度时仍请求原图。单图及单次图片合计上限 9 MiB，另受上下文和网关限制。同一轮优先复用已包含的同版本画面，细节不足可升档；遇到请求体超限可降低分析图精度重试一次，不会擅自缩小明确要求的原图。原文件不变。支持最多 <strong>16 个文件</strong>批量读写、基于 SHA-256 <code>expectedHash</code> 的防覆盖校验；<code>delete_file</code> 跨平台严格移入系统回收站，绝不静默永久删除</td>
     </tr>
     <tr>
       <td class="nowrap">原生 Office 套件</td>

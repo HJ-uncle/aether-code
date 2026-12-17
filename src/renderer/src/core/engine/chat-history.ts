@@ -83,7 +83,7 @@ export interface EngineHistoryRow {
   toolCall?: { id?: string; name?: string; args?: unknown } | null
   success?: boolean
   error?: unknown
-  metadata?: { assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
+  metadata?: { steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
   isSidechain?: boolean
 }
 
@@ -229,6 +229,10 @@ export function replayMessages(rows: EngineHistoryRow[]): ChatMessage[] {
       const rowRunId = row.metadata?.runId ?? row.metadata?.rootRunId
     const attemptId = row.metadata?.attemptId ?? row.metadata?.rootAttemptId
       const collaborationOrigin = peerDeliveryOrigin(row)
+      // Unlike legacy peer envelopes, a steer owns a visible history row.
+      const sender = row.metadata?.senderParticipantId
+      const childSenderId = row.metadata?.steer === true && row.metadata.steerSource === 'subagent_send' &&
+        typeof sender === 'string' && /^child:\S+$/.test(sender) ? sender.slice(6) : undefined
       const suppliedAttachments = row.metadata?.attachments
       const attachments = suppliedAttachments !== undefined ? displayHistoryAttachments(suppliedAttachments) : undefined
       const selection = storedImageEditBase(row.metadata?.imageEditBase)
@@ -240,8 +244,9 @@ export function replayMessages(rows: EngineHistoryRow[]): ChatMessage[] {
         conversationId: row.conversationId ?? row.metadata?.turnId,
         runId: rowRunId, attemptId,
         rootFollowup: normalizeRootFollowupMessage(row),
+        ...(row.metadata?.steer && typeof row.metadata.clientMessageId === 'string' ? { clientMessageId: row.metadata.clientMessageId } : {}),
         content: collaborationOrigin?.body ?? extractText(row.content),
-        ...(collaborationOrigin ? { collaborationOrigin } : {}),
+        ...(collaborationOrigin ? { collaborationOrigin } : childSenderId ? { childSenderId } : {}),
         ...(imageEditBase !== undefined ? { imageEditBase } : {}),
         ...(attachments !== undefined ? { attachments, attachmentUnavailable: attachments.length === 0 && (!Array.isArray(suppliedAttachments) || suppliedAttachments.length > 0) } : {}),
         thinking: '',
@@ -462,7 +467,9 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
     durationMs: numericField(record, 'durationMs'),
     startedAt: numericField(record, 'startedAt'),
     finishedAt: numericField(record, 'finishedAt'),
-    metadata,
+    // errorText flattens the frame to a message; keep the denial code for live and replayed rows.
+    metadata: (record.error as { code?: unknown } | undefined)?.code === 'TOOL_NOT_ALLOWED'
+      ? { ...metadata, error: record.error } : metadata,
     error: errorText(
       record.error ??
         (record.metadata && typeof record.metadata === 'object'

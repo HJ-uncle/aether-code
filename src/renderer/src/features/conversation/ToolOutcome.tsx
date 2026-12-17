@@ -20,7 +20,7 @@ export function ToolOutcome({ tool, feedback = sessionToolFeedback(tool), includ
   if (['empty-directory', 'deferred', 'not-executed'].includes(feedback.kind)) return <div className="work-tool-outcome" role="note">{feedback.detail}</div>
   const reason = toolFailureMessage(tool)
   const partial = feedback.kind === 'partial-success' ? partialBatchSummary(tool) : null
-  const diagnostic = [reason && reason !== feedback.detail && !tool.result.includes(reason) ? reason : '',
+  const diagnostic = feedback.kind === 'denied' ? exportToolDiagnostics(tool) : [reason && reason !== feedback.detail && !tool.result.includes(reason) ? reason : '',
     ...(partial?.failures.map(failure => [failure.path, failure.reason].filter(Boolean).join('：')) ?? []),
     includeOutput || feedback.diagnosticOnly ? tool.result : ''].filter(Boolean).join('\n')
   const copy = async (): Promise<void> => {
