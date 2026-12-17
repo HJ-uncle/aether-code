@@ -767,10 +767,12 @@ export function ModelFormDialog({ model, copyFrom, onClose: dismiss, onSaved }: 
               options={[
                 { value: 'auto', label: '自动识别' },
                 { value: 'openai', label: 'OpenAI', description: 'Chat Completions 格式' },
+                { value: 'openai-responses', label: 'OpenAI Responses', description: 'Responses 格式（推荐用于推理模型）' },
+                { value: 'google', label: 'Google / Gemini', description: 'Gemini 原生格式（generateContent）' },
                 { value: 'anthropic', label: 'Anthropic', description: 'Messages 格式' }
               ]}
               onChange={(value) => {
-                if (value === 'auto' || value === 'openai' || value === 'anthropic') patch({ apiFormat: value })
+                if (value === 'auto' || value === 'openai' || value === 'openai-responses' || value === 'google' || value === 'anthropic') patch({ apiFormat: value })
               }}
             />
           </SettingsRow>

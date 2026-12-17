@@ -88,7 +88,7 @@ export function ModelDetails({ model, direct = false }: { model: EngineModel; di
   if (capabilities.defaultReasoningEffort) {
     facts.push(['默认思考强度', { low: '低', medium: '中', high: '高' }[capabilities.defaultReasoningEffort]])
   }
-  if (model.apiFormat) facts.push(['接口格式', { auto: '自动识别', openai: 'OpenAI 兼容', anthropic: 'Anthropic', 'openai-responses': 'OpenAI Responses' }[model.apiFormat]])
+  if (model.apiFormat) facts.push(['接口格式', { auto: '自动识别', openai: 'OpenAI 兼容', anthropic: 'Anthropic', 'openai-responses': 'OpenAI Responses', google: 'Google / Gemini' }[model.apiFormat]])
   if (model.version?.trim()) facts.push(['版本', model.version.trim()])
   return <div className="model-picker-detail">
     <div className="model-picker-detail__header">

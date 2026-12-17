@@ -34,6 +34,8 @@ export interface ConversationForkResponse {
   }
   copiedMessages: number
   copiedRuns: number
+  inheritedSeqWatermark?: number
+  inheritedTurnCount?: number
   compacted: boolean
   forkedAt?: number
   workspaceRoot?: string
@@ -49,6 +51,8 @@ export interface EngineForkOrigin {
   mappedTurnId?: string
   mappedRunId?: string
   mappedAssistantMessageId?: string
+  inheritedSeqWatermark?: number
+  inheritedTurnCount?: number
   forkedAt: number
   sourceExists?: boolean
 }
@@ -161,6 +165,14 @@ export function buildForkedSessionTask(
   const mappedTurnId = nonEmpty(forkResult.anchor.mappedTurnId)
   const mappedRunId = nonEmpty(forkResult.anchor.mappedRunId)
   const mappedAssistantMessageId = nonEmpty(forkResult.anchor.mappedAssistantMessageId)
+  const inheritedSeqWatermark =
+    typeof forkResult.inheritedSeqWatermark === 'number' && Number.isInteger(forkResult.inheritedSeqWatermark) && forkResult.inheritedSeqWatermark >= 0
+      ? forkResult.inheritedSeqWatermark
+      : undefined
+  const inheritedTurnCount =
+    typeof forkResult.inheritedTurnCount === 'number' && Number.isInteger(forkResult.inheritedTurnCount) && forkResult.inheritedTurnCount >= 0
+      ? forkResult.inheritedTurnCount
+      : undefined
   const forkedAt = typeof forkResult.forkedAt === 'number' && Number.isFinite(forkResult.forkedAt) ? forkResult.forkedAt : now
   const forkedFrom: SessionTaskForkOrigin = {
     sourceSessionId: nonEmpty(forkResult.sourceSessionId) ?? sourceTask.id,
@@ -171,6 +183,8 @@ export function buildForkedSessionTask(
     ...(mappedTurnId ? { mappedTurnId } : {}),
     ...(mappedRunId ? { mappedRunId } : {}),
     ...(mappedAssistantMessageId ? { mappedAssistantMessageId } : {}),
+    ...(inheritedSeqWatermark !== undefined ? { inheritedSeqWatermark } : {}),
+    ...(inheritedTurnCount !== undefined ? { inheritedTurnCount } : {}),
     forkedAt
   }
   return {
@@ -206,6 +220,14 @@ export function forkOriginFromEngine(
   const mappedTurnId = nonEmpty(origin.mappedTurnId)
   const mappedRunId = nonEmpty(origin.mappedRunId)
   const mappedAssistantMessageId = nonEmpty(origin.mappedAssistantMessageId)
+  const inheritedSeqWatermark =
+    typeof origin.inheritedSeqWatermark === 'number' && Number.isInteger(origin.inheritedSeqWatermark) && origin.inheritedSeqWatermark >= 0
+      ? origin.inheritedSeqWatermark
+      : undefined
+  const inheritedTurnCount =
+    typeof origin.inheritedTurnCount === 'number' && Number.isInteger(origin.inheritedTurnCount) && origin.inheritedTurnCount >= 0
+      ? origin.inheritedTurnCount
+      : undefined
   const forkedAt = typeof origin.forkedAt === 'number' && Number.isFinite(origin.forkedAt) ? origin.forkedAt : 0
   return {
     sourceSessionId,
@@ -216,6 +238,8 @@ export function forkOriginFromEngine(
     ...(mappedTurnId ? { mappedTurnId } : {}),
     ...(mappedRunId ? { mappedRunId } : {}),
     ...(mappedAssistantMessageId ? { mappedAssistantMessageId } : {}),
+    ...(inheritedSeqWatermark !== undefined ? { inheritedSeqWatermark } : {}),
+    ...(inheritedTurnCount !== undefined ? { inheritedTurnCount } : {}),
     forkedAt
   }
 }
@@ -297,11 +321,28 @@ export function findForkOriginAnchorIndex(
   origin: SessionTaskForkOrigin | undefined
 ): number {
   if (!origin) return -1
-  return findMessageIndexForReveal(messages, {
+  const byAnchor = findMessageIndexForReveal(messages, {
     assistantMessageId: origin.mappedAssistantMessageId,
     runId: origin.mappedRunId,
     turnId: origin.mappedTurnId
   })
+  if (byAnchor >= 0) return byAnchor
+  // Deterministic turn-count boundary fallback when exact anchor IDs are unavailable.
+  if (typeof origin.inheritedTurnCount === 'number' && origin.inheritedTurnCount > 0) {
+    let seenUsers = 0
+    let lastAssistantBeforeBoundary = -1
+    for (let i = 0; i < messages.length; i++) {
+      const msg = messages[i]
+      if (msg.role === 'user') {
+        seenUsers += 1
+        if (seenUsers > origin.inheritedTurnCount) break
+      } else if (msg.role === 'assistant' && seenUsers > 0 && seenUsers <= origin.inheritedTurnCount) {
+        lastAssistantBeforeBoundary = i
+      }
+    }
+    if (lastAssistantBeforeBoundary >= 0) return lastAssistantBeforeBoundary
+  }
+  return -1
 }
 
 /** Resolve a message index in a transcript by exact messageId -> assistantMessageId -> runId -> turnId. */

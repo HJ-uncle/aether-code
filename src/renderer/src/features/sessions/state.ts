@@ -53,6 +53,8 @@ export interface SessionTaskForkOrigin {
   mappedTurnId?: string
   mappedRunId?: string
   mappedAssistantMessageId?: string
+  inheritedSeqWatermark?: number
+  inheritedTurnCount?: number
   forkedAt: number
 }
 export interface SessionTask {
@@ -410,6 +412,14 @@ function storedForkOrigin(value: unknown): SessionTaskForkOrigin | undefined {
   const mappedTurnId = optionalForkString(origin.mappedTurnId)
   const mappedRunId = optionalForkString(origin.mappedRunId)
   const mappedAssistantMessageId = optionalForkString(origin.mappedAssistantMessageId)
+  const inheritedSeqWatermark =
+    typeof origin.inheritedSeqWatermark === 'number' && Number.isInteger(origin.inheritedSeqWatermark) && origin.inheritedSeqWatermark >= 0
+      ? origin.inheritedSeqWatermark
+      : undefined
+  const inheritedTurnCount =
+    typeof origin.inheritedTurnCount === 'number' && Number.isInteger(origin.inheritedTurnCount) && origin.inheritedTurnCount >= 0
+      ? origin.inheritedTurnCount
+      : undefined
   const forkedAt = typeof origin.forkedAt === 'number' && Number.isFinite(origin.forkedAt) ? origin.forkedAt : 0
   return {
     sourceSessionId,
@@ -420,6 +430,8 @@ function storedForkOrigin(value: unknown): SessionTaskForkOrigin | undefined {
     ...(mappedTurnId ? { mappedTurnId } : {}),
     ...(mappedRunId ? { mappedRunId } : {}),
     ...(mappedAssistantMessageId ? { mappedAssistantMessageId } : {}),
+    ...(inheritedSeqWatermark !== undefined ? { inheritedSeqWatermark } : {}),
+    ...(inheritedTurnCount !== undefined ? { inheritedTurnCount } : {}),
     forkedAt
   }
 }

@@ -154,7 +154,13 @@ export function restoreProjectedTimeline(snapshot: ChatRecoverySnapshot, history
     ? { ...message, publishedChildFence: snapshot.publishedUsage!.fence } : message)
   const first = historyMessages.findIndex(message => ownsRootMessage(message, run))
   const retained = historyMessages.filter(message => !ownsRootMessage(message, run))
-  const insertion = first < 0 ? retained.length : historyMessages.slice(0, first).filter(message => !ownsRootMessage(message, run)).length
+  const baseInsertion = first < 0 ? retained.length : historyMessages.slice(0, first).filter(message => !ownsRootMessage(message, run)).length
+  const activeRun = run.status === 'running' || run.status === 'waiting'
+  const hasNewerRetainedAfter = retained.slice(baseInsertion).some(message => (message.createdAt || 0) > run.createdAt)
+  // An active live turn must never be spliced ahead of older historical messages
+  // (e.g. orphan replies left after compaction/fork). Only keep an in-place slot
+  // when genuinely newer turns already follow it.
+  const insertion = activeRun && !hasNewerRetainedAfter ? retained.length : baseInsertion
   retained.splice(insertion, 0, ...projected)
   return retained
 }

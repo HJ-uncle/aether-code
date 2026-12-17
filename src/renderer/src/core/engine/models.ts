@@ -48,7 +48,7 @@ export interface ModelCapabilities {
 export type CapabilityOverridePatch = {
   [Key in keyof ModelCapabilities]?: ModelCapabilities[Key] | null
 }
-export type ModelApiFormat = 'auto' | 'openai' | 'anthropic' | 'openai-responses'
+export type ModelApiFormat = 'auto' | 'openai' | 'anthropic' | 'openai-responses' | 'google'
 
 export type UpdateModelInput = Partial<
   Pick<EngineModel, 'isEnabled' | 'displayName' | 'baseUrl' | 'apiFormat' | 'modelKind' | 'imageHostModel' | 'mediaConfig'>
