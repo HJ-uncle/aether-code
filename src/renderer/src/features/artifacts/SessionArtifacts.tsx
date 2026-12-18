@@ -426,6 +426,15 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
   }, [deferred, retry, sessionId, source])
   const result = detail?.request === deferred ? detail : null
   const displayView = selectedView && result?.value ? { ...selectedView, change: result.value } : selectedView
+  const snapshot = displayView?.change
+  // Never substitute disk bytes for a historical version. Only the selected
+  // file may fall back to a separately labelled, read-only current preview.
+  const missingSnapshot = snapshot && !prefersPreview && !snapshot.deferredContent && (
+    snapshot.truncated || (snapshot.kind !== 'delete' && snapshot.newContent == null) ||
+    (sessionFileChangeCode(snapshot) !== 'U' && snapshot.oldContent == null)
+  )
+  const detailFailed = Boolean(deferred && result && !result.value)
+  const fallback = !currentDeleted && (missingSnapshot || detailFailed)
   const requestNotice = requestWaiting || !loaded ? '正在同步请求的文件与修改记录…' : '未找到请求的文件或修改记录。可刷新重试，或从文件列表选择其他记录。'
   const batchLabel = `${turnScope.kind === 'session' ? '整个会话' : turnScope.kind === 'turn' ? '当前轮次' : '未关联轮次'}${query.trim() ? ' · 当前筛选' : ''}`
   const uncombinedCount = selectedFile?.operations.filter(change => uncombinedIds.has(change.id)).length ?? 0
@@ -601,7 +610,11 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
           </div> : null}
         </div> : null}
         {missingRequested ? <p className="work-session-artifacts__empty" role="status">{requestNotice}</p> : selectedFile ? <>
-          {displayedView === 'current' ? currentDeleted ? <DeletedArtifact path={selectedFile.path} /> : <>
+          {displayedView === 'current' || fallback ? currentDeleted ? <DeletedArtifact path={selectedFile.path} /> : <>
+            {fallback ? <div className="work-session-artifacts__notice" role="status">
+              {detailFailed ? '历史记录读取失败' : '历史快照不完整'}，下方为当前文件，不是历史差异。
+              {detailFailed && <button type="button" className="work-quiet-button" onClick={() => setRetry(value => value + 1)}>重试</button>}
+            </div> : null}
             <div className="work-session-artifacts__preview" data-artifact-view="current">
               <ArtifactPanel artifact={currentArtifact} sessionId={sessionId} workspaceRoot={workspacePath} active={active}
                 inResourceTab onAddToConversation={onAddToConversation} openFileLabel="在工作区打开" onOpenFile={item => onOpenCurrentFile(item.path)} />

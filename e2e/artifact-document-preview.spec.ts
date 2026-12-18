@@ -22,19 +22,31 @@ const run: RootRun = { schemaVersion: 1, runId: 'preview-run', sessionId, turnId
   assistantMessageId: 'preview-answer', seq: 1, version: 2, status: 'succeeded', modelId, pending: [], workspacePaths: [workspace],
   createdAt: now, updatedAt: now + 1000, finishedAt: now + 1000 }
 const metadata = { rootRunId: run.runId, turnId: run.turnId }
-const history = [{ id: run.userMessageId, role: 'user', content: title, createdAt: now, conversationId: run.turnId, metadata },
-  { id: run.assistantMessageId, role: 'assistant', content: '已生成报告与说明。', createdAt: now + 1000, conversationId: run.turnId, metadata }]
 const changes: EngineFileChange[] = [
   { id: 'preview-docx', sessionId, runId: run.runId, turnId: run.turnId, path: filePath, kind: 'write', oldContent: null, newContent: null,
     isNew: true, oldHash: 'missing', newHash: 'a'.repeat(64), truncated: true, status: 'pending', createdAt: now + 500 },
   { id: 'preview-text', sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${textName}`, kind: 'write', oldContent: null,
     newContent: 'TURN_ORIGINAL_TEXT', isNew: true, oldHash: 'missing', newHash: 'b'.repeat(64), truncated: false, status: 'pending', createdAt: now + 600 }
 ]
+const history = [{ id: run.userMessageId, role: 'user', content: title, createdAt: now, conversationId: run.turnId, metadata },
+  { id: 'preview-call', role: 'assistant', content: '', createdAt: now + 100, conversationId: run.turnId, metadata,
+    toolCall: { id: 'preview-write', name: 'write_file', args: { path: textName } } },
+  { id: 'preview-result', role: 'tool', toolCallId: 'preview-write', content: '已写入', createdAt: now + 600, conversationId: run.turnId,
+    metadata: { ...metadata, success: true, change: changes[1], changes: changes.slice() } },
+  { id: run.assistantMessageId, role: 'assistant', content: '已生成报告与说明。', createdAt: now + 1000, conversationId: run.turnId, metadata }]
 let app: ElectronApplication | undefined, page: Page, profile = '', bytes: Buffer = Buffer.alloc(0)
 const formatFiles = new Map<string, Buffer>()
 const truncatedFiles = new Set<string>()
 const textFiles = new Map<string, string>()
 const errors: string[] = [], mutations: string[] = [], reads: string[] = []
+const commandHtmlPath = 'docs/plugin-api/dist/config-engine-ops.html'
+const commandHtml: EngineFileChange = {
+  id: 'preview-command-html', sessionId, runId: run.runId, turnId: run.turnId, path: `${workspace}/${commandHtmlPath}`,
+  kind: 'write', source: 'command-observation', commandJobId: 'preview-docs-build', requiresExplicitRevert: true,
+  oldContent: null, newContent: null, oldHash: 'c'.repeat(64), newHash: 'd'.repeat(64), isNew: false,
+  deferredContent: true, truncated: false, status: 'pending', createdAt: now + 700
+}
+let commandDetailReads = 0
 const saves: { name: string; bindingEpoch: string | null }[] = []
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 
@@ -64,8 +76,17 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/cron/capabilities'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
+  if (request.method === 'POST' && path === '/api/v1/codegraph/activate') { response.end(envelope({})); return }
   if (request.method !== 'GET' && !['/api/v1/workspace/bind', '/api/v1/chat/admission/receipt'].includes(path)) {
     mutations.push(`${request.method} ${path}`); throw new Error(`Unexpected mutation ${path}`)
+  }
+  if (path === `/api/v1/changes/${commandHtml.id}`) {
+    if (!owned || !changes.includes(commandHtml)) throw new Error(`Unexpected change read ${path}`)
+    commandDetailReads++
+    response.end(envelope({ ...commandHtml, deferredContent: false,
+      oldContent: '<h1>ENGINE_OPS_BEFORE</h1>\n' + '文档内容\n'.repeat(40000),
+      newContent: '<h1>ENGINE_OPS_AFTER</h1>\n' + '文档内容\n'.repeat(40000) }))
+    return
   }
   if (path === '/api/v1/workspace/file/content' || path === '/api/v1/workspace/file/download') {
     const target = url.searchParams.get('path') ?? ''
@@ -181,7 +202,12 @@ test.beforeAll(async () => {
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
 })
 test.beforeEach(async () => {
-  await page.getByRole('button', { name: '查看本轮全部成果', exact: true }).click()
+  await page.keyboard.press('Control+Shift+P')
+  const palette = page.getByRole('dialog', { name: '命令面板' })
+  await palette.locator('input').fill('文件改动')
+  await palette.getByRole('option', { name: /文件改动/ }).click()
+  await artifacts().getByRole('button', { name: '文件改动轮次', exact: true }).click()
+  await page.getByRole('menuitem', { name: new RegExp(title) }).click()
   await selectFile(filename)
 })
 test.afterEach(async ({}, info) => {
@@ -547,6 +573,56 @@ test('文本保持本轮历史差异，切回 Word 不继承文本视图', async
   await expect(detail().locator('[data-diff-scope="turn"]')).toContainText('TURN_ORIGINAL_TEXT')
   await expect(detail()).not.toContainText('CURRENT_WORKSPACE_TEXT')
   await selectFile(filename); await expectDocument()
+})
+
+test('命令改动 config-engine-ops.html 默认显示待确认改动，按需读取差异并可切换当前文件', async () => {
+  await artifacts().getByRole('button', { name: '文件改动轮次', exact: true }).click()
+  await page.getByRole('menuitem', { name: '整个会话', exact: true }).click()
+  await expect(artifacts().locator('.work-session-artifacts__turn')).toHaveAttribute('data-turn-scope', 'session')
+  await selectFile(filename)
+  await expectDocument()
+
+  const name = 'config-engine-ops.html'
+  const start = reads.length
+  const currentReads = () => reads.slice(start).some(path => path.endsWith(commandHtmlPath))
+  commandDetailReads = 0
+  changes.push(commandHtml)
+  textFiles.set(commandHtmlPath, '<h1>ENGINE_OPS_CURRENT</h1>')
+  try {
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await expect(artifacts().getByRole('treeitem').filter({ hasText: name })).toBeVisible()
+    expect(commandDetailReads).toBe(0)
+    expect(currentReads()).toBe(false)
+
+    await selectFile(name)
+    await expect(scope()).toContainText('待确认改动')
+    const diff = detail().locator('[data-diff-scope="net"]')
+    await expect(diff).toContainText('ENGINE_OPS_BEFORE')
+    await expect(diff).toContainText('ENGINE_OPS_AFTER')
+    expect(commandDetailReads).toBe(1)
+    expect(currentReads()).toBe(false)
+
+    await chooseScope('当前内容')
+    await expect(detail().locator('.work-artifact-panel-v2')).toHaveAttribute('data-file-read-status', 'current')
+    expect(currentReads()).toBe(true)
+    await expect(diff).toHaveCount(0)
+    commandHtml.deferredContent = false
+    commandHtml.truncated = true
+    commandHtml.projectionIssue = 'snapshot-unavailable'
+    await artifacts().getByRole('button', { name: '刷新', exact: true }).click()
+    await chooseScope('待确认改动')
+    await expect(detail()).toContainText('下方为当前文件，不是历史差异')
+    await expect(detail().locator('.work-artifact-panel-v2')).toHaveAttribute('data-file-read-status', 'current')
+    await expect(diff).toHaveCount(0)
+    await selectFile(filename)
+    await expectDocument()
+  } finally {
+    commandHtml.deferredContent = true
+    commandHtml.truncated = false
+    delete commandHtml.projectionIssue
+    changes.splice(changes.indexOf(commandHtml), 1)
+    textFiles.delete(commandHtmlPath)
+  }
 })
 
 test('主动查看历史不读取当前文件，并可一键返回预览', async () => {

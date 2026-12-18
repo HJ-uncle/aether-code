@@ -364,7 +364,7 @@ function PeerDeliveryMessage({ message, fileContext, reveal }: Pick<MessageConte
     <div className="work-message__peer-meta"><Icon name="users" size={13} />
       {run ? <button type="button" className="work-message__peer-sender" title={`查看${sender}的对话`} onClick={() => requestSessionSubagent({
         source: getEngineSource(), sessionId, childSessionId, toolCallId: run.parentToolCallId
-      })}>{name || sender}<Icon name="chevron-right" size={12} /></button> : <span>{sender}</span>}
+      })}><span>{name || sender}</span><Icon name="chevron-right" size={12} /></button> : <span>{sender}</span>}
     </div>
     {collapsible && <button type="button" className={open ? 'work-message__peer-preview' : 'work-message__peer-preview message__bubble'}
       aria-expanded={open} aria-controls={open ? id : undefined}

@@ -12,6 +12,7 @@ OutFile "${PROBE}"
 !endif
 !include "${TEMPLATES}\include\allowOnlyOneInstallerInstance.nsh"
 Section
+  StrCpy $INSTDIR "$EXEDIR"
   !insertmacro CHECK_APP_RUNNING
   SetErrorLevel 0
 SectionEnd

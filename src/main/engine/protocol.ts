@@ -164,6 +164,8 @@ const REMOTE_READ_ROUTES = [
   /^\/(health|meta|metrics)$/,
   /^\/api\/v1\/performance\/runtime$/,
   /^\/api\/v1\/(models|models\/capability-defs|tools|system-tools|external-skills|changes|todos)$/,
+  // Deferred change bodies are retrieved individually; the engine verifies session ownership.
+  /^\/api\/v1\/changes\/(?!keep-all$|keep-many$|revert-preview$|revert-batch$)[a-zA-Z0-9_-]+$/,
   /^\/api\/v1\/agents(?:\/[a-zA-Z0-9_-]+)?$/,
   /^\/api\/v1\/toolkits$/,
   /^\/api\/v1\/sessions\/[a-zA-Z0-9_-]+\/toolkits$/,
