@@ -238,7 +238,7 @@
     "engine/src/workspace/manager.ts": "4b3dc260788e855167e98c9feab727c14d872c10074d2173921dc19150ecabe4",
     "frontend/src/main/engine/protocol.ts": "f3c77a7a2d17fa213ac17afb1405020a7670fd55e7c784b5624d56382ff798b8",
     "frontend/src/main/engine/request-timeout.ts": "8a60e0c030b062b17d11d6d60f3ca4fb4d3eb0dac33383236ed405b432a0d029",
-    "frontend/src/main/index.ts": "5fb94040fbdebc4bbef161e0d272802b9eff39da6742e823f591d570176e6432",
+    "frontend/src/main/index.ts": "fd58161969456f100249ccf75ba4c47806e457811586b5bf0c5e6dc0a1ee7414",
     "frontend/src/main/ipc.ts": "949b195f4bdfcd9cda692a93c65946422ad96b21ac0ca58872a18594a3979f2b",
     "frontend/src/main/plugin-background.ts": "dfa9fbbfb1cc3e60c473f9198876698dc1e2152993b455b1156534c638f0219e",
     "frontend/src/main/plugin-download.ts": "6d7a3cd82ccdcac941e84d7ebbe5d2b4fb9b152912e6bb249a4e0dece1121105",
@@ -511,5 +511,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-18T17:48:36.786Z"
+  "reviewedAt": "2026-12-18T18:13:09.925Z"
 }
