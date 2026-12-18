@@ -14,6 +14,7 @@ import { sessionActivityState } from './inline-activity-state'
 import { sessionToolTarget } from './message-timeline'
 import { sessionToolChanges, sessionToolHasImages, sessionToolKind } from './tool-presentation'
 import { FileChangeRow } from '../artifacts/FileChangeRow'
+import { Icon } from '@renderer/ui/icons'
 import { isCommandTool } from '@shared/command-receipt'
 import { presentDirectoryListing } from './tool-feedback'
 import './inline-activity.css'
@@ -27,6 +28,31 @@ interface ToolActivityProps {
   turnRunning?: boolean
   active?: boolean
   readOnly?: boolean
+}
+
+export const COMMAND_FILE_CHANGES_COLLAPSE_THRESHOLD = 3
+
+/** Recorded file changes already landed on disk; parent command/batch failures must not mark them failed. */
+export function recordedFileChangeState(state: ToolActivityRecord['state']): ToolActivityRecord['state'] {
+  return state === 'running' || state === 'waiting' ? state : 'done'
+}
+
+function CommandFileChanges({ changes, state, onOpenChange }: {
+  changes: EngineFileChange[]
+  state: ToolActivityRecord['state']
+  onOpenChange?: (change: EngineFileChange) => void
+}): JSX.Element | null {
+  const [expanded, setExpanded] = useState(false)
+  if (!changes.length) return null
+  const collapsible = changes.length > COMMAND_FILE_CHANGES_COLLAPSE_THRESHOLD
+  return <div className="work-command-changes">
+    {collapsible ? <button type="button" className="work-command-changes__toggle"
+      aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
+      <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} />
+      <span>命令附带 {changes.length} 个文件变更</span>
+    </button> : null}
+    {!collapsible || expanded ? changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />) : null}
+  </div>
 }
 
 /** Timeline and inspector use the same cards, including their task-scoped actions. */
@@ -81,6 +107,7 @@ function Activity({ tool, fileContext, onOpenFile, onOpenChange, revealRevision,
   // opened. Separate memory also handles completion while this row is unmounted.
   const previewScope = tool.deferredBody ? `:body:${tool.deferredBody.messageId}` : imagePreview && turnRunning !== undefined ? `:preview:${turnRunning ? 'running' : 'settled'}` : ''
   const state = sessionActivityState(displayListing)
+  const fileChangeState = recordedFileChangeState(state)
   const changes = useMemo(() => sessionToolChanges(displayListing, fileContext.sessionId, fileContext.receiptParentSessionId),
     [displayListing.change, displayListing.changes, fileContext.sessionId, fileContext.receiptParentSessionId])
   // The version envelope is useful for diagnostics, but the receipt's readable
@@ -91,7 +118,7 @@ function Activity({ tool, fileContext, onOpenFile, onOpenChange, revealRevision,
   // An image invocation produces a file as a side effect. Its receipt remains the same action
   // after completion, with the recorded file accessible inside its disclosure.
   const imageOutput = (displayListing.name === 'generate_image' || displayListing.name === 'generate_video' || displayListing.name === 'generate_audio' || displayListing.name === 'generate_music') && changes.length > 0
-  const imageFiles = imageOutput ? changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />) : undefined
+  const imageFiles = imageOutput ? changes.map(change => <FileChangeRow key={change.id} change={change} state={fileChangeState} onOpenChange={onOpenChange} />) : undefined
   const details = <CompactToolRow tool={displayTool} deferredStatus={deferredStatus} state={state} summary={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, fileContext.workspaceRoot)}
     summaryDetail={outputOnly ? '调用记录未载入' : sessionToolTarget(displayListing, undefined, true)}
     memoryKey={`work-tool:${getEngineSource()}:${fileContext.sessionId}:${tool.id}${previewScope}`} fileContext={fileContext} onOpenFile={onOpenFile}
@@ -100,16 +127,16 @@ function Activity({ tool, fileContext, onOpenFile, onOpenChange, revealRevision,
     revealRevision={revealRevision} active={active} />
   return <div className="work-tool-activity" data-tool-kind={kind} data-work-tool-id={tool.id}>
     {imageOutput ? details : outputOnly ? <>
-      {changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}
+      {changes.map(change => <FileChangeRow key={change.id} change={change} state={fileChangeState} onOpenChange={onOpenChange} />)}
       {details}
     </> : isCommandTool(displayListing.name) && !displayListing.commandJob ? <>
       {details}
-      {changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}
+      <CommandFileChanges changes={changes} state={fileChangeState} onOpenChange={onOpenChange} />
     </> : kind === 'subagent' && !toolDenial(displayListing) ? <SessionSubagentCompactContext.Provider value><SubagentCard tool={displayListing} fileContext={fileContext} active={active} /></SessionSubagentCompactContext.Provider>
-      : kind === 'command' && displayListing.commandJob && !displayListing.commandJob.background ? <><CommandJobCard job={displayListing.commandJob} sessionId={fileContext.sessionId} active={active} readOnly={readOnly} />{changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}</>
+      : kind === 'command' && displayListing.commandJob && !displayListing.commandJob.background ? <><CommandJobCard job={displayListing.commandJob} sessionId={fileContext.sessionId} active={active} readOnly={readOnly} /><CommandFileChanges changes={changes} state={fileChangeState} onOpenChange={onOpenChange} /></>
         : kind === 'command' && displayListing.commandJob ? <div className="work-tool-activity__service-row" data-service-job-id={displayListing.commandJob.jobId}>{details}</div>
         : kind === 'file-change' && changes.length ? <div data-tool-id={tool.id}>
-          {changes.map(change => <FileChangeRow key={change.id} change={change} state={state} onOpenChange={onOpenChange} />)}
+          {changes.map(change => <FileChangeRow key={change.id} change={change} state={fileChangeState} onOpenChange={onOpenChange} />)}
           {tool.deferredBody || readOnly || imagePreview || displayListing.error || state === 'error' || state === 'interrupted' ? details : null}
         </div>
           : details}

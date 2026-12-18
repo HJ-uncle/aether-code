@@ -181,7 +181,9 @@
 <h3 id="subagent-async-controls">异步协作工具与结果</h3>
 <ul>
   <li><strong>等待或取消</strong>：<code>subagent_wait</code> 和 <code>subagent_cancel</code> 可使用启动时返回的单个 <code>runId</code>、1–8 个不同的 <code>runIds</code> 或 <code>all: true</code>，三选一。取消全部只影响当前父任务中仍在运行的子代理。</li>
+  <li><strong>设置时限</strong>：两种工具的 <code>timeoutMs</code> 均接受 0–3600000 的整数（毫秒）。等待单个任务默认 30 秒，批量或全部默认 60 秒；取消时默认等 30 秒。多个任务共用时限，例如 <code>subagent_wait({ all: true, timeoutMs: 120000 })</code> 最多共等两分钟。</li>
   <li><strong>确认状态与结果</strong>：<code>completed</code> 不等于成功，须按各项的 <code>status</code> 判断。等待超时不会取消任务；取消返回 <code>pending</code> 时不能视为已停止。回执引用父会话中已有的结果消息；没有消息引用时，可用 <code>subagent_read_result</code> 分页查看有权读取的结果。</li>
+  <li><strong>分页读结果</strong>：从 <code>offset: 0</code> 开始，按 UTF-8 字节计数。可选的 <code>limitBytes</code> 为 4–65536。首页可能附带 <code>summary</code>，列出状态、产物或验证记录，不能代替全文。若 <code>hasMore</code> 为真，下一次将返回的 <code>nextOffset</code> 原样传给 <code>offset</code>。</li>
   <li><strong>发送或继续</strong>：用 <code>subagent_send</code> 向正在运行的协作对象发送消息。指定目标时，运行 ID 和参与者 ID 只能选一个；子代理省略目标时，消息发给主代理。目标已结束时，改用 <code>subagent_followup</code> 继续。</li>
   <li><strong>排队不等于已读</strong>：<code>queued</code> 表示接收方已接纳消息。继续原任务时可恢复已保存的待处理消息；若只使用内存队列，重启后不会恢复。重试同一条消息时，在同一目标轮次沿用 <code>requestKey</code> 不会重复入队。回执中的 <code>recipientParticipantId</code> 和 <code>runId</code> 标明实际接收者与轮次。</li>
   <li><strong>查看协作成员和待处理消息</strong>：<code>subagent_participants</code> 分页列出子会话及各自最新的运行状态，每页另列主代理；<code>subagent_inbox</code> 只列出自己当前尚未处理的队列条目，不含正文，也不支持续页。参见<a href="platform.html#agents-file-reading">协作工具的查询示例</a>。</li>

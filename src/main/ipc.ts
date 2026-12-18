@@ -103,6 +103,7 @@ const streamSenderDestroyHandlers = new Map<number, { sender: WebContents; liste
 let streamGeneration = 0
 const engineStreamKey = (senderId: number, streamId: string): string => JSON.stringify([senderId, streamId])
 const resultThumbnailRequests = new ResultThumbnailRequests()
+const attachmentRequests = new ResultThumbnailRequests('附件')
 const workspaceThumbnailRequests = new ResultThumbnailRequests('工作区缩略图')
 let runtimeImportBusy = false
 let runtimeActivationBusy = false
@@ -460,7 +461,10 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(IPC.invoke.engineUpload, (event, input) => {
     assertTrustedRenderer(event, '引擎上传')
     const snapshot = engineHost.getSnapshot()
-    return engineUpload(input.expectedEngine ? input : { ...input, expectedEngine: engineIdentityOf(snapshot) })
+    const senderId = event.sender.id
+    const signal = attachmentRequests.register(input.requestId, event.sender)
+    return engineUpload(input.expectedEngine ? input : { ...input, expectedEngine: engineIdentityOf(snapshot) }, signal)
+      .finally(() => attachmentRequests.release(input.requestId, senderId, signal))
   })
   ipcMain.handle(IPC.invoke.engineUploadAttachment, (event, input) => {
     assertTrustedRenderer(event, '附件上传')
@@ -552,7 +556,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     return pickFfmpegDirectory(owner)
   })
   ipcMain.handle(IPC.invoke.engineCancelAttachmentUpload, (event, requestId: unknown) =>
-    (assertTrustedRenderer(event, '附件上传取消'), cancelRemoteAttachmentUpload(requestId, event.sender.id))
+    (assertTrustedRenderer(event, '附件上传取消'), attachmentRequests.cancel(requestId, event.sender.id), cancelRemoteAttachmentUpload(requestId, event.sender.id))
   )
 
   // ── 流式请求 ──

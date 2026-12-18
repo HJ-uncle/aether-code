@@ -37,6 +37,7 @@ win:
         - '!toolchains/**/__pycache__/**'
         - '!toolchains/**/*.pyc'
 nsis:
+  include: build/aether-running.nsh
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}

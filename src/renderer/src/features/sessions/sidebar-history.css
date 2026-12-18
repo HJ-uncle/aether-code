@@ -6,13 +6,31 @@
   min-height: 0;
   margin-top: var(--space-4);
 }
+.work-sidebar__history-toolbar,
 .work-sidebar__history-tabs {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   gap: var(--space-1);
+}
+.work-sidebar__history-toolbar {
+  justify-content: space-between;
   margin-bottom: var(--space-1);
 }
+.work-sidebar__history-toolbar .work-sidebar__history-sort {
+  display: grid;
+  place-items: center;
+  width: var(--control-h-compact);
+  height: var(--control-h-compact);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+}
+.work-sidebar__history-sort:hover,
+.work-sidebar__history-sort[aria-expanded='true'] { color: var(--fg-strong); background: var(--bg-hover); }
+.work-sidebar__history-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .work-sidebar__history-tabs .work-sidebar__history-tab {
   flex: 0 0 auto;
   min-width: 0;

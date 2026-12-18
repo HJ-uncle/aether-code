@@ -67,6 +67,12 @@
   --work-process-fade-bottom: min(24px, 20%);
 }
 .work-message__process-content { min-width: 0; padding: 0 0 4px; }
+/* Keep the first stage row close to the process header without extra wrapper margins. */
+.work-message__process-viewport > .work-message__process-content > :first-child,
+.work-message__process-viewport > .work-message__process-content > .work-process-section:first-child > :first-child { margin-top: 0; }
+.work-message__process-viewport > .work-message__process-content > .work-process-section:first-child > .work-process-section__content > :first-child { margin-top: 0; }
+/* Adjacent narration blocks own a single gap instead of stacking two margins. */
+.work-message__process-note + .work-message__process-note { margin-top: 0; }
 .work-process-section { min-width: 0; margin: 0; }
 .work-process-section + .work-process-section { margin-top: 4px; }
 .work-process-section__toggle {

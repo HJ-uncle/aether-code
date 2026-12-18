@@ -46,16 +46,16 @@ test('a targeted read gets its page without forcing unrelated older bodies', asy
   expect(output?.missingAnchor).toBe(false)
 })
 
-test('complete recovery resumes a validated tail without rereading it', async () => {
+test('complete recovery resumes a validated tail from bottom to top without rereading it', async () => {
   const previous = cacheDisplayHistory(sessionId, page(ids))
   const anchors: Array<string | undefined> = []
   const output = await loadCompleteDisplayHistory({ sessionId, previous, complete: true, current: () => true,
     request: async anchor => { anchors.push(anchor); return success(page(ids, anchor)) } })
-  expect(anchors).toEqual([ids[0], ids[10]])
+  expect(anchors).toEqual([ids[5], ids[0]])
   expect(output?.cache.bodies.size).toBe(ids.length)
 })
 
-test('a complete read resumes every missing cached body serially', async () => {
+test('a complete read resumes every missing cached body serially from newest to oldest', async () => {
   const anchors: Array<string | undefined> = [], previous = cacheDisplayHistory(sessionId, page(ids))
   let requestsInFlight = 0
   const output = await loadCompleteDisplayHistory({ sessionId, previous, current: () => true,
@@ -66,7 +66,7 @@ test('a complete read resumes every missing cached body serially', async () => {
       requestsInFlight--
       return success(page(ids, anchor, 'original', limit))
     } })
-  expect(anchors).toEqual([ids[0], ids[10]])
+  expect(anchors).toEqual([ids[5], ids[0]])
   expect(output?.cache.page.turns.map(turn => turn.userMessageId)).toEqual(ids)
   expect([...output!.cache.bodies.keys()].sort()).toEqual([...ids].sort())
   expect(output?.missingAnchor).toBe(false)
@@ -92,6 +92,10 @@ test('one thousand turns use the supported ten-turn batch without duplicate page
     } })
   expect(anchors).toHaveLength(100)
   expect(new Set(anchors).size).toBe(100)
+  expect(anchors[0]).toBeUndefined()
+  expect(anchors[1]).toBe('large-user-980')
+  expect(anchors[2]).toBe('large-user-970')
+  expect(anchors.at(-1)).toBe('large-user-0')
   expect(output?.cache.bodies.size).toBe(1000)
   expect(output?.cache.bodies.get('large-user-0')?.at(-1)?.content).toBe('original:large-user-0')
   expect(output?.cache.bodies.get('large-user-999')?.at(-1)?.content).toBe('original:large-user-999')
@@ -107,7 +111,7 @@ test('cancelling between pages returns no candidate and leaves the visible cache
       return success(page(ids, anchor))
     } })
   expect(output).toBeNull()
-  expect(anchors).toEqual([ids[0]])
+  expect(anchors).toEqual([ids[5]])
   expect([...previous.bodies.keys()]).toEqual(ids.slice(-10))
 })
 
@@ -118,7 +122,7 @@ test('a mutation during cached hydration restarts once without mixing old and ne
       anchors.push(anchor)
       return success(page(ids, anchor, anchors.length === 1 ? 'original' : 'edited'))
     } })
-  expect(anchors).toEqual([ids[0], ids[10], undefined, ids[0]])
+  expect(anchors).toEqual([ids[5], ids[0], undefined, ids[10]])
   expect(output?.cache.bodies.size).toBe(ids.length)
   expect([...output!.cache.bodies.values()].flatMap(body => body.filter(message => message.role === 'assistant').map(message => message.content)))
     .toEqual(expect.arrayContaining(ids.map(id => `edited:${id}`)))
@@ -160,7 +164,7 @@ test('a resumed read cannot silently lose a previously indexed turn', async () =
   await expect(loadCompleteDisplayHistory({ sessionId, previous, current: () => true,
     request: async anchor => { anchors.push(anchor); return success(page(anchor ? ids.slice(0, -1) : ids, anchor)) } }))
     .rejects.toThrow('历史记录在加载期间发生变化')
-  expect(anchors).toEqual([ids[0]])
+  expect(anchors).toEqual([ids[5]])
   expect(previous.bodies.has(ids.at(-1)!)).toBe(true)
 })
 
@@ -171,7 +175,7 @@ test('a deleted requested anchor refreshes the full index but still reports that
       anchors.push(anchor)
       return anchor === 'deleted' ? failure(40400) : success(page(ids, anchor))
     } })
-  expect(anchors).toEqual(['deleted', undefined, ids[0], ids[10]])
+  expect(anchors).toEqual(['deleted', undefined, ids[5], ids[0]])
   expect(output?.missingAnchor).toBe(true)
   expect(output?.cache.bodies.size).toBe(ids.length)
 })

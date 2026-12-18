@@ -69,8 +69,34 @@ export function projectSidebarStatus(tasks: readonly SessionTask[], ready: boole
   return { ...states[0].status, count: states[0].count, detail }
 }
 
-/** Pinning is a reading preference; process activity never displaces pinned rows. */
-export function sortSessionSidebarTasks(tasks: readonly SessionTask[]): SessionTask[] {
-  return [...tasks].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
-    Math.max(b.runStartedAt ?? 0, b.updatedAt) - Math.max(a.runStartedAt ?? 0, a.updatedAt) || b.createdAt - a.createdAt)
+export interface SessionSort {
+  field: 'activity' | 'created' | 'name' | 'color'
+  direction: 'asc' | 'desc'
+}
+export const DEFAULT_SESSION_SORT: SessionSort = { field: 'activity', direction: 'desc' }
+const colorOrder = new Map(SESSION_TASK_COLORS.map(({ color }, index) => [color, index]))
+const titleOrder = new Intl.Collator('zh-CN', { numeric: true })
+const activityTime = (task: SessionTask): number => Math.max(task.runStartedAt ?? 0, task.updatedAt)
+
+export function sortSessionSidebarTasks(tasks: readonly SessionTask[], sort = DEFAULT_SESSION_SORT): SessionTask[] {
+  const sign = sort.direction === 'asc' ? 1 : -1
+  return [...tasks].sort((a, b) => {
+    const pinned = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned))
+    if (pinned) return pinned
+    let order: number
+    switch (sort.field) {
+      case 'activity': return sign * (activityTime(a) - activityTime(b) || a.createdAt - b.createdAt)
+      case 'created': order = a.createdAt - b.createdAt; break
+      case 'name': order = titleOrder.compare(a.title, b.title); break
+      case 'color': {
+        const left = a.labelColor && colorOrder.get(a.labelColor)
+        const right = b.labelColor && colorOrder.get(b.labelColor)
+        if (left == null || right == null) order = 0
+        else order = left - right
+        if ((left == null) !== (right == null)) return left == null ? 1 : -1
+        break
+      }
+    }
+    return sign * order || activityTime(b) - activityTime(a) || b.createdAt - a.createdAt
+  })
 }

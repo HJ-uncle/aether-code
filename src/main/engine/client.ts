@@ -308,7 +308,7 @@ export async function readResultImageThumbnail(input: EngineResultImageInput, ow
 }
 
 /** Multipart bridge used by Skill/knowledge import UIs. */
-export async function engineUpload<T = unknown>(input: EngineUploadInput): Promise<EngineRequestResult<T>> {
+export async function engineUpload<T = unknown>(input: EngineUploadInput, cancellation?: AbortSignal): Promise<EngineRequestResult<T>> {
   if (isAccountRequestPath(input.path)) return { ok: false, code: 403, message: '请通过账号入口操作认证。', data: null }
   const snapshot = engineHost.getSnapshot()
   const expectedEngine = input.expectedEngine ?? engineIdentityOf(snapshot)
@@ -316,13 +316,13 @@ export async function engineUpload<T = unknown>(input: EngineUploadInput): Promi
   if (unsupported) return { ok: false, code: 409, message: unsupported, data: null }
   const baseUrl = engineHost.baseUrl
   if (!baseUrl) return { ok: false, code: -1, message: '引擎未就绪', data: null }
-  if (!(input.data instanceof Uint8Array) || input.data.byteLength === 0) return { ok: false, code: 400, message: '上传文件为空', data: null }
+  if (!(input.data instanceof Uint8Array) || (!input.data.byteLength && input.path !== '/attachments')) return { ok: false, code: 400, message: '上传文件为空', data: null }
   if (!input.fileName.trim() || input.fileName.includes('\\') || input.fileName.includes('/')) return { ok: false, code: 400, message: '文件名无效', data: null }
   const path = normalizeEnginePath(input.path)
   const form = new FormData()
   for (const [key, value] of Object.entries(input.fields ?? {})) form.set(key, value)
-  form.set('file', new Blob([Uint8Array.from(input.data)], { type: input.type || 'application/octet-stream' }), input.fileName)
-  const signal = AbortSignal.any([engineHost.requestSignal, AbortSignal.timeout(120000)])
+  form.set('file', new Blob([input.data.buffer instanceof ArrayBuffer ? new Uint8Array(input.data.buffer, input.data.byteOffset, input.data.byteLength) : Uint8Array.from(input.data)], { type: input.type || 'application/octet-stream' }), input.fileName)
+  const signal = AbortSignal.any([engineHost.requestSignal, AbortSignal.timeout(120000), ...(cancellation ? [cancellation] : [])])
   let res: Response
   try {
     const headers = await engineHost.prepareRequestHeaders(baseUrl)

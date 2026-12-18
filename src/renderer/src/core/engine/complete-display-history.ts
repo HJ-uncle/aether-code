@@ -26,6 +26,32 @@ function sameEpoch(left: DisplayHistoryPage, right: DisplayHistoryPage): boolean
   return left.mutationRevision === right.mutationRevision && left.grouping === right.grouping
 }
 
+/** Pick the anchor for the latest missing page so complete history fills from
+ * bottom to top (newest missing turns first) while keeping full `limit`-sized
+ * batches without re-reading already cached turns unnecessarily. */
+function pickNextMissingAnchor(
+  turns: readonly { userMessageId: string }[],
+  bodies: ReadonlyMap<string, unknown>,
+  limit: number,
+  expected?: ReadonlySet<string>
+): string | undefined {
+  let lastMissing = -1
+  for (let index = turns.length - 1; index >= 0; index--) {
+    const id = turns[index].userMessageId
+    if ((!expected || expected.has(id)) && !bodies.has(id)) {
+      lastMissing = index
+      break
+    }
+  }
+  if (lastMissing < 0) return undefined
+  const windowStart = Math.max(0, lastMissing - limit + 1)
+  for (let index = windowStart; index <= lastMissing; index++) {
+    const id = turns[index].userMessageId
+    if ((!expected || expected.has(id)) && !bodies.has(id)) return id
+  }
+  return turns[lastMissing].userMessageId
+}
+
 /** Build a complete opening transcript without publishing intermediate pages.
  * Appends may extend the index during the read; a later tail refresh owns those
  * new turns, while destructive edits restart this transaction at most once. */
@@ -36,10 +62,11 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
   let missingAnchor = false
   for (let attempt = 0; attempt < 2; attempt++) {
     // The visible tail was just validated by the opening read. Resume a complete
-    // background recovery at the earliest missing body instead of fetching it twice.
+    // background recovery from the latest missing page upward instead of fetching
+    // the tail twice or starting from the oldest turn.
     const cached = attempt === 0 ? cache : null
-    const resume = !userMessageId && complete
-      ? cached?.page.turns.find(turn => !cached.bodies.has(turn.userMessageId))?.userMessageId : undefined
+    const resume = !userMessageId && complete && cached
+      ? pickNextMissingAnchor(cached.page.turns, cached.bodies, limit) : undefined
     let anchor = attempt === 0 ? userMessageId ?? resume : undefined
     let epoch: DisplayHistoryPage | undefined
     let wanted: ReadonlySet<string> | undefined = cached && resume
@@ -73,10 +100,10 @@ export async function loadCompleteDisplayHistory({ sessionId, previous, userMess
         if (!cache.bodies.has(anchor)) throw new Error('完整对话记录缺少正文，请重新加载')
         requested.add(anchor)
       }
-      const missing = page.turns.find(turn => expected.has(turn.userMessageId) && !cache!.bodies.has(turn.userMessageId))
+      const missing = pickNextMissingAnchor(page.turns, cache.bodies, limit, expected)
       if (!complete || !missing) return { cache, missingAnchor: missingAnchor || Boolean(userMessageId && !cache.bodies.has(userMessageId)) }
-      if (requested.has(missing.userMessageId)) throw new Error('完整对话记录加载没有进展，请重新加载')
-      anchor = missing.userMessageId
+      if (requested.has(missing)) throw new Error('完整对话记录加载没有进展，请重新加载')
+      anchor = missing
     }
   }
   throw new Error('历史记录在加载期间有更新，请重新加载')

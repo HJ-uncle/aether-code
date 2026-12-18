@@ -7,11 +7,21 @@ import { createGitSyncScheduler } from './live-sync-scheduler'
 
 type ReadStore = Pick<GitStore, 'getGitState' | 'refreshGit' | 'startGitAutoFetch' | 'stopGitAutoFetch'>
 
+const READ_ONLY = new Set(['read_file', 'list_files', 'glob', 'grep', 'codegraph', 'code_diagnose', 'search_history'])
+
+function mayChangeFiles(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false
+  const event = value as Record<string, unknown>
+  const name = event.toolName ?? event.name ?? event.tool
+  // Unknown and extension tools can write even on failure.
+  return typeof name !== 'string' || !READ_ONLY.has(name)
+}
+
 /** Only the transport's current source/session may invalidate this store. */
 export function gitStreamInvalidates(event: StreamEvent, profile: 'code' | 'general', sessionId?: string): boolean {
   if (event.type !== 'payload') return false
   const payload = event.payload
-  if (!payload.fileChange && !payload.toolResult && !payload.toolEnd) return false
+  if (!payload.fileChange && !mayChangeFiles(payload.toolResult) && !mayChangeFiles(payload.toolEnd)) return false
   const stream = getStreamOwner(event.streamId, getEngineSource())
   if (!stream || stream.profile !== profile || sessionId && stream.sessionId !== sessionId) return false
   const owner = [payload.fileChange, payload.toolResult, payload.toolEnd]

@@ -376,7 +376,7 @@ export async function status(cwd: string): Promise<GitStatusResult>{
     return { success: true, isRepo: false, files: [] }
   }
   try {
-    const out = await runGit(root, ['-c', 'status.relativePaths=true', 'status', '--porcelain=v2', '--untracked-files=all', '--renames'])
+    const out = await runGit(root, ['-c', 'status.relativePaths=true', 'status', '--porcelain=v2', '--branch', '--show-stash', '--untracked-files=all', '--renames'])
     const files: GitFileChange[] = []
 
     for (const line of out.split('\n')) {
@@ -441,12 +441,15 @@ export async function status(cwd: string): Promise<GitStatusResult>{
           deletions: 0
         })
       }
-      // '#' 开头的是 branch 头信息，这里不需要（branchInfo 单独查）
     }
 
     await fillStatusStats(root, files, args => runGit(root, args))
     const mergeState = await readMergeState(root)
-    return { success: true, isRepo: true, files, ...mergeState }
+    return { success: true, isRepo: true, files, ...mergeState,
+      branchInfo: parseBranchInfo(out),
+      headOid: /^# branch\.oid (\S+)/m.exec(out)?.[1],
+      stashCount: Number(/^# stash (\d+)/m.exec(out)?.[1] ?? 0)
+    }
   } catch (error) {
     return fail(error)
   }
@@ -623,26 +626,22 @@ export async function branchInfo(cwd: string): Promise<GitBranchInfoResult>{
   }
   try {
     const out = await runGit(root, ['status', '--porcelain=v2', '--branch', '--untracked-files=no'])
-    const info: GitBranchInfo = { branch: '', upstream: null, ahead: null, behind: null }
-    for (const line of out.split('\n')) {
-      if (line.startsWith('# branch.head ')) {
-        info.branch = line.slice('# branch.head '.length).trim()
-      } else if (line.startsWith('# branch.upstream ')) {
-        info.upstream = line.slice('# branch.upstream '.length).trim()
-      } else if (line.startsWith('# branch.ab ')) {
-        const match = /\+(\d+) -(\d+)/.exec(line)
-        if (match) {
-          info.ahead = Number(match[1])
-          info.behind = Number(match[2])
-        }
-      }
-    }
-    return { success: true, isRepo: true, info }
+    return { success: true, isRepo: true, info: parseBranchInfo(out) }
   } catch (error) {
     return fail(error)
   }
 
   }, true, false)
+}
+
+function parseBranchInfo(out: string): GitBranchInfo {
+  const counts = /^# branch\.ab \+(\d+) -(\d+)/m.exec(out)
+  return {
+    branch: /^# branch\.head (.+)$/m.exec(out)?.[1].trim() ?? '',
+    upstream: /^# branch\.upstream (.+)$/m.exec(out)?.[1].trim() ?? null,
+    ahead: counts ? Number(counts[1]) : null,
+    behind: counts ? Number(counts[2]) : null
+  }
 }
 
 // ==================== 暂存 / 撤销 ====================

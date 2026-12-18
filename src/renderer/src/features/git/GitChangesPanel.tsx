@@ -268,7 +268,8 @@ interface CommitDetailState {
   error?: string
 }
 
-export function GitChangesPanel(): JSX.Element {
+export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.Element {
+  const quick = Boolean(onOpenGit)
   const {
     createBranch,
     createTag,
@@ -333,6 +334,11 @@ export function GitChangesPanel(): JSX.Element {
   const store = useGitActions()
   const host = useGitHost()
   const git = useGitStore()
+  useEffect(() => {
+    if (!quick) return
+    const frame = requestAnimationFrame(() => panelRootRef.current?.querySelector('textarea')?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [quick])
   const [slowInitialRead, setSlowInitialRead] = useState(false)
   useEffect(() => {
     setSlowInitialRead(false)
@@ -475,9 +481,9 @@ export function GitChangesPanel(): JSX.Element {
   const staged = useMemo(() => sortFiles(stagedFilesOf(git), sortBy), [git.files, sortBy])
   const unstaged = useMemo(() => sortFiles(unstagedFilesOf(git), sortBy), [git.files, sortBy])
   const conflicts = useMemo(() => sortFiles(conflictFilesOf(git), sortBy), [git.files, sortBy])
-  const conflictTree = useMemo(() => buildGitChangeTree(conflicts), [conflicts])
-  const stagedTree = useMemo(() => buildGitChangeTree(staged), [staged])
-  const unstagedTree = useMemo(() => buildGitChangeTree(unstaged), [unstaged])
+  const conflictTree = useMemo(() => buildGitChangeTree(quick ? [] : conflicts), [quick, conflicts])
+  const stagedTree = useMemo(() => buildGitChangeTree(quick ? [] : staged), [quick, staged])
+  const unstagedTree = useMemo(() => buildGitChangeTree(quick ? [] : unstaged), [quick, unstaged])
   const conflictTreeRows = useMemo(
     () => flattenGitChangeTree(conflictTree, collapsedConflictDirs),
     [conflictTree, collapsedConflictDirs]
@@ -530,6 +536,7 @@ export function GitChangesPanel(): JSX.Element {
     git.historyRef.trim() !== ''
 
   const historyVMs = useMemo<HistoryVM[]>(() => {
+    if (quick) return []
     // 无过滤时把远端领先提交拼在本地历史之上；过滤态不拼（与 incoming 重叠会撞 key）
     const showIncoming =
       !historyFilterActive && git.commits.length > 0 && git.incomingCommits.length > 0
@@ -545,7 +552,7 @@ export function GitChangesPanel(): JSX.Element {
         graph: graphs[i]
       }
     })
-  }, [git.commits, git.incomingCommits, historyFilterActive, commitDetails])
+  }, [quick, git.commits, git.incomingCommits, historyFilterActive, commitDetails])
   // Only the horizontal scroll range uses the widest row. Each commit keeps
   // its own graph width so early, narrow rows don't inherit empty lane space.
   const fullHistoryGraphWidth = useMemo(() => historyVMs.reduce(
@@ -673,9 +680,8 @@ export function GitChangesPanel(): JSX.Element {
     async (file: GitFileChange): Promise<void> => {
       const res = await store.appendGitignore(file.path)
       if (!res.success) setNotice(res.error ?? '写入 .gitignore 失败')
-      else void refreshGit(git.cwd)
     },
-    [git.cwd]
+    [store]
   )
 
   const pathsOfGroup = useCallback(
@@ -755,6 +761,7 @@ export function GitChangesPanel(): JSX.Element {
 
   // Ctrl+A 全选 / Esc 取消选择（限定焦点在面板内）
   useEffect(() => {
+    if (quick) return
     const onKey = (event: KeyboardEvent): void => {
       const root = panelRootRef.current
       if (!root || !root.contains(event.target as Node)) return
@@ -776,7 +783,7 @@ export function GitChangesPanel(): JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [groupList, selection.size, clearSelection])
+  }, [quick, groupList, selection.size, clearSelection])
 
   // ---------- 行操作 ----------
   const handleToggleStage = useCallback(async (file: GitFileChange): Promise<void> => {
@@ -929,7 +936,7 @@ export function GitChangesPanel(): JSX.Element {
 
   useEffect(() => {
     const root = panelRootRef.current
-    if (!root || !root.getClientRects().length || root.closest('[hidden], [inert], [aria-hidden="true"]')) return
+    if (quick || !root || !root.getClientRects().length || root.closest('[hidden], [inert], [aria-hidden="true"]')) return
     setPanelVisible(true)
     const targetRoot = root
     return setGitMenuTarget({ active: true, unavailable: Boolean(host.unavailableReason) || workspaceUnavailable || gitNotInstalled, initializing, batchBusy, remoteBusy: Boolean(remoteBusy), git,
@@ -942,16 +949,16 @@ export function GitChangesPanel(): JSX.Element {
       checkout: () => { const trigger = targetRoot.querySelector<HTMLButtonElement>('.git-branchbar__trigger'); if (trigger && !trigger.disabled && targetRoot.getClientRects().length && !targetRoot.closest('[hidden], [inert], [aria-hidden="true"]')) trigger.click() },
       ...commitActions
     })
-  }, [panelVisible, host, git, initializing, batchBusy, remoteBusy, selectedWorktreePaths, selectedStagedPaths, selectedDiscardablePaths,
+  }, [quick, panelVisible, host, git, initializing, batchBusy, remoteBusy, selectedWorktreePaths, selectedStagedPaths, selectedDiscardablePaths,
     handleInit, handleBatchStage, handleStageAll, handleBatchUnstage, handleUnstageAll, handleBatchDiscard, commitActions, commitAvailability])
 
   // ---------- 历史 ----------
   useEffect(() => {
-    if (!git.loaded || !gitRepoAvailable || git.loading || git.operation || host.unavailableReason) return
+    if (quick || !git.loaded || !gitRepoAvailable || git.loading || git.operation || host.unavailableReason) return
     // Warm the retained task store even while collapsed; history has its own
     // loading/error state and never holds the file list behind a spinner.
     void ensureLog(LOG_PAGE_SIZE)
-  }, [ensureLog, git.cwd, git.loaded, gitRepoAvailable, git.loading, git.operation, host.unavailableReason])
+  }, [quick, ensureLog, git.cwd, git.loaded, gitRepoAvailable, git.loading, git.operation, host.unavailableReason])
 
   useEffect(() => {
     if (!historyExpanded || !gitRepoAvailable || host.unavailableReason) return
@@ -1126,10 +1133,9 @@ export function GitChangesPanel(): JSX.Element {
         }
         case 'cherry-pick': {
           const res = await cherryPick(commit.hash)
-          if (res.success) await loadLog()
-          else {
+          if (!res.success) {
             setNotice(res.error ?? '拣选失败')
-            await refreshGit(git.cwd)
+            if (res.errorCode !== 'merge-conflict') await refreshGit(git.cwd)
           }
           return
         }
@@ -2063,7 +2069,7 @@ export function GitChangesPanel(): JSX.Element {
     void openFolderAt(folder).catch(() => forgetRecentFolder(folder))
   }, [])
 
-  let content: JSX.Element
+  let content: JSX.Element | null
   let summary: string
   if (cloneStage !== 'idle') {
     summary = cloneStage === 'picking' ? '请选择克隆目标目录…' : '正在克隆仓库'
@@ -2228,7 +2234,7 @@ export function GitChangesPanel(): JSX.Element {
     )
   } else {
     summary = changeCount > 0 ? `${changeCount} 个变更` : '工作空间干净'
-    content = (
+    content = quick ? null : (
       <div className="git-panel__scroll">
         <div className="git-panel__body">
           {/* 合并进行中横幅 */}
@@ -2780,8 +2786,7 @@ export function GitChangesPanel(): JSX.Element {
 
         {gitRepoAvailable ? (
           <>
-            {/* 视图与排序菜单 */}
-            <button
+            {!quick && <button
               type="button"
               className="git-panel__tool-btn"
               title="查看与排序"
@@ -2794,11 +2799,12 @@ export function GitChangesPanel(): JSX.Element {
               }}
             >
               <Icon name="dots-horizontal" size={16} />
-            </button>
+            </button>}
             <button
               type="button"
               className="git-panel__tool-btn"
               title="拉取 (git pull)"
+              aria-label="拉取 (git pull)"
               aria-busy={remoteBusy === 'pull'}
               disabled={gitBusy || remoteBusy !== ''}
               onClick={() => void handleRemote('pull')}
@@ -2816,6 +2822,7 @@ export function GitChangesPanel(): JSX.Element {
               type="button"
               className="git-panel__tool-btn"
               title="推送 (git push)"
+              aria-label="推送 (git push)"
               aria-busy={remoteBusy === 'push'}
               disabled={gitBusy || remoteBusy !== ''}
               onClick={() => void handleRemote('push')}
@@ -2963,10 +2970,15 @@ export function GitChangesPanel(): JSX.Element {
           store.dismissRepositoryOperation()
         }}
       />
-      <div className="git-panel__content">{content}</div>
+      {onOpenGit ? (
+        <button type="button" className="git-quick__open" onClick={onOpenGit}>
+          {conflicts.length > 0 && <span>{conflicts.length} 个冲突</span>}
+          打开 Git 标签页 <Icon name="open-in-new" size={14} />
+        </button>
+      ) : <div className="git-panel__content">{content}</div>}
 
       {/* 底部汇总 */}
-      {changeCount > 0 ? (
+      {!quick && changeCount > 0 ? (
         <div className="git-panel__footer">
           <span className="git-panel__stat git-panel__stat--add">+{totalAdditions}</span>
           <span className="git-panel__stat git-panel__stat--del">-{totalDeletions}</span>

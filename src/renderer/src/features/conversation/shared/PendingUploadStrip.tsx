@@ -23,11 +23,11 @@ function isPendingImageFile(file: File): boolean {
 function pendingUploadStatusText(item: PendingUploadItem): string {
   switch (item.status) {
     case 'queued':
-      return '等待上传'
+      return '附件排队中…'
     case 'waiting-workspace':
       return '等待工作区就绪'
     case 'uploading':
-      return '正在上传…'
+      return '正在准备附件…'
     case 'failed': {
       const reason = item.error?.trim()
       return reason ? `上传失败：${reason}` : '上传失败'
@@ -85,6 +85,7 @@ function PendingUploadCard({
             <img
               className="pending-upload-card__thumb"
               src={previewUrl}
+              decoding="async"
               alt={item.file.name}
               draggable={false}
               onError={() => setPreviewFailed(true)}

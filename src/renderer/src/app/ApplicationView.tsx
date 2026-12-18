@@ -1105,7 +1105,10 @@ export function ApplicationView({ renderSettings }: {
                 className="work-navigation__item"
                 aria-current={view.page === item.id ? 'page' : undefined}
                 title={item.label}
-                onClick={() => navigate(item.id)}
+                onClick={() => {
+                  if (item.id === 'projects') setProjectSearchFocusRequest(request => request + 1)
+                  navigate(item.id)
+                }}
               >
                 <Icon name={item.icon} size={18} />
                 <span>{item.label}</span>

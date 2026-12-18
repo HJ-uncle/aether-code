@@ -23,6 +23,9 @@ import {
 } from '@renderer/core/git/work-repository-selection'
 import { runGitRemoteAction } from '@renderer/core/git/git-remote-actions'
 import { chooseMergeStrategy } from '@renderer/core/git/git-merge-strategy'
+import { GitProvider } from '@renderer/core/git/git-context'
+import { executeCommand } from '@renderer/core/platform/commands'
+import { GitChangesPanel } from './GitChangesPanel'
 import { toast } from '@renderer/core/toast'
 import { useExtensionContext } from '@renderer/features/extensions'
 import { Icon } from '@renderer/ui/icons'
@@ -122,6 +125,7 @@ function SessionGitStatusBarWidget({
     [source, sessionId, cwd, repositoryPath]
   )
   const state = store.useGitStore()
+  const [actionsOpen, setActionsOpen] = useState(false)
   const [branchOpen, setBranchOpen] = useState(false)
   const [keyword, setKeyword] = useState('')
   const [createDialogOpen, setCreateDialogOpen] = useState(false)
@@ -389,6 +393,36 @@ function SessionGitStatusBarWidget({
             ) : null}
           </button>
         ) : null}
+        <Popover
+          placement="up"
+          align="end"
+          width={340}
+          flush
+          panelClassName="git-quick"
+          label="Git 快捷操作"
+          open={actionsOpen}
+          onOpenChange={setActionsOpen}
+          trigger={({ open }) => (
+            <button
+              type="button"
+              className="status-bar__item status-bar__git-actions"
+              data-testid="status-bar-git-actions"
+              title="Git 快捷操作"
+              aria-label="Git 快捷操作"
+              aria-haspopup="dialog"
+              aria-expanded={open}
+            >
+              <Icon name={open ? 'chevron-down' : 'chevron-up'} size={16} />
+            </button>
+          )}
+        >
+          <GitProvider store={store} host={{ task: true, cwd: state.cwd }}>
+            <GitChangesPanel onOpenGit={() => {
+              setActionsOpen(false)
+              void executeCommand('aether.git.open')
+            }} />
+          </GitProvider>
+        </Popover>
       </div>
 
       {createDialogOpen ? (

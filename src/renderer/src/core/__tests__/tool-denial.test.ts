@@ -13,6 +13,16 @@ const legacy = 'Tool execution was blocked'
 const message = 'execute_cmd：命令被策略拒绝: 禁止删除 token=private-value'
 const previous: ToolActivity = { id: 't1', name: 'execute_cmd', args: '{}', state: 'running', result: '' }
 
+describe('session error summaries', () => {
+  it('keeps identifiers in readable reasons without promoting raw diagnostics', () => {
+    const reason = '当前只读调研工具无 SQLite 查询接口，且禁止执行 Node 脚本。请使用 node:sqlite readOnly:true。'
+    expect(presentSessionError(reason).summary).toBe(reason)
+    expect(presentSessionError(`子代理未完成：${reason}\n1. 其他选项`).summary).toBe(reason)
+    expect(presentSessionError('请求异常 token:private-value').summary).not.toContain('private-value')
+    expect(presentSessionError('data: {"message":"内部诊断"}').summary).not.toContain('内部诊断')
+  })
+})
+
 describe('tool denial feedback', () => {
   it('retains the frame code and original output but renders and copies only redacted diagnostics', () => {
     const output = '命令被策略拒绝: 禁止删除 password=second-value'

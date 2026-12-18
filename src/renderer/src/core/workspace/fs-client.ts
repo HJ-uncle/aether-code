@@ -46,13 +46,28 @@ export interface SessionWorkspaceContext {
  * request arguments; completed operations are removed so a later explicit
  * rebind still reaches the engine.
  */
-const sessionBindingRequests = new Map<string, Promise<SessionWorkspaceContext>>()
+const sessionBindingRequests = new Map<string, {
+  root: string | null
+  rebind: boolean
+  verifyReceipt: boolean
+  operation: Promise<SessionWorkspaceContext>
+}>()
 
-/** Join existing bind/rebind/unbind operations without creating a binding for a draft. */
-export async function waitForSessionBinding(sessionId: string): Promise<void> {
-  const prefix = JSON.stringify([getEngineSource(), getExpectedEngine(), sessionId]).slice(0, -1) + ','
-  const pending = Array.from(sessionBindingRequests).filter(([key]) => key.startsWith(prefix))
-  if (pending.length) await Promise.all(pending.map(([, operation]) => operation))
+/** Join the current queue snapshot. Cancelling a waiter must not cancel a shared mutation. */
+export async function waitForSessionBinding(sessionId: string, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted()
+  const key = JSON.stringify([getEngineSource(), getExpectedEngine(), sessionId.trim()])
+  const pending = sessionBindingRequests.get(key)?.operation
+  if (!pending) return
+  if (!signal) {
+    await pending
+    return
+  }
+  await new Promise<void>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    pending.then(() => resolve(), reject).finally(() => signal.removeEventListener('abort', abort))
+  })
 }
 
 /**
@@ -98,59 +113,43 @@ export async function bindSessionWorkspace(sessionId: string, workspaceRoot: str
   const root = workspaceRoot.trim()
   if (!id) throw new Error('工作区会话无效')
   if (!root || !/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(root)) throw new Error('工作区目录无效')
-  const key = JSON.stringify([target.source, target.expectedEngine, id, root, verifyReceipt, rebind])
-  const existing = sessionBindingRequests.get(key)
-  if (existing) return existing
-
-  const operation = (async (): Promise<SessionWorkspaceContext> => {
-    if (rebind) sessionDirectoryRequests.delete(JSON.stringify([target.source, target.expectedEngine, id]))
-    const receipt = await sessionRequest<{ workspaceRoot?: string; bindingEpoch?: string }>(id, target, {
-      method: 'POST',
-      path: rebind ? '/workspace/rebind' : '/workspace/bind',
-      body: { sessionId: id, workspaceRoot: root }
-    })
-    sessionTargetRequests.delete(JSON.stringify([target.source, target.expectedEngine, id]))
-    const context = await readSessionWorkspaceContext(id, target, root)
-    if (verifyReceipt && (receipt?.workspaceRoot !== context.root ||
-      receipt.bindingEpoch !== undefined && receipt.bindingEpoch !== context.epoch))
-      throw new Error('引擎未确认所选工作区，请重新选择目录。')
-    return context
-  })()
-  sessionBindingRequests.set(key, operation)
-  try {
-    return await operation
-  } finally {
-    if (sessionBindingRequests.get(key) === operation) sessionBindingRequests.delete(key)
-  }
+  return changeSessionBinding(id, target, root, rebind, verifyReceipt)
 }
 
 export async function unbindSessionWorkspace(sessionId: string, { verifyReceipt = false } = {}): Promise<SessionWorkspaceContext> {
   const target = { source: getEngineSource(), expectedEngine: getExpectedEngine() }
   const id = sessionId.trim()
   if (!id) throw new Error('工作区会话无效')
-  const key = JSON.stringify([target.source, target.expectedEngine, id, null, verifyReceipt, 'unbind'])
-  const existing = sessionBindingRequests.get(key)
-  if (existing) return existing
+  return changeSessionBinding(id, target, null, true, verifyReceipt)
+}
+
+async function changeSessionBinding(id: string, target: SessionRequestTarget, root: string | null, rebind: boolean, verifyReceipt: boolean): Promise<SessionWorkspaceContext> {
+  const key = JSON.stringify([target.source, target.expectedEngine, id])
+  const previous = sessionBindingRequests.get(key)
+  // Only adjacent requests may join: A → B → A must still end at A.
+  if (previous && previous.root === root && previous.rebind === rebind && previous.verifyReceipt === verifyReceipt) return previous.operation
 
   const operation = (async (): Promise<SessionWorkspaceContext> => {
-    sessionDirectoryRequests.delete(JSON.stringify([target.source, target.expectedEngine, id]))
+    if (previous) await previous.operation.catch(() => undefined)
     const receipt = await sessionRequest<{ workspaceRoot?: string; bindingEpoch?: string; bound?: boolean }>(id, target, {
       method: 'POST',
-      path: '/workspace/rebind',
-      body: { sessionId: id, workspaceRoot: null }
+      path: rebind ? '/workspace/rebind' : '/workspace/bind',
+      body: { sessionId: id, workspaceRoot: root }
     })
-    sessionTargetRequests.delete(JSON.stringify([target.source, target.expectedEngine, id]))
-    const context = await readSessionWorkspaceContext(id, target, null)
-    if (verifyReceipt && (receipt?.bound !== false || receipt?.workspaceRoot !== context.root ||
+    // A directory read started before the POST settled cannot confirm this change.
+    sessionDirectoryRequests.delete(key)
+    sessionTargetRequests.delete(key)
+    const context = await readSessionWorkspaceContext(id, target, root)
+    if (verifyReceipt && (receipt?.workspaceRoot !== context.root || (root === null && receipt.bound !== false) ||
       receipt.bindingEpoch !== undefined && receipt.bindingEpoch !== context.epoch))
-      throw new Error('引擎未确认解绑工作区，请重试。')
+      throw new Error(root === null ? '引擎未确认解绑工作区，请重试。' : '引擎未确认所选工作区，请重新选择目录。')
     return context
   })()
-  sessionBindingRequests.set(key, operation)
+  sessionBindingRequests.set(key, { root, rebind, verifyReceipt, operation })
   try {
     return await operation
   } finally {
-    if (sessionBindingRequests.get(key) === operation) sessionBindingRequests.delete(key)
+    if (sessionBindingRequests.get(key)?.operation === operation) sessionBindingRequests.delete(key)
   }
 }
 
@@ -333,7 +332,7 @@ async function verifySessionBinding(target: SessionFileTarget): Promise<void> {
 const sessionTargetRequests = new Map<string, Promise<SessionFileTarget>>()
 
 async function sessionFileTarget(sessionId: string, target: SessionRequestTarget, workspaceRoot?: string | null): Promise<SessionFileTarget> {
-  const key = JSON.stringify([target.source, target.expectedEngine, sessionId])
+  const key = JSON.stringify([target.source, target.expectedEngine, sessionId.trim()])
   let pending = sessionTargetRequests.get(key)
   if (!pending) {
     pending = readSessionWorkspaceContext(sessionId, target, workspaceRoot).then(context => asSessionFileTarget(target, context))

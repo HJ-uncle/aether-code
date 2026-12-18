@@ -828,6 +828,7 @@ export interface FfmpegPickDirectoryResult {
 
 /** Multipart upload to an engine route (skill/knowledge imports). */
 export interface EngineUploadInput {
+  requestId?: string
   expectedEngine: Pick<EngineSnapshot, 'mode' | 'baseUrl' | 'instanceId' | 'accountId'>
   path: string
   fileName: string

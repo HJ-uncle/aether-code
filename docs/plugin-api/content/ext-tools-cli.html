@@ -67,6 +67,7 @@
 <div class="callout">
   <p class="callout__title">提示：过期快照防误点保护</p>
   <p>每次页面跳转都会刷新 <code>navigationId</code>；若模型试图对跳转前的旧元素引用执行点击或填写，工具会自动拦截并要求重新获取页面快照，防止误操作新页面。</p>
+  <p>点击、填写、按键或滚动失败时，若标签页仍可访问，错误回执可能附带 <code>observation</code>，提示当前页面地址、加载状态或弹窗等信息。例如，点击提交后报错，应先用 <code>browser_snapshot</code> 查看最新页面，确认是否已经提交，不要直接重复点击。</p>
 </div>
 
 <h2 id="codegraph">代码图（CodeGraph）结构索引</h2>

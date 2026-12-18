@@ -45,7 +45,7 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const forkIndex = useMemo(() => buildSessionForkIndex(tasks), [tasks])
   const [preferences, persist] = useProjectPreferences(storageKey)
   const [search, setSearch] = useState('')
-  const [searchMode, setSearchMode] = useState<'title' | 'content'>('title')
+  const [searchMode, setSearchMode] = useState<'title' | 'content'>('content')
   const [contentCaseSensitive, setContentCaseSensitive] = useState(false)
   const [contentRegex, setContentRegex] = useState(false)
   const [contentSessionId, setContentSessionId] = useState('')
@@ -168,7 +168,9 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const contentTotal = contentSearch.progress?.totalSessions ?? contentSearch.progress?.total ?? 0
   useLayoutEffect(() => {
     if (!searchFocusRequest || !searchRef.current) return
+    setSearchMode('content')
     searchRef.current.focus({ preventScroll: true })
+    searchRef.current.select()
     onSearchFocused?.()
   }, [searchFocusRequest, onSearchFocused, groups.length, independentTasks.length])
   useLayoutEffect(() => {
@@ -284,7 +286,7 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
       }) }
   ] : []
 
-  return <section className="work-projects" aria-label="项目" data-detail={mobileDetail && (Boolean(selected) || showIndependent) || undefined} onKeyDown={event => {
+  return <section className="work-projects" aria-label="项目" data-detail={showContentSearchResults || (mobileDetail && (Boolean(selected) || showIndependent)) || undefined} onKeyDown={event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && searchRef.current) {
       event.preventDefault(); event.stopPropagation(); searchRef.current.focus(); searchRef.current.select()
     }
@@ -298,8 +300,8 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
       <div className="work-projects__header-actions">
         {(groups.length > 0 || independentTasks.length > 0) && <div className="work-projects__search-group">
           <div className="work-projects__search-modes" role="group" aria-label="搜索范围">
-            <button type="button" aria-pressed={searchMode === 'title'} onClick={() => setSearchMode('title')}>标题</button>
-            <button type="button" aria-pressed={searchMode === 'content'} onClick={() => setSearchMode('content')}>对话内容</button>
+            <button type="button" aria-pressed={searchMode === 'title'} onClick={() => { setSearchMode('title'); searchRef.current?.focus() }}>标题</button>
+            <button type="button" aria-pressed={searchMode === 'content'} onClick={() => { setSearchMode('content'); searchRef.current?.focus() }}>对话内容</button>
           </div>
           <label className="work-projects__search ui-input-shell" data-invalid={contentValidationInvalid || undefined}>
             <Icon name="search" size={16} />

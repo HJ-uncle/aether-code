@@ -53,6 +53,7 @@ import { resolveConversationReference } from '../conversation/conversation-refer
 import { useImageConversation } from '../conversation/shared/image-conversation'
 import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { AttachmentStrip } from '../conversation/shared/AttachmentStrip'
+import { useUploadSend } from './upload-send'
 import { PendingUploadStrip, type PendingUploadItem } from '../conversation/shared/PendingUploadStrip'
 import { AttachmentRefPicker } from '../conversation/shared/AttachmentRefPicker'
 import { attachmentIdentity, attachmentMention, attachmentReferences, referencesAttachment } from '../conversation/shared/attachment-references'
@@ -441,6 +442,7 @@ function ComposerView({
   const materialOptions = home ? undefined : { choices: materialCatalogue.choices, notice: !materialTarget ? materialUnavailable : materialCatalogue.error ?? (materialCatalogue.loading ? '正在读取素材库…' : undefined), onSelect: selectMaterial }
   const addFiles = (files: File[]): void => {
     if (!files.length) return
+    uploadSend.cancel()
     if (directMediaMode) { toast.info('直接媒体生成不支持附件，请切换到对话或图像模型。'); return }
     if (imageMode) {
       const activePendingFiles = pendingUploads.filter(item => item.status !== 'failed').map(item => item.file)
@@ -594,14 +596,24 @@ function ComposerView({
       flushSessionDrafts(controller.draftSource)
     }
   }, [controller.activeTask?.id, controller.draftSource, home, releaseAddingFiles])
+  const canWaitForUploads = controller.canWaitForUploads && !home && Boolean(controller.activeTask && !controller.activeTask.archived) &&
+    !taskActive && !queueIntent && !imageMode && !directMediaMode && !imageEditBase && !mediaDraft &&
+    !imageDraftIssue && !draftIssue && !mediaIssue && !resolvingReference && !controller.stopping &&
+    !controller.loading && controller.historyReady && !controller.workspaceSelectionBusy && !controller.messageActionBusy &&
+    !sendingDraft && !queuingDraft && !addingFilesRef.current && mentionQuery === null && resourceQuery === null
+  const uploadSend = useUploadSend(canWaitForUploads, pendingUploads, referencedAttachments, () => JSON.stringify([
+    extensionContext.targetId, getEngineSource(), controller.workspacePath, currentSelection, draftRevisionRef.current,
+    draftLiveRef.current, mentionsRef.current, controller.resources
+  ]), submit)
   useEffect(() => {
-    if (!inputRef.current || controller.workspaceSelectionBusy || directMediaMode) return
+    // Inserting file labels would edit the captured draft. Keep receipts as attachments until dispatch.
+    if (uploadSend.waiting || sendingDraft || !inputRef.current || controller.workspaceSelectionBusy || directMediaMode) return
     controller.inlinePendingFiles(file => {
       const reference = attachmentReferences([file])[0]
       return mentionsRef.current.some(mention => referencesAttachment(mention, reference)) ||
         inputRef.current?.insertMention(attachmentMention(reference)) === true
     })
-  }, [controller.attachments, controller.inlinePendingFiles, controller.workspaceSelectionBusy, draftState, mentionRevision, directMediaMode])
+  }, [uploadSend.waiting, sendingDraft, controller.attachments, controller.inlinePendingFiles, controller.workspaceSelectionBusy, draftState, mentionRevision, directMediaMode])
   useResourceMentions({ scope: JSON.stringify([controller.draftSource, controller.activeTask?.id ?? null]),
     active: !directMediaMode && !controller.workspaceSelectionBusy && !controller.loading && !sendingDraft && !controller.launching &&
       !controller.pendingInitialStart && !controller.nextTurnQueue.saving && !rootFollowup.busy && (home || controller.historyReady),
@@ -696,6 +708,7 @@ function ComposerView({
   return (
     <div
       className={`work-composer-wrap${home ? ' work-composer-wrap--home' : ''}`}
+      onCompositionStartCapture={uploadSend.cancel}
       onBlurCapture={() => flushSessionDrafts(controller.draftSource)}
     >
       {controller.actionError ? (
@@ -706,6 +719,12 @@ function ComposerView({
         </div>
       ) : null}
       <ExtensionSlot location="composer.panel" context={extensionContext} />
+      {uploadSend.waiting ? (
+        <div className="pending-upload-card__status" data-testid="pending-upload-send">
+          <span role="status">附件准备好后将自动发送，编辑草稿会取消发送。</span>
+          <button type="button" className="pending-upload-card__btn" onClick={uploadSend.cancel}>取消发送</button>
+        </div>
+      ) : null}
       <InputComposer
         ref={composerRef}
         className="work-composer"
@@ -754,7 +773,7 @@ function ComposerView({
               <PendingUploadStrip
                 items={pendingUploads}
                 onRetry={id => { void Promise.resolve(uploadController.retryUpload?.(id)).catch(reportError) }}
-                onRemove={id => { uploadController.removeUpload?.(id) }}
+                onRemove={id => { uploadSend.cancel(); uploadController.removeUpload?.(id) }}
               />
             ) : null}
           </div>
@@ -780,6 +799,7 @@ function ComposerView({
                 : '补充要求；@ 添加引用、Agent 或工具包…'
           }
           onChange={(text, mentions) => {
+            uploadSend.cancel()
             if (!controller.editDraft(text, mentions)) {
               inputRef.current?.setDraft(controller.draft, controller.mentions)
               return
@@ -794,10 +814,11 @@ function ComposerView({
             // Finishing or cancelling IME can leave the text unchanged while uploads await insertion.
             refreshMentionLabels(revision => revision + 1)
           }}
-          onSubmit={submit}
+          onSubmit={uploadSend.enter}
           onPasteFiles={addFiles}
           onOpenMention={references?.openMention}
           onPasteText={(text, insertion) => {
+            uploadSend.cancel()
             if (directMediaMode) {
               if (parseConversationLink(text.trim()) || shouldAttachPastedText(text)) {
                 toast.info('直接媒体生成仅接受文字，不会添加引用或附件。')
@@ -1056,7 +1077,7 @@ function ComposerView({
       </InputComposer>
       <RootFollowupFeedback key={JSON.stringify([getEngineSource(), controller.activeTask?.id])} controller={rootFollowup} active={taskActive && !runningImage && !currentDirectMedia} limitation={mediaLimitation || (rootFollowup.waiting ? '请先处理上方确认，任务恢复后可立即补充；草稿已保留。' : !rootAccepting && taskActive ? '当前任务暂时不能接收补充，请选择排到下一轮；草稿已保留。' : toolkitLimitation || rootFollowupLimitation(mentionsRef.current, referencedAttachments, resourceChangePending, rootFollowup.attachmentsSupported))}
         currentHint={currentFollowupHint}
-        fallbackHint={uploadSendBlockHint || sendDisabledHint || imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
+        fallbackHint={uploadSend.waiting ? '' : canWaitForUploads && hasPendingUploads && !hasFailedUploads ? '正在准备附件，按 Enter 可在准备好后自动发送。' : uploadSendBlockHint || sendDisabledHint || imageDraftIssue || (!controller.ready ? '引擎尚未就绪，草稿会保留。' : toolkitChangePending ? '工具包变更将在下一轮生效' :
           !imageMode && referencedAttachments.some(file => file.sourceImage) ? '要编辑刚选的画布原图，可在模型菜单选择图像模型，并在指令中使用图号。' :
           queueIntent ? 'Enter 排到下一轮 · Shift + Enter 换行' : taskActive ? '首条消息正在发送，可继续编辑；发送后再补充。' : imageMode ? 'Enter 生成图片 · Shift + Enter 换行' : 'Enter 发送 · Shift + Enter 换行')}
         footerLeading={<ComposerWorkspace key={JSON.stringify([getEngineSource(), controller.securitySessionId, home])}

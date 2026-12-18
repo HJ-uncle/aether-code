@@ -1,5 +1,5 @@
 import { app, crashReporter } from 'electron'
-import { appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 type DiagnosticDetails = Record<string, string | number | boolean | undefined>
@@ -36,7 +36,38 @@ export function initializeNativeDiagnostics(): void {
     }
   }
   diagnosticWriter = record
-  record('startup', { electron: process.versions.electron, platform: process.platform, arch: process.arch })
+  const version = app.getVersion()
+  record('startup', { version, ppid: process.ppid, electron: process.versions.electron, platform: process.platform, arch: process.arch })
+
+  // The profile lock is already held. A leftover marker only means we couldn't
+  // confirm exit (including failed disk cleanup), not that the process crashed.
+  const marker = join(directory, 'native-run.json')
+  const current = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), version })
+  const readMarker = (): string | undefined => {
+    try {
+      if (statSync(marker).size <= 1024) return readFileSync(marker, 'utf8')
+    } catch { /* First run or inaccessible profile. */ }
+    return undefined
+  }
+  try {
+    const raw = readMarker()
+    if (raw) {
+      const previous = JSON.parse(raw)
+      if (Number.isInteger(previous?.pid) && previous.pid > 0 && typeof previous.startedAt === 'string' && typeof previous.version === 'string') {
+        record('previous-exit-unconfirmed', {
+          previousPid: previous.pid, previousStartedAt: previous.startedAt, previousVersion: previous.version
+        })
+      }
+    }
+  } catch { /* Ignore incomplete markers. */ }
+  try {
+    writeFileSync(marker, current)
+  } catch { /* Journaling can still work without a marker. */ }
+  const confirmExit = (): void => {
+    try {
+      if (readMarker() === current) rmSync(marker)
+    } catch { /* Cleanup is best effort. */ }
+  }
   try {
     // Dumps remain on this computer. No endpoint is configured and no upload is permitted.
     crashReporter.start({ uploadToServer: false, compress: true })
@@ -55,5 +86,12 @@ export function initializeNativeDiagnostics(): void {
   })
   app.on('before-quit', () => record('before-quit'))
   app.on('will-quit', () => record('will-quit'))
-  process.on('exit', exitCode => record('process-exit', { exitCode }))
+  app.on('quit', (_event, exitCode) => {
+    record('quit', { exitCode })
+    confirmExit()
+  })
+  process.on('exit', exitCode => {
+    record('process-exit', { exitCode })
+    confirmExit()
+  })
 }

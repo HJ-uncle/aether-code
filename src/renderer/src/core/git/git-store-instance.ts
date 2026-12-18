@@ -26,7 +26,7 @@ import type {
   GitResult
 } from '@shared/git-types'
 import { createGitClient, gitAddSshKey } from './git-client'
-import * as codeClient from './git-client'
+import { createGitQueryLane } from './git-query-lane'
 import { getGitAutoFetch, getGitAutoFetchIntervalMs, onGitPreferencesChanged } from './git-pref'
 import { getEngineSource, isRemoteEngine, sessionStorageKey } from '../engine/source'
 import { onWorkspaceConnectionChanged, workspaceConnectionKey } from '../workspace/connection'
@@ -202,109 +202,57 @@ export function createGitStore(options: GitStoreOptions = {}) {
   async function getClient(): Promise<ScopedGitClient> {
     return createGitClient(await captureTarget())
   }
-  // Session reads share one supervisor lane. Parallel status/history/hover reads
-  // otherwise contend for the engine's exclusive repository lease.
-  let readTail: Promise<unknown> = Promise.resolve()
-  function serialized<T>(run: () => Promise<T>): Promise<T> {
-    if (!options.captureTarget) return run()
-    const result = readTail.then(run, run)
-    readTail = result.catch(() => undefined)
-    return result
-  }
+  const lane = createGitQueryLane()
   function read<T>(run: (client: ScopedGitClient) => Promise<T>): Promise<T> {
     const selection = captureGitTarget()
-    const invoke = async (): Promise<T> => {
+    return lane.schedule(async () => {
       assertGitTarget(selection)
-      const client = await getClient()
-      return run(client)
-    }
-    return serialized(invoke)
+      return run(await getClient())
+    })
   }
-  const gitBlame = (_cwd: string, ...args: Parameters<ScopedGitClient['gitBlame']>) =>
-    options.captureTarget
-      ? read((client) => client.gitBlame(...args))
-      : codeClient.gitBlame(_cwd, ...args)
-  const gitBranchInfo = (_cwd: string, ...args: Parameters<ScopedGitClient['gitBranchInfo']>) =>
-    options.captureTarget
-      ? read((client) => client.gitBranchInfo(...args))
-      : codeClient.gitBranchInfo(_cwd, ...args)
-  const gitCheckIgnored = (
-    _cwd: string,
-    ...args: Parameters<ScopedGitClient['gitCheckIgnored']>
-  ) =>
-    options.captureTarget
-      ? read((client) => client.gitCheckIgnored(...args))
-      : codeClient.gitCheckIgnored(_cwd, ...args)
-  const gitCommitShow = (_cwd: string, ...args: Parameters<ScopedGitClient['gitCommitShow']>) =>
-    options.captureTarget
-      ? read((client) => client.gitCommitShow(...args))
-      : codeClient.gitCommitShow(_cwd, ...args)
-  const gitDiff = (_cwd: string, ...args: Parameters<ScopedGitClient['gitDiff']>) =>
-    options.captureTarget
-      ? read((client) => client.gitDiff(...args))
-      : codeClient.gitDiff(_cwd, ...args)
-  const gitDivergence = (_cwd: string, ...args: Parameters<ScopedGitClient['gitDivergence']>) =>
-    options.captureTarget
-      ? read((client) => client.gitDivergence(...args))
-      : codeClient.gitDivergence(_cwd, ...args)
-  const gitFetch = (_cwd: string, ...args: Parameters<ScopedGitClient['gitFetch']>) =>
-    options.captureTarget
-      ? read((client) => client.gitFetch(...args))
-      : codeClient.gitFetch(_cwd, ...args)
-  const gitFileHistory = (_cwd: string, ...args: Parameters<ScopedGitClient['gitFileHistory']>) =>
-    options.captureTarget
-      ? read((client) => client.gitFileHistory(...args))
-      : codeClient.gitFileHistory(_cwd, ...args)
-  const gitGetUserName = (_cwd: string, ...args: Parameters<ScopedGitClient['gitGetUserName']>) =>
-    options.captureTarget
-      ? read((client) => client.gitGetUserName(...args))
-      : codeClient.gitGetUserName(_cwd, ...args)
-  const gitHeadFile = (_cwd: string, ...args: Parameters<ScopedGitClient['gitHeadFile']>) =>
-    options.captureTarget
-      ? read((client) => client.gitHeadFile(...args))
-      : codeClient.gitHeadFile(_cwd, ...args)
-  const gitIncoming = (_cwd: string, ...args: Parameters<ScopedGitClient['gitIncoming']>) =>
-    options.captureTarget
-      ? read((client) => client.gitIncoming(...args))
-      : codeClient.gitIncoming(_cwd, ...args)
-  const gitListAuthors = (_cwd: string, ...args: Parameters<ScopedGitClient['gitListAuthors']>) =>
-    options.captureTarget
-      ? read((client) => client.gitListAuthors(...args))
-      : codeClient.gitListAuthors(_cwd, ...args)
-  const gitListBranches = (
-    _cwd: string,
-    ...args: Parameters<ScopedGitClient['gitListBranches']>
-  ) =>
-    options.captureTarget
-      ? read((client) => client.gitListBranches(...args))
-      : codeClient.gitListBranches(_cwd, ...args)
-  const gitListRemoteBranches = (
-    _cwd: string,
-    ...args: Parameters<ScopedGitClient['gitListRemoteBranches']>
-  ) =>
-    options.captureTarget
-      ? read((client) => client.gitListRemoteBranches(...args))
-      : codeClient.gitListRemoteBranches(_cwd, ...args)
-  const gitListRemotes = (_cwd: string, ...args: Parameters<ScopedGitClient['gitListRemotes']>) =>
-    options.captureTarget
-      ? read((client) => client.gitListRemotes(...args))
-      : codeClient.gitListRemotes(_cwd, ...args)
-  const gitListStashes = (_cwd: string, ...args: Parameters<ScopedGitClient['gitListStashes']>) =>
-    options.captureTarget
-      ? read((client) => client.gitListStashes(...args))
-      : codeClient.gitListStashes(_cwd, ...args)
-  const gitListTags = (_cwd: string, ...args: Parameters<ScopedGitClient['gitListTags']>) =>
-    options.captureTarget
-      ? read((client) => client.gitListTags(...args))
-      : codeClient.gitListTags(_cwd, ...args)
-  const gitLog = (_cwd: string, ...args: Parameters<ScopedGitClient['gitLog']>) =>
-    options.captureTarget
-      ? read((client) => client.gitLog(...args))
-      : codeClient.gitLog(_cwd, ...args)
-  const gitStatus = (_cwd: string, ...args: Parameters<ScopedGitClient['gitStatus']>) =>
-    options.captureTarget
-      ? read((client) => client.gitStatus(...args))
-      : codeClient.gitStatus(_cwd, ...args)
+  function query<T>(name: string, cwd: string, args: unknown[], run: (client: ScopedGitClient) => Promise<T>,
+    background = false, captured?: ScopedGitClient): Promise<T> {
+    const selection = captureGitTarget()
+    return lane.schedule(async () => {
+      assertGitTarget(selection)
+      const client = captured ?? (cwd === selection.cwd || options.captureTarget
+        ? await getClient() : createGitClient(await captureCodeGitTarget(cwd)))
+      assertGitTarget(selection)
+      return run(client)
+    }, background, JSON.stringify([selection, cwd, name, args]))
+  }
+  const gitBlame = (cwd: string, ...args: Parameters<ScopedGitClient['gitBlame']>) =>
+    query('gitBlame', cwd, args, client => client.gitBlame(...args))
+  const gitCheckIgnored = (cwd: string, ...args: Parameters<ScopedGitClient['gitCheckIgnored']>) =>
+    query('gitCheckIgnored', cwd, args, client => client.gitCheckIgnored(...args))
+  const gitCommitShow = (cwd: string, ...args: Parameters<ScopedGitClient['gitCommitShow']>) =>
+    query('gitCommitShow', cwd, args, client => client.gitCommitShow(...args))
+  const gitDiff = (cwd: string, ...args: Parameters<ScopedGitClient['gitDiff']>) =>
+    query('gitDiff', cwd, args, client => client.gitDiff(...args))
+  const gitDivergence = (cwd: string, ...args: Parameters<ScopedGitClient['gitDivergence']>) =>
+    query('gitDivergence', cwd, args, client => client.gitDivergence(...args))
+  const gitFileHistory = (cwd: string, ...args: Parameters<ScopedGitClient['gitFileHistory']>) =>
+    query('gitFileHistory', cwd, args, client => client.gitFileHistory(...args))
+  const gitGetUserName = (cwd: string, ...args: Parameters<ScopedGitClient['gitGetUserName']>) =>
+    query('gitGetUserName', cwd, args, client => client.gitGetUserName(...args))
+  const gitHeadFile = (cwd: string, ...args: Parameters<ScopedGitClient['gitHeadFile']>) =>
+    query('gitHeadFile', cwd, args, client => client.gitHeadFile(...args))
+  const gitIncoming = (cwd: string, ...args: Parameters<ScopedGitClient['gitIncoming']>) =>
+    query('gitIncoming', cwd, args, client => client.gitIncoming(...args))
+  const gitListAuthors = (cwd: string, ...args: Parameters<ScopedGitClient['gitListAuthors']>) =>
+    query('gitListAuthors', cwd, args, client => client.gitListAuthors(...args))
+  const gitListBranches = (cwd: string, ...args: Parameters<ScopedGitClient['gitListBranches']>) =>
+    query('gitListBranches', cwd, args, client => client.gitListBranches(...args))
+  const gitListRemoteBranches = (cwd: string, ...args: Parameters<ScopedGitClient['gitListRemoteBranches']>) =>
+    query('gitListRemoteBranches', cwd, args, client => client.gitListRemoteBranches(...args))
+  const gitListRemotes = (cwd: string, ...args: Parameters<ScopedGitClient['gitListRemotes']>) =>
+    query('gitListRemotes', cwd, args, client => client.gitListRemotes(...args))
+  const gitListStashes = (cwd: string, ...args: Parameters<ScopedGitClient['gitListStashes']>) =>
+    query('gitListStashes', cwd, args, client => client.gitListStashes(...args))
+  const gitListTags = (cwd: string, ...args: Parameters<ScopedGitClient['gitListTags']>) =>
+    query('gitListTags', cwd, args, client => client.gitListTags(...args))
+  const gitLog = (cwd: string, ...args: Parameters<ScopedGitClient['gitLog']>) =>
+    query('gitLog', cwd, args, client => client.gitLog(...args))
   let state: GitStoreState = emptyState()
   let commitDraftRevision = 0
 
@@ -499,31 +447,31 @@ export function createGitStore(options: GitStoreOptions = {}) {
 
   // ==================== 内部：串行门 / 代际 ====================
 
-  /** 用户写操作互斥排队；后台自动获取用丢弃式（busy 即放弃，不排队） */
-  let opBusy = false
-  async function runQueued<T>(run: () => Promise<T>): Promise<T> {
-    while (opBusy) await new Promise((r) => setTimeout(r, 50))
-    opBusy = true
-    try {
-      return await run()
-    } finally {
-      opBusy = false
-    }
-  }
-  async function runDroppable<T>(run: () => Promise<T>): Promise<T | null> {
-    if (opBusy) return null
-    opBusy = true
-    try {
-      return await run()
-    } finally {
-      opBusy = false
-    }
+  let inflight: Promise<void> | null = null
+  let inflightRevision = -1
+  let backgroundFlight = false
+  let headOid: string | undefined
+
+  let fileGeneration = 0
+  function invalidateFiles(): void {
+    fileGeneration++
+    clearBlame()
+    hunkInflight.clear()
+    hunksFingerprint.clear()
+    for (const key of Object.keys(headCache)) delete headCache[key]
   }
 
-  /** 正在跑的那次刷新 */
-  let inflight: Promise<void> | null = null
-  /** 刷新期间又来的请求合并成的这一次补刷 */
-  let queued: Promise<void> | null = null
+  function invalidateSnapshot(): void {
+    lane.invalidate()
+    invalidateFiles()
+    incomingKey = ''
+    logLoadedAt = 0
+    logFlight = null
+    logRevision++
+    if (state.logLoading || state.logLoadingMore) setState({ logLoading: false, logLoadingMore: false })
+    incomingRevision++
+    if (state.incomingLoading) setState({ incomingLoading: false })
+  }
 
   /** 合并信息预填标记：每轮合并只预填一次，避免用户清空后被无关刷新反复填回 */
   let mergeMsgApplied = false
@@ -601,7 +549,8 @@ export function createGitStore(options: GitStoreOptions = {}) {
     // A previous endpoint may use the exact same absolute path. None of its
     // repository metadata or in-flight results belongs to this selection.
     inflight = null
-    queued = null
+    lane.invalidate()
+    headOid = undefined
     operationCount = 0
     mergeMsgApplied = false
     incomingKey = ''
@@ -614,11 +563,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
     autoFetchFailures = 0
     if (fsRefreshTimer) clearTimeout(fsRefreshTimer)
     fsRefreshTimer = null
-    clearBlame()
-    blameInflight.clear()
-    hunkInflight.clear()
-    hunksFingerprint.clear()
-    for (const key of Object.keys(headCache)) delete headCache[key]
+    invalidateFiles()
     setState({ ...emptyState(), cwd, commitMessage: loadCommitDraft(cwd), loading: Boolean(cwd) })
   }
 
@@ -635,33 +580,21 @@ export function createGitStore(options: GitStoreOptions = {}) {
 
   // ==================== 刷新 ====================
 
-  /**
-   * 刷新工作空间变更列表与分支信息。
-   *
-   * 并发时不直接复用在跑的那次，而是排队补刷一次：正在跑的那次可能是撤回**之前**
-   * 发起的，读到的是旧状态；直接复用会让撤回完成后界面停在旧数据上。
-   */
+  /** Identical observers share one refresh. Writes and explicit invalidations advance the revision. */
   function refreshGit(root: string | null, options: { background?: boolean } = {}): Promise<void> {
     wireConnection()
     const nextCwd = root ?? ''
     if (state.cwd !== nextCwd || selectedConnection !== connectionIdentity())
       resetSelection(nextCwd)
     const background = options.background === true && state.loaded
-    if (!background) setState({ loading: true })
     const target = captureGitTarget()
-    if (inflight) {
-      if (background) return inflight
-      if (!queued) {
-        queued = inflight
-          .catch(() => undefined)
-          .then(() => {
-            if (!sameGitTarget(target)) return
-            queued = null
-            return refreshGit(state.cwd)
-          })
-      }
-      return queued
+    if (inflight && inflightRevision === lane.revision) {
+      if (background || !backgroundFlight) return inflight
+      // A foreground save can arrive after the poll has already sampled the index.
+      lane.invalidate()
     }
+    backgroundFlight = background
+    inflightRevision = lane.revision
     const run = doRefresh(target, background).finally(() => {
       if (inflight === run) inflight = null
     })
@@ -669,7 +602,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
     return run
   }
 
-  async function readStatus(target: GitTarget, capturedClient?: ScopedGitClient) {
+  async function readStatus(target: GitTarget, capturedClient: ScopedGitClient) {
     const orphan = (value: unknown): boolean => {
       if (!value || typeof value !== 'object') return false
       const result = value as GitResult
@@ -696,10 +629,10 @@ export function createGitStore(options: GitStoreOptions = {}) {
           throw new Error(recovered.error || 'Git 中断占用尚未解除，请稍后重试')
         return client.gitStatus()
       }
-      return capturedClient ? run(capturedClient) : read(run)
+      return run(capturedClient)
     }
     try {
-      const result = await (capturedClient ? capturedClient.gitStatus() : gitStatus(target.cwd))
+      const result = await capturedClient.gitStatus()
       return !result.success && orphan(result) ? recover() : result
     } catch (error) {
       if (!(error instanceof GitRequestError) || !orphan(error.failure))
@@ -709,6 +642,9 @@ export function createGitStore(options: GitStoreOptions = {}) {
   }
 
   async function doRefresh(target: GitTarget, background: boolean): Promise<void> {
+    const revision = lane.revision
+    const current = (): boolean => sameGitTarget(target) && revision === lane.revision
+    let headChanged = false
     const nextCwd = target.cwd
     const previousBranch = state.branch
     if (!nextCwd) {
@@ -724,10 +660,15 @@ export function createGitStore(options: GitStoreOptions = {}) {
     }
     if (!background) setState({ loading: true, errorMessage: '', errorCode: undefined })
     try {
-      const refreshSnapshot = async (client?: ScopedGitClient): Promise<void> => {
-        const statusRes = await readStatus(target, client)
-        // 请求期间可能已切走仓库，迟到的结果不能覆盖新仓库。
-        if (!sameGitTarget(target)) return
+      const snapshotClient = await getClient()
+      if (!current()) return
+      const refreshSnapshot = async (): Promise<void> => {
+        const statusRes = await lane.schedule(() => {
+          assertGitTarget(target)
+          return current() ? readStatus(target, snapshotClient) : Promise.resolve(undefined)
+        }, background)
+        if (!statusRes) return
+        if (!current()) return
         if (!statusRes.success) {
           // 瞬态失败保留已展示的文件，避免分组塌陷和滚动位置丢失。
           const failure = gitFailure(statusRes, '获取变更失败')
@@ -740,7 +681,15 @@ export function createGitStore(options: GitStoreOptions = {}) {
         if (typeof isRepo !== 'boolean') throw new Error('未能确认当前目录是否为 Git 仓库')
         const merging = statusRes.merging ?? false
         const mergeMessage = statusRes.mergeMessage ?? ''
-        const files = statusRes.files ?? []
+        const nextFiles = statusRes.files ?? []
+        const files = state.files.length === nextFiles.length && nextFiles.every((file, index) => {
+          const old = state.files[index]
+          return Object.keys(file).length === Object.keys(old).length &&
+            Object.entries(file).every(([key, value]) => old[key as keyof GitFileChange] === value)
+        }) ? state.files : nextFiles
+        headChanged = headOid !== statusRes.headOid
+        headOid = statusRes.headOid
+        if (headChanged || !background || state.files !== files || !isRepo && state.isRepo) invalidateFiles()
         // 合并中且用户尚未手打提交信息时，自动填入 git 预写的合并信息
         // （面板走 git commit -m，git 不会自己带出 MERGE_MSG，需在此补上）。
         // 每轮合并只预填一次：否则用户清空输入框后一次无关的刷新又会把它填回来。
@@ -751,10 +700,11 @@ export function createGitStore(options: GitStoreOptions = {}) {
           commitMessage = mergeMessage
           mergeMsgApplied = true
         }
-        const branch = isRepo ? state.branch : ''
-        const upstream = isRepo ? state.upstream : null
-        const ahead = isRepo ? state.ahead : null
-        const behind = isRepo ? state.behind : null
+        const embedded = isRepo ? statusRes.branchInfo : undefined
+        const branch = embedded ? embedded.branch : isRepo ? state.branch : ''
+        const upstream = embedded ? embedded.upstream : isRepo ? state.upstream : null
+        const ahead = embedded ? embedded.ahead : isRepo ? state.ahead : null
+        const behind = embedded ? embedded.behind : isRepo ? state.behind : null
         const status = {
           isRepo,
           branch,
@@ -772,8 +722,11 @@ export function createGitStore(options: GitStoreOptions = {}) {
           upstream,
           ahead,
           behind,
-          status,
-          ...(!isRepo ? { stashes: [], commits: [], legacyCommits: [], logLoaded: false,
+          status: state.status && state.status.changes === files && state.status.branch === branch &&
+            state.status.isRepo === isRepo && state.status.ahead === ahead && state.status.behind === behind
+            ? state.status : status,
+          ...(statusRes.stashCount === 0 && state.stashes.length ? { stashes: [] } : {}),
+          ...(!isRepo && state.isRepo ? { stashes: [], commits: [], legacyCommits: [], logLoaded: false,
             logLoading: false, logLoadingMore: false, logError: '' } : {}),
           loaded: true,
           errorMessage: '',
@@ -781,13 +734,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
         }
         // File status is independently useful; a slow branch read must not hold
         // the first list behind the loading placeholder or discard it on failure.
-        if (
-          !background ||
-          Object.entries(patch).some(
-            ([key, value]) =>
-              JSON.stringify(state[key as keyof GitStoreState]) !== JSON.stringify(value)
-          )
-        )
+        if (Object.entries(patch).some(([key, value]) => state[key as keyof GitStoreState] !== value))
           setState(patch)
         if (!isRepo) {
           logRevision++
@@ -796,56 +743,52 @@ export function createGitStore(options: GitStoreOptions = {}) {
           clearIncoming()
           return
         }
-        const branchRes = await (client ? client.gitBranchInfo() : gitBranchInfo(nextCwd))
-        if (!sameGitTarget(target)) return
-        if (!branchRes.success) throw new Error(branchRes.error || '读取分支状态失败')
-        const info = branchRes.info
-        if (info && (state.branch !== info.branch || state.upstream !== info.upstream || state.ahead !== info.ahead || state.behind !== info.behind))
-          setState({
-            branch: info.branch,
-            upstream: info.upstream,
-            ahead: info.ahead,
-            behind: info.behind,
-            status: { ...status, branch: info.branch, ahead: info.ahead, behind: info.behind }
-          })
-        // Stashes can change without changing the worktree or branch, so a
-        // refresh must read their refs even when the file snapshot is identical.
-        const stashRes = await (client ? client.gitListStashes() : gitListStashes(nextCwd))
-        if (!sameGitTarget(target)) return
+        if (!embedded) {
+          const branchRes = await query('gitBranchInfo', nextCwd, [], client => client.gitBranchInfo(), background, snapshotClient)
+          if (!current()) return
+          if (!branchRes.success) throw new Error(branchRes.error || '读取分支状态失败')
+          const info = branchRes.info
+          if (info && (state.branch !== info.branch || state.upstream !== info.upstream || state.ahead !== info.ahead || state.behind !== info.behind))
+            setState({
+              branch: info.branch,
+              upstream: info.upstream,
+              ahead: info.ahead,
+              behind: info.behind,
+              status: { ...status, branch: info.branch, ahead: info.ahead, behind: info.behind }
+            })
+        }
+        // Positive stash counts do not identify their contents.
+        if (statusRes.stashCount === 0) return
+        const stashRes = await query('gitListStashes', nextCwd, [], client => client.gitListStashes(), background, snapshotClient)
+        if (!current()) return
         if (!stashRes.success) throw new Error(stashRes.error || '读取存储列表失败')
         const stashes = stashRes.stashes ?? []
         if (JSON.stringify(state.stashes) !== JSON.stringify(stashes)) setState({ stashes })
       }
-      // One frozen task client avoids repeating bind/directory discovery between
-      // these reads. Each transport call still verifies the binding on both sides.
-      if (options.captureTarget) await read(refreshSnapshot)
-      else await refreshSnapshot()
-      if (!sameGitTarget(target)) return
+      await refreshSnapshot()
+      if (!current() || state.errorMessage) return
       if (background) {
         if (state.isRepo && (state.logLoaded || state.logLoading)) {
-          if (state.branch !== previousBranch) void reloadLog(Math.max(50, state.commits.length))
+          if (headChanged || state.branch !== previousBranch) void reloadLog(Math.max(50, state.commits.length))
           else void ensureLog(Math.max(50, state.commits.length))
         }
         return
       }
-      // 状态变化后重载 hunks，保证编辑器 gutter 与磁盘一致（aether 暂无 gutter 渲染层，按需接入）。
-      // HEAD 可能已前进（commit / checkout / pull / merge）：行内 blame 缓存同步失效。
-      clearBlame()
-      // History revalidation must not extend file-status loading or the write
-      // operation. Keep the cached rows visible while its own request completes.
-      if (state.logLoaded || state.logLoading) void reloadLog(Math.max(50, state.commits.length))
+      if (state.isRepo && (state.logLoaded || state.logLoading))
+        void reloadLog(Math.max(50, state.commits.length))
     } catch (error) {
       const failure = gitFailure(error)
       const message = failure.error || '获取变更失败'
-      if (sameGitTarget(target) && (state.errorMessage !== message || state.errorCode !== failure.errorCode))
+      if (current() && (state.errorMessage !== message || state.errorCode !== failure.errorCode))
         setState({ errorMessage: message, errorCode: failure.errorCode })
     } finally {
-      if (!background && sameGitTarget(target)) setState({ loading: false })
+      if (sameGitTarget(target) && inflightRevision === revision && state.loading) setState({ loading: false })
     }
   }
 
   /** 强制刷新：跳过最小间隔（手动刷新按钮等用户明确期待的时机用） */
   async function forceRefreshGit(): Promise<void> {
+    invalidateSnapshot()
     fsLastRefreshAt = Date.now()
     await refreshGit(state.cwd)
   }
@@ -871,6 +814,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
       const now = Date.now()
       if (now - fsLastRefreshAt < REFRESH_MIN_INTERVAL_MS) return
       fsLastRefreshAt = now
+      invalidateSnapshot()
       void refreshGit(nextCwd)
     }, REFRESH_DEBOUNCE_MS)
   }
@@ -893,7 +837,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
       state.operation !== '' ||
       state.committing ||
       state.merging ||
-      opBusy ||
+      lane.busy ||
       (typeof document !== 'undefined' && document.visibilityState !== 'visible')
     )
   }
@@ -906,7 +850,14 @@ export function createGitStore(options: GitStoreOptions = {}) {
     const selection = captureGitTarget()
     autoFetchBusy = true
     try {
-      const fetched = await runDroppable(() => gitFetch(target))
+      const fetched = await lane.schedule(async () => {
+        assertGitTarget(selection)
+        if (state.operation) return null
+        const client = await getClient()
+        if (state.operation) return null
+        try { return await client.gitFetch() }
+        finally { if (sameGitTarget(selection)) invalidateSnapshot() }
+      }, true)
       if (!fetched || !sameGitTarget(selection)) return
       const res = fetched
       if (!res.success) {
@@ -917,8 +868,8 @@ export function createGitStore(options: GitStoreOptions = {}) {
       autoFetchFailures = 0
       lastAutoFetchOkAt = Date.now()
       if (disposed || normalizePath(state.cwd) !== normalizePath(target)) return
-      await refreshGit(target)
-      await loadIncoming({ force: true })
+      await refreshGit(target, { background: true })
+      if (sameGitTarget(selection) && !state.operation) await loadIncoming({ force: true })
     } catch (error) {
       if (!sameGitTarget(selection)) return
       autoFetchFailures++
@@ -976,6 +927,8 @@ export function createGitStore(options: GitStoreOptions = {}) {
   }
 
   function disposeGitStore(): void {
+    selectionRevision++
+    lane.invalidate()
     logRevision++
     incomingRevision++
     logFlight = null
@@ -1029,12 +982,10 @@ export function createGitStore(options: GitStoreOptions = {}) {
         label: operationLabel(opName),
         assertCurrent: () => assertGitTarget(target),
         run: (client) =>
-          runQueued(async () => {
+          lane.schedule(async () => {
             assertGitTarget(target)
-            return serialized(async () => {
-              assertGitTarget(target)
-              return run(client)
-            })
+            try { return await run(client) }
+            finally { if (sameGitTarget(target)) invalidateSnapshot() }
           }),
         onSuccess: async () => {
           assertGitTarget(target)
@@ -1546,11 +1497,11 @@ export function createGitStore(options: GitStoreOptions = {}) {
    * behind 为 0 / 无上游 / 有过滤条件时清空。非仓库或能力不可用时静默清空。
    */
   async function loadIncoming({ force = false } = {}): Promise<void> {
-    if (!state.cwd || !state.isRepo || !state.upstream || state.historySearch || state.historyAuthor || state.historyRef) {
+    if (!state.cwd || !state.isRepo || !state.upstream || state.behind === 0 || state.historySearch || state.historyAuthor || state.historyRef) {
       clearIncoming()
       return
     }
-    const key = `${state.upstream}|${state.commits[0]?.hash ?? ''}`
+    const key = JSON.stringify([state.upstream, state.behind, state.commits[0]?.hash])
     if (!force && key === incomingKey && Date.now() - incomingLoadedAt < 10000) return
     const target = captureGitTarget()
     const revision = ++incomingRevision
@@ -1574,7 +1525,8 @@ export function createGitStore(options: GitStoreOptions = {}) {
     incomingRevision++
     incomingKey = ''
     incomingLoadedAt = 0
-    setState({ incomingCommits: [], incomingLoading: false })
+    if (state.incomingCommits.length || state.incomingLoading)
+      setState({ incomingCommits: [], incomingLoading: false })
   }
 
   // ---------- 时间线（Timeline，按文件） ----------
@@ -1642,6 +1594,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
   /** 整文件行级 blame 缓存：relPath → 行数组（下标 = 行号 - 1）；空数组代表「查不到」 */
   const blameCache = new Map<string, GitBlameLine[]>()
   /** 进行中的 blame 请求按路径合并，避免并发重复走 IPC */
+  let blameGeneration = 0
   const blameInflight = new Map<string, Promise<void>>()
 
   /** 加载指定文件的整文件行级 blame（结果按路径缓存，光标移动不再走 IPC） */
@@ -1652,15 +1605,16 @@ export function createGitStore(options: GitStoreOptions = {}) {
     if (blameCache.has(rel)) return
     const running = blameInflight.get(rel)
     if (running) return running
+    const generation = blameGeneration
     const job = (async () => {
       try {
         const res = await gitBlame(state.cwd, rel)
-        if (!sameGitTarget(target)) return
-        blameCache.set(rel, res.success ? (res.lines ?? []) : [])
+        if (!sameGitTarget(target) || generation !== blameGeneration) return
+        if (res.success) blameCache.set(rel, res.lines ?? [])
       } catch {
-        if (sameGitTarget(target)) blameCache.set(rel, [])
+        // Transient failures are retried on the next request.
       } finally {
-        if (sameGitTarget(target)) blameInflight.delete(rel)
+        if (sameGitTarget(target) && generation === blameGeneration) blameInflight.delete(rel)
       }
     })()
     blameInflight.set(rel, job)
@@ -1677,6 +1631,8 @@ export function createGitStore(options: GitStoreOptions = {}) {
 
   /** 清空 blame 缓存（HEAD 变化 / 切工作目录时调用） */
   function clearBlame(): void {
+    blameGeneration++
+    blameInflight.clear()
     blameCache.clear()
   }
 
@@ -1797,9 +1753,10 @@ export function createGitStore(options: GitStoreOptions = {}) {
     }
     setState({ selectedPath: path })
     const target = captureGitTarget()
+    const generation = fileGeneration
     try {
       const res = await gitDiff(state.cwd, path, staged, base)
-      if (!sameGitTarget(target) || state.selectedPath !== path) return null
+      if (!sameGitTarget(target) || generation !== fileGeneration || state.selectedPath !== path) return null
       if (!res.success || !res.diff) {
         setState({ errorMessage: res.error ?? '获取差异失败', currentDiff: null })
         return null
@@ -1807,7 +1764,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
       setState({ currentDiff: res.diff })
       return res.diff
     } catch (error) {
-      if (sameGitTarget(target) && state.selectedPath === path) {
+      if (sameGitTarget(target) && generation === fileGeneration && state.selectedPath === path) {
         setState({
           errorMessage: error instanceof Error ? error.message : '获取差异失败',
           currentDiff: null
@@ -1853,6 +1810,7 @@ export function createGitStore(options: GitStoreOptions = {}) {
     const target = captureGitTarget()
     if (!state.cwd || !path) return
     if (isDirtyBuffer(path)) return
+    const generation = fileGeneration
     const fp = statusFingerprint(path)
     if (hunksFingerprint.get(path) === fp) return
     const running = hunkInflight.get(path)
@@ -1861,8 +1819,8 @@ export function createGitStore(options: GitStoreOptions = {}) {
       try {
         // gutter 是 dirty diff：体现全部未提交改动（含已暂存），基准用 HEAD
         const res = await gitDiff(state.cwd, path, false, 'head')
-        if (!sameGitTarget(target)) return
-        if (res.success && res.diff && res.diff.hunks.length > 0) {
+        if (!sameGitTarget(target) || generation !== fileGeneration || !res.success) return
+        if (res.diff && res.diff.hunks.length > 0) {
           setState({ hunksMap: { ...state.hunksMap, [path]: res.diff.hunks } })
         } else {
           const next = { ...state.hunksMap }
@@ -1871,13 +1829,9 @@ export function createGitStore(options: GitStoreOptions = {}) {
         }
         hunksFingerprint.set(path, fp)
       } catch {
-        if (!sameGitTarget(target)) return
-        const next = { ...state.hunksMap }
-        delete next[path]
-        setState({ hunksMap: next })
-        hunksFingerprint.set(path, fp)
+        // Keep the previous snapshot and allow retry.
       } finally {
-        if (sameGitTarget(target)) hunkInflight.delete(path)
+        if (sameGitTarget(target) && generation === fileGeneration) hunkInflight.delete(path)
       }
     })()
     hunkInflight.set(path, job)
@@ -1892,8 +1846,9 @@ export function createGitStore(options: GitStoreOptions = {}) {
     const target = captureGitTarget()
     if (!state.cwd || !path) return
     if (!(path in headCache)) {
+      const generation = fileGeneration
       const res = await loadResult(target, () => gitHeadFile(state.cwd, path))
-      if (!res?.success) return
+      if (!res?.success || generation !== fileGeneration) return
       headCache[path] = res.content ?? ''
     }
     const head = headCache[path]

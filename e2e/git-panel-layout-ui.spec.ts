@@ -122,6 +122,7 @@ const server = createServer((request, response) => { void (async () => {
     if (data === undefined) throw new Error(`Unexpected Git read: ${op}`)
     response.end(envelope(data)); return
   }
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') { response.end(envelope({})); return }
   if (path === '/api/v1/workspace/bind') { response.end(envelope({ workspaceRoot: input.workspaceRoot })); return }
   if (path === '/api/v1/chat/admission/receipt') { response.end(envelope({ protocolVersion: 1, status: 'absent', namespace: input.namespace, sessionId: input.sessionId, requestKey: input.requestKey })); return }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
@@ -263,6 +264,43 @@ test.describe.serial('Git 面板紧凑布局', () => {
         rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       }
     }
+  })
+
+  test('状态栏 Git 快捷操作可用 Esc 关闭并能打开完整 Git 标签页', async () => {
+    await page.getByRole('button', { name: '收起工作区', exact: true }).click()
+    await expect(panel()).toBeHidden()
+
+    const trigger = page.getByTestId('status-bar-git-actions')
+    const dialog = page.getByRole('dialog', { name: 'Git 快捷操作', exact: true })
+    await trigger.click()
+    await expect(dialog).toBeVisible()
+    const message = dialog.getByRole('textbox', { name: '提交信息', exact: true })
+    await expect(message).toBeVisible()
+    await expect(message).toBeEditable()
+    await expect(message).toBeFocused()
+    await message.fill('快捷卡片草稿')
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await dialog.getByTitle('更多操作', { exact: true }).click()
+    await expect(page.getByText('拉取，推送', { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeVisible()
+    await expect(dialog.getByRole('button', { name: /^拉取/ })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: /^推送/ })).toBeVisible()
+    await expect(dialog.locator('.git-row, [data-path]')).toHaveCount(0)
+    await expect(dialog).not.toContainText('已暂存的工作区布局.tsx')
+    await expect(dialog).not.toContainText('需要完整显示的界面验收说明.md')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(panel()).toBeHidden()
+
+    await trigger.click()
+    await expect(message).toHaveValue('快捷卡片草稿')
+    await message.fill('')
+    await dialog.getByRole('button', { name: '打开 Git 标签页', exact: true }).click()
+    await expect(dialog).toBeHidden()
+    await expect(panel()).toBeVisible()
+    await expect(panel()).toContainText('已暂存的工作区布局.tsx')
+    await expect(panel()).toContainText('需要完整显示的界面验收说明.md')
   })
 
   test('深浅主题宽窄面板的空闲提交区与折叠分组紧凑且不溢出', async ({}, info) => {

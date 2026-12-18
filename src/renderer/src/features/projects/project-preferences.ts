@@ -1,5 +1,5 @@
 import type { SessionTask } from '../sessions/state'
-import { sortSessionSidebarTasks } from '../sessions/sidebar-task'
+import { sortSessionSidebarTasks, type SessionSort } from '../sessions/sidebar-task'
 import { validSessionWorkspacePath } from '../workspace/workspace-history'
 
 export const PROJECT_PREFERENCES_KEY = 'aether.work.projects.v1'
@@ -125,7 +125,7 @@ export function isProjectTaskArchived(task: Pick<SessionTask, 'workspacePath' | 
 
 export function buildProjectGroups(
   tasks: readonly SessionTask[], preferences: ProjectPreferences, scope: 'current' | 'archived' | 'all',
-  { includeRegistered = false }: { includeRegistered?: boolean } = {}
+  { includeRegistered = false, sessionSort }: { includeRegistered?: boolean; sessionSort?: SessionSort } = {}
 ): ProjectGroup[] {
   const byPath = new Map<string, SessionTask[]>()
   for (const task of tasks) {
@@ -144,7 +144,7 @@ export function buildProjectGroups(
   }
   return [...byPath].map(([path, items]): ProjectGroup => ({
     path, directory: registered.get(path) ?? items[0]?.workspacePath ?? path,
-    name: projectDisplayName(path, preferences), tasks: sortSessionSidebarTasks(items),
+    name: projectDisplayName(path, preferences), tasks: sortSessionSidebarTasks(items, sessionSort),
     // A pinned old session must not make its project appear older than its
     // other sessions; this also matches the sidebar's run-start ordering.
     updatedAt: items.reduce((latest, task) => Math.max(latest, task.updatedAt, task.runStartedAt ?? 0), 0),

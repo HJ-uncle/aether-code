@@ -157,6 +157,10 @@ export interface GitDivergenceResult extends GitResult {
 }
 
 export interface GitStatusResult extends GitResult {
+  /** Optional porcelain snapshot; older engines require separate reads. */
+  branchInfo?: GitBranchInfo
+  headOid?: string
+  stashCount?: number
   /** 当前目录是否为 Git 仓库 */
   isRepo?: boolean
   files?: GitFileChange[]

@@ -1781,14 +1781,13 @@
   height: 16px;
   color: var(--accent);
 }
-/* 运行状态文字始终完整显示：窄窗口下换行，而不是省略号截断。 */
+/* 状态条保持单行定高：阶段文字可收缩省略，长命令单行截断，完整内容靠 title。
+   流式输出期间阶段频繁切换，换行会让整条状态栏反复变高、页面上下跳动。 */
 .work-run-status__body {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
-  row-gap: 2px;
-  /* 先给耗时和停止按钮留位，长命令只在剩余宽度内换行。 */
   flex: 1 1 0;
   min-width: 0;
   line-height: 1.45;
@@ -1796,18 +1795,21 @@
 .work-run-status__name {
   flex: 0 1 auto;
   min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--fg);
   font-weight: 600;
-  white-space: normal;
-  overflow-wrap: break-word;
+  white-space: nowrap;
 }
 .work-run-status__stage {
   flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--fg);
   font-weight: 500;
-  white-space: normal;
-  overflow-wrap: break-word;
+  white-space: nowrap;
 }
 .work-run-status__sep {
   flex-shrink: 0;
@@ -1816,13 +1818,15 @@
 .work-run-status__detail {
   flex: 0 1 auto;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--fg-muted);
-  white-space: normal;
-  overflow-wrap: break-word;
+  white-space: nowrap;
 }
 .work-run-status__controls {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
   min-width: 0;
 }

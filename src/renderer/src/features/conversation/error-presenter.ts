@@ -155,16 +155,17 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
   const reason = denied ?? refusal?.summary ?? (issue === 'output-limit' ? '模型本轮输出达到上限，已保留现有内容。可调整思考或输出设置后重试。'
     : issue === 'incomplete-response' ? '模型响应提前结束，未返回完整结果。'
       : knownReason(raw, state, original))
-  const candidate = humanSummary(raw)
-  // Unknown provider text belongs in diagnostics, not in the recovery row.
-  const explicit = candidate && /^[\p{Script=Han}\d\s，。、；：！？（）「」“”]+$/u.test(candidate) && /\p{Script=Han}/u.test(candidate) ? candidate : undefined
+  // Allow technical identifiers in Chinese explanations, not raw provider envelopes or paths.
+  const candidate = sanitizeDiagnostic(humanSummary(raw) ?? '')
+  const explicit = /\p{Script=Han}/u.test(candidate) && /^[\p{Script=Han}\w .,:;!?()`，。、；：！？（）「」“”\-]+$/u.test(candidate)
+    ? (candidate.length > 160 ? `${candidate.slice(0, 159)}…` : candidate) : undefined
   const title = denied ? '工具调用被拒绝' : status === 'cancelled' ? '任务已取消' : status === 'blocked' || status === 'waiting' ? '任务需要处理'
     : issue === 'output-limit' ? '模型输出达到上限' : issue === 'incomplete-response' ? '模型响应未完成'
       : status === 'interrupted' ? '任务已中断' : status === 'failed' ? '任务执行失败'
         : raw.includes('连接已结束') ? '任务连接已结束' : '任务执行出现问题'
   const summary = reason ?? explicit ?? (status === 'interrupted'
     ? '任务在执行过程中被中断。请查看诊断详情并重新发起任务。'
-    : status === 'cancelled' ? '任务已停止，未继续执行。' : '引擎未提供具体原因，请查看诊断详情。')
+    : status === 'cancelled' ? '任务已停止，未继续执行。' : '暂时无法提取错误原因，请查看诊断详情。')
   const diagnostic = refusal ? ['DataInspectionFailed', refusal.id ? `请求 ID：${refusal.id}` : ''].filter(Boolean).join('\n') : original && original.trim() !== raw ? `${raw}\n\n运行原始错误：\n${original}` : raw
   const capped = diagnostic.length > MAX_DETAIL_LENGTH
     ? `${diagnostic.slice(0, MAX_DETAIL_LENGTH)}\n\n…诊断信息过长，已折叠其余 ${diagnostic.length - MAX_DETAIL_LENGTH} 个字符。` : diagnostic
