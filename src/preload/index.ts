@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isTrustedWorkbenchUrl } from '../shared/workbench-url'
 import { IPC } from '../shared/ipc'
+import { UPDATE_IPC, type UpdateSnapshot, type UpdatesApi } from '../shared/updates'
 import { OFFICE_RENDER_IPC, type OfficePageRenderInput, type OfficePageRenderResult } from '../shared/office-render'
 import type { ConversationLink } from '../shared/conversation-link'
 import { SESSION_QUEUE_IPC, type SessionNextTurnApi, type SessionQueueInvokeResult } from '../shared/session-next-turn-api'
@@ -169,7 +170,22 @@ const browserApi: BrowserApi = {
   }
 }
 
+const updates: UpdatesApi = {
+  getSnapshot: () => ipcRenderer.invoke(UPDATE_IPC.snapshot),
+  check: () => ipcRenderer.invoke(UPDATE_IPC.check),
+  download: () => ipcRenderer.invoke(UPDATE_IPC.download),
+  cancelDownload: () => ipcRenderer.invoke(UPDATE_IPC.cancelDownload),
+  install: input => ipcRenderer.invoke(UPDATE_IPC.install, input),
+  configure: patch => ipcRenderer.invoke(UPDATE_IPC.configure, patch),
+  onChanged: listener => {
+    const handler = (_event: unknown, snapshot: UpdateSnapshot): void => listener(snapshot)
+    ipcRenderer.on(UPDATE_IPC.changed, handler)
+    return () => { ipcRenderer.removeListener(UPDATE_IPC.changed, handler) }
+  }
+}
+
 const api = {
+  updates,
   canvasBoard: {
     read: (key: string, legacy: string | null): Promise<CanvasBoardReadResult> => ipcRenderer.invoke(IPC.invoke.canvasBoardRead, key, legacy),
     write: (key: string, payload: Record<string, unknown>): Promise<void> => ipcRenderer.invoke(IPC.invoke.canvasBoardWrite, key, JSON.stringify(payload)),

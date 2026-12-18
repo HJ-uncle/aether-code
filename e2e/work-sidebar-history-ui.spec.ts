@@ -25,6 +25,8 @@ const tasks: SessionTask[] = [false, true].flatMap(archived => Array.from({ leng
 const errors: string[] = [], fixtureErrors: string[] = []
 const liveStreams = new Set<ServerResponse>()
 let fixtureTasks = tasks
+let bootstrap: { id: string; reads: string[]; broken: boolean } | undefined
+let snapshotGate: { id: string; requested: boolean; wait: Promise<void> } | undefined
 let app: ElectronApplication | undefined, page: Page, profile = '', storageKey = '', preferencesKey = ''
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
 const server = createServer((request, response) => { void (async () => {
@@ -32,6 +34,9 @@ const server = createServer((request, response) => { void (async () => {
   response.setHeader('content-type', 'application/json')
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
   let raw = ''; for await (const chunk of request) raw += chunk.toString()
+  if (path === '/api/v1/utility/chat' && request.method === 'POST' && raw.includes('下一步建议生成器')) {
+    response.end(envelope({ text: '[]' })); return
+  }
   if (path === '/api/v1/workspace/bind' && request.method === 'POST') {
     response.end(envelope({ workspaceRoot: workspace, bindingEpoch: 'sidebar-history', contractVersion: 2 })); return
   }
@@ -39,6 +44,10 @@ const server = createServer((request, response) => { void (async () => {
     response.writeHead(404).end(envelope(null)); return
   }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation ${request.method} ${path}: ${raw}`)
+  if (path === '/api/v1/chat/snapshot' && snapshotGate?.id === id) {
+    snapshotGate.requested = true
+    await snapshotGate.wait
+  }
   const task = fixtureTasks.find(item => item.id === id)
   const active = task?.status === 'running' || task?.status === 'waiting'
   const pending: RootRun['pending'] = task?.status === 'waiting' ? [
@@ -64,15 +73,18 @@ const server = createServer((request, response) => { void (async () => {
     { id: run.userMessageId, role: 'user', content: task!.title, createdAt: run.createdAt, conversationId: run.turnId, metadata: { rootRunId: run.runId } },
     { id: run.assistantMessageId, role: 'assistant', content: `SIDEBAR_OPENED:${id}`, createdAt: run.updatedAt, conversationId: run.turnId, metadata: { rootRunId: run.runId } }
   ] : []
+  const display = { schemaVersion: 1, grouping: 'root', turns: rows.filter(row => row.role === 'user').map(row => ({ userMessageId: row.id, conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })), messages: rows, loadedTurnIds: rows.filter(row => row.role === 'user').map(row => row.id), revision: id, mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' }
+  if (bootstrap?.id === id && (path === '/api/v1/chat/snapshot' || path === '/api/v1/conversation/display')) bootstrap.reads.push(`${path}:${url.searchParams.get('initialDisplay')}`)
+  const displayHistory = bootstrap?.id === id ? { ...display, messages: rows.map(row => row.role === 'assistant' ? { ...row, content: '', historyContentRef: bootstrap?.broken ? 'missing' : row.id } : row) } : undefined
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'f'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general'], subagentSchemaVersion: 1, instanceId: 'sidebar-history-fixture' }
     : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '侧栏分页测试模型', isEnabled: true, capabilities: { toolCalling: true, contextWindow: 200000 } }]
-    : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: cursor ? 'live' : 'persisted', eventId: cursor, finished: !active, history: rows, projection: [], run, runs: run ? [run] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
+    : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: cursor ? 'live' : 'persisted', eventId: cursor, finished: !active, history: rows, displayHistory, projection: [], run, runs: run ? [run] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
     : path === '/api/v1/chat/status' ? { running: active, finished: !active, run, lastEventId: cursor }
     : path === '/api/v1/chat/runs' ? { runs: run ? [run] : [] }
     : path === '/api/v1/conversation/history' ? rows
     : path === '/api/v1/conversation/sessions' ? []
-    : path === '/api/v1/conversation/display' ? { schemaVersion: 1, grouping: 'root', turns: rows.filter(row => row.role === 'user').map(row => ({ userMessageId: row.id, conversationId: row.conversationId, preview: row.content, createdAt: row.createdAt })), messages: rows, loadedTurnIds: rows.filter(row => row.role === 'user').map(row => row.id), revision: id, mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' }
+    : path === '/api/v1/conversation/display' ? display
     : path === '/api/v1/workspace/directory' ? { root: workspace, entries: [], bindingEpoch: 'sidebar-history' }
     : /\/sessions\/[^/]+\/binding$/.test(path) ? { started: Boolean(task), agentId: null, metadata: null, agent: null }
     : /\/sessions\/[^/]+\/toolkits$/.test(path) ? { toolkits: [] }
@@ -136,7 +148,7 @@ test.beforeAll(async () => {
   for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY',
     'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL', 'AETHER_IDE_REMOTE_INSTANCE_TOKEN'].includes(key.toUpperCase())) delete env[key]
   env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_GLOBAL_DIR = join(profile, 'global')
-  app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`], cwd: root, env })
+  app = await electron.launch({ args: [process.env.AETHER_E2E_APP_ENTRY || join(root, 'out/main/index.js'), `--user-data-dir=${profile}`, '--force-device-scale-factor=1'], cwd: root, env })
   page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message)); page.on('crash', () => errors.push('Renderer crashed'))
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.show(); win.focus() })
   await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
@@ -155,6 +167,48 @@ test.afterAll(async () => {
     if (profile) { const target = resolve(profile); if (dirname(target) !== fixtureRoot || !basename(target).startsWith('profile-')) throw new Error('Unsafe sidebar fixture cleanup')
       rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) }
   }
+})
+
+for (const broken of [false, true]) test(`合并首屏：${broken ? '错误引用回退独立展示请求' : '正文复用且不重复读取'}`, async () => {
+  const task = { ...tasks[0], id: `work-sidebar-bootstrap-${broken}`, status: 'done' as const }
+  bootstrap = { id: task.id, broken, reads: [] }
+  try {
+    await seed(null, [task, tasks[1]])
+    await row(task.id).locator('.work-sidebar__task').click()
+    await expect(page.locator('.work-conversation')).toContainText(`SIDEBAR_OPENED:${task.id}`)
+    if (broken) await expect.poll(() => bootstrap?.reads.length).toBe(2)
+    await row(tasks[1].id).locator('.work-sidebar__task').click()
+    await expect(page.locator('.work-conversation')).toContainText(`SIDEBAR_OPENED:${tasks[1].id}`)
+    expect(bootstrap.reads).toEqual(['/api/v1/chat/snapshot:1', ...(broken ? ['/api/v1/conversation/display:1'] : [])])
+  } finally { bootstrap = undefined }
+})
+
+for (const status of ['running', 'waiting'] as const) test(`后台结束后切回不展示旧 ${status} 快照`, async () => {
+  const task: SessionTask = { ...tasks[0], status, activity: { runId: `root-${tasks[0].id}`, seq: 1, version: 2,
+    status, updatedAt: now, pendingPermission: status === 'waiting' ? 1 : 0, pendingAsk: 0 } }
+  const other = tasks[1]
+  await seed(null, [task, other])
+  const conversation = page.locator('.work-conversation')
+  const open = (id: string) => row(id).locator('.work-sidebar__task').click()
+  await open(task.id)
+  await expect(conversation).toContainText(`SIDEBAR_OPENED:${task.id}`)
+  await open(other.id)
+  await expect(conversation).toContainText(`SIDEBAR_OPENED:${other.id}`)
+  task.status = 'done'
+  task.activity = { ...task.activity!, version: 3, status: 'succeeded', pendingPermission: 0 }
+  await expect.poll(async () => (await savedTask(task.id))?.status, { timeout: 15000 }).toBe('done')
+  let release!: () => void
+  snapshotGate = { id: task.id, requested: false, wait: new Promise<void>(resolve => { release = resolve }) }
+  try {
+    await open(task.id)
+    await expect.poll(() => snapshotGate?.requested).toBe(true)
+    await expect(conversation).not.toContainText(`SIDEBAR_OPENED:${task.id}`)
+  } finally {
+    release()
+    snapshotGate = undefined
+  }
+  await expect(conversation).toContainText(`SIDEBAR_OPENED:${task.id}`)
+  await expect(conversation.locator('.work-pending')).toHaveCount(0)
 })
 
 test('最近默认十二条，展开每次增加六条，置顶顺序和最后一批不丢失', async () => {

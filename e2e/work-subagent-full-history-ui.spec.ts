@@ -79,7 +79,7 @@ const groupedRows: EngineHistoryRow[] = [
   requestRow,
   { id: 'full-history-supplement', role: 'user', content: supplement, conversationId: parent.turnId, createdAt: now + 1,
     metadata: { ...steerMetadata, clientMessageId: 'client-supplement', steerSource: 'user' } },
-  { ...peerRow, metadata: { ...steerMetadata, ...peerMetadata, clientMessageId: 'client-peer' } },
+  { ...peerRow, content: `代理 B 已核对独立任务。${'逐项核对。'.repeat(30)}\n\n**历史定位标记**`, metadata: { ...steerMetadata, ...peerMetadata, clientMessageId: 'client-peer' } },
   replyRow
 ]
 let activeRows = parentRows
@@ -93,6 +93,16 @@ const server = createServer((request, response) => { void (async () => {
   if (path.startsWith('/api/') && request.headers['x-aether-instance-token'] !== token) throw new Error(`Unauthenticated ${path}`)
   if (['/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request', '/api/v1/cron/capabilities'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
+  }
+  if (request.method === 'POST' && path === '/api/v1/conversation/search/stream') {
+    const text = '末段定位词'
+    const emit = (name: string, data: unknown): void => { response.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`) }
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    emit('start', { searchId: 'peer-search', totalSessions: 1 })
+    emit('hit', { sessionId, totalMatches: 1, moreHitsInSession: false, backend: 'jsonl', completeness: 'complete', latestMatchedAt: now + 2,
+      snippets: [{ messageId: peerRow.id, turnId: parent.turnId, role: 'user', createdAt: now + 2, text, matchRanges: [[0, text.length]] }] })
+    emit('done', { scannedSessions: 1, totalSessions: 1, matchedSessions: 1, hasMore: false, truncated: false, timedOut: false, incompleteSessions: [], elapsedMs: 2 })
+    response.end(); return
   }
   if (request.method !== 'GET' && !['/api/v1/workspace/bind', '/api/v1/chat/admission/receipt'].includes(path)) {
     mutations.push(`${request.method} ${path}`); throw new Error(`Reading must not mutate work: ${path}`)
@@ -466,7 +476,7 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await preserved.dispose()
   })
 
-  test('主会话历史中的子代理消息可打开发送者对话并定位下一条主代理回复', async () => {
+  test('主会话历史中的旧版子代理消息可打开发送者对话', async () => {
     const user = work().locator('.work-message--user').filter({ hasText: title })
     await expect(user).toBeVisible()
     await expect(user).not.toHaveClass(/work-message--peer/)
@@ -487,14 +497,142 @@ test.describe.serial('Work 子代理自动完整历史', () => {
       await expect(turn.locator('.work-message--user').filter({ hasText: title })).toBeVisible()
       const human = turn.getByText(supplement, { exact: true })
       await expect(human).toBeVisible()
-      const toggle = turn.getByRole('button', { name: /协作消息/ })
+      await expect(turn.locator('.work-message__peer-group')).toHaveCount(0)
+      const toggle = turn.locator('.work-message__process-toggle')
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')
       await expect(turn.locator('.work-message--peer')).toBeHidden()
       await toggle.click()
       await expect(toggle).toHaveAttribute('aria-expanded', 'true')
       await expect(human).toBeVisible()
-      await expect(turn.locator('.work-message--peer')).toBeVisible()
+      const peer = turn.locator('.work-message__process .work-message--peer')
+      const preview = peer.getByRole('button', { name: /协作消息/ })
+      await expect(preview).toHaveAttribute('aria-expanded', 'false')
+      await expect(preview.locator('span').first()).toHaveCSS('white-space', 'nowrap')
+      await expect(peer).not.toContainText('历史定位标记')
+      const body = peer.locator('.work-message__peer-body')
+      await expect(body).toHaveCount(0)
+      await preview.click()
+      await expect(body.locator('strong')).toHaveText('历史定位标记')
+      await preview.press('Enter')
+      await expect(body).toHaveCount(0)
       await checkPeerNavigation()
+      await toggle.click()
+      await expect(peer).toHaveCount(0)
+      await toggle.press('ControlOrMeta+f')
+      await page.getByRole('searchbox', { name: '在当前会话查找' }).fill('历史定位标记')
+      await expect(body.locator('strong')).toBeInViewport()
+      await expect.poll(() => page.evaluate(() => CSS.highlights.get('conversation-search-current')?.size)).toBe(1)
+      await page.keyboard.press('Escape')
+    } finally {
+      activeRows = parentRows
+    }
+  })
+
+  test('全局跳转后保持长协作消息展开，连续查找可重开手动折叠的同条消息并区分回复归属', async () => {
+    activeRows = groupedRows.map(row => row.id === peerRow.id
+      ? { ...row, content: `**首段定位词**\n\n${'独立核对过程。\n\n'.repeat(60)}**末段定位词**` }
+      : row.id === replyRow.id ? { ...row, content: '回复定位词' } : row)
+    try {
+      await page.evaluate(() => localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'projects', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 })))
+      await page.reload()
+      await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+      const projects = page.locator('.work-projects')
+      await projects.getByRole('button', { name: '对话内容', exact: true }).click()
+      await projects.getByRole('searchbox', { name: '搜索对话内容' }).fill('末段定位词')
+      await projects.locator('.work-content-search__snippet').click()
+      const turn = work().locator('.work-conversation__content .work-conversation-turn')
+      const preview = turn.locator('.work-message__peer-preview')
+      const body = turn.locator('.work-message__peer-body')
+      const toggle = turn.locator('.work-message__process-toggle')
+      const current = () => page.evaluate(() => {
+        const ranges = (CSS.highlights as unknown as Map<string, Set<Range>>).get('conversation-search-current')
+        const node = ranges && [...ranges][0]?.startContainer.parentElement
+        return [node?.closest('[data-message-id]')?.getAttribute('data-message-id'), node?.textContent]
+      })
+      await expect.poll(current).toEqual([peerRow.id, '末段定位词'])
+      await expect(body.getByText('末段定位词')).toBeInViewport()
+      await page.keyboard.press('Escape')
+      await expect.poll(current).toEqual([undefined, undefined])
+      await expect(body.getByText('末段定位词')).toBeInViewport()
+      await toggle.press('ControlOrMeta+f')
+      const find = page.getByRole('searchbox', { name: '在当前会话查找' })
+      await find.fill('定位词')
+      await expect.poll(current).toEqual([peerRow.id, '首段定位词'])
+      await expect(body.getByText('首段定位词')).toBeInViewport()
+      await preview.click()
+      await expect(body).toHaveCount(0)
+      await find.press('Enter')
+      await expect.poll(current).toEqual([peerRow.id, '末段定位词'])
+      await expect(body.getByText('末段定位词')).toBeInViewport()
+      await find.press('Enter')
+      await expect.poll(current).toEqual([replyRow.id, '回复定位词'])
+      await find.press('Shift+Enter')
+      await expect.poll(current).toEqual([peerRow.id, '末段定位词'])
+      await toggle.click()
+      await expect(preview).toHaveCount(0)
+      await find.press('Shift+Enter')
+      await expect.poll(current).toEqual([peerRow.id, '首段定位词'])
+      await expect(body.getByText('首段定位词')).toBeInViewport()
+      await find.press('Escape')
+      // The last explicit choice was to close the process. Find only borrowed it.
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      await expect(preview).toHaveCount(0)
+    } finally {
+      activeRows = parentRows
+    }
+  })
+
+  test('跨轮查找只临时展开当前协作消息，退出恢复手动选择，Markdown 原文命中仍定位消息', async () => {
+    const previousTurn = { rootRunId: 'older-run', turnId: 'older-turn' }
+    const older = { conversationId: previousTurn.turnId, metadata: previousTurn }
+    activeRows = [
+      { ...requestRow, ...older, id: 'older-request', content: '上一轮', createdAt: now - 5 },
+      { ...peerRow, ...older, id: 'older-intro', content: '前置协作消息', createdAt: now - 4.5,
+        metadata: { ...previousTurn, ...peerMetadata, rootUserMessageId: 'older-request', clientMessageId: 'intro-client' } },
+      { ...peerRow, ...older, id: 'older-peer', content: `**跨轮核查**\n\n${'过程记录。\n\n'.repeat(50)}`, createdAt: now - 4,
+        metadata: { ...previousTurn, ...peerMetadata, rootUserMessageId: 'older-request', clientMessageId: 'older-client' } },
+      { ...replyRow, ...older, id: 'older-answer', content: '上一轮完成', createdAt: now - 3 },
+      ...groupedRows.map(row => row.id === peerRow.id ? { ...row, content: '**跨轮核查**：当前轮' } : row)
+    ]
+    try {
+      await page.reload()
+      await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
+      const turns = work().locator('.work-conversation__content .work-conversation-turn')
+      await expect(turns).toHaveCount(2)
+      // Exercise both scrolling boundaries even on themes with an unbounded process.
+      const bounds = await page.addStyleTag({ content: `
+        .work-conversation__content [data-process-scroll] { max-height: 200px; overflow-y: auto }
+        [data-message-id="older-intro"] { min-height: 350px }
+      ` })
+      const first = turns.first(), second = turns.last()
+      const processes = turns.locator('.work-message__process-toggle')
+      const body = '.work-message__peer-body'
+      const preview = '.work-message__peer-preview'
+      await expect(processes).toHaveCount(2)
+      await processes.first().press('ControlOrMeta+f')
+      const find = page.getByRole('searchbox', { name: '在当前会话查找' })
+      await find.fill('**跨轮核查**')
+      await expect(first.locator(body).locator('strong')).toBeInViewport()
+      expect(await first.locator('[data-process-scroll]').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+      await expect.poll(() => page.evaluate(() => CSS.highlights.get('conversation-search-current')?.size ?? 0)).toBe(0)
+      await find.press('Enter')
+      await expect(first.locator(preview)).toHaveCount(0)
+      await expect(second.locator(body).locator('strong')).toBeInViewport()
+      await find.press('Escape')
+      await expect(turns.locator(preview)).toHaveCount(0)
+      await processes.first().click()
+      await first.locator('[data-message-id="older-peer"]').locator(preview).click()
+      await expect(first.locator(body)).toBeVisible()
+      await processes.last().press('ControlOrMeta+f')
+      await expect(find).toHaveValue('**跨轮核查**')
+      await expect(first.locator(body).locator('strong')).toBeInViewport()
+      await find.press('Enter')
+      await expect(second.locator(body).locator('strong')).toBeInViewport()
+      await find.press('Escape')
+      await expect(second.locator(preview)).toHaveCount(0)
+      await expect(first.locator(body)).toBeVisible()
+      await expect(processes.first()).toHaveAttribute('aria-expanded', 'true')
+      await bounds.evaluate(el => el.remove())
     } finally {
       activeRows = parentRows
     }
@@ -506,8 +644,7 @@ test.describe.serial('Work 子代理自动完整历史', () => {
     await expect(transcript()).toHaveAttribute('aria-label', '完整阅读代理 B 的对话')
     await expect(transcript()).toContainText('CHILD_B_ANSWER')
 
-    await peer.getByRole('button', { name: /主代理/ }).click()
-    const reply = work().locator('.work-message--assistant').filter({ hasText: '子代理的独立对话已准备好。' })
-    await expect(reply).toBeFocused()
+    await expect(peer.getByRole('button', { name: '主代理' })).toHaveCount(0)
+    await expect(work().locator('.work-message__answer').filter({ hasText: '子代理的独立对话已准备好。' })).toBeVisible()
   }
 })

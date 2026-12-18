@@ -1,7 +1,25 @@
 import { parse, TomlError, type TomlTable } from 'smol-toml'
 import type { ModelKind } from './model-kind'
+import {
+  extractActiveReasoningEfforts,
+  isActiveReasoningEffort,
+  isDisableReasoningEffort,
+  normalizeReasoningEffort,
+} from './reasoning-effort'
 
 export const CODEX_MODEL_CATALOG_MAX_BYTES = 8 * 1024 * 1024
+
+export type CodexReasoningEffort = string
+
+export function isCodexThinkingEffort(value: unknown): boolean {
+  return isActiveReasoningEffort(value)
+}
+
+export function normalizeCodexReasoningEffort(value: unknown): CodexReasoningEffort | undefined {
+  const normalized = normalizeReasoningEffort(value)
+  if (!normalized || isDisableReasoningEffort(normalized)) return undefined
+  return normalized
+}
 
 /** Only these fields are needed to build the import preview. Catalogs can contain large instructions. */
 export interface CodexCatalogModel {
@@ -12,6 +30,9 @@ export interface CodexCatalogModel {
   /** Explicit non-text output (e.g. speech); never suggest this entry as a Responses tool host. */
   nonTextOutput?: true
   modelKind?: ModelKind
+  supportsThinking?: true
+  defaultReasoningEffort?: CodexReasoningEffort
+  supportedReasoningEfforts?: string[]
 }
 
 export function codexConfigTable(value: unknown): TomlTable | undefined {
@@ -78,9 +99,28 @@ export function readCodexModelCatalog(source: string): CodexCatalogModel[] {
     const outputs = row.output_modalities
     const modelKind = Array.isArray(outputs) && outputs.length && outputs.every(x => x === 'image') ? 'image'
       : Array.isArray(outputs) && outputs.includes('text') ? 'chat' : undefined
+    const nonTextOutput = Array.isArray(outputs) && outputs.length && !outputs.includes('text') && !modelKind
+    const supportedLevels = Array.isArray(row.supported_reasoning_levels)
+      ? row.supported_reasoning_levels.map(item => typeof item === 'string' ? item : record(item) ? item.effort : undefined)
+      : []
+    const supportedReasoningEfforts = !nonTextOutput && modelKind !== 'image'
+      ? extractActiveReasoningEfforts(supportedLevels)
+      : []
+    const supportsThinking = !nonTextOutput && modelKind !== 'image' && (
+      supportedReasoningEfforts.length > 0 || isCodexThinkingEffort(row.default_reasoning_level)
+    )
+    const rawDefaultLevel = normalizeReasoningEffort(row.default_reasoning_level)
+    const defaultReasoningEffort = !nonTextOutput && modelKind !== 'image'
+      ? (rawDefaultLevel && isDisableReasoningEffort(rawDefaultLevel)
+          ? (supportsThinking ? 'none' : undefined)
+          : normalizeCodexReasoningEffort(row.default_reasoning_level))
+      : undefined
     if (!bySlug.has(slug)) bySlug.set(slug, {
       ...(modelKind ? { modelKind } : {}),
-      ...(Array.isArray(outputs) && outputs.length && !outputs.includes('text') && !modelKind ? { nonTextOutput: true } : {}),
+      ...(nonTextOutput ? { nonTextOutput: true } : {}),
+      ...(supportsThinking ? { supportsThinking: true } : {}),
+      ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
+      ...(supportedReasoningEfforts.length > 0 ? { supportedReasoningEfforts } : {}),
       slug, ...(label !== undefined ? { displayName: label.trim() } : {}),
       ...(visibility !== undefined ? { visibility } : {}), ...(api !== undefined ? { supportedInApi: api } : {})
     })

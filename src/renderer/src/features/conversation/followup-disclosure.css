@@ -1,4 +1,3 @@
-.work-message__peer-toggle,
 .work-message__followups-toggle {
   display: flex;
   align-items: center;
@@ -14,9 +13,32 @@
   cursor: pointer;
 }
 .work-message__followups-toggle { margin-left: auto; }
-:is(.work-message__peer-toggle, .work-message__followups-toggle):hover { color: var(--fg); }
-:is(.work-message__peer-toggle, .work-message__followups-toggle):focus-visible {
+.work-message__followups-toggle:hover { color: var(--fg); }
+.work-message__followups-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.work-message__peers:not(:empty) { margin-top: var(--space-2); }
+
+.work-message__peer-meta {
+  display: flex; align-items: center; gap: var(--space-2); padding-inline: var(--space-2);
+  color: var(--fg-muted); font: 12px/18px var(--font-ui);
+}
+.work-message__peer-meta button {
+  min-width: 0; min-height: var(--control-h); border: 0; padding: 0;
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.work-message__peer-meta button:is(:hover, :focus-visible) { color: var(--fg); }
+.work-message__peer-meta button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.work-message__peer-meta { max-width: 100%; }
+.work-message__peer-sender:hover { text-decoration: underline; }
+.work-message__peer-preview { display: flex; flex: none; align-items: center; justify-content: center; width: var(--control-h); }
+.work-message__peer-sender { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.work-message__peer-meta svg { flex: none; }
+.work-message__peer-body { max-width: 85%; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.work-message__peer { position: relative; }
+.work-message__peer .work-message__peer-meta { padding-right: var(--control-h); min-height: var(--control-h); }
+.work-message__peer-preview { border: 0; padding: 0; background: transparent; color: var(--fg-muted); font: inherit; cursor: pointer; }
+.work-message__peer-preview[aria-expanded=true] { position: absolute; top: 0; right: 0; height: var(--control-h); }
+.work-message__peer-preview.message__bubble { width: fit-content; max-width: 85%; gap: var(--space-2); }
+.work-message__peer-preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-message__peer-preview svg { flex: none; }

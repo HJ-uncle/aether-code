@@ -10,6 +10,8 @@ import { Spinner } from '@renderer/ui/ui-primitives'
 import { ActionMenu, type ActionMenuItem } from '@renderer/ui/ActionMenu'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, isEngineReady, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
+import { getChange } from '@renderer/core/engine/client'
+import { resolveChangeContent } from './deferred-change'
 import { sessionArtifactExportName, sessionArtifactReadFailure, sessionArtifactReadResult, type SessionArtifactContent } from './artifact-content'
 import './artifact-panel.css'
 import type { FsFileContent } from '@shared/ipc'
@@ -160,7 +162,7 @@ function ArtifactContent({
   const previousReadVersion = useRef(-1)
   const requestRevision = useSyncExternalStore(subscribeSessionPreview, () => sessionPreviewRevision(epoch, sessionId, artifact?.path, workspaceRoot))
   const previousRequestRevision = useRef(0)
-  const readKey = `${artifact?.content ?? ''}:${readVersion}:${requestRevision}`
+  const readKey = `${artifact?.deferredReceipt ? 'deferred' : 'inline'}:${artifact?.content ?? ''}:${readVersion}:${requestRevision}`
   const [read, setRead] = useState<{ receipt: string; value: SessionArtifactContent | null; path?: string }>({ receipt: readKey, value: null })
   const value = artifact && !artifact.path
     ? { content: null, coverage: 'unavailable' as const, notice: '该成果没有有效的文件路径，无法读取。' }
@@ -252,13 +254,23 @@ function ArtifactContent({
     void reading.then((result) => {
         if (active && epoch === getEngineSource()) setRead({ receipt: readKey, value: sessionArtifactReadResult(result), path: result.path })
       })
-      .catch((reason: unknown) => {
-        if (active && epoch === getEngineSource()) setRead({ receipt: readKey, value: sessionArtifactReadFailure(artifact.content, reason) })
+      .catch(async (reason: unknown) => {
+        if (!active || epoch !== getEngineSource()) return
+        let receipt = artifact.content
+        if (artifact.deferredReceipt && sessionId && !fileTarget && !localResource) {
+          try {
+            const detail = await resolveChangeContent(sessionId, artifact.deferredReceipt, getChange)
+            receipt = detail.newContent
+          } catch {
+            reason = new Error('当前文件与历史写入回执均读取失败，请刷新重试。')
+          }
+        }
+        if (active && epoch === getEngineSource()) setRead({ receipt: readKey, value: sessionArtifactReadFailure(receipt, reason) })
       })
     return () => {
       active = false
     }
-  }, [artifact?.id, artifact?.path, artifact?.content, artifact?.status, workspaceRoot, sessionId, fileTarget, pickedFileToken, externalFile, externalPath, readVersion, requestRevision, epoch])
+  }, [artifact?.id, artifact?.path, artifact?.content, Boolean(artifact?.deferredReceipt), artifact?.status, workspaceRoot, sessionId, fileTarget, pickedFileToken, externalFile, externalPath, readVersion, requestRevision, epoch])
 
   const language = useMemo(
     () => artifact?.name.split('.').pop()?.toUpperCase() ?? 'TEXT',

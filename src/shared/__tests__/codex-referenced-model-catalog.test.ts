@@ -91,3 +91,50 @@ test('Aether JSON 中多个网关与分网关选择仍独立，漏选的网关�
   expect(request.document.gateways.map(g => g.key)).toEqual([base.key])
   expect(request.models).toEqual({ [base.key]: ['one'] })
 })
+
+test('清单中的推理档位元数据映射为 thinking 能力、完整可选档位与原始默认强度，非对话模型不写入', () => {
+  const projected = catalog([
+    {
+      slug: 'gpt-5.5',
+      display_name: 'GPT-5.5',
+      supported_reasoning_levels: [{ effort: 'low', description: 'fast' }, { effort: 'xhigh', description: 'deep' }],
+      default_reasoning_level: 'xhigh'
+    },
+    {
+      slug: 'gpt-5-mini',
+      supported_reasoning_levels: ['minimal', 'medium'],
+      default_reasoning_level: 'minimal'
+    },
+    {
+      slug: 'gpt-default-off',
+      supported_reasoning_levels: ['none', 'low', 'high'],
+      default_reasoning_level: 'none'
+    },
+    {
+      slug: 'gpt-plain',
+      supported_reasoning_levels: [{ effort: 'none' }],
+      default_reasoning_level: 'none'
+    },
+    {
+      slug: 'img-gen',
+      output_modalities: ['image'],
+      supported_reasoning_levels: [{ effort: 'high' }],
+      default_reasoning_level: 'high'
+    }
+  ])
+  expect(projected).toEqual([
+    { slug: 'gpt-5.5', displayName: 'GPT-5.5', supportsThinking: true, defaultReasoningEffort: 'xhigh', supportedReasoningEfforts: ['low', 'xhigh'] },
+    { slug: 'gpt-5-mini', supportsThinking: true, defaultReasoningEffort: 'minimal', supportedReasoningEfforts: ['minimal', 'medium'] },
+    { slug: 'gpt-default-off', supportsThinking: true, defaultReasoningEffort: 'none', supportedReasoningEfforts: ['low', 'high'] },
+    { slug: 'gpt-plain' },
+    { slug: 'img-gen', modelKind: 'image' }
+  ])
+  const { document } = parseCodexGatewayConfig(config('gpt-5.5'), projected)
+  expect(document.gateways[0].models).toEqual([
+    { modelId: 'gpt-5.5', displayName: 'GPT-5.5', capabilities: { thinking: true }, defaultReasoningEffort: 'xhigh', supportedReasoningEfforts: ['low', 'xhigh'] },
+    { modelId: 'gpt-5-mini', capabilities: { thinking: true }, defaultReasoningEffort: 'minimal', supportedReasoningEfforts: ['minimal', 'medium'] },
+    { modelId: 'gpt-default-off', capabilities: { thinking: true }, defaultReasoningEffort: 'none', supportedReasoningEfforts: ['low', 'high'] },
+    { modelId: 'gpt-plain' },
+    { modelId: 'img-gen', modelKind: 'image' }
+  ])
+})

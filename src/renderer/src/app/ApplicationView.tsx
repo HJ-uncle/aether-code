@@ -6,6 +6,7 @@ import { toast } from '@renderer/core/toast'
 import { parseConversationLink, buildConversationLink } from '@shared/conversation-link'
 import { conversationLinkTask } from '../features/conversation/conversation-reference'
 import { onOpenConversationRequest } from '../features/conversation/conversation-navigation'
+import { useCodeGraphActivation } from '../core/engine/codegraph-activation'
 import { getEngineSource, getEngineStorageKey, isEngineReady, sessionStorageKey } from '@renderer/core/engine/source'
 import { setBrowserSessionOverride } from '@renderer/core/browser/connection'
 import { useWorkbenchClient, waitForSessionPreview } from '@renderer/core/workbench/client'
@@ -88,6 +89,7 @@ export function ApplicationView({ renderSettings }: {
   const controller = useSessionController()
   const browser = useBrowserState('work')
   const browserSource = getEngineSource()
+  useCodeGraphActivation(browserSource, controller.ready ? controller.workspacePath : null, controller.activeTask?.id)
   useLayoutEffect(() => {
     // The browser bridge must already know Work's task (or persisted home
     // session) when browser_open is the first tool, without a mounted panel.

@@ -103,6 +103,26 @@ export function checkDisplayHistory(raw: unknown, anchorMessageId?: string, limi
     backend: raw.backend as DisplayHistoryPage['backend'], completeness: raw.completeness as DisplayHistoryCompleteness }
 }
 
+// References are local to this snapshot, never to an earlier cached revision.
+export function initialDisplayCache(sessionId: string, raw: unknown, history: EngineHistoryRow[], previous: DisplayHistoryCache | null): DisplayHistoryCache | null {
+  if (!record(raw) || !Array.isArray(raw.messages)) return null
+  try {
+    let originals: Map<string | undefined, EngineHistoryRow> | undefined
+    const messages = raw.messages.map(row => {
+      if (!record(row) || row.historyContentRef === undefined) return row
+      originals ??= new Map(history.map(item => [item.id, item]))
+      const { historyContentRef: ref, ...rest } = row
+      const original = identity(ref) && ref === row.id ? originals.get(ref) : undefined
+      if (!original || original.role !== row.role || original.role === 'tool' || original.content == null || row.content !== '') throw new Error('无效的历史正文引用')
+      return { ...rest, content: original.content }
+    })
+    return cacheDisplayHistory(sessionId, checkDisplayHistory({ ...raw, messages }, undefined, 10), previous)
+  } catch {
+    // A malformed optional page must not prevent recovery via the standalone endpoint.
+    return null
+  }
+}
+
 export function cacheDisplayHistory(sessionId: string, page: DisplayHistoryPage, previous?: DisplayHistoryCache | null): DisplayHistoryCache {
   const prior = previous?.sessionId === sessionId ? previous : undefined
   // A split body cached from an older engine is not a complete root body.
@@ -118,7 +138,7 @@ export function cacheDisplayHistory(sessionId: string, page: DisplayHistoryPage,
     if (!userId) return
     // The endpoint already scopes the session. Child-session messages can carry
     // isSidechain without being foreign history within that selected session.
-    bodies.set(userId, replayMessages(rows.map(row => row.isSidechain ? { ...row, isSidechain: false } : row)))
+    bodies.set(userId, replayMessages(rows.map(row => row.isSidechain ? { ...row, isSidechain: false } : row), sessionId))
     invalidated.delete(userId)
   }
   for (const row of page.messages) {

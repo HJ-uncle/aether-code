@@ -1,6 +1,7 @@
 import { memo, useId, useLayoutEffect, useRef, type JSX, type ReactNode } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import type { ToolActivity } from '@renderer/core/engine/useChat'
+import { isTaskPlanControl } from '@renderer/core/engine/task-plan'
 import { isNotExecutedTool, toolStatusLabel } from '@renderer/core/engine/subagent-state'
 import { toolFailureMessage } from '@renderer/core/engine/tool-feedback'
 import { toast } from '@renderer/core/toast'
@@ -23,10 +24,11 @@ import { FileGlyph } from '../../explorer/FileGlyph'
 
 /** Code and Work share the same one-line receipt and result-only disclosure. */
 export const CompactToolRow = memo(function CompactToolRow({
-  tool, memoryKey, summary: summaryOverride, summaryDetail, state = tool.state,
+  tool, deferredStatus, memoryKey, summary: summaryOverride, summaryDetail, state = tool.state,
   fileContext, onOpenFile, defaultOpen, revealRevision, structuredResult = false, quiet = false, detailFooter, readRange, readFiles, active = true
 }: {
   tool: ToolActivity
+  deferredStatus?: ReactNode
   memoryKey?: string
   summary?: string
   /** Full target for hover details, before display shortening or workspace relativization. */
@@ -51,7 +53,11 @@ export const CompactToolRow = memo(function CompactToolRow({
   // Collaboration receipts can include entire child replies, even on errors. Do not
   // feed them to the generic media, diagnostic, hover or copy renderers.
   const collaboration = tool.name === 'subagent' || tool.name.startsWith('subagent_') || Boolean(tool.subagent || tool.subagentRef)
-  const result: ReturnType<typeof toolPresentation> = collaboration ? { text: '', images: [] } : toolPresentation(tool)
+  const outcome = isTaskPlanControl(tool.name) || isNotExecutedTool(tool) || state === 'cancelled' || state === 'error' || (!collaboration && quiet) ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
+  const skipped = outcome?.kind === 'not-executed'
+  const summaryOnly = skipped || outcome?.summaryOnly
+  const feedback = collaboration && outcome?.kind !== 'denied' && !summaryOnly ? null : outcome
+  const result: ReturnType<typeof toolPresentation> = collaboration || summaryOnly ? { text: '', images: [] } : toolPresentation(tool)
   // Work process rows stay compact even when a renderer returns a large image.
   // Code keeps its existing image-preview default and explicit choices win.
   const open = memory ?? defaultOpen ?? (!quiet && result.images.length > 0)
@@ -64,11 +70,9 @@ export const CompactToolRow = memo(function CompactToolRow({
     setMemory(true)
   }, [fileContext?.sessionId, tool.id, revealRevision, setMemory])
   const label = toolDisplayName(tool.name)
-  const visibleFiles = quiet && readFiles?.length ? readFiles : undefined
+  const visibleFiles = !summaryOnly && quiet && readFiles?.length ? readFiles : undefined
   const fileStateLabel = (file: ReadActivityFileSummary): string => file.state === 'error' ? '失败' : file.state === 'cancelled' ? '已取消' : file.state === 'pending' ? '未读取' : ''
-  const outcome = state === 'error' || (!collaboration && quiet) ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
-  const feedback = collaboration && outcome?.kind !== 'denied' ? null : outcome
-  const summary = feedback?.kind === 'denied' ? '' : collaboration ? (tool.name === 'subagent_wait' || tool.name === 'subagent_cancel' ? subagentWaitSummary(tool.args) : '')
+  const summary = feedback?.summaryOnly || feedback?.kind === 'denied' ? '' : collaboration ? (tool.name === 'subagent_wait' || tool.name === 'subagent_cancel' ? subagentWaitSummary(tool.args) : '')
     : visibleFiles ? visibleFiles.map(file => [file.label, file.range, fileStateLabel(file)].filter(Boolean).join(' ')).join(' · ')
     : summaryOverride ?? toolParamSummary(tool.args, tool.name)
   const failure = collaboration ? undefined : toolFailureMessage(tool)
@@ -81,15 +85,15 @@ export const CompactToolRow = memo(function CompactToolRow({
   // and long logs must remain readable here without copying them elsewhere.
   const duplicateSessionFailure = Boolean(quiet && failure && feedback?.detail === failure.trim()
     && !/[\r\n]/.test(failure) && result.text.trim() === failure.trim() && !result.images.length && !result.browserSnapshots?.length)
-  const hasDetail = collaboration ? Boolean(feedback || tool.result || tool.error || tool.durationMs !== undefined) : Boolean(result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter)
-  const pathArg = collaboration ? undefined : toolPathArg(tool.args)
+  const hasDetail = summaryOnly ? Boolean(feedback?.detail) : collaboration ? Boolean(feedback || ((!quiet || tool.name !== 'subagent_send') && (tool.result || tool.error || tool.durationMs !== undefined))) : Boolean(tool.deferredBody || result.text || result.images.length || result.browserSnapshots?.length || failure || feedback || detailFooter)
+  const pathArg = collaboration || summaryOnly ? undefined : toolPathArg(tool.args)
   // Routine Work targets describe an operation; only explicit change receipts
   // navigate to its artifacts. Code retains its editor and remote policy.
   const openablePath = !quiet && pathArg && (fileContext ? onOpenFile && tool.name === 'read_file' : engine.snapshot.mode !== 'remote' && summary === pathArg) ? pathArg : null
   const statusLabel = feedback?.label ?? toolStatusLabel(quiet && state !== tool.state ? { ...tool, state } : tool)
-  const visibleReadRange = quiet && state === 'done' && !visibleFiles ? readRange : undefined
+  const visibleReadRange = !summaryOnly && quiet && state === 'done' && !visibleFiles ? readRange : undefined
   const { triggerProps, tooltip } = useHoverDetail({
-    enabled: feedback?.kind !== 'denied' && !collaboration && quiet && Boolean(visibleFiles || summaryDetail || summary), label, preferredSide: 'above',
+    enabled: !feedback?.summaryOnly && feedback?.kind !== 'denied' && !collaboration && quiet && Boolean(visibleFiles || summaryDetail || summary), label, preferredSide: 'above',
     content: <>
       <div className="logline-hover__heading"><strong>{label}</strong>{visibleFiles ? <span>{visibleFiles.length} 个文件</span> : null}</div>
       {visibleFiles ? <ul className="logline-hover__files">{visibleFiles.map((file, index) => <li key={`${index}:${file.path}`}>
@@ -100,8 +104,8 @@ export const CompactToolRow = memo(function CompactToolRow({
       </li>)}</ul> : <div className="logline-hover__target">{summaryDetail || summary}{visibleReadRange ? `\n${visibleReadRange.title}` : ''}</div>}
     </>
   })
-  const dot = state === 'running' ? 'running' : state === 'done' ? 'done'
-    : (state === 'error' || state === 'interrupted') && !isNotExecutedTool(tool) && !partialSuccess ? 'error' : state === 'waiting' ? 'waiting' : 'neutral'
+  const dot = feedback?.summaryOnly ? 'error' : state === 'running' ? 'running' : state === 'done' ? 'done'
+    : (state === 'error' || state === 'interrupted') && !skipped && !partialSuccess ? 'error' : state === 'waiting' ? 'waiting' : 'neutral'
   const openPath = async (): Promise<void> => {
     if (!openablePath) return
     try {
@@ -127,7 +131,7 @@ export const CompactToolRow = memo(function CompactToolRow({
         {quiet ? <span className={`logline__icon logline__icon--${state}`} aria-hidden="true">
           <Icon size={13} name={state === 'waiting' ? 'clock-outline' : state === 'cancelled' ? 'stop' : state === 'unknown' ? 'info' : quietToolIcon(tool.name)} />
         </span> : <span className={`logline__dot logline__dot--${dot}`} title={statusLabel} aria-hidden="true" />}
-        <span className={`logline__name${!quiet && state === 'error' && !partialSuccess ? ' logline__name--error' : ''}`}>{label}</span>
+        <span className={`logline__name${!quiet && state === 'error' && !skipped && !partialSuccess ? ' logline__name--error' : ''}`}>{label}</span>
         {!quiet ? <span className="pending-card__hint">{statusLabel}{tool.durationMs !== undefined ? ` · ${tool.durationMs} ms` : ''}</span> : null}
         {visibleFiles ? <span className="logline__files">
           {visibleFiles.map((file, index) => <span className="logline__file" key={`${index}:${file.path}`}>
@@ -156,20 +160,22 @@ export const CompactToolRow = memo(function CompactToolRow({
         {hasDetail ? <Icon name={quiet ? 'chevron-right' : 'chevron'} size={quiet ? 12 : 16} className="logline__chevron" /> : null}
       </button>
       {tooltip}
-      {open && hasDetail && collaboration && !feedback ? (
+      {open && hasDetail && summaryOnly ? (
+        <div id={detailId} className="logline__detail"><ToolOutcome tool={tool} feedback={feedback} /></div>
+      ) : open && hasDetail && collaboration && !feedback ? (
         <div id={detailId} className="logline__detail">
           {label} · {statusLabel}{typeof tool.durationMs === 'number' ? ` · 用时 ${tool.durationMs} ms` : ''}
           <p>具体过程请在子代理对话中查看。</p>
         </div>
       ) : open && hasDetail ? (
         <div id={detailId} className="logline__detail">
-          {feedback ? <ToolOutcome tool={tool} feedback={feedback} includeOutput={missingDirectory} /> : failure ? (
+          {deferredStatus ?? (feedback ? <ToolOutcome tool={tool} feedback={feedback} includeOutput={missingDirectory} /> : failure ? (
             <IssueNotice compact issue={presentClientIssue(failure, {
               operation: 'session-run', intent: 'execution', hasContent: true,
               code: typeof tool.metadata?.code === 'string' || typeof tool.metadata?.code === 'number' ? tool.metadata.code : undefined
             })} />
-          ) : null}
-          {!explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} structured={structuredResult} surfaceMode={quiet ? 'work' : 'code'} /> : null}
+          ) : null)}
+          {!deferredStatus && !explainedOutput && !duplicateSessionFailure && (result.text || result.images.length || result.browserSnapshots?.length) ? <ToolResult parsed={result} toolId={tool.id} toolName={tool.name} toolArgs={tool.args} metadata={tool.metadata} fileContext={fileContext} active={active && open} structured={structuredResult} surfaceMode={quiet ? 'work' : 'code'} /> : null}
           {detailFooter}
         </div>
       ) : null}

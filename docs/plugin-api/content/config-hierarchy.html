@@ -198,7 +198,7 @@
     <tr>
       <td><code>agents.*</code></td>
       <td><code>enabled</code>: <code>true</code><br>其余默认空</td>
-      <td>含 <code>enabled</code>、<code>defaultModel</code>、<code>defaultReasoningEffort</code>、<code>interruptionMessage</code>。界面另有「设置 → 工作区 → 模型 → 按用途指派 → 子代理」，但文件或 <code>SUBAGENT_DEFAULT_MODEL</code> <strong>优先于界面指派</strong>。仅用户/运维；<code>enabled</code> 属<strong>运维必选</strong>。</td>
+      <td>含 <code>enabled</code>、<code>defaultModel</code>、<code>defaultReasoningEffort</code>（支持<a href="models-runtime.html#thinking-mode">自定义推理档位</a>）、<code>interruptionMessage</code>。界面另有「设置 → 工作区 → 模型 → 按用途指派 → 子代理」，但文件或 <code>SUBAGENT_DEFAULT_MODEL</code> <strong>优先于界面指派</strong>。仅用户/运维；<code>enabled</code> 属<strong>运维必选</strong>。</td>
     </tr>
     <tr>
       <td><code>env</code></td>
@@ -314,7 +314,7 @@
     <tr>
       <td><code>.ae/agents/*.json</code><span class="cell-sub">兼容 ~/.aether/agents/</span></td>
       <td>用户级始终加载；项目级仅 <code>trusted</code> 加载，禁符号链接，最多 <strong>64</strong> 文件、单文件 ≤ <strong>128 KiB</strong></td>
-      <td>含 <code>name</code>、<code>description</code>（≤1024）、<code>systemPrompt</code>（≤64 KiB）、<code>developerInstructions</code>（≤64 KiB）、<code>model</code>、<code>reasoningEffort</code>、<code>temperature</code>（0–2）、<code>readOnly</code>（项目默认 <code>true</code>）、<code>skills</code>、<code>mcpServers</code>、<code>knowledgeBases</code>、<code>allowedTools</code></td>
+      <td>含 <code>name</code>、<code>description</code>（≤1024）、<code>systemPrompt</code>（≤64 KiB）、<code>developerInstructions</code>（≤64 KiB）、<code>model</code>、<code>reasoningEffort</code>（如 <code>xhigh</code>）、<code>temperature</code>（0–2）、<code>readOnly</code>（项目默认 <code>true</code>）、<code>skills</code>、<code>mcpServers</code>、<code>knowledgeBases</code>、<code>allowedTools</code></td>
     </tr>
     <tr>
       <td><code>.ae/mcp.json</code><span class="cell-sub">合并 ~/.aether/mcp.json</span></td>

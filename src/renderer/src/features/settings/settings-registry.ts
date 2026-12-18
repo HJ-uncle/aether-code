@@ -22,6 +22,10 @@ export interface SettingDefinition {
 
 export const SETTINGS_DEFINITIONS: readonly SettingDefinition[] = [
   {
+    key: 'aether.updates', label: '应用更新', description: '检查桌面端版本，选择更新通道、自动检查、自动下载和退出时安装。',
+    section: 'updates', category: '应用更新', scope: 'user', keywords: ['检查更新', '升级', '稳定版', '测试版', 'beta', 'version']
+  },
+  {
     key: 'aether.graphicsMode', label: '图形加速', description: '选择自动、硬件加速或软件渲染；下次启动时生效。',
     section: 'appearance', category: '外观 / 图形', scope: 'user', keywords: ['GPU', 'graphics', '性能', '卡顿', '显卡', '硬件加速']
   },

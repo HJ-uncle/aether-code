@@ -71,7 +71,7 @@ export interface NextTurnQueueEnvelope {
     /** Absent in older envelopes means inherit; none is an explicit removal. */
     toolkits?: QueueResourceSelection
   }
-  thinking: { kind: 'inherit' | 'off' | 'on' } | { kind: 'effort'; effort: 'low' | 'medium' | 'high' }
+  thinking: { kind: 'inherit' | 'off' | 'on' } | { kind: 'effort'; effort: string }
   memory: QueueMemorySelection
   security: { policy: 'engine-session'; observedVersion?: string }
   subagentModel?: string

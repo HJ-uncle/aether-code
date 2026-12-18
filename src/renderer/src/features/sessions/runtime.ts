@@ -1001,7 +1001,7 @@ export function useSessionController() {
       model: queueModelSelection(options),
       resources: { skills: resources(options.skills), mcpServers: resources(options.mcpServers), knowledgeBases: resources(options.knowledgeBases),
         toolkits: options.toolkits === undefined ? { kind: 'inherit' } : options.toolkits.length ? { kind: 'override', ids: [...options.toolkits] } : { kind: 'none' } },
-      thinking: options.thinkingMode === false ? { kind: 'off' } : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
+      thinking: options.thinkingMode === false ? { kind: 'off' } : options.thinkingMode === true ? { kind: 'on' } : typeof options.thinkingMode === 'string' ? { kind: 'effort', effort: options.thinkingMode } : { kind: 'inherit' },
       ...(options.imageGenerationModelRef ? { imageGenerationModelRef: options.imageGenerationModelRef } : {}),
       ...(options.videoGenerationModelRef ? { videoGenerationModelRef: options.videoGenerationModelRef } : {}),
       ...(options.audioTtsModelRef ? { audioTtsModelRef: options.audioTtsModelRef } : {}),
@@ -1308,7 +1308,7 @@ export function useSessionController() {
       }
     }
 
-    if (!force && hydrateCachedView(activeId, { activity: currentTask?.activity, archived: currentTask?.archived })) {
+    if (!force && hydrateCachedView(activeId, { activity: currentTask?.activity, status: currentTask?.status, archived: currentTask?.archived })) {
       setLoaded({ source, epoch, id: activeId })
       void reconcileCachedView(activeId, currentTask?.activity)
         .then(runPendingStart)

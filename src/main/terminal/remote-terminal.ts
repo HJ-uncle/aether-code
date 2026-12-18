@@ -1,5 +1,6 @@
 /** Authenticated PTY websocket transport owned by the Electron main process. */
 import WebSocket from 'ws'
+import { assertUpdateAdmission } from '../updates/admission'
 import { randomUUID } from 'node:crypto'
 import type { EngineSnapshot, TerminalCreateInput, TerminalExitInfo } from '../../shared/ipc'
 import { engineTargetError } from '../engine/protocol'
@@ -37,7 +38,17 @@ export class RemoteTerminalService {
     return !target.signal.aborted && next.snapshot.phase === 'ready' && engineTargetError(next.snapshot, target.snapshot) === null
   }
 
+  private creating = 0
+  hasActivity(): boolean { return this.creating > 0 || this.sessions.size > 0 }
+
   async create(input: TerminalCreateInput, callbacks: Callbacks): Promise<{ id: string }> {
+    assertUpdateAdmission()
+    this.creating++
+    try { return await this.createSession(input, callbacks) }
+    finally { this.creating-- }
+  }
+
+  private async createSession(input: TerminalCreateInput, callbacks: Callbacks): Promise<{ id: string }> {
     const target = this.getTarget()
     if (target.snapshot.mode !== 'remote' || target.snapshot.phase !== 'ready') throw new Error('请先连接远端引擎')
     const sessionId = input.sessionId?.trim() || this.getSessionId()

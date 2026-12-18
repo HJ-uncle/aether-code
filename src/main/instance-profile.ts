@@ -34,5 +34,13 @@ export function configureLaunchInstance(
     app.setPath('userData', userDataPath)
     process.env.AETHER_DESKTOP_INSTANCE_ID = requested.id
   }
+  if (
+    app.isPackaged &&
+    !process.env.AETHER_BUNDLED_RUNTIMES_DIR?.trim() &&
+    (process.env.PLAYWRIGHT_TEST ||
+      argv.some((arg) => arg === '--user-data-dir' || arg.startsWith('--user-data-dir=')))
+  ) {
+    process.env.AETHER_BUNDLED_RUNTIMES_DIR = join(userDataPath, 'engine', 'bundled-runtimes')
+  }
   return { ...requested, userDataPath }
 }

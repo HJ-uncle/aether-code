@@ -8,6 +8,7 @@
  */
 import type {
   AppSettings,
+  EngineFileChange,
   EngineUploadInput,
   EngineRequestInput,
   EngineRequestResult,
@@ -81,6 +82,18 @@ export function onEngineLog(
  * 注意：这里**不抛异常**。引擎把业务错误放在 body.code 里，
  * 调用方需要显式判断 ok，避免把「模型未配置」这类可预期错误当成崩溃。
  */
+export async function getChange(sessionId: string, id: string): Promise<EngineFileChange> {
+  const change = await requestOrThrow<EngineFileChange>({ method: 'GET', path: `/changes/${encodeURIComponent(id)}`, query: { sessionId } })
+  if (!change || change.id !== id || change.deferredContent || (change.sessionId && change.sessionId !== sessionId)) throw new Error('文件变更与当前会话不匹配')
+  return change
+}
+
+export async function getMessageBody(sessionId: string, messageId: string): Promise<import('./chat-history').EngineHistoryRow> {
+  const row = await requestOrThrow<import('./chat-history').EngineHistoryRow>({ method: 'GET', path: '/conversation/message-body', query: { sessionId, messageId } })
+  if (!row || row.id !== messageId || row.role !== 'tool' || row.deferredBody || row.content == null) throw new Error('未能取得完整工具输出')
+  return row
+}
+
 export function request<T = unknown>(input: EngineRequestInput): Promise<EngineRequestResult<T>> {
   return bridge().engine.request<T>({
     ...input,

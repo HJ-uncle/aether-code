@@ -8,6 +8,11 @@ import type {
   UpdateModelInput
 } from './models'
 import {
+  normalizeReasoningEffort,
+  parseReasoningEffortListInput,
+  SUPPORTED_REASONING_EFFORTS_MAX_ITEMS,
+} from '../../../../shared/reasoning-effort'
+import {
   isChatModel,
   isImageModel,
   modelKindOf,
@@ -168,8 +173,10 @@ export interface ModelFormState {
   maxOutputTokens: string
   /** 默认温度（0–2），空串表示跟随模型默认 */
   defaultTemperature: string
-  /** 默认思考强度，空串表示自动 */
+  /** 默认思考强度，空串表示自动；支持预设与自定义档位标识 */
   defaultReasoningEffort: ModelReasoningEffort | ''
+  /** 可选思考档位列表文本（逗号或空格分隔，如 minimal, low, medium, high, xhigh），空串表示默认 */
+  supportedReasoningEfforts: string
   /** 对话模型附加请求参数 JSON 文本（留空不传） */
   chatExtraParams: string
   // Video mediaConfig fields (all free-form & optional; empty string / null = omit)
@@ -264,6 +271,7 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
     maxOutputTokens: model?.capabilityOverrides?.maxOutputTokens ? String(model.capabilityOverrides.maxOutputTokens) : '',
     defaultTemperature: model?.capabilityOverrides?.defaultTemperature !== undefined ? String(model.capabilityOverrides.defaultTemperature) : '',
     defaultReasoningEffort: model?.capabilityOverrides?.defaultReasoningEffort ?? '',
+    supportedReasoningEfforts: model?.capabilityOverrides?.supportedReasoningEfforts?.join(', ') ?? '',
     chatExtraParams: formatMediaExtraParams(model?.capabilityOverrides?.extraParams),
     videoProtocol: videoCfg?.protocol ?? 'fal-queue',
     videoOperation: videoCfg?.operation ?? (model ? falPresetOperation(model.provider, model.modelId) : undefined) ?? 'image-to-video',
@@ -458,10 +466,35 @@ export function newModelCredentials(form: ModelFormState, copyFrom?: EngineModel
   return { ...(apiKey ? { apiKey } : {}), ...(values.length ? { extraHeaders: Object.fromEntries(values) } : {}) }
 }
 
+export function parseDefaultReasoningEffort(text: string): ModelReasoningEffort | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  const normalized = normalizeReasoningEffort(trimmed)
+  if (!normalized) {
+    throw new Error('默认思考强度须为 1–64 位字母、数字或 . _ : - 组成的标识')
+  }
+  return normalized
+}
+
+export function parseSupportedReasoningEfforts(text: string): string[] | null {
+  const trimmed = text.trim()
+  if (!trimmed) return null
+  const { efforts, invalid, tooMany } = parseReasoningEffortListInput(trimmed)
+  if (invalid.length > 0) {
+    throw new Error(`可选思考档位包含无效项「${invalid[0]}」：须为 1–64 位字母、数字或 . _ : -，且不包含 none/disabled`)
+  }
+  if (tooMany) {
+    throw new Error(`可选思考档位最多设置 ${SUPPORTED_REASONING_EFFORTS_MAX_ITEMS} 项`)
+  }
+  return efforts.length > 0 ? efforts : null
+}
+
 export function validateChatCapabilityForm(form: ModelFormState): void {
   parseContextWindow(form.contextWindow)
   parseMaxOutputTokens(form.maxOutputTokens)
   parseDefaultTemperature(form.defaultTemperature)
+  parseDefaultReasoningEffort(form.defaultReasoningEffort)
+  parseSupportedReasoningEfforts(form.supportedReasoningEfforts)
   parseChatExtraParams(form.chatExtraParams)
 }
 
@@ -482,9 +515,16 @@ export function buildChatCapabilityPatch(model: EngineModel, form: ModelFormStat
   if (defaultTemperature !== (model.capabilityOverrides?.defaultTemperature ?? null)) {
     capabilities.defaultTemperature = defaultTemperature
   }
-  const defaultReasoningEffort = form.defaultReasoningEffort || null
+  const defaultReasoningEffort = parseDefaultReasoningEffort(form.defaultReasoningEffort)
   if (defaultReasoningEffort !== (model.capabilityOverrides?.defaultReasoningEffort ?? null)) {
     capabilities.defaultReasoningEffort = defaultReasoningEffort
+  }
+  const supportedReasoningEfforts = parseSupportedReasoningEfforts(form.supportedReasoningEfforts)
+  const prevSupportedEfforts = model.capabilityOverrides?.supportedReasoningEfforts?.length
+    ? model.capabilityOverrides.supportedReasoningEfforts
+    : null
+  if (JSON.stringify(supportedReasoningEfforts) !== JSON.stringify(prevSupportedEfforts)) {
+    capabilities.supportedReasoningEfforts = supportedReasoningEfforts
   }
   const extraParams = parseChatExtraParams(form.chatExtraParams)
   const prevExtraParams = model.capabilityOverrides?.extraParams && Object.keys(model.capabilityOverrides.extraParams).length
@@ -539,7 +579,10 @@ export function newModelOverrides(form: ModelFormState): ModelCapabilities | und
   if (maxOutputTokens !== null) overrides.maxOutputTokens = maxOutputTokens
   const defaultTemperature = parseDefaultTemperature(form.defaultTemperature)
   if (defaultTemperature !== null) overrides.defaultTemperature = defaultTemperature
-  if (form.defaultReasoningEffort) overrides.defaultReasoningEffort = form.defaultReasoningEffort
+  const defaultReasoningEffort = parseDefaultReasoningEffort(form.defaultReasoningEffort)
+  if (defaultReasoningEffort !== null) overrides.defaultReasoningEffort = defaultReasoningEffort
+  const supportedReasoningEfforts = parseSupportedReasoningEfforts(form.supportedReasoningEfforts)
+  if (supportedReasoningEfforts !== null) overrides.supportedReasoningEfforts = supportedReasoningEfforts
   const extraParams = parseChatExtraParams(form.chatExtraParams)
   if (extraParams !== null) overrides.extraParams = extraParams
   return Object.keys(overrides).length ? overrides : undefined

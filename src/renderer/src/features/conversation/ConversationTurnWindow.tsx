@@ -1,5 +1,6 @@
 import { useCallback, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { computePrefetchRange, type PrefetchDirection, type PrefetchViewportRange } from './conversation-history-prefetch'
+import type { ChatMessage } from '@renderer/core/engine/useChat'
 import './conversation-turn-window.css'
 
 export const CONVERSATION_WINDOW_THRESHOLD = 50
@@ -10,6 +11,28 @@ const OVERSCAN = 480
 
 export interface ConversationWindowEntry {
   id: string
+  messages?: readonly ChatMessage[]
+}
+
+// Count existing strings only. Timeline items mirror content/thinking and should
+// not charge the same text twice. Never scan message bodies or serialize tools.
+const WINDOW_CONTENT_BUDGET = 64 * 1024
+export function shouldWindowConversation(items: readonly ConversationWindowEntry[]): boolean {
+  if (items.length > CONVERSATION_WINDOW_THRESHOLD) return true
+  if (items.length < 4) return false
+  let remaining = WINDOW_CONTENT_BUDGET
+  for (const item of items) {
+    if (!item.messages) continue
+    for (const message of item.messages) {
+      remaining -= message.content.length + message.thinking.length
+      if (remaining <= 0) return true
+      for (const tool of message.tools) {
+        remaining -= tool.args.length + tool.result.length + (tool.error?.length ?? 0)
+        if (remaining <= 0) return true
+      }
+    }
+  }
+  return false
 }
 export interface ConversationWindowItem extends ConversationWindowEntry {
   node: ReactNode
@@ -98,6 +121,7 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   items,
   renderItem,
   pinTail = 0,
+  followTail = false,
   scrollRef,
   handleRef,
   onNearEdge,
@@ -109,6 +133,7 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   renderItem?: (item: T, index: number) => ReactNode
   /** Number of trailing turns to keep mounted during active streaming in virtual mode. */
   pinTail?: number
+  followTail?: boolean
   scrollRef: RefObject<HTMLDivElement | null>
   handleRef?: RefObject<ConversationTurnWindowHandle | null>
   onNearEdge?: (start: number, end: number) => void
@@ -116,7 +141,7 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   onReveal?: (turnId: string) => void
   onLayout?: (previousRows: readonly ConversationWindowRow[], rows: readonly ConversationWindowRow[]) => void
 }): JSX.Element {
-  const virtual = items.length > CONVERSATION_WINDOW_THRESHOLD
+  const virtual = useMemo(() => shouldWindowConversation(items), [items])
   const rootRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<{ top: number; height: number; ready: boolean; direction: PrefetchDirection }>({ top: 0, height: 600, ready: false, direction: 'idle' })
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map())
@@ -149,9 +174,13 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
     previousRows.current = rows
     // Revealing a distant row changes the measured window before it scrolls.
     // Compensating for the old reading anchor here would undo that explicit jump.
-    if (virtual && previous.length && rows.length && !target) layoutCallback.current?.(previous, rows)
+    if (virtual && rows.length && !target && previous !== rows) layoutCallback.current?.(previous, rows)
   }, [virtual, rows, target])
-  const { start, end } = virtual ? conversationWindowRange(rows, viewport.top, viewport.height) : { start: 0, end: items.length }
+  // During follow, scroll events describe the previous height map. Anchor the
+  // window to its end instead of chasing those coordinates through old turns.
+  const atTail = followTail && !target
+  const windowTop = atTail ? Math.max(0, total - viewport.height) : viewport.top
+  const { start, end } = virtual ? conversationWindowRange(rows, windowTop, viewport.height) : { start: 0, end: items.length }
   const visible = useMemo(
     () => (virtual ? conversationWindowVisibleRows(rows, start, end, [focused, target?.id], pinTail) : []),
     [virtual, rows, start, end, focused, target?.id, pinTail]
@@ -200,6 +229,11 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
       pendingHeightsRef.current.clear()
     }
   }, [virtual])
+  // Child layout effects have measured the newly mounted rows. Commit their
+  // heights before paint; later observer notifications still coalesce per frame.
+  useLayoutEffect(() => {
+    if (virtual && atTail && pendingHeightsRef.current.size) flushPendingHeights()
+  }, [virtual, atTail, start, end, itemIds, flushPendingHeights])
   const revealCallback = useRef(onReveal)
   useLayoutEffect(() => { revealCallback.current = onReveal }, [onReveal])
   useImperativeHandle(handleRef, () => ({
@@ -224,13 +258,15 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
         visibleEnd: items.length,
         prefetchStart: 0,
         prefetchEnd: items.length,
-        direction: 'idle'
+        // All rows are mounted. Read from the first gap because display pages
+        // extend forward from the anchor, even when opening at the bottom.
+        direction: 'down'
       })
       return
     }
     if (!viewport.ready) return
-    onViewportRange(computePrefetchRange(rows, viewport.top, viewport.height, viewport.direction))
-  }, [virtual, onViewportRange, items.length, rows, viewport.top, viewport.height, viewport.ready, viewport.direction])
+    onViewportRange(computePrefetchRange(rows, windowTop, viewport.height, viewport.direction))
+  }, [virtual, onViewportRange, items.length, rows, windowTop, viewport.height, viewport.ready, viewport.direction])
   useLayoutEffect(() => {
     const root = rootRef.current, parent = scrollRef.current
     if (!root || !parent || !virtual) return
@@ -270,6 +306,12 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
     if (!root || !parent || !row) return
     const align = (): void => {
       parent.scrollTop = target.top ? 0 : Math.max(0, parent.scrollTop + row.getBoundingClientRect().top - parent.getBoundingClientRect().top - target.offset)
+      // Keep the new viewport mounted when dropping the explicit target, even
+      // if the native scroll event arrives a frame later.
+      if (virtual) {
+        const scrollTop = parent.getBoundingClientRect().top + parent.clientTop - root.getBoundingClientRect().top
+        setViewport(previous => ({ ...previous, top: scrollTop }))
+      }
       setTarget(current => current?.token === target.token ? null : current)
       target.onAligned?.()
     }

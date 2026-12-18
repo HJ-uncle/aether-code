@@ -1,3 +1,4 @@
+import { isValidReasoningEffort } from '@shared/reasoning-effort'
 import type { PendingInteraction } from '../../core/engine/pending'
 import type {
   PermissionField,
@@ -240,7 +241,7 @@ function validCronInput(input: Data, create: boolean): boolean {
     input.thinkingMode !== undefined &&
     input.thinkingMode !== null &&
     typeof input.thinkingMode !== 'boolean' &&
-    !['low', 'medium', 'high'].includes(String(input.thinkingMode))
+    !isValidReasoningEffort(input.thinkingMode)
   )
     return false
   if (input.expectedRevision !== undefined && !revision(input.expectedRevision)) return false

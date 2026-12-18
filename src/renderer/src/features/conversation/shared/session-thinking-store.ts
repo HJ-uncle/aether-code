@@ -1,12 +1,20 @@
 import { getEngineStorageKey, sessionStorageKey } from '../../../core/engine/source'
+import { isDisableReasoningEffort, normalizeReasoningEffort } from '../../../../../shared/reasoning-effort'
 
 const THINKING_MODES_KEY = 'aether:sessionThinkingModes'
 const MAX_SLOTS = 100
 
-export type SessionThinkingMode = 'off' | 'low' | 'high' | 'max'
+export type SessionThinkingMode = 'auto' | 'off' | (string & {})
 
-function isThinkingMode(value: unknown): value is SessionThinkingMode {
-  return value === 'off' || value === 'low' || value === 'high' || value === 'max'
+export function normalizeSessionThinkingMode(value: unknown): SessionThinkingMode | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const lower = trimmed.toLowerCase()
+  if (lower === 'auto') return 'auto'
+  if (lower === 'off' || isDisableReasoningEffort(lower)) return 'off'
+  const effort = normalizeReasoningEffort(trimmed)
+  return effort ?? null
 }
 
 function trimTable(table: Record<string, SessionThinkingMode>): void {
@@ -22,7 +30,8 @@ function readTable(source: string): Record<string, SessionThinkingMode> {
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return table
     for (const [sessionId, mode] of Object.entries(parsed)) {
-      if (isThinkingMode(mode)) table[sessionId] = mode
+      const normalized = normalizeSessionThinkingMode(mode)
+      if (normalized) table[sessionId] = normalized
     }
     trimTable(table)
   } catch {
@@ -44,10 +53,11 @@ export function saveSessionThinkingMode(
   mode: SessionThinkingMode,
   source = getEngineStorageKey()
 ): void {
-  if (!sessionId || !isThinkingMode(mode)) return
+  const normalized = normalizeSessionThinkingMode(mode)
+  if (!sessionId || !normalized) return
   const table = readTable(source)
   delete table[sessionId]
-  table[sessionId] = mode
+  table[sessionId] = normalized
   trimTable(table)
   try {
     localStorage.setItem(sessionStorageKey(THINKING_MODES_KEY, source), JSON.stringify(table))

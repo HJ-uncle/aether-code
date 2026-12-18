@@ -1574,6 +1574,7 @@
 .work-assistant-content {
   min-width: 0;
 }
+.work-message__peer > .message__bubble,
 .work-message--user .message__bubble {
   color: var(--fg);
   padding: 10px 14px;
@@ -1582,21 +1583,6 @@
   border-radius: var(--radius-xl);
 }
 /* Codex-style: sent attachments ride above the user bubble, right-aligned. */
-.work-message__peer {
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-hover);
-}
-.work-message__peer-meta { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--fg-muted); font-size: 12px; }
-.work-message__peer-meta button {
-  min-width: 0; max-width: 65%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  background: none; border: 0; padding: 4px 0; font: inherit; color: var(--accent); cursor: pointer;
-}
-.work-message__peer-meta button:last-child { flex-shrink: 0; }
-.work-message__peer-meta button:hover { text-decoration: underline; }
-.work-message__peer-meta button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.work-message__peer-body { color: var(--fg); font-size: 13px; overflow-wrap: anywhere; }
 .work-message__user {
   display: flex;
   flex-direction: column;
@@ -1802,7 +1788,8 @@
   flex-wrap: wrap;
   gap: 6px;
   row-gap: 2px;
-  flex: 1 1 auto;
+  /* 先给耗时和停止按钮留位，长命令只在剩余宽度内换行。 */
+  flex: 1 1 0;
   min-width: 0;
   line-height: 1.45;
 }
@@ -3008,6 +2995,15 @@ body[data-resizing="col"] webview {
   font-size: 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+.work-pending--docked > .ui-issue.work-pending__error {
+  margin: 0;
+  padding: 0 14px 8px;
+  color: var(--danger-fg);
+}
+.work-pending__error details pre {
+  margin: 4px 0 0;
+  color: var(--fg);
 }
 .work-pending__status {
   display: block;

@@ -2,7 +2,7 @@ import type { EngineTodo } from '@shared/ipc'
 import type { RootRun, RootRunStatus } from '@shared/root-run'
 import type { SessionUsageAnchor } from '@renderer/features/conversation/shared/session-usage'
 import type { SessionTurnTodoLedgerSnapshot } from '@renderer/features/conversation/turn-todos'
-import type { SessionTaskActivity } from '@renderer/features/sessions/state'
+import type { SessionTaskActivity, TaskStatus } from '@renderer/features/sessions/state'
 import type { ArchivePageInfo, ArchiveWindow } from './archive-pages'
 import type { ChatRecoverySnapshot } from './chat-recovery'
 import type { DisplayHistoryCache } from './display-history'
@@ -124,6 +124,29 @@ export function fingerprintMatchesActivity(
     fingerprint.pendingPermission === activity.pendingPermission &&
     (fingerprint.pendingSourceWait ?? 0) === (activity.pendingSourceWait ?? 0)
   )
+}
+
+export interface CachedViewOptions {
+  activity?: SessionTaskActivity
+  status?: TaskStatus
+  archived?: boolean
+}
+
+/** A stale transcript can be reconciled in place, but never publish obsolete live controls. */
+export function shouldSkipCachedView(snapshot: SessionViewSnapshot, options?: CachedViewOptions): boolean {
+  const activity = options?.activity
+  const status = activity?.status ?? options?.status
+  const fingerprint = snapshot.versionFingerprint
+  const terminal = status !== undefined && status !== 'running' && status !== 'waiting' && status !== 'draft'
+  if (!snapshot.stale && !terminal && (!activity || fingerprintMatchesActivity(fingerprint, activity))) return false
+
+  const live = (value?: RootRunStatus): boolean => value === 'running' || value === 'waiting'
+  return snapshot.streaming || live(fingerprint.status) || snapshot.rootRuns.some(run => live(run.status)) ||
+    snapshot.messages.some(message => message.role === 'assistant' && (
+      message.status === 'streaming' || message.status === 'waiting' || live(message.run?.status) ||
+      (message.pending && message.pending.status !== 'answered' && message.answered === undefined) ||
+      message.interactions?.some(item => item.status === 'pending')
+    ))
 }
 
 export function fingerprintMatchesRootRun(

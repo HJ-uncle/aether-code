@@ -95,6 +95,7 @@ export interface SessionTask {
   forkedFrom?: SessionTaskForkOrigin
 }
 export interface SessionArtifact {
+  deferredReceipt?: NonNullable<ChatMessage['tools'][number]['change']>
   producerChildSessionId?: string
   producerRunId?: string
   id: string
@@ -611,7 +612,8 @@ export function sessionArtifacts(messages: ChatMessage[], commandJobs: CommandJo
         id: change.id,
         path: change.path,
         name: normalized.split('/').at(-1) || change.path,
-        content: change.newContent,
+        content: change.deferredContent ? null : change.newContent,
+        ...(change.deferredContent ? { deferredReceipt: change } : {}),
         status,
         createdAt: change.createdAt,
         ...(change.producerChildSessionId && change.producerRunId ? {

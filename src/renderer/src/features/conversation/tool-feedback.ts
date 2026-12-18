@@ -1,4 +1,5 @@
 import type { ToolActivity } from '@renderer/core/engine/useChat'
+import { isTaskPlanControl, receiptFailure } from '@renderer/core/engine/task-plan'
 import { toolDenial } from '@renderer/core/engine/tool-feedback'
 import type { RootRun } from '@shared/root-run'
 import type { ChatFileContext } from './shared/chat-link'
@@ -14,6 +15,8 @@ export interface SessionToolFeedback {
   routine?: boolean
   /** A failure receipt, not independent output. Keep its original in diagnostics. */
   diagnosticOnly?: boolean
+  /** Show a fixed explanation, never the internal receipt or copy action. */
+  summaryOnly?: boolean
 }
 
 const COMMAND_TOOLS = new Set(['execute_cmd', 'exec_command', 'run_command', 'run_skill_script'])
@@ -201,14 +204,27 @@ export function directoryListingFeedback(tool: DisplayListing, state = tool.stat
 /** Work describes the outcome of this step without changing the engine's
  * failure evidence or promoting a failed command into a failed root task. */
 export function sessionToolFeedback(tool: ToolActivity, state = tool.state): SessionToolFeedback | null {
-  if (isDeferredTool({ ...tool, state })) return { kind: 'deferred', label: '待继续', detail: '等待同批提问或确认完成后继续执行' }
-  if (isNotExecutedTool(tool)) {
-    const reason = tool.metadata?.notExecutedReason
-    return { kind: 'not-executed', label: '未执行', detail: reason === 'sibling_rejected' ? '前序确认未通过，这一步未执行'
-      : reason === 'user_input_pending' ? '已有新消息，这一步未执行' : '这一步尚未执行' }
+  const plan = isTaskPlanControl(tool.name)
+  if (plan || isNotExecutedTool(tool) || state === 'cancelled') {
+    const failure = receiptFailure(tool)
+    if (failure) {
+      if (failure === 'TOOL_NOT_ALLOWED') return { kind: 'denied', label: '已拒绝', detail: '工具调用被拒绝，请检查工具权限。', summaryOnly: true }
+      const detail = failure === 'PLAN_REVISION_CONFLICT' ? '任务计划已变更，本次更新存在版本冲突。'
+        : failure === 'USER_INPUT_CHECK_FAILED' ? '检查新消息时出错。'
+        : failure === 'PENDING_PERSIST_FAILED' ? '保存等待请求时出错。'
+        : plan ? '任务计划操作失败。' : isNotExecutedTool(tool) ? '执行前检查失败。' : '操作取消时发生错误。'
+      return { kind: 'operation', label: '未完成', detail, summaryOnly: true }
+    }
   }
+  if (isDeferredTool({ ...tool, state })) return { kind: 'deferred', label: '待继续', detail: '等待同批提问或确认完成后继续执行' }
   const denied = state === 'error' && toolDenial(tool)
   if (denied) return { kind: 'denied', label: '已拒绝', detail: denied.summary, diagnosticOnly: true }
+  if (isNotExecutedTool(tool)) {
+    const reason = tool.metadata?.notExecutedReason
+    return { kind: 'not-executed', label: '未执行', detail: reason === 'sibling_rejected' ? '前序确认未通过'
+      : reason === 'user_input_pending' ? '先处理你的新消息' : reason === 'collaboration_pending' ? '先处理新的协作消息'
+      : reason === 'run_cancelled' ? '任务已取消' : reason === 'run_ended' ? '任务已结束' : '' }
+  }
   const listing = directoryListingFeedback(tool, state)
   if (listing) return listing
   const partial = partialBatchFeedback(tool, state)

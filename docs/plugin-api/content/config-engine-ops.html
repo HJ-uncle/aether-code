@@ -90,7 +90,7 @@
     </tr>
     <tr>
       <td><code class="code-wrap">%LOCALAPPDATA%/aether-code/engine/bundled-runtimes/</code></td>
-      <td>Windows 首次启动解压后的内置引擎本机缓存（非漫游，升级后自动清理旧版本）</td>
+      <td>Windows 内置引擎缓存。新版首次启动会单独解压，保留旧版客户端的缓存。升级时跳过仍在使用的版本；启动时发现文件缺失或大小异常会重新解压。若提示占用，请关闭其他实例后重试。指定 <code>--user-data-dir</code> 时默认使用该目录下的 <code>engine/bundled-runtimes/</code>；显式设置的 <code>AETHER_BUNDLED_RUNTIMES_DIR</code> 优先。</td>
     </tr>
     <tr>
       <td><code class="code-wrap">&lt;userData&gt;/graphics-recovery.json</code></td>

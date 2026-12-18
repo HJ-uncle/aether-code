@@ -259,6 +259,22 @@ test.describe('Work dependency feedback DOM', () => {
     await render({ run: root({ status: 'succeeded' }), launching: true })
     await expect(page.getByRole('status')).toHaveText('正在准备任务…')
   })
+  test('long commands leave room for elapsed time and the full stop button', async () => {
+    const now = Date.now()
+    await page.clock.setFixedTime(now)
+    const args = JSON.stringify({ command: 'node', args: ['-e', 'longCommandArgument'.repeat(12)] })
+    await render({ messages: [{ id: 'assistant', role: 'assistant', status: 'streaming', createdAt: now - 451000,
+      content: '', thinking: '', tools: [{ id: 'cmd', name: 'execute_cmd', state: 'running', args }] }] })
+    await expect(page.locator('.work-run-status__elapsed')).toHaveText('7 分 31 秒')
+    await expect(page.locator('.work-run-status__detail')).toContainText('longCommandArgument')
+    const stop = page.getByRole('button', { name: '停止任务' })
+    for (const width of [740, 375]) {
+      await page.setViewportSize({ width, height: 340 })
+      const inset = await stop.evaluate(button => button.closest('.work-run-status')!.getBoundingClientRect().right - button.getBoundingClientRect().right)
+      expect(inset).toBeGreaterThanOrEqual(11)
+      await stop.click({ trial: true })
+    }
+  })
   test('long group names remain available in narrow feedback without horizontal overflow', async () => {
     const long = activity(); long.groups[1].label = 'LongDependencyName'.repeat(13)
     for (const docked of [true, false]) {

@@ -7,7 +7,7 @@ export function sessionFileIsNew(change: EngineFileChange): boolean {
   // Binary receipts omit text snapshots, but their byte versions still prove
   // whether a file existed. Snapshot truncation must not hide a new file.
   return change.kind === 'write' && (change.isNew ?? (change.oldHash === 'missing' ||
-    (change.oldContent === null && !change.truncated && !change.oldHash)))
+    (!change.deferredContent && change.oldContent === null && !change.truncated && !change.oldHash)))
 }
 
 export function sessionFileChangeCode(change: EngineFileChange): 'U' | 'M' | 'D' {
@@ -21,7 +21,7 @@ export function sessionFilePrefersPreview(path: string): boolean {
 
 /** Missing snapshots are unknown counts; an actual empty file still has zero lines. */
 export function sessionFileChangeStats(change: EngineFileChange): DiffStats | null {
-  if (sessionFilePrefersPreview(change.path) || change.truncated) return null
+  if (change.deferredContent || sessionFilePrefersPreview(change.path) || change.truncated) return null
   if (change.kind === 'delete') return typeof change.oldContent === 'string' ? diffStats(diffForDeletedFile(change.oldContent)) : null
   if (typeof change.newContent !== 'string') return null
   if (sessionFileIsNew(change)) return diffStats(diffForNewFile(change.newContent))

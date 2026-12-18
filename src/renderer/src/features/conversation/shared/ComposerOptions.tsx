@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import { useModels } from '@renderer/core/engine/model-store'
 import { changeSecurityMode, useSecurityMode } from '@renderer/core/engine/security-store'
@@ -8,27 +8,87 @@ import { Icon, type IconName } from '@renderer/ui/icons'
 import { Popover } from '@renderer/ui/Popover'
 import { Select } from '@renderer/ui/Select'
 import { Toggle } from '@renderer/features/settings/SettingsGroup'
-import type { SessionThinkingMode } from './session-thinking-store'
+import {
+  DEFAULT_REASONING_EFFORT_TIERS,
+  formatReasoningEffortLabel,
+  isDisableReasoningEffort,
+  normalizeReasoningEffort,
+} from '@shared/reasoning-effort'
+import { normalizeSessionThinkingMode, type SessionThinkingMode } from './session-thinking-store'
 import { useSessionThinkingVisible } from './session-display-store'
 import type { ComposerThinkingMode } from './session-request-config'
 import { ComposerCodegraphRow } from './ComposerCodegraphRow'
 import './composer-options.css'
 
-/**
- * 思考档位（对齐 wuzu-client 的 Low/High/Max，外加独立「关闭」档）。
- * 'off' 下发引擎 thinkingMode=false 强制关思考；'low' / 'max' 下发档位字符串
- * （强制开启并指定 effort）；'high' 不传该字段，由引擎按模型能力判断。
- */
-const THINKING_OPTIONS: Array<{
-  value: 'off' | 'low' | 'high' | 'max'
+const EFFORT_SUMMARY: Record<string, string> = {
+  minimal: '极简推理强度，响应最快',
+  low: '较低推理强度，速度快、消耗少',
+  medium: '平衡推理深度与响应速度',
+  high: '深度推理，适合复杂任务',
+  xhigh: '超高推理强度，适合极复杂问题',
+  max: '最高推理强度，耗时与消耗最高',
+}
+
+interface ThinkingMenuItem {
+  value: string
   label: string
+  triggerLabel: string
   summary: string
-}> = [
-  { value: 'off', label: 'Off', summary: '请求关闭模型推理，下一次发送生效' },
-  { value: 'low', label: 'Low', summary: '默认，使用较低的推理强度' },
-  { value: 'high', label: 'High', summary: '由引擎按模型能力决定' },
-  { value: 'max', label: 'Max', summary: '想到底，最慢最贵' }
-]
+}
+
+function buildThinkingMenuItems(
+  supportedEfforts: readonly string[] | undefined,
+  modelDefaultEffort: string | undefined,
+  currentMode: ComposerThinkingMode,
+): ThinkingMenuItem[] {
+  const defaultNormalized = normalizeReasoningEffort(modelDefaultEffort)
+  const defaultDisabled = defaultNormalized !== undefined && isDisableReasoningEffort(defaultNormalized)
+  const autoTrigger = defaultNormalized
+    ? (defaultDisabled ? '自动 · 关闭' : `自动 · ${formatReasoningEffortLabel(defaultNormalized)}`)
+    : '自动'
+  const autoSummary = defaultNormalized
+    ? (defaultDisabled
+        ? '默认，遵循模型配置（关闭思考）'
+        : `默认，遵循模型配置（${formatReasoningEffortLabel(defaultNormalized)} · ${defaultNormalized}）`)
+    : '默认，遵循模型默认思考配置'
+
+  const items: ThinkingMenuItem[] = [
+    { value: 'auto', label: '自动', triggerLabel: autoTrigger, summary: autoSummary },
+    { value: 'off', label: '关闭', triggerLabel: '关闭', summary: '请求关闭模型推理，下一次发送生效' },
+  ]
+
+  const tierList: string[] = []
+  const seen = new Set<string>(['auto', 'off'])
+  const pushTier = (tier: string | undefined): void => {
+    const normalized = normalizeReasoningEffort(tier)
+    if (!normalized || isDisableReasoningEffort(normalized) || seen.has(normalized)) return
+    seen.add(normalized)
+    tierList.push(normalized)
+  }
+
+  const baseTiers = supportedEfforts && supportedEfforts.length > 0
+    ? supportedEfforts
+    : DEFAULT_REASONING_EFFORT_TIERS
+  for (const tier of baseTiers) pushTier(tier)
+  if (!defaultDisabled) pushTier(defaultNormalized)
+
+  const currentEffort = currentMode !== 'auto' && currentMode !== 'off' && currentMode !== 'on'
+    ? normalizeReasoningEffort(currentMode)
+    : undefined
+  const isExtraCurrent = Boolean(currentEffort && !seen.has(currentEffort))
+  if (currentEffort) pushTier(currentEffort)
+
+  for (const tier of tierList) {
+    const lower = tier.toLowerCase()
+    const friendly = formatReasoningEffortLabel(tier)
+    const label = friendly === tier ? tier : `${friendly} (${tier})`
+    const summary = EFFORT_SUMMARY[lower]
+      ?? (isExtraCurrent && tier === currentEffort ? '当前自定义档位，将原样传给模型接口' : '模型或配置声明的扩展推理档位')
+    items.push({ value: tier, label, triggerLabel: friendly, summary })
+  }
+
+  return items
+}
 
 const SECURITY_MENU: Record<SecurityMode, { icon: IconName; description: string }> = {
   safe: { icon: 'shield', description: '仅工作区内；拦截高危，询问未知命令。' },
@@ -81,6 +141,8 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
   const [thinkingVisible, setThinkingVisible] = useSessionThinkingVisible(sessionId)
   const [openMenu, setOpenMenu] = useState<'memory' | 'thinking' | 'security' | null>(null)
   const [optionsOpen, setOptionsOpen] = useState(false)
+  const [customEffortDraft, setCustomEffortDraft] = useState('')
+  const [customEffortError, setCustomEffortError] = useState('')
   const { mode: storedMode, loaded, loading, error, refresh } = useSecurityMode(sessionId)
   const {
     sessionOverride: memoryOverride,
@@ -107,17 +169,25 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
   }, [ready, sessionId, memoryLoaded, memoryLoading, memoryError, refreshMemory])
 
   const currentModel = models.find((m) => m.id === modelId || m.modelId === modelId)
+  const supportsThinking = Boolean(currentModel?.capabilities?.thinking ?? currentModel?.resolvedCapabilities?.thinking)
+  const modelDefaultEffort = currentModel?.capabilities?.defaultReasoningEffort ?? currentModel?.resolvedCapabilities?.defaultReasoningEffort
+  const modelSupportedEfforts = currentModel?.capabilities?.supportedReasoningEfforts ?? currentModel?.resolvedCapabilities?.supportedReasoningEfforts
+  const thinkingOptions = useMemo(
+    () => buildThinkingMenuItems(modelSupportedEfforts, modelDefaultEffort, thinkingMode),
+    [modelSupportedEfforts, modelDefaultEffort, thinkingMode]
+  )
   const thinkDescriptor =
-    THINKING_OPTIONS.find((item) => item.value === thinkingMode) ??
-    (thinkingMode === 'medium' ? { label: 'Medium', summary: '本会话已请求中等推理强度' } :
-      thinkingMode === 'on' ? { label: 'On', summary: '本会话已明确请求开启推理' } : THINKING_OPTIONS[1])
+    thinkingOptions.find((item) => item.value === thinkingMode) ??
+    (thinkingMode === 'on'
+      ? { value: 'on', label: '开启', triggerLabel: '开启', summary: '本会话已明确请求开启推理' }
+      : thinkingOptions[0])
   const secDescriptor = MODE_DESCRIPTORS.find((item) => item.value === mode)
   const thinkSummary =
     thinkingMode === 'off'
       ? '下一次发送请求关闭推理；当前运行沿用原设置'
-      : currentModel?.capabilities?.thinking
+      : supportsThinking
         ? thinkDescriptor.summary
-        : '当前模型未声明支持推理；选 Max 会由引擎记录告警'
+        : '当前模型未声明支持推理；手动指定档位可能被模型接口忽略或拒绝'
   const secSummary = loading
     ? '正在读取安全模式…'
     : error ?? (mode ? SECURITY_MENU[mode].description : '尚未确认引擎当前权限')
@@ -142,7 +212,26 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
 
   const pickThinking = (next: string): void => {
     if (!ready) return
-    if (next === 'off' || next === 'low' || next === 'high' || next === 'max') onThinkingChange(next)
+    const normalized = normalizeSessionThinkingMode(next)
+    if (normalized) onThinkingChange(normalized)
+  }
+
+  const applyCustomEffort = (): void => {
+    if (!ready) return
+    const trimmed = customEffortDraft.trim()
+    if (!trimmed) {
+      setCustomEffortError('请输入档位名，如 xhigh、minimal')
+      return
+    }
+    const normalized = normalizeSessionThinkingMode(trimmed)
+    if (!normalized) {
+      setCustomEffortError('须为 1–64 位字母、数字或 . _ : -')
+      return
+    }
+    setCustomEffortDraft('')
+    setCustomEffortError('')
+    onThinkingChange(normalized)
+    setOpenMenu(null)
   }
 
   const pickSecurity = (next: string): void => {
@@ -280,24 +369,30 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
             width={320}
             flush
             open={openMenu === 'thinking'}
-            onOpenChange={(open) => setOpenMenu(open ? 'thinking' : null)}
+            onOpenChange={(open) => {
+              setOpenMenu(open ? 'thinking' : null)
+              if (!open) {
+                setCustomEffortDraft('')
+                setCustomEffortError('')
+              }
+            }}
             trigger={({ open: isOpen }) => (
               <button
                 type="button"
                 className={`composer-options__dd-btn${isOpen ? ' is-open' : ''}`}
                 disabled={!ready}
                 title="选择思考档位"
-                aria-label={`思考档位：${thinkDescriptor.label}`}
+                aria-label={`思考档位：${thinkDescriptor.triggerLabel}`}
                 aria-expanded={isOpen}
                 aria-haspopup="menu"
               >
-                <span>{thinkDescriptor.label}</span>
+                <span>{thinkDescriptor.triggerLabel}</span>
                 <Icon className="composer-options__dd-caret" name="chevron-down" size={16} />
               </button>
             )}
           >
             <div className="composer-options__dd-menu" role="menu" aria-label="思考档位">
-              {THINKING_OPTIONS.map((item) => (
+              {thinkingOptions.map((item) => (
                 <MenuOption
                   key={item.value}
                   value={item.value}
@@ -309,6 +404,39 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
                   onSelect={(next) => { pickThinking(next); setOpenMenu(null) }}
                 />
               ))}
+              <div className="composer-options__custom-effort">
+                <div className="composer-options__custom-effort-row">
+                  <input
+                    type="text"
+                    className="composer-options__custom-effort-input"
+                    aria-label="自定义思考档位"
+                    placeholder="自定义档位（如 xhigh / minimal）"
+                    disabled={!ready}
+                    value={customEffortDraft}
+                    onChange={(event) => {
+                      setCustomEffortDraft(event.target.value)
+                      if (customEffortError) setCustomEffortError('')
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        applyCustomEffort()
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="composer-options__custom-effort-btn"
+                    disabled={!ready || !customEffortDraft.trim()}
+                    onClick={applyCustomEffort}
+                  >
+                    应用
+                  </button>
+                </div>
+                {customEffortError ? (
+                  <div className="composer-options__custom-effort-error" role="alert">{customEffortError}</div>
+                ) : null}
+              </div>
             </div>
           </Popover>
         </div>

@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type KeyboardEvent } from 'react'
 import type { EngineFileChange } from '@shared/ipc'
 import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
-import { requestOrThrow } from '@renderer/core/engine/client'
+import { getChange, requestOrThrow } from '@renderer/core/engine/client'
+import { watchChangeContent } from './deferred-change'
 import { getEngineSource, getExpectedEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { getRevertReport, subscribeReverts } from '@renderer/core/engine/change-revert'
 import { useWorkbenchVisible } from '@renderer/core/platform/workbench-visibility'
@@ -338,8 +339,8 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
       setSyncing(true)
       try {
         const [history, pending] = await Promise.all([
-          requestOrThrow<unknown>({ method: 'GET', path: '/changes', query: { sessionId }, expectedEngine }),
-          requestOrThrow<unknown>({ method: 'GET', path: '/changes', query: { sessionId, status: 'pending', view: 'net' }, expectedEngine })
+          requestOrThrow<unknown>({ method: 'GET', path: '/changes', query: { sessionId, initialDisplay: '1' }, expectedEngine }),
+          requestOrThrow<unknown>({ method: 'GET', path: '/changes', query: { sessionId, initialDisplay: '1', status: 'pending', view: 'net' }, expectedEngine })
         ])
         if (!current()) return
         if (!Array.isArray(history) || !Array.isArray(pending)) throw new Error('文件改动响应格式无效，请重试')
@@ -411,6 +412,20 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
       ? { scope: displayedView, change: artifactViews(selectedFile, displayedView)[0] } : null
   const actionsDisabled = !enabled || Boolean(error) || !loaded || !workspacePath || workspacePending
   const missingRequested = Boolean(requested && (!selectedFile || requested.changeId && !selected?.view))
+  // Scope details to the visible selection, never to all rows in the tree. The
+  // parent remounts on session/engine changes; ignore late selection responses too.
+  const deferred = enabled && !missingRequested && !prefersPreview && selectedView?.change.deferredContent ? selectedView.change : null
+  const [detail, setDetail] = useState<{ request: EngineFileChange; value?: EngineFileChange } | null>(null)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    setDetail(null)
+    if (!deferred || source !== getEngineSource()) return
+    return watchChangeContent(sessionId, deferred, getChange, value => {
+      if (source === getEngineSource()) setDetail({ request: deferred, value })
+    })
+  }, [deferred, retry, sessionId, source])
+  const result = detail?.request === deferred ? detail : null
+  const displayView = selectedView && result?.value ? { ...selectedView, change: result.value } : selectedView
   const requestNotice = requestWaiting || !loaded ? '正在同步请求的文件与修改记录…' : '未找到请求的文件或修改记录。可刷新重试，或从文件列表选择其他记录。'
   const batchLabel = `${turnScope.kind === 'session' ? '整个会话' : turnScope.kind === 'turn' ? '当前轮次' : '未关联轮次'}${query.trim() ? ' · 当前筛选' : ''}`
   const uncombinedCount = selectedFile?.operations.filter(change => uncombinedIds.has(change.id)).length ?? 0
@@ -531,7 +546,7 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
             }} />
           </label>
         </div>
-        <ArtifactTree rows={rows} collapsed={collapsed} selectedFile={selectedFile} selectedView={selectedView ?? selected?.view ?? null} active={active}
+        <ArtifactTree rows={rows} collapsed={collapsed} selectedFile={selectedFile} selectedView={displayView ?? selected?.view ?? null} active={active}
           selectionRevision={selection?.revision} onSelect={selectFile} onToggle={toggleDirectory} />
       </aside>}>
       <PreviewHeaderTargets.Provider value={{ toolbar: active ? previewToolbar : null, title: active ? previewTitle : null, actions: active ? previewActions : null }}>
@@ -541,7 +556,7 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
             <FileGlyph name={selectedFile.name} size={16} />
             <strong title={selectedFile.path}>{selectedFile.name}</strong>
             <span ref={setPreviewTitle} className="file-preview-page-count" />
-            <ChangeCount view={selectedView ?? defaultArtifactView(selectedFile)} />
+            <ChangeCount view={displayView ?? defaultArtifactView(selectedFile)} />
           </div>
           {!missingRequested ? <Select className="work-session-artifacts__view-select" ariaLabel="差异范围" title={viewDescription} triggerIcon={displayedView === 'current' ? 'file' : displayedView === 'operation' ? 'clock-outline' : 'git'} value={displayedView} width={240} panelClassName="work-session-artifacts__popover"
             options={[
@@ -597,8 +612,11 @@ function ScopedSessionArtifacts({ sessionId, workspacePath: workspaceHint, ready
             <span>此修改记录不含可预览的文件内容。</span>
             {!currentDeleted ? <button type="button" className="work-quiet-button" disabled={!enabled} onClick={() => setScope('current')}>预览当前文件</button> : null}
           </div>
-          : selectedView ? <div className="work-session-artifacts__diff" data-change-id={selectedView.change.id} data-diff-scope={selectedView.scope}>
-            <FileChangeCard key={`${selectedView.scope}:${selectedView.change.id}`} change={selectedView.change} state="done" defaultOpen embedded
+          : displayView?.change.deferredContent ? result ? <div className="work-session-artifacts__notice" role="alert">
+            无法读取历史修改记录。<button type="button" className="work-quiet-button" onClick={() => setRetry(value => value + 1)}>重试</button>
+          </div> : <p className="work-session-artifacts__empty" role="status">正在加载历史修改记录…</p>
+          : selectedView && displayView ? <div className="work-session-artifacts__diff" data-change-id={selectedView.change.id} data-diff-scope={selectedView.scope}>
+            <FileChangeCard key={`${selectedView.scope}:${selectedView.change.id}`} change={displayView.change} state="done" defaultOpen embedded
               memoryKey={`work-artifacts:${source}:${sessionId}:${selectedView.scope}:${selectedView.change.id}`}
               fileContext={{ sessionId, workspaceRoot: workspacePath }} onOpenFile={onOpenCurrentFile} />
           </div> : <p className="work-session-artifacts__empty" role="status">{displayedView === 'net' ? '此文件在当前范围没有待确认改动。' : '此文件在当前范围没有修改记录。'}</p>}

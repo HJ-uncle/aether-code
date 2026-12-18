@@ -31,6 +31,8 @@ import { documentationServer } from './docs-server'
 import { canvasBoardStore } from './canvas-board-store-instance'
 import { nextStepCacheStore } from './next-step-cache-instance'
 import { registerNativeApplicationMenu } from './native-application-menu'
+import { createShutdownHandler } from './shutdown'
+import { finishUpdateExit, prepareUpdateExit, startUpdates } from './updates/bootstrap'
 
 // An explicit instance profile is opt-in. It is applied before settings,
 // graphics recovery, or engine state are read so each desktop process gets an
@@ -359,6 +361,8 @@ if (!gotTheLock) {
     }
 
     createWindow()
+    try { startUpdates() }
+    catch (error) { console.error('[updates] startup failed:', error) }
 
     // 按设置自动拉起引擎；失败不影响窗口打开（UI 会显示错误状态）
     if (bootSettings.autoStartEngine) {
@@ -373,42 +377,27 @@ if (!gotTheLock) {
     })
   })
 
-  let shutdown: Promise<void> | undefined
-  let shutdownComplete = false
+  const beforeQuit = createShutdownHandler({
+    prepareUpdateExit,
+    cancelPendingEngineConnection,
+    abortAllStreams,
+    getWindows: () => BrowserWindow.getAllWindows(),
+    owned: {
+      terminals: disposeAllTerminals,
+      remoteTerminals: () => remoteTerminalService.disposeAll(),
+      nextTurnQueue: closeSessionNextTurnQueue,
+      documentation: () => documentationServer.stop(),
+      canvas: () => canvasBoardStore.flush(),
+      nextStepCache: () => nextStepCacheStore.close()
+    },
+    disposeLsp,
+    stopEngine: () => engineHost.stop(),
+    finishUpdateExit,
+    quit: () => app.quit()
+  })
   app.on('before-quit', (event) => {
     appQuitting = true
-    // The second quit must close windows normally: renderer beforeunload
-    // flushes the latest drafts that may still be inside the debounce window.
-    if (shutdownComplete) return
-    // Keep one shutdown operation across repeated quit requests. Remote PTY
-    // cleanup must finish while its endpoint credentials are still available.
-    event.preventDefault()
-    if (shutdown) return
-    cancelPendingEngineConnection()
-    abortAllStreams()
-    shutdown = (async () => {
-      // Renderer beforeunload/pagehide flushes the last camera or note edit.
-      // Wait for that IPC to reach the store before taking the write-queue tail.
-      const windows = BrowserWindow.getAllWindows()
-      await Promise.all(windows.map(win => new Promise<void>(resolve => {
-        if (win.isDestroyed()) { resolve(); return }
-        win.once('closed', resolve)
-        win.close()
-      })))
-      const results = await Promise.allSettled([disposeAllTerminals(), remoteTerminalService.disposeAll(), closeSessionNextTurnQueue(), documentationServer.stop(), canvasBoardStore.flush(), Promise.resolve(nextStepCacheStore.close())])
-      for (const result of results) if (result.status === 'rejected') console.error('[shutdown] owned cleanup failed:', result.reason)
-      disposeLsp()
-      try { await engineHost.stop() }
-      catch (error) { console.error('[shutdown] engine cleanup failed:', error) }
-    })()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    void Promise.race([shutdown, new Promise<void>(resolve => {
-      timer = setTimeout(() => { console.error('[shutdown] cleanup deadline exceeded'); resolve() }, 25_000)
-    })]).finally(() => {
-      clearTimeout(timer)
-      shutdownComplete = true
-      app.quit()
-    })
+    void beforeQuit(event)
   })
 
   app.on('window-all-closed', () => {

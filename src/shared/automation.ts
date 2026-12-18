@@ -1,5 +1,5 @@
 /** Shared Cron v2 HTTP contract. Capabilities report the engine's actual support. */
-export type CronThinkingMode = boolean | 'low' | 'medium' | 'high' | null
+export type CronThinkingMode = boolean | string | null
 export type CronSchedule =
   | { kind: 'once'; runAt: number; timeZone: string }
   | { kind: 'interval'; everyMinutes: number; anchorAt: number }

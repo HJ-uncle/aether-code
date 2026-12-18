@@ -1,9 +1,9 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { horizontalWheelTarget } from '@renderer/core/platform/horizontal-scroll'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
-import { messageNavPanelLayout, resolveOrderedNavIndex } from './message-nav'
+import { resolveOrderedNavIndex } from './message-nav'
 import './message-nav.css'
 
 /** 可选的标记颜色（存 localStorage 的是色值本身，换主题也不失真） */
@@ -24,11 +24,7 @@ export interface NavTurn {
   preview: string
 }
 
-/** 20 轮以内逐条铺开短横线（一眼能扫完），超过 20 轮才折叠成雷达面板。
- * 阈值同时决定面板是否存在，改小会让一屏之内的对话过早藏进浮层。 */
-const RADAR_TURN_THRESHOLD = 20
-
-/** Short conversations expose each turn; long ones fold into a bounded list. */
+/** 导航轨始终以短横线展示：20 条以内按实际条数自然延展，超过 20 条固定约 20 条高度并在容器内上下滚动。 */
 export function MessageNavRail({
   sessionId,
   turns,
@@ -65,7 +61,6 @@ export function MessageNavRail({
   navigationKey?: string | number | null
   className?: string
 }): JSX.Element | null {
-  const radar = turns.length > RADAR_TURN_THRESHOLD
   const visible = turns.length >= 2
   const storageKey = `aether:navMarks:${sessionId}`
   const [marks, setMarks] = useState<Record<string, string>>(() => readMarks(storageKey))
@@ -77,22 +72,17 @@ export function MessageNavRail({
   currentTurns.current = turns
   /** 右键菜单：记录命中的轮次与鼠标位置 */
   const [menu, setMenu] = useState<{ turn: NavTurn; x: number; y: number } | null>(null)
-  const [expanded, setExpanded] = useState(false)
-  const [layout, setLayout] = useState<ReturnType<typeof messageNavPanelLayout> | null>(null)
   const [focusedIndex, setFocusedIndex] = useState(0)
   const navRef = useRef<HTMLElement | null>(null)
-  const triggerRef = useRef<HTMLButtonElement | null>(null)
-  const listRef = useRef<HTMLDivElement | null>(null)
+  const wavesRef = useRef<HTMLDivElement | null>(null)
+  const [wavesFade, setWavesFade] = useState<{ top: boolean; bottom: boolean }>({ top: false, bottom: false })
   const previewRef = useRef<HTMLDivElement | null>(null)
   const [preview, setPreview] = useState<{ id: string; left: number; top: number; width: number } | null>(null)
-  const expandedRef = useRef(false)
   const pointerInside = useRef(false)
   const keyboardFocus = useRef(false)
-  const returningFocus = useRef(false)
   const menuOpen = useRef(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const focusFrame = useRef(0)
-  const panelId = useId()
   const previewId = useId()
   const activeId = turns.find(turn => turn.message.id === selectedMessageId)?.id ?? scrollActiveId
   const activeIndex = turns.findIndex(turn => turn.id === activeId)
@@ -328,20 +318,6 @@ export function MessageNavRail({
     }
   }, [])
 
-  const measurePanel = useCallback(() => {
-    const trigger = triggerRef.current, container = containerRef.current, nav = navRef.current
-    if (!trigger || !container || !nav) return
-    const pane = container.getBoundingClientRect()
-    const anchor = nav.getBoundingClientRect()
-    const next = messageNavPanelLayout(trigger.getBoundingClientRect(), {
-      left: Math.max(8, pane.left - 26), right: Math.min(innerWidth - 8, pane.right - 4),
-      top: Math.max(8, pane.top + 4), bottom: Math.min(innerHeight - 8, pane.bottom - 4)
-    }, turns.length)
-    // Code's animated pane establishes a fixed containing block. Keep the
-    // bounded surface in the anchor's local coordinates so both modes agree.
-    setLayout({ ...next, left: next.left - anchor.left, top: next.top - anchor.top })
-  }, [containerRef, turns.length])
-
   const showPreview = useCallback((turn: NavTurn, row: HTMLElement) => {
     const container = containerRef.current, nav = navRef.current
     if (!container || !nav) return
@@ -357,7 +333,7 @@ export function MessageNavRail({
   }, [containerRef])
 
   useLayoutEffect(() => {
-    if (!preview || radar) return
+    if (!preview) return
     const measure = (): void => {
       const turn = turns.find(turn => turn.id === preview.id)
       const row = Array.from(navRef.current?.querySelectorAll<HTMLElement>('.chat__nav-wave') ?? [])
@@ -370,74 +346,64 @@ export function MessageNavRail({
     if (containerRef.current) resize.observe(containerRef.current)
     window.addEventListener('resize', measure)
     return () => { resize.disconnect(); window.removeEventListener('resize', measure) }
-  }, [preview?.id, radar, turns, containerRef, showPreview])
+  }, [preview?.id, turns, containerRef, showPreview])
 
-  const returnToTrigger = useCallback(() => {
-    returningFocus.current = true
-    triggerRef.current?.focus({ preventScroll: true })
-    returningFocus.current = false
-  }, [])
-
-  const closePanel = useCallback((returnFocus = false) => {
-    cancelClose()
-    expandedRef.current = false
-    setExpanded(false)
-    if (returnFocus || listRef.current?.closest('.chat__nav-list')?.contains(document.activeElement)) returnToTrigger()
-  }, [cancelClose, returnToTrigger])
-
-  const openPanel = useCallback(() => {
-    if (!radar) return
-    cancelClose()
-    measurePanel()
-    if (expandedRef.current) return
-    expandedRef.current = true
-    setFocusedIndex(Math.max(0, turns.findIndex(turn => turn.id === activeId)))
-    setExpanded(true)
-  }, [activeId, cancelClose, measurePanel, turns, radar])
-
-  // A short grace period bridges the gap between the small anchor and its list.
-  // Keyboard reading stays open until focus leaves; pointer reading folds away.
+  // Keyboard reading stays open until focus leaves; pointer reading folds away after a brief grace period.
   const scheduleClose = useCallback(() => {
     cancelClose()
     closeTimer.current = setTimeout(() => {
       closeTimer.current = null
       if (menuOpen.current || pointerInside.current || keyboardFocus.current && navRef.current?.contains(document.activeElement)) return
-      closePanel()
       setPreview(null)
     }, 160)
-  }, [cancelClose, closePanel])
+  }, [cancelClose])
+
+  const syncWavesFade = useCallback(() => {
+    const el = wavesRef.current
+    if (!el) {
+      setWavesFade(prev => prev.top || prev.bottom ? { top: false, bottom: false } : prev)
+      return
+    }
+    const overflow = el.scrollHeight - el.clientHeight > 1
+    const top = overflow && el.scrollTop > 1
+    const bottom = overflow && el.scrollTop + el.clientHeight < el.scrollHeight - 1
+    setWavesFade(prev => prev.top === top && prev.bottom === bottom ? prev : { top, bottom })
+  }, [])
+
+  const onWavesScroll = useCallback(() => {
+    syncWavesFade()
+    setPreview(null)
+  }, [syncWavesFade])
 
   const focusTurn = useCallback((index: number) => {
     const next = Math.max(0, Math.min(turns.length - 1, index))
-    if (radar) openPanel()
     setFocusedIndex(next)
     cancelAnimationFrame(focusFrame.current)
     focusFrame.current = requestAnimationFrame(() => {
-      const row = (radar ? listRef.current : navRef.current)?.querySelector<HTMLButtonElement>(`[data-nav-index="${next}"]`)
+      const row = wavesRef.current?.querySelector<HTMLButtonElement>(`[data-nav-index="${next}"]`)
       row?.focus({ preventScroll: true })
-      if (radar) revealNavRow(listRef.current, row)
+      revealNavRow(wavesRef.current, row)
+      syncWavesFade()
     })
-  }, [openPanel, turns.length, radar])
+  }, [turns.length, syncWavesFade])
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
     keyboardFocus.current = true
     if (event.key === 'Escape') {
       if (menuOpen.current) return
       event.preventDefault(); event.stopPropagation()
-      if (radar) closePanel(true)
       setPreview(null)
       return
     }
     const target = event.target instanceof Element ? event.target : null
     const row = target?.closest<HTMLElement>('[data-nav-index]')
-    const isTrigger = target === triggerRef.current
-    if (!row && !isTrigger) return
-    const index = row ? Number(row.dataset.navIndex) : Math.max(0, turns.findIndex(turn => turn.id === activeId))
-    if (event.key === 'Home' || event.key === 'End' || ['ArrowDown', 'ArrowUp', 'ArrowRight'].includes(event.key)) {
+    if (!row) return
+    const index = Number(row.dataset.navIndex)
+    if (event.key === 'Home' || event.key === 'End' || ['ArrowDown', 'ArrowUp'].includes(event.key)) {
       event.preventDefault()
       focusTurn(event.key === 'Home' ? 0 : event.key === 'End' ? turns.length - 1
-        : isTrigger || event.key === 'ArrowRight' ? index : index + (event.key === 'ArrowDown' ? 1 : -1))
-    } else if (row && (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey)) {
+        : index + (event.key === 'ArrowDown' ? 1 : -1))
+    } else if (event.key === 'ContextMenu' || event.key === 'F10' && event.shiftKey) {
       event.preventDefault()
       const rect = row.getBoundingClientRect()
       menuOpen.current = true
@@ -445,25 +411,22 @@ export function MessageNavRail({
     }
   }
 
-  useEffect(() => {
-    if (!expanded) return
-    const container = containerRef.current
-    const resize = new ResizeObserver(measurePanel)
-    if (container) resize.observe(container)
-    window.addEventListener('resize', measurePanel)
-    const frame = requestAnimationFrame(() => {
-      revealNavRow(listRef.current, listRef.current?.querySelector<HTMLElement>('[aria-current="true"]'))
-    })
-    return () => {
-      cancelAnimationFrame(frame)
-      resize.disconnect()
-      window.removeEventListener('resize', measurePanel)
-    }
-  }, [expanded, containerRef, measurePanel])
+  // 短横线容器滚动、窗口缩放或轮次变化时更新顶部/底部渐变遮罩，同时保证当前高亮行滚入可见区
+  useLayoutEffect(() => {
+    const el = wavesRef.current
+    if (!el) return
+    syncWavesFade()
+    const resize = new ResizeObserver(syncWavesFade)
+    resize.observe(el)
+    return () => resize.disconnect()
+  }, [turns.length, syncWavesFade])
 
   useLayoutEffect(() => {
-    if (expanded) revealNavRow(listRef.current, listRef.current?.querySelector<HTMLElement>('[aria-current="true"]'))
-  }, [expanded, activeId])
+    const el = wavesRef.current
+    if (!el) return
+    revealNavRow(el, el.querySelector<HTMLElement>('[aria-current="true"]'))
+    syncWavesFade()
+  }, [activeId, syncWavesFade])
 
   useEffect(() => {
     selection.current = null
@@ -472,7 +435,7 @@ export function MessageNavRail({
   }, [sessionId])
 
   useEffect(() => {
-    closePanel()
+    cancelClose()
     cancelAnimationFrame(focusFrame.current)
     setPreview(null)
     setFocusedIndex(0)
@@ -480,7 +443,7 @@ export function MessageNavRail({
     keyboardFocus.current = false
     menuOpen.current = false
     setMenu(null)
-  }, [sessionId, radar, visible, closePanel])
+  }, [sessionId, visible, cancelClose])
 
   useEffect(() => () => {
     cancelClose()
@@ -492,72 +455,42 @@ export function MessageNavRail({
   return (
     <nav
       ref={navRef}
-      className={`chat__nav chat__nav--adaptive chat__nav--${radar ? 'radar' : 'waves'}${radar && expanded ? ' is-expanded' : ''}${className ? ` ${className}` : ''}`}
+      className={`chat__nav chat__nav--adaptive chat__nav--waves${className ? ` ${className}` : ''}`}
       aria-label="消息导航"
-      data-variant={radar ? 'radar' : 'waves'}
-      data-state={radar && expanded ? 'open' : 'closed'}
+      data-variant="waves"
       onMouseEnter={() => { pointerInside.current = true; keyboardFocus.current = false; cancelClose() }}
       onMouseLeave={() => { pointerInside.current = false; scheduleClose() }}
       onPointerDown={() => { keyboardFocus.current = false }}
-      onFocusCapture={event => {
-        if (returningFocus.current) return
-        if (!pointerInside.current) keyboardFocus.current = true
-        if (event.target === triggerRef.current) openPanel()
-      }}
+      onFocusCapture={() => { if (!pointerInside.current) keyboardFocus.current = true }}
       onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) scheduleClose() }}
       onKeyDown={onKeyDown}
     >
       <button type="button" className="chat__nav-btn chat__nav-edge" title="回到顶部" aria-label="回到顶部" onMouseEnter={() => setPreview(null)} onClick={scrollToTop}>
         <Icon name="chevron-double-up" size={16} />
       </button>
-      {radar ? <>
-        <button ref={triggerRef} type="button" className="chat__nav-trigger" aria-label="展开消息导航"
-          aria-expanded={expanded} aria-controls={panelId} title="消息导航 · ↑↓ 浏览，Esc 收起"
-          onMouseEnter={openPanel} onClick={openPanel}>
-          <span className="chat__nav-radar" aria-hidden="true"><i /><i /><b /></span>
-        </button>
-        {/* Keep the long list mounted so leaving reverses the same centre-out motion. */}
-        <div id={panelId} className="chat__nav-list" aria-hidden={!expanded} inert={!expanded}
-          style={layout ? { left: layout.left, top: layout.top, width: layout.width, height: layout.height,
-            '--nav-origin-y': `${layout.originY}px` } as CSSProperties : undefined}>
-          <header className="chat__nav-heading">
-            <span>消息</span>
-            <small aria-label={activeIndex >= 0 ? `当前第 ${activeIndex + 1} 条，共 ${turns.length} 条` : `共 ${turns.length} 条`}>
-              {activeIndex >= 0 ? `${activeIndex + 1} / ${turns.length}` : `${turns.length} 条`}
-            </small>
-            <div className="chat__nav-controls" role="group" aria-label="逐条浏览">
-              <button type="button" className="chat__nav-btn" title="上一条" aria-label="上一条" disabled={activeIndex === 0} onClick={() => stepTurn(-1)}>
-                <Icon name="chevron-up" size={14} />
-              </button>
-              <button type="button" className="chat__nav-btn" title="下一条" aria-label="下一条" disabled={activeIndex === turns.length - 1} onClick={() => stepTurn(1)}>
-                <Icon name="chevron-down" size={14} />
-              </button>
-            </div>
-          </header>
-          <div className="chat__nav-entries" ref={listRef}>
-            {turns.map((turn, index) => <MessageNavEntry key={turn.id} turn={turn} index={index}
-              active={turn.id === activeId} tabIndex={expanded && index === focusedIndex ? 0 : -1}
-              mark={marks[turn.id]} onFocusIndex={setFocusedIndex} onJump={jumpTo} onMenu={openMenu} />)}
-          </div>
+      <button type="button" className="chat__nav-btn chat__nav-step" title="上一条" aria-label="上一条"
+        disabled={activeIndex === 0} onMouseEnter={() => setPreview(null)} onClick={() => stepTurn(-1)}>
+        <Icon name="chevron-up" size={16} />
+      </button>
+      <div className={`chat__nav-waves-wrap${wavesFade.top ? ' has-fade-top' : ''}${wavesFade.bottom ? ' has-fade-bottom' : ''}`}>
+        <div className="chat__nav-waves" ref={wavesRef} onScroll={onWavesScroll}>
+          {turns.map((turn, index) => <MessageNavWave key={turn.id} turn={turn} index={index}
+            active={turn.id === activeId} previewing={turn.id === preview?.id}
+            near={Math.abs(index - (previewIndex >= 0 ? previewIndex : activeIndex)) === 1}
+            tabIndex={index === Math.min(focusedIndex, turns.length - 1) ? 0 : -1}
+            previewId={previewId} mark={marks[turn.id]}
+            onFocusIndex={setFocusedIndex} onPreview={showPreview} onClearPreview={() => setPreview(null)}
+            onJump={jumpTo} onMenu={openMenu} />)}
         </div>
-      </> : <div className="chat__nav-waves">
-        {turns.map((turn, index) => <button key={turn.id} type="button"
-          className={`chat__nav-wave${turn.id === activeId ? ' is-active' : ''}${turn.id === preview?.id ? ' is-preview' : ''}${Math.abs(index - (previewIndex >= 0 ? previewIndex : activeIndex)) === 1 ? ' is-near' : ''}`}
-          data-nav-index={index} data-turn-id={turn.id}
-          tabIndex={index === Math.min(focusedIndex, turns.length - 1) ? 0 : -1}
-          aria-label={`跳转到：${turn.preview}`} aria-current={turn.id === activeId ? 'true' : undefined}
-          aria-describedby={turn.id === preview?.id ? previewId : undefined}
-          onMouseEnter={event => showPreview(turn, event.currentTarget)}
-          onFocus={event => { setFocusedIndex(index); showPreview(turn, event.currentTarget) }}
-          onBlur={() => setPreview(null)}
-          onClick={() => jumpTo(turn)} onContextMenu={event => openMenu(turn, event)}>
-          <span className="chat__nav-wave-line" aria-hidden="true" style={marks[turn.id] ? { background: marks[turn.id] } : undefined} />
-        </button>)}
-      </div>}
+      </div>
+      <button type="button" className="chat__nav-btn chat__nav-step" title="下一条" aria-label="下一条"
+        disabled={activeIndex === turns.length - 1} onMouseEnter={() => setPreview(null)} onClick={() => stepTurn(1)}>
+        <Icon name="chevron-down" size={16} />
+      </button>
       <button type="button" className="chat__nav-btn chat__nav-edge" title="回到底部" aria-label="回到底部" onMouseEnter={() => setPreview(null)} onClick={scrollToBottom}>
         <Icon name="chevron-double-down" size={16} />
       </button>
-      {!radar && preview && turns[previewIndex] ? <div ref={previewRef} id={previewId} role="tooltip" className="chat__nav-preview"
+      {preview && turns[previewIndex] ? <div ref={previewRef} id={previewId} role="tooltip" className="chat__nav-preview"
         style={{ left: preview.left, top: preview.top, width: preview.width }}>
         <small>第 {previewIndex + 1} 条</small><span>{turns[previewIndex].preview}</span>
       </div> : null}
@@ -572,24 +505,37 @@ export function MessageNavRail({
   )
 }
 
-/** Scrolling changes only the previous/current cursor. Keep the other mounted
- * previews and handlers intact, including while the radar panel is closed. */
-const MessageNavEntry = memo(function MessageNavEntry({ turn, index, active, tabIndex, mark, onFocusIndex, onJump, onMenu }: {
+/** Scrolling only moves the active/preview cursor. Memoize each wave row so long
+ * conversations (100+ turns) do not re-render every button on scroll or hover. */
+const MessageNavWave = memo(function MessageNavWave({
+  turn, index, active, previewing, near, tabIndex, previewId, mark,
+  onFocusIndex, onPreview, onClearPreview, onJump, onMenu
+}: {
   turn: NavTurn
   index: number
   active: boolean
+  previewing: boolean
+  near: boolean
   tabIndex: number
+  previewId: string
   mark?: string
   onFocusIndex: (index: number) => void
+  onPreview: (turn: NavTurn, row: HTMLElement) => void
+  onClearPreview: () => void
   onJump: (turn: NavTurn) => void
   onMenu: (turn: NavTurn, event: React.MouseEvent<HTMLButtonElement>) => void
 }): JSX.Element {
-  return <button type="button" className={`chat__nav-item chat__nav-dot${active ? ' is-active' : ''}`}
-    data-nav-index={index} tabIndex={tabIndex} title={turn.preview} aria-label={`跳转到：${turn.preview}`}
-    aria-current={active ? 'true' : undefined}
-    onFocus={() => onFocusIndex(index)} onClick={() => onJump(turn)} onContextMenu={event => onMenu(turn, event)}>
-    <span className="chat__nav-item-dot" style={mark ? { background: mark } : undefined} />
-    <span className="chat__nav-item-text">{turn.preview}</span>
+  return <button type="button"
+    className={`chat__nav-wave${active ? ' is-active' : ''}${previewing ? ' is-preview' : ''}${near ? ' is-near' : ''}`}
+    data-nav-index={index} data-turn-id={turn.id}
+    tabIndex={tabIndex}
+    aria-label={`跳转到：${turn.preview}`} aria-current={active ? 'true' : undefined}
+    aria-describedby={previewing ? previewId : undefined}
+    onMouseEnter={event => onPreview(turn, event.currentTarget)}
+    onFocus={event => { onFocusIndex(index); onPreview(turn, event.currentTarget) }}
+    onBlur={onClearPreview}
+    onClick={() => onJump(turn)} onContextMenu={event => onMenu(turn, event)}>
+    <span className="chat__nav-wave-line" aria-hidden="true" style={mark ? { background: mark } : undefined} />
   </button>
 })
 

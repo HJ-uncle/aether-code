@@ -1,4 +1,5 @@
 import type { AutomationReceipt, CronCapabilities, CronConfigurationV2, CronRunStatus, CronSchedule, CronThinkingMode } from '@shared/automation'
+import { isValidReasoningEffort } from '@shared/reasoning-effort'
 import type { AutomationJob } from './automation-client'
 
 export interface AutomationDraft {
@@ -17,7 +18,7 @@ export interface AutomationDraft {
   sessionId: string
   sourceSessionId: string
   agentId: string
-  thinking: 'auto' | 'off' | 'on' | 'low' | 'medium' | 'high'
+  thinking: 'auto' | 'off' | 'on' | (string & {})
   timeoutPreset: string
   customTimeout: string
   timeoutChanged: boolean
@@ -95,7 +96,7 @@ export function scheduleFromDraft(draft: AutomationDraft): CronSchedule {
   if (draft.repeat === 'weekly' && (!days.length || days.some(day => !Number.isInteger(day) || day < 0 || day > 6))) throw new Error('至少选择一个星期。')
   return { kind: 'calendar', localTime: draft.localTime, timeZone: draft.timeZone, ...(days.length ? { daysOfWeek: [...new Set(days)].sort() } : {}) }
 }
-export function draftErrors(draft: AutomationDraft, capabilities: CronCapabilities | null): Partial<Record<'name' | 'message' | 'schedule' | 'target' | 'timeout' | 'capabilities', string>> {
+export function draftErrors(draft: AutomationDraft, capabilities: CronCapabilities | null): Partial<Record<'name' | 'message' | 'schedule' | 'target' | 'thinking' | 'timeout' | 'capabilities', string>> {
   const errors: ReturnType<typeof draftErrors> = {}
   if (!draft.name.trim()) errors.name = '请输入自动化名称。'
   if (!draft.message.trim()) errors.message = '请说明每次运行需要完成什么。'
@@ -106,6 +107,9 @@ export function draftErrors(draft: AutomationDraft, capabilities: CronCapabiliti
   if (draft.target === 'session' && !draft.sessionId) errors.target = '请选择要复用的聊天。'
   if (draft.target === 'workspace' && !draft.sourceSessionId) errors.target = '请选择一个已经绑定项目的聊天。'
   if (capabilities && !capabilities.targets.includes(draft.target)) errors.target = '当前引擎不支持这个运行目标。'
+  if (draft.thinking !== 'auto' && draft.thinking !== 'off' && draft.thinking !== 'on' && !isValidReasoningEffort(draft.thinking)) {
+    errors.thinking = '思考档位须为 1–64 位字母、数字或 . _ : - 组成的标识。'
+  }
   const seconds = draft.timeoutPreset === 'unlimited' ? '0' : draft.timeoutPreset === 'custom' ? draft.customTimeout : draft.timeoutPreset
   if (!/^\d+$/.test(seconds.trim()) || !Number.isSafeInteger(Number(seconds))) errors.timeout = '请输入非负整数秒数，0 表示不限。'
   if (capabilities && !capabilities.executionSupported && draft.enabled) errors.capabilities = '当前引擎无法执行自动化，请先保存为已暂停。'
@@ -117,7 +121,7 @@ export function automationWriteBody(draft: AutomationDraft, capabilities: CronCa
   const errors = draftErrors(draft, capabilities)
   if (Object.keys(errors).length) throw new Error(Object.values(errors)[0])
   const seconds = Number(draft.timeoutPreset === 'unlimited' ? 0 : draft.timeoutPreset === 'custom' ? draft.customTimeout : draft.timeoutPreset)
-  const thinkingMode = draft.thinking === 'off' ? false : draft.thinking === 'on' ? true : draft.thinking === 'auto' ? null : draft.thinking
+  const thinkingMode = draft.thinking === 'off' ? false : draft.thinking === 'on' ? true : draft.thinking === 'auto' ? null : draft.thinking.trim()
   const common = { name: draft.name.trim(), message: draft.message.trim(), description: draft.description.trim(), thinkingMode,
     ...(!job || draft.timeoutChanged ? { timeoutSeconds: seconds > 0 ? seconds : null } : {}),
     ...(!job || draft.enabled !== job.enabled ? { enabled: draft.enabled } : {}) }

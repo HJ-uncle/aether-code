@@ -63,6 +63,33 @@ npx playwright test --config e2e/config/playwright.config.ts e2e/inline-code-pre
 - 一次性配置、脚本、日志、截图、报告、夹具与测试数据库放在 `.e2e-tmp/<任务名>/`。TypeScript 构建信息放在 `.e2e-tmp/typescript/`，站点验证产物放在 `.e2e-tmp/plugin-api-site/`。
 - 检查成功和失败两条路径的实际输出。保留必要诊断证据，清理自建夹具；迁移后同步修正引用。只删除确认无隐藏内容的空目录，逐层处理，跳过链接、联接点、依赖和运行数据目录。
 
+## Windows 自动更新工程验收
+
+从桌面仓库根目录执行。使用支持直接加载 TypeScript 的 Node.js（已测试 Node 24）。完整检查还需要同级 `../ai-agent-engine` 及两个仓库各自的依赖、Playwright、Windows x64、.NET Framework 编译器、系统 tar、electron-builder 缓存的固定版本 NSIS 3.0.4.1，以及 PATH 或 Git for Windows 提供的 OpenSSL。
+
+| 命令 | 范围 |
+| --- | --- |
+| `npm run test:updates` | 桌面更新、退出、HTTPS 源和签名配置拒绝测试 |
+| `npm run test:updates:lab` | 仅临时 Ed25519 夹具；不会使用预置的 Windows 证书。成功不代表 Authenticode 通过 |
+| `npm run verify:updates` | 合并定向测试、双仓类型、引擎迁移及准入、契约只读检查、文档构建和交互、桌面构建、原生实验室。不会自动审阅快照 |
+
+结果在 `.e2e-tmp/update-lab/run-*/report.json`；原生场景另见同次控制台打印的 `native-*/report.json`。退出码 `0` 仅代表所选范围成功，`1` 表示有失败，`2` 表示无其他失败但可信签名未运行。多个检查同时失败时按明细判断。
+
+实验室将两个仅写临时目录的 NSIS 包交给发行检查脚本，再由仅监听 `127.0.0.1` 的 HTTPS 服务签发实验清单。下载子进程单独信任本轮 TLS 证书，退出时关闭服务。兼容性审阅 JSON 必须包含 `from`、`to`、`previousSha512`、`targetSha512` 和 `compatibility`；两份 SHA-512 均为标准 Base64，必须对应最终两个安装包。示例与拒绝用例见 `scripts/update-lab/transport.mjs`。`desktop` 表示桌面读写契约，`full` 与 `coordinationOnly` 分别匹配两种引擎迁移分支，不能互换。只有已确认支持回退且无需迁移或迁移向后兼容的版本对才能自动安装。不得以夹具记录代替发行审阅。
+
+**可信签名夹具**只在获准、可销毁且已预配置测试信任的 Windows 虚拟机内运行。预先准备专用代码签名证书（当前测试用户的 My 存储）、受信任的本机 HTTPS RFC 3161 服务和经批准的 SignTool。仅在该虚拟机当前进程配置 `AETHER_LAB_DISPOSABLE=yes`、`AETHER_LAB_SIGNTOOL`（绝对路径）、`AETHER_LAB_SIGN_THUMBPRINT`（40 位十六进制）、`AETHER_LAB_SIGN_SUBJECT`（完整 Subject，格式 `CN=Aether Lab Only <字母数字或连字符标识>`）、`AETHER_LAB_SIGN_TIMESTAMP_URL`（`https://127.0.0.1:端口/路径`），再运行 `npm run verify:updates`。脚本不安装根证书，不能用生产证书代替，也不会将不受信任的签名计为通过。虚拟机型号检查只是防误用，隔离边界由环境提供者确认。
+
+原生夹具复用事务代码，模拟退出许可和故障信号，以实际文件替换后、事务提交前退出进程测试中断。中断后应暂停、不重放。即使夹具全通过，也需另在隔离机用完整 Aether 包及专用测试数据验证真实退出、多实例阻止、启动健康确认、回滚后数据可读和后续版本更新。未通过前不认定阶段验收完成。
+
+### 本机连续发布（Windows x64 稳定版）
+
+1. 在独立终端运行 `npm run updates:serve`，仅监听 `https://127.0.0.1:47831`，Ctrl+C 停止。`npm run updates:status` 核对已发布版本对和连接数。服务只读，不能通过 HTTP 上传或要求客户端安装。
+2. 在同一 Windows 用户环境配置获批的 `AETHER_WIN_SIGNTOOL`、`AETHER_WIN_SIGN_THUMBPRINT`、`AETHER_WIN_SIGN_SUBJECT`、`AETHER_WIN_SIGN_TIMESTAMP_URL`。执行 `npm run build:win:local`，复用签名发行检查，在主进程构建时绑定本机 TLS 证书和发行公钥。首次安装这个基线版本一次，保留整个输出目录；不需要先卸载。未绑定的旧客户端、开发进程和隔离测试实例不会接收通知。
+3. 提高应用稳定版版本号，再次 `npm run build:win:local`。审核新旧版本数据兼容性，将两份 `latest.yml` 中实际安装包的 SHA-512 与上文兼容性字段写入审阅 JSON。执行 `npm run updates:publish -- <新版发行目录> <当前版发行目录> <审阅JSON>`。必须是同一来源的签名候选包；此操作不向公网发布。检查失败不切换版本。禁止同版本换包，客户端落后多版时按已审阅的版本对逐次升级。
+4. 开启稳定版自动检查后，连接和发布通知会触发检查；也可在「设置 → 基础 → 应用更新」手动检查。下载与安装仍受原偏好、空闲门禁和签名校验约束。状态中的连接数并不是安装成功回执，重启后核对版本和数据。
+
+`%LOCALAPPDATA%\\aether-code\\local-update-feed` 保存 DPAPI 保护的本地服务身份与发布记录，不能提交到代码仓库。TLS 有效期 365 天，到期前需安排新身份与客户端重新绑定；丢失或重置身份后旧客户端不能自动改信。首次签发需要 OpenSSL；不需要把测试根证书装入本机信任库。服务关闭时仍能发布，重启后会载入签名记录。只供本机使用，不能代替完整签名安装与正式分发验收。
+
 ## 定位失败
 
 默认 Playwright 使用 `list` 报告，输出目录为 `.e2e-tmp/default-results/`，失败时保留 trace。专项配置或命令行参数可能覆盖默认值，以本轮输出为准。

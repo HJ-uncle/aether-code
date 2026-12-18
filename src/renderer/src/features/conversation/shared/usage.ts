@@ -218,12 +218,14 @@ function usageDetails(acc: Record<string, number>, display: DisplayInputUsage): 
         : '已复用的输入，归入累计输入 Prompt；此处作为输入构成明细展示。'
     } else if (row.key === 'cacheMissTokens') {
       const promptTokens = acc.promptTokens ?? 0
-      if (detail.tokens === 0 && inputKnown && !inputMissing && !display.inputInvalid && display.hit > 0 && promptTokens > display.hit) {
-        detail.tokens = promptTokens - display.hit
+      if (inputKnown && !inputMissing && !display.inputInvalid && (display.hit > 0 || detail.tokens > 0)) {
+        // Uncached input must stay closed against complete prompt totals across
+        // multi-step turns (e.g. cold first step omitting cache fields, or legacy
+        // Anthropic frames whose cacheMissTokens only recorded cache creation).
+        detail.tokens = Math.max(0, promptTokens - display.hit)
         detail.title = '未命中缓存的输入（累计输入减去缓存命中），归入累计输入 Prompt；不重复计入合计。'
-      } else {
-        // Some providers report cache creation here, not all uncached prompt tokens.
-        detail.title = '供应商报告的缓存未命中或缓存写入统计，不重复计入总用量。'
+      } else if (detail.tokens > 0) {
+        detail.title = '部分调用未报告完整输入总量；此处保留供应商已报告的缓存未命中统计，不重复计入总用量。'
       }
     } else if (row.group === 'input' && row.child) {
       detail.title = '本地估算后分摊，非供应商逐类统计；不重复计入合计。'

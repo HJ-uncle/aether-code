@@ -54,6 +54,7 @@
           },
           "defaultTemperature": 0.4,
           "defaultReasoningEffort": "medium",
+          "supportedReasoningEfforts": ["low", "medium", "high", "xhigh"],
           "extraParams": {
             "top_p": 0.9
           }
@@ -132,10 +133,11 @@
 </table>
 
 <h3 id="gateway-context-window">网关对话模型的能力与运行参数</h3>
-<p>导入弹窗支持按 <code>K</code> 填写上下文窗口，网关 JSON 的对话模型条目也支持 <code>maxOutputTokens</code>、<code>capabilities</code>、<code>defaultTemperature</code>、<code>defaultReasoningEffort</code> 与 <code>extraParams</code>。</p>
+<p>导入弹窗支持按 <code>K</code> 填写上下文窗口，网关 JSON 的对话模型条目也支持 <code>maxOutputTokens</code>、<code>capabilities</code>、<code>defaultTemperature</code>、<code>defaultReasoningEffort</code>、<code class="code-wrap">supportedReasoningEfforts</code> 与 <code>extraParams</code>。</p>
 <ul>
+  <li><strong>推理档位</strong>：仅对话模型可配置默认档位和可选档位。可选档位必须是字符串数组，去重后最多 16 项，不能传 <code>null</code>。标识格式见<a href="models-runtime.html#thinking-mode">思考档位</a>。</li>
   <li><strong>重导入保留手动设置</strong>：再次导入同一模型时，未在导入表单或新 JSON 中改动的手动覆盖项会予以保留，不会无故清空。</li>
-  <li><strong>单独编辑与恢复默认</strong>：导入后点击该模型行的「编辑」，可修改上下文窗口、单次最大输出、四项能力开关、默认温度、默认思考强度与附加请求参数 JSON；连接地址与密钥仍由网关统一管理。将字段清空或切回「默认 / 自动」并保存即可恢复自动识别。</li>
+  <li><strong>单独编辑与恢复默认</strong>：导入后点击该模型行的「编辑」，可修改上下文窗口、单次最大输出、四项能力开关、默认温度、默认思考强度、可选思考档位与附加请求参数 JSON；连接地址与密钥仍由网关统一管理。将字段清空或切回「默认 / 自动」并保存即可恢复自动识别。</li>
   <li><strong>实际有效上限</strong>：手动填写的上下文与输出上限仍受引擎预算及上游模型真实能力约束，详见<a href="models-providers.html#chat-capabilities-and-params">对话模型能力开关与运行参数</a>与<a href="models-runtime.html#context-budget">上下文窗口与全局预算配置</a>。</li>
 </ul>
 
@@ -254,6 +256,7 @@ X-Team-Code = "platform"</code></pre>
 <p>读取 <code>config.toml</code> 与模型目录后，导入向导按以下规则生成候选列表：</p>
 <ul>
   <li><strong>候选纳入规则</strong>：自动包含当前激活配置指定的 <code>model</code>（只要 <code>supported_in_api !== false</code>），以及目录中满足 <code>supported_in_api !== false</code> 且 <code>visibility</code> 为未指定或 <code>list</code> 的条目；标记为 <code>hide</code>、<code>none</code> 或不支持接口调用的条目会被直接过滤，不出现在候选列表中。</li>
+  <li><strong>思考能力</strong>：对话模型读取 <code class="code-wrap">supported_reasoning_levels</code>（字符串或带 <code>effort</code> 的对象）与 <code class="code-wrap">default_reasoning_level</code>。有效启用档位可标记思考能力；列表排除关闭值、去重后取前 16 项。有可用档位时，默认关闭值仍表示关闭。</li>
   <li><strong>类别自动归类</strong>：目录条目的 <code>output_modalities</code> 非空且全部为 <code>"image"</code> 时自动归类为 <code>image</code>（图像模型）；其余文本/对话条目归类为 <code>chat</code>（对话模型）。</li>
 </ul>
 

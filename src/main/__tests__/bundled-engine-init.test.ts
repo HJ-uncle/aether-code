@@ -6,7 +6,9 @@
  * `.e2e-tmp/bundled-engine-init/` and are cleaned up after each test.
  */
 import { expect, test, beforeEach, afterEach } from 'vitest'
-import { execFileSync } from 'node:child_process'
+import { once } from 'node:events'
+import { pathToFileURL } from 'node:url'
+import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -17,13 +19,14 @@ import {
   getReadyBundledRuntimeRoot,
   hasBundledEngineArchive,
   needsBundledEngineExtraction,
+  pinBundledRuntime,
   readBundledEngineBundle
 } from '../engine/bundled-archive'
 import { connectionLabel, installProgressSummary } from '../../renderer/src/core/engine/connection-status'
 import { presentResourceHealth } from '../../renderer/src/features/monitoring/engine-resource-presentation'
 import type { EngineInstallProgress, EngineSnapshot } from '../../shared/ipc'
 
-const root = resolve(__dirname, '..')
+const root = resolve(__dirname, '../../..')
 const fixtureRoot = join(root, '.e2e-tmp', 'bundled-engine-init')
 const PLATFORM = 'win32-x64'
 const BUILD_ID_A = 'sha256:' + 'a'.repeat(64)
@@ -58,8 +61,13 @@ function createSampleArchive(baseDir: string, buildId: string, extraFile = 'hell
   }, null, 2), 'utf8')
   writeFileSync(join(stage, 'package.json'), JSON.stringify({ name: 'aether-engine-stub', version: '1.2.3-test' }), 'utf8')
   writeFileSync(join(stage, 'SKILLs', 'skills.config.json'), JSON.stringify({ skills: [] }), 'utf8')
-  writeFileSync(join(stage, 'stage-manifest.json'), JSON.stringify({ schemaVersion: 1, buildId }), 'utf8')
   writeFileSync(join(stage, extraFile), `payload-${buildId}\n`, 'utf8')
+  mkdirSync(join(stage, 'dist', 'chunks'))
+  writeFileSync(join(stage, 'dist/chunks/attachment.mjs'), 'export default 42')
+  const files = ['dist/main.js', 'dist/terminal/workspace-shell.mjs', 'dist/runtime/build-manifest.json',
+    'package.json', 'SKILLs/skills.config.json', extraFile, 'dist/chunks/attachment.mjs']
+    .map(path => ({ path, bytes: statSync(join(stage, path)).size }))
+  writeFileSync(join(stage, 'stage-manifest.json'), JSON.stringify({ schemaVersion: 1, buildId, files }))
 
   const tarPath = join(baseDir, 'engine.tar')
   const tarExe = process.platform === 'win32'
@@ -80,7 +88,7 @@ function createSampleArchive(baseDir: string, buildId: string, extraFile = 'hell
     archive: 'engine.tar.zst',
     archiveBytes: compressed.length,
     archiveSha256,
-    fileCount: 7,
+    fileCount: files.length + 1,
     unpackedBytes: tarBytes.length
   }, null, 2), 'utf8')
   rmSync(stage, { recursive: true, force: true })
@@ -208,6 +216,59 @@ test('upgrading to a new buildId unpacks the new runtime and removes stale old v
   expect(unpacked).toBe(join(runDir, 'bundled-runtimes', bundledRuntimeDirName(BUILD_ID_B)))
   expect(existsSync(oldDir)).toBe(false)
   expect(statSync(join(unpacked!, 'new-version.txt')).isFile()).toBe(true)
+})
+
+test('first boot preserves the previous runtime reserved for rollback', async () => {
+  const a = createSampleArchive(join(runDir, 'a'), BUILD_ID_A)
+  const dir = (await ensureBundledEngineReady({ ...a, platform: PLATFORM }))!
+  writeFileSync(join(dirname(dir), `.rollback-${bundledRuntimeDirName(BUILD_ID_A)}`), '1.1.3')
+  const b = createSampleArchive(join(runDir, 'b'), BUILD_ID_B)
+  await ensureBundledEngineReady({ ...b, platform: PLATFORM })
+  expect(existsSync(dir)).toBe(true)
+})
+
+test('another build cannot prune a lazy import until child close; legacy caches stay untouched', async () => {
+  const a = createSampleArchive(join(runDir, 'a'), BUILD_ID_A)
+  const dir = (await ensureBundledEngineReady({ ...a, platform: PLATFORM }))!
+  const legacy = join(dirname(dir), 'b-aaaaaaaaaaaaaaaa')
+  mkdirSync(legacy)
+  const pin = pinBundledRuntime(a.resourcesPath, PLATFORM)!
+  const child = spawn(process.execPath, ['-e', `process.stdin.once('data', async () => {
+    const m = await import(process.argv[1]); process.exit(m.default === 42 ? 0 : 1)
+  })`, pathToFileURL(join(dir, 'dist/chunks/attachment.mjs')).href], { windowsHide: true })
+  const closed = once(child, 'close')
+  try {
+    pin.bind(child.pid, closed)
+    pin.release()
+    const b = createSampleArchive(join(runDir, 'b'), BUILD_ID_B)
+    await ensureBundledEngineReady({ ...b, platform: PLATFORM })
+    expect(existsSync(legacy)).toBe(true)
+    child.stdin.end('load')
+    expect((await closed)[0]).toBe(0)
+    const c = createSampleArchive(join(runDir, 'c'), 'sha256:' + 'c'.repeat(64))
+    await ensureBundledEngineReady({ ...c, platform: PLATFORM })
+    expect(existsSync(dir)).toBe(false)
+  } finally {
+    if (child.exitCode === null) child.kill()
+    await closed
+  }
+})
+
+test('rejects damaged cache even with ready marker, defers repair until last pin releases', async () => {
+  const { resourcesPath } = createSampleArchive(runDir, BUILD_ID_A)
+  const options = { resourcesPath, platform: PLATFORM }
+  const dir = (await ensureBundledEngineReady(options))!
+  const chunk = join(dir, 'dist/chunks/attachment.mjs')
+  const pin = pinBundledRuntime(resourcesPath, PLATFORM)!
+  writeFileSync(chunk, 'bad')
+  expect(getReadyBundledRuntimeRoot(resourcesPath, PLATFORM)).toBeNull()
+  await expect(ensureBundledEngineReady(options)).rejects.toThrow(/仍在使用/)
+  expect(readFileSync(chunk, 'utf8')).toBe('bad')
+  pin.release()
+  rmSync(chunk)
+  expect(needsBundledEngineExtraction(resourcesPath, PLATFORM)).toBe(true)
+  await ensureBundledEngineReady(options)
+  expect(readFileSync(chunk, 'utf8')).toBe('export default 42')
 })
 
 test('renderer connection-status and monitor presentation format installing progress cleanly', () => {

@@ -1,7 +1,8 @@
 import { normalizeRootRunRequestConfig, type RootRunRequestConfig } from '../../../../../shared/root-run'
-import type { SessionThinkingMode } from './session-thinking-store'
+import { isDisableReasoningEffort, normalizeReasoningEffort } from '../../../../../shared/reasoning-effort'
+import { normalizeSessionThinkingMode, type SessionThinkingMode } from './session-thinking-store'
 
-export type ComposerThinkingMode = SessionThinkingMode | 'medium' | 'on'
+export type ComposerThinkingMode = SessionThinkingMode | 'on'
 export interface SessionRequestSelection {
   anchorRunId?: string
   config: RootRunRequestConfig
@@ -39,9 +40,20 @@ export function resolveSessionRequestConfig(input: {
   return result
 }
 
-export function requestedThinkingMode(mode: SessionThinkingMode): RootRunRequestConfig['thinkingMode'] {
-  return mode === 'off' ? false : mode === 'high' ? undefined : mode === 'max' ? 'high' : 'low'
+export function requestedThinkingMode(mode: ComposerThinkingMode): RootRunRequestConfig['thinkingMode'] {
+  if (mode === 'on') return true
+  const normalized = normalizeSessionThinkingMode(mode)
+  if (!normalized || normalized === 'auto') return undefined
+  if (normalized === 'off') return false
+  return normalized
 }
 export function composerThinkingMode(value: RootRunRequestConfig['thinkingMode']): ComposerThinkingMode {
-  return value === false ? 'off' : value === true ? 'on' : value === 'high' ? 'max' : value === 'medium' ? 'medium' : value === 'low' ? 'low' : 'high'
+  if (value === false) return 'off'
+  if (value === true) return 'on'
+  if (typeof value === 'string') {
+    if (isDisableReasoningEffort(value)) return 'off'
+    const normalized = normalizeReasoningEffort(value)
+    if (normalized) return normalized
+  }
+  return 'auto'
 }

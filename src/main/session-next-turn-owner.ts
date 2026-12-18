@@ -5,6 +5,7 @@ import { assertQueueJsonValue, sameQueueScope } from '../shared/next-turn-queue-
 import type { NextTurnQueueRepository } from './next-turn-queue-repository'
 import { NextTurnQueueMutationService } from './next-turn-queue-service'
 import { NextTurnDispatcher, type QueueDispatchGateway } from './next-turn-dispatcher'
+import { updateFrozen } from './updates/admission'
 import { engineTargetError } from './engine/protocol'
 
 export interface SessionQueueOwnerEvent { sender: { isDestroyed(): boolean } }
@@ -49,7 +50,11 @@ const sourceMatches = (scope: NextTurnQueueScope, snapshot: EngineSnapshot): boo
 export function createSessionNextTurnOwner(ports: SessionQueueOwnerPorts) {
   const channels = SESSION_QUEUE_IPC
   const service = new NextTurnQueueMutationService(ports.store, ports.gateway)
-  const dispatcher = new NextTurnDispatcher(service, ports.gateway, ports.changed)
+  let activity = 0
+  const dispatcher = new NextTurnDispatcher(service, ports.gateway, (scope, revision) => {
+    activity++
+    ports.changed?.(scope, revision)
+  })
   const clock = ports.clock ?? { now: () => Date.now(), schedule: (callback: () => void, delay: number) => setTimeout(callback, delay),
     cancel: (handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>) }
   const report = (message: string): void => { try { (ports.report ?? console.error)(message) } catch { /* Observers cannot own queue progress. */ } }
@@ -84,7 +89,7 @@ export function createSessionNextTurnOwner(ports: SessionQueueOwnerPorts) {
     }
   }
   const restore = (): void => {
-    if (closing) return
+    if (closing || updateFrozen()) return
     const snapshot = ports.engine.snapshot(), signal = ports.engine.signal()
     if (snapshot.phase !== 'ready' || !snapshot.instanceId || signal.aborted) { epoch = undefined; return }
     if (!epoch || epoch.key !== epochKey(snapshot) || epoch.signal !== signal) epoch = {
@@ -149,17 +154,30 @@ export function createSessionNextTurnOwner(ports: SessionQueueOwnerPorts) {
     }
   }
   ports.ipc.handle(channels.invoke, (event, input) => {
+    if (updateFrozen()) return Promise.resolve({ ok: false, code: 'CAPACITY', message: '正在安装更新，暂不能操作队列。' })
     if (closing || requests.size >= 128) return Promise.resolve({ ok: false, code: 'CAPACITY', message: 'Queue owner is closing or busy' })
+    activity++
     const operation = invoke(event, input).then(value => ({ ok: true as const, value }), error => ({ ok: false as const,
       code: error instanceof NextTurnQueueError ? error.code : 'UNKNOWN', message: error instanceof Error ? error.message : 'Queue operation failed' }))
     requests.add(operation); operation.finally(() => requests.delete(operation)).catch(() => {})
     return operation
   })
   const unsubscribe = ports.engine.subscribe(() => { ports.store.onEngineChanged?.(); restore() })
-  const tick = (): void => { if (closing) return; restore(); dispatcher.wakeAll(); timer = clock.schedule(tick, 2000) }
+  const tick = (): void => { if (closing) return; if (!updateFrozen()) { restore(); dispatcher.wakeAll() }; timer = clock.schedule(tick, 2000) }
   tick()
   return {
     dispatcher,
+    // listScopes verifies durable journals and returns non-terminal scopes only.
+    async inspectIdle(): Promise<() => boolean> {
+      const candidate = epoch, revision = activity
+      const unchanged = (): boolean => {
+        const d = dispatcher.diagnostics()
+        return !!candidate?.enumerated && current(candidate) && revision === activity && !enumeration
+          && !requests.size && !restores.size && !d.closing && !d.evicting && !d.dispatches && !d.preparations && !d.ownedOperations
+      }
+      if (!unchanged() || (await ports.store.listScopes()).length !== 0) return () => false
+      return unchanged
+    },
     diagnostics: () => ({ closing, requests: requests.size, restores: restores.size, enumerating: !!enumeration,
       restoration: epoch ? { epoch: epoch.key, enumerated: epoch.enumerated, attempts: epoch.attempts, nextAt: epoch.nextAt, error: epoch.error,
         items: epoch.items.map(item => ({ scope: item.scope, status: item.status, attempts: item.attempts, nextAt: item.nextAt, error: item.error })) } : undefined }),

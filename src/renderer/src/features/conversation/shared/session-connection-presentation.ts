@@ -5,9 +5,8 @@ export function sessionConnectionPresentation(options: {
   sessionId: string
   source: number
   connection: RecoveryState | null
-  hasContent: boolean
   active: boolean
-}): { label: string; busy: boolean; retry: boolean; defer?: boolean } | null {
+}): { label: string; busy: boolean; retry: boolean } | null {
   if (!options.ready) return { label: '引擎尚未就绪，可以先编辑草稿', busy: false, retry: false }
   const state = options.connection
   if (!state || state.scope?.source !== options.source || state.scope.sessionId !== options.sessionId) return null
@@ -17,7 +16,6 @@ export function sessionConnectionPresentation(options: {
     label: options.active ? '连接中断，正在恢复；任务状态待确认' : '正在重新连接并读取会话…',
     busy: true, retry: false
   }
-  // Refreshing an already-visible conversation should not shift the footer.
-  if (options.hasContent) return null
-  return { label: '正在读取会话…', busy: true, retry: false, defer: true }
+  // 首次读取/后台刷新已由会话正文的「正在读取任务…」占位提示，顶部只保留故障状态，避免双重加载提示。
+  return null
 }

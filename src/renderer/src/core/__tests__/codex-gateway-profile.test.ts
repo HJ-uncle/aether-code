@@ -43,3 +43,50 @@ test('配置格式错误给出位置，不将同一行凭据带进界面；缺�
   expect(parseBroken).not.toThrow(/private-synthetic-value/)
   expect(() => parseCodexGatewayConfig(config.replace("experimental_bearer_token = 'test#value'", "env_key = 'SYNTHETIC_ENV_KEY'"))).toThrow(/环境变量/)
 })
+
+test('活动 profile 或根配置中的 model_reasoning_effort 为活动模型无损写入 thinking 与默认强度', () => {
+  const withRootEffort = parseCodexGatewayConfig(config.replace("profile = 'office'", "profile = 'office'\nmodel_reasoning_effort = 'medium'"))
+  expect(withRootEffort.document.gateways[0].models).toEqual([
+    { modelId: 'gpt-6.2-sol', capabilities: { thinking: true }, defaultReasoningEffort: 'medium' }
+  ])
+
+  const withProfileOverride = parseCodexGatewayConfig(
+    config
+      .replace("profile = 'office'", "profile = 'office'\nmodel_reasoning_effort = 'low'")
+      .replace('[profiles."office"]', '[profiles."office"]\nmodel_reasoning_effort = \'xhigh\'')
+  )
+  expect(withProfileOverride.document.gateways[0].models).toEqual([
+    { modelId: 'gpt-6.2-sol', capabilities: { thinking: true }, defaultReasoningEffort: 'xhigh' }
+  ])
+
+  const withCustomAndCatalog = parseCodexGatewayConfig(
+    config.replace('[profiles."office"]', '[profiles."office"]\nmodel_catalog_json = \'models.json\'\nmodel_reasoning_effort = \'ultra_deep\''),
+    [{ slug: 'gpt-6.2-sol', supportsThinking: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high'] }]
+  )
+  expect(withCustomAndCatalog.document.gateways[0].models).toEqual([
+    {
+      modelId: 'gpt-6.2-sol',
+      capabilities: { thinking: true },
+      defaultReasoningEffort: 'ultra_deep',
+      supportedReasoningEfforts: ['low', 'medium', 'high', 'ultra_deep']
+    }
+  ])
+
+  const withNoneEffort = parseCodexGatewayConfig(
+    config.replace('[profiles."office"]', '[profiles."office"]\nmodel_reasoning_effort = \'none\'')
+  )
+  expect(withNoneEffort.document.gateways[0].models).toEqual([{ modelId: 'gpt-6.2-sol' }])
+
+  const withNoneOnThinkingCatalog = parseCodexGatewayConfig(
+    config.replace('[profiles."office"]', '[profiles."office"]\nmodel_catalog_json = \'models.json\'\nmodel_reasoning_effort = \'none\''),
+    [{ slug: 'gpt-6.2-sol', supportsThinking: true, defaultReasoningEffort: 'high', supportedReasoningEfforts: ['low', 'high'] }]
+  )
+  expect(withNoneOnThinkingCatalog.document.gateways[0].models).toEqual([
+    {
+      modelId: 'gpt-6.2-sol',
+      capabilities: { thinking: true },
+      defaultReasoningEffort: 'none',
+      supportedReasoningEfforts: ['low', 'high']
+    }
+  ])
+})

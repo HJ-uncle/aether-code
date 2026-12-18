@@ -6,6 +6,17 @@ import { advanceReadRecovery, nextReadDelay } from '../src/renderer/src/core/err
 
 import { presentSessionError } from '../src/renderer/src/features/conversation/error-presenter'
 
+test('Azure 流式服务错误不覆盖停止、超时或其他故障', () => {
+  const message = 'LLM call failed - azureai_error_chunk code:server_error, message:request ID abc'
+  const run = { status: 'failed', runId: 'azure', error: { code: 'PROVIDER_ERROR', message }, stopReason: 'provider_error' } as const
+  const result = presentSessionError('任务执行失败', run)
+  expect(result.summary).toContain('模型服务暂时出错')
+  expect(result.detail).toContain('request ID abc')
+  expect(presentSessionError(message, { ...run, status: 'cancelled' }).summary).toContain('已停止')
+  expect(presentSessionError(message, { ...run, stopReason: 'timeout' }).summary).toContain('超时')
+  expect(presentSessionError(message, { ...run, error: { code: 'OTHER', message } }).summary).not.toBe(result.summary)
+})
+
 test('模型服务容量不足显示中文建议，保留诊断并尊重任务状态', () => {
   const message = 'azureai_error_chunk code:capacity_exceeded, message:Model capacity is unavailable.'
   const run = { status: 'failed', runId: 'capacity', error: { code: 'PROVIDER_ERROR', message }, stopReason: 'provider_error' } as const

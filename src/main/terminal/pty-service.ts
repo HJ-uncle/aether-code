@@ -12,11 +12,14 @@ import { dirname, delimiter, join, normalize, resolve } from 'node:path'
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { TerminalCleanupError, TerminalCreateInput, TerminalExitInfo } from '@shared/ipc'
+import { assertUpdateAdmission } from '../updates/admission'
 import { PtyLifecycle } from './pty-lifecycle'
 import { localToolchainEnvironment } from '../local-toolchains'
 
 interface TerminalSession { pty: IPty; lifecycle: PtyLifecycle; closing?: Promise<void> }
 const terminals = new Map<string, TerminalSession>()
+
+export function hasLocalTerminals(): boolean { return terminals.size > 0 }
 
 interface ShellSpec {
   file: string
@@ -129,6 +132,7 @@ export function createTerminal(
   onData: (id: string, chunk: string) => void,
   onExit: (info: TerminalExitInfo) => void
 ): { id: string } {
+  assertUpdateAdmission()
   const id = randomUUID()
   const { file, args, env, homeDir } = pickShell()
   let pty: IPty

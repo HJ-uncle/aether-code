@@ -50,6 +50,7 @@ async function buildWindowsFull(releaseMode) {
   const npmCli = process.env.npm_execpath
   if (!npmCli) throw new Error('请使用对应的 npm 打包入口')
 
+  if (!localMode && process.env.AETHER_LOCAL_UPDATE_CERT) throw new Error('本机更新证书只用于 build:win:local')
   const signOptions = releaseMode ? signingOptions() : null
   if (signOptions) runVerification('Preflight')
   const output = signOptions ? createReleaseOutput() : join(appRoot, 'dist')
@@ -98,6 +99,10 @@ async function buildWindowsFull(releaseMode) {
   const oldInstaller = fileInfo(installer)
   const appEnv = { ...env, AETHER_ENGINE_TGZ: tgz, AETHER_ENGINE_SOURCE_DIR: engineRoot }
   if (signOptions) appEnv.AETHER_WIN_RELEASE_OUTPUT = output
+  if (localMode) {
+    const { buildConfig } = await import('./update-lab/local-feed.mjs')
+    Object.assign(appEnv, await buildConfig())
+  }
   runNpm(npmCli, appRoot, appEnv, 'run', 'build:win', '--', '--x64', '--publish', 'never',
     ...(signOptions ? ['--config', './scripts/electron-builder.win-release.cjs'] : []))
   requireNewArtifact(installer, oldInstaller)
@@ -114,6 +119,13 @@ async function buildWindowsFull(releaseMode) {
   if (signOptions) {
     await assertVendorCopies(output)
     const manifest = await makeManifest(app, output, signOptions, build.buildId)
+    if (localMode) {
+      manifest.localFeed = {
+        url: appEnv.AETHER_UPDATE_URL,
+        publicKey: appEnv.AETHER_UPDATE_PUBLIC_KEY,
+        cert: appEnv.AETHER_LOCAL_UPDATE_CERT
+      }
+    }
     const pending = join(output, `.${manifestName}.pending`)
     writeFileSync(pending, `${JSON.stringify(manifest, null, 2)}\n`, { flag: 'wx' })
     runVerification('Candidate', ['-Manifest', pending])
@@ -127,7 +139,8 @@ async function buildWindowsFull(releaseMode) {
 }
 
 const args = process.argv.slice(2)
-const releaseMode = args.length === 1 && args[0] === '--release'
+const localMode = args.length === 1 && args[0] === '--local'
+const releaseMode = localMode || (args.length === 1 && args[0] === '--release')
 try {
   if (args.length && !releaseMode) throw new Error('未知的 Windows 打包参数')
   await buildWindowsFull(releaseMode)

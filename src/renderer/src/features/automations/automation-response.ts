@@ -1,3 +1,4 @@
+import { isValidReasoningEffort } from '@shared/reasoning-effort'
 import type { CronAutomationRun, CronCapabilities, CronConfigurationV2, CronNotification, CronNotificationPage, CronPage, CronPreviewResponse, CronSchedule } from '@shared/automation'
 import type { AutomationAgent, AutomationJob, AutomationSessionBinding } from './automation-client'
 
@@ -8,7 +9,7 @@ const time = (value: unknown): value is number => typeof value === 'number' && N
 const positive = (value: unknown): value is number => time(value) && value > 0
 const maybeText = (value: unknown): boolean => value === undefined || typeof value === 'string'
 const maybeTime = (value: unknown): boolean => value === undefined || time(value)
-const thinking = (value: unknown): boolean => value == null || typeof value === 'boolean' || ['low', 'medium', 'high'].includes(String(value))
+const thinking = (value: unknown): boolean => value == null || typeof value === 'boolean' || isValidReasoningEffort(value)
 const timeout = (value: unknown): boolean => value == null || typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const status = (value: unknown): boolean => typeof value === 'string' && ['claimed', 'running', 'waiting', 'succeeded', 'failed', 'cancelled', 'interrupted', 'skipped'].includes(value)
 function invalid(name: string): never { throw new Error(`自动化${name}协议无效，请刷新或检查引擎版本。`) }

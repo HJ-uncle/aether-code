@@ -185,6 +185,57 @@
 .composer-options__dd-text { display: flex; flex-direction: column; flex: 1; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .composer-options__dd-label { font-size: 12px; font-weight: 500; line-height: 1.35; }
 .composer-options__dd-hint { color: var(--fg-muted); font-size: 11px; line-height: 1.35; }
+.composer-options__custom-effort {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+  padding: 7px 4px 2px;
+  border-top: 1px solid var(--border);
+}
+.composer-options__custom-effort-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.composer-options__custom-effort-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius-panel) - 4px);
+  background: var(--bg-app);
+  color: var(--fg-strong);
+  font: 12px/1.35 var(--font-ui);
+}
+.composer-options__custom-effort-input:focus {
+  outline: 1px solid var(--accent);
+  border-color: var(--accent);
+}
+.composer-options__custom-effort-btn {
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--radius-panel) - 4px);
+  background: var(--bg-surface);
+  color: var(--fg-strong);
+  font: 12px/1.35 var(--font-ui);
+  font-weight: 500;
+  cursor: pointer;
+}
+.composer-options__custom-effort-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.composer-options__custom-effort-btn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.composer-options__custom-effort-error {
+  padding: 0 2px;
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.35;
+}
 .composer-access-menu .select__panel {
   gap: 4px;
   padding: 7px;

@@ -26,6 +26,13 @@ function queueWorkerBundle() {
 
 export default defineConfig({
   main: {
+    define: {
+      __AETHER_RELEASE_UPDATES__: JSON.stringify(process.env.AETHER_WIN_RELEASE_OUTPUT && process.env.AETHER_UPDATE_URL && process.env.AETHER_UPDATE_PUBLIC_KEY ? {
+        url: process.env.AETHER_UPDATE_URL.trim(), publicKey: process.env.AETHER_UPDATE_PUBLIC_KEY.trim(),
+        publisher: process.env.AETHER_WIN_SIGN_SUBJECT?.trim(),
+        localCertificate: process.env.AETHER_LOCAL_UPDATE_CERT
+      } : null)
+    },
     resolve: {
       alias: {
         '@shared': resolve('src/shared')

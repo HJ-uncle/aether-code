@@ -8,7 +8,7 @@ import { sessionMessageTimeline } from '../conversation/message-timeline'
 /** Owned child archives legitimately contain sidechain rows. The archive loader
  * verifies ownership before this display-only adapter is called. Output-only
  * slots retain partial-page evidence without claiming a missing invocation. */
-export function sessionSubagentMessages(rows: readonly EngineHistoryRow[], visibleCount?: number): ChatMessage[] {
+export function sessionSubagentMessages(rows: readonly EngineHistoryRow[], visibleCount?: number, sessionId?: string): ChatMessage[] {
   // Child invocation IDs are distinct from the parent's root/turn IDs. Adapt
   // only this owned archive view; main replay and the durable rows stay intact.
   const source = taskPlanTranscriptRows(rows.map(row => {
@@ -54,7 +54,7 @@ export function sessionSubagentMessages(rows: readonly EngineHistoryRow[], visib
       if (result) normalized.push({ ...result, isSidechain: false, toolCallId: id })
     } else normalized.push({ ...row, isSidechain: false })
   }
-  const messages = replayMessages(normalized)
+  const messages = replayMessages(normalized, sessionId)
   let cursor = -1
   for (const row of normalized) {
     if (row.role === 'user') { cursor++; continue }
@@ -84,10 +84,11 @@ export function sessionSubagentMessages(rows: readonly EngineHistoryRow[], visib
 export function reuseSessionSubagentMessages(
   rows: readonly EngineHistoryRow[],
   previousRows?: readonly EngineHistoryRow[],
-  previousMessages?: readonly ChatMessage[]
+  previousMessages?: readonly ChatMessage[],
+  sessionId?: string
 ): ChatMessage[] {
   if (previousRows === rows && previousMessages) return [...previousMessages]
-  const messages = sessionSubagentMessages(rows)
+  const messages = sessionSubagentMessages(rows, undefined, sessionId)
   if (!previousMessages) return messages
   return messages.map((message, index) => {
     const previous = previousMessages[index]

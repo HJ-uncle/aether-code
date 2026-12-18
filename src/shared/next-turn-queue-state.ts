@@ -522,9 +522,15 @@ export function assertQueueEnvelope(
   if (resources.toolkits !== undefined) selection(resources.toolkits, 'toolkits')
   const thinking = object(envelope.thinking, ['kind', 'effort'], 'thinking')
   oneOf(thinking.kind, ['inherit', 'off', 'on', 'effort'], 'thinking kind')
-  if (thinking.kind === 'effort')
-    oneOf(thinking.effort, ['low', 'medium', 'high'], 'thinking effort')
-  else if (thinking.effort !== undefined) fail('Inherited/off thinking cannot carry effort')
+  if (thinking.kind === 'effort') {
+    if (
+      typeof thinking.effort !== 'string'
+      || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/.test(thinking.effort)
+      || ['none', 'disabled'].includes(thinking.effort.toLowerCase())
+    ) {
+      fail('thinking effort is invalid')
+    }
+  } else if (thinking.effort !== undefined) fail('Inherited/off thinking cannot carry effort')
   const memory = object(envelope.memory, ['kind', 'scope', 'version'], 'memory')
   oneOf(memory.kind, ['inherit', 'override'], 'memory kind')
   if (memory.kind === 'override') {

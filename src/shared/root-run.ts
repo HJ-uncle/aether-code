@@ -49,7 +49,7 @@ export interface RootRunRequestConfig {
   automationRunId?: string
   cronTimeoutSeconds?: number
   agentId?: string
-  thinkingMode?: boolean | 'low' | 'medium' | 'high'
+  thinkingMode?: boolean | string
   subagentModel?: string
   utilityModel?: string
   imageGenerationModelRef?: string
@@ -93,7 +93,13 @@ export function normalizeRootRunRequestConfig(raw: unknown): RootRunRequestConfi
   const thinking = value.thinkingMode
   const timeout = value.cronTimeoutSeconds
   if (typeof timeout === 'number' && Number.isSafeInteger(timeout) && timeout > 0) config.cronTimeoutSeconds = timeout
-  if (typeof thinking === 'boolean' || thinking === 'low' || thinking === 'medium' || thinking === 'high') config.thinkingMode = thinking
+  if (typeof thinking === 'boolean') config.thinkingMode = thinking
+  else if (typeof thinking === 'string') {
+    const trimmed = thinking.trim()
+    if (trimmed.length >= 1 && trimmed.length <= 64 && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/.test(trimmed)) {
+      config.thinkingMode = trimmed
+    }
+  }
   const scope = value.memoryScope
   if (scope === 'off' || scope === 'global' || scope === 'session') config.memoryScope = scope
   return config

@@ -8,7 +8,7 @@
  * with SHA-256 verification, cross-process locking, disk-space preflight,
  * abortable streaming progress, and atomic directory publish.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import {
   createReadStream,
@@ -109,7 +109,8 @@ export function bundledRuntimesRoot(): string {
 
 export function bundledRuntimeDirName(buildId: string): string {
   const hex = buildId.startsWith('sha256:') ? buildId.slice('sha256:'.length) : buildId
-  return `b-${hex.slice(0, 16)}`
+  // Legacy clients recursively prune every b-* directory, ignoring leases.
+  return `v2-${hex.slice(0, 16)}`
 }
 
 export function readBundledEngineBundle(resourcesPath: string, platform: string): BundledEngineBundleMeta | null {
@@ -175,7 +176,8 @@ function isBundledRuntimeReady(targetDir: string, meta: BundledEngineBundleMeta)
     ) {
       return false
     }
-    return REQUIRED_UNPACKED_FILES.every((rel) => existsSync(join(targetDir, rel)))
+    verifyExtractedStage(targetDir, meta)
+    return true
   } catch {
     return false
   }
@@ -201,7 +203,7 @@ function isProcessAlive(pid: number): boolean {
     return true
   } catch (error) {
     const code = (error as NodeJS.ErrnoException)?.code
-    return code === 'EPERM'
+    return code !== 'ESRCH'
   }
 }
 
@@ -221,9 +223,7 @@ function tryAcquireLock(lockPath: string, buildId: string): boolean {
     try {
       const raw = readFileSync(lockPath, 'utf8')
       const record = JSON.parse(raw) as Partial<LockFileRecord>
-      const staleByAge = typeof record.startedAt !== 'number' || Date.now() - record.startedAt > STALE_LOCK_MS
-      const staleByPid = typeof record.pid !== 'number' || !isProcessAlive(record.pid)
-      if (staleByAge || staleByPid) {
+      if (isPositiveSafeInt(record.pid) && !isProcessAlive(record.pid)) {
         rmSync(lockPath, { force: true })
         return tryAcquireLock(lockPath, buildId)
       }
@@ -277,6 +277,56 @@ function safeRemoveChild(parent: string, childPath: string): void {
   rmSync(resolvedChild, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }
 
+// Readers publish a unique pin before checking the writer lock. Writers take
+// the lock before scanning pins. Neither side can miss the other and proceed.
+export function pinBundledRuntime(resourcesPath: string, platform: string): {
+  bind(pid: number | undefined, closed: Promise<unknown>): void
+  release(): void
+} | null {
+  const meta = readBundledEngineBundle(resourcesPath, platform)
+  if (!meta) return null
+  const root = bundledRuntimesRoot()
+  const name = bundledRuntimeDirName(meta.buildId)
+  const pin = join(root, `.use-${name}-${randomUUID()}`)
+  const host = `${pin}-${process.pid}`
+  writeFileSync(host, '', { flag: 'wx' })
+  let bound = false
+  const remove = (file: string): void => {
+    try { rmSync(file, { force: true }) } catch { /* stale pins expire by PID */ }
+  }
+  try {
+    if (lstatSync(join(root, `.lock-${name}.json`), { throwIfNoEntry: false }) ||
+        !isBundledRuntimeReady(join(root, name), meta)) {
+      throw new Error('内置引擎缓存正在更新或已损坏，请稍后重试。')
+    }
+    return {
+      bind(pid, closed) {
+        const child = pid ? `${pin}-${pid}` : null
+        bound = true
+        void closed.then(() => {
+          if (child) remove(child)
+          remove(host)
+        })
+        if (child) writeFileSync(child, '', { flag: 'wx' })
+      },
+      release() { if (!bound) remove(host) }
+    }
+  } catch (error) {
+    remove(host)
+    throw error
+  }
+}
+
+function inUse(root: string, name: string): boolean {
+  for (const file of readdirSync(root)) {
+    if (!file.startsWith(`.use-${name}-`)) continue
+    const pid = Number(file.slice(file.lastIndexOf('-') + 1))
+    if (!isPositiveSafeInt(pid) || isProcessAlive(pid)) return true
+    rmSync(join(root, file), { force: true })
+  }
+  return false
+}
+
 function cleanupStaleStagingDirs(root: string): void {
   let entries: string[]
   try {
@@ -286,7 +336,8 @@ function cleanupStaleStagingDirs(root: string): void {
   }
   const cutoff = Date.now() - STALE_LOCK_MS
   for (const name of entries) {
-    if (!name.startsWith('.stage-')) continue
+    const match = /^\.stage-(v2-[a-f0-9]{16})-/.exec(name)
+    if (!match || existsSync(join(root, `.lock-${match[1]}.json`))) continue
     const full = join(root, name)
     try {
       const stat = lstatSync(full)
@@ -306,11 +357,28 @@ function cleanupOldVersions(root: string, keepDirName: string): void {
     return
   }
   for (const name of entries) {
-    if (!name.startsWith('b-') || name === keepDirName) continue
+    if (!/^v2-[a-f0-9]{16}$/.test(name) || name === keepDirName) continue
+    const lock = join(root, `.lock-${name}.json`)
     try {
-      safeRemoveChild(root, join(root, name))
+      if (!tryAcquireLock(lock, name)) continue
+      try {
+        const source = join(root, name)
+        if (inUse(root, name) || !lstatSync(source).isDirectory()) continue
+        // Keep the previous bundle through first boot; abandoned reservations expire.
+        const reservation = join(root, `.rollback-${name}`)
+        const pin = lstatSync(reservation, { throwIfNoEntry: false })
+        if (pin?.isFile()) {
+          if (Date.now() - pin.mtimeMs < 7 * 86400_000) continue
+          rmSync(reservation)
+        }
+        const trash = join(root, `.stage-${name}-${randomUUID()}`)
+        renameSync(source, trash)
+        safeRemoveChild(root, trash)
+      } finally {
+        rmSync(lock, { force: true })
+      }
     } catch {
-      // Another running instance may still hold handles to an older version.
+      // Cleanup is opportunistic; never delete in place or fail a new launch.
     }
   }
 }
@@ -500,6 +568,20 @@ function verifyExtractedStage(stageDir: string, meta: BundledEngineBundleMeta): 
   } catch {
     throw new Error('内置引擎构建清单校验失败，请重新安装完整的 Aether 客户端。')
   }
+  const inventory = JSON.parse(readFileSync(join(stageDir, 'stage-manifest.json'), 'utf8'))
+  if (inventory.schemaVersion !== 1 || inventory.buildId !== meta.buildId ||
+      !Array.isArray(inventory.files) || inventory.files.length !== meta.fileCount - 1) {
+    throw new Error('内置引擎文件清单不完整，请重新安装客户端。')
+  }
+  const seen = new Set<string>()
+  for (const { path, bytes } of inventory.files) {
+    if (typeof path !== 'string' || !path || /[:\\]/.test(path) || path.split('/').some(part => !part || part === '..' || part === '.') || seen.has(path)) {
+      throw new Error('内置引擎文件清单路径无效。')
+    }
+    seen.add(path)
+    const stat = lstatSync(join(stageDir, path), { throwIfNoEntry: false })
+    if (!stat?.isFile() || stat.size !== bytes) throw new Error(`内置引擎文件缺失或大小异常：${path}`)
+  }
   if (manifest.buildId !== meta.buildId) {
     throw new Error('内置引擎构建标识与安装包清单不一致，请重新安装完整的 Aether 客户端。')
   }
@@ -584,9 +666,23 @@ async function performExtractWithLock(
       mode: 0o600
     })
 
-    if (existsSync(targetDir)) safeRemoveChild(root, targetDir)
-    await renameWithRetry(stageDir, targetDir)
-    stageDir = ''
+    signal?.throwIfAborted()
+    let retired: string | undefined
+    if (existsSync(targetDir)) {
+      if (inUse(root, dirName)) throw new Error('内置引擎仍在使用，请关闭其他实例后重试修复。')
+      retired = join(root, `.stage-${dirName}-${randomUUID()}`)
+      await renameWithRetry(targetDir, retired)
+    }
+    try {
+      await renameWithRetry(stageDir, targetDir)
+      stageDir = ''
+    } catch (error) {
+      if (retired && !existsSync(targetDir)) await renameWithRetry(retired, targetDir)
+      throw error
+    }
+    if (retired) {
+      try { safeRemoveChild(root, retired) } catch { /* retry on a later extraction */ }
+    }
 
     onProgress?.({
       phase: 'verifying',

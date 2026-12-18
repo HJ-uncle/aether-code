@@ -86,6 +86,35 @@ test('session reset invalidates queued work and admits the next session', async 
   await expect(old).resolves.toBe(false)
 })
 
+test('canvas recovery waits for the viewport page to publish before reading gaps', async () => {
+  const scheduler = new DisplayHistoryReadScheduler()
+  const gate = deferred()
+  const pages: number[] = []
+  const viewport = scheduler.request(async current => {
+    await gate.promise
+    if (current()) pages.push(10)
+    return current()
+  }, true)
+  const recovery = scheduler.recover(async current => {
+    if (!pages.includes(10)) pages.push(10)
+    pages.push(0)
+    return current()
+  })
+  gate.resolve()
+  expect(await Promise.all([viewport, recovery])).toEqual([true, true])
+  expect(pages).toEqual([10, 0])
+})
+
+test('reset drops queued recovery and invalidates the active viewport', async () => {
+  const scheduler = new DisplayHistoryReadScheduler()
+  const gate = deferred()
+  const viewport = scheduler.request(async current => { await gate.promise; return current() }, true)
+  const recovery = scheduler.recover(async () => true)
+  scheduler.reset()
+  gate.resolve()
+  expect(await Promise.all([viewport, recovery])).toEqual([false, false])
+})
+
 test('explicit navigation wins over an active background read', async () => {
   const scheduler = new DisplayHistoryReadScheduler()
   const background = deferred()

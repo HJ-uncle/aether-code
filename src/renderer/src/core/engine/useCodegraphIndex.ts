@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { observeIndex } from './codegraph-activation'
 import { requestOrThrow } from './client'
 import { getEngineSource, getExpectedEngine, subscribeEngineSource } from './source'
 import { codegraphIndexState, EMPTY_CODEGRAPH_INDEX, type CodegraphIndexState, type CodegraphStatus } from './codegraph-index-state'
@@ -42,6 +43,7 @@ export function useCodegraphIndex({ sessionId, path, active, ready }: {
         const result = await requestOrThrow<CodegraphStatus>({ method: 'GET', path: '/codegraph/status',
           query: { sessionId, path }, expectedEngine })
         if (!current()) return
+        if (state.busy || result.indexing) observeIndex(source, path, sessionId, !!result.indexing)
         publish(codegraphIndexState(result))
         // Schedule after completion: slow requests never pile up. Hidden Work
         // popovers and inactive modes dispose this watcher without stopping jobs.
@@ -58,6 +60,7 @@ export function useCodegraphIndex({ sessionId, path, active, ready }: {
         const result = await requestOrThrow<{ started: boolean; alreadyRunning?: boolean; alreadyInitialized?: boolean }>({
           method: 'POST', path: '/codegraph/index', body: { sessionId, path }, expectedEngine
         })
+        observeIndex(source, path, sessionId, !!(result.started || result.alreadyRunning))
         if (!current()) return
         if (result.alreadyInitialized && !result.started) {
           publish({ ...EMPTY_CODEGRAPH_INDEX, known: true, initialized: true })

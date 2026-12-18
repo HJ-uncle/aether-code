@@ -135,7 +135,10 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       return selection.length ? { kind: 'override', ids: [...selection] } : { kind: 'none' }
     }
     const thinking = config.thinkingMode
-    if (thinking !== undefined && typeof thinking !== 'boolean' && !['low', 'medium', 'high'].includes(String(thinking))) fail('原任务的思考配置无效')
+    const normalizedThinkingEffort = typeof thinking === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/.test(thinking.trim())
+      ? thinking.trim()
+      : undefined
+    if (thinking !== undefined && typeof thinking !== 'boolean' && !normalizedThinkingEffort) fail('原任务的思考配置无效')
     const memory = config.memoryScope
     if (memory !== undefined && !['off', 'session', 'global'].includes(String(memory))) fail('原任务的记忆配置无效')
     const originalMedia = readMediaTurnOverrides(config.mediaTurnOverrides)
@@ -153,8 +156,11 @@ export class EngineQueueGateway implements QueueDispatchGateway {
       workspace: { kind: scope.source.mode === 'remote' ? 'remote-session' : root ? 'local-workspace' : 'local-scratch', identity: root || 'session:' + scope.taskId },
       agent: { primaryAgentId: context.root.agentId ?? null, collaborators: [] },
       resources: { skills: resource('skills'), mcpServers: resource('mcpServers'), knowledgeBases: resource('knowledgeBases'), toolkits: resource('toolkits') },
-      thinking: thinking === undefined ? { kind: 'inherit' } : thinking === false ? { kind: 'off' } : thinking === true ? { kind: 'on' }
-        : { kind: 'effort', effort: thinking as 'low' | 'medium' | 'high' },
+      thinking: thinking === undefined ? { kind: 'inherit' }
+        : thinking === false ? { kind: 'off' }
+        : thinking === true ? { kind: 'on' }
+        : normalizedThinkingEffort && ['none', 'disabled'].includes(normalizedThinkingEffort.toLowerCase()) ? { kind: 'off' }
+        : { kind: 'effort', effort: normalizedThinkingEffort! },
       memory: memory === undefined ? { kind: 'inherit' } : { kind: 'override', scope: memory as 'off' | 'session' | 'global', version: 'work-recovery-v1' },
       security: { policy: 'engine-session' }, attachments: [],
     }

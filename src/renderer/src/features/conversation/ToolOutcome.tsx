@@ -16,8 +16,8 @@ export function ToolOutcome({ tool, feedback = sessionToolFeedback(tool), includ
     const timer = window.setTimeout(() => setCopied(false), 1800)
     return () => window.clearTimeout(timer)
   }, [copied])
-  if (!feedback) return null
-  if (['empty-directory', 'deferred', 'not-executed'].includes(feedback.kind)) return <div className="work-tool-outcome" role="note">{feedback.detail}</div>
+  if (!feedback?.detail) return null
+  if (feedback.summaryOnly || ['empty-directory', 'deferred', 'not-executed'].includes(feedback.kind)) return <div className="work-tool-outcome" role="note">{feedback.detail}</div>
   const reason = toolFailureMessage(tool)
   const partial = feedback.kind === 'partial-success' ? partialBatchSummary(tool) : null
   const diagnostic = feedback.kind === 'denied' ? exportToolDiagnostics(tool) : [reason && reason !== feedback.detail && !tool.result.includes(reason) ? reason : '',

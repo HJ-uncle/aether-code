@@ -12,6 +12,7 @@ import { readWindowVisibility } from './window-visibility'
 import { updateTaskbarCompletionBadge } from './window-taskbar'
 import { registerOfficeRender } from './office-render'
 import { accountService, configureAccountService } from './account/service'
+import { assertUpdateAdmission, observeRuntimeChanges } from './updates/admission'
 import { registerSessionNextTurnQueue } from './session-next-turn-ipc'
 import { disconnectBrowserClients } from './browser-ipc'
 import type { AccountProfileInput } from '../shared/account'
@@ -105,6 +106,7 @@ const resultThumbnailRequests = new ResultThumbnailRequests()
 const workspaceThumbnailRequests = new ResultThumbnailRequests('工作区缩略图')
 let runtimeImportBusy = false
 let runtimeActivationBusy = false
+observeRuntimeChanges(() => runtimeImportBusy || runtimeActivationBusy)
 
 function cleanupStreamSenderDestroyHandler(senderId: number): void {
   if ([...activeStreams.values()].some(owner => owner.sender.id === senderId)) return
@@ -134,6 +136,7 @@ function ensureStreamSenderDestroyHandler(sender: WebContents): void {
 }
 
 function ensureNotActivatingRuntime(): void {
+  assertUpdateAdmission()
   if (runtimeActivationBusy || runtimeImportBusy) throw new Error('正在处理本地引擎，请稍后再试')
 }
 
@@ -159,6 +162,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     target: () => engineHost.accountTarget(),
     changed: state => broadcast(IPC.event.accountChanged, state),
     beforeIdentityChange: async () => {
+      assertUpdateAdmission()
       cancelPendingEngineConnection()
       abortAllStreams()
       const [terminalFailures, browserFailures] = await Promise.all([
@@ -347,6 +351,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   // archive extraction against arbitrary filesystem locations through this IPC.
   ipcMain.handle(IPC.invoke.engineImportLocalRuntime, async (event) => {
     assertTrustedRenderer(event, '本地引擎导入')
+    assertUpdateAdmission()
     assertEngineConnectionAvailable()
     if (runtimeImportBusy || runtimeActivationBusy) throw new Error('正在处理本地引擎，请稍后再试')
     if (!canImportLocalRuntime()) throw new Error('此客户端无法导入本机引擎包，请使用完整的 Windows x64 客户端，或连接其他引擎。')
@@ -374,6 +379,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
 
   ipcMain.handle(IPC.invoke.engineActivateLocalRuntime, async (event, id: unknown) => {
     assertTrustedRenderer(event, '本地引擎切换')
+    assertUpdateAdmission()
     assertEngineConnectionAvailable()
     if (runtimeImportBusy || runtimeActivationBusy) throw new Error('正在处理本地引擎，请稍后再试')
     if (id !== null && typeof id !== 'string') throw new Error('无效的本地引擎标识')

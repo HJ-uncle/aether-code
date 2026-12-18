@@ -1,4 +1,11 @@
-import { codexConfigTable as table, readActiveCodexConfig } from '../../../../shared/codex-model-catalog'
+import {
+  codexConfigTable as table,
+  isCodexThinkingEffort,
+  normalizeCodexReasoningEffort,
+  readActiveCodexConfig,
+  type CodexReasoningEffort
+} from '../../../../shared/codex-model-catalog'
+import { isDisableReasoningEffort } from '../../../../shared/reasoning-effort'
 
 interface ActiveCodexGateway {
   providerId: string
@@ -6,6 +13,8 @@ interface ActiveCodexGateway {
   model?: string
   usesResponses: boolean
   catalogReference?: string
+  reasoningEffort?: CodexReasoningEffort
+  reasoningPreference?: 'on' | 'off'
   baseUrl: string
   apiKey: string
   headers: Record<string, string>
@@ -21,6 +30,12 @@ export function readActiveCodexGateway(source: string): ActiveCodexGateway {
   const { config, active, catalogReference } = readActiveCodexConfig(source)
   const configuredModel = active?.model ?? config.model
   const model = configuredModel === undefined ? undefined : requiredString(configuredModel, 'model').trim()
+  const configuredEffort = active?.model_reasoning_effort ?? config.model_reasoning_effort
+  const rawEffort = typeof configuredEffort === 'string' ? configuredEffort.trim() : ''
+  const reasoningPreference = rawEffort
+    ? (isDisableReasoningEffort(rawEffort) ? 'off' : isCodexThinkingEffort(rawEffort) ? 'on' : undefined)
+    : undefined
+  const reasoningEffort = normalizeCodexReasoningEffort(configuredEffort)
   const providerId = requiredString(active?.model_provider ?? config.model_provider, 'model_provider')
   const provider = table(table(active?.model_providers ?? config.model_providers)?.[providerId])
   if (!provider) throw new Error('找不到所选 model_provider 对应的自定义网关，请检查 model_providers 配置。')
@@ -36,7 +51,10 @@ export function readActiveCodexGateway(source: string): ActiveCodexGateway {
   const headers = provider.http_headers === undefined ? {} : table(provider.http_headers)
   if (!headers) throw new Error('所选网关的 http_headers 必须是 TOML 表。')
   return {
-    providerId, model, catalogReference, usesResponses: provider.wire_api === 'responses', name: requiredString(provider.name, 'name'), baseUrl: requiredString(provider.base_url, 'base_url'),
+    providerId, model, catalogReference,
+    ...(reasoningEffort ? { reasoningEffort } : {}),
+    ...(reasoningPreference ? { reasoningPreference } : {}),
+    usesResponses: provider.wire_api === 'responses', name: requiredString(provider.name, 'name'), baseUrl: requiredString(provider.base_url, 'base_url'),
     apiKey: requiredString(provider.experimental_bearer_token, 'experimental_bearer_token'),
     headers: Object.fromEntries(Object.entries(headers).map(([key, value]) => [key, requiredString(value, 'http_headers 请求头值')]))
   }

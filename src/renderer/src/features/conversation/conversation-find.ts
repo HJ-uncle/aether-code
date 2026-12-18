@@ -260,6 +260,7 @@ export interface DomTextMatch {
 }
 
 const EXCLUDED_DOM_SELECTOR = [
+  '[data-message-id]',
   '.work-message__actions',
   '.work-message__user-controls',
   '.work-message__reply-actions',
@@ -315,6 +316,8 @@ function collectMessageContentRoots(messageElement: HTMLElement): HTMLElement[] 
       '.message__bubble, .work-message__answer, .work-message__body, .work-message__peer-body, .work-message__process-note'
     )
   ).filter(node => {
+    // 补充和协作消息嵌套在回复内，但有各自独立的命中序号。
+    if (node.closest('[data-message-id]') !== messageElement && messageElement.hasAttribute('data-message-id')) return false
     // 若过程面板已收起（父级被 hidden / closing），跳过其中隐藏文本。
     const processContainer = node.closest<HTMLElement>('.work-message__process')
     if (processContainer && (processContainer.hidden || processContainer.dataset.motionState === 'closing')) {
@@ -482,11 +485,26 @@ export function applyConversationHighlights(
 }
 
 /**
- * 将精确命中的词级 Range 滚动到对话容器中部偏上位置，避开顶部悬浮查找胶囊。
+ * Markdown 源码命中不一定对应可见文本（例如链接地址）。此时定位到消息本身，
+ * 不伪造词级高亮，也不能跳过过程内的滚动区域。
  */
-export function scrollHighlightRangeIntoView(container: HTMLElement, range: Range): boolean {
-  const rect = range.getBoundingClientRect()
-  if (rect.width === 0 && rect.height === 0) return false
+export function scrollFindTargetIntoView(container: HTMLElement, message: HTMLElement, range?: Range): boolean {
+  let target: Range | HTMLElement = range ?? message
+  let rect = target.getBoundingClientRect()
+  if (range && !rect.width && !rect.height) {
+    target = message
+    rect = message.getBoundingClientRect()
+  }
+  if (!rect.width && !rect.height) return false
+  const element = target instanceof Range ? target.startContainer.parentElement : target
+  // 先暂停过程跟随与位置恢复，从内向外定位，再用更新后的坐标滚动会话。
+  for (let viewport = element?.closest<HTMLElement>('[data-process-scroll]');
+    viewport && container.contains(viewport);
+    viewport = viewport.parentElement?.closest<HTMLElement>('[data-process-scroll]')) {
+    viewport.dispatchEvent(new Event('work-process-inspect'))
+    viewport.scrollTop += rect.top - viewport.getBoundingClientRect().top - viewport.clientHeight * 0.28
+    rect = target.getBoundingClientRect()
+  }
   const containerRect = container.getBoundingClientRect()
   const offset = Math.max(56, Math.min(container.clientHeight * 0.28, 160))
   const targetTop = container.scrollTop + rect.top - containerRect.top - offset

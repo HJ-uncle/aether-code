@@ -145,9 +145,9 @@ author: team-release
 <h2 id="progressive-loading">渐进式加载与安全边界</h2>
 <p>为避免把大量 <code>SKILL.md</code> 全文一次性注入系统提示词导致上下文膨胀，Aether 在运行时采用三步<strong>渐进式加载</strong>机制：</p>
 <ol>
-  <li><strong>默认只暴露摘要清单</strong>：会话启动时，模型仅看到已启用技能的名称与简要说明列表，几乎不占用额外上下文预算。</li>
-  <li><strong>命中后按需读取正文</strong>：当任务与某项技能匹配或用户通过 <code>/</code> 显式挂载时，模型调用 <code>get_skill</code> 读取完整 <code>SKILL.md</code> 执行规范。</li>
-  <li><strong>必要时执行随附脚本</strong>：若规范要求运行确定性检查或格式转换脚本，模型再通过 <code>run_skill_script</code> 调用技能目录下的脚本文件。</li>
+  <li><strong>默认只提供摘要清单</strong>：模型先看到当前可用技能的 <code>name</code> 和简要说明，不加载全部正文。说明中的连续空白会合并为一个空格，建议用简短的单行文字写明适用场景。</li>
+  <li><strong>命中后按需读取正文</strong>：任务匹配时，模型按清单中的 <code>name</code> 原样读取对应的 <code>SKILL.md</code>。不确定名称时，先查 <code>list_skills</code>。例如，若清单列出 <code>design</code>，则调用 <code>get_skill({"name":"design"})</code>。名称不匹配时不会自动改用相似技能。</li>
+  <li><strong>必要时执行随附脚本</strong>：模型先阅读技能说明，再按说明使用现有工具。只有技能提供了脚本且明确要求运行时，才调用 <code>run_skill_script</code>。</li>
 </ol>
 
 <div class="callout callout--pitfall">

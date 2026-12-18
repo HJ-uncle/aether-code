@@ -113,7 +113,7 @@ export function SubagentTranscript({ source, parentSessionId, childSessionId, ru
       const previous = memory.window
       const next = await loadFullSessionSubagentTranscript({ source, parentSessionId, childSessionId, runId, subagentProtocol }, input => request({ ...input, expectedEngine }), current)
       if (!current()) return
-      const messages = reuseSessionSubagentMessages(next.rows, memory.rows, memory.messages)
+      const messages = reuseSessionSubagentMessages(next.rows, memory.rows, memory.messages, childSessionId)
       for (const row of next.rows) {
         if (row.role !== 'user') continue
         const clientMessageId = typeof row.clientMessageId === 'string' && row.clientMessageId

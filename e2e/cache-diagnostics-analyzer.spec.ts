@@ -17,6 +17,17 @@ async function loadAnalyzer() {
   }
 }
 
+test('逐次成本区分估算、缓存和中断，不将缺失当作零', async () => {
+  const { analyzeCacheDiagnosticsRecords, formatReport } = await loadAnalyzer()
+  const report = analyzeCacheDiagnosticsRecords([
+    { ...makeRecord(), outcome: 'succeeded', usage: { normalized: { promptTokens: 100, completionTokens: 5, cacheHitTokens: 80 } } },
+    { ...makeRecord(), outcome: 'failed', usage: { estimatedInputTokens: 99 } }
+  ])
+  expect(report.timeline[0]).toMatchObject({ totalTokens: 105, nonHitInputTokens: 20, usageIncomplete: false })
+  expect(report.timeline[1]).toMatchObject({ totalTokens: null, nonHitInputTokens: null, usageIncomplete: true })
+  expect(formatReport(report, { details: true })).toContain('estimateIn=99')
+})
+
 function makeRecord(overrides: Record<string, unknown> = {}) {
   return {
     schemaVersion: 1,

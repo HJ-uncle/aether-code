@@ -105,6 +105,8 @@
 }
 
 .usage-detail__row--interactive .usage-detail__tokens {
+  /* 固定数值列宽：各行宽度不一会把后面的百分比胶囊挤得参差不齐。 */
+  min-width: 56px;
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
   font-size: 11px;

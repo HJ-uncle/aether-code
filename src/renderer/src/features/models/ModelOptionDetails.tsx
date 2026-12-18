@@ -1,5 +1,6 @@
 import type { JSX } from 'react'
 import { audioModelRole, isAudioModel, isImageModel, isVideoModel, type AudioMediaConfig, type VideoMediaConfig, type VideoOperation } from '@shared/model-kind'
+import { formatReasoningEffortLabel, isDisableReasoningEffort } from '@shared/reasoning-effort'
 import { PROVIDERS, type EngineModel } from '@renderer/core/engine/models'
 import './model-picker.css'
 
@@ -86,7 +87,15 @@ export function ModelDetails({ model, direct = false }: { model: EngineModel; di
     facts.push(['默认温度', String(capabilities.defaultTemperature)])
   }
   if (capabilities.defaultReasoningEffort) {
-    facts.push(['默认思考强度', { low: '低', medium: '中', high: '高' }[capabilities.defaultReasoningEffort]])
+    facts.push([
+      '默认思考强度',
+      isDisableReasoningEffort(capabilities.defaultReasoningEffort)
+        ? '关闭'
+        : formatReasoningEffortLabel(capabilities.defaultReasoningEffort)
+    ])
+  }
+  if (capabilities.supportedReasoningEfforts?.length) {
+    facts.push(['可选思考档位', capabilities.supportedReasoningEfforts.join(' / ')])
   }
   if (model.apiFormat) facts.push(['接口格式', { auto: '自动识别', openai: 'OpenAI 兼容', anthropic: 'Anthropic', 'openai-responses': 'OpenAI Responses', google: 'Google / Gemini' }[model.apiFormat]])
   if (model.version?.trim()) facts.push(['版本', model.version.trim()])

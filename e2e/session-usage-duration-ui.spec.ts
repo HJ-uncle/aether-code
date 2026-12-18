@@ -275,14 +275,35 @@ async function setUsageVisibility(visible: boolean): Promise<void> {
 async function expectPercentages(): Promise<void> {
   await expect(popover().locator('.usage-popover__total-value')).toHaveText('22k')
   await expect(popover().locator('.usage-popover__total-value')).toHaveAttribute('title', '22,000 tokens')
-  for (const [label, percentage] of [
-    ['累计输入 Prompt', '95.5%'], ['缓存命中', '60%'], ['输出 Completion', '4.5%']
+  for (const [label, tokens, percentage] of [
+    ['累计输入 Prompt', '21k', '95.5%'], ['缓存命中', '12.6k', '60%'], ['缓存未命中', '8.4k', '40%'], ['输出 Completion', '1k', '4.5%']
   ]) {
     await expect(detailRow(label)).toHaveAttribute('tabindex', '0')
+    await expect(detailRow(label).locator('.usage-detail__tokens')).toHaveText(tokens)
     await expect(detailRow(label).locator('.usage-detail__value')).toHaveText(percentage)
   }
+  const alignment = await popover().evaluate(container => {
+    const rows = Array.from(container.querySelectorAll<HTMLElement>('.usage-detail__row--interactive'))
+    return rows.map(row => {
+      const tokensEl = row.querySelector<HTMLElement>('.usage-detail__tokens')
+      const pctEl = row.querySelector<HTMLElement>('.usage-detail__value')
+      const tokensRect = tokensEl?.getBoundingClientRect()
+      const pctRect = pctEl?.getBoundingClientRect()
+      return {
+        tokensRight: tokensRect ? Math.round(tokensRect.right) : -1,
+        pctLeft: pctRect ? Math.round(pctRect.left) : -1,
+        pctRight: pctRect ? Math.round(pctRect.right) : -1
+      }
+    })
+  })
+  expect(alignment.length).toBeGreaterThanOrEqual(4)
+  for (const item of alignment) {
+    expect(Math.abs(item.tokensRight - alignment[0].tokensRight)).toBeLessThanOrEqual(1)
+    expect(Math.abs(item.pctLeft - alignment[0].pctLeft)).toBeLessThanOrEqual(1)
+    expect(Math.abs(item.pctRight - alignment[0].pctRight)).toBeLessThanOrEqual(1)
+  }
   for (const hiddenLabel of [
-    '系统提示词', '对话历史', '工具结果', '内置工具说明', 'MCP 工具说明', '技能 Prompt', '知识库 RAG', '缓存未命中', '其中推理'
+    '系统提示词', '对话历史', '工具结果', '内置工具说明', 'MCP 工具说明', '技能 Prompt', '知识库 RAG', '其中推理'
   ]) {
     await expect(detailRow(hiddenLabel)).toHaveCount(0)
   }

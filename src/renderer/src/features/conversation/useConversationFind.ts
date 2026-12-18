@@ -21,7 +21,7 @@ import {
   detectFindShortcutContext,
   mergeRemoteSessionFindMatches,
   pickBestOccurrenceIndexForSnippet,
-  scrollHighlightRangeIntoView,
+  scrollFindTargetIntoView,
   shouldHandleConversationFindShortcut,
   type ConversationFindDisplayTurn,
   type ConversationFindMatchEntry
@@ -72,6 +72,7 @@ export interface ConversationFindController {
   caseMode: ConversationSearchCaseMode
   composing: boolean
   currentMessageId?: string
+  revealRevision: number
   totalMatches: number
   currentIndex: number
   truncated: boolean
@@ -408,14 +409,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
       const pickedIndex = pending.occurrenceIndex < domMatches.length
         ? pending.occurrenceIndex
         : pickBestOccurrenceIndexForSnippet(domMatches, pending.snippetText)
-      const targetRange = domMatches[pickedIndex]?.range ?? domMatches[0]?.range ?? null
-      const scrolled = targetRange ? scrollHighlightRangeIntoView(container, targetRange) : false
-      if (!scrolled) {
-        const nodeRect = node.getBoundingClientRect()
-        const containerRect = container.getBoundingClientRect()
-        const offset = Math.max(56, Math.min(container.clientHeight * 0.28, 160))
-        container.scrollTop = Math.max(0, container.scrollTop + nodeRect.top - containerRect.top - offset)
-      }
+      scrollFindTargetIntoView(container, node, domMatches[pickedIndex]?.range)
       onRememberAnchor(pending.messageId, messages[0]?.id === pending.messageId)
       onMeasureScroll()
       pendingFocusRef.current = null
@@ -616,10 +610,13 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
     if (!container || !targetNode) return false
 
     const domMatches = collectMessageDomMatches(targetNode, normalized.query, normalized.matchMode, normalized.caseMode)
-    if (!domMatches.length) return false
+    if (!domMatches.length) {
+      clearConversationHighlights()
+      return scrollFindTargetIntoView(container, targetNode)
+    }
     const bestIndex = pickBestOccurrenceIndexForSnippet(domMatches, normalized.snippetText)
     const targetRange = domMatches[bestIndex]?.range ?? domMatches[0].range
-    const scrolled = scrollHighlightRangeIntoView(container, targetRange)
+    const scrolled = scrollFindTargetIntoView(container, targetNode, targetRange)
     applyConversationHighlights(domMatches.map(item => item.range), targetRange, { fading: false })
     return scrolled
   }, [scrollRef])
@@ -638,6 +635,7 @@ export function useConversationFind(options: UseConversationFindOptions): Conver
     composing,
     totalMatches,
     currentMessageId: currentMatch?.messageId,
+    revealRevision: windowRevealTick,
     currentIndex,
     truncated,
     remoteScanning: hasUnloadedHistory && remoteSearch.status === 'scanning',

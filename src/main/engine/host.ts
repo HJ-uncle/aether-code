@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { assertUpdateAdmission } from '../updates/admission'
 import { leaseAdminWindow } from './admin-lease'
 import { parseSseBlock } from './sse'
 import type { EngineSnapshot, StreamEvent } from '../../shared/ipc'
@@ -35,7 +36,7 @@ import { waitUntilReady } from './sdk/readiness-probe'
 import { isHealthProbeCurrent } from './health-probe'
 import { engineDataFile, requireLocalRuntime, runtimeEnvironment } from './runtime'
 import { getActiveRuntimeId } from './local-runtime-store'
-import { ensureBundledEngineReady, needsBundledEngineExtraction } from './bundled-archive'
+import { ensureBundledEngineReady, needsBundledEngineExtraction, pinBundledRuntime } from './bundled-archive'
 import {
   assertEngineHealth,
   engineIdentityOf,
@@ -154,6 +155,10 @@ export class EngineHost extends EventEmitter {
     return this.snapshot.phase === 'ready' ? this.snapshot.baseUrl : ''
   }
   /** Bound to this child and epoch; account-based sessions must never acquire the local owner role. */
+  ownedUpdateChild() {
+    if (this.starting || this.stopping || !this.ownedAdminAccess()?.token()) return undefined
+    return this.handle?.process
+  }
   ownedAdminAccess() {
     const state = this.snapshot, handle = this.handle, epoch = this.transportController
     if (!handle?.pid || !this.instanceToken || state.phase !== 'ready' || state.mode !== 'embedded' || state.adopted) return undefined
@@ -260,6 +265,7 @@ export class EngineHost extends EventEmitter {
   /** A candidate was checked without touching the live connection. Only a committed
    * preference change may retire it and adopt this main-process-only proof. */
   async startVerifiedRemote(proof: RemoteConnectionProof, root: string, signal?: AbortSignal): Promise<EngineSnapshot> {
+    assertUpdateAdmission()
     signal?.throwIfAborted()
     // Only abort an in-flight start here; any pending or failed this.stopping is
     // awaited and recovered by this.start() once owned processes confirm closure.
@@ -283,6 +289,7 @@ export class EngineHost extends EventEmitter {
       }
     }
     owner?.throwIfAborted()
+    assertUpdateAdmission()
     if (this.starting) return this.starting
     const normalizedRemote = mode === 'remote' && remoteBaseUrl.trim() ? remoteAuthTarget(remoteBaseUrl) : ''
     const configuredRoot = mode === 'remote' ? validateRemoteWorkspaceRoot(remoteWorkspaceRoot) : ''
@@ -433,6 +440,16 @@ export class EngineHost extends EventEmitter {
         this.patch({ phase: 'starting', installProgress: null })
       }
     }
+    const pin = app.isPackaged && !getActiveRuntimeId(app.getPath('userData'))
+      ? pinBundledRuntime(process.resourcesPath, `${process.platform}-${process.arch}`) : null
+    try {
+      await this.launchEmbedded(generation, signal, pin)
+    } finally {
+      pin?.release()
+    }
+  }
+
+  private async launchEmbedded(generation: number, signal: AbortSignal, pin: ReturnType<typeof pinBundledRuntime>): Promise<void> {
     const runtime = requireLocalRuntime()
     this.patch({
       entryPath: runtime.entryPath,
@@ -499,6 +516,7 @@ export class EngineHost extends EventEmitter {
       })
       this.handle = handle
       this.ownedProcesses.register(handle, generation)
+      pin?.bind(handle.pid, handle.lifecycle.closed)
       void handle.lifecycle.closed.then((receipt) => {
         if (this.handle === handle) this.handle = null
         // Records with a failed stop remain available until a later explicit

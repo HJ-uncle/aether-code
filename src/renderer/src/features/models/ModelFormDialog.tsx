@@ -1,5 +1,6 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
+import { formatReasoningEffortLabel, parseReasoningEffortListInput } from '@shared/reasoning-effort'
 import {
   PROVIDERS,
   detectCapabilities,
@@ -1343,21 +1344,42 @@ function ChatCapabilitiesGroup({
       </SettingsRow>
       <SettingsRow
         label="默认思考强度"
-        description="仅在模型支持且开启思考、本轮未手动切换档位时生效。"
+        description="留空表示自动；可点击预设或手填自定义档位（如 minimal、xhigh）。"
       >
-        <div role="group" aria-label="默认思考强度">
-          <Segmented<'' | 'low' | 'medium' | 'high'>
-            disabled={saving}
-            options={[
-              { value: '', label: '自动' },
-              { value: 'low', label: '低' },
-              { value: 'medium', label: '中' },
-              { value: 'high', label: '高' }
-            ]}
-            value={form.defaultReasoningEffort}
-            onChange={(defaultReasoningEffort) => onPatch({ defaultReasoningEffort })}
-          />
-        </div>
+        <PresetTextInput
+          ariaLabel="默认思考强度"
+          value={form.defaultReasoningEffort}
+          placeholder="留空表示自动，支持手填如 xhigh"
+          disabled={saving}
+          presets={[
+            { value: 'minimal', label: '极简 (minimal)' },
+            { value: 'low', label: '低 (low)' },
+            { value: 'medium', label: '中 (medium)' },
+            { value: 'high', label: '高 (high)' },
+            { value: 'xhigh', label: '超高 (xhigh)' },
+            ...parseReasoningEffortListInput(form.supportedReasoningEfforts).efforts.map((effort) => {
+              const friendly = formatReasoningEffortLabel(effort)
+              return { value: effort, label: friendly === effort ? effort : `${friendly} (${effort})` }
+            })
+          ]}
+          onChange={(defaultReasoningEffort) => onPatch({ defaultReasoningEffort })}
+          onSubmit={onSubmit}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="可选思考档位"
+        description="选填。用逗号或空格分隔该模型支持的档位列表（如 minimal, low, medium, high, xhigh），用于对话思考菜单展示。"
+      >
+        <input
+          className="field__input sg__input sg__input--wide"
+          aria-label="可选思考档位"
+          disabled={saving}
+          value={form.supportedReasoningEfforts}
+          placeholder="例如 minimal, low, medium, high, xhigh"
+          spellCheck={false}
+          onChange={(event) => onPatch({ supportedReasoningEfforts: event.target.value })}
+          onKeyDown={onSubmit}
+        />
       </SettingsRow>
       <SettingsRow
         label="附加请求参数（JSON）"

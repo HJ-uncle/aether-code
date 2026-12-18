@@ -6,6 +6,7 @@ import { getRevertOutcome, revertStatusLabel, subscribeReverts } from '@renderer
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
+import { sessionFileIsNew } from '../../artifacts/file-change-presentation'
 import { openFileFromChat } from './open-file'
 import type { ChatFileContext } from './chat-link'
 import { useCollapseMemory } from './useCollapseMemory'
@@ -62,8 +63,7 @@ export function FileChangeCard({
   const outcome = useSyncExternalStore(subscribeReverts, () => getRevertOutcome(change.id))
   const rollbackLabel = outcome ? revertStatusLabel[outcome.status] : change.status === 'reverted' ? '已撤回' : null
 
-  const isNew = change.kind === 'write' && (change.isNew ?? (!change.truncated && change.oldContent === null &&
-    (!change.oldHash || change.oldHash === 'missing')))
+  const isNew = sessionFileIsNew(change)
   const rows = useMemo(() => {
     if (change.truncated) return null
     if (change.kind === 'delete') return typeof change.oldContent === 'string' ? diffForDeletedFile(change.oldContent) : null

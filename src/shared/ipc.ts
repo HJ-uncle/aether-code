@@ -551,13 +551,11 @@ export interface AppSettings {
    * 思考档位偏好（会话无关，跨会话沿用）。
    *
    * 档位映射到引擎 thinkingMode：
+   *  - 'auto' → 不传：遵循所选模型的默认思考档位（默认）
    *  - 'off'  → false：强制关闭思考
-   *  - 'low'  → 'low'：低推理强度（默认档）
-   *  - 'high' → 不传：交给引擎按模型能力判断
-   *  - 'max'  → 'high'：强制开启并指定高 effort
-   * 引擎侧已支持 thinkingMode 接收 'low' | 'medium' | 'high' 档位字符串。
+   *  - 其它合法档位字符串（如 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' 或自定义值）→ 原样下发给引擎
    */
-  thinkingMode: 'off' | 'low' | 'high' | 'max'
+  thinkingMode: 'auto' | 'off' | (string & {})
   /** 上次打开的工作区文件夹（空表示未打开） */
   lastFolder: string
   /** 界面明暗外观 */
@@ -627,7 +625,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   audioTtsDelegates: {},
   audioTranscriptionDelegates: {},
   audioMusicDelegates: {},
-  thinkingMode: 'low',
+  thinkingMode: 'auto',
   lastFolder: '',
   appearance: 'system',
   accent: 'blue',
@@ -901,6 +899,7 @@ export interface ChatSsePayload {
  * 老内容/新内容用于渲染 git 风格 diff；内容过大或二进制时两者为 null（truncated=true）。
  */
 export interface EngineFileChange {
+  deferredContent?: boolean
   producerChildSessionId?: string
   producerRunId?: string
   sessionId?: string

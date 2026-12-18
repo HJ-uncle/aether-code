@@ -37,4 +37,7 @@ export function registerSessionNextTurnQueue(): void {
     }
   })
 }
+export async function inspectQueueIdle(): Promise<() => boolean> {
+  return owner ? owner.inspectIdle() : () => false
+}
 export async function closeSessionNextTurnQueue(): Promise<void> { await owner?.close() }

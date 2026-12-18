@@ -7,6 +7,7 @@ import {
 import { EngineSettingsView } from './EngineSettingsView'
 import { connectionEditor } from './engine-connection-editor'
 import { AccountSettingsView } from '../account/AccountSettingsView'
+import { UpdateSettingsView } from './UpdateSettingsView'
 import { AppearanceSettingsView } from './AppearanceSettingsView'
 import { CodeGraphSettingsView } from './CodeGraphSettingsView'
 import { FilesExcludeSettingsView } from './FilesExcludeSettingsView'
@@ -60,7 +61,7 @@ interface Section {
   icon: IconName
   group: '基础' | '文本编辑器' | '工作区' | '功能' | '高级'
   description: string
-  component: () => JSX.Element
+  component: (props: { controller: SessionController }) => JSX.Element
 }
 
 const SECTIONS: Section[] = [
@@ -87,6 +88,14 @@ const SECTIONS: Section[] = [
     group: '基础',
     description: '调整主题、强调色和界面的整体表现。',
     component: AppearanceSettingsView
+  },
+  {
+    id: 'updates',
+    label: '应用更新',
+    icon: 'cloud-download-outline',
+    group: '基础',
+    description: '查看桌面端版本，管理更新方式。',
+    component: UpdateSettingsView
   },
   {
     id: 'editor',
@@ -354,7 +363,7 @@ export function AppSettingsView({ controller }: { controller: SessionController 
           <h1 className="app-settings__title">{visibleSection.label}</h1>
           <p className="app-settings__subtitle">{visibleSection.description}</p>
         </header>
-        {selectedSectionId === 'models' ? <ModelsSettingsView controller={controller} /> : <SectionBody />}
+        <SectionBody controller={controller} />
       </main>
     </div>
   )

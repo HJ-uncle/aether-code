@@ -82,6 +82,11 @@ function knownReason(raw: string, state: Record<string, unknown> | undefined, or
       return '当前模型服务容量不足，请稍后重试或切换其他模型。'
     }
   }
+  if ((!state || (status === 'failed' && (!state.stopReason || state.stopReason === 'provider_error') &&
+    (!state.errorCode || state.errorCode === 'PROVIDER_ERROR'))) &&
+    /\bazureai_error_chunk\s+code\s*:\s*server_error\b/i.test(original || raw)) {
+    return '模型服务暂时出错，本次执行未完成。请先核对已有结果，稍后继续。'
+  }
   // HTTP/SSE envelopes are provider diagnostics, not a user-facing answer.
   // A successful or pending structured state must not be reclassified from a
   // quoted transport error in its text; known structured reasons take priority.

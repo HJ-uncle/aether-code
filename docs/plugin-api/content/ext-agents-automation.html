@@ -46,6 +46,7 @@
 <p><strong>Aether Work / Aether Code 切换与权限</strong>：可在任务顶栏直接切换「Aether Work / Aether Code」，也可从输入框「管理与选择 Agent」或左侧「Agent → 系统」选择。新会话默认使用 Aether Work；已开始的会话在空闲时也可随时切换 Agent，并于下一轮请求生效（当前轮正在运行时暂不可切换）。</p>
 <ul>
   <li><strong>开发角色</strong>：选择 Aether Code 后使用 Aether 开发角色，不套用 Aether Work 的身份。只问原因、方案或要求审查时按分析请求处理；明确要求实施后，才在授权范围内修改。</li>
+  <li><strong>限定修改范围</strong>：例如“只分析保存失败的原因”不会要求改文件；改为“修复保存失败并验证”后，若自动保存与手动保存共用出错逻辑，证据充分、风险可控且授权允许时，可一起修复并验证。无关改动不在范围内，超出授权或未确认的不可逆操作仍需先确认。</li>
   <li><strong>按影响范围排查</strong>：局部改动定点核查；跨模块改动核对调用方和失败路径；涉及权限、数据或恢复时也检查限制与回退方式。交付时区分验证通过、失败和未运行。</li>
   <li>沿用当前任务模型、工具档位、工作区及安全模式；能否写入或运行命令取决于当前工具和权限。不自动关联技能、MCP 或知识库。</li>
   <li><strong>管理工具包按需选择</strong>：在 <code>general</code> 档位可与 Aether Work 一样通过 <code>@</code> 选择获准使用的内置管理工具包；只加载本轮选中的包，省略选择时沿用本会话已有选择，清空后不再加载。<code>code</code> 档位不提供这些管理工具包。</li>
@@ -107,7 +108,7 @@
     <tr>
       <td><code>reasoningEffort</code></td>
       <td>string</td>
-      <td>推理思考强度，取值 <code>low</code> | <code>medium</code> | <code>high</code>，视所选模型能力而定（仅 JSON 模板支持）</td>
+      <td>推理强度，如 <code>medium</code>、<code>xhigh</code>。支持<a href="models-runtime.html#thinking-mode">自定义档位</a>，有效值优先于子代理默认强度；实际效果取决于模型（仅 JSON 模板支持）</td>
     </tr>
     <tr>
       <td><code>temperature</code></td>
@@ -182,9 +183,9 @@
   <li><strong>等待或取消</strong>：<code>subagent_wait</code> 和 <code>subagent_cancel</code> 可使用启动时返回的单个 <code>runId</code>、1–8 个不同的 <code>runIds</code> 或 <code>all: true</code>，三选一。取消全部只影响当前父任务中仍在运行的子代理。</li>
   <li><strong>确认状态与结果</strong>：<code>completed</code> 不等于成功，须按各项的 <code>status</code> 判断。等待超时不会取消任务；取消返回 <code>pending</code> 时不能视为已停止。回执引用父会话中已有的结果消息；没有消息引用时，可用 <code>subagent_read_result</code> 分页查看有权读取的结果。</li>
   <li><strong>发送或继续</strong>：用 <code>subagent_send</code> 向正在运行的协作对象发送消息。指定目标时，运行 ID 和参与者 ID 只能选一个；子代理省略目标时，消息发给主代理。目标已结束时，改用 <code>subagent_followup</code> 继续。</li>
-  <li><strong>排队不等于已读</strong>：<code>queued</code> 只表示消息进入接收方本轮的内存队列，重启后不会恢复。重试同一条消息时，在同一目标轮次沿用 <code>requestKey</code> 不会重复入队。回执中的 <code>recipientParticipantId</code> 和 <code>runId</code> 标明实际接收者与轮次。</li>
+  <li><strong>排队不等于已读</strong>：<code>queued</code> 表示接收方已接纳消息。继续原任务时可恢复已保存的待处理消息；若只使用内存队列，重启后不会恢复。重试同一条消息时，在同一目标轮次沿用 <code>requestKey</code> 不会重复入队。回执中的 <code>recipientParticipantId</code> 和 <code>runId</code> 标明实际接收者与轮次。</li>
   <li><strong>查看协作成员和待处理消息</strong>：<code>subagent_participants</code> 分页列出子会话及各自最新的运行状态，每页另列主代理；<code>subagent_inbox</code> 只列出自己当前尚未处理的队列条目，不含正文，也不支持续页。参见<a href="platform.html#agents-file-reading">协作工具的查询示例</a>。</li>
-  <li><strong>协作消息与汇报</strong>：在提供这些工具的协作中，模型可用 <code>subagent_message</code> 发送父子消息或继续任务；子代理可用 <code>report_to_parent</code> 汇报进度、提出问题或说明准备收尾。</li>
+  <li><strong>协作消息与汇报</strong>：在提供这些工具的协作中，模型可用 <code>subagent_message</code> 发送父子消息或继续任务；子代理可用 <code>report_to_parent</code> 汇报进度、提出问题或说明准备收尾。普通进度或收尾汇报不会中断主代理的操作，也不等于子任务成功。例如，收到“测试已启动”后，仍要等运行结果才能确认测试是否通过。</li>
 </ul>
 
 <div class="callout callout--pitfall">
@@ -248,7 +249,7 @@
     </ul>
   </li>
   <li><strong>「Agent」</strong>：选择「引擎默认 Agent」或界面自定义 Agent（仅当运行目标为新建独立聊天或新建项目聊天时显示，选择「复用已有聊天」时自动隐藏；不含 3 类内置子代理角色）。表单<strong>无独立模型选择字段</strong>，执行模型由所选 Agent 或引擎默认模型决定。</li>
-  <li><strong>「高级选项」</strong>（展开后可见）：配置<strong>「通知」</strong>（每次运行通知 <code>all_runs</code> 或静默 <code>silent</code>）、<strong>「思考档位」</strong>（支持「自动 / Off / Low / Medium / High」，无 <code>Max</code>；详见 <a href="models-runtime.html">思考模式、上下文压缩与排障</a>）、<strong>「单次最长运行时间」</strong>、<strong>「工作工具」</strong>（<code>general</code> 或 <code>code</code>）与<strong>「说明」</strong>。</li>
+  <li><strong>「高级选项」</strong>（展开后可见）：配置<strong>「通知」</strong>（每次运行通知 <code>all_runs</code> 或静默 <code>silent</code>）、<strong>「思考档位」</strong>（自动、关闭、极简、低、中、高、超高，或选择「自定义档位…」输入模型支持的标识；详见 <a href="models-runtime.html">思考模式、上下文压缩与排障</a>）、<strong>「单次最长运行时间」</strong>、<strong>「工作工具」</strong>（<code>general</code> 或 <code>code</code>）与<strong>「说明」</strong>。</li>
 </ul>
 
 <div class="callout callout--pitfall">

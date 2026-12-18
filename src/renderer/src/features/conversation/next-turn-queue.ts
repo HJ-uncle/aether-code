@@ -11,11 +11,12 @@ import type { ChatAttachment } from '@renderer/core/engine/useChat'
 const MAX_FOLLOWUP_MESSAGE_BYTES = 32 * 1024
 import type { RootRun } from '@shared/root-run'
 import { resolveCatalogModel, type ModelCatalog } from '@renderer/core/engine/model-selection'
+import { requestedThinkingMode } from './shared/session-request-config'
 
 export interface QueuedRootFollowupContext {
   run?: Pick<RootRun, 'modelId' | 'actualModelId' | 'requestConfig'> & { agentId?: string | null }
   catalog?: ModelCatalog
-  thinkingMode?: boolean | 'low' | 'medium' | 'high' | 'off' | 'max'
+  thinkingMode?: boolean | string
   memoryScope?: 'off' | 'session' | 'global'
   /** Undefined means the capability is still being probed; only false blocks attachments. */
   attachmentsSupported?: boolean
@@ -65,7 +66,13 @@ export function queuedRootFollowupLimitation(entry: NextTurnQueueEntry, context:
     if (envelope[key] !== config?.[key]) return '独立选择模型的消息请保留到下一轮发送。'
   }
   const thinking = envelope.thinking.kind === 'inherit' ? undefined : envelope.thinking.kind === 'effort' ? envelope.thinking.effort : envelope.thinking.kind === 'off' ? false : true
-  const currentThinking = config?.thinkingMode ?? (context.thinkingMode === 'off' ? false : context.thinkingMode === 'max' ? 'high' : context.thinkingMode)
+  const currentThinking = config?.thinkingMode ?? (
+    typeof context.thinkingMode === 'boolean'
+      ? context.thinkingMode
+      : context.thinkingMode !== undefined
+        ? requestedThinkingMode(context.thinkingMode)
+        : undefined
+  )
   if (thinking !== currentThinking) return '独立思考设置只能在下一轮生效。'
   if (envelope.memory.kind === 'override' && envelope.memory.scope !== (config?.memoryScope ?? context.memoryScope)) return '独立记忆设置只能在下一轮生效。'
   let message: string

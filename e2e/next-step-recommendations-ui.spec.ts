@@ -667,12 +667,13 @@ test.describe.serial('下一步建议：生成、悬停预览、编辑回填、�
     })
     expect(flashedDuringFastTurn).toBe(false)
 
-    // 4. 当 /chat/snapshot 确实慢于延迟阈值时，连接提示应正常出现并在恢复后消失
+    // 4. 当 /chat/snapshot 明显变慢时，正文应显示唯一的读取占位，顶部不出现第二个加载提示
     snapshotDelayMs = 1000
     try {
       await page.reload({ waitUntil: 'domcontentloaded' })
-      await expect(page.locator('.session-connection-notice')).toContainText('正在读取会话…', { timeout: 10_000 })
-      await expect(page.locator('.session-connection-notice')).toHaveCount(0, { timeout: 10_000 })
+      await expect(page.locator('.work-loading')).toContainText('正在读取任务…', { timeout: 10_000 })
+      await expect(page.locator('.session-connection-notice')).toHaveCount(0)
+      await expect(page.locator('.work-loading')).toHaveCount(0, { timeout: 10_000 })
     } finally {
       snapshotDelayMs = 0
     }

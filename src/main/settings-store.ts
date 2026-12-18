@@ -8,6 +8,17 @@ import { app } from 'electron'
 import { join } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { DEFAULT_SETTINGS, type AppSettings } from '../shared/ipc'
+import { isDisableReasoningEffort, normalizeReasoningEffort } from '../shared/reasoning-effort'
+
+function normalizeStoredThinkingMode(value: unknown): AppSettings['thinkingMode'] {
+  if (typeof value !== 'string') return DEFAULT_SETTINGS.thinkingMode
+  const trimmed = value.trim()
+  if (!trimmed) return DEFAULT_SETTINGS.thinkingMode
+  const lower = trimmed.toLowerCase()
+  if (lower === 'auto') return 'auto'
+  if (lower === 'off' || isDisableReasoningEffort(lower)) return 'off'
+  return normalizeReasoningEffort(trimmed) ?? DEFAULT_SETTINGS.thinkingMode
+}
 import { normalizeAccentHex } from '../shared/accent-color'
 import { defaultGraphicsMode, isGraphicsMode, isVisualEffects } from '../shared/graphics'
 import { validateRemoteWorkspaceRoot } from './engine/remote-workspace'
@@ -91,6 +102,7 @@ export function getSettings(): AppSettings {
     cache.showNextStepRecommendations = typeof raw.showNextStepRecommendations === 'boolean'
       ? raw.showNextStepRecommendations
       : DEFAULT_SETTINGS.showNextStepRecommendations
+    cache.thinkingMode = normalizeStoredThinkingMode(raw.thinkingMode)
   } catch (err) {
     console.warn('[settings] 解析失败，回退默认设置:', err)
     cache = { ...defaults }
@@ -107,6 +119,9 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
     const color = normalizeAccentHex(patch.customAccentColor)
     if (!color) throw new Error('自定义强调色需要使用 #RGB 或 #RRGGBB 格式')
     patch = { ...patch, customAccentColor: color }
+  }
+  if (patch.thinkingMode !== undefined) {
+    patch = { ...patch, thinkingMode: normalizeStoredThinkingMode(patch.thinkingMode) }
   }
   const current = getSettings(), next = { ...current, ...patch, remoteWorkspaceRoot: current.remoteWorkspaceRoot }
   if (patch.imageDelegates !== undefined) next.imageDelegates = mergeImageDelegateSettings(patch.imageDelegates, current.imageDelegates)

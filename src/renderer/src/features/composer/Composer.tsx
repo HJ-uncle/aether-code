@@ -11,6 +11,7 @@ import {
   ComposerPolish,
   ComposerToolbar,
   ComposerSend,
+  ComposerStop,
   ComposerContinue
 } from '@renderer/features/conversation/shared/InputComposer'
 import { ContextUsageIndicator } from '@renderer/features/conversation/shared/ContextUsageIndicator'
@@ -124,7 +125,7 @@ export function ConversationComposer({ rootFollowup, ...props }: {
   rootFollowup: ReturnType<typeof useSessionRootFollowup>
   onNewWorkspace?: () => void
   onPreserveReading?: () => void
-  statusTray?: ReactNode
+  statusTray?: (showStop: boolean) => ReactNode
   continuation?: { messageId?: string; restart?: SessionTaskRestartPresentation }
   onContinue?: () => Promise<void>
 }): JSX.Element {
@@ -146,7 +147,7 @@ function ComposerView({
   home?: boolean
   onNewWorkspace?: () => void
   onPreserveReading?: () => void
-  statusTray?: ReactNode
+  statusTray?: ReactNode | ((showStop: boolean) => ReactNode)
   continuation?: { messageId?: string; restart?: SessionTaskRestartPresentation }
   onContinue?: () => Promise<void>
 }): JSX.Element {
@@ -353,6 +354,7 @@ function ComposerView({
       !isDraftImageReference(mention, referencedAttachments))) : '') ||
     ((imageMode && referencedAttachments.length || imageEditBase) && !imageDraftHasPrompt(draft, draftState.mentions) ? '描述希望怎样修改或组合参考图。' : '') ||
     (materialNeedsPrompt ? '请补充说明本轮希望如何使用所选素材。' : '')
+  const hasDraft = hasPrompt || referencedAttachments.length > 0
   const canContinue = Boolean(!home && !taskActive && !hasPrompt && !referencedAttachments.length && !hasPendingUploads &&
     continuation?.messageId && onContinue)
   const sendDisabled = Boolean(imageDraftIssue || mediaIssue || draftIssue) || uploadBlocksSend || resolvingReference || controller.stopping || (immediateIntent && rootFollowup.busy) ||
@@ -726,7 +728,7 @@ function ComposerView({
           }
         }}
       >
-        {!home ? statusTray : null}
+        {!home ? typeof statusTray === 'function' ? statusTray(taskActive && hasDraft) : statusTray : null}
         {(imageEditBase !== undefined || controller.imageEditBasePending) && <div className="work-attachments">
           <span role="status">{controller.imageEditBasePending ? '正在读取所选底图…' :
             baseReference ? `本轮底图：${baseReference.label} · ${baseReference.file.name}` : INVALID_IMAGE_EDIT_BASE}</span>
@@ -914,7 +916,7 @@ function ComposerView({
               {!imageMode && !directMediaMode ? <ComposerPreferences
                 sessionId={controller.securitySessionId}
                 workspacePath={controller.workspacePath ?? undefined}
-                modelId={controller.modelId}
+                modelId={controller.modelId || controller.defaultModelId}
                 thinkingMode={controller.thinkingMode}
                 onThinkingChange={controller.setThinkingMode}
               /> : null}
@@ -958,14 +960,16 @@ function ComposerView({
               />
               {taskActive && !runningImage && imageEditBase === undefined ?
                 <RootFollowupDelivery controller={rootFollowup} disabled={controller.stopping || !controller.ready} queueOnly={currentDirectMedia} /> : null}
-              {taskActive ? <ComposerSend
+              {taskActive ? hasDraft ? <ComposerSend
                 className="work-send"
                 label={immediateIntent ? '立即补充' : '排到下一轮'}
                 loading={rootFollowup.busy}
                 loadingLabel="正在补充当前任务…"
                 onClick={submit}
                 disabled={sendDisabled}
-              /> : canContinue ? <ComposerContinue
+              /> : <ComposerStop loading={controller.stopping} disabled={!controller.ready}
+                onClick={() => { void controller.stop().catch(reportError) }} />
+              : canContinue ? <ComposerContinue
                 disabled={!controller.ready || !controller.historyReady || controller.messageActionBusy || controller.workspaceSelectionBusy}
                 loading={continuation?.restart?.busy}
                 unconfirmed={continuation?.restart?.status === 'unconfirmed'}

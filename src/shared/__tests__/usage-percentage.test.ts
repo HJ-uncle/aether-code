@@ -240,3 +240,43 @@ test('authoritative totals can supply shares before history is loaded, but obser
   expect(later.total).toBe(22_000)
   expect(percentage(later, '缓存命中')).toMatchObject({ value: '—', basisTokens: null })
 })
+
+test('multi-step cold-start frames without cache fields still close cache miss against cumulative prompt tokens', () => {
+  const usage = sumUsage([
+    message('step-1-cold', { promptTokens: 136_597, completionTokens: 795, totalTokens: 137_392 }),
+    message('step-2', { promptTokens: 137_639, completionTokens: 90, totalTokens: 137_729, cacheHitTokens: 134_548, cacheMissTokens: 3_091 }),
+    message('step-3', { promptTokens: 142_556, completionTokens: 905, totalTokens: 143_461, cacheHitTokens: 137_640, cacheMissTokens: 4_916 }),
+    message('step-4', { promptTokens: 143_495, completionTokens: 44, totalTokens: 143_539, cacheHitTokens: 140_507, cacheMissTokens: 2_988 })
+  ])
+  expect(usage).toMatchObject({ total: 562_121, input: 560_287, output: 1_834 })
+  expect(detail(usage, '缓存命中').tokens).toBe(412_695)
+  expect(detail(usage, '缓存未命中').tokens).toBe(147_592)
+  expect(detail(usage, '缓存命中').tokens + detail(usage, '缓存未命中').tokens).toBe(usage.input)
+  expect(percentage(usage, '缓存命中')).toEqual({ value: '73.7%', basisLabel: '累计输入', basisTokens: 560_287 })
+  expect(percentage(usage, '缓存未命中')).toEqual({ value: '26.3%', basisLabel: '累计输入', basisTokens: 560_287 })
+})
+
+test('legacy Anthropic frames recording only cache creation still close uncached input and missing input keeps miss unverified', () => {
+  const legacyAnthropic = sumUsage([
+    message('anthropic-1', { promptTokens: 1_000, completionTokens: 100, cacheHitTokens: 600, cacheMissTokens: 50 }),
+    message('anthropic-2', { promptTokens: 1_000, completionTokens: 100, cacheHitTokens: 0, cacheMissTokens: 120 })
+  ])
+  expect(detail(legacyAnthropic, '缓存命中').tokens).toBe(600)
+  expect(detail(legacyAnthropic, '缓存未命中').tokens).toBe(1_400)
+  expect(percentage(legacyAnthropic, '缓存命中')).toEqual({ value: '30%', basisLabel: '累计输入', basisTokens: 2_000 })
+  expect(percentage(legacyAnthropic, '缓存未命中')).toEqual({ value: '70%', basisLabel: '累计输入', basisTokens: 2_000 })
+
+  const coldWriteOnly = sumUsage([
+    message('anthropic-cold', { promptTokens: 130, completionTokens: 20, cacheHitTokens: 0, cacheMissTokens: 30 })
+  ])
+  expect(detail(coldWriteOnly, '缓存未命中').tokens).toBe(130)
+  expect(percentage(coldWriteOnly, '缓存未命中')).toEqual({ value: '100%', basisLabel: '累计输入', basisTokens: 130 })
+
+  const missingInput = sumUsage([
+    message('complete', { promptTokens: 100, completionTokens: 20, cacheHitTokens: 60, cacheMissTokens: 40 }),
+    message('missing', { totalTokens: 200, completionTokens: 30, cacheHitTokens: 20 })
+  ])
+  expect(detail(missingInput, '缓存未命中').tokens).toBe(40)
+  expect(detail(missingInput, '缓存未命中').shareOf).toBeNull()
+  expect(percentage(missingInput, '缓存未命中')).toMatchObject({ value: '—', basisLabel: '累计输入', basisTokens: null })
+})

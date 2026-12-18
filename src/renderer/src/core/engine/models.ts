@@ -19,7 +19,7 @@ import type { ImageHeaderPatch } from './model-request-headers'
 /** Display fallback while model policy is loading; never persist this as a capability override. */
 export const DEFAULT_CONTEXT_WINDOW_BUDGET = 268_000
 
-export type ModelReasoningEffort = 'low' | 'medium' | 'high'
+export type ModelReasoningEffort = string
 
 export interface ModelCapabilities {
   vision?: boolean
@@ -41,6 +41,8 @@ export interface ModelCapabilities {
   defaultTemperature?: number
   /** 默认思考强度；仅在支持且开启思考、本轮未显式覆盖时生效 */
   defaultReasoningEffort?: ModelReasoningEffort
+  /** 可选思考档位列表（如 Codex 导入的 supported_reasoning_levels 或用户扩展档位） */
+  supportedReasoningEfforts?: string[]
   /** 附加到模型请求体的自定义参数（已排除凭据与协议保留字段） */
   extraParams?: Record<string, unknown>
 }

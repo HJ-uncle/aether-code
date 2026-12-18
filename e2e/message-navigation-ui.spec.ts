@@ -114,7 +114,7 @@ const scroller = (mode: Mode): Locator => surface(mode).locator('.work-conversat
 const row = (mode: Mode, index: number): Locator => nav(mode).locator(`[data-nav-index="${index}"]`)
 const turnId = (mode: Mode, index: number, targetSessionId = session(mode)): string => `message:${userId(targetSessionId, index)}`
 
-async function seed(mode: Mode, targetSessionId = session(mode), preserveReadHold = false, variant: 'waves' | 'radar' = 'radar'): Promise<void> {
+async function seed(mode: Mode, targetSessionId = session(mode), preserveReadHold = false): Promise<void> {
   releaseRead(undefined, preserveReadHold)
   await app!.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 900) })
   await page.evaluate(({ key, id, model, workspaceRoot, now }) => {
@@ -124,19 +124,10 @@ async function seed(mode: Mode, targetSessionId = session(mode), preserveReadHol
   }, { key: storageKey, id: sessionId, model, workspaceRoot, now })
   await page.reload(); await expect(page.locator('.status-bar')).toContainText('引擎：就绪')
   const expectedCount = runs.get(targetSessionId)!.length
-  await expect(nav(mode)).toHaveAttribute('data-variant', variant)
+  await expect(nav(mode)).toHaveAttribute('data-variant', 'waves')
   await expect(nav(mode).locator('[data-nav-index]')).toHaveCount(expectedCount)
   await expect(scroller(mode)).toContainText(`ANSWER_${expectedCount}`)
   await page.locator('html').evaluate(element => element.setAttribute('data-appearance', 'light'))
-}
-async function openNav(mode: Mode): Promise<void> {
-  const trigger = nav(mode).getByRole('button', { name: '展开消息导航', exact: true })
-  // Enter is a supported open gesture and keeps focus in the navigation while
-  // the longer transform finishes. Opacity alone becomes ready too early.
-  await trigger.focus(); await trigger.press('Enter')
-  await expect(nav(mode)).toHaveAttribute('data-state', 'open')
-  await expect(nav(mode).locator('.chat__nav-list')).toHaveCSS('opacity', '1')
-  await expect(nav(mode).locator('.chat__nav-list')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
 }
 async function assertTarget(mode: Mode, index: number, targetSessionId = session(mode)): Promise<void> {
   const id = turnId(mode, index, targetSessionId)
@@ -154,7 +145,7 @@ async function assertTarget(mode: Mode, index: number, targetSessionId = session
   }, id)).toBeLessThanOrEqual(3)
 }
 async function select(mode: Mode, index: number, targetSessionId = session(mode)): Promise<void> {
-  await openNav(mode); await row(mode, index).click(); await assertTarget(mode, index, targetSessionId)
+  await row(mode, index).click(); await assertTarget(mode, index, targetSessionId)
 }
 
 test.describe.serial('默认工作台消息导航', () => {
@@ -233,7 +224,6 @@ test.describe.serial('默认工作台消息导航', () => {
     heldAnchor = userId(sessionId, 0)
     await seed('work', sessionId, true)
     await expect.poll(() => Boolean(held)).toBe(true)
-    await openNav('work')
     await row('work', 0).click()
     // The click supersedes the held canvas read. It can reuse the response's
     // published body without fetching the same page a second time.
@@ -244,6 +234,49 @@ test.describe.serial('默认工作台消息导航', () => {
     await expect(scroller('work').locator(`[data-turn-id="${turnId('work', 0)}"]`)).toContainText('ANSWER_1：已检查。')
     await assertTarget('work', count - 1)
     await expect(row('work', 0)).not.toHaveAttribute('aria-current', 'true')
+  })
+
+  test('Work 21轮长正文按内容体量限制挂载并准确跳转', async () => {
+    const original = histories.get(sessionId)!
+    const body = '这是用于测试消息虚拟化的长正文。'.repeat(512)
+    histories.set(sessionId, original.map(item => item.role === 'assistant'
+      ? { ...item, content: `${item.content}\n\n${body}` } : item))
+    try {
+      await page.addInitScript(() => {
+        const samples: number[][] = []
+        Object.assign(window, { openingFrames: samples })
+        const sample = (): void => {
+          const pane = document.querySelector<HTMLElement>('.work-conversation__scroll')
+          const host = pane?.querySelector<HTMLElement>('[data-virtualized="true"]')
+          if (pane && host) samples.push([Number(host.dataset.windowStart), Number(host.dataset.windowEnd),
+            Math.round(pane.scrollHeight - pane.clientHeight - pane.scrollTop), Number(host.textContent?.includes('ANSWER_21：'))])
+          if (samples.length < 4) requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+      })
+      await seed('work')
+      const frames = () => page.evaluate(() => (window as Window & { openingFrames?: number[][] }).openingFrames ?? [])
+      await expect.poll(async () => (await frames()).length).toBe(4)
+      const opening = await frames()
+      console.log('opening frames', opening)
+      for (const [, end, gap, answer] of opening) {
+        expect(end).toBe(count)
+        expect(answer).toBe(1)
+        expect(Math.abs(gap)).toBeLessThanOrEqual(3)
+      }
+      const host = scroller('work').locator('.conversation-turn-window')
+      const mounted = host.locator('[data-window-turn]')
+      for (const index of [9, 1, 19]) {
+        await select('work', index)
+        await expect(scroller('work')).toContainText(`ANSWER_${index + 1}：`)
+        await assertTarget('work', index)
+        console.log(`heavy-turns target=${index} mounted=${await mounted.count()}`)
+        await expect(host).toHaveAttribute('data-virtualized', 'true')
+        expect(await mounted.count()).toBeLessThanOrEqual(12)
+      }
+    } finally {
+      histories.set(sessionId, original)
+    }
   })
 
   test('Work 140轮完整目录跨未挂载轮次导航，正文懒加载且DOM窗口有界', async () => {
@@ -289,23 +322,52 @@ test.describe.serial('默认工作台消息导航', () => {
     }
   })
 
-  test('消息导航阈值：20 轮逐条铺开，21 轮才折叠成面板', async () => {
+  test('消息导航高度上限：20 轮以内自然铺开，超出 20 轮固定约 20 条高度并内部滚动与渐变提示', async () => {
     const originalRuns = runs.get(sessionId)!, originalHistory = histories.get(sessionId)!
     try {
-      // 恰好 20 轮：仍是逐条横线，不发雷达浮层。
-      const twenty = originalRuns.slice(0, 20)
-      const twentyIds = new Set(twenty.map(run => run.turnId))
-      runs.set(sessionId, twenty)
-      histories.set(sessionId, originalHistory.filter(row => twentyIds.has(row.conversationId)))
-      await seed('work', sessionId, false, 'waves')
-      await expect(nav('work').getByRole('button', { name: '展开消息导航', exact: true })).toHaveCount(0)
-      await expect(nav('work').locator('[data-nav-index]')).toHaveCount(20)
+      // 少于容器可视上限（12 轮）：自然铺开，不溢出，无顶/底渐变。
+      const twelve = originalRuns.slice(0, 12)
+      const twelveIds = new Set(twelve.map(run => run.turnId))
+      runs.set(sessionId, twelve)
+      histories.set(sessionId, originalHistory.filter(row => twelveIds.has(row.conversationId)))
+      await seed('work', sessionId, false)
+      const wrap = nav('work').locator('.chat__nav-waves-wrap')
+      const waves = nav('work').locator('.chat__nav-waves')
+      await expect(nav('work').locator('[data-nav-index]')).toHaveCount(12)
+      const twelveHeight = await wrap.evaluate(el => el.getBoundingClientRect().height)
+      expect(twelveHeight).toBeCloseTo(12 * 24, 0)
+      await expect.poll(async () => waves.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true)
+      await expect(wrap).not.toHaveClass(/has-fade-top/)
+      await expect(wrap).not.toHaveClass(/has-fade-bottom/)
 
-      // 回到 21 轮：越过阈值，折叠成雷达面板。
-      runs.set(sessionId, originalRuns)
-      histories.set(sessionId, originalHistory)
-      await seed('work', sessionId, false, 'radar')
-      await expect(nav('work').getByRole('button', { name: '展开消息导航', exact: true })).toHaveCount(1)
+      // 超过 20 轮（26 轮）：不切换雷达，容器高度锁在约 20 条上限（<= 480px 且贴合可视区），超出部分内部滚动；顶/底渐变随位置显隐。
+      runs.set(sessionId, [...originalRuns])
+      histories.set(sessionId, [...originalHistory])
+      while (runs.get(sessionId)!.length < 26) appendServerTurn(sessionId)
+      await seed('work', sessionId, false)
+      await expect(nav('work').locator('[data-nav-index]')).toHaveCount(26)
+      await expect(nav('work').getByRole('button', { name: '展开消息导航', exact: true })).toHaveCount(0)
+      const wrapHeight = await wrap.evaluate(el => el.getBoundingClientRect().height)
+      expect(wrapHeight).toBeGreaterThan(twelveHeight)
+      expect(wrapHeight).toBeLessThanOrEqual(481)
+      await expect.poll(async () => waves.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+      await waves.evaluate(el => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')) })
+      await expect(wrap).not.toHaveClass(/has-fade-top/)
+      await expect(wrap).toHaveClass(/has-fade-bottom/)
+      await waves.evaluate(el => { el.scrollTop = 48; el.dispatchEvent(new Event('scroll')) })
+      await expect(wrap).toHaveClass(/has-fade-top/)
+      await expect(wrap).toHaveClass(/has-fade-bottom/)
+      await waves.evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event('scroll')) })
+      await expect(wrap).toHaveClass(/has-fade-top/)
+      await expect(wrap).not.toHaveClass(/has-fade-bottom/)
+
+      // 单箭头步进：回到底部定在末轮后向上/向下步进，边界禁用。
+      await nav('work').getByRole('button', { name: '回到底部', exact: true }).click()
+      await expect(nav('work').getByRole('button', { name: '下一条', exact: true })).toBeDisabled()
+      await nav('work').getByRole('button', { name: '上一条', exact: true }).click()
+      await assertTarget('work', 24)
+      await nav('work').getByRole('button', { name: '下一条', exact: true }).click()
+      await assertTarget('work', 25)
     } finally {
       releaseRead()
       runs.set(sessionId, originalRuns)
@@ -314,20 +376,19 @@ test.describe.serial('默认工作台消息导航', () => {
   })
 
   for (const mode of ['work'] as const) test(`${mode} 键盘跳转与窄窗深浅色导航保持紧凑可操作`, async ({}, info) => {
-    await seed(mode); await openNav(mode)
-    const trigger = nav(mode).getByRole('button', { name: '展开消息导航', exact: true })
-    await trigger.focus(); await page.keyboard.press('Home'); await expect(row(mode, 0)).toBeFocused()
+    await seed(mode)
+    await row(mode, 0).focus()
     await page.keyboard.press('ArrowDown'); await expect(row(mode, 1)).toBeFocused()
     await page.keyboard.press('Enter'); await assertTarget(mode, 1)
     await page.keyboard.press('End'); await expect(row(mode, count - 1)).toBeFocused()
     await page.keyboard.press('Enter'); await assertTarget(mode, count - 1)
-    await page.keyboard.press('Escape'); await expect(trigger).toBeFocused(); await expect(nav(mode)).toHaveAttribute('data-state', 'closed')
+    await page.keyboard.press('Home'); await expect(row(mode, 0)).toBeFocused()
+    await page.keyboard.press('Escape')
     await app!.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setMinimumSize(600, 600); window.setContentSize(760, 900) })
     for (const appearance of ['light', 'dark']) {
       await page.locator('html').evaluate((element, value) => element.setAttribute('data-appearance', value), appearance)
-      await openNav(mode)
-      const bounds = await nav(mode).locator('.chat__nav-list').boundingBox()
-      if (!bounds) throw new Error('Missing open message navigation panel')
+      const bounds = await nav(mode).boundingBox()
+      if (!bounds) throw new Error('Missing message navigation rail')
       const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
       expect(bounds.x).toBeGreaterThanOrEqual(0); expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width)
       expect(bounds.y).toBeGreaterThanOrEqual(0); expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height)
@@ -335,7 +396,6 @@ test.describe.serial('默认工作台消息导航', () => {
         const button = await nav(mode).getByRole('button', { name: label, exact: true }).boundingBox()
         if (!button) throw new Error(`Missing navigation control ${label}`)
         expect(button.height).toBeGreaterThanOrEqual(24); expect(button.height).toBeLessThanOrEqual(40)
-        expect(button.width).toBeLessThan(bounds.width / 2)
       }
       const path = info.outputPath(`${mode}-navigation-${appearance}-narrow.png`)
       await page.screenshot({ path, animations: 'disabled' }); await info.attach(`${mode}-${appearance}`, { path, contentType: 'image/png' })

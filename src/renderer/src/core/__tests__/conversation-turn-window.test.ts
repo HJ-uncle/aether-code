@@ -6,6 +6,7 @@ import type { DisplayHistoryTurn } from '../engine/display-history'
 import { selectedConversationIds, sessionConversationCatalog, type SessionNavigationGroup } from '../../features/conversation/message-nav'
 import {
   CONVERSATION_WINDOW_PINNED_TAIL,
+  shouldWindowConversation,
   conversationWindowRange,
   conversationWindowRows,
   conversationWindowVisibleRows
@@ -45,6 +46,20 @@ test('select all is all/except across the complete catalog, not just mounted bod
   expect(selected.has('message:live')).toBe(false)
   expect(selected.has('message:new')).toBe(true)
   expect(selectedConversationIds(catalog, false, selected)).toEqual(selected)
+})
+
+test('short catalogs window on loaded bodies, not previews or mirrored timeline text', () => {
+  const items = Array.from({ length: 16 }, (_, index) => {
+    const id = String(index), content = 'x'.repeat(2048)
+    return { id, messages: [{ ...message(id), content, items: [{ kind: 'content' as const, text: content }] }] }
+  })
+  expect(shouldWindowConversation(items)).toBe(false)
+  expect(shouldWindowConversation(items.map(({ id }) => ({ id, preview: 'x'.repeat(5000) })))).toBe(false)
+  const messageWithThinking = { ...message('thinking'), thinking: 'x'.repeat(32768) }
+  expect(shouldWindowConversation([...items, { id: 'more', messages: [messageWithThinking] }])).toBe(true)
+  expect(shouldWindowConversation([...items, ...items])).toBe(true)
+  expect(shouldWindowConversation([{ id: 'only', messages: [messageWithThinking, messageWithThinking] }])).toBe(false)
+  expect(shouldWindowConversation(index.map(item => ({ id: item.userMessageId })))).toBe(true)
 })
 
 test('window uses measured heights and bounded overscan at every viewport', () => {

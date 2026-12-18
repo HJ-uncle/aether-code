@@ -146,6 +146,7 @@ export const PRODUCT_SURFACE_GROUPS = [
     pages: ['config-settings', 'config-workbench', 'workflow'],
     files: [
       'frontend/src/renderer/src/features/settings/settings-registry.ts',
+      'frontend/src/shared/updates.ts',
       'frontend/src/main/engine/protocol.ts',
       'engine/src/core/project-instructions.ts'
     ]

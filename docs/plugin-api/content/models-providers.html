@@ -141,7 +141,7 @@
     <tr>
       <td>能力开关（4 项）</td>
       <td>默认 / 开启 / 关闭</td>
-      <td>覆盖 <code>vision</code>（图片输入）、<code>thinking</code>（思考模式）、<code>toolCalling</code>（工具调用）与 <code>streamUsage</code>（流式用量统计）。流式用量默认请求开启，已知不兼容或拒绝 <code>stream_options</code> 的代理会回退，也可手动关闭。关闭 <code>toolCalling</code> 后不再向该模型下发工具定义。</td>
+      <td>覆盖 <code>vision</code>（图片输入）、<code>thinking</code>（思考模式）、<code>toolCalling</code>（工具调用）与 <code>streamUsage</code>（流式用量统计）。匹配 GPT-5、GPT-6、Codex 系列命名规则时可自动识别思考能力，Codex 名称也参与图片输入识别；请按实际服务能力覆盖。流式用量默认请求开启，已知不兼容或拒绝 <code>stream_options</code> 的代理会回退，也可手动关闭。关闭 <code>toolCalling</code> 后不再向该模型下发工具定义。</td>
     </tr>
     <tr>
       <td>上下文窗口</td>
@@ -160,8 +160,13 @@
     </tr>
     <tr>
       <td>默认思考强度</td>
-      <td>自动 / 低 / 中 / 高</td>
+      <td>留空自动，或选择预设、填写自定义档位</td>
       <td>仅在模型支持且开启思考、本轮未手动切换思考档位时生效（高于全局 <code>REASONING_EFFORT</code>）。</td>
+    </tr>
+    <tr>
+      <td>可选思考档位</td>
+      <td>最多 16 个不同档位</td>
+      <td>用逗号或空格分隔，例如 <code>low, medium, high, xhigh</code>。用于<a href="models-runtime.html#thinking-mode">会话思考菜单</a>，不改变上游模型能力。</td>
     </tr>
     <tr>
       <td>附加请求参数<br>（JSON）</td>

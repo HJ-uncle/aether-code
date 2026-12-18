@@ -38,7 +38,7 @@ import { PermissionCard } from '../interactions/PermissionCard'
 import { QuestionCard } from '../interactions/QuestionCard'
 import { sessionMessageRunning } from './tool-presentation'
 import { buildSessionInlineFileResolver } from './inline-file-references'
-import { MessageContent } from './MessageContent'
+import { MessageContent, type MessageReveal } from './MessageContent'
 import { useExtensionMessageEvents } from './useExtensionMessageEvents'
 import { serializeMessages, buildMessageExportDocument } from './shared/message-export'
 import { sessionConversationAwayFromBottom } from './conversation-scroll'
@@ -688,6 +688,11 @@ export function Conversation({
       if (findOpenRef.current === conversationFind.openFindBar) findOpenRef.current = null
     }
   }, [findOpenRef, conversationFind.openFindBar])
+  const reveal = useMemo<MessageReveal | undefined>(() => {
+    if (messageReveal?.messageId) return { messageId: messageReveal.messageId, key: `jump:${messageReveal.revision}`, temporary: false }
+    if (conversationFind.currentMessageId) return { messageId: conversationFind.currentMessageId, key: `find:${conversationFind.revealRevision}`, temporary: true }
+    return undefined
+  }, [messageReveal?.messageId, messageReveal?.revision, conversationFind.currentMessageId, conversationFind.revealRevision])
   useEffect(() => () => { highlightCleanupRef.current?.() }, [])
   useLayoutEffect(() => {
     if (activitySelection || messageReveal) pauseReading()
@@ -1102,15 +1107,28 @@ export function Conversation({
     const paging = control.matches('.work-inline-activity__pages button, button.subagent-card__header:not([aria-expanded]), .subagent-history__more, .subagent-history__toolbar button, .subagent-history__error button')
     if (opening || paging) pauseReading()
   }
+  const [pendingRevealId, setPendingRevealId] = useState<string | null>(null)
+  const loadNavigationTurn = useCallback(async (id: string): Promise<boolean> => {
+    // Navigation waits for the body before aligning. Announce only that gap.
+    setPendingRevealId(id)
+    try {
+      return await loadDisplayTurn(id)
+    } finally {
+      setPendingRevealId(current => current === id ? null : current)
+    }
+  }, [loadDisplayTurn])
   const handleWindowReveal = useCallback((turnId: string): void => {
     const entry = conversationCatalogRef.current.find(item => item.id === turnId)
     if (entry && !entry.group && entry.userMessageId) historyPrefetch.ensureTurn(entry.userMessageId)
   }, [historyPrefetch.ensureTurn])
   const handleWindowLayout = useCallback((previousRows: readonly ConversationWindowRow[], rows: readonly ConversationWindowRow[]): void => {
     conversationFind.scheduleHighlightRefresh()
-    if (followRef.current) return
-    const anchor = readingAnchor.current
     const element = scrollRef.current
+    if (followRef.current) {
+      if (element && rows.length) element.scrollTop = element.scrollHeight
+      return
+    }
+    const anchor = readingAnchor.current
     if (!anchor || !element) return
     const group = anchor.messageId
       ? conversationGroupsRef.current.find(candidate => candidate.messages.some(message => message.id === anchor.messageId))
@@ -1118,12 +1136,24 @@ export function Conversation({
     const anchorRowId = group?.id ?? anchor.turnId
     if (!anchorRowId) return
     const before = previousRows.find(row => row.id === anchorRowId), after = rows.find(row => row.id === anchorRowId)
-    if (!before || !after || before.top === after.top) return
+    if (!after) return
+    if (!previousRows.length) {
+      // Lazy history or a growing reply can switch a short catalog to absolute
+      // rows mid-read. Align the estimated row first, then refine as it measures.
+      const root = element.querySelector<HTMLElement>('.conversation-turn-window')
+      if (root) {
+        element.scrollTop = anchor.top ? 0 : element.scrollTop + root.getBoundingClientRect().top -
+          element.getBoundingClientRect().top + after.top - anchor.offset
+        anchor.scrollTop = element.scrollTop
+      }
+      return
+    }
+    if (!before || before.top === after.top) return
     element.scrollTop += after.top - before.top
     anchor.scrollTop = element.scrollTop
   }, [conversationFind.scheduleHighlightRefresh])
   const windowItems = useMemo<Array<ConversationWindowEntry & { entry: ConversationCatalogEntry<SessionConversationGroup> }>>(() =>
-    conversationCatalog.map(entry => ({ id: entry.group ? entry.group.id : entry.id, entry })),
+    conversationCatalog.map(entry => ({ id: entry.group?.id ?? entry.id, messages: entry.group?.messages, entry })),
   [conversationCatalog])
   const canFork = controller.ready && controller.historyReady && !controller.forking
   const canMutateMessage = controller.ready && controller.historyReady && !controller.uploading && !controller.streaming && !controller.launching && !controller.pending.length && !['running', 'waiting'].includes(task.status)
@@ -1140,6 +1170,7 @@ export function Conversation({
           index={index}
           selectMode={selectMode}
           selected={selectedIds.has(entry.id)}
+          pendingReveal={entry.userMessageId === pendingRevealId}
           failed={historyPrefetch.failedTurnIds.has(entry.userMessageId)}
           retrying={historyPrefetch.retryingTurnId === entry.userMessageId}
           onToggleConversation={toggleConversation}
@@ -1168,7 +1199,7 @@ export function Conversation({
       : null
     return (
       <ConversationTurnRow
-        revealMessageId={messageReveal?.messageId ?? conversationFind.currentMessageId}
+        reveal={reveal && group.messages.some(message => message.id === reveal.messageId) ? reveal : undefined}
         group={group}
         entries={entries}
         index={index}
@@ -1255,7 +1286,6 @@ export function Conversation({
         <div className="work-conversation__top-overlay">
           <SessionConnectionNotice key={`connection:${controller.draftSource}:${task.id}`} ready={controller.ready} sessionId={task.id}
             source={getEngineSource()} connection={controller.historyRecovery}
-            hasContent={controller.messages.length > 0 || (controller.displayTurns?.length ?? 0) > 0}
             active={controller.streaming || ['running', 'waiting'].includes(task.status)}
             error={controller.historyError} onRetry={controller.retryHistory} />
         </div>
@@ -1280,7 +1310,7 @@ export function Conversation({
           />
         </MotionPresence>
         <MessageNav sessionKey={positionKey} messages={controller.messages} groups={conversationGroups}
-          historyIndex={displayTurns} loadedTurnIds={controller.displayLoadedTurnIds} onLoadTurn={controller.loadDisplayTurn}
+          historyIndex={displayTurns} loadedTurnIds={controller.displayLoadedTurnIds} onLoadTurn={loadNavigationTurn}
           scrollRef={scrollRef} windowRef={turnWindowRef} onLatest={latest} onInspectHistory={pauseReading} onPositioned={rememberNavigationAnchor} />
       <div
         className="work-conversation__scroll"
@@ -1312,7 +1342,7 @@ export function Conversation({
           {controller.displayHistoryLoading && !controller.messages.length ? <p className="work-history-status" role="status">正在加载完整对话…</p> : null}
           {controller.displayHistoryCompleteness === 'sqlite_compacted' ? <p className="work-history-notice" role="status">此会话的部分早期记录已被旧版存储清理，以下仅显示仍保留的原始对话。</p> : null}
           {historyCompactedNotice.visible ? <div className="work-history-notice" role="status"><span>当前记录经过压缩，正在显示的内容可能不完整。</span><button type="button" className="btn btn--sm" onClick={() => loadDisplayHistory()}>加载完整对话</button><DismissButton disabled={controller.displayHistoryLoading} onDismiss={historyCompactedNotice.dismiss} /></div> : null}
-          {controller.loading && !controller.launching && (
+          {(controller.loading || controller.historyRecovery?.phase === 'connecting' && controller.historyRecovery.failures === 0) && !controller.launching && (
             <div className="work-loading">
               <Spinner />
               正在读取任务…
@@ -1329,6 +1359,7 @@ export function Conversation({
           <ConversationTurnWindow
             scrollRef={scrollRef}
             handleRef={turnWindowRef}
+            followTail={following && !messageReveal}
             pinTail={taskRunning ? CONVERSATION_WINDOW_PINNED_TAIL : 0}
             onReveal={handleWindowReveal}
             onViewportRange={historyPrefetch.handleViewportRange}
@@ -1369,7 +1400,7 @@ export function Conversation({
                   key={entry.id}
                   pending={entry.item}
                   sessionId={task.id}
-                  disabled={!active || !canRespond}
+                  disabled={!active || !canRespond || controller.stopping || controller.currentRun?.status !== 'waiting'}
                   respond={respond}
                   waitForSourceChange={waitForSourceChange}
                   assertPendingResponse={assertPendingResponse}
@@ -1381,10 +1412,11 @@ export function Conversation({
               onNewWorkspace={onNewWorkspace}
               continuation={continuation}
               onContinue={continueTask}
-              statusTray={
+              statusTray={showStop =>
                 <SessionRunStatus
                   controller={controller}
                   docked
+                  cancellation={showStop}
                   hasPending={pendingEntries.length > 0}
                   pendingCount={pendingEntries.length}
                   pendingCollapsed={pendingCollapsed}
@@ -1475,6 +1507,7 @@ const ConversationTurnPlaceholder = memo(function ConversationTurnPlaceholder({
   selectMode,
   selected,
   failed,
+  pendingReveal,
   retrying,
   onToggleConversation,
   onRetryTurn
@@ -1485,6 +1518,7 @@ const ConversationTurnPlaceholder = memo(function ConversationTurnPlaceholder({
   selectMode: boolean
   selected: boolean
   failed: boolean
+  pendingReveal: boolean
   retrying: boolean
   onToggleConversation: (id: string) => void
   onRetryTurn: (userMessageId: string) => Promise<boolean>
@@ -1519,13 +1553,13 @@ const ConversationTurnPlaceholder = memo(function ConversationTurnPlaceholder({
             {retrying ? '正在重试…' : '重试'}
           </button>
         </div>
-      ) : null}
+      ) : pendingReveal ? <span role="status">此轮正文尚未加载</span> : null}
     </section>
   )
 })
 
 const ConversationTurnRow = memo(function ConversationTurnRow({
-  revealMessageId,
+  reveal,
   group,
   entries,
   index,
@@ -1570,7 +1604,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   forkParent
 }: {
   group: SessionConversationGroup
-  revealMessageId?: string
+  reveal?: MessageReveal
   entries: readonly SessionConversationEntry[]
   index: number
   selectMode: boolean
@@ -1683,7 +1717,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               offerFork={!selectMode && final && !turnRunning}
               canFork={canFork}
               onForkReply={onForkReply}
-              revealMessageId={revealMessageId}
+              reveal={reveal}
               showUserActions={!selectMode && (message.role !== 'user' || (complete && !message.rootFollowup && !message.childSenderId && !message.collaborationOrigin))}
               readOnly={readOnly}
               showProcessing={showProcessing && final && turnRunning}
@@ -1752,7 +1786,7 @@ const SessionMessage = memo(function SessionMessage({
   offerFork,
   canFork,
   onForkReply,
-  revealMessageId,
+  reveal,
   showUserActions,
   readOnly,
   messageActionBusy,
@@ -1787,7 +1821,7 @@ const SessionMessage = memo(function SessionMessage({
   offerFork: boolean
   canFork: boolean
   onForkReply: (taskId: string, anchor: ConversationForkAnchor) => Promise<void>
-  revealMessageId?: string
+  reveal?: MessageReveal
   showUserActions: boolean
   readOnly: boolean
   messageActionBusy: boolean
@@ -1831,7 +1865,7 @@ const SessionMessage = memo(function SessionMessage({
       onFileKeyDown={onFileKeyDown}
       onOpenFile={openFile}
       onOpenChange={openChange}
-      revealMessageId={revealMessageId}
+      reveal={reveal}
       revealTool={revealTool}
       turnSegments={turnSegments}
       processKey={processKey}
@@ -2090,7 +2124,7 @@ function SessionPending({
           onText={(index, text) => setFreeText(previous => previous.map((value, groupIndex) =>
             groupIndex === index ? text : value))} />
       )}
-      <IssueNotice issue={error} compact busy={submitting !== null} />
+      <IssueNotice issue={error} className="work-pending__error" compact busy={submitting !== null} onDismiss={() => setError(null)} />
       {submitting ? <span className="work-pending__status" role="status">{submitting === 'full-access' ? '正在切换权限并放行当前操作…' : '正在提交回复…'}</span> : null}
     </form>
   )

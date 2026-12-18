@@ -12,6 +12,7 @@ import {
 } from '../../renderer/src/core/engine/source'
 import {
   SessionViewCache,
+  shouldSkipCachedView,
   buildVersionFingerprint,
   fingerprintMatchesActivity,
   fingerprintMatchesRootRun,
@@ -98,6 +99,31 @@ function makeSnapshot(overrides: Partial<SessionViewSnapshot> = {}): SessionView
     ...overrides
   }
 }
+
+test.each(['running', 'waiting'] as const)('checks %s snapshots before publishing the cached view', status => {
+  const run = makeRun({ status })
+  const snapshot = makeSnapshot({ rootRuns: [run], versionFingerprint: buildVersionFingerprint(run, null) })
+  const activity = { ...run, pendingAsk: 0, pendingPermission: 0 }
+  expect(shouldSkipCachedView(snapshot, { activity, status: 'done' })).toBe(false)
+  expect(shouldSkipCachedView(snapshot, { status })).toBe(false)
+  expect(shouldSkipCachedView({ ...snapshot, stale: true }, { activity })).toBe(true)
+  expect(shouldSkipCachedView(snapshot, { activity: { ...activity, attemptId: 'next' } })).toBe(true)
+  expect(shouldSkipCachedView(snapshot, { activity: { ...activity, version: 4 } })).toBe(true)
+  expect(shouldSkipCachedView(snapshot, { activity: { ...activity, status: 'succeeded' } })).toBe(true)
+  for (const terminal of ['done', 'stopped', 'error', 'interrupted'] as const) {
+    expect(shouldSkipCachedView(snapshot, { status: terminal })).toBe(true)
+  }
+})
+
+test('message-only activity cannot revive a finished task, but terminal history still hydrates', () => {
+  const message = makeMessage('m')
+  const options = { status: 'done' } as const
+  for (const patch of [{ status: 'streaming' }, { status: 'waiting' }, { run: makeRun({ status: 'running' }) }] as const) {
+    expect(shouldSkipCachedView(makeSnapshot({ messages: [{ ...message, ...patch }] }), options)).toBe(true)
+  }
+  expect(shouldSkipCachedView(makeSnapshot({ streaming: true }), options)).toBe(true)
+  expect(shouldSkipCachedView(makeSnapshot({ stale: true }), options)).toBe(false)
+})
 
 test('evicts archived sessions before active LRU entries and respects maxEntries', () => {
   const cache = new SessionViewCache({ maxEntries: 3, maxEstimatedBytes: 10 * 1024 * 1024 })

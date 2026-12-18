@@ -117,7 +117,7 @@
   systemPrompt?: string;
   maxTokens?: number;
   thinking?: boolean;
-  reasoningEffort?: 'low' | 'medium' | 'high';
+  reasoningEffort?: string;
   temperature?: number;
   responseFormat?: 'text' | 'json';
 }): Promise&lt;{
@@ -131,7 +131,7 @@
 <ul>
   <li><strong><code>modelId</code></strong>：已启用对话模型的配置 ID 或模型名（1–4,096 字符）。传入独立图像生成模型会被拒绝，传入视频、音频或音乐生成模型同样会被拒绝；图片输入能力表示能读图。</li>
   <li><strong><code>prompt</code> 与 <code>messages</code></strong>：至少提供一种；同时提供时，<code>prompt</code> 追加为最后一条用户消息。<code>messages</code> 最多 100 条，每条 <code>content</code> 支持纯文本或 1–32 个 <code>text</code>（单块 ≤ 1,000,000 字符）/ <code>image_url</code> 内容块。图片仅接受 HTTPS 地址（≤ 4,096 字符）或 PNG/JPEG/JPG/WebP/GIF/AVIF Base64 data URL，单条 <code>image_url.url</code> ≤ 12 MiB + 256 字符、单次请求图片 URL 字符串总长 ≤ 16 MiB。发图前应检查 <code>models.list()</code> 的 <code>capabilities.vision</code>，不支持视觉的模型会按适配器策略降级。</li>
-  <li><strong>采样与思考控制</strong>：<code>maxTokens</code> 为正整数（省略沿用平台配置）；<code>thinking</code> 仅控制本次调用（设为 <code>false</code> 关闭思考，不能同时传 <code>reasoningEffort</code>）；<code>reasoningEffort</code> 可选 <code>low</code> / <code>medium</code> / <code>high</code>；<code>temperature</code> 范围 0–2。</li>
+  <li><strong>采样与思考控制</strong>：<code>maxTokens</code> 为正整数（省略沿用平台配置）；<code>thinking</code> 仅控制本次调用（设为 <code>false</code> 关闭思考，不能同时传 <code>reasoningEffort</code>）；<code>reasoningEffort</code> 为 1–64 位标识，以英文字母或数字开头，其余还允许 <code>._:-</code>，例如 <code>xhigh</code>；<code>temperature</code> 范围 0–2。</li>
   <li><strong><code>responseFormat</code></strong>：可选 <code>text</code> 或 <code>json</code>；JSON 结果仍通过返回值 <code>text</code> 字符串返回，宿主会校验其必须是合法 JSON 对象。模型不支持某参数时由适配器按兼容策略处理，实际上下文和输出取决于所选模型。</li>
 </ul>
 <p><strong>返回：</strong>完整可见正文、实际模型名称和 token 用量。空正文、输出截断或未完成的工具调用会报错，不会伪装成完整结果。此方法不自动读取会话，也不执行工具；需要工具循环时使用 <a href="#agents-run">agents.run</a>。模型调用产生正常费用。</p>
@@ -311,7 +311,7 @@ type AgentPending = {
   disabledTools?: string[];
   customTools?: Array&lt;{ name: string; tool: string }&gt;;
   thinking?: boolean;
-  reasoningEffort?: 'low' | 'medium' | 'high';
+  reasoningEffort?: string;
   temperature?: number;
   maxTokens?: number;
 }): Promise&lt;AgentRun&gt;
@@ -320,7 +320,7 @@ type AgentPending = {
 <ul>
   <li><strong>模型与需求</strong>：<code>modelId</code> 接受已启用对话模型的配置 ID 或模型名（最长 256 字符）；独立图像生成模型不能运行 Agent，视频、音频与音乐生成模型也不能运行 Agent。<code>task</code> 为非空需求，<code>description</code> 为可选任务摘要。</li>
   <li><strong>续跑（<code>resumeRunId</code>）</strong>：必须属于当前插件与会话，且是该 <code>childSessionId</code> 的最新执行（处于 <code>succeeded</code>、<code>failed</code>、<code>cancelled</code>、<code>blocked</code> 或 <code>interrupted</code>）。同一子会话有活动执行时不能再次接续，也不能从过期执行分叉；有待答复的请求时应先由用户答复或取消，不能用新任务跳过确认。</li>
-  <li><strong>模型参数</strong>：<code>thinking</code>、<code>reasoningEffort</code>、<code>temperature</code>（0–2）和 <code>maxTokens</code>（正整数，最多 1,000,000）只影响本次调用；<code>thinking: false</code> 不能与 <code>reasoningEffort</code> 同时传入（会直接报错）。续跑省略时继承原调用，显式传 <code>thinking: false</code> 会清除继承的 <code>reasoningEffort</code>。</li>
+  <li><strong>模型参数</strong>：<code>thinking</code>、<code>reasoningEffort</code>（见<a href="models-runtime.html#thinking-mode">档位标识格式</a>）、<code>temperature</code>（0–2）和 <code>maxTokens</code>（正整数，最多 1,000,000）只影响本次调用；<code>thinking: false</code> 不能与 <code>reasoningEffort</code> 同时传入（会直接报错）。续跑省略时继承原调用，显式传 <code>thinking: false</code> 会清除继承的 <code>reasoningEffort</code>。</li>
   <li><strong>返回与运行策略</strong>：返回任务接纳后的快照（不代表已完成），后续用 <code>runId</code> 查询；续跑会生成新 <code>runId</code> 并复用原 <code>childSessionId</code>，要求原工作区仍匹配。不额外设插件专属并发或时限配额，复用平台模型执行与安全检查。</li>
   <li><strong>运行期审批边界</strong>：后台 <code>agents.run()</code> 触发审批或提问时会停在 <code>blocked</code> 状态并通过 <code>status()</code> 返回 <code>pending</code>（<strong>不会</strong>叠加审批卡片）；只有页面侧流式调用 <a href="#agents-stream"><code>agents.stream()</code></a> 时，宿主才会在插件页面外侧叠加审批卡片与「停止任务」按钮，且不提供「完全访问并放行」与「自动等待」选项。</li>
 </ul>
@@ -514,7 +514,7 @@ run = await $AE.agents.run({
 <p>请求取消当前插件与会话中的指定任务。</p>
 <pre><code class="language-ts">$AE.agents.cancel(args: { runId: string }): Promise&lt;AgentRun&gt;
 </code></pre>
-<p><strong>权限：</strong><code>agents.manage</code>。<strong>参数：</strong><code>runId</code> 为任务返回的 UUID。<strong>返回：</strong>取消请求处理后的快照；以返回状态或后续 <code>status()</code> 查询确认最终状态。取消不撤销任务已经完成的文件写入或其他操作。</p>
+<p><strong>权限：</strong><code>agents.manage</code>。<strong>参数：</strong><code>runId</code> 为任务返回的 UUID。<strong>返回：</strong>取消请求处理后的快照；以返回状态或后续 <code>status()</code> 查询确认最终状态。例如，取消时即使已收到部分正文，若最终状态为 <code>cancelled</code>，也不能按成功处理。取消不撤销任务已经完成的文件写入或其他操作。</p>
 <pre><code class="language-js">const stopped = await $AE.agents.cancel({ runId: run.runId });
 </code></pre>
 <h2 id="workspace">工作区</h2>

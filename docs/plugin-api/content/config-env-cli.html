@@ -237,7 +237,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code>REASONING_EFFORT</code><br><code>OSM_MODE</code></td>
       <td><code>medium</code><br><code>balanced</code></td>
-      <td>默认推理强度（<code>low|medium|high</code>，会话内可在「对话偏好」切换）与 OSM 能力档位（兼容别名 <code>SUPERPOWER_MODE</code>，无桌面开关，重启引擎生效）</td>
+      <td>默认推理强度（如 <code>medium</code>、<code>xhigh</code>，支持<a href="models-runtime.html#thinking-mode">自定义档位</a>，会话内可在「对话偏好」切换）与 OSM 能力档位（兼容别名 <code>SUPERPOWER_MODE</code>，无桌面开关，重启引擎生效）</td>
     </tr>
     <tr>
       <td><code class="code-wrap">CONTEXT_WINDOW_BUDGET</code></td>
@@ -257,7 +257,7 @@ CONTEXT_WINDOW_BUDGET=268000</code></pre>
     <tr>
       <td><code>SUBAGENT_ENABLED</code><br><code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code><br><code class="code-wrap">SUBAGENT_REASONING_EFFORT</code><br><code class="code-wrap">SUBAGENT_INTERRUPTION_MESSAGE</code></td>
       <td><code>true</code> / 继承<br>继承 / 内置提示</td>
-      <td>子代理总开关、默认模型、思考强度与中断提示。其中 <code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code> 对应「设置 → 工作区 → 模型 → 按用途指派 → 子代理」，但<strong>环境变量 / <code>aether.json</code> 优先于界面全局指派</strong></td>
+      <td>子代理总开关、默认模型、思考强度与中断提示。思考强度支持自定义档位，模板中显式指定的有效档位优先。其中 <code class="code-wrap">SUBAGENT_DEFAULT_MODEL</code> 对应「设置 → 工作区 → 模型 → 按用途指派 → 子代理」，但<strong>环境变量 / <code>aether.json</code> 优先于界面全局指派</strong></td>
     </tr>
   </tbody>
 </table>

@@ -263,7 +263,7 @@
     <tr>
       <td class="nowrap">思考档位</td>
       <td>输入区齿轮 →「对话偏好」</td>
-      <td><code>Off</code> | <code>Low</code> | <code>High</code> | <code>Max</code>；全局默认 <code>Low</code>（设置面板无单独入口），<code>High</code> 交由引擎读取 <code>REASONING_EFFORT</code>、<code>Max</code> 请求最高强度</td>
+      <td>自动（默认）、关闭、模型可选档位或自定义档位。选择「自动」可撤销会话指定的强度，恢复<a href="models-runtime.html#thinking-mode">模型默认策略</a>。</td>
       <td>实时生效；LRU 最多保留 <strong>100</strong> 条，删除会话时同步清理</td>
     </tr>
     <tr>
@@ -275,8 +275,8 @@
     <tr>
       <td class="nowrap">代码索引</td>
       <td>输入区齿轮 →「对话偏好」</td>
-      <td>查看当前绑定工作区索引状态；未建库时点「建索引」、失败时点「重试 / 重新读取」，已建立后按钮禁用（强制重建请至「设置 → 高级 → 代码图」）</td>
-      <td>状态由引擎实时提供，无本地偏好存储（详情见 <a href="ext-tools-cli.html#codegraph">代码图结构索引</a>）</td>
+      <td>查看当前项目状态。首次点「建索引」；建库失败点「重试」，状态读取失败点「重新读取」。显示「已建立」时无需重复建库。</td>
+      <td>在「设置 → 高级 → <a href="ext-tools-cli.html#codegraph">代码图</a>」管理「自动更新索引」、立即同步或重建索引。关闭自动更新后仍可手动同步。旧版引擎可能需升级才能使用同步功能。</td>
     </tr>
     <tr>
       <td>技能 / MCP / 知识库附加</td>

@@ -30,6 +30,7 @@ export interface ChatRecoverySnapshot {
   run?: RootRun
   runs: RootRun[]
   history: EngineHistoryRow[]
+  displayHistory?: unknown
   /** The compact snapshot omits older JSONL rows; the archive route can expand them. */
   historyCompacted?: boolean
   /** Engine-persisted branch provenance when this session was forked from another session. */
@@ -52,7 +53,7 @@ export function acceptEventId(consumed: string | null, incoming?: string): boole
 
 /** Replace the current assistant turn, never append a snapshot to already replayed partial text. */
 export function restoreChatSnapshot(snapshot: ChatRecoverySnapshot): { messages: ChatMessage[]; todos: EngineTodo[]; todoOrigins: Map<string, string> } {
-  let messages = replayMessages(snapshot.history)
+  let messages = replayMessages(snapshot.history, snapshot.sessionId)
   // The live projection replaces the running turn's rows and successful plan
   // controls emit no tool frames, so origins must come from the durable replay.
   const todoOrigins = sessionTodoOrigins(messages)

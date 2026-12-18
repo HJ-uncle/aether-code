@@ -20,7 +20,7 @@ function useSessionRunFeedback(controller: SessionController) {
       ['connecting', 'retrying'].includes(controller.historyRecovery.phase)))
   const message = controller.messages.findLast((item) => item.role === 'assistant')
   const terminal = !controller.launching && message?.run && !['running', 'waiting'].includes(message.run.status)
-  const active = !recovering && ((!terminal && (controller.streaming || controller.stopping || waiting)) || canShowRootStop(controller))
+  const active = !recovering && !terminal && (controller.pendingInitialStart || controller.launching || controller.streaming || controller.stopping || waiting)
   const current = message && (controller.stopping || ['streaming', 'waiting'].includes(message.status)) ? message : null
   const startedAt = current?.run?.startedAt ?? current?.startedAt ?? current?.createdAt
     ?? (controller.launching ? controller.activeTask?.createdAt : undefined)
@@ -129,6 +129,7 @@ export function SessionRunStatus({
   docked = false,
   pendingPanel,
   pendingControls,
+  cancellation = true,
   hasPending = false,
   pendingCollapsed = false,
   pendingCount = 0
@@ -137,6 +138,7 @@ export function SessionRunStatus({
   docked?: boolean
   pendingPanel?: JSX.Element | null
   pendingControls?: JSX.Element | null
+  cancellation?: boolean
   hasPending?: boolean
   pendingCollapsed?: boolean
   pendingCount?: number
@@ -189,7 +191,7 @@ export function SessionRunStatus({
           {elapsed}
         </span>
       ) : null}
-      <SessionRootStop controller={controller} compact />
+      {cancellation ? <SessionRootStop controller={controller} compact /> : null}
     </>
   )
   const stageTitle = dependency?.detail ?? (!runningTool ? detail : undefined)

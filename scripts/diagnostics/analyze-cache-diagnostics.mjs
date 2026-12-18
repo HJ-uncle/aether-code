@@ -343,6 +343,7 @@ export function analyzeCacheDiagnosticsRecords(records, { actorFilter } = {}) {
     timeline: filtered.map((r, index) => {
       const input = effectiveInputTokens(r)
       const cacheRead = effectiveCacheReadTokens(r)
+      const output = finiteNumber(r.usage?.normalized?.completionTokens) ?? finiteNumber(r.usage?.raw?.output?.value)
       return {
         index: index + 1,
         actor: r.actor,
@@ -360,6 +361,14 @@ export function analyzeCacheDiagnosticsRecords(records, { actorFilter } = {}) {
         firstHistoryDiffIndex: r.diff?.firstHistoryDiffIndex ?? null,
         invalidatedBy: r.diff?.prefixInvalidatedBy ?? [],
         dynamicTailChanged: r.diff?.dynamicTailChanged ?? null,
+        rootRunAlias: r.rootRunAlias ?? null,
+        subagentRunAlias: r.subagentRunAlias ?? null,
+        estimatedInputTokens: finiteNumber(r.usage?.estimatedInputTokens),
+        usageIncomplete: Boolean(r.usage?.normalized?.unknown || input === null || output === null || r.outcome !== 'succeeded'),
+        outputTokens: output,
+        totalTokens: input === null || output === null ? null : input + output,
+        nonHitInputTokens: input === null || cacheRead === null ? null : Math.max(0, input - cacheRead),
+        cacheWriteTokens: finiteNumber(r.usage?.raw?.cacheWrite?.value) ?? finiteNumber(r.usage?.normalized?.cacheWriteTokens),
         inputTokens: input,
         cacheReadTokens: cacheRead,
         cacheReadState: cacheReadStateOf(r),
@@ -405,6 +414,7 @@ export function formatReport(report, { details = false } = {}) {
     lines.push('')
     lines.push('--- Per-attempt timeline ---')
     for (const row of report.timeline) {
+      lines.push(`  #${row.index} root=${row.rootRunAlias ?? '-'} child=${row.subagentRunAlias ?? '-'} estimateIn=${row.estimatedInputTokens ?? '?'} nonHitIn=${row.nonHitInputTokens ?? '?'} cacheWrite=${row.cacheWriteTokens ?? '?'} out=${row.outputTokens ?? '?'} total=${row.totalTokens ?? '?'}${row.usageIncomplete ? ' (partial)' : ''}`)
       const inv = row.invalidatedBy.length ? row.invalidatedBy.join(',') : 'clean'
       const diffIdx = row.firstHistoryDiffIndex !== null ? `@${row.firstHistoryDiffIndex}` : ''
       lines.push(

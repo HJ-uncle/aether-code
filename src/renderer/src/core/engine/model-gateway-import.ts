@@ -6,6 +6,11 @@ import { readActiveCodexGateway } from './codex-gateway-config'
 import { imageHeaderLimit, requestHeaderName, requestHeaderValue } from './model-request-headers'
 import { parseChatExtraParams, parseContextWindow } from './model-form'
 import type { ModelReasoningEffort } from './models'
+import {
+  normalizeReasoningEffort,
+  SUPPORTED_REASONING_EFFORTS_MAX_ITEMS,
+  validateSupportedReasoningEfforts,
+} from '../../../../shared/reasoning-effort'
 
 /**
  * 网关导入文件的本地、无副作用解析。这里的约束与引擎 v1 契约保持一致：
@@ -48,6 +53,7 @@ export interface ModelGatewayInput {
     capabilities?: ModelGatewayModelCapabilitiesInput
     defaultTemperature?: number
     defaultReasoningEffort?: ModelReasoningEffort
+    supportedReasoningEfforts?: string[]
     extraParams?: Record<string, unknown>
   }>
 }
@@ -86,7 +92,7 @@ export function formatModelGatewayImportError(message: string, stage: 'draft' | 
   }
   if (detail.includes('新建网关必须提供凭据')) return '首次导入这个网关需要填写 API Key。'
   if (detail.includes('Admin role required')) return '当前账户没有导入网关的权限，请使用管理员账户。'
-  if (stage === 'submitted' && /contextWindow|maxOutputTokens|defaultTemperature|defaultReasoningEffort|extraParams|capabilities|不支持字段/u.test(detail)) {
+  if (stage === 'submitted' && /contextWindow|maxOutputTokens|defaultTemperature|defaultReasoningEffort|supportedReasoningEfforts|extraParams|capabilities|不支持字段/u.test(detail)) {
     return '当前引擎不支持保存部分网关模型能力参数。请更新配套引擎，或移除高级能力配置后重试。'
   }
   return detail || '未能完成导入，请稍后重试。'
@@ -101,7 +107,6 @@ export class ModelGatewayImportError extends Error {
 
 const formats = new Set<ModelGatewayApiFormat>(['openai-responses', 'openai', 'anthropic'])
 const authTypes = new Set<ModelGatewayAuthType>(['bearer', 'api-key', 'none'])
-const reasoningEfforts = new Set<ModelReasoningEffort>(['low', 'medium', 'high'])
 const objectKeys = {
   root: ['kind', 'schemaVersion', 'gateways'],
   gateway: ['key', 'name', 'apiFormat', 'baseUrl', 'allowInsecureHttp', 'auth', 'models'],
@@ -116,6 +121,7 @@ const objectKeys = {
     'capabilities',
     'defaultTemperature',
     'defaultReasoningEffort',
+    'supportedReasoningEfforts',
     'extraParams'
   ],
   capabilities: ['vision', 'thinking', 'toolCalling', 'streamUsage']
@@ -269,12 +275,27 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
         throw new ModelGatewayImportError('默认温度须为 0 至 2 之间的数字。', `${path}.models[${modelIndex}].defaultTemperature`)
       }
     }
+    let defaultReasoningEffort: ModelReasoningEffort | undefined
     if (model.defaultReasoningEffort !== undefined) {
       if (!chat) {
         throw new ModelGatewayImportError('仅对话模型可设置默认思考强度。', `${path}.models[${modelIndex}].defaultReasoningEffort`)
       }
-      if (typeof model.defaultReasoningEffort !== 'string' || !reasoningEfforts.has(model.defaultReasoningEffort as ModelReasoningEffort)) {
-        throw new ModelGatewayImportError('默认思考强度须为 low、medium 或 high。', `${path}.models[${modelIndex}].defaultReasoningEffort`)
+      const normalized = normalizeReasoningEffort(model.defaultReasoningEffort)
+      if (!normalized) {
+        throw new ModelGatewayImportError('默认思考强度须为 1–64 位字母、数字或 . _ : - 组成的标识。', `${path}.models[${modelIndex}].defaultReasoningEffort`)
+      }
+      defaultReasoningEffort = normalized
+    }
+    let supportedReasoningEfforts: string[] | undefined
+    if (model.supportedReasoningEfforts !== undefined) {
+      if (!chat) {
+        throw new ModelGatewayImportError('仅对话模型可设置可选思考档位列表。', `${path}.models[${modelIndex}].supportedReasoningEfforts`)
+      }
+      try {
+        const validated = validateSupportedReasoningEfforts(model.supportedReasoningEfforts)
+        if (validated.length > 0) supportedReasoningEfforts = validated
+      } catch (err) {
+        throw new ModelGatewayImportError(err instanceof Error ? err.message : '可选思考档位列表无效。', `${path}.models[${modelIndex}].supportedReasoningEfforts`)
       }
     }
     let extraParams: Record<string, unknown> | undefined
@@ -300,7 +321,8 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
       ...(model.maxOutputTokens !== undefined ? { maxOutputTokens: model.maxOutputTokens as number } : {}),
       ...(capabilities ? { capabilities } : {}),
       ...(model.defaultTemperature !== undefined ? { defaultTemperature: model.defaultTemperature as number } : {}),
-      ...(model.defaultReasoningEffort !== undefined ? { defaultReasoningEffort: model.defaultReasoningEffort as ModelReasoningEffort } : {}),
+      ...(defaultReasoningEffort !== undefined ? { defaultReasoningEffort } : {}),
+      ...(supportedReasoningEfforts !== undefined ? { supportedReasoningEfforts } : {}),
       ...(extraParams ? { extraParams } : {})
     }
   })
@@ -375,7 +397,38 @@ export function parseCodexGatewayConfig(source: string, catalog?: readonly Codex
   const host = provider.usesResponses && conversation && currentEntry?.supportedInApi !== false ? current : undefined
   const add = (modelId: string, entry?: CodexCatalogModel): void => {
     const identity = { modelId, ...(entry?.modelKind ? { modelKind: entry.modelKind } : {}) }
-    models.push({ ...identity, ...(entry?.displayName ? { displayName: entry.displayName } : {}), ...(host && isImageModel(identity) ? { imageHostModel: host } : {}) })
+    const chatModel = isChatModel(identity) && !entry?.nonTextOutput
+    const isActive = modelId === current
+    const supportsThinking = chatModel && Boolean(entry?.supportsThinking || (isActive && provider.reasoningPreference === 'on'))
+    const defaultReasoningEffort = !chatModel
+      ? undefined
+      : isActive && provider.reasoningPreference === 'off'
+        ? (supportsThinking ? 'none' : undefined)
+        : (isActive ? provider.reasoningEffort : undefined) ?? entry?.defaultReasoningEffort
+    const baseSupportedEfforts = chatModel ? (entry?.supportedReasoningEfforts ?? []) : []
+    const supportedReasoningEfforts = chatModel
+      ? (() => {
+          const merged = [...baseSupportedEfforts]
+          if (
+            isActive
+            && provider.reasoningEffort
+            && merged.length > 0
+            && !merged.includes(provider.reasoningEffort)
+            && merged.length < SUPPORTED_REASONING_EFFORTS_MAX_ITEMS
+          ) {
+            merged.push(provider.reasoningEffort)
+          }
+          return merged.length > 0 ? merged : undefined
+        })()
+      : undefined
+    models.push({
+      ...identity,
+      ...(entry?.displayName ? { displayName: entry.displayName } : {}),
+      ...(host && isImageModel(identity) ? { imageHostModel: host } : {}),
+      ...(supportsThinking ? { capabilities: { thinking: true } } : {}),
+      ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
+      ...(supportedReasoningEfforts ? { supportedReasoningEfforts } : {})
+    })
   }
   // An explicitly configured model remains selectable even if hidden from the default picker.
   // A catalog's explicit “not supported in API” also applies to an API gateway's active model.

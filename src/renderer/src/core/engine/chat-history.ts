@@ -72,6 +72,7 @@ export interface EngineHistoryRow {
   clientMessageId?: string
   role?: string
   content?: unknown
+  deferredBody?: { sessionId: string; messageId: string; bytes: number }
   reasoningContent?: unknown
   usage?: unknown
   createdAt?: number
@@ -179,7 +180,7 @@ export function extractText(content: unknown): string {
  * 对齐 SSE 渲染的语义：assistant 行生成消息并登记其工具调用，随后的
  * role=tool 行按 toolCallId 回填结果；system 行（压缩摘要）不对外展示。
  */
-export function replayMessages(rows: EngineHistoryRow[]): ChatMessage[] {
+export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): ChatMessage[] {
   const result: ChatMessage[] = []
   /** 尚未收到结果的工具调用，按 toolCallId 索引，用于回填 tool 结果行 */
   const openTools = new Map<string, { message: ChatMessage; index: number }>()
@@ -264,7 +265,12 @@ export function replayMessages(rows: EngineHistoryRow[]): ChatMessage[] {
       if (open) {
         const previous = open.message.tools[open.index]
         const subagent = normalizeSubagentRun(row.metadata?.subagent)
-        open.message.tools[open.index] = finishTool(previous, { ...row, output: row.content, subagent })
+        const tool = finishTool(previous, { ...row, output: row.content, subagent })
+        const body = row.deferredBody
+        if (sessionId && body?.sessionId === sessionId && body.messageId && body.messageId === row.id && Number.isSafeInteger(body.bytes) && body.bytes > 0) {
+          tool.deferredBody = { sessionId, messageId: body.messageId, bytes: body.bytes }
+        }
+        open.message.tools[open.index] = tool
         openTools.delete(toolCallId)
       }
       continue

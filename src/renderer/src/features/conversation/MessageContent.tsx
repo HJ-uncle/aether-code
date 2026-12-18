@@ -39,6 +39,30 @@ import { parseMentionContent, type Mention } from './shared/mention-context'
 import { useSessionReferenceNavigation } from './ReferenceNavigation'
 import { sessionChangePathKey } from '../artifacts/file-changes'
 
+export interface MessageReveal {
+  messageId: string
+  key: string
+  temporary: boolean
+}
+
+// Ctrl+F only borrows the disclosure for the current result. Global jumps
+// remain readable after acknowledgement; a manual choice overrides either.
+function useRevealOpen(target?: MessageReveal) {
+  const [last, setLast] = useState<MessageReveal>()
+  const [open, setOpen] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
+  if (last?.key !== target?.key || last?.messageId !== target?.messageId) {
+    setLast(target)
+    setDismissed(false)
+    if (target && !target.temporary) setOpen(true)
+  }
+  const visible = open || Boolean(target && !dismissed)
+  return [visible, (next: boolean) => {
+    setDismissed(!next)
+    setOpen(next)
+  }] as const
+}
+
 export interface MessageContentProps {
   resizeBlocks?: boolean
   message: ChatMessage
@@ -51,7 +75,7 @@ export interface MessageContentProps {
   onOpenFile?: (path: string) => void
   onOpenChange?: (change: EngineFileChange) => void
   revealTool?: { toolId: string; revision: number } | null
-  revealMessageId?: string
+  reveal?: MessageReveal
   turnSegments?: SessionMessageSegment[]
   processKey?: string
   defaultProcessOpen?: boolean
@@ -71,7 +95,7 @@ export interface MessageContentProps {
 /** Message presentation is shared; the owning conversation supplies its actions and approvals. */
 export const MessageContent = memo(function MessageContent({
   message, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange,
-  revealTool = null, revealMessageId, turnSegments, processKey, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
+  revealTool = null, reveal, turnSegments, processKey, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
   userActions, replyActions, replyMenuItems, usage, footer, children, resizeBlocks
 }: MessageContentProps): JSX.Element {
   const peer = message.collaborationOrigin || message.childSenderId
@@ -121,14 +145,14 @@ export const MessageContent = memo(function MessageContent({
   }
   const [thinkingOpen] = useSessionThinkingVisible(fileContext.receiptParentSessionId ?? sessionId)
   const executionSegments: ProcessItem[] = []
-  const peers: ChatMessage[] = []
+  let peerTarget: MessageReveal | undefined
   const followups: ChatMessage[] = []
   for (const segment of presentation) {
     if (segment.kind !== 'process') continue
     for (const item of segment.segments) {
       if (item.kind === 'followup') {
-        if (item.message.childSenderId) { peers.push(item.message); continue }
-        followups.push(item.message)
+        if (!item.message.childSenderId) followups.push(item.message)
+        else if (item.message.id === reveal?.messageId) peerTarget = reveal
       }
       executionSegments.push(item)
     }
@@ -145,7 +169,8 @@ export const MessageContent = memo(function MessageContent({
   const processScope = `${getEngineSource()}:${sessionId}:${processKey ?? message.id}`
   const processPhase = turnRunning ? 'running' : 'settled'
   const [processMemory, setProcessOpen] = useCollapseMemory(`work-message:${processScope}:${hasImageStep ? 'image-process' : processPhase}`)
-  const processOpen = processMemory ?? defaultProcessOpen ?? turnRunning
+  const [peerOpen, setPeerOpen] = useRevealOpen(peerTarget)
+  const processOpen = peerOpen || (processMemory ?? defaultProcessOpen ?? turnRunning)
   // A folded process is not visible output. Keep acknowledging active work
   // instead of leaving only its disclosure bar and an empty reply.
   const awaitingVisibleOutput = showProcessing && turnRunning && !message.error && !hasReplyContent && !hasStandaloneActivity && (!hasProcess || !processOpen)
@@ -159,6 +184,7 @@ export const MessageContent = memo(function MessageContent({
     if (processOpen && bar && scroll && bar.parentElement!.getBoundingClientRect().top < scroll.getBoundingClientRect().top) {
       collapseAnchor.current = bar.getBoundingClientRect().top
     }
+    setPeerOpen(false)
     setProcessOpen(!processOpen)
   }
   useLayoutEffect(() => {
@@ -201,7 +227,9 @@ export const MessageContent = memo(function MessageContent({
       <ThinkingRow text={item.text} autoOpen={latestSection && latestItemKey === item.key} memoryKey={`work-thinking:${getEngineSource()}:${sessionId}:${processKey ?? message.id}:${item.key}`} />
     </MotionPresence>
   ) : item.kind === 'followup' ? (
-    processOpen && !item.message.childSenderId ? renderFollowup(item.message) : null
+    item.message.childSenderId ? <div className="work-message work-message--peer" key={item.message.id} data-message-id={item.message.id}>
+      <PeerDeliveryMessage message={item.message} fileContext={fileContext} reveal={peerTarget?.messageId === item.message.id ? peerTarget : undefined} />
+    </div> : processOpen ? renderFollowup(item.message) : null
   ) : (
     <div key={item.key} className={showAllContent ? undefined : 'work-message__process-note'}>
       <SessionAssistantContent text={item.text} streaming={message.status === 'streaming'} fileContext={fileContext} renderImages={showAllContent} />
@@ -242,7 +270,7 @@ export const MessageContent = memo(function MessageContent({
       onKeyDownCapture={onFileKeyDown}
     >
       {message.role === 'user' ? (
-        peer ? <PeerDeliveryMessage message={message} fileContext={fileContext} /> :
+        peer ? <PeerDeliveryMessage reveal={reveal?.messageId === message.id ? reveal : undefined} message={message} fileContext={fileContext} /> :
         <SessionUserMessageBody message={message} root={fileContext.workspaceRoot ?? null} fileContext={fileContext}>
           {readOnly || !userActions && !pluginButton ? null : <div className="work-message__user-controls">{userActions}{pluginButton ? <div className="work-message__actions">{pluginButton}</div> : null}</div>}
         </SessionUserMessageBody>
@@ -272,17 +300,16 @@ export const MessageContent = memo(function MessageContent({
           </div> : null}
           <div id={processId} className="work-message__timeline" onPointerDownCapture={preserveCollaborationLayout}
             onFocusCapture={preserveCollaborationLayout} onKeyDownCapture={preserveCollaborationLayout}>
-            {!showAllContent && hasProcess ? <MotionPresence className="work-message__process" show={processOpen}>
+            {/* Search measures the range in this commit. A zero-height entrance
+                would clamp outer scrolling before a long message is visible. */}
+            {!showAllContent && hasProcess ? <MotionPresence className="work-message__process" show={processOpen}
+              style={peerOpen ? { gridTemplateRows: '1fr', transition: 'none' } : undefined}>
               <ProcessPanel running={turnRunning} memoryKey={`${processScope}:${processPhase}`}>
                 {renderProcess({ kind: 'process', key: processScope, segments: executionSegments })}
               </ProcessPanel>
             </MotionPresence> : null}
-            {!processOpen && followups.length > 0 ? <FollowupDisclosure kind="followups" messages={followups}
-              revealMessageId={revealMessageId} renderMessage={renderFollowup} /> : null}
-            {peers.length > 0 ? <FollowupDisclosure kind="peer" messages={peers} revealMessageId={revealMessageId}
-              renderMessage={entry => <div className="work-message work-message--peer" key={entry.id} data-message-id={entry.id}>
-                <PeerDeliveryMessage message={entry} fileContext={fileContext} />
-              </div>} /> : null}
+            {!processOpen && followups.length > 0 ? <FollowupDisclosure messages={followups}
+              reveal={reveal} renderMessage={renderFollowup} /> : null}
             {!showAllContent && hasProcess && hasReplyContent ? <hr className="work-message__process-divider" /> : null}
             {active && onFileLink && deliveryCandidates.length > 0 ? <DeliveryOriginalFiles sessionId={sessionId} workspaceRoot={originalRoot} candidates={deliveryCandidates} /> : null}
             {presentation.filter(segment => showAllContent || segment.kind !== 'process').map(segment => segment.kind === 'tool' ? (
@@ -327,36 +354,32 @@ export const MessageContent = memo(function MessageContent({
   )
 })
 
-function FollowupDisclosure({ kind, messages, revealMessageId, renderMessage }: {
-  kind: 'peer' | 'followups'
+function FollowupDisclosure({ messages, reveal, renderMessage }: {
   messages: ChatMessage[]
-  revealMessageId?: string
+  reveal?: MessageReveal
   renderMessage: (message: ChatMessage) => ReactNode
 }): JSX.Element {
   const id = useId()
-  const hiddenCount = kind === 'peer' ? messages.length : Math.max(0, messages.length - 3)
-  const target = revealMessageId && messages.some((entry, index) => index < hiddenCount && entry.id === revealMessageId)
-    ? revealMessageId : undefined
-  const [open, setOpen] = useState(false)
-  const [lastTarget, setLastTarget] = useState<string>()
-  // The parent locates the row in its layout effect, so mount it in the same commit.
-  if (target !== lastTarget) {
-    setLastTarget(target)
-    if (target) setOpen(true)
-  }
-  return <div className={`work-message__${kind}-group`}>
-    {hiddenCount > 0 ? <button type="button" className={`work-message__${kind}-toggle`} aria-expanded={open}
-      aria-controls={id} onClick={() => setOpen(value => !value)}>
-      {kind === 'peer' ? `协作消息 · ${messages.length} 条` : `${open ? '收起' : '展开'}更早的 ${hiddenCount} 条补充`}
+  const hiddenCount = Math.max(0, messages.length - 3)
+  const target = reveal && messages.some((entry, index) => index < hiddenCount && entry.id === reveal.messageId)
+    ? reveal : undefined
+  const [open, setOpen] = useRevealOpen(target)
+  return <div className="work-message__followups-group">
+    {hiddenCount > 0 ? <button type="button" className="work-message__followups-toggle" aria-expanded={open}
+      aria-controls={id} onClick={() => setOpen(!open)}>
+      {`${open ? '收起' : '展开'}更早的 ${hiddenCount} 条补充`}
       <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
     </button> : null}
-    <div id={id} className={kind === 'peer' ? 'work-message__peers' : 'work-message__followups'}>
+    <div id={id} className="work-message__followups">
       {(open ? messages : messages.slice(hiddenCount)).map(renderMessage)}
     </div>
   </div>
 }
 
-function PeerDeliveryMessage({ message, fileContext }: Pick<MessageContentProps, 'message' | 'fileContext'>): JSX.Element {
+function PeerDeliveryMessage({ message, fileContext, reveal }: Pick<MessageContentProps, 'message' | 'fileContext'> & { reveal?: MessageReveal }): JSX.Element {
+  const id = useId()
+  const [open, setOpen] = useRevealOpen(reveal)
+  const preview = message.content.slice(0, 120).replace(/\s+/g, ' ').trim() + (message.content.length > 120 ? '…' : '')
   const origin = message.collaborationOrigin
   const childSessionId = message.childSenderId
   const sessionId = fileContext.sessionId
@@ -366,21 +389,19 @@ function PeerDeliveryMessage({ message, fileContext }: Pick<MessageContentProps,
   const name = run?.agentName?.trim() || run?.description?.trim()
   const sender = name ? `子代理 · ${name}` : childSessionId || origin?.participantId.startsWith('child:') ? '子代理' : '其他 Agent'
   const recipient = childSessionId || origin?.recipientParticipantId?.startsWith('root:') ? '主代理' : 'Agent'
-  const showReply = (event: MouseEvent<HTMLButtonElement>): void => {
-    const reply = event.currentTarget.closest<HTMLElement>('.work-message--assistant') ?? event.currentTarget.closest('.work-conversation-turn')?.querySelector<HTMLElement>('.work-message--assistant')
-    if (!reply) { toast.info('主代理暂未回复'); return }
-    reply.focus({ preventScroll: true })
-    reply.scrollIntoView({ block: 'start' })
-  }
-  return <section className="work-message__peer" aria-label={`${sender} → ${recipient}`}>
+  return <section className="work-message__peer work-message__user" aria-label={`${sender} → ${recipient}`}>
     <div className="work-message__peer-meta"><Icon name="users" size={13} />
-      {run ? <button type="button" title={`查看${sender}的对话`} onClick={() => requestSessionSubagent({
+      {run ? <button type="button" className="work-message__peer-sender" title={`查看${sender}的对话`} onClick={() => requestSessionSubagent({
         source: getEngineSource(), sessionId, childSessionId, toolCallId: run.parentToolCallId
-      })}>{sender}</button> : <span title={childSessionId || origin?.participantId}>{sender}</span>}
-      <span aria-hidden="true">→</span>
-      {childSessionId ? <button type="button" title="定位主代理回复" onClick={showReply}>{recipient}</button> : recipient}
+      })}>{name || sender}</button> : <span>{sender}</span>}
     </div>
-    <div className="work-message__peer-body"><Markdown text={message.content} fileContext={fileContext} renderImages={false} /></div>
+    <button type="button" className={open ? 'work-message__peer-preview' : 'work-message__peer-preview message__bubble'}
+      aria-expanded={open} aria-controls={open ? id : undefined}
+      aria-label={(open ? '收起' : '展开') + '协作消息：' + preview} onClick={() => setOpen(!open)}>
+      {!open && <span>{preview || '协作消息'}</span>}
+      <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+    </button>
+    {open && <div id={id} className="message__bubble work-message__peer-body"><Markdown text={message.content} fileContext={fileContext} renderImages={false} /></div>}
   </section>
 }
 

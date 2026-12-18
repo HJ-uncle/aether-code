@@ -1,294 +1,137 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
-import { requestOrThrow } from '@renderer/core/engine/client'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
-import { engineConnectionKey, getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
-import { useWorkspace } from '@renderer/core/workspace/workspace-store'
-import { Icon } from '@renderer/ui/icons'
-import { InlineNotice } from '@renderer/ui/InlineNotice'
-import { ErrorText } from '@renderer/ui/ErrorText'
-import { SettingsContent, SettingsGroup } from './SettingsGroup'
-import './settings-pages.css'
+import { observeIndex, reactivateProject } from '@renderer/core/engine/codegraph-activation'
+import { requestOrThrow } from '@renderer/core/engine/client'
+import { getEngineSource, getExpectedEngine } from '@renderer/core/engine/source'
+import type { SessionController } from '../sessions/session-presentation'
+import './codegraph-settings.css'
 
-/**
- * 代码图索引设置
- *
- * 展示当前项目的代码图（codegraph）索引状态与规模，并提供「重建索引」：
- * 删库重建后全量重新索引，用于索引异常 / 大量依赖变更后的修复。
- * 与对话页脚的「建索引」共用同一条引擎链路（POST /codegraph/index），
- * 这里固定传 force:true —— 已有索引时不再提示「已有索引」而是直接重建。
- */
-
-interface CgStats {
-  nodeCount?: number
-  edgeCount?: number
-  fileCount?: number
-  dbSizeBytes?: number
-}
-
-interface CgRun {
-  root: string
-  mode?: 'create' | 'rebuild'
-  phase: 'preparing' | 'indexing' | 'complete' | 'failed'
-  progress: { phase: string; current: number; total: number } | null
-  error?: string
-  filesIndexed?: number
-}
-
-interface CgStatus {
+interface Status {
   root: string
   initialized: boolean
   indexing: boolean
-  run: CgRun | null
-  stats?: CgStats
+  run?: { phase: string; error?: string; progress?: { current: number; total: number } }
+  stats?: { fileCount: number; nodeCount: number; edgeCount: number; dbSizeBytes: number }
+  sync?: { enabled?: boolean; watching: boolean; syncing: boolean; pending: boolean; error?: string; lastSyncAt?: number | string }
+}
+type Action = 'auto' | 'sync' | 'index' | 'retry' | 'read'
+
+export function CodeGraphSettingsView({ controller }: { controller: SessionController }): JSX.Element {
+  const { ready } = useApp()
+  const path = controller.workspacePath
+  const sessionId = controller.activeTask?.id
+  const source = getEngineSource()
+  return <section className="cg-page">
+    <p>为当前项目建立索引，帮助 AI 查找定义、追踪调用关系并分析修改影响。</p>
+    {!ready ? <p>请先连接引擎。</p> : !path || !sessionId ? <p>打开项目会话后即可管理索引。</p> :
+      <Project key={JSON.stringify([source, path, sessionId])} {...{ source, path, sessionId }} />}
+  </section>
 }
 
-function fmtBytes(bytes?: number): string {
-  if (!bytes || bytes <= 0) return '—'
-  const units = ['B', 'KB', 'MB', 'GB']
-  let value = bytes
-  let unit = 0
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024
-    unit += 1
-  }
-  return `${value.toFixed(value >= 100 || unit === 0 ? 0 : 1)} ${units[unit]}`
-}
-
-export function CodeGraphSettingsView(): JSX.Element {
-  const { engine, ready } = useApp()
-  if (!ready) return <SettingsGroup title="代码图索引"><SettingsContent><p className="sg__note">连接引擎后即可查看代码索引。</p></SettingsContent></SettingsGroup>
-  return <ConnectedCodeGraphSettings key={engineConnectionKey(engine.snapshot)} />
-}
-
-function ConnectedCodeGraphSettings(): JSX.Element {
-  const { engine, settings } = useApp()
-  const isRemote = engine.snapshot.mode === 'remote'
-  const workspace = useWorkspace(!isRemote)
-  const projectRoot = isRemote ? settings.remoteWorkspaceRoot.trim() : workspace.root
-  const sessionId = settings.lastSessionId || undefined
-  return <CodeGraphProjectSettings key={JSON.stringify([projectRoot, sessionId])} projectRoot={projectRoot} sessionId={sessionId} />
-}
-
-function CodeGraphProjectSettings({ projectRoot, sessionId }: { projectRoot: string | null; sessionId?: string }): JSX.Element {
+function Project({ source, path, sessionId }: { source: number; path: string; sessionId: string }): JSX.Element {
   const [expectedEngine] = useState(getExpectedEngine)
-  const [source] = useState(getEngineSource)
-  const mounted = useRef(false)
-  const polling = useRef(false)
-  const [status, setStatus] = useState<CgStatus | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [working, setWorking] = useState(false)
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
-
-  const stopPoll = useCallback(() => {
-    if (pollRef.current) {
-      clearInterval(pollRef.current)
-      pollRef.current = null
-    }
-  }, [])
-
-  const refresh = useCallback(async () => {
-    if (!mounted.current || source !== getEngineSource()) return
-    if (!projectRoot && !sessionId) {
-      setStatus(null)
-      setLoadError(null)
-      setActionError(null)
-      setWorking(false)
-      return
-    }
-    try {
-      const s = await requestOrThrow<CgStatus>({
-        method: 'GET',
-        path: '/codegraph/status',
-        expectedEngine, query: { path: projectRoot || undefined, sessionId }
-      })
-      setStatus(s)
-      setLoadError(null)
-    } catch (e) {
-      setLoadError(e instanceof Error ? e.message.slice(0, 80) : '状态查询失败')
-    }
-  }, [projectRoot, sessionId, expectedEngine, source])
-
-  /** 索引任务期间轮询状态，结束后停在最终结果（status 自带统计） */
-  const poll = useCallback(() => {
-    stopPoll()
-    if (!mounted.current || source !== getEngineSource()) return
-    pollRef.current = setInterval(() => {
-      if (polling.current) return
-      polling.current = true
-      void (async () => {
-        try {
-          const s = await requestOrThrow<CgStatus>({
-            method: 'GET',
-            path: '/codegraph/status',
-            expectedEngine, query: { path: projectRoot || undefined, sessionId }
-          })
-          setStatus(s)
-          if (!s.indexing) {
-            stopPoll()
-            setWorking(false)
-          }
-        } catch {
-          stopPoll()
-          setWorking(false)
-          setActionError('状态查询失败')
-        } finally {
-          polling.current = false
+  const [status, setStatus] = useState<Status>()
+  const [failure, setFailure] = useState<{ action: Action; message: string }>()
+  const [busy, setBusy] = useState<Action>()
+  const [note, setNote] = useState('')
+  const dialog = useRef<HTMLDialogElement>(null)
+  const perform = useRef<(action: Action) => void>(() => {})
+  useEffect(() => {
+    let disposed = false
+    let working = false
+    let generation = 0
+    let snapshot: Status | undefined
+    let building = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const live = (): boolean => !disposed && source === getEngineSource()
+    const body = { path, sessionId }
+    const post = <T,>(action: string, extra = {}): Promise<T> => requestOrThrow<T>({ method: 'POST', path: `/codegraph/${action}`, expectedEngine, body: { ...body, ...extra } })
+    async function run(action: Action): Promise<void> {
+      if (!live() || working) return
+      const token = ++generation
+      clearTimeout(timer)
+      if (action !== 'read') { working = true; setBusy(action); setNote('') }
+      let stage = action
+      try {
+        if (action === 'auto') {
+          const result = await post<{ enabled: boolean }>('auto', { enabled: !snapshot?.sync?.enabled })
+          await reactivateProject(source, path, sessionId)
+          if (live()) setNote(result.enabled ? '已开启自动更新' : '已关闭自动更新')
+        } else if (action === 'retry') {
+          // A lease refresh alone cannot restart a degraded watcher.
+          if (snapshot?.sync?.enabled && snapshot.sync.error) await post('auto', { enabled: true })
+          await reactivateProject(source, path, sessionId)
+        } else if (action === 'sync') {
+          const result = await post<{ filesChanged: number; durationMs: number }>('sync')
+          if (live()) setNote(result.filesChanged ? `已同步 ${result.filesChanged} 个文件 · ${result.durationMs} ms` : '已是最新')
+        } else if (action === 'index') {
+          const result = await post<{ started: boolean; alreadyRunning?: boolean; alreadyInitialized?: boolean }>('index', { force: !!snapshot?.initialized })
+          if (!result.started && !result.alreadyRunning && !result.alreadyInitialized) throw new Error('无法启动索引任务')
+          building = true
+          observeIndex(source, path, sessionId, true)
         }
-      })()
-    }, 1500)
-  }, [projectRoot, sessionId, stopPoll, source, expectedEngine])
-
-  // 切换页面会让本组件卸载再挂载：卸载时必须停掉旧定时器，否则会泄漏多个轮询。
-  useEffect(() => {
-    mounted.current = true
-    return () => { mounted.current = false; stopPoll() }
-  }, [stopPoll])
-
-  // 打开设置页 / 切换项目 / 重新挂载时加载一次。
-  // refresh 开头可能同步 setState，挪进微任务避免 effect 执行期内联触发级联渲染
-  useEffect(() => {
-    void Promise.resolve().then(refresh)
-  }, [refresh])
-
-  // 挂载时若任务仍在进行，续上轮询 —— 否则进度会永远停在离开页面那一刻的快照上。
-  // 依赖只看 indexing 的翻转，不会因每次进度更新反复重启定时器。
-  useEffect(() => {
-    if (status?.indexing) poll()
-    else stopPoll()
-  }, [status?.indexing, poll, stopPoll])
-
-  const rebuild = useCallback(async () => {
-    if ((!projectRoot && !sessionId) || working) return
-    setWorking(true)
-    setActionError(null)
-    try {
-      const r = await requestOrThrow<{ started: boolean; alreadyRunning?: boolean }>({
-        method: 'POST',
-        path: '/codegraph/index',
-        expectedEngine, body: { path: projectRoot || undefined, sessionId, force: true }
-      })
-      if (r.started) {
-        poll()
-      } else {
-        setWorking(false)
-        setActionError(r.alreadyRunning ? '已有索引任务进行中' : '无法启动索引任务')
+        if (!live()) return
+        stage = 'read'
+        const next = await requestOrThrow<Status>({ method: 'GET', path: '/codegraph/status', query: body, expectedEngine })
+        if (!live() || generation !== token) return
+        if (building || next.indexing) observeIndex(source, path, sessionId, next.indexing)
+        if (building && !next.indexing && next.initialized && next.run?.phase !== 'failed') setNote('索引已更新')
+        building = next.indexing
+        snapshot = next
+        setStatus(next)
+        setFailure(undefined)
+        const active = next.indexing || next.sync?.syncing || next.sync?.pending
+        if (active || next.sync?.enabled) timer = setTimeout(() => void run('read'), active ? 1500 : 10000)
+      } catch (error) {
+        if (live() && token === generation) setFailure({ action: stage, message: error instanceof Error ? error.message : '请求失败' })
+      } finally {
+        if (live() && token === generation) { working = false; setBusy(undefined) }
       }
-    } catch (e) {
-      setWorking(false)
-      setActionError(e instanceof Error ? e.message.slice(0, 80) : '请求失败')
     }
-  }, [projectRoot, sessionId, working, poll, expectedEngine])
+    perform.current = action => void run(action)
+    void run('read')
+    return () => { disposed = true; clearTimeout(timer) }
+  }, [source, path, sessionId, expectedEngine])
+  useEffect(() => {
+    if (!note) return undefined
+    const timer = setTimeout(() => setNote(''), 3800)
+    return () => clearTimeout(timer)
+  }, [note])
 
-  const run = status?.run
-  const runActive = status?.indexing === true
-  const runLabel =
-    run?.phase === 'failed'
-      ? '上次任务失败'
-      : run?.phase === 'complete'
-        ? `上次任务完成（${run.mode === 'rebuild' ? '重建' : '创建'}，${run.filesIndexed ?? 0} 个文件）`
-        : null
-
-  return (
-    <div className="settings-view settings-view--codegraph">
-      <SettingsGroup
-        title="代码图索引"
-        footer="建索引时自动排除依赖与构建产物（node_modules、dist、build、out 等），并遵循项目内的 .gitignore 规则；对话页脚的「建索引」按钮可完成首次创建，已有索引时无需重复操作。"
-      >
-        <SettingsContent>
-          {!projectRoot && !sessionId ? (
-            <p className="sg__note">先打开一个项目目录或建立会话，再在这里管理代码图索引。</p>
-          ) : status == null && !loadError ? (
-            <p className="sg__note">正在加载索引状态…</p>
-          ) : (
-            <dl className="kv">
-              <dt>项目</dt>
-              <dd className="kv__mono" title={status?.root ?? projectRoot ?? sessionId}>
-                {(status?.root ?? projectRoot ?? '远端会话').replace(/\\/g, '/').split('/').pop()}
-              </dd>
-              <dt>状态</dt>
-              <dd>
-                {status?.initialized ? '已建立索引' : loadError ? '状态查询失败' : '未建立索引'}
-              </dd>
-              {status?.stats ? (
-                <>
-                  <dt>文件</dt>
-                  <dd>{status.stats.fileCount ?? 0}</dd>
-                  <dt>符号节点</dt>
-                  <dd>{status.stats.nodeCount ?? 0}</dd>
-                  <dt>关系边</dt>
-                  <dd>{status.stats.edgeCount ?? 0}</dd>
-                  <dt>索引大小</dt>
-                  <dd>{fmtBytes(status.stats.dbSizeBytes)}</dd>
-                </>
-              ) : null}
-              {runActive && run ? (
-                <>
-                  <dt>进度</dt>
-                  <dd>
-                    {run.mode === 'rebuild' ? '重建中' : '建索引中'}
-                    {run.progress
-                      ? ` · ${run.progress.phase} ${run.progress.current}/${run.progress.total}`
-                      : '…'}
-                  </dd>
-                </>
-              ) : runLabel ? (
-                <>
-                  <dt>最近任务</dt>
-                  <dd>{runLabel}</dd>
-                </>
-              ) : null}
-            </dl>
-          )}
-          {loadError ? (
-            <InlineNotice
-              className="settings-view__error"
-              tone="error"
-              onDismiss={() => setLoadError(null)}
-            >
-              {loadError}
-            </InlineNotice>
-          ) : null}
-          {run?.phase === 'failed' && run.error ? (
-            <div className="settings-view__error"><ErrorText message={run.error} fallback="未能完成代码图索引，请重试。" /></div>
-          ) : null}
-          {actionError ? (
-            <InlineNotice
-              className="settings-view__error"
-              tone="error"
-              onDismiss={() => setActionError(null)}
-            >
-              {actionError}
-            </InlineNotice>
-          ) : null}
-        </SettingsContent>
-      </SettingsGroup>
-
-      <div className="settings-view__actions">
-        <button
-          type="button"
-          className="btn btn--primary"
-          disabled={(!projectRoot && !sessionId) || working || runActive}
-          title={
-            status?.initialized
-              ? '丢弃现有索引并全量重建（依赖大量变更或索引异常时使用；依赖目录、构建产物等会被自动排除）'
-              : '为当前项目创建代码图索引（Agent 随之可查询符号 / 调用关系 / 影响面）'
-          }
-          onClick={() => void rebuild()}
-        >
-          <Icon name="restart" size={16} />
-          {status?.initialized ? '重建索引' : '创建索引'}
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={(!projectRoot && !sessionId) || working}
-          title="刷新当前项目的索引状态"
-          onClick={() => void refresh()}
-        >
-          刷新状态
-        </button>
-      </div>
-    </div>
-  )
+  const sync = status?.sync
+  const stats = status?.stats
+  const legacy = typeof sync?.enabled !== 'boolean'
+  const indexed = status?.initialized
+  const indexing = status?.indexing
+  const blocked = !!busy || !!indexing || !!sync?.syncing
+  const failedBuild = !indexing && status?.run?.phase === 'failed'
+  const problem = failure?.message || (failedBuild ? status?.run?.error || '索引失败' : sync?.error)
+  const state = failure?.action === 'read' ? '状态未知' : !status ? '正在读取' : indexing ? '正在建立索引' : failedBuild ? '索引失败' : !indexed ? '未创建' : sync?.syncing || busy === 'sync' ? '同步中' : sync?.error ? '同步异常' : sync?.pending ? '待同步' : legacy ? '已创建' : !sync?.enabled ? '手动更新' : sync.watching && sync.lastSyncAt ? '已同步' : '等待监听'
+  const root = status?.root || path
+  const progress = status?.run?.progress
+  const time = sync?.lastSyncAt ? new Date(sync.lastSyncAt) : null
+  const build = (): void => { if (indexed) dialog.current?.showModal(); else perform.current('index') }
+  const retry = failure?.action ?? (failedBuild ? 'index' : 'retry')
+  return <>
+    <article className="cg-card">
+      <header>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path strokeLinejoin="round" d="M3 6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <div className="cg-name" title={root}><strong>{root.split(/[\\/]/).filter(Boolean).at(-1) || root}</strong><small>{root}</small></div>
+        <div className="cg-state">{state}{time && Number.isFinite(time.getTime()) && <small>上次同步 {time.toLocaleString()}</small>}</div>
+      </header>
+      {indexed && <dl className="cg-stats">{Object.entries({ 文件: stats?.fileCount, 符号: stats?.nodeCount, 关系: stats?.edgeCount, 索引大小: stats?.dbSizeBytes == null ? undefined : `${(stats.dbSizeBytes / 1048576).toFixed(1)} MB` }).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value?.toLocaleString() ?? '—'}</dd></div>)}</dl>}
+      {problem && <div role="alert"><span>{problem}</span><button disabled={!!busy} onClick={() => retry === 'index' ? build() : perform.current(retry)}>重试</button></div>}
+      {indexed && !legacy && <div className="cg-auto"><div>自动更新索引<small>项目打开时监听文件变化，自动同步变更。关闭后仍可手动同步。</small></div>
+        <button role="switch" aria-label="自动更新索引" aria-checked={!!sync?.enabled} disabled={blocked || failure?.action === 'read'} onClick={() => perform.current('auto')} /></div>}
+      {status && <footer>
+        <span role="status">{indexing && progress?.total ? `${progress.current} / ${progress.total}` : note}</span>
+        {indexed && <button disabled={blocked || failure?.action === 'read'} onClick={build}>重建索引</button>}
+        {(!indexed || !legacy) && <button className="cg-outline" disabled={blocked || failure?.action === 'read'} onClick={() => indexed ? perform.current('sync') : build()}>{indexed ? '立即同步' : '创建索引'}</button>}
+      </footer>}
+    </article>
+    <p>{indexed && legacy ? '升级引擎后可管理自动更新和手动同步。' : '索引保存在项目的 .codegraph 目录中。创建或重建索引不会修改源代码。'}</p>
+    <dialog ref={dialog} aria-label="重建索引"><h3>重建索引？</h3><p>将删除当前索引并重新扫描整个项目。大型项目可能需要几分钟。</p>
+      <footer><button autoFocus onClick={() => dialog.current?.close()}>取消</button><button className="cg-outline" disabled={blocked} onClick={() => { dialog.current?.close(); perform.current('index') }}>确认重建</button></footer>
+    </dialog>
+  </>
 }

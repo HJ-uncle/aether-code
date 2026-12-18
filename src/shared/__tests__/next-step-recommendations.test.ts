@@ -306,16 +306,17 @@ test('in-flight request rebinds messageId when history replay replaces optimisti
   expect(getNextStepSnapshot(scope, 'assistant-persisted').items[0].id).toBe('retry-ok')
 })
 
-test('sessionConnectionPresentation defers only initial connecting state and shows faults immediately', () => {
+test('sessionConnectionPresentation leaves initial connecting to the inline placeholder and shows faults immediately', () => {
   const scope = { source: 1, sessionId: 'session-conn', viewEpoch: 1 }
   expect(sessionConnectionPresentation({
     ready: false, sessionId: 'session-conn', source: 1, connection: null, active: false
   })).toEqual({ label: '引擎尚未就绪，可以先编辑草稿', busy: false, retry: false })
 
+  // 首次读取由正文的「正在读取任务…」占位负责，顶部不再出现第二个加载提示。
   expect(sessionConnectionPresentation({
     ready: true, sessionId: 'session-conn', source: 1,
     connection: { scope, phase: 'connecting', failures: 0 }, active: false
-  })).toEqual({ label: '正在读取会话…', busy: true, retry: false, defer: true })
+  })).toBeNull()
 
   expect(sessionConnectionPresentation({
     ready: true, sessionId: 'session-conn', source: 1,

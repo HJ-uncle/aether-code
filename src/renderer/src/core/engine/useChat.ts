@@ -16,6 +16,8 @@ import { errorSummary } from '../errors/localized-error'
 import { ingestSubagentEventResult, ingestSubagentRun, ingestSubagentRunResult, getSubagentRuns, refreshSubagentRuns, subscribeSubagents, subscribeSubagentDeletions, hasActiveSubagents } from './subagent-store'
 import { invalidateHistoryRuntimeCache } from './history-runtime-cache'
 import {
+  type CachedViewOptions,
+  shouldSkipCachedView,
   buildVersionFingerprint,
   fingerprintMatchesActivity,
   fingerprintMatchesRootRun,
@@ -54,7 +56,7 @@ import type { MemoryScope } from './memory'
 import { ARCHIVE_PAGE_SIZE, loadArchiveWindow, archiveDisplayHistory, type ArchiveWindow, type ArchivePageAction, type ArchivePageInfo } from './archive-pages'
 import { createIdleRootDiscovery, latestKnownRootRun } from './idle-root-discovery'
 import { createHistoryMutationGuard } from './history-mutation'
-import { mergeDisplayHistory, type DisplayHistoryCache, type DisplayHistoryCompleteness, type DisplayHistoryTurn } from './display-history'
+import { initialDisplayCache, mergeDisplayHistory, type DisplayHistoryCache, type DisplayHistoryCompleteness, type DisplayHistoryTurn } from './display-history'
 import { DisplayHistoryUnsupportedError, loadCompleteDisplayHistory } from './complete-display-history'
 import { DisplayHistoryReadScheduler } from './display-history-read-scheduler'
 import { isRootFollowupFor, normalizeRootFollowupMessage, type RootFollowupMessage } from './root-followup-message'
@@ -68,6 +70,7 @@ import { acknowledgeSteer, clearSessionSteers } from './steer-queue'
 // ==================== 模型 ====================
 
 export interface ToolActivity {
+  deferredBody?: { sessionId: string; messageId: string; bytes: number }
   id: string
   name: string
   args: string
@@ -249,13 +252,10 @@ export interface SendOptions {
   /** 本轮要随消息发给引擎的附件（图片走视觉/OCR，文本走 smart_read） */
   attachments?: ChatAttachment[]
   /**
-   * 思考档位：'low' / 'high' 显式下发引擎档位字符串；'max' 映射 'high' 强制档；
-   * false 强制关闭思考；undefined 交给引擎按模型能力判断。
-   *
-   * 引擎侧语义（见 chat 路由）：不传时看 capabilities.thinking 是否为真；
-   * 字符串档位表示「强制开启并指定推理 effort」，false 是显式关闭。
+   * 思考档位：任意合法 effort 字符串（如 minimal / low / medium / high / xhigh 或自定义值）显式下发引擎；
+   * false 强制关闭思考；true 强制开启思考；undefined 遵循所选模型的默认思考配置。
    */
-  thinkingMode?: 'low' | 'medium' | 'high' | boolean
+  thinkingMode?: string | boolean
   /** 子代理专用模型（空/undefined = 跟随主模型）；来自设置「按用途指派」 */
   subagentModel?: string
   /** 轻任务专用模型（图片理解等旁路调用）；来自设置「按用途指派」 */
@@ -399,7 +399,7 @@ export function useChat(options: {
    */
   resumeStream: (sessionId: string, options?: { force?: boolean }) => Promise<boolean>
   /** Synchronously hydrate a cached session view without clearing the viewport first. */
-  hydrateCachedView: (sessionId: string, options?: { activity?: SessionTaskActivity; archived?: boolean }) => boolean
+  hydrateCachedView: (sessionId: string, options?: CachedViewOptions) => boolean
   /** Reconcile a cache-hydrated session against the engine in the background. */
   reconcileCachedView: (sessionId: string, activity?: SessionTaskActivity) => Promise<boolean>
   /** Detach the active view (e.g. navigating Home or deleting the active session). */
@@ -907,7 +907,7 @@ export function useChat(options: {
     if (oldStream) void engine.abortStream(oldStream)
   }, [commandOwner, freezeCurrentView, invalidateRecovery, resetViewState])
 
-  const hydrateCachedView = useCallback((sessionId: string, opts?: { activity?: SessionTaskActivity; archived?: boolean }): boolean => {
+  const hydrateCachedView = useCallback((sessionId: string, opts?: CachedViewOptions): boolean => {
     const source = getEngineSource()
     if (!sessionId || !isEngineReady() || renderSource !== source) return false
     const storageKey = getEngineStorageKey()
@@ -916,7 +916,7 @@ export function useChat(options: {
       return restoredSessionRef.current === sessionId && !historyErrorRef.current
     }
     const cached = sessionViewCache.get(source, storageKey, sessionId)
-    if (!cached) return false
+    if (!cached || shouldSkipCachedView(cached, opts)) return false
     if (viewSessionRef.current) freezeCurrentView(viewSessionRef.current)
     activateCommandSession(sessionId, commandOwner)
     const oldStream = activeStreamRef.current
@@ -1637,6 +1637,11 @@ export function useChat(options: {
       if (valid() && !background) setDisplayHistoryError(null)
       try {
         const previous = displayHistoryRef.current
+        // The queue may have filled this gap since the requesting render.
+        if (background && previous?.sessionId === sessionId && valid()) {
+          if (complete && !userMessageId && previous.page.turns.every(turn => previous.bodies.has(turn.userMessageId))) return true
+          if (!complete && userMessageId && previous.bodies.has(userMessageId)) return true
+        }
         const loaded = await loadCompleteDisplayHistory({ sessionId, previous, userMessageId, complete,
           current: valid,
           onPage: cache => {
@@ -1645,7 +1650,7 @@ export function useChat(options: {
             setDisplayHistory(cache)
           },
           request: (anchor, limit) => engine.request<unknown>({ method: 'GET', path: '/conversation/display',
-            query: { sessionId, limit: String(limit), groupRootFollowups: 'true', groupSteers: 'true', ...(anchor ? { anchorMessageId: anchor } : {}) } }) })
+            query: { sessionId, initialDisplay: '1', limit: String(limit), groupRootFollowups: 'true', groupSteers: 'true', ...(anchor ? { anchorMessageId: anchor } : {}) } }) })
         if (!loaded || !valid()) return false
         const { cache, missingAnchor } = loaded
         displayUnsupportedRef.current = false
@@ -1674,6 +1679,7 @@ export function useChat(options: {
         return false
       }
     }
+    if (background && complete && !userMessageId) return displayReadQueueRef.current.recover(read)
     if (background) return displayReadQueueRef.current.request(read, true)
     const epoch = displayForegroundEpochRef.current
     displayForegroundCountRef.current += 1
@@ -1718,7 +1724,7 @@ export function useChat(options: {
       const protocol = capabilities.protocol
       if (!current()) return { kind: 'stale' }
       const [result] = await Promise.all([
-        engine.request<ChatRecoverySnapshot>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}), method: 'GET', path: '/chat/snapshot', query: { sessionId, ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : {}) } }),
+        engine.request<ChatRecoverySnapshot>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}), method: 'GET', path: '/chat/snapshot', query: { sessionId, ...(commandOwner === 'work' ? { initialDisplay: '1' } : {}), ...(capabilities.childRecovery ? { childRecoveryProtocol: 1 } : {}) } }),
         capabilities.childRecovery ? Promise.resolve() : refreshSubagentRuns(sessionId).catch(() => {})
       ])
       if (!current()) return { kind: 'stale' }
@@ -1756,7 +1762,10 @@ export function useChat(options: {
       const configuredRun = snapshot.executionRun ?? snapshot.run ?? [...snapshot.runs].filter(run => run.sessionId === sessionId).sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt)[0]
       setSessionModel({ source, sessionId, modelId: configuredRun?.modelId, runId: configuredRun?.runId, requestConfig: normalizeRootRunRequestConfig(configuredRun?.requestConfig), compaction: normalizeRootRunCompaction(configuredRun?.compaction) })
       const activeRun = snapshot.executionRun ?? snapshot.run
-      activeRunIdRef.current = activeRun && ['running', 'waiting'].includes(activeRun.status) ? activeRun.runId : null
+      // Keep the current stopped decision addressable without marking it as streaming.
+      activeRunIdRef.current = activeRun && ['running', 'waiting'].includes(activeRun.status) ? activeRun.runId
+        : configuredRun?.status === 'cancelled' && configuredRun.sessionId === sessionId &&
+          configuredRun.pending.some(item => item.status === 'pending') ? configuredRun.runId : null
       activeSessionRef.current = sessionId
       todoLedgerRef.current.reset()
       todoToolOwnersRef.current = sessionTodoToolOwners(restored.messages)
@@ -1787,6 +1796,16 @@ export function useChat(options: {
       viewStaleRef.current = false
       hydratedDisplayKeyRef.current = null
       bumpDisplayRefreshVersion()
+      const initial = commandOwner === 'work' && snapshot.finished && !historyMutationGuard.blocked(scope) && !pendingDeleteRef.current
+        ? initialDisplayCache(sessionId, snapshot.displayHistory, snapshot.history, displayHistoryRef.current) : null
+      if (initial) {
+        displayUnsupportedRef.current = false
+        displayHistoryRef.current = initial
+        setDisplayHistory(initial)
+        setDisplayHistoryError(null)
+        const lastUser = restoredMessages.findLast(message => message.role === 'user')
+        hydratedDisplayKeyRef.current = `${sessionId}\0${lastUser?.id ?? ''}\0${(snapshot.executionRun ?? snapshot.run)?.status === 'running' ? 1 : 0}\0${displayRefreshVersionRef.current}`
+      }
       return { kind: 'restored', snapshot }
     } catch (cause) {
       if (!current()) return { kind: 'stale' }
