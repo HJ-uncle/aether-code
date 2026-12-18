@@ -51,7 +51,7 @@ function appendRun(status: RootRun['status'], prompt: string): RootRun {
   // Retain a stale in-progress row at settlement: root status, not todo counts,
   // determines whether this process-only feedback should remain on screen.
   todos.push({ id: `${id}-todo-done`, title: `第 ${seq} 轮：生成文件`, status: 'done', priority: 'medium' },
-    { id: `${id}-todo-active`, title: `第 ${seq} 轮：核对文件`, status: 'in_progress', priority: 'medium' })
+    { id: `${id}-todo-active`, title: `第 ${seq} 轮：核对文件`, description: '核对交付内容与原始要求', status: 'in_progress', priority: 'medium' })
   return run
 }
 function closeStream(): void { stream?.end('data: [DONE]\n\n'); stream = undefined }
@@ -79,7 +79,9 @@ function publishDelivery(): FinalResult {
   publish({ finalResult: result })
   return result
 }
+let failNextChanges = false
 function reset(): void {
+  failNextChanges = false
   closeStream(); generation++; runs.length = 0; history.length = 0; changes.length = 0; projection.length = 0; todos.length = 0; admissions.clear()
   current = appendRun('succeeded', '已完成的旧轮次')
 }
@@ -122,7 +124,10 @@ const server = createServer((request, response) => { void (async () => {
     } else response.end('data: [DONE]\n\n')
     return
   }
-  if (path === '/api/v1/changes') { const rows = id === sessionId ? changes : []; changeReads.push(rows.map(item => item.runId!)); response.end(envelope(rows)); return }
+  if (path === '/api/v1/changes') {
+    if (failNextChanges) { failNextChanges = false; response.writeHead(500); response.end(JSON.stringify({ error: 'changes unavailable' })); return }
+    const rows = id === sessionId ? changes : []; changeReads.push(rows.map(item => item.runId!)); response.end(envelope(rows)); return
+  }
   if (path === '/api/v1/workspace/bind') { response.end(envelope({ workspaceRoot })); return }
   const matching = id === sessionId, rows = matching ? history : []
   if (path === '/api/v1/conversation/display') {
@@ -135,6 +140,7 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
+  if (request.method === 'POST' && path === '/api/v1/codegraph/activate') { response.end(envelope({})); return }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'e'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'result-visibility' }
@@ -191,7 +197,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.setContentSize(1440, 1000); window.show(); window.focus() })
     await expect(page.locator('.status-bar')).toContainText('引擎：就绪', { timeout: 90_000 })
   })
-  test.beforeEach(async () => {
+  test.beforeEach(async ({}, info) => {
     reset()
     await page.evaluate(({ key, sessionId, title, modelId, workspaceRoot }) => {
       localStorage.setItem(key, JSON.stringify({ tasks: [{ id: sessionId, title, status: 'done', draft: '', mentions: [],
@@ -200,7 +206,8 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: false, tab: 'files', pane: 'conversation', ratio: 50 }))
     }, { key: storageKey, sessionId, title, modelId, workspaceRoot })
     await page.reload(); await expect(work().getByRole('heading', { name: title, exact: true })).toBeVisible()
-    await expect(card(runs[0])).toBeVisible()
+    if (info.title.startsWith('V1 ')) await expect(turn(runs[0])).toContainText('RESULT_CONTENT_1')
+    else await expect(card(runs[0])).toBeVisible()
     await expect(taskLists()).toHaveCount(0)
   })
   test.afterEach(async ({}, info) => {
@@ -219,6 +226,127 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     }
   })
 
+  test('V1 一级目标统计与二级步骤进展、结果回看', async () => {
+    await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('核对工作区和附件')
+    await work().getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => current.seq).toBe(2)
+    const run = { ...current }
+    const list = taskList(run)
+    await expect(list).toBeVisible()
+    const frame: EngineTodo[] = [
+      { id: 'preview', kind: 'step', parentId: 'files', title: '图片预览', priority: 'medium', status: 'done', progressText: '核对原图', resultText: '刷新后仍可读' },
+      { id: 'space', kind: 'goal', title: '工作区', priority: 'medium', status: 'done', resultText: '已合并重复请求' },
+      { id: 'files', kind: 'goal', title: '本地附件', priority: 'high', status: 'in_progress', progressText: '正在验证发送' },
+      { id: 'send', kind: 'step', parentId: 'files', title: '等待发送', priority: 'medium', status: 'in_progress', progressText: '检查取消' }
+    ]
+    const update = () => publish({ todo: { todos: [...frame], runId: run.runId, turnId: run.turnId } })
+    update()
+    const previewTool = { id: `${run.runId}-preview`, name: 'read_file', planStepId: 'preview' }
+    publish({ toolCall: { ...previewTool, args: { path: 'preview.png' } } })
+    publish({ toolResult: { ...previewTool, success: true, output: '已读取原图' } })
+    const toggle = turn(run).locator('.work-message__process-toggle')
+    const goal = list.locator('[data-todo-id="files"]')
+    await expect(goal.locator('summary').first()).toContainText('正在验证发送')
+    await expect(list.locator('.work-progress-panel__todos > li > details > summary')).toHaveCount(2)
+    await expect(toggle).toContainText('1 / 2 项目标完成')
+    await expect(goal.getByText('图片预览')).toBeHidden()
+    await goal.locator('summary').first().press('Enter')
+    await expect(goal.getByText('图片预览')).toBeVisible()
+    await goal.locator('.work-plan__record-summary', { hasText: '工具调用' }).click()
+    await expect(goal.locator('.work-plan__records').getByText('preview.png', { exact: false })).toBeVisible()
+    const space = list.locator('[data-todo-id="space"]')
+    await expect(space).toBeVisible()
+    await expect(space.locator('.work-plan__records').getByText('preview.png', { exact: false })).toHaveCount(0)
+    for (const text of ['核对原图', '刷新后仍可读', '检查取消']) await expect(goal.getByText(text, { exact: false }).first()).toBeVisible()
+    frame[2] = { ...frame[2], status: 'done', resultText: '附件验证通过' }
+    frame[3] = { ...frame[3], status: 'done' }
+    update()
+    await expect(toggle).toContainText('2 / 2 项目标完成')
+    await expect(goal.locator('.work-plan__detail')).toContainText('附件验证通过')
+    await expect(goal.locator('.work-plan__detail')).toContainText('正在验证发送')
+    await goal.locator('summary').first().click()
+    await expect(goal.locator('summary').first()).toContainText('附件验证通过')
+    transition('succeeded')
+    await expect(list).toHaveCount(0)
+    await toggle.click()
+    await list.locator('[data-todo-id="files"] > details > summary').click()
+    await expect(list.getByText('图片预览')).toBeVisible()
+  })
+
+  test('V1 多目标共享请求、大列表按需展开与文件变更失败重试', async () => {
+    await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('验证共享缓存与大列表')
+    await work().getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => current.seq).toBe(2)
+    const run = { ...current }
+    const list = taskList(run)
+    await expect(list).toBeVisible()
+    const frame: EngineTodo[] = [
+      { id: 'g1', kind: 'goal', title: '批量处理', priority: 'high', status: 'in_progress', progressText: '执行工具中' },
+      { id: 's1', kind: 'step', parentId: 'g1', title: '读取多个文件', priority: 'medium', status: 'in_progress' },
+      { id: 'g2', kind: 'goal', title: '补充核对', priority: 'medium', status: 'pending' }
+    ]
+    publish({ todo: { todos: [...frame], runId: run.runId, turnId: run.turnId } })
+    for (let i = 1; i <= 15; i++) {
+      const tool = { id: `${run.runId}-t${i}`, name: `tool_${i}`, planStepId: 's1' }
+      publish({ toolCall: { ...tool, args: {} } })
+      publish({ toolResult: { ...tool, success: true, output: 'ok' } })
+    }
+    changes.push({
+      id: `${run.runId}-chg-1`, sessionId, runId: run.runId, turnId: run.turnId,
+      toolCallId: `${run.runId}-t1`, path: '/tmp/batch-demo.ts', displayPath: 'batch-demo.ts',
+      kind: 'write', oldContent: null, newContent: 'export {}', truncated: false, status: 'pending', createdAt: Date.now()
+    })
+    const g1 = list.locator('[data-todo-id="g1"]')
+    const g2 = list.locator('[data-todo-id="g2"]')
+    failNextChanges = true
+    await g1.locator('summary').first().click()
+    const records = g1.locator('.work-plan__records')
+    await expect(records.getByText('工具调用 · 15')).toBeVisible()
+    await records.locator('.work-plan__record-summary', { hasText: '工具调用 · 15' }).click()
+    await expect(records.getByRole('button', { name: '展开其余 3 条' })).toBeVisible()
+    await expect(records.getByText('tool_15')).toHaveCount(0)
+    await records.getByRole('button', { name: '展开其余 3 条' }).click()
+    await expect(records.getByText('tool_15')).toBeVisible()
+    await expect(records.getByRole('button', { name: '收起' })).toBeVisible()
+    await expect(records.getByRole('button', { name: '重新加载文件变更' })).toBeVisible()
+    changeReads.length = 0
+    await records.getByRole('button', { name: '重新加载文件变更' }).click()
+    await records.locator('.work-plan__record-summary', { hasText: '文件变更' }).click()
+    await expect(records.getByText('batch-demo.ts', { exact: false })).toBeVisible()
+    const readsAfterRetry = changeReads.length
+    expect(readsAfterRetry).toBeGreaterThanOrEqual(1)
+    await g2.locator('summary').first().click()
+    await expect(g2.locator('.work-plan__detail')).toBeVisible()
+    expect(changeReads.length).toBe(readsAfterRetry)
+  })
+
+  test('V1 并行清单归属、折叠与终态回看', async () => {
+    const send = work().getByRole('textbox', { name: '继续对话', exact: true })
+    await send.fill('并行核对附件和工作区')
+    await work().getByRole('button', { name: '发送', exact: true }).click()
+    await expect.poll(() => current.seq).toBe(2)
+    const run = { ...current }
+    const list = taskList(run)
+    await expect(list).toBeVisible()
+    const toggle = turn(run).locator('.work-message__process-toggle')
+    await expect(toggle).toContainText('1 / 2 项完成')
+    await expect(list).toContainText('核对交付内容与原始要求')
+    await list.locator('summary').last().click()
+    await expect(list.locator('details[open]').getByText('优先级：中')).toBeVisible()
+    todos.push({ id: 'parallel', title: '并行核对附件', priority: 'medium', status: 'in_progress' })
+    publish({ todo: { todos: [...todos], runId: run.runId, turnId: run.turnId } })
+    await expect(list.locator('[data-status="in_progress"]')).toHaveCount(2)
+    await expect(list).not.toContainText('第 1 轮')
+    await expect(taskLists()).toHaveCount(1)
+    await toggle.click()
+    await expect(list).toHaveCount(0)
+    transition('succeeded')
+    await expect(work().locator('.work-task-heading__actions')).toContainText('已完成')
+    await toggle.click()
+    await expect(list.locator('[data-status="unconfirmed"]')).toHaveCount(2)
+    await expect(list).toContainText('未确认完成')
+  })
+
   test('运行和等待期间隐藏本轮成果，完成后显示且旧轮一直保留', async () => {
     const old = runs[0], run = await begin('继续生成本轮文件')
     await expect(card(run)).toHaveCount(0); await expect(card(old)).toBeVisible()
@@ -226,16 +354,27 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(card(run)).toHaveCount(0); await expect(card(old)).toBeVisible()
     await expect(taskList(run)).toBeVisible()
     const todos = taskList(run).locator('.work-progress-panel__todos')
-    await expect(todos).toBeHidden()
-    await expect(taskList(run).getByLabel('当前步骤', { exact: true })).toBeVisible()
-    await taskList(run).getByRole('button', { name: /任务清单/ }).click()
+    const toggle = turn(run).locator('.work-message__process-toggle')
+    await expect(toggle).toContainText('1 / 2 项完成')
     await expect(todos).toBeVisible()
-    await expect(taskList(run).getByLabel('当前步骤', { exact: true })).toHaveCount(0)
+    const current = todos.locator('[data-status="in_progress"]')
+    await expect(current).toContainText('核对交付内容与原始要求')
+    await current.locator('summary').click()
+    await expect(current.getByText('优先级：中')).toBeVisible()
+    await toggle.click()
+    await expect(taskList(run)).toHaveCount(0)
+    await toggle.click()
+    await expect(todos).toBeVisible()
     await expect(todos.locator('li')).toHaveCount(2)
+    await toggle.click()
     transition('running'); await expect(work().locator('.work-task-heading__actions')).toContainText('进行中')
     await expect(card(run)).toHaveCount(0)
     transition('succeeded'); await expect(card(run)).toBeVisible(); await expect(card(old)).toBeVisible()
     await expect(taskLists()).toHaveCount(0)
+    await toggle.click()
+    await expect(taskList(run)).toContainText('未确认完成')
+    await expect(taskList(run).locator('[data-status="in_progress"]')).toHaveCount(0)
+    await toggle.click()
     await expect(card(run)).toContainText('1 个文件')
     await card(run).getByRole('button', { name: '展开成果文件列表，共 1 个文件', exact: true }).focus()
     await page.keyboard.press('Enter')

@@ -7,6 +7,7 @@ import { boundedToolResultJson, boundedToolResultText, boundedToolResultTextKeep
 import { isImageReferenceMime, storedImageEditBase } from '@shared/model-kind'
 import { normalizePublishedChildReference } from './published-child-recovery'
 import { normalizeRootFollowupMessage } from './root-followup-message'
+import { planStepId } from './task-plan'
 import { peerDeliveryOrigin } from './peer-delivery-origin'
 import { displayHistoryAttachments } from './chat-attachments'
 import type { ChatMessage, TimelineItem, ToolActivity } from './useChat'
@@ -81,10 +82,11 @@ export interface EngineHistoryRow {
   conversationId?: string
   toolCallId?: unknown
   toolName?: string
-  toolCall?: { id?: string; name?: string; args?: unknown } | null
+  planStepId?: string
+  toolCall?: { id?: string; name?: string; args?: unknown; planStepId?: string } | null
   success?: boolean
   error?: unknown
-  metadata?: { steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
+  metadata?: { planStepId?: string; steer?: boolean; steerSource?: string; senderParticipantId?: string; recipientParticipantId?: string; rootUserMessageId?: string; assistantSegmentId?: string; attemptId?: string; rootAttemptId?: string; clientMessageId?: string; executionContinuation?: { kind?: string; previousAttemptId?: string; attemptId?: string }; finalResult?: unknown; contextUsageEstimated?: boolean; contextUsageProvisional?: boolean; requestInputTokenEstimate?: number; outputContinuation?: boolean; commandJob?: unknown; commandJobs?: unknown[]; subagent?: unknown; subagentNotification?: unknown; dependencyHooks?: unknown; success?: boolean; error?: unknown; status?: string; outputPreview?: string; durationMs?: number; startedAt?: number; finishedAt?: number; runId?: string; rootRunId?: string; subagentRunId?: string; turnId?: string; collaborationDelivery?: unknown; imageEditBase?: unknown; attachments?: Array<{ name: string; type?: string; size?: number; displayName?: string; attachmentId?: string; referenceLabel?: string }>; change?: import('@shared/ipc').EngineFileChange; changes?: import('@shared/ipc').EngineFileChange[]; isCompactSummary?: boolean; toolName?: string }
   isSidechain?: boolean
 }
 
@@ -209,7 +211,7 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
         // inventing a root-run identity from the child's invocation ID.
         const key = JSON.stringify([notification.parentSessionId, notification.runId])
         const prior = detachedNotifications.get(key)
-        const tool: ToolActivity = { id: notification.parentToolCallId, name: 'subagent_start', args: '',
+        const tool: ToolActivity = { id: notification.parentToolCallId, planStepId: notification.planStepId, name: 'subagent_start', args: '',
           result: notification.resultSummary || notification.partialOutput || '', state: runToolState(notification), subagent: notification }
         if (prior) prior.tools[0] = finishSubagentNotification(prior.tools[0], notification)
         else {
@@ -246,6 +248,7 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
         runId: rowRunId, attemptId,
         rootFollowup: normalizeRootFollowupMessage(row),
         ...(row.metadata?.steer && typeof row.metadata.clientMessageId === 'string' ? { clientMessageId: row.metadata.clientMessageId } : {}),
+        planStepId: collaborationOrigin?.planStepId ?? planStepId(row.metadata?.planStepId) ?? planStepId(row.planStepId),
         content: collaborationOrigin?.body ?? extractText(row.content),
         ...(collaborationOrigin ? { collaborationOrigin } : childSenderId ? { childSenderId } : {}),
         ...(imageEditBase !== undefined ? { imageEditBase } : {}),
@@ -396,6 +399,7 @@ export function replayMessages(rows: EngineHistoryRow[], sessionId?: string): Ch
     if (row.toolCall && typeof row.toolCall === 'object' && row.toolCall.name) {
       const tool: ToolActivity = {
         id: row.toolCall.id || newId(),
+        planStepId: planStepId(row.toolCall.planStepId) ?? planStepId(row.metadata?.planStepId) ?? planStepId(row.planStepId),
         name: row.toolCall.name,
         args: JSON.stringify(row.toolCall.args ?? {}, null, 2),
         result: '',
@@ -466,6 +470,7 @@ export function normalizeTool(raw: unknown): Partial<ToolActivity> {
     : output || preview
 
   return {
+    planStepId: planStepId(record.planStepId) ?? planStepId(metadata?.planStepId),
     id: readString('id', 'toolCallId', 'tool_call_id', 'callId', 'call_id'),
     name: readString('name', 'toolName', 'tool'),
     args: readString('args', 'arguments', 'input', 'params'),
@@ -503,6 +508,7 @@ export function finishTool(previous: ToolActivity, raw: unknown): ToolActivity {
     : previous.subagent
   return {
     ...previous,
+    planStepId: normalized.planStepId ?? previous.planStepId ?? subagent?.planStepId ?? normalized.subagentRef?.identity.planStepId,
     name,
     result:
       subagent?.resultSummary ?? subagent?.partialOutput ?? (normalized.result || previous.result),

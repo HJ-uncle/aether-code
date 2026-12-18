@@ -183,7 +183,7 @@
   width: 100%;
   min-height: 64px;
   max-height: 160px;
-  padding: 9px 11px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   border-radius: var(--radius-lg);
   background: var(--bg-panel);
   resize: vertical;
@@ -417,7 +417,7 @@
 .work-question--docked .work-question__input > textarea {
   min-height: 32px;
   max-height: 112px;
-  padding: 6px 10px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   border-radius: calc(var(--radius) - 4px);
   background: var(--bg-elevated);
   resize: none;
@@ -429,7 +429,7 @@
 .work-question--docked .work-question__input > textarea:focus-visible {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
   outline: none;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: var(--focus-ring);
 }
 .work-question--docked .work-question__footer {
   padding: 2px 14px 10px;

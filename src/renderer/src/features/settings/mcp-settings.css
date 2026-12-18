@@ -214,7 +214,7 @@
 .mcp-form__field.is-wide,
 .mcp-form__advanced,
 .mcp-form__error { grid-column: 1 / -1; }
-.mcp-form .ui-input { box-sizing: border-box; width: 100%; min-height: 34px; padding: 7px 10px; color: var(--fg); font: 13px/1.5 var(--font-ui); }
+.mcp-form .ui-input { box-sizing: border-box; width: 100%; min-height: 34px; padding: var(--input-pad-y) var(--input-pad-x); color: var(--fg); font: 13px/1.5 var(--font-ui); }
 .mcp-form textarea.ui-input { min-height: 88px; resize: vertical; }
 .mcp-form .ui-input.mcp-form__code { font: 12px/1.6 var(--font-mono); }
 .mcp-form .select,

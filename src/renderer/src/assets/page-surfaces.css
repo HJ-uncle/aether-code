@@ -430,7 +430,7 @@
      wrapper and push the independently positioned AI control below center. */
   display: block;
   min-height: var(--control-h-lg);
-  padding: var(--space-2) 36px var(--space-2) var(--space-3);
+  padding: var(--input-pad-y) 36px var(--input-pad-y) var(--input-pad-x);
   border-color: var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg-input);

@@ -1,3 +1,4 @@
+import { planStepId } from './task-plan'
 import { commandJobDisplayLabel } from './command-job-state'
 import { commandFailureLabel } from './tool-feedback'
 import { toolDisplayName } from './tool-labels'
@@ -167,6 +168,7 @@ function normalizeLegacySubagentRun(raw: unknown): SubagentRunV1 | undefined {
       continue
     calls.push({
       id: call.id,
+      planStepId: planStepId(call.planStepId),
       name: call.name,
       args: call.args,
       status: call.status as SubagentToolCall['status'],
@@ -180,6 +182,7 @@ function normalizeLegacySubagentRun(raw: unknown): SubagentRunV1 | undefined {
   return {
     schemaVersion: 1,
     runId: r.runId,
+    planStepId: planStepId(r.planStepId),
     tenantId: text('tenantId'),
     rootSessionId: text('rootSessionId'),
     parentSessionId: r.parentSessionId,
@@ -355,6 +358,7 @@ function normalizeSummary(raw: unknown, asOfSeq: number): SubagentToolSummary | 
   const output = preview(optionalText(call.output))
   return {
     id: call.id,
+    planStepId: planStepId(call.planStepId),
     name: call.name,
     args,
     status: call.status as SubagentToolCall['status'],
@@ -648,6 +652,8 @@ export function normalizeSubagentDeltaEvent(raw: unknown): SubagentDeltaEvent | 
     r.seq !== r.baseSeq + 1 ||
     !identity ||
     !patch ||
+    identity.planStepId !== planStepId(identity.planStepId) ||
+    (patch.planStepId !== undefined && patch.planStepId !== identity.planStepId) ||
     !IDENTITY_KEYS.every(
       (key) =>
         typeof identity[key] === 'string' &&
@@ -711,6 +717,7 @@ export function normalizeSubagentDeltaEvent(raw: unknown): SubagentDeltaEvent | 
     (!header ||
       header.runId !== r.runId ||
       header.lastSeq !== r.seq ||
+      header.planStepId !== identity.planStepId ||
       IDENTITY_KEYS.some((key) => header[key] !== identity[key]))
   )
     return undefined
@@ -797,7 +804,7 @@ export function canReconcileAuthoritativeSnapshot(
 }
 
 function deltaIdentity(event: SubagentDeltaEvent, run: SubagentRun): boolean {
-  return event.runId === run.runId && IDENTITY_KEYS.every((key) => event.identity[key] === run[key])
+  return event.runId === run.runId && event.identity.planStepId === run.planStepId && IDENTITY_KEYS.every((key) => event.identity[key] === run[key])
 }
 
 /** Apply one v2 delta only at its exact base sequence; gaps are recoverable, never skipped. */
@@ -924,6 +931,7 @@ function mergeDeltaView(view: SubagentRunView, event: SubagentDeltaEvent): Subag
     schemaVersion: 2,
     view: 'summary',
     lastSeq: event.seq,
+    planStepId: event.identity.planStepId,
     status: !isSubagentActive(view.status)
       ? view.status
       : view.status === 'cancelling' && (patch.status === 'queued' || patch.status === 'running')
@@ -1029,6 +1037,7 @@ function mergeSubagentView(
   const merged: SubagentRunView = {
     ...previous,
     ...incoming,
+    planStepId: incoming.planStepId ?? previous.planStepId,
     resultRef: incoming.resultRef ?? previous.resultRef,
     resultHash: incoming.resultHash ?? previous.resultHash,
     resultBytes: incoming.resultBytes ?? previous.resultBytes,
@@ -1058,7 +1067,7 @@ function mergeSubagentView(
 }
 
 function sameRunIdentity(a: SubagentRun, b: SubagentRun): boolean {
-  return a.runId === b.runId && IDENTITY_KEYS.every((key) => a[key] === b[key])
+  return a.runId === b.runId && a.planStepId === b.planStepId && IDENTITY_KEYS.every((key) => a[key] === b[key])
 }
 
 function sameScalar(a: SubagentRunView, b: SubagentRunView): boolean {
@@ -1077,6 +1086,7 @@ function sameScalar(a: SubagentRunView, b: SubagentRunView): boolean {
       'modelId',
       'agentId',
       'agentName',
+      'planStepId',
       'resumeFromRunId',
       'transcriptRef',
       'continuation',
@@ -1236,6 +1246,7 @@ export function mergeSubagentRun(
         ...before,
         ...call,
         status: before.status !== 'running' ? before.status : call.status,
+        planStepId: call.planStepId ?? before.planStepId,
         output: call.output ?? before.output,
         error: call.error ?? before.error,
         finishedAt: before.finishedAt ?? call.finishedAt
@@ -1244,6 +1255,7 @@ export function mergeSubagentRun(
   }
   const next = {
     ...incoming,
+    planStepId: incoming.planStepId ?? previous.planStepId,
     resultRef: incoming.resultRef ?? previous.resultRef,
     resultHash: incoming.resultHash ?? previous.resultHash,
     resultBytes: incoming.resultBytes ?? previous.resultBytes,
@@ -1421,6 +1433,7 @@ export function attachSubagentRuns(
     const tool: ToolActivity = {
       ...previous,
       id: run.parentToolCallId,
+      planStepId: previous?.planStepId ?? run.planStepId,
       name: 'subagent',
       args: previous?.args || JSON.stringify({ task: run.task, description: run.description }),
       result: run.resultSummary ?? run.partialOutput ?? previous?.result ?? '',

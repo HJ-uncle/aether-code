@@ -38,7 +38,7 @@
 .work-plugins__feedback.is-error { color: var(--danger-fg); border-color: color-mix(in srgb, var(--danger) 30%, var(--border)); background: var(--danger-soft); }
 /* List */
 .work-plugins__toolbar { justify-content: space-between; gap: 12px; margin: 2px 0 12px; }
-.work-plugins__search { display: flex; align-items: center; flex: 0 1 360px; gap: 8px; min-width: 100px; min-height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--input-radius); background: var(--bg-input); color: var(--fg-muted); transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
+.work-plugins__search { display: flex; align-items: center; flex: 0 1 360px; gap: 8px; min-width: 100px; min-height: 32px; padding: 0 var(--input-pad-x); border: 1px solid var(--border); border-radius: var(--input-radius); background: var(--bg-input); color: var(--fg-muted); transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out); }
 .work-plugins__search:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .work-plugins__search input { width: 100%; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font-size: 13px; }
 .work-plugins__search input::placeholder { color: var(--fg-muted); }
@@ -94,7 +94,7 @@
 .work-plugins__field > span { color: var(--fg-muted); font-size: 11px; font-weight: 550; }
 .work-plugins__field small { margin-left: 4px; color: var(--fg-faint); font-size: 10px; font-weight: 400; }
 .work-plugins__field .ui-input { width: 100%; min-width: 0; }
-.work-plugins input.ui-input { padding: 6px 10px; line-height: 1.4; }
+.work-plugins input.ui-input { padding: 0 var(--input-pad-x); line-height: 1.4; }
 .work-plugins .select__trigger { min-height: var(--input-height); height: var(--input-height); padding-inline: 10px; }
 .work-plugins .select > .popover__trigger { flex: 1; width: 100%; min-width: 0; }
 .work-plugins__field > .select,
@@ -110,7 +110,7 @@
 .work-plugins :not(.work-selection-check) > input[type='checkbox']:checked::after { opacity: 1; }
 .work-plugins :not(.work-selection-check) > input[type='checkbox']:indeterminate::after { width: 8px; height: 0; border-left: 0; transform: none; opacity: 1; }
 .work-plugins :not(.work-selection-check) > input[type='checkbox']:disabled { opacity: .45; cursor: default; }
-.work-plugins textarea.ui-input { height: auto; min-height: 88px; padding: 10px 11px; resize: vertical; line-height: 1.55; }
+.work-plugins textarea.ui-input { height: auto; min-height: 88px; padding: var(--input-pad-y) var(--input-pad-x); resize: vertical; line-height: 1.55; }
 .work-plugins__two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; }
 .work-plugins__note { margin: 4px 0 18px; color: var(--fg-muted); font-size: 11px; line-height: 1.6; }
 .work-plugins__import > .btn { margin-top: 4px; }

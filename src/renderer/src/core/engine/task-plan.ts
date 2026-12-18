@@ -1,5 +1,9 @@
 import type { EngineHistoryRow } from './chat-history'
 
+export function planStepId(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128 && value.trim() === value ? value : undefined
+}
+
 const PLAN_CONTROLS = new Set(['plan_update', 'todo_create', 'todo_list', 'todo_update', 'todo_delete'])
 const FAILURES = new Set(['error', 'failed', 'blocked', 'denied', 'rejected'])
 

@@ -1,46 +1,97 @@
-import { memo, useId, useState, type JSX } from 'react'
-import type { EngineTodo } from '../../../../shared/ipc'
-import { Icon } from '../../ui/icons'
+import { GoalRecords, type ActivityScope } from './GoalRecords'
+import { memo, useState, useMemo, type JSX } from 'react'
+import type { EngineTodo } from '@shared/ipc'
+import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '../../ui/ui-primitives'
 import './progress-panel.css'
 
-const TODO_LABELS: Record<EngineTodo['status'], string> = {
-  pending: '待开始', in_progress: '进行中', done: '已完成', cancelled: '已取消'
+const labels = { pending: '待开始', in_progress: '进行中', done: '已完成', cancelled: '已取消', unconfirmed: '未确认完成' }
+
+function groupPlan(todos: EngineTodo[]) {
+  // Resolve against this turn only. Missing parents stay visible as flat entries.
+  const children = new Map<string, EngineTodo[]>()
+  for (const todo of todos) if (todo.kind === 'goal') children.set(todo.id, [])
+  const roots: EngineTodo[] = []
+  for (const todo of todos) {
+    const steps = todo.kind === 'step' && todo.parentId ? children.get(todo.parentId) : undefined
+    if (steps) steps.push(todo)
+    else roots.push(todo)
+  }
+  return { roots, children }
 }
 
-/** A finished root cannot keep executing a stale plan. Preserve the server's
- * counts, but distinguish unconfirmed work from a live operation. */
-export const TodoProgress = memo(function TodoProgress({ todos, running }: {
+export function todoSummary(todos: EngineTodo[]): string {
+  const goals = todos.filter(todo => todo.kind === 'goal')
+  const items = goals.length ? goals : todos
+  const done = items.filter(item => item.status === 'done').length
+  const cancelled = items.filter(item => item.status === 'cancelled').length
+  return `${done} / ${items.length} 项${goals.length ? '目标' : ''}完成${cancelled ? ` · ${cancelled} 已取消` : ''}`
+}
+
+function displayStatus({ status }: EngineTodo, running: boolean) {
+  return !running && (status === 'pending' || status === 'in_progress') ? 'unconfirmed' : status
+}
+
+function StatusIcon({ status }: { status: keyof typeof labels }) {
+  const icon = status === 'done' ? 'check' : status === 'cancelled' ? 'close' : 'circle'
+  return <span className="work-plan__icon" aria-hidden="true">
+    {status === 'in_progress' ? <Spinner size={15} variant="pulse" /> : <Icon name={icon} size={16} />}
+  </span>
+}
+
+function Notes({ todo }: { todo: EngineTodo }) {
+  const description = todo.description?.trim()
+  return <>
+    {description && description !== todo.title ? <div>{description}</div> : null}
+    {todo.progressText?.trim() && <div>进展：{todo.progressText}</div>}
+    {todo.resultText?.trim() && <div>结果：{todo.resultText}</div>}
+  </>
+}
+
+const PlanRow = memo(function PlanRow({ todo, steps, running, scope }: { scope?: ActivityScope; todo: EngineTodo; steps?: EngineTodo[]; running: boolean }) {
+  const [open, setOpen] = useState(false)
+  const status = displayStatus(todo, running)
+  const goalIds = useMemo(() => new Set([todo.id, ...(steps ?? []).map(step => step.id)]), [todo.id, steps])
+  const preview = (status === 'done' ? todo.resultText : todo.progressText)?.trim() || todo.description?.trim()
+  return <li data-todo-id={todo.id} data-status={status}>
+    <details onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>
+        <StatusIcon status={status} />
+        <span className="work-plan__copy">
+          <span>{todo.title}</span>
+          {preview && preview !== todo.title ? <small className="work-plan__preview">{preview}</small> : null}
+        </span>
+        <span className="work-plan__state">{labels[status]}</span>
+        <Icon name="chevron-right" size={13} className="work-plan__arrow" />
+      </summary>
+      <div className="work-plan__detail">
+        <Notes todo={todo} />
+        {steps?.length ? <ol className="work-plan__steps" aria-label={`${todo.title}的步骤`}>
+          {steps.map(step => {
+            const state = displayStatus(step, running)
+            return <li key={step.id} data-status={state} data-todo-id={step.id}>
+              <StatusIcon status={state} />
+              <div><div className="work-plan__step-title">{step.title}</div><Notes todo={step} /></div>
+              <span className="work-plan__state">{labels[state]}</span>
+            </li>
+          })}
+        </ol> : null}
+        {open && scope && <GoalRecords key={scope.sessionId + ':' + scope.runId} running={running} scope={scope} ids={goalIds} />}
+      </div>
+    </details>
+  </li>
+})
+
+export const TodoProgress = memo(function TodoProgress({ todos, running, scope }: {
+  scope?: ActivityScope
   todos: EngineTodo[]
   running: boolean
 }): JSX.Element | null {
-  const [expanded, setExpanded] = useState(false)
-  const listId = useId()
-  const done = todos.filter(todo => todo.status === 'done').length
-  const cancelled = todos.filter(todo => todo.status === 'cancelled').length
-  const current = todos.find(todo => todo.status === 'in_progress')
-  const label = (todo: EngineTodo): string => !running && ['pending', 'in_progress'].includes(todo.status)
-    ? '未确认完成' : TODO_LABELS[todo.status]
-  if (!todos.length) return null
-  return <section className="work-progress-panel" aria-label="执行反馈">
-    <section className="work-progress-panel__section work-progress-panel__section--todos" aria-label="任务清单">
-      <button type="button" className="work-progress-panel__todo-toggle" aria-expanded={expanded} aria-controls={listId} onClick={() => setExpanded(value => !value)}>
-        <span className="work-progress-panel__title"><Icon name="check-all" size={15} /><span>任务清单</span></span>
-        <span className="work-progress-panel__count" aria-live="polite">{done} / {todos.length} 已完成{cancelled ? ` · ${cancelled} 已取消` : ''}</span>
-        <Icon name="chevron-right" size={13} className="work-progress-panel__changes-chevron" />
-      </button>
-      {!expanded && current ? <div className="work-progress-panel__current-todo" aria-label={running ? '当前步骤' : '未确认完成的步骤'}>
-        {running ? <Spinner size={14} variant="pulse" /> : <Icon name="circle" size={14} />}<span title={current.title}>{current.title}{running ? '' : ' · 未确认完成'}</span>
-      </div> : null}
-      <ol id={listId} className="work-progress-panel__todos" hidden={!expanded}>
-        {todos.map(todo => <li key={todo.id} data-todo-id={todo.id} data-status={todo.status} aria-label={`${todo.title} · ${label(todo)}`}>
-          <span className={`work-progress-panel__todo-icon work-progress-panel__todo-icon--${!running && todo.status === 'in_progress' ? 'pending' : todo.status}`} aria-hidden="true">
-            {todo.status === 'in_progress' && running ? <Spinner size={15} variant="pulse" /> : <Icon name={todo.status === 'done' ? 'check' : todo.status === 'cancelled' ? 'close' : 'circle'} size={15} />}
-          </span>
-          <span className="work-progress-panel__todo-text">{todo.title}</span>
-          {todo.status !== 'done' ? <span className={`work-progress-panel__todo-status work-progress-panel__todo-status--${!running && todo.status === 'in_progress' ? 'pending' : todo.status}`}>{label(todo)}</span> : null}
-        </li>)}
-      </ol>
-    </section>
+  const { roots, children } = useMemo(() => groupPlan(todos), [todos])
+  if (!roots.length) return null
+  return <section className="work-progress-panel" aria-label="任务清单">
+    <ol className="work-progress-panel__todos">
+      {roots.map(todo => <PlanRow scope={scope} key={todo.id} todo={todo} steps={children.get(todo.id)} running={running} />)}
+    </ol>
   </section>
 })

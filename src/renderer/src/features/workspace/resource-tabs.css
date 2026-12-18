@@ -146,7 +146,7 @@
 .work-workspace-home__heading h2 { margin-top: 5px; color: var(--fg-strong); font-size: 22px; font-weight: 600; letter-spacing: -.02em; line-height: 28px; }
 .work-workspace-home__heading p { margin-top: 6px; overflow: hidden; color: var(--fg-muted); font-size: 12px; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .work-workspace-home__browser { display: flex; align-items: center; width: 100%; min-height: 44px; gap: 9px; margin-bottom: 28px; padding: 5px 6px 5px 13px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elevated); color: var(--fg); box-shadow: var(--shadow-card); }
-.work-workspace-home__browser:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.work-workspace-home__browser:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
 .work-workspace-home__browser > svg { flex: 0 0 auto; color: var(--fg-muted); }
 .work-workspace-home__browser input { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--fg); font: inherit; font-size: 13px; }
 .work-workspace-home__browser input:is(:focus, :focus-visible) { border: 0 !important; outline: none !important; box-shadow: none !important; }

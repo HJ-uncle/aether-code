@@ -75,6 +75,11 @@
   --input-radius: var(--radius);
   --input-height: 32px;
   --input-font-size: 13px;
+  /* 文字与框的统一内边距：单行只用水平值，多行加垂直值；
+     为图标/按钮预留的不对称 padding 保留预留侧，其余侧用同一令牌。 */
+  --input-pad-x: 10px;
+  --input-pad-y: 6px;
+  --input-pad-x-compact: 6px;
   --input-bg: var(--bg-input);
   --input-fg: var(--fg-strong);
   --input-placeholder: var(--fg-muted);
@@ -129,7 +134,7 @@
        :focus-visible 的 box-shadow / backdrop-filter 整条声明静默失效，
        键盘焦点环和所有毛玻璃 blur 在浅色模式里一起消失。） */
   --material-blur: 12px;
-  --focus-ring-w: 3px;
+  --focus-ring-w: 2px;
   --focus-ring-color: color-mix(in srgb, var(--accent) 45%, transparent);
   --focus-ring: 0 0 0 var(--focus-ring-w) var(--focus-ring-color);
 

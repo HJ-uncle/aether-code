@@ -116,7 +116,7 @@
   width: 260px;
   max-width: 100%;
   min-height: 76px;
-  padding: 8px 12px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   border-radius: var(--radius);
   resize: vertical;
   font-family: var(--font-mono);

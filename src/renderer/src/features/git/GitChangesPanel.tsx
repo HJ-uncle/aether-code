@@ -2971,10 +2971,18 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         }}
       />
       {onOpenGit ? (
-        <button type="button" className="git-quick__open" onClick={onOpenGit}>
-          {conflicts.length > 0 && <span>{conflicts.length} 个冲突</span>}
-          打开 Git 标签页 <Icon name="open-in-new" size={14} />
-        </button>
+        <div className="git-panel__footer git-quick__footer">
+          {changeCount > 0 ? (
+            <>
+              <span className="git-panel__stat git-panel__stat--add" title="新增行数">+{totalAdditions}</span>
+              <span className="git-panel__stat git-panel__stat--del" title="删除行数">-{totalDeletions}</span>
+            </>
+          ) : null}
+          {conflicts.length > 0 && <span className="git-quick__conflicts">{conflicts.length} 个冲突</span>}
+          <button type="button" className="git-quick__open" onClick={onOpenGit}>
+            打开 Git 标签页 <Icon name="open-in-new" size={14} />
+          </button>
+        </div>
       ) : <div className="git-panel__content">{content}</div>}
 
       {/* 底部汇总 */}

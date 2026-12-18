@@ -507,7 +507,7 @@
   min-width: 0;
   border: 1px solid transparent;
   border-radius: 7px;
-  padding: 3px 7px;
+  padding: 3px var(--input-pad-x-compact);
   background: transparent;
   color: var(--fg-strong);
   font-size: 13px;
@@ -547,7 +547,7 @@
   box-sizing: border-box;
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 6px 9px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   background: var(--bg-input);
   color: var(--fg-strong);
   font: 12px/1.45 var(--font-ui);
@@ -878,7 +878,7 @@
   width: 72px;
   border: 1px solid var(--border);
   border-radius: 7px;
-  padding: 4px 6px;
+  padding: 4px var(--input-pad-x-compact);
   background: var(--bg-input);
   color: var(--fg-strong);
   font-size: 12px;

@@ -19,7 +19,7 @@ export interface PublishedChildFence {
 
 export type PublishedChildIdentity = Pick<SubagentDiscoveryRef,
   'tenantId' | 'runId' | 'rootSessionId' | 'parentSessionId' | 'parentConversationId' |
-  'parentMessageId' | 'parentToolCallId' | 'childSessionId' | 'modelId' | 'createdAt' | 'agentId' | 'agentName'>
+  'parentMessageId' | 'parentToolCallId' | 'childSessionId' | 'modelId' | 'createdAt' | 'agentId' | 'agentName' | 'planStepId'>
 
 /** Exact published evidence. This is deliberately not a SubagentRun summary. */
 export interface PublishedChildReference {

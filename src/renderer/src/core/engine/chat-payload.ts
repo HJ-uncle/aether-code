@@ -145,7 +145,8 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
     const index = normalized.id ? tools.findIndex((tool) => tool.id === normalized.id) : -1
     // A fresh invocation can follow the durable answered run before that run
     // frame reaches the renderer. Restore its receipt without waiting for it.
-    const hidden = { hidden: normalized.name === 'ask_user' ? true : undefined }
+    const invocation = { hidden: normalized.name === 'ask_user' ? true : undefined,
+      planStepId: normalized.planStepId ?? tools[index]?.planStepId }
 
     if (kind === 'start') {
       const items = [...message.items]
@@ -155,7 +156,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
         // A resumed invocation reuses its original row, not its parked receipt.
         for (const key of ['deferred', 'notExecuted', 'notExecutedReason', 'waitingReason']) delete metadata[key]
         tools[index] = { ...previous, ...normalized, state: 'running', metadata,
-          finishedAt: undefined, error: undefined, ...hidden }
+          finishedAt: undefined, error: undefined, ...invocation }
       } else {
         const id = normalized.id || (receipt?.fallbackId ?? newId())
         tools.push({
@@ -165,7 +166,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
           result: '',
           state: 'running',
           startedAt: (receipt?.now ?? Date.now()),
-          ...hidden
+          ...invocation
         })
         items.push({ kind: 'tool', id })
       }
@@ -178,7 +179,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
     // 完整参数随后会由 __tool_start__/__tool_call__ 整串覆盖，不会重复累积。
     if (kind === 'args') {
       if (index >= 0) {
-        tools[index] = { ...tools[index], args: `${tools[index].args}${normalized.args ?? ''}` }
+        tools[index] = { ...tools[index], planStepId: invocation.planStepId, args: `${tools[index].args}${normalized.args ?? ''}` }
         return { ...message, tools }
       }
       // args 先于 start：此刻就是该工具真实开始的时间点，占位工具同步进时间线
@@ -190,7 +191,7 @@ export function reducePayload(message: ChatMessage, payload: ChatSsePayload,
         result: '',
         state: 'running',
         startedAt: (receipt?.now ?? Date.now()),
-        ...hidden
+        ...invocation
       })
       return { ...message, tools, items: [...message.items, { kind: 'tool', id }] }
     }

@@ -29,9 +29,10 @@ function reduceFrame(messages: ChatMessage[], payload: ChatSsePayload, run: Root
     // references linear instead of copying every preceding tool card.
     const location = existing ?? { message: owner, tool: assistant.tools.length }
     if (!existing) {
-      assistant.tools.push({ id, name: 'subagent', args: '', result: '', state: 'unknown', subagentRef: ref, startedAt: ref.identity.createdAt })
+      assistant.tools.push({ id, name: 'subagent', args: '', result: '', state: 'unknown', subagentRef: ref, planStepId: ref.identity.planStepId, startedAt: ref.identity.createdAt })
       assistant.items.push({ kind: 'tool', id })
-    } else assistant.tools[existing.tool] = { ...assistant.tools[existing.tool], subagent: undefined, subagentRef: ref, state: 'unknown' }
+    } else assistant.tools[existing.tool] = { ...assistant.tools[existing.tool], subagent: undefined, subagentRef: ref,
+      planStepId: assistant.tools[existing.tool].planStepId ?? ref.identity.planStepId, state: 'unknown' }
     toolsById.set(id, location); childrenById.set(ref.identity.runId, location)
     return messages
   }

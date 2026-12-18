@@ -30,6 +30,7 @@ export interface SubagentUsage {
 }
 
 export interface SubagentToolCall {
+  planStepId?: string
   id: string
   name: string
   args: unknown
@@ -42,6 +43,7 @@ export interface SubagentToolCall {
 }
 
 export interface SubagentRunV1 {
+  planStepId?: string
   schemaVersion: 1
   runId: string
   tenantId: string
@@ -151,6 +153,7 @@ export type SubagentIdentity = Pick<
   | 'parentMessageId'
   | 'parentToolCallId'
   | 'childSessionId'
+  | 'planStepId'
 >
 
 export type SubagentViewHeader = Omit<SubagentRunView, 'toolCalls' | 'coverage'>
@@ -250,7 +253,7 @@ export interface SubagentDiscoveryScope {
 }
 export type SubagentDiscoveryRef = Pick<SubagentRunV1,
   'tenantId' | 'runId' | 'parentSessionId' | 'rootSessionId' | 'parentConversationId' |
-  'parentMessageId' | 'parentToolCallId' | 'childSessionId' | 'modelId' | 'agentId' | 'agentName' | 'createdAt'> & {
+  'parentMessageId' | 'parentToolCallId' | 'childSessionId' | 'modelId' | 'agentId' | 'agentName' | 'createdAt' | 'planStepId'> & {
     revision: number
     createdRevision: number
     runSeq: number

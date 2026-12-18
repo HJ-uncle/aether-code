@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from 'react'
 import { OPEN_WITH_APP_IDS, type OpenWithApp, type OpenWithAppId } from '@shared/ipc'
 import { getEngineSource, getExpectedEngine, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
-import { assertSessionFileTarget, readSessionFile, resolveSessionFilePath, saveSessionFile } from '@renderer/core/workspace/fs-client'
+import { assertSessionFileTarget, readSessionFile, resolveExistingSessionFilePath, resolveSessionFilePath, saveSessionFile } from '@renderer/core/workspace/fs-client'
 import { copyFilePaths, revealFile } from '@renderer/core/editor/file-context-actions'
+import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { toast } from '@renderer/core/toast'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
@@ -72,7 +73,7 @@ function FileLinkMenu({ request, context, assertCurrent, openFile, onClose }: {
     if (busy.current) return
     busy.current = true
     void (async () => { assertCurrent(); await action() })().catch((error: unknown) => {
-      toast.error(error instanceof Error ? error.message : '文件操作失败，请重试。')
+      toast.error(ipcErrorMessage(error) || '文件操作失败，请重试。')
     }).finally(() => { busy.current = false })
   }
   const resolve = async () => {
@@ -84,7 +85,10 @@ function FileLinkMenu({ request, context, assertCurrent, openFile, onClose }: {
   }
   const localAction = async (app?: OpenWithAppId): Promise<void> => {
     if (isRemoteEngine()) throw new Error('远端文件无法使用本机应用打开。')
-    const resolved = await resolve()
+    assertCurrent()
+    const resolved = await resolveExistingSessionFilePath(context.sessionId, request.path, context.workspaceRoot)
+    assertCurrent()
+    assertSessionFileTarget(resolved.target)
     if (!app) {
       await revealFile(resolved.path)
       return

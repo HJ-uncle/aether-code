@@ -587,7 +587,7 @@
   flex: 1;
   min-width: 0;
   height: 26px;
-  padding: 0 6px;
+  padding: 0 var(--input-pad-x);
   font-size: 12px;
   color: var(--fg-strong);
   background: none;
@@ -693,7 +693,7 @@
   flex: 1;
   min-width: 0;
   height: 24px;
-  padding: 0 6px;
+  padding: 0 var(--input-pad-x);
   background: var(--bg-input);
   border: 1px solid transparent;
   border-radius: var(--radius);
@@ -5608,7 +5608,7 @@
 
 .field__input {
   height: var(--control-h);
-  padding: 0 var(--space-2);
+  padding: 0 var(--input-pad-x);
   background: var(--bg-input);
   color: var(--fg-strong);
   border: 1px solid var(--border-strong);
@@ -5619,7 +5619,7 @@
 /* 独立表单控件的聚焦样式统一由 base.css 负责。 */
 textarea.field__input {
   height: auto;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--input-pad-y) var(--input-pad-x);
   line-height: 1.5;
   resize: vertical;
 }
@@ -6561,7 +6561,7 @@ select.field__input {
   flex: 0 1 128px;
   width: 128px;
   min-width: 72px;
-  padding: 2px 4px;
+  padding: 2px var(--input-pad-x-compact);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
@@ -7442,7 +7442,7 @@ select.field__input {
 /* 自由输入框（「或直接输入回复…」） */
 .pending-card__input {
   width: 100%;
-  padding: 7px 10px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-surface);
@@ -8174,7 +8174,7 @@ select.field__input {
   background: var(--bg-elevated);
   color: var(--fg-strong);
   font-size: 13px;
-  padding: 7px 10px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   outline: none;
 }
 
@@ -9446,7 +9446,7 @@ select.field__input {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--fg);
-  padding: 6px 8px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   font-family: var(--font-ui);
   font-size: 12px;
   line-height: 1.5;
@@ -10352,7 +10352,7 @@ select.field__input {
 
 .keybindings__search {
   flex: 0 1 320px;
-  padding: 6px 10px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-input);

@@ -1,3 +1,4 @@
+import { planStepId } from './task-plan'
 import type { EngineRequestInput } from '@shared/ipc'
 import type { SubagentDiscoveryPage, SubagentDiscoveryRef } from '@shared/subagent'
 
@@ -6,7 +7,7 @@ export const DISCOVERY_MAX_REFS = 192
 const active = (status: string): boolean => ['queued', 'running', 'cancelling'].includes(status)
 const statuses = ['queued', 'running', 'cancelling', 'succeeded', 'failed', 'cancelled', 'blocked', 'interrupted']
 const identityKeys = ['tenantId', 'runId', 'parentSessionId', 'rootSessionId', 'parentConversationId',
-  'parentMessageId', 'parentToolCallId', 'childSessionId', 'modelId', 'createdAt', 'agentId', 'agentName'] as const
+  'parentMessageId', 'parentToolCallId', 'childSessionId', 'modelId', 'createdAt', 'agentId', 'agentName', 'planStepId'] as const
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 const bytes = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).byteLength
@@ -34,7 +35,8 @@ export function parseSubagentDiscoveryPage(raw: unknown): SubagentDiscoveryPage 
   for (const value of raw.items) {
     if (!object(value) || !['revision', 'createdRevision', 'runSeq'].every(key => integer(value[key])) ||
       !statuses.includes(String(value.status)) || typeof value.deleted !== 'boolean' ||
-      identityKeys.filter(key => !['createdAt', 'agentId', 'agentName'].includes(key)).some(key =>
+      value.planStepId !== planStepId(value.planStepId) ||
+      identityKeys.filter(key => !['createdAt', 'agentId', 'agentName', 'planStepId'].includes(key)).some(key =>
         typeof value[key] !== 'string' || !value[key]) ||
       !integer(value.createdAt) || ['agentId', 'agentName'].some(key => value[key] !== undefined && typeof value[key] !== 'string') ||
       (value.revision as number) > (raw.asOfRevision as number) || (value.createdRevision as number) > (value.revision as number) ||

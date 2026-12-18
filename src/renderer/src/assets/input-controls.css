@@ -6,6 +6,26 @@
    --compact/--multiline preserve the surrounding toolbar or editor dimensions.
    Existing form and search classes remain aliases during gradual adoption. */
 
+/* Global text baseline: one shared inset for every text control. :where keeps
+   specificity at a single class so feature rules (icon gutters, multiline
+   editors, composer surfaces) still win without !important. */
+:where(input:not([type='checkbox'], [type='radio'], [type='file'], [type='range'], [type='color'], [type='hidden'], [type='button'], [type='submit'], [type='reset'], [type='image']), textarea, select):not(.inputarea, .xterm-helper-textarea, .monaco-editor *, .xterm *, .ui-input-field) {
+  padding: 0 var(--input-pad-x);
+}
+
+:where(textarea):not(.inputarea, .xterm-helper-textarea, .monaco-editor *, .xterm *, .ui-input-field) {
+  padding: var(--input-pad-y) var(--input-pad-x);
+}
+
+/* Selects keep room for the chevron on the trailing edge. */
+:where(select):not(.monaco-editor *, .xterm *) {
+  padding: 0 28px 0 var(--input-pad-x);
+}
+
+:root input.ui-input--compact:not(.ui-input-field):not([data-input-unstyled]) {
+  padding: 0 var(--input-pad-x-compact);
+}
+
 :root :is(.ui-input, .field__input, .sg__input, .select__trigger):not(.ui-input-field):not([data-input-unstyled]) {
   border-width: 1px;
   border-style: solid;

@@ -1240,7 +1240,7 @@ export function Conversation({
         onRetryRecommendation={hasRecommendation ? retryRecommendation : undefined}
         activitySelection={turnActivitySelection}
         followupReceipts={followupReceiptsByGroup?.get(group.id)}
-        todos={turnRunning ? turnTodos.get(group.id) : undefined}
+        todos={turnTodos.get(group.id)}
         forkParent={forkParent && forkDividerGroupId === group.id ? forkParent : null}
       />
     )
@@ -1700,6 +1700,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               message={message}
               turnSegments={segments}
               processKey={processKey}
+              todos={final ? todos : undefined}
               deliveryResult={message.id === finalResult?.assistantMessageId ? finalResult : undefined}
               usage={final ? usageForTurn(group, finalMessage) : undefined}
               active={active}
@@ -1740,7 +1741,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
           <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
         {imageBatch && <ImageBatchProgress batch={imageBatch} />}
         {visibleResult?.items.length ? <FinalDeliverables result={visibleResult} active={active} live={turnRunning} onOpenItem={onOpenFinalItem} /> : null}
-        {turnRunning && todos ? <TodoProgress todos={todos} running={turnRunning} /> : null}
+        {!finalMessage && turnRunning && todos ? <TodoProgress todos={todos} running={turnRunning} /> : null}
       </section>
       {forkParent ? (
         <div className="work-fork-divider" role="separator" aria-label={`以上继承自「${forkParent.parentTitle}」，以下为本分支对话`}>
@@ -1769,6 +1770,7 @@ const SessionMessage = memo(function SessionMessage({
   message,
   turnSegments,
   processKey,
+  todos,
   deliveryResult,
   usage,
   active,
@@ -1804,6 +1806,7 @@ const SessionMessage = memo(function SessionMessage({
   message: ChatMessage
   turnSegments?: import('./message-timeline').SessionMessageSegment[]
   processKey?: string
+  todos?: EngineTodo[]
   deliveryResult?: FinalResult
   usage?: TurnUsageInfo
   active: boolean
@@ -1869,6 +1872,7 @@ const SessionMessage = memo(function SessionMessage({
       revealTool={revealTool}
       turnSegments={turnSegments}
       processKey={processKey}
+      todos={todos}
       deliveryResult={deliveryResult}
       usage={usage ? <TurnUsage {...usage} /> : null}
       footer={footer}

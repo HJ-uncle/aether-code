@@ -1,6 +1,7 @@
 import { memo, type JSX, useRef, useState, useCallback, useEffect, type KeyboardEvent, useLayoutEffect, type DragEvent, useMemo, useSyncExternalStore, type Dispatch, type SetStateAction, type FormEvent } from 'react'
 import type { ChatAttachment } from '@renderer/core/engine/useChat'
 import { toast } from '@renderer/core/toast'
+import { ipcErrorMessage } from '@renderer/core/ipc-error'
 import { getEngineSource, getEngineStorageKey, isRemoteEngine } from '@renderer/core/engine/source'
 import { requestOrThrow } from '@renderer/core/engine/client'
 import { type IconName, Icon } from '@renderer/ui/icons'
@@ -17,7 +18,7 @@ import type { TextPreviewReveal } from '@renderer/core/editor/TextPreview'
 import { attachmentIdentity } from '../conversation/shared/attachment-references'
 import { useAttachmentImageThumbnail } from '../conversation/shared/AttachmentChip'
 import { SourcePreview } from './SourcePreview'
-import { assertSessionFileTarget, paths, readLocalRecoveryFile, resolveSessionFilePath, workspaceRecoveryCandidates, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
+import { assertSessionFileTarget, paths, readLocalRecoveryFile, resolveExistingSessionFilePath, workspaceRecoveryCandidates, type SessionFileTarget } from '@renderer/core/workspace/fs-client'
 import { GitPanel } from '../git/GitPanel'
 import { type SessionFileRevealRequest, WorkspacePanel } from './WorkspacePanel'
 import { SubagentsPanel } from '../collaboration/SubagentsPanel'
@@ -880,7 +881,7 @@ function SourceRow({
     if (!isCurrent()) return
     let attempted: string | undefined
     try {
-      const target = sessionId ? await resolveSessionFilePath(sessionId, source.path, root)
+      const target = sessionId ? await resolveExistingSessionFilePath(sessionId, source.path, root)
         : root ? { path: paths.join(root, source.path) } : null
       if (!isCurrent()) return
       if (!target) throw new Error('附件没有关联任务')
@@ -895,7 +896,7 @@ function SourceRow({
           return
         } catch { /* Try the next bounded candidate without reading file contents. */ }
       }
-      if (isCurrent()) toast.error(error instanceof Error ? error.message : String(error))
+      if (isCurrent()) toast.error(ipcErrorMessage(error))
     }
   }
   const remove = (): void => {

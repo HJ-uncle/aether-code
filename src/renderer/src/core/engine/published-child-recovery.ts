@@ -3,6 +3,8 @@ import type { ChatSsePayload } from '@shared/ipc'
 import type { SubagentRun } from '@shared/subagent'
 import type { ChatMessage } from './useChat'
 
+import { planStepId } from './task-plan'
+
 const IDENTITY_KEYS = ['tenantId', 'runId', 'rootSessionId', 'parentSessionId', 'parentConversationId',
   'parentMessageId', 'parentToolCallId', 'childSessionId', 'modelId'] as const
 const FENCE_KEYS = ['tenantId', 'parentSessionId', 'rootSessionId', 'parentTurnId', 'rootRunId',
@@ -34,8 +36,9 @@ export function parsePublishedIdentity(value: unknown, fence: PublishedChildFenc
   if (!record(value) || IDENTITY_KEYS.some(key => !text(value[key])) || !integer(value.createdAt) ||
     value.tenantId !== fence.tenantId || value.parentSessionId !== fence.parentSessionId ||
     value.rootSessionId !== fence.rootSessionId || value.parentConversationId !== fence.parentTurnId ||
+    value.planStepId !== planStepId(value.planStepId) ||
     ['agentId', 'agentName'].some(key => value[key] !== undefined && !text(value[key]))) fail('foreign_child_identity')
-  return Object.fromEntries([...IDENTITY_KEYS, 'createdAt', 'agentId', 'agentName'].filter(key => value[key] !== undefined).map(key => [key, value[key]])) as unknown as PublishedChildIdentity
+  return Object.fromEntries([...IDENTITY_KEYS, 'createdAt', 'agentId', 'agentName', 'planStepId'].filter(key => value[key] !== undefined).map(key => [key, value[key]])) as unknown as PublishedChildIdentity
 }
 
 export function normalizePublishedChildReference(value: unknown): PublishedChildReference | undefined {
@@ -193,10 +196,10 @@ export function advancePublishedChild(messages: ChatMessage[], run: SubagentRun,
       const identity = ref?.identity ?? tool.subagent
       if (!identity || ref && (ref.source !== scope.source || ref.sessionId !== scope.sessionId) ||
         run.lastSeq <= (ref?.atSeq ?? tool.subagent?.lastSeq ?? 0) ||
-        [...IDENTITY_KEYS, 'createdAt'].some(key => run[key as keyof PublishedChildIdentity] !== identity[key as keyof PublishedChildIdentity])) return tool
+        [...IDENTITY_KEYS, 'createdAt', 'planStepId'].some(key => run[key as keyof PublishedChildIdentity] !== identity[key as keyof PublishedChildIdentity])) return tool
       const { subagentRef: _oldRef, ...ordinary } = tool
       edited = true; changed = true
-      return { ...ordinary, subagent: run, state: run.status === 'succeeded' ? 'done' as const :
+      return { ...ordinary, subagent: run, planStepId: ordinary.planStepId ?? run.planStepId, state: run.status === 'succeeded' ? 'done' as const :
         run.status === 'failed' || run.status === 'blocked' ? 'error' as const :
         run.status === 'cancelled' ? 'cancelled' as const : run.status === 'interrupted' ? 'interrupted' as const : 'running' as const }
     })

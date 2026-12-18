@@ -396,6 +396,31 @@ const run = await $AE.agents.stream({ modelId, task: '审查需求并汇总结�
 <tr><td>子代理与协作</td><td><code>subagent</code>、<code>subagent_start</code>、<code>subagent_send</code>、<code>subagent_wait</code>、<code>subagent_cancel</code>、<code>subagent_participants</code>、<code>subagent_inbox</code>、<code>subagent_read_result</code>、<code>subagent_directory</code>、<code>subagent_followup</code>、<code>subagent_request_input</code></td></tr>
 <tr><td>Skill</td><td><code>list_skills</code>、<code>get_skill</code>、<code>run_skill_script</code></td></tr>
 </tbody></table>
+<h4 id="agents-plan-update">计划中的目标与步骤</h4>
+<p><code>plan_update</code> 每次用完整的 <code>plan</code> 数组替换计划，未列出的项会被移除。原有扁平计划仍可用，无需添加以下可选字段。</p>
+<ul>
+  <li><code>kind</code> 可设为 <code>goal</code>（目标）或 <code>step</code>（步骤）。每个步骤必须指向一个目标。</li>
+  <li>用 <code>parentId</code> 指定目标的 ID，或用 <code>parentIndex</code> 指定目标在本次 <code>plan</code> 数组中的位置（从 0 开始），两者不能同时传入。</li>
+  <li><code>progressText</code> 记录进展，<code>resultText</code> 记录结果，各最多 240 字。</li>
+</ul>
+<p>首次创建时无需编写 ID。下例用 <code>parentIndex: 0</code> 引用第一项目标。更新已有项时复用回执中的 <code>id</code>；省略 <code>kind</code>、<code>parentId</code>、<code>progressText</code> 或 <code>resultText</code> 会保留对应值，传 <code>null</code> 则清除该值。</p>
+<pre><code class="language-json">{
+  "plan": [
+    { "step": "核对月报", "status": "in_progress", "kind": "goal" },
+    {
+      "step": "复算各部门合计",
+      "status": "in_progress",
+      "kind": "step",
+      "parentIndex": 0,
+      "progressText": "已核对 3 个部门，还剩 2 个"
+    }
+  ]
+}</code></pre>
+<p>例如，要把后续核算操作关联到「复算各部门合计」，请从回执中取得该步骤的实际 <code>id</code>（字符串），不要用标题或数组下标代替。</p>
+<ul>
+  <li>主会话普通工具：再次调用 <code>plan_update</code> 时，可在与 <code>plan</code> 同级的 <code>activeStepId</code> 中填入本次保留的计划项 ID。更新成功后从<strong>下一批工具调用</strong>起生效，不影响同批调用。关联仅在本轮有效；省略该字段会保留仍有效的关联，传 <code>null</code> 清除。</li>
+  <li>子代理不继承 <code>activeStepId</code>。启动时可用 <code>planStepId</code> 显式传入父会话已有计划项的完整 ID（1–128 个字符），校验不通过则启动失败。续接时省略该字段，只沿用仍有效的原关联。</li>
+</ul>
 <h4 id="agents-file-reading">文件读取与续页</h4>
 <ul>
   <li><strong>协作成员分页</strong>：调用 <code>subagent_participants</code> 时，首页可传 <code>{"limit":5}</code>。默认每页 16 个子会话，最多 64 个；<code>participants</code> 每页另列主代理，并包含各子会话的最新运行状态。续页时，将返回的 <code>nextCursor</code> 原样传入 <code>cursor</code>。</li>

@@ -5,7 +5,7 @@
   --input-focus-border: var(--input-border);
   --input-focus-shadow: var(--composer-focus-shadow);
   container: input-composer / inline-size;
-  padding: 12px 12px 8px;
+  padding: var(--input-pad-x) var(--input-pad-x) 8px;
   gap: 6px;
   overflow: visible;
   border: 1px solid var(--border);

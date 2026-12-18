@@ -46,7 +46,7 @@
   min-width: 0;
   box-sizing: border-box;
   height: var(--control-h);
-  padding: 0 var(--space-2);
+  padding: 0 var(--input-pad-x);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-input);

@@ -286,6 +286,8 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await expect(dialog).toBeVisible()
     await expect(dialog.getByRole('button', { name: /^拉取/ })).toBeVisible()
     await expect(dialog.getByRole('button', { name: /^推送/ })).toBeVisible()
+    await expect(dialog.locator('.git-panel__stat--add')).toHaveText('+8')
+    await expect(dialog.locator('.git-panel__stat--del')).toHaveText('-3')
     await expect(dialog.locator('.git-row, [data-path]')).toHaveCount(0)
     await expect(dialog).not.toContainText('已暂存的工作区布局.tsx')
     await expect(dialog).not.toContainText('需要完整显示的界面验收说明.md')

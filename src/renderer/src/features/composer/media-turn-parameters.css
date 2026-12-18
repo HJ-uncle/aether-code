@@ -109,7 +109,7 @@
   min-height: 0;
   line-height: normal;
   padding-block: 0;
-  padding-inline: 6px 10px;
+  padding-inline: var(--input-pad-x);
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -323,7 +323,7 @@
 }
 
 .media-turn-parameters--inline .media-turn-parameters__control .sg__input {
-  padding-inline: 5px 9px;
+  padding-inline: var(--input-pad-x);
 }
 
 .media-turn-parameters--inline .media-turn-parameters__control .media-preset-input .sg__input.media-preset-input__value {

@@ -303,6 +303,37 @@ export async function resolveSessionFilePath(sessionId: string, candidate: strin
 }
 
 /**
+ * Resolve a session file against the engine's `/workspace/file/info` endpoint,
+ * trying bounded recovery aliases only on explicit missing-file responses.
+ * Local reveal / open-with actions use this so they match preview resolution
+ * instead of pinning to the first syntactically valid alias.
+ */
+export async function resolveExistingSessionFilePath(sessionId: string, candidate: string, workspaceRoot?: string | null): Promise<{ path: string; root: string; target: SessionFileTarget }> {
+  const target = await sessionFileTarget(sessionId, { source: getEngineSource(), expectedEngine: getExpectedEngine() }, workspaceRoot)
+  const relatives = sessionRelativePathsForHint(target.root, candidate, workspaceRoot)
+  let lastError: unknown
+  for (let index = 0; index < relatives.length; index += 1) {
+    const relative = relatives[index]!
+    try {
+      const info = await sessionRequest<{ workspacePath?: string; root?: string; bindingEpoch?: string }>(target.sessionId, target, {
+        method: 'GET', path: '/workspace/file/info', query: readQuery(target, relative)
+      })
+      assertSessionFileTarget(target)
+      if (info?.root && info.root !== target.root) throw new Error('任务工作区已变化，请关闭旧文档后重新打开')
+      if (info?.bindingEpoch && target.bindingEpoch && info.bindingEpoch !== target.bindingEpoch) throw new Error('任务工作区已变化，请关闭旧文档后重新打开')
+      const resolvedPath = typeof info?.workspacePath === 'string' && info.workspacePath.trim()
+        ? info.workspacePath
+        : sessionAbsolutePath(target.root, relative)
+      return { path: resolvedPath, root: target.root, target }
+    } catch (error) {
+      lastError = error
+      if (!isMissingSessionFileError(error) || index === relatives.length - 1) throw error
+    }
+  }
+  throw lastError ?? new Error('任务文件路径解析失败')
+}
+
+/**
  * Capture the authenticated file target for a Work task without reading a
  * file.  Work's workspace browser uses this to list directories through the
  * session-scoped endpoint; it must never fall back to the Code workspace

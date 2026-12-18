@@ -70,6 +70,7 @@ import { acknowledgeSteer, clearSessionSteers } from './steer-queue'
 // ==================== 模型 ====================
 
 export interface ToolActivity {
+  planStepId?: string
   deferredBody?: { sessionId: string; messageId: string; bytes: number }
   id: string
   name: string
@@ -161,7 +162,8 @@ export interface ChatMessage {
   conversationId?: string
   /** Authenticated peer delivery origin for child transcript user rows. */
   childSenderId?: string
-  collaborationOrigin?: { kind: 'peer'; participantId: string; recipientParticipantId?: string; senderInvocationRunId?: string; body: string }
+  planStepId?: string
+  collaborationOrigin?: import('./peer-delivery-origin').PeerDeliveryOrigin
   /** A supplied attachment could not be displayed; the message itself remains. */
   attachmentUnavailable?: boolean
 }

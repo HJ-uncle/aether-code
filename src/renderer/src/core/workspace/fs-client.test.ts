@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { bindSessionWorkspace, captureSessionFileTarget, sessionWorkspaceContext, unbindSessionWorkspace, waitForSessionBinding } from './fs-client'
+import { bindSessionWorkspace, captureSessionFileTarget, resolveExistingSessionFilePath, sessionWorkspaceContext, unbindSessionWorkspace, waitForSessionBinding } from './fs-client'
 
 const request = vi.hoisted(() => vi.fn())
 vi.mock('../engine/client', () => ({ requestOrThrow: request }))
@@ -83,4 +83,45 @@ it('reports receipt failures to waiters without poisoning the next switch', asyn
   await expect(failed).rejects.toThrow('引擎未确认')
   await expect(waiter).rejects.toThrow('引擎未确认')
   expect((await next).root).toBe('/new')
+})
+
+it('resolves existing session file path via engine info and falls back across missing aliases', async () => {
+  request.mockImplementation(async ({ path, query }) => {
+    if (path === '/workspace/directory') {
+      return { root: 'C:/run/company', bindingEpoch: '1', entries: [] }
+    }
+    if (path === '/workspace/file/info') {
+      if (query?.path === 'scratch/default/work-reveal/.ae/attachments/preview.html') {
+        throw new Error('File not found')
+      }
+      if (query?.path === '.ae/attachments/preview.html') {
+        return { workspacePath: 'C:/run/company/.ae/attachments/preview.html', isDirectory: false, size: 37287 }
+      }
+    }
+    throw new Error(`Unexpected request: ${path} ${JSON.stringify(query)}`)
+  })
+  const resolved = await resolveExistingSessionFilePath(
+    'work-reveal',
+    'C:/run/scratch/default/work-reveal/.ae/attachments/preview.html',
+    'C:/run/scratch/default/work-reveal'
+  )
+  expect(resolved.path).toBe('C:/run/company/.ae/attachments/preview.html')
+  expect(resolved.root).toBe('C:/run/company')
+})
+
+it('does not swallow non-missing errors when resolving existing session file path', async () => {
+  request.mockImplementation(async ({ path }) => {
+    if (path === '/workspace/directory') {
+      return { root: 'C:/run/company', bindingEpoch: '1', entries: [] }
+    }
+    if (path === '/workspace/file/info') {
+      throw new Error('权限不足')
+    }
+    throw new Error(`Unexpected request: ${path}`)
+  })
+  await expect(resolveExistingSessionFilePath(
+    'work-reveal-err',
+    'C:/run/scratch/default/work-reveal-err/.ae/attachments/preview.html',
+    'C:/run/scratch/default/work-reveal-err'
+  )).rejects.toThrow('权限不足')
 })

@@ -37,7 +37,7 @@ button.resource-row__main:hover { color: var(--accent); }
 .resource-field { display: grid; align-content: start; gap: 7px; min-width: 0; }
 .resource-field > span { color: var(--fg-muted); font-size: 12px; line-height: 1.5; }
 .resource-field.is-wide, .resource-form > .is-wide { grid-column: 1 / -1; }
-.resource-editor :is(.ui-input, .field__input) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 34px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-input); color: var(--fg); font: 13px/1.5 var(--font-ui); }
+.resource-editor :is(.ui-input, .field__input) { box-sizing: border-box; width: 100%; min-width: 0; min-height: 34px; padding: var(--input-pad-y) var(--input-pad-x); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-input); color: var(--fg); font: 13px/1.5 var(--font-ui); }
 .resource-editor textarea:is(.ui-input, .field__input) { min-height: 100px; resize: vertical; }
 .resource-editor .select, .resource-editor .select > .popover__trigger, .resource-editor .select__trigger { width: 100%; min-width: 0; }
 .resource-editor .select__trigger { min-height: 34px; }

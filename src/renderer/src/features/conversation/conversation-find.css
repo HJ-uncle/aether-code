@@ -61,7 +61,7 @@
   min-width: 96px;
   max-width: 240px;
   height: 26px;
-  padding: 0 4px;
+  padding: 0 var(--input-pad-x-compact);
   border: 0;
   background: transparent;
   color: var(--fg-strong);

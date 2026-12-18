@@ -32,7 +32,6 @@ import { canvasBoardStore } from './canvas-board-store-instance'
 import { nextStepCacheStore } from './next-step-cache-instance'
 import { registerNativeApplicationMenu } from './native-application-menu'
 import { createShutdownHandler } from './shutdown'
-import { listenForInstaller } from './updates/installer-exit'
 import { finishUpdateExit, prepareUpdateExit, startUpdates } from './updates/bootstrap'
 
 // An explicit instance profile is opt-in. It is applied before settings,
@@ -362,10 +361,6 @@ if (!gotTheLock) {
     }
 
     createWindow()
-    if (process.platform === 'win32' && app.isPackaged && launchInstance.mode === 'default') {
-      const installer = listenForInstaller(quitApplication, () => appQuitting)
-      app.once('will-quit', () => installer.close())
-    }
     try { startUpdates() }
     catch (error) { console.error('[updates] startup failed:', error) }
 

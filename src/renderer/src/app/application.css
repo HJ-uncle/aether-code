@@ -2425,7 +2425,7 @@ body[data-resizing="col"] webview {
 .work-task-actions { display: inline-flex; align-items: center; gap: 3px; margin-left: auto; }
 .work-task-actions button { min-height: 26px; padding: 0 7px; border: 1px solid var(--border); border-radius: var(--radius); color: var(--fg-muted); background: transparent; font-size: 11px; cursor: pointer; }
 .work-task-actions button:hover { color: var(--fg); background: var(--bg-hover); }
-.work-task-actions input { width: 140px; min-height: 26px; padding: 0 7px; border: 1px solid var(--accent); border-radius: var(--radius); color: var(--fg); background: var(--bg-input); font: inherit; font-size: 11px; }
+.work-task-actions input { width: 140px; min-height: 26px; padding: 0 var(--input-pad-x); border: 1px solid var(--accent); border-radius: var(--radius); color: var(--fg); background: var(--bg-input); font: inherit; font-size: 11px; }
 
 @container (max-width: 480px) {
   .work-artifacts-shell { display: flex; flex-direction: column; overflow: auto; }
@@ -2826,7 +2826,7 @@ body[data-resizing="col"] webview {
 .work-automation-form textarea {
   width: 100%;
   min-width: 0;
-  padding: 8px 10px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   color: var(--fg);
@@ -3057,7 +3057,7 @@ body[data-resizing="col"] webview {
   border: 1px solid var(--border);
   color: var(--fg);
   background: var(--bg-input);
-  padding: 8px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   margin-top: 10px;
   border-radius: var(--radius);
   font-size: 12px;

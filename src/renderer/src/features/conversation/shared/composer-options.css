@@ -201,7 +201,7 @@
 .composer-options__custom-effort-input {
   flex: 1;
   min-width: 0;
-  padding: 5px 8px;
+  padding: var(--input-pad-y) var(--input-pad-x);
   border: 1px solid var(--border);
   border-radius: calc(var(--radius-panel) - 4px);
   background: var(--bg-app);

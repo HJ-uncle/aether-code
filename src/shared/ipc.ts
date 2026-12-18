@@ -855,6 +855,10 @@ export interface EngineRequestResult<T = unknown> {
  */
 export interface EngineTodo {
   id: string
+  kind?: 'goal' | 'step'
+  parentId?: string
+  progressText?: string
+  resultText?: string
   title: string
   description?: string
   status: 'pending' | 'in_progress' | 'done' | 'cancelled'
@@ -912,6 +916,7 @@ export interface EngineFileChange {
   projectionIssue?: 'discontinuous-history' | 'later-change' | 'disk-diverged' | 'path-changed' | 'snapshot-unavailable' | 'unreadable'
   turnId?: string
   runId?: string
+  planStepId?: string
   id: string
   /** Stable server operation order and byte versions; absent on legacy records. */
   seq?: number

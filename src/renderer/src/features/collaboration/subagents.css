@@ -62,7 +62,7 @@
 .work-subagents__searchbar { flex: 0 0 auto; padding: 8px 14px; }
 .work-subagents__search { position: relative; display: flex; align-items: center; }
 .work-subagents__search > svg { position: absolute; left: 9px; color: var(--fg-muted); pointer-events: none; }
-.work-subagents__search input { box-sizing: border-box; width: 100%; min-width: 0; height: 28px; padding: 4px 8px 4px 29px; border: 0; border-radius: var(--radius); background: var(--bg-hover); color: var(--fg); font: 12px/18px var(--font-ui); }
+.work-subagents__search input { box-sizing: border-box; width: 100%; min-width: 0; height: 28px; padding: var(--input-pad-y) var(--input-pad-x) var(--input-pad-y) 29px; border: 0; border-radius: var(--radius); background: var(--bg-hover); color: var(--fg); font: 12px/18px var(--font-ui); }
 .work-subagents__search input::placeholder { color: var(--fg-muted); }
 .work-subagents__search-count { display: block; padding: 6px 2px 0; color: var(--fg-muted); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; }
 .work-subagents__list, .work-subagents__detail {

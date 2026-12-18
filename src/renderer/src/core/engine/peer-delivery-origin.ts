@@ -1,7 +1,9 @@
+import { planStepId } from './task-plan'
 import type { EngineHistoryRow } from './chat-history'
 
 export interface PeerDeliveryOrigin {
   kind: 'peer'
+  planStepId?: string
   participantId: string
   recipientParticipantId?: string
   senderInvocationRunId?: string
@@ -33,12 +35,14 @@ export function peerDeliveryOrigin(row: EngineHistoryRow): PeerDeliveryOrigin | 
     const sender = envelope?.sender
     const invocation = envelope?.invocation
     if (!identity(sender) || !identity(envelope?.messageId)) return undefined
+    const delivery = record(row.metadata?.collaborationDelivery)
+    const step = planStepId(delivery?.planStepId) ?? planStepId(row.metadata?.planStepId) ?? planStepId(row.planStepId)
     const origin: PeerDeliveryOrigin = {
+      ...(step ? { planStepId: step } : {}),
       kind: 'peer', participantId: sender,
       ...(identity(invocation) ? { senderInvocationRunId: invocation } : {}),
       body: row.content.slice(end + 2)
     }
-    const delivery = record(row.metadata?.collaborationDelivery)
     if (!delivery) return tagged && row.metadata?.collaborationDelivery === undefined ? origin : undefined
     if (delivery.version !== 1 || delivery.messageId !== envelope.messageId || !identity(delivery.rootRunId) ||
       !identity(delivery.recipientInvocationRunId) || !identity(invocation)) return undefined
