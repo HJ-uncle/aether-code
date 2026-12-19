@@ -247,7 +247,7 @@
     "frontend/src/main/plugin-ui.ts": "c426cce43ea5c27100d36a3e3ee99936c9590b573b3035ec79b33230f7b901ca",
     "frontend/src/main/protocol-schemes.ts": "9e80322bf6c696f46f6e3cdba7c0b685308280a4450a2cae7fd638b4f70974be",
     "frontend/src/preload/index.ts": "bc7d6c82a9e38b434300f96a6c568facc01e1e9f3ba75383d7a1319b6215cc30",
-    "frontend/src/renderer/src/app/ApplicationView.tsx": "6058aa440b17fd9ee47f6d4571e4877cb8b46126555f961125842968c3b2dd8d",
+    "frontend/src/renderer/src/app/ApplicationView.tsx": "0e3c86f1c25413e0cef5c40966c3b59a5a10b2ecb432c25fb8c4d26ade242247",
     "frontend/src/renderer/src/app/MenuBar.tsx": "284acb3d37810a087327de3c7f4c926a0886dcaee9fee447592a519aa777e2c1",
     "frontend/src/renderer/src/app/pages.tsx": "db1a7115d8ff1c69b3d669011845f5ca9dd05149024e537d78353f87e0fc3fdb",
     "frontend/src/renderer/src/app/StatusBar.tsx": "06c0ebb71421f80052ceb66a573ea7acfbf4c938992aaad32f9dbf2295701b6e",
@@ -511,5 +511,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-19T12:02:38.802Z"
+  "reviewedAt": "2026-12-19T12:28:20.658Z"
 }
