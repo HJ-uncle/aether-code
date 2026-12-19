@@ -102,6 +102,12 @@ export function getSettings(): AppSettings {
     cache.showNextStepRecommendations = typeof raw.showNextStepRecommendations === 'boolean'
       ? raw.showNextStepRecommendations
       : DEFAULT_SETTINGS.showNextStepRecommendations
+    cache.taskModeWork = typeof raw.taskModeWork === 'boolean'
+      ? raw.taskModeWork
+      : DEFAULT_SETTINGS.taskModeWork
+    cache.taskModeCode = typeof raw.taskModeCode === 'boolean'
+      ? raw.taskModeCode
+      : DEFAULT_SETTINGS.taskModeCode
     cache.thinkingMode = normalizeStoredThinkingMode(raw.thinkingMode)
   } catch (err) {
     console.warn('[settings] 解析失败，回退默认设置:', err)

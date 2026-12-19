@@ -572,6 +572,10 @@ export interface AppSettings {
   showConversationUsage: boolean
   /** Whether follow-up next-step recommendations are generated after an assistant reply finishes. */
   showNextStepRecommendations: boolean
+  /** Whether Work mode collapses execution records into goal cards by default. */
+  taskModeWork: boolean
+  /** Whether Code mode collapses execution records into goal cards by default. */
+  taskModeCode: boolean
   /**
    * 资源管理器与搜索的文件排除规则（glob → 是否隐藏）。
    *
@@ -634,6 +638,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   visualEffects: 'auto',
   showConversationUsage: true,
   showNextStepRecommendations: true,
+  taskModeWork: true,
+  taskModeCode: false,
   filesExclude: { ...DEFAULT_FILES_EXCLUDE },
   searchExclude: { ...DEFAULT_SEARCH_EXCLUDE }
 }

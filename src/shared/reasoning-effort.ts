@@ -2,18 +2,15 @@ export const REASONING_EFFORT_MAX_LENGTH = 64
 export const REASONING_EFFORT_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/
 export const SUPPORTED_REASONING_EFFORTS_MAX_ITEMS = 16
 
-export const DEFAULT_REASONING_EFFORT_TIERS = ['low', 'medium', 'high'] as const
+export const DEFAULT_REASONING_EFFORT_TIERS = ['low', 'high', 'max'] as const
 
 const DISABLE_EFFORT_WORDS = new Set(['none', 'disabled'])
 const RESERVED_THINKING_MODE_ALIASES = new Set(['auto', 'off', 'on'])
 
 export const KNOWN_REASONING_EFFORT_LABELS: Record<string, string> = {
-  minimal: '极简',
   low: '低',
-  medium: '中',
-  high: '高',
-  xhigh: '超高',
-  max: '极高',
+  high: '中',
+  max: '高',
 }
 
 export function normalizeReasoningEffort(value: unknown): string | undefined {

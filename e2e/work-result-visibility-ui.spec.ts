@@ -320,6 +320,32 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     expect(changeReads.length).toBe(readsAfterRetry)
   })
 
+  test('V1 关闭任务模式后运行清单独立显示在轮次底部', async () => {
+    const toggleMode = async () => {
+      await page.locator('.menu-bar').getByRole('button', { name: '设置', exact: true }).click()
+      await page.getByRole('menuitem', { name: /^打开设置/ }).click()
+      const settings = page.getByRole('dialog', { name: '设置', exact: true })
+      await settings.getByRole('tab', { name: '引擎管理', exact: true }).click()
+      await settings.getByRole('switch', { name: 'Work 任务模式' }).click()
+      await page.keyboard.press('Escape')
+      await expect(settings).toBeHidden()
+    }
+    await toggleMode()
+    try {
+      await work().getByRole('textbox', { name: '继续对话', exact: true }).fill('核对底部清单')
+      await work().getByRole('button', { name: '发送', exact: true }).click()
+      await expect.poll(() => current.seq).toBe(2)
+      const run = { ...current }
+      await expect(turn(run).locator(':scope > .work-progress-panel:last-child')).toBeVisible()
+      await expect(taskLists()).toHaveCount(1)
+      await expect(taskList(run)).toContainText('核对交付内容与原始要求')
+      transition('succeeded')
+      await expect(taskLists()).toHaveCount(0)
+    } finally {
+      await toggleMode()
+    }
+  })
+
   test('V1 并行清单归属、折叠与终态回看', async () => {
     const send = work().getByRole('textbox', { name: '继续对话', exact: true })
     await send.fill('并行核对附件和工作区')
@@ -330,6 +356,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(list).toBeVisible()
     const toggle = turn(run).locator('.work-message__process-toggle')
     await expect(toggle).toContainText('1 / 2 项完成')
+    await expect(turn(run).locator('.work-process-stack > .work-progress-panel:last-child')).toBeVisible()
     await expect(list).toContainText('核对交付内容与原始要求')
     await list.locator('summary').last().click()
     await expect(list.locator('details[open]').getByText('优先级：中')).toBeVisible()

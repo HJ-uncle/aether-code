@@ -218,6 +218,9 @@ const server = createServer((request, response) => { void (async () => {
     response.end()
     return
   }
+  // App-shell codegraph lease heartbeat is orthogonal to project data; stub it so
+  // opening a task does not trip the project-mutation guard. leaseRequired:false stops renewal.
+  if (request.method === 'POST' && path === '/api/v1/codegraph/activate') { response.end(envelope({ leaseRequired: false })); return }
   if (request.method !== 'GET') { forbidden.push(`${request.method} ${path}`); throw new Error(`Project browsing must not mutate the engine: ${path}`) }
   const rows = history(id), current = run(id)
   if (path === '/api/v1/conversation/display') {
@@ -255,7 +258,7 @@ const server = createServer((request, response) => { void (async () => {
 
 const projects = (): Locator => page.locator('.work-projects')
 const navigation = (): Locator => projects().getByRole('listbox', { name: '项目列表', exact: true })
-const options = (): Locator => navigation().locator('.work-project-nav-item')
+const options = (): Locator => navigation().locator('.work-project-nav-item[data-project-path]')
 const option = (path: string): Locator => navigation().locator(`.work-project-nav-item[data-project-path=${JSON.stringify(path)}]`)
 const detail = (): Locator => projects().locator('.work-project-detail')
 const independentNavigation = (): Locator => projects().getByRole('button', { name: '独立会话', exact: true })
@@ -404,6 +407,37 @@ test.describe.serial('Work 项目页', () => {
         localStorage.removeItem('aether:projects-list-ratio')
       })
     }
+  })
+
+  test('全部项目聚合行汇总任务、随筛选收窄并持久选择', async () => {
+    const aggregate = navigation().getByRole('option', { name: /^全部项目，共 / })
+    const aggregateDetail = projects().locator('.work-project-detail[data-all-projects="true"]')
+    await expect(aggregate).toHaveAttribute('aria-selected', 'false')
+    await aggregate.click()
+    await expect(aggregate).toHaveAttribute('aria-selected', 'true')
+    await expect(aggregateDetail).toBeVisible()
+    await expect(aggregateDetail).toContainText('3 个项目')
+    await expect(aggregateDetail).toContainText('57 项任务')
+    await expect(aggregateDetail.locator('.work-project-task')).toHaveCount(40)
+    await expect(option(alphaPath)).toHaveAttribute('aria-selected', 'false')
+    await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key) ?? '{}').selectedCollection, preferencesKey)).toBe('all-projects')
+    await searchTitle('特殊验收关键词')
+    await expect(aggregateDetail.locator('.work-project-task')).toHaveCount(1)
+    await expect(aggregateDetail).toContainText('1 项匹配任务')
+    await search().press('Escape')
+    await projects().getByRole('button', { name: '仅看置顶', exact: true }).click()
+    await expect(aggregateDetail).toContainText('当前筛选下没有任务')
+    await projects().getByRole('button', { name: '全部项目', exact: true }).click()
+    await expect(aggregateDetail.locator('.work-project-task')).toHaveCount(40)
+    await aggregate.focus(); await page.keyboard.press('ArrowDown')
+    await expect(option(alphaPath)).toBeFocused()
+    await expect(detail()).toHaveAttribute('data-project-path', alphaPath)
+    await aggregate.click()
+    await page.reload(); await expect(navigation()).toBeVisible()
+    await expect(aggregateDetail).toBeVisible()
+    await option(betaPath).click()
+    await expect(aggregateDetail).toHaveCount(0)
+    await expect(detail()).toHaveAttribute('data-project-path', betaPath)
   })
 
   test('项目独立选择、全量搜索、置顶和排序保持明确且持久', async () => {

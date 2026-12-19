@@ -39,10 +39,13 @@ function StatusIcon({ status }: { status: keyof typeof labels }) {
   </span>
 }
 
+const priorities = { low: '低', medium: '中', high: '高' }
+
 function Notes({ todo }: { todo: EngineTodo }) {
   const description = todo.description?.trim()
   return <>
     {description && description !== todo.title ? <div>{description}</div> : null}
+    {priorities[todo.priority] && <div>优先级：{priorities[todo.priority]}</div>}
     {todo.progressText?.trim() && <div>进展：{todo.progressText}</div>}
     {todo.resultText?.trim() && <div>结果：{todo.resultText}</div>}
   </>

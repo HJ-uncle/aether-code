@@ -11,7 +11,8 @@ export interface ProjectPreferences {
   archivedPaths: string[]
   names: Record<string, string>
   selectedPath: string | null
-  selectedCollection: 'projects' | 'independent'
+  /** 'all-projects' aggregates every listed project in the detail pane; it is not a workspace path. */
+  selectedCollection: 'projects' | 'independent' | 'all-projects'
   sort: 'recent' | 'name'
 }
 export type ProjectPreferencesChange = Partial<ProjectPreferences> | ((current: ProjectPreferences) => Partial<ProjectPreferences>)
@@ -51,7 +52,8 @@ function normalizePreferences(value: unknown): ProjectPreferences {
         .filter((entry): entry is [string, string] => Boolean(entry[0].trim()) && typeof entry[1] === 'string' && Boolean(entry[1].trim()))
         .map(([path, name]) => [normalizeProjectPath(path), name.trim()])) : {},
     selectedPath: typeof record.selectedPath === 'string' && record.selectedPath.trim() ? normalizeProjectPath(record.selectedPath) : null,
-    selectedCollection: record.selectedCollection === 'independent' ? 'independent' : 'projects',
+    selectedCollection: record.selectedCollection === 'independent' ? 'independent'
+      : record.selectedCollection === 'all-projects' ? 'all-projects' : 'projects',
     sort: record.sort === 'name' ? 'name' : 'recent'
   }
 }

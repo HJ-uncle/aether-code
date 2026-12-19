@@ -25,6 +25,8 @@ import { ThinkingRow } from './shared/ThinkingRow'
 import { UserMessageContent } from './shared/UserMessageContent'
 import { useCollapseMemory } from './shared/useCollapseMemory'
 import { useSessionThinkingVisible } from './shared/session-display-store'
+import { useEffectiveTaskMode } from './shared/task-mode-store'
+import { useApp } from '@renderer/core/app-context'
 import { CollaborationSummary } from '../collaboration/CollaborationSummary'
 import { InlineActivity } from './InlineActivity'
 import { DeliveryOriginalFiles } from './DeliveryOriginalFiles'
@@ -80,6 +82,8 @@ export interface MessageContentProps {
   turnSegments?: SessionMessageSegment[]
   processKey?: string
   todos?: EngineTodo[]
+  /** Render the plan as a top-level card at the turn bottom instead of inside this process section. */
+  planAtTurnBottom?: boolean
   defaultProcessOpen?: boolean
   showAllContent?: boolean
   finalAnswer?: { text: string } | false
@@ -97,9 +101,11 @@ export interface MessageContentProps {
 /** Message presentation is shared; the owning conversation supplies its actions and approvals. */
 export const MessageContent = memo(function MessageContent({
   message, sessionId, fileContext, active, onFileLink, onFileContextMenu, onFileKeyDown, onOpenFile, onOpenChange,
-  revealTool = null, reveal, turnSegments, processKey, todos, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
+  revealTool = null, reveal, turnSegments, processKey, todos, planAtTurnBottom, defaultProcessOpen, showAllContent = false, finalAnswer, deliveryResult, readOnly = false, showProcessing = false,
   userActions, replyActions, replyMenuItems, usage, footer, children, resizeBlocks
 }: MessageContentProps): JSX.Element {
+  const { settings } = useApp()
+  const taskModeEnabled = useEffectiveTaskMode(sessionId, settings, settings.lastAgentId || undefined)
   const peer = message.collaborationOrigin || message.childSenderId
   const resizeScope = (key: string) => resizeBlocks ? JSON.stringify([getEngineSource(), sessionId, message.id, key]) : undefined
   const extensionContext = { sessionId, workspacePath: fileContext.workspaceRoot, engineReady: active && isEngineReady(), messageId: message.id, messageRole: message.role }
@@ -172,11 +178,28 @@ export const MessageContent = memo(function MessageContent({
     if (segment.kind !== 'process') continue
     for (const item of segment.segments) {
       if (item.kind === 'followup' && item.message.id === reveal?.messageId) followupTarget = reveal
-      executionSegments.push(item)
+      const prev = executionSegments[executionSegments.length - 1]
+      if (item.kind === 'content' && prev?.kind === 'content') {
+        executionSegments[executionSegments.length - 1] = { ...prev, text: `${prev.text}${item.text}` }
+      } else {
+        executionSegments.push(item)
+      }
     }
   }
   const hasRecords = executionSegments.some(item => item.kind !== 'thinking' || thinkingOpen)
-  const plan = !showAllContent && todos?.length ? todos : undefined
+  const plan = !showAllContent && todos?.length && !planAtTurnBottom ? todos : undefined
+  const planToolStats = useMemo(() => {
+    if (!plan || !processTools.length) return { assigned: 0, unassigned: processTools.length }
+    const ids = new Set(plan.map(item => item.id))
+    let assigned = 0
+    for (const tool of processTools) {
+      if (tool.planStepId && ids.has(tool.planStepId)) assigned += 1
+    }
+    return { assigned, unassigned: processTools.length - assigned }
+  }, [plan, processTools])
+  const inProcessPlan = plan && taskModeEnabled ? plan : undefined
+  const showDirectProcessPanel = hasRecords && (!inProcessPlan || planToolStats.assigned === 0)
+  const showFallbackProcessPanel = hasRecords && Boolean(inProcessPlan) && planToolStats.assigned > 0 && (planToolStats.unassigned > 0 || Boolean(revealTool))
   const hasProcess = hasRecords || Boolean(plan)
   const hasReplyContent = presentation.some(segment => segment.kind === 'answer' || segment.kind === 'content')
   const hasStandaloneActivity = presentation.some(segment => segment.kind === 'tool' || segment.kind === 'collaboration')
@@ -307,7 +330,7 @@ export const MessageContent = memo(function MessageContent({
             {!processOpen && imageOutcome ? <small>{imageOutcome}</small> : null}
             <Icon className="work-message__process-chevron" name="chevron-right" size={12} />
           </button>
-            {processOpen && hasRecords && !plan && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label="过程导航">
+            {processOpen && showDirectProcessPanel && !showAllContent ? <div className="work-message__process-navigation" role="group" aria-label="过程导航">
               {(['first', 'latest'] as const).map(direction => <button key={direction} type="button" className="work-message__process-jump"
                 aria-label={direction === 'first' ? '查看最早步骤' : '查看最新步骤'} title={direction === 'first' ? '查看最早步骤' : '查看最新步骤'}
                 onClick={() => {
@@ -323,25 +346,23 @@ export const MessageContent = memo(function MessageContent({
             {!showAllContent && hasProcess ? <MotionPresence className="work-message__process" show={processOpen}
               style={revealedProcess ? { gridTemplateRows: '1fr', transition: 'none' } : undefined}>
               <div className="work-process-stack">
-                {plan ? <TodoProgress todos={plan} running={turnRunning} scope={goalScope} /> : null}
-                {hasRecords ? (plan ? null : (
+                {showDirectProcessPanel ? (
                   <ProcessPanel running={turnRunning} memoryKey={`${processScope}:${processPhase}`}>
                     {renderProcess({ kind: 'process', key: processScope, segments: executionSegments })}
                   </ProcessPanel>
-                )) : null}
-                {/* 暂先隐藏有计划时的原始执行记录兜底折叠区（所有计划内记录已归拢至上方目标内部）
-                {hasRecords && plan ? (
+                ) : showFallbackProcessPanel ? (
                   <details className="work-plan__raw-records" open={Boolean(revealTool) || undefined}>
                     <summary className="work-plan__raw-summary">
                       <Icon name="chevron-right" size={12} className="work-plan__arrow" />
-                      <span>原始执行记录</span>
-                      {processTools.length ? <small>{processTools.length} 步</small> : null}
+                      <span>其他执行记录</span>
+                      {planToolStats.unassigned ? <small>{planToolStats.unassigned} 步</small> : null}
                     </summary>
                     <ProcessPanel running={turnRunning} memoryKey={`${processScope}:${processPhase}`}>
                       {renderProcess({ kind: 'process', key: processScope, segments: executionSegments })}
                     </ProcessPanel>
                   </details>
-                ) : null} */}
+                ) : null}
+                {inProcessPlan ? <TodoProgress todos={inProcessPlan} running={turnRunning} scope={goalScope} /> : null}
               </div>
             </MotionPresence> : null}
             {!showAllContent && hasProcess && hasReplyContent ? <hr className="work-message__process-divider" /> : null}

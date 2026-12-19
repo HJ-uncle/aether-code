@@ -42,6 +42,7 @@ interface AgentDefinition extends SessionAgent {
   knowledgeBases?: string[]
   allowedTools?: string[]
 }
+import { loadAgentTaskMode, saveAgentTaskMode } from '../conversation/shared/task-mode-store'
 interface AgentDraft {
   id?: string
   name: string
@@ -49,6 +50,7 @@ interface AgentDraft {
   systemPrompt: string
   model: string
   temperature: string
+  taskMode: boolean
   skills: string[]
   mcpServers: string[]
   knowledgeBases: string[]
@@ -92,6 +94,7 @@ const newDraft = (): AgentDraft => ({
   systemPrompt: '',
   model: '',
   temperature: '',
+  taskMode: false,
   skills: [],
   mcpServers: [],
   knowledgeBases: [],
@@ -112,6 +115,7 @@ function hasDraftChanges(draft: AgentDraft, initial: AgentDraft): boolean {
     (['name', 'description', 'systemPrompt', 'model', 'temperature'] as const).some(
       (key) => draft[key] !== initial[key]
     ) ||
+    draft.taskMode !== initial.taskMode ||
     resourceKeys.some(
       (key) =>
         draft[key].length !== initial[key].length ||
@@ -792,6 +796,7 @@ export function AgentManager({
           systemPrompt: result.systemPrompt ?? '',
           model: result.model ?? '',
           temperature: result.temperature == null ? '' : String(result.temperature),
+          taskMode: loadAgentTaskMode(result.id),
           skills: result.skills ?? [],
           mcpServers: result.mcpServers ?? [],
           knowledgeBases: result.knowledgeBases ?? [],
@@ -853,6 +858,7 @@ export function AgentManager({
         }
       })
       if (!current()) return
+      saveAgentTaskMode(result.id, draft.taskMode)
       setAgents((previous) => [...previous.filter((item) => item.id !== result.id), result])
       editorGeneration.current++
       setDraft(null)
@@ -1097,6 +1103,18 @@ export function AgentManager({
               </div>
               <p className="work-agent-manager__hint">
                 温度越高，表达越多样；留空沿用已有值或引擎默认值。
+              </p>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, cursor: busy ? 'default' : 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={draft.taskMode}
+                  disabled={busy}
+                  onChange={(event) => updateDraft({ taskMode: event.target.checked })}
+                />
+                <span>启用任务模式（按目标收拢展示过程记录）</span>
+              </label>
+              <p className="work-agent-manager__hint">
+                开启后，使用此 Agent 时将默认以任务模式展示，把工具调用、子代理调度、协作消息与文件变更按目标卡片收拢；关闭后按传统线性过程流展示。
               </p>
             </section>
           </div>

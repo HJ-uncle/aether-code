@@ -1352,11 +1352,9 @@ function ChatCapabilitiesGroup({
           placeholder="留空表示自动，支持手填如 xhigh"
           disabled={saving}
           presets={[
-            { value: 'minimal', label: '极简 (minimal)' },
             { value: 'low', label: '低 (low)' },
-            { value: 'medium', label: '中 (medium)' },
-            { value: 'high', label: '高 (high)' },
-            { value: 'xhigh', label: '超高 (xhigh)' },
+            { value: 'high', label: '中 (high)' },
+            { value: 'max', label: '高 (max)' },
             ...parseReasoningEffortListInput(form.supportedReasoningEfforts).efforts.map((effort) => {
               const friendly = formatReasoningEffortLabel(effort)
               return { value: effort, label: friendly === effort ? effort : `${friendly} (${effort})` }
@@ -1368,14 +1366,14 @@ function ChatCapabilitiesGroup({
       </SettingsRow>
       <SettingsRow
         label="可选思考档位"
-        description="选填。用逗号或空格分隔该模型支持的档位列表（如 minimal, low, medium, high, xhigh），用于对话思考菜单展示。"
+        description="选填。用逗号或空格分隔该模型支持的档位列表（默认 low, high, max），用于对话思考菜单展示。"
       >
         <input
           className="field__input sg__input sg__input--wide"
           aria-label="可选思考档位"
           disabled={saving}
           value={form.supportedReasoningEfforts}
-          placeholder="例如 minimal, low, medium, high, xhigh"
+          placeholder="例如 low, high, max"
           spellCheck={false}
           onChange={(event) => onPatch({ supportedReasoningEfforts: event.target.value })}
           onKeyDown={onSubmit}

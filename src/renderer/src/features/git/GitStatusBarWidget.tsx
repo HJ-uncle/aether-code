@@ -407,12 +407,21 @@ function SessionGitStatusBarWidget({
               type="button"
               className="status-bar__item status-bar__git-actions"
               data-testid="status-bar-git-actions"
-              title="Git 快捷操作"
-              aria-label="Git 快捷操作"
+              title={view.actions.tooltip}
+              aria-label={view.actions.ariaLabel}
               aria-haspopup="dialog"
               aria-expanded={open}
             >
               <Icon name={open ? 'chevron-down' : 'chevron-up'} size={16} />
+              {view.actions.badgeLabel ? (
+                <span
+                  className={`status-bar__git-changes${view.actions.conflictCount > 0 ? ' is-conflict' : ''}`}
+                  data-testid="status-bar-git-changes"
+                  aria-hidden="true"
+                >
+                  {view.actions.badgeLabel}
+                </span>
+              ) : null}
             </button>
           )}
         >

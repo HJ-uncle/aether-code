@@ -55,8 +55,32 @@
 }
 
 .status-bar__git-actions {
+  gap: 4px;
   min-width: 24px;
+  padding-inline: 5px;
   justify-content: center;
+}
+
+.status-bar__git-changes {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--link-fg);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.status-bar__git-changes.is-conflict {
+  background: var(--warn-soft);
+  color: var(--warn);
 }
 
 .popover__panel.git-quick {

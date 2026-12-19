@@ -3,6 +3,7 @@ import type { ChatMessage, ToolActivity } from '@renderer/core/engine/useChat'
 import type { EngineFileChange, EngineTodo } from '@shared/ipc'
 import { pendingKindLabel, type PendingInteraction } from '@renderer/core/engine/pending'
 import { useApp } from '@renderer/core/app-context'
+import { useEffectiveTaskMode } from './shared/task-mode-store'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, isEngineReady, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
 import { changeSecurityMode } from '@renderer/core/engine/security-store'
@@ -254,6 +255,7 @@ export function Conversation({
 }): JSX.Element {
   const { engine, settings } = useApp()
   const task = controller.activeTask!
+  const taskModeEnabled = useEffectiveTaskMode(task.id, settings, settings.lastAgentId || undefined)
   const sessionRootFollowup = useSessionRootFollowup(controller)
   const directMediaActive = Boolean(sessionRootFollowup.active && sessionRootFollowup.run?.requestConfig?.directMedia)
   const rootFollowup = directMediaActive
@@ -1235,6 +1237,7 @@ export function Conversation({
         recommendationMessageId={hasRecommendation ? latestRecommendationMessageId : null}
         nextStepSnapshot={hasRecommendation ? nextStepSnapshot : undefined}
         recommendationDisabled={hasRecommendation ? recommendationDisabled : false}
+        taskModeEnabled={taskModeEnabled}
         onSendRecommendation={sendRecommendation}
         onEditRecommendation={editRecommendation}
         onRetryRecommendation={hasRecommendation ? retryRecommendation : undefined}
@@ -1368,7 +1371,7 @@ export function Conversation({
             renderItem={renderWindowTurn}
           />
 
-          {taskRunning && turnTodos.has('') ? <TodoProgress todos={turnTodos.get('')!} running={taskRunning} /> : null}
+          {!taskModeEnabled && turnTodos.has('') ? <TodoProgress todos={turnTodos.get('')!} running={taskRunning} /> : null}
         </div>
       </div>
       </div>
@@ -1598,6 +1601,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   onSendRecommendation,
   onEditRecommendation,
   onRetryRecommendation,
+  taskModeEnabled,
   activitySelection,
   followupReceipts,
   todos,
@@ -1639,6 +1643,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
   recommendationMessageId: string | null
   nextStepSnapshot?: NextStepRecommendationSnapshot
   recommendationDisabled: boolean
+  taskModeEnabled: boolean
   onSendRecommendation: (item: NextStepRecommendation) => void
   onEditRecommendation: (item: NextStepRecommendation) => void
   onRetryRecommendation?: () => void
@@ -1701,6 +1706,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
               turnSegments={segments}
               processKey={processKey}
               todos={final ? todos : undefined}
+              planAtTurnBottom={!taskModeEnabled}
               deliveryResult={message.id === finalResult?.assistantMessageId ? finalResult : undefined}
               usage={final ? usageForTurn(group, finalMessage) : undefined}
               active={active}
@@ -1741,7 +1747,7 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
           <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
         {imageBatch && <ImageBatchProgress batch={imageBatch} />}
         {visibleResult?.items.length ? <FinalDeliverables result={visibleResult} active={active} live={turnRunning} onOpenItem={onOpenFinalItem} /> : null}
-        {!finalMessage && turnRunning && todos ? <TodoProgress todos={todos} running={turnRunning} /> : null}
+        {(!taskModeEnabled || !finalMessage) && turnRunning && todos ? <TodoProgress todos={todos} running={turnRunning} /> : null}
       </section>
       {forkParent ? (
         <div className="work-fork-divider" role="separator" aria-label={`以上继承自「${forkParent.parentTitle}」，以下为本分支对话`}>
@@ -1801,7 +1807,8 @@ const SessionMessage = memo(function SessionMessage({
   onOpenBranch,
   recommendation,
   showProcessing,
-  revealTool
+  revealTool,
+  planAtTurnBottom
 }: {
   message: ChatMessage
   turnSegments?: import('./message-timeline').SessionMessageSegment[]
@@ -1838,6 +1845,7 @@ const SessionMessage = memo(function SessionMessage({
   recommendation?: JSX.Element
   showProcessing: boolean
   revealTool: ActivitySelection | null
+  planAtTurnBottom?: boolean
 }): JSX.Element {
   const branches = branchCandidates ? matchForkChildrenForMessage(branchCandidates, message) : []
   const footer = branches.length ? <><ReplyBranchBadge branches={branches} onOpenTask={onOpenBranch} />{recommendation}</> : recommendation
@@ -1873,6 +1881,7 @@ const SessionMessage = memo(function SessionMessage({
       turnSegments={turnSegments}
       processKey={processKey}
       todos={todos}
+      planAtTurnBottom={planAtTurnBottom}
       deliveryResult={deliveryResult}
       usage={usage ? <TurnUsage {...usage} /> : null}
       footer={footer}

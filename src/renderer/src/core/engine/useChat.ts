@@ -2166,6 +2166,28 @@ export function useChat(options: {
     setStopping(true)
     setStopError(null)
     activeStreamRef.current = null
+    if (streamId) void engine.abortStream(streamId).catch(() => {})
+    setStreaming(false)
+    // Immediately reflect the stop intent in the active turn so running tool rows
+    // do not stay stuck on "运行中" while the engine finishes process/store cleanup.
+    setMessages(prev => {
+      let changed = false
+      const next = prev.map((msg, idx) => {
+        if (idx !== prev.length - 1 || msg.role !== 'assistant') return msg
+        const hasRunningTools = msg.tools.some(tool => tool.state === 'running')
+        if (!hasRunningTools && msg.status !== 'streaming' && msg.status !== 'waiting') return msg
+        changed = true
+        return {
+          ...msg,
+          status: 'aborted' as const,
+          tools: hasRunningTools
+            ? msg.tools.map(tool => tool.state === 'running' ? { ...tool, state: 'cancelled' as const } : tool)
+            : msg.tools,
+        }
+      })
+      return changed ? next : prev
+    })
+    let backgroundCleanupPending = false
     const promise = (async (): Promise<void> => {
       try {
         let body = durableCancelBody(sessionId, knownRun)
@@ -2184,12 +2206,19 @@ export function useChat(options: {
         }
         const acknowledgement = await engine.requestOrThrow<{
           sessionId: string; runId?: string; cancelled: boolean; settled?: boolean
-        }>({ method: 'POST', path: '/chat/cancel', body })
+        }>({ method: 'POST', path: '/chat/cancel', body: { ...body, waitForCleanup: false } })
         if (!scopeIsCurrent(scope)) return
         if (!acknowledgement || acknowledgement.sessionId !== body.sessionId ||
           (acknowledgement.runId !== undefined && acknowledgement.runId !== body.runId) || typeof acknowledgement.cancelled !== 'boolean' ||
           (acknowledgement.settled !== undefined && typeof acknowledgement.settled !== 'boolean')) {
           throw new Error('停止回执与当前运行不匹配，请重试')
+        }
+        if (acknowledgement.cancelled && acknowledgement.settled === false) {
+          // The engine has already interrupted the run and fenced all new tool calls;
+          // process/storage cleanup continues in the background without blocking UI.
+          backgroundCleanupPending = true
+          clearSessionSteers(sessionId)
+          return
         }
         // An accepted cancellation is not a renderer terminal state. A false
         // acknowledgement may also mean this precise run finished naturally.
@@ -2210,15 +2239,15 @@ export function useChat(options: {
         setStopError(error instanceof Error ? error.message : String(error))
         throw error
       } finally {
-        if (streamId) void engine.abortStream(streamId).catch(() => {})
         if (stoppingRef.current === scope) {
           stoppingRef.current = null
           stoppingFlightRef.current = null
           if (scopeIsCurrent(scope)) {
             setStopping(false)
-            // Reattach after either outcome so failure does not hide a still-live
-            // run. Recovery classifies permanent access failures and stops retrying.
-            void resumeStream(sessionId, { force: true }).catch(() => {})
+            // Reattach after settled/failed outcomes so failure does not hide a still-live
+            // run. Skip immediate reattach when background cleanup is still draining so the
+            // UI does not briefly flip back to running before cleanup finishes.
+            if (!backgroundCleanupPending) void resumeStream(sessionId, { force: true }).catch(() => {})
           }
         }
       }

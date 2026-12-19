@@ -70,6 +70,8 @@
 .work-project-nav-item[aria-selected='true'] { background: var(--accent-soft); }
 .work-project-nav-item[aria-selected='true'] > svg { color: var(--accent); }
 .work-project-nav-item[aria-selected='true'] .work-project-nav-item__name { color: var(--fg-strong); font-weight: 600; }
+/* The aggregate row reads as a scope header above individual projects. */
+.work-project-nav-item--all { margin-bottom: 4px; border-bottom: 1px solid var(--border); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .work-projects__navigation-footer { flex: none; padding: 10px 20px; color: var(--fg-muted); border-top: 1px solid var(--border); font-size: 11px; }
 .work-projects__standalone-section { flex: none; padding: 8px; border-top: 1px solid var(--border); }
 .work-projects__standalone { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 48px; padding: 8px 10px; border: 0; border-radius: var(--radius-lg); background: transparent; color: var(--fg-muted); text-align: left; }

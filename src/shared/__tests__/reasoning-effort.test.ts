@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  DEFAULT_REASONING_EFFORT_TIERS,
   formatReasoningEffortLabel,
   isDisableReasoningEffort,
   normalizeReasoningEffort,
@@ -26,7 +27,11 @@ describe('reasoning-effort contract and frontend round-trip', () => {
     expect(normalizeReasoningEffort('auto')).toBeUndefined()
     expect(isDisableReasoningEffort('NONE')).toBe(true)
     expect(isDisableReasoningEffort('disabled')).toBe(true)
-    expect(formatReasoningEffortLabel('xhigh')).toBe('超高')
+    expect(DEFAULT_REASONING_EFFORT_TIERS).toEqual(['low', 'high', 'max'])
+    expect(formatReasoningEffortLabel('low')).toBe('低')
+    expect(formatReasoningEffortLabel('high')).toBe('中')
+    expect(formatReasoningEffortLabel('max')).toBe('高')
+    expect(formatReasoningEffortLabel('xhigh')).toBe('xhigh')
     expect(formatReasoningEffortLabel('turbo_think')).toBe('turbo_think')
 
     expect(parseReasoningEffortListInput('minimal, low, medium, high, xhigh, low')).toEqual({

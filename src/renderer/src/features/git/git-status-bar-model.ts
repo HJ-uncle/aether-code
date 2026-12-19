@@ -1,5 +1,6 @@
 import {
   busyOperationOf,
+  changeCountOf,
   conflictFilesOf,
   stagedFilesOf,
   unstagedFilesOf,
@@ -28,12 +29,21 @@ export interface GitStatusBarSyncView {
   disabled: boolean
 }
 
+export interface GitStatusBarActionsView {
+  changeCount: number
+  conflictCount: number
+  badgeLabel: string
+  ariaLabel: string
+  tooltip: string
+}
+
 export interface GitStatusBarViewModel {
   visible: boolean
   busy: boolean
   busyOperation: string
   branch: GitStatusBarBranchView
   sync: GitStatusBarSyncView
+  actions: GitStatusBarActionsView
 }
 
 const SYNC_OPERATIONS = new Set(['sync', 'pull', 'push', 'fetch'])
@@ -52,6 +62,7 @@ export function buildGitStatusBarViewModel(state: GitStoreState): GitStatusBarVi
   const busyOperation = busyOperationOf(state)
   const busy = busyOperation !== ''
 
+  const changeCount = changeCountOf(state)
   const stagedCount = stagedFilesOf(state).length
   const unstagedCount = unstagedFilesOf(state).length
   const conflictCount = conflictFilesOf(state).length
@@ -128,6 +139,16 @@ export function buildGitStatusBarViewModel(state: GitStoreState): GitStatusBarVi
     }
   }
 
+  const actionsBadgeLabel =
+    changeCount > 99 ? '99+' : changeCount > 0 ? String(changeCount) : ''
+  const actionsTooltipParts: string[] = ['Git 快捷操作']
+  if (changeCount > 0) actionsTooltipParts.push(`${changeCount} 个变更`)
+  if (conflictCount > 0) actionsTooltipParts.push(`${conflictCount} 个冲突`)
+  const actionsAriaLabel =
+    changeCount > 0
+      ? `Git 快捷操作（${changeCount} 个变更${conflictCount > 0 ? `，${conflictCount} 个冲突` : ''}）`
+      : 'Git 快捷操作'
+
   return {
     visible: state.isRepo,
     busy,
@@ -140,6 +161,13 @@ export function buildGitStatusBarViewModel(state: GitStoreState): GitStatusBarVi
       spinning: branchSpinning,
       disabled: busy
     },
-    sync
+    sync,
+    actions: {
+      changeCount,
+      conflictCount,
+      badgeLabel: actionsBadgeLabel,
+      ariaLabel: actionsAriaLabel,
+      tooltip: actionsTooltipParts.join(' · ')
+    }
   }
 }

@@ -24,6 +24,7 @@ import { TaskStatus } from '../sessions/TaskStatus'
 import { ProjectNavigator } from './ProjectNavigator'
 import { ProjectContentSearchResults } from './ProjectContentSearchResults'
 import { useSessionTaskActions, type SessionTaskActionController } from '../sessions/useSessionTaskActions'
+import { sortSessionSidebarTasks } from '../sessions/sidebar-task'
 import { SESSION_TASK_PAGE_SIZE } from '../sessions/view-performance'
 import { WorkspacePathDialog } from '../workspace/WorkspacePathDialog'
 import { validSessionWorkspacePath } from '../workspace/workspace-history'
@@ -110,8 +111,10 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const selected = filtered.find(group => group.path === preferences.selectedPath) ?? filtered[0]
   const onlyIndependent = filter !== 'archived' && !currentGroups.length && independentTasks.length > 0
   const collection = titleQuery && searchCollection ? searchCollection : preferences.selectedCollection
+  // The aggregate view is explicit; title search keeps its temporary single-project selection.
+  const showAllProjects = collection === 'all-projects'
   const automaticSearch = Boolean(titleQuery) && searchCollection === null
-  const showIndependent = independentTasks.length > 0 && (onlyIndependent ||
+  const showIndependent = independentTasks.length > 0 && !showAllProjects && (onlyIndependent ||
     collection === 'independent' && (!automaticSearch || independentMatches.length > 0 || !selected) ||
     automaticSearch && !selected && independentMatches.length > 0)
   const tasksById = useMemo(() => new Map(tasks.map(task => [task.id, task])), [tasks])
@@ -119,11 +122,15 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
     if (showIndependent) {
       return { label: '独立会话', tasks: scopedIndependent }
     }
+    if (showAllProjects) {
+      // Follow the visible list so 置顶/归档 filters and title queries narrow content search too.
+      return { label: '全部项目', tasks: filtered.flatMap(group => group.matches) }
+    }
     if (selected) {
       return { label: selected.name, tasks: selected.tasks }
     }
     return { label: '全部项目', tasks }
-  }, [showIndependent, scopedIndependent, selected, tasks])
+  }, [showIndependent, scopedIndependent, showAllProjects, filtered, selected, tasks])
   const effectiveContentSessionId = useMemo(
     () => (contentSessionId && contentSearchScope.tasks.some(task => task.id === contentSessionId) ? contentSessionId : ''),
     [contentSessionId, contentSearchScope.tasks]
@@ -178,11 +185,11 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   }, [onlyIndependent])
   useLayoutEffect(() => {
     // Removing the final pin must not strand a narrow window in an empty detail pane.
-    if (!selected && !showIndependent && mobileDetail) {
+    if (!selected && !showIndependent && !showAllProjects && mobileDetail) {
       setMobileDetail(false)
       allProjectsRef.current?.focus()
     }
-  }, [selected, showIndependent, mobileDetail])
+  }, [selected, showIndependent, showAllProjects, mobileDetail])
   useEffect(() => {
     if (!recoverFocus || menu) return
     // Wait for menu/dialog focus restoration before handing off a removed row's focus.
@@ -202,6 +209,11 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
   const selectProject = (path: string): void => {
     setSearchCollection('projects')
     persist({ selectedPath: path, selectedCollection: 'projects' })
+  }
+  const selectAllProjects = (): void => {
+    setSearchCollection(null)
+    persist({ selectedCollection: 'all-projects' })
+    setMobileDetail(true)
   }
   const togglePin = (project: SharedProjectGroup | undefined = selected): void => {
     if (!project) return
@@ -286,7 +298,7 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
       }) }
   ] : []
 
-  return <section className="work-projects" aria-label="项目" data-detail={showContentSearchResults || (mobileDetail && (Boolean(selected) || showIndependent)) || undefined} onKeyDown={event => {
+  return <section className="work-projects" aria-label="项目" data-detail={showContentSearchResults || (mobileDetail && (Boolean(selected) || showIndependent || showAllProjects)) || undefined} onKeyDown={event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && searchRef.current) {
       event.preventDefault(); event.stopPropagation(); searchRef.current.focus(); searchRef.current.select()
     }
@@ -358,7 +370,9 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
             onChange={value => persist({ sort: value === 'name' ? 'name' : 'recent' })} width={160}
             className="work-projects__sort" align="end" />
         </div>
-        {filtered.length ? <ProjectNavigator items={navigation} selectedPath={showIndependent ? null : selected?.path ?? null}
+        {filtered.length ? <ProjectNavigator items={navigation} selectedPath={showIndependent || showAllProjects ? null : selected?.path ?? null}
+          aggregate={{ name: '全部项目', taskCount: navigation.reduce((count, item) => count + item.taskCount, 0), selected: showAllProjects,
+            onSelect: () => { selectAllProjects(); setMobileDetail(false) } }}
           onSelect={selectProject} onOpen={path => { selectProject(path); setMobileDetail(true) }} onMenu={openMenu} focusRequest={focusRequest} />
           : <div className="work-projects__navigation-empty" role="status">
             <Icon name={titleQuery ? 'search' : 'pin'} size={24} />
@@ -391,6 +405,9 @@ export function Projects({ tasks, ready, controller, onOpenTask, onNewTask, sour
         total={scopedIndependent.length} archivedCount={archivedIndependent} ready={ready} query={query} scope={independentScope}
         onScope={setIndependentScope} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} showDetail={mobileDetail}
         onBack={() => { setMobileDetail(false); requestAnimationFrame(() => independentRef.current?.focus()) }} />
+        : showAllProjects ? <AllProjectsDetail groups={filtered} ready={ready} query={query} showDetail={mobileDetail}
+        controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask}
+        onBack={() => { setMobileDetail(false); setFocusRequest(value => value + 1) }} />
         : selected ? <ProjectDetail key={`${selected.path}:${filter}:${query}`} group={selected} ready={ready} query={query} showDetail={mobileDetail}
         controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} onPin={() => togglePin()}
         onNewTask={() => perform(async () => onNewTask(selected.path))} newTaskBlocked={newTaskBlocked(selected)} onMenu={anchor => {
@@ -451,6 +468,34 @@ function ProjectDetail({ group, ready, controller, forkIndex, query, showDetail,
       </div>
     </header>
     <TaskCollectionRows tasks={group.matches} ready={ready} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask} empty="暂无会话" />
+  </section>
+}
+
+/** Read-only aggregate of every visible project's tasks; project actions stay on single-project details. */
+function AllProjectsDetail({ groups, ready, controller, forkIndex, query, showDetail, onOpenTask, onBack }: {
+  groups: ProjectGroup[]; ready: boolean; controller: SessionTaskActionController; forkIndex: SessionForkIndex
+  query: string; showDetail: boolean; onOpenTask: (id: string, reveal?: MessageRevealTarget) => void; onBack: () => void
+}): JSX.Element {
+  const backRef = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (showDetail && backRef.current?.getClientRects().length) backRef.current.focus()
+  }, [showDetail])
+  // Sidebar task ordering already prioritizes pins and recency within a project.
+  const tasks = useMemo(() => sortSessionSidebarTasks(groups.flatMap(group => group.matches)), [groups])
+  return <section className="work-project-detail" data-all-projects="true" aria-label="全部项目的任务">
+    <header className="work-project-detail__header">
+      <button ref={backRef} type="button" className="work-project-detail__back" onClick={onBack}><Icon name="chevron-left" size={16} />返回项目</button>
+      <div className="work-project-detail__identity">
+        <span className="work-project-detail__icon"><Icon name="library" size={24} /></span>
+        <div><h2>全部项目</h2><p>汇总当前列表内所有项目的任务</p></div>
+      </div>
+      <div className="work-project-detail__metadata">
+        <span>{groups.length} 个项目</span>
+        <span>{query ? `${tasks.length} 项匹配任务` : `${tasks.length} 项任务`}</span>
+      </div>
+    </header>
+    <TaskCollectionRows key={query} tasks={tasks} ready={ready} controller={controller} forkIndex={forkIndex} onOpenTask={onOpenTask}
+      empty={query ? '没有匹配的任务' : '当前筛选下没有任务'} />
   </section>
 }
 

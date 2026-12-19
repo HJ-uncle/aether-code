@@ -6,6 +6,7 @@ const SESSION_STATUS_TIMEOUT_MS = 5000
 const HISTORY_OBSERVATION_TIMEOUT_MS = 15000
 const SUBAGENT_OBSERVATION_TIMEOUT_MS = 5000
 const STEER_TIMEOUT_MS = 10000
+const CANCEL_TIMEOUT_MS = 10000
 const MAX_TIMEOUT_MS = 2147483647
 const MCP_RESPONSE_GRACE_MS = 5000
 // Initialize/version retry, notification, discovery and compatibility fallbacks.
@@ -37,6 +38,8 @@ export function managementRequestTimeout(
     return SUBAGENT_OBSERVATION_TIMEOUT_MS
   // In-flight steer requests enqueue into memory; fail promptly instead of waiting 120s.
   if (input.method === 'POST' && /^\/api\/v1\/sessions\/[^/?#]+\/steer$/.test(path)) return STEER_TIMEOUT_MS
+  // User cancellation interrupts immediately and must never hang for the 120s management cap.
+  if (input.method === 'POST' && path === '/api/v1/chat/cancel') return CANCEL_TIMEOUT_MS
   const isMcpTest = input.method === 'POST' && /^\/api\/v1\/mcp\/servers\/[^/]+\/test$/.test(path)
   if (!isMcpTest || input.timeoutMs === undefined) return DEFAULT_MANAGEMENT_TIMEOUT_MS
   if (!Number.isInteger(input.timeoutMs) || input.timeoutMs < 0 || input.timeoutMs > MAX_TIMEOUT_MS)

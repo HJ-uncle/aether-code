@@ -99,6 +99,15 @@ test('blocked storage keeps local changes usable and can persist them on recover
   expect(JSON.parse(entries.get(storageKey)!)).toMatchObject({ archivedPaths: ['/beta'], names: { '/alpha': 'Offline project' }, selectedPath: '/alpha' })
 })
 
+test('aggregate selection round-trips and unknown collections fall back to projects', () => {
+  const storageKey = key()
+  patchProjectPreferences(storageKey, { selectedCollection: 'all-projects', selectedPath: '/alpha' })
+  expect(readProjectPreferences(storageKey).selectedCollection).toBe('all-projects')
+  expect(JSON.parse(entries.get(storageKey)!).selectedCollection).toBe('all-projects')
+  entries.set(storageKey, JSON.stringify({ selectedCollection: 'bogus' }))
+  expect(readProjectPreferences(storageKey).selectedCollection).toBe('projects')
+})
+
 test('malformed preferences do not leak invalid paths or unstable snapshots', () => {
   const storageKey = key()
   entries.set(storageKey, '{bad-json')

@@ -271,6 +271,7 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await expect(panel()).toBeHidden()
 
     const trigger = page.getByTestId('status-bar-git-actions')
+    await expect(trigger.getByTestId('status-bar-git-changes')).toHaveText('2')
     const dialog = page.getByRole('dialog', { name: 'Git 快捷操作', exact: true })
     await trigger.click()
     await expect(dialog).toBeVisible()
@@ -313,6 +314,7 @@ test.describe.serial('Git 面板紧凑布局', () => {
     hasChanges = false
     await panel().locator('.git-panel__toolbar').getByRole('button', { name: '刷新', exact: true }).click()
     await expect(group('暂存的更改')).toHaveCount(0); await expect(group('更改')).toHaveCount(0)
+    await expect(page.getByTestId('status-bar-git-changes')).toHaveCount(0)
     await expect(panel().getByRole('button', { name: '提交', exact: true })).toBeDisabled()
     for (const appearance of ['light', 'dark'] as const) {
       await setWindow(1440); await setAppearance(appearance)

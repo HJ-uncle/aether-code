@@ -51,6 +51,68 @@ describe('buildGitStatusBarViewModel', () => {
     expect(vm.sync.icon).toBe('sync')
     expect(vm.sync.label).toBe('4↓ 0↑')
     expect(vm.sync.disabled).toBe(false)
+    expect(vm.actions.changeCount).toBe(2)
+    expect(vm.actions.conflictCount).toBe(0)
+    expect(vm.actions.badgeLabel).toBe('2')
+    expect(vm.actions.tooltip).toBe('Git 快捷操作 · 2 个变更')
+    expect(vm.actions.ariaLabel).toBe('Git 快捷操作（2 个变更）')
+  })
+
+  test('hides change count badge when working tree is clean and formats conflicts / 99+ overflow', () => {
+    const clean = buildGitStatusBarViewModel(makeState({ isRepo: true, branch: 'dev', files: [] }))
+    expect(clean.actions.changeCount).toBe(0)
+    expect(clean.actions.badgeLabel).toBe('')
+    expect(clean.actions.tooltip).toBe('Git 快捷操作')
+    expect(clean.actions.ariaLabel).toBe('Git 快捷操作')
+
+    const withConflicts = buildGitStatusBarViewModel(
+      makeState({
+        isRepo: true,
+        branch: 'dev',
+        files: [
+          {
+            path: 'conflict.ts',
+            changeType: 'modified',
+            staged: false,
+            stagedChange: 'modified',
+            unstagedChange: 'modified',
+            conflict: true,
+            binary: false
+          },
+          {
+            path: 'both.ts',
+            changeType: 'modified',
+            staged: true,
+            stagedChange: 'modified',
+            unstagedChange: 'modified',
+            binary: false
+          }
+        ]
+      })
+    )
+    expect(withConflicts.actions.changeCount).toBe(2)
+    expect(withConflicts.actions.conflictCount).toBe(1)
+    expect(withConflicts.actions.badgeLabel).toBe('2')
+    expect(withConflicts.actions.tooltip).toBe('Git 快捷操作 · 2 个变更 · 1 个冲突')
+    expect(withConflicts.actions.ariaLabel).toBe('Git 快捷操作（2 个变更，1 个冲突）')
+
+    const overflow = buildGitStatusBarViewModel(
+      makeState({
+        isRepo: true,
+        branch: 'dev',
+        files: Array.from({ length: 120 }, (_, i) => ({
+          path: `file-${i}.ts`,
+          changeType: 'modified' as const,
+          staged: false,
+          stagedChange: null,
+          unstagedChange: 'modified' as const,
+          binary: false
+        }))
+      })
+    )
+    expect(overflow.actions.changeCount).toBe(120)
+    expect(overflow.actions.badgeLabel).toBe('99+')
+    expect(overflow.actions.tooltip).toBe('Git 快捷操作 · 120 个变更')
   })
 
   test('shows icon-only sync button when up to date with upstream', () => {

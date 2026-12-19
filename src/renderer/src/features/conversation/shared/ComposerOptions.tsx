@@ -21,12 +21,9 @@ import { ComposerCodegraphRow } from './ComposerCodegraphRow'
 import './composer-options.css'
 
 const EFFORT_SUMMARY: Record<string, string> = {
-  minimal: '极简推理强度，响应最快',
   low: '较低推理强度，速度快、消耗少',
-  medium: '平衡推理深度与响应速度',
-  high: '深度推理，适合复杂任务',
-  xhigh: '超高推理强度，适合极复杂问题',
-  max: '最高推理强度，耗时与消耗最高',
+  high: '平衡推理深度与响应速度',
+  max: '深度推理，适合复杂任务',
 }
 
 interface ThinkingMenuItem {
