@@ -96,6 +96,9 @@ export function buildRemoteCommitAiContext(
   staged: boolean
 ): string {
   const visibleFiles = files.slice(0, REMOTE_COMMIT_MAX_FILES)
+  // 没有任何文件时不能产出只有「【文件状态】」标题的空上下文，
+  // 否则轻任务模型会对着空清单回复一段「请补充改动」的解释文本。
+  if (visibleFiles.length === 0) return ''
   const status = visibleFiles.map((file) => `${changeLabel(file)}\t${file.path}`).join('\n')
   const stats = diffs
     .map(({ change, diff }) => {
@@ -145,6 +148,10 @@ export function createGitClient(target: GitTarget) {
       0,
       REMOTE_COMMIT_MAX_FILES
     )
+    // 旧引擎对干净工作区也返回 success + 兜底文案；这里与本地路径保持一致，
+    // 没有改动就明确失败，不让 AI 或兜底文案假装能总结。
+    if (candidates.length === 0)
+      return { success: false, error: '暂存区与工作区都没有可总结的改动。' }
     const diffs: Array<{ change: GitFileChange; diff?: GitFileDiff }> = []
     // The server holds the task binding and physical index through each read;
     // bounded serial collection avoids launching dozens of queued leases.

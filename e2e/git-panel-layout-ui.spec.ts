@@ -316,6 +316,8 @@ test.describe.serial('Git 面板紧凑布局', () => {
     await expect(group('暂存的更改')).toHaveCount(0); await expect(group('更改')).toHaveCount(0)
     await expect(page.getByTestId('status-bar-git-changes')).toHaveCount(0)
     await expect(panel().getByRole('button', { name: '提交', exact: true })).toBeDisabled()
+    // 工作区干净时 AI 生成入口必须禁用，不得把空改动清单送给模型。
+    await expect(panel().locator('.git-commitbar__ai')).toBeDisabled()
     for (const appearance of ['light', 'dark'] as const) {
       await setWindow(1440); await setAppearance(appearance)
       for (const width of [1440, 960, 560]) {

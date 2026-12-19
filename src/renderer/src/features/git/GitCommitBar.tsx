@@ -160,7 +160,7 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
   useEffect(autosize, [s.commitMessage])
 
   const handleSuggest = async (): Promise<void> => {
-    if (suggesting || suggestInFlight.current || opBusy) return
+    if (suggesting || suggestInFlight.current || opBusy || !hasChanges) return
     const release = store.beginSuggestion()
     if (!release) return
     suggestInFlight.current = true
@@ -406,9 +406,9 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
         <button
           type="button"
           className="git-commitbar__ai"
-          disabled={suggesting || opBusy}
+          disabled={suggesting || opBusy || !hasChanges}
           aria-busy={suggesting || s.operation === 'suggestion'}
-          title="AI 帮我写提交信息"
+          title={hasChanges ? 'AI 帮我写提交信息' : '工作区干净，没有可总结的改动'}
           onClick={() => void handleSuggest()}
         >
           {suggesting || s.operation === 'suggestion' ? (
