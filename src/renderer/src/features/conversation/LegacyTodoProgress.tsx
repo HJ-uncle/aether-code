@@ -30,7 +30,10 @@ export const LegacyTodoProgress = memo(function LegacyTodoProgress({ todos, runn
         <Icon name="chevron-right" size={13} className="work-legacy-progress__changes-chevron" />
       </button>
       {!expanded && current ? <div className="work-legacy-progress__current-todo" aria-label={running ? '当前步骤' : '未确认完成的步骤'}>
-        {running ? <Spinner size={14} variant="pulse" /> : <Icon name="circle" size={14} />}<span title={current.title}>{current.title}{running ? '' : ' · 未确认完成'}</span>
+        <span className={`work-legacy-progress__todo-icon work-legacy-progress__todo-icon--${running ? 'in_progress' : 'pending'}`} aria-hidden="true">
+          {running ? <Spinner size={15} variant="pulse" /> : <Icon name="circle" size={15} />}
+        </span>
+        <span title={current.title}>{current.title}{running ? '' : ' · 未确认完成'}</span>
       </div> : null}
       <ol id={listId} className="work-legacy-progress__todos" hidden={!expanded}>
         {todos.map(todo => <li key={todo.id} data-todo-id={todo.id} data-status={todo.status} aria-label={`${todo.title} · ${label(todo)}`}>

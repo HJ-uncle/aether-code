@@ -1,5 +1,5 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
-import { lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, type JSX, type ReactNode } from 'react'
+import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Suspense, type JSX, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Icon } from '@renderer/ui/icons'
 import { IconButton, Spinner } from '@renderer/ui/ui-primitives'
@@ -35,6 +35,7 @@ import { MentionRefPicker } from '@renderer/features/conversation/shared/Mention
 import { ResourcePicker, type ResourceItem } from '@renderer/features/conversation/shared/ResourcePicker'
 import { ComposerPreferences } from './ComposerPreferences'
 import { ComposerWorkspace } from './ComposerWorkspace'
+import { registerNoteTarget } from '../notes/insert'
 import { openAppSettings } from '../settings/app-settings-navigation'
 import { toast } from '@renderer/core/toast'
 import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
@@ -596,6 +597,25 @@ function ComposerView({
       flushSessionDrafts(controller.draftSource)
     }
   }, [controller.activeTask?.id, controller.draftSource, home, releaseAddingFiles])
+  useLayoutEffect(() => registerNoteTarget(text => {
+    const input = inputRef.current
+    const box = composerRef.current?.querySelector<HTMLElement>('.work-chat__input[contenteditable="true"]')
+    if (!input || !box?.checkVisibility({ visibilityProperty: true }) || box.closest('[inert], [aria-hidden="true"]') ||
+      controller.workspaceSelectionBusy || sendingDraft || queuingDraft) return false
+
+    // Appending never shifts inline reference offsets. Keep the existing chips and attachment cards.
+    const previous = draftLiveRef.current
+    const next = previous && !previous.endsWith('\n') ? `${previous}\n${text}` : previous + text
+    const mentions = mentionsRef.current
+    if (!controller.editDraft(next, mentions)) return false
+    uploadSend.cancel()
+    draftRevisionRef.current++
+    draftLiveRef.current = next
+    input.closeCompletion()
+    input.setDraft(next, mentions)
+    input.focus({ collapseToEnd: true })
+    return true
+  }))
   const canWaitForUploads = controller.canWaitForUploads && !home && Boolean(controller.activeTask && !controller.activeTask.archived) &&
     !taskActive && !queueIntent && !imageMode && !directMediaMode && !imageEditBase && !mediaDraft &&
     !imageDraftIssue && !draftIssue && !mediaIssue && !resolvingReference && !controller.stopping &&

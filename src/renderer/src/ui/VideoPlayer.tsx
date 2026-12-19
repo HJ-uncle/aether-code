@@ -39,7 +39,7 @@ export function VideoPlayer({ className, name, details, detailsTitle, src, showV
   const surfaceRef = useRef<HTMLDivElement>(null)
   const [muted, setMuted] = useState(false)
   const showingVideo = Boolean(src) && showVideo
-  const autoHide = hideControlsOnLeave && !viewer
+  const autoHide = Boolean(hideControlsOnLeave || viewer)
   const style = viewer ? { '--video-viewer-ratio': viewer.aspectRatio ?? 16 / 9 } as CSSProperties : undefined
 
   return <div className={`video-player${viewer ? ' video-player--viewer' : ''}${autoHide ? ' video-player--hide-controls-on-leave' : ''}${className ? ` ${className}` : ''}`} ref={surfaceRef} style={style}>
@@ -217,6 +217,15 @@ function VideoPlayback({ name, details, detailsTitle, src, durationSec = 0, show
       onVolumeChange={event => setMuted(event.currentTarget.muted)}
       onError={onError}
     />
+    {showVideo && !playing && <button
+      type="button"
+      className="video-player__center-play"
+      aria-label="播放"
+      title="播放"
+      onClick={togglePlay}
+    >
+      <Icon name="play" size={22} />
+    </button>}
     {showVideo && <div className="video-player__hud">
       <div className="video-player__row">
         <button type="button" className="video-player__button" aria-label={playing ? `暂停视频：${name}` : `播放视频：${name}`} title={playing ? '暂停' : '播放'} onClick={togglePlay}>

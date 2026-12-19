@@ -1,0 +1,190 @@
+import { memo, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { Icon, type IconName } from '@renderer/ui/icons'
+import { useFrame } from './useFrame'
+import { useNotebook } from './useNotebook'
+import { insertNote } from './insert'
+import { useNotePolish } from './polish'
+import './notes.css'
+
+function Tool({ name, label, action, pressed, disabled }: {
+  name: IconName; label: string; action: () => void; pressed?: boolean; disabled?: boolean
+}) {
+  return <button type="button" aria-label={label} title={name === 'sparkles' ? 'AI 润色：将选中文字或全文发送给模型' : label} aria-pressed={pressed} disabled={disabled} onClick={action}>
+    <Icon name={name} size={16} />
+  </button>
+}
+
+type Preview = { start: number; end: number; result: string }
+const fullDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'long', timeStyle: 'short' })
+const shortDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' })
+
+const Summary = memo(function Summary({ text, modified, pinned }: { text: string; modified: number; pinned: boolean }) {
+  const [title, body] = text.slice(0, 220).trimStart().split(/\n(.+)/s)
+  return <>
+    <strong>{pinned && <Icon name="pin" size={12} />}{title || '新建备忘录'}</strong>
+    {body?.trim() && <span>{body.trim()}</span>}
+    {text && <time>{shortDate.format(modified)}</time>}
+  </>
+})
+
+export default function Notes({ panel, close }: { panel: Ref<() => void>; close: (inserted: boolean) => void }) {
+  const { frame, handle } = useFrame()
+  const book = useNotebook()
+  const { note } = book
+  const [query, setQuery] = useState('')
+  const [list, setList] = useState<boolean>()
+  const compact = frame.width < 490
+  const visible = compact ? list === true && !book.error : list !== false
+  const editor = useRef<HTMLTextAreaElement>(null)
+  const [message, setMessage] = useState('')
+  const [deleting, setDeleting] = useState(false)
+  const [preview, setPreview] = useState<Preview>()
+  const request = useRef<AbortController | null>(null)
+  const polish = useNotePolish()
+  const blank = !note.text.trim()
+  const term = query.trim().toLowerCase()
+  const matches = term ? book.notes.filter(n => n.text.toLowerCase().includes(term)) : book.notes
+  useEffect(() => () => request.current?.abort(), [])
+  useEffect(() => {
+    if (!message) return
+    const timer = setTimeout(() => setMessage(''), 5000)
+    return () => clearTimeout(timer)
+  }, [message])
+  function dismiss() { if (book.flush()) close(false) }
+  useImperativeHandle(panel, () => dismiss)
+  function reset() {
+    request.current?.abort()
+    setPreview(undefined)
+    setDeleting(false)
+    setMessage('')
+  }
+  function select(id?: string) {
+    if (!book.select(id)) return
+    reset()
+    if (!id) setQuery('')
+    if (compact) setList(undefined)
+    requestAnimationFrame(() => editor.current?.focus())
+  }
+  function range() {
+    const el = editor.current
+    const selected = el && el.selectionStart !== el.selectionEnd
+    const start = selected ? el.selectionStart : 0
+    const end = selected ? el.selectionEnd : note.text.length
+    return { start, end, text: note.text.slice(start, end) }
+  }
+  async function run() {
+    reset()
+    const { start, end, text } = range()
+    if (!text.trim()) return setMessage('请选中需要润色的文字')
+    const controller = new AbortController()
+    request.current = controller
+    setPreview({ start, end, result: '' })
+    try {
+      const result = await polish(text, controller.signal)
+      if (controller.signal.aborted) return
+      if (result.trim() === text.trim()) {
+        setPreview(undefined)
+        setMessage('AI 未改动原文')
+        editor.current?.focus()
+        return
+      }
+      setPreview({ start, end, result })
+    } catch (error) {
+      if (controller.signal.aborted) return
+      setPreview(undefined)
+      setMessage(error instanceof Error ? error.message : '润色失败，请重试')
+    }
+  }
+  function accept(append: boolean) {
+    if (!preview?.result) return
+    const { start, end, result } = preview
+    const text = append ? `${note.text}\n\n${result}` : note.text.slice(0, start) + result + note.text.slice(end)
+    book.update({ text })
+    reset()
+    requestAnimationFrame(() => {
+      const pos = append ? text.length : start + result.length
+      editor.current?.focus()
+      editor.current?.setSelectionRange(pos, pos)
+      if (append && editor.current) editor.current.scrollTop = editor.current.scrollHeight
+    })
+  }
+  function insert(text = range().text) {
+    if (!book.flush()) return
+    if (insertNote(text)) close(true)
+    else setMessage('请先打开会话输入框，或使用复制')
+  }
+  async function copy() {
+    try { await navigator.clipboard.writeText(range().text); setMessage('已复制') }
+    catch { setMessage('复制失败，请手动复制') }
+  }
+  return <section className="notes" style={frame} role="dialog" aria-label="备忘录" onKeyDown={event => {
+    if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    event.stopPropagation()
+    if (preview || deleting) reset()
+    else if (term) setQuery('')
+    else dismiss()
+  }}>
+    <header {...handle('')}>
+      <Tool name="layout-panel-left" label="备忘录列表" pressed={visible} action={() => setList(visible ? (compact ? undefined : false) : (compact ? true : undefined))} />
+      {!compact && <strong>备忘录</strong>}
+      <Tool name="file-edit-outline" label="新建备忘录" action={() => select()} />
+      <span className="notes-gap" />
+      {!(compact && visible) && <>
+      <Tool name="pin-outline" label={note.pinned ? '取消置顶' : '置顶'} pressed={note.pinned} action={() => book.update({ pinned: !note.pinned })} />
+      <Tool name="trash" label="删除备忘录" action={() => { reset(); setDeleting(true) }} />
+      {!preview && !deleting && <>
+        <Tool name="sparkles" label="AI 润色" disabled={blank} action={run} />
+        <Tool name="copy" label="复制选中内容或全文" disabled={blank} action={copy} />
+        <button className="notes-main" disabled={blank} onClick={() => insert()} aria-label="插入到输入框" title="插入到输入框（Ctrl / ⌘ + Enter）">插入</button>
+      </>}
+      </>}
+      <Tool name="close" label="关闭备忘录" action={dismiss} />
+    </header>
+    <div className="notes-body">
+      {visible && <aside>
+        <label><Icon name="search" size={15} /><input type="search" placeholder="搜索备忘录" aria-label="搜索备忘录" value={query} onChange={e => setQuery(e.target.value)} /></label>
+        <div className="notes-scroll">
+          {[true,false].map(pinned => {
+            const items = matches.filter(n => n.pinned === pinned)
+            return items.map(n => <div className="notes-row" key={n.id}>
+              <button className="notes-item" aria-current={note.id === n.id} onClick={() => select(n.id)} title={fullDate.format(n.modified)}>
+                <Summary text={n.text} modified={n.modified} pinned={pinned} />
+              </button>
+              {n.text.trim() && !preview && !deleting && <button className="notes-quick" title="插入整篇到输入框" aria-label={`插入全文：${n.text.slice(0, 40).split('\n')[0]}`} onClick={() => insert(n.text)}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 12h13m-5-5 5 5-5 5M20 5v14" />
+                </svg>
+              </button>}
+            </div>)
+          })}
+          {!matches.length && <p>没有匹配的备忘录</p>}
+        </div>
+      </aside>}
+      <div className="notes-paper" hidden={compact && visible}>
+        <textarea key={note.id} autoFocus ref={editor} aria-label="备忘录正文" readOnly={!!preview} value={note.text}
+          onKeyDown={event => {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && !preview && !deleting && !blank) {
+              event.preventDefault()
+              event.stopPropagation()
+              if (!event.repeat) insert()
+            }
+          }}
+          placeholder="写下常用需求…" onChange={e => { setDeleting(false); book.update({ text: e.target.value }) }} />
+        {book.warning && <p role="alert">{book.warning}</p>}
+        {book.error && <p role="alert">{book.error} <button onClick={book.flush}>重试</button></p>}
+
+        {preview && <div className="notes-preview" role="status">{preview.result || '正在润色…'}</div>}
+        {(deleting || preview) && <div className="notes-actions">
+          {deleting ? <><strong>永久删除此条？</strong><span className="notes-gap" /><button onClick={reset}>取消</button>
+            <button className="notes-danger" onClick={() => { if (book.remove()) reset() }}>确认删除</button></> : preview ? <>
+            <button onClick={reset}>取消</button><span className="notes-gap" />
+            <button disabled={!preview.result} onClick={() => accept(true)}>追加到末尾</button>
+            <button className="notes-main" disabled={!preview.result} onClick={() => accept(false)}>替换原文</button>
+          </> : null}
+        </div>}
+      </div>
+    </div>
+    {message && <p role="status">{message}</p>}
+    {['n','s','e','w','ne','nw','se','sw'].map(edge => <div key={edge} className={`notes-edge edge-${edge}`} style={{ cursor: `${edge}-resize` }} {...handle(edge)} />)}
+  </section>
+}

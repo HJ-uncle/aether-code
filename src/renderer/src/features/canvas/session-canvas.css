@@ -221,7 +221,7 @@
 
 .session-canvas__video { --video-player-fit: cover; }
 .session-canvas__video .video-player__hud { opacity: 0; pointer-events: none; }
-.session-canvas__node:is(:hover, :focus-within, .is-selected) .session-canvas__video .video-player__hud {
+.session-canvas__node:is(:hover, :focus-visible, :has(:focus-visible, [aria-expanded='true'], .media-scrubber:active)) .session-canvas__video .video-player__hud {
   opacity: 1; pointer-events: auto;
 }
 

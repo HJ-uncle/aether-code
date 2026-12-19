@@ -19,16 +19,14 @@
 .work-legacy-progress__todo-toggle { display: flex; align-items: center; gap: var(--space-3); width: 100%; min-height: var(--control-h); padding: 2px 4px; border: 0; border-radius: var(--radius); background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; transition: background var(--motion-hover) var(--motion-ease); }
 .work-legacy-progress__todo-toggle .work-legacy-progress__count { margin-left: auto; }
 .work-legacy-progress__todo-toggle[aria-expanded='true'] .work-legacy-progress__changes-chevron { transform: rotate(90deg); transition-duration: var(--motion-enter); }
-.work-legacy-progress__current-todo { display: flex; align-items: center; gap: var(--space-2); min-width: 0; margin-top: 4px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border)); border-radius: calc(var(--radius) - 3px); background: var(--bg-elevated); color: var(--fg); font-size: 12px; }
-.work-legacy-progress__current-todo > svg,
-.work-legacy-progress__current-todo > .ui-spinner { flex: 0 0 auto; }
-.work-legacy-progress__current-todo > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.work-legacy-progress__current-todo { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: var(--space-2); min-width: 0; min-height: var(--control-h); margin-top: 4px; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--accent) 36%, var(--border)); border-radius: calc(var(--radius) - 3px); background: var(--bg-elevated); color: var(--fg); font-size: 12px; }
+.work-legacy-progress__current-todo > span:last-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .work-legacy-progress__title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .work-legacy-progress__title > svg { color: var(--fg-muted); flex: 0 0 auto; }
 .work-legacy-progress__title > span:first-child { font-weight: 600; }
 .work-legacy-progress__changes-chevron { flex: 0 0 auto; color: var(--fg-muted); transition: transform var(--motion-exit) var(--motion-ease); }
 .work-legacy-progress__count { color: var(--fg-muted); font-size: 12px; font-weight: 400; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.work-legacy-progress__todos { list-style: none; display: grid; gap: 5px; padding: 4px 0 0; margin: var(--space-1) 0 0; }
+.work-legacy-progress__todos { list-style: none; display: grid; gap: 5px; padding: 0; margin: 4px 0 0; }
 /* Author display values override the browser's native hidden rule. */
 .work-legacy-progress__todos[hidden] { display: none; }
 .work-legacy-progress__todos li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: start; gap: var(--space-2); min-height: var(--control-h); padding: 6px 10px; border: 1px solid transparent; border-radius: calc(var(--radius) - 3px); }
