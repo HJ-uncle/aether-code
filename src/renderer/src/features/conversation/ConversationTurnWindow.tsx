@@ -3,7 +3,7 @@ import { computePrefetchRange, type PrefetchDirection, type PrefetchViewportRang
 import type { ChatMessage } from '@renderer/core/engine/useChat'
 import './conversation-turn-window.css'
 
-export const CONVERSATION_WINDOW_THRESHOLD = 50
+export const CONVERSATION_WINDOW_THRESHOLD = 16
 export const CONVERSATION_WINDOW_PINNED_TAIL = 6
 const MAX_MOUNTED_TURNS = 24
 const ESTIMATED_TURN_HEIGHT = 160
@@ -16,7 +16,7 @@ export interface ConversationWindowEntry {
 
 // Count existing strings only. Timeline items mirror content/thinking and should
 // not charge the same text twice. Never scan message bodies or serialize tools.
-const WINDOW_CONTENT_BUDGET = 64 * 1024
+const WINDOW_CONTENT_BUDGET = 32 * 1024
 export function shouldWindowConversation(items: readonly ConversationWindowEntry[]): boolean {
   if (items.length > CONVERSATION_WINDOW_THRESHOLD) return true
   if (items.length < 4) return false
@@ -120,6 +120,9 @@ export function conversationWindowVisibleRows(
 export function ConversationTurnWindow<T extends ConversationWindowEntry = ConversationWindowItem>({
   items,
   renderItem,
+  sessionKey,
+  initialHeights,
+  onHeightsChange,
   pinTail = 0,
   followTail = false,
   scrollRef,
@@ -131,6 +134,12 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
 }: {
   items: readonly T[]
   renderItem?: (item: T, index: number) => ReactNode
+  /** Identifies the active session so reusing this window instance swaps height caches cleanly. */
+  sessionKey?: string
+  /** Cached real turn heights from a previous visit to this session, avoiding 160px cold-estimate jumps. */
+  initialHeights?: ReadonlyMap<string, number>
+  /** Persists measured turn heights so switching back to this session renders at real heights on frame 1. */
+  onHeightsChange?: (heights: ReadonlyMap<string, number>) => void
   /** Number of trailing turns to keep mounted during active streaming in virtual mode. */
   pinTail?: number
   followTail?: boolean
@@ -144,7 +153,12 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   const virtual = useMemo(() => shouldWindowConversation(items), [items])
   const rootRef = useRef<HTMLDivElement>(null)
   const [viewport, setViewport] = useState<{ top: number; height: number; ready: boolean; direction: PrefetchDirection }>({ top: 0, height: 600, ready: false, direction: 'idle' })
-  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(() => (initialHeights?.size ? new Map(initialHeights) : new Map()))
+  const heightsRef = useRef<ReadonlyMap<string, number>>(heights)
+  heightsRef.current = heights
+  const heightsChangeCallback = useRef(onHeightsChange)
+  const activeSessionKeyRef = useRef(sessionKey)
+  useLayoutEffect(() => { heightsChangeCallback.current = onHeightsChange }, [onHeightsChange])
   const [target, setTarget] = useState<{ id: string; top: boolean; token: number; offset: number; onAligned?: () => void } | null>(null)
   const [focused, setFocused] = useState<string | null>(null)
   const targetToken = useRef(0)
@@ -169,6 +183,28 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
   const previousRows = useRef<readonly ConversationWindowRow[]>([])
   const layoutCallback = useRef(onLayout)
   useLayoutEffect(() => { layoutCallback.current = onLayout }, [onLayout])
+  useLayoutEffect(() => {
+    if (activeSessionKeyRef.current === sessionKey) return
+    // Persist the outgoing session's measured heights before switching to the incoming cache.
+    if (measureFrameRef.current) {
+      cancelAnimationFrame(measureFrameRef.current)
+      measureFrameRef.current = 0
+    }
+    if (pendingHeightsRef.current.size > 0) {
+      const merged = new Map(heightsRef.current)
+      for (const [id, height] of pendingHeightsRef.current) merged.set(id, height)
+      heightsRef.current = merged
+      pendingHeightsRef.current.clear()
+    }
+    if (heightsRef.current.size > 0) heightsChangeCallback.current?.(heightsRef.current)
+    activeSessionKeyRef.current = sessionKey
+    previousRows.current = []
+    const restored = initialHeights?.size ? new Map(initialHeights) : new Map<string, number>()
+    heightsRef.current = restored
+    setHeights(restored)
+    setTarget(null)
+    setFocused(null)
+  }, [sessionKey, initialHeights])
   useLayoutEffect(() => {
     const previous = previousRows.current
     previousRows.current = rows
@@ -203,7 +239,12 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
         next ??= new Map(previous)
         next.set(id, height)
       }
-      return next ?? previous
+      if (next) {
+        heightsRef.current = next
+        heightsChangeCallback.current?.(next)
+        return next
+      }
+      return previous
     })
   }, [])
   const measure = useCallback((id: string, height: number): void => {
@@ -226,7 +267,13 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
         cancelAnimationFrame(measureFrameRef.current)
         measureFrameRef.current = 0
       }
-      pendingHeightsRef.current.clear()
+      if (pendingHeightsRef.current.size > 0) {
+        const merged = new Map(heightsRef.current)
+        for (const [id, height] of pendingHeightsRef.current) merged.set(id, height)
+        heightsRef.current = merged
+        pendingHeightsRef.current.clear()
+      }
+      if (heightsRef.current.size > 0) heightsChangeCallback.current?.(heightsRef.current)
     }
   }, [virtual])
   // Child layout effects have measured the newly mounted rows. Commit their
@@ -314,6 +361,12 @@ export function ConversationTurnWindow<T extends ConversationWindowEntry = Conve
       }
       setTarget(current => current?.token === target.token ? null : current)
       target.onAligned?.()
+    }
+    // If the target row already has a measured height (e.g. restored from session
+    // height cache), align synchronously before paint to avoid a one-frame jump.
+    if (!virtual || heightsRef.current.has(target.id)) {
+      align()
+      return
     }
     // ResizeObserver fires after layout; one frame includes the first real height.
     const frame = requestAnimationFrame(align)

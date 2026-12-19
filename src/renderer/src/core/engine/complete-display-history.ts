@@ -57,7 +57,7 @@ function pickNextMissingAnchor(
  * new turns, while destructive edits restart this transaction at most once. */
 export async function loadCompleteDisplayHistory({ sessionId, previous, userMessageId, complete = true, onPage, request, current }: CompleteDisplayHistoryOptions):
   Promise<{ cache: DisplayHistoryCache; missingAnchor: boolean } | null> {
-  const limit = 10
+  const limit = 20
   let cache = previous?.sessionId === sessionId ? previous : null
   let missingAnchor = false
   for (let attempt = 0; attempt < 2; attempt++) {

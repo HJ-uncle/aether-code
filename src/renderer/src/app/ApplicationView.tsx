@@ -1349,7 +1349,7 @@ export function ApplicationView({ renderSettings }: {
                   </button>
                 </div>
                 <Conversation
-                  key={`${getEngineSource()}:${task.id}`}
+                  key={getEngineSource()}
                   controller={controller}
                   active={conversationActive}
                   activitySelection={activitySelection?.taskId === task.id ? activitySelection : null}

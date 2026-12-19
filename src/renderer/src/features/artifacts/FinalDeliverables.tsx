@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { isGeneratedImageOutput, type FinalResult, type FinalResultItem } from '@shared/final-result'
 import { extensionOf, formatSize } from '@renderer/core/editor/preview'
@@ -12,6 +12,7 @@ import { GeneratedImageGallery } from './GeneratedImage'
 import { FinalResult as FinalResultPreview } from './FinalResult'
 import { MediaAssetPlayer } from './MediaAssetPlayer'
 import { finalResultPreviewFormat, isOfficeDocument, publishedMediaFormat, streamMediaDeliverableKind } from './final-result-preview-format'
+import { VideoThumbnail, useVideoFrames } from './VideoThumbnail'
 import type { MediaAssetRecord } from '@renderer/core/engine/media'
 import { useSessionCanvas } from '../canvas/CanvasSessionProvider'
 import { downloadFinalResultAsset, readFinalResultAsset, useFinalResultThumbnail } from './useFinalResultAsset'
@@ -45,28 +46,6 @@ function toStreamMediaAsset(result: FinalResult, item: FinalResultItem, kind: 'v
   }
 }
 
-function readVideoThumbnail(video: HTMLVideoElement): string | undefined {
-  if (!video.isConnected || video.seeking || video.readyState < video.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) return
-  const scale = Math.min(144 / video.videoWidth, 112 / video.videoHeight, 1)
-  const frame = document.createElement('canvas')
-  frame.width = Math.max(1, Math.round(video.videoWidth * scale))
-  frame.height = Math.max(1, Math.round(video.videoHeight * scale))
-  const context = frame.getContext('2d')
-  if (!context) return
-  try {
-    context.drawImage(video, 0, 0, frame.width, frame.height)
-    const pixels = context.getImageData(0, 0, frame.width, frame.height).data
-    for (let alpha = 3; alpha < pixels.length; alpha += 4) {
-      if (pixels[alpha] !== 0) return frame.toDataURL('image/webp', 0.8)
-    }
-  } catch {
-    return undefined
-  }
-  return undefined
-}
-
-const MAX_VIDEO_THUMBNAILS = 32
-
 function mediaThumbnailKey(source: number, item: FinalResultItem): string {
   return JSON.stringify([source, item.mediaAssetId, item.sha256])
 }
@@ -75,43 +54,30 @@ function StreamMediaGallery({ result, items, active, positions }: { result: Fina
   const canvas = useSessionCanvas()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const localPositions = useRef(new Map<string, number>()).current
-  const [frames, setFrames] = useState(() => new Map<string, string>())
   const [selectedId, setSelectedId] = useState<string>()
   const explicitIndex = items.findIndex(candidate => candidate.assetId === selectedId)
   const index = explicitIndex === -1 ? items.length - 1 : explicitIndex
   const item = items[index]
   const key = item ? mediaThumbnailKey(source, item) : ''
-  const capture = useCallback((video: HTMLVideoElement): boolean => {
-    if (!key || source !== getEngineSource()) return true
-    const frame = readVideoThumbnail(video)
-    if (!frame) return false
-    setFrames(current => {
-      if (current.has(key)) return current
-      const next = new Map(current)
-      next.set(key, frame)
-      const oldest = next.keys().next()
-      if (next.size > MAX_VIDEO_THUMBNAILS && !oldest.done) next.delete(oldest.value)
-      return next
-    })
-    return true
-  }, [key, source])
+  const { frames, capture, remember } = useVideoFrames(source, result.sessionId, items, item)
   if (!item) return null
   const kind = streamMediaDeliverableKind(item)!
   const select = (next: number): void => setSelectedId(next === items.length - 1 ? undefined : items[next].assetId)
   return <DeliveryGallery count={items.length} selectedIndex={index} active={active} label="批量音视频缩略图" onSelect={select}
     thumbnails={items.length > 1 && items.map((candidate, offset) => {
-      const frame = frames.get(mediaThumbnailKey(source, candidate))
+      const frame = frames.get(candidate.assetId)
       return <DeliveryThumbnail key={candidate.assetId} index={offset + 1} label={`查看第 ${offset + 1} 项：${candidate.name}`}
         name={candidate.name} selected={index === offset} disabled={!active} onSelect={() => select(offset)}>
         {frame ? <img src={frame} alt="" decoding="async" draggable={false} />
-          : <Icon name={streamMediaDeliverableKind(candidate) === 'audio' ? 'music' : 'video'} size={20} />}
+          : streamMediaDeliverableKind(candidate) === 'audio' ? <Icon name="music" size={20} />
+            : <VideoThumbnail source={source} sessionId={result.sessionId} item={candidate} active={active && index !== offset} remember={remember} />}
       </DeliveryThumbnail>
     })}>
     <figure className="work-delivery-gallery__figure work-final-deliverables__media" data-final-result-item={item.id}>
       <DeliveryStage>
         <MediaAssetPlayer key={key} className="work-delivery-gallery__player" sessionId={result.sessionId} asset={toStreamMediaAsset(result, item, kind)}
           active={active} positions={positions ?? localPositions} presentation="conversation"
-          onVideoFrame={active && items.length > 1 && kind === 'video' && !frames.has(key) ? capture : undefined} />
+          onVideoFrame={active && items.length > 1 && kind === 'video' && !frames.has(item.assetId) ? capture : undefined} />
       </DeliveryStage>
       <DeliveryCaption title={item.path} canvasAction={canvas?.sessionId === result.sessionId ? {
         label: `在画布中查看 ${item.name}`, title: '在当前会话的 AI 画布中定位这项媒体',
@@ -148,7 +114,6 @@ function UnifiedMediaGallery({ result, items, active, positions }: { result: Fin
   const canvas = useSessionCanvas()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
   const localPositions = useRef(new Map<string, number>()).current
-  const [frames, setFrames] = useState(() => new Map<string, string>())
   const [filter, setFilter] = useState<MediaFilterKind>('all')
   const [selectedId, setSelectedId] = useState<string>()
   const counts = { image: 0, video: 0, audio: 0 }
@@ -161,20 +126,7 @@ function UnifiedMediaGallery({ result, items, active, positions }: { result: Fin
   const index = explicitIndex === -1 ? visible.length - 1 : explicitIndex
   const item = visible[index]
   const key = item ? mediaThumbnailKey(source, item) : ''
-  const capture = useCallback((video: HTMLVideoElement): boolean => {
-    if (!key || source !== getEngineSource()) return true
-    const frame = readVideoThumbnail(video)
-    if (!frame) return false
-    setFrames(current => {
-      if (current.has(key)) return current
-      const next = new Map(current)
-      next.set(key, frame)
-      const oldest = next.keys().next()
-      if (next.size > MAX_VIDEO_THUMBNAILS && !oldest.done) next.delete(oldest.value)
-      return next
-    })
-    return true
-  }, [key, source])
+  const { frames, capture, remember } = useVideoFrames(source, result.sessionId, items, item)
   if (!item) return null
   const kind = deliverableMediaKind(result, item)!
   const select = (next: number): void => setSelectedId(next === visible.length - 1 ? undefined : visible[next].assetId)
@@ -197,12 +149,13 @@ function UnifiedMediaGallery({ result, items, active, positions }: { result: Fin
     <DeliveryGallery count={visible.length} selectedIndex={index} active={active} label="融合媒体缩略图" onSelect={select}
       thumbnails={visible.length > 1 && visible.map((candidate, offset) => {
         const candidateKind = deliverableMediaKind(result, candidate)
-        const frame = frames.get(mediaThumbnailKey(source, candidate))
+        const frame = frames.get(candidate.assetId)
         return <DeliveryThumbnail key={candidate.assetId} index={offset + 1} label={`查看第 ${offset + 1} 项：${candidate.name}`}
           name={candidate.name} selected={index === offset} disabled={!active} onSelect={() => select(offset)}>
           {candidateKind === 'image' ? <UnifiedImageThumb result={result} item={candidate} active={active} />
             : frame ? <img src={frame} alt="" decoding="async" draggable={false} />
-              : <Icon name={candidateKind === 'audio' ? 'music' : 'video'} size={20} />}
+              : streamMediaDeliverableKind(candidate) === 'audio' ? <Icon name="music" size={20} />
+            : <VideoThumbnail source={source} sessionId={result.sessionId} item={candidate} active={active && index !== offset} remember={remember} />}
         </DeliveryThumbnail>
       })}>
       <figure className="work-delivery-gallery__figure work-final-deliverables__media" data-final-result-item={item.id}>
@@ -210,7 +163,7 @@ function UnifiedMediaGallery({ result, items, active, positions }: { result: Fin
           {kind === 'image' ? <UnifiedImageStage key={item.assetId} result={result} item={item} active={active} />
             : <MediaAssetPlayer key={key} className="work-delivery-gallery__player" sessionId={result.sessionId} asset={toStreamMediaAsset(result, item, kind)}
               active={active} positions={positions ?? localPositions} presentation="conversation"
-              onVideoFrame={active && visible.length > 1 && kind === 'video' && !frames.has(key) ? capture : undefined} />}
+              onVideoFrame={active && visible.length > 1 && kind === 'video' && !frames.has(item.assetId) ? capture : undefined} />}
         </DeliveryStage>
         <DeliveryCaption title={item.path} canvasAction={canvas?.sessionId === result.sessionId ? {
           label: `在画布中查看 ${item.name}`, title: '在当前会话的 AI 画布中定位这项媒体',

@@ -33,6 +33,7 @@ import { ImageBatchProgress } from '../artifacts/ImageBatchProgress'
 import { TurnUsage, type TurnUsageInfo } from './shared/ConversationUsage'
 import { summarizeTurnUsage } from './shared/turn-usage'
 import { TodoProgress } from './TodoProgress'
+import { LegacyTodoProgress } from './LegacyTodoProgress'
 import { useExtensionFileChangeEvents } from './useExtensionFileChangeEvents'
 import { MotionPresence } from '@renderer/ui/MotionPresence'
 import { PermissionCard } from '../interactions/PermissionCard'
@@ -83,6 +84,7 @@ interface ConversationPosition {
   offset?: number
 }
 const conversationPositions = new Map<string, ConversationPosition>()
+const conversationTurnHeights = new Map<string, ReadonlyMap<string, number>>()
 
 // A pager switch can remount a card while its security-mode write is still pending.
 const pendingReplies = new Set<string>()
@@ -93,6 +95,7 @@ const pendingDrafts = new Map<string, { values: string[][]; freeText: string[] }
 
 subscribeEngineSource(() => {
   conversationPositions.clear()
+  conversationTurnHeights.clear()
   pendingDrafts.clear()
 })
 
@@ -100,6 +103,9 @@ export function forgetConversationViewCache(sessionId: string): void {
   const positionSuffix = `:${sessionId}`
   for (const key of [...conversationPositions.keys()]) {
     if (key.endsWith(positionSuffix)) conversationPositions.delete(key)
+  }
+  for (const key of [...conversationTurnHeights.keys()]) {
+    if (key.endsWith(positionSuffix)) conversationTurnHeights.delete(key)
   }
   for (const key of [...pendingDrafts.keys()]) {
     try {
@@ -120,6 +126,17 @@ function rememberConversationPosition(id: string, value: ConversationPosition): 
     const oldest = conversationPositions.keys().next().value
     if (typeof oldest !== 'string') break
     conversationPositions.delete(oldest)
+  }
+}
+
+function rememberConversationTurnHeights(id: string, heights: ReadonlyMap<string, number>): void {
+  conversationTurnHeights.delete(id)
+  if (!heights.size) return
+  conversationTurnHeights.set(id, heights)
+  while (conversationTurnHeights.size > MAX_SESSION_VIEW_CACHE) {
+    const oldest = conversationTurnHeights.keys().next().value
+    if (typeof oldest !== 'string') break
+    conversationTurnHeights.delete(oldest)
   }
 }
 
@@ -366,10 +383,20 @@ export function Conversation({
     scrollIntent.reset()
     pauseFollowing()
   }, [scrollIntent.reset, pauseFollowing])
+  // Single write point for scrollRef.current.scrollTop so position restore,
+  // live-tail follow, prefix compensation and virtual layout compensation
+  // never fight each other with inconsistent clamping or duplicated logic.
+  const applyScrollTop = useCallback((nextTop: number): number | null => {
+    const element = scrollRef.current
+    if (!element) return null
+    const clamped = Math.max(0, nextTop)
+    element.scrollTop = clamped
+    return element.scrollTop
+  }, [])
   const followBottom = useCallback((): boolean => {
     const element = scrollRef.current
     if (!element || !active || !followRef.current || !element.clientHeight) return false
-    element.scrollTop = element.scrollHeight
+    applyScrollTop(element.scrollHeight)
     if (!latestRequest.current) {
       const liveMedia = element.querySelector<HTMLElement>('.work-conversation-turn:last-of-type [data-live-media]')
       const signature = liveMedia ? `${positionKey}:${liveMedia.dataset.liveMedia}` : `${positionKey}:`
@@ -378,7 +405,7 @@ export function Conversation({
       if (liveMedia && isNewMedia) {
         const viewport = element.getBoundingClientRect()
         const mediaTop = liveMedia.getBoundingClientRect().top
-        if (mediaTop < viewport.top) element.scrollTop += mediaTop - viewport.top - 8
+        if (mediaTop < viewport.top) applyScrollTop(element.scrollTop + mediaTop - viewport.top - 8)
       }
     }
     const away = measureScrollPosition()
@@ -387,7 +414,7 @@ export function Conversation({
       setLatestPending(false)
     }
     return true
-  }, [active, measureScrollPosition, positionKey])
+  }, [active, applyScrollTop, measureScrollPosition, positionKey])
   const controllerRef = useRef(controller)
   controllerRef.current = controller
   const conversationGroupsRef = useRef(conversationGroups)
@@ -872,8 +899,7 @@ export function Conversation({
       restoredPosition.current = positionKey
       followRef.current = stored?.follow ?? true
       setFollowing(followRef.current)
-      if (stored) element.scrollTop = stored.top
-      else element.scrollTop = element.scrollHeight
+      applyScrollTop(stored ? stored.top : element.scrollHeight)
       const liveMedia = element.querySelector<HTMLElement>('[data-live-media]')
       lastLiveMediaSignature.current = liveMedia ? `${positionKey}:${liveMedia.dataset.liveMedia}` : `${positionKey}:`
     }
@@ -903,11 +929,22 @@ export function Conversation({
     restoredPosition.current = positionKey
     followRef.current = stored?.follow ?? true
     setFollowing(followRef.current)
-    if (entry && !turnWindowRef.current?.reveal(entry.id, false, undefined, stored?.offset)) element.scrollTop = stored?.top ?? element.scrollHeight
-    else if (!entry) element.scrollTop = stored?.top ?? element.scrollHeight
+    if (entry && !turnWindowRef.current?.reveal(entry.id, false, undefined, stored?.offset)) applyScrollTop(stored?.top ?? element.scrollHeight)
+    else if (!entry) applyScrollTop(stored?.top ?? element.scrollHeight)
     const liveMedia = element.querySelector<HTMLElement>('[data-live-media]')
     lastLiveMediaSignature.current = liveMedia ? `${positionKey}:${liveMedia.dataset.liveMedia}` : `${positionKey}:`
-  }, [positionKey, controller.loading, controller.loadDisplayTurn, conversationCatalog, revealWindowVersion, messageReveal])
+  }, [positionKey, controller.loading, controller.loadDisplayTurn, conversationCatalog, revealWindowVersion, messageReveal, applyScrollTop])
+  useLayoutEffect(() => {
+    // Reusing <Conversation> across session switches avoids full-tree unmount/remount;
+    // reset per-session transient UI state when positionKey changes.
+    setSelectMode(false)
+    setSelection({ all: false, ids: new Set() })
+    setSelectionNotice(null)
+    setPendingRevealId(null)
+    const nextFollow = conversationPositions.get(positionKey)?.follow ?? true
+    followRef.current = nextFollow
+    setFollowing(nextFollow)
+  }, [positionKey])
   useLayoutEffect(() => () => {
     const element = scrollRef.current
     if (!element) return
@@ -928,9 +965,9 @@ export function Conversation({
       const message = element.querySelector<HTMLElement>(`.work-conversation__content .work-conversation-turn .work-message[data-message-id="${CSS.escape(anchor.messageId)}"]`)
       if (message) {
         const target = anchor.navigation ? message.closest<HTMLElement>('.work-conversation-turn') ?? message : message
-        element.scrollTop = anchor.top ? 0 : element.scrollTop + target.getBoundingClientRect().top -
-          element.getBoundingClientRect().top - anchor.offset
-        anchor.scrollTop = element.scrollTop
+        const aligned = applyScrollTop(anchor.top ? 0 : element.scrollTop + target.getBoundingClientRect().top -
+          element.getBoundingClientRect().top - anchor.offset)
+        if (aligned !== null) anchor.scrollTop = aligned
       }
     }
     // Live follow mode never compensates prepended history, and steady reading
@@ -938,7 +975,7 @@ export function Conversation({
     if (!followRef.current && element && (!anchor || prefixChanged || Math.abs(element.scrollTop - anchor.scrollTop) > 1)) {
       rememberReadingAnchor()
     }
-  }, [controller.messages, rememberReadingAnchor])
+  }, [controller.messages, rememberReadingAnchor, applyScrollTop])
   useLayoutEffect(() => {
     const element = scrollRef.current
     if (!element || !active) return
@@ -1123,11 +1160,14 @@ export function Conversation({
     const entry = conversationCatalogRef.current.find(item => item.id === turnId)
     if (entry && !entry.group && entry.userMessageId) historyPrefetch.ensureTurn(entry.userMessageId)
   }, [historyPrefetch.ensureTurn])
+  const handleWindowHeightsChange = useCallback((heights: ReadonlyMap<string, number>): void => {
+    rememberConversationTurnHeights(positionKey, heights)
+  }, [positionKey])
   const handleWindowLayout = useCallback((previousRows: readonly ConversationWindowRow[], rows: readonly ConversationWindowRow[]): void => {
     conversationFind.scheduleHighlightRefresh()
     const element = scrollRef.current
     if (followRef.current) {
-      if (element && rows.length) element.scrollTop = element.scrollHeight
+      if (element && rows.length) followBottom()
       return
     }
     const anchor = readingAnchor.current
@@ -1144,16 +1184,16 @@ export function Conversation({
       // rows mid-read. Align the estimated row first, then refine as it measures.
       const root = element.querySelector<HTMLElement>('.conversation-turn-window')
       if (root) {
-        element.scrollTop = anchor.top ? 0 : element.scrollTop + root.getBoundingClientRect().top -
-          element.getBoundingClientRect().top + after.top - anchor.offset
-        anchor.scrollTop = element.scrollTop
+        const aligned = applyScrollTop(anchor.top ? 0 : element.scrollTop + root.getBoundingClientRect().top -
+          element.getBoundingClientRect().top + after.top - anchor.offset)
+        if (aligned !== null) anchor.scrollTop = aligned
       }
       return
     }
     if (!before || before.top === after.top) return
-    element.scrollTop += after.top - before.top
-    anchor.scrollTop = element.scrollTop
-  }, [conversationFind.scheduleHighlightRefresh])
+    const compensated = applyScrollTop(element.scrollTop + after.top - before.top)
+    if (compensated !== null) anchor.scrollTop = compensated
+  }, [applyScrollTop, conversationFind.scheduleHighlightRefresh, followBottom])
   const windowItems = useMemo<Array<ConversationWindowEntry & { entry: ConversationCatalogEntry<SessionConversationGroup> }>>(() =>
     conversationCatalog.map(entry => ({ id: entry.group?.id ?? entry.id, messages: entry.group?.messages, entry })),
   [conversationCatalog])
@@ -1362,6 +1402,9 @@ export function Conversation({
           <ConversationTurnWindow
             scrollRef={scrollRef}
             handleRef={turnWindowRef}
+            sessionKey={positionKey}
+            initialHeights={conversationTurnHeights.get(positionKey)}
+            onHeightsChange={handleWindowHeightsChange}
             followTail={following && !messageReveal}
             pinTail={taskRunning ? CONVERSATION_WINDOW_PINNED_TAIL : 0}
             onReveal={handleWindowReveal}
@@ -1371,7 +1414,7 @@ export function Conversation({
             renderItem={renderWindowTurn}
           />
 
-          {!taskModeEnabled && turnTodos.has('') ? <TodoProgress todos={turnTodos.get('')!} running={taskRunning} /> : null}
+          {!taskModeEnabled && taskRunning && turnTodos.has('') ? <LegacyTodoProgress todos={turnTodos.get('')!} running={taskRunning} /> : null}
         </div>
       </div>
       </div>
@@ -1747,7 +1790,8 @@ const ConversationTurnRow = memo(function ConversationTurnRow({
           <RootFollowupReceipt key={item.requestKey} item={item} fileContext={fileContext} onFileLink={onFileLink} />)}
         {imageBatch && <ImageBatchProgress batch={imageBatch} />}
         {visibleResult?.items.length ? <FinalDeliverables result={visibleResult} active={active} live={turnRunning} onOpenItem={onOpenFinalItem} /> : null}
-        {(!taskModeEnabled || !finalMessage) && turnRunning && todos ? <TodoProgress todos={todos} running={turnRunning} /> : null}
+        {turnRunning && todos && !taskModeEnabled ? <LegacyTodoProgress todos={todos} running={turnRunning} /> : null}
+        {turnRunning && todos && taskModeEnabled && !finalMessage ? <TodoProgress todos={todos} running={turnRunning} /> : null}
       </section>
       {forkParent ? (
         <div className="work-fork-divider" role="separator" aria-label={`以上继承自「${forkParent.parentTitle}」，以下为本分支对话`}>

@@ -1965,6 +1965,9 @@ test.describe.serial('Work 最终交付附件列表', () => {
       return { item, stream, release }
     }
     const known = makeVideo(true), unknown = makeVideo(false)
+    const extra = { ...known.item, id: 'extra-video', assetId: 'extra-video', mediaAssetId: 'extra-video', name: '额外镜头.mp4', path: '交付/额外镜头.mp4' }
+    const extraStream = { ...known.stream, ready: Promise.resolve() }
+    streamedMedia.set(extra.assetId, extraStream)
     const delivery = deliveries()
     const rail = delivery.getByRole('group', { name: '批量音视频缩略图', exact: true })
     const thumb = (index: number, item: FinalResultItem) => rail.getByRole('button', { name: `查看第 ${index} 项：${item.name}`, exact: true })
@@ -2070,14 +2073,52 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await thumb(2, known.item).click()
       await expect.poll(() => knownPlayer.evaluate((video: HTMLVideoElement) => video.seeking || !video.paused || !video.duration
         ? 1 : Math.abs(video.currentTime / video.duration - 0.65))).toBeLessThan(0.08)
+      result = { ...result, items: [extra, known.item] }
+      await page.reload()
+      await knownCard.scrollIntoViewIfNeeded()
+      const preview = thumb(1, extra).locator('img')
+      await expect(preview).toBeVisible()
+      await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+      expect(extraStream.requested).toBe(true)
+      extraStream.requested = false
+      await page.reload()
+      await knownCard.scrollIntoViewIfNeeded()
+      await expect(knownPlayer).toHaveAttribute('data-frame-ready', 'true')
+      await expect(preview).toBeVisible()
+      await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0)
+      expect(extraStream.requested).toBe(false)
+      await expect(rail.locator('video, audio')).toHaveCount(0)
+
+      // Use a different asset id so the unified gallery also exercises a cache miss.
+      const mixed = { ...extra, id: 'mixed-extra', mediaAssetId: 'mixed-extra', assetId: 'mixed-extra' }
+      const bytes = png(192, 108, [40, 110, 190, 255])
+      const image: FinalResultItem = { id: 'poster-test', assetId: 'poster-test', kind: 'image', name: '封面.png',
+        path: '交付/封面.png', mimeType: 'image/png', size: bytes.length, sha256: hash(bytes) }
+      assets.set(image.assetId, { name: image.name, bytes, mimeType: image.mimeType, kind: 'image' })
+      streamedMedia.set(mixed.assetId, extraStream)
+      result = { ...result, presentation: 'generated-image', items: [image, mixed, extra, known.item] }
+      await page.reload()
+      await knownCard.scrollIntoViewIfNeeded()
+      const unified = delivery.getByRole('group', { name: '融合媒体缩略图' })
+      for (const index of [2, 3, 4]) {
+        const button = unified.getByRole('button', { name: new RegExp(`查看第 ${index} 项：`) })
+        await button.scrollIntoViewIfNeeded()
+        await expect(button.locator('img')).toBeVisible()
+        await expect(button).toHaveAttribute('aria-pressed', String(index === 4))
+      }
+      expect(extraStream.requested).toBe(true)
+      await expect(unified.locator('video, audio')).toHaveCount(0)
     } finally {
+      assets.delete('poster-test')
+      streamedMedia.delete('mixed-extra')
+      streamedMedia.delete(extra.assetId)
       known.release(); unknown.release()
       result = originalResult
       streamedMedia.delete(known.item.assetId); streamedMedia.delete(unknown.item.assetId)
     }
   })
 
-  test('多项流式音视频与图片同款布局，默认最新且只加载选中项', async ({}, info) => {
+  test('多项流式音视频与图片同款布局，默认最新且可见视频自动生成缩略图', async ({}, info) => {
     test.skip(!await page.evaluate(mime => MediaRecorder.isTypeSupported(mime), VIDEO_CLIP_MIME), '当前 Electron 无法合成 MP4 夹具')
     await closeWorkspace()
     const originalResult = result
@@ -2197,9 +2238,12 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await expect(rail.locator('video, audio')).toHaveCount(0)
       await expect(delivery.locator('details')).toHaveCount(0)
       await selected(5)
-      expect(received()).toEqual([media[5].assetId])
       await expect(thumb(0).locator('svg')).toHaveCount(1)
-      await expect(thumb(1).locator('svg')).toHaveCount(1)
+      for (const index of [1, 3]) {
+        await thumb(index).scrollIntoViewIfNeeded()
+        await expect(thumb(index).locator('img')).toBeVisible()
+      }
+      expect(received()).toEqual([media[1].assetId, media[3].assetId, media[5].assetId])
       const thumbnail = thumb(5).locator('img')
       await expect.poll(() => thumbnail.evaluate((image: HTMLImageElement) => {
         const { width, height } = image.getBoundingClientRect()
@@ -2230,7 +2274,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
         await selected(0)
         await expectMatchingLayout(wide, 'audio')
         await expect(thumbnail).toBeAttached()
-        expect(received()).toEqual([media[0].assetId, media[5].assetId])
+        expect(received()).toEqual([0, 1, 3, 5].map(i => media[i].assetId))
         const audio = main.locator('.audio-player audio')
         const name = media[0].name
         const slider = main.getByRole('slider', { name: `调整音频进度：${name}`, exact: true })
@@ -2284,7 +2328,7 @@ test.describe.serial('Work 最终交付附件列表', () => {
       await thumb(5).press('ArrowLeft')
       await expect(thumb(4)).toBeFocused()
       await selected(4)
-      expect(received()).toEqual([media[0].assetId, media[4].assetId, media[5].assetId])
+      expect(received()).toEqual([0, 1, 3, 4, 5].map(i => media[i].assetId))
       await expect(rail.locator('video, audio')).toHaveCount(0)
 
       await resize(1440)

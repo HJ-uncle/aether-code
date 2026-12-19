@@ -497,7 +497,7 @@
     "content/page.html": "f494f370ad32a5e3567acba431136927ea40d3674121cc2f8fdec5148d7c4f91",
     "content/permissions.html": "620bf03bc472df2738baad840ae78bf6f2fe95412754102fe145b1bcf3f2b14c",
     "content/platform.html": "b46835d7b714cf0c01304a8eae3ca2101ca4061f0b504c8f2f017e341ed32533",
-    "content/review-and-studio.html": "e1f0e9dedb3c7485d736276154a7b0a2223437fd10906a2a1833bae4ea002620",
+    "content/review-and-studio.html": "59ea36500eada9e44f2d4fc4cccce67add2c59721e8285f303ac29935695b3a3",
     "content/workflow.html": "8866d45ba5d149d6fab886c38010d3d7b7113d21d603d3e61089c864bc45d960",
     "content/workspace-tools.html": "963d1b07220edcb8b3cde1cd661cec44edd1f8bf9049952ec8b879110bd1efe2",
     "maintenance.html": "024eea2594aa17ff423ad06e1664f71d19d4f209e15a013d27afcf5819526aed",
@@ -511,5 +511,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-19T03:33:30.763Z"
+  "reviewedAt": "2026-12-19T12:02:38.802Z"
 }

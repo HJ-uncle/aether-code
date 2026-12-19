@@ -50,7 +50,7 @@ test('select all is all/except across the complete catalog, not just mounted bod
 
 test('short catalogs window on loaded bodies, not previews or mirrored timeline text', () => {
   const items = Array.from({ length: 16 }, (_, index) => {
-    const id = String(index), content = 'x'.repeat(2048)
+    const id = String(index), content = 'x'.repeat(1024)
     return { id, messages: [{ ...message(id), content, items: [{ kind: 'content' as const, text: content }] }] }
   })
   expect(shouldWindowConversation(items)).toBe(false)

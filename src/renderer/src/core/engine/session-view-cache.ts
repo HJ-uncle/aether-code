@@ -12,8 +12,8 @@ import { isEngineReady, subscribeEngineReadiness, subscribeEngineSource } from '
 import type { StreamRecoveryNotice } from './stream-recovery-notice'
 import type { ChatMessage, ChatSessionModelContext } from './useChat'
 
-export const DEFAULT_SESSION_VIEW_CACHE_MAX_ENTRIES = 6
-export const DEFAULT_SESSION_VIEW_CACHE_MAX_BYTES = 24 * 1024 * 1024
+export const DEFAULT_SESSION_VIEW_CACHE_MAX_ENTRIES = 24
+export const DEFAULT_SESSION_VIEW_CACHE_MAX_BYTES = 64 * 1024 * 1024
 const MIN_ENTRY_ESTIMATED_BYTES = 4096
 
 export interface SessionViewVersionFingerprint {
