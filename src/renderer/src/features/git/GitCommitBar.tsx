@@ -122,7 +122,7 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
   const pendingLabel = remotePending ? labels[remotePending] : ''
   const primaryIdle = primaryMode === 'commit' && !hasChanges
   const primaryLabel = primaryBusy
-    ? pendingLabel
+    ? `正在${pendingLabel}…`
     : primaryMode === 'commit'
       ? '提交'
       : primaryMode === 'publish'
