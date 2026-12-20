@@ -14,6 +14,7 @@ vi.mock('../git/git-target', () => ({
 }))
 vi.mock('../engine/source', () => ({ isRemoteEngine: () => true }))
 
+import { prepareCommitSuggestion } from '../git/commit-message'
 import { buildRemoteCommitAiContext, createGitClient } from '../git/git-client'
 
 const target = { route: 'session', sessionId: 's', root: '/repo', cwd: '.', bindingEpoch: 'e' } as unknown as GitTarget
@@ -27,6 +28,36 @@ const file = (path: string, overrides: Partial<GitFileChange> = {}): GitFileChan
   additions: 1,
   deletions: 0,
   ...overrides
+})
+
+const single = '【文件状态】\nM\tContextMenu.tsx\n\n【逐文件行数】\n1\t1\tContextMenu.tsx'
+const title = 'fix(ui): 让子菜单浮层跟随动画开关'
+const verbose = `${title}\n\n1. 修改 open\n2. 修改 present\n3. 修改 onClose`
+
+it('单行替换只保留标题，即使模型仍然罗列参数', () => {
+  const request = prepareCommitSuggestion(`${single}\n\n【diff 片段】\n-present: true\n+present: motion.present`)
+  expect(request.systemPrompt).toContain('只输出一行标题')
+  expect(request.clean('```text\n提交信息：' + verbose + '\n```')).toBe(title)
+  expect(request.clean('<think>...</think>')).toBe('')
+  const breaking = `${title}\n\nBREAKING CHANGE: 移除旧接口`
+  expect(request.clean(breaking)).toBe(breaking)
+})
+
+it('远程暂存区单行新增也只保留标题', () => {
+  const change = file('ContextMenu.tsx')
+  const request = prepareCommitSuggestion(buildRemoteCommitAiContext([change], [{ change }], true))
+  expect(request.clean(verbose)).toBe(title)
+})
+
+it.each([
+  single.replace('1\t1', '18\t12'),
+  single + '\n\n【未跟踪文件】\nnew.ts',
+  single.replace('M\t', 'M\tother.ts\nM\t'),
+  '【文件状态】\nM\tapp.ts'
+])('复杂变更或统计不全时保留正文：%s', (context) => {
+  const request = prepareCommitSuggestion(context)
+  expect(request.userPrompt).toContain(context)
+  expect(request.clean(verbose)).toBe(verbose)
 })
 
 beforeEach(() => {
