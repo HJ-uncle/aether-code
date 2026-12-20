@@ -16,7 +16,8 @@
   background: var(--material-bg-thick-solid);
 }
 :root :is(.app-settings__nav, .app-settings__toolbar) {
-  background: var(--bg-surface);
+  /* 设置页外壳是 --bg-sidebar 实底；导航/搜索栏保持透底，避免在圆角外露出 --bg-surface 色块。 */
+  background: transparent;
 }
 :root[data-visual-effects='full']
   :is(
