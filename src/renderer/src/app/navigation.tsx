@@ -66,7 +66,14 @@ export function initialView(): ViewState {
       page: record.page === 'browser' || NAVIGATION.some((item) => item.id === record.page) ? (record.page as Page) : 'home',
       collapsed: record.collapsed === true,
       workspace,
-      tab: 'home',
+      tab: (() => {
+        const stored = String(record.tab)
+        // Saved destinations must follow their replacement after navigation merges.
+        if (stored === 'artifacts' || stored === 'activity' || stored === 'changes') return 'files'
+        return ['home', 'files', 'workspace', 'canvas', 'sources', 'browser', 'subagents', 'git', 'terminal'].includes(stored)
+          ? (stored as WorkspaceTab)
+          : 'home'
+      })(),
       pane: workspace && record.pane === 'workspace' ? 'workspace' : 'conversation',
       ratio: ratio === null ? 56 : Math.min(62, Math.max(35, ratio))
     }

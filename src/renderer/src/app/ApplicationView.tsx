@@ -97,10 +97,9 @@ export function ApplicationView({ renderSettings }: {
   }, [controller.securitySessionId, browserSource])
   useEffect(() => () => setBrowserSessionOverride(null), [])
   const [storedView, setView] = useState(initialView)
-  const initialWorkspaceTab = useRef(storedView.tab)
   const task = controller.activeTask
   const activityTools = useSessionTools(controller.messages)
-  const workspaceTabs = useWorkspaceTabs(browserSource, task?.id, initialWorkspaceTab.current)
+  const workspaceTabs = useWorkspaceTabs(browserSource, task?.workspacePath ?? controller.workspacePath, 'home')
   const view = useMemo(() => ({ ...storedView, tab: workspaceTabs.tab }), [storedView, workspaceTabs.tab])
   const subagentSessionId = task?.id
   const publishedFixedChildren = controller.publishedFixedChildren
