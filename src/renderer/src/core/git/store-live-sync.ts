@@ -77,6 +77,13 @@ export function wireGitStoreLiveSync(options: {
   const disposeStream = onStreamEvent(event => {
     if (eligible() && gitStreamInvalidates(event, options.profile, options.sessionId?.())) scheduler.changed()
   })
+  const initialCwd = options.cwd()
+  if (initialCwd) void window.aether?.git?.watchStart?.(initialCwd)
+  const disposeDotGit = window.aether?.git?.onRepoChanged?.((payload) => {
+    const currentCwd = options.cwd()
+    if (!currentCwd || !eligible()) return
+    if (payload.cwd.toLowerCase() === currentCwd.toLowerCase()) scheduler.changed()
+  })
   let ready = isEngineReady()
   const disposeSnapshot = onSnapshot(snapshot => {
     const nextReady = snapshot.phase === 'ready'
@@ -109,6 +116,8 @@ export function wireGitStoreLiveSync(options: {
     scheduler.dispose()
     unsubscribe?.()
     disposeStream()
+    disposeDotGit?.()
+    if (initialCwd) void window.aether?.git?.watchStop?.(initialCwd)
     disposeSnapshot()
     document.removeEventListener('visibilitychange', wake)
     window.removeEventListener('focus', wake)

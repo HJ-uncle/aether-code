@@ -123,6 +123,11 @@ export const IPC = {
     gitStatus: 'git:status',
     gitLeaseStatus: 'git:lease-status',
     gitRecoverLease: 'git:recover-lease',
+    gitOutputList: 'git:output-list',
+    gitOutputClear: 'git:output-clear',
+    gitWatchStart: 'git:watch-start',
+    gitWatchStop: 'git:watch-stop',
+    gitAskpassReply: 'git:askpass-reply',
     gitDiff: 'git:diff',
     gitBranchInfo: 'git:branch-info',
     gitStage: 'git:stage',
@@ -245,6 +250,10 @@ export const IPC = {
     terminalExit: 'terminal:exit',
     /** git clone 进度（GitCloneProgressPayload） */
     gitCloneProgress: 'git:clone-progress',
+    /** .git 目录原生监听触发的仓库状态变更事件（{ cwd: string }） */
+    gitRepoChanged: 'git:repo-changed',
+    /** GIT_ASKPASS / SSH_ASKPASS 凭据输入请求 */
+    gitAskpassPrompt: 'git:askpass-prompt',
     /** 语言服务 → 渲染进程：stdout 解出的 JSON-RPC 消息（publishDiagnostics / hover 响应等） */
     lspMessage: 'lsp:message',
     /** 语言服务进程退出（code/signal）；渲染端据此决定是否重启或降级 */

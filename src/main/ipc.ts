@@ -50,6 +50,10 @@ import { watchDocuments } from './fs/document-watch'
 import { readSelectedCodexCatalog } from './fs/codex-catalog-import'
 import * as gitService from './git/git-service'
 import { mainGitLeaseStatus, recoverMainGitLease } from './git/git-operation'
+import { clearGitOutput, listGitOutput } from './git/git-output-log'
+import { startDotGitWatch, stopDotGitWatch } from './git/git-dotgit-watcher'
+import { ensureGitAskpass, resolveGitAskpassReply, setGitAskpassPrompter } from './git/git-askpass'
+import { assertAllowed } from './fs/file-service'
 import { repositoryFailureMetadata } from './git/repository-lease'
 import * as lspServer from './lsp/server'
 import {
@@ -905,6 +909,33 @@ export function registerIpcHandlers(quitApplication: () => void): void {
   ipcMain.handle(IPC.invoke.gitStatus, (_e, cwd: string) => guard(() => gitService.status(cwd)))
   ipcMain.handle(IPC.invoke.gitLeaseStatus, (_e, cwd: string) => guard(async () => ({success:true,lease:await mainGitLeaseStatus(cwd)})))
   ipcMain.handle(IPC.invoke.gitRecoverLease, (_e, cwd: string, generation: string) => guard(async () => ({success:true,lease:await recoverMainGitLease(cwd,generation)})))
+  ipcMain.handle(IPC.invoke.gitOutputList, (_e, cwd?: string) => guard(async () => ({ success: true, entries: listGitOutput(cwd) })))
+  ipcMain.handle(IPC.invoke.gitOutputClear, (_e, cwd?: string) => guard(async () => { clearGitOutput(cwd); return { success: true } }))
+  ipcMain.handle(IPC.invoke.gitWatchStart, (e, cwd: string) => guard(async () => {
+    const safeCwd = assertAllowed(cwd)
+    const subId = `wc:${e.sender.id}`
+    const started = startDotGitWatch(safeCwd, subId, (changedCwd) => {
+      if (!e.sender.isDestroyed()) e.sender.send(IPC.event.gitRepoChanged, { cwd: changedCwd })
+    })
+    if (started) e.sender.once('destroyed', () => stopDotGitWatch(subId))
+    return { success: started }
+  }))
+  ipcMain.handle(IPC.invoke.gitWatchStop, (e, cwd?: string) => guard(async () => {
+    stopDotGitWatch(`wc:${e.sender.id}`, cwd ? assertAllowed(cwd) : undefined)
+    return { success: true }
+  }))
+  setGitAskpassPrompter((req) => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows().find((w) => !w.isDestroyed())
+    if (win && !win.isDestroyed()) {
+      win.webContents.send(IPC.event.gitAskpassPrompt, req)
+    } else {
+      resolveGitAskpassReply(req.requestId, null)
+    }
+  })
+  void ensureGitAskpass()
+  ipcMain.handle(IPC.invoke.gitAskpassReply, (_e, requestId: string, value: string | null) => guard(async () => ({
+    success: resolveGitAskpassReply(requestId, value)
+  })))
   ipcMain.handle(IPC.invoke.gitDiff, (_e, cwd: string, path: string, staged: boolean, base?: 'index' | 'head', includeContent?: boolean) =>
     guard(() => gitService.diff(cwd, path, staged, base, includeContent))
   )

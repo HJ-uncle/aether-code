@@ -449,3 +449,18 @@ export interface GitConflictAuthorsResult extends GitResult {
   current?: GitConflictSideAuthor
   incoming?: GitConflictSideAuthor
 }
+
+/** 单条 Git 命令执行日志（供 Git Output 日志面板实时查看与排障） */
+export interface GitOutputEntry {
+  id: number
+  timestamp: number
+  cwd: string
+  command: string
+  durationMs: number
+  ok: boolean
+  stderr?: string
+}
+
+export interface GitOutputListResult extends GitResult {
+  entries?: GitOutputEntry[]
+}

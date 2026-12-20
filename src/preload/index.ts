@@ -78,6 +78,7 @@ import type {
 } from '../shared/ipc'
 import type {
   GitBlameResult,
+  GitOutputListResult,
   GitLeaseResult,
   GitBranchInfoResult,
   GitBranchListResult,
@@ -466,6 +467,22 @@ const api = {
     status: (cwd: string): Promise<GitStatusResult> => ipcRenderer.invoke(IPC.invoke.gitStatus, cwd),
     leaseStatus: (cwd: string): Promise<GitLeaseResult> => ipcRenderer.invoke(IPC.invoke.gitLeaseStatus, cwd),
     recoverLease: (cwd: string, generation: string): Promise<GitLeaseResult> => ipcRenderer.invoke(IPC.invoke.gitRecoverLease, cwd, generation),
+    outputList: (cwd?: string): Promise<GitOutputListResult> => ipcRenderer.invoke(IPC.invoke.gitOutputList, cwd),
+    outputClear: (cwd?: string): Promise<GitResult> => ipcRenderer.invoke(IPC.invoke.gitOutputClear, cwd),
+    watchStart: (cwd: string): Promise<GitResult> => ipcRenderer.invoke(IPC.invoke.gitWatchStart, cwd),
+    watchStop: (cwd?: string): Promise<GitResult> => ipcRenderer.invoke(IPC.invoke.gitWatchStop, cwd),
+    onRepoChanged: (listener: (payload: { cwd: string }) => void): (() => void) => {
+      const handler = (_e: unknown, payload: { cwd: string }): void => listener(payload)
+      ipcRenderer.on(IPC.event.gitRepoChanged, handler)
+      return () => ipcRenderer.removeListener(IPC.event.gitRepoChanged, handler)
+    },
+    onAskpassPrompt: (listener: (payload: { requestId: string; prompt: string; kind: 'username' | 'password' | 'ssh-passphrase' | 'ssh-host-key' | 'other'; secret: boolean }) => void): (() => void) => {
+      const handler = (_e: unknown, payload: { requestId: string; prompt: string; kind: 'username' | 'password' | 'ssh-passphrase' | 'ssh-host-key' | 'other'; secret: boolean }): void => listener(payload)
+      ipcRenderer.on(IPC.event.gitAskpassPrompt, handler)
+      return () => ipcRenderer.removeListener(IPC.event.gitAskpassPrompt, handler)
+    },
+    replyAskpass: (requestId: string, value: string | null): Promise<GitResult> =>
+      ipcRenderer.invoke(IPC.invoke.gitAskpassReply, requestId, value),
     diff: (cwd: string, path: string, staged: boolean, base?: 'index' | 'head', includeContent?: boolean): Promise<GitDiffResult> =>
       ipcRenderer.invoke(IPC.invoke.gitDiff, cwd, path, staged, base, includeContent),
     branchInfo: (cwd: string): Promise<GitBranchInfoResult> =>

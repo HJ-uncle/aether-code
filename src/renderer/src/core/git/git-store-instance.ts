@@ -1035,6 +1035,9 @@ export function createGitStore(options: GitStoreOptions = {}) {
           setState({ repositoryOperation: null, errorMessage: '', errorCode: undefined })
         }
         await refreshGit(target.cwd)
+      } else if (!outcome.success && outcome.executionDisposition !== 'not_started' && sameGitTarget(target)) {
+        // 写操作已派发但失败时，主动刷新仓库真实状态，保留失败提示卡片同时避免 UI 停留在过期快照。
+        try { await refreshGit(target.cwd) } catch { /* 保留原操作失败状态，不覆盖失败原因 */ }
       }
       return outcome
     } catch (error) {

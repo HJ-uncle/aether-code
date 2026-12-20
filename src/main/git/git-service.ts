@@ -57,11 +57,12 @@ import { withMainGitOperation, mainGitProcessScope } from './git-operation'
 import { repositoryFailureMetadata } from './repository-lease'
 import { parseGitRemotes } from './parsers'
 import { fillStatusStats } from './status-stats'
+import { gitCommandTimeoutMs, withGitLockRetry } from './git-retry'
+import { executeEnhancedSync } from './git-sync-helper'
+import { recordGitOutput } from './git-output-log'
 
 
 
-/** 单次 git 调用超时：远程操作卡住时要能失败，不能让界面一直等 */
-const GIT_TIMEOUT_MS = 30_000
 /** 输出上限：blame/log/status 在大仓库里可能很大，但没有大到需要流式 */
 const GIT_MAX_BUFFER = 20 * 1024 * 1024
 /** blame 文件体积上限：超过直接返回空（行内标注不是刚需） */
@@ -175,6 +176,27 @@ function toFriendlyMessage(error: unknown): string {
   if (test(/Permission denied/)) {
     return 'Git 权限不足：请确认当前账号对远端仓库有访问权限。'
   }
+  if (test(/dubious ownership|safe\.directory/i)) {
+    return 'Git 安全目录校验未通过：当前仓库所有者与当前用户不一致，请先将其加入 git safe.directory。'
+  }
+  if (test(/Repository not found/i)) {
+    return '找不到远端仓库：请检查远端地址是否正确，以及当前账号是否有访问权限。'
+  }
+  if (test(/pre-receive hook declined|hook declined|protected branch/i)) {
+    const remoteLines = raw
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => /^remote:/i.test(l))
+      .map((l) => l.replace(/^remote:\s*/i, ''))
+      .filter(Boolean)
+    const detail = remoteLines.slice(0, 2).join(' ')
+    return detail
+      ? `远端仓库拒绝了本次推送：${detail}`
+      : '远端仓库拒绝了本次推送（可能触发了保护分支或服务端钩子校验）。'
+  }
+  if (test(/remote hung up unexpectedly|early EOF|RPC failed/i)) {
+    return '与远端仓库的连接异常中断，请检查网络或代理设置后重试。'
+  }
   if (test(/Updates were rejected|non-fast-forward|fetch first|tip of your current branch is behind/)) {
     return '推送被拒绝：远端有你本地没有的新提交，请先拉取合并后再推送。'
   }
@@ -233,7 +255,7 @@ function toFriendlyMessage(error: unknown): string {
   const err = error as { killed?: boolean; cmd?: string } | null
   if (err?.killed && REMOTE_CMD.test(String(err?.cmd ?? ''))) {
     return (
-      '连接远端仓库无响应（已等待 30 秒）。\n' +
+      '连接远端仓库无响应（已等待 120 秒）。\n' +
       '若是 SSH 私钥口令导致，请先在终端执行 ssh-add 加载私钥。\n' +
       '若非口令问题，请检查网络或 VPN/代理后重试。'
     )
@@ -272,12 +294,33 @@ function workspaceUnavailable(): GitStatusResult {
  * 由调用方包成 GitResult 信封。
  */
 async function runGit(cwd: string, args: string[]): Promise<string>{
-  return mainGitProcessScope().run(resolveGitExecutable(), ['-c','core.quotePath=false',...args], {cwd,env:gitProcessEnvironment(),timeoutMs:GIT_TIMEOUT_MS,maxBytes:GIT_MAX_BUFFER})
+  const timeoutMs = gitCommandTimeoutMs(args)
+  const startedAt = Date.now()
+  try {
+    const out = await withGitLockRetry(() =>
+      mainGitProcessScope().run(resolveGitExecutable(), ['-c','core.quotePath=false',...args], {cwd,env:gitProcessEnvironment(),timeoutMs,maxBytes:GIT_MAX_BUFFER})
+    )
+    recordGitOutput({ cwd, args, durationMs: Date.now() - startedAt, ok: true })
+    return out
+  } catch (error) {
+    recordGitOutput({ cwd, args, durationMs: Date.now() - startedAt, ok: false, stderr: toMessage(error) })
+    throw error
+  }
 }
 
 /** 带 stdin 的 git 调用（目前仅 hunk 撤销的 apply 用） */
-function runGitWithInput(cwd: string, args: string[], input: string): Promise<void>{
-  return mainGitProcessScope().run(resolveGitExecutable(), ['-c','core.quotePath=false',...args], {cwd,env:gitProcessEnvironment(),input,timeoutMs:GIT_TIMEOUT_MS,maxBytes:GIT_MAX_BUFFER}).then(()=>undefined)
+async function runGitWithInput(cwd: string, args: string[], input: string): Promise<void>{
+  const timeoutMs = gitCommandTimeoutMs(args)
+  const startedAt = Date.now()
+  try {
+    await withGitLockRetry(() =>
+      mainGitProcessScope().run(resolveGitExecutable(), ['-c','core.quotePath=false',...args], {cwd,env:gitProcessEnvironment(),input,timeoutMs,maxBytes:GIT_MAX_BUFFER}).then(()=>undefined)
+    )
+    recordGitOutput({ cwd, args, durationMs: Date.now() - startedAt, ok: true })
+  } catch (error) {
+    recordGitOutput({ cwd, args, durationMs: Date.now() - startedAt, ok: false, stderr: toMessage(error) })
+    throw error
+  }
 }
 
 /** 校验 cwd 并收窄到工作区白名单内；越界直接抛错（由 IPC 层兜底成信封） */
@@ -1284,13 +1327,49 @@ export async function push(cwd: string): Promise<GitResult>{
   }, false, false)
 }
 
-/** 同步：pull 后 push */
+/** 同步：无上游时自动发布；有未提交改动时自动暂存（Auto-Stash）并在同步后恢复 */
 export async function sync(cwd: string): Promise<GitResult>{
   return withMainGitOperation(cwd, async () => {
-  const pullResult = await pull(cwd)
-  if (!pullResult.success) return pullResult
-  return push(cwd)
-
+  const root = resolveCwd(cwd)
+  return executeEnhancedSync({
+    hasUpstream: async () => {
+      try {
+        const out = await runGit(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'])
+        return Boolean(out.trim())
+      } catch {
+        return false
+      }
+    },
+    hasTrackedChanges: async () => {
+      try {
+        const out = await runGit(root, ['status', '--porcelain', '--untracked-files=no'])
+        return Boolean(out.trim())
+      } catch {
+        return false
+      }
+    },
+    autoStashPush: async () => {
+      const out = await runGit(root, ['stash', 'push', '-m', 'aether-auto-stash: sync'])
+      return !/No local changes to save/i.test(out)
+    },
+    autoStashPop: async () => {
+      try {
+        await runGit(root, ['stash', 'pop'])
+        return { success: true }
+      } catch (error) {
+        if (isMergeConflictFailure(error)) {
+          return {
+            success: false,
+            ...MERGE_CONFLICT_HINT,
+            error: '同步已完成，但恢复自动暂存的本地改动时发生冲突，请解决冲突后再提交。'
+          }
+        }
+        return fail(error)
+      }
+    },
+    pull: () => pull(cwd),
+    push: () => push(cwd)
+  })
   }, false, false)
 }
 

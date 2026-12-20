@@ -86,6 +86,8 @@ import { GitCommitBar } from './GitCommitBar'
 import { type GitCommitMenuAvailability, type GitCommitMenuActions } from './GitCommitBar'
 
 import { GitRepositoryNotice } from './GitRepositoryNotice'
+import { GitOutputDialog } from './GitOutputDialog'
+import { GitAskpassDialog } from './GitAskpassDialog'
 import { GitCommitDetailDialog } from './GitCommitDetailDialog'
 import { GitCommitHoverCard } from './GitCommitHoverCard'
 import {
@@ -373,6 +375,7 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
   const [collapsedUnstagedDirs, setCollapsedUnstagedDirs] = useState<ReadonlySet<string>>(() => new Set())
   const [initializing, setInitializing] = useState(false)
   const [notice, setNotice] = useState('')
+  const [outputOpen, setOutputOpen] = useState(false)
 
   // ---------- 菜单 ----------
   const [viewMenuOpen, setViewMenuOpen] = useState(false)
@@ -2855,6 +2858,14 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
         <button
           type="button"
           className="git-panel__tool-btn"
+          title="命令日志"
+          onClick={() => setOutputOpen(true)}
+        >
+          <Icon name="terminal" size={16} />
+        </button>
+        <button
+          type="button"
+          className="git-panel__tool-btn"
           title="刷新"
           disabled={git.loading || Boolean(host.unavailableReason)}
           aria-busy={git.loading}
@@ -2965,11 +2976,14 @@ export function GitChangesPanel({ onOpenGit }: { onOpenGit?: () => void }): JSX.
       <GitRepositoryNotice
         operation={git.repositoryOperation}
         onRefresh={() => refreshGit(git.cwd)}
+        onOpenOutput={() => setOutputOpen(true)}
         onDismiss={() => {
           setNotice('')
           store.dismissRepositoryOperation()
         }}
       />
+      <GitOutputDialog open={outputOpen} cwd={git.cwd} onClose={() => setOutputOpen(false)} />
+      <GitAskpassDialog />
       {onOpenGit ? (
         <div className="git-panel__footer git-quick__footer">
           {changeCount > 0 ? (
