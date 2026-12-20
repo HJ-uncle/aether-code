@@ -167,7 +167,7 @@ select:where(:not(.monaco-editor *, .xterm *)):focus-visible {
 
 .overlay-scrollbar {
   position: fixed;
-  z-index: var(--z-scrollbar);
+  z-index: 60;
   opacity: 0;
   pointer-events: auto;
   cursor: default;
@@ -225,45 +225,66 @@ select:where(:not(.monaco-editor *, .xterm *)):focus-visible {
 
 .overlay-scrollbar--y:hover .overlay-scrollbar__thumb::after,
 .overlay-scrollbar--y.is-dragging .overlay-scrollbar__thumb::after {
-  width: 8px;
+  width: 7px;
   background: var(--scrollbar-thumb-hover);
 }
 
 .overlay-scrollbar--x:hover .overlay-scrollbar__thumb::after,
 .overlay-scrollbar--x.is-dragging .overlay-scrollbar__thumb::after {
-  height: 8px;
+  height: 7px;
   background: var(--scrollbar-thumb-hover);
 }
 
 /* xterm 6 与 Monaco 使用 VS Code 同源的 .scrollbar > .slider 自绘轨道：
- * 默认隐藏但保留完整命中热区；划过区域、滚动或悬停轨道时显示，悬停/拖拽滑块时视觉放大。 */
-.xterm .xterm-scrollable-element > .scrollbar {
-  opacity: 0;
-  pointer-events: auto;
-  transition: opacity 180ms ease;
+ * 用 body 前缀 + !important 覆盖后加载的 xterm.css 规则；
+ * 默认隐藏但保留命中热区；划过区域、滚动或悬停轨道时显示 4px 细条，悬停/拖拽滑块时平滑放大到 7px。 */
+body .xterm .xterm-scrollable-element > .scrollbar {
+  opacity: 0 !important;
+  pointer-events: auto !important;
+  transition: opacity 180ms ease !important;
 }
 
-.xterm:hover .xterm-scrollable-element > .scrollbar,
-.xterm.terminal-scrolling .xterm-scrollable-element > .scrollbar,
-.xterm .xterm-scrollable-element > .scrollbar:hover {
-  opacity: 1;
-  pointer-events: auto;
+body .xterm .xterm-scrollable-element > .scrollbar.invisible {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
-.xterm .xterm-scrollable-element > .scrollbar > .slider,
-.monaco-scrollable-element > .scrollbar > .slider {
-  box-sizing: border-box;
-  border: 3px solid transparent;
-  border-radius: var(--radius-pill);
-  background-clip: padding-box;
-  transition: border-width 140ms ease, background-color 140ms ease;
+body .xterm:hover .xterm-scrollable-element > .scrollbar:not(.invisible),
+body .xterm.terminal-scrolling .xterm-scrollable-element > .scrollbar:not(.invisible),
+body .xterm .xterm-scrollable-element > .scrollbar:not(.invisible):hover {
+  opacity: 1 !important;
+  pointer-events: auto !important;
 }
 
-.xterm .xterm-scrollable-element > .scrollbar:hover > .slider,
-.xterm .xterm-scrollable-element > .scrollbar.active > .slider,
-.monaco-scrollable-element > .scrollbar:hover > .slider,
-.monaco-scrollable-element > .scrollbar.active > .slider {
-  border-width: 1px;
+body .xterm .xterm-scrollable-element > .scrollbar > .slider,
+body .monaco-scrollable-element > .scrollbar > .slider {
+  box-sizing: border-box !important;
+  border-inline: 5px solid transparent !important;
+  border-block: 2px solid transparent !important;
+  border-radius: var(--radius-pill) !important;
+  background-clip: padding-box !important;
+  transition: border-width 140ms ease, background-color 140ms ease !important;
+}
+
+body .xterm .xterm-scrollable-element > .scrollbar.horizontal > .slider,
+body .monaco-scrollable-element > .scrollbar.horizontal > .slider {
+  border-inline: 2px solid transparent !important;
+  border-block: 5px solid transparent !important;
+}
+
+body .xterm .xterm-scrollable-element > .scrollbar:hover > .slider,
+body .xterm .xterm-scrollable-element > .scrollbar.active > .slider,
+body .monaco-scrollable-element > .scrollbar:hover > .slider,
+body .monaco-scrollable-element > .scrollbar.active > .slider {
+  border-inline-width: 3.5px !important;
+}
+
+body .xterm .xterm-scrollable-element > .scrollbar.horizontal:hover > .slider,
+body .xterm .xterm-scrollable-element > .scrollbar.horizontal.active > .slider,
+body .monaco-scrollable-element > .scrollbar.horizontal:hover > .slider,
+body .monaco-scrollable-element > .scrollbar.horizontal.active > .slider {
+  border-inline-width: 2px !important;
+  border-block-width: 3.5px !important;
 }
 
 /* 单轴区域从首帧就不预留滚动条空间，浮动轨道由 horizontal-scrollbar.ts 管理。 */
@@ -296,7 +317,7 @@ select:where(:not(.monaco-editor *, .xterm *)):focus-visible {
 
 .horizontal-scrollbar {
   position: fixed;
-  z-index: var(--z-scrollbar);
+  z-index: 60;
   height: 8px;
   cursor: default;
   touch-action: none;

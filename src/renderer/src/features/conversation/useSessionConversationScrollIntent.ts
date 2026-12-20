@@ -39,15 +39,29 @@ export function useSessionConversationScrollIntent(
       if (gesture.current) gesture.current.until = performance.now() + 1000
       if (drag.scrollbar && scrollRef.current && sessionConversationAwayFromBottom(scrollRef.current) === false) resume()
     }
+    const onOverlayDragStart = (): void => {
+      pause()
+      const element = scrollRef.current
+      if (element) gesture.current = { direction: 0, top: element.scrollTop, until: Infinity }
+    }
+    const onOverlayDragEnd = (): void => {
+      if (gesture.current) gesture.current.until = performance.now() + 1000
+      if (scrollRef.current && sessionConversationAwayFromBottom(scrollRef.current) === false) resume()
+    }
+    const element = scrollRef.current
+    element?.addEventListener('aether-scrollbar-dragstart', onOverlayDragStart)
+    element?.addEventListener('aether-scrollbar-dragend', onOverlayDragEnd)
     window.addEventListener('pointerup', release)
     window.addEventListener('pointercancel', release)
     window.addEventListener('blur', reset)
     return () => {
+      element?.removeEventListener('aether-scrollbar-dragstart', onOverlayDragStart)
+      element?.removeEventListener('aether-scrollbar-dragend', onOverlayDragEnd)
       window.removeEventListener('pointerup', release)
       window.removeEventListener('pointercancel', release)
       window.removeEventListener('blur', reset)
     }
-  }, [scrollRef, resume, reset])
+  }, [scrollRef, pause, resume, reset])
 
   const handlers: HTMLAttributes<HTMLDivElement> = {
     onWheelCapture(event) {

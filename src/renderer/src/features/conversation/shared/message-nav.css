@@ -61,6 +61,13 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
+  user-select: none;
+  touch-action: none;
+}
+
+.chat__nav.is-scrubbing,
+.chat__nav.is-scrubbing .chat__nav-wave {
+  cursor: grabbing;
 }
 
 .chat__nav-waves::-webkit-scrollbar {

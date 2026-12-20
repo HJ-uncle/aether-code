@@ -1,7 +1,7 @@
 /** Pure navigation search: preserve ordered-prefix selection while bounding
  * geometry reads for large transcripts; no Electron or engine is launched. */
 import { expect, test } from 'vitest'
-import { resolveActiveNavId, resolveOrderedNavIndex } from '../conversation/shared/message-nav'
+import { resolveActiveNavId, resolveOrderedNavIndex, resolveScrubNavIndex } from '../conversation/shared/message-nav'
 
 test('ordered search preserves the linear prefix rule at boundaries and equal tops', () => {
   const anchors = [-18.5, 0, 0, 35.25, 190, 190, 740].map((top, index) => ({ id: `turn-${index}`, top }))
@@ -30,4 +30,14 @@ test('a fresh search follows disclosure height changes and does not reuse stale 
   for (let index = 1; index < tops.length; index++) tops[index] += 350
   expect(resolveOrderedNavIndex(tops.length, 200, index => tops[index])).toBe(0)
   expect(resolveOrderedNavIndex(tops.length, 800, index => tops[index])).toBe(3)
+})
+
+test('scrub index maps vertical pointer position with scroll offset and clamps bounds', () => {
+  expect(resolveScrubNavIndex(100, 100, 0, 24, 0)).toBe(-1)
+  expect(resolveScrubNavIndex(50, 100, 0, 24, 5)).toBe(0)
+  expect(resolveScrubNavIndex(100, 100, 0, 24, 5)).toBe(0)
+  expect(resolveScrubNavIndex(123.9, 100, 0, 24, 5)).toBe(0)
+  expect(resolveScrubNavIndex(124, 100, 0, 24, 5)).toBe(1)
+  expect(resolveScrubNavIndex(124, 100, 48, 24, 5)).toBe(3)
+  expect(resolveScrubNavIndex(500, 100, 48, 24, 5)).toBe(4)
 })

@@ -10646,13 +10646,6 @@ select.field__input {
   gap: var(--space-4);
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.app-settings__nav-list::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
 }
 
 .app-settings__nav-group {

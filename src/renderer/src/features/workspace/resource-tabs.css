@@ -70,8 +70,8 @@
   position: relative;
   display: flex;
   flex: 0 0 auto;
-  min-width: 92px;
-  max-width: 180px;
+  min-width: 124px;
+  max-width: 220px;
   height: var(--control-h);
   min-height: var(--control-h);
   align-items: center;
@@ -97,7 +97,7 @@
   flex: 1;
   height: 100%;
   overflow: hidden;
-  padding: 0 6px 0 9px;
+  padding: 0 8px 0 12px;
   border: 0;
   border-radius: inherit;
   background: transparent;
@@ -107,7 +107,7 @@
   white-space: nowrap;
   cursor: pointer;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
 }
 .work-workspace__tab-button > svg { flex: 0 0 16px; }
 .work-workspace__tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

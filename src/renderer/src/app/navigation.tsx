@@ -46,7 +46,7 @@ export function initialView(): ViewState {
     collapsed: false,
     // Start with the conversation; files open when explicitly requested.
     workspace: false,
-    tab: 'files',
+    tab: 'home',
     pane: 'conversation',
     // Keep the conversation as the primary surface.  The workspace is a
     // supporting inspector, so it should open at a useful but compact width.
@@ -66,14 +66,7 @@ export function initialView(): ViewState {
       page: record.page === 'browser' || NAVIGATION.some((item) => item.id === record.page) ? (record.page as Page) : 'home',
       collapsed: record.collapsed === true,
       workspace,
-      tab: (() => {
-        const stored = String(record.tab)
-        // Saved destinations must follow their replacement after navigation merges.
-        if (stored === 'artifacts' || stored === 'activity' || stored === 'changes') return 'files'
-        return ['home', 'files', 'workspace', 'canvas', 'sources', 'browser', 'subagents', 'git', 'terminal'].includes(stored)
-          ? (stored as WorkspaceTab)
-          : 'files'
-      })(),
+      tab: 'home',
       pane: workspace && record.pane === 'workspace' ? 'workspace' : 'conversation',
       ratio: ratio === null ? 56 : Math.min(62, Math.max(35, ratio))
     }

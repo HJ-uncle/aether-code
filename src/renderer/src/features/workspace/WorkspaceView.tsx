@@ -306,7 +306,7 @@ export function Workspace({
       }}>
       <div className="work-workspace__tab-strip" role="toolbar" aria-label="工作区标签">
         <div className="work-workspace__collapse">
-          <IconButton icon="layout-panel" label="收起工作区" onClick={() => {
+          <IconButton icon="chevron-right" label="收起工作区" onClick={() => {
             void confirmUnsavedPreviewChanges('close-panel').then(proceed => { if (proceed) onClose() })
           }} />
         </div>

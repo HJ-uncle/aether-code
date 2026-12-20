@@ -55,3 +55,18 @@ export function messageNavPanelLayout(anchor: MessageNavBounds, bounds: MessageN
   const top = Math.max(bounds.top, Math.min(centre - height / 2, bounds.bottom - height))
   return { left, top, width, height, originY: Math.max(0, Math.min(height, centre - top)) }
 }
+
+/** Map a vertical pointer coordinate inside the scrollable wave list to a clamped turn index. */
+export function resolveScrubNavIndex(
+  clientY: number,
+  listTop: number,
+  scrollTop: number,
+  itemHeight: number,
+  count: number
+): number {
+  if (count <= 0) return -1
+  if (itemHeight <= 0) return 0
+  const offsetY = clientY - listTop + scrollTop
+  return Math.max(0, Math.min(count - 1, Math.floor(offsetY / itemHeight)))
+}
+

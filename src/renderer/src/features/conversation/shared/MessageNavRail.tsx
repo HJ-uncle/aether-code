@@ -3,7 +3,7 @@ import type { ChatMessage } from '@renderer/core/engine/useChat'
 import { horizontalWheelTarget } from '@renderer/core/platform/horizontal-scroll'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
-import { resolveOrderedNavIndex } from './message-nav'
+import { resolveOrderedNavIndex, resolveScrubNavIndex } from './message-nav'
 import './message-nav.css'
 
 /** 可选的标记颜色（存 localStorage 的是色值本身，换主题也不失真） */
@@ -81,6 +81,12 @@ export function MessageNavRail({
   const pointerInside = useRef(false)
   const keyboardFocus = useRef(false)
   const menuOpen = useRef(false)
+  const [scrubbing, setScrubbing] = useState(false)
+  const scrubbingRef = useRef(false)
+  const lastScrubbedId = useRef<string | null>(null)
+  const suppressNextClick = useRef(false)
+  const scrubCleanup = useRef<(() => void) | null>(null)
+  const wheelCarry = useRef<{ delta: number; time: number }>({ delta: 0, time: 0 })
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const focusFrame = useRef(0)
   const previewId = useId()
@@ -246,18 +252,6 @@ export function MessageNavRail({
     if (container) container.scrollTop = container.scrollHeight
   }, [containerRef, onBottom])
 
-  /** 上一条 / 下一条：以当前高亮轮次为基准步进；没有高亮时以滚动位置现算 */
-  const stepTurn = useCallback(
-    (direction: -1 | 1) => {
-      if (turns.length === 0) return
-      const index = turns.findIndex((turn) => turn.id === activeId)
-      const next = index === -1 ? (direction === 1 ? 0 : turns.length - 1) : index + direction
-      const clamped = Math.max(0, Math.min(turns.length - 1, next))
-      jumpTo(turns[clamped])
-    },
-    [turns, activeId, jumpTo]
-  )
-
   const menuItems = useCallback(
     (turn: NavTurn): ContextMenuItem[] => {
       const marked = marks[turn.id]
@@ -332,6 +326,49 @@ export function MessageNavRail({
       ? previous : { id: turn.id, left, top, width })
   }, [containerRef])
 
+  /** 上一条 / 下一条：以当前高亮轮次为基准步进；没有高亮时以滚动位置现算 */
+  const stepTurn = useCallback(
+    (direction: -1 | 1, withPreview = false) => {
+      if (turns.length === 0) return
+      const index = turns.findIndex((turn) => turn.id === activeId)
+      const next = index === -1 ? (direction === 1 ? 0 : turns.length - 1) : index + direction
+      const clamped = Math.max(0, Math.min(turns.length - 1, next))
+      const target = turns[clamped]
+      jumpTo(target)
+      if (withPreview) {
+        setFocusedIndex(clamped)
+        const row = wavesRef.current?.querySelector<HTMLElement>(`[data-nav-index="${clamped}"]`)
+        if (row) showPreview(target, row)
+      }
+    },
+    [turns, activeId, jumpTo, showPreview]
+  )
+
+  // 在导航条上滚动鼠标滚轮时上下切换定位；使用非 passive 监听阻止事件穿透到消息流
+  useEffect(() => {
+    const nav = navRef.current
+    if (!nav || !visible) return
+    const onWheel = (event: WheelEvent): void => {
+      if (!event.deltaY || event.ctrlKey || event.metaKey || horizontalWheelTarget(event)) return
+      event.preventDefault()
+      event.stopPropagation()
+      const now = performance.now()
+      const carry = wheelCarry.current
+      if (now - carry.time > 180 || Math.sign(carry.delta) !== Math.sign(event.deltaY)) {
+        carry.delta = 0
+      }
+      carry.time = now
+      carry.delta += event.deltaY
+      if (Math.abs(carry.delta) < 24) return
+      const direction: -1 | 1 = carry.delta > 0 ? 1 : -1
+      carry.delta = 0
+      cancelClose()
+      stepTurn(direction, true)
+    }
+    nav.addEventListener('wheel', onWheel, { passive: false })
+    return () => nav.removeEventListener('wheel', onWheel)
+  }, [visible, cancelClose, stepTurn])
+
   useLayoutEffect(() => {
     if (!preview) return
     const measure = (): void => {
@@ -353,7 +390,7 @@ export function MessageNavRail({
     cancelClose()
     closeTimer.current = setTimeout(() => {
       closeTimer.current = null
-      if (menuOpen.current || pointerInside.current || keyboardFocus.current && navRef.current?.contains(document.activeElement)) return
+      if (menuOpen.current || scrubbingRef.current || pointerInside.current || keyboardFocus.current && navRef.current?.contains(document.activeElement)) return
       setPreview(null)
     }, 160)
   }, [cancelClose])
@@ -372,8 +409,66 @@ export function MessageNavRail({
 
   const onWavesScroll = useCallback(() => {
     syncWavesFade()
-    setPreview(null)
+    if (!scrubbingRef.current) setPreview(null)
   }, [syncWavesFade])
+
+  const scrubToClientY = useCallback((clientY: number) => {
+    const el = wavesRef.current
+    const list = currentTurns.current
+    if (!el || list.length === 0) return
+    const firstRow = el.querySelector<HTMLElement>('.chat__nav-wave')
+    const itemHeight = firstRow?.offsetHeight || (el.scrollHeight / list.length)
+    const index = resolveScrubNavIndex(clientY, el.getBoundingClientRect().top, el.scrollTop, itemHeight, list.length)
+    const turn = list[index]
+    if (!turn || turn.id === lastScrubbedId.current) return
+    lastScrubbedId.current = turn.id
+    jumpTo(turn)
+    setFocusedIndex(index)
+    const row = el.querySelector<HTMLElement>(`[data-nav-index="${index}"]`)
+    if (row) showPreview(turn, row)
+  }, [jumpTo, showPreview])
+
+  const onWavesPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || menuOpen.current) return
+    event.preventDefault()
+    scrubCleanup.current?.()
+    scrubbingRef.current = true
+    setScrubbing(true)
+    lastScrubbedId.current = null
+    suppressNextClick.current = true
+    cancelClose()
+    scrubToClientY(event.clientY)
+
+    const onPointerMove = (moveEvent: PointerEvent): void => {
+      if (!scrubbingRef.current) return
+      scrubToClientY(moveEvent.clientY)
+    }
+    const stopScrub = (): void => {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', stopScrub)
+      window.removeEventListener('pointercancel', stopScrub)
+      window.removeEventListener('blur', stopScrub)
+      scrubCleanup.current = null
+      if (!scrubbingRef.current) return
+      scrubbingRef.current = false
+      setScrubbing(false)
+      lastScrubbedId.current = null
+      if (!pointerInside.current) scheduleClose()
+    }
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', stopScrub)
+    window.addEventListener('pointercancel', stopScrub)
+    window.addEventListener('blur', stopScrub)
+    scrubCleanup.current = stopScrub
+  }, [cancelClose, scheduleClose, scrubToClientY])
+
+  const handleWaveClick = useCallback((turn: NavTurn) => {
+    if (suppressNextClick.current) {
+      suppressNextClick.current = false
+      return
+    }
+    jumpTo(turn)
+  }, [jumpTo])
 
   const focusTurn = useCallback((index: number) => {
     const next = Math.max(0, Math.min(turns.length - 1, index))
@@ -435,6 +530,7 @@ export function MessageNavRail({
   }, [sessionId])
 
   useEffect(() => {
+    scrubCleanup.current?.()
     cancelClose()
     cancelAnimationFrame(focusFrame.current)
     setPreview(null)
@@ -442,10 +538,12 @@ export function MessageNavRail({
     pointerInside.current = false
     keyboardFocus.current = false
     menuOpen.current = false
+    suppressNextClick.current = false
     setMenu(null)
   }, [sessionId, visible, cancelClose])
 
   useEffect(() => () => {
+    scrubCleanup.current?.()
     cancelClose()
     cancelAnimationFrame(focusFrame.current)
   }, [cancelClose])
@@ -455,7 +553,7 @@ export function MessageNavRail({
   return (
     <nav
       ref={navRef}
-      className={`chat__nav chat__nav--adaptive chat__nav--waves${className ? ` ${className}` : ''}`}
+      className={`chat__nav chat__nav--adaptive chat__nav--waves${scrubbing ? ' is-scrubbing' : ''}${className ? ` ${className}` : ''}`}
       aria-label="消息导航"
       data-variant="waves"
       onMouseEnter={() => { pointerInside.current = true; keyboardFocus.current = false; cancelClose() }}
@@ -473,14 +571,14 @@ export function MessageNavRail({
         <Icon name="chevron-up" size={16} />
       </button>
       <div className={`chat__nav-waves-wrap${wavesFade.top ? ' has-fade-top' : ''}${wavesFade.bottom ? ' has-fade-bottom' : ''}`}>
-        <div className="chat__nav-waves" ref={wavesRef} onScroll={onWavesScroll}>
+        <div className="chat__nav-waves" ref={wavesRef} onScroll={onWavesScroll} onPointerDown={onWavesPointerDown}>
           {turns.map((turn, index) => <MessageNavWave key={turn.id} turn={turn} index={index}
             active={turn.id === activeId} previewing={turn.id === preview?.id}
             near={Math.abs(index - (previewIndex >= 0 ? previewIndex : activeIndex)) === 1}
             tabIndex={index === Math.min(focusedIndex, turns.length - 1) ? 0 : -1}
             previewId={previewId} mark={marks[turn.id]}
             onFocusIndex={setFocusedIndex} onPreview={showPreview} onClearPreview={() => setPreview(null)}
-            onJump={jumpTo} onMenu={openMenu} />)}
+            onJump={handleWaveClick} onMenu={openMenu} />)}
         </div>
       </div>
       <button type="button" className="chat__nav-btn chat__nav-step" title="下一条" aria-label="下一条"

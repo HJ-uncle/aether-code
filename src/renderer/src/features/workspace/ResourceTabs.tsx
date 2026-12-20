@@ -195,7 +195,7 @@ export function ResourceTabs({ sessionId, onSelect, onNewTab, onExpand, items, a
       trigger={({ open }) => <button ref={triggerRef} type="button" className={`work-workspace-card__trigger${open ? ' is-open' : ''}`} aria-label="更多工作区" aria-haspopup="dialog" aria-expanded={open} title="工作区与进行中内容" onKeyDown={event => {
         if (event.key === 'ArrowDown' && !open) { event.preventDefault(); setOpen(true) }
       }}>
-        <Icon name={hasActivity ? 'activity' : 'panels'} size={16} />
+        <Icon name="panels" size={16} />
         {hasActivity ? <span className="work-workspace-card__badge" aria-label={`${displayedActivitySections.reduce((count, section) => count + section.count, 0)} 项进行中`}>{displayedActivitySections.reduce((count, section) => count + section.count, 0)}</span> : null}
       </button>}
     >

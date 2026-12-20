@@ -109,6 +109,7 @@ function syncIsolation(): void {
     const visit = (container: HTMLElement): void => {
       for (const child of container.children) {
         if (!(child instanceof HTMLElement) || /^(SCRIPT|STYLE|LINK)$/.test(child.tagName)) continue
+        if (child.matches('.overlay-scrollbar, .horizontal-scrollbar')) continue
         if (allowed.some(root => root === child || root.contains(child))) continue
         if (allowed.some(root => child.contains(root))) visit(child)
         else next.add(child)
@@ -190,6 +191,7 @@ export function dismissOutsideOverlays(target: Node | null): boolean {
 }
 
 function outsidePointerDown(event: PointerEvent): void {
+  if (event.target instanceof Element && event.target.closest('.overlay-scrollbar, .horizontal-scrollbar')) return
   // Surfaces such as the AI canvas call preventDefault() on pointerdown, which suppresses
   // the compatibility mousedown event. Handle outside dismissal on pointerdown and skip the
   // paired mousedown from the same physical press so one click only dismisses one layer.
@@ -200,6 +202,7 @@ function outsidePointerDown(event: PointerEvent): void {
 }
 
 function outsideMouseDown(event: MouseEvent): void {
+  if (event.target instanceof Element && event.target.closest('.overlay-scrollbar, .horizontal-scrollbar')) return
   if (pointerDownHandled) {
     clearPointerDownHandled()
     return
