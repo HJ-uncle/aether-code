@@ -40,7 +40,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
   const [message, setMessage] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [preview, setPreview] = useState<Preview>()
-  const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[]; keepFocus?: boolean } | null>(null)
   const request = useRef<AbortController | null>(null)
   const polish = useNotePolish()
   const blank = !note.text.trim()
@@ -202,7 +202,8 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
         requestAnimationFrame(() => el.focus())
       } },
     ]
-    setMenu({ x: event.clientX, y: event.clientY, items })
+    // 文本框失焦会隐藏选区，右键菜单需要保持编辑器焦点让选中区域持续可见。
+    setMenu({ x: event.clientX, y: event.clientY, items, keepFocus: true })
   }
   return <section className="notes" style={frame} role="dialog" aria-label="备忘录" onKeyDown={event => {
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
@@ -273,7 +274,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
       </div>
     </div>
     {message && <p role="status">{message}</p>}
-    {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+    {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} keepFocus={menu.keepFocus} onClose={() => setMenu(null)} />}
     {['n','s','e','w','ne','nw','se','sw'].map(edge => <div key={edge} className={`notes-edge edge-${edge}`} style={{ cursor: `${edge}-resize` }} {...handle(edge)} />)}
   </section>
 }

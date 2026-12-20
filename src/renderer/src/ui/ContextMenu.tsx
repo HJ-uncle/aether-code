@@ -45,6 +45,8 @@ interface ContextMenuProps {
   anchor?: Element | null
   /** Already-portaled hosts may own menu focus and keyboard navigation via DOM containment. */
   inline?: boolean
+  /** 打开与交互期间不把焦点移入菜单：文本框失焦会隐藏选区，需由触发元素保留选区可见。 */
+  keepFocus?: boolean
 }
 
 /** 把矩形钳制进视口（四周留 margin），返回修正后的 left/top */
@@ -91,7 +93,7 @@ function navigateMenu(event: ReactKeyboardEvent, panel: HTMLElement | null): boo
  * 二级菜单：item 带 children 时，hover/点击该入口在右侧展开子面板
  * （右侧空间不足则翻到左侧）；子面板里的项都是叶子，不再嵌套。
  */
-export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNavigate, ariaLabel, className, anchor = null, inline = false }: ContextMenuProps): JSX.Element {
+export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNavigate, ariaLabel, className, anchor = null, inline = false, keepFocus = false }: ContextMenuProps): JSX.Element {
   const motion = useMotionDismiss(dismiss, `${x}:${y}`)
   const onClose = useCallback(() => {
     onDismiss?.()
@@ -100,7 +102,7 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
   triggerRef.current = anchor instanceof HTMLElement ? anchor : null
-  const overlay = useOverlay({ open: motion.show, present: motion.present, panelRef: ref, triggerRef, onClose, initialFocus: true })
+  const overlay = useOverlay({ open: motion.show, present: motion.present, panelRef: ref, triggerRef, onClose, initialFocus: !keepFocus })
   const [pos, setPos] = useState({ left: x, top: y })
   /** 当前展开的子菜单：父项 id + 锚点矩形（决定子面板摆放边） */
   const [submenu, setSubmenu] = useState<{ id: string; anchor: DOMRect; element: HTMLElement; focusFirst: boolean } | null>(null)
@@ -158,6 +160,26 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
     }
   }, [onClose, anchor, motion.show, x, y])
 
+  // keepFocus 时焦点留在触发元素上；方向键先把焦点交给菜单，再由菜单自身接管键盘导航。
+  useEffect(() => {
+    if (!keepFocus || !motion.show) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+      const panel = ref.current
+      if (!panel || panel.contains(document.activeElement)) return
+      const buttons = [...panel.querySelectorAll<HTMLButtonElement>(':scope > [role="menuitem"]:not(:disabled)')]
+      if (!buttons.length) return
+      event.preventDefault()
+      event.stopPropagation()
+      const target = event.key === 'ArrowUp' || event.key === 'End' ? buttons[buttons.length - 1] : buttons[0]
+      target.focus({ preventScroll: true })
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [keepFocus, motion.show])
+
   const openSubmenu = (item: ContextMenuItem, element: HTMLElement, focusFirst = false): void => {
     if (!item.children || item.disabled) return
     if (submenu?.id !== item.id) item.onOpen?.()
@@ -189,7 +211,10 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
       style={{ left: pos.left, top: pos.top, zIndex: overlay.zIndex }}
       // 菜单自身的按下事件不该冒泡给宿主或 document 的关闭监听
       onPointerDown={(event) => event.stopPropagation()}
-      onMouseDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => {
+        event.stopPropagation()
+        if (keepFocus) event.preventDefault()
+      }}
       onKeyDown={(event) => {
         // Submenus are React descendants but have their own keyboard surface.
         if (!motion.show || event.defaultPrevented || !ref.current?.contains(event.target as Node) || event.nativeEvent.isComposing) return
@@ -263,7 +288,7 @@ export function ContextMenu({ x, y, items, onClose: dismiss, onDismiss, onNaviga
         // 子菜单不挪出去就会按「父菜单盒子 + 视口坐标」双重偏移，飞到屏幕远处
         createPortal(
           <SubmenuPanel anchor={lastSubmenu.anchor} element={lastSubmenu.element} items={lastSubmenu.items} onClose={onClose}
-            onDismiss={() => setSubmenu(null)} onTab={dismissForTab} onNavigate={onNavigate} focusFirst={lastSubmenu.focusFirst} className={className} label={ariaLabel ?? items.find(item => item.id === lastSubmenu.element.dataset.menuItemId)?.label} motionState={motion.show ? submenuMotion.state : 'closing'} />,
+            onDismiss={() => setSubmenu(null)} onTab={dismissForTab} onNavigate={onNavigate} focusFirst={lastSubmenu.focusFirst} keepFocus={keepFocus} className={className} label={ariaLabel ?? items.find(item => item.id === lastSubmenu.element.dataset.menuItemId)?.label} motionState={motion.show ? submenuMotion.state : 'closing'} />,
           document.body
         )
       ) : null}
@@ -284,6 +309,7 @@ function SubmenuPanel({
   onTab,
   onNavigate,
   focusFirst,
+  keepFocus,
   motionState,
   label,
   className
@@ -296,6 +322,7 @@ function SubmenuPanel({
   onTab: () => void
   onNavigate?: (key: string) => void
   focusFirst: boolean
+  keepFocus: boolean
   motionState: 'entering' | 'open' | 'closing'
   label?: string
   className?: string
@@ -371,7 +398,10 @@ function SubmenuPanel({
       aria-label={label}
       style={{ ...(pos ?? { left: anchor.right + 2, top: anchor.top - 4, visibility: 'hidden' }), zIndex: overlay.zIndex }}
       onPointerDown={(event) => event.stopPropagation()}
-      onMouseDown={(event) => event.stopPropagation()}
+      onMouseDown={(event) => {
+        event.stopPropagation()
+        if (keepFocus) event.preventDefault()
+      }}
       onKeyDown={(event) => {
         if (motionState === 'closing' || event.defaultPrevented || event.nativeEvent.isComposing || navigateMenu(event, ref.current)) return
         if (event.key === 'ArrowLeft') {
