@@ -64,7 +64,7 @@ export class AttachmentUploadQueue {
   private drain(sessionId: string): void {
     let count = this.running.get(sessionId) ?? 0
     for (const [id, start] of this.waiting) {
-      if (count >= (this.local ? 2 : 1)) break
+      if (count >= 2) break
       if (this.jobs.get(id)?.item.sessionId !== sessionId) continue
       this.waiting.delete(id)
       this.running.set(sessionId, ++count)

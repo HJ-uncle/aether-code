@@ -465,7 +465,7 @@ export class EngineHost extends EventEmitter {
     this.patch({ preferredPort })
     // Restoring the project selects its configuration; the engine keeps session
     // storage under userData and binds the selected folder per conversation.
-    const runtimeConfig = runtimeEnvironment(runtime, getSettings().lastFolder)
+    const runtimeConfig = await runtimeEnvironment(runtime, getSettings().lastFolder)
     const secret = ensureEncryptionKey()
     // Legacy model databases are never opened during normal Engine startup.
     // Model configuration is file-backed in the shared ~/.aether contract;

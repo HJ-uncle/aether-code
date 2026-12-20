@@ -1,22 +1,28 @@
-import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
+import { constants, existsSync } from 'node:fs'
+import { copyFile, lstat, mkdir, readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 
 /** Seed writable skills without replacing user edits; a packaged runtime remains read-only. */
-function copyMissing(source: string, target: string): void {
-  if (lstatSync(source).isSymbolicLink()) throw new Error('Bundled skills must not contain symbolic links')
-  if (existsSync(target) && lstatSync(target).isSymbolicLink()) throw new Error('Writable skills must not contain symbolic links')
-  if (lstatSync(source).isDirectory()) {
-    mkdirSync(target, { recursive: true })
-    for (const child of readdirSync(source)) copyMissing(join(source, child), join(target, child))
-  } else if (!existsSync(target)) {
-    mkdirSync(dirname(target), { recursive: true })
-    try { copyFileSync(source, target, constants.COPYFILE_EXCL) }
+async function copyMissing(source: string, target: string): Promise<void> {
+  const sourceStat = await lstat(source)
+  if (sourceStat.isSymbolicLink()) throw new Error('Bundled skills must not contain symbolic links')
+  const targetStat = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  if (targetStat?.isSymbolicLink()) throw new Error('Writable skills must not contain symbolic links')
+  if (sourceStat.isDirectory()) {
+    await mkdir(target, { recursive: true })
+    for (const child of await readdir(source)) await copyMissing(join(source, child), join(target, child))
+  } else if (!targetStat) {
+    await mkdir(dirname(target), { recursive: true })
+    try { await copyFile(source, target, constants.COPYFILE_EXCL) }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
   }
 }
 
-export function preparePackagedRuntime(root: string, userData: string): { cwd: string; env: Record<string, string> } {
+export async function preparePackagedRuntime(root: string, userData: string): Promise<{ cwd: string; env: Record<string, string> }> {
   const state = join(userData, 'engine', 'state')
   const skills = join(userData, 'engine', 'skills')
   // Keep the desktop launcher on the same launch contract as the terminal
@@ -26,8 +32,8 @@ export function preparePackagedRuntime(root: string, userData: string): { cwd: s
   const globalDir = process.env.AETHER_GLOBAL_DIR?.trim() || join(homedir(), '.aether')
   const seed = join(root, 'SKILLs')
   if (!existsSync(seed)) throw new Error('安装包缺少内置技能资源，请重新安装配套版本')
-  mkdirSync(state, { recursive: true })
-  copyMissing(seed, skills)
+  await mkdir(state, { recursive: true })
+  await copyMissing(seed, skills)
   return { cwd: state, env: {
     NODE_ENV: 'production',
     WORKSPACE_ROOT: join(state, 'workspace'),

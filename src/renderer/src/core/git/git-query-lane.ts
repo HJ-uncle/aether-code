@@ -1,33 +1,43 @@
 /** One lane per store. Never interrupt an admitted command or bypass its repository lease. */
 export function createGitQueryLane() {
-  type Job = { start: () => void; promise: Promise<unknown> }
+  type Job = { start: (slot: 'foreground' | 'background') => void; promise: Promise<unknown> }
   const foreground: Job[] = []
   const background: Job[] = []
   const flights = new Map<string, Job>()
-  let running = false
+  let foregroundRunning = false
+  let backgroundRunning = false
   let revision = 0
 
   function pump(): void {
-    if (running) return
-    const job = foreground.shift() ?? background.shift()
-    if (!job) return
-    running = true
-    job.start()
+    if (!foregroundRunning && foreground.length > 0) {
+      const job = foreground.shift()!
+      foregroundRunning = true
+      job.start('foreground')
+    }
+    if (!backgroundRunning && foreground.length === 0 && background.length > 0) {
+      const job = background.shift()!
+      backgroundRunning = true
+      job.start('background')
+    }
   }
 
   function schedule<T>(run: () => Promise<T>, low = false, key?: string): Promise<T> {
     const pending = key && flights.get(key)
     if (pending) {
       const index = background.indexOf(pending)
-      if (!low && index !== -1) foreground.push(...background.splice(index, 1))
+      if (!low && index !== -1) {
+        foreground.push(...background.splice(index, 1))
+        pump()
+      }
       return pending.promise as Promise<T>
     }
-    let start!: () => void
+    let start!: (slot: 'foreground' | 'background') => void
     const promise = new Promise<T>((resolve, reject) => {
-      start = () => {
+      start = (slot) => {
         void Promise.resolve().then(run).finally(() => {
           if (key && flights.get(key) === job) flights.delete(key)
-          running = false
+          if (slot === 'foreground') foregroundRunning = false
+          else backgroundRunning = false
           pump()
         }).then(resolve, reject)
       }
@@ -42,7 +52,7 @@ export function createGitQueryLane() {
 
   return {
     schedule,
-    get busy() { return running },
+    get busy() { return foregroundRunning || backgroundRunning },
     get revision() { return revision },
     invalidate() {
       revision++

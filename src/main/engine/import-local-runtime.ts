@@ -11,10 +11,10 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
-  rmSync,
   statSync,
   writeFileSync
 } from 'node:fs'
+import { copyFile, lstat, mkdir, readdir, rm } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { assertWindowsImageRuntimeFiles } from '../../../scripts/image-runtime-files.mjs'
@@ -50,27 +50,27 @@ function importErrorMessage(error: unknown): string {
   return `导入引擎失败：${reason}`
 }
 
-function copyTree(source: string, target: string): void {
-  const info = lstatSync(source)
+async function copyTree(source: string, target: string): Promise<void> {
+  const info = await lstat(source)
   if (info.isSymbolicLink()) throw new Error('引擎包不能包含符号链接')
   if (info.isDirectory()) {
-    mkdirSync(target, { recursive: true })
-    for (const child of readdirSync(source)) copyTree(join(source, child), join(target, child))
+    await mkdir(target, { recursive: true })
+    for (const child of await readdir(source)) await copyTree(join(source, child), join(target, child))
     return
   }
-  mkdirSync(dirname(target), { recursive: true })
-  copyFileSync(source, target)
+  await mkdir(dirname(target), { recursive: true })
+  await copyFile(source, target)
 }
 
-function inventory(root: string): { files: number; bytes: number } {
+async function inventory(root: string): Promise<{ files: number; bytes: number }> {
   let files = 0
   let bytes = 0
-  const walk = (directory: string): void => {
-    for (const child of readdirSync(directory, { withFileTypes: true })) {
+  const walk = async (directory: string): Promise<void> => {
+    for (const child of await readdir(directory, { withFileTypes: true })) {
       const full = join(directory, child.name)
-      const info = lstatSync(full)
+      const info = await lstat(full)
       if (info.isSymbolicLink()) throw new Error('引擎包不能包含符号链接')
-      if (info.isDirectory()) walk(full)
+      if (info.isDirectory()) await walk(full)
       else if (info.isFile()) {
         files++
         bytes += info.size
@@ -78,7 +78,7 @@ function inventory(root: string): { files: number; bytes: number } {
       }
     }
   }
-  walk(root)
+  await walk(root)
   return { files, bytes }
 }
 
@@ -96,12 +96,12 @@ function findTrustedTls(): string | null {
   return candidates.find((candidate) => existsSync(join(candidate, 'package.json'))) ?? null
 }
 
-function ensureTrustedTls(packageRoot: string): void {
+async function ensureTrustedTls(packageRoot: string): Promise<void> {
   const target = join(packageRoot, 'node_modules', 'typescript-language-server')
   if (existsSync(join(target, 'package.json'))) return
   const trusted = findTrustedTls()
   if (!trusted) throw new Error('客户端缺少受信任的 TypeScript Language Server，无法导入此引擎')
-  copyTree(trusted, target)
+  await copyTree(trusted, target)
 }
 
 function cleanProbeEnvironment(probeRoot: string, nodePath: string): NodeJS.ProcessEnv {
@@ -191,13 +191,14 @@ console.log('AETHER_RUNTIME_VERIFIED');
   }
 }
 
-function cleanupStage(stage: string, userData: string): void {
+async function cleanupStage(stage: string, userData: string): Promise<void> {
   const parent = resolve(userData, 'engine', 'runtimes')
   const child = relative(parent, resolve(stage))
-  if (!child.startsWith('.import-') || child.includes(sep) || isAbsolute(child) || lstatSync(stage).isSymbolicLink()) {
+  const info = await lstat(stage)
+  if (!child.startsWith('.import-') || child.includes(sep) || isAbsolute(child) || info.isSymbolicLink()) {
     throw new Error('导入临时目录路径无效，未执行清理')
   }
-  rmSync(stage, { recursive: true, force: true })
+  await rm(stage, { recursive: true, force: true })
 }
 
 /** Windows may release a just-verified native module a few milliseconds late.
@@ -292,9 +293,9 @@ export async function importLocalRuntime(
     })
     const packageRoot = join(stage, 'package')
     if (!existsSync(packageRoot) || !statSync(packageRoot).isDirectory()) throw new Error('引擎包缺少 package 根目录')
-    ensureTrustedTls(packageRoot)
+    await ensureTrustedTls(packageRoot)
     progress(onProgress, 'validating', files, bytes, '正在校验引擎完整性…')
-    const totals = inventory(packageRoot)
+    const totals = await inventory(packageRoot)
     files = totals.files
     bytes = totals.bytes
     assertRequiredFiles(packageRoot)
@@ -329,14 +330,14 @@ export async function importLocalRuntime(
     writeFileSync(join(readyRoot, 'runtime-info.json'), JSON.stringify(info, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 })
     if (existsSync(finalRoot)) throw new Error('同一引擎版本正在被占用，请稍后重试')
     await renameRuntimeWithRetry(readyRoot, finalRoot)
-    cleanupStage(stage, userData)
+    await cleanupStage(stage, userData)
     stage = ''
     progress(onProgress, 'ready', files, bytes, '引擎包已导入，可在下方选用。')
     return info
   } catch (error) {
     let message = importErrorMessage(error)
     if (stage && existsSync(stage)) {
-      try { cleanupStage(stage, userData) }
+      try { await cleanupStage(stage, userData) }
       catch (cleanupError) { message += `；临时文件清理失败：${importErrorMessage(cleanupError)}` }
     }
     progress(onProgress, 'error', files, bytes, message)

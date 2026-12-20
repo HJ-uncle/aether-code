@@ -13,7 +13,10 @@ const MAX_IMAGE_EDGE = 16_384
 const MAX_IMAGE_PIXELS = 16_777_216
 const MAGIC = Buffer.from('AETHUMB1', 'ascii')
 const MAX_META_BYTES = 4096
-const MAX_CONCURRENT_ENCODES = 2
+const MAX_CONCURRENT_ENCODES = 3
+const MAX_BACKGROUND_ENCODES = 2
+
+export type ThumbnailEncodePriority = 'foreground' | 'background'
 
 const SUPPORTED_INPUT_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp'])
 const PASSTHROUGH_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp'])
@@ -100,24 +103,56 @@ function rasterHeader(bytes: Buffer, mime: string): { width: number; height: num
 }
 
 let activeEncodes = 0
-const encodeQueue: Array<() => void> = []
+let activeBackgroundEncodes = 0
+const foregroundEncodeQueue: Array<() => void> = []
+const backgroundEncodeQueue: Array<() => void> = []
 
-async function withEncodeSlot<T>(signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+function drainEncodeQueues(): void {
+  while (activeEncodes < MAX_CONCURRENT_ENCODES) {
+    const nextForeground = foregroundEncodeQueue.shift()
+    if (nextForeground) {
+      activeEncodes++
+      nextForeground()
+      continue
+    }
+    if (activeBackgroundEncodes < MAX_BACKGROUND_ENCODES) {
+      const nextBackground = backgroundEncodeQueue.shift()
+      if (nextBackground) {
+        activeEncodes++
+        activeBackgroundEncodes++
+        nextBackground()
+        continue
+      }
+    }
+    break
+  }
+}
+
+async function withEncodeSlot<T>(
+  signal: AbortSignal | undefined,
+  priority: ThumbnailEncodePriority,
+  work: () => Promise<T>
+): Promise<T> {
   signal?.throwIfAborted()
-  if (activeEncodes < MAX_CONCURRENT_ENCODES) {
+  const canStartImmediately = priority === 'foreground'
+    ? activeEncodes < MAX_CONCURRENT_ENCODES
+    : activeEncodes < MAX_CONCURRENT_ENCODES && activeBackgroundEncodes < MAX_BACKGROUND_ENCODES
+  if (canStartImmediately) {
     activeEncodes++
+    if (priority === 'background') activeBackgroundEncodes++
   } else {
+    const queue = priority === 'foreground' ? foregroundEncodeQueue : backgroundEncodeQueue
     await new Promise<void>((resolve, reject) => {
       const start = (): void => {
         signal?.removeEventListener('abort', onAbort)
         resolve()
       }
       const onAbort = (): void => {
-        const idx = encodeQueue.indexOf(start)
-        if (idx >= 0) encodeQueue.splice(idx, 1)
+        const idx = queue.indexOf(start)
+        if (idx >= 0) queue.splice(idx, 1)
         reject(signal?.reason ?? new Error('缩略图生成已取消'))
       }
-      encodeQueue.push(start)
+      queue.push(start)
       signal?.addEventListener('abort', onAbort, { once: true })
     })
   }
@@ -125,9 +160,9 @@ async function withEncodeSlot<T>(signal: AbortSignal | undefined, work: () => Pr
     signal?.throwIfAborted()
     return await work()
   } finally {
-    const next = encodeQueue.shift()
-    if (next) next()
-    else activeEncodes--
+    activeEncodes--
+    if (priority === 'background') activeBackgroundEncodes--
+    drainEncodeQueues()
   }
 }
 
@@ -135,7 +170,8 @@ export async function generateMainImageThumbnail(
   bytes: Buffer,
   rawMime: string,
   signal?: AbortSignal,
-  maxEdge = RESULT_THUMBNAIL_EDGE
+  maxEdge = RESULT_THUMBNAIL_EDGE,
+  priority: ThumbnailEncodePriority = 'foreground'
 ): Promise<ImageThumbnailResult> {
   const mimeType = rawMime.toLowerCase()
   if (!supportsThumbnailMime(mimeType)) {
@@ -152,7 +188,7 @@ export async function generateMainImageThumbnail(
     throw new Error('图片尺寸超过缩略图限制，可选择查看原图')
   }
 
-  return withEncodeSlot(signal, async () => {
+  return withEncodeSlot(signal, priority, async () => {
     const canvasMod = await import('@napi-rs/canvas').catch(() => {
       throw new Error('图片解码组件不可用')
     })
@@ -314,7 +350,7 @@ export async function warmLocalImageThumbnail(filePath: string, bytes: Buffer): 
     if (!stat.isFile() || stat.isSymbolicLink()) return
     const key = fileVersionKey(canonical, stat)
     if (await readCached(key)) return
-    const thumb = await generateMainImageThumbnail(bytes, mimeType)
+    const thumb = await generateMainImageThumbnail(bytes, mimeType, undefined, RESULT_THUMBNAIL_EDGE, 'background')
     await writeCached(key, thumb)
   } catch {
     // Pre-generation is best-effort; original file write stays unaffected.

@@ -69,6 +69,7 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
   // 异步设置响应必须读取最新选择，不能使用发起请求时闭包里的会话。
   const sessionIdRef = useRef(DEFAULT_SETTINGS.lastSessionId)
   const [settingsLoaded, setSettingsLoaded] = useState(false)
+  const initialSettingsRef = useRef<{ value: AppSettings; source: number } | null>(null)
   const selectedSourceRef = useRef<string | null>(null)
   const [selectedSource, setSelectedSource] = useState<string | null>(null)
   const preferenceRoot = useSyncExternalStore(onWorkspaceChanged, workspacePreferencesRoot)
@@ -91,8 +92,12 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
 
   useEffect(() => {
     let alive = true
+    const initialSource = getEngineSource()
     void getSettings().then((value) => {
       if (!alive) return
+      if (initialSource === getEngineSource()) {
+        initialSettingsRef.current = { value, source: initialSource }
+      }
       sessionIdRef.current = value.lastSessionId
       setSettings(value)
       publishSettings({ ...value, ...getWorkspaceSettings(workspacePreferencesRoot()) })
@@ -136,7 +141,12 @@ export function AppProvider({ children }: { children: ReactNode }): JSX.Element 
     void (async () => {
       // A ready snapshot can arrive before the connection IPC returns to the form.
       // Load the selected service's preferences once before publishing any workspace path.
-      const persisted = await getSettings()
+      // Reuse the initial settings on embedded cold start to avoid a redundant IPC round-trip.
+      const reusable = !storageSource && selectedSourceRef.current === null && initialSettingsRef.current?.source === source
+        ? initialSettingsRef.current.value
+        : null
+      initialSettingsRef.current = null
+      const persisted = reusable ?? await getSettings()
       if (!alive || source !== getEngineSource() || !isEngineReady()) return
       let saved = ''
       if (storageSource) {

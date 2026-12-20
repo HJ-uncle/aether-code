@@ -116,24 +116,49 @@ export async function restoreFileTreeExpansion({ root, expanded, rootEntries, re
   if (!rootEntries) return new Set([...restored, ...candidates])
   const loaded = new Map<string, readonly FsEntry[]>([[rootKey, rootEntries]])
   const unavailable = new Set<string>()
+  const byDepth = new Map<number, string[]>()
   for (const candidate of candidates) {
+    const depth = fileTreePathKey(candidate).split('/').length
+    const group = byDepth.get(depth)
+    if (group) group.push(candidate)
+    else byDepth.set(depth, [candidate])
+  }
+  const RESTORE_CONCURRENCY = 4
+  for (const group of byDepth.values()) {
     if (!current()) break
-    const key = fileTreePathKey(candidate)
-    const parentKey = key.slice(0, key.lastIndexOf('/')) || '/'
-    // A failed read says nothing about whether a descendant was deleted. Keep
-    // its preference, but never authorize another read from that preference.
-    if (unavailable.has(parentKey)) {
-      restored.add(candidate)
-      unavailable.add(key)
-      continue
+    const pending: Array<{ key: string; entry: FsEntry }> = []
+    for (const candidate of group) {
+      const key = fileTreePathKey(candidate)
+      const parentKey = key.slice(0, key.lastIndexOf('/')) || '/'
+      // A failed read says nothing about whether a descendant was deleted. Keep
+      // its preference, but never authorize another read from that preference.
+      if (unavailable.has(parentKey)) {
+        restored.add(candidate)
+        unavailable.add(key)
+        continue
+      }
+      const entry = loaded.get(parentKey)?.find(item => item.isDirectory && fileTreePathKey(item.path) === key)
+      if (entry) pending.push({ key, entry })
     }
-    const entry = loaded.get(parentKey)?.find(item => item.isDirectory && fileTreePathKey(item.path) === key)
-    if (!entry) continue
-    const children = await readChildren(entry.path)
+    if (!pending.length) continue
+    const results = new Array<readonly FsEntry[] | null>(pending.length).fill(null)
+    let cursor = 0
+    const workers = Array.from({ length: Math.min(RESTORE_CONCURRENCY, pending.length) }, async () => {
+      while (current()) {
+        const index = cursor++
+        if (index >= pending.length) return
+        results[index] = await readChildren(pending[index].entry.path)
+      }
+    })
+    await Promise.all(workers)
     if (!current()) break
-    restored.add(entry.path)
-    if (!children) { unavailable.add(key); continue }
-    loaded.set(key, children)
+    for (let index = 0; index < pending.length; index++) {
+      const { key, entry } = pending[index]
+      const children = results[index]
+      restored.add(entry.path)
+      if (!children) { unavailable.add(key); continue }
+      loaded.set(key, children)
+    }
   }
   return restored
 }

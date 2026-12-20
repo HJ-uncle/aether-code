@@ -189,7 +189,7 @@ async function accept(t: AccountTarget, result: AccountCredential, handoff?: () 
   const recoveryKey = result.user.accountKind === 'child' ? undefined : result.recoveryKey || (sameAccount ? previous.recoveryKey : undefined)
   const exportedAt = sameAccount && previous.recoveryKey === recoveryKey ? previous.exportedAt : null
   const { user, accessToken, refreshToken, expiresAt } = result
-  const entry = saveAccountCredential(t.scope, { user, accessToken, refreshToken, expiresAt, recoveryKey, exportedAt })
+  const entry = await saveAccountCredential(t.scope, { user, accessToken, refreshToken, expiresAt, recoveryKey, exportedAt })
   generation++
   const identityMessage = await committedIdentity()
   return publish(t, { status: 'authenticated', user: result.user, persistence: entry.persistence, message: cleanupMessage ?? identityMessage ?? (entry.persistence === 'session' ? '系统安全存储不可用，当前登录仅在本次运行有效。请备份登录凭证。' : null) })
@@ -239,13 +239,13 @@ export async function ensureAccountSession(t: AccountTarget, signal?: AbortSigna
       const refreshRequestId = credential.refreshRequestId || randomUUID()
       // Persist before sending: after a lost response/restart the same request can be recovered.
       const pendingCredential = { ...credential, refreshRequestId }
-      saveAccountCredential(t.scope, pendingCredential)
+      await saveAccountCredential(t.scope, pendingCredential)
       const refreshed = await request<AccountCredential>(t, '/refresh', 'POST', { refreshToken: credential.refreshToken, requestId: refreshRequestId })
       const current = readAccountCredential(t.scope).credential
       if (!current || current.user.id !== credential.user.id || current.user.tenantId !== credential.user.tenantId || current.refreshToken !== credential.refreshToken) return
       if (!validCredential(refreshed) || refreshed.user.id !== credential.user.id || refreshed.user.tenantId !== credential.user.tenantId) throw new Error('服务端刷新了不匹配的账号。')
       const user = { ...current.user, sessionId: refreshed.user.sessionId }
-      const saved = saveAccountCredential(t.scope, { ...refreshed, user, recoveryKey: current.recoveryKey, exportedAt: current.exportedAt })
+      const saved = await saveAccountCredential(t.scope, { ...refreshed, user, recoveryKey: current.recoveryKey, exportedAt: current.exportedAt })
       publish(t, { status: 'authenticated', user, persistence: saved.persistence, message: saved.persistence === 'session' ? '当前登录仅在本次运行有效，请备份登录凭证。' : null })
     } catch (error) {
       const current = readAccountCredential(t.scope).credential
@@ -253,7 +253,7 @@ export async function ensureAccountSession(t: AccountTarget, signal?: AbortSigna
       const rejected = error instanceof AccountHttpError && error.status === 401 && classifyEngineProbeAuthFailure(error.message) !== 'instance-token'
       // A network interruption must not destroy the only recoverable credential.
       if (rejected) {
-        saveAccountCredential(t.scope, { ...current, accessToken: 'expired_account_session', expiresAt: new Date(0).toISOString() })
+        await saveAccountCredential(t.scope, { ...current, accessToken: 'expired_account_session', expiresAt: new Date(0).toISOString() })
       }
       publish(t, { status: rejected ? 'expired' : 'offline', user: current.user, message: rejected ? (current.user.accountKind === 'child' ? '登录已过期或被撤销，请使用子账号密码重新登录，或请主账号协助。' : '登录已过期或被撤销，请使用备份凭证或已绑定的第三方账号重新登录。') : '暂时无法校验登录，凭证已保留，连接恢复后会重试。' })
       throw error
@@ -287,7 +287,7 @@ async function readState(): Promise<AccountState> {
     assertUser(t, user)
     const latest = readAccountCredential(t.scope).credential
     if (!latest) return state
-    const saved = saveAccountCredential(t.scope, { ...latest, user })
+    const saved = await saveAccountCredential(t.scope, { ...latest, user })
     return publish(t, { ...providerState, status: 'authenticated', user, persistence: saved.persistence, message: saved.persistence === 'session' ? '当前登录仅在本次运行有效，请备份登录凭证。' : null })
   } catch (error) {
     if (version !== generation) return state
@@ -384,7 +384,7 @@ export const accountService = {
     assertTarget(t); assertUser(t,user)
     const live=readAccountCredential(t.scope).credential
     if (!live || live.user.id!==original.user.id || live.user.sessionId!==user.sessionId || user.mainAccountActivated!==true) throw new Error('当前登录已变化，请刷新账号状态。')
-    saveAccountCredential(t.scope,{...live,user}); changedProfile(t.scope)
+    await saveAccountCredential(t.scope,{...live,user}); changedProfile(t.scope)
     return publish(t,{status:'authenticated',user,message:null})
   }) },
   bootstrap(input?: AccountBootstrapInput): Promise<AccountState> { return exclusive(async t => {
@@ -412,7 +412,7 @@ export const accountService = {
     assertUser(t, user)
     const credential = readAccountCredential(t.scope).credential
     if (!credential || !user.sessionId || user.sessionId !== credential.user.sessionId) throw new Error('重新验证返回了不同的登录会话，已保留当前登录。')
-    saveAccountCredential(t.scope, { ...credential, user })
+    await saveAccountCredential(t.scope, { ...credential, user })
     changedProfile(t.scope)
     return publish(t, { status: 'authenticated', user, message: null })
   }) },
@@ -422,7 +422,7 @@ export const accountService = {
     assertUser(t, user)
     const credential = readAccountCredential(t.scope).credential
     if (!credential) throw new Error('当前登录已结束。')
-    saveAccountCredential(t.scope, { ...credential, user })
+    await saveAccountCredential(t.scope, { ...credential, user })
     changedProfile(t.scope)
     return publish(t, { user })
   }) },
@@ -439,7 +439,7 @@ export const accountService = {
     assertTarget(t)
     generation++
     externalAbort?.abort()
-    saveAccountCredential(t.scope, null)
+    await saveAccountCredential(t.scope, null)
     const identityMessage = await committedIdentity()
     return publish(t, { status: 'signed-out', user: null, persistence: 'none', message: cleanupMessage ?? identityMessage ?? message })
   }) },
@@ -461,7 +461,7 @@ export const accountService = {
     writeFileSync(picked.filePath, JSON.stringify({ version: 1, scope: t.scope === 'embedded' ? 'embedded' : 'remote', serviceUrl: t.url, userId: credential.user.id, recoveryKey }, null, 2), { mode: 0o600 })
     const latest = readAccountCredential(t.scope).credential
     if (!latest || latest.user.id !== credential.user.id || latest.recoveryKey !== recoveryKey) throw new Error('账号或恢复码已变化，请重新保存。')
-    saveAccountCredential(t.scope, { ...latest, exportedAt: new Date().toISOString() })
+    await saveAccountCredential(t.scope, { ...latest, exportedAt: new Date().toISOString() })
     publish(t, {})
     return true
   }) },
@@ -474,7 +474,7 @@ export const accountService = {
     const latest = readAccountCredential(t.scope).credential
     if (!latest || latest.user.id !== current.user.id || latest.user.tenantId !== current.user.tenantId || latest.user.sessionId !== current.user.sessionId) throw new Error('账号已变化，无法保存恢复码。')
     if (typeof result.recoveryKey !== 'string' || !/^aether_recovery_[A-Za-z0-9_-]{32,128}$/.test(result.recoveryKey)) throw new Error('账号服务返回的恢复码无效。')
-    saveAccountCredential(t.scope, { ...latest, recoveryKey: result.recoveryKey, exportedAt: null })
+    await saveAccountCredential(t.scope, { ...latest, recoveryKey: result.recoveryKey, exportedAt: null })
     return publish(t, { message: null })
   }) },
   copyRecovery(): Promise<void> { return exclusive(async t => {
@@ -514,7 +514,7 @@ export const accountService = {
       assertUser(t, user)
       if (!previous || user.id !== previous.user.id || user.tenantId !== previous.user.tenantId) throw new Error('绑定结果与当前账号不匹配。')
       if (mode === 'reauth' && (!user.sessionId || user.sessionId !== previous.user.sessionId)) throw new Error('重新验证返回了不同的登录会话，已保留当前登录。')
-      saveAccountCredential(t.scope, { ...previous, user })
+      await saveAccountCredential(t.scope, { ...previous, user })
       changedProfile(t.scope)
       return publish(t, { user, ...(mode === 'reauth' ? { status: 'authenticated' as const, message: null } : {}) })
     }
@@ -585,7 +585,7 @@ export const accountService = {
     assertTarget(t)
     assertUser(t, user)
     if (!previous) throw new Error('请先登录。')
-    saveAccountCredential(t.scope, { ...previous, user })
+    await saveAccountCredential(t.scope, { ...previous, user })
     changedProfile(t.scope)
     return publish(t, { user })
   }) }

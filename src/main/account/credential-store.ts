@@ -1,6 +1,7 @@
 import { app, safeStorage } from 'electron'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { AccountUser } from '../../shared/account'
 
@@ -71,7 +72,10 @@ export function validAccountUser(value: unknown): value is AccountUser {
     Array.isArray(user.identities) && user.identities.every(identity => !!identity && typeof identity.providerId === 'string' &&
       typeof identity.subject === 'string' && (identity.userData === undefined || data(identity.userData)))
 }
-export function saveAccountCredential(scope: string, credential: AccountCredential | null): Entry {
+const persistQueues = new Map<string, Promise<void>>()
+let persistSeq = 0
+
+export async function saveAccountCredential(scope: string, credential: AccountCredential | null): Promise<Entry> {
   const path = file(scope)
   const encrypted = safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text'
   const entry: Entry = { credential, persistence: credential ? (encrypted ? 'encrypted' : 'session') : 'none', managed: true }
@@ -80,14 +84,26 @@ export function saveAccountCredential(scope: string, credential: AccountCredenti
   const stored = credential && encrypted
     ? { version: 1, encrypted: true, value: safeStorage.encryptString(JSON.stringify(credential)).toString('base64') }
     : { version: 1, signedOut: true }
-  mkdirSync(dirname(path), { recursive: true })
-  const temporary = `${path}.${process.pid}.tmp`
-  try {
-    writeFileSync(temporary, JSON.stringify(stored), { mode: 0o600 })
-    renameSync(temporary, path)
-  } finally { rmSync(temporary, { force: true }) }
+  const payload = JSON.stringify(stored)
   cache.set(scope, entry)
   advanceCredentialRevision(scope)
+
+  const previous = persistQueues.get(scope) ?? Promise.resolve()
+  const writeTask = previous.catch(() => {}).then(async () => {
+    await mkdir(dirname(path), { recursive: true })
+    const temporary = `${path}.${process.pid}.${++persistSeq}.tmp`
+    try {
+      await writeFile(temporary, payload, { mode: 0o600 })
+      await rename(temporary, path)
+    } finally {
+      await rm(temporary, { force: true }).catch(() => {})
+    }
+  })
+  persistQueues.set(scope, writeTask)
+  void writeTask.finally(() => {
+    if (persistQueues.get(scope) === writeTask) persistQueues.delete(scope)
+  })
+  await writeTask
   return entry
 }
 

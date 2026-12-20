@@ -232,11 +232,11 @@ export function requireLocalRuntime(): ResolvedRuntime {
     : '此客户端缺少本机引擎所需组件，请安装包含本机引擎的完整 Aether 客户端。' + external)
 }
 
-export function runtimeEnvironment(runtime: ResolvedRuntime, selectedProject?: string): { cwd: string; env: Record<string, string> } {
+export async function runtimeEnvironment(runtime: ResolvedRuntime, selectedProject?: string): Promise<{ cwd: string; env: Record<string, string> }> {
   const standalone = runtime.source === 'bundled' || runtime.source === 'imported'
   const userData = app.getPath('userData')
   const config = standalone
-    ? preparePackagedRuntime(runtime.root, userData)
+    ? await preparePackagedRuntime(runtime.root, userData)
     : developmentRuntimeEnvironment(runtime.entryPath, userData)
   const project = selectedProject?.trim()
   const privateRoot = config.env.WORKSPACE_ROOT
@@ -269,7 +269,7 @@ export async function migrateLegacyModels(
   if (!existsSync(source)) return
   const entry = join(dirname(runtime.entryPath), 'storage', 'dev-migration.js')
   if (!existsSync(entry)) throw new Error('引擎缺少开发模型配置迁移入口，请重新构建引擎')
-  const config = runtimeEnvironment(runtime)
+  const config = await runtimeEnvironment(runtime)
   try {
     await promisify(execFile)(
       runtime.nodePath,

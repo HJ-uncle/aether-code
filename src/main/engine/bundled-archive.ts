@@ -24,7 +24,7 @@ import {
   writeFileSync,
   closeSync
 } from 'node:fs'
-import { statfs } from 'node:fs/promises'
+import { lstat, readdir, rm, statfs } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { Transform } from 'node:stream'
@@ -265,16 +265,19 @@ async function renameWithRetry(source: string, destination: string): Promise<voi
   throw lastError
 }
 
-function safeRemoveChild(parent: string, childPath: string): void {
+async function safeRemoveChild(parent: string, childPath: string): Promise<void> {
   const resolvedParent = resolve(parent)
   const resolvedChild = resolve(childPath)
   const rel = relative(resolvedParent, resolvedChild)
   if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || rel.includes(sep) || isAbsolute(rel)) {
     throw new Error(`拒绝清理越界目录：${childPath}`)
   }
-  const info = lstatSync(resolvedChild, { throwIfNoEntry: false })
+  const info = await lstat(resolvedChild).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
   if (!info || info.isSymbolicLink()) return
-  rmSync(resolvedChild, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  await rm(resolvedChild, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }
 
 // Readers publish a unique pin before checking the writer lock. Writers take
@@ -327,10 +330,10 @@ function inUse(root: string, name: string): boolean {
   return false
 }
 
-function cleanupStaleStagingDirs(root: string): void {
+async function cleanupStaleStagingDirs(root: string): Promise<void> {
   let entries: string[]
   try {
-    entries = readdirSync(root)
+    entries = await readdir(root)
   } catch {
     return
   }
@@ -340,19 +343,19 @@ function cleanupStaleStagingDirs(root: string): void {
     if (!match || existsSync(join(root, `.lock-${match[1]}.json`))) continue
     const full = join(root, name)
     try {
-      const stat = lstatSync(full)
+      const stat = await lstat(full)
       if (!stat.isDirectory() || stat.isSymbolicLink()) continue
-      if (stat.mtimeMs < cutoff) safeRemoveChild(root, full)
+      if (stat.mtimeMs < cutoff) await safeRemoveChild(root, full)
     } catch {
       // Best-effort cleanup of abandoned staging directories.
     }
   }
 }
 
-function cleanupOldVersions(root: string, keepDirName: string): void {
+async function cleanupOldVersions(root: string, keepDirName: string): Promise<void> {
   let entries: string[]
   try {
-    entries = readdirSync(root)
+    entries = await readdir(root)
   } catch {
     return
   }
@@ -369,13 +372,13 @@ function cleanupOldVersions(root: string, keepDirName: string): void {
         const pin = lstatSync(reservation, { throwIfNoEntry: false })
         if (pin?.isFile()) {
           if (Date.now() - pin.mtimeMs < 7 * 86400_000) continue
-          rmSync(reservation)
+          await rm(reservation, { force: true })
         }
         const trash = join(root, `.stage-${name}-${randomUUID()}`)
         renameSync(source, trash)
-        safeRemoveChild(root, trash)
+        await safeRemoveChild(root, trash)
       } finally {
-        rmSync(lock, { force: true })
+        await rm(lock, { force: true }).catch(() => {})
       }
     } catch {
       // Cleanup is opportunistic; never delete in place or fail a new launch.
@@ -635,7 +638,7 @@ async function performExtractWithLock(
     }
     const requiredBytes = Math.ceil(meta.unpackedBytes * 1.5) + SPACE_HEADROOM_BYTES
     await assertDiskSpace(root, requiredBytes)
-    cleanupStaleStagingDirs(root)
+    await cleanupStaleStagingDirs(root)
 
     const startedAt = Date.now()
     stageDir = mkdtempSync(join(root, `.stage-${dirName}-`))
@@ -681,7 +684,7 @@ async function performExtractWithLock(
       throw error
     }
     if (retired) {
-      try { safeRemoveChild(root, retired) } catch { /* retry on a later extraction */ }
+      try { await safeRemoveChild(root, retired) } catch { /* retry on a later extraction */ }
     }
 
     onProgress?.({
@@ -692,12 +695,12 @@ async function performExtractWithLock(
     logger.info(
       `内置引擎首次初始化完成（version=${meta.engineVersion}, files=${meta.fileCount}, 耗时 ${((Date.now() - startedAt) / 1000).toFixed(1)}s）`
     )
-    cleanupOldVersions(root, dirName)
+    await cleanupOldVersions(root, dirName)
     return targetDir
   } finally {
     if (stageDir && existsSync(stageDir)) {
       try {
-        safeRemoveChild(root, stageDir)
+        await safeRemoveChild(root, stageDir)
       } catch (cleanupError) {
         logger.warn(`清理引擎初始化临时目录失败：${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`)
       }
