@@ -488,7 +488,7 @@
     "content/learn.html": "e1c8802adc08503f0513d35c538eb5844fd63513ef10b55c0e070ee8a9e23d29",
     "content/manifest.html": "83c1a57ada6f92ab5d9ff306346ca7415e15344e160d95b893555c6c48d729cc",
     "content/models-gateway.html": "4f7c699fa1548ee79968c0b4c5c7c4f56ee59348cdcdc9070edf1830ba1b2543",
-    "content/models-overview.html": "025536d084a1922e9f4e9c30b6384c4fb46d51595b79013c1828589e735eeaf6",
+    "content/models-overview.html": "cd6b487612ef7c579a7fcbaceb7170c74268b7a7c4ab907e5d8e34b45bff045d",
     "content/models-providers.html": "7ac967cadf833fe263a9e8864a48652851514687a39fc4f1f8291814b475a8de",
     "content/models-runtime.html": "2b5cc77b065c100e6217921a5623ab59d32e93b066197182ff7307479d9331a8",
     "content/multimedia.html": "35140c7dfcaf962d5f3a4bb6bbafe1405dca3bc7209f34c9ad14966ca4d1bf46",
@@ -512,5 +512,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-20T06:30:36.925Z"
+  "reviewedAt": "2026-12-20T10:17:55.885Z"
 }

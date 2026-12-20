@@ -41,7 +41,7 @@ import './git-commitbar.css'
  * 这里只清理包装，不截断正文，避免几十个文件的改动最后只剩一句标题。
  */
 export { cleanAiCommitMessage } from '../../core/git/commit-message'
-import { cleanAiCommitMessage } from '../../core/git/commit-message'
+import { prepareCommitSuggestion } from '../../core/git/commit-message'
 
 /** 远程操作的中文名（进度文案与失败提示共用） */
 const labels: Record<GitRemoteAction, string> = {
@@ -191,23 +191,17 @@ export function GitCommitBar({ onMenuActionsChange }: GitCommitBarProps = {}): J
       if (res.aiContext) {
         let aiError: string | null = null
         try {
+          const suggestion = prepareCommitSuggestion(res.aiContext)
           const ai = await gitUtilityChat(target, {
             // 轻任务模型为空时跟随当前主对话模型；设置页的语义就是如此。
             model: settings.utilityModelId || settings.lastModelId || undefined,
-            systemPrompt:
-              '你是资深工程师，负责根据完整 git 改动摘要撰写提交信息。规则：使用中文；' +
-              '第一行写 Conventional Commits 标题（feat/fix/refactor/docs/style/test/chore/build/perf 前缀，尽量不超过 72 个字符）；' +
-              '标题后空一行，再写 3-6 条带序号的正文要点（使用“1. ”、“2. ”格式），按功能或目录归纳具体改动及目的，覆盖主要改动而不是只写一个笼统结论；' +
-              '只根据提供的统计、文件清单和 diff 片段，不要臆测；不要逐行罗列文件，不要输出解释、引号或代码围栏。',
-            userPrompt: `以下是本次 git 改动的统计、文件清单和 diff 片段。请生成完整的标题 + 正文提交信息，确保正文能反映这次较大范围改动：\n\n${res.aiContext}`,
-            temperature: 0.4,
-            // Reasoning models can spend the first few hundred tokens on hidden
-            // thinking; reserve enough room for the visible one-line result.
-            // Thinking tokens are counted by the gateway even at low effort;
-            // keep enough reserve for both the title and the grouped body.
+            systemPrompt: suggestion.systemPrompt,
+            userPrompt: suggestion.userPrompt,
+            temperature: 0.2,
+            // 推理模型的隐藏思考也占用输出预算。
             maxTokens: 4000
           })
-          const cleaned = cleanAiCommitMessage(ai.text)
+          const cleaned = suggestion.clean(ai.text)
           if (cleaned) {
             apply(cleaned)
             return
