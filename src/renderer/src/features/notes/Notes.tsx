@@ -1,7 +1,8 @@
-import { memo, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { memo, useEffect, useImperativeHandle, useRef, useState, type MouseEvent as ReactMouseEvent, type Ref } from 'react'
 import { Icon, type IconName } from '@renderer/ui/icons'
+import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { useFrame } from './useFrame'
-import { useNotebook } from './useNotebook'
+import { useNotebook, type Note } from './useNotebook'
 import { insertNote } from './insert'
 import { useNotePolish } from './polish'
 import './notes.css'
@@ -39,6 +40,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
   const [message, setMessage] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [preview, setPreview] = useState<Preview>()
+  const [menu, setMenu] = useState<{ x: number; y: number; items: ContextMenuItem[] } | null>(null)
   const request = useRef<AbortController | null>(null)
   const polish = useNotePolish()
   const blank = !note.text.trim()
@@ -108,14 +110,99 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
       if (append && editor.current) editor.current.scrollTop = editor.current.scrollHeight
     })
   }
-  function insert(text = range().text) {
+  function insert(text = range().text, targetId = note.id) {
     if (!book.flush()) return
-    if (insertNote(text)) close(true)
+    if (insertNote(text)) {
+      book.markUsed(targetId)
+      close(true)
+    }
     else setMessage('请先打开会话输入框，或使用复制')
   }
-  async function copy() {
-    try { await navigator.clipboard.writeText(range().text); setMessage('已复制') }
+  async function copy(text = range().text, targetId = note.id) {
+    try {
+      await navigator.clipboard.writeText(text)
+      book.markUsed(targetId)
+      setMessage('已复制')
+    }
     catch { setMessage('复制失败，请手动复制') }
+  }
+  function openRowMenu(event: ReactMouseEvent, item: Note) {
+    event.preventDefault()
+    const hasText = Boolean(item.text.trim())
+    const items: ContextMenuItem[] = [
+      { id: 'insert', label: '插入到输入框', disabled: !hasText || !!preview || deleting, onSelect: () => insert(item.text, item.id) },
+      { id: 'copy', label: '复制全文', disabled: !hasText, onSelect: () => void copy(item.text, item.id) },
+      { id: 'pin', label: item.pinned ? '取消置顶' : '置顶', onSelect: () => book.updateById(item.id, { pinned: !item.pinned }) },
+      { id: 'duplicate', label: '创建副本', separatorBefore: true, disabled: !hasText, onSelect: () => {
+        if (book.createWithText(item.text)) {
+          reset()
+          requestAnimationFrame(() => editor.current?.focus())
+        }
+      } },
+      { id: 'delete', label: '删除', danger: true, separatorBefore: true, onSelect: () => {
+        if (item.id !== note.id && !book.select(item.id)) return
+        reset()
+        setDeleting(true)
+      } },
+    ]
+    setMenu({ x: event.clientX, y: event.clientY, items })
+  }
+  function openEditorMenu(event: ReactMouseEvent<HTMLTextAreaElement>) {
+    event.preventDefault()
+    const el = editor.current
+    if (!el) return
+    const start = el.selectionStart
+    const end = el.selectionEnd
+    const hasSelection = start !== end
+    const selectedText = hasSelection ? note.text.slice(start, end) : ''
+    const canEdit = !preview
+    const replaceRange = (replacement: string) => {
+      const next = note.text.slice(0, start) + replacement + note.text.slice(end)
+      setDeleting(false)
+      book.update({ text: next })
+      requestAnimationFrame(() => {
+        const pos = start + replacement.length
+        el.focus()
+        el.setSelectionRange(pos, pos)
+      })
+    }
+    const paste = async () => {
+      try {
+        const clip = await navigator.clipboard.readText()
+        if (clip) replaceRange(clip)
+      } catch {
+        setMessage('读取剪贴板失败，请使用快捷键粘贴')
+      }
+    }
+    const items: ContextMenuItem[] = hasSelection ? [
+      { id: 'insert-sel', label: '插入选中内容到输入框', disabled: !selectedText.trim() || !!preview || deleting, onSelect: () => insert(selectedText, note.id) },
+      { id: 'polish-sel', label: 'AI 润色选中内容', disabled: !selectedText.trim() || !!preview || deleting, onSelect: () => void run() },
+      { id: 'copy-sel', label: '复制', hint: 'Ctrl+C', separatorBefore: true, onSelect: () => void copy(selectedText, note.id) },
+      { id: 'cut-sel', label: '剪切', hint: 'Ctrl+X', disabled: !canEdit, onSelect: () => {
+        void copy(selectedText, note.id)
+        replaceRange('')
+      } },
+      { id: 'paste', label: '粘贴', hint: 'Ctrl+V', disabled: !canEdit, onSelect: () => void paste() },
+      { id: 'split', label: '拆分为新备忘录', separatorBefore: true, disabled: !selectedText.trim(), onSelect: () => {
+        if (book.createWithText(selectedText)) {
+          reset()
+          requestAnimationFrame(() => editor.current?.focus())
+        }
+      } },
+      { id: 'select-all', label: '全选', hint: 'Ctrl+A', separatorBefore: true, onSelect: () => { el.focus(); el.select() } },
+    ] : [
+      { id: 'insert-all', label: '插入全文到输入框', disabled: blank || !!preview || deleting, onSelect: () => insert(note.text, note.id) },
+      { id: 'polish-all', label: 'AI 润色全文', disabled: blank || !!preview || deleting, onSelect: () => void run() },
+      { id: 'copy-all', label: '复制全文', separatorBefore: true, disabled: blank, onSelect: () => void copy(note.text, note.id) },
+      { id: 'paste', label: '粘贴', hint: 'Ctrl+V', disabled: !canEdit, onSelect: () => void paste() },
+      { id: 'select-all', label: '全选', hint: 'Ctrl+A', separatorBefore: true, disabled: blank, onSelect: () => { el.focus(); el.select() } },
+      { id: 'clear', label: '清空正文', danger: true, separatorBefore: true, disabled: blank || !canEdit, onSelect: () => {
+        setDeleting(false)
+        book.update({ text: '' })
+        requestAnimationFrame(() => el.focus())
+      } },
+    ]
+    setMenu({ x: event.clientX, y: event.clientY, items })
   }
   return <section className="notes" style={frame} role="dialog" aria-label="备忘录" onKeyDown={event => {
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
@@ -134,7 +221,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
       <Tool name="trash" label="删除备忘录" action={() => { reset(); setDeleting(true) }} />
       {!preview && !deleting && <>
         <Tool name="sparkles" label="AI 润色" disabled={blank} action={run} />
-        <Tool name="copy" label="复制选中内容或全文" disabled={blank} action={copy} />
+        <Tool name="copy" label="复制选中内容或全文" disabled={blank} action={() => void copy()} />
         <button className="notes-main" disabled={blank} onClick={() => insert()} aria-label="插入到输入框" title="插入到输入框（Ctrl / ⌘ + Enter）">插入</button>
       </>}
       </>}
@@ -146,11 +233,11 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
         <div className="notes-scroll">
           {[true,false].map(pinned => {
             const items = matches.filter(n => n.pinned === pinned)
-            return items.map(n => <div className="notes-row" key={n.id}>
+            return items.map(n => <div className="notes-row" key={n.id} onContextMenu={event => openRowMenu(event, n)}>
               <button className="notes-item" aria-current={note.id === n.id} onClick={() => select(n.id)} title={fullDate.format(n.modified)}>
                 <Summary text={n.text} modified={n.modified} pinned={pinned} />
               </button>
-              {n.text.trim() && !preview && !deleting && <button className="notes-quick" title="插入整篇到输入框" aria-label={`插入全文：${n.text.slice(0, 40).split('\n')[0]}`} onClick={() => insert(n.text)}>
+              {n.text.trim() && !preview && !deleting && <button className="notes-quick" title="插入整篇到输入框" aria-label={`插入全文：${n.text.slice(0, 40).split('\n')[0]}`} onClick={() => insert(n.text, n.id)}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M3 12h13m-5-5 5 5-5 5M20 5v14" />
                 </svg>
@@ -162,6 +249,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
       </aside>}
       <div className="notes-paper" hidden={compact && visible}>
         <textarea key={note.id} autoFocus ref={editor} aria-label="备忘录正文" readOnly={!!preview} value={note.text}
+          onContextMenu={openEditorMenu}
           onKeyDown={event => {
             if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && !preview && !deleting && !blank) {
               event.preventDefault()
@@ -185,6 +273,7 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
       </div>
     </div>
     {message && <p role="status">{message}</p>}
+    {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     {['n','s','e','w','ne','nw','se','sw'].map(edge => <div key={edge} className={`notes-edge edge-${edge}`} style={{ cursor: `${edge}-resize` }} {...handle(edge)} />)}
   </section>
 }

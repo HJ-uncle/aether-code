@@ -441,6 +441,141 @@
   margin: 8px 4px;
 }
 
+/* 模型分类横向标签页与行内拖拽排序 */
+.settings-view--models .model-kind-tabs-wrap {
+  margin-bottom: 18px;
+}
+
+.settings-view--models .model-kind-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.settings-view--models .model-kind-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--bg-inset);
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.settings-view--models .model-kind-tab:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.settings-view--models .model-kind-tab.is-active {
+  background: var(--accent-soft, color-mix(in srgb, var(--accent) 16%, transparent));
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  color: var(--fg-strong, var(--fg));
+}
+
+.settings-view--models .model-kind-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.settings-view--models .model-kind-tab__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-view--models .model-kind-tab.is-active .model-kind-tab__count {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--fg-strong, var(--fg));
+}
+
+.settings-view--models .model-kind-panel .sg__title {
+  display: none;
+}
+
+.settings-view--models .model-row-sortable {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.settings-view--models .model-row-sortable + .model-row-sortable {
+  border-top: 1px solid var(--border);
+}
+
+.settings-view--models .model-row-sortable__content {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-view--models .model-row-sortable__content > .sg__row {
+  border-top: none;
+}
+
+.settings-view--models .model-row-sortable.is-sortable {
+  cursor: grab;
+}
+
+.settings-view--models .model-row-sortable.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.settings-view--models .model-row-sortable.is-drag-over-before::before,
+.settings-view--models .model-row-sortable.is-drag-over-after::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.settings-view--models .model-row-sortable.is-drag-over-before::before {
+  top: -1px;
+}
+
+.settings-view--models .model-row-sortable.is-drag-over-after::after {
+  bottom: -1px;
+}
+
+.settings-view--models .model-row__drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  margin-left: 8px;
+  margin-right: -6px;
+  color: var(--fg-muted);
+  opacity: 0.45;
+  transition: opacity 0.12s ease, color 0.12s ease;
+}
+
+.settings-view--models .model-row-sortable:hover .model-row__drag-handle {
+  opacity: 0.9;
+  color: var(--fg);
+}
+
 /* Security rows have a richer control cluster; keep the rule description
  * readable and let the action controls wrap on narrow windows. */
 .settings-view--security .sg__row-control {
@@ -827,10 +962,8 @@
   gap: 10px;
   min-width: 0;
   padding: 10px 18px 9px;
-  border-bottom: 1px solid var(--border);
-  background: var(--material-bg-thin);
-  backdrop-filter: blur(var(--material-blur)) saturate(180%);
-  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  border-bottom: 0;
+  background: transparent;
 }
 
 /* Keep the search chrome compact so the navigation and the selected setting

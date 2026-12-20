@@ -1314,10 +1314,23 @@
 /* ==================== 分隔条 ==================== */
 
 .resizer {
+  position: relative;
   flex: 0 0 auto;
   background: transparent;
   transition: background 120ms;
 }
+
+/* 拖拽接缝保留常驻 1px 细线，提示可拖拽。 */
+.resizer--vertical::before,
+.resizer--horizontal::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  background: var(--border);
+}
+/* 竖向接缝上下端内缩一个圆角半径，不超出相邻内容区弧度；横向保持居中。 */
+.resizer--vertical::before { inset: var(--radius-panel) 1px var(--radius-panel) 2px; }
+.resizer--horizontal::before { inset: 2px 0 1px 0; }
 
 .resizer:hover,
 .resizer:active {
@@ -6476,12 +6489,18 @@ select.field__input {
 /* 缩进参考线。每层一条竖线，画在行的左内边距里，
    用绝对定位而不是 border-left：行本身是 flex 容器，加 border 会参与盒模型、
    把内容整体推右，层级越深偏移越大。 */
+/* 缩进参考线用虚线：宽仅 1px，用 repeating-linear-gradient 在竖向上打段，
+   避免 border-style: dashed 在 1px 宽度下不渲染。 */
 .explorer__indent {
   position: absolute;
   top: 0;
   bottom: 0;
   width: 1px;
-  background: var(--indent-guide);
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--indent-guide) 0 3px,
+    transparent 3px 6px
+  );
   pointer-events: none;
 }
 
@@ -8281,7 +8300,7 @@ select.field__input {
   padding-bottom: 8px;
 }
 .git-panel__section {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 0;
 }
 .git-panel__group-head {
   display: flex;
@@ -9558,8 +9577,9 @@ select.field__input {
   min-height: var(--titlebar-h);
   padding: 0 14px;
   gap: 4px;
-  background: var(--material-bg-thin);
-  box-shadow: inset 0 -1px 0 var(--border);
+  background: var(--bg-sidebar);
+  border-bottom: 0;
+  box-shadow: none;
 }
 
 .menu-bar__brand {
@@ -9602,12 +9622,19 @@ select.field__input {
 }
 
 .workbench__body {
-  background: var(--bg-app);
+  background: var(--bg-sidebar);
 }
 
 .workbench__sidebar {
-  background: var(--bg-sidebar);
-  border-right-color: var(--border-strong);
+  background: transparent;
+  border-right: 0;
+}
+
+.workbench__main {
+  background: var(--bg-app);
+  border-top-left-radius: var(--radius-panel);
+  border-bottom-left-radius: var(--radius-panel);
+  overflow: hidden;
 }
 
 .workbench__chat {
@@ -9625,15 +9652,15 @@ select.field__input {
 }
 
 .resizer--vertical {
-  width: 8px;
-  margin-left: -4px;
-  margin-right: -4px;
+  width: 4px;
+  margin-left: -2px;
+  margin-right: -2px;
 }
 
 .resizer--horizontal {
-  height: 8px;
-  margin-top: -4px;
-  margin-bottom: -4px;
+  height: 4px;
+  margin-top: -2px;
+  margin-bottom: -2px;
 }
 
 .activity-bar {
@@ -10579,7 +10606,7 @@ select.field__input {
   height: 100%;
   min-height: 0;
   grid-template-columns: minmax(208px, 232px) minmax(0, 1fr);
-  background: var(--bg-app);
+  background: var(--bg-sidebar);
 }
 
 .app-settings__nav {
@@ -10589,12 +10616,10 @@ select.field__input {
   overflow: hidden;
   flex-direction: column;
   gap: var(--space-4);
-  padding: var(--space-5) var(--space-3) var(--space-6);
-  background: var(--material-bg-thin);
-  border-right: 1px solid var(--border);
-  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--fg-strong) 3%, transparent);
-  backdrop-filter: blur(var(--material-blur)) saturate(180%);
-  -webkit-backdrop-filter: blur(var(--material-blur)) saturate(180%);
+  padding: var(--space-5) 0 0;
+  background: transparent;
+  border-right: 0;
+  box-shadow: none;
 }
 
 .app-settings__nav-header {
@@ -10602,7 +10627,7 @@ select.field__input {
   align-items: center;
   gap: var(--space-3);
   min-height: 40px;
-  padding: 0 var(--space-2);
+  padding: 0 calc(var(--space-3) + var(--space-2));
 }
 
 .app-settings__nav-header-icon {
@@ -10644,6 +10669,7 @@ select.field__input {
   min-height: 0;
   flex-direction: column;
   gap: var(--space-4);
+  padding: 0 var(--space-3) var(--space-6);
   overflow-x: hidden;
   overflow-y: auto;
 }
@@ -10729,6 +10755,8 @@ select.field__input {
   padding: clamp(28px, 4vw, 48px) clamp(18px, 2.5vw, 40px) 72px;
   overflow-y: auto;
   background: var(--bg-app);
+  border-top-left-radius: var(--radius-panel);
+  border-bottom-left-radius: var(--radius-panel);
 }
 
 .app-settings__header {
@@ -11339,11 +11367,16 @@ select.field__input {
 }
 
 .panel__tabs,
-.output__toolbar,
-.git-panel__toolbar {
+.output__toolbar {
   min-height: var(--chrome-h);
   border-bottom-color: var(--border);
   background: color-mix(in srgb, var(--bg-surface) 86%, transparent);
+}
+
+.git-panel__toolbar {
+  min-height: var(--chrome-h);
+  border-bottom: 0;
+  background: transparent;
 }
 
 .panel__tab,
@@ -11528,7 +11561,9 @@ select.field__input {
 .menu-bar {
   padding-inline: var(--space-3);
   gap: var(--space-1);
-  box-shadow: inset 0 -1px 0 var(--material-highlight);
+  background: var(--bg-sidebar);
+  border-bottom: 0;
+  box-shadow: none;
 }
 
 .menu-bar__brand {
@@ -11582,6 +11617,8 @@ select.field__input {
 .chat-panel__header {
   min-height: var(--chrome-h);
   padding-inline: var(--space-4) var(--space-3);
+  background: color-mix(in srgb, var(--bg-sidebar) 96%, var(--bg-app));
+  border-bottom: 0;
 }
 
 .sidebar__body,
@@ -11592,7 +11629,8 @@ select.field__input {
 .explorer__toolbar {
   min-height: var(--chrome-h);
   padding-inline: var(--space-4) var(--space-3);
-  background: color-mix(in srgb, var(--bg-sidebar) 88%, var(--material-bg-thin));
+  background: color-mix(in srgb, var(--bg-sidebar) 96%, var(--bg-app));
+  border-bottom: 0;
 }
 
 .explorer__root-label {
@@ -11663,8 +11701,9 @@ select.field__input {
 .status-bar {
   min-height: var(--status-bar-h);
   padding-inline: var(--space-3);
-  backdrop-filter: blur(14px) saturate(135%);
-  -webkit-backdrop-filter: blur(14px) saturate(135%);
+  background: var(--bg-sidebar);
+  border-top: 0;
+  box-shadow: none;
 }
 
 /* 窄列仍保留标签最小宽度，由标签栏承接溢出。 */

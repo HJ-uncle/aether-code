@@ -1,7 +1,7 @@
 import { ErrorText } from '@renderer/ui/ErrorText'
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type JSX, type ReactNode } from 'react'
 import { useApp } from '@renderer/core/app-context'
-import { getModelState, refreshModels, removeGatewayModel, removeModel, useModels } from '@renderer/core/engine/model-store'
+import { getModelState, refreshModels, removeGatewayModel, removeModel, reorderModels, useModels } from '@renderer/core/engine/model-store'
 import { isLegacyCatalogCredentialError, isSelectableModel, resolveCatalogModel, selectionValue } from '@renderer/core/engine/model-selection'
 import { testModel, type EngineModel } from '@renderer/core/engine/models'
 import {
@@ -18,7 +18,7 @@ import {
 } from '@renderer/core/engine/image-delegate'
 import { requireImageFeature } from '@renderer/core/engine/model-settings-request'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, subscribeEngineSource } from '@renderer/core/engine/source'
-import { audioModelRole, groupModelsByKind, isChatModel, isImageModel, modelKindOf, type AudioMediaConfig, type ImageEngineFeature, type ImageMediaConfig, type ModelVerificationLevel, type VideoMediaConfig } from '@shared/model-kind'
+import { audioModelRole, groupModelsByKind, isChatModel, isImageModel, modelKindOf, type AudioMediaConfig, type ImageEngineFeature, type ImageMediaConfig, type ModelKind, type ModelVerificationLevel, type VideoMediaConfig } from '@shared/model-kind'
 import { Icon } from '@renderer/ui/icons'
 import { Spinner } from '@renderer/ui/ui-primitives'
 import { confirmDialog } from '@renderer/ui/ConfirmDialog'
@@ -27,7 +27,6 @@ import { Select } from '@renderer/ui/Select'
 import { SettingsContent, SettingsGroup, SettingsRow } from '../settings/SettingsGroup'
 import type { SessionController } from '../sessions/session-presentation'
 import { SessionMediaDelegateSettings } from './SessionMediaDelegateSettings'
-import { StreamUsageSetting } from './StreamUsageSetting'
 import { ModelFormDialog } from './ModelFormDialog'
 import { GATEWAY_BATCH_TEST_CONCURRENCY, modelConnectionError, modelConnectionFeedback, runWithConcurrency, type ModelConnectionFeedback } from './model-connection-feedback'
 import { ModelGatewayImportDialog } from './ModelGatewayImportDialog'
@@ -252,6 +251,9 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
   const catalogFileInput = useRef<HTMLInputElement>(null)
   const readVersion = useRef(0)
   const [importNotice, setImportNotice] = useState<string | null>(null)
+  const [selectedKind, setSelectedKind] = useState<ModelKind>('chat')
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [dragOver, setDragOver] = useState<{ id: string; position: 'before' | 'after' } | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const delegateLock = useRef(false)
   const [pendingChoice, setPendingChoice] = useState<{ slot: MediaDelegateSlot; id: string } | null>(null)
@@ -565,94 +567,210 @@ export function ModelsSettingsView({ controller }: { controller?: SessionControl
       {actionError ? <InlineNotice tone="error" onDismiss={() => setActionError(null)}>{actionError}</InlineNotice> : null}
 
       {controller ? <SessionMediaDelegateSettings key={controller.mediaScopeKey} controller={controller} /> : null}
-      <StreamUsageSetting />
 
       {loading && (!loaded || !models.length) ? (
         <div className="settings-view__saved">加载中…</div>
       ) : models.length === 0 && ready && !error ? (
         <div className="notice">尚未配置模型，请先添加模型。</div>
-      ) : models.length > 0 ? (
-        groupModelsByKind(models).map(group => <SettingsGroup key={group.kind} title={group.label} ariaLabel={group.label}
-          footer={group.kind === 'image' ? defaultImage && canDelegateImages(defaultImage)
-            ? '对话出图时使用默认模型。默认连接不可用时会自动选用其他可用连接。'
-            : '暂无可用的出图连接。默认设置已保留，请先处理连接状态。'
-            : group.kind === 'video' ? defaultVideo && canDelegateMediaSlot(defaultVideo, 'video')
-              ? '对话生成视频与画布新建视频节点时使用默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
-              : '暂无可用的视频连接。默认设置已保留，请先处理连接状态。'
-            : group.kind === 'audio' ? hasUsableAudio
-              ? '对话配音、音乐生成、转写与画布新建音频节点时分别使用对应默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
-              : '暂无可用的音频连接。默认设置已保留，请先处理连接状态。'
-            : undefined}>
-          {group.models.map((model) => model.provider.startsWith('gateway:') ? (
-            <GatewayModelRow key={`${engineSource}:${model.id}`} model={model}
-              state={gatewayTests[model.id] ?? { kind: 'idle' }} batchTesting={batchTesting}
-              onTest={() => void testGateway(model.id)}
-              onEdit={isChatModel(model) ? () => { setBatchSummary(null); setEditing(model.id) } : undefined}
-              onDelete={() => void deleteGatewayModel(model)}>
-              {mediaChoice(model)}
-            </GatewayModelRow>
-          ) : (
-            <SettingsRow key={model.id} ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} testing={gatewayTests[model.id]?.kind === 'testing'} label={<>
-              <ModelRowLabel model={model} />
-              {(() => {
-                const result = gatewayTests[model.id]
-                return result && 'message' in result ? <span role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>{result.kind === 'error' ? <ErrorText message={result.message} /> : result.message}</span> : null
-              })()}
-            </>} description={(() => {
-              if (model.credentialStatus === 'unavailable') return `${model.baseUrl} · 密钥需更新`
-              const slot = mediaDelegateSlotOf(model)
-              const reason = slot ? mediaUnavailableReason(model, slot) : undefined
-              if (isImageModel(model)) return [imageRouteLabel(model), model.baseUrl, reason].filter(Boolean).join(' · ')
-              if (!isChatModel(model)) return [mediaRouteLabel(model), model.baseUrl, `key ${model.apiKey || '未设置'}`, reason].filter(Boolean).join(' · ')
-              return `${model.baseUrl} · key ${model.apiKey || '未设置'}`
-            })()}>
-              {mediaChoice(model)}
-              <button
-                type="button"
-                className="btn btn--sm model-row__action"
-                disabled={busyId === model.id || model.credentialStatus === 'unavailable'}
-                title={model.credentialStatus === 'unavailable'
-                  ? '密钥已无法读取，请先更新密钥再复制'
-                  : '复制为新模型：沿用已保存的密钥与请求头，可修改后再保存'}
-                aria-label={`复制模型 ${model.displayName?.trim() || model.modelId}`}
-                onClick={() => setCopying(model.id)}
-              >
-                <Icon name="content-copy" size={14} />
-              </button>
-              <button
-                type="button"
-                className="btn btn--sm model-row__action"
-                disabled={busyId === model.id}
-                title={model.credentialStatus === 'unavailable' ? '更新密钥' : '编辑模型'}
-                aria-label={model.credentialStatus === 'unavailable' ? '更新密钥' : '编辑'}
-                onClick={() => setEditing(model.id)}
-              >
-                <Icon name={model.credentialStatus === 'unavailable' ? 'lock-open' : 'pencil'} size={14} />
-              </button>
-              <button
-                type="button"
-                className="btn btn--sm model-row__action"
-                aria-label={`删除模型 ${model.modelId}`}
-                title="删除该模型"
-                disabled={busyId === model.id}
-                onClick={() => {
-                  void confirmDialog({
-                    title: '删除模型',
-                    body: `确定删除模型「${model.modelId}」吗？此操作不可撤销。`,
-                    confirmText: '删除',
-                    danger: true
-                  }).then((confirmed) => {
-                    if (!confirmed) return
-                    void guard(model.id, () => removeModel(model.id))
-                  })
-                }}
-              >
-                <Icon name="trash" size={14} />
-              </button>
-            </SettingsRow>
-          ))}
-        </SettingsGroup>)
-      ) : null}
+      ) : models.length > 0 ? (() => {
+        const modelGroups = groupModelsByKind(models)
+        const activeGroup = modelGroups.find(group => group.kind === selectedKind) ?? modelGroups[0]
+        if (!activeGroup) return null
+        const canReorder = activeGroup.models.length > 1
+        const clearDrag = (): void => {
+          setDraggingId(null)
+          setDragOver(null)
+        }
+        const dropModel = (targetId: string, position: 'before' | 'after'): void => {
+          if (!draggingId || draggingId === targetId) {
+            clearDrag()
+            return
+          }
+          const ids = activeGroup.models.map(item => item.id)
+          const fromIndex = ids.indexOf(draggingId)
+          const targetIndex = ids.indexOf(targetId)
+          if (fromIndex === -1 || targetIndex === -1) {
+            clearDrag()
+            return
+          }
+          const nextIds = ids.filter(id => id !== draggingId)
+          const nextTargetIndex = nextIds.indexOf(targetId)
+          const insertAt = position === 'after' ? nextTargetIndex + 1 : nextTargetIndex
+          nextIds.splice(insertAt, 0, draggingId)
+          if (nextIds.some((id, index) => id !== ids[index])) {
+            reorderModels(nextIds)
+          }
+          clearDrag()
+        }
+        const footer = activeGroup.kind === 'image' ? defaultImage && canDelegateImages(defaultImage)
+          ? '对话出图时使用默认模型。默认连接不可用时会自动选用其他可用连接。'
+          : '暂无可用的出图连接。默认设置已保留，请先处理连接状态。'
+          : activeGroup.kind === 'video' ? defaultVideo && canDelegateMediaSlot(defaultVideo, 'video')
+            ? '对话生成视频与画布新建视频节点时使用默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
+            : '暂无可用的视频连接。默认设置已保留，请先处理连接状态。'
+          : activeGroup.kind === 'audio' ? hasUsableAudio
+            ? '对话配音、音乐生成、转写与画布新建音频节点时分别使用对应默认模型，不混入普通对话默认模型。默认连接不可用时会自动选用其他可用连接。'
+            : '暂无可用的音频连接。默认设置已保留，请先处理连接状态。'
+          : undefined
+        return (
+          <div className="model-kind-tabs-wrap">
+            <div className="model-kind-tabs" role="tablist" aria-label="模型分类">
+              {modelGroups.map((group, index) => {
+                const isActive = group.kind === activeGroup.kind
+                return (
+                  <button
+                    key={group.kind}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`model-kind-tab${isActive ? ' is-active' : ''}`}
+                    onClick={() => { clearDrag(); setSelectedKind(group.kind) }}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+                      event.preventDefault()
+                      const step = event.key === 'ArrowRight' ? 1 : -1
+                      const next = modelGroups[(index + step + modelGroups.length) % modelGroups.length]
+                      if (next) {
+                        clearDrag()
+                        setSelectedKind(next.kind)
+                      }
+                    }}
+                  >
+                    <span>{group.label}</span>
+                    <span className="model-kind-tab__count">{group.models.length}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <div role="tabpanel" aria-label={activeGroup.label}>
+              <SettingsGroup key={activeGroup.kind} className="model-kind-panel" title={activeGroup.label} ariaLabel={activeGroup.label} footer={footer}>
+                {activeGroup.models.map((model) => {
+                  const isDragging = draggingId === model.id
+                  const overPosition = dragOver?.id === model.id && draggingId !== model.id ? dragOver.position : null
+                  const rowClassName = [
+                    'model-row-sortable',
+                    canReorder ? 'is-sortable' : '',
+                    isDragging ? 'is-dragging' : '',
+                    overPosition === 'before' ? 'is-drag-over-before' : '',
+                    overPosition === 'after' ? 'is-drag-over-after' : ''
+                  ].filter(Boolean).join(' ')
+                  const rowContent = model.provider.startsWith('gateway:') ? (
+                    <GatewayModelRow model={model}
+                      state={gatewayTests[model.id] ?? { kind: 'idle' }} batchTesting={batchTesting}
+                      onTest={() => void testGateway(model.id)}
+                      onEdit={isChatModel(model) ? () => { setBatchSummary(null); setEditing(model.id) } : undefined}
+                      onDelete={() => void deleteGatewayModel(model)}>
+                      {mediaChoice(model)}
+                    </GatewayModelRow>
+                  ) : (
+                    <SettingsRow ariaLabel={`模型 ${model.displayName?.trim() || model.modelId}`} testing={gatewayTests[model.id]?.kind === 'testing'} label={<>
+                      <ModelRowLabel model={model} />
+                      {(() => {
+                        const result = gatewayTests[model.id]
+                        return result && 'message' in result ? <span role={result.kind === 'error' ? 'alert' : 'status'} className={`model-row__test-result model-row__test-result--${result.kind}`}>{result.kind === 'error' ? <ErrorText message={result.message} /> : result.message}</span> : null
+                      })()}
+                    </>} description={(() => {
+                      if (model.credentialStatus === 'unavailable') return `${model.baseUrl} · 密钥需更新`
+                      const slot = mediaDelegateSlotOf(model)
+                      const reason = slot ? mediaUnavailableReason(model, slot) : undefined
+                      if (isImageModel(model)) return [imageRouteLabel(model), model.baseUrl, reason].filter(Boolean).join(' · ')
+                      if (!isChatModel(model)) return [mediaRouteLabel(model), model.baseUrl, `key ${model.apiKey || '未设置'}`, reason].filter(Boolean).join(' · ')
+                      return `${model.baseUrl} · key ${model.apiKey || '未设置'}`
+                    })()}>
+                      {mediaChoice(model)}
+                      <button
+                        type="button"
+                        className="btn btn--sm model-row__action"
+                        disabled={busyId === model.id || model.credentialStatus === 'unavailable'}
+                        title={model.credentialStatus === 'unavailable'
+                          ? '密钥已无法读取，请先更新密钥再复制'
+                          : '复制为新模型：沿用已保存的密钥与请求头，可修改后再保存'}
+                        aria-label={`复制模型 ${model.displayName?.trim() || model.modelId}`}
+                        onClick={() => setCopying(model.id)}
+                      >
+                        <Icon name="content-copy" size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--sm model-row__action"
+                        disabled={busyId === model.id}
+                        title={model.credentialStatus === 'unavailable' ? '更新密钥' : '编辑模型'}
+                        aria-label={model.credentialStatus === 'unavailable' ? '更新密钥' : '编辑'}
+                        onClick={() => setEditing(model.id)}
+                      >
+                        <Icon name={model.credentialStatus === 'unavailable' ? 'lock-open' : 'pencil'} size={14} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--sm model-row__action"
+                        aria-label={`删除模型 ${model.modelId}`}
+                        title="删除该模型"
+                        disabled={busyId === model.id}
+                        onClick={() => {
+                          void confirmDialog({
+                            title: '删除模型',
+                            body: `确定删除模型「${model.modelId}」吗？此操作不可撤销。`,
+                            confirmText: '删除',
+                            danger: true
+                          }).then((confirmed) => {
+                            if (!confirmed) return
+                            void guard(model.id, () => removeModel(model.id))
+                          })
+                        }}
+                      >
+                        <Icon name="trash" size={14} />
+                      </button>
+                    </SettingsRow>
+                  )
+                  return (
+                    <div
+                      key={model.provider.startsWith('gateway:') ? `${engineSource}:${model.id}` : model.id}
+                      className={rowClassName}
+                      draggable={canReorder}
+                      onDragStart={(event) => {
+                        if (!canReorder) return
+                        const target = event.target as HTMLElement | null
+                        if (target?.closest('button, input, select, textarea, a')) {
+                          event.preventDefault()
+                          return
+                        }
+                        setDraggingId(model.id)
+                        event.dataTransfer.effectAllowed = 'move'
+                        event.dataTransfer.setData('text/plain', model.id)
+                      }}
+                      onDragOver={(event) => {
+                        if (!draggingId || draggingId === model.id) return
+                        event.preventDefault()
+                        event.dataTransfer.dropEffect = 'move'
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+                        if (dragOver?.id !== model.id || dragOver.position !== position) {
+                          setDragOver({ id: model.id, position })
+                        }
+                      }}
+                      onDrop={(event) => {
+                        if (!draggingId) return
+                        event.preventDefault()
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+                        dropModel(model.id, position)
+                      }}
+                      onDragEnd={clearDrag}
+                    >
+                      {canReorder ? (
+                        <span className="model-row__drag-handle" aria-hidden="true" title="拖拽调整顺序">
+                          <Icon name="grip-vertical" size={14} />
+                        </span>
+                      ) : null}
+                      <div className="model-row-sortable__content">{rowContent}</div>
+                    </div>
+                  )
+                })}
+              </SettingsGroup>
+            </div>
+          </div>
+        )
+      })() : null}
 
       <SettingsGroup title="按用途指派">
         <SettingsContent>

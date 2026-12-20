@@ -318,7 +318,8 @@ export function useOverlay(options: OverlayOptions) {
     if (options.panelRef.current) layer.panel = options.panelRef.current
   })
   useLayoutEffect(() => () => remove(id), [id])
-  return { id, zIndex: 200 + Math.max(0, ordered().findIndex(layer => layer.id === id)) * 2,
+  // 起始层级高于静态 CSS var(--z-overlay)(200) 及其内部滚动条(201)，避免静态模态框内打开的浮层被滚动条穿透覆盖。
+  return { id, zIndex: 220 + Math.max(0, ordered().findIndex(layer => layer.id === id)) * 2,
     isTop: isTopOverlay(id), owns: (target: Node | null) => ownsOverlayTarget(id, target),
     layerProps: { 'data-overlay-id': id } }
 }

@@ -1,4 +1,6 @@
 import { request } from './client'
+import { serializeChatAttachments } from './chat-send-request'
+import { isRemoteEngine } from './source'
 import type { ChatAttachment } from './useChat'
 
 export interface PendingSteer {
@@ -87,7 +89,7 @@ export async function sendSteer(input: {
         message: input.message,
         clientMessageId,
         ...(input.runId ? { expectedRunId: input.runId } : {}),
-        ...(input.attachments?.length ? { attachments: input.attachments } : {})
+        ...(input.attachments?.length ? { attachments: serializeChatAttachments(input.attachments, isRemoteEngine()) } : {})
       }
     })
 

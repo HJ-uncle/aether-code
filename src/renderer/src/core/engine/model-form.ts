@@ -166,7 +166,6 @@ export interface ModelFormState {
   vision: boolean | null
   thinking: boolean | null
   toolCalling: boolean | null
-  streamUsage: boolean | null
   /** 上下文窗口（K，1K = 1000 token）文本框原样内容，空串表示不覆盖 */
   contextWindow: string
   /** 单次最大输出（token 整数），空串表示不覆盖 */
@@ -260,7 +259,6 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
     vision: choice(model?.capabilityOverrides?.vision),
     thinking: choice(model?.capabilityOverrides?.thinking),
     toolCalling: choice(model?.capabilityOverrides?.toolCalling),
-    streamUsage: choice(model?.capabilityOverrides?.streamUsage),
     // The default applies only to new records; editing must preserve existing
     // overrides (including automatic inference) without silently replacing them.
     contextWindow: model
@@ -500,7 +498,7 @@ export function validateChatCapabilityForm(form: ModelFormState): void {
 
 export function buildChatCapabilityPatch(model: EngineModel, form: ModelFormState): CapabilityOverridePatch {
   const capabilities: CapabilityOverridePatch = {}
-  for (const key of ['vision', 'thinking', 'toolCalling', 'streamUsage'] as const) {
+  for (const key of ['vision', 'thinking', 'toolCalling'] as const) {
     if (form[key] !== choice(model.capabilityOverrides?.[key])) capabilities[key] = form[key]
   }
   const contextWindow = parseContextWindow(form.contextWindow)
@@ -572,7 +570,6 @@ export function newModelOverrides(form: ModelFormState): ModelCapabilities | und
   if (form.vision !== null) overrides.vision = form.vision
   if (form.thinking !== null) overrides.thinking = form.thinking
   if (form.toolCalling !== null) overrides.toolCalling = form.toolCalling
-  if (form.streamUsage !== null) overrides.streamUsage = form.streamUsage
   const contextWindow = parseContextWindow(form.contextWindow)
   if (contextWindow !== null) overrides.contextWindow = contextWindow
   const maxOutputTokens = parseMaxOutputTokens(form.maxOutputTokens)

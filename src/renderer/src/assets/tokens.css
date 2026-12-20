@@ -203,11 +203,14 @@
 
   /* 缩进参考线：竖线要极淡，它的作用是暗示层级而非划分表格。
      深色底加白，浅色底加黑，方向与 --bg-* 相反 —— 参考线是"线条"不是"面"。 */
-  --indent-guide: rgba(255, 255, 255, 0.1);
+  --indent-guide: rgba(255, 255, 255, 0.05);
 
   /* 描边：HIG 用极低对比的 hairline，避免「表格感」 */
   --border: rgba(255, 255, 255, 0.09);
   --border-strong: rgba(255, 255, 255, 0.16);
+  /* 主面板垂直分割线：比普通描边更淡，并带极轻的微亮高光，避免深色底上显得生硬。 */
+  --panel-seam: rgba(255, 255, 255, 0.035);
+  --panel-seam-glow: rgba(255, 255, 255, 0.02);
 
   /* 文字四级灰阶（macOS label 体系） */
   --fg: #e5e5e7;
@@ -422,10 +425,12 @@
   /* 浅色下失焦选区同样要"退一档"，退到 --bg-active 的量级 */
   --bg-selected-inactive: rgba(0, 0, 0, 0.055);
   --list-focus-outline: color-mix(in srgb, var(--accent) 85%, transparent);
-  --indent-guide: rgba(0, 0, 0, 0.12);
+  --indent-guide: rgba(0, 0, 0, 0.07);
 
   --border: rgba(0, 0, 0, 0.1);
   --border-strong: rgba(0, 0, 0, 0.18);
+  --panel-seam: rgba(0, 0, 0, 0.035);
+  --panel-seam-glow: rgba(255, 255, 255, 0.3);
 
   --fg: #2b2b2e;
   --fg-strong: #000000;

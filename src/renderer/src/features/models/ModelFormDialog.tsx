@@ -1275,23 +1275,6 @@ function ChatCapabilitiesGroup({
         </div>
       </SettingsRow>
       <SettingsRow
-        label="流式用量统计"
-        description="OpenAI 兼容接口默认请求流式 usage；已知不兼容或拒绝 stream_options 的代理会回退，也可手动关闭。"
-      >
-        <div role="group" aria-label="流式用量统计">
-          <Segmented
-            disabled={saving}
-            options={[
-              { value: 'default', label: '默认开启' },
-              { value: 'on', label: '开启' },
-              { value: 'off', label: '关闭' }
-            ]}
-            value={form.streamUsage === null ? 'default' : form.streamUsage ? 'on' : 'off'}
-            onChange={(value) => onPatch({ streamUsage: value === 'default' ? null : value === 'on' })}
-          />
-        </div>
-      </SettingsRow>
-      <SettingsRow
         label="上下文窗口"
         description="留空自动识别。1 K = 1000 token，最多三位小数；这是模型能处理的上下文范围，不是单次输出上限。"
       >

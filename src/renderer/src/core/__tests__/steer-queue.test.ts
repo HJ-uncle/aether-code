@@ -61,3 +61,38 @@ test('getPendingSteers keeps snapshot identity stable between mutations and retu
     unsubscribe()
   }
 })
+
+test('sendSteer serializes attachments using workspace path as name and filename as displayName', async () => {
+  requestMock.mockResolvedValue({ ok: true, code: 200, message: 'ok', data: null })
+
+  const result = await sendSteer({
+    sessionId: 'child-session-1',
+    runId: 'run-1',
+    message: '这里的数字可以去掉',
+    attachments: [{
+      path: '.ae/attachments/image-123.png',
+      name: 'image.png',
+      type: 'image/png',
+      size: 2048,
+      attachmentId: 'att-1',
+      referenceLabel: '图1'
+    }],
+    toolProfile: 'general'
+  })
+
+  expect(result.outcome).toBe('queued')
+  expect(requestMock).toHaveBeenCalledWith(expect.objectContaining({
+    method: 'POST',
+    path: '/sessions/child-session-1/steer',
+    body: expect.objectContaining({
+      attachments: [{
+        name: '.ae/attachments/image-123.png',
+        type: 'image/png',
+        displayName: 'image.png',
+        size: 2048,
+        attachmentId: 'att-1',
+        referenceLabel: '图1'
+      }]
+    })
+  }))
+})

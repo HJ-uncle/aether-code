@@ -167,7 +167,7 @@ select:where(:not(.monaco-editor *, .xterm *)):focus-visible {
 
 .overlay-scrollbar {
   position: fixed;
-  z-index: 60;
+  z-index: var(--z-scrollbar);
   opacity: 0;
   pointer-events: auto;
   cursor: default;
@@ -317,7 +317,7 @@ body .monaco-scrollable-element > .scrollbar.horizontal.active > .slider {
 
 .horizontal-scrollbar {
   position: fixed;
-  z-index: 60;
+  z-index: var(--z-scrollbar);
   height: 8px;
   cursor: default;
   touch-action: none;

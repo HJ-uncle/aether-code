@@ -1,4 +1,4 @@
-import type { SendOptions } from './useChat'
+import type { ChatAttachment, SendOptions } from './useChat'
 import { readMediaTurnOverrides } from '@shared/media-turn-overrides-contract'
 import { directMediaForChat } from '@shared/direct-media-contract'
 import { withOriginalDeliveryGuidance } from '@shared/delivery-fallback-contract'
@@ -14,6 +14,20 @@ export async function attachmentSha256(bytes: ArrayBuffer): Promise<string> {
 export class ChatRequestRejectedError extends Error {
   readonly requestRejected = true
   constructor(message: string) { super(message); this.name = 'ChatRequestRejectedError' }
+}
+
+export function serializeChatAttachments(
+  attachments: readonly ChatAttachment[],
+  remote: boolean
+): Array<Record<string, unknown>> {
+  return attachments.map(file => ({
+    ...(remote && file.remoteUploadId ? { remoteUploadId: file.remoteUploadId } : { name: file.path, type: file.type }),
+    displayName: file.name, size: file.size,
+    ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
+    ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
+    ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
+    ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {})
+  }))
 }
 
 /** Keep request serialization on the same boundary for direct and queued turns. */
@@ -33,14 +47,7 @@ export async function dispatchChatRequest(
   const mediaTurnOverrides = readMediaTurnOverrides(options.mediaTurnOverrides, options)
   if (options.directMedia) await requireDirectMedia(getEngineSource())
   const attachments = options.attachments ?? []
-  const serializedAttachments = attachments.map(file => ({
-    ...(remote && file.remoteUploadId ? { remoteUploadId: file.remoteUploadId } : { name: file.path, type: file.type }),
-    displayName: file.name, size: file.size,
-    ...(file.sourceImage ? { sourceImage: file.sourceImage } : {}),
-    ...(file.sourceAttachment ? { sourceAttachment: file.sourceAttachment } : {}),
-    ...(file.attachmentId ? { attachmentId: file.attachmentId } : {}),
-    ...(file.referenceLabel ? { referenceLabel: file.referenceLabel } : {})
-  }))
+  const serializedAttachments = serializeChatAttachments(attachments, remote)
   const body: Record<string, unknown> = options.directMedia ? {
     message: text,
     ...(options.sessionId ? { sessionId: options.sessionId } : {}),

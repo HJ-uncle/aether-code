@@ -31,6 +31,7 @@ export interface ModelStoreState {
 const emptyState: ModelStoreState = { models: [], removedGatewayModels: [], loading: false, error: null, loaded: false }
 const gatewayPrefix = 'gateway:'
 const removedGatewayModelsKey = (): string => sessionStorageKey('aether:removed-gateway-models')
+const modelOrderKey = (): string => sessionStorageKey('aether:model-order')
 let state = emptyState
 let catalog: EngineModel[] = []
 let catalogSource: number | null = null
@@ -53,16 +54,54 @@ function readRemovedGatewayIds(): Set<string> {
   } catch { return new Set() }
 }
 
+function readModelOrder(): string[] {
+  try {
+    const saved = window.localStorage.getItem(modelOrderKey())
+    const ids: unknown = JSON.parse(saved ?? '[]')
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
+  } catch { return [] }
+}
+
+function applyModelOrder(models: readonly EngineModel[], order: readonly string[]): EngineModel[] {
+  if (!order.length || models.length <= 1) return [...models]
+  const rank = new Map<string, number>()
+  order.forEach((id, index) => { if (!rank.has(id)) rank.set(id, index) })
+  return models
+    .map((model, index) => ({ model, index, pos: rank.get(model.id) }))
+    .sort((a, b) => {
+      if (a.pos !== undefined && b.pos !== undefined) return a.pos - b.pos
+      if (a.pos !== undefined) return -1
+      if (b.pos !== undefined) return 1
+      return a.index - b.index
+    })
+    .map(entry => entry.model)
+}
+
 function publishCatalog(patch: Partial<ModelStoreState> = {}, removed?: ReadonlySet<string>): void {
   if (!removed) {
     try { removed = readRemovedGatewayIds() }
     catch { removed = new Set(state.removedGatewayModels.map(model => model.id)) }
   }
-  const models: EngineModel[] = [], removedGatewayModels: EngineModel[] = []
+  const visible: EngineModel[] = [], removedGatewayModels: EngineModel[] = []
   for (const model of catalog) {
-    (isGatewayModel(model) && removed.has(model.id) ? removedGatewayModels : models).push(model)
+    (isGatewayModel(model) && removed.has(model.id) ? removedGatewayModels : visible).push(model)
   }
+  const models = applyModelOrder(visible, readModelOrder())
   setState({ ...patch, models, removedGatewayModels })
+}
+
+/** 按用户拖拽结果重排一组模型（通常是同一模型类型标签页内的模型），并持久化顺序。 */
+export function reorderModels(groupOrderedIds: readonly string[]): void {
+  if (groupOrderedIds.length <= 1) return
+  const groupSet = new Set(groupOrderedIds)
+  let cursor = 0
+  const nextOrder = state.models.map(model => (groupSet.has(model.id) ? groupOrderedIds[cursor++] : model.id))
+  try {
+    window.localStorage.setItem(modelOrderKey(), JSON.stringify(nextOrder))
+  } catch {
+    // 忽略存储受限，仍更新当前会话视图顺序
+  }
+  setState({ models: applyModelOrder(state.models, nextOrder) })
 }
 
 function updateRemovedGatewayIds(remove: readonly string[], restore: ReadonlySet<string>): { removed: number; restored: number } {

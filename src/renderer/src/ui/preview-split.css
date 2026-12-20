@@ -40,6 +40,9 @@
   display: var(--preview-split-bar-display);
   margin-inline: 0;
 }
+.preview-split__controls > .work-panel-divider::before {
+  display: none;
+}
 .preview-split__toggle {
   position: absolute;
   top: 50%;

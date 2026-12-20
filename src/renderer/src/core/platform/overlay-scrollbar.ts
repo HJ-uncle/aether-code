@@ -89,6 +89,22 @@ function createAxisOverlay(axis: Axis): {
   let hideTimer: ReturnType<typeof setTimeout> | undefined
   let drag: { id: number; startPos: number; startScroll: number } | undefined
 
+  const mutation = new MutationObserver(() => {
+    if (!active) return
+    if (!active.isConnected || active.closest('[hidden], [inert], [aria-hidden="true"]')) {
+      clear()
+    }
+  })
+
+  const observeActive = (target: HTMLElement): void => {
+    mutation.disconnect()
+    // 监听 DOM 卸载及祖先隐藏状态，避免弹窗/面板关闭后浮动滚动条残留。
+    mutation.observe(document.body, { childList: true, subtree: true })
+    for (let node: HTMLElement | null = target; node && node !== document.body; node = node.parentElement) {
+      mutation.observe(node, { attributes: true, attributeFilter: ['hidden', 'inert', 'aria-hidden'] })
+    }
+  }
+
   const getScroll = (): number => (active ? (isY ? active.scrollTop : active.scrollLeft) : 0)
   const setScroll = (value: number): void => {
     if (!active || !cachedGeo) return
@@ -116,6 +132,7 @@ function createAxisOverlay(axis: Axis): {
 
   const clear = (): void => {
     clearTimeout(hideTimer)
+    mutation.disconnect()
     hide()
     active = null
     barHovered = false
@@ -208,7 +225,7 @@ function createAxisOverlay(axis: Axis): {
     }
 
     bar.hidden = false
-    bar.style.zIndex = String(Math.max(60, maxZ + 1))
+    bar.style.zIndex = String(Math.max(20, maxZ + 1))
     if (isY) {
       bar.style.left = `${clipRight - HIT_SIZE}px`
       bar.style.top = `${clipTop}px`
@@ -261,6 +278,7 @@ function createAxisOverlay(axis: Axis): {
     if (changed) {
       active = target
       cachedGeo = null
+      observeActive(target)
       const host = target.closest<HTMLElement>('dialog:modal') ?? document.body
       if (bar.parentElement !== host) host.append(bar)
     }
