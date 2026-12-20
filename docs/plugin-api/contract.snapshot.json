@@ -170,7 +170,7 @@
   "sources": {
     "engine/src/api/http/plugin-capability-stream.ts": "87c804b11f19b31c0f6c4a19a120db611bca4452a8657877ecfd575ff50aa5d9",
     "engine/src/api/http/root-agent-events.ts": "974aeac388ac79bae095a455b54454e76854ad527525eeaf8288ec594fc35bce",
-    "engine/src/api/http/routes/chat.ts": "2ea84bb2e825553543302084c9a0f5be5bd4b1f8ccc19c89388ee8587dfc48bb",
+    "engine/src/api/http/routes/chat.ts": "f777a95d9017710aa863e2d4a6c1798d22af295c0afe279621ecf491799cf174",
     "engine/src/api/http/routes/plugins.ts": "4b1d7519d56e90e34bfd3bfba284eee6ecc40b547b6b15a9c937360a2466db69",
     "engine/src/api/http/routes/tools.ts": "5f010adfcbca5ebfe77e806e413b3135f67381437784bacfb80c42a65536dae9",
     "engine/src/api/http/server.ts": "20f5497449bdf1396db72bc6c895ab3c0b5043696c02726b6141613598689d47",
@@ -251,7 +251,7 @@
     "frontend/src/renderer/src/app/MenuBar.tsx": "284acb3d37810a087327de3c7f4c926a0886dcaee9fee447592a519aa777e2c1",
     "frontend/src/renderer/src/app/pages.tsx": "db1a7115d8ff1c69b3d669011845f5ca9dd05149024e537d78353f87e0fc3fdb",
     "frontend/src/renderer/src/app/StatusBar.tsx": "2c0d1a18df61d69a4b28e8655197abc789ee41ddc075dd32f5e2f47d026064d0",
-    "frontend/src/renderer/src/bootstrap.ts": "9c426a96243e3f76688826f78f8a8c5d2e28642abd4a1e1e82682a866b43b738",
+    "frontend/src/renderer/src/bootstrap.ts": "50f7a6a5f5d09e85d865e4787c58c65c3d925ba7fda1284ae2a0f5f9cbff0557",
     "frontend/src/renderer/src/core/engine/change-revert.ts": "df208361193435b5fdfab0c95dc063965460a28bdf603b8b73829ff5ca4f5cec",
     "frontend/src/renderer/src/core/engine/plugin-catalogue-sync.ts": "703e62123d395c446ded86e160deeac5473af6a5ba76033dc01f0c101f5ec420",
     "frontend/src/renderer/src/core/engine/plugin-development-permissions.ts": "2c74ff43b8707e50f2827f278993219294d880b54a74b00f08971172ea36a9d3",
@@ -512,5 +512,5 @@
     "scripts/serve.mjs": "e38c0a3107b45231f4f9a3b8bf46a64e0f9533069af55b7283ec8421e97df286",
     "template.html": "a8ca7cdd55810a97b1bdcd9e67bddf0907a200315820f84e002961a398f491e1"
   },
-  "reviewedAt": "2026-12-20T03:59:56.685Z"
+  "reviewedAt": "2026-12-20T04:29:46.539Z"
 }
