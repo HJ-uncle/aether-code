@@ -14,7 +14,8 @@
  * 排除规则来自调用方（渲染层把设置里的 files.exclude + search.exclude 合并后传来）：
  * 两条路径都必须过滤，否则搜索结果会随仓库是否为 git 而变。
  */
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import path, { join } from 'node:path'
 import type {
@@ -242,42 +243,64 @@ export async function previewReplaceWorkspace(
   return { files, total, truncated }
 }
 
+const execFileAsync = promisify(execFile)
+const GIT_TOPLEVEL_CACHE_TTL_MS = 30_000
+const GIT_TOPLEVEL_CACHE_MAX_ENTRIES = 64
+const gitToplevelCache = new Map<string, { isRepoRoot: boolean; expiresAt: number }>()
+
+function normalizeRootPath(value: string): string {
+  const resolved = path.resolve(value)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+async function isGitRepositoryRoot(
+  root: string,
+  git: string,
+  env: NodeJS.ProcessEnv
+): Promise<boolean> {
+  const cacheKey = normalizeRootPath(root)
+  const now = Date.now()
+  const cached = gitToplevelCache.get(cacheKey)
+  if (cached && cached.expiresAt > now) return cached.isRepoRoot
+
+  let isRepoRoot = false
+  try {
+    const { stdout } = await execFileAsync(git, ['rev-parse', '--show-toplevel'], {
+      cwd: root,
+      env,
+      windowsHide: true
+    })
+    isRepoRoot = normalizeRootPath(stdout.trim()) === cacheKey
+  } catch {
+    isRepoRoot = false
+  }
+
+  if (gitToplevelCache.size >= GIT_TOPLEVEL_CACHE_MAX_ENTRIES) {
+    const oldestKey = gitToplevelCache.keys().next().value
+    if (oldestKey !== undefined) gitToplevelCache.delete(oldestKey)
+  }
+  gitToplevelCache.set(cacheKey, { isRepoRoot, expiresAt: now + GIT_TOPLEVEL_CACHE_TTL_MS })
+  return isRepoRoot
+}
+
 /** git grep 输出 `相对路径:行号:文本`；仓库外/非仓库时进程失败走兜底 */
-function gitGrep(
+async function gitGrep(
   root: string,
   query: string,
   options: SearchOptions,
   excludes: FilesExclude
 ): Promise<SearchOutcome> {
+  // `git grep` walks up to a parent repository when `root` is merely a
+  // directory inside that repository. That would report strategy=git and
+  // search outside the user-selected workspace. Only use the git path when
+  // the selected root itself is the repository root; nested repositories
+  // still qualify because rev-parse returns that exact directory.
+  const git = resolveGitExecutable()
+  const env = gitProcessEnvironment()
+  if (!(await isGitRepositoryRoot(root, git, env))) {
+    throw new Error('selected search root is not a repository root')
+  }
   return new Promise((resolve, reject) => {
-    // `git grep` walks up to a parent repository when `root` is merely a
-    // directory inside that repository. That would report strategy=git and
-    // search outside the user-selected workspace. Only use the git path when
-    // the selected root itself is the repository root; nested repositories
-    // still qualify because rev-parse returns that exact directory.
-    const git = resolveGitExecutable()
-    const env = gitProcessEnvironment()
-    try {
-      const top = execFileSync(git, ['rev-parse', '--show-toplevel'], {
-        cwd: root,
-        env,
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'ignore']
-      })
-        .toString()
-        .trim()
-      const normalize = (value: string): string => {
-        const resolved = path.resolve(value)
-        return process.platform === 'win32' ? resolved.toLowerCase() : resolved
-      }
-      if (normalize(top) !== normalize(root)) {
-        reject(new Error('selected search root is not a repository root'))
-        return
-      }
-    } catch {
-      reject(new Error('selected search root is not a repository root'))
-      return
-    }
     // Git uses POSIX ERE for -E, whose escape vocabulary differs from
     // JavaScript (for example `\\d`, `\\w`, and `\\s` are treated as literal
     // letters instead of digit/word/space classes).  A silent semantic change

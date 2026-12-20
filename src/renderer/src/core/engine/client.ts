@@ -30,7 +30,7 @@ import type {
 } from '@shared/subagent'
 import { getExpectedEngine, getEngineSource } from './source'
 import { parseSubagentDiscoveryPage } from './subagent-discovery'
-import { withSubagentReadPermit } from './subagent-refresh'
+import { withSubagentReadPermit, type SubagentReadPriority } from './subagent-refresh'
 import { registerStreamOwner } from './stream-owner'
 import { parseSubagentResultPage } from './subagent-result'
 
@@ -189,7 +189,10 @@ function subagentSourceKey(connection = captureSubagentConnection()): string {
 }
 
 /** A capability miss on an older engine is different from an authentication or transport failure. */
-export function getSubagentCapabilities(connection = captureSubagentConnection()): Promise<SubagentCapabilities> {
+export function getSubagentCapabilities(
+  connection = captureSubagentConnection(),
+  priority: SubagentReadPriority = 'foreground'
+): Promise<SubagentCapabilities> {
   assertSubagentConnection(connection)
   const key = subagentSourceKey(connection)
   if (subagentCapabilities?.key === key) return subagentCapabilities.promise
@@ -199,7 +202,7 @@ export function getSubagentCapabilities(connection = captureSubagentConnection()
       assertSubagentConnection(connection)
       return request<unknown>({ method: 'GET', path: '/subagent/capabilities',
         expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile })
-    })
+    }, priority)
     assertSubagentConnection(connection)
     if (!response.ok) {
       if ([404, 40400, 501, 50100].includes(response.code)) return { protocol: 1, discovery: false }
@@ -241,18 +244,19 @@ export class SubagentDiscoveryError extends Error {
 }
 
 export async function listSubagentDiscovery(scope: { parentSessionId: string; rootSessionId?: string; parentConversationId?: string },
-  options: { mode: 'active' | 'changes'; cursor?: string; afterRevision?: number; limit?: number },
+  options: { mode: 'active' | 'changes'; cursor?: string; afterRevision?: number; limit?: number; priority?: SubagentReadPriority },
   connection = captureSubagentConnection()): Promise<SubagentDiscoveryPage> {
-  const limit = options.limit ?? 64
+  const { priority = 'foreground', ...queryOptions } = options
+  const limit = queryOptions.limit ?? 64
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw new Error('子代理发现分页预算无效')
   assertSubagentConnection(connection)
-  if (!(await getSubagentCapabilities(connection)).discovery) throw new Error('当前引擎不支持活跃子代理发现')
+  if (!(await getSubagentCapabilities(connection, priority)).discovery) throw new Error('当前引擎不支持活跃子代理发现')
   assertSubagentConnection(connection)
   const response = await withSubagentReadPermit(() => {
     assertSubagentConnection(connection)
-    return request<unknown>({ method: 'GET', path: '/subagent/discovery', query: { ...scope, ...options },
+    return request<unknown>({ method: 'GET', path: '/subagent/discovery', query: { ...scope, ...queryOptions },
       expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile, subagentProtocol: 2 })
-  })
+  }, priority)
   assertSubagentConnection(connection)
   if (!response.ok) {
     const recovery = record(response.data) ? response.data : undefined
@@ -300,19 +304,20 @@ export function parseSubagentRunsPage(value: unknown): SubagentRunsPage {
   return value as unknown as SubagentRunsPage
 }
 
-export async function listSubagentRuns(parentSessionId: string, options: SubagentPageOptions = {}): Promise<SubagentRunsPage> {
+export async function listSubagentRuns(parentSessionId: string, options: SubagentPageOptions & { priority?: SubagentReadPriority } = {}): Promise<SubagentRunsPage> {
+  const { priority = 'foreground', ...pageOptions } = options
   const connection = captureSubagentConnection()
-  const protocol = (await getSubagentCapabilities(connection)).protocol
+  const protocol = (await getSubagentCapabilities(connection, priority)).protocol
   assertSubagentConnection(connection)
-  if (protocol === 1 && (options.cursor !== undefined || options.limit !== undefined)) throw new Error('当前引擎不支持子代理分页协议')
+  if (protocol === 1 && (pageOptions.cursor !== undefined || pageOptions.limit !== undefined)) throw new Error('当前引擎不支持子代理分页协议')
   const page = parseSubagentRunsPage(await withSubagentReadPermit(() => {
     assertSubagentConnection(connection)
     return requestOrThrow<unknown>({
     ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}),
-    method: 'GET', path: '/subagent/runs', query: { parentSessionId, view: protocol === 2 ? 'summary' : 'legacy', ...options },
+    method: 'GET', path: '/subagent/runs', query: { parentSessionId, view: protocol === 2 ? 'summary' : 'legacy', ...pageOptions },
     expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile
   })
-  }))
+  }, priority))
   assertSubagentConnection(connection)
   if (page.schemaVersion !== protocol) throw new Error('子代理响应与协商协议不一致')
   return page
@@ -322,9 +327,9 @@ export const listSubagentRunsPage = listSubagentRuns
 
 /** One bounded immutable result page; never caches a complete child answer in the run store. */
 export async function getSubagentResultPage(run: SubagentRun, options: {
-  offset?: number; limitBytes?: number; connection?: SubagentConnection
+  offset?: number; limitBytes?: number; connection?: SubagentConnection; priority?: SubagentReadPriority
 } = {}): Promise<SubagentResultPage> {
-  const { connection = captureSubagentConnection(), offset = 0, limitBytes = 16 * 1024 } = options
+  const { connection = captureSubagentConnection(), offset = 0, limitBytes = 16 * 1024, priority = 'foreground' } = options
   if (!run.parentSessionId || !run.resultRef || !run.resultHash || !Number.isSafeInteger(run.resultBytes)
     || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limitBytes) || limitBytes < 4 || limitBytes > 65536)
     throw new Error('此记录未保存完整结果引用，或读取范围无效')
@@ -334,16 +339,16 @@ export async function getSubagentResultPage(run: SubagentRun, options: {
     return requestOrThrow<unknown>({ method: 'GET', path: `/subagent/runs/${encodeURIComponent(run.runId)}/result`,
       query: { parentSessionId: run.parentSessionId, offset, limitBytes },
       expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile })
-  })
+  }, priority)
   assertSubagentConnection(connection)
   return parseSubagentResultPage(data, { runId: run.runId, offset, limitBytes, resultRef: run.resultRef,
     resultHash: run.resultHash, totalBytes: run.resultBytes!, kind: run.resultKind })
 }
 
-export async function getSubagentRun(runId: string, options: SubagentScope & { atSeq?: number; connection?: SubagentConnection; verify?: () => void } = {}): Promise<SubagentRun> {
-  const { connection = captureSubagentConnection(), verify, ...query } = options
+export async function getSubagentRun(runId: string, options: SubagentScope & { atSeq?: number; connection?: SubagentConnection; verify?: () => void; priority?: SubagentReadPriority } = {}): Promise<SubagentRun> {
+  const { connection = captureSubagentConnection(), verify, priority = 'foreground', ...query } = options
   assertSubagentConnection(connection)
-  const protocol = (await getSubagentCapabilities(connection)).protocol
+  const protocol = (await getSubagentCapabilities(connection, priority)).protocol
   assertSubagentConnection(connection)
   verify?.()
   if (protocol === 1 && options.atSeq !== undefined) throw new Error('当前引擎不支持子代理准确水位协议')
@@ -353,7 +358,7 @@ export async function getSubagentRun(runId: string, options: SubagentScope & { a
     return requestOrThrow<unknown>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}),
     method: 'GET', path: `/subagent/runs/${encodeURIComponent(runId)}`, query: { view: protocol === 2 ? 'summary' : 'legacy', ...query },
     expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile })
-  })
+  }, priority)
   assertSubagentConnection(connection)
   if (!wireRun(run) || run.schemaVersion !== protocol || run.runId !== runId || (options.atSeq !== undefined && run.lastSeq !== options.atSeq)
     || (options.parentSessionId && run.parentSessionId !== options.parentSessionId)

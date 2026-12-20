@@ -38,10 +38,13 @@ export function wireGitStoreLiveSync(options: {
   eligible: () => boolean
   sessionId?: () => string | undefined
   profile: 'code' | 'general'
+  /** Optional startup yield so session-switch chat loads are not contended by an immediate Git scan. */
+  initialDelayMs?: number
   subscribe?: (wake: () => void) => () => void
 }): () => void {
   const { store } = options
   let disposed = false
+  let initialTimer: ReturnType<typeof setTimeout> | null = null
   const eligible = (): boolean => !disposed && document.visibilityState !== 'hidden' && options.eligible()
   const scheduler = createGitSyncScheduler({
     target: options.target,
@@ -62,6 +65,10 @@ export function wireGitStoreLiveSync(options: {
   })
   const wake = (): void => {
     if (disposed) return
+    if (initialTimer !== null) {
+      clearTimeout(initialTimer)
+      initialTimer = null
+    }
     if (eligible()) store.startGitAutoFetch()
     else store.stopGitAutoFetch()
     scheduler.wake()
@@ -81,10 +88,24 @@ export function wireGitStoreLiveSync(options: {
   })
   document.addEventListener('visibilitychange', wake)
   window.addEventListener('focus', wake)
-  // This also coalesces React's development mount replay before issuing reads.
-  wake()
+  // Yield briefly on session switches when requested so chat snapshot/status
+  // requests run first; rapid session switches cancel the pending timer cleanly.
+  const delay = options.initialDelayMs ?? 0
+  if (delay > 0) {
+    initialTimer = setTimeout(() => {
+      initialTimer = null
+      wake()
+    }, delay)
+  } else {
+    // This also coalesces React's development mount replay before issuing reads.
+    wake()
+  }
   return () => {
     disposed = true
+    if (initialTimer !== null) {
+      clearTimeout(initialTimer)
+      initialTimer = null
+    }
     scheduler.dispose()
     unsubscribe?.()
     disposeStream()

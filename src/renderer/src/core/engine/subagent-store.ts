@@ -5,7 +5,7 @@ import type { SubagentRun, SubagentRunsPage, SubagentDiscoveryRef } from '@share
 import { cancelSubagentRun, getSubagentRun, listSubagentRuns, captureSubagentConnection,
   assertSubagentConnection, getSubagentCapabilities, listSubagentDiscovery, SubagentDiscoveryError,
   type SubagentConnection } from './client'
-import { executeSubagentRefreshBatch, subagentRefreshBatch, executeSubagentObservationCycle } from './subagent-refresh'
+import { executeSubagentRefreshBatch, subagentRefreshBatch, executeSubagentObservationCycle, type SubagentReadPriority } from './subagent-refresh'
 import { createSubagentDiscovery, reduceSubagentDiscovery, subagentDiscoveryRead, subagentDiscoveryBytes,
   restartSubagentDiscovery, acknowledgeSubagentDiscoveryRef, sameSubagentDiscoveryIdentity,
   type SubagentDiscoveryState } from './subagent-discovery'
@@ -315,7 +315,7 @@ export function forgetSubagentSession(parentSessionId: string): void {
   for (const listener of metaListeners) listener()
 }
 
-async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'more', restart = false): Promise<void> {
+async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'more', restart = false, priority: SubagentReadPriority = 'foreground'): Promise<void> {
   const source = getEngineSource()
   const generation = cacheGeneration
   const lifecycleVersion = discoveryVersions.get(parentSessionId)
@@ -323,12 +323,12 @@ async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'mo
   if (pending) {
     if (restart && !pending.restart) {
       await pending.promise.catch(() => {})
-      if (source === getEngineSource() && generation === cacheGeneration) return readSubagentDirectory(parentSessionId, 'head', true)
+      if (source === getEngineSource() && generation === cacheGeneration) return readSubagentDirectory(parentSessionId, 'head', true, priority)
       return
     }
     if (kind === 'more' && pending.kind === 'head') {
       await pending.promise
-      if (source === getEngineSource() && generation === cacheGeneration) return readSubagentDirectory(parentSessionId, kind)
+      if (source === getEngineSource() && generation === cacheGeneration) return readSubagentDirectory(parentSessionId, kind, false, priority)
       return
     }
     return pending.promise
@@ -338,7 +338,7 @@ async function readSubagentDirectory(parentSessionId: string, kind: 'head' | 'mo
   if (kind === 'more' && !inputCursor) return
   const before = new Map(getSubagentRuns(parentSessionId).map((run) => [run.runId, run]))
   const request = (async () => {
-    const result = await listSubagentRuns(parentSessionId, inputCursor ? { cursor: inputCursor } : {})
+    const result = await listSubagentRuns(parentSessionId, { ...(inputCursor ? { cursor: inputCursor } : {}), priority })
     if (source !== getEngineSource() || generation !== cacheGeneration) return
     if (lifecycleVersion !== discoveryVersions.get(parentSessionId))
       throw new Error('子代理生命周期已更新，请重试目录页')
@@ -472,18 +472,18 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
   const work = (async (): Promise<void> => {
     // Always reserve one slot for negotiation, even when the source cache is
     // warm. A cold capability GET is an actual request in the eight budget.
-    const capabilities = await getSubagentCapabilities(connection)
+    const capabilities = await getSubagentCapabilities(connection, 'background')
     if (!current()) return
     if (!capabilities.discovery) {
       publishDiscovery(parentSessionId, { supported: false, loading: false, stale: false })
       let failure: unknown, failed = false
-      try { await readSubagentDirectory(parentSessionId, 'head') }
+      try { await readSubagentDirectory(parentSessionId, 'head', false, 'background') }
       catch (cause) { failed = true; failure = cause }
       if (!current()) return
       const batch = subagentRefreshBatch(getSubagentRuns(parentSessionId), options.selectedRunId,
         activeRefresh.get(parentSessionId)?.afterRunId, 6)
       activeRefresh.set(parentSessionId, { afterRunId: batch.afterRunId, nextAt: Date.now() + 4500 })
-      try { await executeSubagentRefreshBatch(batch.ids, id => refreshSubagentRun(id), current) }
+      try { await executeSubagentRefreshBatch(batch.ids, id => refreshSubagentRun(id, undefined, 'background'), current) }
       catch (cause) { if (!failed) { failed = true; failure = cause } }
       if (failed) throw failure
       return
@@ -517,7 +517,7 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
             pendingAnchors.set(parentSessionId, job.runId)
             while (pendingAnchors.size > 32) pendingAnchors.delete(pendingAnchors.keys().next().value!)
           }
-          await refreshSubagentRun(job.runId)
+          await refreshSubagentRun(job.runId, undefined, 'background')
           return
         }
         const entry = discovery.get(parentSessionId)
@@ -526,7 +526,7 @@ export async function refreshSubagentRuns(parentSessionId: string, options: { se
         const input = subagentDiscoveryRead(before, job.mode)
         try {
           const page = await listSubagentDiscovery({ parentSessionId }, { mode: input.mode, cursor: input.cursor,
-            afterRevision: input.afterRevision, limit: 64 }, connection)
+            afterRevision: input.afterRevision, limit: 64, priority: 'background' }, connection)
           if (!current()) return
           const latest = discovery.get(parentSessionId)?.state
           if (!latest) return
@@ -620,14 +620,14 @@ export async function refreshKnownActiveSubagents(parentSessionId: string, selec
   activeRefresh.delete(parentSessionId)
   activeRefresh.set(parentSessionId, { afterRunId: batch.afterRunId, nextAt: Date.now() + 4500 })
   while (activeRefresh.size > 32) activeRefresh.delete(activeRefresh.keys().next().value!)
-  const request = executeSubagentRefreshBatch(batch.ids, refreshSubagentRun,
+  const request = executeSubagentRefreshBatch(batch.ids, id => refreshSubagentRun(id, undefined, 'background'),
     () => source === getEngineSource() && generation === cacheGeneration)
   activeRequests.set(parentSessionId, request)
   try { await request }
   finally { if (activeRequests.get(parentSessionId) === request) activeRequests.delete(parentSessionId) }
 }
 
-export async function refreshSubagentRun(runId: string, expectedScope?: SubagentRunObservationScope): Promise<void> {
+export async function refreshSubagentRun(runId: string, expectedScope?: SubagentRunObservationScope, priority: SubagentReadPriority = 'foreground'): Promise<void> {
   const cached = runs.get(runId)
   const found = [...discovery.values()].find(entry => entry.state?.refs.has(runId))
   const discoveredRef = found?.state?.refs.get(runId)?.ref
@@ -648,7 +648,7 @@ export async function refreshSubagentRun(runId: string, expectedScope?: Subagent
   const request = (async (): Promise<void> => {
     const run = await getSubagentRun(runId, { parentSessionId: scope.identity.parentSessionId,
       rootSessionId: scope.identity.rootSessionId, parentConversationId: scope.identity.parentConversationId,
-      connection: scope.connection, verify: () => assertRunScope(scope, true) })
+      connection: scope.connection, verify: () => assertRunScope(scope, true), priority })
     if (source === getEngineSource() && generation === cacheGeneration) {
       assertRunScope(scope, true)
       const latest = discovery.get(scope.identity.parentSessionId)?.state

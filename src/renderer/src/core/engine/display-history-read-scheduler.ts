@@ -50,6 +50,7 @@ export class DisplayHistoryReadScheduler {
     this.recovery?.resolve(false)
     this.recovery = null
     this.epoch++
+    this.tail = Promise.resolve()
     this.foregroundToken++
     this.background?.resolve(false)
     this.background = null

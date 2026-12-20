@@ -1381,7 +1381,7 @@ export function ApplicationView({ renderSettings }: {
                 <>
                   <SessionDivider ratio={view.ratio} setRatio={setRatio} />
                   <Workspace
-                    key={`${getEngineSource()}:${task.id}`}
+                    key={getEngineSource()}
                     motionProps={workspaceMotion.motionProps}
                     controller={controller}
                     subagentCounts={subagentCounts}

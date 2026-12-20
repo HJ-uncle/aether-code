@@ -391,6 +391,10 @@ function WorkspaceHomePane({ controller, subagentCounts, active, tabs, activitie
   openTab: (tab: WorkspaceTab) => void
 }): JSX.Element {
   const [address, setAddress] = useState('')
+  const sessionId = controller.activeTask?.id
+  useEffect(() => {
+    setAddress('')
+  }, [sessionId])
   const canvasSummary = useSessionCanvasSummary()
   const destinations = tabs.filter(([id]) => id !== 'home' && id !== 'browser')
   const workspaceDestinations = destinations.filter(([id]) => {
@@ -531,8 +535,9 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   const messagesRef = useRef(controller.messages)
   messagesRef.current = controller.messages
   const getCanvasMessages = useCallback(() => messagesRef.current, [])
-  const canvasDetailsRef = useRef({ version: 0, length: -1, tools, streaming: false, historyReady: false })
+  const canvasDetailsRef = useRef({ version: 0, sessionId: controller.activeTask?.id, length: -1, tools, streaming: false, historyReady: false })
   if (
+    canvasDetailsRef.current.sessionId !== controller.activeTask?.id ||
     canvasDetailsRef.current.length !== controller.messages.length ||
     canvasDetailsRef.current.tools !== tools ||
     canvasDetailsRef.current.streaming !== controller.streaming ||
@@ -540,6 +545,7 @@ const WorkspacePane = memo(function WorkspacePane({ id, hidden, active, controll
   ) {
     canvasDetailsRef.current = {
       version: canvasDetailsRef.current.version + 1,
+      sessionId: controller.activeTask?.id,
       length: controller.messages.length,
       tools,
       streaming: controller.streaming,

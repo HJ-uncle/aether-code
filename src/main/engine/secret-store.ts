@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
-import { dirname, join } from 'node:path'
+import { execFile } from 'node:child_process'
+import { dirname, join, resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
+import { promisify } from 'node:util'
 
 export interface SecretEncryption {
   isEncryptionAvailable(): boolean
@@ -19,41 +20,62 @@ function encryptionAvailable(storage: SecretEncryption): boolean {
   }
 }
 
-let windowsOwnerSid: string | null | undefined
+const execFileAsync = promisify(execFile)
+let windowsOwnerSidPromise: Promise<string | null> | undefined
+const hardenedWindowsPaths = new Set<string>()
+const pendingWindowsHardening = new Map<string, Promise<void>>()
+
+function normalizeWindowsAclPath(file: string): string {
+  return resolve(file).toLowerCase()
+}
+
+function resolveWindowsOwnerSid(system32: string): Promise<string | null> {
+  if (!windowsOwnerSidPromise) {
+    windowsOwnerSidPromise = execFileAsync(
+      join(system32, 'whoami.exe'),
+      ['/user', '/fo', 'csv', '/nh'],
+      { encoding: 'utf8', windowsHide: true }
+    )
+      .then(({ stdout }) => stdout.match(/S-\d-(?:\d+-?)+/i)?.[0] ?? null)
+      .catch(() => null)
+  }
+  return windowsOwnerSidPromise
+}
 
 /**
- * POSIX mode bits do not restrict ACLs on NTFS.  Use the current user's SID
+ * POSIX mode bits do not restrict ACLs on NTFS. Use the current user's SID
  * and icacls on Windows so a secret file cannot inherit a broad profile ACL.
- * The result is cached for this process; failure is fail-closed rather than
- * silently claiming that mode 600 provided protection.
+ * Runs asynchronously without blocking the main process event loop, and avoids
+ * re-spawning icacls on repeated reads of an already-hardened path.
  */
-function hardenWindowsAcl(file: string): void {
+function scheduleWindowsAclHardening(file: string, force: boolean): void {
   if (process.platform !== 'win32') return
+  const key = normalizeWindowsAclPath(file)
+  if (!force && (hardenedWindowsPaths.has(key) || pendingWindowsHardening.has(key))) return
   const system32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32')
-  if (windowsOwnerSid === undefined) {
-    try {
-      const output = execFileSync(join(system32, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {
-        encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']
-      })
-      windowsOwnerSid = output.match(/S-\d-(?:\d+-?)+/i)?.[0] ?? null
-    } catch {
-      windowsOwnerSid = null
-    }
-  }
-  if (!windowsOwnerSid) throw new Error('无法确定当前 Windows 用户 SID，拒绝保存引擎密钥')
-  try {
-    execFileSync(join(system32, 'icacls.exe'), [
-      file,
-      '/inheritance:r',
-      // Remove common broad explicit grants as well as inherited grants.
-      '/remove:g', '*S-1-1-0', '*S-1-5-32-545', '*S-1-5-11', '*S-1-5-4',
-      '/grant:r', `*${windowsOwnerSid}:F`
-    ], {
-      encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'ignore', 'ignore']
+  const task = (async () => {
+    const sid = await resolveWindowsOwnerSid(system32)
+    if (!sid) return
+    await execFileAsync(
+      join(system32, 'icacls.exe'),
+      [
+        file,
+        '/inheritance:r',
+        // Remove common broad explicit grants as well as inherited grants.
+        '/remove:g', '*S-1-1-0', '*S-1-5-32-545', '*S-1-5-11', '*S-1-5-4',
+        '/grant:r', `*${sid}:F`
+      ],
+      { encoding: 'utf8', windowsHide: true }
+    )
+    hardenedWindowsPaths.add(key)
+  })()
+    .catch(() => {
+      // Background ACL hardening must not trigger an unhandled rejection.
     })
-  } catch {
-    throw new Error('无法加固 Windows 引擎密钥文件权限，拒绝继续')
-  }
+    .finally(() => {
+      if (pendingWindowsHardening.get(key) === task) pendingWindowsHardening.delete(key)
+    })
+  pendingWindowsHardening.set(key, task)
 }
 
 function writeSecretFile(file: string, content: string, replace: boolean): void {
@@ -83,7 +105,7 @@ function writeSecretFile(file: string, content: string, replace: boolean): void 
     // explicit owner ACL is installed below; mode 600 is retained for
     // cross-platform callers and tools that inspect the metadata.
     try { chmodSync(file, 0o600) } catch { /* ACLs are managed by the OS on Windows. */ }
-    hardenWindowsAcl(file)
+    scheduleWindowsAclHardening(file, true)
   } finally {
     rmSync(temporary, { force: true })
     if (movedOriginal && !preserveBackup) rmSync(backup, { force: true })
@@ -98,9 +120,9 @@ export function loadOrCreateEncryptionKey(
   const source = existsSync(file) ? file : existsSync(legacyFile) ? legacyFile : null
   if (source) {
     try {
-      // Harden before parsing a legacy plaintext file as well. The migration
-      // below removes its cleartext bytes, but must not expose them meanwhile.
-      hardenWindowsAcl(source)
+      // Harden asynchronously on first read in this process without blocking
+      // the main process event loop on repeated reads.
+      scheduleWindowsAclHardening(source, false)
       const content = readFileSync(source, 'utf-8')
       const parsed = JSON.parse(content) as { encrypted?: unknown; encryptionKey?: unknown }
       if (typeof parsed.encrypted !== 'boolean' || typeof parsed.encryptionKey !== 'string') {

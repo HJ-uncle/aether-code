@@ -144,7 +144,8 @@ function SessionGitStatusBarWidget({
       cwd: () => cwd || null,
       eligible: () => Boolean(cwd && isEngineReady()),
       sessionId: () => sessionId,
-      profile: 'general'
+      profile: 'general',
+      initialDelayMs: 400
     })
   }, [store, source, sessionId, cwd, repositoryPath])
 

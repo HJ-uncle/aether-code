@@ -3,22 +3,61 @@ import { isSubagentActive } from './subagent-state'
 
 export const SUBAGENT_REFRESH_MAX_REQUESTS = 8
 export const SUBAGENT_REFRESH_MAX_CONCURRENCY = 2
+export const SUBAGENT_REFRESH_MAX_BACKGROUND_CONCURRENCY = 1
 export const SUBAGENT_REFRESH_MAX_QUEUE = 256
 export const SUBAGENT_REFRESH_MAX_QUEUE_BYTES = 256 * 1024
 
-let observationInFlight = 0
-const observationWaiters: Array<() => void> = []
+export type SubagentReadPriority = 'foreground' | 'background'
+
+let foregroundInFlight = 0
+let backgroundInFlight = 0
+const foregroundWaiters: Array<() => void> = []
+const backgroundWaiters: Array<() => void> = []
+
+function canAcquireSubagentPermit(priority: SubagentReadPriority): boolean {
+  if (foregroundInFlight + backgroundInFlight >= SUBAGENT_REFRESH_MAX_CONCURRENCY) return false
+  if (priority === 'foreground') return true
+  return backgroundInFlight < SUBAGENT_REFRESH_MAX_BACKGROUND_CONCURRENCY && foregroundWaiters.length === 0
+}
+
+function dispatchSubagentWaiters(): void {
+  while (foregroundWaiters.length > 0 && foregroundInFlight + backgroundInFlight < SUBAGENT_REFRESH_MAX_CONCURRENCY) {
+    const next = foregroundWaiters.shift()!
+    foregroundInFlight++
+    next()
+  }
+  while (
+    foregroundWaiters.length === 0 &&
+    backgroundWaiters.length > 0 &&
+    backgroundInFlight < SUBAGENT_REFRESH_MAX_BACKGROUND_CONCURRENCY &&
+    foregroundInFlight + backgroundInFlight < SUBAGENT_REFRESH_MAX_CONCURRENCY
+  ) {
+    const next = backgroundWaiters.shift()!
+    backgroundInFlight++
+    next()
+  }
+}
+
 /** Permits belong to the real bridge promise, including across source changes. */
-export async function withSubagentReadPermit<T>(read: () => Promise<T>): Promise<T> {
-  if (observationInFlight >= SUBAGENT_REFRESH_MAX_CONCURRENCY) {
-    if (observationWaiters.length >= 32) throw new Error('子代理观察队列已满，请稍后重试')
-    await new Promise<void>(resolve => observationWaiters.push(resolve))
-  } else observationInFlight++
+export async function withSubagentReadPermit<T>(
+  read: () => Promise<T>,
+  priority: SubagentReadPriority = 'foreground'
+): Promise<T> {
+  if (canAcquireSubagentPermit(priority)) {
+    if (priority === 'foreground') foregroundInFlight++
+    else backgroundInFlight++
+  } else {
+    if (foregroundWaiters.length + backgroundWaiters.length >= 32) {
+      throw new Error('子代理观察队列已满，请稍后重试')
+    }
+    const queue = priority === 'foreground' ? foregroundWaiters : backgroundWaiters
+    await new Promise<void>(resolve => queue.push(resolve))
+  }
   try { return await read() }
   finally {
-    const next = observationWaiters.shift()
-    if (next) next()
-    else observationInFlight--
+    if (priority === 'foreground') foregroundInFlight--
+    else backgroundInFlight--
+    dispatchSubagentWaiters()
   }
 }
 

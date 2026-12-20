@@ -120,6 +120,7 @@ function TaskGitPanel({
       cwd: () => selectedCwd,
       profile: 'general',
       sessionId: () => sessionId,
+      initialDelayMs: 250,
       eligible: () => active && source === getEngineSource() && isEngineReady(),
       subscribe: wake => {
         
