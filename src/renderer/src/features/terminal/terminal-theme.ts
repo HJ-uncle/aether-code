@@ -65,6 +65,9 @@ export function buildTerminalTheme(): ITheme {
     // 光标是实心块时压在光标下的文字颜色：用画布色保证"镂空"观感
     cursorAccent: surface,
     selectionBackground: withAlpha(accent, light ? '40' : '59'),
+    scrollbarSliderBackground: cssVar('--scrollbar-thumb'),
+    scrollbarSliderHoverBackground: cssVar('--scrollbar-thumb-hover'),
+    scrollbarSliderActiveBackground: cssVar('--scrollbar-thumb-hover'),
     ...(light ? ANSI_LIGHT : ANSI_DARK)
   }
 }

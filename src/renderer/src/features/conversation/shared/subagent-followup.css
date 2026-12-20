@@ -12,7 +12,7 @@
 .subagent-receipt-history summary > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .subagent-receipt-history summary > time { flex: 0 0 auto; font-size: 11px; }
 .subagent-receipt-history p { margin: 4px 0; overflow-wrap: anywhere; }
-.subagent-receipt-history__list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.subagent-receipt-history__list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; }
 .subagent-receipt-history__list > article { padding-block: 6px; border-top: 1px solid var(--border); }
 .subagent-receipt-history__scope { color: var(--fg-muted); font-size: 11px; }
 .subagent-receipt-history pre { margin: 8px 0; padding: 8px 10px; border-radius: var(--radius); background: var(--bg-input); color: var(--fg); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }

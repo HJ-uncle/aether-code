@@ -135,19 +135,6 @@
   overscroll-behavior: contain;
 }
 
-.history-view__list::-webkit-scrollbar,
-.search-view__results::-webkit-scrollbar,
-.problems-view__list::-webkit-scrollbar,
-.git-panel__scroll::-webkit-scrollbar,
-.explorer__body::-webkit-scrollbar,
-.output__lines::-webkit-scrollbar,
-.browser-surface::-webkit-scrollbar,
-.browser-inspector::-webkit-scrollbar,
-.settings-view::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
-
 /* 账户页在设置正文中复用同一张卡片节奏，不让摘要和设置组互相抢层级。 */
 .account-settings {
   container-type: inline-size;

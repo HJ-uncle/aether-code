@@ -2855,7 +2855,6 @@
   overflow-y: auto;
   scrollbar-width: auto;
 }
-.logline__detail .md .md-code pre::-webkit-scrollbar { width: 6px; height: 6px; }
 
 /* highlight.js 配色（基于 tokens 语义色，深浅主题通用） */
 :is(.md-code, .diff-row__text, .text-preview) .hljs-keyword,

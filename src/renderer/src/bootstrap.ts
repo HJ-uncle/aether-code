@@ -6,6 +6,7 @@
 import { registerContributions } from './app/register-builtins'
 import { installKeybindingDispatcher } from './core/platform/keybindings'
 import { installHorizontalWheelScrolling } from './core/platform/horizontal-scroll'
+import { installOverlayScrollbars } from './core/platform/overlay-scrollbar'
 import { wireBrowserConnection } from './core/browser/connection'
 import { wireBrowserPresentation } from './core/browser/presentation'
 import { startExtensionHost } from './features/extensions'
@@ -46,6 +47,7 @@ export function bootstrapRenderer(): () => void {
   const disposeContributions = registerContributions()
   const disposeKeybindings = installKeybindingDispatcher()
   const disposeHorizontalScrolling = installHorizontalWheelScrolling()
+  const disposeOverlayScrollbars = installOverlayScrollbars()
 
   const disposeBrowserConnection = wireBrowserConnection()
   const disposeExtensions = startExtensionHost()
@@ -56,6 +58,7 @@ export function bootstrapRenderer(): () => void {
     disposeContributions()
     disposeKeybindings()
     disposeHorizontalScrolling()
+    disposeOverlayScrollbars()
     disposeBrowserConnection()
     disposeExtensions()
   }

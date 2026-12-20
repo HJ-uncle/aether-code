@@ -727,7 +727,7 @@
   .work-agent-manager__template { align-items: stretch; flex-direction: column; gap: 8px; }
   .work-agent-manager__template-select { flex-basis: auto; width: 100%; }
   .work-agent-manager__tool-browser { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .work-agent-manager__tool-categories { flex-direction: row; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--border); scrollbar-width: thin; }
+  .work-agent-manager__tool-categories { flex-direction: row; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--border); }
   .work-agent-manager__tool-category { flex: 0 0 auto; }
   .work-agent-manager__tool-category-button { gap: 8px; }
   .work-agent-manager__tool-panel-heading { padding: 12px 16px 8px; }

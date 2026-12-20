@@ -154,45 +154,116 @@ select:where(:not(.monaco-editor *, .xterm *)):focus-visible {
 /* ==================== 滚动条 ==================== */
 
 /*
- * Electron 统一使用 WebKit 滚动条。业务层的 scrollbar-width: thin 会让
- * Chromium 改回系统绘制（带箭头），因此只有需要隐藏时才使用 none。
- * 6px 轨道内保留 4px 滑块，悬停或键盘操作时提亮，不改变内容宽度。
+ * 全站滚动条统一为 0 占位悬浮机制：
+ * - 普通 DOM 容器隐藏原生 ::-webkit-scrollbar（width/height: 0），由 overlay-scrollbar.ts
+ *   在容器边缘挂载固定定位悬浮条，彻底不占布局宽度。
+ * - 默认隐藏，划过区域或滚动时显示 4px 圆角细条，悬停/拖拽滚动条时平滑放大至 8px 并提亮。
  */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-button {
-  display: none;
   width: 0;
   height: 0;
+  display: none;
 }
 
-::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--scrollbar-thumb) 55%, transparent);
-  border: 1px solid transparent;
-  background-clip: content-box;
+.overlay-scrollbar {
+  position: fixed;
+  z-index: var(--z-scrollbar);
+  opacity: 0;
+  pointer-events: auto;
+  cursor: default;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  transition: opacity 180ms ease;
+}
+
+.overlay-scrollbar[hidden] {
+  display: none;
+}
+
+.overlay-scrollbar.is-visible,
+.overlay-scrollbar:hover,
+.overlay-scrollbar.is-dragging {
+  opacity: 1;
+}
+
+.overlay-scrollbar__thumb {
+  position: absolute;
+}
+
+.overlay-scrollbar--y .overlay-scrollbar__thumb {
+  inset: 0 0 auto 0;
+  width: 100%;
+}
+
+.overlay-scrollbar--x .overlay-scrollbar__thumb {
+  inset: 0 auto 0 0;
+  height: 100%;
+}
+
+.overlay-scrollbar__thumb::after {
+  content: '';
+  position: absolute;
   border-radius: var(--radius-pill);
-}
-
-*:hover::-webkit-scrollbar-thumb,
-*:focus-within::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb);
-  background-clip: content-box;
+  transition: width 140ms ease, height 140ms ease, background-color 140ms ease;
 }
 
-::-webkit-scrollbar-thumb:hover {
+.overlay-scrollbar--y .overlay-scrollbar__thumb::after {
+  top: 2px;
+  bottom: 2px;
+  right: 2px;
+  width: 4px;
+}
+
+.overlay-scrollbar--x .overlay-scrollbar__thumb::after {
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  height: 4px;
+}
+
+.overlay-scrollbar--y:hover .overlay-scrollbar__thumb::after,
+.overlay-scrollbar--y.is-dragging .overlay-scrollbar__thumb::after {
+  width: 8px;
   background: var(--scrollbar-thumb-hover);
-  background-clip: content-box;
 }
 
-::-webkit-scrollbar-corner {
-  background: transparent;
+.overlay-scrollbar--x:hover .overlay-scrollbar__thumb::after,
+.overlay-scrollbar--x.is-dragging .overlay-scrollbar__thumb::after {
+  height: 8px;
+  background: var(--scrollbar-thumb-hover);
+}
+
+/* xterm 6 与 Monaco 使用 VS Code 同源的 .scrollbar > .slider 自绘轨道：
+ * 默认隐藏但保留完整命中热区；划过区域、滚动或悬停轨道时显示，悬停/拖拽滑块时视觉放大。 */
+.xterm .xterm-scrollable-element > .scrollbar {
+  opacity: 0;
+  pointer-events: auto;
+  transition: opacity 180ms ease;
+}
+
+.xterm:hover .xterm-scrollable-element > .scrollbar,
+.xterm.terminal-scrolling .xterm-scrollable-element > .scrollbar,
+.xterm .xterm-scrollable-element > .scrollbar:hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar > .slider,
+.monaco-scrollable-element > .scrollbar > .slider {
+  box-sizing: border-box;
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background-clip: padding-box;
+  transition: border-width 140ms ease, background-color 140ms ease;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar:hover > .slider,
+.xterm .xterm-scrollable-element > .scrollbar.active > .slider,
+.monaco-scrollable-element > .scrollbar:hover > .slider,
+.monaco-scrollable-element > .scrollbar.active > .slider {
+  border-width: 1px;
 }
 
 /* 单轴区域从首帧就不预留滚动条空间，浮动轨道由 horizontal-scrollbar.ts 管理。 */
@@ -246,7 +317,11 @@ select:where(:not(.monaco-editor *, .xterm *)):focus-visible {
   height: 2px;
   border-radius: var(--radius-pill);
   background: var(--scrollbar-thumb);
+  transition: height 140ms ease, background-color 140ms ease;
 }
 .horizontal-scrollbar:hover .horizontal-scrollbar__thumb::after,
 .horizontal-scrollbar:focus-visible .horizontal-scrollbar__thumb::after,
-.horizontal-scrollbar.is-dragging .horizontal-scrollbar__thumb::after { background: var(--scrollbar-thumb-hover); }
+.horizontal-scrollbar.is-dragging .horizontal-scrollbar__thumb::after {
+  height: 5px;
+  background: var(--scrollbar-thumb-hover);
+}

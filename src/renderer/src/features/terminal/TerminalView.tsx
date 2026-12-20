@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type JSX, type MouseEvent, type KeyboardEvent } from 'react'
 import '@xterm/xterm/css/xterm.css'
+import { createTerminalScrollbarAddon } from './terminal-scrollbar'
 import {
   getWorkspaceState,
   useWorkspace,
@@ -348,6 +349,7 @@ function SessionSlot({ session, active, onMenu }: {
     if (!active || !el) return
     if (!isSessionAttached(session.id)) {
       session.term.open(el)
+      session.term.loadAddon(createTerminalScrollbarAddon())
       markSessionAttached(session.id)
     } else if (session.term.element && session.term.element.parentElement !== el) {
       el.appendChild(session.term.element)

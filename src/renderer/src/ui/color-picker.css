@@ -4,7 +4,6 @@
   max-height: calc(100vh - 16px);
   overflow: auto;
   background: var(--material-bg-thick);
-  scrollbar-width: thin;
 }
 
 .accent-color-picker {

@@ -791,7 +791,7 @@
   --work-content-width: 880px;
   --work-navigation-width: 36px;
   --work-content-inset: var(--space-5);
-  --work-scrollbar-width: 6px;
+  --work-scrollbar-width: 0px;
   display: flex;
   flex-direction: column;
   position: relative;

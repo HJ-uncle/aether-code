@@ -422,7 +422,6 @@
   gap: 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
 .material-list__card {
@@ -528,7 +527,6 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -866,7 +864,6 @@ textarea.material-input {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   padding-right: 1px;
 }
 
@@ -1115,7 +1112,6 @@ textarea.material-input {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 
 .material-asset-grid {
