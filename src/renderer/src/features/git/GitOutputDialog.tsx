@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import type { GitOutputEntry } from '@shared/git-types'
 import { Icon } from '@renderer/ui/icons'
+import { clearRendererGitOutput, listRendererGitOutput } from '@renderer/core/git/git-output-store'
 import './git-output-dialog.css'
 
 function formatTime(ts: number): string {
@@ -24,14 +25,18 @@ export function GitOutputDialog({
   const [copied, setCopied] = useState(false)
 
   const load = useCallback(async () => {
-    const api = window.aether?.git
-    if (!api?.outputList) return
     setLoading(true)
     try {
-      const res = await api.outputList(cwd || undefined)
-      if (res.success && Array.isArray(res.entries)) {
-        setEntries([...res.entries].reverse())
+      const merged: GitOutputEntry[] = [...listRendererGitOutput(cwd || undefined)]
+      const api = window.aether?.git
+      if (api?.outputList) {
+        const res = await api.outputList(cwd || undefined)
+        if (res.success && Array.isArray(res.entries)) {
+          merged.push(...res.entries)
+        }
       }
+      merged.sort((a, b) => b.timestamp - a.timestamp || b.id - a.id)
+      setEntries(merged)
     } finally {
       setLoading(false)
     }
@@ -50,9 +55,9 @@ export function GitOutputDialog({
   if (!open) return null
 
   const handleClear = async (): Promise<void> => {
+    clearRendererGitOutput(cwd || undefined)
     const api = window.aether?.git
-    if (!api?.outputClear) return
-    await api.outputClear(cwd || undefined)
+    if (api?.outputClear) await api.outputClear(cwd || undefined)
     setEntries([])
   }
 
@@ -73,8 +78,23 @@ export function GitOutputDialog({
   }
 
   return createPortal(
-    <div className="git-output-dialog__backdrop" onClick={onClose} role="dialog" aria-label="Git 命令日志">
-      <div className="git-output-dialog" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="git-output-dialog__backdrop"
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        e.stopPropagation()
+        if (e.target === e.currentTarget) onClose()
+      }}
+      onClick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-label="Git 命令日志"
+    >
+      <div
+        className="git-output-dialog"
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      >
         <header className="git-output-dialog__header">
           <div className="git-output-dialog__title">
             <Icon name="terminal" size={15} />

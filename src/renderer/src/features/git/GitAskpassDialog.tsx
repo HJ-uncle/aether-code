@@ -61,8 +61,25 @@ export function GitAskpassDialog(): JSX.Element | null {
   }
 
   return createPortal(
-    <div className="git-output-dialog__backdrop" onClick={cancel} role="dialog" aria-label={titleForKind(current.kind)}>
-      <form className="git-output-dialog" style={{ width: 'min(440px, 92vw)' }} onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+    <div
+      className="git-output-dialog__backdrop"
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => {
+        e.stopPropagation()
+        if (e.target === e.currentTarget) cancel()
+      }}
+      onClick={(e) => e.stopPropagation()}
+      role="dialog"
+      aria-label={titleForKind(current.kind)}
+    >
+      <form
+        className="git-output-dialog"
+        style={{ width: 'min(440px, 92vw)', height: 'auto' }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={submit}
+      >
         <header className="git-output-dialog__header">
           <div className="git-output-dialog__title">
             <Icon name="terminal" size={14} />

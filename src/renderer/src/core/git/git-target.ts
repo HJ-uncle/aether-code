@@ -15,6 +15,7 @@ import {
 } from '../workspace/connection'
 import { remoteWorkspaceContext, remoteWorkspaceRelativePath } from '../workspace/fs-client'
 import { utilityChat, type UtilityChatInput } from '../engine/utility-chat'
+import { recordRendererGitOutput } from './git-output-store'
 
 type EngineIdentity = NonNullable<EngineRequestInput['expectedEngine']>
 export interface GitTarget {
@@ -216,18 +217,32 @@ async function scopedRequest<T>(target: GitTarget, input: EngineRequestInput): P
   if (!result.ok) throw new GitRequestError(Object.freeze(gitFailure(result.data, result.message || 'Git 请求失败')))
   return result.data as T
 }
-export function gitRead<T>(
+export async function gitRead<T>(
   target: GitTarget,
   op: string,
   query: Record<string, string | undefined> = {}
 ): Promise<T> {
-  return scopedRequest<T>(target, {
-    method: 'GET',
-    path: `/git/${op}`,
-    query: { ...query, sessionId: target.sessionId, cwd: target.cwd, expectedRoot: target.root, bindingEpoch: target.bindingEpoch }
-  })
+  const startedAt = Date.now()
+  try {
+    const res = await scopedRequest<T>(target, {
+      method: 'GET',
+      path: `/git/${op}`,
+      query: { ...query, sessionId: target.sessionId, cwd: target.cwd, expectedRoot: target.root, bindingEpoch: target.bindingEpoch }
+    })
+    recordRendererGitOutput({ cwd: target.root || target.cwd, command: `git ${op}`, durationMs: Date.now() - startedAt, ok: true })
+    return res
+  } catch (error) {
+    recordRendererGitOutput({
+      cwd: target.root || target.cwd,
+      command: `git ${op}`,
+      durationMs: Date.now() - startedAt,
+      ok: false,
+      stderr: error instanceof Error ? error.message : String(error)
+    })
+    throw error
+  }
 }
-export function gitAction<T>(
+export async function gitAction<T>(
   target: GitTarget,
   op: string,
   payload: Record<string, unknown> = {}
@@ -236,11 +251,33 @@ export function gitAction<T>(
   if (typeof normalized.path === 'string') normalized.path = gitFilePath(normalized.path)
   if (Array.isArray(normalized.paths))
     normalized.paths = normalized.paths.map((value) => gitFilePath(String(value)))
-  return scopedRequest<T>(target, {
-    method: 'POST',
-    path: '/git/action',
-    body: { ...normalized, sessionId: target.sessionId, cwd: target.cwd, expectedRoot: target.root, bindingEpoch: target.bindingEpoch, op }
-  })
+  const startedAt = Date.now()
+  try {
+    const res = await scopedRequest<T>(target, {
+      method: 'POST',
+      path: '/git/action',
+      body: { ...normalized, sessionId: target.sessionId, cwd: target.cwd, expectedRoot: target.root, bindingEpoch: target.bindingEpoch, op }
+    })
+    const gitRes = res as Partial<GitResult> | null | undefined
+    const ok = gitRes && typeof gitRes.success === 'boolean' ? gitRes.success : true
+    recordRendererGitOutput({
+      cwd: target.root || target.cwd,
+      command: `git ${op}`,
+      durationMs: Date.now() - startedAt,
+      ok,
+      stderr: !ok && typeof gitRes?.error === 'string' ? gitRes.error : undefined
+    })
+    return res
+  } catch (error) {
+    recordRendererGitOutput({
+      cwd: target.root || target.cwd,
+      command: `git ${op}`,
+      durationMs: Date.now() - startedAt,
+      ok: false,
+      stderr: error instanceof Error ? error.message : String(error)
+    })
+    throw error
+  }
 }
 export async function gitLocal<T>(
   target: GitTarget,
