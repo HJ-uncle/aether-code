@@ -20,7 +20,7 @@ export function uploadFailure(error: unknown): string {
   if (/EACCES|EPERM|权限不足/.test(message)) return '无法写入附件，请检查工作区权限。'
   if (/ENOSPC|空间不足/.test(message)) return '存储空间不足，请清理后重试。'
   if (/超时|timeout/i.test(message)) return '附件上传超时，请重试。'
-  if (/^(?:「.*」的格式暂不支持|「.*」超过 20 MB，请缩小文件后重试|远端引擎未提供工作区绑定版本，请升级远端引擎后重试)$/.test(message)) return message
+  if (/^(?:「.*」超过 20 MB，请缩小文件后重试|远端引擎未提供工作区绑定版本，请升级远端引擎后重试)$/.test(message)) return message
   return '附件上传失败，请重试或移除。'
 }
 

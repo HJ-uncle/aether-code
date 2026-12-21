@@ -1,4 +1,4 @@
-import { toolProfileHeaders, type ToolProfile } from './tool-profile'
+import { toolProfileHeaders } from './tool-profile'
 import type { EngineSnapshot } from '../../shared/ipc'
 import { hasEncodedPathTraversal } from '../../shared/path-safety'
 
@@ -65,15 +65,9 @@ export function parseEngineManifest(value: unknown): EngineManifest {
     typeof data.buildId !== 'string' ||
     !/^sha256:[a-f0-9]{64}$/.test(data.buildId) ||
     data.protocolVersion !== 1 ||
-    data.subagentSchemaVersion !== 1 ||
-    !Array.isArray(data.toolProfiles) ||
-    // Work is the only desktop surface. The engine may still expose the
-    // optional Code profile for other clients, but it is no longer a
-    // connection prerequisite for this application.
-    !data.toolProfiles.includes('general') ||
-    !data.toolProfiles.every((profile) => typeof profile === 'string')
+    data.subagentSchemaVersion !== 1
   ) {
-    throw new Error('引擎协议或通用工具范围不兼容，请使用配套构建')
+    throw new Error('引擎协议不兼容，请使用配套构建')
   }
   return data as unknown as EngineManifest
 }
@@ -362,9 +356,9 @@ export function remoteWorkspacePathError(mode: 'embedded' | 'remote', method: st
 }
 
 /** Used by both ordinary requests and every SSE method, including resume. */
-export function engineHeaders(instanceToken: string, toolProfile: ToolProfile = 'general'): Record<string, string> {
+export function engineHeaders(instanceToken: string, _toolProfile?: string): Record<string, string> {
   return {
-    ...toolProfileHeaders(toolProfile),
+    ...toolProfileHeaders(),
     ...(instanceToken ? { 'X-Aether-Instance-Token': instanceToken } : {})
   }
 }

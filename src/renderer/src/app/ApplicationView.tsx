@@ -1294,7 +1294,7 @@ export function ApplicationView({ renderSettings }: {
                       total={controller.sessionUsage.total} rounds={controller.sessionUsage.rounds} summary={controller.sessionUsage.summary}
                       messages={controller.messages} /> : null}
                     {controller.usageSyncNotice ? <span className="work-usage-notice" role="status" title={controller.usageSyncNotice}>统计待同步</span> : null}
-                    <TaskStatus task={task} ready={controller.ready} />
+                    {task.status === 'running' && controller.ready ? null : <TaskStatus task={task} ready={controller.ready} />}
                     <TaskActions
                       task={task}
                       controller={controller}

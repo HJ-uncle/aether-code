@@ -187,14 +187,14 @@ export class EngineHost extends EventEmitter {
     return { scope: remote ? url : 'embedded', url, headers: engineHeaders(token, toolProfile) }
   }
 
-  async prepareRequestHeaders(baseUrl?: string, toolProfile: ToolProfile = 'general'): Promise<Record<string, string>> {
-    const epoch = this.transportController, target = this.accountTarget(baseUrl || this.baseUrl, toolProfile)
+  async prepareRequestHeaders(baseUrl?: string, _toolProfile?: string): Promise<Record<string, string>> {
+    const epoch = this.transportController, target = this.accountTarget(baseUrl || this.baseUrl, 'general')
     const active = this.snapshot.mode === 'remote' ? this.remoteTarget?.url : this.snapshot.baseUrl
     if (target.url && active && target.url !== active) throw new Error('连接已切换，本次请求已取消。')
     if (target.url) await ensureAccountSession(target, epoch.signal)
     // A delayed account refresh must not hand a caller bound to A the credentials of B.
     if (epoch !== this.transportController || epoch.signal.aborted) throw new Error('连接已切换，本次请求已取消。')
-    return this.requestHeaders(toolProfile)
+    return this.requestHeaders('general')
   }
 
   /** Account changes invalidate in-flight requests before the UI can select new data. */

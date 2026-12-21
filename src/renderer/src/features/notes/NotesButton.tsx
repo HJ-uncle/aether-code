@@ -81,16 +81,16 @@ export function NotesButton() {
               const [title, body] = item.text.slice(0, 160).trimStart().split(/\n(.+)/s)
               return (
                 <div className="notes-hover-card__row" key={item.id}>
+                  <button type="button" className="notes-hover-card__item" onClick={() => openNote(item.id)}>
+                    <strong>{item.pinned && <Icon name="pin" size={11} />}{title || '新建备忘录'}</strong>
+                    {body?.trim() && <span>{body.trim()}</span>}
+                  </button>
                   <button type="button" className="notes-hover-card__insert" title="插入到输入框"
                     aria-label={`插入：${title || '备忘录'}`}
                     onClick={() => quickInsert(item)}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M3 12h13m-5-5 5 5-5 5M20 5v14" />
                     </svg>
-                  </button>
-                  <button type="button" className="notes-hover-card__item" onClick={() => openNote(item.id)}>
-                    <strong>{item.pinned && <Icon name="pin" size={11} />}{title || '新建备忘录'}</strong>
-                    {body?.trim() && <span>{body.trim()}</span>}
                   </button>
                 </div>
               )

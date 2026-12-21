@@ -68,7 +68,7 @@ import { forgetConversationViewCache } from '../conversation/ConversationView'
 import { patchSessionMeta, removeSessionMeta } from '../history/session-meta'
 import { removePendingSession } from '../history/pending-sessions'
 import { allowRoot, bindSessionWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat, unbindSessionWorkspace, waitForSessionBinding } from '@renderer/core/workspace/fs-client'
-import { createPastedTextFile, isSupportedFile } from '@renderer/features/conversation/shared/useAttachments'
+import { createPastedTextFile } from '@renderer/features/conversation/shared/useAttachments'
 import { editableHistoryDraft, mentionToken, type Mention } from '@renderer/features/conversation/shared/mention-context'
 import { buildConversationLink } from '@shared/conversation-link'
 import { resolveConversationReference } from '../conversation/conversation-reference'
@@ -3142,7 +3142,6 @@ export function useSessionController() {
         }
         if (remote && !uploadBinding?.epoch) throw new Error('远端引擎未提供工作区绑定版本，请升级远端引擎后重试')
         for (const file of files) {
-          if (!isSupportedFile(file)) throw new Error(`「${file.name}」的格式暂不支持`)
           if (file.size > 20 * 1024 * 1024)
             throw new Error(`「${file.name}」超过 20 MB，请缩小文件后重试`)
           assertEngineSource(epoch)

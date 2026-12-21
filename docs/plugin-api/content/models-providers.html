@@ -140,8 +140,8 @@
   <tbody>
     <tr>
       <td>能力开关（4 项）</td>
-      <td>默认 / 开启 / 关闭</td>
-      <td>覆盖 <code>vision</code>（图片输入）、<code>thinking</code>（思考模式）、<code>toolCalling</code>（工具调用）与 <code>streamUsage</code>（流式用量统计）。匹配 GPT-5、GPT-6、Codex 系列命名规则时可自动识别思考能力，Codex 名称也参与图片输入识别；请按实际服务能力覆盖。流式用量默认请求开启，已知不兼容或拒绝 <code>stream_options</code> 的代理会回退，也可手动关闭。关闭 <code>toolCalling</code> 后不再向该模型下发工具定义。</td>
+      <td>开启 / 关闭</td>
+      <td>覆盖 <code>vision</code>（图片输入）、<code>thinking</code>（思考模式）、<code>toolCalling</code>（工具调用）与 <code>streamUsage</code>（流式用量统计）。图片输入、思考模式与工具调用默认开启，界面只提供「开启 / 关闭」，未显式关闭时显示「开启」，不再提供「默认」选项。匹配 GPT-5、GPT-6、Codex 系列命名规则时可自动识别思考能力，Codex 名称也参与图片输入识别；请按实际服务能力覆盖。流式用量默认请求开启，已知不兼容或拒绝 <code>stream_options</code> 的代理会回退，也可手动关闭。关闭 <code>toolCalling</code> 后不再向该模型下发工具定义。</td>
     </tr>
     <tr>
       <td>上下文窗口</td>

@@ -14,7 +14,7 @@ import { sessionActivityGroups } from './activity-groups'
 import { getEngineSource } from '@renderer/core/engine/source'
 import { toolDisplayName } from '@renderer/core/engine/tool-labels'
 import { quietToolIcon } from './shared/quiet-tool-icon'
-import { presentDirectoryListing } from './tool-feedback'
+import { presentDirectoryListing, recoveredInvalidArgumentToolIds } from './tool-feedback'
 import './inline-activity.css'
 
 const pagePositions = new Map<string, number | null>()
@@ -82,8 +82,10 @@ export function InlineActivity({ tools: receipts, fileContext, onOpenFile, onOpe
   const range = sessionPageRange(tools.length, selectedPage ?? Math.floor(defaultIndex / pageSize), pageSize)
   const visible = tools.slice(range.start, range.end)
   const groups = contained && groupRepeated && !turnRunning ? sessionActivityGroups(visible) : visible.map(tool => [tool])
+  const recoveredIds = useMemo(() => recoveredInvalidArgumentToolIds(tools), [tools])
   const renderTool = (item: ToolActivity): ReactNode => <ToolActivityRow key={item.id} tool={item} fileContext={fileContext}
     onOpenFile={onOpenFile} onOpenChange={onOpenChange} turnRunning={turnRunning} active={active && open} readOnly={readOnly}
+    recovered={recoveredIds.has(item.id)}
     revealRevision={revealTool?.toolId === item.id ? revealTool.revision : undefined} />
   const body = <div id={detailId} className="process__body work-inline-activity__body" role="region" aria-label="活动详情">
     {groups.map(group => commandCards.has(group[0].id) ? <div key={group[0].id}>{renderTool(group[0])}</div> : (

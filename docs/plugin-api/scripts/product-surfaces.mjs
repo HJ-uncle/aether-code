@@ -270,7 +270,6 @@ export const PRODUCT_SURFACE_GROUPS = [
       'engine/src/core/agent-loop/tool-output-limit.ts',
       'engine/src/tools/file/constants.ts',
       'engine/src/tools/file/vision-proxy.ts',
-      'engine/src/tools/file/ocr.ts',
       'engine/src/tools/file/trash.ts',
       'engine/src/tools/get-context/search-history-tool.ts',
       'engine/src/tools/browser/browser-tools.ts',

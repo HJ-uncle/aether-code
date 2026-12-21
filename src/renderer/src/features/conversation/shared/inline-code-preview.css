@@ -163,6 +163,25 @@
   background: var(--bg-surface);
 }
 
+/* 源码编辑时保留预览 DOM 但隐藏，切回预览未修改就不需要重新加载。 */
+.inline-preview__source-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  resize: vertical;
+  outline: none;
+  tab-size: 2;
+}
+
+.inline-preview__source-input:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.inline-preview__body--source > :not(.inline-preview__source-input) {
+  display: none;
+}
+
 /* 仅手动尺寸占满外框，取消后仍使用原有自动测高与休眠占位。 */
 .resizable-block[data-height]:is([data-kind='html'], [data-kind='svg']) > .inline-preview {
   box-sizing: border-box;

@@ -131,7 +131,11 @@ const server = createServer((request, response) => { void (async () => {
 const conversation = () => page.locator('.work-view').getByRole('region', { name: '协作对话', exact: true })
 async function expectTaskStatus(status: 'running' | 'stopped'): Promise<void> {
   await expect(page.locator('.work-sidebar__task-row[data-selected="true"] [data-task-status]')).toHaveAttribute('data-task-status', status)
-  await expect(page.locator('.work-view .work-status').filter({ hasText: status === 'running' ? '进行中' : '已停止' })).toBeVisible()
+  if (status === 'stopped') {
+    await expect(page.locator('.work-view .work-status').filter({ hasText: '已停止' })).toBeVisible()
+  } else {
+    await expect(page.locator('.work-view .work-status')).toHaveCount(0)
+  }
 }
 test.beforeAll(async () => {
   await new Promise<void>((done, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', done) })

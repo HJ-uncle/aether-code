@@ -112,6 +112,8 @@ function testInvocation(command: unknown, args: unknown, wrapped = false): boole
   return !wrapped && name === 'npx' && argv.length > 0 && !argv[0].startsWith('-') && testInvocation(argv[0], argv.slice(1), true)
 }
 
+const INVALID_ARGUMENT_PATTERN = /\b(?:FULL_READ_RANGE_CONFLICT|INVALID_ARGUMENTS?|INVALID_PARAMS)\b|invalid (?:parameters?|arguments?)/i
+
 const failureRules: [RegExp, string][] = [
   [/\b(?:(?:EDIT|WRITE|FILE|COPY)_VERSION_CONFLICT|HASH_MISMATCH|EXPECTED_HASH_MISMATCH)\b|file (?:has )?changed since|expectedHash (?:does not match|mismatch)/i, '文件已更改，请重新读取最新内容后再修改。'],
   [/\b(?:EDIT_MATCH_AMBIGUOUS|MULTIPLE_MATCHES)\b|oldText.*(?:multiple|not unique|more than once)/i, '找到多处相同内容，请补充上下文后再修改。'],
@@ -122,7 +124,7 @@ const failureRules: [RegExp, string][] = [
   [/\bEEXIST\b|file already exists/i, '目标文件已存在，请核对保存位置。'],
   [/\bEBUSY\b|resource busy/i, '文件正在使用中，请稍后再试。'],
   [/\bENOSPC\b|no space left on device/i, '磁盘空间不足，请清理空间。'],
-  [/\b(?:FULL_READ_RANGE_CONFLICT|INVALID_ARGUMENTS?|INVALID_PARAMS)\b|invalid (?:parameters?|arguments?)/i, '请求参数不符合要求，请检查后再试。'],
+  [INVALID_ARGUMENT_PATTERN, '请求参数不符合要求，请检查后再试。'],
   [/\b(?:ETIMEDOUT|TIMEOUT|DEADLINE_EXCEEDED)\b|timed out/i, '等待响应超时，请先核对执行结果。'],
   [/\b(?:ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b|failed to fetch|network error|socket hang up/i, '暂时无法连接服务，请检查网络或服务状态。'],
   [/\b(?:RATE_LIMIT_EXCEEDED|TOO_MANY_REQUESTS)\b|too many requests|rate limit exceeded/i, '请求过于频繁，请稍后再试。']
@@ -262,3 +264,29 @@ export function sessionToolFeedback(tool: ToolActivity, state = tool.state): Ses
     || /^(?:[Ee]rror[:：]|[A-Z]+_[A-Z_]+\b|[A-Z]+: )/.test(output) || Boolean(!/[\r\n]/.test(output) && translate(output)))
   return { label: '未完成', kind, detail, ...(diagnosticOnly ? { diagnosticOnly: true } : {}) }
 }
+
+/** 参数校验失败（如模型传错参数名或范围冲突），供过程流识别模型后续是否已自行纠正。 */
+export function isInvalidArgumentFailure(tool: ToolActivity, state: ToolActivity['state'] = tool.state): boolean {
+  if (state !== 'error' && !tool.error) return false
+  const error = record(tool.metadata?.error)
+  const code = text(tool.metadata?.code) ?? text(error?.code)
+  const output = COMMAND_TOOLS.has(tool.name) ? undefined : failureText(tool.result)
+  const reasons = [code, text(error?.message), text(tool.error), output].filter((entry): entry is string => Boolean(entry))
+  return reasons.some(reason => INVALID_ARGUMENT_PATTERN.test(reason.slice(0, 2048)))
+}
+
+/** 若参数校验失败后同工具已有后续成功调用，说明模型已自行纠正，过程流不再醒目报错。 */
+export function recoveredInvalidArgumentToolIds(tools: readonly ToolActivity[]): Set<string> {
+  const recovered = new Set<string>()
+  const succeededLater = new Set<string>()
+  for (let i = tools.length - 1; i >= 0; i--) {
+    const tool = tools[i]
+    if (tool.state === 'done') {
+      succeededLater.add(tool.name)
+    } else if (succeededLater.has(tool.name) && isInvalidArgumentFailure(tool)) {
+      recovered.add(tool.id)
+    }
+  }
+  return recovered
+}
+

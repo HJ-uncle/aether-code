@@ -8200,7 +8200,7 @@ select.field__input {
   border-color: var(--accent);
 }
 
-/* ── git 面板（移植自 wuzu-client code 模式 git 面板）── */
+/* ── git 面板 ── */
 .git-panel {
   display: flex;
   flex-direction: column;

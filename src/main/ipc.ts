@@ -594,7 +594,7 @@ export function registerIpcHandlers(quitApplication: () => void): void {
     ensureStreamSenderDestroyHandler(event.sender)
 
     try {
-      await engineHost.stream(routeId, boundInput.path, boundInput.body, controller.signal, boundInput.method, boundInput.query, boundInput.expectedEngine, boundInput.toolProfile, boundInput.subagentProtocol,
+      await engineHost.stream(routeId, boundInput.path, boundInput.body, controller.signal, boundInput.method, boundInput.query, boundInput.expectedEngine, 'general', boundInput.subagentProtocol,
         owner.acknowledgement ? (payload, signal) => owner.acknowledgement!.deliver(ackId => {
           if (owner.sender.isDestroyed()) { controller.abort(); return }
           owner.sender.send(IPC.event.streamEvent, { ...payload, streamId: owner.streamId, ackId })

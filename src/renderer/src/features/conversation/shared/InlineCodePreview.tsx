@@ -56,6 +56,15 @@ const InlineCodePreview = memo(function InlineCodePreview({
   readOnly = false,
 }: InlineCodePreviewProps): JSX.Element {
   const [showSource, setShowSource] = useState(false)
+  // 源码编辑先留在草稿里，切回预览时才提交；未修改时不重新加载预览。
+  const [draft, setDraft] = useState<string | null>(null)
+  const [committed, setCommitted] = useState<string | null>(null)
+  const baseCode = committed ?? code
+  const sourceCode = draft ?? baseCode
+  useEffect(() => {
+    setDraft(null)
+    setCommitted(null)
+  }, [code, kind])
   const [fullscreen, setFullscreen] = useState(false)
   const [copied, setCopied] = useState(false)
   const previewId = useId()
@@ -70,12 +79,12 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const canUsePreviewProtocol =
     typeof window !== 'undefined' && typeof window.aether?.inlinePreview?.create === 'function'
   const declaredHeight = useMemo(
-    () => (kind === 'html' ? extractDeclaredPreviewHeight(code) : null),
-    [kind, code]
+    () => (kind === 'html' ? extractDeclaredPreviewHeight(baseCode) : null),
+    [kind, baseCode]
   )
   const declaredSvgHeight = useMemo(
-    () => (kind === 'svg' ? extractDeclaredSvgHeight(code) : null),
-    [kind, code]
+    () => (kind === 'svg' ? extractDeclaredSvgHeight(baseCode) : null),
+    [kind, baseCode]
   )
 
   // Fullscreen pan/zoom state for SVG
@@ -85,7 +94,8 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const blankReleased = useRef(false)
 
   const htmlReady = kind === 'html' && (!streaming || isHtmlPreviewComplete(code))
-  const mountInlineIframe = htmlReady && !showSource && nearViewport
+  // 源码视图下保持预览挂载并隐藏，切回时未修改不会重新加载。
+  const mountInlineIframe = htmlReady && nearViewport
   const needHtmlDocument = htmlReady && (mountInlineIframe || fullscreen)
 
   useEffect(() => {
@@ -125,13 +135,13 @@ const InlineCodePreview = memo(function InlineCodePreview({
   }, [fullscreen, kind, previewId])
 
   const sanitizedSvg = useMemo(
-    () => (kind === 'svg' ? sanitizeSvgMarkup(code) : ''),
-    [kind, code]
+    () => (kind === 'svg' ? sanitizeSvgMarkup(baseCode) : ''),
+    [kind, baseCode]
   )
 
   const htmlSrcDoc = useMemo(
-    () => (needHtmlDocument ? buildSandboxedHtmlSrcDoc(code, dark, previewId) : ''),
-    [needHtmlDocument, code, dark, previewId]
+    () => (needHtmlDocument ? buildSandboxedHtmlSrcDoc(baseCode, dark, previewId) : ''),
+    [needHtmlDocument, baseCode, dark, previewId]
   )
 
   useEffect(() => {
@@ -168,16 +178,16 @@ const InlineCodePreview = memo(function InlineCodePreview({
   const effectiveIframeHeight = declaredHeight ?? iframeHeight
 
   const handleCopy = useCallback((): void => {
-    void navigator.clipboard.writeText(code).then(() => {
+    void navigator.clipboard.writeText(sourceCode).then(() => {
       setCopied(true)
       toast.success('已复制源码')
       window.setTimeout(() => setCopied(false), 1500)
     })
-  }, [code])
+  }, [sourceCode])
 
   const handleDownload = useCallback((): void => {
-    downloadTextFile(code, kind)
-  }, [code, kind])
+    downloadTextFile(sourceCode, kind)
+  }, [sourceCode, kind])
 
   const openFullscreen = useCallback((): void => {
     setZoom(1)
@@ -217,6 +227,15 @@ const InlineCodePreview = memo(function InlineCodePreview({
       Math.hypot(event.clientX - drag.x, event.clientY - drag.y) <= 4
   }, [])
 
+  const handleShowPreview = useCallback((): void => {
+    // 只有内容确实变化时才提交并触发预览重新加载。
+    if (draft !== null) {
+      if (draft !== baseCode) setCommitted(draft)
+      setDraft(null)
+    }
+    setShowSource(false)
+  }, [baseCode, draft])
+
   const title = kind === 'svg' ? 'SVG 预览' : 'HTML 预览'
 
   return (
@@ -224,7 +243,7 @@ const InlineCodePreview = memo(function InlineCodePreview({
       <div className="inline-preview__header">
         <span className="inline-preview__format">{kind.toUpperCase()}</span>
         <div className="inline-preview__modes" role="group" aria-label={`${kind.toUpperCase()} 视图`}>
-          <button type="button" aria-label="切换到预览" aria-pressed={!showSource} onClick={() => setShowSource(false)}>预览</button>
+          <button type="button" aria-label="切换到预览" aria-pressed={!showSource} onClick={handleShowPreview}>预览</button>
           <button type="button" aria-label="查看源码" aria-pressed={showSource} onClick={() => setShowSource(true)}>源码</button>
         </div>
         <div className="inline-preview__actions">
@@ -260,12 +279,18 @@ const InlineCodePreview = memo(function InlineCodePreview({
         </div>
       </div>
 
-      <div className="inline-preview__body">
+      <div className={showSource ? 'inline-preview__body inline-preview__body--source' : 'inline-preview__body'}>
         {showSource ? (
-          <pre className="inline-preview__source">
-            <code>{code}</code>
-          </pre>
-        ) : kind === 'svg' ? (
+          <textarea
+            className="inline-preview__source inline-preview__source-input"
+            aria-label={`编辑 ${kind.toUpperCase()} 源码`}
+            value={sourceCode}
+            readOnly={readOnly}
+            spellCheck={false}
+            onChange={event => setDraft(event.target.value)}
+          />
+        ) : null}
+        {kind === 'svg' ? (
           sanitizedSvg ? (
             <div
               className="inline-preview__svg"

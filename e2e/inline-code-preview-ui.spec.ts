@@ -281,7 +281,7 @@ test('SVG/HTML 内联预览全功能、普通片段高亮与流畅度指标验�
   // 2. 验证 SVG 源码切换耗时与功能
   const tSource0 = Date.now()
   await svgCard.getByRole('button', { name: '查看源码' }).click()
-  await expect(svgCard.locator('.inline-preview__source')).toContainText('SVG_PREVIEW_OK')
+  await expect(svgCard.locator('.inline-preview__source')).toHaveValue(/SVG_PREVIEW_OK/)
   await expect(svgCard.getByRole('button', { name: '查看源码' })).toHaveAttribute('aria-pressed', 'true')
   const sourceToggleMs = Date.now() - tSource0
   await svgCard.getByRole('button', { name: '切换到预览' }).click()

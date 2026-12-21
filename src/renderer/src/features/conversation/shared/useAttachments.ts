@@ -47,83 +47,8 @@ export function createPastedTextFile(text: string): File {
   })
 }
 
-/** 图片类型：多模态模型直接看，非视觉模型走 OCR */
+/** 图片类型：imageOnly 入口校验 */
 const IMAGE_RE = /^image\//
-
-/** 文本/文档类型白名单（与引擎 smart_read 支持的格式对齐） */
-const DOC_EXTENSIONS = new Set([
-  'txt',
-  'md',
-  'markdown',
-  'json',
-  'jsonc',
-  'yaml',
-  'yml',
-  'toml',
-  'ini',
-  'env',
-  'log',
-  'csv',
-  'tsv',
-  'xml',
-  'html',
-  'htm',
-  'css',
-  'scss',
-  'less',
-  'js',
-  'jsx',
-  'ts',
-  'tsx',
-  'mjs',
-  'cjs',
-  'vue',
-  'svelte',
-  'py',
-  'rb',
-  'go',
-  'rs',
-  'java',
-  'kt',
-  'swift',
-  'c',
-  'h',
-  'cpp',
-  'hpp',
-  'cc',
-  'cs',
-  'php',
-  'sh',
-  'bash',
-  'zsh',
-  'ps1',
-  'sql',
-  'lua',
-  'dart',
-  'r',
-  'pdf',
-  'doc',
-  'docx',
-  'xls',
-  'xlsx',
-  'ppt',
-  'pptx'
-])
-
-/** 文本文件（MIME 常为空，主要靠扩展名识别） */
-const TEXT_MIME_RE = /^text\//
-
-function extensionOf(name: string): string {
-  const index = name.lastIndexOf('.')
-  return index >= 0 ? name.slice(index + 1).toLowerCase() : ''
-}
-
-/** 是否是可接受的附件类型 */
-export function isSupportedFile(file: File): boolean {
-  if (IMAGE_RE.test(file.type) || TEXT_MIME_RE.test(file.type)) return true
-  // 浏览器对不少文档只给 application/octet-stream 甚至空 type，退回扩展名判断
-  return DOC_EXTENSIONS.has(extensionOf(file.name))
-}
 
 /** 读取 File 的字节（结构化克隆经 IPC 传递，主进程侧是 Uint8Array） */
 async function readBytes(file: File): Promise<Uint8Array> {
@@ -313,10 +238,6 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
           setError(`「${file.name}」超过 20MB，已跳过`)
           continue
         }
-        if (!isSupportedFile(file)) {
-          setError(`「${file.name}」类型不支持，已跳过`)
-          continue
-        }
         const task: PendingUpload = { id: crypto.randomUUID(), file, controller: new AbortController() }
         pendingUploadsRef.current.set(task.id, task)
         tasks.push(task)
@@ -388,7 +309,6 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
     assertCurrent()
     const remote = isRemoteEngine()
     if (imageOnly && !IMAGE_RE.test(file.type)) throw new Error('仅支持添加图片')
-    if (!isSupportedFile(file)) throw new Error(`「${file.name}」类型不支持`)
     if (file.size > MAX_FILE_BYTES) throw new Error(`「${file.name}」超过 20MB，${imageOnly ? '请缩小图片后重试' : '请缩小文件后重试'}`)
     if (remote && !sessionId) throw new Error('请先建立远端会话，再上传附件')
     if (!remote && !root) throw new Error('请先打开一个项目目录，附件需要落盘到工作区')

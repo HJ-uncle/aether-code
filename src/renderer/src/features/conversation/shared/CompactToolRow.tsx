@@ -17,7 +17,7 @@ import { useCollapseMemory } from './useCollapseMemory'
 import { ToolOutcome } from '../ToolOutcome'
 import { presentClientIssue } from '@renderer/core/errors/client-issue'
 import { IssueNotice } from '@renderer/ui/IssueNotice'
-import { directoryListingFeedback, sessionToolFeedback } from '../tool-feedback'
+import { directoryListingFeedback, isInvalidArgumentFailure, sessionToolFeedback } from '../tool-feedback'
 import type { ReadActivityFileSummary, ReadActivityLineRange } from '../activity-presentation'
 import { quietToolIcon } from './quiet-tool-icon'
 import { FileGlyph } from '../../explorer/FileGlyph'
@@ -25,7 +25,7 @@ import { FileGlyph } from '../../explorer/FileGlyph'
 /** Code and Work share the same one-line receipt and result-only disclosure. */
 export const CompactToolRow = memo(function CompactToolRow({
   tool, deferredStatus, memoryKey, summary: summaryOverride, summaryDetail, state = tool.state,
-  fileContext, onOpenFile, defaultOpen, revealRevision, structuredResult = false, quiet = false, detailFooter, readRange, readFiles, active = true
+  fileContext, onOpenFile, defaultOpen, revealRevision, structuredResult = false, quiet = false, recovered = false, detailFooter, readRange, readFiles, active = true
 }: {
   tool: ToolActivity
   deferredStatus?: ReactNode
@@ -42,6 +42,8 @@ export const CompactToolRow = memo(function CompactToolRow({
   structuredResult?: boolean
   /** Work keeps routine receipts quiet while retaining the full Code presentation. */
   quiet?: boolean
+  /** 模型后续已自行纠正的参数校验失败，过程流弱化展示。 */
+  recovered?: boolean
   detailFooter?: ReactNode
   readRange?: ReadActivityLineRange
   readFiles?: ReadActivityFileSummary[]
@@ -53,7 +55,10 @@ export const CompactToolRow = memo(function CompactToolRow({
   // Collaboration receipts can include entire child replies, even on errors. Do not
   // feed them to the generic media, diagnostic, hover or copy renderers.
   const collaboration = tool.name === 'subagent' || tool.name.startsWith('subagent_') || Boolean(tool.subagent || tool.subagentRef)
-  const outcome = isTaskPlanControl(tool.name) || isNotExecutedTool(tool) || state === 'cancelled' || state === 'error' || (!collaboration && quiet) ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
+  const baseOutcome = isTaskPlanControl(tool.name) || isNotExecutedTool(tool) || state === 'cancelled' || state === 'error' || (!collaboration && quiet) ? sessionToolFeedback(tool, state) : directoryListingFeedback(tool, state)
+  const outcome = recovered && baseOutcome && isInvalidArgumentFailure(tool, state)
+    ? { ...baseOutcome, label: '已重试', detail: '参数校验未通过，模型已自动调整并重新执行。', routine: true, summaryOnly: true }
+    : baseOutcome
   const skipped = outcome?.kind === 'not-executed'
   const summaryOnly = skipped || outcome?.summaryOnly
   const feedback = collaboration && outcome?.kind !== 'denied' && !summaryOnly ? null : outcome

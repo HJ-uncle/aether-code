@@ -405,7 +405,7 @@ test.describe.serial('本轮成果只在运行结束后显示', () => {
     await expect(todos).toBeVisible()
     await expect(todos.locator('li')).toHaveCount(2)
     await toggle.click()
-    transition('running'); await expect(work().locator('.work-task-heading__actions')).toContainText('进行中')
+    transition('running'); await expect(work().locator('.work-task-heading__actions .work-status')).toHaveCount(0)
     await expect(card(run)).toHaveCount(0)
     transition('succeeded'); await expect(card(run)).toBeVisible(); await expect(card(old)).toBeVisible()
     await expect(taskLists()).toHaveCount(0)

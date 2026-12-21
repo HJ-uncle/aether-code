@@ -35,7 +35,7 @@ export async function preparePublishedSnapshot(snapshot: ChatRecoverySnapshot, s
     check(); assertSubagentConnection(connection)
     const result = await requestOrThrow<unknown>({ method: 'GET', path,
       query: { sessionId: snapshot.sessionId, childRecoveryProtocol: 1, snapshotId: authority.snapshotId, ...query },
-      expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile, subagentProtocol: 2 })
+      expectedEngine: connection.expectedEngine, subagentProtocol: 2 })
     check(); assertSubagentConnection(connection)
     return result
   }
@@ -169,7 +169,7 @@ export async function readPublishedChild(reference: PublishedChildReference): Pr
     scalar: { totalTokens: 0, count: 0, unknown: 0 } }
   const raw = await requestOrThrow<unknown>({ method: 'GET', path: '/chat/snapshot/children/' + encodeURIComponent(reference.identity.runId),
     query: { sessionId: reference.sessionId, childRecoveryProtocol: 1, snapshotId: reference.snapshotId },
-    expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile, subagentProtocol: 2 })
+    expectedEngine: connection.expectedEngine, subagentProtocol: 2 })
   verify()
   const lookup = parsePublishedLookup(raw, authority, reference.identity.runId)
   if (reference.atSeq > lookup.atSeq || JSON.stringify(lookup.identity) !== JSON.stringify(reference.identity)) fail('published_reference_conflict')

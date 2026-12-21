@@ -1209,10 +1209,10 @@ function ChatCapabilitiesGroup({
 }: ChatCapabilitiesGroupProps): JSX.Element {
   const toolCallingHint =
     reportedToolCalling === undefined
-      ? '默认跟随模型能力；关闭后不再向模型下发工具定义。'
+      ? '默认开启；关闭后不再向模型下发工具定义。'
       : reportedToolCalling
         ? '当前引擎推断支持；选「关闭」可禁止该模型调用工具。'
-        : '当前引擎推断不支持；若上游代理支持工具调用，可手动选「开启」。'
+        : '当前引擎推断不支持；若上游代理支持工具调用，请保持「开启」，否则选「关闭」。'
 
   return (
     <SettingsGroup
@@ -1226,37 +1226,33 @@ function ChatCapabilitiesGroup({
       ) : null}
       <SettingsRow
         label="支持图片输入"
-        description="默认跟随模型能力；开启或关闭会保存为人工设置"
+        description="默认开启；关闭后不再向模型发送图片。"
       >
         <div role="group" aria-label="图片输入能力">
           <Segmented
             disabled={saving}
             options={[
-              { value: 'default', label: '默认' },
               { value: 'on', label: '开启' },
               { value: 'off', label: '关闭' }
             ]}
-            value={form.vision === null ? 'default' : form.vision ? 'on' : 'off'}
-            onChange={(value) => onPatch({ vision: value === 'default' ? null : value === 'on' })}
+            value={form.vision === false ? 'off' : 'on'}
+            onChange={(value) => onPatch({ vision: value === 'on' })}
           />
         </div>
       </SettingsRow>
       <SettingsRow
         label="思考模式"
-        description="默认跟随模型；开启时按供应商支持的方式请求推理。"
+        description="默认开启；按供应商支持的方式请求推理，关闭后不请求推理。"
       >
         <div role="group" aria-label="思考能力">
           <Segmented
             disabled={saving}
             options={[
-              { value: 'default', label: '默认' },
               { value: 'on', label: '开启' },
               { value: 'off', label: '关闭' }
             ]}
-            value={form.thinking === null ? 'default' : form.thinking ? 'on' : 'off'}
-            onChange={(value) =>
-              onPatch({ thinking: value === 'default' ? null : value === 'on' })
-            }
+            value={form.thinking === false ? 'off' : 'on'}
+            onChange={(value) => onPatch({ thinking: value === 'on' })}
           />
         </div>
       </SettingsRow>
@@ -1265,12 +1261,11 @@ function ChatCapabilitiesGroup({
           <Segmented
             disabled={saving}
             options={[
-              { value: 'default', label: '默认' },
               { value: 'on', label: '开启' },
               { value: 'off', label: '关闭' }
             ]}
-            value={form.toolCalling === null ? 'default' : form.toolCalling ? 'on' : 'off'}
-            onChange={(value) => onPatch({ toolCalling: value === 'default' ? null : value === 'on' })}
+            value={form.toolCalling === false ? 'off' : 'on'}
+            onChange={(value) => onPatch({ toolCalling: value === 'on' })}
           />
         </div>
       </SettingsRow>

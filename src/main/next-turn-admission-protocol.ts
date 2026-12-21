@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { NextTurnQueueError, type FrozenQueueSubmission, type NextTurnQueueScope, type QueueAdmissionReceipt } from '../shared/next-turn-queue'
 
-export const SESSION_QUEUE_TRANSPORT = Object.freeze({ toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 })
+export const SESSION_QUEUE_TRANSPORT = Object.freeze({ runLifetime: 'durable', subagentProtocol: 2 })
 export function queueTransport(owner: NextTurnQueueScope['owner']): typeof SESSION_QUEUE_TRANSPORT {
   // Keep old journal scopes distinguishable; never reinterpret their frozen
   // requests as work requests or send them through the remaining owner.
@@ -49,7 +49,7 @@ export function parseAdmissionRoot(value: unknown): AdmissionRoot {
 }
 export function parseAdmissionContext(value: unknown, taskId: string, owner: NextTurnQueueScope['owner'] = 'work'): AdmissionContext {
   const item = record(value), transport = record(item.transport)
-  if (item.protocolVersion !== 1 || item.sessionId !== taskId || transport.toolProfile !== queueTransport(owner).toolProfile
+  if (item.protocolVersion !== 1 || item.sessionId !== taskId
     || transport.runLifetime !== 'durable' || transport.subagentProtocol !== 2) fail('引擎尚未提供当前会话的下一轮接纳协议，未发送消息')
   const root = item.root === null ? null : parseAdmissionRoot(item.root)
   const predecessor = item.predecessor === null ? null : (() => {

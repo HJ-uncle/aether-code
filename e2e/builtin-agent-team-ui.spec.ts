@@ -339,7 +339,7 @@ test('builtin instances, resume and live followup keep their exact child identit
     await expect(transcript).toContainText('组件已完成，可继续复用上下文。')
     expect(current?.status).toBe('running')
     expect(activeStream?.writableEnded).toBe(false)
-    await expect(work.locator('.work-status--running')).toBeVisible()
+    await expect(work.locator('.work-task-heading__actions .work-status')).toHaveCount(0)
     await expect(panel.getByRole('textbox', { name: '补充要求给 执行代理 1', exact: true })).toBeVisible()
     await panel.getByRole('textbox', { name: '补充要求给 执行代理 1', exact: true }).fill('？！')
     await panel.getByRole('button', { name: '发送补充要求', exact: true }).click()

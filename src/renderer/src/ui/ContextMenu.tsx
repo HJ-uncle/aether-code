@@ -330,7 +330,7 @@ function SubmenuPanel({
   const ref = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLElement | null>(element)
   triggerRef.current = element
-  const overlay = useOverlay({ open: motion.show, present: motion.present, panelRef: ref, triggerRef, onClose, initialFocus: false })
+  const overlay = useOverlay({ open: motionState !== 'closing', present: true, panelRef: ref, triggerRef, onClose: onDismiss })
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
 
   useLayoutEffect(() => {

@@ -160,14 +160,13 @@ export function stopSubagent(input: { sessionId: string; toolCallId: string }): 
 export interface SubagentConnection {
   source: number
   expectedEngine: EngineRequestInput['expectedEngine']
-  toolProfile: EngineRequestInput['toolProfile']
 }
 type SubagentScope = { parentSessionId?: string; rootSessionId?: string; parentConversationId?: string }
 type SubagentPageOptions = { cursor?: string; limit?: number }
 let subagentCapabilities: { key: string; promise: Promise<SubagentCapabilities> } | undefined
 
 export function captureSubagentConnection(): SubagentConnection {
-  return { source: getEngineSource(), expectedEngine: getExpectedEngine(), toolProfile: 'general' }
+  return { source: getEngineSource(), expectedEngine: getExpectedEngine() }
 }
 export function assertSubagentConnection(connection: SubagentConnection): void {
   if (connection.source !== getEngineSource() || JSON.stringify(connection.expectedEngine) !== JSON.stringify(getExpectedEngine()))
@@ -201,7 +200,7 @@ export function getSubagentCapabilities(
     const response = await withSubagentReadPermit(() => {
       assertSubagentConnection(connection)
       return request<unknown>({ method: 'GET', path: '/subagent/capabilities',
-        expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile })
+        expectedEngine: connection.expectedEngine })
     }, priority)
     assertSubagentConnection(connection)
     if (!response.ok) {
@@ -255,7 +254,7 @@ export async function listSubagentDiscovery(scope: { parentSessionId: string; ro
   const response = await withSubagentReadPermit(() => {
     assertSubagentConnection(connection)
     return request<unknown>({ method: 'GET', path: '/subagent/discovery', query: { ...scope, ...queryOptions },
-      expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile, subagentProtocol: 2 })
+      expectedEngine: connection.expectedEngine, subagentProtocol: 2 })
   }, priority)
   assertSubagentConnection(connection)
   if (!response.ok) {
@@ -315,7 +314,7 @@ export async function listSubagentRuns(parentSessionId: string, options: Subagen
     return requestOrThrow<unknown>({
     ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}),
     method: 'GET', path: '/subagent/runs', query: { parentSessionId, view: protocol === 2 ? 'summary' : 'legacy', ...pageOptions },
-    expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile
+    expectedEngine: connection.expectedEngine
   })
   }, priority))
   assertSubagentConnection(connection)
@@ -338,7 +337,7 @@ export async function getSubagentResultPage(run: SubagentRun, options: {
     assertSubagentConnection(connection)
     return requestOrThrow<unknown>({ method: 'GET', path: `/subagent/runs/${encodeURIComponent(run.runId)}/result`,
       query: { parentSessionId: run.parentSessionId, offset, limitBytes },
-      expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile })
+      expectedEngine: connection.expectedEngine })
   }, priority)
   assertSubagentConnection(connection)
   return parseSubagentResultPage(data, { runId: run.runId, offset, limitBytes, resultRef: run.resultRef,
@@ -357,7 +356,7 @@ export async function getSubagentRun(runId: string, options: SubagentScope & { a
     verify?.()
     return requestOrThrow<unknown>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}),
     method: 'GET', path: `/subagent/runs/${encodeURIComponent(runId)}`, query: { view: protocol === 2 ? 'summary' : 'legacy', ...query },
-    expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile })
+    expectedEngine: connection.expectedEngine })
   }, priority)
   assertSubagentConnection(connection)
   if (!wireRun(run) || run.schemaVersion !== protocol || run.runId !== runId || (options.atSeq !== undefined && run.lastSeq !== options.atSeq)
@@ -376,7 +375,7 @@ export async function cancelSubagentRun(runId: string, options: SubagentScope & 
   verify?.()
   const run = await requestOrThrow<unknown>({ ...(protocol === 2 ? { subagentProtocol: 2 as const } : {}),
     method: 'POST', path: `/subagent/runs/${encodeURIComponent(runId)}/cancel`, query: { view: protocol === 2 ? 'summary' : 'legacy', ...query }, body: {},
-    expectedEngine: connection.expectedEngine, toolProfile: connection.toolProfile })
+    expectedEngine: connection.expectedEngine })
   assertSubagentConnection(connection)
   if (!wireRun(run) || run.schemaVersion !== protocol || run.runId !== runId || (options.parentSessionId && run.parentSessionId !== options.parentSessionId)
     || (options.rootSessionId && run.rootSessionId !== options.rootSessionId)
