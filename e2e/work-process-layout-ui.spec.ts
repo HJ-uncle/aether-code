@@ -85,7 +85,7 @@ function history(id: string): EngineHistoryRow[] {
     if (id === live && index === 37) continue
     const success = id !== settled || index !== 34
     const output = image ? JSON.stringify({ type: 'image', mimeType: 'image/png', title: '文档检查完整画面', data: imageDataUrl.replace(/^data:image\/png;base64,/, '') })
-      : id === paged && index === 104 ? Array.from({ length: 28 }, (_, line) => `PROCESS_RECEIPT_104_${line}：保留完整原始记录，展开后需要滚动阅读。`).join('\n')
+      : id === paged && (index === 101 || index === 104) ? Array.from({ length: 28 }, (_, line) => `PROCESS_RECEIPT_${index}_${line}：保留完整原始记录，展开后需要滚动阅读。`).join('\n')
         : `PROCESS_RECEIPT_${index.toString().padStart(2, '0')}：${success ? '已完成该步骤' : '首次读取未通过，后续步骤继续核对'}，原始结果完整保留。`
     rows.push({ ...row(`result-${index}`, 'tool', output, index * 1000 + 3), toolCallId: toolId(id, index), success,
       metadata: { ...metadata, success } })
@@ -804,5 +804,81 @@ test.describe.serial('Work 展开过程阅读', () => {
     await expect(answer.locator('.work-message__process-toggle, .work-message__process-viewport, .work-message__process-divider')).toHaveCount(0)
     await expect(answer).not.toContainText('THINKING_ONLY')
     await expect(answer.locator('.work-message__answer .md > p')).toHaveText(finalText.split('\n\n'))
+  })
+
+  test('展开长工具详情时标题吸顶可关闭，内层滚到边界后继续滚带动外层阶段框', async () => {
+    await selectTask(paged)
+    if (await toggle().getAttribute('aria-expanded') !== 'true') await toggle().click()
+    await expectProcessHeaderLayout(true)
+    await message().getByRole('button', { name: '查看最新步骤', exact: true }).click()
+    await waitForProcessLayout()
+    const stage = toolSections().last()
+    const stageViewport = stage.locator('.work-process-section__viewport')
+    await expect(stageViewport).toBeVisible()
+    const item = receipt(paged, 101)
+    const header = item.locator('button.logline')
+    await header.scrollIntoViewIfNeeded()
+    if (await header.getAttribute('aria-expanded') !== 'true') await header.click()
+    await expect(header).toHaveAttribute('aria-expanded', 'true')
+    await waitForProcessLayout()
+    const detailPre = item.locator('.logline__detail pre').first()
+    await expect(detailPre).toBeVisible()
+
+    // Inner detail overflows and no longer traps overscroll.
+    const innerMetrics = await detailPre.evaluate(element => ({
+      scrollHeight: element.scrollHeight,
+      clientHeight: element.clientHeight,
+      overscrollY: getComputedStyle(element).overscrollBehaviorY,
+    }))
+    expect(innerMetrics.scrollHeight).toBeGreaterThan(innerMetrics.clientHeight + 20)
+    expect(innerMetrics.overscrollY).not.toBe('contain')
+
+    // Scroll the outer stage viewport past the top of the expanded item so the header pins.
+    const itemOffsetTop = await item.evaluate(element => {
+      const container = element.closest('.work-process-section__viewport') as HTMLElement
+      return element.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
+    })
+    const pinnedScrollTop = itemOffsetTop + 48
+    await stageViewport.evaluate((element, target) => { element.scrollTop = target }, pinnedScrollTop)
+    await expect.poll(() => stageViewport.evaluate(element => element.scrollTop)).toBeGreaterThan(itemOffsetTop + 20)
+
+    const stickyGeometry = await header.evaluate(element => {
+      const container = element.closest('.work-process-section__viewport') as HTMLElement
+      const headerRect = element.getBoundingClientRect()
+      const viewportRect = container.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return {
+        position: style.position,
+        backgroundColor: style.backgroundColor,
+        topDelta: headerRect.top - viewportRect.top,
+        bottomInside: headerRect.bottom <= viewportRect.bottom,
+      }
+    })
+    expect(stickyGeometry.position).toBe('sticky')
+    expect(stickyGeometry.backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
+    expect(stickyGeometry.topDelta).toBeGreaterThanOrEqual(-1)
+    expect(stickyGeometry.topDelta).toBeLessThanOrEqual(2)
+    expect(stickyGeometry.bottomInside).toBe(true)
+
+    // Wheel up inside the detail pane while at top chains to the outer stage viewport.
+    await detailPre.evaluate(element => { element.scrollTop = 0 })
+    const beforeUp = await stageViewport.evaluate(element => element.scrollTop)
+    await detailPre.hover({ position: { x: 24, y: 24 } })
+    await page.mouse.wheel(0, -160)
+    await expect.poll(() => stageViewport.evaluate(element => element.scrollTop)).toBeLessThan(beforeUp)
+
+    // Wheel down inside the detail pane while at bottom chains to the outer stage viewport.
+    await stageViewport.evaluate((element, target) => { element.scrollTop = target }, itemOffsetTop)
+    await detailPre.evaluate(element => { element.scrollTop = element.scrollHeight })
+    const beforeDown = await stageViewport.evaluate(element => element.scrollTop)
+    await detailPre.hover({ position: { x: 24, y: 24 } })
+    await page.mouse.wheel(0, 160)
+    await expect.poll(() => stageViewport.evaluate(element => element.scrollTop)).toBeGreaterThan(beforeDown)
+
+    // Re-pin the expanded header and verify clicking it directly collapses the detail.
+    await stageViewport.evaluate((element, target) => { element.scrollTop = target }, pinnedScrollTop)
+    await header.click()
+    await expect(header).toHaveAttribute('aria-expanded', 'false')
+    await expect(item.locator('.logline__detail')).toHaveCount(0)
   })
 })

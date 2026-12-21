@@ -196,43 +196,29 @@ export class NextTurnDispatcher {
     if (this.running >= 2) throw new NextTurnQueueError('CAPACITY', '队列正在核对其他任务，请稍后重试')
     this.running++
     const operation = (async () => {
-      const id = 'work-continue-' + createHash('sha256').update(canonicalAdmissionJson([queueScopeIdentity(job.scope), target])).digest('hex')
-      let state = (await this.service.read(job.capability)).state
-      let entry = state.entries.find(item => item.id === id)
-      if (!entry) {
-        if (state.entries.some(item => item.envelope.recovery?.runId === target.runId && item.envelope.recovery.attemptId === target.attemptId))
-          throw new NextTurnQueueError('CONFLICT', '上次继续请求尚未确认，请先核对原请求，不能重复切换模型。')
-        const envelope = await this.gateway.recoveryEnvelope!(job.scope, target)
-        if (this.closing) throw new NextTurnQueueError('AUTHORITY', '恢复请求准备期间队列已关闭，尚未提交')
-        if (!sameRecoveryTarget(envelope.recovery, target)) throw new NextTurnQueueError('AUTHORITY', '继续请求未关联原执行')
-        // A fixed entry identity survives local ACK loss; only its first claim allocates an admission key.
-        for (let attempt = 0; attempt < 4; attempt++) {
-          state = (await this.service.read(job.capability)).state
-          if (this.closing) throw new NextTurnQueueError('AUTHORITY', '恢复请求准备期间队列已关闭，尚未提交')
-          entry = state.entries.find(item => item.id === id)
-          if (entry) break
-          try {
-            const result = await this.service.transition(job.capability, state.revision, randomUUID(), { kind: 'enqueue-recovery', id, envelope, at: Date.now() })
-            state = result.state; this.observe(job, state); this.publish(state.scope, state.revision)
-            entry = state.entries.find(item => item.id === id); break
-          } catch (error) {
-            if (!(error instanceof NextTurnQueueError) || error.code !== 'CAS' || attempt === 3) throw error
-          }
-        }
-      }
-      if (!entry || !sameRecoveryTarget(entry.envelope.recovery, target)) throw new NextTurnQueueError('CONFLICT', '继续请求身份冲突')
-      // Terminal retry is observation only. A failed continuation owns its own later restart action.
-      if (entry.phase !== 'terminal') await this.run(job, true, id)
-      else {
-        const exact = await this.gateway.receipt(job.scope, entry)
-        if (exact.status !== 'accepted' || canonicalAdmissionJson(exact.receipt) !== canonicalAdmissionJson(entry.receipt))
-          throw new NextTurnQueueError('AUTHORITY', '原恢复请求的准确回执尚未确认')
-        if (exact.root.startedAt !== undefined && entry.startedAt !== exact.root.startedAt) {
-          const result = await this.service.transition(job.capability, state.revision, randomUUID(), { kind: 'confirmed-start', id, startedAt: exact.root.startedAt, at: Date.now() })
-          this.observe(job, result.state); this.publish(result.state.scope, result.state.revision)
-        }
+      const context = await this.gateway.context(job.scope)
+      if (!context.root) throw new NextTurnQueueError('AUTHORITY', '当前任务尚未开始，无法继续')
+      if (context.root.status === 'running' || context.root.status === 'waiting') {
         delete job.error
+        return
       }
+      if (context.root.runId !== target.runId || context.root.attemptId !== target.attemptId ||
+        context.root.version !== target.version || context.root.turnId !== target.turnId ||
+        !['cancelled', 'failed', 'interrupted', ...(target.childRunId ? ['succeeded'] : [])].includes(context.root.status)) {
+        throw new NextTurnQueueError('AUTHORITY', '待恢复的任务状态已更新，请刷新后重试')
+      }
+      const envelope = await this.gateway.recoveryEnvelope!(job.scope, target)
+      if (this.closing) throw new NextTurnQueueError('AUTHORITY', '恢复请求准备期间队列已关闭，尚未提交')
+      if (!sameRecoveryTarget(envelope.recovery, target)) throw new NextTurnQueueError('AUTHORITY', '继续请求未关联原执行')
+      const body = await this.gateway.prepare(job.scope, envelope, context)
+      if (this.closing) throw new NextTurnQueueError('AUTHORITY', '恢复请求准备期间队列已关闭，尚未提交')
+      const frozen = freezeQueueRequest(job.scope, body, 1, context.predecessor)
+      await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, frozen), this.controller.signal, envelope)
+      const exact = await this.gateway.receipt(job.scope, { id: 'direct-continue', revision: 1, phase: 'dispatching', envelope, frozen, createdAt: Date.now(), updatedAt: Date.now() })
+      if (exact.status !== 'accepted') {
+        throw new NextTurnQueueError('AUTHORITY', '继续请求未取得引擎接纳回执，请确认引擎状态后重试')
+      }
+      delete job.error
     })()
     job.busy = operation
     try { await operation } finally { this.running--; if (job.busy === operation) job.busy = undefined }
@@ -365,46 +351,59 @@ export class NextTurnDispatcher {
         if (exact.status === 'absent') {
           if (entry.phase === 'accepted') throw new NextTurnQueueError('AUTHORITY', 'Accepted admission disappeared; automatic sending is paused')
           if (!retryIfAbsent || recoveryId !== undefined && entry.id !== recoveryId) {
-            if (entry.phase !== 'admission-unknown') await update({ kind: 'admission-unknown', id: entry.id, reason: '接纳回执尚未确认；核对后可重试', at: Date.now() })
-            if (recoveryId && entry.id !== recoveryId) job.error = '另一条消息的接纳状态尚未确认，请先核对后再恢复任务'
-            if (!retryIfAbsent && recoveryId === undefined && job.reconcile?.entryId === entry.id && job.reconcile.status === 'checking') {
-              const attempts = job.reconcile.attempts + 1
-              if (attempts >= AUTO_RECONCILE_DELAYS_MS.length) {
-                job.reconcile = { entryId: entry.id, status: 'exhausted', attempts, maxAttempts: AUTO_RECONCILE_DELAYS_MS.length }
-                this.observe(job, state)
-              } else {
-                job.reconcile = { entryId: entry.id, status: 'checking', attempts, maxAttempts: AUTO_RECONCILE_DELAYS_MS.length, nextCheckAt: Date.now() + AUTO_RECONCILE_DELAYS_MS[attempts] }
+            if (entry.envelope.recovery) {
+              const context = await this.gateway.context(job.scope)
+              if (context.root && (entry.envelope.recovery.runId !== context.root.runId || entry.envelope.recovery.attemptId !== context.root.attemptId)) {
+                await update({ kind: 'reject-recovery', id: entry.id, requestKey: entry.frozen.requestKey })
+                entry = undefined
               }
-              this.publish(state.scope, state.revision)
             }
-            return
+            if (entry) {
+              if (entry.phase !== 'admission-unknown') await update({ kind: 'admission-unknown', id: entry.id, reason: '接纳回执尚未确认；核对后可重试', at: Date.now() })
+              if (recoveryId && entry.id !== recoveryId) job.error = '另一条消息的接纳状态尚未确认，请先核对后再恢复任务'
+              if (!retryIfAbsent && recoveryId === undefined && job.reconcile?.entryId === entry.id && job.reconcile.status === 'checking') {
+                const attempts = job.reconcile.attempts + 1
+                if (attempts >= AUTO_RECONCILE_DELAYS_MS.length) {
+                  job.reconcile = { entryId: entry.id, status: 'exhausted', attempts, maxAttempts: AUTO_RECONCILE_DELAYS_MS.length }
+                  this.observe(job, state)
+                } else {
+                  job.reconcile = { entryId: entry.id, status: 'checking', attempts, maxAttempts: AUTO_RECONCILE_DELAYS_MS.length, nextCheckAt: Date.now() + AUTO_RECONCILE_DELAYS_MS[attempts] }
+                }
+                this.publish(state.scope, state.revision)
+              }
+              return
+            }
           }
-          // No preparation, new key, or changed predecessor occurs on an exact absent retry.
-          submittedAt = Date.now()
-          try {
-            await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, entry.frozen), this.controller.signal, entry.envelope)
-            exact = await this.gateway.receipt(job.scope, entry)
-          } catch (error) {
-            await update({ kind: 'admission-unknown', id: entry.id, submittedAt,
-              reason: error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知', at: Date.now() })
-            await releaseRejected(error, entry)
-            throw error
-          }
-          if (exact.status === 'absent') {
-            await update({ kind: 'admission-unknown', id: entry.id, submittedAt, reason: '重试后仍未取得接纳回执；未继续发送', at: Date.now() })
-            job.reconcile = { entryId: entry.id, status: 'exhausted', attempts: AUTO_RECONCILE_DELAYS_MS.length, maxAttempts: AUTO_RECONCILE_DELAYS_MS.length }
-            this.observe(job, state)
-            this.publish(state.scope, state.revision)
-            throw new NextTurnQueueError('AUTHORITY', '重试后仍未取得接纳回执；未继续发送')
+          if (entry) {
+            // No preparation, new key, or changed predecessor occurs on an exact absent retry.
+            submittedAt = Date.now()
+            try {
+              await this.gateway.submit(job.scope, assertFrozenQueueRequest(job.scope, entry.frozen), this.controller.signal, entry.envelope)
+              exact = await this.gateway.receipt(job.scope, entry)
+            } catch (error) {
+              await update({ kind: 'admission-unknown', id: entry.id, submittedAt,
+                reason: error instanceof Error ? error.message.slice(0, 1024) : '接纳回执未知', at: Date.now() })
+              await releaseRejected(error, entry)
+              throw error
+            }
+            if (exact.status === 'absent') {
+              await update({ kind: 'admission-unknown', id: entry.id, submittedAt, reason: '重试后仍未取得接纳回执；未继续发送', at: Date.now() })
+              job.reconcile = { entryId: entry.id, status: 'exhausted', attempts: AUTO_RECONCILE_DELAYS_MS.length, maxAttempts: AUTO_RECONCILE_DELAYS_MS.length }
+              this.observe(job, state)
+              this.publish(state.scope, state.revision)
+              throw new NextTurnQueueError('AUTHORITY', '重试后仍未取得接纳回执；未继续发送')
+            }
           }
         }
-        if (entry.phase !== 'accepted') await update({ kind: 'accepted', id: entry.id, receipt: exact.receipt, submittedAt,
-          ...(exact.root.startedAt === undefined ? {} : { startedAt: exact.root.startedAt }), at: Date.now() })
-        else if (exact.root.startedAt !== undefined && entry.startedAt !== exact.root.startedAt)
-          await update({ kind: 'confirmed-start', id: entry.id, startedAt: exact.root.startedAt, at: Date.now() })
-        if (exact.root.status === 'running' || exact.root.status === 'waiting') { delete job.error; return }
-        await update({ kind: 'terminal', id: entry.id, outcome: exact.root.status, at: Date.now() })
-        if (entry.envelope.recovery) { delete job.error; return }
+        if (entry && exact.status === 'accepted') {
+          if (entry.phase !== 'accepted') await update({ kind: 'accepted', id: entry.id, receipt: exact.receipt, submittedAt,
+            ...(exact.root.startedAt === undefined ? {} : { startedAt: exact.root.startedAt }), at: Date.now() })
+          else if (exact.root.startedAt !== undefined && entry.startedAt !== exact.root.startedAt)
+            await update({ kind: 'confirmed-start', id: entry.id, startedAt: exact.root.startedAt, at: Date.now() })
+          if (exact.root.status === 'running' || exact.root.status === 'waiting') { delete job.error; return }
+          await update({ kind: 'terminal', id: entry.id, outcome: exact.root.status, at: Date.now() })
+          if (entry.envelope.recovery) { delete job.error; return }
+        }
       }
       if (this.closing) return
       entry = state.entries.find(item => item.phase === 'pending' && item.envelope.recovery)

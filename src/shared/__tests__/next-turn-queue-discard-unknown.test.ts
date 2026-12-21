@@ -34,6 +34,10 @@ function makeEnvelope(text: string): NextTurnQueueEnvelope {
   }
 }
 
+function makeRecoveryEnvelope(): NextTurnQueueEnvelope {
+  return { ...makeEnvelope('continue'), recovery: { runId: 'run-1', attemptId: 'attempt-1', version: 1, turnId: 'turn-1' } }
+}
+
 function makeUnknownState(withSecondPending: boolean): NextTurnQueueState {
   let state = createEmptyQueueState(scope)
   state = applyQueueMutation(state, { kind: 'enqueue', id: 'e1', envelope: makeEnvelope('first'), at: 1000 })
@@ -94,4 +98,23 @@ test('discard-unknown rejects pending entries and mismatched entryRevision', () 
     .toThrow(NextTurnQueueError)
   expect(() => applyQueueMutation(state, { kind: 'discard-unknown', id: 'e1', entryRevision: 99, at: 2000 }))
     .toThrow(NextTurnQueueError)
+})
+
+test('recovery identities remain reusable after abandon and after a legacy tombstone', () => {
+  const id = 'work-continue-recovery-1'
+  const recovery = makeRecoveryEnvelope()
+  let state = createEmptyQueueState(scope)
+
+  state = applyQueueMutation(state, { kind: 'enqueue-recovery', id, envelope: recovery, at: 1000 })
+  state = applyQueueMutation(state, { kind: 'abandon-recovery', id, entryRevision: 1, at: 1001 })
+  expect(state.entries).toHaveLength(0)
+  expect(state.removed).toHaveLength(0)
+
+  state = applyQueueMutation(state, { kind: 'enqueue-recovery', id, envelope: recovery, at: 1002 })
+  expect(state.entries[0]?.id).toBe(id)
+
+  const legacy = { ...state, entries: [], removed: [{ id, entryRevision: 1, removedAt: 1003 }], revision: state.revision + 1 }
+  const restored = applyQueueMutation(legacy, { kind: 'enqueue-recovery', id, envelope: recovery, at: 1004 })
+  expect(restored.removed).toHaveLength(0)
+  expect(restored.entries[0]?.id).toBe(id)
 })

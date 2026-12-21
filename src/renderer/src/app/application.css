@@ -1538,6 +1538,56 @@
   background: var(--bg-hover);
   color: var(--fg-strong);
 }
+.work-task-heading .work-task-actions--title {
+  margin-left: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.work-task-heading__menu {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+.work-task-heading .work-task-actions--title .work-task-heading__title-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px 0 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+}
+.work-task-heading .work-task-actions--title .work-task-heading__title-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.work-task-heading__title-chevron {
+  flex-shrink: 0;
+  color: var(--fg-muted);
+  transition: transform 120ms ease, color 120ms ease;
+}
+.work-task-heading__title-trigger:hover .work-task-heading__title-chevron,
+.work-task-heading__title-trigger[aria-expanded='true'] .work-task-heading__title-chevron {
+  color: var(--fg-strong);
+}
+.work-task-heading__title-trigger[aria-expanded='true'] .work-task-heading__title-chevron {
+  transform: rotate(180deg);
+}
+.work-task-heading__rename-input {
+  min-width: 180px;
+  max-width: 360px;
+  height: 28px;
+  font-size: 14px;
+  font-weight: 600;
+}
 .work-usage-notice { color: var(--fg-muted); font-size: 11px; }
 .work-process {
   display: flex;
@@ -3236,7 +3286,8 @@ body[data-resizing="col"] webview {
     display: none;
   }
   .work-task-heading__title { flex-wrap: wrap; column-gap: 8px; row-gap: 4px; padding: 8px 0; }
-  .work-task-heading__title > h1 { flex-basis: 100%; }
+  .work-task-heading__title > h1,
+  .work-task-heading__title > .work-task-actions--title { flex-basis: 100%; }
   .work-view .work-task-heading__agent { max-width: min(200px, 100%); min-height: 26px; }
   .work-view .work-task-heading__lineage { max-width: min(220px, 100%); }
 }

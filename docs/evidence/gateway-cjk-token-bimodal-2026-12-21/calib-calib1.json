@@ -1,0 +1,342 @@
+{
+  "repeat": 5,
+  "arms": {
+    "direct": {
+      "model": "gemini-4-neon",
+      "proto": "chat",
+      "host": "aigw.netease.com",
+      "cells": [
+        {
+          "lang": "en",
+          "n": 0,
+          "sentChars": 75,
+          "samples": 4,
+          "missing": [
+            "TIMEOUT"
+          ],
+          "min": 103,
+          "max": 103,
+          "med": 103,
+          "mean": 103,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": []
+        },
+        {
+          "lang": "en",
+          "n": 60,
+          "sentChars": 4985,
+          "samples": 5,
+          "min": 1413,
+          "max": 1413,
+          "med": 1413,
+          "mean": 1413,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": []
+        },
+        {
+          "lang": "en",
+          "n": 180,
+          "sentChars": 14905,
+          "samples": 5,
+          "min": 4133,
+          "max": 4133,
+          "med": 4133,
+          "mean": 4133,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": [
+            2076,
+            2076,
+            2076
+          ]
+        },
+        {
+          "lang": "en",
+          "n": 420,
+          "sentChars": 34825,
+          "samples": 5,
+          "min": 9653,
+          "max": 9653,
+          "med": 9653,
+          "mean": 9653,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": [
+            7596,
+            7596
+          ]
+        },
+        {
+          "lang": "zh",
+          "n": 0,
+          "sentChars": 32,
+          "samples": 5,
+          "min": 107,
+          "max": 107,
+          "med": 107,
+          "mean": 107,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": []
+        },
+        {
+          "lang": "zh",
+          "n": 60,
+          "sentChars": 2662,
+          "samples": 5,
+          "min": 2497,
+          "max": 2497,
+          "med": 2497,
+          "mean": 2497,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": []
+        },
+        {
+          "lang": "zh",
+          "n": 180,
+          "sentChars": 8022,
+          "samples": 5,
+          "min": 7377,
+          "max": 8078,
+          "med": 7377,
+          "mean": 7657.4,
+          "spread": 701,
+          "sd": 343.42,
+          "distinct": 2,
+          "cacheReads": [
+            5320
+          ]
+        },
+        {
+          "lang": "zh",
+          "n": 420,
+          "sentChars": 18822,
+          "samples": 5,
+          "min": 17217,
+          "max": 17918,
+          "med": 17918,
+          "mean": 17637.6,
+          "spread": 701,
+          "sd": 343.42,
+          "distinct": 2,
+          "cacheReads": [
+            15160,
+            15160
+          ]
+        }
+      ]
+    },
+    "gateway": {
+      "model": "gemini-4-neon",
+      "proto": "responses",
+      "host": "127.0.0.1:15721",
+      "cells": [
+        {
+          "lang": "en",
+          "n": 0,
+          "sentChars": 75,
+          "samples": 5,
+          "min": 103,
+          "max": 103,
+          "med": 103,
+          "mean": 103,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "lang": "en",
+          "n": 60,
+          "sentChars": 4985,
+          "samples": 5,
+          "min": 1413,
+          "max": 1413,
+          "med": 1413,
+          "mean": 1413,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "lang": "en",
+          "n": 180,
+          "sentChars": 14905,
+          "samples": 5,
+          "min": 4133,
+          "max": 4133,
+          "med": 4133,
+          "mean": 4133,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": [
+            0,
+            0,
+            2076,
+            0,
+            2076
+          ]
+        },
+        {
+          "lang": "en",
+          "n": 420,
+          "sentChars": 34825,
+          "samples": 5,
+          "min": 9653,
+          "max": 9653,
+          "med": 9653,
+          "mean": 9653,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": [
+            7596,
+            7596,
+            7596,
+            7596,
+            7596
+          ]
+        },
+        {
+          "lang": "zh",
+          "n": 0,
+          "sentChars": 32,
+          "samples": 5,
+          "min": 107,
+          "max": 107,
+          "med": 107,
+          "mean": 107,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "lang": "zh",
+          "n": 60,
+          "sentChars": 2662,
+          "samples": 5,
+          "min": 2497,
+          "max": 2497,
+          "med": 2497,
+          "mean": 2497,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "lang": "zh",
+          "n": 180,
+          "sentChars": 8022,
+          "samples": 5,
+          "min": 7377,
+          "max": 8078,
+          "med": 7377,
+          "mean": 7517.2,
+          "spread": 701,
+          "sd": 280.4,
+          "distinct": 2,
+          "cacheReads": [
+            0,
+            5320,
+            5320,
+            0,
+            5320
+          ]
+        },
+        {
+          "lang": "zh",
+          "n": 420,
+          "sentChars": 18822,
+          "samples": 5,
+          "min": 17217,
+          "max": 17217,
+          "med": 17217,
+          "mean": 17217,
+          "spread": 0,
+          "sd": 0,
+          "distinct": 1,
+          "cacheReads": [
+            0,
+            0,
+            0,
+            15160,
+            15160
+          ]
+        }
+      ]
+    }
+  },
+  "sizes": [
+    0,
+    60,
+    180,
+    420
+  ],
+  "summary": {
+    "direct:en": {
+      "cells": 4,
+      "maxSpread": 0,
+      "maxSd": 0,
+      "suggestedAbs": 8,
+      "allIdentical": true
+    },
+    "direct:zh": {
+      "cells": 4,
+      "maxSpread": 701,
+      "maxSd": 343.42,
+      "suggestedAbs": 2107,
+      "allIdentical": false
+    },
+    "gateway:en": {
+      "cells": 4,
+      "maxSpread": 0,
+      "maxSd": 0,
+      "suggestedAbs": 8,
+      "allIdentical": true
+    },
+    "gateway:zh": {
+      "cells": 4,
+      "maxSpread": 701,
+      "maxSd": 280.4,
+      "suggestedAbs": 2107,
+      "allIdentical": false
+    }
+  }
+}

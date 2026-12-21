@@ -256,4 +256,4 @@ export type NextTurnQueue = ReturnType<typeof useSessionNextTurnQueue>
 /** Entries that still own a turn, including accepted rows that have handed off to the conversation. */
 export function activeQueueEntries(state: NextTurnQueueState | null) { return state?.entries.filter(entry => entry.phase !== 'terminal' && !entry.envelope.recovery) ?? [] }
 /** Tray rows only; an accepted message already owns its turn in the conversation and leaves no duplicate row. */
-export function visibleQueueEntries(state: NextTurnQueueState | null) { return activeQueueEntries(state).filter(entry => entry.phase !== 'accepted') }
+export function visibleQueueEntries(state: NextTurnQueueState | null) { return state?.entries.filter(entry => entry.phase !== 'terminal' && entry.phase !== 'accepted' && (!entry.envelope.recovery || entry.phase === 'admission-unknown')) ?? [] }

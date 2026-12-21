@@ -72,6 +72,8 @@ export class EngineQueueGateway implements QueueDispatchGateway {
   private get profile(): 'general' { return 'general' }
   private readonly leases = new WeakMap<TrustedQueueAuthorityLease, LeaseFacts>()
   private readonly controller = new AbortController()
+  private readonly lastSubmitDiag = new Map<string, { status: number; contentType: string; preview: string; at: number }>()
+  private readonly lastSubmitReceipt = new Map<string, unknown>()
   close(): void { this.controller.abort() }
   private target(): LeaseFacts {
     const snapshot = this.port.snapshot()
@@ -660,21 +662,86 @@ export class EngineQueueGateway implements QueueDispatchGateway {
     })
     // Body is already authenticated, adapted, and frozen. Never pass this through the generic remote sanitizer again.
     const response = await this.port.fetch(`${facts.target.baseUrl}/api/v1/chat`, { method: 'POST', redirect: 'error', body: wireBody,
-      headers: { ...headers, ...subagentProtocolHeaders(2), 'Content-Type': 'application/json', Accept: 'text/event-stream' }, signal: requestSignal })
-    if (body.continuation && [400, 422].includes(response.status)) {
+      headers: { ...headers, ...subagentProtocolHeaders(2), 'Content-Type': 'application/json', Accept: 'application/json' }, signal: requestSignal })
+    if (body.continuation && [400, 403, 404, 409, 422].includes(response.status)) {
       const detail = await response.json().catch(() => null)
       this.assertFacts(facts)
       const message = detail?.message ?? detail?.error?.message
       throw new ContinuationRejectedError(typeof message === 'string' && message.trim() ? message.slice(0, 512) : '无法继续：请检查模型是否可用、能力是否兼容，并确认引擎已更新。')
     }
-    await response.body?.cancel().catch(() => {})
+    const contentType = response.headers.get('content-type') || ''
+    const requestKey = typeof (body.continuation as { requestKey?: unknown } | undefined)?.requestKey === 'string'
+      ? (body.continuation as { requestKey: string }).requestKey
+      : typeof (body.admission as { requestKey?: unknown } | undefined)?.requestKey === 'string'
+        ? (body.admission as { requestKey: string }).requestKey
+        : undefined
+    let preview = ''
+    if (response.ok && contentType.includes('application/json')) {
+      const payload = await response.json().catch(() => null) as { ok?: boolean; data?: unknown; message?: string; error?: { message?: string } } | null
+      if (requestKey && payload?.ok && payload.data && typeof payload.data === 'object') {
+        if (this.lastSubmitReceipt.size >= 16) {
+          const oldest = this.lastSubmitReceipt.keys().next().value
+          if (oldest !== undefined) this.lastSubmitReceipt.delete(oldest)
+        }
+        this.lastSubmitReceipt.set(requestKey, payload.data)
+      } else {
+        const msg = payload?.message ?? payload?.error?.message
+        fail(typeof msg === 'string' && msg.trim()
+          ? msg.slice(0, 512)
+          : `接纳返回异常 JSON (HTTP ${response.status}): ${JSON.stringify(payload).slice(0, 300)}`)
+      }
+    } else if (response.ok && response.body) {
+      const reader = response.body.getReader()
+      try {
+        const chunk = await Promise.race([
+          reader.read(),
+          new Promise<{ done: true; value: undefined }>(resolve => setTimeout(() => resolve({ done: true, value: undefined }), 200)),
+        ])
+        if (!chunk.done && chunk.value) preview = new TextDecoder().decode(chunk.value.slice(0, 512))
+      } catch {} finally {
+        await reader.cancel().catch(() => {})
+      }
+    } else {
+      await response.body?.cancel().catch(() => {})
+    }
+    if (requestKey) {
+      if (this.lastSubmitDiag.size >= 16) {
+        const oldest = this.lastSubmitDiag.keys().next().value
+        if (oldest !== undefined) this.lastSubmitDiag.delete(oldest)
+      }
+      this.lastSubmitDiag.set(requestKey, { status: response.status, contentType, preview, at: Date.now() })
+    }
     this.assertFacts(facts)
     if (!response.ok) fail(`接纳请求返回 HTTP ${response.status}；必须核对准确回执`)
   }
   async receipt(scope: NextTurnQueueScope, entry: Exclude<import('../shared/next-turn-queue').NextTurnQueueEntry, { phase: 'pending' }>) {
-    const { facts } = await this.scoped(scope)
     const continuation = isFrozenContinuation(entry.frozen)
-    return (continuation ? parseExactContinuation : parseExactAdmission)(await this.request(facts, 'POST', continuation ? '/chat/continuation/receipt' : '/chat/admission/receipt', { sessionId: scope.taskId, namespace: scope.namespace,
+    const direct = this.lastSubmitReceipt.get(entry.frozen.requestKey)
+    if (direct !== undefined) {
+      this.lastSubmitReceipt.delete(entry.frozen.requestKey)
+      this.lastSubmitDiag.delete(entry.frozen.requestKey)
+      return (continuation ? parseExactContinuation : parseExactAdmission)(direct, scope, entry.frozen)
+    }
+    const { facts } = await this.scoped(scope)
+    const parsed = (continuation ? parseExactContinuation : parseExactAdmission)(await this.request(facts, 'POST', continuation ? '/chat/continuation/receipt' : '/chat/admission/receipt', { sessionId: scope.taskId, namespace: scope.namespace,
       requestKey: entry.frozen.requestKey, bodyDigest: entry.frozen.bodyDigest }), scope, entry.frozen)
+    if (parsed.status === 'absent') {
+      const diag = this.lastSubmitDiag.get(entry.frozen.requestKey)
+      if (diag) {
+        this.lastSubmitDiag.delete(entry.frozen.requestKey)
+        console.warn('[next-turn-gateway] receipt absent after submit', {
+          taskId: scope.taskId,
+          continuation,
+          requestKey: entry.frozen.requestKey,
+          status: diag.status,
+          contentType: diag.contentType,
+          preview: diag.preview,
+          elapsedMs: Date.now() - diag.at,
+        })
+      }
+    } else {
+      this.lastSubmitDiag.delete(entry.frozen.requestKey)
+    }
+    return parsed
   }
 }

@@ -8,13 +8,15 @@ import { PreviewMessage, PreviewToolbar, PreviewZoom, usePreviewWidth } from './
 import { readPptxNotesForPreview, type PptxNotesPreview } from './pptx-notes'
 import { bridgeFrameSelection } from './document-selection'
 import { officeVisiblePage } from './office-visible-page'
+import { clearContainerHighlights, DocumentSearchBar, DocumentSearchTrigger, ensureIframeSearchStyle, extractHtmlPlainText, highlightContainerMatches, searchPageTexts, useDocumentSearchShortcut } from './document-search'
 
 const PAGE_GAP = 16
 const RECENT_PAGES = 3
 const pageHeight = (height: number, scale: number): number => Math.max(200, Math.ceil(height * scale + 2))
 
-function ContinuousPage({ html, name, kind, index, scale, height, retained, active, onSize }: {
+function ContinuousPage({ html, name, kind, index, scale, height, retained, active, searchQuery, activeMatchInPage, onSize }: {
   html: string; name: string; kind: 'docx' | 'pptx'; index: number; scale: number; height: number; retained: boolean; active: boolean
+  searchQuery: string; activeMatchInPage: number
   onSize: (index: number, intrinsicHeight: number) => void
 }): JSX.Element {
   const frame = useRef<HTMLIFrameElement>(null)
@@ -59,6 +61,25 @@ function ContinuousPage({ html, name, kind, index, scale, height, retained, acti
     return () => { resize.current = null; child.removeEventListener('load', loaded); observer.disconnect() }
   }, [retained, active, srcDoc, index])
   useLayoutEffect(() => { resize.current?.() }, [scale])
+  useEffect(() => {
+    const child = frame.current
+    if (!child || !retained || !active) return
+    const apply = (): void => {
+      const doc = child.contentDocument
+      const root = doc?.body
+      if (!doc || !root) return
+      if (!searchQuery.trim()) {
+        clearContainerHighlights(root)
+        return
+      }
+      ensureIframeSearchStyle(doc)
+      const activeMark = highlightContainerMatches(root, searchQuery, activeMatchInPage)
+      if (activeMark) activeMark.scrollIntoView({ block: 'center', inline: 'nearest' })
+    }
+    child.addEventListener('load', apply)
+    apply()
+    return () => { child.removeEventListener('load', apply) }
+  }, [retained, active, srcDoc, searchQuery, activeMatchInPage])
   return <div className={`document-preview__continuous-page${kind === 'pptx' ? ' document-preview__continuous-page--pptx' : ''}`} data-document-page={index + 1} style={{ height }}>
     {retained ? <iframe ref={frame} className="document-preview__frame" sandbox="allow-same-origin" referrerPolicy="no-referrer" data-document-selection-frame="true"
       title={`${name} · ${kind === 'docx' ? '预览区段' : '第'} ${index + 1}${kind === 'docx' ? '' : ' 页'}`} srcDoc={srcDoc} /> : null}
@@ -71,6 +92,10 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
   const [state, setState] = useState<Partial<CachedOfficePreview> & { error?: string }>(() => cachedPreview ?? {})
   const [zoom, setZoom] = useState(0)
   const [notesOpen, setNotesOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const [visiblePage, setVisiblePage] = useState(1)
   const [pageHeights, setPageHeights] = useState<Record<number, number>>({})
   const [pageRetention, setPageRetention] = useState({ near: [0, 1], recent: [] as number[] })
@@ -144,6 +169,31 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
   }, [data, kind, cacheKey, cachedPreview])
   const scale = zoom || Math.min(1, Math.max(0.2, (stableWidth - 24) / (kind === 'pptx' ? 960 : 840)))
   const pages = state.pages ?? []
+  const pageTexts = useMemo(() => pages.map(extractHtmlPlainText), [pages])
+  const searchResult = useMemo(() => (searchOpen && searchQuery.trim() ? searchPageTexts(pageTexts, searchQuery) : { matches: [], truncated: false }), [searchOpen, searchQuery, pageTexts])
+  const safeActiveMatchIndex = searchResult.matches.length ? Math.min(activeMatchIndex, searchResult.matches.length - 1) : 0
+  const activeMatch = searchOpen ? searchResult.matches[safeActiveMatchIndex] : undefined
+  const scrollToPage = useCallback((pageIndex: number) => {
+    const target = body.current?.querySelector<HTMLElement>(`[data-document-page="${pageIndex + 1}"]`)
+    target?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }, [])
+  const openSearch = useCallback(() => {
+    setSearchOpen(true)
+    requestAnimationFrame(() => { searchInputRef.current?.focus(); searchInputRef.current?.select() })
+  }, [])
+  useDocumentSearchShortcut(active, pages.length > 0, body, openSearch)
+  useEffect(() => {
+    if (!searchOpen || !searchQuery.trim() || !searchResult.matches.length) return
+    setActiveMatchIndex(0)
+    scrollToPage(searchResult.matches[0].page)
+  }, [searchOpen, searchQuery, searchResult.matches, scrollToPage])
+  const stepSearch = (delta: number): void => {
+    const total = searchResult.matches.length
+    if (!total) return
+    const next = (safeActiveMatchIndex + delta + total) % total
+    setActiveMatchIndex(next)
+    scrollToPage(searchResult.matches[next].page)
+  }
   const estimatedHeight = kind === 'pptx' ? 540 : 1100
   const totalHeight = useMemo(() => pages.reduce((sum, _page, index) => sum + pageHeight(pageHeights[index] ?? estimatedHeight, scale) + (index ? PAGE_GAP : 0), 0), [pages, estimatedHeight, scale, pageHeights])
   const rememberHeight = useCallback((page: number, height: number) => {
@@ -195,13 +245,25 @@ export default function OfficeDocumentPreview({ data, kind, name, sessionKey, ac
   if (!pages.length) return <PreviewMessage />
   return <>
     <PreviewToolbar>
+      <DocumentSearchTrigger open={searchOpen} onToggle={() => setSearchOpen(previous => {
+        const next = !previous
+        if (next) requestAnimationFrame(() => { searchInputRef.current?.focus(); searchInputRef.current?.select() })
+        return next
+      })} />
       <PreviewZoom zoom={zoom} onZoom={setZoom} />
     </PreviewToolbar>
+    {searchOpen ? <DocumentSearchBar inputRef={searchInputRef} query={searchQuery}
+      placeholder={kind === 'pptx' ? '搜索演示文稿内容…' : '搜索 Word 文档内容…'}
+      ariaLabel={kind === 'pptx' ? '演示文稿搜索' : 'Word 文档搜索'}
+      searching={false} matchCount={searchResult.matches.length} activeIndex={safeActiveMatchIndex} truncated={searchResult.truncated}
+      onChange={setSearchQuery} onStep={stepSearch} onClose={() => setSearchOpen(false)} /> : null}
     <div className="document-preview__body document-preview__body--continuous" ref={body}
       data-document-pages={kind === 'pptx' ? pages.length : undefined} data-document-sections={kind === 'docx' ? pages.length : undefined}>
       {layoutReady ? <div className="document-preview__continuous-content" style={{ minHeight: totalHeight }}>
         {pages.map((html, index) => <ContinuousPage key={index} html={html} name={name} kind={kind} index={index} scale={scale}
-          height={pageHeight(pageHeights[index] ?? estimatedHeight, scale)} retained={retainedPages.has(index)} active={active} onSize={rememberHeight} />)}
+          height={pageHeight(pageHeights[index] ?? estimatedHeight, scale)} retained={retainedPages.has(index)} active={active}
+          searchQuery={searchOpen ? searchQuery : ''} activeMatchInPage={activeMatch?.page === index ? activeMatch.indexInPage : -1}
+          onSize={rememberHeight} />)}
       </div> : <PreviewMessage />}
     </div>
     {hasNotes ? <details className="document-preview__notes" open={notesOpen}

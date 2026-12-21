@@ -1,6 +1,6 @@
 import { DOCUMENT_LIMITS, previewErrorMessage } from './document-kind'
 import type { SheetChart } from './spreadsheet-charts'
-import { SHEET_RANGE_CELL_LIMIT, type SheetLayout, type SheetPage, type SheetSummary, type SpreadsheetRequest, type SpreadsheetResponse } from './spreadsheet-preview-contract'
+import { SHEET_RANGE_CELL_LIMIT, type SheetLayout, type SheetPage, type SheetSearchResult, type SheetSummary, type SpreadsheetRequest, type SpreadsheetResponse } from './spreadsheet-preview-contract'
 
 const IDLE_SESSION_MS = 60_000
 const IDLE_SESSION_LIMIT = 6
@@ -8,6 +8,7 @@ const PAGE_CACHE_LIMIT = 12
 const RANGE_CACHE_CELL_LIMIT = SHEET_RANGE_CELL_LIMIT
 
 type PageRequest = Extract<SpreadsheetRequest, { kind: 'page' }>
+type SearchRequest = Extract<SpreadsheetRequest, { kind: 'search' }>
 
 export interface SpreadsheetSession {
   sheets: SheetSummary[]
@@ -21,6 +22,7 @@ export interface SpreadsheetSession {
   select: (sheet: number, row: number, column: number) => void
   getRange: (sheet: number, row: number, column: number, endRow: number, endColumn: number) => SheetPage | null
   requestRange: (sheet: number, row: number, column: number, endRow: number, endColumn: number, consumer?: object) => void
+  search: (query: string, scope: 'sheet' | 'workbook', sheet: number) => Promise<SheetSearchResult>
 }
 
 export interface Lease {
@@ -56,6 +58,7 @@ export class SpreadsheetPreviewSession {
   private queuedRanges = new Map<object, PageRequest>()
   private rangeRequestKeys = new Map<number, string>()
   private pageRequestKeys = new Map<number, string>()
+  private pendingSearches = new Map<number, { request: SearchRequest; resolve: (result: SheetSearchResult) => void; reject: (error: Error) => void }>()
 
   constructor(private target: PreviewWorker, data: ArrayBuffer) {
     this.timer = setTimeout(() => this.fail('工作簿解析超时，原文件已保留。'), DOCUMENT_LIMITS.parseTimeoutMs)
@@ -70,7 +73,15 @@ export class SpreadsheetPreviewSession {
         if (!this.sheets.length) { this.fail('工作簿中没有可预览的工作表。'); return }
         if (this.request) this.target.postMessage(this.request)
         for (const request of this.pendingPages.values()) this.target.postMessage(request)
+        for (const pending of this.pendingSearches.values()) this.target.postMessage(pending.request)
         this.flushRange()
+      } else if (event.data.kind === 'search') {
+        const pending = this.pendingSearches.get(event.data.requestId)
+        if (pending) {
+          this.pendingSearches.delete(event.data.requestId)
+          pending.resolve(event.data.result)
+        }
+        return
       } else if (event.data.kind === 'page') {
         const { requestId, page } = event.data
         const rangeKey = this.rangeRequestKeys.get(requestId)
@@ -96,6 +107,12 @@ export class SpreadsheetPreviewSession {
         const requestId = event.data.requestId
         if (requestId === undefined) { this.fail(previewErrorMessage(new Error(event.data.message))); return }
         const message = previewErrorMessage(new Error(event.data.message))
+        const pendingSearch = this.pendingSearches.get(requestId)
+        if (pendingSearch) {
+          this.pendingSearches.delete(requestId)
+          pendingSearch.reject(new Error(message))
+          return
+        }
         const rangeKey = this.rangeRequestKeys.get(requestId)
         if (rangeKey) {
           this.rangeRequestKeys.delete(requestId)
@@ -164,7 +181,22 @@ export class SpreadsheetPreviewSession {
     this.queuedRanges.clear()
     this.rangeRequestKeys.clear()
     this.pageRequestKeys.clear()
+    for (const pending of this.pendingSearches.values()) {
+      pending.resolve({ query: pending.request.query, scope: pending.request.scope, sheet: pending.request.sheet, matches: [], truncated: false })
+    }
+    this.pendingSearches.clear()
     this.rangeCells = 0
+  }
+
+  search(query: string, scope: 'sheet' | 'workbook', sheet: number): Promise<SheetSearchResult> {
+    if (this.closed || this.failed || !query.trim()) {
+      return Promise.resolve({ query, scope, sheet, matches: [], truncated: false })
+    }
+    const request: SearchRequest = { kind: 'search', query, scope, sheet, requestId: ++this.nextRequestId }
+    return new Promise((resolve, reject) => {
+      this.pendingSearches.set(request.requestId, { request, resolve, reject })
+      if (this.loaded) this.target.postMessage(request)
+    })
   }
 
   private listeners = new Set<() => void>()

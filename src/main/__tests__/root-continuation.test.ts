@@ -414,3 +414,42 @@ test('durable continue persists submission time across restart and refreshes it 
   }
 })
 
+test('direct continue does not enqueue recovery or deadlock after a failed attempt', async () => {
+  const parent = resolve(__dirname, '../.e2e-tmp/continuation-journal')
+  await mkdir(parent, { recursive: true }); const directory = await mkdtemp(join(parent, 'direct-continue-'))
+  let current = initial(), posts = 0, failFirst = true
+  const accepted = new Map<string, ExactAdmission>()
+  const gateway: QueueDispatchGateway = {
+    capture: async () => ({ scope, generation: 'one' }), assertCurrent: () => {},
+    context: async (): Promise<AdmissionContext> => ({ protocolVersion: 1, tenantId: scope.tenantId, sessionId: scope.taskId, namespace: scope.namespace,
+      predecessor: { runId: current.runId, attemptId: current.attemptId!, version: current.version }, root: { ...current, attemptId: current.attemptId!, workspacePaths: ['D:/isolated'] }, transport: { toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 } }),
+    envelope: async () => { const normal = envelope(); delete normal.recovery; normal.draft.text = 'Later user task'; return normal }, editDraft: original => original,
+    recoveryEnvelope: async (_scope, source) => envelope(source),
+    prepare: async (_scope, source) => body(source.recovery as QueueContinuationTarget),
+    submit: async (_scope, wire) => {
+      const request = JSON.parse(wire).continuation; posts++
+      if (failFirst) { failFirst = false; throw new Error('Network timeout before acceptance') }
+      current = { ...resumed(), runId: current.runId, attemptId: `attempt-${posts + 1}`, version: current.version + 1 }
+      accepted.set(request.requestKey, { status: 'accepted', root: { ...current, workspacePaths: ['D:/isolated'] },
+        receipt: { runId: current.runId, attemptId: current.attemptId, turnId: current.turnId, userMessageId: current.userMessageId, assistantMessageId: current.assistantMessageId } })
+    }, receipt: async (_scope, entry) => accepted.get(entry.frozen.requestKey) ?? { status: 'absent' }
+  }
+  const dispatcher = new NextTurnDispatcher(new NextTurnQueueMutationService(new NextTurnQueueStore(directory), gateway), gateway)
+  try {
+    // 1. First continue fails with network error: throws directly and leaves queue clean.
+    await expect(dispatcher.restart('task', target)).rejects.toThrow('Network timeout before acceptance')
+    expect(posts).toBe(1)
+
+    // 2. Retrying immediately succeeds without Entry identity was already used or admission-unknown deadlock.
+    const continued = await dispatcher.restart('task', target)
+    expect(continued.dispatchError).toBeUndefined()
+    expect(posts).toBe(2)
+    expect(continued.state.entries).toHaveLength(0)
+    expect(continued.state.removed).toHaveLength(0)
+  } finally {
+    await dispatcher.close()
+    if (dirname(resolve(directory)) !== parent) throw new Error('Unsafe test cleanup')
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+

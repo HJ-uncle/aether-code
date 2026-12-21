@@ -6,11 +6,13 @@ import { pdfPreviewRenderIdentity } from './pdf-preview-render'
 import { startPdfTextLayer, type PdfTextStatus } from './pdf-preview-text'
 import { DOCUMENT_LIMITS, ensureMapGetOrInsertComputed, pdfCanvasSize, previewErrorMessage } from './document-kind'
 import { PreviewMessage, PreviewPageCount, PreviewToolbar, PreviewZoom, usePreviewVisibility, usePreviewWidth } from './preview-controls'
+import { clearContainerHighlights, DocumentSearchBar, DocumentSearchTrigger, highlightContainerMatches, searchPageTexts, useDocumentSearchShortcut, type DocumentPageMatch } from './document-search'
 
 type PdfPreviewProps = { data: ArrayBuffer; name: string; sessionKey: string; active?: boolean; onRetry?: () => void }
 
-const PdfPage = memo(function PdfPage({ pdf, name, page, zoom, width, active, onFailure, onActive }: {
+const PdfPage = memo(function PdfPage({ pdf, name, page, zoom, width, active, searchQuery, activeMatchInPage, onFailure, onActive }: {
   pdf: PDFDocumentProxy; name: string; page: number; zoom: number; width: number; active: boolean
+  searchQuery: string; activeMatchInPage: number
   onFailure: (error: string) => void; onActive: (page: number) => void
 }): JSX.Element {
   const shell = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), textLayer = useRef<HTMLDivElement>(null)
@@ -111,6 +113,16 @@ const PdfPage = memo(function PdfPage({ pdf, name, page, zoom, width, active, on
       }
     }, setTextStatus, DOCUMENT_LIMITS.parseTimeoutMs)
   }, [pdf, page, scale, active, visible, renderKey])
+  useEffect(() => {
+    const target = textLayer.current
+    if (!target) return
+    if (!active || !visible || textStatus !== 'ready' || !searchQuery.trim()) {
+      clearContainerHighlights(target)
+      return
+    }
+    const activeMark = highlightContainerMatches(target, searchQuery, activeMatchInPage)
+    if (activeMark) activeMark.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }, [active, visible, textStatus, searchQuery, activeMatchInPage])
   const size = { width: natural.width * scale, height: natural.height * scale }
   const shellStyle: CSSProperties = { width: size.width || undefined, height: size.height || undefined }
   return <div className="document-preview__pdf-shell" ref={shell} style={shellStyle} data-document-page={page}>
@@ -123,8 +135,14 @@ const PdfPage = memo(function PdfPage({ pdf, name, page, zoom, width, active, on
 export default function PdfDocumentPreview({ data, name, sessionKey, active = true, onRetry }: PdfPreviewProps): JSX.Element {
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null), [error, setError] = useState('')
   const [zoom, setZoom] = useState(0)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResult, setSearchResult] = useState<{ matches: DocumentPageMatch[]; truncated: boolean; searching: boolean }>({ matches: [], truncated: false, searching: false })
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const pageTextCache = useRef<Map<number, string>>(new Map())
   const [source, setSource] = useState(data)
-  if (source !== data) { setSource(data); setPdf(null); setError('') }
+  if (source !== data) { setSource(data); setPdf(null); setError(''); pageTextCache.current.clear() }
   const body = useRef<HTMLDivElement>(null)
   // 切回保留页签时立即采用有效宽度，连续调整分栏才等待稳定，避免先显示旧比例。
   const width = usePreviewWidth(body, Boolean(pdf) && active, 160), layoutReady = usePreviewVisibility(body, Boolean(pdf))
@@ -164,15 +182,74 @@ export default function PdfDocumentPreview({ data, name, sessionKey, active = tr
   }, [data, sessionKey])
   const failure = useCallback((message: string) => { setError(message); disposeDocument.current() }, [])
   const onPageActive = useCallback(() => {}, [])
+  const openSearch = useCallback(() => {
+    setSearchOpen(true)
+    requestAnimationFrame(() => { searchInputRef.current?.focus(); searchInputRef.current?.select() })
+  }, [])
+  useDocumentSearchShortcut(active, Boolean(pdf), body, openSearch)
+  const scrollToPage = useCallback((pageIndex: number) => {
+    const target = body.current?.querySelector<HTMLElement>(`[data-document-page="${pageIndex + 1}"]`)
+    target?.scrollIntoView({ block: 'center', inline: 'nearest' })
+  }, [])
+  useEffect(() => {
+    if (!pdf || !searchOpen || !searchQuery.trim()) {
+      setSearchResult({ matches: [], truncated: false, searching: false })
+      setActiveMatchIndex(0)
+      return
+    }
+    let cancelled = false
+    setSearchResult(previous => ({ ...previous, searching: true }))
+    const timer = setTimeout(() => {
+      void (async () => {
+        const texts: string[] = []
+        for (let page = 1; page <= pdf.numPages; page++) {
+          if (cancelled) return
+          let text = pageTextCache.current.get(page)
+          if (text === undefined) {
+            const docPage = await pdf.getPage(page)
+            const content = await docPage.getTextContent()
+            text = content.items.map(item => ('str' in item ? item.str : '')).join('')
+            pageTextCache.current.set(page, text)
+          }
+          texts.push(text)
+        }
+        if (cancelled) return
+        const result = searchPageTexts(texts, searchQuery)
+        setSearchResult({ ...result, searching: false })
+        setActiveMatchIndex(0)
+        if (result.matches.length) scrollToPage(result.matches[0].page)
+      })().catch(() => {
+        if (!cancelled) setSearchResult({ matches: [], truncated: false, searching: false })
+      })
+    }, 150)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [pdf, searchOpen, searchQuery, scrollToPage])
+  const stepSearch = (delta: number): void => {
+    const total = searchResult.matches.length
+    if (!total) return
+    const next = (activeMatchIndex + delta + total) % total
+    setActiveMatchIndex(next)
+    scrollToPage(searchResult.matches[next].page)
+  }
+  const activeMatch = searchOpen ? searchResult.matches[activeMatchIndex] : undefined
   if (error) return <PreviewMessage error={error} onRetry={onRetry} />
   if (!pdf) return <PreviewMessage />
   return <>
     <PreviewToolbar>
+      <DocumentSearchTrigger open={searchOpen} onToggle={() => setSearchOpen(previous => {
+        const next = !previous
+        if (next) requestAnimationFrame(() => { searchInputRef.current?.focus(); searchInputRef.current?.select() })
+        return next
+      })} />
       <PreviewZoom zoom={zoom} onZoom={setZoom} />
       <PreviewPageCount pages={pdf.numPages} />
     </PreviewToolbar>
+    {searchOpen ? <DocumentSearchBar inputRef={searchInputRef} query={searchQuery} placeholder="搜索 PDF 内容…" ariaLabel="PDF 搜索"
+      searching={searchResult.searching} matchCount={searchResult.matches.length} activeIndex={activeMatchIndex} truncated={searchResult.truncated}
+      onChange={setSearchQuery} onStep={stepSearch} onClose={() => setSearchOpen(false)} /> : null}
     <div className="document-preview__body document-preview__body--pdf document-preview__body--continuous" ref={body} data-document-pages={pdf.numPages}>
       {layoutReady ? Array.from({ length: pdf.numPages }, (_, index) => <PdfPage key={index + 1} pdf={pdf} name={name} page={index + 1} zoom={zoom} width={width} active={active}
+        searchQuery={searchOpen ? searchQuery : ''} activeMatchInPage={activeMatch?.page === index ? activeMatch.indexInPage : -1}
         onFailure={failure} onActive={onPageActive} />) : <PreviewMessage />}
     </div>
   </>

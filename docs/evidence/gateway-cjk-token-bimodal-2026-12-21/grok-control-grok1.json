@@ -1,0 +1,664 @@
+﻿{
+    "date":  "2026-12-21",
+    "purpose":  "control experiment: is grok-4.6 per-request input-token variation caused by output (reasoning) or by input counting",
+    "models":  [
+                   {
+                       "model":  "grok-4.6-zen",
+                       "cells":  [
+                                     {
+                                         "label":  "A same-as-scan  en",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              4960,
+                                                              5711,
+                                                              4960,
+                                                              5256,
+                                                              4960,
+                                                              5581,
+                                                              5162,
+                                                              5199
+                                                          ],
+                                         "output_tokens":  [
+                                                               756,
+                                                               183,
+                                                               301,
+                                                               308,
+                                                               626,
+                                                               207,
+                                                               244,
+                                                               251
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  748,
+                                                                  175,
+                                                                  293,
+                                                                  300,
+                                                                  618,
+                                                                  199,
+                                                                  236,
+                                                                  243
+                                                              ],
+                                         "reply_chars":  [
+                                                             42,
+                                                             39,
+                                                             42,
+                                                             39,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42
+                                                         ],
+                                         "finish_reason":  [
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens"
+                                                           ]
+                                     },
+                                     {
+                                         "label":  "B temperature=0  en",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              5206,
+                                                              5205,
+                                                              5205,
+                                                              5205,
+                                                              5205,
+                                                              5205,
+                                                              5205,
+                                                              5205
+                                                          ],
+                                         "output_tokens":  [
+                                                               250,
+                                                               250,
+                                                               250,
+                                                               250,
+                                                               250,
+                                                               250,
+                                                               250,
+                                                               250
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  242,
+                                                                  242,
+                                                                  242,
+                                                                  242,
+                                                                  242,
+                                                                  242,
+                                                                  242,
+                                                                  242
+                                                              ],
+                                         "reply_chars":  [
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42
+                                                         ],
+                                         "finish_reason":  [
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens"
+                                                           ]
+                                     },
+                                     {
+                                         "label":  "C same-as-scan  zh",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              7841,
+                                                              8388,
+                                                              8085,
+                                                              8129,
+                                                              8023,
+                                                              8029,
+                                                              7990,
+                                                              7990
+                                                          ],
+                                         "output_tokens":  [
+                                                               552,
+                                                               249,
+                                                               293,
+                                                               187,
+                                                               193,
+                                                               154,
+                                                               154,
+                                                               318
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  544,
+                                                                  241,
+                                                                  285,
+                                                                  179,
+                                                                  185,
+                                                                  146,
+                                                                  146,
+                                                                  310
+                                                              ],
+                                         "reply_chars":  [
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42
+                                                         ],
+                                         "finish_reason":  [
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens"
+                                                           ]
+                                     },
+                                     {
+                                         "label":  "D temperature=0  zh",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              8154,
+                                                              8084,
+                                                              8146,
+                                                              8021,
+                                                              8022,
+                                                              8022,
+                                                              8022,
+                                                              8022
+                                                          ],
+                                         "output_tokens":  [
+                                                               248,
+                                                               310,
+                                                               185,
+                                                               186,
+                                                               186,
+                                                               186,
+                                                               186,
+                                                               186
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  240,
+                                                                  302,
+                                                                  177,
+                                                                  178,
+                                                                  178,
+                                                                  178,
+                                                                  178,
+                                                                  178
+                                                              ],
+                                         "reply_chars":  [
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42,
+                                                             42
+                                                         ],
+                                         "finish_reason":  [
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens"
+                                                           ]
+                                     },
+                                     {
+                                         "label":  "E tiny input    en",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              1541,
+                                                              1632,
+                                                              1531,
+                                                              1484,
+                                                              1475,
+                                                              1474,
+                                                              1666,
+                                                              1695
+                                                          ],
+                                         "output_tokens":  [
+                                                               277,
+                                                               176,
+                                                               129,
+                                                               120,
+                                                               119,
+                                                               311,
+                                                               340,
+                                                               143
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  269,
+                                                                  168,
+                                                                  121,
+                                                                  112,
+                                                                  111,
+                                                                  303,
+                                                                  332,
+                                                                  135
+                                                              ],
+                                         "reply_chars":  [
+                                                             37,
+                                                             37,
+                                                             37,
+                                                             38,
+                                                             35,
+                                                             35,
+                                                             35,
+                                                             35
+                                                         ],
+                                         "finish_reason":  [
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens"
+                                                           ]
+                                     },
+                                     {
+                                         "label":  "F temp0 big-out en",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              5098,
+                                                              5196,
+                                                              5178,
+                                                              5174,
+                                                              5174,
+                                                              5174,
+                                                              5174,
+                                                              5174
+                                                          ],
+                                         "output_tokens":  [
+                                                               241,
+                                                               223,
+                                                               219,
+                                                               219,
+                                                               219,
+                                                               219,
+                                                               219,
+                                                               219
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  216,
+                                                                  201,
+                                                                  201,
+                                                                  201,
+                                                                  201,
+                                                                  201,
+                                                                  201,
+                                                                  201
+                                                              ],
+                                         "reply_chars":  [
+                                                             120,
+                                                             110,
+                                                             75,
+                                                             75,
+                                                             75,
+                                                             75,
+                                                             75,
+                                                             75
+                                                         ],
+                                         "finish_reason":  [
+                                                               "completed",
+                                                               "completed",
+                                                               "completed",
+                                                               "completed",
+                                                               "completed",
+                                                               "completed",
+                                                               "completed",
+                                                               "completed"
+                                                           ]
+                                     }
+                                 ]
+                   },
+                   {
+                       "model":  "gemini-4-neon",
+                       "cells":  [
+                                     {
+                                         "label":  "A same-as-scan  en",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133
+                                                          ],
+                                         "output_tokens":  [
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8
+                                                              ],
+                                         "reply_chars":  [
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0
+                                                         ],
+                                         "finish_reason":  [
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens"
+                                                           ]
+                                     },
+                                     {
+                                         "label":  "B temperature=0  en",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133
+                                                          ],
+                                         "output_tokens":  [
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8
+                                                              ],
+                                         "reply_chars":  [
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0
+                                                         ],
+                                         "finish_reason":  [
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens"
+                                                           ]
+                                     },
+                                     {
+                                         "label":  "C same-as-scan  zh",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              8075,
+                                                              7374,
+                                                              7374,
+                                                              8075,
+                                                              8075,
+                                                              7374,
+                                                              8075,
+                                                              7374
+                                                          ],
+                                         "output_tokens":  [
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8
+                                                              ],
+                                         "reply_chars":  [
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0
+                                                         ],
+                                         "finish_reason":  [
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens"
+                                                           ]
+                                     },
+                                     {
+                                         "label":  "D temperature=0  zh",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              8075,
+                                                              7374,
+                                                              7374,
+                                                              7374,
+                                                              8075,
+                                                              7374,
+                                                              7374,
+                                                              7374
+                                                          ],
+                                         "output_tokens":  [
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8
+                                                              ],
+                                         "reply_chars":  [
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0
+                                                         ],
+                                         "finish_reason":  [
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens"
+                                                           ]
+                                     },
+                                     {
+                                         "label":  "E tiny input    en",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              103,
+                                                              103,
+                                                              103,
+                                                              103,
+                                                              103,
+                                                              103,
+                                                              103,
+                                                              103
+                                                          ],
+                                         "output_tokens":  [
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8,
+                                                               8
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8,
+                                                                  8
+                                                              ],
+                                         "reply_chars":  [
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0,
+                                                             0
+                                                         ],
+                                         "finish_reason":  [
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens",
+                                                               "incomplete:max_output_tokens"
+                                                           ]
+                                     },
+                                     {
+                                         "label":  "F temp0 big-out en",
+                                         "samples":  8,
+                                         "input_tokens":  [
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133,
+                                                              4133
+                                                          ],
+                                         "output_tokens":  [
+                                                               34,
+                                                               41,
+                                                               41,
+                                                               40,
+                                                               40,
+                                                               41,
+                                                               28,
+                                                               46
+                                                           ],
+                                         "reasoning_tokens":  [
+                                                                  32,
+                                                                  39,
+                                                                  39,
+                                                                  38,
+                                                                  38,
+                                                                  39,
+                                                                  26,
+                                                                  44
+                                                              ],
+                                         "reply_chars":  [
+                                                             2,
+                                                             2,
+                                                             2,
+                                                             2,
+                                                             2,
+                                                             2,
+                                                             2,
+                                                             2
+                                                         ],
+                                         "finish_reason":  [
+                                                               "completed",
+                                                               "completed",
+                                                               "completed",
+                                                               "completed",
+                                                               "completed",
+                                                               "completed",
+                                                               "completed",
+                                                               "completed"
+                                                           ]
+                                     }
+                                 ]
+                   }
+               ]
+}

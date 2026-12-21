@@ -1,0 +1,539 @@
+﻿{
+    "date":  "2026-12-21",
+    "payload":  "same fixed 180-line CJK text and 180-line ASCII control as the repro script",
+    "records":  [
+                    {
+                        "batch":  "scan1",
+                        "model":  "gpt-6.3-astra",
+                        "protocol":  "chat",
+                        "host":  "aigw.netease.com",
+                        "repeat":  6,
+                        "en_values":  [
+                                          3663
+                                      ],
+                        "zh_values":  [
+                                          7808
+                                      ],
+                        "zh_samples":  [
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan1",
+                        "model":  "gpt-6.3-astra-bedrock",
+                        "protocol":  "chat",
+                        "host":  "aigw.netease.com",
+                        "repeat":  6,
+                        "en_values":  [
+                                          3663
+                                      ],
+                        "zh_values":  [
+                                          7808
+                                      ],
+                        "zh_samples":  [
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan1",
+                        "model":  "gemini-4-neon",
+                        "protocol":  "chat",
+                        "host":  "aigw.netease.com",
+                        "repeat":  6,
+                        "en_values":  [
+                                          4133
+                                      ],
+                        "zh_values":  [
+                                          7377,
+                                          8078
+                                      ],
+                        "zh_samples":  [
+                                           8078,
+                                           7377,
+                                           7377,
+                                           8078,
+                                           8078,
+                                           7377
+                                       ],
+                        "verdict":  "bimodal",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan1",
+                        "model":  "gpt-6.2-sol",
+                        "protocol":  "chat",
+                        "host":  "aigw.netease.com",
+                        "repeat":  6,
+                        "en_values":  [
+                                          3663
+                                      ],
+                        "zh_values":  [
+                                          7808
+                                      ],
+                        "zh_samples":  [
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan1",
+                        "model":  "gemini-4-neon",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          4133
+                                      ],
+                        "zh_values":  [
+                                          7377,
+                                          8078
+                                      ],
+                        "zh_samples":  [
+                                           7377,
+                                           7377,
+                                           7377,
+                                           7377,
+                                           8078,
+                                           7377
+                                       ],
+                        "verdict":  "bimodal",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan1",
+                        "model":  "gpt-6.2-sol",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          3663
+                                      ],
+                        "zh_values":  [
+                                          7808
+                                      ],
+                        "zh_samples":  [
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808,
+                                           7808
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan1",
+                        "model":  "gpt-6.3-astra",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          8039
+                                      ],
+                        "zh_values":  [
+                                          12184
+                                      ],
+                        "zh_samples":  [
+                                           12184,
+                                           12184,
+                                           12184,
+                                           12184,
+                                           12184,
+                                           12184
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan1",
+                        "model":  "qwen4-max",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          4249
+                                      ],
+                        "zh_values":  [
+                                          5689
+                                      ],
+                        "zh_samples":  [
+                                           5689,
+                                           5689,
+                                           5689,
+                                           5689,
+                                           5689,
+                                           5689
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan1",
+                        "model":  "kimi-k3.1-pro-highspeed",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          3790
+                                      ],
+                        "zh_values":  [
+                                          5051
+                                      ],
+                        "zh_samples":  [
+                                           5051,
+                                           5051,
+                                           5051,
+                                           5051,
+                                           5051,
+                                           5051
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "deepseek-v4.1-flash-1214",
+                        "protocol":  "anthropic",
+                        "host":  "token-plan.cn-beijing.maas.aliyuncs.com",
+                        "repeat":  6,
+                        "en_values":  [
+                                          3649
+                                      ],
+                        "zh_values":  [
+                                          5271
+                                      ],
+                        "zh_samples":  [
+                                           5271,
+                                           5271,
+                                           5271,
+                                           5271,
+                                           5271,
+                                           5271
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "gemini-4-argon",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          4133
+                                      ],
+                        "zh_values":  [
+                                          7377
+                                      ],
+                        "zh_samples":  [
+                                           7377,
+                                           7377,
+                                           7377,
+                                           7377,
+                                           7377,
+                                           7377
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "gemini-4-carbon",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          4133
+                                      ],
+                        "zh_values":  [
+                                          7377
+                                      ],
+                        "zh_samples":  [
+                                           7377,
+                                           7377,
+                                           7377,
+                                           7377,
+                                           7377,
+                                           7377
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "gemini-4-hydrogen",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          4133
+                                      ],
+                        "zh_values":  [
+                                          7377,
+                                          8078
+                                      ],
+                        "zh_samples":  [
+                                           8078,
+                                           7377,
+                                           8078,
+                                           8078,
+                                           7377,
+                                           7377
+                                       ],
+                        "verdict":  "bimodal",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "gemini-3.8-flash",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          4070
+                                      ],
+                        "zh_values":  [
+                                          7674
+                                      ],
+                        "zh_samples":  [
+                                           7674,
+                                           7674,
+                                           7674,
+                                           7674,
+                                           7674,
+                                           7674
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "qwen4-max",
+                        "protocol":  "anthropic",
+                        "host":  "token-plan.cn-beijing.maas.aliyuncs.com",
+                        "repeat":  6,
+                        "en_values":  [
+                                          4076
+                                      ],
+                        "zh_values":  [
+                                          5516
+                                      ],
+                        "zh_samples":  [
+                                           5516,
+                                           5516,
+                                           5516,
+                                           5516,
+                                           5516,
+                                           5516
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "kimi-k3",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          3790
+                                      ],
+                        "zh_values":  [
+                                          5051
+                                      ],
+                        "zh_samples":  [
+                                           5051,
+                                           5051,
+                                           5051,
+                                           5051,
+                                           5051,
+                                           5051
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "qwen3.8-max",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          4385
+                                      ],
+                        "zh_values":  [
+                                          5825
+                                      ],
+                        "zh_samples":  [
+                                           5825,
+                                           5825,
+                                           5825,
+                                           5825,
+                                           5825,
+                                           5825
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "glm-5.4",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          3771
+                                      ],
+                        "zh_values":  [
+                                          5754
+                                      ],
+                        "zh_samples":  [
+                                           5754,
+                                           5754,
+                                           5754,
+                                           5754,
+                                           5754,
+                                           5754
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "MiniMax-M3.1-Flash",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          4105
+                                      ],
+                        "zh_values":  [
+                                          5546
+                                      ],
+                        "zh_samples":  [
+                                           5546,
+                                           5546,
+                                           5546,
+                                           5546,
+                                           5546,
+                                           5546
+                                       ],
+                        "verdict":  "stable",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan2",
+                        "model":  "grok-4.6-zen",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  6,
+                        "en_values":  [
+                                          5196,
+                                          5261,
+                                          5295,
+                                          5474,
+                                          5877,
+                                          5975
+                                      ],
+                        "zh_values":  [
+                                          8067,
+                                          8090,
+                                          8117,
+                                          8159,
+                                          8170,
+                                          8180
+                                      ],
+                        "zh_samples":  [
+                                           8067,
+                                           8090,
+                                           8180,
+                                           8170,
+                                           8159,
+                                           8117
+                                       ],
+                        "verdict":  "bimodal",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan3",
+                        "model":  "gemini-4-hydrogen",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  12,
+                        "en_values":  [
+                                          4133
+                                      ],
+                        "zh_values":  [
+                                          7377,
+                                          8078
+                                      ],
+                        "zh_samples":  [
+                                           7377,
+                                           8078,
+                                           7377,
+                                           7377,
+                                           8078,
+                                           8078,
+                                           8078,
+                                           7377,
+                                           8078,
+                                           8078,
+                                           8078,
+                                           7377
+                                       ],
+                        "verdict":  "bimodal",
+                        "error":  null
+                    },
+                    {
+                        "batch":  "scan3",
+                        "model":  "gemini-4-neon",
+                        "protocol":  "responses",
+                        "host":  "127.0.0.1:15721",
+                        "repeat":  12,
+                        "en_values":  [
+                                          4133
+                                      ],
+                        "zh_values":  [
+                                          7377,
+                                          8078
+                                      ],
+                        "zh_samples":  [
+                                           8078,
+                                           8078,
+                                           8078,
+                                           7377,
+                                           7377,
+                                           7377,
+                                           7377,
+                                           8078,
+                                           8078,
+                                           7377,
+                                           7377,
+                                           7377
+                                       ],
+                        "verdict":  "bimodal",
+                        "error":  null
+                    }
+                ]
+}

@@ -1,0 +1,177 @@
+{
+  "arms": {
+    "direct": {
+      "model": "gemini-4-neon",
+      "apiFormat": "auto",
+      "host": "aigw.netease.com",
+      "headerNames": [
+        "x-access-token",
+        "x-aigw-app",
+        "x-auth-user",
+        "x-group-id"
+      ],
+      "steps": [
+        {
+          "n": 0,
+          "sentChars": 248,
+          "in": 103,
+          "hit": null,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ],
+          "responseModel": "gemini-4-neon"
+        },
+        {
+          "n": 60,
+          "sentChars": 5158,
+          "in": 1413,
+          "hit": null,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ],
+          "responseModel": "gemini-4-neon"
+        },
+        {
+          "n": 180,
+          "sentChars": 15078,
+          "in": 4133,
+          "hit": null,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ],
+          "responseModel": "gemini-4-neon"
+        },
+        {
+          "n": 420,
+          "sentChars": 34998,
+          "in": 9653,
+          "hit": null,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ],
+          "responseModel": "gemini-4-neon"
+        }
+      ]
+    },
+    "gateway": {
+      "model": "gemini-4-neon",
+      "apiFormat": "openai-responses",
+      "host": "127.0.0.1:15721",
+      "headerNames": [
+        "Authorization"
+      ],
+      "steps": [
+        {
+          "n": 0,
+          "sentChars": 250,
+          "in": 103,
+          "hit": 0,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ],
+          "responseModel": "gemini-4-neon"
+        },
+        {
+          "n": 60,
+          "sentChars": 5160,
+          "in": 1413,
+          "hit": 0,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ],
+          "responseModel": "gemini-4-neon"
+        },
+        {
+          "n": 180,
+          "sentChars": 15080,
+          "in": 4133,
+          "hit": 0,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ],
+          "responseModel": "gemini-4-neon"
+        },
+        {
+          "n": 420,
+          "sentChars": 35000,
+          "in": 9653,
+          "hit": 0,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ],
+          "responseModel": "gemini-4-neon"
+        }
+      ]
+    }
+  },
+  "sizes": [
+    0,
+    60,
+    180,
+    420
+  ],
+  "deltas": [
+    {
+      "n": 0,
+      "direct": 103,
+      "gateway": 103,
+      "delta": 0,
+      "ratio": 1
+    },
+    {
+      "n": 60,
+      "direct": 1413,
+      "gateway": 1413,
+      "delta": 0,
+      "ratio": 1
+    },
+    {
+      "n": 180,
+      "direct": 4133,
+      "gateway": 4133,
+      "delta": 0,
+      "ratio": 1
+    },
+    {
+      "n": 420,
+      "direct": 9653,
+      "gateway": 9653,
+      "delta": 0,
+      "ratio": 1
+    }
+  ],
+  "verdict": "constant_offset",
+  "spread": 0
+}

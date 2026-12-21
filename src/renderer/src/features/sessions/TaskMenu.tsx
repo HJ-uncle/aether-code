@@ -1,15 +1,18 @@
-import { useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Icon } from '@renderer/ui/icons'
 import '@renderer/ui/action-menu.css'
 
 /** Keep task menus on the shared menu surface so nested actions retain the
  * same keyboard navigation and viewport handling as the rest of the app. */
-export function TaskMenu({ items, label, disabled = false, className, open: controlledOpen, onOpenChange }: {
+export function TaskMenu({ items, label, disabled = false, className, triggerClassName, triggerTitle, triggerContent, open: controlledOpen, onOpenChange }: {
   items: ContextMenuItem[]
   label: string
   disabled?: boolean
   className?: string
+  triggerClassName?: string
+  triggerTitle?: string
+  triggerContent?: ReactNode
   open?: boolean
   onOpenChange?: (open: boolean) => void
 }): JSX.Element {
@@ -32,7 +35,8 @@ export function TaskMenu({ items, label, disabled = false, className, open: cont
     <button
       ref={triggerRef}
       type="button"
-      className="action-menu__trigger"
+      className={`action-menu__trigger${triggerClassName ? ` ${triggerClassName}` : ''}`}
+      title={triggerTitle}
       aria-label={label}
       aria-haspopup="menu"
       aria-expanded={open}
@@ -45,7 +49,7 @@ export function TaskMenu({ items, label, disabled = false, className, open: cont
         }
       }}
     >
-      <Icon name="dots-horizontal" size={16} />
+      {triggerContent ?? <Icon name="dots-horizontal" size={16} />}
     </button>
     {open && position ? <ContextMenu
       x={position.x}

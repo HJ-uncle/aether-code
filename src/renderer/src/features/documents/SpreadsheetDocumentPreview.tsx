@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX, type UIEvent } from 'react'
 import { spreadsheetColumn } from './document-kind'
-import { PreviewMessage } from './preview-controls'
-import type { SheetLayout } from './spreadsheet-preview-contract'
+import { PreviewMessage, PreviewToolbar } from './preview-controls'
+import type { SheetLayout, SheetSearchMatch } from './spreadsheet-preview-contract'
 import { bufferedSpreadsheetRange, buildSpreadsheetAxis, spreadsheetAxisIndex } from './spreadsheet-page'
 import { acquireSpreadsheetSession, getSpreadsheetSession, subscribeSpreadsheetSessions } from './spreadsheet-preview-session'
 import { Select } from '@renderer/ui/Select'
+import { Icon } from '@renderer/ui/icons'
 import { SpreadsheetChart } from './SpreadsheetChart'
 import { SpreadsheetCell } from './SpreadsheetCell'
 
@@ -20,10 +21,17 @@ function dimensions(rows: number, columns: number, layout?: SheetLayout): SheetL
   }
 }
 
-export default function SpreadsheetDocumentPreview({ data, sessionKey, onRetry }: { data: ArrayBuffer; sessionKey: string; onRetry?: () => void }): JSX.Element {
+export default function SpreadsheetDocumentPreview({ data, sessionKey, active = true, onRetry }: { data: ArrayBuffer; sessionKey: string; active?: boolean; onRetry?: () => void }): JSX.Element {
   const panelId = useId()
   const [selection, setSelection] = useState({ key: '', sheet: 0 })
   const [chartSelection, setChartSelection] = useState({ key: '', sheet: 0, id: '' })
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchScope, setSearchScope] = useState<'sheet' | 'workbook'>('sheet')
+  const [searchResult, setSearchResult] = useState<{ matches: SheetSearchMatch[]; truncated: boolean; searching: boolean }>({ matches: [], truncated: false, searching: false })
+  const [activeMatchIndex, setActiveMatchIndex] = useState(0)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const pendingScrollMatchRef = useRef<SheetSearchMatch | null>(null)
   const { sheet } = selection.key === sessionKey ? selection : { sheet: 0 }
   const session = useSyncExternalStore(subscribeSpreadsheetSessions,
     () => getSpreadsheetSession(sessionKey, data), () => null)
@@ -91,13 +99,122 @@ export default function SpreadsheetDocumentPreview({ data, sessionKey, onRetry }
       element.scrollTo({ top: Math.min(element.scrollTop, maximumTop), left: Math.min(element.scrollLeft, maximumLeft) })
     }
   }, [contentHeight, contentWidth, focusedChart])
+  const scrollToMatch = useCallback((match: SheetSearchMatch) => {
+    const element = body.current
+    if (!element) return
+    const targetTop = Math.max(0, rowAxis.offsets[match.row] - Math.max(0, (element.clientHeight - HEADER_HEIGHT) / 2) + (layout.rows[match.row] || 30) / 2)
+    const targetLeft = Math.max(0, columnAxis.offsets[match.column] - Math.max(0, (element.clientWidth - ROW_HEADER_WIDTH) / 2) + (layout.columns[match.column] || 110) / 2)
+    element.scrollTo({ top: targetTop, left: targetLeft })
+    setViewport(previous => ({ ...previous, top: element.scrollTop, left: element.scrollLeft }))
+  }, [columnAxis, layout.columns, layout.rows, rowAxis])
+
+  const jumpToMatch = useCallback((match: SheetSearchMatch | undefined) => {
+    if (!match) return
+    if (focusedChart) setChartSelection({ key: sessionKey, sheet: match.sheet, id: '' })
+    if (match.sheet !== sheet) {
+      pendingScrollMatchRef.current = match
+      setSelection({ key: sessionKey, sheet: match.sheet })
+      return
+    }
+    scrollToMatch(match)
+  }, [focusedChart, scrollToMatch, sessionKey, sheet])
+
   useEffect(() => {
     const element = body.current
     if (!element) return
+    const pending = pendingScrollMatchRef.current
+    if (pending && pending.sheet === sheet) {
+      pendingScrollMatchRef.current = null
+      scrollToMatch(pending)
+      return
+    }
     element.scrollTop = 0
     element.scrollLeft = 0
     setViewport(previous => ({ ...previous, top: 0, left: 0 }))
-  }, [session, sheet])
+  }, [session, sheet, scrollToMatch])
+
+  useEffect(() => {
+    if (!active || !ready) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f') {
+        const host = body.current?.closest('.document-preview-host')
+        if (!host) return
+        const target = event.target as Node | null
+        if (target && !host.contains(target) && document.activeElement !== document.body) return
+        event.preventDefault()
+        setSearchOpen(true)
+        requestAnimationFrame(() => {
+          searchInputRef.current?.focus()
+          searchInputRef.current?.select()
+        })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [active, ready])
+
+  const sheetRef = useRef(sheet)
+  sheetRef.current = sheet
+  const jumpToMatchRef = useRef(jumpToMatch)
+  jumpToMatchRef.current = jumpToMatch
+  const searchTargetSheet = searchScope === 'sheet' ? sheet : -1
+
+  useEffect(() => {
+    if (!session || !ready || !searchOpen || !searchQuery.trim()) {
+      setSearchResult({ matches: [], truncated: false, searching: false })
+      setActiveMatchIndex(0)
+      return
+    }
+    let cancelled = false
+    setSearchResult(previous => ({ ...previous, searching: true }))
+    const timer = setTimeout(() => {
+      const currentSheet = sheetRef.current
+      void session.search(searchQuery, searchScope, currentSheet).then(result => {
+        if (cancelled) return
+        setSearchResult({ matches: result.matches, truncated: result.truncated, searching: false })
+        if (!result.matches.length) { setActiveMatchIndex(0); return }
+        const firstInSheet = result.matches.findIndex(item => item.sheet === currentSheet)
+        const nextIndex = firstInSheet >= 0 ? firstInSheet : 0
+        setActiveMatchIndex(nextIndex)
+        jumpToMatchRef.current(result.matches[nextIndex])
+      }).catch(() => {
+        if (!cancelled) setSearchResult({ matches: [], truncated: false, searching: false })
+      })
+    }, 120)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [session, ready, searchOpen, searchQuery, searchScope, searchTargetSheet])
+
+  const sheetMatchMap = useMemo(() => {
+    if (!searchOpen || !searchResult.matches.length) return null
+    const map = new Map<string, 'match' | 'active'>()
+    const activeMatch = searchResult.matches[activeMatchIndex]
+    for (const item of searchResult.matches) {
+      if (item.sheet !== sheet) continue
+      const key = `${item.row}:${item.column}`
+      if (activeMatch && activeMatch.sheet === item.sheet && activeMatch.row === item.row && activeMatch.column === item.column) {
+        map.set(key, 'active')
+      } else if (!map.has(key)) {
+        map.set(key, 'match')
+      }
+    }
+    return map
+  }, [searchOpen, searchResult.matches, activeMatchIndex, sheet])
+
+  const stepSearch = (delta: number): void => {
+    const total = searchResult.matches.length
+    if (!total) return
+    const next = (activeMatchIndex + delta + total) % total
+    setActiveMatchIndex(next)
+    jumpToMatch(searchResult.matches[next])
+  }
+
+  const toggleSearch = (): void => {
+    setSearchOpen(previous => {
+      const next = !previous
+      if (next) requestAnimationFrame(() => { searchInputRef.current?.focus(); searchInputRef.current?.select() })
+      return next
+    })
+  }
   const onScroll = (event: UIEvent<HTMLDivElement>): void => {
     const element = event.currentTarget
     if (frame.current) return
@@ -118,6 +235,42 @@ export default function SpreadsheetDocumentPreview({ data, sessionKey, onRetry }
   if (!session || !selected) return <PreviewMessage />
   const rangeError = session.getRangeError(sheet, requestRow, requestColumn, requestEndRow, requestEndColumn)
   return <>
+    <PreviewToolbar>
+      <button type="button" className="document-preview__search-trigger" aria-pressed={searchOpen} title="搜索表格内容 (Ctrl+F)" onClick={toggleSearch}>
+        <Icon name="search" size={14} />
+        <span>搜索</span>
+      </button>
+    </PreviewToolbar>
+    {searchOpen ? <div className="document-preview__search-bar" role="search" aria-label="表格搜索">
+      <label className="document-preview__search-field">
+        <Icon name="search" size={14} />
+        <input ref={searchInputRef} type="search" value={searchQuery} placeholder="搜索单元格内容…" aria-label="搜索单元格内容"
+          onChange={event => setSearchQuery(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter') { event.preventDefault(); stepSearch(event.shiftKey ? -1 : 1) }
+            else if (event.key === 'Escape') { event.preventDefault(); setSearchOpen(false) }
+          }} />
+      </label>
+      {sheets.length > 1 ? <button type="button" className="document-preview__search-scope" aria-pressed={searchScope === 'workbook'}
+        title={searchScope === 'workbook' ? '当前搜索范围：全部工作表' : '当前搜索范围：当前工作表'}
+        onClick={() => setSearchScope(previous => previous === 'sheet' ? 'workbook' : 'sheet')}>
+        {searchScope === 'workbook' ? '全部表' : '当前表'}
+      </button> : null}
+      <span className="document-preview__search-count" aria-live="polite">
+        {!searchQuery.trim() ? '' : searchResult.searching ? '搜索中…' : searchResult.matches.length ? `${activeMatchIndex + 1} / ${searchResult.matches.length}${searchResult.truncated ? '+' : ''}` : '无结果'}
+      </span>
+      <div className="document-preview__search-nav">
+        <button type="button" className="document-preview__search-btn" aria-label="上一个匹配项" title="上一个 (Shift+Enter)" disabled={!searchResult.matches.length} onClick={() => stepSearch(-1)}>
+          <Icon name="chevron-up" size={14} />
+        </button>
+        <button type="button" className="document-preview__search-btn" aria-label="下一个匹配项" title="下一个 (Enter)" disabled={!searchResult.matches.length} onClick={() => stepSearch(1)}>
+          <Icon name="chevron-down" size={14} />
+        </button>
+        <button type="button" className="document-preview__search-btn" aria-label="关闭搜索" title="关闭 (Esc)" onClick={() => setSearchOpen(false)}>
+          <Icon name="close" size={14} />
+        </button>
+      </div>
+    </div> : null}
     <div className={`document-preview__body document-preview__body--sheet${focusedChart ? ' document-preview__body--chart' : ''}`} ref={body} onScroll={onScroll}
       id={panelId} role="tabpanel" aria-labelledby={`${panelId}-tab-${sheet}`} data-document-sheet={sheet} data-document-row-start={visibleRow + 1} data-document-row-count={selected.rows}>
       {focusedChart ? <div className="document-preview__chart-focus" data-focused-chart={focusedChart.id}>
@@ -133,7 +286,7 @@ export default function SpreadsheetDocumentPreview({ data, sessionKey, onRetry }
               {firstColumn ? <td aria-hidden="true" colSpan={firstColumn} style={{ padding: 0, border: 0 }} /> : null}
               {Array.from({ length: endColumn - firstColumn }, (_, index) => firstColumn + index).map(column => {
                 const cell = range?.cells[row - firstRow]?.[column - firstColumn]
-                return cell ? <SpreadsheetCell key={column} cell={cell} /> : <td key={column} />
+                return cell ? <SpreadsheetCell key={column} cell={cell} searchMatch={sheetMatchMap?.get(`${row}:${column}`)} /> : <td key={column} />
               })}
               {endColumn < columnCount ? <td aria-hidden="true" colSpan={columnCount - endColumn} style={{ padding: 0, border: 0 }} /> : null}
             </tr>)}

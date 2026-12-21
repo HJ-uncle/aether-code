@@ -144,7 +144,8 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
     }
   }
   // Recovery feedback belongs beside its failed turn, not in a second queue card.
-  if (!entries.length && (!visibleError || queue.state?.entries.some(entry => entry.envelope.recovery))) return null
+  // Empty queues stay hidden when only background reading fails.
+  if (!entries.length && (!visibleError || (!error && !queue.ready) || queue.state?.entries.some(entry => entry.envelope.recovery))) return null
   const unknownEntry = entries.find(entry => entry.phase === 'admission-unknown')
   const unknown = Boolean(unknownEntry) || entries.some(entry => entry.phase === 'dispatching')
   const modeBusy = queue.saving || rootFollowup.busy || unknown
@@ -159,7 +160,7 @@ export function NextTurnQueuePanel({ queue, scopeKey, rootFollowup }: { queue: N
     : checkingAttempts > 0
       ? `正在自动核对接纳结果（第 ${Math.min(checkingAttempts, maxAttempts)}/${maxAttempts} 次），剩余消息保留。`
       : '正在核对接纳结果，剩余消息保留。重试会先查准确回执。'
-  const firstEntry = entries[0], firstPreview = firstEntry ? queuedDraftPreview(firstEntry.envelope.draft) : ''
+  const firstEntry = entries[0], firstPreview = firstEntry ? (firstEntry.envelope.recovery ? '继续任务（待核对）' : queuedDraftPreview(firstEntry.envelope.draft)) : ''
   return <section className="work-next-turn" aria-label="下一轮消息队列">
     <div className="work-next-turn__header">
       <button type="button" className="work-next-turn__summary" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>

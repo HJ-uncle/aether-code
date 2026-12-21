@@ -30,10 +30,19 @@ export function contextPresentation(messages: ChatMessage[]): ContextPresentatio
   return { primary: requestEstimate !== undefined ? { ...latest, used: requestEstimate, estimated: true, provisional: false } : latest }
 }
 
+function findPresentationModel(sample: ContextUsageSnapshot | null, models: EngineModel[], composerModelId: string): EngineModel | undefined {
+  const owner = sample?.modelId ?? (sample ? undefined : composerModelId)
+  if (!owner) return undefined
+  if (sample && composerModelId) {
+    const selected = models.find(item => item.id === composerModelId)
+    if (selected && (selected.id === owner || selected.modelId === owner)) return selected
+  }
+  return models.find(item => item.id === owner) ?? models.find(item => item.modelId === owner)
+}
+
 /** Current configuration can lower an old window; it cannot enlarge a request's smaller effective limit. */
 export function contextPresentationLimit(sample: ContextUsageSnapshot | null, models: EngineModel[], composerModelId: string, fallback: number): number {
-  const owner = sample?.modelId ?? (sample ? undefined : composerModelId)
-  const model = models.find(item => item.modelId === owner)
+  const model = findPresentationModel(sample, models, composerModelId)
   const configured = model?.resolvedCapabilities?.contextWindow ?? model?.capabilities?.contextWindow
   const configuredLimit = typeof configured === 'number' && Number.isFinite(configured) && configured > 0 ? configured : undefined
   const budget = model?.effectiveContextWindow

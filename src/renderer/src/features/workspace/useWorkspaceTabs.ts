@@ -7,33 +7,31 @@ interface WorkspaceTabs {
   entries: WorkspaceEntry[]
 }
 
-interface StoredProjectTabs {
+interface StoredSessionTabs {
   tab: WorkspaceTab
   surfaces: WorkspaceTab[]
 }
 
-const PROJECT_TABS_KEY = 'aether.work.projectTabs.v1'
-const MAX_STORED_PROJECTS = 64
+const SESSION_TABS_KEY = 'aether.work.sessionTabs.v1'
+const MAX_STORED_SESSIONS = 128
 const BUILTIN_TABS = new Set<string>(['home', 'files', 'workspace', 'canvas', 'sources', 'browser', 'subagents', 'git', 'terminal'])
 
 function isValidWorkspaceTab(value: unknown): value is WorkspaceTab {
   return typeof value === 'string' && (BUILTIN_TABS.has(value) || isExtensionDestination(value))
 }
 
-export function normalizeProjectTabScope(workspacePath: string | null | undefined): string {
-  const trimmed = workspacePath?.trim()
-  if (!trimmed) return '__default__'
-  const normalized = trimmed.replace(/[\\/]+/g, '/').replace(/\/+$/, '')
-  return /^[a-zA-Z]:/.test(normalized) ? normalized.toLowerCase() : normalized
+export function normalizeSessionTabScope(sessionId: string | null | undefined): string {
+  const trimmed = sessionId?.trim()
+  return trimmed ? `session:${trimmed}` : '__home__'
 }
 
-function readStoredProjectTabs(): Record<string, StoredProjectTabs> {
+function readStoredSessionTabs(): Record<string, StoredSessionTabs> {
   try {
-    const raw = localStorage.getItem(PROJECT_TABS_KEY)
+    const raw = localStorage.getItem(SESSION_TABS_KEY)
     if (!raw) return {}
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object') return {}
-    const result: Record<string, StoredProjectTabs> = {}
+    const result: Record<string, StoredSessionTabs> = {}
     for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (!value || typeof value !== 'object') continue
       const record = value as Record<string, unknown>
@@ -49,29 +47,29 @@ function readStoredProjectTabs(): Record<string, StoredProjectTabs> {
   }
 }
 
-function writeStoredProjectTabs(projectKey: string, state: WorkspaceTabs): void {
+function writeStoredSessionTabs(sessionKey: string, state: WorkspaceTabs): void {
   try {
-    const stored = readStoredProjectTabs()
-    delete stored[projectKey]
-    stored[projectKey] = {
+    const stored = readStoredSessionTabs()
+    delete stored[sessionKey]
+    stored[sessionKey] = {
       tab: state.tab,
       surfaces: state.entries
         .filter((entry): entry is { kind: 'surface'; id: WorkspaceTab } => entry.kind === 'surface')
         .map(entry => entry.id)
     }
     const keys = Object.keys(stored)
-    while (keys.length > MAX_STORED_PROJECTS) {
+    while (keys.length > MAX_STORED_SESSIONS) {
       const oldest = keys.shift()
       if (oldest) delete stored[oldest]
     }
-    localStorage.setItem(PROJECT_TABS_KEY, JSON.stringify(stored))
+    localStorage.setItem(SESSION_TABS_KEY, JSON.stringify(stored))
   } catch {
     /* localStorage 不可用或已满时退化为内存态 */
   }
 }
 
-function loadProjectFallback(projectKey: string, defaultTab: WorkspaceTab): WorkspaceTabs {
-  const saved = readStoredProjectTabs()[projectKey]
+function loadSessionFallback(sessionKey: string, defaultTab: WorkspaceTab): WorkspaceTabs {
+  const saved = readStoredSessionTabs()[sessionKey]
   if (!saved) return { tab: defaultTab, entries: [] }
   return {
     tab: saved.tab,
@@ -80,32 +78,32 @@ function loadProjectFallback(projectKey: string, defaultTab: WorkspaceTab): Work
 }
 
 /** Keep lightweight navigation above the pane's animated mount boundary,
- * remembered per project (workspacePath) rather than per session. */
+ * remembered per session so each task keeps its own open tabs and files. */
 export function useWorkspaceTabs(
   source: number,
-  workspacePath: string | null | undefined,
+  sessionId: string | null | undefined,
   defaultTab: WorkspaceTab = 'home'
 ) {
-  const projectKey = normalizeProjectTabScope(workspacePath)
-  const fallback = useMemo<WorkspaceTabs>(() => loadProjectFallback(projectKey, defaultTab), [projectKey, defaultTab])
-  const [memory, setMemory] = useState(() => ({ source, projects: new Map<string, WorkspaceTabs>() }))
-  const state = (memory.source === source ? memory.projects.get(projectKey) : undefined) ?? fallback
+  const sessionKey = normalizeSessionTabScope(sessionId)
+  const fallback = useMemo<WorkspaceTabs>(() => loadSessionFallback(sessionKey, defaultTab), [sessionKey, defaultTab])
+  const [memory, setMemory] = useState(() => ({ source, sessions: new Map<string, WorkspaceTabs>() }))
+  const state = (memory.source === source ? memory.sessions.get(sessionKey) : undefined) ?? fallback
   const update = useCallback((change: (previous: WorkspaceTabs) => WorkspaceTabs): void => {
     if (source !== getEngineSource()) return
     setMemory(previous => {
       const sameSource = previous.source === source
-      const saved = sameSource ? previous.projects.get(projectKey) : undefined
-      const base = saved ?? loadProjectFallback(projectKey, defaultTab)
+      const saved = sameSource ? previous.sessions.get(sessionKey) : undefined
+      const base = saved ?? loadSessionFallback(sessionKey, defaultTab)
       const next = change(base)
       if (next === saved) return previous
-      const projects = new Map(sameSource ? previous.projects : [])
-      projects.delete(projectKey)
-      projects.set(projectKey, next)
-      while (projects.size > MAX_STORED_PROJECTS) projects.delete(projects.keys().next().value!)
-      writeStoredProjectTabs(projectKey, next)
-      return { source, projects }
+      const sessions = new Map(sameSource ? previous.sessions : [])
+      sessions.delete(sessionKey)
+      sessions.set(sessionKey, next)
+      while (sessions.size > MAX_STORED_SESSIONS) sessions.delete(sessions.keys().next().value!)
+      writeStoredSessionTabs(sessionKey, next)
+      return { source, sessions }
     })
-  }, [source, projectKey, defaultTab])
+  }, [source, sessionKey, defaultTab])
   const setTab = useCallback((tab: WorkspaceTab): void => {
     update(previous => previous.tab === tab ? previous : { ...previous, tab })
   }, [update])

@@ -827,7 +827,8 @@ export function applyNextTurnQueueMutation(
       integer(operation.at, 'abandon time')
       if (!entry.envelope.recovery) throw new NextTurnQueueError('CONFLICT', 'Only an unsubmitted task recovery can be abandoned')
       if (entry.revision !== operation.entryRevision) throw new NextTurnQueueError('CAS', 'Recovery entry revision changed')
-      next.removed.push({ id: entry.id, entryRevision: entry.revision, removedAt: operation.at })
+      // Recovery identities are deterministic for a source attempt. Abandoning a
+      // stale/unsubmitted recovery must not permanently block a later Continue.
       next.entries = next.entries.filter(item => item.id !== entry.id)
       if (next.recoveryBarrier === entry.id) delete next.recoveryBarrier
       break
@@ -995,6 +996,10 @@ export function applyNextTurnQueueMutation(
       assertQueueEnvelope(operation.envelope, state.scope, limits)
       if ((operation.kind === 'enqueue-recovery') !== !!operation.envelope.recovery) fail('Task recovery requires the recovery owner')
       if (operation.kind === 'enqueue-recovery' && next.entries.some(item => item.phase === 'pending' && !item.envelope.recovery)) next.recoveryBarrier = operation.id
+      // Versions before the recovery retry fix tombstoned discarded recovery IDs.
+      // They are still the canonical identity for this source attempt, so consume
+      // that legacy tombstone instead of surfacing "Entry identity was already used".
+      if (operation.kind === 'enqueue-recovery') next.removed = next.removed.filter(item => item.id !== operation.id)
       if ([...next.entries, ...next.removed].some((item) => item.id === operation.id))
         throw new NextTurnQueueError('CONFLICT', 'Entry identity was already used')
       next.entries.push({
@@ -1061,8 +1066,11 @@ export function applyNextTurnQueueMutation(
         throw new NextTurnQueueError('CONFLICT', 'Only an unconfirmed entry can be discarded')
       if (entry.revision !== operation.entryRevision)
         throw new NextTurnQueueError('CAS', 'Entry revision changed')
-      next.removed.push({ id: entry.id, entryRevision: entry.revision, removedAt: operation.at })
+      if (!entry.envelope.recovery) {
+        next.removed.push({ id: entry.id, entryRevision: entry.revision, removedAt: operation.at })
+      }
       next.entries = next.entries.filter((item) => item.id !== entry.id)
+      if (next.recoveryBarrier === entry.id) delete next.recoveryBarrier
       if (!next.entries.some((item) => item.phase !== 'terminal')) {
         next.paused = false
         delete next.pauseReason

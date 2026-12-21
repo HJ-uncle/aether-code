@@ -1,5 +1,5 @@
 import { DOCUMENT_LIMITS } from './document-kind'
-import { SHEET_PAGE_COLUMNS, SHEET_PAGE_ROWS, SHEET_RANGE_CELL_LIMIT, type SheetCell, type SheetLayout, type SheetPage } from './spreadsheet-preview-contract'
+import { SHEET_PAGE_COLUMNS, SHEET_PAGE_ROWS, SHEET_RANGE_CELL_LIMIT, type SheetCell, type SheetLayout, type SheetPage, type SheetSearchMatch, type SheetSearchResult } from './spreadsheet-preview-contract'
 import { spreadsheetDisplayValue } from './spreadsheet-value'
 import { spreadsheetCellStyle, spreadsheetLength } from './spreadsheet-style'
 import type { SpreadsheetCellStyle } from './spreadsheet-style'
@@ -141,4 +141,57 @@ export function spreadsheetRequestValid(index: number, row: number, column: numb
     lastRow <= Math.max(source.rowCount, 1) && lastColumn <= Math.max(source.columnCount, 1) &&
     (lastRow - row) * (lastColumn - column) <= SHEET_RANGE_CELL_LIMIT &&
     source.rowCount <= DOCUMENT_LIMITS.rows && source.columnCount <= DOCUMENT_LIMITS.columns
+}
+
+export const SHEET_SEARCH_LIMIT = 2000
+
+/** Case-insensitive substring search across one sheet or the whole workbook. */
+export function searchSpreadsheetSources(
+  sources: SpreadsheetPageSource[],
+  query: string,
+  scope: 'sheet' | 'workbook',
+  activeSheet: number,
+  date1904: boolean,
+  limit = SHEET_SEARCH_LIMIT
+): SheetSearchResult {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return { query, scope, sheet: activeSheet, matches: [], truncated: false }
+  const sheetIndices = scope === 'workbook'
+    ? sources.map((_, index) => index)
+    : (activeSheet >= 0 && activeSheet < sources.length ? [activeSheet] : [])
+  const matches: SheetSearchMatch[] = []
+  let truncated = false
+  for (const sheetIndex of sheetIndices) {
+    const source = sources[sheetIndex]
+    const covered = new Set<string>()
+    for (const ref of source.model.merges) {
+      const match = /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(ref)
+      if (!match) continue
+      const startColumn = columnNumber(match[1]), startRow = Number(match[2])
+      const endColumn = columnNumber(match[3]), endRow = Number(match[4])
+      for (let y = startRow; y <= endRow; y++) {
+        for (let x = startColumn; x <= endColumn; x++) {
+          if (y !== startRow || x !== startColumn) covered.add(`${y}:${x}`)
+        }
+      }
+    }
+    const maxRow = Math.min(source.rowCount, DOCUMENT_LIMITS.rows)
+    const maxColumn = Math.min(source.columnCount, DOCUMENT_LIMITS.columns)
+    for (let r = 1; r <= maxRow; r++) {
+      for (let c = 1; c <= maxColumn; c++) {
+        if (covered.size && covered.has(`${r}:${c}`)) continue
+        const cell = source.getCell(r, c)
+        const valueCell = cell.isMerged ? cell.master : cell
+        if (valueCell.value === null || valueCell.value === undefined) continue
+        const display = spreadsheetDisplayValue(valueCell.value, valueCell.text, valueCell.numFmt, date1904, valueCell.model)
+        if (!display.text || !display.text.toLowerCase().includes(needle)) continue
+        if (matches.length >= limit) {
+          truncated = true
+          return { query, scope, sheet: activeSheet, matches, truncated }
+        }
+        matches.push({ sheet: sheetIndex, row: r - 1, column: c - 1 })
+      }
+    }
+  }
+  return { query, scope, sheet: activeSheet, matches, truncated }
 }

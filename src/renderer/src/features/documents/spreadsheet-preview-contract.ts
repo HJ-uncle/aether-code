@@ -23,8 +23,17 @@ export interface SheetCell {
 export interface SheetLayout { columns: number[]; rows: number[] }
 /** A rectangular, half-open cell range: row/column are inclusive, end* exclusive. */
 export interface SheetPage { sheet: number; row: number; column: number; endRow: number; endColumn: number; cells: SheetCell[][]; formatFallbacks: number; layout: SheetLayout }
-export type SpreadsheetRequest = { kind: 'load'; data: ArrayBuffer } | { kind: 'page'; sheet: number; row: number; column: number; endRow?: number; endColumn?: number; requestId: number }
-export type SpreadsheetResponse = { kind: 'loaded'; sheets: SheetSummary[]; layouts: SheetLayout[]; charts?: SheetChart[][] } | { kind: 'page'; requestId: number; page: SheetPage } | { kind: 'error'; message: string; requestId?: number }
+export interface SheetSearchMatch { sheet: number; row: number; column: number }
+export interface SheetSearchResult { query: string; scope: 'sheet' | 'workbook'; sheet: number; matches: SheetSearchMatch[]; truncated: boolean }
+export type SpreadsheetRequest =
+  | { kind: 'load'; data: ArrayBuffer }
+  | { kind: 'page'; sheet: number; row: number; column: number; endRow?: number; endColumn?: number; requestId: number }
+  | { kind: 'search'; query: string; scope: 'sheet' | 'workbook'; sheet: number; requestId: number }
+export type SpreadsheetResponse =
+  | { kind: 'loaded'; sheets: SheetSummary[]; layouts: SheetLayout[]; charts?: SheetChart[][] }
+  | { kind: 'page'; requestId: number; page: SheetPage }
+  | { kind: 'search'; requestId: number; result: SheetSearchResult }
+  | { kind: 'error'; message: string; requestId?: number }
 export const SHEET_PAGE_ROWS = 100
 export const SHEET_PAGE_COLUMNS = 20
 export const SHEET_RANGE_CELL_LIMIT = SHEET_PAGE_ROWS * SHEET_PAGE_COLUMNS * 12

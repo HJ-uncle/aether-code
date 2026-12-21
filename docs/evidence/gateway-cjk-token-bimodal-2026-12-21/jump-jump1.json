@@ -1,0 +1,493 @@
+{
+  "sweeps": [
+    {
+      "arm": "direct",
+      "proto": "chat",
+      "n": 180,
+      "rows": [
+        {
+          "k": 0,
+          "in": 8033,
+          "cacheRead": null,
+          "ms": 2804,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 1,
+          "in": 8033,
+          "cacheRead": null,
+          "ms": 2771,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 2,
+          "in": 8033,
+          "cacheRead": 5976,
+          "ms": 2706,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 3,
+          "in": 8033,
+          "cacheRead": null,
+          "ms": 3146,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 4,
+          "in": 7332,
+          "cacheRead": null,
+          "ms": 2498,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 5,
+          "in": 8033,
+          "cacheRead": null,
+          "ms": 2462,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 6,
+          "in": 8033,
+          "cacheRead": 5976,
+          "ms": 3051,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 7,
+          "in": 7332,
+          "cacheRead": null,
+          "ms": 2513,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 8,
+          "in": 7332,
+          "cacheRead": 5275,
+          "ms": 3293,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 9,
+          "in": 8033,
+          "cacheRead": 5976,
+          "ms": 4305,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 10,
+          "in": 7332,
+          "cacheRead": 5275,
+          "ms": 2715,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 11,
+          "in": 7332,
+          "cacheRead": 5275,
+          "ms": 3097,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        }
+      ],
+      "distinct": [
+        7332,
+        8033
+      ],
+      "switches": 5
+    },
+    {
+      "arm": "gateway",
+      "proto": "responses",
+      "n": 180,
+      "rows": [
+        {
+          "k": 0,
+          "in": 8033,
+          "cacheRead": 5976,
+          "ms": 5491,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 1,
+          "in": 7332,
+          "cacheRead": 5275,
+          "ms": 2907,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 2,
+          "in": 7332,
+          "cacheRead": 5275,
+          "ms": 2545,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 3,
+          "in": 7332,
+          "cacheRead": 5275,
+          "ms": 10943,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 4,
+          "in": 8033,
+          "cacheRead": 5976,
+          "ms": 2706,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 5,
+          "in": 8033,
+          "cacheRead": 5976,
+          "ms": 4547,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 6,
+          "in": 7332,
+          "cacheRead": 5275,
+          "ms": 3703,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 7,
+          "in": 7332,
+          "cacheRead": 5275,
+          "ms": 3636,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 8,
+          "in": 8033,
+          "cacheRead": 5976,
+          "ms": 3760,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 9,
+          "in": 7332,
+          "cacheRead": 5275,
+          "ms": 2166,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 10,
+          "in": 8033,
+          "cacheRead": 5976,
+          "ms": 10580,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 11,
+          "in": 8033,
+          "cacheRead": 5976,
+          "ms": 4364,
+          "usageKeys": [
+            "input_tokens",
+            "input_tokens_details",
+            "output_tokens",
+            "output_tokens_details",
+            "total_tokens"
+          ]
+        }
+      ],
+      "distinct": [
+        7332,
+        8033
+      ],
+      "switches": 6
+    },
+    {
+      "arm": "direct",
+      "proto": "chat",
+      "n": 60,
+      "rows": [
+        {
+          "k": 0,
+          "in": 2452,
+          "cacheRead": null,
+          "ms": 2322,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 1,
+          "in": 2452,
+          "cacheRead": null,
+          "ms": 4682,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 2,
+          "in": 2452,
+          "cacheRead": null,
+          "ms": 2171,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 3,
+          "in": 2452,
+          "cacheRead": null,
+          "ms": 2555,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        }
+      ],
+      "distinct": [
+        2452
+      ],
+      "switches": 0
+    },
+    {
+      "arm": "direct",
+      "proto": "chat",
+      "n": 300,
+      "rows": [
+        {
+          "k": 0,
+          "in": 12953,
+          "cacheRead": null,
+          "ms": 4646,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 1,
+          "in": 12252,
+          "cacheRead": null,
+          "ms": 2298,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 2,
+          "in": 12252,
+          "cacheRead": null,
+          "ms": 7453,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 3,
+          "in": 12252,
+          "cacheRead": null,
+          "ms": 2455,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 4,
+          "in": 12953,
+          "cacheRead": 10896,
+          "ms": 3036,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        },
+        {
+          "k": 5,
+          "in": 12953,
+          "cacheRead": null,
+          "ms": 2927,
+          "usageKeys": [
+            "completion_tokens",
+            "completion_tokens_details",
+            "prompt_tokens",
+            "prompt_tokens_details",
+            "total_tokens"
+          ]
+        }
+      ],
+      "distinct": [
+        12252,
+        12953
+      ],
+      "switches": 2
+    }
+  ]
+}

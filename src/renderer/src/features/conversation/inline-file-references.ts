@@ -142,12 +142,19 @@ export function buildSessionInlineFileResolver(messages: readonly ChatMessage[],
     const windows = /^(?:[a-z]:\/|\/\/)/i.test(candidate.key)
     for (const name of candidate.names) addName(windows ? insensitive : sensitive, windows ? name.toLowerCase() : name, candidate)
   }
-  const resolve: SessionInlineFileResolver = text => {
-    if (!pathText(text)) return undefined
-    if (/[/\\]/.test(text)) return candidates.get(sessionChangePathKey(text, workspaceRoot))?.path
-    const exact = sensitive.get(text), folded = insensitive.get(text.toLowerCase())
+  const lookup = (value: string): string | undefined => {
+    if (!pathText(value)) return undefined
+    if (/[/\\]/.test(value)) return candidates.get(sessionChangePathKey(value, workspaceRoot))?.path
+    const exact = sensitive.get(value), folded = insensitive.get(value.toLowerCase())
     if (exact === null || folded === null || exact && folded && exact.key !== folded.key) return undefined
     return (exact ?? folded)?.path
+  }
+  const resolve: SessionInlineFileResolver = text => {
+    const direct = lookup(text)
+    if (direct) return direct
+    // Support Codex-style inline file references with :line[:col] or #Lline[Ccol] suffixes.
+    const stripped = text.replace(/(?::\d+(?::\d+)?|#L\d+(?:C\d+)?)$/i, '')
+    return stripped !== text ? lookup(stripped) : undefined
   }
   resolverStates.set(resolve, { scope, signature, evidence })
   return resolve

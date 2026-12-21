@@ -185,8 +185,10 @@ function createAxisOverlay(axis: Axis): {
     let clipRight = Math.min(window.innerWidth, bounds.left + active.clientLeft + active.clientWidth)
     let clipTop = Math.max(0, bounds.top + active.clientTop)
     let clipBottom = Math.min(window.innerHeight, bounds.top + active.clientTop + active.clientHeight)
-    let maxZ = Number.parseInt(getComputedStyle(active).zIndex, 10)
+    const activeStyle = getComputedStyle(active)
+    let maxZ = Number.parseInt(activeStyle.zIndex, 10)
     if (!Number.isFinite(maxZ)) maxZ = 0
+    bar.classList.toggle('overlay-scrollbar--light-surface', activeStyle.colorScheme === 'light')
 
     for (let parent = active.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
       const style = getComputedStyle(parent)

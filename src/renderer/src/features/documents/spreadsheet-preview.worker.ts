@@ -4,7 +4,7 @@ import { prepareOfficeArchive } from './office-archive'
 import { type SpreadsheetRequest, type SpreadsheetResponse } from './spreadsheet-preview-contract'
 import { spreadsheetThemeColors } from './spreadsheet-style'
 import { readSpreadsheetCharts } from './spreadsheet-charts'
-import { buildSpreadsheetLayout, buildSpreadsheetPage, prepareSpreadsheetPageSource, spreadsheetRequestValid, type SpreadsheetPageSource } from './spreadsheet-page'
+import { buildSpreadsheetLayout, buildSpreadsheetPage, prepareSpreadsheetPageSource, searchSpreadsheetSources, spreadsheetRequestValid, type SpreadsheetPageSource } from './spreadsheet-page'
 
 let workbook: Workbook | null = null
 let sources: SpreadsheetPageSource[] = []
@@ -39,6 +39,10 @@ onmessage = (event: MessageEvent<SpreadsheetRequest>): void => {
       if (!sheet || !spreadsheetRequestValid(index, row, column, sheet, endRow, endColumn)) throw new Error('所选表格区域无效。')
       const page = buildSpreadsheetPage(sheet, index, row, column, themeColors, workbook.properties.date1904 === true, endRow, endColumn)
       reply({ kind: 'page', requestId, page })
+    } else if (message.kind === 'search' && workbook) {
+      const { query, scope, sheet, requestId } = message
+      const result = searchSpreadsheetSources(sources, query, scope, sheet, workbook.properties.date1904 === true)
+      reply({ kind: 'search', requestId, result })
     }
-  })().catch((error: unknown) => reply({ kind: 'error', message: error instanceof Error ? error.message : '工作簿暂时无法预览。', ...(message.kind === 'page' ? { requestId: message.requestId } : {}) }))
+  })().catch((error: unknown) => reply({ kind: 'error', message: error instanceof Error ? error.message : '工作簿暂时无法预览。', ...(message.kind === 'page' || message.kind === 'search' ? { requestId: message.requestId } : {}) }))
 }

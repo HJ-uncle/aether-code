@@ -2430,11 +2430,21 @@ export function useChat(options: {
         if (pending.source !== getEngineSource()) return true
         invalidateHistoryRuntimeCache(pending.sessionId)
         if (scopeIsCurrent(scope)) {
-          setSessionModel(null)
           displayLiveTurnIdsRef.current.delete(pending.anchorMessageId)
           for (const [id, run] of rootRunsRef.current) {
             if (run.turnId === pending.turnId) rootRunsRef.current.delete(id)
           }
+          const configuredRun = [...rootRunsRef.current.values()]
+            .filter(run => run.sessionId === pending.sessionId)
+            .sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt)[0]
+          setSessionModel({
+            source: pending.source,
+            sessionId: pending.sessionId,
+            modelId: configuredRun?.modelId,
+            runId: configuredRun?.runId,
+            requestConfig: normalizeRootRunRequestConfig(configuredRun?.requestConfig),
+            compaction: normalizeRootRunCompaction(configuredRun?.compaction)
+          })
           if (messagesRef.current.length || displayHistoryRef.current?.page.turns.length) bumpDisplayRefreshVersion()
           else if (!rootRunsRef.current.size) restoredEmptySessionRef.current = pending.sessionId
           toast.success('已删除本轮对话')

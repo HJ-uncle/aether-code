@@ -1,0 +1,337 @@
+{
+  "cells": [
+    {
+      "name": "T1 zh body n=180",
+      "chars": 7995,
+      "samples": 10,
+      "distinct": [
+        7329,
+        8030
+      ],
+      "jump": 701,
+      "cacheDistinct": [
+        5272
+      ],
+      "cacheJump": 0,
+      "pairs": [
+        [
+          8030,
+          null
+        ],
+        [
+          7329,
+          5272
+        ],
+        [
+          7329,
+          null
+        ],
+        [
+          8030,
+          null
+        ],
+        [
+          7329,
+          5272
+        ],
+        [
+          8030,
+          null
+        ],
+        [
+          7329,
+          5272
+        ],
+        [
+          7329,
+          5272
+        ],
+        [
+          7329,
+          null
+        ],
+        [
+          7329,
+          5272
+        ]
+      ]
+    },
+    {
+      "name": "T2 zh body + trailing ASCII",
+      "chars": 7999,
+      "samples": 8,
+      "distinct": [
+        7328,
+        8029
+      ],
+      "jump": 701,
+      "cacheDistinct": [
+        5271,
+        5972
+      ],
+      "cacheJump": 701,
+      "pairs": [
+        [
+          7328,
+          null
+        ],
+        [
+          7328,
+          5271
+        ],
+        [
+          8029,
+          null
+        ],
+        [
+          8029,
+          5972
+        ],
+        [
+          8029,
+          null
+        ],
+        [
+          7328,
+          null
+        ],
+        [
+          7328,
+          5271
+        ],
+        [
+          7328,
+          5271
+        ]
+      ]
+    },
+    {
+      "name": "T3 zh body spaced (CJK + spaces)",
+      "chars": 7903,
+      "samples": 8,
+      "distinct": [
+        6158
+      ],
+      "jump": 0,
+      "cacheDistinct": [
+        4101
+      ],
+      "cacheJump": 0,
+      "pairs": [
+        [
+          6158,
+          null
+        ],
+        [
+          6158,
+          null
+        ],
+        [
+          6158,
+          4101
+        ],
+        [
+          6158,
+          4101
+        ],
+        [
+          6158,
+          4101
+        ],
+        [
+          6158,
+          4101
+        ],
+        [
+          6158,
+          4101
+        ],
+        [
+          6158,
+          4101
+        ]
+      ]
+    },
+    {
+      "name": "T4 pure CJK no punctuation",
+      "chars": 7454,
+      "samples": 8,
+      "distinct": [
+        6788,
+        7489
+      ],
+      "jump": 701,
+      "cacheDistinct": [
+        4731
+      ],
+      "cacheJump": 0,
+      "pairs": [
+        [
+          7489,
+          null
+        ],
+        [
+          6788,
+          null
+        ],
+        [
+          6788,
+          4731
+        ],
+        [
+          6788,
+          4731
+        ],
+        [
+          6788,
+          4731
+        ],
+        [
+          6788,
+          4731
+        ],
+        [
+          6788,
+          4731
+        ],
+        [
+          6788,
+          null
+        ]
+      ]
+    },
+    {
+      "name": "T5 mixed zh+en lines",
+      "chars": 22825,
+      "samples": 6,
+      "distinct": [
+        11179,
+        11880
+      ],
+      "jump": 701,
+      "cacheDistinct": [
+        9122,
+        9823
+      ],
+      "cacheJump": 701,
+      "pairs": [
+        [
+          11179,
+          null
+        ],
+        [
+          11179,
+          null
+        ],
+        [
+          11880,
+          null
+        ],
+        [
+          11880,
+          null
+        ],
+        [
+          11179,
+          9122
+        ],
+        [
+          11880,
+          9823
+        ]
+      ]
+    },
+    {
+      "name": "T6 small zh body n=40",
+      "chars": 1755,
+      "samples": 8,
+      "distinct": [
+        1649
+      ],
+      "jump": 0,
+      "cacheDistinct": [],
+      "cacheJump": 0,
+      "pairs": [
+        [
+          1649,
+          null
+        ],
+        [
+          1649,
+          null
+        ],
+        [
+          1649,
+          null
+        ],
+        [
+          1649,
+          null
+        ],
+        [
+          1649,
+          null
+        ],
+        [
+          1649,
+          null
+        ],
+        [
+          1649,
+          null
+        ],
+        [
+          1649,
+          null
+        ]
+      ]
+    },
+    {
+      "name": "T7 zh body n=90",
+      "chars": 3955,
+      "samples": 8,
+      "distinct": [
+        3649
+      ],
+      "jump": 0,
+      "cacheDistinct": [
+        1592
+      ],
+      "cacheJump": 0,
+      "pairs": [
+        [
+          3649,
+          null
+        ],
+        [
+          3649,
+          null
+        ],
+        [
+          3649,
+          null
+        ],
+        [
+          3649,
+          1592
+        ],
+        [
+          3649,
+          null
+        ],
+        [
+          3649,
+          1592
+        ],
+        [
+          3649,
+          null
+        ],
+        [
+          3649,
+          1592
+        ]
+      ]
+    }
+  ]
+}

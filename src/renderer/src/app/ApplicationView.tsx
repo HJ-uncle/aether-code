@@ -99,7 +99,9 @@ export function ApplicationView({ renderSettings }: {
   const [storedView, setView] = useState(initialView)
   const task = controller.activeTask
   const activityTools = useSessionTools(controller.messages)
-  const workspaceTabs = useWorkspaceTabs(browserSource, task?.workspacePath ?? controller.workspacePath, 'home')
+  // Tabs are remembered per session, not per workspace directory: two tasks in
+  // the same project keep independent open files and destinations.
+  const workspaceTabs = useWorkspaceTabs(browserSource, task?.id, 'home')
   const view = useMemo(() => ({ ...storedView, tab: workspaceTabs.tab }), [storedView, workspaceTabs.tab])
   const subagentSessionId = task?.id
   const publishedFixedChildren = controller.publishedFixedChildren
@@ -438,7 +440,9 @@ export function ApplicationView({ renderSettings }: {
     if (requested) consumedExtensionRequest.current = `${requested.source}:${requested.revision}`
     switchingExtensionRequest.current = ''
     setExtensionTarget(null)
-    set(page === 'home' ? { page, workspace: false, pane: 'conversation' } : { page })
+    // Returning to home starts a new task but keeps the workspace pane preference:
+    // reopening an existing task must not look like the user collapsed it.
+    set(page === 'home' ? { page, pane: 'conversation' } : { page })
     setNavigationOpen(false)
     if (page === 'home') controller.showHome()
   }, [set, controller.showHome])
@@ -504,7 +508,9 @@ export function ApplicationView({ renderSettings }: {
   const newTask = useCallback((): void => {
     controller.showHome()
     setNavigationOpen(false)
-    set({ page: 'home', pane: 'conversation', workspace: false })
+    // Home hides the workspace on its own; keep its open/closed preference so
+    // switching back to an existing task restores the previously open file pane.
+    set({ page: 'home', pane: 'conversation' })
   }, [set, controller.showHome])
   const revealWorkspaceTask = useCallback((id: string, origin: typeof workspaceOpenScope): void => {
     if (origin.epoch !== getEngineSource() || origin.source !== getEngineStorageKey() ||
@@ -1223,7 +1229,22 @@ export function ApplicationView({ renderSettings }: {
                       工作台
                     </button>
                     <span aria-hidden="true">/</span>
-                    <h1 title={`会话：${task.title}\n项目目录：${task.workspacePath ? filename(task.workspacePath) : '独立任务'}`}>{task.title}</h1>
+                    <TaskActions
+                      task={task}
+                      controller={controller}
+                      compact
+                      showStop={false}
+                      titleTrigger={{
+                        title: task.title,
+                        tooltip: `会话：${task.title}\n项目目录：${task.workspacePath ? filename(task.workspacePath) : '独立任务'}`
+                      }}
+                      onFindInConversation={() => conversationFindOpen.current?.()}
+                      onSelectConversation={() => conversationSelectionToggle.current?.()}
+                      conversationSelected={conversationSelectMode}
+                      conversationDisabled={controller.messages.length === 0}
+                      forkIndex={controller.forkIndex}
+                      onOpenTask={openTask}
+                    />
                     {activeForkParent ? (
                       <button
                         type="button"
@@ -1295,18 +1316,6 @@ export function ApplicationView({ renderSettings }: {
                       messages={controller.messages} /> : null}
                     {controller.usageSyncNotice ? <span className="work-usage-notice" role="status" title={controller.usageSyncNotice}>统计待同步</span> : null}
                     {task.status === 'running' && controller.ready ? null : <TaskStatus task={task} ready={controller.ready} />}
-                    <TaskActions
-                      task={task}
-                      controller={controller}
-                      compact
-                      showStop={false}
-                      onFindInConversation={() => conversationFindOpen.current?.()}
-                      onSelectConversation={() => conversationSelectionToggle.current?.()}
-                      conversationSelected={conversationSelectMode}
-                      conversationDisabled={controller.messages.length === 0}
-                      forkIndex={controller.forkIndex}
-                      onOpenTask={openTask}
-                    />
                     {!conversationActive ? <SessionRootStop key={task.id} controller={controller} /> : null}
                     <ResourceTabs
                       key={`${browserSource}:${task.id}`}

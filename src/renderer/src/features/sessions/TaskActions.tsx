@@ -1,5 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
 import { toast } from '@renderer/core/toast'
+import { Icon } from '@renderer/ui/icons'
 import type { SessionTask } from './state'
 import type { MessageRevealTarget, SessionForkIndex } from './conversation-fork'
 import { TaskMenu } from './TaskMenu'
@@ -17,7 +18,8 @@ export function TaskActions({
   conversationSelected = false,
   conversationDisabled = false,
   forkIndex,
-  onOpenTask
+  onOpenTask,
+  titleTrigger
 }: {
   task: SessionTask
   controller: SessionTaskActionController
@@ -31,6 +33,8 @@ export function TaskActions({
   conversationDisabled?: boolean
   forkIndex?: SessionForkIndex
   onOpenTask?: (id: string, reveal?: MessageRevealTarget) => void
+  /** Renders the compact overflow menu directly on the task title with a dropdown chevron. */
+  titleTrigger?: { title: string; tooltip?: string }
 }): JSX.Element {
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState('')
@@ -86,10 +90,11 @@ export function TaskActions({
       setTitle(task.title)
     }
   }
+  const isTitleMenu = Boolean(compact && titleTrigger)
   return (
-    <div className="work-task-actions" role="group" aria-label={`${task.title} 操作`}>
+    <div className={`work-task-actions${isTitleMenu ? ' work-task-actions--title' : ''}`} role="group" aria-label={`${task.title} 操作`}>
       {editing ? (
-        <input className="ui-input ui-input--compact"
+        <input className={`ui-input ui-input--compact${isTitleMenu ? ' work-task-heading__rename-input' : ''}`}
           aria-label="任务名称"
           value={title}
           onChange={(event) => setTitle(event.target.value)}
@@ -105,7 +110,25 @@ export function TaskActions({
           重命名
         </button>
       ) : null}
-      {compact ? <TaskMenu key={task.id} label="任务更多操作" disabled={busy || actions.busy !== null} items={actions.items} /> : <>
+      {compact ? (
+        isTitleMenu && editing ? null : (
+          <TaskMenu
+            key={task.id}
+            label="任务更多操作"
+            disabled={busy || actions.busy !== null}
+            items={actions.items}
+            className={isTitleMenu ? 'work-task-heading__menu' : undefined}
+            triggerClassName={isTitleMenu ? 'work-task-heading__title-trigger' : undefined}
+            triggerTitle={isTitleMenu ? titleTrigger?.tooltip : undefined}
+            triggerContent={isTitleMenu && titleTrigger ? (
+              <>
+                <h1>{titleTrigger.title}</h1>
+                <Icon name="chevron-down" size={14} className="work-task-heading__title-chevron" />
+              </>
+            ) : undefined}
+          />
+        )
+      ) : <>
       <button type="button" disabled={busy || !controller.ready} onClick={() => runAction(() => controller.addConversationReference(task.id))}>添加到对话</button>
       {active && showStop ? (
         <button type="button" disabled={busy} onClick={() => runAction(() => controller.stopTask(task.id))} aria-label="停止任务">

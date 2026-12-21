@@ -134,6 +134,19 @@
   scroll-padding: 12px;
 }
 .work-process-section__viewport > .work-message__process-content { padding: 2px 8px 20px 0; }
+/* Pin expanded tool headers at the top of the stage viewport so scrolling a
+ * detail pane never pushes the collapse trigger out of reach. */
+.work-process-section__viewport .compact-tool-row > .logline[aria-expanded='true'],
+.work-process-section__viewport .command-job-card__head:has(> .command-job-card__toggle[aria-expanded='true']) {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background-color: var(--bg-surface);
+  border-radius: 0;
+}
+.work-process-section__viewport .compact-tool-row > .logline[aria-expanded='true']:hover {
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-surface);
+}
 .work-process-section__content { min-width: 0; }
 .work-message__process .work-subagent-card__name,
 .work-message__process .command-job-card[data-surface='work'] .command-job-card__toggle > strong { color: var(--fg-muted); }

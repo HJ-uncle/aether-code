@@ -235,6 +235,13 @@ select:where(:not(.monaco-editor *, .xterm *)):focus-visible {
   background: var(--scrollbar-thumb-hover);
 }
 
+/* 深色主题下的浅色纸面容器（如 color-scheme: light 的表格预览）：
+ * 避免使用深色主题的浅色半透明滑块导致在白底上隐形。 */
+.overlay-scrollbar--light-surface {
+  --scrollbar-thumb: rgba(0, 0, 0, 0.24);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.42);
+}
+
 /* xterm 6 与 Monaco 使用 VS Code 同源的 .scrollbar > .slider 自绘轨道：
  * 用 body 前缀 + !important 覆盖后加载的 xterm.css 规则；
  * 默认隐藏但保留命中热区；划过区域、滚动或悬停轨道时显示 4px 细条，悬停/拖拽滑块时平滑放大到 7px。 */

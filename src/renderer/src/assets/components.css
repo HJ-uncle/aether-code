@@ -2566,7 +2566,7 @@
 
 .compact-tool-row .pending-card__hint { flex-shrink: 0; white-space: nowrap; }
 .compact-tool-row .logline:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.compact-tool-row .logline__detail pre { overscroll-behavior: contain; }
+/* Let expanded tool details chain wheel scroll back to the process viewport at top/bottom. */
 @media (prefers-reduced-motion: reduce) {
   .compact-tool-row .logline__dot--running { animation: none; }
 }
