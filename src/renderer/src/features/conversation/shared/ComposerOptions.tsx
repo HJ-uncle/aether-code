@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
 import { useApp } from '@renderer/core/app-context'
 import { useModels } from '@renderer/core/engine/model-store'
 import { changeSecurityMode, useSecurityMode } from '@renderer/core/engine/security-store'
@@ -26,6 +26,14 @@ const EFFORT_SUMMARY: Record<string, string> = {
   max: '深度推理，适合复杂任务',
 }
 
+const EFFORT_HINT: Record<string, string> = {
+  off: '不启用推理',
+  low: '快速轻量',
+  medium: '均衡推理',
+  high: '均衡推荐',
+  max: '深度推理',
+}
+
 interface ThinkingMenuItem {
   value: string
   label: string
@@ -40,22 +48,13 @@ function buildThinkingMenuItems(
 ): ThinkingMenuItem[] {
   const defaultNormalized = normalizeReasoningEffort(modelDefaultEffort)
   const defaultDisabled = defaultNormalized !== undefined && isDisableReasoningEffort(defaultNormalized)
-  const autoTrigger = defaultNormalized
-    ? (defaultDisabled ? '自动 · 关闭' : `自动 · ${formatReasoningEffortLabel(defaultNormalized)}`)
-    : '自动'
-  const autoSummary = defaultNormalized
-    ? (defaultDisabled
-        ? '默认，遵循模型配置（关闭思考）'
-        : `默认，遵循模型配置（${formatReasoningEffortLabel(defaultNormalized)} · ${defaultNormalized}）`)
-    : '默认，遵循模型默认思考配置'
 
   const items: ThinkingMenuItem[] = [
-    { value: 'auto', label: '自动', triggerLabel: autoTrigger, summary: autoSummary },
     { value: 'off', label: '关闭', triggerLabel: '关闭', summary: '请求关闭模型推理，下一次发送生效' },
   ]
 
   const tierList: string[] = []
-  const seen = new Set<string>(['auto', 'off'])
+  const seen = new Set<string>(['off'])
   const pushTier = (tier: string | undefined): void => {
     const normalized = normalizeReasoningEffort(tier)
     if (!normalized || isDisableReasoningEffort(normalized) || seen.has(normalized)) return
@@ -78,7 +77,7 @@ function buildThinkingMenuItems(
   for (const tier of tierList) {
     const lower = tier.toLowerCase()
     const friendly = formatReasoningEffortLabel(tier)
-    const label = friendly === tier ? tier : `${friendly} (${tier})`
+    const label = friendly
     const summary = EFFORT_SUMMARY[lower]
       ?? (isExtraCurrent && tier === currentEffort ? '当前自定义档位，将原样传给模型接口' : '模型或配置声明的扩展推理档位')
     items.push({ value: tier, label, triggerLabel: friendly, summary })
@@ -130,11 +129,147 @@ function MenuOption({
   )
 }
 
+function useThinkingOptions(modelId: string, thinkingMode: ComposerThinkingMode) {
+  const { models } = useModels()
+  const currentModel = models.find((m) => m.id === modelId || m.modelId === modelId)
+  const supportsThinking = Boolean(currentModel?.capabilities?.thinking ?? currentModel?.resolvedCapabilities?.thinking)
+  const modelDefaultEffort = currentModel?.capabilities?.defaultReasoningEffort ?? currentModel?.resolvedCapabilities?.defaultReasoningEffort
+  const modelSupportedEfforts = currentModel?.capabilities?.supportedReasoningEfforts ?? currentModel?.resolvedCapabilities?.supportedReasoningEfforts
+  const thinkingOptions = useMemo(
+    () => buildThinkingMenuItems(modelSupportedEfforts, modelDefaultEffort, thinkingMode),
+    [modelSupportedEfforts, modelDefaultEffort, thinkingMode]
+  )
+  const sliderIndex = thinkingOptions.findIndex(item => item.value === thinkingMode)
+  const thinkDescriptor =
+    thinkingOptions[sliderIndex] ??
+    (thinkingMode === 'on'
+      ? { value: 'on', label: '开启', triggerLabel: '开启', summary: '本会话已明确请求开启推理' }
+      : thinkingOptions[0])
+  return { supportsThinking, thinkingOptions, thinkDescriptor, sliderIndex }
+}
+
+export function ComposerThinkingSlider({ modelId, thinkingMode, onThinkingChange, ready }: {
+  modelId: string
+  thinkingMode: ComposerThinkingMode
+  onThinkingChange: (mode: SessionThinkingMode) => void
+  ready: boolean
+}): JSX.Element {
+  const { thinkingOptions, thinkDescriptor, sliderIndex } = useThinkingOptions(modelId, thinkingMode)
+  // Keep the continuous position local. Only the final detent updates the session.
+  const [position, setPosition] = useState<number | null>(null)
+  const pointer = useRef<number | null>(null)
+  const last = thinkingOptions.length - 1
+  const value = Math.min(last, position ?? Math.max(0, sliderIndex))
+  const index = Math.round(value)
+  const current = position === null ? thinkDescriptor : thinkingOptions[index]
+  const commit = (step: number): void => {
+    const mode = normalizeSessionThinkingMode(thinkingOptions[Math.round(step)]?.value)
+    if (ready && mode && mode !== thinkingMode) onThinkingChange(mode)
+  }
+  const cancelDrag = (): void => {
+    pointer.current = null
+    setPosition(null)
+  }
+  const dense = thinkingOptions.length > 6 || thinkingOptions.some(item => item.triggerLabel.length > 6)
+  const ratio = last > 0 ? value / last : 0
+  const isOff = current.value === 'off'
+  const fillWidth = ratio <= 0 ? '0px' : `calc(${ratio * 100}% + ${8 - ratio * 16}px)`
+  const activeHint = EFFORT_HINT[current.value.toLowerCase()] ?? '自定义档位'
+  return (
+    <div
+      className={`composer-thinking${dense ? ' composer-thinking--dense' : ''}${isOff ? ' is-off' : ''}`}
+      onKeyDown={event => { if (event.key === 'Escape') cancelDrag() }}
+    >
+      <div className="composer-thinking__heading">
+        <span>思考档位</span>
+        {dense ? (
+          <div className="composer-thinking__reel" aria-hidden="true">
+            <div className="composer-thinking__strip" style={{ transform: `translateX(${-value * 100}%)` }}>
+              {thinkingOptions.map((item, i) => (
+                <span key={item.value} className={i === index ? 'is-current' : undefined}
+                  title={i === index ? current.label : item.label}>
+                  {i === index ? current.triggerLabel : item.triggerLabel}
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <span className="composer-thinking__hint">{activeHint}</span>
+        )}
+      </div>
+      <div className="composer-thinking__scale" style={{ '--fill': fillWidth } as CSSProperties}>
+        <div className="composer-thinking__control">
+          <div className="composer-thinking__track" aria-hidden="true">
+            <div className="composer-thinking__fill" />
+            <div className="composer-thinking__dots">
+              {thinkingOptions.map((item, i) => (
+                <span
+                  key={item.value}
+                  className={`composer-thinking__dot${i === index ? ' is-current' : i < value ? ' is-passed' : ''}`}
+                />
+              ))}
+            </div>
+          </div>
+          <input
+            type="range"
+            aria-label="滑动选择思考档位"
+            aria-valuetext={current.label}
+            min={0}
+            max={last}
+            step={position === null ? 1 : 'any'}
+            value={value}
+            disabled={!ready}
+            onPointerDown={event => {
+              if (event.button !== 0 || !event.isPrimary) return
+              pointer.current = event.pointerId
+              event.currentTarget.setPointerCapture(event.pointerId)
+              setPosition(value)
+            }}
+            onChange={event => {
+              const next = event.currentTarget.valueAsNumber
+              if (pointer.current !== null) setPosition(next)
+              else commit(next)
+            }}
+            onPointerUp={event => {
+              if (event.pointerId !== pointer.current) return
+              commit(event.currentTarget.valueAsNumber)
+              cancelDrag()
+            }}
+            onPointerCancel={cancelDrag}
+            onLostPointerCapture={cancelDrag}
+          />
+        </div>
+        <div className="composer-thinking__ticks" aria-hidden="true">
+          {thinkingOptions.map((item, i) => (
+            <span key={item.value} className={index === i ? 'is-current' : undefined}>
+              {!dense && (
+                <span
+                  className={ready ? 'is-interactive' : undefined}
+                  onClick={() => { if (ready) commit(i) }}
+                >
+                  {item.triggerLabel}
+                </span>
+              )}
+            </span>
+          ))}
+        </div>
+        {dense && (
+          <div className="composer-thinking__legend" aria-hidden="true">
+            <span>{thinkingOptions[0]?.triggerLabel ?? '关闭'}</span>
+            <small>{index + 1} / {last + 1}</small>
+            <span>{thinkingOptions[last].triggerLabel.length <= 6 ? thinkingOptions[last].triggerLabel : '末档'}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 /** Keep session preferences together; model selection stays in the composer.
  * Nested choices share the overlay stack so Escape dismisses only the active layer. */
 export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingChange, workspacePath }: { sessionId: string; modelId: string; thinkingMode: ComposerThinkingMode; onThinkingChange: (mode: SessionThinkingMode) => void; workspacePath?: string }): JSX.Element {
   const { ready } = useApp()
-  const { models } = useModels()
+  const { supportsThinking, thinkingOptions, thinkDescriptor } = useThinkingOptions(modelId, thinkingMode)
   const [thinkingVisible, setThinkingVisible] = useSessionThinkingVisible(sessionId)
   const [openMenu, setOpenMenu] = useState<'memory' | 'thinking' | 'security' | null>(null)
   const [optionsOpen, setOptionsOpen] = useState(false)
@@ -165,19 +300,6 @@ export function ComposerOptions({ sessionId, modelId, thinkingMode, onThinkingCh
     if (ready && sessionId && !memoryLoaded && !memoryLoading && !memoryError) void refreshMemory(sessionId)
   }, [ready, sessionId, memoryLoaded, memoryLoading, memoryError, refreshMemory])
 
-  const currentModel = models.find((m) => m.id === modelId || m.modelId === modelId)
-  const supportsThinking = Boolean(currentModel?.capabilities?.thinking ?? currentModel?.resolvedCapabilities?.thinking)
-  const modelDefaultEffort = currentModel?.capabilities?.defaultReasoningEffort ?? currentModel?.resolvedCapabilities?.defaultReasoningEffort
-  const modelSupportedEfforts = currentModel?.capabilities?.supportedReasoningEfforts ?? currentModel?.resolvedCapabilities?.supportedReasoningEfforts
-  const thinkingOptions = useMemo(
-    () => buildThinkingMenuItems(modelSupportedEfforts, modelDefaultEffort, thinkingMode),
-    [modelSupportedEfforts, modelDefaultEffort, thinkingMode]
-  )
-  const thinkDescriptor =
-    thinkingOptions.find((item) => item.value === thinkingMode) ??
-    (thinkingMode === 'on'
-      ? { value: 'on', label: '开启', triggerLabel: '开启', summary: '本会话已明确请求开启推理' }
-      : thinkingOptions[0])
   const secDescriptor = MODE_DESCRIPTORS.find((item) => item.value === mode)
   const thinkSummary =
     thinkingMode === 'off'

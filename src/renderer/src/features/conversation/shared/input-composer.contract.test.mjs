@@ -15,8 +15,10 @@ const react = {
   Suspense: ({ children }) => children,
   useRef: value => ({ current: value }),
   useState: value => [typeof value === 'function' ? value() : value, () => {}],
+  useCallback: fn => fn,
   useMemo: compute => compute(),
   useSyncExternalStore: (subscribe, read) => read(),
+  useLayoutEffect: () => {},
   useEffect: () => {}
 }
 const jsx = (type, props) => ({ type, props })
@@ -74,25 +76,27 @@ test('the shared input always has an accessible name and preserves a contextual 
   assert.equal(composer.ComposerInput({ value: '', ariaLabel: '' }).props.ariaLabel, '')
 })
 
-function sessionFixture(overrides = {}, upload, delivery = 'current', draftText = '补充要求') {
+function sessionFixture(overrides = {}, upload, delivery = 'current', draftText = '补充要求', options = {}) {
   const uploads = [], notices = [], deliveries = [], followups = [], followupAttachments = [], removed = [], stops = []
   const draft = { text: draftText, mentions: [] }
   const controller = {
     activeTask: { id: 'task-a', status: 'running' },
-    draftSource: 'test-source', messages: [], models: [], pending: [], attachments: [],
+    draftSource: 'test-source', messages: [], models: [], pending: [], attachments: [], pendingUploads: [],
     resources: { skills: [], mcpServers: [], knowledgeBases: [] },
     streaming: true, uploading: false, loading: false, historyReady: true, ready: true,
     pendingInitialStart: false, nextTurnQueue: { pendingCount: 0, ready: true, saving: false, state: { entries: [] } },
     agentLocked: true, workspaceLocked: true,
     attachmentsForMentions: () => [],
     addFiles: async files => { uploads.push(files); await upload?.() },
+    addProjectMaterial: async () => [],
+    addPastedText: async text => ({ path: 'pasted.txt', name: 'pasted.txt', type: 'text/plain', size: text.length }),
     setDraft: () => {}, consumeDraftResources: () => {}, removeAttachment: path => { removed.push(path) }, stop: async () => { stops.push(true) },
     ...overrides
   }
   const { ConversationComposer } = load('../../composer/Composer.tsx', {
     '@renderer/features/conversation/shared/InputComposer': composer,
     '@renderer/features/conversation/shared/context-presentation': { contextPresentation: () => ({ primary: null }), contextPresentationLimit: () => 0 },
-    '@renderer/core/engine/source': { getEngineSource: () => 1, isRemoteEngine: () => false, subscribeEngineSource: () => () => {} },
+    '@renderer/core/engine/source': { getEngineSource: () => 1, isRemoteEngine: () => Boolean(options.remote), subscribeEngineSource: () => () => {} },
     '../materials/material-ui-scope': { currentMaterialTarget: () => null, sameMaterialTarget: () => false, receiveCanvasMaterial: () => () => {}, receiveOpenMaterialLibrary: () => () => {}, useMaterialCatalogue: () => ({ choices: [], loading: false }), NO_PROJECT: '无项目' },
     '@renderer/core/engine/model-selection': { resolveCatalogModel: () => ({ model: undefined }) },
     '@shared/model-kind': { directMediaSlotOf: () => null, isImageModel: () => false, isImageReferenceMime: () => false },
@@ -101,21 +105,25 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
     '../conversation/ReferenceNavigation': { useSessionReferenceNavigation: () => null },
     '../conversation/shared/image-conversation': { useImageConversation: () => null },
     '../conversation/shared/resource-mentions': { hasNonResourceContent: value => Boolean(value.text.trim()) },
-    '../conversation/shared/attachment-references': { attachmentReferences: () => [] },
+    '../conversation/shared/attachment-references': {
+      attachmentIdentity: file => file.attachmentId ?? file.path,
+      attachmentMention: file => ({ source: 'file', origin: 'attachment', path: file.path, displayText: file.name }),
+      attachmentReferences: () => [],
+      referencesAttachment: () => false
+    },
     './attachments': { mergeSessionAttachments: () => [], historyImageReferences: () => [], draftAttachments: () => [], imageDraftHasPrompt: () => true, isDraftImageReference: () => false },
+    './upload-send': { useUploadSend: (_eligible, _uploads, _files, _draftKey, submit) => ({ waiting: false, cancel: () => {}, enter: submit }) },
     '../workspace/resource-selection': { sessionResourceSelection: () => [], sessionResourceFollowupChanges: () => false },
     '@renderer/features/conversation/shared/root-followup': {
       rootFollowupRun: () => ({ runId: 'root-a', status: 'running' }),
-      rootFollowupCanSubmit: active => active,
+      rootFollowupAttachmentRequiresNextTurn: (attachments = [], attachmentsSupported, remote = false) =>
+        remote || attachmentsSupported === false || attachments.some(file => Boolean(file.remoteUploadId)),
       rootFollowupLimitation: () => '',
-      rootFollowupMessage: text => text,
-      // Real mapping lives in root-followup.ts; the fixture only needs the shape
-      // Composer forwards so tests can assert what reached the controller.
-      controllerFollowupAttachments: files => files.map(file => ({ name: file.path, type: file.type, displayName: file.name }))
+      rootFollowupMessage: text => text
     },
     '@renderer/features/conversation/shared/RootFollowup': {
-      useRootFollowup: () => ({ delivery, busy: false, pending: null,
-        setDelivery: value => deliveries.push(value), send: async text => { followups.push(text); return true } })
+      useRootFollowup: () => ({ delivery, busy: false, pending: null, attachmentsSupported: options.attachmentsSupported ?? overrides.attachmentsSupported ?? true,
+        setDelivery: value => deliveries.push(value), submit: async text => { followups.push(text); return { outcome: 'queued' } } })
     },
     '../conversation/shared/useResourceMentions': { useResourceMentions: () => {} },
     '../extensions': { useExtensionMenuItems: () => [] },
@@ -124,8 +132,9 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
   })
   const view = ConversationComposer({ controller, rootFollowup: {
     delivery, active: controller.pending.length === 0, waiting: controller.pending.length > 0, busy: false, pending: null,
+    attachmentsSupported: options.attachmentsSupported ?? overrides.attachmentsSupported ?? true,
     setDelivery: value => deliveries.push(value),
-    send: async (text, attachments) => { followups.push(text); followupAttachments.push(attachments); return true }
+    submit: async (text, attachments) => { followups.push(text); followupAttachments.push(attachments); return { outcome: 'queued' } }
   } })
   const tree = nodes(view.type(view.props))
   const sendComponent = tree.find(node => node.type === composer.ComposerSend)
@@ -142,28 +151,44 @@ function sessionFixture(overrides = {}, upload, delivery = 'current', draftText 
   }
 }
 
-test('running immediate mode accepts attachments through every route and moves them to the next turn', async () => {
+test('local running immediate mode keeps attachments in immediate delivery across every route', async () => {
   const files = [{ name: 'sample.txt', size: 12 }]
   for (const route of ['pick', 'paste', 'drop']) {
     const fixture = sessionFixture()
     assert.equal(fixture.button.props.disabled, false)
+    assert.equal(fixture.button.props.title, '添加附件')
     fixture[route](files)
     await settle()
     assert.equal(fixture.uploads.length, 1)
     assert.deepEqual(fixture.uploads[0], files)
-    assert.deepEqual(fixture.deliveries, ['next'])
+    assert.deepEqual(fixture.deliveries, [])
     assert.equal(fixture.notices.length, 0)
   }
 })
 
-test('attachment draft edits respect connection and upload readiness, not queue saving', async () => {
+test('remote or unsupported sessions automatically move newly added attachments to the next turn', async () => {
+  const files = [{ name: 'sample.txt', size: 12 }]
+  for (const options of [{ remote: true }, { attachmentsSupported: false }]) {
+    for (const route of ['pick', 'paste', 'drop']) {
+      const fixture = sessionFixture({}, undefined, 'current', '补充要求', options)
+      assert.equal(fixture.button.props.title, '添加附件（将排到下一轮）')
+      fixture[route](files)
+      await settle()
+      assert.equal(fixture.uploads.length, 1)
+      assert.deepEqual(fixture.deliveries, ['next'])
+      assert.equal(fixture.notices.length, 0)
+    }
+  }
+})
+
+test('attachment draft edits respect connection readiness without blocking concurrent uploads or queue saving', async () => {
   for (const overrides of [
     { ready: false }, { uploading: true }, { historyReady: false }, { loading: true },
     { pendingInitialStart: true },
     { nextTurnQueue: { pendingCount: 0, saving: true, ready: true } },
     { nextTurnQueue: { pendingCount: 0, saving: false, ready: false } }
   ]) {
-    const blocked = ['ready', 'uploading', 'historyReady', 'loading'].some(key => key in overrides)
+    const blocked = 'ready' in overrides && !overrides.ready
     const fixture = sessionFixture(overrides, undefined, 'nextTurnQueue' in overrides ? 'next' : 'current')
     assert.equal(fixture.button.props.disabled, blocked)
     for (const route of ['pick', 'paste', 'drop']) {
@@ -183,7 +208,7 @@ test('immediate follow-ups forward workspace attachments and consume their cards
   fixture.submit()
   await settle()
   assert.deepEqual(fixture.followups, ['补充要求'])
-  assert.deepEqual(fixture.followupAttachments[0], [{ name: 'src/a.ts', type: 'text/plain', displayName: 'a.ts' }])
+  assert.deepEqual(fixture.followupAttachments[0], [attachment])
   // Accepted immediate sends must clear the same cards a deferred send would.
   assert.deepEqual(fixture.removed, ['src/a.ts'])
 })
@@ -203,8 +228,11 @@ test('attachments are rejected for the immediate channel only when the engine de
   // Text-only follow-ups stay available on a legacy engine.
   assert.equal(followup.rootFollowupLimitation([], [], false, false), '')
   assert.equal(followup.rootFollowupLimitation([], [{ ...file, remoteUploadId: 'upload-1' }], false, true), '远端附件请排到下一轮发送。')
-  assert.deepEqual(followup.controllerFollowupAttachments([{ ...file, size: 12, sourceImage: { runId: 'run-1', assetId: 'asset-1' } }]),
-    [{ name: 'src/a.ts', type: 'text/plain', displayName: 'a.ts', size: 12, sourceImage: { runId: 'run-1', assetId: 'asset-1' } }])
+  assert.equal(followup.rootFollowupAttachmentRequiresNextTurn([file], true, false), false)
+  assert.equal(followup.rootFollowupAttachmentRequiresNextTurn([file], undefined, false), false)
+  assert.equal(followup.rootFollowupAttachmentRequiresNextTurn([file], false, false), true)
+  assert.equal(followup.rootFollowupAttachmentRequiresNextTurn([file], true, true), true)
+  assert.equal(followup.rootFollowupAttachmentRequiresNextTurn([{ ...file, remoteUploadId: 'upload-1' }], true, false), true)
 })
 
 test('ordinary sending already admitted does not lock immediate text follow-ups', async () => {
@@ -235,7 +263,7 @@ test('approval waiting cannot dispatch to the current run but can enqueue', asyn
   assert.equal(queued, 0)
   fixture.paste([{ name: 'sample.txt', size: 12 }])
   await settle()
-  assert.deepEqual(fixture.deliveries, ['next'])
+  assert.deepEqual(fixture.deliveries, [])
   const queuedFixture = sessionFixture(overrides, undefined, 'next')
   assert.equal(queuedFixture.send.props['aria-label'], '排到下一轮')
   assert.equal(queuedFixture.send.props.disabled, false)
@@ -245,16 +273,15 @@ test('approval waiting cannot dispatch to the current run but can enqueue', asyn
   assert.equal(queuedFixture.followups.length, 0)
 })
 
-test('an upload in flight blocks a same-frame second route before controller state updates', async () => {
+test('concurrent file routes enqueue independently while an earlier upload is still in flight', async () => {
   let finish
   const pending = new Promise(done => { finish = done })
   const fixture = sessionFixture({}, () => pending)
   fixture.paste([{ name: 'first.txt', size: 12 }])
   fixture.drop([{ name: 'second.txt', size: 12 }])
-  assert.equal(fixture.uploads.length, 1)
-  assert.deepEqual(fixture.notices, ['附件正在添加，请稍候。'])
+  await settle()
+  assert.equal(fixture.uploads.length, 2)
+  assert.deepEqual(fixture.notices, [])
   finish()
   await settle()
-  fixture.drop([{ name: 'second.txt', size: 12 }])
-  assert.equal(fixture.uploads.length, 2)
 })

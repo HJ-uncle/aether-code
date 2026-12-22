@@ -112,11 +112,12 @@ export default function Notes({ panel, close }: { panel: Ref<() => void>; close:
   }
   function insert(text = range().text, targetId = note.id) {
     if (!book.flush()) return
-    if (insertNote(text)) {
+    const result = insertNote(text)
+    if (result.ok) {
       book.markUsed(targetId)
       close(true)
     }
-    else setMessage('请先打开会话输入框，或使用复制')
+    else setMessage(result.reason ?? '请先打开会话输入框，或使用复制')
   }
   async function copy(text = range().text, targetId = note.id) {
     try {

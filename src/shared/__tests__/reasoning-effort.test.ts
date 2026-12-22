@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'vitest'
 import {
   DEFAULT_REASONING_EFFORT_TIERS,
+  DEFAULT_THINKING_MODE,
   formatReasoningEffortLabel,
   isDisableReasoningEffort,
   normalizeReasoningEffort,
   parseReasoningEffortListInput,
+  resolveDefaultReasoningEffort,
 } from '../reasoning-effort'
 import {
   composerThinkingMode,
@@ -28,11 +30,18 @@ describe('reasoning-effort contract and frontend round-trip', () => {
     expect(isDisableReasoningEffort('NONE')).toBe(true)
     expect(isDisableReasoningEffort('disabled')).toBe(true)
     expect(DEFAULT_REASONING_EFFORT_TIERS).toEqual(['low', 'high', 'max'])
-    expect(formatReasoningEffortLabel('low')).toBe('低')
-    expect(formatReasoningEffortLabel('high')).toBe('中')
-    expect(formatReasoningEffortLabel('max')).toBe('高')
-    expect(formatReasoningEffortLabel('xhigh')).toBe('xhigh')
-    expect(formatReasoningEffortLabel('turbo_think')).toBe('turbo_think')
+    expect(DEFAULT_THINKING_MODE).toBe('high')
+    expect(resolveDefaultReasoningEffort(undefined)).toBe('high')
+    expect(resolveDefaultReasoningEffort([])).toBe('high')
+    expect(resolveDefaultReasoningEffort(['low', 'high', 'max'])).toBe('high')
+    expect(resolveDefaultReasoningEffort(['minimal', 'medium', 'xhigh'])).toBe('medium')
+    expect(resolveDefaultReasoningEffort(['fast', 'balanced', 'deep'])).toBe('balanced')
+    expect(formatReasoningEffortLabel('low')).toBe('Low')
+    expect(formatReasoningEffortLabel('high')).toBe('High')
+    expect(formatReasoningEffortLabel('max')).toBe('Max')
+    expect(formatReasoningEffortLabel('xhigh')).toBe('XHigh')
+    expect(formatReasoningEffortLabel('turbo_think')).toBe('TurboThink')
+    expect(formatReasoningEffortLabel('extended-analysis')).toBe('ExtendedAnalysis')
 
     expect(parseReasoningEffortListInput('minimal, low, medium, high, xhigh, low')).toEqual({
       efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],

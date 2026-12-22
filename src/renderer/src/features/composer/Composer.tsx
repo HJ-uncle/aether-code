@@ -30,15 +30,16 @@ import { ModelPicker } from '@renderer/features/models/ModelPicker'
 import { MediaTurnParameters } from './MediaTurnParameters'
 import { preserveMentions } from '@renderer/features/conversation/shared/mention-context'
 import { RootFollowupDelivery, RootFollowupFeedback, useRootFollowup } from '@renderer/features/conversation/shared/RootFollowup'
-import { rootFollowupLimitation, rootFollowupMessage, rootFollowupRun } from '@renderer/features/conversation/shared/root-followup'
+import { rootFollowupAttachmentRequiresNextTurn, rootFollowupLimitation, rootFollowupMessage, rootFollowupRun } from '@renderer/features/conversation/shared/root-followup'
 import { MentionRefPicker } from '@renderer/features/conversation/shared/MentionRefPicker'
 import { ResourcePicker, type ResourceItem } from '@renderer/features/conversation/shared/ResourcePicker'
+import { ComposerThinkingSlider } from '@renderer/features/conversation/shared/ComposerOptions'
 import { ComposerPreferences } from './ComposerPreferences'
 import { ComposerWorkspace } from './ComposerWorkspace'
 import { registerNoteTarget } from '../notes/insert'
 import { openAppSettings } from '../settings/app-settings-navigation'
 import { toast } from '@renderer/core/toast'
-import { getEngineSource, subscribeEngineSource } from '@renderer/core/engine/source'
+import { getEngineSource, isRemoteEngine, subscribeEngineSource } from '@renderer/core/engine/source'
 import { CompletionPopover } from '@renderer/ui/CompletionPopover'
 import type { useSessionController } from '../sessions/runtime'
 import { flushSessionDrafts, getSessionDraft, useSessionDraft } from '../sessions/state'
@@ -58,6 +59,7 @@ import { useUploadSend } from './upload-send'
 import { PendingUploadStrip, type PendingUploadItem } from '../conversation/shared/PendingUploadStrip'
 import { AttachmentRefPicker } from '../conversation/shared/AttachmentRefPicker'
 import { attachmentIdentity, attachmentMention, attachmentReferences, referencesAttachment } from '../conversation/shared/attachment-references'
+import { remapCrossSessionClipboard } from '../conversation/shared/attachment-editor-transfer'
 import { draftAttachments, historyImageReferences, imageDraftHasPrompt, isDraftImageReference, mergeSessionAttachments } from './attachments'
 import { sameToolkits, toolkitName } from '@shared/toolkits'
 import { appendSessionMentions } from '../conversation/reference-draft'
@@ -340,10 +342,10 @@ function ComposerView({
   const mediaLimitation = mediaDraft && immediateIntent ? '本轮媒体参数只能用于新一轮，请选择排到下一轮或清空参数。' : ''
   const mediaIssue = mediaLimitation || (directMediaMode ? mediaTurnDraftIssue(mediaDraft, mediaModels, true) : mediaDraft ?
     (!mediaSupported ? MEDIA_TURN_UNAVAILABLE : mediaTurnDraftIssue(mediaDraft, mediaModels)) : '')
-  const submittedAttachments = draftAttachments(controller.attachments, controller.sources, draftState.mentions, imageEditBase)
   const directDraftIssue = directMediaMode ? [
     draftState.mentions.length ? '直接媒体生成不支持 @ 引用、Agent 或工具包。请先移除这些引用，或切换到对话模型；草稿已保留。' : '',
-    submittedAttachments.length || hasPendingUploads ? '直接媒体生成不支持附件。请先移除附件，或切换到对话模型；草稿已保留。' : '',
+    hasPendingUploads || draftAttachments(controller.attachments, controller.sources, draftState.mentions, imageEditBase).length
+      ? '直接媒体生成不支持附件。请先移除附件，或切换到对话模型；草稿已保留。' : '',
     imageEditBase !== undefined || controller.imageEditBasePending ? '直接媒体生成不支持图像编辑底图。请先解除底图，或切换到对话模型；草稿已保留。' : '',
     selectedToolkits.length || controller.resources.skills.length || controller.resources.mcpServers.length || controller.resources.knowledgeBases.length
       ? '直接媒体生成不支持工具包、技能、MCP 或知识库。请清除资源选择，或切换到对话模型；草稿已保留。' : ''
@@ -402,9 +404,22 @@ function ComposerView({
       : controller.loading || controller.workspaceSelectionBusy ? '正在确认会话与工作区，请稍后添加附件。'
       : '')
   const canAddFiles = !attachmentBlockReason && !directMediaMode
-  const selectAttachmentDelivery = (): void => {
-    if (taskActive && !queueIntent) rootFollowup.setDelivery('next')
+  const attachmentForcesNextTurn = rootFollowupAttachmentRequiresNextTurn([], rootFollowup.attachmentsSupported, isRemoteEngine())
+  const selectAttachmentDelivery = (attachments?: readonly Pick<ChatAttachment, 'remoteUploadId'>[]): void => {
+    if (!taskActive || queueIntent) return
+    if (rootFollowupAttachmentRequiresNextTurn(attachments, rootFollowup.attachmentsSupported, isRemoteEngine())) {
+      rootFollowup.setDelivery('next')
+    }
   }
+  const hasRemoteAttachment = referencedAttachments.some(file => Boolean(file.remoteUploadId))
+  const prevRemoteAttachmentRef = useRef(hasRemoteAttachment)
+  useEffect(() => {
+    const hadRemote = prevRemoteAttachmentRef.current
+    prevRemoteAttachmentRef.current = hasRemoteAttachment
+    if (!hadRemote && hasRemoteAttachment && taskActive && !queueIntent) {
+      rootFollowup.setDelivery('next')
+    }
+  }, [hasRemoteAttachment, queueIntent, rootFollowup.setDelivery, taskActive])
   const materialProblem = (images: readonly MaterialMedia[]): string => !materialTarget ? materialUnavailable :
     !canAddFiles ? attachmentBlockReason || '直接媒体生成不支持附件，请切换到对话或图像模型。' :
     imageMode ? imageDraftProblem([...referencedAttachments, ...images.map(image => ({ type: image.mime, size: image.size }))], false) : ''
@@ -420,7 +435,7 @@ function ComposerView({
       const files = await controller.addProjectMaterial(scope, card.id, card.version, ids)
       assertMaterialTarget(target)
       if (target !== materialTargetRef.current || !files.length) return
-      selectAttachmentDelivery()
+      selectAttachmentDelivery(files)
       if (query) {
         // Release modal focus isolation before restoring the captured caret, while submit is still locked.
         flushSync(() => setMaterialPage(null))
@@ -601,20 +616,46 @@ function ComposerView({
     const input = inputRef.current
     const box = composerRef.current?.querySelector<HTMLElement>('.work-chat__input[contenteditable="true"]')
     if (!input || !box?.checkVisibility({ visibilityProperty: true }) || box.closest('[inert], [aria-hidden="true"]') ||
-      controller.workspaceSelectionBusy || sendingDraft || queuingDraft) return false
+      controller.workspaceSelectionBusy || sendingDraft || queuingDraft) return { ok: false }
+
+    if (shouldAttachPastedText(text) && !imageMode) {
+      if (directMediaMode) return { ok: false, reason: '直接媒体生成仅接受文字，不会添加引用或附件。' }
+      if (!canAddFiles || addingFilesRef.current) {
+        return { ok: false, reason: attachmentBlockReason || '附件正在添加，请稍候再插入。' }
+      }
+      uploadSend.cancel()
+      selectAttachmentDelivery()
+      const source = getEngineSource(), taskId = taskLiveRef.current
+      const lockToken = beginAddingFiles()
+      input.closeCompletion()
+      input.focus({ collapseToEnd: true })
+      void Promise.resolve().then(() => controller.addPastedText(text, 'note')).then(file => {
+        if (source !== getEngineSource() || taskLiveRef.current !== taskId) return
+        selectAttachmentDelivery([file])
+        const mention = attachmentMention(attachmentReferences([file])[0])
+        if (!inputRef.current?.insertMention(mention)) {
+          toast.info('备忘录已保存到任务附件，可从附件中重新引用。')
+        }
+      }).catch(error => {
+        if (source === getEngineSource() && taskLiveRef.current === taskId) {
+          toast.error(`备忘录未能保存：${ipcErrorMessage(error)}。已有草稿已保留，可重新插入或改用复制。`)
+        }
+      }).finally(() => { releaseAddingFiles(lockToken) })
+      return { ok: true }
+    }
 
     // Appending never shifts inline reference offsets. Keep the existing chips and attachment cards.
     const previous = draftLiveRef.current
     const next = previous && !previous.endsWith('\n') ? `${previous}\n${text}` : previous + text
     const mentions = mentionsRef.current
-    if (!controller.editDraft(next, mentions)) return false
+    if (!controller.editDraft(next, mentions)) return { ok: false }
     uploadSend.cancel()
     draftRevisionRef.current++
     draftLiveRef.current = next
     input.closeCompletion()
     input.setDraft(next, mentions)
     input.focus({ collapseToEnd: true })
-    return true
+    return { ok: true }
   }))
   const canWaitForUploads = controller.canWaitForUploads && !home && Boolean(controller.activeTask && !controller.activeTask.archived) &&
     !taskActive && !queueIntent && !imageMode && !directMediaMode && !imageEditBase && !mediaDraft &&
@@ -836,6 +877,54 @@ function ComposerView({
           }}
           onSubmit={uploadSend.enter}
           onPasteFiles={addFiles}
+          onPasteClipboard={(snapshot, insertion) => {
+            uploadSend.cancel()
+            if (directMediaMode) {
+              toast.info('直接媒体生成仅接受文字，不会添加引用或附件。')
+              insertion.cancel()
+              return true
+            }
+            if (imageMode) {
+              const activePendingFiles = pendingUploads.filter(item => item.status !== 'failed').map(item => item.file)
+              const problem = imageDraftProblem(
+                [...referencedAttachments, ...activePendingFiles, ...snapshot.attachments.map(item => ({ type: item.file.type, size: item.file.size }))],
+                false
+              )
+              if (problem) {
+                toast.info(problem)
+                insertion.cancel()
+                return true
+              }
+            }
+            if (!canAddFiles || addingFilesRef.current) {
+              toast.info(attachmentBlockReason || '附件正在添加，请稍候再粘贴。')
+              insertion.cancel()
+              return true
+            }
+            selectAttachmentDelivery()
+            const source = getEngineSource(), taskId = taskLiveRef.current
+            const existingTargetFiles = controller.attachments
+            const lockToken = beginAddingFiles()
+            void Promise.resolve()
+              .then(() => controller.importAttachmentsFromSession(snapshot.sourceSessionId, snapshot.sourceRoot, snapshot.attachments))
+              .then(imported => {
+                if (source !== getEngineSource() || taskLiveRef.current !== taskId) { insertion.cancel(); return }
+                const importedFiles = [...imported.values()]
+                selectAttachmentDelivery(importedFiles)
+                const remapped = remapCrossSessionClipboard(snapshot.draft, imported, existingTargetFiles)
+                if (!remapped || !insertion.insertDraft(remapped)) {
+                  toast.info('附件已复制到当前会话，草稿位置已变化，可从附件中重新引用。')
+                }
+              })
+              .catch(error => {
+                insertion.cancel()
+                if (source === getEngineSource() && taskLiveRef.current === taskId) {
+                  toast.error(`复制的附件未能粘贴到当前会话：${ipcErrorMessage(error)}。已有草稿已保留。`)
+                }
+              })
+              .finally(() => { releaseAddingFiles(lockToken) })
+            return true
+          }}
           onOpenMention={references?.openMention}
           onPasteText={(text, insertion) => {
             uploadSend.cancel()
@@ -878,6 +967,7 @@ function ComposerView({
             const lockToken = beginAddingFiles()
             void Promise.resolve().then(() => controller.addPastedText(text)).then(file => {
               if (source !== getEngineSource() || taskLiveRef.current !== taskId) { insertion.cancel(); return }
+              selectAttachmentDelivery([file])
               if (!insertion.insertMention({ source: 'file', origin: 'attachment', attachmentId: attachmentIdentity(file), path: file.path, displayText: file.name })) {
                 toast.info('原文已保存到任务附件，草稿已变化，可从附件中重新引用。')
               }
@@ -932,7 +1022,7 @@ function ComposerView({
                     type="button"
                     className="chat__icon-btn work-attach-button"
                     aria-label={imageMode ? '添加参考图' : '添加附件'}
-                    title={imageMode ? '添加参考图（最多 4 张）' : taskActive ? '添加附件（将排到下一轮）' : '添加附件'}
+                    title={imageMode ? '添加参考图（最多 4 张）' : taskActive && attachmentForcesNextTurn ? '添加附件（将排到下一轮）' : '添加附件'}
                     onClick={() => filesRef.current?.click()}
                     disabled={!canQueueFiles}
                     aria-busy={controller.uploading}
@@ -986,6 +1076,17 @@ function ComposerView({
                 active={true}
                 scopeKey={controller.mediaScopeKey}
                 ariaLabel="使用的模型"
+                thinkingPanel={!imageMode && !directMediaMode && !immediateIntent ? (() => {
+                  const targetModelId = (queueIntent ? controller.nextQueueModelId : controller.modelId) || controller.defaultModelId
+                  return (
+                    <ComposerThinkingSlider
+                      modelId={targetModelId}
+                      thinkingMode={controller.thinkingModeForModel(targetModelId)}
+                      onThinkingChange={mode => controller.setThinkingMode(mode, targetModelId)}
+                      ready={controller.ready && controller.modelReady}
+                    />
+                  )
+                })() : null}
                 continuing={canContinue}
                 value={queueIntent ? controller.nextQueueModelId : controller.pickerModelId}
                 defaultModelId={controller.defaultModelId}

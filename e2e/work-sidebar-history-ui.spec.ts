@@ -337,7 +337,7 @@ test('归档历史在打开与重载后不显示输入，恢复及再次归档�
     await expect(conversation.getByRole('button', { name: '恢复会话', exact: true })).toBeVisible()
     await expect(conversation.getByRole('button', { name: '复制回复', exact: true })).toBeEnabled()
     await expect(conversation.getByRole('button', { name: '复制', exact: true })).toBeEnabled()
-    await expect(conversation.getByRole('button', { name: /^(添加到对话|重新发起|从此处重新编辑|重新生成|编辑后继续|编辑后重试)$/ })).toHaveCount(0)
+    await expect(conversation.getByRole('button', { name: /^(添加到对话|重新发起|从此处重新编辑|重新生成)$/ })).toHaveCount(0)
     await expect.poll(activeTask).toBe(id)
   }
   await seed(null, tasks.map(task => task.id === id ? { ...task, draft } : task))

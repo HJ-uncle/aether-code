@@ -1330,13 +1330,13 @@ function ChatCapabilitiesGroup({
           placeholder="留空表示自动，支持手填如 xhigh"
           disabled={saving}
           presets={[
-            { value: 'low', label: '低 (low)' },
-            { value: 'high', label: '中 (high)' },
-            { value: 'max', label: '高 (max)' },
-            ...parseReasoningEffortListInput(form.supportedReasoningEfforts).efforts.map((effort) => {
-              const friendly = formatReasoningEffortLabel(effort)
-              return { value: effort, label: friendly === effort ? effort : `${friendly} (${effort})` }
-            })
+            { value: 'low', label: 'Low' },
+            { value: 'high', label: 'High' },
+            { value: 'max', label: 'Max' },
+            ...parseReasoningEffortListInput(form.supportedReasoningEfforts).efforts.map((effort) => ({
+              value: effort,
+              label: formatReasoningEffortLabel(effort),
+            }))
           ]}
           onChange={(defaultReasoningEffort) => onPatch({ defaultReasoningEffort })}
           onSubmit={onSubmit}
@@ -1355,6 +1355,26 @@ function ChatCapabilitiesGroup({
           spellCheck={false}
           onChange={(event) => onPatch({ supportedReasoningEfforts: event.target.value })}
           onKeyDown={onSubmit}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="ultra 对应的推理档位"
+        description="选填。选择 ultra 时实际发送给模型的档位（Codex 目录的 multi_agent_reasoning_effort）；留空则自动回落到 max 或次高档位。"
+      >
+        <PresetTextInput
+          ariaLabel="ultra 对应的推理档位"
+          value={form.ultraReasoningEffort}
+          placeholder="留空自动回落，例如 xhigh"
+          disabled={saving}
+          presets={[
+            { value: 'xhigh', label: 'xhigh' },
+            { value: 'max', label: 'max' },
+            ...parseReasoningEffortListInput(form.supportedReasoningEfforts).efforts
+              .filter((effort) => effort !== 'ultra' && effort !== 'xhigh' && effort !== 'max')
+              .map((effort) => ({ value: effort, label: effort }))
+          ]}
+          onChange={(ultraReasoningEffort) => onPatch({ ultraReasoningEffort })}
+          onSubmit={onSubmit}
         />
       </SettingsRow>
       <SettingsRow

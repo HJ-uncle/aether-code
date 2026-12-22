@@ -3,7 +3,7 @@ import { getBrowserSurfaceOwner } from '@renderer/core/browser/presentation'
 import { browserScopeKey, browserTabInScope } from '@renderer/core/browser/scope'
 import { acceptBrowserTab, initializeBrowser, revealBrowserTab, selectBrowserTab } from '../browser/browser-store'
 
-interface HtmlRunTarget { path: string; root: string; sessionId?: string }
+interface HtmlRunTarget { path: string; root: string; sessionId?: string; autoPreview?: boolean }
 interface HtmlRunHost {
   owner(): BrowserSurfaceOwner
   initialize(): Promise<void>
@@ -15,7 +15,7 @@ interface HtmlRunHost {
 const host: HtmlRunHost = {
   owner: getBrowserSurfaceOwner,
   initialize: initializeBrowser,
-  open: ({ path, root, sessionId }, owner) => window.aether.browser.openFile(path, root, { owner, sessionId }),
+  open: ({ path, root, ...options }, owner) => window.aether.browser.openFile(path, root, { owner, ...options }),
   accept: acceptBrowserTab,
   reveal: (tab) => {
     selectBrowserTab(tab.tabId)

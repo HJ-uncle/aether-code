@@ -86,9 +86,21 @@ function validReadPath(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 4096 && !!value.trim() && !value.includes('\0')
 }
 
+// Historical engine builds appended turn-guard reminders onto persisted read_file
+// JSON text instead of modelInputContent; strip only that exact trailing line.
+const trailingReadSystemNote = /\r?\n\[System Note: [^\r\n]+\]\s*$/
+
+function parseReadJson(value: string): unknown {
+  try { return JSON.parse(value) } catch { /* Fall back to stripping a legacy trailing reminder. */ }
+  const stripped = value.replace(trailingReadSystemNote, '')
+  if (stripped === value) return undefined
+  try { return JSON.parse(stripped) } catch { return undefined }
+}
+
 function parsedReadRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value !== 'string') return record(value)
-  try { return record(JSON.parse(value)) } catch { /* Legacy read envelopes carry a version header. */ }
+  const parsed = record(parseReadJson(value))
+  if (parsed) return parsed
   const header = /^\[读取监控\] [^\r\n]+\r?\n\[文件版本\] (\{[^\r\n]+\})\r?\n\[精确编辑\] [^\r\n]+\r?\n\r?\n/.exec(value)
   try { return header ? record(JSON.parse(header[1])) : null } catch { return null }
 }
@@ -210,9 +222,10 @@ function completedReadFile(path: string, output: unknown, candidates: Record<str
 function readLineRange(fields: Record<string, unknown>): ReadActivityLineRange | undefined {
   if (!hasFileVersion(fields) || !positiveInteger(fields.startLine) || !positiveInteger(fields.endLine) || !positiveInteger(fields.totalLines) ||
       fields.startLine > fields.endLine || fields.endLine > fields.totalLines) return undefined
-  if (fields.hasMore !== undefined && (typeof fields.hasMore !== 'boolean' ||
-      (fields.hasMore && (!positiveInteger(fields.nextStartLine) || !positiveInteger(fields.nextStartColumn))) ||
-      (!fields.hasMore && (fields.nextStartLine != null || fields.nextStartColumn != null)))) return undefined
+  const hasMore = fields.hasMore ?? false
+  if (typeof hasMore !== 'boolean' ||
+      (hasMore && (!positiveInteger(fields.nextStartLine) || !positiveInteger(fields.nextStartColumn))) ||
+      (!hasMore && (fields.nextStartLine != null || fields.nextStartColumn != null))) return undefined
   const range = fields.startLine === fields.endLine ? `${fields.startLine}` : `${fields.startLine}–${fields.endLine}`
   return {
     label: `引用行数：${range}`,
@@ -226,29 +239,21 @@ export function readActivityPreview(tool: {
 }): { content: string; range?: ReadActivityLineRange } | null {
   if ((tool.name === 'read_file' || tool.name === 'office_inspect')
     && ['done', 'error', 'cancelled', 'interrupted', 'waiting'].includes(tool.state)) {
-    try {
-      const fields = record(JSON.parse(tool.result))
-      if (fields?.batch === true) return batchReadPreview(fields, tool.name, tool.metadata)
-    } catch { /* A streaming or unknown envelope stays visible through the normal fallback. */ }
+    const fields = record(parseReadJson(tool.result))
+    if (fields?.batch === true) return batchReadPreview(fields, tool.name, tool.metadata)
   }
   if (tool.name !== 'read_file' || tool.state !== 'done' || tool.error) return null
   // Paginated reads also return their actual boundaries as metadata; requested
   // arguments can extend beyond the page and must never be used for this label.
   const metadataRange = tool.metadata ? readLineRange(tool.metadata) : undefined
-  try {
-    const parsed: unknown = JSON.parse(tool.result)
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const fields = parsed as Record<string, unknown>
-      const range = readLineRange(fields)
-      if (range && Object.keys(fields).every(key => readReceiptFields.has(key))) {
-        if (typeof fields.numberedContent === 'string') {
-          if (typeof fields.hasMore !== 'boolean') return null
-          return { content: fields.numberedContent, range }
-        }
-        if (typeof fields.content === 'string') return { content: fields.content, range }
-      }
+  const fields = record(parseReadJson(tool.result))
+  if (fields) {
+    const range = readLineRange(fields)
+    if (range && Object.keys(fields).every(key => readReceiptFields.has(key))) {
+      if (typeof fields.numberedContent === 'string') return { content: fields.numberedContent, range }
+      if (typeof fields.content === 'string') return { content: fields.content, range }
     }
-  } catch { /* Formatted reads have a textual envelope rather than JSON. */ }
+  }
   const prefix = /^\[读取监控\] [^\r\n]+\r?\n\[文件版本\] (\{[^\r\n]+\})\r?\n\[精确编辑\] [^\r\n]+\r?\n\r?\n/.exec(tool.result)
   const fallback = metadataRange ? { content: tool.result, range: metadataRange } : null
   if (!prefix) return fallback

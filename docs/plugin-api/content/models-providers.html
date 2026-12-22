@@ -169,6 +169,11 @@
       <td>用逗号或空格分隔，例如 <code>low, medium, high, xhigh</code>。用于<a href="models-runtime.html#thinking-mode">会话思考菜单</a>，不改变上游模型能力。</td>
     </tr>
     <tr>
+      <td>ultra 对应的<br>推理档位</td>
+      <td>留空自动回落，或填写档位标识</td>
+      <td>选填。会话选择 <code>ultra</code> 档位时实际发送给模型的档位（对应 Codex 目录的 <code class="code-wrap">multi_agent_reasoning_effort</code>）；不能填 <code>ultra</code>、<code>none</code> 或 <code>disabled</code>。留空或不在可选档位中时，按 <code>max</code> → 列表最后一个非 ultra 档位 → <code>medium</code> 回落。</td>
+    </tr>
+    <tr>
       <td>附加请求参数<br>（JSON）</td>
       <td>JSON 对象<br>≤ 32 键、≤ 16 KiB</td>
       <td>透传非敏感扩展字段（如 <code>top_p</code>）；禁止覆盖 <code>api_key</code>、<code>authorization</code>、<code>model</code>、<code>messages</code>、<code>input</code>、<code>stream</code>、<code>tools</code>、<code>system</code>、<code>instructions</code> 等保留键。</td>

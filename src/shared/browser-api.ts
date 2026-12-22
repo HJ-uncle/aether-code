@@ -21,6 +21,8 @@ export interface BrowserConnectionState {
 }
 
 export interface BrowserFileOpenOptions {
+  /** Preserve existing preview state instead of manually reloading. */
+  autoPreview?: boolean
   owner: BrowserSurfaceOwner
   /** Work workspace files use the engine's authenticated session root. */
   sessionId?: string

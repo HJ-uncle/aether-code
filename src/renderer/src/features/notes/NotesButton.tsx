@@ -46,11 +46,12 @@ export function NotesButton() {
   }
 
   function quickInsert(item: Note) {
-    if (insertNote(item.text)) {
+    const result = insertNote(item.text)
+    if (result.ok) {
       recordNoteUsed(item.id)
       setHoverPos(null)
     } else {
-      toast.info('请先打开会话输入框')
+      toast.info(result.reason ?? '请先打开会话输入框')
     }
   }
 

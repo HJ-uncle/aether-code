@@ -87,7 +87,7 @@ function ChatLink({ token, prefix, source, reveal }: { token: Tokens.Link; prefi
   if (target.kind === 'file') {
     return <a href={href} title={`在编辑器中打开 ${href}`} onClick={(event) => {
       event.preventDefault()
-      void openFileFromChat(href, context).catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
+      void openFileFromChat(href, context, 'preview').catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
     }}>{label}</a>
   }
   if (/^https?:/i.test(href)) return <ChatWebLink href={href} title={token.title ?? undefined}>{label}</ChatWebLink>
@@ -139,7 +139,7 @@ function InlineCode({ text, prefix, source, reveal }: { text: string; prefix: st
   if (!path) return code
   return <a className="md-file-reference" href={path} data-work-file-path={path} title={`打开文件 ${path}`} onClick={event => {
     event.preventDefault()
-    void openFileFromChat(path, context).catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
+    void openFileFromChat(path, context, 'preview').catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
   }}>{code}</a>
 }
 

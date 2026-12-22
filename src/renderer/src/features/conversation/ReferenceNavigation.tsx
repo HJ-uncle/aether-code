@@ -70,9 +70,9 @@ export function SessionReferenceProvider({ controller, onSources, onWorkspaceFil
     const samePath = (file: { path: string }): boolean => sessionChangePathKey(file.path, root) === sessionChangePathKey(path, root)
     const knownSource = sessionId === currentController.securitySessionId ? [...currentController.sources, ...currentController.attachments].find(samePath) : undefined
     const source: ChatAttachment = receipt ?? knownSource ?? { path, name: paths.basename(path) || mention.displayText, type: mimeFor(path) ?? 'text/plain', size: 0 }
-    const sessionImage = mention.origin === 'attachment' && source.type.startsWith('image/') && isManagedAttachmentPath(source.path)
+    const sessionAttachment = mention.origin === 'attachment' && isManagedAttachmentPath(source.path)
     const showOriginal = (): void => setPreview({ scope, revision: ++dialogRevision.current, mention, source, root,
-      readSessionId: !currentController.remote && root && !context && !sessionImage ? undefined : sessionId,
+      readSessionId: !currentController.remote && root && !context && !sessionAttachment ? undefined : sessionId,
       editable: !context && currentController.attachments.some(samePath),
       images: !context && knownSource ? currentController.attachments.filter(file => file.type.startsWith('image/')) : [source] })
 

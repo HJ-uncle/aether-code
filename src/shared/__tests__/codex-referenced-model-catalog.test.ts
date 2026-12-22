@@ -34,6 +34,27 @@ test('清单中的 12 项可选，活动项排在首位且不重复，最终只�
   expect(JSON.stringify(request.document)).not.toMatch(/must-not-cross|test-key|backup/)
 })
 
+// Codex stores the wire effort for the client-only `ultra` tier per model; only a listed, non-ultra value is meaningful.
+test('multi_agent_reasoning_effort 映射为 ultraReasoningEffort，仅在它属于可选档位且不是 ultra 时保留', () => {
+  const projected = catalog([
+    { slug: 'gpt-6.3-astra', default_reasoning_level: 'low', multi_agent_reasoning_effort: 'xhigh',
+      supported_reasoning_levels: [{ effort: 'low' }, { effort: 'xhigh' }, { effort: 'max' }, { effort: 'ultra' }] },
+    { slug: 'gpt-6-sol', default_reasoning_level: 'medium', multi_agent_reasoning_effort: null,
+      supported_reasoning_levels: ['low', 'max', 'ultra'] },
+    { slug: 'broken-target', multi_agent_reasoning_effort: 'banana', supported_reasoning_levels: ['low', 'ultra'] },
+    { slug: 'self-target', multi_agent_reasoning_effort: 'ultra', supported_reasoning_levels: ['low', 'ultra'] },
+  ])
+  expect(projected.find(m => m.slug === 'gpt-6.3-astra')).toMatchObject({ ultraReasoningEffort: 'xhigh', supportedReasoningEfforts: ['low', 'xhigh', 'max', 'ultra'] })
+  expect(projected.find(m => m.slug === 'gpt-6-sol')).not.toHaveProperty('ultraReasoningEffort')
+  expect(projected.find(m => m.slug === 'broken-target')).not.toHaveProperty('ultraReasoningEffort')
+  expect(projected.find(m => m.slug === 'self-target')).not.toHaveProperty('ultraReasoningEffort')
+
+  const { document } = parseCodexGatewayConfig(config('gpt-6.3-astra'), projected)
+  const astra = document.gateways[0].models.find(m => m.modelId === 'gpt-6.3-astra')
+  expect(astra).toMatchObject({ capabilities: { thinking: true }, ultraReasoningEffort: 'xhigh', supportedReasoningEfforts: ['low', 'xhigh', 'max', 'ultra'] })
+  expect(document.gateways[0].models.find(m => m.modelId === 'gpt-6-sol')).not.toHaveProperty('ultraReasoningEffort')
+})
+
 test('引用、模型和网关分别按活动 profile 覆盖或继承，不使用其他 profile 的清单', () => {
   const source = `\uFEFFprofile = 'office'\n${config('base-model')}\n[profiles.office]\nmodel = 'office-model'\nmodel_provider = 'backup'\nmodel_catalog_json = 'office.json'\n[profiles.unselected]\nmodel_catalog_json = 'other.json'`
   const projected = catalog([{ slug: 'office-model' }, { slug: 'extra' }])

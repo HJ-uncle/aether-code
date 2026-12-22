@@ -106,14 +106,14 @@ export function openExternalSessionFileResource(file: File, sessionId: string): 
   update(sessionId, { files: existing ? previous.files.map(item => item.id === id ? resource : item) : [...previous.files, resource], selected: id, reveal: ++revision })
 }
 
-export function openExternalSessionPathResource(path: string, sessionId: string): void {
+export function openExternalSessionPathResource(path: string, sessionId: string, reveal?: TextPreviewReveal): void {
   const normalized = path.replace(/\\/g, '/')
   const id = `external-path:${/^(?:[A-Za-z]:|\\\\)/.test(normalized) ? normalized.toLowerCase() : normalized}`
   const previous = getSessionResources(sessionId)
   const existing = previous.files.find(item => item.id === id)
   if (!existing && previous.files.length >= 32) throw new Error('此会话已打开 32 个文件，请先关闭不需要的标签。')
   const resource: SessionFileResource = {
-    id, path, name: normalized.split('/').pop() || path, target: null, externalPath: path
+    id, path, name: normalized.split('/').pop() || path, target: null, externalPath: path, reveal
   }
   update(sessionId, { files: existing ? previous.files.map(item => item.id === id ? resource : item) : [...previous.files, resource], selected: id, reveal: ++revision })
 }

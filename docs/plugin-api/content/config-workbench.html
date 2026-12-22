@@ -262,9 +262,9 @@
     </tr>
     <tr>
       <td class="nowrap">思考档位</td>
-      <td>输入区齿轮 →「对话偏好」</td>
-      <td>自动（默认）、关闭、模型可选档位或自定义档位。选择「自动」可撤销会话指定的强度，恢复<a href="models-runtime.html#thinking-mode">模型默认策略</a>。</td>
-      <td>实时生效；LRU 最多保留 <strong>100</strong> 条，删除会话时同步清理</td>
+      <td>输入框下方的模型选择器，或齿轮 →「对话偏好」</td>
+      <td>悬停在模型名称或箭头上，拖动滑条选择关闭、<code>low</code>、<code>high</code>、<code>max</code> 或模型自定义档位；未配置过的模型默认使用 <code>high</code>。自定义档位请在「对话偏好」的下拉菜单中输入。</td>
+      <td>下一次发送生效；<strong>按模型绑定持久化</strong>（同来源下 LRU 最多保留 <strong>200</strong> 个模型），新会话自动沿用当前模型上次选择的档位</td>
     </tr>
     <tr>
       <td class="nowrap">显示思考</td>

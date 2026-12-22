@@ -68,7 +68,7 @@ import { forgetConversationViewCache } from '../conversation/ConversationView'
 import { patchSessionMeta, removeSessionMeta } from '../history/session-meta'
 import { removePendingSession } from '../history/pending-sessions'
 import { allowRoot, bindSessionWorkspace, invalidateSessionFileTarget, pickFolder, sessionWorkspaceContext, stat, unbindSessionWorkspace, waitForSessionBinding } from '@renderer/core/workspace/fs-client'
-import { createPastedTextFile } from '@renderer/features/conversation/shared/useAttachments'
+import { createPastedTextFile, type FoldedTextSource } from '@renderer/features/conversation/shared/useAttachments'
 import { editableHistoryDraft, mentionToken, type Mention } from '@renderer/features/conversation/shared/mention-context'
 import { buildConversationLink } from '@shared/conversation-link'
 import { resolveConversationReference } from '../conversation/conversation-reference'
@@ -76,10 +76,12 @@ import { appendSessionMentions, workspaceReferenceMentions } from '../conversati
 import { buildSessionAgentMessage } from '../agents/agent-collaboration'
 import { attachPublishedSources, draftAttachments, draftAttachmentsAfterSubmission, freezeDraftAttachmentReferences, mergeSessionAttachments, publishedAttachmentSources, restoreImageEditBase, restoreSessionAttachments, sessionMessageAttachments } from '../composer/attachments'
 import { attachmentIdentity, reorderAttachments as orderAttachments } from '../conversation/shared/attachment-references'
+import type { MentionClipboardAttachment } from '../conversation/shared/attachment-editor-transfer'
 import { activeQueueEntries, assertSessionNextTurnQueueIdle, queuedDraft, useSessionNextTurnQueue } from '../conversation/next-turn-queue'
 import type { SessionQueueDraft } from '@shared/session-next-turn-api'
 import { ATTACHMENTS_DIRECTORY } from '@shared/attachments'
-import { loadSessionThinkingMode, saveSessionThinkingMode, type SessionThinkingMode } from '../conversation/shared/session-thinking-store'
+import { loadModelThinkingMode, normalizeSessionThinkingMode, saveModelThinkingMode, type SessionThinkingMode } from '../conversation/shared/session-thinking-store'
+import { resolveDefaultReasoningEffort } from '@shared/reasoning-effort'
 import { loadSessionModelSelection, resolveSessionComposerModel, saveSessionModelSelection, type SessionModelSelection } from '../conversation/shared/session-model-store'
 import { requestedThinkingMode } from '../conversation/shared/session-request-config'
 import { rootFollowupRun } from '../conversation/shared/root-followup'
@@ -591,14 +593,58 @@ export function useSessionController(options?: SessionControllerOptions) {
       return changed ? next : previous
     })
   }, [epoch, updateMediaSelections])
-  const [thinkingSelection, setThinkingSelection] = useState<{ source: string; id: string; mode: SessionThinkingMode } | null>(null)
-  const thinkingFor = (id: string): SessionThinkingMode =>
-    thinkingSelection?.source === source && thinkingSelection.id === id ? thinkingSelection.mode : loadSessionThinkingMode(id, source) ?? settings.thinkingMode
-  const thinkingMode = thinkingFor(securitySessionId ?? '')
-  const setThinkingMode = (mode: SessionThinkingMode): void => {
-    if (!securitySessionId) return
-    saveSessionThinkingMode(securitySessionId, mode, source)
-    setThinkingSelection({ source, id: securitySessionId, mode })
+  const [modelThinkingOverrides, setModelThinkingOverrides] = useState<{
+    source: string
+    modes: Record<string, SessionThinkingMode>
+  }>(() => ({ source, modes: {} }))
+  const resolveThinkingBinding = (
+    catalog: { models: readonly EngineModel[]; loaded: boolean },
+    candidate: string | null | undefined,
+    preferredModel?: EngineModel
+  ): { key: string; model?: EngineModel; fallbackKeys: string[] } => {
+    const raw = (candidate ?? '').trim()
+    const model = preferredModel ?? (raw ? resolveCatalogModel(catalog, raw).model : undefined)
+    const key = model?.id || raw || '__default__'
+    const fallbackKeys = [
+      ...(model && model.modelId !== key ? [model.modelId] : []),
+      ...(raw && raw !== key && raw !== model?.modelId ? [raw] : [])
+    ]
+    return { key, model, fallbackKeys }
+  }
+  const thinkingForModel = (
+    catalog: { models: readonly EngineModel[]; loaded: boolean },
+    candidate: string | null | undefined,
+    preferredModel?: EngineModel
+  ): SessionThinkingMode => {
+    const { key, model, fallbackKeys } = resolveThinkingBinding(catalog, candidate, preferredModel)
+    const overrides = modelThinkingOverrides.source === source ? modelThinkingOverrides.modes : undefined
+    if (overrides?.[key]) return overrides[key]
+    const saved = loadModelThinkingMode(key, source)
+    if (saved) return saved
+    for (const fallbackKey of fallbackKeys) {
+      if (overrides?.[fallbackKey]) return overrides[fallbackKey]
+      const fallbackSaved = loadModelThinkingMode(fallbackKey, source)
+      if (fallbackSaved) return fallbackSaved
+    }
+    const supportedEfforts = model?.capabilities?.supportedReasoningEfforts ?? model?.resolvedCapabilities?.supportedReasoningEfforts
+    return resolveDefaultReasoningEffort(supportedEfforts)
+  }
+  const activeThinkingModelId = modelId || defaultModelId
+  const thinkingModeForModel = (targetModelId?: string): SessionThinkingMode =>
+    thinkingForModel({ models, loaded: modelsLoaded }, targetModelId ?? activeThinkingModelId)
+  const thinkingMode = thinkingModeForModel(activeThinkingModelId)
+  const setThinkingMode = (mode: SessionThinkingMode, targetModelId?: string): void => {
+    const normalized = normalizeSessionThinkingMode(mode)
+    if (!normalized) return
+    const { key } = resolveThinkingBinding({ models, loaded: modelsLoaded }, targetModelId ?? activeThinkingModelId)
+    saveModelThinkingMode(key, normalized, source)
+    setModelThinkingOverrides(previous => ({
+      source,
+      modes: {
+        ...(previous.source === source ? previous.modes : {}),
+        [key]: normalized
+      }
+    }))
   }
   const [loaded, setLoaded] = useState<{ source: string; epoch: number; id: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -947,7 +993,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         workspacePaths: task.workspacePath ? [task.workspacePath] : undefined,
         attachments: frozenDirect ? [] : task.attachments,
         ...(frozenDirect ? {} : {
-          thinkingMode: requestedThinkingMode(thinkingFor(task.id)),
+          thinkingMode: requestedThinkingMode(thinkingForModel(catalog, explicit || inherited, reference.model)),
           subagentModel: settings.subagentModelId || undefined,
           utilityModel: settings.utilityModelId || undefined,
           agentId: task.agentId ?? '',
@@ -960,7 +1006,7 @@ export function useSessionController(options?: SessionControllerOptions) {
         // admission. A cached legacy scope must not overwrite those settings.
       }
     },
-    [source, epoch, thinkingSelection, settings.lastModelId, settings.thinkingMode, settings.subagentModelId, settings.utilityModelId, settings.imageDelegates, settings.videoDelegates, settings.audioTtsDelegates, settings.audioTranscriptionDelegates, settings.audioMusicDelegates, activeId, sessionModelReady, resolvedModelId, requestModelId, explicitImageModelId]
+    [source, epoch, modelThinkingOverrides, settings.lastModelId, settings.subagentModelId, settings.utilityModelId, settings.imageDelegates, settings.videoDelegates, settings.audioTtsDelegates, settings.audioTranscriptionDelegates, settings.audioMusicDelegates, activeId, sessionModelReady, resolvedModelId, requestModelId, explicitImageModelId]
   )
 
   /**
@@ -1997,8 +2043,6 @@ export function useSessionController(options?: SessionControllerOptions) {
         const latestSource = getSessionState(source).tasks.find(item => item.id === taskId) ?? sourceTask
         const newTask = buildForkedSessionTask(latestSource, forked, Date.now())
         try {
-          const inheritedThinking = loadSessionThinkingMode(taskId, source)
-          if (inheritedThinking) saveSessionThinkingMode(newTask.id, inheritedThinking, source)
           const inheritedModel = loadSessionModelSelection(taskId, source)
           if (inheritedModel) saveSessionModelSelection(newTask.id, { modelId: inheritedModel.modelId }, source)
           const inheritedKnowledge = loadKnowledgeBinding(taskId, source)
@@ -2133,7 +2177,6 @@ export function useSessionController(options?: SessionControllerOptions) {
       setLoaded(previous => previous?.source === source && previous.id === id ? null : previous)
       setSelectedModel(previous => previous?.source === source && previous.id === id ? null : previous)
       setNextModel(previous => previous?.source === source && previous.taskId === id ? null : previous)
-      setThinkingSelection(previous => previous?.source === source && previous.id === id ? null : previous)
       updateMediaSelections(previous => {
         const prefix = JSON.stringify([epoch, source, `task:${id}`]).slice(0, -1) + ','
         let changed = false
@@ -3014,7 +3057,6 @@ export function useSessionController(options?: SessionControllerOptions) {
         await bindSessionWorkspace(activeId, destinationRoot)
         assertCurrent()
       }
-      if (!activeId) saveSessionThinkingMode(destinationSession, thinkingMode, source)
       const mediaTurnDraft = mediaDraftForWorkspace(activeId, originalRoot, canonicalRoot)
       updateSessionState(source, previous => activeId
         ? { ...previous, tasks: previous.tasks.map(task => task.id === activeId ? { ...task, workspacePath: canonicalRoot,
@@ -3035,7 +3077,6 @@ export function useSessionController(options?: SessionControllerOptions) {
         // usable even when the old session's binding cannot be restored.
         // Move only the session identity; preserve the user's draft text.
         const safeSession = `work-home-${crypto.randomUUID()}`
-        saveSessionThinkingMode(safeSession, thinkingMode, source)
         updateSessionState(source, previous => ({ ...previous, homeSessionId: safeSession, homeWorkspacePath: null,
           homeAttachments: [], homeSources: [], homeMentions: [] }))
       }
@@ -3046,7 +3087,7 @@ export function useSessionController(options?: SessionControllerOptions) {
       operation.finish()
       setWorkspaceSelection(previous => previous === operation ? null : previous)
     }
-  }, [source, epoch, activeId, selectedView, isCurrentMediaScope, mediaDraftForWorkspace, thinkingMode, hasSessionWork, isHistoryReady, messages.length, draftHasWorkspaceReferences])
+  }, [source, epoch, activeId, selectedView, isCurrentMediaScope, mediaDraftForWorkspace, hasSessionWork, isHistoryReady, messages.length, draftHasWorkspaceReferences])
 
   const clearWorkspace = useCallback((): Promise<boolean> => selectWorkspace(null), [selectWorkspace])
 
@@ -3492,11 +3533,58 @@ export function useSessionController(options?: SessionControllerOptions) {
       task.id !== activeId || task.archived || task.imageEditBase === undefined ? task : { ...task, imageEditBase: undefined }) }))
   }, [activeId, epoch, source, selectedView, invalidateImageBaseSelection])
 
-  const addPastedText = useCallback(async (text: string): Promise<ChatAttachment> => {
-    const [file] = await storeFiles([createPastedTextFile(text)], true)
-    if (!file) throw new Error('粘贴文本未保存，请重试')
+  const addPastedText = useCallback(async (text: string, textSource: FoldedTextSource = 'paste'): Promise<ChatAttachment> => {
+    const [file] = await storeFiles([createPastedTextFile(text, textSource)], true)
+    if (!file) throw new Error(textSource === 'note' ? '备忘录未保存，请重试' : '粘贴文本未保存，请重试')
     return file
   }, [storeFiles])
+
+  const importAttachmentsFromSession = useCallback(async (
+    sourceSessionId: string | undefined,
+    sourceRoot: string | null,
+    files: readonly MentionClipboardAttachment[]
+  ): Promise<Map<string, ChatAttachment>> => {
+    assertEngineSource(epoch)
+    if (!files.length) return new Map()
+    if (!sourceSessionId) throw new Error('原会话附件已失效，请重新添加。')
+    const remote = isRemoteEngine()
+    let resolvedRoot = sourceRoot ?? undefined
+    let bindingEpoch: string | undefined
+    try {
+      const context = await sessionWorkspaceContext(sourceSessionId, sourceRoot)
+      resolvedRoot = context.root
+      bindingEpoch = context.epoch
+    } catch (error) {
+      if (remote || !sourceRoot) throw error
+    }
+    assertEngineSource(epoch)
+    const clonedFiles: File[] = []
+    const sourceIds: string[] = []
+    for (const entry of files) {
+      assertEngineSource(epoch)
+      const relativePath = resolvedRoot ? workspaceTransferRelativePath(resolvedRoot, entry.file.path) : entry.file.path
+      const data = await window.aether.engine.readWorkspaceAttachment({
+        sessionId: sourceSessionId,
+        path: relativePath,
+        ...(resolvedRoot ? { workspaceRoot: resolvedRoot } : {}),
+        ...(bindingEpoch ? { bindingEpoch } : {}),
+        ...(!remote && sourceRoot ? { localWorkspaceHint: sourceRoot } : {}),
+        expectedEngine: getExpectedEngine()
+      })
+      assertEngineSource(epoch)
+      const bytes = Uint8Array.from(data)
+      clonedFiles.push(new File([bytes], entry.file.name, { type: entry.file.type || 'application/octet-stream' }))
+      sourceIds.push(entry.attachmentId)
+    }
+    const stored = await storeFiles(clonedFiles, true)
+    assertEngineSource(epoch)
+    const result = new Map<string, ChatAttachment>()
+    for (let index = 0; index < sourceIds.length; index += 1) {
+      const file = stored[index]
+      if (file) result.set(sourceIds[index]!, file)
+    }
+    return result
+  }, [epoch, storeFiles])
 
   const attachmentsForMentions = useCallback((mentions: readonly Mention[]): ChatAttachment[] => {
     const current = getSessionState(source)
@@ -3677,6 +3765,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     preparePluginTask,
     securitySessionId,
     thinkingMode,
+    thinkingModeForModel,
     setThinkingMode,
     modelId,
     pickerModelId: resolvedModelId,
@@ -3785,6 +3874,7 @@ export function useSessionController(options?: SessionControllerOptions) {
     setCanvasImageEditBase,
     clearImageEditBase,
     addPastedText,
+    importAttachmentsFromSession,
     attachmentsForMentions,
     inlinePendingFiles,
     addMentions,

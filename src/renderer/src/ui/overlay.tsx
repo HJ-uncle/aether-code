@@ -229,6 +229,14 @@ function observe(): void {
   observer = new MutationObserver(syncIsolation)
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['inert', 'hidden', 'data-motion-state'] })
 }
+function subscribeLayers(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+const noSubscription = (): (() => void) => () => {}
+const emptyRevision = (): number => 0
+const layerRevision = (): number => revision
+
 function emit(): void {
   revision++
   syncIsolation()
@@ -291,7 +299,8 @@ export function useOverlay(options: OverlayOptions) {
   }
   const read = useRef(() => latest.current)
   const present = options.present ?? options.open
-  useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener) } }, () => revision, () => 0)
+  // Dormant menus and row details have no layer to order. Subscribe through exit only.
+  useSyncExternalStore(present ? subscribeLayers : noSubscription, present ? layerRevision : emptyRevision, emptyRevision)
   useLayoutEffect(() => {
     let layer = layers.get(id)
     if (!present) { remove(id); return }
@@ -319,7 +328,8 @@ export function useOverlay(options: OverlayOptions) {
   })
   useLayoutEffect(() => () => remove(id), [id])
   // 起始层级高于静态 CSS var(--z-overlay)(200) 及其内部滚动条(201)，避免静态模态框内打开的浮层被滚动条穿透覆盖。
-  return { id, zIndex: 220 + Math.max(0, ordered().findIndex(layer => layer.id === id)) * 2,
-    isTop: isTopOverlay(id), owns: (target: Node | null) => ownsOverlayTarget(id, target),
+  const stack = present ? ordered() : []
+  return { id, zIndex: 220 + Math.max(0, stack.findIndex(layer => layer.id === id)) * 2,
+    isTop: stack.findLast(active)?.id === id, owns: (target: Node | null) => ownsOverlayTarget(id, target),
     layerProps: { 'data-overlay-id': id } }
 }

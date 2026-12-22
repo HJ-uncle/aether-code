@@ -18,6 +18,7 @@ type MemoryDisk = { globalEnabled: boolean; sessionDefaultEnabled: boolean; over
 const initial: MemoryDisk = { globalEnabled: false, sessionDefaultEnabled: false, overrides: {} }
 const errors: string[] = [], forbidden: string[] = [], writes: Array<{ path: string; body: Record<string, unknown> }> = []
 let app: ElectronApplication | undefined, page: Page, fixture = '', stateFile = ''
+let testEfforts: string[] | undefined
 let holdPreferences = true
 const heldPreferences: ServerResponse[] = []
 const envelope = (data: unknown): string => JSON.stringify({ code: 200, message: 'ok', data })
@@ -85,7 +86,7 @@ const server = createServer((request, response) => { void (async () => {
   if (path === '/api/v1/chat/stream') { response.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: [DONE]\n\n'); return }
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1, toolProfiles: ['general', 'code'], subagentSchemaVersion: 1, instanceId: 'memory-ui-fixture' }
-    : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '不调用的测试模型', isEnabled: true, capabilities: { toolCalling: true } }]
+    : path === '/api/v1/models' ? [{ id: modelId, modelId, provider: 'openai', displayName: '不调用的测试模型', isEnabled: true, capabilities: { toolCalling: true, supportedReasoningEfforts: testEfforts } }]
     : path === '/api/v1/chat/snapshot' ? { schemaVersion: 1, sessionId: id, source: 'persisted', eventId: null, finished: true,
       history: rows, projection: [], run: current, runs: current ? [current] : [], subagentRuns: [], todos: [], changes: [], commandJobs: [] }
     : path === '/api/v1/chat/status' ? { running: false, finished: true, run: current, lastEventId: null }
@@ -156,7 +157,7 @@ test.describe.serial('记忆默认关闭与明确开启', () => {
     const address = server.address(); if (!address || typeof address === 'string') throw new Error('Missing fixture port')
     const origin = `http://127.0.0.1:${address.port}`
     writeFileSync(join(fixture, 'settings.json'), JSON.stringify({ engineMode: 'remote', remoteBaseUrl: origin, remoteWorkspaceRoot: remoteRoot,
-      autoStartEngine: true, lastSessionId: sessionId, lastFolder: '', lastModelId: modelId, appearance: 'light', thinkingMode: 'off' }))
+      autoStartEngine: true, lastSessionId: sessionId, lastFolder: '', lastModelId: modelId, appearance: process.env.AETHER_TEST_DARK === '1' ? 'dark' : 'light', thinkingMode: 'off' }))
     const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => value === undefined ? [] : [[key, value]]))
     for (const key of Object.keys(env)) if (['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'AETHER_IDE_REMOTE_API_KEY', 'AETHER_IDE_REMOTE_BEARER_TOKEN', 'AETHER_IDE_REMOTE_AUTH_URL'].includes(key.toUpperCase())) delete env[key]
     env.AETHER_IDE_REMOTE_INSTANCE_TOKEN = token; env.AETHER_GLOBAL_DIR = join(fixture, 'global')
@@ -250,6 +251,108 @@ test.describe.serial('记忆默认关闭与明确开启', () => {
       { path: '/api/v1/memory/settings', body: { sessionId: id, sessionEnabled: true } },
       { path: '/api/v1/memory/settings', body: { sessionId: id, sessionEnabled: null } }
     ])
+  })
+
+  test('悬停模型名称或箭头可拖动思考档位，点击仍打开模型菜单', async () => {
+    const surface = await selectMode('work')
+    const trigger = surface.locator('.model-picker .select__trigger')
+    await expect(surface.locator('.composer-thinking__button')).toHaveCount(0)
+    await expect(trigger).not.toHaveAttribute('title')
+    const slider = page.getByRole('slider', { name: '滑动选择思考档位' })
+    await expect(slider).toHaveCount(0)
+    await expect(trigger).toBeEnabled()
+    await page.mouse.move(1, 1)
+    await trigger.locator('.select__value').hover()
+    await expect(slider).toBeVisible()
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.locator('.model-select-menu')).toHaveCount(0)
+    await expect(slider).toHaveAttribute('max', '3')
+    const ticks = page.locator('.composer-thinking__ticks')
+    await expect(ticks.locator('.is-current')).toHaveText('High')
+    await slider.press('Home')
+    await expect(ticks.locator('.is-current')).toHaveText('关闭')
+    const box = await slider.boundingBox()
+    if (!box) throw new Error('思考档位滑条不可见')
+    const y = box.y + box.height / 2
+    await page.mouse.move(box.x + 8, y)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width * 0.45, y, { steps: 5 })
+    const moving = await slider.evaluate(node => (node as HTMLInputElement).valueAsNumber)
+    expect(moving).toBeGreaterThan(1)
+    expect(moving).toBeLessThan(2)
+    await page.mouse.move(box.x + box.width - 8, y, { steps: 7 })
+    await expect(slider).toHaveAttribute('aria-valuetext', 'Max')
+    const saved = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.includes('modelThinkingModes')).map(key => localStorage.getItem(key)).join())
+    expect(await saved()).toContain('"off"')
+    await page.mouse.up()
+    expect(await saved()).toContain('"max"')
+    await expect(slider).toHaveAttribute('aria-valuetext', 'Max')
+    await slider.press('ArrowLeft')
+    await expect(slider).toHaveAttribute('aria-valuetext', 'High')
+    await expect(ticks.locator('.is-current')).toHaveText('High')
+    await surface.getByRole('button', { name: '对话偏好', exact: true }).hover()
+    await expect(slider).toHaveCount(0)
+    await openPreference('work')
+    const row = preferenceRow('思考档位')
+    await expect(preferencePanel().getByRole('slider')).toHaveCount(0)
+    const choice = row.locator('.composer-options__dd-btn')
+    await expect(choice).toContainText('High')
+    await choice.click()
+    const menu = page.getByRole('menu', { name: '思考档位', exact: true })
+    await expect(menu.getByRole('menuitem')).toHaveText([/^关闭/, /^Low/, /^High/, /^Max/])
+    await menu.getByRole('menuitem', { name: /^关闭/ }).click()
+    await expect(choice).toHaveText('关闭')
+    await closePreference()
+    await trigger.locator('.select__caret').hover()
+    await expect(slider).toHaveAttribute('aria-valuetext', '关闭')
+    await trigger.click()
+    await expect(slider).toHaveCount(0)
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    const models = page.locator('.model-select-menu')
+    await expect(models.getByRole('menuitem', { name: /不调用的测试模型/ })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(models).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+  })
+
+  test('密集思考档位在窄窗口可点按选择，减少动态效果时也能使用', async ({}, info) => {
+    testEfforts = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'extended-analysis']
+    try {
+      await reload()
+      await setWindow(640, 700)
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      const trigger = (await selectMode('work')).locator('.model-picker .select__trigger')
+      await expect(trigger).toBeEnabled()
+      await page.mouse.move(1, 1)
+      await trigger.hover()
+      const slider = page.getByRole('slider', { name: '滑动选择思考档位' })
+      await expect(slider).toHaveAttribute('max', '8')
+      const panel = page.locator('.composer-thinking')
+      await slider.click()
+      await expect(slider).toHaveAttribute('aria-valuetext', 'Medium')
+      const selected = panel.locator('.composer-thinking__strip .is-current')
+      await expect(selected).toHaveText('Medium')
+      const centerError = await selected.evaluate(el => {
+        const cell = el.getBoundingClientRect(), viewport = el.closest('.composer-thinking__reel')!.getBoundingClientRect()
+        return Math.abs(cell.left + cell.width / 2 - viewport.left - viewport.width / 2)
+      })
+      expect(centerError).toBeLessThan(1)
+      await panel.screenshot({ path: info.outputPath('thinking-middle.png') })
+      await slider.press('End')
+      await expect(slider).toHaveAttribute('aria-valuetext', 'ExtendedAnalysis')
+      await expect(panel.locator('small')).toHaveText('9 / 9')
+      expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+      await expect(page.locator('html')).toHaveAttribute('data-appearance', process.env.AETHER_TEST_DARK === '1' ? 'dark' : 'light')
+      await panel.screenshot({ path: info.outputPath('thinking-dense.png') })
+      await slider.press('Home'); await slider.press('ArrowRight')
+      await page.keyboard.press('Escape')
+      await expect(slider).toHaveCount(0)
+    } finally {
+      testEfforts = undefined
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      await setWindow(1440, 960)
+      await reload()
+    }
   })
 
   test('Work 偏好保留三项请求设置与思考显示，菜单逐层关闭，模型选择保留在输入框外侧', async () => {

@@ -7,6 +7,7 @@ import { BrowserService } from './browser/service'
 import { BrowserEngineBridge, browserEngineId } from './browser-bridge'
 import { contextsMatch, validateContext } from './browser/validation'
 import { presentationsMatch } from './browser/surface-ownership'
+import { reusePreview } from './browser/reuse-preview'
 import { BrowserPreviewServer } from './browser-preview'
 import { sessionPreviewAccess, workspacePreviewUrl } from './browser-workspace-preview'
 import { engineIdentityOf } from './engine/protocol'
@@ -51,6 +52,7 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, value)
   }
   const preview = new BrowserPreviewServer()
+  let chatPreview: { sessionId: string; access: Awaited<ReturnType<typeof sessionPreviewAccess>> } | undefined
   const service = new BrowserService(() => window.isDestroyed() ? undefined : window, event => send(BROWSER_IPC.event, event),
     (context, url) => workspacePreviewUrl(context, url, preview))
   service.resetSurface()
@@ -159,12 +161,26 @@ export function registerBrowserIpc(window: BrowserWindow): { dispose: () => void
                 options.owner.engineId !== browserEngineId(snapshot) || snapshot.phase !== 'ready') {
               throw new Error('当前会话的工作区已变化，请重新打开文件')
             }
-            access = await sessionPreviewAccess(options.sessionId, engineIdentityOf(snapshot))
+            // Reuse only a live binding: validate rechecks engine, root and epoch.
+            const previous = chatPreview
+            if (options.autoPreview && previous?.sessionId === options.sessionId) {
+              try {
+                await previous.access.validate()
+                access = previous.access
+              } catch (error) {
+                if (chatPreview === previous) chatPreview = undefined
+                throw error
+              }
+            } else {
+              access = await sessionPreviewAccess(options.sessionId, engineIdentityOf(snapshot))
+              if (options.autoPreview) chatPreview = { sessionId: options.sessionId, access }
+            }
           }
           assertOwner()
           const url = await preview.open(String(args[0]), String(args[1]), access)
           assertOwner()
-          value = await service.create({ url, context: scope.context }, scope.pendingEngine, undefined, scope.presentation); break
+          value = await (reusePreview(service, url, scope.presentation, options?.autoPreview) ??
+            service.create({ url, context: scope.context }, scope.pendingEngine, undefined, scope.presentation)); break
         }
         case 'connect': value = await bridge.connect(args[0] as BrowserConnectInput); break
         case 'disconnect': bridge.disconnect(); break

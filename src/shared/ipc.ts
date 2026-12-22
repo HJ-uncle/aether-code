@@ -557,12 +557,12 @@ export interface AppSettings {
   /** 按引擎和账户保存用户手选的默认音乐生成连接 ID。 */
   audioMusicDelegates: Record<string, string>
   /**
-   * 思考档位偏好（会话无关，跨会话沿用）。
+   * 思考档位默认偏好（各模型可在客户端独立绑定思考档位，未设置时默认中档 `'high'`）。
    *
    * 档位映射到引擎 thinkingMode：
-   *  - 'auto' → 不传：遵循所选模型的默认思考档位（默认）
+   *  - 'auto' → 不传：遵循所选模型的默认思考档位
    *  - 'off'  → false：强制关闭思考
-   *  - 其它合法档位字符串（如 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' 或自定义值）→ 原样下发给引擎
+   *  - 其它合法档位字符串（如 'low' | 'high' | 'max' 或自定义值）→ 原样下发给引擎
    */
   thinkingMode: 'auto' | 'off' | (string & {})
   /** 上次打开的工作区文件夹（空表示未打开） */
@@ -638,7 +638,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   audioTtsDelegates: {},
   audioTranscriptionDelegates: {},
   audioMusicDelegates: {},
-  thinkingMode: 'auto',
+  thinkingMode: 'high',
   lastFolder: '',
   appearance: 'system',
   accent: 'blue',

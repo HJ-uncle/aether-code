@@ -30,6 +30,14 @@ function attachmentLimitation(attachments: readonly ChatAttachment[], attachment
   return attachments.some(file => file.remoteUploadId) ? '远端附件请排到下一轮发送。' : ''
 }
 
+export function rootFollowupAttachmentRequiresNextTurn(
+  attachments: readonly Pick<ChatAttachment, 'remoteUploadId'>[] = [],
+  attachmentsSupported?: boolean,
+  remote = false
+): boolean {
+  return remote || attachmentsSupported === false || attachments.some(file => Boolean(file.remoteUploadId))
+}
+
 export function rootFollowupLimitation(mentions: readonly Mention[], attachments: readonly ChatAttachment[], resourceChanges = false, attachmentsSupported: boolean | undefined = true): string {
   const attachmentIssue = attachmentLimitation(attachments, attachmentsSupported)
   if (attachmentIssue) return attachmentIssue

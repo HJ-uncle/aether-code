@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type JSX } from 'react'
+import { createContext, memo, useContext, useEffect, useMemo, useState, useSyncExternalStore, type JSX } from 'react'
 import {
   DEFAULT_SETTINGS_SECTION,
   getSectionRequest,
@@ -61,7 +61,18 @@ interface Section {
   icon: IconName
   group: '基础' | '文本编辑器' | '工作区' | '功能' | '高级'
   description: string
-  component: (props: { controller: SessionController }) => JSX.Element
+  component: () => JSX.Element
+}
+
+// 会话流式更新会重建 controller。只有依赖会话的分区订阅它，避免连带刷新导航和其他页面。
+const ControllerContext = createContext<SessionController | null>(null)
+
+function withController(View: (props: { controller: SessionController }) => JSX.Element): Section['component'] {
+  return function SessionSection() {
+    const controller = useContext(ControllerContext)
+    if (!controller) throw new Error('Missing settings session controller')
+    return <View controller={controller} />
+  }
 }
 
 const SECTIONS: Section[] = [
@@ -119,7 +130,7 @@ const SECTIONS: Section[] = [
     icon: 'model',
     group: '工作区',
     description: '配置模型、服务地址以及默认模型。',
-    component: ModelsSettingsView
+    component: withController(ModelsSettingsView)
   },
   {
     id: 'files',
@@ -172,7 +183,7 @@ const SECTIONS: Section[] = [
     icon: 'graph',
     group: '高级',
     description: '管理代码索引并查看代码图状态。',
-    component: CodeGraphSettingsView
+    component: withController(CodeGraphSettingsView)
   },
   {
     id: 'mcp',
@@ -217,6 +228,10 @@ const SECTION_GROUPS: { label: Section['group']; items: Section[] }[] = [
 ]
 
 export function AppSettingsView({ controller }: { controller: SessionController }): JSX.Element {
+  return <ControllerContext.Provider value={controller}><SettingsPanel /></ControllerContext.Provider>
+}
+
+const SettingsPanel = memo(function SettingsPanel(): JSX.Element {
   // Keep the address when switching tabs; closing Preferences discards the draft.
   useEffect(() => () => connectionEditor.clearDraft(), [])
   const extensionContext = useExtensionContext()
@@ -363,11 +378,11 @@ export function AppSettingsView({ controller }: { controller: SessionController 
           <h1 className="app-settings__title">{visibleSection.label}</h1>
           <p className="app-settings__subtitle">{visibleSection.description}</p>
         </header>
-        <SectionBody controller={controller} />
+        <SectionBody />
       </main>
     </div>
   )
-}
+})
 
 function getModifiedKeys(
   settings: AppSettings,

@@ -4,15 +4,17 @@ import { test, expect } from 'vitest'
 import { attachmentIdentity, attachmentMention, attachmentReferences, draftAttachmentSelection, freezeAttachmentReferences, referencesAttachment, reorderAttachments } from '../../renderer/src/features/conversation/shared/attachment-references'
 import { storedAttachments } from '../../renderer/src/features/conversation/shared/attachment-storage'
 import type { ChatAttachment } from '../../renderer/src/core/engine/useChat'
+import { createPastedTextFile } from '../../renderer/src/features/conversation/shared/useAttachments'
 import { pastedTextLabel } from '../pasted-text-label'
 
 const file = (id: string, type = 'image/png'): ChatAttachment => ({ attachmentId: id, path: `${id}.png`, name: '同名附件', type, size: 10 })
 
 test('inline documents show filenames while image and pasted-text references keep their compact labels', () => {
   const references = attachmentReferences([file('image'), { ...file('yaml', 'text/yaml'), name: 'latest.yml' },
-    { ...file('paste', 'text/plain'), name: '粘贴的文本-需求.txt' }])
-  expect(references.map(attachmentMention).map(mention => mention.displayText)).toEqual(['图1', 'latest.yml', '粘贴文本 · 需求'])
-  expect(references.map(reference => reference.label)).toEqual(['图1', '附件1', '粘贴文本 · 需求'])
+    { ...file('paste', 'text/plain'), name: '粘贴的文本-需求.txt' },
+    { ...file('note', 'text/plain'), name: '备忘录文本-方案拆解.txt' }])
+  expect(references.map(attachmentMention).map(mention => mention.displayText)).toEqual(['图1', 'latest.yml', '粘贴文本 · 需求', '备忘录 · 方案拆解'])
+  expect(references.map(reference => reference.label)).toEqual(['图1', '附件1', '粘贴文本 · 需求', '备忘录 · 方案拆解'])
 })
 
 test('deleting inline file and image tags excludes their receipts without discarding an explicit upload', () => {
@@ -41,10 +43,14 @@ test('draft persistence retains inline selection state without retaining live up
 })
 
 test('pasted text labels recognize only the generated plain-text filenames', () => {
+  expect(createPastedTextFile('# 方案拆解\n正文内容', 'note').name).toBe('备忘录文本-方案拆解.txt')
+  expect(createPastedTextFile('   \n', 'note').name).toBe('备忘录文本.txt')
   expect(pastedTextLabel('粘贴的文本.txt', 'text/plain')).toBe('粘贴文本')
   expect(pastedTextLabel('粘贴的文本-需求说明.txt', 'text/plain;charset=utf-8')).toBe('粘贴文本 · 需求说明')
   expect(pastedTextLabel('粘贴的文本-需求说明.txt', 'Text/Plain; charset=UTF-8')).toBe('粘贴文本 · 需求说明')
-  for (const name of ['说明.txt', '旧粘贴的文本.txt', '粘贴的文本-.txt', '粘贴的文本.txt.bak',
+  expect(pastedTextLabel('备忘录文本.txt', 'text/plain')).toBe('备忘录')
+  expect(pastedTextLabel('备忘录文本-需求说明.txt', 'text/plain;charset=utf-8')).toBe('备忘录 · 需求说明')
+  for (const name of ['说明.txt', '备忘录.txt', '旧粘贴的文本.txt', '粘贴的文本-.txt', '备忘录文本-.txt', '粘贴的文本.txt.bak',
     '粘贴的文本.TXT', '粘贴的文本.txt\n', 'folder/粘贴的文本.txt', '粘贴的文本-标题-副标题.txt', '粘贴的文本- 标题.txt',
     `粘贴的文本-${'字'.repeat(49)}.txt`]) {
     expect(pastedTextLabel(name, 'text/plain'), name).toBeNull()

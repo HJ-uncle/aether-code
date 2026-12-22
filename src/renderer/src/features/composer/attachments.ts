@@ -32,8 +32,12 @@ function isAttachmentReference(mention: Mention): mention is Mention & { path: s
     mention.origin !== 'workspace' && mention.origin !== 'artifact'
 }
 
+function needsAttachmentLookup(mention: Mention): mention is Mention & { path: string } {
+  return isAttachmentReference(mention) && mention.content === undefined
+}
+
 function mentionedAttachment(mention: Mention, files: readonly ChatAttachment[]): ChatAttachment | undefined {
-  if (!isAttachmentReference(mention) || mention.content !== undefined) return undefined
+  if (!needsAttachmentLookup(mention)) return undefined
   const path = attachmentKey(mention.path)
   return files.find(file => attachmentKey(file.path) === path &&
     (!mention.attachmentId || mention.attachmentId === attachmentIdentity(file)))
@@ -46,6 +50,8 @@ export function draftAttachments(
   mentions: readonly Mention[],
   imageEditBase?: ImageEditBase | null
 ): ChatAttachment[] {
+  // Plain text and cleared drafts cannot select history; avoid merging it on every send and render.
+  if (!pending.length && !mentions.some(needsAttachmentLookup)) return []
   const files = mergeSessionAttachments(pending, sources)
   const pendingPaths = new Set(pending.map(file => attachmentKey(file.path)))
   const referenced = new Set(mentions.flatMap(mention => mentionedAttachment(mention, files) ?? []))
@@ -106,7 +112,7 @@ export function freezeDraftAttachmentReferences(pending: readonly ChatAttachment
   if (imageEditBase) requireImageEditBaseAttachment(imageEditBase, attachments)
   const references = attachmentReferences(attachments)
   return { attachments, mentions: mentions.map(mention => {
-    if (!isAttachmentReference(mention) || mention.content !== undefined) return mention
+    if (!needsAttachmentLookup(mention)) return mention
     const file = mentionedAttachment(mention, files)
     if (!file) {
       if (mention.origin === 'attachment' && mention.attachmentId) throw new Error('这条附件引用已不可用，请在输入框中重新选择。')

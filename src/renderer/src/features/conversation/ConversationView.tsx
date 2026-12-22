@@ -11,6 +11,8 @@ import { Icon } from '@renderer/ui/icons'
 import { DismissButton, useDismissedValue } from '@renderer/ui/InlineNotice'
 import { ContextMenu, type ContextMenuItem } from '@renderer/ui/ContextMenu'
 import { Spinner } from '@renderer/ui/ui-primitives'
+import { openFileFromChat } from './shared/open-file'
+import { isRemoteEngine } from '@renderer/core/engine/source'
 import { conversationFileLink } from './file-link-target'
 import { useFileLinkMenu } from './useFileLinkMenu'
 import type { ChatFileContext } from './shared/chat-link'
@@ -170,6 +172,14 @@ function openSessionFileLink(
   }
   const path = target.path
   const artifact = findSessionArtifact(controller.artifacts, path, controller.activeTask.workspacePath)
+  // Capture intercepts Markdown's own click handler, including HTML previews.
+  if (artifact?.status !== 'deleted' && !isRemoteEngine() && /\.html?$/i.test(path)) {
+    void openFileFromChat(artifact?.path ?? path, {
+      sessionId: controller.activeTask.id,
+      workspaceRoot: controller.activeTask.workspacePath ?? undefined
+    }, 'preview').catch(error => toast.error(`打开文件失败：${error instanceof Error ? error.message : String(error)}`))
+    return
+  }
   // Clicking a file link in conversation prose is meant for reading the rendered
   // workspace preview rather than the change-ledger diff view; only deleted
   // artifacts fall back to the artifact ledger where their record still exists.
@@ -1943,12 +1953,6 @@ const SessionMessage = memo(function SessionMessage({
         onRetry={canRetry && (canRestart || restart?.status === 'unconfirmed') ? () => restartFailedTask(taskId, message.id) : undefined}
         retryLabel={restart?.status === 'unconfirmed' ? '核对并继续' : '继续'}
         onEdit={canRecover ? () => editSettledTurn(taskId, message.id) : undefined} /> : null}
-      {canRecover && !notice && !canRestart && !restart?.busy ? <div className="work-message__recovery">
-        <button type="button" className="btn btn--sm" onClick={() => editSettledTurn(taskId, message.id)}
-          title="将原指令与附件带回输入框，保留已有草稿">
-          <Icon name="pencil" size={13} />{message.status === 'error' ? '编辑后重试' : '编辑后继续'}
-        </button>
-      </div> : null}
       {message.answered && <p className="work-note">已回复：{message.answered}</p>}
     </MessageContent>
   )

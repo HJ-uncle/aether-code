@@ -68,6 +68,9 @@ test('pasted TXT above 100000 characters preserves all bytes, whitespace, CRLF, 
   assert.equal(file.name.endsWith('.txt'), true)
   assert.equal(file.type, 'text/plain;charset=utf-8')
   assert.deepEqual(new Uint8Array(await file.arrayBuffer()), new TextEncoder().encode(text))
+  const noteFile = attachments.createPastedTextFile('# 方案拆解\n正文内容', 'note')
+  assert.equal(noteFile.name, '备忘录文本-方案拆解.txt')
+  assert.equal(noteFile.type, 'text/plain;charset=utf-8')
 })
 
 test('the editor limits only Unicode prose and excludes real reference tokens and snapshots', () => {

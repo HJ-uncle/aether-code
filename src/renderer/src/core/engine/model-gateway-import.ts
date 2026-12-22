@@ -4,7 +4,7 @@ import { isChatModel, isImageModel, type ModelKind } from '../../../../shared/mo
 import { gatewayModelKey, imageHostProblem } from './image-model-routing'
 import { readActiveCodexGateway } from './codex-gateway-config'
 import { imageHeaderLimit, requestHeaderName, requestHeaderValue } from './model-request-headers'
-import { parseChatExtraParams, parseContextWindow } from './model-form'
+import { parseChatExtraParams, parseContextWindow, parseUltraReasoningEffort } from './model-form'
 import type { ModelReasoningEffort } from './models'
 import {
   normalizeReasoningEffort,
@@ -54,6 +54,7 @@ export interface ModelGatewayInput {
     defaultTemperature?: number
     defaultReasoningEffort?: ModelReasoningEffort
     supportedReasoningEfforts?: string[]
+    ultraReasoningEffort?: ModelReasoningEffort
     extraParams?: Record<string, unknown>
   }>
 }
@@ -122,6 +123,7 @@ const objectKeys = {
     'defaultTemperature',
     'defaultReasoningEffort',
     'supportedReasoningEfforts',
+    'ultraReasoningEffort',
     'extraParams'
   ],
   capabilities: ['vision', 'thinking', 'toolCalling', 'streamUsage']
@@ -298,6 +300,17 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
         throw new ModelGatewayImportError(err instanceof Error ? err.message : '可选思考档位列表无效。', `${path}.models[${modelIndex}].supportedReasoningEfforts`)
       }
     }
+    let ultraReasoningEffort: ModelReasoningEffort | undefined
+    if (model.ultraReasoningEffort !== undefined) {
+      if (!chat) {
+        throw new ModelGatewayImportError('仅对话模型可设置 ultra 对应的推理档位。', `${path}.models[${modelIndex}].ultraReasoningEffort`)
+      }
+      try {
+        ultraReasoningEffort = parseUltraReasoningEffort(String(model.ultraReasoningEffort)) ?? undefined
+      } catch (err) {
+        throw new ModelGatewayImportError(err instanceof Error ? err.message : 'ultra 对应的推理档位无效。', `${path}.models[${modelIndex}].ultraReasoningEffort`)
+      }
+    }
     let extraParams: Record<string, unknown> | undefined
     if (model.extraParams !== undefined) {
       if (!chat) {
@@ -323,6 +336,7 @@ function normalizeGateway(value: unknown, index: number, preview: boolean): Mode
       ...(model.defaultTemperature !== undefined ? { defaultTemperature: model.defaultTemperature as number } : {}),
       ...(defaultReasoningEffort !== undefined ? { defaultReasoningEffort } : {}),
       ...(supportedReasoningEfforts !== undefined ? { supportedReasoningEfforts } : {}),
+      ...(ultraReasoningEffort !== undefined ? { ultraReasoningEffort } : {}),
       ...(extraParams ? { extraParams } : {})
     }
   })
@@ -427,7 +441,8 @@ export function parseCodexGatewayConfig(source: string, catalog?: readonly Codex
       ...(host && isImageModel(identity) ? { imageHostModel: host } : {}),
       ...(supportsThinking ? { capabilities: { thinking: true } } : {}),
       ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
-      ...(supportedReasoningEfforts ? { supportedReasoningEfforts } : {})
+      ...(supportedReasoningEfforts ? { supportedReasoningEfforts } : {}),
+      ...(entry?.ultraReasoningEffort ? { ultraReasoningEffort: entry.ultraReasoningEffort } : {})
     })
   }
   // An explicitly configured model remains selectable even if hidden from the default picker.

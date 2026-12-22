@@ -266,3 +266,53 @@ test('invalid inputs, oversized groups and ambiguous metadata never produce a mi
   ] }), metadata: { files: [page, { ...page, endLine: 3, nextStartLine: 4 }] } })!
   expect(summaries[0].range).toBeUndefined()
 })
+
+test('historical compacted receipts without hasMore and with trailing system notes still unwrap cleanly', () => {
+  const compacted = {
+    path: 'D:\\dev\\aether-code\\package.json',
+    expectedHash: `sha256:${hash}`,
+    lineEnding: 'CRLF',
+    byteLength: 4980,
+    totalLines: 108,
+    startLine: 1,
+    startColumn: 1,
+    endLine: 108,
+    endColumn: 1,
+    numberedContent: '1 | {\n2 |   "name": "aether-code"\n3 | }'
+  }
+  const single = preview(compacted)
+  expect(single).toEqual({
+    content: compacted.numberedContent,
+    range: { label: '引用行数：1–108', title: '本次读取第 1–108 行 · 文件共 108 行' }
+  })
+  expect(single?.content).not.toContain(hash)
+
+  // Omitting hasMore while keeping a continuation cursor remains invalid.
+  const { hasMore: _omitted, ...inconsistent } = page
+  expect(preview(inconsistent)).toBeNull()
+
+  const mentionPath = 'src/renderer/src/features/conversation/shared/MentionInput.tsx'
+  const batchWithNote = `${JSON.stringify({
+    batch: true,
+    batchStatus: 'all_succeeded',
+    succeededCount: 2,
+    failedCount: 0,
+    files: [
+      { path: mentionPath, success: true, output: { ...compacted, path: `D:\\dev\\aether-code\\${mentionPath.replace(/\//g, '\\')}`, totalLines: 1567, startLine: 790, endLine: 835, contentIsComplete: false, numberedContent: '790 |   if (collapsed) {' } },
+      { path: mentionPath, success: true, output: { ...compacted, path: `D:\\dev\\aether-code\\${mentionPath.replace(/\//g, '\\')}`, totalLines: 1567, startLine: 836, endLine: 880, contentIsComplete: false, numberedContent: '836 |   return null' } }
+    ]
+  })}\n[System Note: You have already read unchanged file(s) MentionInput.tsx (3x) repeatedly in this turn. Do not re-read; act on existing evidence or conclude now.]`
+
+  const unwrapped = readActivityPreview({ name: 'read_file', state: 'done', result: batchWithNote })
+  expect(unwrapped?.content).toContain(`${mentionPath} · 已读取\n本次读取第 790–835 行 · 文件共 1567 行\n790 |   if (collapsed) {`)
+  expect(unwrapped?.content).toContain(`${mentionPath} · 已读取\n本次读取第 836–880 行 · 文件共 1567 行\n836 |   return null`)
+  expect(unwrapped?.content).not.toContain('[System Note:')
+  expect(unwrapped?.content).not.toContain(hash)
+  expect(unwrapped?.content).not.toContain('"batchStatus"')
+
+  const files = readActivityFiles({ name: 'read_file', state: 'done', result: batchWithNote })!
+  expect(files.map(file => [file.label, file.range])).toEqual([
+    ['MentionInput.tsx（第 1 项）', '790–835'],
+    ['MentionInput.tsx（第 2 项）', '836–880']
+  ])
+})

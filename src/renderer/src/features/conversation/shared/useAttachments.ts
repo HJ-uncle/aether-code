@@ -27,8 +27,10 @@ export function shouldAttachPastedText(text: string): boolean {
   return false
 }
 
+export type FoldedTextSource = 'paste' | 'note'
+
 /** Keep the first meaningful line in the persisted name so folded text stays recognizable. */
-export function createPastedTextFile(text: string): File {
+export function createPastedTextFile(text: string, source: FoldedTextSource = 'paste'): File {
   let title = ''
   for (const [line] of text.matchAll(/[^\r\n]+/g)) {
     if (!line.trim()) continue
@@ -42,7 +44,8 @@ export function createPastedTextFile(text: string): File {
     excerpt += part.segment
     if (++count === 48) break
   }
-  return new File([text], `粘贴的文本${excerpt ? `-${excerpt}` : ''}.txt`, {
+  const prefix = source === 'note' ? '备忘录文本' : '粘贴的文本'
+  return new File([text], `${prefix}${excerpt ? `-${excerpt}` : ''}.txt`, {
     type: 'text/plain;charset=utf-8'
   })
 }
@@ -116,7 +119,7 @@ export interface UseAttachmentsResult {
   /** 图片编辑/引用等待实际上传；仅能替换仍在当前草稿中的原附件。 */
   addImage: (file: File, replacePath?: string) => Promise<void>
   /** Preserve the paste's captured insertion range until its TXT upload succeeds. */
-  addPastedText: (text: string) => Promise<ChatAttachment>
+  addPastedText: (text: string, source?: FoldedTextSource) => Promise<ChatAttachment>
   /** 拖拽进入 / 离开输入区 */
   setDragging: (value: boolean) => void
   /** 最近一次失败原因，保留到关闭、再次上传或切换会话。 */
@@ -370,7 +373,7 @@ export function useAttachments(root: string | null, sessionId = '', imageOptions
   const addImage = useCallback(async (file: File, replacePath?: string): Promise<void> => {
     await addFile(file, replacePath, true)
   }, [addFile])
-  const addPastedText = useCallback((text: string): Promise<ChatAttachment> => addFile(createPastedTextFile(text)), [addFile])
+  const addPastedText = useCallback((text: string, source: FoldedTextSource = 'paste'): Promise<ChatAttachment> => addFile(createPastedTextFile(text, source)), [addFile])
 
   const pick = useCallback(() => {
     if (renderSource !== getEngineSource()) return

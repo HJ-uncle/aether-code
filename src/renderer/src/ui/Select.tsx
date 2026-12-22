@@ -110,6 +110,8 @@ interface SelectProps {
   compactTriggerLabel?: string
   hint?: string
   onOpenChange?: (open: boolean) => void
+  /** Hover previews share the menu anchor, but never replace the trigger's click action. */
+  hoverPanel?: { label: string; content: ReactNode; width: number }
   /** Optional form semantics for callers that need a stable DOM id/error link. */
   id?: string
   ariaDescribedBy?: string
@@ -142,6 +144,7 @@ export function Select({
   compactTriggerLabel,
   hint,
   onOpenChange,
+  hoverPanel,
   id,
   ariaDescribedBy,
   ariaInvalid
@@ -157,6 +160,30 @@ export function Select({
   const [activeIndex, setActiveIndex] = useState(-1)
   /** Popover 经 onOpenChange 透出的开合态，供打开时同步高亮项 */
   const [open, setOpen] = useState(false)
+  const hoverTimer = useRef<number | undefined>(undefined)
+  const [preview, setPreview] = useState<'closed' | 'open' | 'leaving'>('closed')
+  const previewPanel = !open && preview !== 'closed' ? hoverPanel : undefined
+  const cancelHover = useCallback(() => {
+    window.clearTimeout(hoverTimer.current)
+    hoverTimer.current = undefined
+  }, [])
+  const canPreview = Boolean(hoverPanel) && !disabled && !open
+  const scheduleHover = useCallback(() => {
+    cancelHover()
+    hoverTimer.current = window.setTimeout(() => setPreview('open'), 75)
+  }, [cancelHover])
+  const wasDisabled = useRef(disabled)
+  useLayoutEffect(() => {
+    if (!canPreview) setPreview('closed')
+    // The pointer may already be over the picker when its models finish loading.
+    else if (wasDisabled.current && triggerRef.current?.matches(':hover')) scheduleHover()
+    wasDisabled.current = disabled
+    return cancelHover
+  }, [canPreview, disabled, cancelHover, scheduleHover])
+  const leaveHover = (): void => {
+    cancelHover()
+    if (preview === 'open') hoverTimer.current = window.setTimeout(() => setPreview('leaving'), 160)
+  }
   const itemCount = options.length + actions.length
   const isItemDisabled = (index: number): boolean => index < options.length && Boolean(options[index]?.disabled)
   const findEnabledIndex = (start: number, step: 1 | -1): number => {
@@ -168,11 +195,13 @@ export function Select({
   const hasOptionIcons = options.some(option => option.icon)
   const changeOpen = useCallback(
     (next: boolean): void => {
+      cancelHover()
+      setPreview('closed')
       setOpen(next)
       if (!next) setKeyboardNavigation(false)
       onOpenChange?.(next)
     },
-    [onOpenChange]
+    [onOpenChange, cancelHover]
   )
 
   // 打开时高亮当前选中项；关闭后复位，下次打开重新定位。
@@ -293,13 +322,6 @@ export function Select({
     }
   }
 
-  // Headings have no menu index; arrow keys and Home/End still target choices and actions.
-  const optionGroups: Array<{ label?: string; hint?: string; start: number; choices: SelectOption[] }> = []
-  for (const [index, option] of options.entries()) {
-    const last = optionGroups.at(-1)
-    if (last && last.label === option.group) last.choices.push(option)
-    else optionGroups.push({ label: option.group, hint: option.groupHint, start: index, choices: [option] })
-  }
   const optionButton = (option: SelectOption, index: number): JSX.Element => {
     const isPrimarySelected = !option.secondary && option.value === value
     const isSecondarySelected = Boolean(option.secondary && option.selected)
@@ -331,33 +353,31 @@ export function Select({
       </OptionButton>
     )
   }
-  const choices = <>
-    {hint ? <div className="select__hint" role="status">{hint}</div> : null}
-    {optionGroups.map(({ label, hint: groupHint, start, choices }) => {
-      const rows = choices.map((option, offset) => optionButton(option, start + offset))
-      return label ? <div key={start} role="group" aria-label={label} className="select__option-group">
-        <div className="select__group-label" aria-hidden="true">
-          <span>{label}</span>
-          {groupHint ? <span className="select__group-hint">{groupHint}</span> : null}
-        </div>
-        {rows}
-      </div> : rows
-    })}
-  </>
+  // Popover mounts children only while visible (including exit). Keep closed
+  // selectors off the list-building path when their parent updates.
+  const choices = (
+    <SelectChoices options={options} hint={hint} renderOption={optionButton} />
+  )
 
   return (
     <Popover
       className={`select${className ? ` ${className}` : ''}`}
-      label={title ?? '选择'}
+      label={previewPanel?.label ?? title ?? '选择'}
       placement={placement}
       align={align}
-      width={width ?? 220}
-      panelClassName={panelClassName}
+      width={previewPanel?.width ?? width ?? 220}
+      panelClassName={previewPanel ? undefined : panelClassName}
+      restoreFocus={previewPanel ? false : undefined}
       flush
       fitHeight={picker}
       disabled={disabled}
-      open={open}
-      onOpenChange={changeOpen}
+      open={open || (canPreview && preview === 'open')}
+      onOpenChange={next => {
+        if (previewPanel && !next) {
+          cancelHover()
+          setPreview('leaving')
+        } else changeOpen(next)
+      }}
       trigger={() => (
         <button
           ref={triggerRef}
@@ -365,7 +385,20 @@ export function Select({
           className="select__trigger"
           id={id}
           disabled={disabled}
-          title={title}
+          title={canPreview || (hoverPanel && open) ? undefined : title}
+          onPointerEnter={canPreview ? event => {
+            cancelHover()
+            if (event.pointerType === 'mouse' && !event.buttons && preview !== 'open') {
+              scheduleHover()
+            }
+          } : undefined}
+          onPointerLeave={canPreview ? leaveHover : undefined}
+          onPointerDown={hoverPanel ? cancelHover : undefined}
+          onClick={previewPanel ? event => {
+            // A click switches the same popover to its menu instead of toggling it shut.
+            event.stopPropagation()
+            changeOpen(true)
+          } : undefined}
           aria-label={ariaLabel ?? title}
           aria-haspopup="menu"
           aria-expanded={open && !disabled}
@@ -381,7 +414,11 @@ export function Select({
         </button>
       )}
     >
-      {/* 浮层 portal 到 body，但 React 事件仍沿组件树冒泡，这里能接住面板内的按键 */}
+      {previewPanel ? (
+        <div onPointerEnter={cancelHover} onPointerLeave={leaveHover}>
+          {previewPanel.content}
+        </div>
+      ) : (
       <div
         ref={menuRef}
         id={menuId}
@@ -418,6 +455,34 @@ export function Select({
           </div>
         ) : null}
       </div>
+      )}
     </Popover>
   )
+}
+
+function SelectChoices({ options, hint, renderOption }: {
+  options: SelectProps['options']
+  hint?: string
+  renderOption: (option: SelectOption, index: number) => JSX.Element
+}): JSX.Element {
+  // Headings have no menu index; arrow keys and Home/End still target choices and actions.
+  const optionGroups: Array<{ label?: string; hint?: string; start: number; choices: SelectOption[] }> = []
+  for (const [index, option] of options.entries()) {
+    const last = optionGroups.at(-1)
+    if (last && last.label === option.group) last.choices.push(option)
+    else optionGroups.push({ label: option.group, hint: option.groupHint, start: index, choices: [option] })
+  }
+  return <>
+    {hint ? <div className="select__hint" role="status">{hint}</div> : null}
+    {optionGroups.map(({ label, hint: groupHint, start, choices }) => {
+      const rows = choices.map((option, offset) => renderOption(option, start + offset))
+      return label ? <div key={start} role="group" aria-label={label} className="select__option-group">
+        <div className="select__group-label" aria-hidden="true">
+          <span>{label}</span>
+          {groupHint ? <span className="select__group-hint">{groupHint}</span> : null}
+        </div>
+        {rows}
+      </div> : rows
+    })}
+  </>
 }

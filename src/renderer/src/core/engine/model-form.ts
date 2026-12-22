@@ -8,6 +8,7 @@ import type {
   UpdateModelInput
 } from './models'
 import {
+  isDisableReasoningEffort,
   normalizeReasoningEffort,
   parseReasoningEffortListInput,
   SUPPORTED_REASONING_EFFORTS_MAX_ITEMS,
@@ -176,6 +177,8 @@ export interface ModelFormState {
   defaultReasoningEffort: ModelReasoningEffort | ''
   /** 可选思考档位列表文本（逗号或空格分隔，如 minimal, low, medium, high, xhigh），空串表示默认 */
   supportedReasoningEfforts: string
+  /** 选择 ultra 时实际发送的推理档位（空串表示按降级链自动回落） */
+  ultraReasoningEffort: ModelReasoningEffort | ''
   /** 对话模型附加请求参数 JSON 文本（留空不传） */
   chatExtraParams: string
   // Video mediaConfig fields (all free-form & optional; empty string / null = omit)
@@ -270,6 +273,7 @@ export function initialModelForm(model?: EngineModel): ModelFormState {
     defaultTemperature: model?.capabilityOverrides?.defaultTemperature !== undefined ? String(model.capabilityOverrides.defaultTemperature) : '',
     defaultReasoningEffort: model?.capabilityOverrides?.defaultReasoningEffort ?? '',
     supportedReasoningEfforts: model?.capabilityOverrides?.supportedReasoningEfforts?.join(', ') ?? '',
+    ultraReasoningEffort: model?.capabilityOverrides?.ultraReasoningEffort ?? '',
     chatExtraParams: formatMediaExtraParams(model?.capabilityOverrides?.extraParams),
     videoProtocol: videoCfg?.protocol ?? 'fal-queue',
     videoOperation: videoCfg?.operation ?? (model ? falPresetOperation(model.provider, model.modelId) : undefined) ?? 'image-to-video',
@@ -474,6 +478,16 @@ export function parseDefaultReasoningEffort(text: string): ModelReasoningEffort 
   return normalized
 }
 
+/** The ultra target must name a real effort; "ultra" itself and off switches are rejected like the engine does. */
+export function parseUltraReasoningEffort(text: string): ModelReasoningEffort | null {
+  const normalized = parseDefaultReasoningEffort(text)
+  if (normalized === null) return null
+  if (normalized === 'ultra' || isDisableReasoningEffort(normalized)) {
+    throw new Error('ultra 对应的推理档位不能是 ultra、none 或 disabled')
+  }
+  return normalized
+}
+
 export function parseSupportedReasoningEfforts(text: string): string[] | null {
   const trimmed = text.trim()
   if (!trimmed) return null
@@ -493,6 +507,7 @@ export function validateChatCapabilityForm(form: ModelFormState): void {
   parseDefaultTemperature(form.defaultTemperature)
   parseDefaultReasoningEffort(form.defaultReasoningEffort)
   parseSupportedReasoningEfforts(form.supportedReasoningEfforts)
+  parseUltraReasoningEffort(form.ultraReasoningEffort)
   parseChatExtraParams(form.chatExtraParams)
 }
 
@@ -523,6 +538,10 @@ export function buildChatCapabilityPatch(model: EngineModel, form: ModelFormStat
     : null
   if (JSON.stringify(supportedReasoningEfforts) !== JSON.stringify(prevSupportedEfforts)) {
     capabilities.supportedReasoningEfforts = supportedReasoningEfforts
+  }
+  const ultraReasoningEffort = parseUltraReasoningEffort(form.ultraReasoningEffort)
+  if (ultraReasoningEffort !== (model.capabilityOverrides?.ultraReasoningEffort ?? null)) {
+    capabilities.ultraReasoningEffort = ultraReasoningEffort
   }
   const extraParams = parseChatExtraParams(form.chatExtraParams)
   const prevExtraParams = model.capabilityOverrides?.extraParams && Object.keys(model.capabilityOverrides.extraParams).length
@@ -580,6 +599,8 @@ export function newModelOverrides(form: ModelFormState): ModelCapabilities | und
   if (defaultReasoningEffort !== null) overrides.defaultReasoningEffort = defaultReasoningEffort
   const supportedReasoningEfforts = parseSupportedReasoningEfforts(form.supportedReasoningEfforts)
   if (supportedReasoningEfforts !== null) overrides.supportedReasoningEfforts = supportedReasoningEfforts
+  const ultraReasoningEffort = parseUltraReasoningEffort(form.ultraReasoningEffort)
+  if (ultraReasoningEffort !== null) overrides.ultraReasoningEffort = ultraReasoningEffort
   const extraParams = parseChatExtraParams(form.chatExtraParams)
   if (extraParams !== null) overrides.extraParams = extraParams
   return Object.keys(overrides).length ? overrides : undefined

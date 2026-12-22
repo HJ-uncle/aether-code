@@ -3,14 +3,13 @@ export const REASONING_EFFORT_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/
 export const SUPPORTED_REASONING_EFFORTS_MAX_ITEMS = 16
 
 export const DEFAULT_REASONING_EFFORT_TIERS = ['low', 'high', 'max'] as const
+export const DEFAULT_THINKING_MODE = 'high' as const
 
 const DISABLE_EFFORT_WORDS = new Set(['none', 'disabled'])
 const RESERVED_THINKING_MODE_ALIASES = new Set(['auto', 'off', 'on'])
 
 export const KNOWN_REASONING_EFFORT_LABELS: Record<string, string> = {
-  low: '低',
-  high: '中',
-  max: '高',
+  xhigh: 'XHigh',
 }
 
 export function normalizeReasoningEffort(value: unknown): string | undefined {
@@ -99,6 +98,20 @@ export function parseReasoningEffortListInput(raw: string): { efforts: string[];
 
 export function formatReasoningEffortLabel(effort: string): string {
   const normalized = effort.trim()
+  if (!normalized) return normalized
   const known = KNOWN_REASONING_EFFORT_LABELS[normalized.toLowerCase()]
-  return known ?? normalized
+  if (known) return known
+  return normalized
+    .split(/[._:-]+/)
+    .filter(Boolean)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .join('')
+}
+
+export function resolveDefaultReasoningEffort(supported?: readonly string[] | null): string {
+  const tiers = supported ? extractActiveReasoningEfforts(supported) : []
+  const active = tiers.length > 0 ? tiers : [...DEFAULT_REASONING_EFFORT_TIERS]
+  if (active.includes(DEFAULT_THINKING_MODE)) return DEFAULT_THINKING_MODE
+  if (active.includes('medium')) return 'medium'
+  return active[Math.floor(active.length / 2)] ?? DEFAULT_THINKING_MODE
 }

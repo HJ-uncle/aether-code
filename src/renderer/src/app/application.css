@@ -1565,6 +1565,9 @@
   color: var(--fg);
   text-align: left;
 }
+.work-task-heading .work-task-actions--title .work-task-heading__title-trigger:is(:hover, [aria-expanded='true']) {
+  background: transparent;
+}
 .work-task-heading .work-task-actions--title .work-task-heading__title-trigger:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -1668,30 +1671,6 @@
 .work-message__actions .message__action { width: 28px; height: 28px; }
 @media (hover: none) { .work-message__actions { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .work-message__actions { transition: none; } }
-.work-message__recovery {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-}
-.work-message__recovery .btn.btn--sm {
-  height: 27px;
-  min-height: 27px;
-  padding: 0 12px;
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  font-weight: 500;
-}
-.work-message__recovery .btn.btn--sm:where(:not(.btn--primary, .btn--danger)) {
-  border-color: var(--border);
-  background: var(--bg-elevated);
-  color: var(--fg);
-}
-.work-message__recovery .btn.btn--sm:where(:not(.btn--primary, .btn--danger)):hover:not(:disabled) {
-  border-color: var(--border-strong);
-  background: var(--bg-hover);
-  color: var(--fg-strong);
-}
 /* Queued (not yet sent) messages read as dimmer, signalling they are pending. */
 .work-message--queued {
   opacity: 0.72;

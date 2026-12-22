@@ -44,7 +44,18 @@ import { getEngineSource, isEngineReady, subscribeEngineReadiness, subscribeEngi
 import { formatAttachmentBytes, useAttachmentImageSrc } from './AttachmentChip'
 import { resolveFileIcon } from '../../explorer/file-icons'
 import { ATTACHMENT_DRAG_TYPE, attachmentMention, inlineAttachmentLabel, referencesAttachment, type AttachmentReference } from './attachment-references'
-import { ATTACHMENT_CHIP_DRAG_TYPE, ATTACHMENT_CLIPBOARD_TYPE, attachmentDragKey, attachmentDropReference, rebindAttachmentClipboard } from './attachment-editor-transfer'
+import {
+  ATTACHMENT_CHIP_DRAG_TYPE,
+  ATTACHMENT_CLIPBOARD_TYPE,
+  attachmentDragKey,
+  attachmentDropReference,
+  clipboardAttachmentsForDraft,
+  formatClipboardPlainText,
+  readAttachmentClipboard,
+  rebindAttachmentClipboard,
+  saveAttachmentClipboard,
+  type MentionClipboardSnapshot
+} from './attachment-editor-transfer'
 import { createMentionEditHistory, sameAuthoredDraft } from './mention-edit-history'
 import { createMentionDragPreview, mentionDropTarget } from './mention-drag-feedback'
 import { pastedTextLabel } from '@shared/pasted-text-label'
@@ -55,6 +66,7 @@ export { formatPathDisplay, type Mention, type MentionSource } from './mention-c
 /** An upload may finish after the user has moved the caret or replaced the draft. */
 export interface MentionInsertion {
   insertMention: (mention: Mention) => boolean
+  insertDraft: (draft: { text: string; mentions: Mention[] }) => boolean
   cancel: () => void
 }
 
@@ -330,6 +342,8 @@ interface MentionInputProps {
   onPasteFiles: (files: File[]) => void
   /** 粘贴的文本超过阈值时交给附件体系落成「粘贴的文本-xxx.txt」；返回 true 表示已接管 */
   onPasteText?: (text: string, insertion: MentionInsertion) => boolean
+  /** 跨会话粘贴包含附件的结构化剪贴板片段时交给父组件克隆附件并回填；返回 true 表示已接管 */
+  onPasteClipboard?: (snapshot: MentionClipboardSnapshot, insertion: MentionInsertion) => boolean
   onOpenMention?: (mention: Mention) => void
   /**
    * @ 补全触发：光标前出现「@关键词」时回调关键词（可为空串），
@@ -342,7 +356,7 @@ interface MentionInputProps {
 
 export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
   function MentionInput(
-    { value, mentions, disabled, placeholder, ariaLabel, className, baseClassName, includeMentionClass = true, attachmentReferences = [], attachmentRoot = null, attachmentSessionId, onChange, onSubmit, onPasteFiles, onPasteText, onOpenMention, onMentionQuery, onSlashQuery },
+    { value, mentions, disabled, placeholder, ariaLabel, className, baseClassName, includeMentionClass = true, attachmentReferences = [], attachmentRoot = null, attachmentSessionId, onChange, onSubmit, onPasteFiles, onPasteText, onPasteClipboard, onOpenMention, onMentionQuery, onSlashQuery },
     ref
   ): JSX.Element {
     const boxRef = useRef<HTMLDivElement>(null)
@@ -366,7 +380,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
     const disabledRef = useRef(disabled)
     disabledRef.current = disabled
     const instanceRef = useRef(crypto.randomUUID())
-    const clipboardRef = useRef<{ token: string; draft: InputDraft; scope: string } | null>(null)
+    const pasteDraftRef = useRef<((draft: InputDraft, target?: Range) => boolean) | null>(null)
     const engineSource = useSyncExternalStore(subscribeEngineSource, getEngineSource)
     const engineReady = useSyncExternalStore(subscribeEngineReadiness, isEngineReady)
     const draftScope = JSON.stringify([engineSource, attachmentRoot, attachmentSessionId])
@@ -391,7 +405,6 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
 
     useEffect(() => {
       editHistoryRef.current.reset()
-      clipboardRef.current = null
     }, [draftScope])
 
     const releasePointerChip = useCallback((): void => {
@@ -759,7 +772,7 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
 
     const createPasteInsertion = useCallback((): MentionInsertion => {
       const box = boxRef.current
-      if (!box) return { insertMention: () => false, cancel: () => {} }
+      if (!box) return { insertMention: () => false, insertDraft: () => false, cancel: () => {} }
       const selection = window.getSelection()
       let range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : document.createRange()
       if (!box.contains(range.commonAncestorContainer)) {
@@ -818,6 +831,22 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
           // synchronous parent update cannot reuse it.
           cancel()
           return insertMentionAt(mention, target, { preserveSelection: true })
+        },
+        insertDraft: (draft) => {
+          if (!active) return false
+          if (generation !== draftGenerationRef.current || !box.isConnected || !box.contains(start) || !box.contains(end)) {
+            cancel()
+            return false
+          }
+          const target = between()
+          const current = serializeNodes(target.cloneContents().childNodes, mentionsRef.current, false)
+          if (current.text !== original.text || current.mentions.length !== original.mentions.length ||
+            current.mentions.some((item, index) => !sameMention(item, original.mentions[index]))) {
+            cancel()
+            return false
+          }
+          cancel()
+          return pasteDraftRef.current?.(draft, target) ?? false
         }
       }
     }, [insertMentionAt])
@@ -1204,9 +1233,17 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
       const draft = serializeNodes(fragment.childNodes, mentionsRef.current, false)
       if (draft.mentions.some(mention => mention.source === 'toolkit' || isResourceSource(mention.source) || mention.origin === 'attachment' && mention.content === undefined)) {
         const token = crypto.randomUUID()
-        clipboardRef.current = { token, draft, scope: draftScopeRef.current }
+        saveAttachmentClipboard({
+          token,
+          draft,
+          scope: draftScopeRef.current,
+          engineSource,
+          sourceSessionId: attachmentSessionId,
+          sourceRoot: attachmentRoot,
+          attachments: clipboardAttachmentsForDraft(draft, attachmentReferencesRef.current)
+        })
         event.clipboardData.setData(ATTACHMENT_CLIPBOARD_TYPE, token)
-        event.clipboardData.setData('text/plain', draft.text)
+        event.clipboardData.setData('text/plain', formatClipboardPlainText(draft))
         event.preventDefault()
         if (cut) {
           range.deleteContents(); range.collapse(true)
@@ -1236,30 +1273,43 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
         emitChange()
         syncCompletionQueries()
       }
-    }, [disabled, emitChange, syncCompletionQueries])
+    }, [attachmentRoot, attachmentSessionId, disabled, emitChange, engineSource, syncCompletionQueries])
 
-    const pasteAttachmentDraft = useCallback((draft: InputDraft): void => {
+    const pasteAttachmentDraft = useCallback((draft: InputDraft, target?: Range): boolean => {
       const box = boxRef.current, selection = window.getSelection()
-      if (!box) return
-      let range = selection?.rangeCount ? selection.getRangeAt(0) : document.createRange()
+      if (!box || disabledRef.current || composingRef.current) return false
+      let range = target ?? (selection?.rangeCount ? selection.getRangeAt(0) : document.createRange())
       if (!box.contains(range.commonAncestorContainer)) { range = document.createRange(); range.selectNodeContents(box); range.collapse(false) }
       const fragment = document.createDocumentFragment()
       let cursor = 0
+      let endedWithChip = false
       for (const mention of draft.mentions) {
         const start = mention.textOffset!
-        fragment.appendChild(document.createTextNode(draft.text.slice(cursor, start)))
+        const before = draft.text.slice(cursor, start)
+        if (before) fragment.appendChild(document.createTextNode(before))
         const key = `m${++keySeqRef.current}`, chip = makeChip(mention, key, Boolean(onOpenMention))
         mentionsRef.current.set(key, decorateChip(chip, mention))
         fragment.appendChild(chip)
         cursor = start + mentionToken(mention).length
+        endedWithChip = true
       }
-      fragment.appendChild(document.createTextNode(draft.text.slice(cursor)))
-      const last = fragment.lastChild!
+      const tail = draft.text.slice(cursor)
+      if (tail) {
+        fragment.appendChild(document.createTextNode(tail))
+        endedWithChip = false
+      } else if (endedWithChip) {
+        fragment.appendChild(document.createTextNode(' '))
+      }
+      const last = fragment.lastChild
+      if (!last) return false
       range.deleteContents(); range.insertNode(fragment)
       box.focus(); range.setStartAfter(last); range.collapse(true)
       selection?.removeAllRanges(); selection?.addRange(range)
-      emitChange(); syncCompletionQueries()
+      const accepted = emitChange(false, false)
+      syncCompletionQueries()
+      return accepted
     }, [decorateChip, emitChange, onOpenMention, syncCompletionQueries])
+    pasteDraftRef.current = pasteAttachmentDraft
 
     const moveMentionChip = useCallback((chip: HTMLElement, range: Range): void => {
       const box = boxRef.current
@@ -1352,13 +1402,33 @@ export const MentionInput = forwardRef<MentionInputHandle, MentionInputProps>(
         onCut={(event) => copyConversationSelection(event, true)}
         onPaste={(event) => {
           if (disabled) { event.preventDefault(); return }
-          const clipboard = clipboardRef.current
-          if (clipboard && event.clipboardData.getData(ATTACHMENT_CLIPBOARD_TYPE) === clipboard.token) {
+          const clipboardToken = event.clipboardData.getData(ATTACHMENT_CLIPBOARD_TYPE)
+          const clipboard = clipboardToken ? readAttachmentClipboard(clipboardToken) : null
+          if (clipboard && clipboard.engineSource === engineSource) {
             event.preventDefault()
-            const draft = clipboard.scope === draftScopeRef.current
-              ? rebindAttachmentClipboard(clipboard.draft, attachmentReferencesRef.current) : null
-            if (draft) pasteAttachmentDraft(draft)
-            else toast.info('复制的引用已不在当前会话中，请重新添加。')
+            if (clipboard.scope === draftScopeRef.current) {
+              const draft = rebindAttachmentClipboard(clipboard.draft, attachmentReferencesRef.current)
+              if (draft) pasteAttachmentDraft(draft)
+              else toast.info('复制的引用已不在当前会话中，请重新添加。')
+              return
+            }
+            if (clipboard.attachments.length === 0) {
+              const draft = rebindAttachmentClipboard(clipboard.draft, [])
+              if (draft) pasteAttachmentDraft(draft)
+              else toast.info('复制的引用已不在当前会话中，请重新添加。')
+              return
+            }
+            if (onPasteClipboard) {
+              const insertion = createPasteInsertion()
+              try {
+                if (onPasteClipboard(clipboard, insertion)) return
+              } catch (error) {
+                insertion.cancel()
+                throw error
+              }
+              insertion.cancel()
+            }
+            toast.info('复制的引用已不在当前会话中，请重新添加。')
             return
           }
           const files = [...event.clipboardData.files]

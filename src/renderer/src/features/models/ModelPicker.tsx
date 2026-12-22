@@ -38,6 +38,7 @@ export interface ModelPickerProps {
   /** Only a model confirmed by the request controller belongs here, never models[0]. */
   defaultModelId?: string
   continuing?: boolean
+  thinkingPanel?: JSX.Element | null
 }
 
 /** Both modes use the same quiet Select, with management actions inside its menu. */
@@ -50,6 +51,7 @@ export function ModelPicker({
   active = true,
   scopeKey = '',
   defaultModelId,
+  thinkingPanel,
   continuing = false
 }: ModelPickerProps): JSX.Element {
   const { models, loading, error, loaded, refresh } = useModels()
@@ -159,6 +161,8 @@ export function ModelPicker({
         triggerIcon={trigger.icon}
         compactTriggerLabel={trigger.compactLabel}
         title={error && !displayedModel ? '暂时无法读取模型列表' : selectedDescription}
+        hoverPanel={thinkingPanel && displayedModel && modelKindOf(displayedModel) === 'chat'
+          ? { label: '思考档位', content: thinkingPanel, width: 276 } : undefined}
         ariaLabel={ariaLabel}
         placement="up"
         align="end"

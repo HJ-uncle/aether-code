@@ -1,3 +1,4 @@
+import { runHtmlFile } from '../../editor/run-html'
 import { getSnapshot } from '@renderer/core/engine/client'
 import { assertEngineSource, getEngineSource, getEngineStorageKey, isEngineReady, isRemoteEngine } from '@renderer/core/engine/source'
 import { paths, readLocalRecoveryFile, resolveSessionFilePath, workspaceRecoveryCandidates } from '@renderer/core/workspace/fs-client'
@@ -6,7 +7,7 @@ import { openExternalSessionPathResource, openSessionFileResource } from '../../
 import { getSessionState } from '../../sessions/state'
 
 /** Message links keep the authenticated session target and never activate a legacy editor view. */
-export async function openFileFromChat(rawPath: string, context?: ChatFileContext): Promise<void> {
+export async function openFileFromChat(rawPath: string, context?: ChatFileContext, intent: 'file' | 'preview' = 'file'): Promise<void> {
   const source = getEngineSource()
   const state = getSessionState(getEngineStorageKey())
   const sessionId = context?.sessionId ?? state.activeTaskId ?? state.homeSessionId
@@ -27,6 +28,23 @@ export async function openFileFromChat(rawPath: string, context?: ChatFileContex
   const pathText = (match ? rawPath.trim().slice(0, match.index) : rawPath).trim()
     .replace(/^[`'"<]+|[`'">]+$/g, '').replace(/^path:/i, '')
   if (!pathText) return
+  const reveal = match ? { line: Number(match[1]), column: match[2] ? Number(match[2]) : undefined, revision: Date.now() } : undefined
+  const tryPreview = async (path: string, root: string, external = false): Promise<boolean> => {
+    try {
+      await runHtmlFile({ path, root, autoPreview: true, sessionId: external ? undefined : sessionId })
+      return true
+    } catch (error) {
+      console.warn('HTML 预览失败，改为打开源码', error)
+      // A stale task must not open the fallback editor in the new task.
+      assertOpeningContext()
+      return false
+    }
+  }
+  const preview = intent === 'preview' && !remote && !reveal && /\.html?$/i.test(pathText)
+  const openRecovered = async (path: string): Promise<void> => {
+    if (preview && await tryPreview(path, paths.dirname(path), true)) return
+    openExternalSessionPathResource(path, sessionId, reveal)
+  }
   let resolved: Awaited<ReturnType<typeof resolveSessionFilePath>>
   try {
     resolved = await resolveSessionFilePath(sessionId, pathText, workspaceRoot)
@@ -45,7 +63,7 @@ export async function openFileFromChat(rawPath: string, context?: ChatFileContex
       try {
         await readLocalRecoveryFile(candidate)
         assertOpeningContext()
-        openExternalSessionPathResource(candidate, sessionId)
+        await openRecovered(candidate)
         return
       } catch { /* Try the next bounded candidate before surfacing the resolver error. */ }
     }
@@ -59,16 +77,18 @@ export async function openFileFromChat(rawPath: string, context?: ChatFileContex
       try {
         await readLocalRecoveryFile(candidate)
         assertOpeningContext()
-        openExternalSessionPathResource(candidate, sessionId)
+        await openRecovered(candidate)
         return
       } catch { /* Preserve the authenticated session target as fallback. */ }
     }
   }
-  openSessionFileResource(resolved.path, resolved.target)
+  assertOpeningContext()
+  if (preview && await tryPreview(resolved.path, resolved.root)) return
+  openSessionFileResource(resolved.path, resolved.target, reveal ? { reveal } : undefined)
 }
 
 /** A download URL names a session artifact, not a local path or a navigation URL. */
 export async function openArtifactFromChat(target: Extract<ChatLinkTarget, { kind: 'artifact' }>, context: ChatFileContext): Promise<void> {
   if (target.sessionId !== context.sessionId) throw new Error('文件链接不属于当前消息会话。')
-  await openFileFromChat(target.path, context)
+  await openFileFromChat(target.path, context, 'preview')
 }

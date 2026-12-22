@@ -168,6 +168,9 @@ const server = createServer((request, response) => { void (async () => {
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
   }
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') {
+    response.end(envelope({ leaseRequired: false })); return
+  }
   if (request.method !== 'GET') throw new Error(`Unexpected mutation: ${request.method} ${path}`)
   const data = path === '/health' ? { status: 'ok' }
     : path === '/meta' ? { version: '2.0.0', buildId: `sha256:${'b'.repeat(64)}`, protocolVersion: 1,
@@ -350,6 +353,19 @@ test.describe.serial('Work 长文本资料与纯正文输入上限', () => {
         rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
       }
     }
+  })
+
+  test('纯文本按 Enter 发送后清空输入，不附带历史资料或重复提交', async () => {
+    const before = chats.length
+    const text = '验证普通文字发送'
+    await composer().fill(text)
+    await composer().press('Enter')
+    await expect(composer()).toHaveText('')
+    await expect.poll(() => chats.length).toBe(before + 1)
+    expect(userMessageDraft(String(chats[before].message)).text).toBe(text)
+    expect(chats[before].attachments ?? []).toEqual([])
+    await expect(work().locator('.work-message--user').filter({ hasText: text })).toHaveCount(1)
+    expect(chats).toHaveLength(before + 1)
   })
 
   test('短粘贴替换选区，1000 个 Unicode 字符为正文，1001 个转为资料', async () => {

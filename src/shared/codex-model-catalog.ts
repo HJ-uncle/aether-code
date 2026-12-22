@@ -33,6 +33,8 @@ export interface CodexCatalogModel {
   supportsThinking?: true
   defaultReasoningEffort?: CodexReasoningEffort
   supportedReasoningEfforts?: string[]
+  /** Codex `multi_agent_reasoning_effort`: the wire effort used when the user selects the client-only `ultra` tier. */
+  ultraReasoningEffort?: CodexReasoningEffort
 }
 
 export function codexConfigTable(value: unknown): TomlTable | undefined {
@@ -115,12 +117,18 @@ export function readCodexModelCatalog(source: string): CodexCatalogModel[] {
           ? (supportsThinking ? 'none' : undefined)
           : normalizeCodexReasoningEffort(row.default_reasoning_level))
       : undefined
+    // A declared ultra target is only meaningful when it names another listed effort; Codex ignores it otherwise.
+    const rawUltraTarget = normalizeCodexReasoningEffort(row.multi_agent_reasoning_effort)
+    const ultraReasoningEffort = rawUltraTarget && rawUltraTarget !== 'ultra' && supportedReasoningEfforts.includes(rawUltraTarget)
+      ? rawUltraTarget
+      : undefined
     if (!bySlug.has(slug)) bySlug.set(slug, {
       ...(modelKind ? { modelKind } : {}),
       ...(nonTextOutput ? { nonTextOutput: true } : {}),
       ...(supportsThinking ? { supportsThinking: true } : {}),
       ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
       ...(supportedReasoningEfforts.length > 0 ? { supportedReasoningEfforts } : {}),
+      ...(ultraReasoningEffort ? { ultraReasoningEffort } : {}),
       slug, ...(label !== undefined ? { displayName: label.trim() } : {}),
       ...(visibility !== undefined ? { visibility } : {}), ...(api !== undefined ? { supportedInApi: api } : {})
     })

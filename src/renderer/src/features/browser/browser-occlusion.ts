@@ -63,6 +63,7 @@ const OVERLAY_SELECTOR = [
   '[role="dialog"]',
   '[role="menu"]',
   '.popover__panel',
+  '.hover-detail',
   '.context-menu',
   '.menu-bar__dropdown',
   '.modal-overlay',
