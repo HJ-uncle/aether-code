@@ -1,0 +1,7289 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-21T14:07:26.282Z",
+  "scope": {
+    "aetherClient": "D:/dev/aether-code",
+    "aetherEngine": "D:/dev/ai-agent-engine",
+    "codexReference": "C:/Users/wb.xielin02/Documents/Codex/2026-12-21/gpt-codex-x20-x20-e-rea/outputs/codex-client-26.1215.5372.0-report.md",
+    "asOf": "2026-12-21",
+    "analysisMode": "static source and existing Codex unpack/report evidence; no product code changed",
+    "caveat": "Codex Rust core and Windows sandbox executables were not fully reverse engineered; unknown is not equivalent to missing."
+  },
+  "scanSnapshot": {
+    "aetherClientSourceFiles": 1349,
+    "aetherClientTestLikeFiles": 353,
+    "aetherEngineSourceFiles": 1345,
+    "aetherEngineTestLikeFiles": 593,
+    "aetherEngineHttpRouteFiles": 63,
+    "aetherEngineStaticRouteOccurrences": 81,
+    "aetherEngineSqliteMigrations": 46,
+    "codexExpandedFiles": 16067,
+    "codexSelectedFilesAnalyzed": 10321,
+    "codexEvidenceNodes": 13108,
+    "codexStaticAnalysisUnknownCount": 18865,
+    "codexSemanticUnknownCount": 100000
+  },
+  "summary": {
+    "rowCount": 201,
+    "severity": {
+      "P2": 107,
+      "P1": 86,
+      "P0": 6,
+      "P3": 2
+    },
+    "clientStatus": {
+      "near-parity": 127,
+      "partial": 54,
+      "missing": 12,
+      "parity": 4,
+      "unknown": 4
+    },
+    "engineStatus": {
+      "near-parity": 144,
+      "not-applicable": 10,
+      "parity": 6,
+      "missing": 7,
+      "partial": 33,
+      "unknown": 1
+    },
+    "endToEnd": {
+      "near-parity": 129,
+      "partial": 65,
+      "missing": 6,
+      "unknown": 1
+    }
+  },
+  "rows": [
+    {
+      "id": "001",
+      "category": "总体架构",
+      "dimension": "客户端/引擎边界",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "实现 capability/limits/transport 的正式握手",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "002",
+      "category": "总体架构",
+      "dimension": "单体还是分层",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "主进程或单一服务故障会放大到 UI、工具和恢复链。",
+      "recommendedAction": "把重任务拆 utility/worker，降低主进程故障域",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "003",
+      "category": "总体架构",
+      "dimension": "main/renderer/utility process",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "主进程或单一服务故障会放大到 UI、工具和恢复链。",
+      "recommendedAction": "建立 utility process registry：engine-host、git、search、document",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "004",
+      "category": "总体架构",
+      "dimension": "服务发现",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "扩展 /meta 为 capability、limits、transport、tool schema",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "005",
+      "category": "总体架构",
+      "dimension": "运行时依赖",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "提供 contained runtime manifest、ABI/OS preflight、fallback",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "006",
+      "category": "总体架构",
+      "dimension": "本地/远程执行",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "保持 remote path fence并展示远端 capability",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "007",
+      "category": "总体架构",
+      "dimension": "资源生命周期",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 ownership graph、shutdown receipts、leak metrics",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "008",
+      "category": "总体架构",
+      "dimension": "进程崩溃隔离",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "主进程或单一服务故障会放大到 UI、工具和恢复链。",
+      "recommendedAction": "把 Engine bridge/Git/search 拆 utility，durable state 留在独立存储",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "009",
+      "category": "总体架构",
+      "dimension": "版本兼容",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "用 capability ranges、deprecation window替代单一 protocolVersion",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "010",
+      "category": "总体架构",
+      "dimension": "升级策略",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "增加签名、迁移 gate、原子回滚",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "011",
+      "category": "总体架构",
+      "dimension": "可替换性",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "发布稳定 SDK/contract tests，隔离内部实现",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "012",
+      "category": "总体架构",
+      "dimension": "可观测性边界",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 traceId/runId/streamId并在 UI 展示",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "013",
+      "category": "IPC 与协议",
+      "dimension": "renderer→main IPC transport",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "以 schema 生成 preload 类型和 runtime validator",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "014",
+      "category": "IPC 与协议",
+      "dimension": "main→engine HTTP transport",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "评估本机 MessagePort/pipe fast path，保留 HTTP",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "015",
+      "category": "IPC 与协议",
+      "dimension": "stdio app-server transport",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "missing",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "缺少双向标准协议会阻断官方 Core/app-server 互操作。",
+      "recommendedAction": "提供 JSON-RPC app-server adapter",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "016",
+      "category": "IPC 与协议",
+      "dimension": "WebSocket/JSON-RPC app-server",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "缺少双向标准协议会阻断官方 Core/app-server 互操作。",
+      "recommendedAction": "增加双向 RPC transport 与 SSE fallback",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "017",
+      "category": "IPC 与协议",
+      "dimension": "request/response envelope",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一错误 envelope schema + generated client",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "018",
+      "category": "IPC 与协议",
+      "dimension": "event stream 粒度",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "事件投影不一致会造成重复、丢帧或终态误判。",
+      "recommendedAction": "建立 canonical item/event model并兼容 legacy projection",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "019",
+      "category": "IPC 与协议",
+      "dimension": "backpressure",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "把预算、丢弃、snapshot fallback统一",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "020",
+      "category": "IPC 与协议",
+      "dimension": "chunking/ack",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "明确 delivery watermark 与 engine cursor",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "021",
+      "category": "IPC 与协议",
+      "dimension": "cancellation",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "定义取消传播树和终态证明 receipt",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "022",
+      "category": "IPC 与协议",
+      "dimension": "reconnect/resume",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "断线恢复错误可能重复副作用或遗失用户可见进度。",
+      "recommendedAction": "增加协议互译层和恢复 golden tests",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "023",
+      "category": "IPC 与协议",
+      "dimension": "request/correlation IDs",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "发布 ID taxonomy 与 trace contract",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "024",
+      "category": "IPC 与协议",
+      "dimension": "idempotency/admission",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "把 admission receipt 映射到 thread/turn idempotency",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "025",
+      "category": "IPC 与协议",
+      "dimension": "timeout/deadline",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 deadline budget贯穿 HTTP→loop→tool→child",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "026",
+      "category": "IPC 与协议",
+      "dimension": "protocol versioning",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "增加 capabilities/limits/required fields negotiation",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "027",
+      "category": "IPC 与协议",
+      "dimension": "runtime schema validation",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-IPC",
+          "C-TRANSPORT",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "对 IPC/stream/tool input全面 runtime schema化",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "028",
+      "category": "Agent 核心",
+      "dimension": "agent loop",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立行为级 benchmark而非名称对齐",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "029",
+      "category": "Agent 核心",
+      "dimension": "thread/session identity",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "提供 thread facade 与 session↔thread 映射",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "030",
+      "category": "Agent 核心",
+      "dimension": "turn lifecycle",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "发布 canonical turn state machine",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "031",
+      "category": "Agent 核心",
+      "dimension": "reasoning streaming",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 reasoning event schema 与隐私策略",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "032",
+      "category": "Agent 核心",
+      "dimension": "plan updates",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "将 plan 作为 canonical item 类型",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "033",
+      "category": "Agent 核心",
+      "dimension": "model routing",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "把 model capability 做成可查询 contract",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "034",
+      "category": "Agent 核心",
+      "dimension": "context window accounting",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "分离 estimate/provisional/confirmed usage",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "035",
+      "category": "Agent 核心",
+      "dimension": "compaction",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 compaction strategy registry + quality eval",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "036",
+      "category": "Agent 核心",
+      "dimension": "personality/system hints",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "将 persona/hints 显式建模为版本化输入层",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "037",
+      "category": "Agent 核心",
+      "dimension": "follow-up / steer",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "用 canonical steer event + owner fence",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "038",
+      "category": "Agent 核心",
+      "dimension": "interrupt/stop",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "为每个资源发 cancel receipt 和 leak metric",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "039",
+      "category": "Agent 核心",
+      "dimension": "next-turn queue",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "让 queue entry 直接引用 canonical run owner",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "040",
+      "category": "Agent 核心",
+      "dimension": "background execution",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 foreground/background lifecycle",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "041",
+      "category": "Agent 核心",
+      "dimension": "fork/resume/rollback",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 causal lineage + mutation ledger",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "042",
+      "category": "Agent 核心",
+      "dimension": "guardian/moderation/misalignment review",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-CORE",
+          "C-PROTOCOL",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-LOOP",
+          "A-E-STREAM",
+          "A-E-LLM"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "增加独立、不可被主 Agent 覆盖的 guardian service",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "043",
+      "category": "工具系统",
+      "dimension": "tool registry",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "生成版本化 tool catalogue + aliases",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "044",
+      "category": "工具系统",
+      "dimension": "tool schema/definition loading",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "提供 JSON Schema tool ABI 与 adapter",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "045",
+      "category": "工具系统",
+      "dimension": "command execution",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P0",
+      "userImpact": "会影响执行安全、任意命令边界或供应链可信度；必须先处理。",
+      "technicalRisk": "应用级策略不能替代 OS 隔离；恶意命令可能越过工作区/网络边界。",
+      "recommendedAction": "优先实现 OS 级 runner/sandbox，策略只做第二层",
+      "confidence": "high",
+      "verificationMethod": "动态安全验证：OS 权限、逃逸、签名、篡改、回滚。"
+    },
+    {
+      "id": "046",
+      "category": "工具系统",
+      "dimension": "file read",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 file capability contract",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "047",
+      "category": "工具系统",
+      "dimension": "file write/create/delete",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "将 mutation ledger 与 sandbox transaction 关联",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "048",
+      "category": "工具系统",
+      "dimension": "patch/diff",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 patch item 标准化 diff schema",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "049",
+      "category": "工具系统",
+      "dimension": "search/ripgrep",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "将 rg/索引 worker 作为可验证 runtime component",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "050",
+      "category": "工具系统",
+      "dimension": "Git integration",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "拆 Git worker并统一 audit/lease contract",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "051",
+      "category": "工具系统",
+      "dimension": "PTY / terminal",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 canonical process protocol + remote PTY bridge",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "052",
+      "category": "工具系统",
+      "dimension": "stdin/resize/process lifecycle",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "合并 job/PTY/process lifecycle model",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "053",
+      "category": "工具系统",
+      "dimension": "artifact/result output",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "标准 artifact manifest + provenance",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "054",
+      "category": "工具系统",
+      "dimension": "browser automation",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "拆 browser host 与 policy service，补 CUA adapter",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "055",
+      "category": "工具系统",
+      "dimension": "Chrome/user browser integration",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "missing",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "实现显式 opt-in Chrome bridge/extension host",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "056",
+      "category": "工具系统",
+      "dimension": "Office/PDF/slides/spreadsheets",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 document artifact ABI 和 worker化渲染",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "057",
+      "category": "工具系统",
+      "dimension": "LaTeX/research/visualize workflow",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PTY",
+          "C-SANDBOX",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "以 plugin/skill bundle 补齐并纳入权限与产物协议",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "058",
+      "category": "权限与安全",
+      "dimension": "approval policy",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P0",
+      "userImpact": "会影响执行安全、任意命令边界或供应链可信度；必须先处理。",
+      "technicalRisk": "应用级策略不能替代 OS 隔离；恶意命令可能越过工作区/网络边界。",
+      "recommendedAction": "建立 policy decision → runner enforcement 双层链",
+      "confidence": "high",
+      "verificationMethod": "动态安全验证：OS 权限、逃逸、签名、篡改、回滚。"
+    },
+    {
+      "id": "059",
+      "category": "权限与安全",
+      "dimension": "approval UI",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一审批对象、理由、参数 hash、有效期",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "060",
+      "category": "权限与安全",
+      "dimension": "auto approval",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "增加 auto-approval review record + scope/TTL",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "061",
+      "category": "权限与安全",
+      "dimension": "guardian review",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "实现不可被主 Agent 覆盖的 guardian service",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "062",
+      "category": "权限与安全",
+      "dimension": "sandbox policy",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P0",
+      "userImpact": "会影响执行安全、任意命令边界或供应链可信度；必须先处理。",
+      "technicalRisk": "应用级策略不能替代 OS 隔离；恶意命令可能越过工作区/网络边界。",
+      "recommendedAction": "Windows 优先 AppContainer/低权 token/job/container runner",
+      "confidence": "high",
+      "verificationMethod": "动态安全验证：OS 权限、逃逸、签名、篡改、回滚。"
+    },
+    {
+      "id": "063",
+      "category": "权限与安全",
+      "dimension": "command allowlist/canonicalization",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "命令 AST/argv canonicalization + runner allowlist",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "064",
+      "category": "权限与安全",
+      "dimension": "filesystem boundaries",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "将路径授权下沉 OS runner并记录 canonical path",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "065",
+      "category": "权限与安全",
+      "dimension": "environment variables/secrets",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 secret broker 和最小环境快照",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "066",
+      "category": "权限与安全",
+      "dimension": "network isolation",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "网络代理/egress policy绑定 runner/container",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "067",
+      "category": "权限与安全",
+      "dimension": "shell escaping",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "默认禁止 shell string，脚本显式审批/隔离",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "068",
+      "category": "权限与安全",
+      "dimension": "symlink/archive handling",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 secure path library 和 archive policy",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "069",
+      "category": "权限与安全",
+      "dimension": "prompt injection/untrusted content",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "untrusted content taint + tool admission gates",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "070",
+      "category": "权限与安全",
+      "dimension": "MCP/plugin trust",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "发布可信度、权限、版本、origin、执行隔离模型",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "071",
+      "category": "权限与安全",
+      "dimension": "browser safety/CSP",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "收紧 CSP，第三方/插件使用独立 origin/session",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "072",
+      "category": "权限与安全",
+      "dimension": "audit trail",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 security event schema 和导出/保留策略",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "073",
+      "category": "权限与安全",
+      "dimension": "Windows sandbox service",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-SANDBOX",
+          "C-MCPAPP",
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "evidence": [
+          "A-E-SEC",
+          "A-E-AUTH"
+        ]
+      },
+      "endToEnd": "missing",
+      "gapSeverity": "P0",
+      "userImpact": "会影响执行安全、任意命令边界或供应链可信度；必须先处理。",
+      "technicalRisk": "应用级策略不能替代 OS 隔离；恶意命令可能越过工作区/网络边界。",
+      "recommendedAction": "开发受签名保护的 sandbox service + runner",
+      "confidence": "high",
+      "verificationMethod": "动态安全验证：OS 权限、逃逸、签名、篡改、回滚。"
+    },
+    {
+      "id": "074",
+      "category": "MCP、插件与 Skills",
+      "dimension": "MCP discovery",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "实现 MCP capability handshake 和 server health state",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "075",
+      "category": "MCP、插件与 Skills",
+      "dimension": "MCP lifecycle",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "独立 MCP supervisor + restart/backoff/kill tree",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "076",
+      "category": "MCP、插件与 Skills",
+      "dimension": "MCP tool call",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 MCP event adapter 与 approval mapping",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "077",
+      "category": "MCP、插件与 Skills",
+      "dimension": "MCP resources/prompts/elicitation",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "补齐 protocol surface或明确 unsupported capability",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "078",
+      "category": "MCP、插件与 Skills",
+      "dimension": "MCP OAuth/credential flow",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "unknown",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 MCP credential broker，不把 secret 交 renderer",
+      "confidence": "medium",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "079",
+      "category": "MCP、插件与 Skills",
+      "dimension": "plugin manifest/versioning",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "manifest v2 + semantic version/capability compatibility",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "080",
+      "category": "MCP、插件与 Skills",
+      "dimension": "plugin permission model",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 permission schema + runtime enforcement receipt",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "081",
+      "category": "MCP、插件与 Skills",
+      "dimension": "skill loading/precedence",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "skill manifest precedence + trust provenance",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "082",
+      "category": "MCP、插件与 Skills",
+      "dimension": "bundled vs external plugins",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "形成 signed plugin bundle/immutable cache",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "083",
+      "category": "MCP、插件与 Skills",
+      "dimension": "MCP App sandbox frame",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "missing",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "引入 sandbox frame + MessagePort + origin/CSP + surface transport",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "084",
+      "category": "MCP、插件与 Skills",
+      "dimension": "extension host",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "把扩展 UI、工具、后台生命周期分离并 versioned",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "085",
+      "category": "MCP、插件与 Skills",
+      "dimension": "plugin SDK/public contract",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-MCPAPP",
+          "C-PLUGIN",
+          "C-IPC"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-EXT",
+          "A-E-TOOLS"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "生成 SDK types/contract tests/changelog",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "086",
+      "category": "状态与持久化",
+      "dimension": "conversation persistence",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "定义 transcript source-of-truth 与 projection schema",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "087",
+      "category": "状态与持久化",
+      "dimension": "thread persistence",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "提供 thread facade并保存 externalThreadId",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "088",
+      "category": "状态与持久化",
+      "dimension": "turn/run persistence",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "canonical run record + deterministic projection",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "089",
+      "category": "状态与持久化",
+      "dimension": "local cache",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 cache namespace/epoch/eviction policy",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "090",
+      "category": "状态与持久化",
+      "dimension": "SQLite process isolation",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "主进程或单一服务故障会放大到 UI、工具和恢复链。",
+      "recommendedAction": "把 SQLite writer/catalog 放独立 process",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "091",
+      "category": "状态与持久化",
+      "dimension": "schema migration/backfill",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 migration manifest、checksum、rollback/backup gate",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "092",
+      "category": "状态与持久化",
+      "dimension": "search index",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "索引任务独立 worker + progress/eviction",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "093",
+      "category": "状态与持久化",
+      "dimension": "active turn recovery",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "断线恢复错误可能重复副作用或遗失用户可见进度。",
+      "recommendedAction": "将恢复协议独立为 conformance suite",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "094",
+      "category": "状态与持久化",
+      "dimension": "crash/interrupted recovery",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "每个终态附 reason/category/recoveryHint",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "095",
+      "category": "状态与持久化",
+      "dimension": "dedup/consistency",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "以 database revision + event cursor 做一致性校验",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "096",
+      "category": "状态与持久化",
+      "dimension": "offline mode/sync",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "明确 offline capability并增加可选 sync service",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "097",
+      "category": "状态与持久化",
+      "dimension": "archive/delete/undo",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "发布 retention/deletion contract",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "098",
+      "category": "状态与持久化",
+      "dimension": "project/workspace state",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "workspace capability manifest + epoch fence",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "099",
+      "category": "状态与持久化",
+      "dimension": "drafts/attachments",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-DATA",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-DATA",
+          "A-E-STREAM"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 attachment manifest + resumable upload",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "100",
+      "category": "IDE 能力",
+      "dimension": "workspace/project open",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "显式 workspace capability and mount contract",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "101",
+      "category": "IDE 能力",
+      "dimension": "repository discovery",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "异步 repository discovery worker",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "102",
+      "category": "IDE 能力",
+      "dimension": "file tree",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 file tree provider ABI",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "103",
+      "category": "IDE 能力",
+      "dimension": "Monaco editor",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "聚焦大文件、多标签和语义性能",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "104",
+      "category": "IDE 能力",
+      "dimension": "diagnostics/LSP",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 LSP process ownership/cache/diagnostic schema",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "105",
+      "category": "IDE 能力",
+      "dimension": "integrated terminal",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "合并 terminal/job/process cards 与权限",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "106",
+      "category": "IDE 能力",
+      "dimension": "Git status/diff",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "Git worker化 + snapshot cache",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "107",
+      "category": "IDE 能力",
+      "dimension": "patch application/review",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 review model 与 approval linking",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "108",
+      "category": "IDE 能力",
+      "dimension": "worktree/branch/PR",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "增加 worktree isolation、PR provider contract、review receipts",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "109",
+      "category": "IDE 能力",
+      "dimension": "command palette/shortcuts",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P3",
+      "userImpact": "主要是体验/打磨项。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "补命令 catalog 和 shortcut matrix",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "110",
+      "category": "IDE 能力",
+      "dimension": "drag/drop/file upload",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 drag/drop attachment contract",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "111",
+      "category": "IDE 能力",
+      "dimension": "binary/large files",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "所有 byte path 接入 budget + backpressure",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "112",
+      "category": "IDE 能力",
+      "dimension": "global search/replace",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "后台 search worker + cancel/progress",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "113",
+      "category": "IDE 能力",
+      "dimension": "split panes/detached windows",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PTY",
+          "C-WORKER",
+          "C-PLUGIN"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "增加 thread/monitor detached window，复用同一 state owner",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "114",
+      "category": "UI/UX",
+      "dimension": "app shell/navigation",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "以任务/资源/状态为主导航，不复制双模式",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "115",
+      "category": "UI/UX",
+      "dimension": "composer",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "以 composer state machine + telemetry 约束复杂度",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "116",
+      "category": "UI/UX",
+      "dimension": "model picker",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "按 capability/成本/速度层级呈现",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "117",
+      "category": "UI/UX",
+      "dimension": "mode picker",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "把 mode 变为透明 execution profile而非平行 UI",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "118",
+      "category": "UI/UX",
+      "dimension": "plan mode",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "可编辑 plan item + approval/queue 集成",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "119",
+      "category": "UI/UX",
+      "dimension": "streaming rendering",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "canonical stream reducer + render budget",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "120",
+      "category": "UI/UX",
+      "dimension": "Markdown/code/diff rendering",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "AST sanitizer + virtualized blocks",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "121",
+      "category": "UI/UX",
+      "dimension": "tool status/progress",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "canonical activity model with stable states",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "122",
+      "category": "UI/UX",
+      "dimension": "approval dialog",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "一套 approval component across command/MCP/plugin/file",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "123",
+      "category": "UI/UX",
+      "dimension": "error/retry UX",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "error taxonomy + recovery action matrix",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "124",
+      "category": "UI/UX",
+      "dimension": "onboarding/settings/admin",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 setup wizard + safe credential flows",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "125",
+      "category": "UI/UX",
+      "dimension": "accessibility/focus/keyboard",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 WCAG/屏幕阅读器/keyboard e2e 基线",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "126",
+      "category": "UI/UX",
+      "dimension": "theme/i18n/responsive",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P3",
+      "userImpact": "主要是体验/打磨项。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "token + locale coverage check",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "127",
+      "category": "UI/UX",
+      "dimension": "startup/perceived latency",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-NET"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-BOOT",
+          "A-C-HOST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "没有统一基准，无法证明产品关键路径达标。",
+      "recommendedAction": "建立 cold/warm/start-to-interactive/first-token budgets",
+      "confidence": "high",
+      "verificationMethod": "动态基准：固定模型/仓库/硬件/网络，采集 p50/p95。"
+    },
+    {
+      "id": "128",
+      "category": "多 Agent 与自动化",
+      "dimension": "subagent",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 canonical child run protocol",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "129",
+      "category": "多 Agent 与自动化",
+      "dimension": "parallel agents",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "scheduler + per-run concurrency budget + deterministic merge",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "130",
+      "category": "多 Agent 与自动化",
+      "dimension": "orchestration",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "把 orchestration event 与 user-visible run 绑定",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "131",
+      "category": "多 Agent 与自动化",
+      "dimension": "side chat/collaboration",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "侧聊作为 child thread/fork而非隐藏消息",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "132",
+      "category": "多 Agent 与自动化",
+      "dimension": "delegation/handoff",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "显式 handoff contract：context/permissions/evidence",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "133",
+      "category": "多 Agent 与自动化",
+      "dimension": "agent hierarchy",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "定义 hierarchy depth/ownership/quota",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "134",
+      "category": "多 Agent 与自动化",
+      "dimension": "task queue",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "canonical queue entry + fairness/priority",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "135",
+      "category": "多 Agent 与自动化",
+      "dimension": "cron/heartbeat automation",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "unknown",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "将 automation capability 与 desktop notification contract 独立",
+      "confidence": "medium",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "136",
+      "category": "多 Agent 与自动化",
+      "dimension": "worktree isolation per agent",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "每个 implementer child 支持 isolated worktree + merge receipt",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "137",
+      "category": "多 Agent 与自动化",
+      "dimension": "scheduled runs/history",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 automation run record 与 replay/snapshot",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "138",
+      "category": "多 Agent 与自动化",
+      "dimension": "failure notifications",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "notification ID 绑定 run terminal receipt",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "139",
+      "category": "多 Agent 与自动化",
+      "dimension": "concurrency limits/quotas",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 quota manager + admission/backpressure",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "140",
+      "category": "多 Agent 与自动化",
+      "dimension": "cancellation propagation",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-PROTOCOL",
+          "C-PLUGIN",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-AUTO",
+          "A-E-SUB"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "所有 child/resource 挂入 cancellation tree",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "141",
+      "category": "网络、身份与云端",
+      "dimension": "authentication",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 credential broker 与 auth scope",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "142",
+      "category": "网络、身份与云端",
+      "dimension": "token storage",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "secret broker + OS keychain + no-secret child env",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "143",
+      "category": "网络、身份与云端",
+      "dimension": "account switching",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "account epoch 放入所有 state/cache/stream",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "144",
+      "category": "网络、身份与云端",
+      "dimension": "workspace/tenant identity",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "强制 tenant/workspace capability proof in every run",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "145",
+      "category": "网络、身份与云端",
+      "dimension": "enterprise/RBAC",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "补 client permission explainability/role-aware UI",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "146",
+      "category": "网络、身份与云端",
+      "dimension": "proxy/endpoint configuration",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 network profile/proxy/TLS config",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "147",
+      "category": "网络、身份与云端",
+      "dimension": "staging/feature gates",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "capability flags + server-controlled rollout manifest",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "148",
+      "category": "网络、身份与云端",
+      "dimension": "retry/rate limit",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 retry budget/backoff/idempotency policy",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "149",
+      "category": "网络、身份与云端",
+      "dimension": "quota/usage/billing",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "usage ledger + quota UI + provider cost metadata",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "150",
+      "category": "网络、身份与云端",
+      "dimension": "offline/reconnect",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 connection state/queue/replay contract",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "151",
+      "category": "网络、身份与云端",
+      "dimension": "TLS/certificate validation",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "默认 HTTPS，证书策略/pinning/用户信任回执",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "152",
+      "category": "网络、身份与云端",
+      "dimension": "request tracing",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "OpenTelemetry trace/span propagation",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "153",
+      "category": "网络、身份与云端",
+      "dimension": "origin/CSP/browser session",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "收紧 CSP，第三方/插件使用独立 origin/session",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "154",
+      "category": "网络、身份与云端",
+      "dimension": "remote host discovery/cloud host",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-NET",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-BOOT",
+          "A-E-API"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "host registry + discovery + health/capability catalog",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "155",
+      "category": "可靠性与性能",
+      "dimension": "cold start",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "没有统一基准，无法证明产品关键路径达标。",
+      "recommendedAction": "定义启动阶段和预算，预解包/懒加载/并行初始化",
+      "confidence": "high",
+      "verificationMethod": "动态基准：固定模型/仓库/硬件/网络，采集 p50/p95。"
+    },
+    {
+      "id": "156",
+      "category": "可靠性与性能",
+      "dimension": "warm start",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "没有统一基准，无法证明产品关键路径达标。",
+      "recommendedAction": "保存 warm-start benchmark 和回归阈值",
+      "confidence": "high",
+      "verificationMethod": "动态基准：固定模型/仓库/硬件/网络，采集 p50/p95。"
+    },
+    {
+      "id": "157",
+      "category": "可靠性与性能",
+      "dimension": "first-token latency",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "unknown",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "unknown",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "unknown",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "没有统一基准，无法证明产品关键路径达标。",
+      "recommendedAction": "埋点 admission→provider→first token→render",
+      "confidence": "medium",
+      "verificationMethod": "动态基准：固定模型/仓库/硬件/网络，采集 p50/p95。"
+    },
+    {
+      "id": "158",
+      "category": "可靠性与性能",
+      "dimension": "memory footprint",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "utility/process budgets + memory pressure shedding",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "159",
+      "category": "可靠性与性能",
+      "dimension": "CPU usage/process count",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "没有统一基准，无法证明产品关键路径达标。",
+      "recommendedAction": "进程角色清单、CPU sampling 和自动降级",
+      "confidence": "high",
+      "verificationMethod": "动态基准：固定模型/仓库/硬件/网络，采集 p50/p95。"
+    },
+    {
+      "id": "160",
+      "category": "可靠性与性能",
+      "dimension": "renderer responsiveness",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "event coalescing + render budget + worker offload",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "161",
+      "category": "可靠性与性能",
+      "dimension": "stream throughput",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "没有统一基准，无法证明产品关键路径达标。",
+      "recommendedAction": "本地 fast path + binary/structured transport评估",
+      "confidence": "high",
+      "verificationMethod": "动态基准：固定模型/仓库/硬件/网络，采集 p50/p95。"
+    },
+    {
+      "id": "162",
+      "category": "可靠性与性能",
+      "dimension": "large-output handling",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "全工具 output budget manifest",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "163",
+      "category": "可靠性与性能",
+      "dimension": "backpressure under slow consumer",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 slow-consumer state machine",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "164",
+      "category": "可靠性与性能",
+      "dimension": "cancellation latency",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "记录 cancel request→resource stopped latency",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "165",
+      "category": "可靠性与性能",
+      "dimension": "retry behavior",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "按 operation class 划分 safe retry/unknown outcome",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "166",
+      "category": "可靠性与性能",
+      "dimension": "crash recovery",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "端到端 crash matrix 自动化",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "167",
+      "category": "可靠性与性能",
+      "dimension": "worker/process isolation",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "主进程或单一服务故障会放大到 UI、工具和恢复链。",
+      "recommendedAction": "服务注册表 + ownership + health + shutdown protocol",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "168",
+      "category": "可靠性与性能",
+      "dimension": "queue starvation/deadlock",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "deadlock detector/fair scheduler/diagnostic dump",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "169",
+      "category": "可靠性与性能",
+      "dimension": "resource cleanup",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "资源 ledger + leak tests + OS process audit",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "170",
+      "category": "可靠性与性能",
+      "dimension": "telemetry overhead/privacy",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "unknown",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "telemetry budget、redaction、opt-in/export contract",
+      "confidence": "medium",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "171",
+      "category": "可靠性与性能",
+      "dimension": "disk growth/cache eviction",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-WORKER",
+          "C-DATA",
+          "C-PTY",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 retention/GC/size dashboard",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "172",
+      "category": "工程质量与发布",
+      "dimension": "TypeScript strictness",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "扩大 noImplicit/contract type coverage",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "173",
+      "category": "工程质量与发布",
+      "dimension": "schema validation",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "单一 schema source + generated TS/JSON schema",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "174",
+      "category": "工程质量与发布",
+      "dimension": "unit tests",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "发布测试分类和覆盖率阈值",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "175",
+      "category": "工程质量与发布",
+      "dimension": "integration tests",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 client↔engine compatibility test package",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "176",
+      "category": "工程质量与发布",
+      "dimension": "e2e tests",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "把 Codex-like task traces 变成 release gates",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "177",
+      "category": "工程质量与发布",
+      "dimension": "protocol/golden tests",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "导入官方协议样例和 canonical event golden files",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "178",
+      "category": "工程质量与发布",
+      "dimension": "fault injection",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "注入网络/进程/磁盘/DB/renderer/模型故障",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "179",
+      "category": "工程质量与发布",
+      "dimension": "benchmark coverage",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "建立 cross-repo perf harness",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "180",
+      "category": "工程质量与发布",
+      "dimension": "migration tests",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "每个 migration 提供 before/after/rollback fixture",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "181",
+      "category": "工程质量与发布",
+      "dimension": "security tests",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P0",
+      "userImpact": "会影响执行安全、任意命令边界或供应链可信度；必须先处理。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "把 sandbox service + external red-team 加 release gate",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "182",
+      "category": "工程质量与发布",
+      "dimension": "packaging/native binaries",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P0",
+      "userImpact": "会影响执行安全、任意命令边界或供应链可信度；必须先处理。",
+      "technicalRisk": "原生组件/依赖/签名/升级路径是高影响供应链面。",
+      "recommendedAction": "统一 component manifest/hash/signature/provenance",
+      "confidence": "high",
+      "verificationMethod": "动态安全验证：OS 权限、逃逸、签名、篡改、回滚。"
+    },
+    {
+      "id": "183",
+      "category": "工程质量与发布",
+      "dimension": "reproducible build",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "lock toolchains and generate SBOM/build attestations",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "184",
+      "category": "工程质量与发布",
+      "dimension": "docs coverage",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "docs check/review 与 release manifest 绑定",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "185",
+      "category": "工程质量与发布",
+      "dimension": "SDK/public API quality",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "独立 SDK versioning + compatibility policy",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "186",
+      "category": "工程质量与发布",
+      "dimension": "public API stability/changelog",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "维护 protocol changelog/deprecation/compat matrix",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "187",
+      "category": "工程质量与发布",
+      "dimension": "error taxonomy",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "生成错误目录和用户动作映射",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "188",
+      "category": "工程质量与发布",
+      "dimension": "code ownership/modularity",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "按 process/service/domain 拆模块并设 ownership",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "189",
+      "category": "工程质量与发布",
+      "dimension": "dependency/supply-chain risk",
+      "codexEvidence": {
+        "level": "unknown",
+        "refs": [
+          "C-BOOT",
+          "C-WORKER",
+          "C-LIMIT"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IPC",
+          "A-C-HTTP",
+          "A-C-RECOVERY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-OBS",
+          "A-E-DEPLOY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "原生组件/依赖/签名/升级路径是高影响供应链面。",
+      "recommendedAction": "SBOM、license/vuln scan、pin/hash/provenance",
+      "confidence": "high",
+      "verificationMethod": "动态安全验证：OS 权限、逃逸、签名、篡改、回滚。"
+    },
+    {
+      "id": "190",
+      "category": "媒体、成果与研究能力",
+      "dimension": "image generation/editing",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 media turn contract 与 provenance",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "191",
+      "category": "媒体、成果与研究能力",
+      "dimension": "audio/video generation",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "把媒体 job 纳入 durable run/artifact/usage",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "192",
+      "category": "媒体、成果与研究能力",
+      "dimension": "multimodal attachments",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 attachment manifest + model capability gating",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "193",
+      "category": "媒体、成果与研究能力",
+      "dimension": "file-change receipts/provenance",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "会影响稳定性、互操作性、恢复或大规模使用体验。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "每个 mutation 绑定 run/turn/attempt/tool proof",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "194",
+      "category": "媒体、成果与研究能力",
+      "dimension": "result assets/thumbnail streaming",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "asset service with range/resumable/cache",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "195",
+      "category": "媒体、成果与研究能力",
+      "dimension": "Office artifact preview",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "golden document renderer + isolated worker",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "196",
+      "category": "媒体、成果与研究能力",
+      "dimension": "canvas/visual workspace",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "将 canvas 作为 plugin surface/asset graph",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "197",
+      "category": "媒体、成果与研究能力",
+      "dimension": "browser screenshot/evidence",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "统一 screenshot evidence schema + privacy/redaction",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "198",
+      "category": "媒体、成果与研究能力",
+      "dimension": "deep research report workflow",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "打包 research skill/plugin，产出 evidence/report manifest",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "199",
+      "category": "媒体、成果与研究能力",
+      "dimension": "LaTeX compile/diagnostics",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "missing",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "独立 LaTeX plugin + compiler runtime/diagnostics",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "200",
+      "category": "媒体、成果与研究能力",
+      "dimension": "visualize/interactive artifacts",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "sandboxed artifact app + capability API",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    },
+    {
+      "id": "201",
+      "category": "媒体、成果与研究能力",
+      "dimension": "shared texture/surface transport",
+      "codexEvidence": {
+        "level": "observed",
+        "refs": [
+          "C-PLUGIN",
+          "C-MCPAPP",
+          "C-PROTOCOL"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "evidence": [
+          "A-C-IDE",
+          "A-C-BROWSER",
+          "A-C-SEC"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "evidence": [
+          "A-E-TOOLS",
+          "A-E-WORKSPACE",
+          "A-E-MEDIA"
+        ]
+      },
+      "endToEnd": "missing",
+      "gapSeverity": "P2",
+      "userImpact": "影响能力完整度、扩展性或可维护性，但可分阶段交付。",
+      "technicalRisk": "跨模块状态、权限和版本兼容需要长期维护。",
+      "recommendedAction": "评估 shared texture/OffscreenCanvas/VideoFrame transport",
+      "confidence": "high",
+      "verificationMethod": "静态源码 + 单元/集成/E2E/故障注入；对 Codex 互操作项增加协议回放。"
+    }
+  ],
+  "evidenceRegistry": {
+    "C-BOOT": [
+      "observed",
+      "官方报告 §3：Owl/Electron main bootstrap、协议、窗口与网络启动。"
+    ],
+    "C-IPC": [
+      "observed",
+      "官方报告 §4.1：preload/contextBridge/MessagePort。"
+    ],
+    "C-WORKER": [
+      "observed",
+      "官方报告 §4.2：app-data、Git、app-server-host utility 与 SQLite/search workers。"
+    ],
+    "C-CORE": [
+      "inferred",
+      "官方报告 §5.1/§5.4：bundled codex.exe 作为 Core/app-server；Rust 内部未完整反汇编。"
+    ],
+    "C-TRANSPORT": [
+      "observed",
+      "官方报告 §5.2：stdio 与 WebSocket/JSON-RPC。"
+    ],
+    "C-PROTOCOL": [
+      "observed",
+      "官方报告 §5.3：thread/turn/item/process/serverRequest/approval 事件集合。"
+    ],
+    "C-DATA": [
+      "observed",
+      "官方报告 §6.1：SQLite、sqlite-writer、backfill/reconcile、catalog/search。"
+    ],
+    "C-PTY": [
+      "observed",
+      "官方报告 §6.2：Git worker、node-pty/ConPTY、stdin/resize/output/exited。"
+    ],
+    "C-SANDBOX": [
+      "observed",
+      "官方报告 §7.1：command-runner、Windows sandbox service/setup、approval/sandbox policy。"
+    ],
+    "C-MCPAPP": [
+      "observed",
+      "官方报告 §7.2：隔离 frame、CSP、MessagePort、shared texture/VideoFrame。"
+    ],
+    "C-PLUGIN": [
+      "observed",
+      "官方报告 §8.2：browser、Chrome、codex-app-tools、CUA、deep-research、LaTeX、plan、visualize。"
+    ],
+    "C-NET": [
+      "observed",
+      "官方报告 §8.1/§9：CSP/host allowlist、auth、Sentry/OpenTelemetry。"
+    ],
+    "C-LIMIT": [
+      "unknown",
+      "官方报告 §12：Rust Core 内部、sandbox OS 机制、默认审批值、完整 schema/可达性未被静态证明。"
+    ],
+    "A-C-BOOT": [
+      "observed",
+      "aether-code/src/main/index.ts：BrowserWindow、trusted navigation、startup、renderer recovery。"
+    ],
+    "A-C-IPC": [
+      "observed",
+      "aether-code/src/preload/index.ts 与 src/shared/ipc.ts：具名 IPC/contextBridge。"
+    ],
+    "A-C-HOST": [
+      "observed",
+      "aether-code/src/main/engine/host.ts 与 connection.ts：embedded/remote、health、reconnect、identity fence。"
+    ],
+    "A-C-HTTP": [
+      "observed",
+      "aether-code/src/main/engine/client.ts 与 sse.ts：HTTP/JSON/SSE、认证、路径、cursor/snapshot。"
+    ],
+    "A-C-RECOVERY": [
+      "observed",
+      "aether-code/src/renderer/src/core/engine/chat-recovery*.ts、useChat.ts：恢复/取消/重试/stream reducer。"
+    ],
+    "A-C-IDE": [
+      "observed",
+      "aether-code/src/renderer/src/core/editor、features/workspace/terminal、src/main/git：IDE 宿主能力。"
+    ],
+    "A-C-BROWSER": [
+      "observed",
+      "aether-code/src/main/browser/service.ts 与 features/browser：WebContentsView、sandbox/contextIsolation、CDP。"
+    ],
+    "A-C-PLUGIN": [
+      "observed",
+      "aether-code/src/main/plugin-host.ts、plugin-ui.ts、renderer features/plugins/extensions：插件宿主与 UI。"
+    ],
+    "A-C-SEC": [
+      "observed",
+      "aether-code/src/main/ipc-security.ts、account/credential-store.ts、engine/secret-store.ts：trusted document/safeStorage/身份。"
+    ],
+    "A-C-RELEASE": [
+      "observed",
+      "aether-code/package.json scripts、scripts/prepare-engine-runtime.mjs、src/main/updates：打包/更新/验收。"
+    ],
+    "A-E-BOOT": [
+      "observed",
+      "ai-agent-engine/src/main.ts、src/api/http/server.ts：Node 启动、SQLite、Fastify、路由。"
+    ],
+    "A-E-API": [
+      "observed",
+      "ai-agent-engine/src/api/http/routes 与 docs/docs/http-routes.md：chat/workspace/tools/plugins/auth/admin 等路由。"
+    ],
+    "A-E-LOOP": [
+      "observed",
+      "ai-agent-engine/src/core/agent-loop：ReAct、tool batch、compaction、governance、loop guard。"
+    ],
+    "A-E-STREAM": [
+      "observed",
+      "ai-agent-engine/src/core/stream-pipeline 与 routes/chat.ts：StreamBus、SSE、bounded replay、snapshot_required。"
+    ],
+    "A-E-LLM": [
+      "observed",
+      "ai-agent-engine/src/core/llm-adapter 与 model-capabilities：多 provider、retry/fallback、能力路由。"
+    ],
+    "A-E-TOOLS": [
+      "observed",
+      "ai-agent-engine/src/tools/registry-factory.ts、src/tools：统一 ToolRegistry 与工具域。"
+    ],
+    "A-E-SEC": [
+      "observed",
+      "ai-agent-engine/src/security 与 docs/security-architecture.md：policy/network/audit；明确非 OS 级沙盒。"
+    ],
+    "A-E-DATA": [
+      "observed",
+      "ai-agent-engine/src/storage 与 001-046 migrations：history/root runs/session/FTS/恢复。"
+    ],
+    "A-E-AUTH": [
+      "observed",
+      "ai-agent-engine/src/auth、api/http/middleware.ts：instance token、JWT/API key、租户、RBAC。"
+    ],
+    "A-E-SUB": [
+      "observed",
+      "ai-agent-engine/src/core/subagent、tools/subagent、routes/subagent.ts：子代理与协作。"
+    ],
+    "A-E-EXT": [
+      "observed",
+      "ai-agent-engine/src/plugins、tools/mcp、skills：插件/MCP/Skills 运行时。"
+    ],
+    "A-E-AUTO": [
+      "observed",
+      "ai-agent-engine/src/scheduler、storage/cron、routes/cron.ts/flows：Cron/task/Flow。"
+    ],
+    "A-E-WORKSPACE": [
+      "observed",
+      "ai-agent-engine/src/workspace 与 workspace/Git/terminal routes：工作区/工具宿主。"
+    ],
+    "A-E-OBS": [
+      "observed",
+      "ai-agent-engine/src/observability、routes/metrics.ts、runtime：日志/指标/诊断。"
+    ],
+    "A-E-DEPLOY": [
+      "observed",
+      "ai-agent-engine/package.json、Dockerfile、deploy、runtime：部署/CLI/SDK/runtime profile。"
+    ],
+    "A-E-MEDIA": [
+      "observed",
+      "ai-agent-engine/src/core/image-generation、media-generation、tools/office/workbench、storage/results：媒体/Office/结果资产。"
+    ]
+  }
+}

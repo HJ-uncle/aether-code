@@ -148,6 +148,7 @@ const server = createServer((request, response) => { void (async () => {
       loadedTurnIds: selected.map(row => row.id), revision: `${id}-${rows.length}-${run?.version ?? 0}`,
       mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' })); return
   }
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') { response.end(envelope({ leaseRequired: false })); return }
   if (path === '/api/v1/utility/chat' && request.method === 'POST') { response.end(envelope({ text: '[]' })); return }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
@@ -442,7 +443,7 @@ test.describe.serial('会话累计执行用时', () => {
     await page.clock.setFixedTime(now + 10_000)
     await expect(time()).toHaveText('45秒')
     finishLive()
-    await expect(work().locator('.work-task-heading__actions')).toContainText('已完成')
+    await expect(work().getByRole('button', { name: '发送', exact: true })).toBeVisible()
     await expect(time()).toHaveText('45秒')
     await page.clock.setFixedTime(now + 4 * 3600_000)
     await meter().locator('button').click()

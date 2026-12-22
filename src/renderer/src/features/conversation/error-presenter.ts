@@ -51,6 +51,23 @@ function modelResponseIssue(raw: string, state: Record<string, unknown> | undefi
   return undefined
 }
 
+function responsesGatewayReason(text: string): string | undefined {
+  const match = /^Responses gateway failed(?:\s*\(([^)]+)\))?(?::\s*([\s\S]*)|\.?)?$/i.exec(text.trim())
+  if (!match) return undefined
+  const code = match[1]?.trim().toLowerCase() ?? ''
+  const message = match[2]?.trim() ?? ''
+  if (code === 'rate_limit_exceeded') return '模型服务达到用量或速率限制，请稍后重试。'
+  if (code === 'gateway_timeout') return '模型网关请求超时，本次执行未完成。请稍后重试。'
+  if (code === 'upstream_error' || code === 'upstream_stream_error' || code === 'bad_gateway'
+    || /\b(?:upstream[_ ](?:stream[_ ])?error|upstream request failed)\b/i.test(message)) {
+    return '模型服务上游请求失败，本次执行未完成。请稍后重试或切换其他模型。'
+  }
+  if (code === 'service_unavailable' || code === 'overloaded_error' || code === 'server_error' || code === 'internal_error') {
+    return '模型服务暂时异常，本次执行未完成。请稍后重试或切换其他模型。'
+  }
+  return '模型网关返回错误，本次执行未完成。请查看诊断详情或稍后重试。'
+}
+
 function knownReason(raw: string, state: Record<string, unknown> | undefined, original?: string): string | undefined {
   // Structured terminal state is authoritative.  Do not let a successful
   // result that quotes an old error code become a new error card.
@@ -62,6 +79,13 @@ function knownReason(raw: string, state: Record<string, unknown> | undefined, or
       || textField(state?.stopReason)?.toLowerCase() === 'repeated_failure'
       || !state && raw === 'Tool failure or repetition limit exceeded')) {
     return '工具连续失败或重复调用，任务已停止。请补充新的处理方式后继续，避免重复执行。'
+  }
+  const isProviderFailure = !state || ((status === 'failed' || status === 'interrupted')
+    && (!state.stopReason || state.stopReason === 'provider_error')
+    && (!state.errorCode || state.errorCode === 'PROVIDER_ERROR'))
+  if (isProviderFailure) {
+    const gateway = responsesGatewayReason(original || raw)
+    if (gateway) return gateway
   }
   if (haystack.includes('engine_restarted') || haystack.includes('engine restarted')) return '引擎已重启，这次任务未能继续。'
   if (haystack.includes('empty_output') || haystack.includes('no final answer')) return '模型没有返回最终回答。请重试；若持续发生，请检查模型服务配置。'
@@ -82,9 +106,7 @@ function knownReason(raw: string, state: Record<string, unknown> | undefined, or
       return '当前模型服务容量不足，请稍后重试或切换其他模型。'
     }
   }
-  if ((!state || (status === 'failed' && (!state.stopReason || state.stopReason === 'provider_error') &&
-    (!state.errorCode || state.errorCode === 'PROVIDER_ERROR'))) &&
-    /\bazureai_error_chunk\s+code\s*:\s*server_error\b/i.test(original || raw)) {
+  if (isProviderFailure && /\bazureai_error_chunk\s+code\s*:\s*server_error\b/i.test(original || raw)) {
     return '模型服务暂时出错，本次执行未完成。请先核对已有结果，稍后继续。'
   }
   // HTTP/SSE envelopes are provider diagnostics, not a user-facing answer.
@@ -165,7 +187,11 @@ export function presentSessionError(rawValue: string, context?: SessionErrorCont
         : raw.includes('连接已结束') ? '任务连接已结束' : '任务执行出现问题'
   const summary = reason ?? explicit ?? (status === 'interrupted'
     ? '任务在执行过程中被中断。请查看诊断详情并重新发起任务。'
-    : status === 'cancelled' ? '任务已停止，未继续执行。' : '暂时无法提取错误原因，请查看诊断详情。')
+    : status === 'cancelled'
+      ? '任务已停止，未继续执行。'
+      : status === 'failed' && (code === 'PROVIDER_ERROR' || stopReason === 'provider_error')
+        ? '模型服务请求失败，本次执行未完成。请查看诊断详情或稍后重试。'
+        : '暂时无法提取错误原因，请查看诊断详情。')
   const diagnostic = refusal ? ['DataInspectionFailed', refusal.id ? `请求 ID：${refusal.id}` : ''].filter(Boolean).join('\n') : original && original.trim() !== raw ? `${raw}\n\n运行原始错误：\n${original}` : raw
   const capped = diagnostic.length > MAX_DETAIL_LENGTH
     ? `${diagnostic.slice(0, MAX_DETAIL_LENGTH)}\n\n…诊断信息过长，已折叠其余 ${diagnostic.length - MAX_DETAIL_LENGTH} 个字符。` : diagnostic

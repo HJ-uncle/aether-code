@@ -430,6 +430,41 @@ test('a 500 SSE failure has a concise summary while its diagnostic retains the o
   expect(owned.detail).toContain('运行 ID：failed-run')
 })
 
+test('Responses gateway and generic provider failures surface clear Chinese summaries without misclassifying non-failure states', () => {
+  const raw = 'Responses gateway failed (upstream_error): Upstream request failed'
+  const upstreamSummary = '模型服务上游请求失败，本次执行未完成。请稍后重试或切换其他模型。'
+  const presented = presentSessionError(raw, {
+    status: 'failed',
+    runId: '1e1f88d4-374a-4dd7-b852-43fa5c52fda3',
+    stopReason: 'provider_error',
+    error: { code: 'PROVIDER_ERROR', message: raw },
+  })
+  expect(presented).toMatchObject({
+    title: '任务执行失败',
+    summary: upstreamSummary,
+    retryable: true,
+    status: 'failed',
+    code: 'PROVIDER_ERROR',
+  })
+  expect(presented.detail).toContain(raw)
+
+  expect(presentSessionError('Responses gateway failed (gateway_timeout): timed out').summary).toBe('模型网关请求超时，本次执行未完成。请稍后重试。')
+  expect(presentSessionError('Responses gateway failed (rate_limit_exceeded): too many requests').summary).toBe('模型服务达到用量或速率限制，请稍后重试。')
+  expect(presentSessionError('Responses gateway failed (invalid_request_error): bad param').summary).toBe('模型网关返回错误，本次执行未完成。请查看诊断详情或稍后重试。')
+  expect(presentSessionError('unparsed English provider error', {
+    status: 'failed',
+    runId: 'provider-fallback',
+    stopReason: 'provider_error',
+    error: { code: 'PROVIDER_ERROR', message: 'unparsed English provider error' },
+  }).summary).toBe('模型服务请求失败，本次执行未完成。请查看诊断详情或稍后重试。')
+
+  // Quoted prose or non-failure states must not be reclassified as gateway failures.
+  expect(presentSessionError(`日志引用：${raw}`).summary).not.toBe(upstreamSummary)
+  for (const status of ['succeeded', 'waiting'] as const) {
+    expect(presentSessionError(raw, { status, runId: `run-${status}` }).summary).not.toBe(upstreamSummary)
+  }
+})
+
 test('a known structured failure reason takes precedence over an accompanying 500 SSE envelope', () => {
   for (const [code, summary] of [
     ['ENGINE_RESTARTED', '引擎已重启，这次任务未能继续。'],

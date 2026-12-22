@@ -86,7 +86,9 @@ const EMPTY_MENU_ITEMS: ContextMenuItem[] = []
 export function ApplicationView({ renderSettings }: {
   renderSettings: (controller: ReturnType<typeof useSessionController>) => JSX.Element
 }): JSX.Element {
-  const controller = useSessionController()
+  const onTaskCreatedRef = useRef<(() => void) | null>(null)
+  const onTaskCreated = useCallback((): void => { onTaskCreatedRef.current?.() }, [])
+  const controller = useSessionController({ onTaskCreated })
   const browser = useBrowserState('work')
   const browserSource = getEngineSource()
   useCodeGraphActivation(browserSource, controller.ready ? controller.workspacePath : null, controller.activeTask?.id)
@@ -181,6 +183,13 @@ export function ApplicationView({ renderSettings }: {
     if (patch.tab) selectWorkspaceTab(patch.tab)
     setView(previous => ({ ...previous, ...patch }))
   }, [selectWorkspaceTab])
+  onTaskCreatedRef.current = (): void => {
+    // New sessions start focused on the conversation instead of inheriting a
+    // previously opened workspace drawer from another task.
+    setView(previous => (previous.page === 'home' && previous.pane === 'conversation' && !previous.workspace
+      ? previous
+      : { ...previous, page: 'home', pane: 'conversation', workspace: false }))
+  }
   const extensionContext = useMemo(() => ({ sessionId: task?.id, workspacePath: task?.workspacePath, engineReady: controller.ready }), [task?.id, task?.workspacePath, controller.ready])
   const extensions = useExtensionContributions(extensionContext)
   const previousExtensionContext = useRef<typeof extensionContext | null>(null)
@@ -1315,7 +1324,7 @@ export function ApplicationView({ renderSettings }: {
                       total={controller.sessionUsage.total} rounds={controller.sessionUsage.rounds} summary={controller.sessionUsage.summary}
                       messages={controller.messages} /> : null}
                     {controller.usageSyncNotice ? <span className="work-usage-notice" role="status" title={controller.usageSyncNotice}>统计待同步</span> : null}
-                    {task.status === 'running' && controller.ready ? null : <TaskStatus task={task} ready={controller.ready} />}
+                    {task.status === 'done' || (task.status === 'running' && controller.ready) ? null : <TaskStatus task={task} ready={controller.ready} />}
                     {!conversationActive ? <SessionRootStop key={task.id} controller={controller} /> : null}
                     <ResourceTabs
                       key={`${browserSource}:${task.id}`}

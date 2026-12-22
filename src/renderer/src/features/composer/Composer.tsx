@@ -986,6 +986,7 @@ function ComposerView({
                 active={true}
                 scopeKey={controller.mediaScopeKey}
                 ariaLabel="使用的模型"
+                continuing={canContinue}
                 value={queueIntent ? controller.nextQueueModelId : controller.pickerModelId}
                 defaultModelId={controller.defaultModelId}
                 onChange={queueIntent ? controller.setNextQueueModel : controller.setModel}

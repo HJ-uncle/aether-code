@@ -37,6 +37,7 @@ export interface ModelPickerProps {
   scopeKey?: string
   /** Only a model confirmed by the request controller belongs here, never models[0]. */
   defaultModelId?: string
+  continuing?: boolean
 }
 
 /** Both modes use the same quiet Select, with management actions inside its menu. */
@@ -48,7 +49,8 @@ export function ModelPicker({
   ariaLabel = '选择模型',
   active = true,
   scopeKey = '',
-  defaultModelId
+  defaultModelId,
+  continuing = false
 }: ModelPickerProps): JSX.Element {
   const { models, loading, error, loaded, refresh } = useModels()
   const source = useSyncExternalStore(subscribeEngineSource, getEngineSource)
@@ -85,8 +87,10 @@ export function ModelPicker({
   const isImageMainModel = Boolean(displayedModel && isImageModel(displayedModel))
   const isDirectMediaMainModel = directMediaAvailable === true && Boolean(displayedModel && directMediaSlotOf(displayedModel))
   const { options, selectableCount, needsRepairCount, directMediaCandidateCount } = useMemo(() => {
-    const selectable = models.filter(model => isSelectableModel(model) &&
-      (modelKindOf(model) === 'chat' || modelKindOf(model) === 'image' ||
+    const selectable = models.filter(model => isSelectableModel(model) && (continuing
+      ? modelKindOf(model) === 'chat' && model.isEnabled !== false &&
+        (model.resolvedCapabilities?.toolCalling ?? model.capabilities?.toolCalling) !== false
+      : modelKindOf(model) === 'chat' || modelKindOf(model) === 'image' ||
         directMediaAvailable === true && model.isEnabled !== false && directMediaSlotOf(model) !== null))
     const groups = groupModelsByKind(selectable)
     const primaryOptions: SelectOption[] = groups.flatMap(group => group.models.map(model => {
@@ -115,7 +119,7 @@ export function ModelPicker({
       needsRepairCount: unavailableCount,
       directMediaCandidateCount: models.filter(model => isSelectableModel(model) && directMediaSlotOf(model) !== null).length
     }
-  }, [models, directMediaAvailable])
+  }, [models, directMediaAvailable, continuing])
 
   const handleOpen = useCallback(
     (open: boolean): void => {

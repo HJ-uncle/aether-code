@@ -450,7 +450,13 @@ function discardRetiredTurnOutputCache(): void {
 /** Work owns its session IDs and drafts. Its transport selects the general
  * profile so task automation, Agent management, memory, MCP and skills are
  * available without widening Code's programming-only registry. */
-export function useSessionController() {
+export interface SessionControllerOptions {
+  onTaskCreated?: (id: string) => void
+}
+
+export function useSessionController(options?: SessionControllerOptions) {
+  const onTaskCreatedRef = useRef(options?.onTaskCreated)
+  onTaskCreatedRef.current = options?.onTaskCreated
   const { settings, ready: engineReady } = useApp()
   useEffect(discardRetiredTurnOutputCache, [])
   const source = getEngineStorageKey()
@@ -1834,6 +1840,7 @@ export function useSessionController() {
         ...(fromHome ? { homeDraft: '', homeAttachments: [], homeSources: [], homeSessionId: null, homeAgentId: '', homeMentions: [],
           homeResources: { skills: [], mcpServers: [], knowledgeBases: [], toolkits: [] }, homeMediaTurnDraft: undefined, homeImageModelChoice: undefined, homeDirectMediaChoice: undefined } : {})
       }))
+      onTaskCreatedRef.current?.(id)
       return id
     },
     [source, epoch, selectedView, settings.lastModelId, settings.videoDelegates, settings.audioTtsDelegates, settings.audioMusicDelegates, canonicalModelId, updateMediaSelections]

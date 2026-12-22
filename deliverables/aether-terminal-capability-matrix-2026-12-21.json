@@ -1,0 +1,4048 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-21",
+  "scope": {
+    "client": "D:\\dev\\aether-code",
+    "engine": "D:\\dev\\ai-agent-engine",
+    "baseline": "OpenAI.Codex_26.1215.5372.0",
+    "note": "Terminal-only deep comparison; interactive PTY and Agent command jobs are separate paths"
+  },
+  "summary": {
+    "rowCount": 120,
+    "categories": 12,
+    "severity": [
+      {
+        "name": "P0",
+        "count": 6
+      },
+      {
+        "name": "P1",
+        "count": 16
+      },
+      {
+        "name": "P2",
+        "count": 98
+      }
+    ],
+    "verification": [
+      "Engine terminal tests: 49 passed, 1 skipped",
+      "Aether typecheck:node PASS",
+      "Aether typecheck:web PASS",
+      "Engine typecheck PASS"
+    ]
+  },
+  "rows": [
+    {
+      "id": "T-001",
+      "category": "产品语义与边界",
+      "dimension": "用户宿主终端与 Agent 命令的职责分离",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "安全边界容易被误解",
+      "technicalRisk": "UserHost 与 Agent execution 语义混淆",
+      "recommendedAction": "显式拆成 UserTerminal、WorkspaceView、AgentCommandJob、IsolatedExec",
+      "confidence": "high",
+      "verificationMethod": "调用图审阅 + UI/协议检查"
+    },
+    {
+      "id": "T-002",
+      "category": "产品语义与边界",
+      "dimension": "本地终端安全等级标识",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "用户难以区分宿主 shell 与受限终端",
+      "technicalRisk": "误用高权限 terminal",
+      "recommendedAction": "显示 UserHost/WorkspaceView/IsolatedExec badge",
+      "confidence": "high",
+      "verificationMethod": "UI inspection"
+    },
+    {
+      "id": "T-003",
+      "category": "产品语义与边界",
+      "dimension": "远程终端安全等级标识",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-004",
+      "category": "产品语义与边界",
+      "dimension": "restricted-files 是否被误解为完整 shell",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "用户会把受限文件视图当成可执行 shell",
+      "technicalRisk": "功能失败和安全预期不匹配",
+      "recommendedAction": "名称、capabilities、empty-state 明确标识",
+      "confidence": "high",
+      "verificationMethod": "UX review + capability command"
+    },
+    {
+      "id": "T-005",
+      "category": "产品语义与边界",
+      "dimension": "交互 PTY 与 command job 的对象模型",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-006",
+      "category": "产品语义与边界",
+      "dimension": "终端是否允许外部进程",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-007",
+      "category": "产品语义与边界",
+      "dimension": "命令是否必须经过 admission",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-008",
+      "category": "产品语义与边界",
+      "dimension": "高风险命令是否强制隔离",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P0",
+      "userImpact": "模型可能触及宿主高权限执行路径",
+      "technicalRisk": "缺少统一强制 runner/sandbox",
+      "recommendedAction": "Windows 增加独立 command runner 和 OS sandbox service",
+      "confidence": "high",
+      "verificationMethod": "威胁建模 + 逃逸测试"
+    },
+    {
+      "id": "T-009",
+      "category": "产品语义与边界",
+      "dimension": "终端输出是否属于模型上下文",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-010",
+      "category": "产品语义与边界",
+      "dimension": "终端 cleanup 是否属于用户可见状态",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-011",
+      "category": "进程架构与宿主",
+      "dimension": "PTY 所在进程",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "主宿主崩溃会中断终端",
+      "technicalRisk": "崩溃域过大",
+      "recommendedAction": "terminal utility process 化",
+      "confidence": "high",
+      "verificationMethod": "进程树审阅 + crash test"
+    },
+    {
+      "id": "T-012",
+      "category": "进程架构与宿主",
+      "dimension": "Renderer 崩溃影响范围",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-013",
+      "category": "进程架构与宿主",
+      "dimension": "Electron main 崩溃影响范围",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-014",
+      "category": "进程架构与宿主",
+      "dimension": "Engine 崩溃影响范围",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-015",
+      "category": "进程架构与宿主",
+      "dimension": "独立 terminal utility process",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-016",
+      "category": "进程架构与宿主",
+      "dimension": "独立 command runner",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "partial",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P0",
+      "userImpact": "高风险进程与主宿主共享边界",
+      "technicalRisk": "主进程或 Engine 被攻破后影响面大",
+      "recommendedAction": "拆出签名 command-runner-host",
+      "confidence": "high",
+      "verificationMethod": "进程树/IPC 架构验证"
+    },
+    {
+      "id": "T-017",
+      "category": "进程架构与宿主",
+      "dimension": "独立 sandbox service",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "missing",
+      "gapSeverity": "P0",
+      "userImpact": "Windows 上缺少已证实的 OS 级隔离",
+      "technicalRisk": "应用层 policy 不能替代 token/job/ACL 边界",
+      "recommendedAction": "实现等价 Windows sandbox service",
+      "confidence": "high",
+      "verificationMethod": "Windows token/job/AppContainer 动态验证"
+    },
+    {
+      "id": "T-018",
+      "category": "进程架构与宿主",
+      "dimension": "Git/search/document 与 terminal 是否隔离",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-019",
+      "category": "进程架构与宿主",
+      "dimension": "进程版本兼容",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-020",
+      "category": "进程架构与宿主",
+      "dimension": "原生模块完整性",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P0",
+      "userImpact": "ConPTY 行为和供应链一致性不一致",
+      "technicalRisk": "客户端未复用 Engine 的 node-pty patch receipt",
+      "recommendedAction": "统一 patch、hash、manifest、签名 gate",
+      "confidence": "high",
+      "verificationMethod": "安装包 hash + startup verification"
+    },
+    {
+      "id": "T-021",
+      "category": "PTY 创建与 Shell",
+      "dimension": "Windows shell 选择",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-022",
+      "category": "PTY 创建与 Shell",
+      "dimension": "POSIX shell 选择",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-023",
+      "category": "PTY 创建与 Shell",
+      "dimension": "PowerShell profile 处理",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "提升 Windows 首次命令可用性",
+      "technicalRisk": "临时 profile cleanup",
+      "recommendedAction": "保留并补 cleanup fault test",
+      "confidence": "high",
+      "verificationMethod": "只读 profile 动态测试"
+    },
+    {
+      "id": "T-024",
+      "category": "PTY 创建与 Shell",
+      "dimension": "环境变量继承",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "本地终端可能暴露凭据；远端要避免 secrets",
+      "technicalRisk": "不同 execution class 的 env policy 不一致",
+      "recommendedAction": "按安全等级显式构造 env allowlist",
+      "confidence": "high",
+      "verificationMethod": "env diff + secret fixture"
+    },
+    {
+      "id": "T-025",
+      "category": "PTY 创建与 Shell",
+      "dimension": "PATH/toolchain 注入",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-026",
+      "category": "PTY 创建与 Shell",
+      "dimension": "cwd 默认策略",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-027",
+      "category": "PTY 创建与 Shell",
+      "dimension": "cwd 是否校验为目录",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-028",
+      "category": "PTY 创建与 Shell",
+      "dimension": "终端尺寸创建校验",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-029",
+      "category": "PTY 创建与 Shell",
+      "dimension": "shell 参数固定性",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-030",
+      "category": "PTY 创建与 Shell",
+      "dimension": "ConPTY/node-pty 版本与 patch",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-PTY"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-031",
+      "category": "输入输出与终端行为",
+      "dimension": "stdin 写入",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-032",
+      "category": "输入输出与终端行为",
+      "dimension": "stdout/stderr 语义",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-033",
+      "category": "输入输出与终端行为",
+      "dimension": "ANSI/VT 控制序列",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-034",
+      "category": "输入输出与终端行为",
+      "dimension": "Ctrl+C/信号",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-035",
+      "category": "输入输出与终端行为",
+      "dimension": "Ctrl+D/EOF",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-036",
+      "category": "输入输出与终端行为",
+      "dimension": "PTY resize",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-037",
+      "category": "输入输出与终端行为",
+      "dimension": "退出码与 signal",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-038",
+      "category": "输入输出与终端行为",
+      "dimension": "输出编码",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-039",
+      "category": "输入输出与终端行为",
+      "dimension": "长输出处理",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-040",
+      "category": "输入输出与终端行为",
+      "dimension": "二进制输出处理",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-041",
+      "category": "协议与传输",
+      "dimension": "IPC 具名 API",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-042",
+      "category": "协议与传输",
+      "dimension": "REST create/delete",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-043",
+      "category": "协议与传输",
+      "dimension": "WebSocket attach",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "远程终端可用且支持断线后恢复连接",
+      "technicalRisk": "无 attach token/无 replay",
+      "recommendedAction": "增加 resume token + lastSeq",
+      "confidence": "high",
+      "verificationMethod": "断网/重连 E2E"
+    },
+    {
+      "id": "T-044",
+      "category": "协议与传输",
+      "dimension": "消息 schema version",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "missing",
+      "gapSeverity": "P1",
+      "userImpact": "客户端升级与 Engine 升级可能出现隐性不兼容",
+      "technicalRisk": "JSON type contract 无版本",
+      "recommendedAction": "增加 protocolVersion 与 capability handshake",
+      "confidence": "high",
+      "verificationMethod": "跨版本 contract test"
+    },
+    {
+      "id": "T-045",
+      "category": "协议与传输",
+      "dimension": "request id/correlation",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-046",
+      "category": "协议与传输",
+      "dimension": "terminal capability negotiation",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-047",
+      "category": "协议与传输",
+      "dimension": "输入确认 ack",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-048",
+      "category": "协议与传输",
+      "dimension": "输出 sequence",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "missing",
+      "gapSeverity": "P1",
+      "userImpact": "断线期间输出无法确认是否丢失",
+      "technicalRisk": "无法 replay/deduplicate",
+      "recommendedAction": "每个 output event 分配 seq",
+      "confidence": "high",
+      "verificationMethod": "掉线注入 + replay test"
+    },
+    {
+      "id": "T-049",
+      "category": "协议与传输",
+      "dimension": "结构化错误码",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-050",
+      "category": "协议与传输",
+      "dimension": "幂等 close/kill",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-051",
+      "category": "流控与背压",
+      "dimension": "客户端 renderer 背压",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-052",
+      "category": "流控与背压",
+      "dimension": "主进程到 renderer 背压",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-053",
+      "category": "流控与背压",
+      "dimension": "WebSocket bufferedAmount 保护",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-054",
+      "category": "流控与背压",
+      "dimension": "输入 frame 大小限制",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-055",
+      "category": "流控与背压",
+      "dimension": "pending command 数量限制",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-056",
+      "category": "流控与背压",
+      "dimension": "pending bytes 限制",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-057",
+      "category": "流控与背压",
+      "dimension": "输出 ring buffer",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "高吞吐/断线时输出丢失",
+      "technicalRisk": "WS close 直接丢 buffered output",
+      "recommendedAction": "bounded ring + snapshot_required",
+      "confidence": "high",
+      "verificationMethod": "slow consumer stress"
+    },
+    {
+      "id": "T-058",
+      "category": "流控与背压",
+      "dimension": "慢消费者策略",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-059",
+      "category": "流控与背压",
+      "dimension": "流量配额",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-060",
+      "category": "流控与背压",
+      "dimension": "流控观测指标",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-WS"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-061",
+      "category": "工作区与路径安全",
+      "dimension": "workspace root 绑定",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-062",
+      "category": "工作区与路径安全",
+      "dimension": "cwd lexical containment",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P0",
+      "userImpact": "本地 IPC 可传任意 cwd；远程受限",
+      "technicalRisk": "renderer compromise 后主进程访问面扩大",
+      "recommendedAction": "本地 IPC 也做 cwd schema/ownership policy，或明确 UserHost 语义",
+      "confidence": "high",
+      "verificationMethod": "IPC fuzz + path boundary test"
+    },
+    {
+      "id": "T-063",
+      "category": "工作区与路径安全",
+      "dimension": "cwd canonical containment",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "符号链接/联接点可能改变路径含义",
+      "technicalRisk": "local path policy 与 Engine 不一致",
+      "recommendedAction": "统一 canonical path helper",
+      "confidence": "high",
+      "verificationMethod": "junction/symlink fixture"
+    },
+    {
+      "id": "T-064",
+      "category": "工作区与路径安全",
+      "dimension": "symlink/junction 防护",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-065",
+      "category": "工作区与路径安全",
+      "dimension": "hardlink 防护",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-066",
+      "category": "工作区与路径安全",
+      "dimension": "Windows device path",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-067",
+      "category": "工作区与路径安全",
+      "dimension": "ADS/namespace path",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-068",
+      "category": "工作区与路径安全",
+      "dimension": "根目录删除保护",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-069",
+      "category": "工作区与路径安全",
+      "dimension": "workspace switch race",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-070",
+      "category": "工作区与路径安全",
+      "dimension": "scratch directory 绑定",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-SHELL"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-071",
+      "category": "身份与授权",
+      "dimension": "tenant ownership",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-072",
+      "category": "身份与授权",
+      "dimension": "user ownership",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-073",
+      "category": "身份与授权",
+      "dimension": "session ownership",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-074",
+      "category": "身份与授权",
+      "dimension": "workspace binding epoch",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-075",
+      "category": "身份与授权",
+      "dimension": "create 时授权",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-076",
+      "category": "身份与授权",
+      "dimension": "attach 时授权",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-077",
+      "category": "身份与授权",
+      "dimension": "write/resize 时授权",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-078",
+      "category": "身份与授权",
+      "dimension": "kill/delete 时授权",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-079",
+      "category": "身份与授权",
+      "dimension": "账户 token 复核",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-080",
+      "category": "身份与授权",
+      "dimension": "旧 endpoint 凭据隔离",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-AUTH"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-081",
+      "category": "生命周期与恢复",
+      "dimension": "并发 create 去重",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-082",
+      "category": "生命周期与恢复",
+      "dimension": "create 取消",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-083",
+      "category": "生命周期与恢复",
+      "dimension": "应用退出 killAll",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-084",
+      "category": "生命周期与恢复",
+      "dimension": "natural exit cleanup",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-085",
+      "category": "生命周期与恢复",
+      "dimension": "explicit kill cleanup",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-086",
+      "category": "生命周期与恢复",
+      "dimension": "cleanup timeout",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-087",
+      "category": "生命周期与恢复",
+      "dimension": "cleanup failure 保留",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "清理失败时终端可能从 UI 消失或残留",
+      "technicalRisk": "remote delete/PTY cleanup hidden state",
+      "recommendedAction": "cleanup receipt + retry manager",
+      "confidence": "high",
+      "verificationMethod": "cleanup failure injection"
+    },
+    {
+      "id": "T-088",
+      "category": "生命周期与恢复",
+      "dimension": "重复 exit 去重",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-089",
+      "category": "生命周期与恢复",
+      "dimension": "网络断线重连",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-090",
+      "category": "生命周期与恢复",
+      "dimension": "Engine restart recovery",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "aetherEngine": {
+        "status": "missing",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-LIFE"
+        ]
+      },
+      "endToEnd": "missing",
+      "gapSeverity": "P1",
+      "userImpact": "引擎重启后交互终端不可恢复",
+      "technicalRisk": "PTY 仅内存状态",
+      "recommendedAction": "terminal catalog + explicit interrupted state + optional reattach",
+      "confidence": "high",
+      "verificationMethod": "kill/restart/reconnect E2E"
+    },
+    {
+      "id": "T-091",
+      "category": "Agent Command Jobs",
+      "dimension": "command policy admission",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-092",
+      "category": "Agent Command Jobs",
+      "dimension": "shell=false argv launch",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-093",
+      "category": "Agent Command Jobs",
+      "dimension": "Windows cmd quoting",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-094",
+      "category": "Agent Command Jobs",
+      "dimension": "Linux process group",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-095",
+      "category": "Agent Command Jobs",
+      "dimension": "Windows process tree kill",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "用户停止服务时可能残留子进程",
+      "technicalRisk": "本地 PTY 仅调用 pty.kill",
+      "recommendedAction": "本地 terminal host 复用 process tree/ConPTY cleanup",
+      "confidence": "high",
+      "verificationMethod": "spawn child tree + taskkill test"
+    },
+    {
+      "id": "T-096",
+      "category": "Agent Command Jobs",
+      "dimension": "PID reuse 防护",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "极端情况下可能误杀新进程",
+      "technicalRisk": "本地 PTY 未有同级身份验证",
+      "recommendedAction": "引入 process identity/creation time guard",
+      "confidence": "high",
+      "verificationMethod": "PID reuse simulation"
+    },
+    {
+      "id": "T-097",
+      "category": "Agent Command Jobs",
+      "dimension": "timeout/cancel status",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-098",
+      "category": "Agent Command Jobs",
+      "dimension": "SQLite durable snapshot",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "not-applicable",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P1",
+      "userImpact": "Agent 命令状态可查询和恢复语义清晰",
+      "technicalRisk": "与 interactive PTY 语义分裂",
+      "recommendedAction": "复用 command job durable model 设计 PTY journal",
+      "confidence": "high",
+      "verificationMethod": "SQLite recovery tests"
+    },
+    {
+      "id": "T-099",
+      "category": "Agent Command Jobs",
+      "dimension": "output cursor/offset",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P1",
+      "userImpact": "Agent 输出可分页，PTY 输出不可补发",
+      "technicalRisk": "两套 output API",
+      "recommendedAction": "统一 output reader contract",
+      "confidence": "high",
+      "verificationMethod": "cursor pagination tests"
+    },
+    {
+      "id": "T-100",
+      "category": "Agent Command Jobs",
+      "dimension": "Engine restart interrupted 状态",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-CMD"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-101",
+      "category": "UI/UX 与可见性",
+      "dimension": "xterm scrollback",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-102",
+      "category": "UI/UX 与可见性",
+      "dimension": "多标签会话",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-103",
+      "category": "UI/UX 与可见性",
+      "dimension": "后台输出继续接收",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-104",
+      "category": "UI/UX 与可见性",
+      "dimension": "视图切换 DOM 保持",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-105",
+      "category": "UI/UX 与可见性",
+      "dimension": "copy selection",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-106",
+      "category": "UI/UX 与可见性",
+      "dimension": "copy all output",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-107",
+      "category": "UI/UX 与可见性",
+      "dimension": "paste handling",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-108",
+      "category": "UI/UX 与可见性",
+      "dimension": "fit/resize UI",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-109",
+      "category": "UI/UX 与可见性",
+      "dimension": "断开/退出状态",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-110",
+      "category": "UI/UX 与可见性",
+      "dimension": "输出加入会话或成果",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "near-parity",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "aetherEngine": {
+        "status": "not-applicable",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "C-UI"
+        ]
+      },
+      "endToEnd": "near-parity",
+      "gapSeverity": "P2",
+      "userImpact": "终端结果可以回到 Agent 会话",
+      "technicalRisk": "大输出复制/附件成本",
+      "recommendedAction": "保留 bounded extraction 和 provenance",
+      "confidence": "high",
+      "verificationMethod": "UI/E2E"
+    },
+    {
+      "id": "T-111",
+      "category": "性能、测试与发布",
+      "dimension": "首屏终端启动延迟",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-112",
+      "category": "性能、测试与发布",
+      "dimension": "PTY first output latency",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-113",
+      "category": "性能、测试与发布",
+      "dimension": "高吞吐输出",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-114",
+      "category": "性能、测试与发布",
+      "dimension": "大文件/大目录扫描",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-115",
+      "category": "性能、测试与发布",
+      "dimension": "CPU/memory quota",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-116",
+      "category": "性能、测试与发布",
+      "dimension": "磁盘输出 retention",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-117",
+      "category": "性能、测试与发布",
+      "dimension": "terminal unit tests",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-118",
+      "category": "性能、测试与发布",
+      "dimension": "boundary/security tests",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "missing",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P0",
+      "userImpact": "客户端 IPC/本地 PTY 边界缺少同等级安全证明",
+      "technicalRisk": "路径、输入、cleanup 和 native integrity 未统一覆盖",
+      "recommendedAction": "建立 terminal security regression suite",
+      "confidence": "high",
+      "verificationMethod": "fuzz + path/cleanup fixtures"
+    },
+    {
+      "id": "T-119",
+      "category": "性能、测试与发布",
+      "dimension": "fault injection",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    },
+    {
+      "id": "T-120",
+      "category": "性能、测试与发布",
+      "dimension": "native binary/SBOM/signing",
+      "codexEvidence": {
+        "summary": "Observed in static Codex bundle/report; exact Rust runtime behavior may be unknown",
+        "refs": [
+          "CODEX-TERM",
+          "CODEX-RUNNER"
+        ]
+      },
+      "aetherClient": {
+        "status": "partial",
+        "summary": "见客户端源码路径和终端 IPC/xterm 实现",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "aetherEngine": {
+        "status": "near-parity",
+        "summary": "见 Engine terminal route、TerminalManager、runtime 或 command jobs",
+        "refs": [
+          "E-TEST"
+        ]
+      },
+      "endToEnd": "partial",
+      "gapSeverity": "P2",
+      "userImpact": "影响特定终端工作流或长期稳定性",
+      "technicalRisk": "需要动态验证",
+      "recommendedAction": "纳入 terminal runtime backlog",
+      "confidence": "medium",
+      "verificationMethod": "源码审阅 + 定向测试"
+    }
+  ],
+  "evidenceRegistry": {
+    "CODEX-TERM": {
+      "source": "codex-client-26.1215.5372.0-report.md",
+      "claim": "node-pty/conpty/process resizePty/writeStdin/outputDelta",
+      "confidence": "observed-static"
+    },
+    "CODEX-RUNNER": {
+      "source": "codex-client-26.1215.5372.0-report.md",
+      "claim": "codex-command-runner.exe and Windows sandbox helper resources",
+      "confidence": "observed-static"
+    },
+    "C-PTY": {
+      "source": "D:\\dev\\aether-code\\src\\main\\terminal\\pty-service.ts; src\\main\\terminal\\pty-lifecycle.ts; src\\main\\terminal\\remote-terminal.ts",
+      "claim": "client PTY creation, lifecycle, remote proxy",
+      "confidence": "observed-source"
+    },
+    "C-WS": {
+      "source": "D:\\dev\\aether-code\\src\\main\\ipc.ts; src\\preload\\index.ts; src\\shared\\ipc.ts",
+      "claim": "IPC and remote transport contract",
+      "confidence": "observed-source"
+    },
+    "C-UI": {
+      "source": "D:\\dev\\aether-code\\src\\renderer\\src\\features\\terminal\\terminal-store.ts; TerminalView.tsx; TerminalPanel.tsx",
+      "claim": "xterm UI, tabs, scrollback, copy/paste, task output",
+      "confidence": "observed-source"
+    },
+    "E-SHELL": {
+      "source": "D:\\dev\\ai-agent-engine\\src\\terminal\\workspace-shell.mjs; src\\terminal\\__tests__",
+      "claim": "restricted file terminal and boundary tests",
+      "confidence": "observed-source-and-tests"
+    },
+    "E-AUTH": {
+      "source": "D:\\dev\\ai-agent-engine\\src\\api\\http\\routes\\terminal.ts; src\\workspace",
+      "claim": "tenant/user/auth/workspace binding",
+      "confidence": "observed-source"
+    },
+    "E-LIFE": {
+      "source": "D:\\dev\\ai-agent-engine\\src\\terminal\\index.ts",
+      "claim": "terminal manager lifecycle cleanup and killAll",
+      "confidence": "observed-source"
+    },
+    "E-CMD": {
+      "source": "D:\\dev\\ai-agent-engine\\src\\core\\command-jobs\\manager.ts; src\\tools\\cmd\\execute-command.ts; src\\core\\command-jobs\\process-tree.ts",
+      "claim": "Agent command jobs, durable output, process tree",
+      "confidence": "observed-source"
+    },
+    "E-TEST": {
+      "source": "D:\\dev\\ai-agent-engine\\src\\terminal\\__tests__\\boundary.test.ts; workspace-shell-contract.test.ts; workspace-shell-format.test.ts",
+      "claim": "49 passed, 1 skipped targeted terminal tests",
+      "confidence": "observed-dynamic"
+    }
+  }
+}

@@ -5,6 +5,7 @@ const model = process.env.NEON_MODEL || 'gemini-4-neon'
 const protocol = process.env.NEON_PROTO || 'chat'
 const suite = process.env.NEON_SUITE || 'report'
 const repeat = Number(process.env.NEON_REPEAT || (suite === 'grok-control' ? 8 : 12))
+const timeoutMs = suite === 'grok-control' ? 90_000 : 60_000
 
 function failConfig(message) {
   console.error(message)
@@ -66,7 +67,7 @@ const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null
 async function once(body) {
   const started = Date.now()
   try {
-    const res = await fetch(url, { method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.timeout(60_000) })
+    const res = await fetch(url, { method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) })
     if (!res.ok) {
       await res.body?.cancel().catch(() => {})
       return { error: `HTTP ${res.status}` }

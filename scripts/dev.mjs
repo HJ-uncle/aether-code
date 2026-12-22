@@ -33,7 +33,7 @@ async function manifestReader(engineRoot) {
 }
 function validateManifest(value) {
   if (!value || !/^sha256:[a-f0-9]{64}$/.test(value.buildId) || value.protocolVersion !== 1 || value.subagentSchemaVersion !== 1
-    || typeof value.version !== 'string' || !Array.isArray(value.toolProfiles) || !['general', 'code'].every(profile => value.toolProfiles.includes(profile))) fail('引擎构建清单无效')
+    || typeof value.version !== 'string' || !Array.isArray(value.toolProfiles) || !value.toolProfiles.includes('general')) fail('引擎构建清单无效')
   return value
 }
 

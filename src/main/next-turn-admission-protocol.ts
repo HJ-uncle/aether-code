@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { NextTurnQueueError, type FrozenQueueSubmission, type NextTurnQueueScope, type QueueAdmissionReceipt } from '../shared/next-turn-queue'
 
-export const SESSION_QUEUE_TRANSPORT = Object.freeze({ runLifetime: 'durable', subagentProtocol: 2 })
+export const SESSION_QUEUE_TRANSPORT = Object.freeze({ toolProfile: 'general', runLifetime: 'durable', subagentProtocol: 2 })
 export function queueTransport(owner: NextTurnQueueScope['owner']): typeof SESSION_QUEUE_TRANSPORT {
   // Keep old journal scopes distinguishable; never reinterpret their frozen
   // requests as work requests or send them through the remaining owner.

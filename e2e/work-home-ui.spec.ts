@@ -138,6 +138,7 @@ const server = createServer((request, response) => { void (async () => {
   }
   const parsed: unknown = bytes.length ? JSON.parse(bytes.toString('utf8')) : {}, input = record(parsed) ? parsed : {}
   const current = latest(id), rows = histories.get(id) ?? []
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') { response.end(envelope({ leaseRequired: false })); return }
   if (path === '/api/v1/workspace/bind') {
     const owner = String(input.sessionId), workspace = String(input.workspaceRoot)
     bindingEvents.push({ sessionId: owner, workspaceRoot: workspace })
@@ -1610,6 +1611,32 @@ test.describe.serial('Work 首页', () => {
     await expect(page.locator('.work-conversation')).toContainText('HOME_SEND_OK')
     expect(latest(safeSessionId)?.workspacePaths).toEqual([`/remote/home-ui/scratch/${safeSessionId}`])
     expect(bindings.get(homeId)).toBe(otherWorkspace)
+  })
+
+  test('从已打开右侧工作区的会话新建并发送后不再自动展开右侧工作区', async () => {
+    await seed()
+    const sidebar = page.locator('.work-sidebar')
+    await sidebar.getByRole('button', { name: /正在整理会议纪要/ }).click()
+    await expect(page.locator('.work-conversation')).toContainText('HOME_OPENED:work-home-task-0')
+    await page.getByRole('button', { name: '更多工作区', exact: true }).click()
+    await page.getByRole('menuitem', { name: '展开工作区', exact: true }).click()
+    await expect(page.locator('.work-workspace')).toBeVisible()
+
+    // Returning from Home to an existing task still restores its open workspace panel.
+    await sidebar.getByRole('button', { name: '新任务', exact: true }).click()
+    await expect(home()).toBeVisible()
+    await expect(page.locator('.work-workspace')).toHaveCount(0)
+    await sidebar.getByRole('button', { name: /正在整理会议纪要/ }).click()
+    await expect(page.locator('.work-workspace')).toBeVisible()
+
+    // Creating a new session from Home must keep the right workspace closed instead of inheriting it.
+    await sidebar.getByRole('button', { name: '新任务', exact: true }).click()
+    await expect(home()).toBeVisible()
+    await composer().fill('新建会话后不应自动打开右侧工作区')
+    await composer().press('Enter')
+    await expect(page.locator('.work-conversation')).toContainText('HOME_SEND_OK')
+    await expect(page.locator('.work-workspace')).toHaveCount(0)
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('aether.work.view.v1')!).workspace)).toBe(false)
   })
 
   test('长内容和多附件在浅深主题及窄窗中保持布局', async ({}, info) => {

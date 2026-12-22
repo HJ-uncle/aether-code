@@ -148,6 +148,7 @@ const server = createServer((request, response) => { void (async () => {
       loadedTurnIds: users.map(row => row.id), revision: `${sessionId}-${generation}-${rows.length}-${current?.version ?? 0}`,
       mutationRevision: 'stable', backend: 'jsonl', completeness: 'complete' })); return
   }
+  if (path === '/api/v1/codegraph/activate' && request.method === 'POST') { response.end(envelope({ leaseRequired: false })); return }
   if (path === '/api/v1/utility/chat' && request.method === 'POST') { response.end(envelope({ text: '[]' })); return }
   if (['/api/v1/cron/capabilities', '/api/v1/workbench/clients', '/api/v1/browser/clients', '/api/v1/terminal/create', '/api/v1/lsp/request'].includes(path)) {
     response.writeHead(404).end(envelope(null)); return
@@ -243,7 +244,8 @@ test.describe.serial('Work 成果保留', () => {
       localStorage.setItem('aether.work.view.v1', JSON.stringify({ page: 'home', collapsed: false, workspace: true, tab: 'files', pane: 'conversation', ratio: 56 }))
     }, { key: storageKey, tasks, activeTaskId: task })
     await page.reload()
-    await expect(work().getByRole('heading', { name: titles.get(task)!, exact: true })).toBeVisible()
+    await expect(work().getByRole('heading', { level: 1, name: titles.get(task)!, exact: true })).toBeVisible()
+    await cards(original.runId).getByRole('button', { name: `预览 ${original.items[0].name}`, exact: true }).click()
     await expect(workspace()).toBeVisible()
   })
   test.afterEach(async ({}, info) => {
@@ -430,7 +432,7 @@ test.describe.serial('Work 成果保留', () => {
     await assertSelected(second)
     await expect(preview()).toHaveAttribute('data-retention-marker', 'preserve-preview')
     await finish([])
-    await expect(work().locator('.work-task-heading__actions')).toContainText('已完成')
+    await expect(work().getByRole('button', { name: '发送', exact: true })).toBeVisible()
     await assertSelected(second)
     await expect(preview()).toHaveAttribute('data-retention-marker', 'preserve-preview')
     await expect(cards(emptyRun)).toHaveCount(0)
@@ -440,7 +442,7 @@ test.describe.serial('Work 成果保留', () => {
     await workspace().locator(`.work-artifacts-workspace__files [data-final-result-item="${second.id}"]`).click()
     const textRun = await begin('继续解释，也不发布成果清单')
     await finish(null)
-    await expect(work().locator('.work-task-heading__actions')).toContainText('已完成')
+    await expect(work().getByRole('button', { name: '发送', exact: true })).toBeVisible()
     await assertSelected(second)
     await expect(cards(textRun)).toHaveCount(0)
 

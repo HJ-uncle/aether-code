@@ -69,8 +69,8 @@
 <h3 id="context-budget">上下文窗口、单次输出上限与全局预算</h3>
 <ul>
   <li><strong>界面调整单模型窗口与输出上限（立即生效）</strong>：打开「设置 → 工作区 → 模型 → 添加模型 / 编辑模型 → 能力与运行参数」，可分别配置「上下文窗口」（单位 <code>K</code>，新建默认 <code>256</code>，留空自动识别）与「单次最大输出（tokens）」（留空时由适配层省略或按默认策略处理，不强行设低上限）。网关对话模型同样支持在编辑弹窗中调整。</li>
-  <li><strong>配置文件调整全局预算（重启引擎生效）</strong>：默认全局预算为 <strong>268,000</strong> token。可在「设置 → 基础 → 引擎管理 → 配置文件（aether.json）」中编辑用户级 <code>~/.aether/aether.json</code> 或受信任项目 <code>.ae/aether.json</code> 的 <code>agent.contextWindowBudget</code>，亦支持 <code>.env</code> 或系统环境变量。</li>
-  <li><strong>三者取最小值</strong>：实际有效上下文上限取 <code>min(全局预算配置, 模型上下文窗口, 单次请求预算)</code>，三者中较小的一项生效；手动填写更大的模型窗口或输出上限不能扩大上游模型的真实能力。</li>
+  <li><strong>配置文件调整全局预算（重启引擎生效）</strong>：未显式配置全局预算时，自动识别的模型窗口受 <strong>268,000</strong> token 默认预算限制；手动配置的模型窗口不受该默认值限制。可在「设置 → 基础 → 引擎管理 → 配置文件（aether.json）」中编辑用户级 <code>~/.aether/aether.json</code> 或受信任项目 <code>.ae/aether.json</code> 的 <code>agent.contextWindowBudget</code>，亦支持 <code>.env</code> 或系统环境变量。</li>
+  <li><strong>适用的限制取最小值</strong>：显式全局预算、模型上下文窗口和单次请求预算中，已设置的限制取最小值；未显式设置全局预算时按上述默认规则处理。手动填写更大的模型窗口或输出上限不能扩大上游模型的真实能力。</li>
 </ul>
 
 <pre><code class="language-json">{

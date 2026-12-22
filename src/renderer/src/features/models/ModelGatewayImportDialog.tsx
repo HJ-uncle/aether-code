@@ -67,7 +67,7 @@ function ImportModelRow({ model, host, issue, checked, disabled, onToggle, onHos
     <label className="model-gateway-import__choice">
       <input type="checkbox" checked={checked} onChange={event => onToggle(event.currentTarget.checked)} />
       <span>{model.displayName || model.modelId}{model.displayName && model.displayName !== model.modelId ? <> <span className="field__hint">{model.modelId}</span></> : null}
-        {removed ? <> <span className="field__hint">（已移除，勾选可恢复）</span></> : null}
+        {removed ? <> <span className="model-gateway-import__restore">{checked ? '已移除 · 将恢复' : '已移除 · 勾选恢复'}</span></> : null}
       </span>
     </label>
     {image && imagesOnly && <span className="field__hint">Images API</span>}
@@ -283,7 +283,7 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
     <Dialog
       title="导入网关"
       className="model-gateway-import"
-      width={680}
+      width={800}
       closeDisabled={busy}
       onClose={onClose}
       footer={<>
@@ -320,9 +320,9 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
           const additions = headerDrafts.get(gateway.key) ?? []
           return (
             <section key={gateway.key} className="model-gateway-import__gateway">
-              <strong>{gateway.name} <span className="field__hint">（{gateway.key}）</span></strong>
+              <strong className="model-gateway-import__name">{gateway.name} <span>{gateway.key}</span></strong>
               <div className="field__hint model-gateway-import__endpoint">
-                API 前缀：{gateway.baseUrl}<br />{protocol} · 鉴权：{auth}
+                <span>API 前缀：{gateway.baseUrl}</span><span>{protocol} · 鉴权：{auth}</span>
               </div>
               {!supported ? <div className="notice">此导入器支持 Responses 网关，或只包含 Images API 图像模型的网关。这个网关不会导入。</div> : null}
               {supported && remoteHttp ? <div className="field__hint" role="status">{gatewayHttpImportProblem(gateway, 'remote', {})}</div> : null}
@@ -344,13 +344,13 @@ export function ModelGatewayImportDialog({ file, savedModels, removedGatewayMode
               ) : null}
               <fieldset disabled={!supported || remoteHttp || engineChanged || busy} className="model-gateway-import__models">
                 <legend>选择模型</legend>
-                {gateway.models.length > 1 ? <div className="model-gateway-import__selection-summary">
+                <div className="model-gateway-import__selection-summary">
                   <span>已选 {selection[gateway.key]?.length ?? 0} / {gateway.models.length}</span>
-                  <button type="button" className="btn btn--sm" onClick={() => {
+                  {gateway.models.length > 1 && <button type="button" className="btn btn--sm" onClick={() => {
                     const all = selection[gateway.key]?.length === gateway.models.length
                     setChecks(gateway.key, gateway.models.map(model => model.modelId), !all)
-                  }}>{selection[gateway.key]?.length === gateway.models.length ? '取消全选' : '全选'}</button>
-                </div> : null}
+                  }}>{selection[gateway.key]?.length === gateway.models.length ? '取消全选' : '全选'}</button>}
+                </div>
                 <div className="model-gateway-import__model-list">
                   {gateway.models.length ? groups.map(group => (
                     <div key={group.kind} role="group" aria-label={group.label} className="model-gateway-import__model-group">
